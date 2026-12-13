@@ -16,7 +16,7 @@ import { createFakeSentinelProvider } from "@agentproto/sentinel"
 
 import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 import { toJournalEvent } from "../mcp-events/adapter.js"
 import { daemonBearerPrincipal } from "../mcp-events/events-registry.js"

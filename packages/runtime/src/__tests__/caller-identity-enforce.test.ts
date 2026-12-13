@@ -41,7 +41,7 @@ import {
   clearSessionCredentials,
   mintSessionToken,
 } from "../session-credentials.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 import type { AcpMcpServer } from "@agentproto/acp"
 

@@ -20,7 +20,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 import {

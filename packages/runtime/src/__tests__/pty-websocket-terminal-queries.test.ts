@@ -19,7 +19,7 @@ import {
 import { createSessionsRegistry } from "../sessions.js"
 import type { PtyFactory, PtyProcess, SessionsRegistry } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 function freePort(): Promise<number> {

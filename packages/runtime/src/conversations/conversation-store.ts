@@ -13,13 +13,13 @@ import { promises as fs, createReadStream, existsSync, realpathSync } from "node
 import { homedir } from "node:os"
 import { createInterface } from "node:readline"
 import { join, resolve } from "node:path"
-import type { ExportedSession, ExportedMessage } from "./transcript-export.js"
+import type { ExportedSession, ExportedMessage } from "../transcripts/transcript-export.js"
 
 /** Where a captured conversation id is recorded on the descriptor.
  *  Same union as resume-strategies.ts's ResumeMetadataKey — re-exported
  *  from there, NOT redefined, so the two can never drift. */
-export type { ResumeMetadataKey } from "./resume-strategies.js"
-import type { ResumeMetadataKey } from "./resume-strategies.js"
+export type { ResumeMetadataKey } from "../resume-strategies.js"
+import type { ResumeMetadataKey } from "../resume-strategies.js"
 
 /** One conversation found in a provider's native store, plus enough
  *  evidence for a caller (or a human) to pick between several. */
@@ -352,7 +352,7 @@ async function readClaudeCode(conversationId: string, cwd?: string, configDir?: 
   // deferred MODULE INIT: transcript-export.ts's top-level code only runs
   // the first time `read()` is actually called, not merely by importing
   // resume-strategies.ts. See resume-strategies.ts's splitting:false note.
-  const { exportClaudeCodeSession } = await import("./transcript-export.js")
+  const { exportClaudeCodeSession } = await import("../transcripts/transcript-export.js")
   return exportClaudeCodeSession(conversationId, cwd, configDir)
 }
 
@@ -369,12 +369,12 @@ async function discoverHermes(input: DiscoverInput): Promise<ConversationCandida
   // above: keeps transcript-export.ts's sqlite plumbing out of
   // resume-strategies.ts's lean tsup entry until a hermes store method
   // actually runs.
-  const { discoverHermesSessions } = await import("./transcript-export.js")
+  const { discoverHermesSessions } = await import("../transcripts/transcript-export.js")
   return discoverHermesSessions(input.cwd, input.since, input.expectedId)
 }
 
 async function readHermes(conversationId: string): Promise<ExportedSession> {
-  const { exportHermesSession } = await import("./transcript-export.js")
+  const { exportHermesSession } = await import("../transcripts/transcript-export.js")
   return exportHermesSession(conversationId)
 }
 
@@ -389,12 +389,12 @@ async function readHermes(conversationId: string): Promise<ExportedSession> {
 // readClaudeCode above (keep it out of resume-strategies.ts's lean entry).
 
 async function discoverCodex(input: DiscoverInput): Promise<ConversationCandidate[]> {
-  const { discoverCodexSessions } = await import("./transcript-export.js")
+  const { discoverCodexSessions } = await import("../transcripts/transcript-export.js")
   return discoverCodexSessions(input.cwd, input.since, input.until, input.expectedId)
 }
 
 async function readCodex(conversationId: string): Promise<ExportedSession> {
-  const { exportCodexSession } = await import("./transcript-export.js")
+  const { exportCodexSession } = await import("../transcripts/transcript-export.js")
   return exportCodexSession(conversationId)
 }
 
@@ -406,7 +406,7 @@ async function readCodex(conversationId: string): Promise<ExportedSession> {
 // discovery is cwd-scoped like hermes.
 
 async function discoverOpenCode(input: DiscoverInput): Promise<ConversationCandidate[]> {
-  const { discoverOpenCodeSessions } = await import("./transcript-export.js")
+  const { discoverOpenCodeSessions } = await import("../transcripts/transcript-export.js")
   return discoverOpenCodeSessions(input.cwd, input.since, input.expectedId, input.configDir)
 }
 
@@ -415,7 +415,7 @@ async function readOpenCode(
   _cwd?: string,
   configDir?: string,
 ): Promise<ExportedSession> {
-  const { exportOpenCodeSession } = await import("./transcript-export.js")
+  const { exportOpenCodeSession } = await import("../transcripts/transcript-export.js")
   return exportOpenCodeSession(conversationId, configDir)
 }
 
@@ -427,12 +427,12 @@ async function readOpenCode(
 // exact-bind only (this in-process arm always supplies an adapterSessionId).
 
 async function discoverMastracodeInprocess(input: DiscoverInput): Promise<ConversationCandidate[]> {
-  const { discoverMastracodeInprocessSessions } = await import("./transcript-export.js")
+  const { discoverMastracodeInprocessSessions } = await import("../transcripts/transcript-export.js")
   return discoverMastracodeInprocessSessions(input.cwd, input.since, input.expectedId)
 }
 
 async function readMastracodeInprocess(conversationId: string): Promise<ExportedSession> {
-  const { exportMastracodeInprocessSession } = await import("./transcript-export.js")
+  const { exportMastracodeInprocessSession } = await import("../transcripts/transcript-export.js")
   return exportMastracodeInprocessSession(conversationId)
 }
 
@@ -444,12 +444,12 @@ async function readMastracodeInprocess(conversationId: string): Promise<Exported
 // version-dependent, so it is never trusted for scoping).
 
 async function discoverPi(input: DiscoverInput): Promise<ConversationCandidate[]> {
-  const { discoverPiSessions } = await import("./transcript-export.js")
+  const { discoverPiSessions } = await import("../transcripts/transcript-export.js")
   return discoverPiSessions(input.cwd, input.since, input.until, input.expectedId)
 }
 
 async function readPi(conversationId: string): Promise<ExportedSession> {
-  const { exportPiSession } = await import("./transcript-export.js")
+  const { exportPiSession } = await import("../transcripts/transcript-export.js")
   return exportPiSession(conversationId)
 }
 

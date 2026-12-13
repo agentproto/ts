@@ -11,18 +11,18 @@ import {
   type CheckpointSources,
   type HandoffRegistry,
 } from "../checkpoint-extract.js"
-import { sessionEventsPath } from "../transcript-writer.js"
+import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 import type { SessionDescriptor } from "../sessions.js"
-import type { ExportedMessage } from "../transcript-export.js"
+import type { ExportedMessage } from "../transcripts/transcript-export.js"
 
-vi.mock("../transcript-export.js", () => ({
+vi.mock("../transcripts/transcript-export.js", () => ({
   exportDaemonEventsSession: vi.fn(),
   renderMarkdown: vi.fn((session: { messages: unknown[] }) =>
     session.messages.map((m: unknown) => JSON.stringify(m)).join("\n"),
   ),
 }))
 
-import { exportDaemonEventsSession } from "../transcript-export.js"
+import { exportDaemonEventsSession } from "../transcripts/transcript-export.js"
 
 const PLACEHOLDER = "captured in recent digest"
 

@@ -20,7 +20,7 @@ import { createRuntimeEvents } from "../events.js"
 import { createCronScheduler, type CronScheduler } from "../cron-scheduler.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 describe("/cron REST route", () => {

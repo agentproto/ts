@@ -18,7 +18,7 @@ import { join } from "node:path"
 
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
-import { sessionEventsPath } from "../transcript-writer.js"
+import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 import {
   CONTEXT_CONTINUITY_DEFAULTS,
   computeContextContinuityStatus,

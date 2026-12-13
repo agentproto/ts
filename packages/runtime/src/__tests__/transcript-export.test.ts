@@ -16,7 +16,7 @@ import {
   exportAgentSession,
   crossValidateHermesExport,
   type ExportedSession,
-} from "../transcript-export.js"
+} from "../transcripts/transcript-export.js"
 import type { SessionsRegistry } from "../sessions.js"
 
 // Replace node:os.homedir with a vi.fn() so individual tests can

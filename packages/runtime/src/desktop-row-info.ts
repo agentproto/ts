@@ -16,7 +16,7 @@ import {
   readDesktopConversation,
   type DesktopConversation,
   type DesktopListOptions,
-} from "./desktop-conversations.js"
+} from "./conversations/desktop-conversations.js"
 
 /** Prefix of the title address: `message_send {to:"title:<text>"}`. */
 export const TITLE_ADDRESS_PREFIX = "title:"

@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { CONVERSATION_STORES, type ConversationStore } from "../conversation-store.js"
+import { CONVERSATION_STORES, type ConversationStore } from "../conversations/conversation-store.js"
 
 let sqliteAvailable = true
 let DatabaseSyncCtor: (typeof import("node:sqlite"))["DatabaseSync"] | undefined

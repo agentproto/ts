@@ -17,7 +17,7 @@ import { EMPTY_WORKSPACES } from "../services/workspaces.logic.js"
 import {
   listImportCandidates,
   type ImportCandidate,
-} from "../../../runtime/src/conversation-import.js"
+} from "../../../runtime/src/conversations/conversation-import.js"
 import { resolveWorkspaceSlug } from "./spawn.logic.js"
 
 interface ImportPick extends vscode.QuickPickItem {

@@ -17,7 +17,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { readUsageSnapshots } from "../accounts/usage-snapshot-log.js"
-import { sessionEventsPath } from "../transcript-writer.js"
+import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 
 const dirs: string[] = []
 

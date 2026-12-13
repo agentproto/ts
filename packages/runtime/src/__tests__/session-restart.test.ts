@@ -21,7 +21,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerSessionTools } from "../session-tools.js"
-import { claudeCodeProjectDir } from "../conversation-store.js"
+import { claudeCodeProjectDir } from "../conversations/conversation-store.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { resolveContextContinuityPolicy } from "../context-continuity.js"

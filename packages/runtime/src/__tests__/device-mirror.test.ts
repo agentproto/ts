@@ -25,7 +25,7 @@ import type {
   HostRecord,
 } from "../host-registry.js"
 import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike } from "../sessions.js"
-import { sessionEventsPath } from "../transcript-writer.js"
+import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 
 function jsonRes(status: number, body: unknown): ForwardHttpResponse {
   return { status, headers: {}, body: new Uint8Array(Buffer.from(JSON.stringify(body))) }

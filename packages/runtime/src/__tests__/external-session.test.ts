@@ -37,7 +37,7 @@ import { createWorkflowRunner } from "../workflow-runner.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { isNoiseSession } from "../session-list-filters.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 function fyi(to: string, text: string) {

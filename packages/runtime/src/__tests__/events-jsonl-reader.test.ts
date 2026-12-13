@@ -17,7 +17,7 @@ import {
   fastSeq,
   openEventRecords,
   seekOffsetForSince,
-} from "../events-jsonl-reader.js"
+} from "../transcripts/events-jsonl-reader.js"
 
 function line(seq: number, extra: Record<string, unknown> = {}): string {
   return JSON.stringify({ seq, ts: "2026-06-01T00:00:00.000Z", kind: "text-delta", text: `r${seq}`, ...extra })

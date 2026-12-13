@@ -25,7 +25,7 @@ import {
 } from "../session-spawn.js"
 import { readSandboxLedger } from "../sandbox/ledger.js"
 import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
-import { setDefaultSessionsBaseDir } from "../transcript-writer.js"
+import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 import { setMcpCredentialDeps } from "../mcp/credential-deps.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"

@@ -8,7 +8,7 @@ vi.mock("node:sqlite", () => {
   throw new Error("ERR_UNKNOWN_BUILTIN_MODULE: node:sqlite")
 })
 
-import { listDesktopConversations } from "../desktop-conversations.js"
+import { listDesktopConversations } from "../conversations/desktop-conversations.js"
 
 let root: string
 beforeEach(async () => {

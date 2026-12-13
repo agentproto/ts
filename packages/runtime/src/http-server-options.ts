@@ -12,7 +12,7 @@ import type { BranchGcOperatorApprover, BranchGcRunner, BranchGcVerdictRecorder 
 import type { BrowserAdapterLister, BrowserAdapterResolver } from "./browser/tools.js"
 import type { AllowlistEntry } from "./command-allowlist.js"
 import type { ConfigToolsDeps } from "./config/config-tools.js"
-import type { ConversationStore } from "./conversations.js"
+import type { ConversationStore } from "./conversations/conversations.js"
 import type { DelegationGateMode } from "./delegation-gate.js"
 import type { EventRing } from "./event-ring.js"
 import type { RuntimeEvents } from "./events.js"

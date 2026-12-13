@@ -74,7 +74,7 @@ import { WebSocketServer, type WebSocket } from "ws"
 import { ZodError } from "zod"
 import type { UIMessageChunk } from "ai"
 import type { AgentprotoRawTranscriptRecord } from "@agentproto/transcript-fixtures"
-import type { ConversationStore } from "./conversations.js"
+import type { ConversationStore } from "./conversations/conversations.js"
 import { isValidAppEmbedToken } from "./embed-tokens.js"
 import { checkSuccessorDeclaration, findLiveLabelHolder, reserveOperatorLabel, handoverLineage } from "./lineage-handover.js"
 import { promptCallerLabel } from "./session-owner.js"
@@ -312,7 +312,7 @@ import {
   sessionsUsingMcpImport,
 } from "./mcp/imports.js"
 import { getMcpCredentialDeps } from "./mcp/credential-deps.js"
-import { exportAgentSession } from "./transcript-export.js"
+import { exportAgentSession } from "./transcripts/transcript-export.js"
 import { parseWindow, rollupUsage } from "./accounts/usage-rollup.js"
 import { buildSessionReportFromRegistry } from "./session-report-service.js"
 import { projectSessionUsage } from "./accounts/usage.js"
@@ -324,11 +324,11 @@ import {
   enrichRollupWithAccountCredits,
   enrichRollupWithProviderQuota,
 } from "./accounts/usage-rollup-service.js"
-import { readConversation, resolveRestartTarget } from "./conversation-read.js"
-import { mimeTypeForExtension, sessionAttachmentsDir, sessionEventsPath } from "./transcript-writer.js"
+import { readConversation, resolveRestartTarget } from "./conversations/conversation-read.js"
+import { mimeTypeForExtension, sessionAttachmentsDir, sessionEventsPath } from "./transcripts/transcript-writer.js"
 import { listSessionArtifacts, resolveArtifactPath, resolveSiteFile } from "./session-artifacts.js"
 import { createReadStream, existsSync } from "node:fs"
-import { openEventRecords } from "./events-jsonl-reader.js"
+import { openEventRecords } from "./transcripts/events-jsonl-reader.js"
 
 import { createTranscriptToUiMapper } from "./chat-stream.js"
 import {

@@ -28,7 +28,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createSessionsRegistry, USAGE_REFRESH_INTERVAL_MS, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
-import { sessionEventsPath } from "../transcript-writer.js"
+import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 
 const POLL_MS = 20
 

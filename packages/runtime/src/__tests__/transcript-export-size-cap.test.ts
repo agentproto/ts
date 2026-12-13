@@ -16,8 +16,8 @@ import {
   DEFAULT_BRAIN_MAX_INDEX_DOCS,
   resolveBrainIngestLimits,
 } from "../memory/brain-ingest-limits.js"
-import { CONVERSATION_STORES, type ConversationStore } from "../conversation-store.js"
-import { exportDaemonEventsSession } from "../transcript-export.js"
+import { CONVERSATION_STORES, type ConversationStore } from "../conversations/conversation-store.js"
+import { exportDaemonEventsSession } from "../transcripts/transcript-export.js"
 import { readSessionForBrainWithLimits } from "../memory/workspace-brains.js"
 
 const SESSION_ID = "sess_size_cap"

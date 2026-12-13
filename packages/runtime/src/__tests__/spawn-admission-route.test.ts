@@ -7,7 +7,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { createSessionsRegistry } from "../sessions.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 import {
   recordSpawnAdmission,

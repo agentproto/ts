@@ -50,7 +50,7 @@ import {
   narrowSandboxOrchestratorForward,
 } from "../session-spawn.js"
 import type { OrchestratorScope } from "../orchestrator-gateway.js"
-import { setDefaultSessionsBaseDir } from "../transcript-writer.js"
+import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 
 const handle = {
   provider: {

@@ -21,7 +21,7 @@ import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } 
 import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { DEFAULT_MESSAGING_DEFAULTS } from "../config/messaging-defaults.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 const ON: DeliveryApplyConfig = { types: { "message.*": true } }

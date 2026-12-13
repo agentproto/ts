@@ -13,7 +13,7 @@ import type { SpawnAgentSessionInput } from "./session-spawn.js"
 import { getHarnessPreset, type HarnessPreset } from "./harness-preset-store.js"
 import { getUserPreset, type UserPreset } from "./user-presets.js"
 import { analyzeReviewerTranscript, type ReviewerTranscript } from "./review-verdict-recovery.js"
-import { openEventRecords } from "./events-jsonl-reader.js"
+import { openEventRecords } from "./transcripts/events-jsonl-reader.js"
 
 /** The spawn fields a resolved preset contributes. */
 export type PresetSpawnFields = Pick<SpawnAgentSessionInput, "adapter" | "model" | "access" | "preset">

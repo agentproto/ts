@@ -20,8 +20,8 @@ import { createRuntimeEvents } from "../events.js"
 import {
   sessionAttachmentsDir,
   setDefaultSessionsBaseDir,
-} from "../transcript-writer.js"
-import type { ConversationStore } from "../conversations.js"
+} from "../transcripts/transcript-writer.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 function freePort(): Promise<number> {

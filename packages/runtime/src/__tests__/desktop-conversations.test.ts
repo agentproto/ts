@@ -9,7 +9,7 @@ import {
   readDesktopConversation,
   registerDesktopConversationAskTool,
   registerDesktopConversationListTool,
-} from "../desktop-conversations.js"
+} from "../conversations/desktop-conversations.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -19,13 +19,13 @@ import {
   type AgentSessionLike,
   type AgentStreamEvent,
 } from "../sessions.js"
-import { claudeCodeProjectDir } from "../conversation-store.js"
+import { claudeCodeProjectDir } from "../conversations/conversation-store.js"
 
 // Record every claudeCodeProjectDir() call so a test can assert that a Codex
 // chat never reaches for the `~/.claude/projects/...` path.
 const { projectDirCalls } = vi.hoisted(() => ({ projectDirCalls: [] as string[] }))
-vi.mock("../conversation-store.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../conversation-store.js")>()
+vi.mock("../conversations/conversation-store.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../conversations/conversation-store.js")>()
   return {
     ...actual,
     claudeCodeProjectDir: (cwd: string, configDir?: string) => {

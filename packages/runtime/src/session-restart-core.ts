@@ -176,7 +176,7 @@ import {
 } from "./sandbox/delivery.js"
 import { savedAdapterStoreArchive } from "./sandbox/adapter-store.js"
 import { latestCheckpointRef } from "./checkpoint-resume.js"
-import { sessionTranscriptDir } from "./transcript-writer.js"
+import { sessionTranscriptDir } from "./transcripts/transcript-writer.js"
 import { resolveSandboxWorkspaceSource } from "./sandbox/workspace-derive-remote.js"
 import {
   adoptTarCheckpoint,

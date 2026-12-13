@@ -25,7 +25,7 @@ import {
   KeyedSemaphore,
   seatOpenRouterViolation,
   type SeatHostDeps,
-} from "./conversation-seat-host.js"
+} from "./conversations/conversation-seat-host.js"
 
 export { KeyedSemaphore }
 

@@ -11,7 +11,7 @@ import {
   defaultTranscriptBaseDir,
   boundSentText,
   SENT_MESSAGE_TEXT_MAX,
-} from "../transcript-writer.js"
+} from "../transcripts/transcript-writer.js"
 
 describe("default sessions base dir (sessions.eventsDir)", () => {
   let tmp: string

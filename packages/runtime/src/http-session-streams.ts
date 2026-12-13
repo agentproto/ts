@@ -13,8 +13,8 @@ import type { UIMessageChunk } from "ai"
 import type { AgentprotoRawTranscriptRecord } from "@agentproto/transcript-fixtures"
 import { negotiateContentEncoding } from "./app-ui-delivery.js"
 import { writeSseHead } from "./sse-headers.js"
-import { sessionEventsPath } from "./transcript-writer.js"
-import { openEventRecords } from "./events-jsonl-reader.js"
+import { sessionEventsPath } from "./transcripts/transcript-writer.js"
+import { openEventRecords } from "./transcripts/events-jsonl-reader.js"
 
 const gzipAsync = promisify(gzip)
 const brotliCompressAsync = promisify(brotliCompress)

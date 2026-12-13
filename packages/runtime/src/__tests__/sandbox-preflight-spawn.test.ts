@@ -22,7 +22,7 @@ import {
   type SpawnAgentSessionInput,
 } from "../session-spawn.js"
 import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
-import { setDefaultSessionsBaseDir } from "../transcript-writer.js"
+import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import { commandPreflightProbe, defaultPreflightRegistry, type PreflightProbe } from "../sandbox/preflight.js"

@@ -53,7 +53,7 @@ import type { SpawnDefaultsConfig } from "../config/spawn-defaults.js"
 import { recordSandboxState } from "./ledger.js"
 import { resolveSandboxSecretFromBroker } from "../session-restart-core.js"
 import { sandboxConfigForReattach } from "./session-holder.js"
-import { sessionTranscriptDir } from "../transcript-writer.js"
+import { sessionTranscriptDir } from "../transcripts/transcript-writer.js"
 import { readTarTarget, tarCheckpointProxyOpts } from "./tar-checkpoint.js"
 import {
   composeTeardownHooks,

@@ -18,7 +18,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
-import { sessionEventsPath } from "../transcript-writer.js"
+import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 
 /** An opencode-shaped agent session: streams the live ACP `usage_update`
  *  shape opencode actually sends — `{used, size, cost}`, no token fields —

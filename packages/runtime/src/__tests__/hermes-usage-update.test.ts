@@ -19,7 +19,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
-import { sessionEventsPath } from "../transcript-writer.js"
+import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 
 /** A hermes-shaped agent session: it streams NO usage over the wire (hermes'
  *  ACP server doesn't), only a turn-end. Usage arrives out-of-band via the

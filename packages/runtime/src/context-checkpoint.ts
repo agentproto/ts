@@ -37,8 +37,8 @@ import {
   type HandoffReply,
 } from "./checkpoint-extract.js"
 import type { SessionDescriptor } from "./sessions/types.js"
-import { exportDaemonEventsSession, renderMarkdown, type ExportedMessage } from "./transcript-export.js"
-import { sessionEventsPath, sessionTranscriptDir } from "./transcript-writer.js"
+import { exportDaemonEventsSession, renderMarkdown, type ExportedMessage } from "./transcripts/transcript-export.js"
+import { sessionEventsPath, sessionTranscriptDir } from "./transcripts/transcript-writer.js"
 import {
   contextContinuityStateForPct,
   type ContextContinuityCheckpointSections,

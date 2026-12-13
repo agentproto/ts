@@ -19,7 +19,7 @@ import {
 } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createSessionMessage, MESSAGE_PREAMBLE, type MessageUrgency } from "../session-message.js"
-import { sessionEventsPath } from "../transcript-writer.js"
+import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 
 type SteerFn = (content: unknown) => Promise<"steered" | "promptRequired" | "unsupported">
 

@@ -39,7 +39,7 @@ vi.mock("../sandbox/agent-session-proxy.js", async importOriginal => {
 })
 
 import { bootSandboxAgentSession } from "../session-spawn.js"
-import { setDefaultSessionsBaseDir } from "../transcript-writer.js"
+import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 
 const handle = {
   provider: {

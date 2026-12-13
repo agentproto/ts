@@ -21,7 +21,7 @@
 
 import { appendFile, mkdir, readFile } from "node:fs/promises"
 import { dirname } from "node:path"
-import { sessionEventsPath } from "./transcript-writer.js"
+import { sessionEventsPath } from "./transcripts/transcript-writer.js"
 
 export interface CommandLogEntry {
   ts: string

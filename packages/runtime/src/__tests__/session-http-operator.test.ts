@@ -12,7 +12,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { buildSpawnSessionHttpArgs, startHttpServer, type AgentAdapterResolver } from "../http-server.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 function freePort(): Promise<number> {

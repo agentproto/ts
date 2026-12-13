@@ -19,7 +19,7 @@ import { startHttpServer } from "../http-server.js"
 import { withToolExclusion } from "../tool-subset.js"
 import { DELEGATION_TOOL_NAMES } from "../role.js"
 import { createRuntimeEvents } from "../events.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 function freePort(): Promise<number> {

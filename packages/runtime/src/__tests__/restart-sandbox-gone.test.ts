@@ -32,7 +32,7 @@ import {
 import { createRestartScheduler, runRestartSweepPass } from "../restart-scheduler.js"
 import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
 import { hasSandboxGoneEvidence, isBoxGoneMessage, isSandboxBoxGone } from "../sandbox/gone.js"
-import { sessionTranscriptDir } from "../transcript-writer.js"
+import { sessionTranscriptDir } from "../transcripts/transcript-writer.js"
 
 const SANDBOX_POLICY: RestartPolicy = {
   on: ["sandbox-gone"],

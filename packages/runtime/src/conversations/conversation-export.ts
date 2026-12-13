@@ -24,9 +24,9 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
-import type { SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
-import { archivedInclusiveRegistry, sessionRefSchema, resolveSessionRef } from "./session-ref.js"
-import type { ExportedSession, ExportedMessage } from "./transcript-export.js"
+import type { SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
+import { archivedInclusiveRegistry, sessionRefSchema, resolveSessionRef } from "../session-ref.js"
+import type { ExportedSession, ExportedMessage } from "../transcripts/transcript-export.js"
 import { claudeProjectSlug } from "./conversation-store.js"
 
 /** Target adapter native stores we know how to WRITE to. Extensible — a
@@ -256,7 +256,7 @@ export async function exportConversation(
   }
 
   const exporter = exportFn ?? (async (sid, d) => {
-    const { exportDaemonEventsSession } = await import("./transcript-export.js")
+    const { exportDaemonEventsSession } = await import("../transcripts/transcript-export.js")
     return exportDaemonEventsSession(sid, d)
   })
   const session = await exporter(desc.id, desc)

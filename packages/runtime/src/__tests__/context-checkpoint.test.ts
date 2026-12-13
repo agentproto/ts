@@ -11,14 +11,14 @@ import {
 import { extractGoal } from "../checkpoint-extract.js"
 import type { SessionDescriptor } from "../sessions.js"
 
-vi.mock("../transcript-export.js", () => ({
+vi.mock("../transcripts/transcript-export.js", () => ({
   exportDaemonEventsSession: vi.fn(),
   renderMarkdown: vi.fn((session: { messages: unknown[] }) =>
     session.messages.map((m: unknown) => JSON.stringify(m)).join("\n"),
   ),
 }))
 
-import { exportDaemonEventsSession } from "../transcript-export.js"
+import { exportDaemonEventsSession } from "../transcripts/transcript-export.js"
 
 const baseDesc = (overrides?: Partial<SessionDescriptor>): SessionDescriptor => ({
   id: "sess_test",

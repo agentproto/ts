@@ -274,7 +274,7 @@ export function registerSessionStateTools(ctx: SessionToolsContext): void {
           }
         }
       }
-      const { exportDaemonEventsSession } = await import("../transcript-export.js")
+      const { exportDaemonEventsSession } = await import("../transcripts/transcript-export.js")
       let session
       try {
         session = await exportDaemonEventsSession(desc.id, desc)

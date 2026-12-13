@@ -5,7 +5,7 @@
 {"seq":5,"ts":"2026-08-17T09:00:02.200Z","kind":"text-delta","sessionId":"sess_fixture_canonical","text":"Bien sûr, je vais commencer par inspecter le dépôt.\n"}
 {"seq":6,"ts":"2026-08-17T09:00:02.500Z","kind":"tool-call","sessionId":"sess_fixture_canonical","toolCallId":"call_fixture_01","toolName":"bash","arguments":{"command":"git status --short"}}
 {"seq":7,"ts":"2026-08-17T09:00:02.600Z","kind":"tool-call","sessionId":"sess_fixture_canonical","toolCallId":"call_fixture_01","toolName":"bash","arguments":{"command":"git status --porcelain --branch","cwd":"/repo"},"isUpdate":true}
-{"seq":8,"ts":"2026-08-17T09:00:03.000Z","kind":"tool-result","sessionId":"sess_fixture_canonical","toolCallId":"call_fixture_01","result":{"stdout":" M packages/runtime/src/transcript-writer.ts\n","stderr":"","exitCode":0},"isError":false}
+{"seq":8,"ts":"2026-08-17T09:00:03.000Z","kind":"tool-result","sessionId":"sess_fixture_canonical","toolCallId":"call_fixture_01","result":{"stdout":" M packages/runtime/src/transcripts/transcript-writer.ts\n","stderr":"","exitCode":0},"isError":false}
 {"seq":9,"ts":"2026-08-17T09:00:03.100Z","kind":"tool-call-record","sessionId":"sess_fixture_canonical","tool":"bash","command":"git status --porcelain --branch","args":{"command":"git status --porcelain --branch","cwd":"/repo"},"isError":false,"durationMs":600}
 {"seq":10,"ts":"2026-08-17T09:00:03.500Z","kind":"permission-resolved","sessionId":"sess_fixture_canonical","toolCallId":"call_fixture_01","decision":"allow","optionId":"once"}
 {"seq":11,"ts":"2026-08-17T09:00:04.000Z","kind":"tool-call","sessionId":"sess_fixture_canonical","toolCallId":"call_fixture_02","toolName":"git","arguments":{"subcommand":"commit","args":["-m","chore: tidy"],"create_pr":true}}

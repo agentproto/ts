@@ -6,7 +6,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { createEventsSurfaceServer } from "../mcp/events-surface.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 const SECRET = "s3cr3t-".repeat(6)

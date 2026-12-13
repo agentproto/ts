@@ -9,8 +9,8 @@
  */
 
 import type { SessionDescriptor, SessionEventRecord } from "../client/types.js"
-import type { ExportedSession } from "../../../runtime/src/transcript-export.js"
-import { CONVERSATION_STORES, conversationTerminalSlugFor } from "../../../runtime/src/conversation-store.js"
+import type { ExportedSession } from "../../../runtime/src/transcripts/transcript-export.js"
+import { CONVERSATION_STORES, conversationTerminalSlugFor } from "../../../runtime/src/conversations/conversation-store.js"
 
 function knownStoreKey(desc: Pick<SessionDescriptor, "adapterSlug" | "argv">): string | undefined {
   const key = desc.adapterSlug ?? conversationTerminalSlugFor({ argv: desc.argv })

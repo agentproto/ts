@@ -16,7 +16,7 @@ import {
   exportDaemonEventsSession,
   splitMessagesAtSeq,
   type ExportedMessage,
-} from "../transcript-export.js"
+} from "../transcripts/transcript-export.js"
 
 const SESSION_ID = "sess_seq_cut"
 const TS = "2026-06-01T00:00:00.000Z"

@@ -20,7 +20,7 @@ import {
   type StopProcessDeps,
 } from "../host/stop-process.js"
 import type { ProcRow } from "../host/process-stats.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 import { createRuntimeEvents } from "../events.js"
 

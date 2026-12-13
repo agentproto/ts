@@ -1,4 +1,4 @@
-import type { DesktopListOptions } from "../desktop-conversations.js"
+import type { DesktopListOptions } from "../conversations/desktop-conversations.js"
 import type { ReviewRunner } from "../review-runner.js"
 import type { SessionsRegistry } from "../sessions/types.js"
 import type { SpawnDefaultsConfig } from "../config/spawn-defaults.js"

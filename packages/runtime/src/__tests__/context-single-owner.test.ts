@@ -27,7 +27,7 @@ import {
   type AgentStreamEvent,
   type SessionsRegistry,
 } from "../sessions.js"
-import { sessionTranscriptDir } from "../transcript-writer.js"
+import { sessionTranscriptDir } from "../transcripts/transcript-writer.js"
 
 interface Harness extends AgentSessionLike {
   prompts: string[]

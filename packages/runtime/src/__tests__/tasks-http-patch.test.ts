@@ -17,7 +17,7 @@ import { createSessionEventBus } from "../session-event-bus.js"
 import { createRuntimeEvents } from "../events.js"
 import { startHttpServer } from "../http-server.js"
 import { createTaskLedger, type TaskRecord, type TaskVerifySupervisor } from "../task-ledger.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 let home: string

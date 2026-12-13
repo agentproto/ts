@@ -30,7 +30,7 @@ import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } 
 import { createSessionEventBus } from "../session-event-bus.js"
 import { SessionsRegistryAgentHost, agentStepMcpServers, withAllowlistToolSearchOff } from "../sessions-registry-agent-host.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 function freePort(): Promise<number> {

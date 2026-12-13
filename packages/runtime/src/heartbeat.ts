@@ -33,7 +33,7 @@ import matter from "gray-matter"
 import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
-import type { ConversationStore } from "./conversations.js"
+import type { ConversationStore } from "./conversations/conversations.js"
 import type { RuntimeEvents } from "./events.js"
 
 export interface HeartbeatAgent {

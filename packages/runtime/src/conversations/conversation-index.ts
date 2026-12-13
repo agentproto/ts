@@ -32,7 +32,7 @@ import { promises as fs } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve as resolvePath } from "node:path"
 import { claudeCodeProjectDir } from "./conversation-store.js"
-import { bucketDir } from "./workspace-buckets.js"
+import { bucketDir } from "../workspace-buckets.js"
 
 /** The claude-code native store: one jsonl per conversation, plus any
  *  subagent transcripts nested under `<sessionId>/subagents/agent-*.jsonl`. */

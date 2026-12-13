@@ -21,7 +21,7 @@ import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
 import { registerAgentTools } from "../agent-tools.js"
 import { createRuntimeEvents } from "../events.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 import { OTHER_ROTATION_MODEL, PAID_MODEL, ROTATION_MODEL } from "./helpers/catalog-models.js"
 

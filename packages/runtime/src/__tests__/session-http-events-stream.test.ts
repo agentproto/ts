@@ -28,7 +28,7 @@ import {
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 import type { SessionDescriptor } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 vi.mock("node:os", async importOriginal => {

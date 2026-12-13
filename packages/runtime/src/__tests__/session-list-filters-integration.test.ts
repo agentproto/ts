@@ -16,7 +16,7 @@ import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry, type PtyFactory } from "../sessions.js"
 import type { AgentSessionLike, AgentStreamEvent, SessionsRegistry } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 const fakePtyFactory: PtyFactory = () => ({

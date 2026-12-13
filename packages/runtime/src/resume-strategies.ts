@@ -37,8 +37,8 @@
 import { promises as fs } from "node:fs"
 import { dirname } from "node:path"
 
-import { CONVERSATION_STORES } from "./conversation-store.js"
-import type { ConversationStore } from "./conversation-store.js"
+import { CONVERSATION_STORES } from "./conversations/conversation-store.js"
+import type { ConversationStore } from "./conversations/conversation-store.js"
 
 /** Where on disk the resume id ends up on the session descriptor. */
 export type ResumeMetadataKey =

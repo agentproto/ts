@@ -28,7 +28,7 @@ import {
   exportAgentSession,
   type ExportAgentSessionInput,
   type ExportAgentSessionResult,
-} from "./transcript-export.js"
+} from "./transcripts/transcript-export.js"
 import type {
   AgentAdapterResolver,
   AgentAdapterLister,
@@ -116,7 +116,7 @@ import { postParentRelayMessage, relayTokenForSession } from "./parent-relay.js"
 import { SESSION_CHAT_APP_ID } from "@agentproto/apps"
 import { redactSessionMounts } from "./session-descriptor-public.js"
 import { currentTurnTaskReservation } from "./turn-task-context.js"
-import { registerDesktopConversationAskTool } from "./desktop-conversations.js"
+import { registerDesktopConversationAskTool } from "./conversations/desktop-conversations.js"
 
 /** Strip CSI/SGR ANSI escape sequences and bare carriage returns.
  *

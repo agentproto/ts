@@ -18,7 +18,7 @@
  * `agent-cli` sessions' `runAgentTurn`.
  */
 
-import { agentprotoHome, expandHomePath } from "./agentproto-home.js"
+import { agentprotoHome, expandHomePath } from "../agentproto-home.js"
 import { createHash } from "node:crypto"
 import {
   createWriteStream,
@@ -30,13 +30,13 @@ import {
 } from "node:fs"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
-import type { SessionMessageSentRecord, SessionObserver } from "./session-observer.js"
-import type { SessionMessage } from "./session-message.js"
-import type { AgentStreamEvent } from "./sessions/types.js"
-import { extractCommandArgs } from "./tool-call-record.js"
-import { detectShellPrCreate, detectShellWorkflowDispatch } from "./pr-provenance.js"
-import { pickUsageDetail, type SessionUsage } from "./accounts/usage.js"
-import type { McpAppToolCallRecord } from "./mcp/apps-host.js"
+import type { SessionMessageSentRecord, SessionObserver } from "../session-observer.js"
+import type { SessionMessage } from "../session-message.js"
+import type { AgentStreamEvent } from "../sessions/types.js"
+import { extractCommandArgs } from "../tool-call-record.js"
+import { detectShellPrCreate, detectShellWorkflowDispatch } from "../pr-provenance.js"
+import { pickUsageDetail, type SessionUsage } from "../accounts/usage.js"
+import type { McpAppToolCallRecord } from "../mcp/apps-host.js"
 
 /** Debounce window for flushing a buffered text-delta/thought fragment
  *  that hasn't hit a newline yet. Keeps a long no-newline stream from

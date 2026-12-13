@@ -38,7 +38,7 @@ import {
   type SessionDescriptor,
 } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 /** Ephemeral port — `0` lets the OS pick, no fixed port hard-coded. */

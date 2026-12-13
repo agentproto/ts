@@ -17,7 +17,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerAgentTools } from "../agent-tools.js"
 import { registerSessionTools } from "../session-tools.js"
-import { terminalLogPath } from "../terminal-transcript-writer.js"
+import { terminalLogPath } from "../transcripts/terminal-transcript-writer.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
 import {
   createSessionsRegistry,
@@ -26,7 +26,7 @@ import {
   type SessionsRegistry,
 } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 const COMMANDS = Array.from({ length: 30 }, (_, k) => ({

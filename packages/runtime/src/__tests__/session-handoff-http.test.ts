@@ -16,8 +16,8 @@ import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
-import { setDefaultSessionsBaseDir } from "../transcript-writer.js"
-import type { ConversationStore } from "../conversations.js"
+import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 function freePort(): Promise<number> {

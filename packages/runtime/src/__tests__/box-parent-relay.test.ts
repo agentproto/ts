@@ -72,7 +72,7 @@ import {
   resolveParentRelayGrant,
   type ParentRelayRegistry,
 } from "../parent-relay.js"
-import { setDefaultSessionsBaseDir } from "../transcript-writer.js"
+import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 
 const handle = {
   provider: {

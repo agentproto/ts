@@ -44,8 +44,8 @@ import {
   exportDaemonEventsSession,
   renderMarkdown,
   type ExportedMessage,
-} from "./transcript-export.js"
-import { sessionTranscriptDir } from "./transcript-writer.js"
+} from "./transcripts/transcript-export.js"
+import { sessionTranscriptDir } from "./transcripts/transcript-writer.js"
 import type { SessionDescriptor, SessionsRegistry } from "./sessions/types.js"
 
 /** In-box directory holding full prior-session transcripts — outside any

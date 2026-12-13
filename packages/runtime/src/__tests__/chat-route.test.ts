@@ -78,7 +78,7 @@ describe("transcript → UIMessageChunk mapping against CANONICAL_SESSION_RECORD
         type: "tool-output-available",
         toolCallId: "call_fixture_01",
         output: {
-          stdout: " M packages/runtime/src/transcript-writer.ts\n",
+          stdout: " M packages/runtime/src/transcripts/transcript-writer.ts\n",
           stderr: "",
           exitCode: 0,
         },
@@ -141,7 +141,7 @@ describe("transcript → UIMessageChunk mapping against CANONICAL_SESSION_RECORD
       { type: "text-end", id: T1 },
       { type: "tool-input-available", toolCallId: "call_fixture_01", toolName: "bash", input: { command: "git status --short" } },
       { type: "tool-input-available", toolCallId: "call_fixture_01", toolName: "bash", input: { command: "git status --porcelain --branch", cwd: "/repo" } },
-      { type: "tool-output-available", toolCallId: "call_fixture_01", output: { stdout: " M packages/runtime/src/transcript-writer.ts\n", stderr: "", exitCode: 0 } },
+      { type: "tool-output-available", toolCallId: "call_fixture_01", output: { stdout: " M packages/runtime/src/transcripts/transcript-writer.ts\n", stderr: "", exitCode: 0 } },
       { type: "data-tool-call-approval", data: { toolCallId: "call_fixture_01", decision: "allow", optionId: "once" } },
       { type: "tool-input-available", toolCallId: "call_fixture_02", toolName: "git", input: { subcommand: "commit", args: ["-m", "chore: tidy"], create_pr: true } },
       { type: "tool-output-available", toolCallId: "call_fixture_02", output: { output: { commit: "abc1234", prUrl: "https://github.com/agentproto/ts/pull/123" } } },

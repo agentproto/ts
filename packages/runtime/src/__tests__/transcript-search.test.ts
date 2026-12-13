@@ -26,7 +26,7 @@ import {
   searchTranscriptFile,
   TRANSCRIPT_EXCERPT_MAX_CHARS,
   TRANSCRIPT_SEARCH_MAX_RESULTS,
-} from "../transcript-search.js"
+} from "../transcripts/transcript-search.js"
 
 describe("buildTranscriptChain", () => {
   const rows: Record<string, { id: string; resumedFrom?: string; continuedFrom?: string; succeeds?: string }> = {

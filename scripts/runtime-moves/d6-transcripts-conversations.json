@@ -1,0 +1,13 @@
+{
+  "$comment": "Lot D6: the transcript and conversation cluster of packages/runtime/src moves into transcripts/ (append-only event/transcript readers and writers) and conversations/ (conversation import/export, store, index, read and runner). Regenerate from a fresh main with the script in the PR body.",
+  "package": "packages/runtime",
+  "moves": [
+    { "glob": "transcript-*.ts", "to": "transcripts/" },
+    { "from": "terminal-transcript-writer.ts", "to": "transcripts/terminal-transcript-writer.ts" },
+    { "from": "events-jsonl-reader.ts", "to": "transcripts/events-jsonl-reader.ts" },
+    { "glob": "conversation-*.ts", "to": "conversations/" },
+    { "from": "conversations.ts", "to": "conversations/conversations.ts" },
+    { "from": "desktop-conversations.ts", "to": "conversations/desktop-conversations.ts" },
+    { "from": "claude-conversation-import.ts", "to": "conversations/claude-conversation-import.ts" }
+  ]
+}

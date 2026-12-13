@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest"
 import { buildStory, classifyKind, classifyRoute } from "../session-story.js"
-import type { ExportedMessage } from "../transcript-export.js"
+import type { ExportedMessage } from "../transcripts/transcript-export.js"
 
 describe("classifyKind", () => {
   it("classifies edit/write tool calls as edit", () => {

@@ -18,7 +18,7 @@ import { createSessionsRegistry } from "../sessions.js"
 import { TunnelRegistry } from "../tunnels/registry.js"
 import { makeTunnelCredsStore } from "../tunnels/adapters.js"
 import type { RemoteController } from "../remote-controller.js"
-import type { ConversationStore } from "../conversations.js"
+import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 
 function freePort(): Promise<number> {

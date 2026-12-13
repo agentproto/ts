@@ -25,12 +25,12 @@ import { readdir, readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { isAbsolute, join, posix, win32 } from "node:path"
 import { z } from "zod"
-import type { ExportedSession } from "./transcript-export.js"
-import type { SessionsRegistry } from "./sessions/types.js"
-import type { MessageUrgency } from "./session-message.js"
-import type { MessageSendApi } from "./message-tools.js"
+import type { ExportedSession } from "../transcripts/transcript-export.js"
+import type { SessionsRegistry } from "../sessions/types.js"
+import type { MessageUrgency } from "../session-message.js"
+import type { MessageSendApi } from "../message-tools.js"
 import { claudeCodeProjectDir } from "./conversation-store.js"
-import { createWorkspaceOfCwd } from "./workspace-binding.js"
+import { createWorkspaceOfCwd } from "../workspace-binding.js"
 
 export type DesktopApp = "claude" | "codex"
 
@@ -316,7 +316,7 @@ export async function readDesktopConversation(
       `desktop_conversation_read: no ${opts.app} Desktop conversation "${opts.id}"`
     )
   const { exportClaudeCodeSession, exportCodexSession } =
-    await import("./transcript-export.js")
+    await import("../transcripts/transcript-export.js")
   let session: ExportedSession
   if (conversation.app === "claude") {
     if (!conversation.cwd)

@@ -16,7 +16,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { resolve } from "node:path"
 import { z } from "zod"
-import { BUCKETS_ROOT, listBuckets } from "./workspace-buckets.js"
+import { BUCKETS_ROOT, listBuckets } from "../workspace-buckets.js"
 import {
   locateConversationByNativePath,
   locateConversationBySessionId,

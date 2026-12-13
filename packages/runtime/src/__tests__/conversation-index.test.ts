@@ -21,7 +21,7 @@ import {
   readConversationIndex,
   resolveNativeLink,
   type ConversationIndexRecord,
-} from "../conversation-index.js"
+} from "../conversations/conversation-index.js"
 import { bucketDir, listBuckets } from "../workspace-buckets.js"
 
 const baseRecord = (overrides: Partial<ConversationIndexRecord> = {}): ConversationIndexRecord => ({

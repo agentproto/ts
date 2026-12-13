@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createTerminalTranscriptWriter, terminalLogPath } from "../terminal-transcript-writer.js"
+import { createTerminalTranscriptWriter, terminalLogPath } from "../transcripts/terminal-transcript-writer.js"
 
 describe("createTerminalTranscriptWriter", () => {
   let tmp: string
