@@ -299,6 +299,13 @@
         "preview": {
           "description": "JSON value supplied by the requester for a human-facing surface to render. Opaque to the host and NOT covered by payloadHash."
         },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^\\S+$",
+          "description": "Approvable target identifier (app:<app>/<tool>, action:<id>, <alias>/<tool>, harness:<harness>/<tool>, workflow:<id>/<step>). Display and routing metadata, NOT covered by payloadHash."
+        },
         "payloadHash": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",

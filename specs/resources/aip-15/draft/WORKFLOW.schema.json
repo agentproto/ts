@@ -27,7 +27,11 @@
       "type": "string",
       "pattern": "^\\d+\\.\\d+\\.\\d+(?:[-+][a-zA-Z0-9.-]+)?$"
     },
-    "entry": { "type": "string" },
+    "entry": {
+      "type": "string",
+      "deprecated": true,
+      "description": "Deprecated alias. A WORKFLOW.md is orchestration only; step bodies live in each tool step's TOOL.md and its AIP-30 DRIVER. Hosts accept it during the deprecation window and reconcile it with the manifest's steps."
+    },
     "inputs": {
       "description": "Defined by AIP-16 — the IO `inputs` block.",
       "$ref": "https://agentproto.sh/schemas/aip-16/IO.schema.json#/$defs/inputs"
@@ -60,6 +64,8 @@
     },
     "requires": {
       "type": "object",
+      "deprecated": true,
+      "description": "Deprecated. Env, secrets and network needs belong to the DRIVER of each tool step (AIP-30 / AIP-19). Hosts accept this block during the deprecation window and warn.",
       "additionalProperties": false,
       "properties": {
         "network": { "type": "array", "items": { "type": "string" } },
@@ -98,7 +104,8 @@
       "$ref": "https://agentproto.sh/schemas/aip-16/IO.schema.json#/$defs/outputsFiles"
     },
     "runtime": {
-      "description": "Defined by AIP-17 — the runner block.",
+      "deprecated": true,
+      "description": "Deprecated. The runner, env and network of an execution live in the DRIVER of each tool step (AIP-30 / AIP-17 / AIP-19). Hosts accept this block during the deprecation window and warn.",
       "$ref": "https://agentproto.sh/schemas/aip-17/RUNNER.schema.json#/$defs/runner"
     }
   },
