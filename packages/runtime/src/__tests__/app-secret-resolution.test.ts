@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import matter from "gray-matter"
 import { MemoryStore } from "@agentproto/auth"
-import { defineApp } from "@agentproto/app"
+import { defineApp, loadAppBundledTools } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
 import { createAppRegistry } from "../apps/registry.js"
@@ -154,6 +154,12 @@ describe("app tool secret resolution from a stored source", () => {
 
   const call = (dir: string, appSecrets: AppSecretSource) =>
     performExposedToolCall(registryFor(dir), { appId: APP_ID, id: TOOL, args: {} }, { appSecrets })
+
+  it("loads the driver's auth.state.env onto the handle", async () => {
+    const dir = await buildApp(root, { declareSecret: true })
+    const { drivers } = await loadAppBundledTools(dir)
+    expect(drivers[0]?.auth?.state?.env).toEqual([SLUG])
+  })
 
   it("hands a stored secret to the tool with no daemon env var", async () => {
     const dir = await buildApp(root, { declareSecret: true })

@@ -72,6 +72,7 @@ export function createStoreAppSecretSource(opts: {
   envFallback?: () => boolean
 } = {}): AppSecretSource {
   let store = opts.store
+  let warnedStoreError = false
   return {
     async read(appId, slug) {
       store ??= new KeychainStore()
@@ -97,8 +98,7 @@ export function createStoreAppSecretSource(opts: {
 }
 
 let defaultSource: AppSecretSource | undefined
-let warnedStoreError = false
-const warnedEnvFallback = new Set<string>()
+const warnedEnvFallback = new WeakMap<AppSecretSource, Set<string>>()
 
 export function defaultAppSecretSource(): AppSecretSource {
   defaultSource ??= createStoreAppSecretSource()
@@ -146,7 +146,6 @@ export async function resolveDeclaredSecretsForDriver(input: {
 }): Promise<Record<string, string>> {
   if (input.appId === undefined || input.requested.length === 0) return {}
   const declared = await readDeclaredAppSecrets(input.appDir)
-  if (declared.length === 0) return {}
   return resolveAppToolSecrets({
     source: input.source ?? defaultAppSecretSource(),
     appId: input.appId,
@@ -194,8 +193,10 @@ export async function resolveAppToolSecrets(input: {
   const out: Record<string, string> = {}
   const warnEnv = (slug: string) => {
     const key = `${input.appId}\u0000${slug}`
-    if (warnedEnvFallback.has(key)) return
-    warnedEnvFallback.add(key)
+    const warned = warnedEnvFallback.get(input.source) ?? new Set<string>()
+    warnedEnvFallback.set(input.source, warned)
+    if (warned.has(key)) return
+    warned.add(key)
     console.warn(
       `[app-secrets] app '${input.appId}': secret '${slug}' was read from the daemon environment; ` +
         `store it under '${APP_SECRET_STORE_PATH}' account '${input.appId}/${slug}' and declare it in requires.secrets. ` +
