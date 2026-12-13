@@ -11,6 +11,11 @@
  * the persisted queue first, otherwise a hard kill leaves it looking like a
  * prompt that never ran, and the next boot would hand a possibly-executed turn
  * to the adapter a second time.
+ *
+ * Only the WAIT is bounded; the write itself is not. On a filesystem that
+ * wedges, the caller can stay on this await, exactly as the registry's own
+ * persist path already can. The alternative, starting the turn without the
+ * flush, would silently drop the guarantee above.
  */
 export interface PersistFlush {
   /** True while a persist round is writing. */
@@ -20,7 +25,8 @@ export interface PersistFlush {
 }
 
 export async function persistBeforeTurn(flush: PersistFlush): Promise<void> {
-  // Bounded: a write wedged on a stuck filesystem must not hold the turn forever.
+  // Bound the wait (not the write, see above) so a running round cannot hold
+  // the turn indefinitely.
   const deadline = Date.now() + 2_000
   while (flush.isPersisting() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 2))
   await flush.persist()
