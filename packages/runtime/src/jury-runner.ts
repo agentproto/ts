@@ -32,7 +32,7 @@ import {
   type JuryReport,
   type JuryRequest,
 } from "@agentproto/jury"
-import { JuryConfigError, resolveJuryRequest, type JuriesFile } from "./jury-config.js"
+import { JuryConfigError, resolveJuryRequest, type JuriesFile } from "./config/jury-config.js"
 import type { JurorHost } from "./jury-juror-host.js"
 
 export const defaultJuryStateDir = (): string => join(agentprotoHome(), "juries")

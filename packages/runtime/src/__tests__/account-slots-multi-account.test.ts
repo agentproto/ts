@@ -27,8 +27,8 @@ import {
   type AccountSlots,
 } from "../accounts/slots.js"
 import { createAccountHealthStore, type AccountHealthStore } from "../accounts/health.js"
-import { validateConfig, validateConfigKeyValue } from "../config-schema.js"
-import type { AgentprotoConfig } from "../config.js"
+import { validateConfig, validateConfigKeyValue } from "../config/config-schema.js"
+import type { AgentprotoConfig } from "../config/config.js"
 
 const T0 = Date.parse("2026-11-15T10:00:00Z")
 const H = 3_600_000

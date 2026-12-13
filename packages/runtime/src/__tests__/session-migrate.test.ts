@@ -15,7 +15,7 @@ import {
 import type { SandboxDeliveryRecord } from "../sandbox/delivery.js"
 import type { SessionDescriptor } from "../sessions.js"
 import { resolveTurnRetryPolicy } from "../turn-retry-policy.js"
-import type { WorkspacesConfig } from "../workspaces-config.js"
+import type { WorkspacesConfig } from "../config/workspaces-config.js"
 
 vi.mock("../session-spawn.js", async importOriginal => {
   const mod = await importOriginal<typeof import("../session-spawn.js")>()

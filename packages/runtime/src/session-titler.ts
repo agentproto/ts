@@ -25,7 +25,7 @@
 
 import { createReadStream } from "node:fs"
 import { createInterface } from "node:readline"
-import { loadConfig } from "./config.js"
+import { loadConfig } from "./config/config.js"
 import { sessionEventsPath } from "./transcript-writer.js"
 import { DEFAULT_TITLER_MODEL } from "./config-constants/session-titler.js"
 

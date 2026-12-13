@@ -28,7 +28,7 @@ import "./sentinel-platform.js"
 import { buildLabeledStatsReport, createProcessTableSource } from "./host/process-stats.js"
 import { handleReapOrphansRequest } from "./host/orphan-reap-http.js"
 import { handleStopProcessRequest } from "./host/stop-process-http.js"
-import { loadConfig } from "./config.js"
+import { loadConfig } from "./config/config.js"
 import { exposedToolGrantsFor, resolveExposedToolsMode } from "./exposed-tools-policy.js"
 import { getHostLoadService } from "./host/load.js"
 import { defaultBrowserAdapterIds } from "./browser/adapters.js"
@@ -118,7 +118,7 @@ import {
 import { DELIVERY_LEDGER_FILE, appendLedgerLine } from "@agentproto/delivery/ledger-writer"
 import { type LedgerLine, type LedgerOutcome, type Level, shadowDeliveryGrant } from "@agentproto/delivery"
 import { sendMessageWithDeadRecipientRoute } from "./message-dead-route.js"
-import { resolveMessagingDefaults, type ResolvedMessagingDefaults } from "./messaging-defaults.js"
+import { resolveMessagingDefaults, type ResolvedMessagingDefaults } from "./config/messaging-defaults.js"
 import { buildMessagingPermissionContext } from "./messaging-context.js"
 import { deriveEffectiveGrants, resolveOperatorDelegates } from "./effective-grants.js"
 import { delegationReport, type DelegationGateMode, DEFAULT_DELEGATION_GATE_MODE } from "./delegation-gate.js"
@@ -278,9 +278,9 @@ import {
   findWorkspace,
   findWorkspaceByPath,
   getActiveWorkspace,
-} from "./workspaces-config.js"
-import { configGet, configSet, type ConfigToolsDeps } from "./config-tools.js"
-import type { ConfigKeySection } from "./config-schema.js"
+} from "./config/workspaces-config.js"
+import { configGet, configSet, type ConfigToolsDeps } from "./config/config-tools.js"
+import type { ConfigKeySection } from "./config/config-schema.js"
 import { discoverMcps } from "./mcp/discovery.js"
 import type { McpProxyRegistry } from "./mcp/proxy.js"
 import { computeCapabilitiesInventory } from "./capabilities-inventory.js"
@@ -366,8 +366,8 @@ import type {
   AdapterAuthDescriptor,
   ResolvedAuthSpec,
   SpawnDefaultsConfig,
-} from "./spawn-defaults.js"
-import type { ContextProfile, Posture } from "./session-config.js"
+} from "./config/spawn-defaults.js"
+import type { ContextProfile, Posture } from "./config/session-config.js"
 import type { ResolvedSessionSkill } from "./skill-imports.js"
 import {
   HANDOFF_DRY_RUN_NOTE,
@@ -451,7 +451,7 @@ import { SESSION_TOKEN_HEADER, verifySessionToken } from "./session-credentials.
 import {
   SESSION_TOKEN_ADAPTERS,
   type SessionTokenMode,
-} from "./identity-defaults.js"
+} from "./config/identity-defaults.js"
 import {
   addIdentityTotals,
   emptyIdentityCounters,

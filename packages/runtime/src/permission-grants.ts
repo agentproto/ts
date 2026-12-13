@@ -17,7 +17,7 @@
  * `config_set` cannot write it.
  */
 
-import type { SpawnDefaultsConfig } from "./spawn-defaults.js"
+import type { SpawnDefaultsConfig } from "./config/spawn-defaults.js"
 
 /** Label of the session `agentproto host guard` spawns to escalate. */
 export const HOST_GUARD_ESCALATION_LABEL = "host-guard-escalation"

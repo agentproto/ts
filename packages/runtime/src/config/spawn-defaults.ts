@@ -22,26 +22,26 @@
  *     store — never read from the ambient shell env.
  */
 
-import type { SpawnBrowserMode } from "./browser/mount.js"
+import type { SpawnBrowserMode } from "../browser/mount.js"
 import type { Grant } from "@agentproto/policy"
-import type { DelegationGateMode } from "./delegation-gate.js"
-import type { ProfileGateMode } from "./accounts/profile-gate.js"
-import type { StdioMountGateMode } from "./stdio-mount-gate.js"
-import type { CommandProbeSpec } from "./sandbox/preflight.js"
+import type { DelegationGateMode } from "../delegation-gate.js"
+import type { ProfileGateMode } from "../accounts/profile-gate.js"
+import type { StdioMountGateMode } from "../stdio-mount-gate.js"
+import type { CommandProbeSpec } from "../sandbox/preflight.js"
 import { getModelProvider } from "@agentproto/model-catalog/llm"
 import type { CatalogProvider } from "@agentproto/model-catalog"
 import { resolveCustomRoute } from "@agentproto/model-catalog/route-identity"
 import { findAnthropicGatewayPreset } from "@agentproto/provider-presets"
 import { reauthCommand, type ReauthHint } from "@agentproto/auth"
-import { providerEnvVar } from "./accounts/providers-store.js"
+import { providerEnvVar } from "../accounts/providers-store.js"
 import {
   layerContextSettings,
   type ContextContinuityPolicy,
   type ContextSettings,
-} from "./context-continuity.js"
-import type { DeferredToolsConfig } from "./deferred-tools.js"
-import type { SandboxCheckpointConfig } from "./sandbox/delivery.js"
-import type { BoxLoginDecl } from "./accounts/box-login-bridge.js"
+} from "../context-continuity.js"
+import type { DeferredToolsConfig } from "../deferred-tools.js"
+import type { SandboxCheckpointConfig } from "../sandbox/delivery.js"
+import type { BoxLoginDecl } from "../accounts/box-login-bridge.js"
 
 /**
  * `defaults.mcp` block — daemon-wide MCP gateway policy, distinct from the

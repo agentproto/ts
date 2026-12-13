@@ -83,10 +83,10 @@ const wsConfigState = vi.hoisted(() => ({
         remote: { url: "https://github.com/acme/agentproto.git" },
       },
     ],
-  } as unknown as import("../workspaces-config.js").WorkspacesConfig,
+  } as unknown as import("../config/workspaces-config.js").WorkspacesConfig,
 }))
-vi.mock("../workspaces-config.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../workspaces-config.js")>()
+vi.mock("../config/workspaces-config.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../config/workspaces-config.js")>()
   return { ...actual, loadWorkspacesConfig: vi.fn(async () => wsConfigState.value) }
 })
 

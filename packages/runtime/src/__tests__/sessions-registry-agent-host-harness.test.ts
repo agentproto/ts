@@ -18,7 +18,7 @@ import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } 
 import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
 import { SessionsRegistryAgentHost } from "../sessions-registry-agent-host.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { AdapterAuthDescriptor } from "../spawn-defaults.js"
+import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 
 function fakeAgentSession(): AgentSessionLike {
   return {

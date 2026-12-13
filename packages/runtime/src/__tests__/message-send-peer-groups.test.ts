@@ -23,7 +23,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerMessageTools } from "../message-tools.js"
 import { samePeerGroup } from "../session-message.js"
-import { findConfigKey, validateConfigKeyType } from "../config-schema.js"
+import { findConfigKey, validateConfigKeyType } from "../config/config-schema.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
 import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions.js"
 

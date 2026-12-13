@@ -35,7 +35,7 @@ import type {
   SessionsRegistry,
 } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { AdapterAuthDescriptor, DeclaredAdapterOption, SpawnDefaultsConfig } from "../spawn-defaults.js"
+import type { AdapterAuthDescriptor, DeclaredAdapterOption, SpawnDefaultsConfig } from "../config/spawn-defaults.js"
 
 let acpCounter = 0
 function fakeAgentSession(prefix: string): AgentSessionLike {

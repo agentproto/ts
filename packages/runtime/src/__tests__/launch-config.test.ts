@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest"
-import { buildRouteAwareLaunchConfig } from "../launch-config.js"
-import type { ResolvedAuthSpec } from "../spawn-defaults.js"
+import { buildRouteAwareLaunchConfig } from "../config/launch-config.js"
+import type { ResolvedAuthSpec } from "../config/spawn-defaults.js"
 
 describe("buildRouteAwareLaunchConfig", () => {
   const baseAuthSpec = (baseUrl: string): ResolvedAuthSpec =>

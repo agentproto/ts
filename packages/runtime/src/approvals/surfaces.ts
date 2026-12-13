@@ -1,8 +1,8 @@
 import { createRequire } from "node:module"
 import { pathToFileURL } from "node:url"
 
-import type { ApprovalsConfig } from "../config.js"
-import { approvalDecisionAdaptersSchema } from "../config-schema.js"
+import type { ApprovalsConfig } from "../config/config.js"
+import { approvalDecisionAdaptersSchema } from "../config/config-schema.js"
 import type { AdapterDecisionSurface } from "./http.js"
 import {
   createApprovalRegistry,

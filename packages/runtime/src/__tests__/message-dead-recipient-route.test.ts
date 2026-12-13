@@ -20,7 +20,7 @@ import { registerMessageTools } from "../message-tools.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
-import { DEFAULT_MESSAGING_DEFAULTS } from "../messaging-defaults.js"
+import { DEFAULT_MESSAGING_DEFAULTS } from "../config/messaging-defaults.js"
 import type { ConversationStore } from "../conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 

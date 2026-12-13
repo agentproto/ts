@@ -13,7 +13,7 @@
  */
 
 import type { SessionCompletedEvent, SessionEvent } from "../session-event-bus.js"
-import { loadConfig } from "../config.js"
+import { loadConfig } from "../config/config.js"
 import type { WorkspaceBrains } from "../memory/workspace-brains.js"
 import type { ReactionBinding, ReactionTargetOutcome } from "./reaction-runner.js"
 

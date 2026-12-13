@@ -40,7 +40,7 @@ import { canonicalLegacyModeId, inferLegacyModeKind } from "@agentproto/harness"
 // facet below — takes no value dependency and cannot introduce a cycle.
 import type { CostBudget } from "@agentproto/auth"
 import type { AcpMcpServer } from "@agentproto/acp"
-import type { ContextContinuityPolicy } from "./context-continuity.js"
+import type { ContextContinuityPolicy } from "../context-continuity.js"
 
 /**
  * Reasoning / compute budget label.

@@ -42,7 +42,7 @@ import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.
 import { createSessionsRegistry } from "../sessions.js"
 import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { AdapterAuthDescriptor } from "../spawn-defaults.js"
+import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 
 // The three base products + their `-pro` variants. No prices pinned here —
 // OpenRouter's live numbers for this series have drifted (and broken a

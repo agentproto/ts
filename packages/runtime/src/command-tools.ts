@@ -89,7 +89,7 @@ import { stampPrProvenance } from "./pr-provenance-stamp.js"
 import { checkPrOpenScope, openPrForSession, resolvePrOpenWorkspace } from "./pr-open.js"
 import type { GhRunner } from "./pr-provenance-stamp.js"
 import { loadFooterSkipRepos } from "./pr-provenance-skip.js"
-import { loadWorkspacesConfig, type WorkspacesConfig } from "./workspaces-config.js"
+import { loadWorkspacesConfig, type WorkspacesConfig } from "./config/workspaces-config.js"
 import { type AppBoundary, boundaryToSandboxZones, resolveBoundaryPath } from "./app-boundary.js"
 import type { ToolCallRecord } from "./tool-call-record.js"
 import {

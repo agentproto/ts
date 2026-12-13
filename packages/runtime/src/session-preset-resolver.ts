@@ -21,7 +21,7 @@ import type {
   EffortLevel,
   Posture,
   RouteSpec,
-} from "./session-config.js"
+} from "./config/session-config.js"
 import type { SpawnBrowserMode } from "./browser/mount.js"
 import type { TurnRetryInput } from "./turn-retry-policy.js"
 import type { UserPreset } from "./user-presets.js"

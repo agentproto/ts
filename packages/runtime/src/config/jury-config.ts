@@ -11,7 +11,7 @@
  * pure core, which refuses an unresolved name.
  */
 
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"

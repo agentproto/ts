@@ -11,7 +11,7 @@ import {
   HOST_STOP_PROCESS_RULE,
   permissionAllowFor,
 } from "../permission-grants.js"
-import { agentprotoConfigSchema } from "../config-schema.js"
+import { agentprotoConfigSchema } from "../config/config-schema.js"
 
 describe("permissionAllowFor", () => {
   const local = { adapter: "claude-code", label: "host-guard-escalation" }

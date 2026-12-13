@@ -55,7 +55,7 @@ import {
   type AccountSlotTarget,
   type AccountSlots,
 } from "@agentproto/accounts"
-import { loadConfig, saveConfig, type AgentprotoConfig } from "../config.js"
+import { loadConfig, saveConfig, type AgentprotoConfig } from "../config/config.js"
 import { profileAllowsModelId } from "./profile-model-allowlist.js"
 import { createAccountHealthStore, type AccountHealthStore } from "./health.js"
 

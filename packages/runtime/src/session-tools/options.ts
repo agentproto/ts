@@ -1,7 +1,7 @@
 import type { DesktopListOptions } from "../desktop-conversations.js"
 import type { ReviewRunner } from "../review-runner.js"
 import type { SessionsRegistry } from "../sessions/types.js"
-import type { SpawnDefaultsConfig } from "../spawn-defaults.js"
+import type { SpawnDefaultsConfig } from "../config/spawn-defaults.js"
 import { type SessionScreencastReader } from "../browser/session-screencast.js"
 import type { RegisterAgentToolsOptions } from "../agent-tools.js"
 import type { CronScheduler } from "../cron-scheduler.js"

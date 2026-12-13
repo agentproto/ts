@@ -17,7 +17,7 @@
 import type { JurorCall, JurorPort, JurorReply, JurorSpec } from "@agentproto/jury"
 import type { PresetSpawnFields } from "./session-host-shared.js"
 import type { AuthProfile } from "@agentproto/auth"
-import type { JuriesFile } from "./jury-config.js"
+import type { JuriesFile } from "./config/jury-config.js"
 import {
   createSeatHost,
   type SeatHost,

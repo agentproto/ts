@@ -20,7 +20,7 @@
  * future fields go on top, never break v1 readers.
  */
 
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { promises as fs, readFileSync, realpathSync } from "node:fs"
 import { dirname, isAbsolute, resolve } from "node:path"
 import type { CloudRemotePort } from "@agentproto/cloud-agent"

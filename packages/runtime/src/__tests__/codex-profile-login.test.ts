@@ -9,7 +9,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { AuthProfile } from "@agentproto/auth"
 import { resolveCodexProfileLogin } from "../accounts/codex-profile-login.js"
-import { SubscriptionSourceError } from "../spawn-defaults.js"
+import { SubscriptionSourceError } from "../config/spawn-defaults.js"
 
 let root: string
 beforeEach(() => {

@@ -16,8 +16,8 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
-import { loadConfig, saveConfig, type AgentprotoConfig } from "../config.js"
-import type { ConfigToolsDeps } from "../config-tools.js"
+import { loadConfig, saveConfig, type AgentprotoConfig } from "../config/config.js"
+import type { ConfigToolsDeps } from "../config/config-tools.js"
 import type { ConversationStore } from "../conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 

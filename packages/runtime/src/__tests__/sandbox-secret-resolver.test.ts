@@ -15,7 +15,7 @@ import {
   buildSandboxSecretResolver,
 } from "../sandbox/secret-resolver.js"
 import { withSandboxAuthAutoPassthrough } from "../session-spawn.js"
-import type { ResolvedAuthSpec } from "../spawn-defaults.js"
+import type { ResolvedAuthSpec } from "../config/spawn-defaults.js"
 import { sandboxSpecWithReuseSchema } from "../sandbox/spec-schema.js"
 
 const KEYCHAIN_VALUE = "ghp_fake_keychain_value_0001"

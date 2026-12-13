@@ -25,7 +25,7 @@ import { createTurnRetryController, type TurnRetryController } from "../turn-ret
 import { createAccountHealthStore, type AccountHealthStore } from "../accounts/health.js"
 import { createModelCooldowns } from "../model-cooldowns.js"
 import { cdContractLine } from "../agents-md.js"
-import type { AdapterAuthDescriptor } from "../spawn-defaults.js"
+import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 import type { UserPreset } from "../user-presets.js"
 
 const T0 = Date.parse("2026-11-15T10:00:00Z")

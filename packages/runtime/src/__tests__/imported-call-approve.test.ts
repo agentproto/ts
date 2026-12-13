@@ -16,7 +16,7 @@ import { McpProxyRegistry } from "../mcp/proxy.js"
 import { createImportedCallGuard } from "../imported-call-gate.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
-import { HooksConfigError, parseHooksConfig } from "../hooks-config.js"
+import { HooksConfigError, parseHooksConfig } from "../config/hooks-config.js"
 
 const EVIDENCE = { ipAddress: "127.0.0.1", userAgent: "test" }
 

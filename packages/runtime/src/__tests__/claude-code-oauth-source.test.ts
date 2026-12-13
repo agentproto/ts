@@ -20,7 +20,7 @@ import {
   resolveClaudeCodeOauthToken,
   verifyLocalLoginPresent,
 } from "../accounts/claude-code-oauth-source.js"
-import { SubscriptionSourceError } from "../spawn-defaults.js"
+import { SubscriptionSourceError } from "../config/spawn-defaults.js"
 
 describe("resolveClaudeCodeOauthToken", () => {
   beforeEach(() => {

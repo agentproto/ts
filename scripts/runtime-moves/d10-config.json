@@ -1,0 +1,19 @@
+{
+  "$comment": "Lot D10: the operator configuration cluster of packages/runtime/src (config.json loading, schema and tools, per-domain config readers, spawn and routing defaults, the llm-endpoint feature flag default) moves into config/. Regenerate from a fresh main with the script in the PR body.",
+  "package": "packages/runtime",
+  "moves": [
+    { "from": "config.ts", "to": "config/config.ts" },
+    { "from": "config-schema.ts", "to": "config/config-schema.ts" },
+    { "from": "config-tools.ts", "to": "config/config-tools.ts" },
+    { "from": "app-config.ts", "to": "config/app-config.ts" },
+    { "from": "codex-config.ts", "to": "config/codex-config.ts" },
+    { "from": "hooks-config.ts", "to": "config/hooks-config.ts" },
+    { "from": "jury-config.ts", "to": "config/jury-config.ts" },
+    { "from": "launch-config.ts", "to": "config/launch-config.ts" },
+    { "from": "routes-config.ts", "to": "config/routes-config.ts" },
+    { "from": "session-config.ts", "to": "config/session-config.ts" },
+    { "from": "workspaces-config.ts", "to": "config/workspaces-config.ts" },
+    { "glob": "*-defaults.ts", "to": "config/" },
+    { "from": "llm-endpoint-feature-flag.ts", "to": "config/llm-endpoint-feature-flag.ts" }
+  ]
+}

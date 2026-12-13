@@ -63,7 +63,7 @@ import { promises as fsp } from "node:fs"
 
 import { join, resolve } from "node:path"
 
-import { loadWorkspacesConfigSync } from "./workspaces-config.js"
+import { loadWorkspacesConfigSync } from "./config/workspaces-config.js"
 
 /** The bucket every record lands in when its slug doesn't resolve —
  *  absent, empty, or naming a workspace that isn't registered.

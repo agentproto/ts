@@ -34,9 +34,9 @@ import { loadImportedMcps as loadImportedMcpsReal, secretRefKeys, type ImportedM
 import { discoverMcps as discoverMcpsReal, type DiscoveredMcp } from "./mcp/discovery.js"
 import { shouldInjectDaemonSelfMount, slugifyMcpImportName } from "./session-spawn.js"
 import { sameNativeUpstream } from "./mcp/import-resolve.js"
-import { loadConfig as loadConfigReal, type AgentprotoConfig } from "./config.js"
+import { loadConfig as loadConfigReal, type AgentprotoConfig } from "./config/config.js"
 import { loadBundles as loadBundlesReal, type BundlesFile } from "./bundles.js"
-import { harnessDefaultsMap, resolveBundleDefaults } from "./spawn-defaults.js"
+import { harnessDefaultsMap, resolveBundleDefaults } from "./config/spawn-defaults.js"
 
 /** How a harness reaches one imported MCP by default:
  *  - `native`   — a default bundle mounts it as a native mcpServers entry;

@@ -18,13 +18,13 @@ vi.mock("../accounts/providers-store.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../accounts/providers-store.js")>()
   return { ...actual, getProviderKey: vi.fn(async (p: string) => providerKeys.value[p]) }
 })
-vi.mock("../config.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../config.js")>()
+vi.mock("../config/config.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../config/config.js")>()
   return { ...actual, loadConfig: vi.fn(async () => config.value) }
 })
 
 import { isAgentCliAuthConfigured } from "../accounts/auth-probe.js"
-import type { AdapterAuthDescriptor } from "../spawn-defaults.js"
+import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 
 // The claude-code auth descriptor the runtime projects from the manifest —
 // same shape as spawn-defaults.test.ts's CLAUDE_CODE_DESCRIPTOR.

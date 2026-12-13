@@ -15,10 +15,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { FilesMemoryStore, type MemoryDocument } from "@agentproto/memory"
 
 const wsConfigState = vi.hoisted(() => ({
-  value: { version: 1, workspaces: [] } as import("../workspaces-config.js").WorkspacesConfig,
+  value: { version: 1, workspaces: [] } as import("../config/workspaces-config.js").WorkspacesConfig,
 }))
-vi.mock("../workspaces-config.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../workspaces-config.js")>()
+vi.mock("../config/workspaces-config.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../config/workspaces-config.js")>()
   return { ...actual, loadWorkspacesConfig: vi.fn(async () => wsConfigState.value) }
 })
 

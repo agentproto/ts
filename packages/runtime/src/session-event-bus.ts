@@ -13,7 +13,7 @@ import type { AgentPromptAnswers, AgentPromptField } from "@agentproto/acp"
 
 import type { ActivityRecord } from "./activity-projection.js"
 import type { AppEventUrgency } from "@agentproto/app"
-import type { SessionConfig } from "./session-config.js"
+import type { SessionConfig } from "./config/session-config.js"
 import type { TaskStatus } from "./task-ledger.js"
 import type { SessionEndReason } from "./session-end-reason.js"
 

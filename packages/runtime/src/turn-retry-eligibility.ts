@@ -11,7 +11,7 @@ import { getModelProvider } from "@agentproto/model-catalog/llm"
 import { checkModelAdapterEligibility, checkModelWalletEligibility } from "./catalog-models.js"
 import { profileServicesModel } from "./harness-preset-store.js"
 import type { CatalogModelsLister } from "./http-adapter-types.js"
-import { modelIdPrefixProvider } from "./spawn-defaults.js"
+import { modelIdPrefixProvider } from "./config/spawn-defaults.js"
 import type { RotationTargetCheck } from "./turn-retry.js"
 
 export function createRotationTargetCheck(deps: {

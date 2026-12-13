@@ -37,8 +37,8 @@ import type {
   AccessProfileAuthResult,
   resolveAccessProfileAuth,
 } from "../session-spawn.js"
-import type { RouteSpec } from "../session-config.js"
-import type { AdapterAuthDescriptor } from "../spawn-defaults.js"
+import type { RouteSpec } from "../config/session-config.js"
+import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 import {
   PARENT_RELAY_TOKEN_HEADER,
   resolveParentRelayGrant,

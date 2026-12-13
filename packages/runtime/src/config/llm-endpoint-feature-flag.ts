@@ -12,10 +12,10 @@
  * fills in the gap when the operator left the flag unset.
  */
 
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { listLlmEndpointLinks } from "./llm-endpoint-links-store.js"
+import { listLlmEndpointLinks } from "../llm-endpoint-links-store.js"
 import { loadOperatorRoutes } from "./routes-config.js"
 
 /**

@@ -27,7 +27,7 @@ import {
   sanitizeSlug,
   saveWorkspacesConfig,
   DEFAULT_CONFIG_PATH,
-} from "./workspaces-config.js"
+} from "./config/workspaces-config.js"
 
 export function appWorkspaceSlug(appId: string): string {
   return sanitizeSlug(`app-${appId.replace(/^@/, "").replace(/\//g, "-")}`)

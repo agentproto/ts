@@ -20,7 +20,7 @@ import { createGateway } from "../index.js"
 import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
-import type { AdapterAuthDescriptor } from "../spawn-defaults.js"
+import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

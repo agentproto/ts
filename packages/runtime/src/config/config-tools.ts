@@ -55,14 +55,14 @@ import {
   parseWorktreeIsolationMode,
   parseSharedCheckoutPolicy,
   loadSharedCheckoutPolicy,
-} from "./worktree-isolation.js"
-import { WORKTREE_ISOLATION_ENV, WORKTREE_SHARED_CHECKOUT_ENV } from "./config-constants/worktree-isolation.js"
-import { loadSpawnAttach, parseSpawnAttachMode } from "./spawn-attach.js"
-import { SPAWN_ATTACH_ENV } from "./config-constants/spawn-attach.js"
-import { loadSpawnDedupe, parseSpawnDedupeMode } from "./spawn-dedupe.js"
-import { SPAWN_DEDUPE_ENV } from "./config-constants/spawn-dedupe.js"
-import { resolveAttentionDelaySec } from "./session-presence.js"
-import { ATTENTION_DELAY_ENV } from "./session-status.js"
+} from "../worktree-isolation.js"
+import { WORKTREE_ISOLATION_ENV, WORKTREE_SHARED_CHECKOUT_ENV } from "../config-constants/worktree-isolation.js"
+import { loadSpawnAttach, parseSpawnAttachMode } from "../spawn-attach.js"
+import { SPAWN_ATTACH_ENV } from "../config-constants/spawn-attach.js"
+import { loadSpawnDedupe, parseSpawnDedupeMode } from "../spawn-dedupe.js"
+import { SPAWN_DEDUPE_ENV } from "../config-constants/spawn-dedupe.js"
+import { resolveAttentionDelaySec } from "../session-presence.js"
+import { ATTENTION_DELAY_ENV } from "../session-status.js"
 import {
   parseBool,
   parseCellSize,
@@ -72,12 +72,12 @@ import {
   TERMINAL_GRAPHICS_ENV,
   TERMINAL_NAME_ENV,
   TERMINAL_QUERIES_ENV,
-} from "./terminal-query-responder.js"
-import { loadProvenanceWrapGh, parseWrapGh } from "./gh-provenance-shim.js"
-import { PROVENANCE_WRAP_GH_ENV } from "./config-constants/gh-provenance.js"
-import { loadAgentsMdInlineMaxKb } from "./agents-md.js"
-import type { RuntimeEvents } from "./events.js"
-import { unknownModelRoleIds } from "./model-roles.js"
+} from "../terminal-query-responder.js"
+import { loadProvenanceWrapGh, parseWrapGh } from "../gh-provenance-shim.js"
+import { PROVENANCE_WRAP_GH_ENV } from "../config-constants/gh-provenance.js"
+import { loadAgentsMdInlineMaxKb } from "../agents-md.js"
+import type { RuntimeEvents } from "../events.js"
+import { unknownModelRoleIds } from "../model-roles.js"
 
 /** Boot-computed values for the four `daemon.*` restart-class knobs whose
  *  actual env>config>default resolution happens CLI-side (`serve.ts`'s

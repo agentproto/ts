@@ -29,7 +29,7 @@ import { createRuntimeEvents } from "../events.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionDescriptor, type SessionsRegistry } from "../sessions.js"
 import type { ConversationStore } from "../conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
-import { DEFAULT_MESSAGING_DEFAULTS, type ResolvedMessagingDefaults } from "../messaging-defaults.js"
+import { DEFAULT_MESSAGING_DEFAULTS, type ResolvedMessagingDefaults } from "../config/messaging-defaults.js"
 import { decide } from "../permissions.js"
 import {
   clearParentRelayGrants,

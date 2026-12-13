@@ -18,7 +18,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 
 import { createGateway, type GatewayHandle } from "../index.js"
-import * as configModule from "../config.js"
+import * as configModule from "../config/config.js"
 import {
   IMPORTED_MCPS_PATH,
   saveImportedMcps,

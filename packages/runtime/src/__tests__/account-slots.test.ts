@@ -26,7 +26,7 @@ import {
   sessionsToMoveOnSwap,
 } from "../accounts/slots.js"
 import { runAccountSlotSwap } from "../accounts/slot-tools.js"
-import { findConfigKey, findUnclassifiedConfigPaths, validateConfig, validateConfigKeyValue } from "../config-schema.js"
+import { findConfigKey, findUnclassifiedConfigPaths, validateConfig, validateConfigKeyValue } from "../config/config-schema.js"
 import { resolveEnvProfiles } from "../sandbox/exec-env-profiles.js"
 import { addHarnessPreset, getHarnessPreset, HarnessPresetValidationError } from "../harness-preset-store.js"
 import { registerLlmEndpointTools } from "../llm-endpoint-tools.js"

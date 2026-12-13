@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest"
 import { agentStartInputSchema } from "../agent-start-schema.js"
-import { agentprotoConfigSchema, findConfigKey } from "../config-schema.js"
+import { agentprotoConfigSchema, findConfigKey } from "../config/config-schema.js"
 
 const parseSpawn = (sandboxCheckpoint: unknown) =>
   agentStartInputSchema.safeParse({ adapter: "claude-code", prompt: "hi", sandboxCheckpoint })

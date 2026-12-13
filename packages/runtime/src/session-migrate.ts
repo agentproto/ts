@@ -41,7 +41,7 @@ import {
 } from "./sandbox/workspace-remote.js"
 import type { ContextCheckpoint } from "./context-checkpoint.js"
 import type { CheckpointSources } from "./checkpoint-extract.js"
-import { loadConfig } from "./config.js"
+import { loadConfig } from "./config/config.js"
 import { continueAgentSessionFresh } from "./session-continue-fresh.js"
 import {
   handOverOrchestratorScopes,
@@ -51,7 +51,7 @@ import {
 import type { SpawnAgentSessionDeps } from "./session-spawn.js"
 import type { SessionDescriptor } from "./sessions/types.js"
 import { sessionTranscriptDir } from "./transcript-writer.js"
-import { findWorkspace, loadWorkspacesConfig, type WorkspaceRemote, type WorkspacesConfig } from "./workspaces-config.js"
+import { findWorkspace, loadWorkspacesConfig, type WorkspaceRemote, type WorkspacesConfig } from "./config/workspaces-config.js"
 
 export type SessionMigrateErrorCode =
   /** The session did not run in a sandbox box. */

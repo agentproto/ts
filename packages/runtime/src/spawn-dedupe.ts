@@ -64,8 +64,8 @@
  */
 
 import { createHash } from "node:crypto"
-import { loadConfig } from "./config.js"
-import type { SpawnDedupeMode } from "./config.js"
+import { loadConfig } from "./config/config.js"
+import type { SpawnDedupeMode } from "./config/config.js"
 import { SPAWN_DEDUPE_ENV, DEFAULT_SPAWN_DEDUPE } from "./config-constants/spawn-dedupe.js"
 
 export type { SpawnDedupeMode }

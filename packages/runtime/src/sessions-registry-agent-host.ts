@@ -30,11 +30,11 @@ import { exportAgentSession } from "./transcript-export.js"
 import type { PlacementInput } from "./placement-ladder.js"
 import { resolveTurnRetryPolicy, turnRetryInputSchema, type TurnRetryInput } from "./turn-retry-policy.js"
 import type { RoutinePolicy } from "@agentproto/run"
-import { AuthResolutionError, normalizeSkillsOption, resolveAuthSpec, resolveSpawnDefaults } from "./spawn-defaults.js"
-import { loadConfig } from "./config.js"
+import { AuthResolutionError, normalizeSkillsOption, resolveAuthSpec, resolveSpawnDefaults } from "./config/spawn-defaults.js"
+import { loadConfig } from "./config/config.js"
 import { getProviderKey } from "./accounts/providers-store.js"
 import { loadImportedSkills, resolveSessionSkills, type ImportedSkillsConfig, type ResolvedSessionSkill } from "./skill-imports.js"
-import type { EffortLevel } from "./session-config.js"
+import type { EffortLevel } from "./config/session-config.js"
 import {
   APP_BOUNDARY_UNENFORCEABLE,
   assessBoundaryEnforcement,

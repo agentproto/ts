@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { ApprovalsConfig } from "../config.js"
+import type { ApprovalsConfig } from "../config/config.js"
 import type { GatewayHandle } from "../index.js"
 
 let home: string

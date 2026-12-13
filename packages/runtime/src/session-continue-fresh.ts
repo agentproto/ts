@@ -220,7 +220,7 @@ export function pickAgentBindingMeta(
 
 function formatPostureForSpawn(
   desc: SessionDescriptor,
-): import("./session-config.js").Posture | undefined {
+): import("./config/session-config.js").Posture | undefined {
   return desc.posture
 }
 

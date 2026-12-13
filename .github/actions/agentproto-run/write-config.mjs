@@ -8,7 +8,7 @@
  * shell env — see below), both read by the runtime for a spawn of this adapter:
  *
  *  1. `defaults.adapters.<slug>.auth` — the billing-auth material. The runtime's
- *     auth resolver (`packages/runtime/src/spawn-defaults.ts` →
+ *     auth resolver (`packages/runtime/src/config/spawn-defaults.ts` →
  *     `resolveSpawnDefaults` / `resolveAuthSpec`) reads it; an exported
  *     CLAUDE_CODE_OAUTH_TOKEN in the calling workflow would be silently
  *     ignored, and `authEnforce: "always"` on claude-code fails the spawn fast

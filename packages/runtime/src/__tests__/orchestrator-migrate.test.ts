@@ -32,7 +32,7 @@ import {
   type SessionsRegistry,
 } from "../sessions.js"
 import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
-import type { WorkspacesConfig } from "../workspaces-config.js"
+import type { WorkspacesConfig } from "../config/workspaces-config.js"
 
 vi.mock("../session-spawn.js", async importOriginal => {
   const mod = await importOriginal<typeof import("../session-spawn.js")>()

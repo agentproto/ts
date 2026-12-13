@@ -33,10 +33,10 @@ import type {
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
-import { harnessDefaultsFor, harnessDefaultsMap, resolveSpawnDefaults } from "../spawn-defaults.js"
-import { harnessCacheRetentionDays, harnessConfigDeprecations, loadConfig } from "../config.js"
-import { CONFIG_KEYS } from "../config-schema.js"
-import { configGet } from "../config-tools.js"
+import { harnessDefaultsFor, harnessDefaultsMap, resolveSpawnDefaults } from "../config/spawn-defaults.js"
+import { harnessCacheRetentionDays, harnessConfigDeprecations, loadConfig } from "../config/config.js"
+import { CONFIG_KEYS } from "../config/config-schema.js"
+import { configGet } from "../config/config-tools.js"
 import { ADAPTER_FIELD_DEPRECATION, adapterDeprecation, resolveHarnessAlias } from "../harness-alias.js"
 
 const DEPRECATION = (oldName: string, newName: string) =>

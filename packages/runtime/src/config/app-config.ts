@@ -13,7 +13,7 @@
 import { constants, copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
-import type { InstalledApp } from "./app-registry.js"
+import type { InstalledApp } from "../app-registry.js"
 
 type AppConfigPair = { readonly example: string; readonly file: string }
 

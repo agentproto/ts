@@ -28,7 +28,7 @@ import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } 
 import type { AgentAdapterResolver } from "../http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import type { OrchestratorScope } from "../orchestrator-gateway.js"
-import type { AdapterAuthDescriptor } from "../spawn-defaults.js"
+import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 import { canSpawn, SUPERVISOR_ROLE, EXECUTOR_ROLE } from "../role.js"
 
 async function freePort(): Promise<number> {

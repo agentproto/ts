@@ -17,7 +17,7 @@ import { join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
-import { loadConfig, type AgentprotoConfig } from "./config.js"
+import { loadConfig, type AgentprotoConfig } from "./config/config.js"
 import {
   DEFAULT_MODEL_ROLES,
   MODEL_ROLE_PRESETS,

@@ -95,6 +95,6 @@ export async function loadFooterOwnerOrgs(
 /** Lazy import keeps this module importable by tests without pulling the
  *  config reader (and its import graph) in at module load. */
 async function defaultLoadConfig(): Promise<FooterSkipConfig> {
-  const { loadConfig } = await import("./config.js")
+  const { loadConfig } = await import("./config/config.js")
   return loadConfig()
 }

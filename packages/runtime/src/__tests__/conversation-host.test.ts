@@ -21,7 +21,7 @@ import { createConversationRunner, createFloorRule, defaultConversationStateDir,
 import { registerConversationTools } from "../conversation-tools.js"
 import { createFileJournal, createJuryRunner } from "../jury-runner.js"
 import { createJurorHost } from "../jury-juror-host.js"
-import { parseJuriesFile } from "../jury-config.js"
+import { parseJuriesFile } from "../config/jury-config.js"
 
 vi.setConfig({ testTimeout: 30_000 })
 

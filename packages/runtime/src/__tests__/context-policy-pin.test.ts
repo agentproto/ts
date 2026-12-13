@@ -15,7 +15,7 @@ import {
   resolveContextContinuityPolicy,
   type ResolvedContextContinuityPolicy,
 } from "../context-continuity.js"
-import { resolveSpawnDefaults } from "../spawn-defaults.js"
+import { resolveSpawnDefaults } from "../config/spawn-defaults.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,

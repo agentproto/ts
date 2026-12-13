@@ -28,7 +28,7 @@ import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, t
 import type { AgentAdapterResolver } from "../http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import { setMcpCredentialDeps, getMcpCredentialDeps } from "../mcp/credential-deps.js"
-import type { AdapterAuthDescriptor, SpawnDefaultsConfig } from "../spawn-defaults.js"
+import type { AdapterAuthDescriptor, SpawnDefaultsConfig } from "../config/spawn-defaults.js"
 
 const CONFIG_CREDENTIAL = "sk-ant-config-0001"
 const BROKER_CREDENTIAL = "sk-ant-broker-0001"

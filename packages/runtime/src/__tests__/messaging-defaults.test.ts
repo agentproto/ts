@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, it } from "vitest"
-import { resolveMessagingDefaults, DEFAULT_MESSAGING_DEFAULTS } from "../messaging-defaults.js"
+import { resolveMessagingDefaults, DEFAULT_MESSAGING_DEFAULTS } from "../config/messaging-defaults.js"
 
 describe("resolveMessagingDefaults", () => {
   it("falls back to false/false/deny when config has no defaults block", async () => {

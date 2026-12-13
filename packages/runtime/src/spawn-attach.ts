@@ -21,8 +21,8 @@
  * and so never relaxes a depth-gated worktree/role guard.
  */
 
-import { loadConfig } from "./config.js"
-import type { SpawnAttachMode } from "./config.js"
+import { loadConfig } from "./config/config.js"
+import type { SpawnAttachMode } from "./config/config.js"
 import { SPAWN_ATTACH_ENV, DEFAULT_SPAWN_ATTACH } from "./config-constants/spawn-attach.js"
 
 export type { SpawnAttachMode }

@@ -35,7 +35,7 @@
  */
 
 import type { SessionMode } from "@agentproto/acp/client"
-import type { CanonicalPosture, Posture } from "./session-config.js"
+import type { CanonicalPosture, Posture } from "./config/session-config.js"
 
 export type { SessionMode }
 

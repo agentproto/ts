@@ -30,7 +30,7 @@ import {
   removeWorkspace,
   saveWorkspacesConfig,
   type WorkspacesConfig,
-} from "../workspaces-config.js"
+} from "../config/workspaces-config.js"
 
 const APP_ID = "@test/owned-app"
 const SLUG = "app-test-owned-app"

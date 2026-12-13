@@ -16,7 +16,7 @@ import type {
   Posture,
   RouteSpec,
   SessionConfig,
-} from "./session-config.js"
+} from "./config/session-config.js"
 import type { SpawnBrowserMode } from "./browser/mount.js"
 import type { SessionDescriptor } from "./sessions/types.js"
 import { turnRetryInputSchema, type TurnRetryInput } from "./turn-retry-policy.js"

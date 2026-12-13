@@ -32,7 +32,7 @@ import { dirname, join } from "node:path"
 
 import { discoverAdapterPackages } from "@agentproto/provider-kit"
 
-import { CONFIG_FILE_PATH, loadConfig } from "./config.js"
+import { CONFIG_FILE_PATH, loadConfig } from "./config/config.js"
 import { parseRolePack } from "./role-pack.js"
 import type { RoleProfile } from "./role.js"
 
