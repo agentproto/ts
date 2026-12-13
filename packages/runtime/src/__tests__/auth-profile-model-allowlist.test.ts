@@ -61,6 +61,15 @@ describe("profileAllowsModelId — identity matrix", () => {
     ).toBe(false)
   })
 
+  it("accepts a bare id the catalog does not know on the profile's own endpoint", () => {
+    const own = { ...profile(["brand-new-model-9"]), endpoint: "mistral" }
+    expect(profileAllowsModelId(own, "brand-new-model-9", { route: "mistral" })).toBe(true)
+    // Another route, a vendor-qualified id, or an id outside the list stay refused.
+    expect(profileAllowsModelId(own, "brand-new-model-9", { route: "openrouter" })).toBe(false)
+    expect(profileAllowsModelId(own, "other/brand-new-model-9", { route: "mistral" })).toBe(false)
+    expect(profileAllowsModelId(own, "brand-new-model-8", { route: "mistral" })).toBe(false)
+  })
+
   it("names the profile, model and allowed ids in the refusal", () => {
     expect(profileModelAllowlistMessage("p1", "m1", ["a", "b"])).toContain(
       'auth profile "p1" does not allow model "m1" (models.mode: "allow", allowed ids: a, b).',

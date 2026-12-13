@@ -11,7 +11,8 @@
  *   - route-qualified `ref` (`z-ai/glm-5.2@openrouter`)
  *   - route-independent `vendor/product` (`z-ai/glm-5.2`)
  *   - bare product (`glm-5.2`) ONLY on a direct route (a gateway would
- *     over-widen across sibling vendors)
+ *     over-widen across sibling vendors); a bare id the catalog does not know
+ *     yet counts as direct when the route is the profile's own endpoint
  * Context-lane hints are not part of identity: `claude-sonnet-5-5[1m]`
  * matches `claude-sonnet-5-5`.
  */
@@ -81,7 +82,7 @@ function modelIdentity(
  * curation or `mode: "all"` admits everything (today's behavior).
  */
 export function profileAllowsModelId(
-  profile: Pick<AuthProfile, "models">,
+  profile: Pick<AuthProfile, "models"> & Partial<Pick<AuthProfile, "endpoint">>,
   model: string,
   opts?: { route?: string; direct?: boolean },
 ): boolean {
@@ -99,7 +100,14 @@ export function profileAllowsModelId(
   )
   const ids = curation.ids.map(stripModelContextHint)
   if (ids.some(id => candidates.has(id))) return true
-  return identity.direct && ids.includes(identity.product)
+  // An id the catalog has no vendor for (a model newer than this build) on the
+  // profile's own endpoint is unambiguous: the endpoint is the vendor.
+  const ownEndpoint =
+    identity.vendorProduct === undefined &&
+    opts?.route !== undefined &&
+    opts.route === profile.endpoint &&
+    !identity.id.includes("/")
+  return (identity.direct || ownEndpoint) && ids.includes(identity.product)
 }
 
 /** The refusal text every enforcement point shares — names the profile,
