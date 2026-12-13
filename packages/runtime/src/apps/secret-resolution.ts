@@ -9,8 +9,17 @@
  * manifest, a log, a tool output or an error. Each resolution leaves one audit
  * line carrying the app, the slug and a truncated hash of the value.
  *
- * Names a driver requests that the app does not declare are not resolved here;
- * the driver wrapper in `@agentproto/app` still reads those from `process.env`.
+ * A name the driver requests without the app declaring it is never read from the
+ * store. Like a declared name with no stored value it may come from `process.env`
+ * unless the fallback is off; every such read is audited with `source: env` and
+ * warned about once per app and name, and the driver wrapper in `@agentproto/app`
+ * then finds the value already resolved instead of reading the environment itself.
+ *
+ * Trust assumption: an installed app chooses the names it declares or its drivers
+ * request, so with the fallback on it can name any variable of the daemon
+ * environment and receive its value in its own driver. The audit line and
+ * `AGENTPROTO_APP_SECRETS_ENV_FALLBACK=0`, which turns every environment read
+ * off, are the controls.
  */
 
 import { createHash } from "node:crypto"
@@ -20,8 +29,8 @@ import matter from "gray-matter"
 import { KeychainStore, type CredentialStore, type StoreRef } from "@agentproto/auth"
 import { agentprotoHome } from "../agentproto-home.js"
 
-/** Env var that controls the `process.env` fallback for declared secrets with
- *  no stored value. On unless set to `0`. */
+/** Env var that controls every `process.env` read for app tool secrets. On
+ *  unless set to `0`. Trust assumption: see the header of this file. */
 export const APP_SECRETS_ENV_FALLBACK_ENV = "AGENTPROTO_APP_SECRETS_ENV_FALLBACK"
 
 /** Keychain service under which app secrets live; the account is `<appId>/<slug>`. */
@@ -163,23 +172,40 @@ export async function resolveAppToolSecrets(input: {
 }): Promise<Record<string, string>> {
   const declared = new Set(input.declared)
   const out: Record<string, string> = {}
+  const warnEnv = (slug: string) => {
+    const key = `${input.appId}\u0000${slug}`
+    if (warnedEnvFallback.has(key)) return
+    warnedEnvFallback.add(key)
+    console.warn(
+      `[app-secrets] app '${input.appId}': secret '${slug}' was read from the daemon environment; ` +
+        `store it under '${APP_SECRET_STORE_PATH}' account '${input.appId}/${slug}' and declare it in requires.secrets. ` +
+        `The environment fallback is deprecated (set ${APP_SECRETS_ENV_FALLBACK_ENV}=0 to disable it).`,
+    )
+  }
   for (const slug of input.requested) {
-    if (!declared.has(slug)) continue
     if (input.supplied?.[slug]) continue
+    if (!declared.has(slug)) {
+      const fromEnv = input.source.envFallback() ? process.env[slug] : undefined
+      if (!fromEnv) continue
+      warnEnv(slug)
+      await input.source.audit({
+        ts: new Date().toISOString(),
+        event: "app-secret.resolve",
+        app: input.appId,
+        slug,
+        tool: input.toolId,
+        source: "env",
+        fingerprint: fingerprintSecret(fromEnv),
+      })
+      out[slug] = fromEnv
+      continue
+    }
     let value = await input.source.read(input.appId, slug)
     let origin: "store" | "env" = "store"
     if (!value && input.source.envFallback()) {
       value = process.env[slug]
       origin = "env"
-      const key = `${input.appId}\u0000${slug}`
-      if (value && !warnedEnvFallback.has(key)) {
-        warnedEnvFallback.add(key)
-        console.warn(
-          `[app-secrets] app '${input.appId}': secret '${slug}' was read from the daemon environment; ` +
-            `store it under '${APP_SECRET_STORE_PATH}' account '${input.appId}/${slug}'. ` +
-            `The environment fallback is deprecated (set ${APP_SECRETS_ENV_FALLBACK_ENV}=0 to disable it).`,
-        )
-      }
+      if (value) warnEnv(slug)
     }
     if (!value) {
       await input.source.audit({

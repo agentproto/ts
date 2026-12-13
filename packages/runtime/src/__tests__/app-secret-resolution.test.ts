@@ -294,7 +294,7 @@ describe("app tool secret resolution from a stored source", () => {
     warn.mockRestore()
   })
 
-  it("lets caller-supplied secrets win over the stored value", async () => {
+  it("merges caller-supplied secrets over stored values, the caller winning per name", async () => {
     const dir = await buildApp(root, { declareSecret: true })
     await store.write(appSecretRef(APP_ID, SLUG), { value: VALUE, kind: "pat" })
 
@@ -316,6 +316,36 @@ describe("app tool secret resolution from a stored source", () => {
     const res = await call(dir, source)
 
     expect(read).not.toHaveBeenCalled()
+    expect((res as { isError?: boolean }).isError).toBe(true)
+    expect(seenAuth).toEqual([])
+  })
+
+  it("audits and warns on an environment read for a name the app did not declare", async () => {
+    const dir = await buildApp(root, { declareSecret: false })
+    process.env[SLUG] = VALUE
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const read = vi.fn(async () => undefined)
+    const source = createStoreAppSecretSource({ store, auditPath })
+
+    await call(dir, { ...source, read })
+
+    expect(read).not.toHaveBeenCalled()
+    expect(seenAuth).toEqual([`Bearer ${VALUE}`])
+    const lines = (await readFile(auditPath, "utf8")).trim().split("\n").map(l => JSON.parse(l) as AppSecretAuditLine)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatchObject({ app: APP_ID, slug: SLUG, source: "env", fingerprint: fingerprintSecret(VALUE) })
+    expect(warn.mock.calls.some(c => String(c[0]).includes(`'${SLUG}'`))).toBe(true)
+    warn.mockRestore()
+  })
+
+  it("reads no environment value at all for an undeclared name when the fallback is 0", async () => {
+    const dir = await buildApp(root, { declareSecret: false })
+    process.env[SLUG] = VALUE
+    vi.stubEnv("AGENTPROTO_APP_SECRETS_ENV_FALLBACK", "0")
+
+    const res = await call(dir, createStoreAppSecretSource({ store, auditPath }))
+    vi.unstubAllEnvs()
+
     expect((res as { isError?: boolean }).isError).toBe(true)
     expect(seenAuth).toEqual([])
   })
