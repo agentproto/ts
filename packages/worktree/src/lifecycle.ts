@@ -157,7 +157,8 @@ async function appendHookLog(
  * default (`agentproto worktree new`, and this function's own default): an
  * interactive human watching a genuine, deterministic build failure gets it
  * on the first try instead of waiting through an identical, doomed rerun.
- * Both attempts are logged (when `logPath` is given); the thrown
+ * An explicit command admission refusal is terminal even when retries are
+ * enabled. Both attempts are logged (when `logPath` is given); the thrown
  * `HookError` carries the RETRY's own result, since that's the one the
  * caller is actually giving up on.
  *

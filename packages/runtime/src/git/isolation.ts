@@ -118,7 +118,7 @@ export interface WorktreeProvisionRequest {
    *  up — see `worktree.provision`'s `retrySetupOnFailure` input and
    *  `runSetup`'s doc for why this is a bounded complement, not a
    *  substitute, and why the daemon opts in while `agentproto worktree new`
-   *  doesn't. */
+   *  doesn't. A command admission refusal always ends the setup attempt. */
   retrySetupOnFailure?: boolean
   /** Cancels this provisioning: a queued one is dropped from the daemon-wide
    *  provisioning queue, a running one has its child process tree killed (no

@@ -32,14 +32,18 @@
  *     or with every slot taken, WAITS (one stderr line naming the reason and
  *     the holders, repeated every 30 s), re-checking health each poll, up to
  *     the max wait, then exits 1.
- *   - a command started under an admitted one passes without a slot: the
+ *   - a non-install command started under an admitted one passes without a slot: the
  *     shim marks its child env with {@link COMMAND_GUARD_ADMITTED_ENV}, and
  *     when that marker was stripped (turbo `envMode: "strict"` without a
  *     passThroughEnv entry) it still sees a slot holder among its ancestors.
  *   - every heavy decision is appended to `<home>/command-guard/journal.jsonl`
  *     (rotated): command, session, class, verdict, load, memory, slot, wait
  *     seconds, decision.
- *   - fail-open: any shim error runs the real binary.
+ *   - active installs acquire one additional quota shared by guard homes under
+ *     the same OS account. A nested install is refused immediately because its
+ *     ancestor cannot finish while the nested command waits.
+ *   - internal shim errors fail open except while enforcing install admission
+ *     or when the worktree refusal record is required.
  *
  * Settings, first hit wins (env, then a one-line file in
  * `<home>/command-guard/`, then the default); files apply to running sessions:
@@ -215,6 +219,7 @@ function deny(reason) {
   process.exit(1)
 }
 const INSTALL_WORKER_ENV = "AGENTPROTO_INSTALL_WORKER"
+const INSTALL_OWNER_ENV = "AGENTPROTO_INSTALL_OWNER_PID"
 const installWorker = Boolean(process.send && process.env[INSTALL_WORKER_ENV] === "1")
 let runningInstall = false
 let cancellingInstall = false
@@ -453,10 +458,16 @@ async function admitAndRun() {
         deny("unsupported_process_group")
       }
       if (enforcingInstall && !installWorker) {
+        const owner = Number(process.env[INSTALL_OWNER_ENV])
+        if (owner > 0 && ancestorPids().has(owner)) {
+          process.stderr.write("agentproto command guard: a nested install cannot acquire its ancestor's quota\n")
+          deny("nested_install")
+        }
         startInstallWorker()
         return
       }
       childEnv = admittedEnv
+      if (installWorker) childEnv[INSTALL_OWNER_ENV] = String(process.pid)
       const command = c.verb.split(" ")[0] === NAME ? c.verb : NAME + " " + c.verb
       const session = process.env[SESSION_ID_ENV] || null
       const slots = intSetting(SLOTS_ENV, "slots", DEFAULT_SLOTS, 1)

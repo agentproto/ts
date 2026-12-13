@@ -166,6 +166,8 @@ export const provisionWorktreeBuiltin = implementTool(
       forwardOutput(text, stream)
     }
     const queuedAt = performance.now()
+    // Send a single structured line to the provisioning output stream. The
+    // session registry tails this stream into the starting session's transcript.
     const alert = setTimeout(() => {
       forwardOutput(JSON.stringify({
         kind: "provision_slow",

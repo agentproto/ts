@@ -6822,6 +6822,10 @@ async function spawnAgentSessionOnce(
                 ...(worktreeRequest.base ? { base: worktreeRequest.base } : {}),
                 ...(input.label ? { labelHint: input.label } : {}),
                 setupLogPath: worktreeSetupLogPath(mintedSessionId),
+                // Unattended path — no human present to retry a transient
+                // failure, so bound it here rather than have the caller pay
+                // for an entirely fresh worktree. See `runSetup`'s doc.
+                retrySetupOnFailure: true,
                 signal: provisionAbort.signal,
                 ...(parentSessionId ? { callerId: parentSessionId } : {}),
                 onProgress: progress => registry.reportProvisioning(pendingDesc.id, progress),
@@ -6955,6 +6959,8 @@ async function spawnAgentSessionOnce(
               ...(worktreeRequest.base ? { base: worktreeRequest.base } : {}),
               ...(input.label ? { labelHint: input.label } : {}),
               setupLogPath: worktreeSetupLogPath(mintedSessionId),
+              // Same reasoning as the async branch above — see `runSetup`'s doc.
+              retrySetupOnFailure: true,
               // No registry row exists yet (and no abort handle: the caller holds
               // the RPC open), so this branch gets the throttling and the
               // `session:provisioning` events keyed by the id the session will
