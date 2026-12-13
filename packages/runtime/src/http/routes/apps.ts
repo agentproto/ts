@@ -1,0 +1,304 @@
+import { isSameApp } from "@agentproto/apps"
+import { resolveExposedToolsMode } from "../../exposed-tools-policy.js"
+import { type IncomingMessage, type ServerResponse } from "node:http"
+import { join } from "node:path"
+import type { AppRegistry } from "../../apps/registry.js"
+import { performAppToolCall, performBuiltinPanelToolCall, type AppToolCallDeps } from "../../apps/tools.js"
+import { authorizeAppLink } from "../../apps/link-auth.js"
+import type { TelegramBotCredsStore } from "../../telegram-bot-creds.js"
+import { resolveBuiltinPanelUi } from "../../apps/builtin-apps.js"
+import type { AgentAdapterResolver } from "../../http-adapter-types.js"
+import { requestHttpBaseUrl } from "../../http-app-ui.js"
+import { readJsonBody } from "../../http-request-body.js"
+
+/** `POST /apps/:appId/tool-call` `{ tool, args? }` — the REST twin of the
+ *  MCP `app_tool_call` gateway. When `appId` resolves to an installed app,
+ *  shares its exact allowlist + dispatch via `performAppToolCall`; when it
+ *  doesn't, falls back to `performBuiltinPanelToolCall` gated by that
+ *  builtin panel's OWN declared `ui.tools` (`resolveBuiltinPanelUi`,
+ *  builtin-apps.ts is the SERVER-side source of that allowlist — nothing
+ *  the client sends is trusted for it). Replies 200 with the MCP result
+ *  envelope (isError ones included — a postMessage host's `tools/call`
+ *  reply RESOLVES with those, so the REST bridge must too); only a
+ *  malformed body is a 400.
+ *
+ *  The bundled UIs address the daemon-level gateway through their bridge
+ *  (`callTool("app_tool_call", { appId, tool, args })` — see media-viewer's
+ *  `callApp`), so that meta-call is unwrapped here: the inner tool runs
+ *  against THIS route's app, and an inner appId naming a different app is
+ *  refused rather than silently re-scoped. */
+export async function handleAppUiToolCall(
+  req: IncomingMessage,
+  res: ServerResponse,
+  appId: string,
+  appRegistry: AppRegistry,
+  deps: AppToolCallDeps,
+  /** Claims from a verified AIP-53 link-SESSION token scoped to THIS
+   *  appId (`appLinkToolCallAuth`), when the request carried one. See
+   *  `performAppToolCall`'s same parameter. */
+  linkClaims?: Readonly<Record<string, string>>,
+): Promise<void> {
+  const body = (await readJsonBody(req)) as { tool?: unknown; args?: unknown } | null
+  const badRequest = (message: string): void => {
+    res.writeHead(400, { "content-type": "application/json" })
+    res.end(JSON.stringify({ error: "bad_request", message }))
+  }
+  if (!body || typeof body.tool !== "string") {
+    badRequest('body must be `{ "tool": string, "args"?: object }`.')
+    return
+  }
+  let tool = body.tool
+  let args =
+    body.args && typeof body.args === "object" && !Array.isArray(body.args)
+      ? (body.args as Record<string, unknown>)
+      : {}
+  if (tool === "app_tool_call") {
+    const inner = args as { appId?: unknown; tool?: unknown; args?: unknown }
+    if (typeof inner.tool !== "string") {
+      badRequest('an "app_tool_call" meta-call needs `args.tool` (string).')
+      return
+    }
+    if (typeof inner.appId === "string" && !isSameApp(inner.appId, appId)) {
+      badRequest(
+        `an "app_tool_call" meta-call must target this route's app ("${appId}"), got "${inner.appId}".`,
+      )
+      return
+    }
+    tool = inner.tool
+    args =
+      inner.args && typeof inner.args === "object" && !Array.isArray(inner.args)
+        ? (inner.args as Record<string, unknown>)
+        : {}
+  }
+  const abort = new AbortController()
+  const onClose = () => { if (!res.writableEnded) abort.abort() }
+  res.once("close", onClose)
+  if (res.destroyed) abort.abort()
+  const installed = appRegistry.getApp(appId)
+  const callDeps = { ...deps, signal: abort.signal }
+  let result
+  try {
+    result = installed?.ui || (installed?.exposes?.tools?.length ?? 0) > 0
+    ? await performAppToolCall(
+        appRegistry,
+        { appId, tool, args },
+        { ...callDeps, exposedToolsMode: await resolveExposedToolsMode() },
+        linkClaims,
+      )
+    : await performBuiltinPanelToolCall(
+        resolveBuiltinPanelUi(appId, requestHttpBaseUrl(req))?.tools,
+        { appId, tool, args },
+        callDeps,
+        linkClaims,
+      )
+  } finally {
+    res.removeListener("close", onClose)
+  }
+  if (abort.signal.aborted) return
+  res.writeHead(200, { "content-type": "application/json" })
+  res.end(JSON.stringify(result))
+}
+
+/** `POST /apps/:appId/link-auth` `{ linkToken, initData }` — exchange an
+ *  AIP-53 Telegram-gated link token for a short-lived link-SESSION token,
+ *  via `app-link-auth.ts`'s `authorizeAppLink`. The opener has nothing but
+ *  the link at this point (no bearer, no prior daemon credential): this
+ *  route's own auth IS the link token + the Telegram Mini App `initData`
+ *  it carries, verified inside `authorizeAppLink` against the daemon's
+ *  stored bot token — never the daemon bearer. Replies 200 with
+ *  `{ ok: true, token, exp, appId, sessionId?, claims }` on success (`claims`
+ *  is the link's non-reserved claims; `sessionId` only when the link has
+ *  one); 400/401/403
+ *  with `{ ok: false, error }` otherwise. 501 when no `telegramCreds` store
+ *  was wired (mirrors `appToolCallDeps`'s "not enabled" posture). */
+export async function handleAppLinkAuth(
+  req: IncomingMessage,
+  res: ServerResponse,
+  appId: string,
+  telegramCreds: TelegramBotCredsStore | undefined,
+  keyPath?: string,
+): Promise<void> {
+  const json = (status: number, body: unknown): void => {
+    res.writeHead(status, { "content-type": "application/json" })
+    res.end(JSON.stringify(body))
+  }
+  if (!telegramCreds) {
+    json(501, { ok: false, error: "link-auth is not enabled on this daemon (no Telegram bot credential store wired)." })
+    return
+  }
+  const body = (await readJsonBody(req)) as { linkToken?: unknown; initData?: unknown } | null
+  if (!body || typeof body.linkToken !== "string" || typeof body.initData !== "string") {
+    json(400, { ok: false, error: 'body must be `{ "linkToken": string, "initData": string }`.' })
+    return
+  }
+  const result = await authorizeAppLink({
+    linkToken: body.linkToken,
+    initData: body.initData,
+    telegramCreds,
+    ...(keyPath ? { keyPath } : {}),
+    ...(req.socket.remoteAddress ? { ip: req.socket.remoteAddress } : {}),
+    ...(typeof req.headers["user-agent"] === "string" ? { userAgent: req.headers["user-agent"] } : {}),
+  })
+  if (!result.ok) {
+    json(result.status, { ok: false, error: result.error })
+    return
+  }
+  // The token the opener now carries forward does NOT need to have come
+  // from `appId` (the token itself is appId-scoped) — but a mismatch here
+  // would mean the link was minted for a DIFFERENT app than the route it
+  // was opened under, which is never a legitimate flow, so it's refused
+  // rather than silently honoured.
+  if (!isSameApp(result.appId, appId)) {
+    json(401, { ok: false, error: `this link token is scoped to app "${result.appId}", not "${appId}".` })
+    return
+  }
+  json(200, {
+    ok: true,
+    token: result.sessionToken,
+    exp: result.exp,
+    appId: result.appId,
+    ...(result.sessionId ? { sessionId: result.sessionId } : {}),
+    claims: result.claims,
+  })
+}
+
+export async function handleApps(
+  req: IncomingMessage,
+  res: ServerResponse,
+  path: string,
+  appRegistry: AppRegistry,
+  performInstall: (
+    dir: string,
+    appRegistry: AppRegistry,
+    listRegisteredToolIds: () => Promise<string[]>,
+    resolveAgentAdapter?: AgentAdapterResolver,
+    opts?: { dataDir?: string },
+  ) => Promise<{ ok: true; record: any } | { ok: false; error: string }>,
+  listRegisteredToolIds: () => Promise<string[]>,
+  resolveAgentAdapter?: AgentAdapterResolver,
+): Promise<boolean> {
+  const method = req.method ?? "GET"
+
+  const applyMatch = path.match(/^\/apps\/([^/]+)\/apply$/)
+  if (applyMatch && method === "POST") {
+    const appId = decodeURIComponent(applyMatch[1]!)
+    const body = (await readJsonBody(req)) as { scopeId?: string; dir?: string; dataDir?: string } | null
+    const scopeId = body?.scopeId ?? "root"
+
+    let installed = appRegistry.getApp(appId)
+    if (!installed && body?.dir) {
+      const installResult = await performInstall(body.dir, appRegistry, listRegisteredToolIds, resolveAgentAdapter, {
+        ...(body.dataDir !== undefined ? { dataDir: body.dataDir } : {}),
+      })
+      if (!installResult.ok) {
+        res.writeHead(400, { "content-type": "application/json" })
+        res.end(JSON.stringify({ error: installResult.error }))
+        return true
+      }
+      installed = installResult.record
+    }
+
+    if (!installed) {
+      res.writeHead(400, { "content-type": "application/json" })
+      res.end(
+        JSON.stringify({
+          error: `app "${appId}" is not installed. Either call app_install first or provide a 'dir' parameter.`,
+        }),
+      )
+      return true
+    }
+
+    if (installed.requires && installed.requires.length > 0) {
+      const applied = appRegistry.listApplied(scopeId)
+      const appliedIds = new Set(applied.map(m => m.appId))
+      const missing = installed.requires.filter(reqId => !appliedIds.has(reqId))
+      if (missing.length > 0) {
+        res.writeHead(400, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify({
+            error: `app "${appId}" requires the following apps to be applied to scope "${scopeId}" first: ${missing.join(", ")}`,
+          }),
+        )
+        return true
+      }
+    }
+
+    const mount = appRegistry.applyApp({ scopeId, appId })
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(
+      JSON.stringify({
+        scopeId: mount.scopeId,
+        appId: mount.appId,
+        appliedAt: mount.appliedAt,
+        agents: installed.agents,
+        workflows: installed.workflows,
+        unvalidatedAgentTools: installed.unvalidatedAgentTools,
+      }),
+    )
+    return true
+  }
+
+  if (applyMatch && method === "DELETE") {
+    const appId = decodeURIComponent(applyMatch[1]!)
+    const body = (await readJsonBody(req)) as { scopeId?: string } | null
+    const url = new URL(req.url ?? "", `http://${req.headers.host}`)
+    const scopeId = body?.scopeId ?? url.searchParams.get("scopeId") ?? "root"
+
+    const applied = appRegistry.listApplied(scopeId)
+    const dependents: string[] = []
+    for (const mount of applied) {
+      if (mount.appId === appId) continue
+      const app = appRegistry.getApp(mount.appId)
+      if (app?.requires?.includes(appId)) {
+        dependents.push(mount.appId)
+      }
+    }
+
+    if (dependents.length > 0) {
+      res.writeHead(400, { "content-type": "application/json" })
+      res.end(
+        JSON.stringify({
+          error: `cannot unapply app "${appId}" from scope "${scopeId}" — the following apps in this scope require it: ${dependents.join(", ")}`,
+        }),
+      )
+      return true
+    }
+
+    const removed = appRegistry.unapplyApp({ scopeId, appId })
+    if (!removed) {
+      res.writeHead(404, { "content-type": "application/json" })
+      res.end(JSON.stringify({ error: `app "${appId}" is not applied to scope "${scopeId}".` }))
+      return true
+    }
+
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify({ scopeId: removed.scopeId, appId: removed.appId, appliedAt: removed.appliedAt }))
+    return true
+  }
+
+  const scopesMatch = path.match(/^\/scopes\/([^/]+)\/apps$/)
+  if (scopesMatch && method === "GET") {
+    const scopeId = decodeURIComponent(scopesMatch[1]!)
+    const mounts = appRegistry.listApplied(scopeId)
+    const result = mounts.map(mount => {
+      const app = appRegistry.getApp(mount.appId)
+      return {
+        scopeId: mount.scopeId,
+        appId: mount.appId,
+        appliedAt: mount.appliedAt,
+        ...(app
+          ? {
+              agents: app.agents,
+              workflows: app.workflows,
+              unvalidatedAgentTools: app.unvalidatedAgentTools,
+            }
+          : {}),
+      }
+    })
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify(result))
+    return true
+  }
+
+  return false
+}

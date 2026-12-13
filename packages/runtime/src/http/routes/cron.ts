@@ -1,0 +1,164 @@
+import { type IncomingMessage, type ServerResponse } from "node:http"
+import { readJsonBody } from "../../http-request-body.js"
+
+/**
+ * /cron routes:
+ *   POST   /cron          → create a new cron job
+ *   GET    /cron          → list all cron jobs
+ *   GET    /cron/runs     → page through run history
+ *   PATCH  /cron/:id      → update or pause/resume a cron job
+ *   DELETE /cron/:id      → delete a cron job
+ *   POST   /cron/:id/run  → manually fire a cron job
+ */
+export async function handleCron(
+  req: IncomingMessage,
+  res: ServerResponse,
+  path: string,
+  scheduler: import("../../cron-scheduler.js").CronScheduler,
+): Promise<boolean> {
+  const json = (status: number, body: unknown): void => {
+    res.writeHead(status, { "content-type": "application/json" })
+    res.end(JSON.stringify(body))
+  }
+
+  if (path === "/cron" && req.method === "GET") {
+    json(200, { jobs: scheduler.list() })
+    return true
+  }
+
+  if (path === "/cron/runs" && req.method === "GET") {
+    const params = new URL(req.url ?? "/", "http://localhost").searchParams
+    const rawLimit = params.get("limit")
+    const limit = rawLimit === null ? undefined : Number(rawLimit)
+    try {
+      json(200, scheduler.runs({
+        jobId: params.get("jobId") ?? undefined,
+        limit,
+        cursor: params.get("cursor") ?? undefined,
+      }))
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      json(message.includes("not found") ? 404 : 400, { error: "runs_failed", message })
+    }
+    return true
+  }
+
+  if (path === "/cron" && req.method === "POST") {
+    const body = await readJsonBody(req)
+    if (!body || typeof body !== "object") {
+      json(400, { error: "invalid_body" })
+      return true
+    }
+    const b = body as Record<string, unknown>
+    const schedule = typeof b.schedule === "string" ? b.schedule : ""
+    if (!schedule) {
+      json(400, { error: "missing_schedule" })
+      return true
+    }
+    const action = b.action
+    if (!action || typeof action !== "object") {
+      json(400, { error: "missing_action" })
+      return true
+    }
+    if (b.notify !== undefined && b.notify !== "always" && b.notify !== "onFailure") {
+      json(400, { error: "invalid_body", message: 'notify must be "always" or "onFailure"' })
+      return true
+    }
+    try {
+      const job = await scheduler.create({
+        label: typeof b.label === "string" ? b.label : undefined,
+        schedule,
+        timezone: typeof b.timezone === "string" ? b.timezone : undefined,
+        recurring: typeof b.recurring === "boolean" ? b.recurring : true,
+        action: action as import("../../cron-scheduler.js").CronAction,
+        ...(b.notify !== undefined
+          ? { notify: b.notify as import("../../cron-scheduler.js").CronNotify }
+          : {}),
+        // This route is gated by the operator token (or an allowlisted
+        // Origin) and carries no session identity, so the creator is always
+        // the operator. `agentproto cron add` and other operator clients
+        // create jobs here.
+        createdBy: { kind: "operator" },
+      })
+      json(201, job)
+    } catch (err) {
+      json(400, {
+        error: "create_failed",
+        message: err instanceof Error ? err.message : String(err),
+      })
+    }
+    return true
+  }
+
+  // /cron/:id/run — manual fire
+  const runMatch = path.match(/^\/cron\/([^/]+)\/run$/)
+  if (runMatch && req.method === "POST") {
+    const jobId = decodeURIComponent(runMatch[1] ?? "")
+    try {
+      const result = await scheduler.run(jobId)
+      json(200, { jobId, result })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      const status = msg.includes("not found") ? 404 : 500
+      json(status, { error: "run_failed", message: msg })
+    }
+    return true
+  }
+
+  // /cron/:id
+  const idMatch = path.match(/^\/cron\/([^/]+)$/)
+  if (!idMatch) return false
+  const jobId = decodeURIComponent(idMatch[1] ?? "")
+
+  if (req.method === "GET") {
+    const job = scheduler.get(jobId)
+    if (!job) {
+      json(404, { error: "job_not_found", jobId })
+      return true
+    }
+    json(200, job)
+    return true
+  }
+
+  if (req.method === "DELETE") {
+    try {
+      scheduler.delete(jobId)
+      json(200, { ok: true, jobId })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      json(404, { error: "job_not_found", message: msg })
+    }
+    return true
+  }
+
+  if (req.method === "PATCH") {
+    const body = await readJsonBody(req)
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      json(400, { error: "invalid_body" })
+      return true
+    }
+    const b = body as Record<string, unknown>
+    const allowed = new Set(["schedule", "label", "timezone", "recurring", "active", "action", "notify"])
+    if (Object.keys(b).some(key => !allowed.has(key)) ||
+        (b.schedule !== undefined && (typeof b.schedule !== "string" || !b.schedule)) ||
+        (b.label !== undefined && b.label !== null && typeof b.label !== "string") ||
+        (b.timezone !== undefined && b.timezone !== null && typeof b.timezone !== "string") ||
+        (b.recurring !== undefined && typeof b.recurring !== "boolean") ||
+        (b.active !== undefined && typeof b.active !== "boolean") ||
+        (b.notify !== undefined && b.notify !== null && b.notify !== "always" && b.notify !== "onFailure") ||
+        (b.action !== undefined && (!b.action || typeof b.action !== "object" || Array.isArray(b.action)))) {
+      json(400, { error: "invalid_body" })
+      return true
+    }
+    try {
+      const job = await scheduler.update(jobId, b as import("../../cron-scheduler.js").CronUpdate)
+      json(200, job)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      json(message.includes("not found") ? 404 : 400, { error: "update_failed", message })
+    }
+    return true
+  }
+
+  return false
+}
