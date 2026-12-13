@@ -94,5 +94,6 @@ export default createTsupConfig({
     "node:crypto",
     "node:events",
   ],
-  noExternal: [],
+  // Private embedded package: bundled into the runtime, never installed.
+  noExternal: ["@agentproto/pr-provenance-core"],
 })

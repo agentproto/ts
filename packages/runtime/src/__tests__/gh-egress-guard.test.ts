@@ -7,7 +7,7 @@ const packagesDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", ".
 
 /** The only daemon-side places allowed to spawn `gh` directly. */
 const ALLOWED = new Set([
-  "runtime/src/gh-runner.ts", // the single labelled factory
+  "pr-provenance-core/src/gh-runner.ts", // the single labelled factory
   "worktree/src/gh-exec.ts", // injectable executor, default for standalone CLI use
   // CLI-process commands, not the daemon: their calls are not the daemon's egress.
   "cli/src/commands/worktree.ts",

@@ -34,7 +34,7 @@ import { pathToFileURL } from "node:url"
 
 /** A RENDERED footer (`<sub>…@agentproto-bot…`), not a bare mention of the
  *  marker in prose. Keep in sync with hasProvenanceFooter in
- *  packages/runtime/src/pr-provenance.ts. */
+ *  packages/pr-provenance-core/src/pr-provenance.ts. */
 export const PROVENANCE_PATTERN = /<sub>[^<]*@agentproto-bot/
 
 export const DEFAULT_GRACE_SECONDS = 600

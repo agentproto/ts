@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Manual calibration of packages/runtime/src/gh-buckets.ts. NEVER run in CI:
+// Manual calibration of packages/pr-provenance-core/src/gh-buckets.ts. NEVER run in CI:
 // it makes real GitHub calls with your gh login.
 //
 //   node scripts/calibrate-gh-buckets.mjs owner/repo <pr-number> [run-id]
