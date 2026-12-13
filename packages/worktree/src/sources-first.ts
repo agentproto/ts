@@ -1,7 +1,7 @@
 import { appendFile, mkdir, mkdtemp, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { execGit, execShell } from "./exec.js"
+import { execGit, execShell, withExecDeadline } from "./exec.js"
 import { nonInteractiveEnv } from "./env.js"
 import { provisionScheduler, type ProvisionRunContext } from "./provision-scheduler.js"
 import { startProvisionWatchdog } from "./provision-watchdog.js"
@@ -27,26 +27,39 @@ async function preparationPath(cwd: string): Promise<string> {
   return join(gitDir.stdout.trim(), "agentproto-preparation.json")
 }
 
-export async function waitForWorktreePreparation(cwd: string, capability: Capability): Promise<void> {
-  const path = await preparationPath(cwd)
-  while (true) {
-    const { state, pid } = JSON.parse(await readFile(path, "utf8")) as {
-      state: WorktreePreparationState
-      pid: number
-    }
-    if (state[capability] === "ready") return
-    if (state[capability] === "failed" || state[capability] === "cancelled") {
-      throw new Error(state.message ?? `Worktree preparation ${state[capability]}`)
-    }
-    if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("Invalid preparation owner")
-    try {
-      process.kill(pid, 0)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EPERM") {
-        throw new Error("Worktree preparation was interrupted")
+export async function waitForWorktreePreparation(
+  cwd: string,
+  capability: Capability,
+  timeoutMs = 30 * 60 * 1000,
+): Promise<void> {
+  const signal = AbortSignal.timeout(timeoutMs)
+  try {
+    const path = await withExecDeadline(signal, () => preparationPath(cwd))
+    while (true) {
+      const { state, pid } = JSON.parse(await readFile(path, { encoding: "utf8", signal })) as {
+        state: WorktreePreparationState
+        pid: number
       }
+      signal.throwIfAborted()
+      if (state[capability] === "ready") return
+      if (state[capability] === "failed" || state[capability] === "cancelled") {
+        throw new Error(state.message ?? `Worktree preparation ${state[capability]}`)
+      }
+      if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("Invalid preparation owner")
+      try {
+        process.kill(pid, 0)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EPERM") {
+          throw new Error("Worktree preparation was interrupted")
+        }
+      }
+      await delay(250, undefined, { signal })
     }
-    await delay(250)
+  } catch (error) {
+    if (!signal.aborted) throw error
+    throw new Error(
+      `Timed out waiting for ${capability} after ${timeoutMs} ms. Check the session's worktreePreparation status and setup log before running dependent commands.`,
+    )
   }
 }
 
@@ -62,8 +75,10 @@ export async function prepareSourcesFirst(
     ...context.env,
   }
   async function run(command: string, phase: string, watchdog: ReturnType<typeof startProvisionWatchdog>, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted()
     const admissionPath = join(admissionDir, phase)
     await writeFile(admissionPath, "", { mode: 0o600, flag: "wx" })
+    signal.throwIfAborted()
     const result = await execShell(command, input.cwd, {
       env: { ...env, AGENTPROTO_WORKTREE_ADMISSION_RESULT: admissionPath },
       signal,
@@ -121,26 +136,34 @@ export async function prepareSourcesFirst(
         let lease: Awaited<ReturnType<typeof provisionScheduler.acquire>> | undefined
         try {
           report({ ...state })
-          lease = await provisionScheduler.acquire({
-            repoKey: input.repoRoot,
-            signal,
-            ...(context.callerKey ? { callerKey: context.callerKey } : {}),
-          })
           watchdog = startProvisionWatchdog({
             stallTimeoutMs: context.stallTimeoutMs ?? 0,
             maxMs: context.maxMs ?? 0,
           })
+          watchdog.phase("deps", false)
           const runSignal = AbortSignal.any([signal, watchdog.signal])
+          lease = await provisionScheduler.acquire({
+            repoKey: input.repoRoot,
+            signal: runSignal,
+            ...(context.callerKey ? { callerKey: context.callerKey } : {}),
+          })
           for (const [capability, command] of [
             ["deps", recipe.depsCmd],
             ["typescript", recipe.typescriptCmd],
           ] as const) {
+            runSignal.throwIfAborted()
             state[capability] = "running"
             await publish()
             watchdog.phase(capability === "deps" ? "deps" : "setup", true)
             await run(command, capability, watchdog, runSignal)
             state[capability] = "ready"
-            await publish()
+            try {
+              await persist()
+            } catch (error) {
+              state[capability] = "failed"
+              throw error
+            }
+            report({ ...state })
           }
         } catch (error) {
           const outcome = signal.aborted ? "cancelled" : "failed"
@@ -148,7 +171,8 @@ export async function prepareSourcesFirst(
           if (state.typescript !== "ready") state.typescript = outcome
           state.message = watchdog?.tripped()?.message ??
             (error instanceof Error ? error.message : String(error))
-          await publish()
+          report({ ...state })
+          await persist()
         } finally {
           watchdog?.stop()
           lease?.release()

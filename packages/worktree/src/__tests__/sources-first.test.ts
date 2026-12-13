@@ -1,8 +1,9 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { execGit } from "../exec.js"
+import { DEFAULT_PROVISION_LIMITS, provisionScheduler } from "../provision-scheduler.js"
 import { prepareSourcesFirst, waitForWorktreePreparation } from "../sources-first.js"
 
 describe("sources-first preparation", () => {
@@ -35,6 +36,37 @@ describe("sources-first preparation", () => {
     ])
     await expect(readFile(join(cwd, "installs"), "utf8")).resolves.toBe("installed\n")
     await expect(readFile(join(cwd, "typescript"))).resolves.toBeDefined()
+  })
+
+  it("bounds a queued wait and reports failure when the state file cannot be updated", async () => {
+    const preparation = await prepareSourcesFirst(recipe, { cwd, repoRoot: cwd }, {})
+    await expect(waitForWorktreePreparation(cwd, "deps", 50)).rejects.toThrow("Check the session")
+    await mkdir(join(cwd, ".git", "agentproto-preparation.json.tmp"))
+    const report = vi.fn()
+    preparation.start(new AbortController().signal, report)
+    await vi.waitFor(() => {
+      expect(report).toHaveBeenLastCalledWith(expect.objectContaining({
+        deps: "failed",
+        typescript: "failed",
+      }))
+    })
+    await expect(waitForWorktreePreparation(cwd, "deps", 50)).rejects.toThrow("Timed out")
+    await expect(readFile(join(cwd, "installs"))).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("expires the preparation budget while queued and never starts dependencies", async () => {
+    const preparation = await prepareSourcesFirst(recipe, { cwd, repoRoot: cwd }, { maxMs: 1000 })
+    provisionScheduler.configure({ ...DEFAULT_PROVISION_LIMITS, concurrency: 1 })
+    const occupied = await provisionScheduler.acquire({ repoKey: cwd })
+    try {
+      preparation.start(new AbortController().signal, () => {})
+      await expect(waitForWorktreePreparation(cwd, "deps", 3000)).rejects.toThrow("provisioning cap")
+      expect(provisionScheduler.snapshot().queued).toBe(0)
+      await expect(readFile(join(cwd, "installs"))).rejects.toMatchObject({ code: "ENOENT" })
+    } finally {
+      occupied.release()
+      provisionScheduler.configure(DEFAULT_PROVISION_LIMITS)
+    }
   })
 
   it.each([false, true])("preserves edits on denial or cancellation (abort=%s)", async abort => {

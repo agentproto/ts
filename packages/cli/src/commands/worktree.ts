@@ -121,7 +121,7 @@ Usage:
                                      [--include-detached] [--noise <path,...>]
                                      [--ignored-artifacts <name,...>]
                                      [--active-minutes <n>] [--concurrency <n>] [--json]
-  agentproto worktree wait --for deps|typescript
+  agentproto worktree wait --for deps|typescript [--timeout-ms <ms>]
   agentproto worktree --help
 
   ls        List the repo's git worktrees (path, branch, HEAD).
@@ -215,13 +215,19 @@ export async function runWorktree(args: readonly string[]): Promise<number> {
   const sub = args[0]
   if (sub === "ls" || sub === "list") return runLs(args.slice(1))
   if (sub === "wait") {
-    const capability = args[2]
-    if (args.length !== 3 || args[1] !== "--for" || (capability !== "deps" && capability !== "typescript")) {
-      console.error("Usage: agentproto worktree wait --for deps|typescript")
-      return 2
-    }
     try {
-      await waitForWorktreePreparation(process.cwd(), capability)
+      const { values } = parseArgs({
+        args: args.slice(1),
+        options: { for: { type: "string" }, "timeout-ms": { type: "string" } },
+      })
+      const capability = values.for
+      const timeout = Number(values["timeout-ms"] ?? 30 * 60 * 1000)
+      if ((capability !== "deps" && capability !== "typescript")
+        || !Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 2_147_483_647) {
+        console.error("Usage: agentproto worktree wait --for deps|typescript [--timeout-ms <ms>]")
+        return 2
+      }
+      await waitForWorktreePreparation(process.cwd(), capability, timeout)
       return 0
     } catch (error) {
       console.error(error instanceof Error ? error.message : String(error))
