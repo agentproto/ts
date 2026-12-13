@@ -675,13 +675,14 @@ describe("injection coverage", () => {
   it.each([
     "session-spawn.ts",
     "session-restart-core.ts",
-    "supervisor.ts",
+    "orchestration/supervisor.ts",
     "inbound-watcher.ts",
     "sessions-registry-agent-host.ts",
     "index.ts",
   ])("%s hands the adapter env through withCommandGuardEnv", file => {
     const src = readFileSync(join(SRC, file), "utf8")
-    expect(src).toContain('from "./command-guard-shim.js"')
+    const specifier = file.includes("/") ? "../command-guard-shim.js" : "./command-guard-shim.js"
+    expect(src).toContain(`from "${specifier}"`)
     expect(src).toMatch(/env: (await )?withCommandGuardEnv\(|return withCommandGuardEnv\(/)
   })
 })
