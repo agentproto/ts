@@ -54,6 +54,7 @@ import type {
 } from "@agentproto/runtime"
 import {
   provisionWorktreeTool,
+  waitForWorktreePreparation,
   cleanupWorktreeTool,
   worktreeProvider,
   createForgeClient,
@@ -120,6 +121,7 @@ Usage:
                                      [--include-detached] [--noise <path,...>]
                                      [--ignored-artifacts <name,...>]
                                      [--active-minutes <n>] [--concurrency <n>] [--json]
+  agentproto worktree wait --for deps|typescript [--timeout-ms <ms>]
   agentproto worktree --help
 
   ls        List the repo's git worktrees (path, branch, HEAD).
@@ -212,6 +214,26 @@ export async function runWorktree(args: readonly string[]): Promise<number> {
   }
   const sub = args[0]
   if (sub === "ls" || sub === "list") return runLs(args.slice(1))
+  if (sub === "wait") {
+    try {
+      const { values } = parseArgs({
+        args: args.slice(1),
+        options: { for: { type: "string" }, "timeout-ms": { type: "string" } },
+      })
+      const capability = values.for
+      const timeout = Number(values["timeout-ms"] ?? 30 * 60 * 1000)
+      if ((capability !== "deps" && capability !== "typescript")
+        || !Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 2_147_483_647) {
+        console.error("Usage: agentproto worktree wait --for deps|typescript [--timeout-ms <ms>]")
+        return 2
+      }
+      await waitForWorktreePreparation(process.cwd(), capability, timeout)
+      return 0
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error))
+      return 1
+    }
+  }
   if (sub === "new") return runNew(args.slice(1))
   if (sub === "rm" || sub === "remove") return runRm(args.slice(1))
   if (sub === "archive") return runArchive(args.slice(1))
@@ -523,6 +545,7 @@ export function makeWorktreeProvisioner(configPath?: string): WorktreeProvisione
     // The scheduler-facing context rides AsyncLocalStorage: the tool contract
     // has no room for callbacks, and the runner's own abort signal is bound to
     // the tool's 30s default timeout, which must never cancel a long install.
+    let preparation: Extract<WorktreeProvisionOutcome, { isolated: true }>["preparation"]
     const provisioned = await runWithProvisionContext(
       {
         ...(req.callerId !== undefined ? { callerKey: req.callerId } : {}),
@@ -530,6 +553,10 @@ export function makeWorktreeProvisioner(configPath?: string): WorktreeProvisione
         ...(req.onProgress !== undefined ? { onProgress: req.onProgress } : {}),
         ...(req.onOutput !== undefined ? { onOutput: req.onOutput } : {}),
         ...(req.env !== undefined ? { env: req.env } : {}),
+        ...(req.adapter && !req.base && !req.slug ? {
+          adapter: req.adapter,
+          onSourcesReady: (value: NonNullable<typeof preparation>) => { preparation = value },
+        } : {}),
         stallTimeoutMs: bounds.stallTimeoutMs,
         maxMs: bounds.maxMs,
       },
@@ -556,7 +583,7 @@ export function makeWorktreeProvisioner(configPath?: string): WorktreeProvisione
       }
       throw err
     })
-    return { isolated: true, cwd: provisioned.cwd, branch: provisioned.branch }
+    return { isolated: true, cwd: provisioned.cwd, branch: provisioned.branch, ...(preparation ? { preparation } : {}) }
   }
 }
 

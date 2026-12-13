@@ -455,6 +455,7 @@ export interface SessionListCompactItem {
    *  1-based `position`, or `running`, plus the `phase`) — see
    *  `SessionDescriptor.provisioning`. Absent once provisioning is over. */
   provisioning?: SessionDescriptor["provisioning"]
+  worktreePreparation?: SessionDescriptor["worktreePreparation"]
   /** Liveness (stamped at read time by the registry) — the unambiguous
    *  signal; `status` alone is a lifecycle classification, not liveness. */
   alive?: boolean
@@ -589,6 +590,7 @@ export const compactSessionItem = (s: SessionDescriptor): SessionListCompactItem
   ...(s.operatorStale !== undefined ? { operatorStale: s.operatorStale } : {}),
   status: s.status,
   ...(s.provisioning ? { provisioning: { ...s.provisioning } } : {}),
+  ...(s.worktreePreparation ? { worktreePreparation: { ...s.worktreePreparation } } : {}),
   alive: s.alive,
   ...(s.cold ? { cold: true } : {}),
   pty: s.pty,

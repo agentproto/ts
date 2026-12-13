@@ -23,7 +23,7 @@ import { z } from "zod"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { catchErrors, pageParamsShape, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
-import { SessionRetiredError, retiredErrorWire, type SessionsRegistry, type SessionDescriptor } from "./sessions/contract.js"
+import { SessionRetiredError, retiredErrorWire, type SessionsRegistry, type SessionDescriptor } from "./sessions/contract.js"; import { provisioningView } from "./sessions/worktree-preparation.js"
 import {
   exportAgentSession,
   type ExportAgentSessionInput,
@@ -166,7 +166,7 @@ export function stripAnsi(s: string): string {
 // session routes).
 
 /** The compact `agent_start` answer, identity/routing + counters. */
-export interface AgentStartCompactDescriptor {
+export interface AgentStartCompactDescriptor extends Pick<SessionDescriptor, "worktreePreparation"> {
   id: string
   kind: SessionDescriptor["kind"]
   slug?: string
@@ -280,7 +280,7 @@ export const compactAgentStartDescriptor = (
   ...(desc.busy !== undefined ? { busy: desc.busy } : {}),
   ...(desc.awaitingInput !== undefined ? { awaitingInput: desc.awaitingInput } : {}),
   ...(desc.blockedOn ? { blockedOn: desc.blockedOn } : {}),
-  ...(desc.provisioning ? { provisioning: desc.provisioning } : {}),
+  ...provisioningView(desc),
   workspaceSlug: desc.workspaceSlug,
   ...(desc.cwd ? { cwd: desc.cwd } : {}),
   command: desc.command,
@@ -2325,7 +2325,7 @@ export function registerAgentTools(
     name: s.name,
     label: s.label,
     status: s.status,
-    ...(s.provisioning ? { provisioning: { ...s.provisioning } } : {}),
+    ...provisioningView(s),
     pty: s.pty,
     command: s.command,
     cwd: s.cwd,

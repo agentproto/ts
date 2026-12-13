@@ -63,6 +63,7 @@ import { loadConfig } from "./config/config.js"
 import { recordSandboxSpawnAuth } from "./sandbox/spawn-auth.js"
 import { resolveSpawnAuthIntent } from "./accounts/spawn-auth-intent.js"
 import { resolveWorktreeIdentity } from "./git/identity.js"
+import { isPrimaryCheckout, isSharedDirtyCwd } from "./git/checkout-signals.js"; import { createPreparationLink } from "./git/preparation-link.js"
 import type { OrchestratorScope } from "./orchestrator-gateway.js"
 import type { WebhookNotifier } from "./webhook-notifier.js"
 import {
@@ -6380,6 +6381,7 @@ async function spawnAgentSessionOnce(
   // like the spawn never arrived. Cleared once `registry.spawnAgent` adopts
   // the placeholder, and cleaned up on any earlier failure.
   let sandboxPendingId: string | undefined
+  const preparationLink = createPreparationLink(registry)
   // Clears the context a local spawn stages for the gateway while its
   // driver starts; a no-op for the other placements.
   let unstageSpawningCaller = (): void => {}
@@ -6816,6 +6818,7 @@ async function spawnAgentSessionOnce(
             () =>
               provisionWorktree({
                 cwd: baseCwd,
+                adapter: input.adapter,
                 ...(worktreeRequest.slug ? { slug: worktreeRequest.slug } : {}),
                 ...(worktreeRequest.base ? { base: worktreeRequest.base } : {}),
                 ...(input.label ? { labelHint: input.label } : {}),
@@ -6846,6 +6849,7 @@ async function spawnAgentSessionOnce(
           return
         }
         const finalCwd = outcome.isolated ? outcome.cwd : baseCwd
+        const preparation = outcome.isolated ? outcome.preparation : undefined
         if (outcome.isolated) {
           // WP-H: same refusal as the synchronous branch, timed to run
           // BEFORE the driver process is forked — the caller already holds
@@ -6876,6 +6880,12 @@ async function spawnAgentSessionOnce(
           }
         }
         try {
+          provisionAbort.signal.throwIfAborted()
+          if (preparation) {
+            // The worktree is still being prepared: exit-time reclaim stays off.
+            pendingDesc.worktreeAutoProvisioned = false
+            preparationLink.start(preparation, { id: pendingDesc.id, controller: provisionAbort })
+          }
           const effectiveCommandSandbox = await localCommandSandbox(finalCwd)
           if (effectiveCommandSandbox) pendingDesc.commandSandbox = effectiveCommandSandbox
           const { agentSession, resumed } = await startLocalAgentSession(
@@ -6923,6 +6933,7 @@ async function spawnAgentSessionOnce(
             ...(asyncPrompt ? { initialPromptSystem: composedPreamble(asyncPrompt, input.prompt) } : {}),
           })
         } catch (err) {
+          preparationLink.abort()
           // The row never went live: drop the credential minted for it.
           revokeSessionTokens(mintedSessionId)
           void releaseSecretSession(mintedSessionId)
@@ -6953,6 +6964,7 @@ async function spawnAgentSessionOnce(
           () =>
             provisionWorktree({
               cwd: provisionCwd,
+              adapter: input.adapter,
               ...(worktreeRequest.slug ? { slug: worktreeRequest.slug } : {}),
               ...(worktreeRequest.base ? { base: worktreeRequest.base } : {}),
               ...(input.label ? { labelHint: input.label } : {}),
@@ -7003,6 +7015,11 @@ async function spawnAgentSessionOnce(
         }
         if (spawnAdmissionOutcome(syncCollisionAdmission) !== "allow") {
           throw new Error("unreachable spawn admission outcome")
+        }
+        if (outcome.preparation) {
+          // The worktree is still being prepared: exit-time reclaim stays off.
+          worktreeAutoProvisioned = false
+          preparationLink.start(outcome.preparation)
         }
       }
     }
@@ -7523,6 +7540,7 @@ async function spawnAgentSessionOnce(
     })
     // The placeholder (if any) is now the live row: `spawnAgent` adopted it in
     // place, so the error path must not try to remove it as an orphan.
+    preparationLink.bind(desc.id)
     sandboxPendingId = undefined
     // The registry now serves this caller's context itself.
     unstageSpawningCaller()
@@ -7700,75 +7718,9 @@ async function spawnAgentSessionOnce(
         err instanceof Error ? err.message : String(err)
       }`,
     })
+  } finally {
+    preparationLink.discardUnbound()
   }
-}
-
-/**
- * Impure signal for the primary-checkout guard: is `cwd` inside the PRIMARY
- * checkout of a git repo, i.e. the clone itself rather than a linked worktree?
- * True when git's per-tree dir equals the repo's common dir (a linked worktree
- * has its own dir under `<common>/worktrees/`). Anything else — not a repo,
- * git missing, an error — is `false`: the guard is advisory, never a blocker.
- */
-async function isPrimaryCheckout(cwd: string): Promise<boolean> {
-  const { execFile } = await import("node:child_process")
-  const { resolve } = await import("node:path")
-  return await new Promise<boolean>(done => {
-    execFile(
-      "git",
-      ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
-      { timeout: 5000 },
-      (err, stdout) => {
-        if (err) return done(false)
-        const [gitDir, commonDir] = stdout.trim().split("\n")
-        done(
-          gitDir !== undefined && commonDir !== undefined && resolve(gitDir) === resolve(commonDir),
-        )
-      },
-    )
-  })
-}
-
-/**
- * Impure signal for `decideWorktreeIsolation`: is `cwd` a SHARED, DIRTY
- * working tree the spawn would edit in place? True only when the tree has
- * uncommitted changes AND is not a daemon-provisioned worktree (which is
- * isolated by construction — its whole point is that the child edits it).
- *
- * Robust by design: a `cwd` outside any git repo, or a `git` that isn't on
- * PATH / errors, yields `false` (nothing to warn about) rather than throwing —
- * the warning is advisory, never a spawn blocker. Untracked files count as
- * dirty (bare `status --porcelain` reports them), matching the intuition that
- * a checkout with new untracked work is "in use".
- */
-async function isSharedDirtyCwd(cwd: string): Promise<boolean> {
-  // A daemon-provisioned worktree (carries a provision marker ⇒ `worktreeId`)
-  // is isolated ground the child is meant to own — never "shared". A bare
-  // `git worktree add` tree has no marker, so it (like the primary checkout)
-  // is treated as shared. Sync, filesystem-only — no subprocess.
-  const identity = resolveWorktreeIdentity(cwd)
-  if (identity?.worktreeId !== undefined) return false
-  const { spawn } = await import("node:child_process")
-  return await new Promise<boolean>(resolve => {
-    let stdout = ""
-    let settled = false
-    const done = (v: boolean) => {
-      if (!settled) {
-        settled = true
-        resolve(v)
-      }
-    }
-    const child = spawn("git", ["-C", cwd, "status", "--porcelain"], {
-      shell: false,
-    })
-    child.stdout?.on("data", (d: Buffer) => {
-      stdout += d.toString("utf8")
-    })
-    // git missing / cwd not a repo (spawn error or non-zero exit) ⇒ not a
-    // shared dirty tree we can warn about; stay quiet.
-    child.on("error", () => done(false))
-    child.on("close", code => done(code === 0 && stdout.trim().length > 0))
-  })
 }
 
 /**

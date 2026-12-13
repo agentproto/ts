@@ -4170,6 +4170,33 @@ describe("spawnAgentSession — worktree isolation", () => {
     expect(registry.list()[0]?.worktreeAutoProvisioned).toBeUndefined()
   })
 
+  it.each([false, true])("starts a session while preparation is queued (async=%s)", async (asyncMode) => {
+    const { registry, deps } = baseDeps()
+    const state = { sources: "ready", deps: "queued", typescript: "queued" } as const
+    const start = vi.fn<NonNullable<Extract<WorktreeProvisionOutcome, { isolated: true }>["preparation"]>["start"]>(
+      (_signal, report) => report(state),
+    )
+    const { provisionWorktree } = spyProvisioner({
+      isolated: true,
+      cwd: WORKTREE,
+      branch: "wt/agent-abcd1234",
+      preparation: { state, start },
+    })
+    const result = await spawnAgentSession(
+      { ...deps, provisionWorktree, resolveWorktreeIsolation: pinMode("on-request") },
+      { adapter: "mock", cwd: ORIGINAL, worktree: { async: asyncMode } },
+    )
+    expect(result.ok).toBe(true)
+    await vi.waitFor(() => {
+      expect(registry.list()[0]).toMatchObject({
+        cwd: WORKTREE,
+        status: "running",
+        worktreePreparation: state,
+      })
+    })
+    expect(start).toHaveBeenCalledTimes(1)
+  })
+
   it("hands the setup hooks the guard hook env (session id; shim PATH when the guard is on), sync and async", async () => {
     for (const async of [false, true]) {
       const { registry, deps } = baseDeps()

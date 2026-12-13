@@ -259,6 +259,7 @@ import {
   type SessionEndReason,
 } from "./session-end-reason.js"
 import { noteTurnEnd, noteTurnStart, sessionMustNotReap } from "./sessions/session-waits.js"
+import { clearInFlightFlags } from "./sessions/in-flight.js"; import { createWorktreePreparationTracker } from "./sessions/worktree-preparation.js"
 import { isAutomatedPromptSource, isExternalInboxOpen, isRetired } from "./session-retirement.js"
 import type { TurnRetryPolicy } from "./turn-retry-policy.js"
 import { emptyTurnWarningLine } from "./turn-retry.js"
@@ -2104,6 +2105,7 @@ export function createSessionsRegistry(opts?: {
     // running for this row (its queue entry is dropped, its child tree
     // killed). Once-only via the hook clearing itself.
     delete rt.desc.provisioning
+    worktreePreparations.cancel(rt.desc.id)
     const cancelProvision = rt.provisionCancel
     if (cancelProvision) {
       rt.provisionCancel = undefined
@@ -2767,6 +2769,8 @@ export function createSessionsRegistry(opts?: {
       void persistSnapshot()
     }, PERSIST_DEBOUNCE_MS)
   }
+
+  const worktreePreparations = createWorktreePreparationTracker(sessions, schedulePersist)
 
   // ── Per-session index sidecar (sessions find / session_recap) ─────────
   // A compact `<sessionsDir>/<id>/index.json` kept best-effort and throttled.
@@ -8265,6 +8269,8 @@ export function createSessionsRegistry(opts?: {
         if (line.trim() !== "") appendLine(rt, `[${phase}] ${line}`, stream)
       }
     },
+    bindWorktreePreparation: worktreePreparations.bind,
+    reportWorktreePreparation: worktreePreparations.report,
     reportProvisioning(id, progress) {
       const rt = sessions.get(id)
       const ts = new Date().toISOString()
@@ -11942,36 +11948,6 @@ export function createSessionsRegistry(opts?: {
     }
     sweeper.flushSync(); sessions.clear()
   }
-}
-
-/**
- * Reset the ephemeral in-flight fields a descriptor accumulates mid-turn
- * (busy, awaiting-input/-question/-permission, blockedOn) back to idle.
- * `runAgentTurn`'s own `finally` block does exactly this whenever a turn
- * ends normally — including a live `kill()`, since that aborts the
- * in-flight `send()` and lets the same `finally` run. But a session
- * force-terminated from OUTSIDE that turn loop — the daemon process dying
- * underneath it (discovered at next boot) or a shutdown that SIGTERMs
- * whatever's still busy — never reaches that `finally`, so without this
- * the flags stay frozen at whatever they were the instant the daemon went
- * away: a session can end up "killed" yet forever "busy". Both forced-
- * termination sites below call this before persisting the terminal status.
- */
-function clearInFlightFlags(desc: SessionDescriptor): void {
-  desc.busy = false
-  desc.awaitingInput = false
-  desc.awaitingQuestion = undefined
-  delete desc.awaitingPermission
-  desc.blockedOn = undefined
-  desc.pendingToolCallId = undefined
-  // A dead row carries no live parked-with-background-tasks flag — the
-  // "ended its turn with work pending" heuristic is meaningless once the
-  // session is gone. No bus event here: this runs on forced-termination
-  // paths (kill/shutdown/boot-reclassify) where session:exited is the
-  // signal consumers key on; a bg-tasks-cleared would be noise.
-  delete desc.pendingBgTasks
-  // Nor any live background task: its process is gone with the session.
-  delete desc.backgroundTasks
 }
 
 /**

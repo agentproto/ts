@@ -46,6 +46,7 @@ export interface SessionSummary {
   /** Worktree-provisioning progress while `starting` — see
    *  `SessionDescriptor.provisioning`. */
   provisioning?: SessionProvisioning
+  worktreePreparation?: SessionDescriptor["worktreePreparation"]
   startedAt: string
   endedAt?: string
   exitCode?: number
@@ -223,6 +224,7 @@ export function toSessionSummary(desc: SessionDescriptor): SessionSummary {
     pid: desc.pid,
     status: desc.status,
     ...(desc.provisioning ? { provisioning: { ...desc.provisioning } } : {}),
+    ...(desc.worktreePreparation ? { worktreePreparation: { ...desc.worktreePreparation } } : {}),
     startedAt: desc.startedAt,
     endedAt: desc.endedAt,
     exitCode: desc.exitCode,

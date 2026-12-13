@@ -1,3 +1,4 @@
+import { prepareSourcesFirst } from "../../sources-first.js"
 import { randomUUID } from "node:crypto"
 import { mkdir, copyFile, symlink, lstat, appendFile, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
@@ -141,6 +142,39 @@ export const provisionWorktreeBuiltin = implementTool(
               ? "setup"
               : null
 
+    async function copyEntries(copySignal?: AbortSignal): Promise<void> {
+      for (const pattern of copyGlobs) {
+        const matches = await expandGlob(input.repoRoot, pattern)
+        for (const rel of matches) {
+          if (copySignal?.aborted) throw new ProvisionCancelledError()
+          const dest = join(cwd, rel)
+          await mkdir(dirname(dest), { recursive: true })
+          await copyFile(join(input.repoRoot, rel), dest)
+        }
+      }
+    }
+
+    if (ctx?.onSourcesReady && ctx.adapter && localConfig?.sourcesFirst?.adapters.includes(ctx.adapter)
+      && !depsCmd && cloneGlobs.length === 0
+      && (!hasSetup || localConfig.sourcesFirst.replaceSetup === true)) {
+      try {
+        await copyEntries(signal)
+        const preparation = await prepareSourcesFirst(localConfig.sourcesFirst, {
+          cwd,
+          repoRoot: input.repoRoot,
+          ...(input.setupLogPath ? { logPath: input.setupLogPath } : {}),
+        }, ctx)
+        signal?.throwIfAborted()
+        ctx.onSourcesReady(preparation)
+        report({ kind: "done", outcome: "ok" })
+        return { cwd, branch }
+      } catch (error) {
+        report({ kind: "done", outcome: signal?.aborted ? "cancelled" : "failed" })
+        if (signal?.aborted) await discardCancelledWorktree(input.repoRoot, cwd, branch)
+        throw error
+      }
+    }
+
     if (firstHeavy === null) {
       report({ kind: "done", outcome: "ok" })
       return { cwd, branch }
@@ -244,15 +278,7 @@ export const provisionWorktreeBuiltin = implementTool(
         phase = "copy"
         watchdog?.phase(phase, false)
         report({ kind: "phase", phase })
-        for (const pattern of copyGlobs) {
-          const matches = await expandGlob(input.repoRoot, pattern)
-          for (const rel of matches) {
-            if (runSignal?.aborted) throw new ProvisionCancelledError()
-            const dest = join(cwd, rel)
-            await mkdir(dirname(dest), { recursive: true })
-            await copyFile(join(input.repoRoot, rel), dest)
-          }
-        }
+        await copyEntries(runSignal)
       }
 
       // Declarative lifecycle: run the repo's committed `agentproto.json` setup

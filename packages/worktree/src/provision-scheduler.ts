@@ -125,6 +125,8 @@ export type ProvisionProgress =
  *  and the runner's own abort signal is bound to the tool's 30s default
  *  timeout, which must never cancel a multi-minute install. */
 export interface ProvisionRunContext {
+  adapter?: string
+  onSourcesReady?: (preparation: import("./sources-first.js").WorktreePreparation) => void
   /** Whose spawn this is, for fair-share. Typically the parent session id. */
   callerKey?: string
   /** Cancels this provisioning (queued or running). */
