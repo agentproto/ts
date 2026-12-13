@@ -27,7 +27,7 @@ export const DEPRECATED_MANIFEST_FIELDS: Readonly<Record<string, string>> = {
   runtime:
     "move the runner, env and network settings to the DRIVER of each tool step (driver.runner, driver.auth.ref, driver.network.egress)",
   requires:
-    "move env, secrets and network needs to the DRIVER of each tool step (driver.auth.ref, driver.network.egress)",
+    "nothing in it is applied at the workflow level. Move env and secrets to driver.auth.ref and network to driver.network.egress on the DRIVER of each tool step, fs.read to inputsFiles and fs.write to outputsFiles, and drop tools (the steps' tool references already name them)",
 }
 
 function presentKeys(data: unknown, keys: readonly string[]): string[] {

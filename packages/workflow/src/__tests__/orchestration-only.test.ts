@@ -43,6 +43,13 @@ describe("parseWorkflowManifest: orchestration-only fields", () => {
     if (field !== "entry") expect(m.warnings[0]).toContain("DRIVER")
   })
 
+  it("says where every deprecated 'requires' key goes", () => {
+    const m = parseWorkflowManifest(
+      manifest(["requires:", "  fs.read: [in]", "  fs.write: [out]", "  tools: [demo.echo]"]),
+    )
+    expect(m.warnings[0]).toMatch(/inputsFiles.*outputsFiles.*drop tools/s)
+  })
+
   it.each([
     ["run", ["run: ./run.ts"], "driver.run"],
     ["code", ["code: ./code"], "driver.code"],
