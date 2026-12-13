@@ -8,6 +8,9 @@
  * memory (the `secrets` handed to `runTool`); it is never written to a
  * manifest, a log, a tool output or an error. Each resolution leaves one audit
  * line carrying the app, the slug and a truncated hash of the value.
+ *
+ * Names a driver requests that the app does not declare are not resolved here;
+ * the driver wrapper in `@agentproto/app` still reads those from `process.env`.
  */
 
 import { createHash } from "node:crypto"
@@ -63,8 +66,17 @@ export function createStoreAppSecretSource(opts: {
   return {
     async read(appId, slug) {
       store ??= new KeychainStore()
-      const stored = await store.read(appSecretRef(appId, slug))
-      return stored?.value
+      try {
+        return (await store.read(appSecretRef(appId, slug)))?.value
+      } catch (err) {
+        // A backend the platform does not support reads as "nothing stored",
+        // so the environment fallback and the named error stay reachable.
+        if (!warnedStoreError) {
+          warnedStoreError = true
+          console.warn(`[app-secrets] credential store unavailable: ${err instanceof Error ? err.message : String(err)}`)
+        }
+        return undefined
+      }
     },
     async audit(line) {
       const path = opts.auditPath ?? join(agentprotoHome(), "logs", "app-secrets-audit.jsonl")
@@ -76,6 +88,7 @@ export function createStoreAppSecretSource(opts: {
 }
 
 let defaultSource: AppSecretSource | undefined
+let warnedStoreError = false
 const warnedEnvFallback = new Set<string>()
 
 export function defaultAppSecretSource(): AppSecretSource {

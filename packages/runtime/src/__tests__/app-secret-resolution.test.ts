@@ -276,6 +276,37 @@ describe("app tool secret resolution from a stored source", () => {
     expect(fingerprintSecret(VALUE)).not.toBe(VALUE)
   })
 
+  it("treats a throwing store as empty, so the fallback and the named error stay reachable", async () => {
+    const dir = await buildApp(root, { declareSecret: true })
+    const broken = { read: async () => { throw new Error("backend unsupported") }, write: async () => {} }
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+
+    vi.stubEnv("AGENTPROTO_APP_SECRETS_ENV_FALLBACK", "0")
+    const refused = await call(dir, createStoreAppSecretSource({ store: broken, auditPath }))
+    expect((refused as { isError?: boolean }).isError).toBe(true)
+    expect(textOf(refused)).toContain(`'${SLUG}' has no stored value`)
+    vi.unstubAllEnvs()
+
+    process.env[SLUG] = VALUE
+    const allowed = await call(dir, createStoreAppSecretSource({ store: broken, auditPath }))
+    expect((allowed as { isError?: boolean }).isError).not.toBe(true)
+    expect(seenAuth).toEqual([`Bearer ${VALUE}`])
+    warn.mockRestore()
+  })
+
+  it("lets caller-supplied secrets win over the stored value", async () => {
+    const dir = await buildApp(root, { declareSecret: true })
+    await store.write(appSecretRef(APP_ID, SLUG), { value: VALUE, kind: "pat" })
+
+    await performExposedToolCall(
+      registryFor(dir),
+      { appId: APP_ID, id: TOOL, args: {} },
+      { appSecrets: createStoreAppSecretSource({ store, auditPath }), secrets: { [SLUG]: "supplied-value-1" } },
+    )
+
+    expect(seenAuth).toEqual(["Bearer supplied-value-1"])
+  })
+
   it("never reads a name the app did not declare in requires.secrets", async () => {
     const dir = await buildApp(root, { declareSecret: false })
     await store.write(appSecretRef(APP_ID, SLUG), { value: VALUE, kind: "pat" })
