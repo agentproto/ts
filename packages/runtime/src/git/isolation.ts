@@ -157,6 +157,9 @@ export type WorktreeProvisionProgress =
   | { kind: "phase"; phase: WorktreeProvisionPhase }
   | { kind: "done"; outcome: "ok" | "failed" | "cancelled" }
 
+// Mirrors `WorktreePreparationState` / `WorktreePreparation` in
+// `@agentproto/worktree` (`sources-first.ts`). The two packages do not depend
+// on each other; the CLI hands one to the other, so keep the shapes identical.
 type WorktreePreparationStatus = "queued" | "running" | "ready" | "failed" | "cancelled"
 
 export interface WorktreePreparationState {

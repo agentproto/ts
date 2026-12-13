@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { execGit } from "../exec.js"
 import { DEFAULT_PROVISION_LIMITS, provisionScheduler } from "../provision-scheduler.js"
-import { prepareSourcesFirst, waitForWorktreePreparation } from "../sources-first.js"
+import { prepareSourcesFirst, settledWorktreePreparation, waitForWorktreePreparation } from "../sources-first.js"
 
 describe("sources-first preparation", () => {
   let cwd: string
@@ -52,6 +52,16 @@ describe("sources-first preparation", () => {
     })
     await expect(waitForWorktreePreparation(cwd, "deps", 50)).rejects.toThrow("Timed out")
     await expect(readFile(join(cwd, "installs"))).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("settles once a cancelled preparation has stopped", async () => {
+    const preparation = await prepareSourcesFirst(recipe, { cwd, repoRoot: cwd }, {})
+    const controller = new AbortController()
+    preparation.start(controller.signal, () => {})
+    controller.abort()
+    await expect(settledWorktreePreparation(cwd)).resolves.toBeUndefined()
+    expect(preparation.state.deps).not.toBe("running")
+    await expect(settledWorktreePreparation(join(cwd, "elsewhere"))).resolves.toBeUndefined()
   })
 
   it("explains a wait in a worktree without recorded preparation", async () => {

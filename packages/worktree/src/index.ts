@@ -353,4 +353,4 @@ export {
 } from "./checkpoint-gc.js"
 export { setGhExecutor, type GhExecutor } from "./gh-exec.js"
 
-export { waitForWorktreePreparation } from "./sources-first.js"
+export { settledWorktreePreparation, waitForWorktreePreparation } from "./sources-first.js"
