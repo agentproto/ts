@@ -64,7 +64,8 @@ interface Caller {
   callerSessionId?: string
 }
 
-async function setup(caller: Caller, runOwner: string | undefined = "kid") {
+/** `runOwner: null` means the run has no owner session (no default substitutes for it). */
+async function setup(caller: Caller, runOwner: string | null = "kid") {
   const respondPermission = vi.fn(async (id: string) => ({
     ok: true as const,
     permission: { id, sessionId: id === "perm_kid" ? "kid" : "other" },
@@ -178,7 +179,7 @@ describe("who may answer through a model-callable tool", () => {
     expect(refused.body["error"]).toBe("run_not_found")
     expect(foreign.resolveApproval).not.toHaveBeenCalled()
 
-    const noOwner = await setup(caller, undefined)
+    const noOwner = await setup(caller, null)
     const unowned = await noOwner.call("workflow_escalation_resolve", { runId: "wf_3", approvalId: "a3", approved: true })
     expect(unowned.body["error"]).toBe("run_not_found")
   })
@@ -296,7 +297,7 @@ describe("who is recorded for a workflow approval answer", () => {
 })
 
 describe("every delegated or operator answer leaves an audit line", () => {
-  const lines = () => auditLines().filter(l => l["action"] === "approval.delegated-answer")
+  const lines = () => auditLines().filter(l => l["action"] === "approval.delegated")
 
   it("a delegate's answer with no linked approval (production today)", async () => {
     omitLinks = true

@@ -260,7 +260,7 @@ export interface ApprovalsEngine {
    *  the daemon withdraws every still-pending engine approval linked to that
    *  request (`pending -> cancelled`, reason `delegated`, never a signature)
    *  and appends one `approval.cancelled` audit event each (it names the
-   *  delegating session). It always appends one `approval.delegated-answer`
+   *  delegating session). It always appends one `approval.delegated`
    *  event: subject, delegate, scope, time, outcome and the cancelled ids
    *  (empty when nothing is linked). An approval that is no longer pending is
    *  left untouched (a human decided first). Resolves with the cancelled ids. */
@@ -730,7 +730,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
         : { actorKind: "operator" as const, actorId: "local" }),
       entityType: "approval",
       entityId: `delegated/${input.subject.kind}/${input.subject.id}`,
-      action: "approval.delegated-answer",
+      action: "approval.delegated",
       payload: {
         subject: input.subject,
         delegate: input.delegateSessionId ?? "operator",

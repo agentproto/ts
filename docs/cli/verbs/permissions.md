@@ -58,7 +58,7 @@ inside its own subtree, as a delegated answer: the harness request is
 resolved and no signature is written. Once an engine approval is linked to the
 request (not yet the case), it is cancelled with reason `delegated` and the
 `approval:cancelled` audit event names the delegate. Every such answer leaves an unsigned
-`approval.delegated-answer` audit line (subject, delegate, scope, time,
+`approval.delegated` audit line (subject, delegate, scope, time,
 cancelled approvals, possibly none). A workflow approval
 answered by a delegate is ledgered `by: "delegated"`, never `human`. A human can still decide through an approval channel.
 
