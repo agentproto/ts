@@ -14,7 +14,7 @@ const DEFAULT_TIMEOUT_MS = 5000
 
 const BUDGET_SCHEMA = z
   .object({
-    usage_percentage: z.number(),
+    usage_percentage: z.number().optional(),
     initial_budget: z.number().optional(),
     currency: z.string().optional(),
     reset_at: z.string().optional(),
@@ -77,7 +77,14 @@ async function getBudgetJson(
         failure: { code: "provider_unreachable", message: `Mistral answered HTTP ${res.status}` },
       }
     }
-    return { ok: true, body: await res.json() }
+    try {
+      return { ok: true, body: await res.json() }
+    } catch {
+      return {
+        ok: false,
+        failure: { code: "no_usable_figures", message: "Mistral billing endpoint answered with a body that is not JSON" },
+      }
+    }
   } catch {
     return {
       ok: false,
@@ -95,7 +102,7 @@ const round2 = (n: number): number => Math.round(n * 100) / 100
 function monthWindow(id: string, budget: Budget): Record<string, unknown> | undefined {
   const month = budget.windows?.find((w) => w.name === "month") ?? budget.windows?.[0]
   const usedPct = month?.usage_percentage ?? budget.usage_percentage
-  if (!Number.isFinite(usedPct)) return undefined
+  if (usedPct === undefined || !Number.isFinite(usedPct)) return undefined
   const clampedUsed = Math.min(100, Math.max(0, usedPct))
   const limit = month?.amount ?? budget.initial_budget
   const used =
@@ -137,12 +144,16 @@ export function createMistralQuotaReader(opts?: MistralQuotaReaderOptions): Quot
       ctx: QuotaReadContext,
     ): Promise<QuotaStatus | undefined> => {
       try {
-        if (!profile.credentialRef || !ctx.resolveCredential) return undefined
-        const secret = await ctx.resolveCredential(profile.credentialRef).catch(() => undefined)
+        if (!ctx.resolveCredential) return undefined
+        const secret = profile.credentialRef
+          ? await ctx.resolveCredential(profile.credentialRef).catch(() => undefined)
+          : undefined
         if (!secret) {
           ctx.reportFailure?.({
             code: "credential_missing",
-            message: `credential ${profile.credentialRef} could not be resolved`,
+            message: profile.credentialRef
+              ? `credential ${profile.credentialRef} could not be resolved`
+              : "the profile has no credential reference",
           })
           return undefined
         }

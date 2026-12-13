@@ -130,6 +130,20 @@ describe("createMistralQuotaReader", () => {
     }
   })
 
+  it("reads a window that only carries its own percentage", async () => {
+    const body = { vibe_budget: { windows: [{ name: "month", amount: 10, used: 4, usage_percentage: 40 }] } }
+    const { fetchImpl } = jsonFetch(body)
+    const status = await reader.read(PROFILE, ctxWith(fetchImpl))
+    expect(status?.windows[0]).toMatchObject({ id: "vibe-month", remainingPct: 60, used: 4, limit: 10 })
+  })
+
+  it("reports a body that is not JSON as no usable figures", async () => {
+    const failures: QuotaReadFailure[] = []
+    const fetchImpl = (async () => new Response("<html>", { status: 200 })) as unknown as typeof fetch
+    expect(await reader.read(PROFILE, ctxWith(fetchImpl, failures))).toBeUndefined()
+    expect(failures.map((f) => f.code)).toEqual(["no_usable_figures"])
+  })
+
   it("collapses a thrown fetch to undefined", async () => {
     const failures: QuotaReadFailure[] = []
     const fetchImpl = (async () => {
@@ -149,7 +163,9 @@ describe("createMistralQuotaReader", () => {
     const none = ctxWith(fetchImpl, failures, { resolveCredential: async () => undefined })
     expect(await reader.read(PROFILE, none)).toBeUndefined()
     expect(failures.map((f) => f.code)).toEqual(["credential_missing"])
-    expect(await reader.read({ ...PROFILE, credentialRef: undefined }, ctxWith(fetchImpl))).toBeUndefined()
+    const noRef: QuotaReadFailure[] = []
+    expect(await reader.read({ ...PROFILE, credentialRef: undefined }, ctxWith(fetchImpl, noRef))).toBeUndefined()
+    expect(noRef.map((f) => f.code)).toEqual(["credential_missing"])
     expect(hit).toBe(false)
   })
 })

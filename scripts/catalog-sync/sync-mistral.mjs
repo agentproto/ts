@@ -28,6 +28,9 @@ const VIBE_MODELS_PATH = resolve(LLM_DIR, "mistral-vibe-models.generated.ts")
 
 const PRICING_PAGE_URL = "https://docs.mistral.ai/inference/pricing"
 
+/** Fewer parsed prices than this means the page changed shape, not that Mistral cut its list. */
+const MIN_PUBLIC_PRICED_IDS = 10
+
 // Regex to exclude non-chat models
 const EXCLUDE_REGEX = /-(embed|moderation|ocr|transcribe|tts|realtime)-/i
 
@@ -68,7 +71,7 @@ async function fetchVibeCatalog(apiKey) {
     id: m.id,
     label: m.label ?? m.id,
     aliases: m.aliases ?? [],
-    requires: m.requires?.kind,
+    requires: typeof m.requires === "string" ? m.requires : m.requires?.kind,
   }))
 }
 
@@ -119,6 +122,11 @@ async function fetchPublicPricing() {
     }
     for (const id of ids) byId[id] = entry
   })
+  if (Object.keys(byId).length < MIN_PUBLIC_PRICED_IDS) {
+    throw new Error(
+      `Only ${Object.keys(byId).length} per-token prices found on ${PRICING_PAGE_URL} (expected at least ${MIN_PUBLIC_PRICED_IDS}); the page layout may have changed`
+    )
+  }
   return byId
 }
 

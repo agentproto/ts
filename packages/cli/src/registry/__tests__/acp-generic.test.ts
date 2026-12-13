@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { agentCliFrontmatterSchema, composeSpawn } from "@agentproto/harness"
+import { MISTRAL_VIBE_MODELS } from "@agentproto/model-catalog"
 import type { AgentprotoConfig } from "@agentproto/runtime/config"
 import {
   acpHandleFromSpec,
@@ -139,16 +140,11 @@ describe("ACP_CATALOG — mistral-vibe deferred tool discovery", () => {
 })
 
 describe("ACP_CATALOG — mistral-vibe models", () => {
-  it("defaults to Mistral Large 4 and declares only ids Vibe 3.1.3 accepts", () => {
+  it("defaults to Mistral Large 4 and declares the ids Vibe's own catalog offers", () => {
     const vibe = ACP_CATALOG.find((e) => e.slug === "mistral-vibe")!
+    const offered = [...new Set(MISTRAL_VIBE_MODELS.flatMap((m) => [m.id, ...m.aliases]))]
     expect(vibe.models?.default).toBe("mistral-large-4-0")
-    expect(vibe.models?.allowed).toEqual([
-      "mistral-large-4-0",
-      "mistral-medium-latest",
-      "mistral-medium-3.5",
-      "zai-glm-5-3",
-      "zai-glm-5-3-flash",
-    ])
+    expect(vibe.models?.allowed).toEqual(offered)
     expect(vibe.models?.allowed).toContain(vibe.models?.default)
   })
 
@@ -312,18 +308,5 @@ describe("listAcpGenericAdapters", () => {
   const specForType: AcpAgentSpec = { slug: "type-check", bin: "type-check" }
   it("spec type stays assignable (compile-time guard)", () => {
     expect(specForType.slug).toBe("type-check")
-  })
-})
-
-describe("ACP_CATALOG — mistral-vibe models", () => {
-  it("declares the models Vibe's own catalog offers and not the ones it rejects", () => {
-    const vibe = ACP_CATALOG.find((e) => e.slug === "mistral-vibe")!
-    const allowed = vibe.models?.allowed ?? []
-    expect(vibe.models?.default).toBe("mistral-large-4-0")
-    for (const id of ["mistral-large-4-0", "mistral-medium-latest", "zai-glm-5-3", "zai-glm-5-3-flash", "zai-glm-5-3-flash-vibe-free", "deepseek-v4-1-flash-1017"]) {
-      expect(allowed).toContain(id)
-    }
-    expect(allowed).not.toContain("zai-glm-5-4")
-    expect(new Set(allowed).size).toBe(allowed.length)
   })
 })

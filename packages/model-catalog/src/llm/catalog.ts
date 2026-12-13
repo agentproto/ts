@@ -82,10 +82,11 @@ export interface LLMPricing {
     then?: { inputPer1M: number; outputPer1M: number; cacheReadMultiplier?: number }
   }
   /**
-   * Subscriptions whose budget covers this model: while the subscription's
-   * quota lasts, a call adds no per-token cost. The flat prices above stay the
-   * list price (what the call costs once the budget is gone or on a plain key).
-   * Generator-owned (`sync-mistral.mjs`, `"mistral-vibe"`).
+   * Subscriptions whose budget covers this model. Descriptive metadata: the
+   * flat prices above stay the list price, and `resolvePricing` /
+   * `calculateLLMCreditCost` do not read this field; a consumer that routes by
+   * marginal cost reads it itself. Generator-owned (`sync-mistral.mjs`,
+   * `"mistral-vibe"`).
    */
   subscriptionIncluded?: readonly string[]
   /**
