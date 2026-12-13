@@ -193,3 +193,28 @@ describe("loadWorkflowHandle — kind: gate (AIP-15 P3)", () => {
     )
   })
 })
+
+describe("loadWorkflowHandle: orchestration-only manifest fields", () => {
+  it("loads a manifest with no deprecated field without warning", async () => {
+    const warnings: string[] = []
+    await loadWorkflowHandle(fix("declarative/WORKFLOW.md"), { onWarning: (m) => warnings.push(m) })
+    expect(warnings).toEqual([])
+  })
+
+  it("accepts deprecated runtime and requires with a warning that points at the driver", async () => {
+    const warnings: string[] = []
+    const h = await loadWorkflowHandle(fix("deprecated-runtime/WORKFLOW.md"), {
+      onWarning: (m) => warnings.push(m),
+    })
+    expect(h.id).toBe("deprecated-runtime")
+    expect(warnings).toHaveLength(2)
+    expect(warnings.join("\n")).toMatch(/'runtime' is deprecated.*driver\.network\.egress/s)
+    expect(warnings.join("\n")).toMatch(/'requires' is deprecated/)
+  })
+
+  it("rejects manifest-level secrets and says where to put them", async () => {
+    await expect(loadWorkflowHandle(fix("removed-secrets/WORKFLOW.md"))).rejects.toThrow(
+      /'secrets' is not allowed.*driver\.auth\.ref/,
+    )
+  })
+})

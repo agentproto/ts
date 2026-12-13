@@ -264,6 +264,53 @@ describe("agentproto app validate", () => {
     ).toBe(true)
   })
 
+  it("rejects a manifest that mixes the legacy form with manifest-level secrets", async () => {
+    const appDir = await scaffoldTrame("mixed-forms")
+    const wfPath = join(appDir, ".agentproto", "workflows", "mixed-forms-flow", "WORKFLOW.md")
+    const wf = await readFile(wfPath, "utf8")
+    await writeFile(
+      wfPath,
+      wf.replace(/^id: .*$/m, (m) => `${m}\nentry: ./entry.mjs\nsecrets:\n  - API_TOKEN`),
+      "utf8",
+    )
+
+    const { code, stdout } = await captureJson(() => runAppValidate([appDir, "--json"]))
+    expect(code).toBe(1)
+    expect(
+      parseReport(stdout).findings.some(
+        (f) =>
+          f.level === "error" &&
+          f.scope === "workflow:mixed-forms-flow" &&
+          f.message.includes("mixes the legacy form (entry) with manifest-level secrets"),
+      ),
+    ).toBe(true)
+  })
+
+  it("warns, without failing, on a deprecated runtime block", async () => {
+    const appDir = await scaffoldTrame("deprecated-runtime-app")
+    const wfPath = join(
+      appDir,
+      ".agentproto",
+      "workflows",
+      "deprecated-runtime-app-flow",
+      "WORKFLOW.md",
+    )
+    const wf = await readFile(wfPath, "utf8")
+    await writeFile(
+      wfPath,
+      wf.replace(/^id: .*$/m, (m) => `${m}\nruntime:\n  engine: subprocess`),
+      "utf8",
+    )
+
+    const { code, stdout } = await captureJson(() => runAppValidate([appDir, "--json"]))
+    expect(code).toBe(0)
+    expect(
+      parseReport(stdout).findings.some(
+        (f) => f.level === "warning" && f.message.includes("'runtime' is deprecated"),
+      ),
+    ).toBe(true)
+  })
+
   it("rejects a runtime-internal kind (transform) in a manifest-only workflow", async () => {
     const appDir = await scaffoldTrame("manifest-transform")
     const wfPath = join(appDir, ".agentproto", "workflows", "manifest-transform-flow", "WORKFLOW.md")

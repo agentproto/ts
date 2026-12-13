@@ -319,6 +319,28 @@ interface Finding {
 }
 
 /** Dispatcher for `agentproto app validate [dir] [--json]`. */
+/**
+ * A manifest mixes the two forms when it carries a deprecated legacy field
+ * (`entry`, `runtime`, `requires`) next to a field that only exists in the
+ * superseded manifest-level shape (`code`, `run`, `runner`, `secrets`,
+ * `network`). Returns the error text, or undefined when the manifest does not
+ * mix them.
+ */
+const LEGACY_MANIFEST_FIELDS: readonly string[] = ["entry", "runtime", "requires"]
+const REMOVED_MANIFEST_FIELDS: readonly string[] = ["code", "run", "runner", "secrets", "network"]
+
+function findMixedManifestForms(data: Record<string, unknown>): string | undefined {
+  const legacy = LEGACY_MANIFEST_FIELDS.filter((k) => data[k] !== undefined)
+  const removed = REMOVED_MANIFEST_FIELDS.filter((k) => data[k] !== undefined)
+  if (legacy.length === 0 || removed.length === 0) return undefined
+  return (
+    `manifest mixes the legacy form (${legacy.join(", ")}) with manifest-level ` +
+    `${removed.join(", ")}. A WORKFLOW.md is orchestration only: drop ${removed.join(", ")} ` +
+    `and declare them in the DRIVER of the tool step that needs them; then move ` +
+    `${legacy.join(", ")} to the DRIVER as well, or remove them.`
+  )
+}
+
 /** The checks behind `app validate`, minus output/exit codes: load the app,
  *  validate workflows, ui.tools, data dir, and run the verify umbrella.
  *  Reused by `catalog verify` ("does the unpacked app pass app validate?"). */
@@ -353,9 +375,25 @@ export async function collectAppFindings(appDir: string): Promise<{
     for (const ref of fm.workflows) {
       const wfPath = isAbsolute(ref.path) ? ref.path : join(appDir, ref.path)
       try {
-        const handle = await loadWorkflowHandle(wfPath)
-        const entryBased =
-          typeof matter(await readFile(wfPath, "utf8")).data.entry === "string"
+        const rawFrontmatter = matter(await readFile(wfPath, "utf8")).data
+        const mixed = findMixedManifestForms(rawFrontmatter)
+        if (mixed !== undefined) {
+          findings.push({
+            scope: `workflow:${ref.id}`,
+            level: "error",
+            message: `${wfPath}: ${mixed}`,
+          })
+          continue
+        }
+        const handle = await loadWorkflowHandle(wfPath, {
+          onWarning: (message) =>
+            findings.push({
+              scope: `workflow:${ref.id}`,
+              level: "warning",
+              message: `${wfPath}: ${message}`,
+            }),
+        })
+        const entryBased = typeof rawFrontmatter.entry === "string"
         const badKind = findUnknownStepKind(
           handle.steps,
           "steps",

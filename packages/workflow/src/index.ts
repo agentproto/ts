@@ -14,6 +14,12 @@ export const SPEC_NAME = "workflow/v1" as const
 export const SPEC_VERSION = "1.0.0-alpha" as const
 
 export { defineWorkflow } from "./define-workflow.js"
+export {
+  DEPRECATED_MANIFEST_FIELDS,
+  REMOVED_MANIFEST_FIELDS,
+  deprecatedManifestFieldWarnings,
+  removedManifestFieldErrors,
+} from "./manifest-fields.js"
 export { assertKnownStepRefs, type KnownStepRefsOptions } from "./step-refs.js"
 export {
   harnessSchema,
