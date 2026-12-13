@@ -33,7 +33,7 @@ import { registerApprovalTools } from "../approvals/tools.js"
 import { registerApprovalCardDecideTool, registerApprovalCardListTool } from "../approvals/card-tool.js"
 import { approvalCardResourceUri, renderApprovalCardHtml } from "../approvals/card.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 let home: string
 let engine: ApprovalsEngine

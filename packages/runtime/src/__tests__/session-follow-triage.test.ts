@@ -21,9 +21,9 @@ import { join } from "node:path"
 
 import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
 import type { SessionMessage } from "../session-message.js"
-import { createSessionFollowStore, type SessionFollowInput } from "../session-follow-store.js"
-import { wireSessionFollow, type SessionFollowHandle } from "../session-follow.js"
-import { upsertSessionFollow } from "../session-follow-tools.js"
+import { createSessionFollowStore, type SessionFollowInput } from "../orchestration/session-follow-store.js"
+import { wireSessionFollow, type SessionFollowHandle } from "../orchestration/session-follow.js"
+import { upsertSessionFollow } from "../orchestration/session-follow-tools.js"
 import type { SessionDescriptor } from "../sessions.js"
 import {
   classifyFollowEvent,
@@ -31,7 +31,7 @@ import {
   resolveFollowTriageConfig,
   DEFAULT_FOLLOW_TRIAGE_RULES,
   type TriageFacts,
-} from "../follow-triage.js"
+} from "../orchestration/follow-triage.js"
 
 type Desc = Partial<SessionDescriptor> & { id: string }
 

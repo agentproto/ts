@@ -13,7 +13,7 @@ import { createSessionsRegistry } from "../sessions.js"
 import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { buildWaitingOnIndex, type WaitingOnFollowSource, type WaitingOnApprovalSource } from "../session-waiting-on.js"
 
 function freePort(): Promise<number> {

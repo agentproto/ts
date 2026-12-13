@@ -27,8 +27,8 @@ import {
   type TaskRecord,
   type TaskVerifySupervisor,
   type TaskWriteResult,
-} from "../task-ledger.js"
-import type { GateSpec } from "../supervisor.js"
+} from "../orchestration/task-ledger.js"
+import type { GateSpec } from "../orchestration/supervisor.js"
 
 // ── Fixtures ──────────────────────────────────────────────────────────
 

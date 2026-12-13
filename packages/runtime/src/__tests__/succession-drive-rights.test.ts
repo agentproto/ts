@@ -7,8 +7,8 @@
 
 import { describe, it, expect } from "vitest"
 import { checkSessionOwnerGate, checkOperatorLabelStamp } from "../session-owner.js"
-import { checkSuccessorDeclaration } from "../lineage-handover.js"
-import { retireSession } from "../session-retirement.js"
+import { checkSuccessorDeclaration } from "../orchestration/lineage-handover.js"
+import { retireSession } from "../automation/session-retirement.js"
 import { healRestartParent } from "../session-restart-core.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
 
@@ -147,7 +147,7 @@ describe("healRestartParent", () => {
 
 describe("exclusive operatorLabel", () => {
   it("findLiveLabelHolder finds a live holder, skips the declared predecessor and dead rows", async () => {
-    const { findLiveLabelHolder } = await import("../lineage-handover.js")
+    const { findLiveLabelHolder } = await import("../orchestration/lineage-handover.js")
     const reg = createSessionsRegistry({ persist: false })
     const a = spawn(reg, "a")
     reg.setOperatorLabel(a.id, "X")

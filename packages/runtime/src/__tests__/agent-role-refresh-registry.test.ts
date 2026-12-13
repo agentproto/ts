@@ -15,7 +15,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
-import { fingerprintAgentRole } from "../agent-role-refresh.js"
+import { fingerprintAgentRole } from "../orchestration/agent-role-refresh.js"
 
 const fakeAgent: AgentSessionLike = {
   sessionId: "acp-role-refresh-test",

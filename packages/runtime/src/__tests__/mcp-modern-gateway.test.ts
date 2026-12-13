@@ -9,7 +9,7 @@ import { createRuntimeEvents } from "../events.js"
 import { createMcpObservationStore } from "../mcp/session-observer.js"
 import { GATEWAY_ADVERTISED_VERSIONS, MODERN_PROTOCOL_VERSION } from "../mcp-modern/index.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 type Json = Record<string, any>
 

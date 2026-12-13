@@ -25,7 +25,7 @@ import {
   type CardHandleView,
 } from "../a2a-card-http.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 const APP_ID = "@test/fixture-app"
 

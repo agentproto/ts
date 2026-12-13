@@ -25,7 +25,7 @@ import {
   type SessionScreencastOutcome,
   type SessionScreencastReader,
 } from "../browser/session-screencast.js"
-import { DEFAULT_ORCHESTRATOR_TOOLS } from "../orchestrator-gateway.js"
+import { DEFAULT_ORCHESTRATOR_TOOLS } from "../orchestration/orchestrator-gateway.js"
 import { CLASSIFIED_TOOL_NAMES, CORE_PROFILE_TOOLS, PROFILE_TOOLS } from "../tools/tool-profiles.js"
 import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
 

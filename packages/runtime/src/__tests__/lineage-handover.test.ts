@@ -34,14 +34,14 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerAgentTools } from "../agent-tools.js"
-import { registerLineageTools } from "../lineage-tools.js"
+import { registerLineageTools } from "../orchestration/lineage-tools.js"
 import { continueAgentSessionFresh } from "../session-continue-fresh.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import {
   checkAdoptAuthority,
   checkSuccessorDeclaration,
   handoverLineage,
-} from "../lineage-handover.js"
+} from "../orchestration/lineage-handover.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,

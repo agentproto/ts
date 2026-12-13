@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { createAppRegistry, type InstalledApp } from "../apps/registry.js"
 import { performAppCall } from "../apps/tools.js"
 import { initDataRoot } from "../apps/data-markers.js"
-import type { WorkflowRunner } from "../workflow-runner.js"
+import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
 
 // AIP-53 availability guard: performAppCall runs the provider's workflow, so
 // the provider's data root must be a MARKED root. The suite's fixture root

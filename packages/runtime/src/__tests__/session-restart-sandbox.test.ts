@@ -34,7 +34,7 @@ import {
   BOX_ADAPTER_STORE_RESTORE_PATH,
   adapterStoreArchivePath,
 } from "../sandbox/adapter-store.js"
-import { clearParentRelayGrants, relayTokenForSession, resolveParentRelayGrant } from "../parent-relay.js"
+import { clearParentRelayGrants, relayTokenForSession, resolveParentRelayGrant } from "../orchestration/parent-relay.js"
 import { readSandboxLedger, recordSandboxBoot } from "../sandbox/ledger.js"
 import { defaultPreflightRegistry } from "../sandbox/preflight.js"
 import { forgetSandboxSpawnAuth, getSandboxSpawnAuth, recordSandboxSpawnAuth } from "../sandbox/spawn-auth.js"

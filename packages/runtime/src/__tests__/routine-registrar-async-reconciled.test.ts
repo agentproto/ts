@@ -3,8 +3,8 @@ import { join } from "node:path"
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 
-import { createRoutineRegistrar } from "../routine-registrar.js"
-import type { CronScheduler, CronJob } from "../cron-scheduler.js"
+import { createRoutineRegistrar } from "../automation/routine-registrar.js"
+import type { CronScheduler, CronJob } from "../automation/cron-scheduler.js"
 
 const dirs: string[] = []
 function workspace(): string {

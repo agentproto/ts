@@ -8,7 +8,7 @@ import { continueAgentSessionFresh } from "../session-continue-fresh.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import type { SpawnAgentSessionDeps } from "../session-spawn.js"
 import { createSessionsRegistry, type SessionDescriptor } from "../sessions.js"
-import { createCompletionPolicySupervisor, policyWatchesSession, type PolicyRunState } from "../supervisor.js"
+import { createCompletionPolicySupervisor, policyWatchesSession, type PolicyRunState } from "../orchestration/supervisor.js"
 
 vi.mock("../session-spawn.js", async importOriginal => {
   const mod = await importOriginal<typeof import("../session-spawn.js")>()

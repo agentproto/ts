@@ -1,6 +1,6 @@
 /**
  * McpApp definition for the agentproto work-board panel — a kanban over the
- * daemon's Task ledger (`packages/runtime/src/task-ledger.ts`), the ONLY
+ * daemon's Task ledger (`packages/runtime/src/orchestration/task-ledger.ts`), the ONLY
  * writable multi-party entity the daemon exposes (Activity is a read-only
  * projection recomputed on every `list()`; a session has a lifecycle, not an
  * intention).

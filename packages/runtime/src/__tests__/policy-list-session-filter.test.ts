@@ -23,9 +23,9 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { registerOrchestrationTools } from "../orchestration-tools.js"
-import { policyWatchesSession } from "../supervisor.js"
-import type { CompletionPolicySupervisor, PolicyRunState } from "../supervisor.js"
+import { registerOrchestrationTools } from "../orchestration/orchestration-tools.js"
+import { policyWatchesSession } from "../orchestration/supervisor.js"
+import type { CompletionPolicySupervisor, PolicyRunState } from "../orchestration/supervisor.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createEventRing } from "../event-ring.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
@@ -33,7 +33,7 @@ import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../s
 import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 // ── Fixtures ──────────────────────────────────────────────────────────
 

@@ -22,7 +22,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 import { compactSessionItem, registerSessionTools } from "../session-tools.js"
 import { createSessionEventBus } from "../session-event-bus.js"
-import { createCompletionPolicySupervisor } from "../supervisor.js"
+import { createCompletionPolicySupervisor } from "../orchestration/supervisor.js"
 
 /**
  * Continue-interrupted (manual verb + opt-in continue-on-boot pass).

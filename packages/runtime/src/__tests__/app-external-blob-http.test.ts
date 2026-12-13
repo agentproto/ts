@@ -18,7 +18,7 @@ import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.j
 import { createRuntimeEvents } from "../events.js"
 import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 const APP_ID = "@test/external-blob-app"
 

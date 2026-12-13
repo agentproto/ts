@@ -357,7 +357,7 @@ export class DaemonClient {
    * `GET /sessions/:id/events`. NOT the same event source as the MCP
    * `session_events_poll` tool: that tool reads the daemon's in-memory,
    * cross-session `EventRing` (turn-end/awaiting-input/exited/... lifecycle
-   * events, `packages/runtime/src/orchestration-tools.ts:528`), which has no
+   * events, `packages/runtime/src/orchestration/orchestration-tools.ts:528`), which has no
    * plain-HTTP equivalent — it's only reachable over the MCP JSON-RPC
    * transport, which this zero-dependency client doesn't speak. This route
    * is the per-SESSION structured `events.jsonl` transcript instead

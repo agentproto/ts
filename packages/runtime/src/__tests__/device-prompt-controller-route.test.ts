@@ -13,7 +13,7 @@ import type { AddressInfo } from "node:net"
 import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import type { ForwardHttpRequest, ForwardHttpResponse, HostRegistry } from "../host-registry.js"
 import type { PairingRegistry } from "../devices/pairing-registry.js"
 

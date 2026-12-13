@@ -5,7 +5,7 @@ import {
   handoffSuggestionLines,
   listHandoffHarnesses,
   parseHandoffOption,
-} from "../handoff-suggestion.js"
+} from "../orchestration/handoff-suggestion.js"
 import { CONTEXT_CONTINUITY_DEFAULTS, type ResolvedContextContinuityPolicy } from "../context-continuity.js"
 import type { AdapterCapabilitiesLister } from "../http-server.js"
 import type { RemainingQuotaReader } from "../accounts/remaining-quota.js"

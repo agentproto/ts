@@ -1,7 +1,7 @@
-import { hasSessionWait } from "../idle-reaper.js"
-import { isRetired } from "../session-retirement.js"
+import { hasSessionWait } from "../automation/idle-reaper.js"
+import { isRetired } from "../automation/session-retirement.js"
 import { isProviderBoxSession, type SessionDescriptor, type SessionsRegistry } from "../sessions/contract.js"
-import type { TaskLedger, TaskRecord } from "../task-ledger.js"
+import type { TaskLedger, TaskRecord } from "../orchestration/task-ledger.js"
 
 /** One reminder per revision. The bounded hold bridges an idle reap that
  * would otherwise release the owner's claim before the reminder is due. */

@@ -22,7 +22,7 @@ import {
   setDefaultSessionsBaseDir,
 } from "../transcripts/transcript-writer.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

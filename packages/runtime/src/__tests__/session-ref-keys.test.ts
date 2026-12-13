@@ -26,7 +26,7 @@ import {
   type SessionsRegistry,
 } from "../sessions.js"
 import { registerSessionTools } from "../session-tools.js"
-import { HANDOFF_PROMPT_OPENER } from "../handoff-markers.js"
+import { HANDOFF_PROMPT_OPENER } from "../orchestration/handoff-markers.js"
 
 const HANDOFF_REPLY = JSON.stringify({
   goal: "test the session-ref keys",

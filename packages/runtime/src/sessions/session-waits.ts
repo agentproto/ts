@@ -4,8 +4,8 @@
  * `SessionDescriptor` here so the frozen type file keeps its line budget.
  */
 import type { SessionDescriptor } from "./contract.js"
-import { isAutomatedPromptSource } from "../session-retirement.js"
-import { hasSessionWait } from "../idle-reaper.js"
+import { isAutomatedPromptSource } from "../automation/session-retirement.js"
+import { hasSessionWait } from "../automation/idle-reaper.js"
 
 declare module "../session-descriptor.js" {
   interface SessionDescriptor {

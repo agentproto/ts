@@ -16,7 +16,7 @@
  */
 
 import type { SessionEventBus } from "./session-event-bus.js"
-import { isRetired } from "./session-retirement.js"
+import { isRetired } from "./automation/session-retirement.js"
 import type { SessionDescriptor } from "./sessions/types.js"
 
 export interface SubsessionTarget {

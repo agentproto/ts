@@ -9,7 +9,7 @@ import {
   type AgentStreamEvent,
 } from "../sessions.js"
 import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
-import { buildBackgroundTaskWakePrompt } from "../background-task-wake.js"
+import { buildBackgroundTaskWakePrompt } from "../automation/background-task-wake.js"
 
 /**
  * Background-task lifecycle + wake.

@@ -32,7 +32,7 @@ import type {
 } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { harnessDefaultsFor, harnessDefaultsMap, resolveSpawnDefaults } from "../config/spawn-defaults.js"
 import { harnessCacheRetentionDays, harnessConfigDeprecations, loadConfig } from "../config/config.js"
 import { CONFIG_KEYS } from "../config/config-schema.js"

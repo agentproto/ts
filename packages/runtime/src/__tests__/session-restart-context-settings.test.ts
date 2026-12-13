@@ -16,7 +16,7 @@ import { createSessionEventBus } from "../session-event-bus.js"
 import { createRuntimeEvents } from "../events.js"
 import { resolveContextContinuityPolicy } from "../context-continuity.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 const TOKEN = "restart-context-settings-token"
 

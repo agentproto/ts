@@ -5,7 +5,7 @@
  * Moved verbatim out of `sessions.ts`, which re-exports the public names.
  */
 import type { AgentsMdMode } from "./agents-md.js"
-import type { SessionBackgroundTask } from "./background-task-wake.js"
+import type { SessionBackgroundTask } from "./automation/background-task-wake.js"
 import type { ContextSizeSource } from "./context-window.js"
 import { isConversationTerminal } from "./conversations/conversation-store.js"
 import type { SessionAppServeInfo } from "./sandbox/app-serve.js"

@@ -27,7 +27,7 @@ import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
 import { createTransmitterBindingStore } from "../transmitter-bindings.js"
 import { routeInboundMessage } from "../inbound-router.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

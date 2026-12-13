@@ -25,7 +25,7 @@ import { createAppRegistry } from "../apps/registry.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import type { SessionDescriptor, SessionsRegistry } from "../sessions.js"
-import { createWorkflowRunner } from "../workflow-runner.js"
+import { createWorkflowRunner } from "../orchestration/workflow-runner.js"
 
 /** The gate: every ledger append parks here until the test releases it. */
 const gate = vi.hoisted(() => {

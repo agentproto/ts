@@ -1,4 +1,4 @@
-import { clampAutoCompactTokens, resolveAutoCompactTokens } from "./auto-compact.js"
+import { clampAutoCompactTokens, resolveAutoCompactTokens } from "./automation/auto-compact.js"
 
 /**
  * Canonical context-continuity policy for long-running agent sessions.

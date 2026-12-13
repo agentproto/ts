@@ -21,7 +21,7 @@ import { createRuntimeEvents } from "../events.js"
 import { registerSessionTools } from "../session-tools.js"
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
 
 function freePort(): Promise<number> {

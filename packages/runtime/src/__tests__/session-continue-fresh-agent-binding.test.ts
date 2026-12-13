@@ -13,7 +13,7 @@ import {
 } from "../session-spawn.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionDescriptor, type SessionsRegistry } from "../sessions.js"
 import { cdContractLine } from "../agents-md.js"
-import type { OrchestratorScope } from "../orchestrator-gateway.js"
+import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
 
 function fakeAgentSession(): AgentSessionLike {
   return {

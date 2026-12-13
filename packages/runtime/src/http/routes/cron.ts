@@ -14,7 +14,7 @@ export async function handleCron(
   req: IncomingMessage,
   res: ServerResponse,
   path: string,
-  scheduler: import("../../cron-scheduler.js").CronScheduler,
+  scheduler: import("../../automation/cron-scheduler.js").CronScheduler,
 ): Promise<boolean> {
   const json = (status: number, body: unknown): void => {
     res.writeHead(status, { "content-type": "application/json" })
@@ -70,9 +70,9 @@ export async function handleCron(
         schedule,
         timezone: typeof b.timezone === "string" ? b.timezone : undefined,
         recurring: typeof b.recurring === "boolean" ? b.recurring : true,
-        action: action as import("../../cron-scheduler.js").CronAction,
+        action: action as import("../../automation/cron-scheduler.js").CronAction,
         ...(b.notify !== undefined
-          ? { notify: b.notify as import("../../cron-scheduler.js").CronNotify }
+          ? { notify: b.notify as import("../../automation/cron-scheduler.js").CronNotify }
           : {}),
         // This route is gated by the operator token (or an allowlisted
         // Origin) and carries no session identity, so the creator is always
@@ -151,7 +151,7 @@ export async function handleCron(
       return true
     }
     try {
-      const job = await scheduler.update(jobId, b as import("../../cron-scheduler.js").CronUpdate)
+      const job = await scheduler.update(jobId, b as import("../../automation/cron-scheduler.js").CronUpdate)
       json(200, job)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)

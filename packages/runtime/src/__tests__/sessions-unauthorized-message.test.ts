@@ -14,7 +14,7 @@ import { startHttpServer } from "../http-server.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 const TOKEN = "test-secret-token"
 

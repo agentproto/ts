@@ -7,7 +7,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { registerAgentTools } from "./agent-tools.js"
-import { registerLineageTools } from "./lineage-tools.js"
+import { registerLineageTools } from "./orchestration/lineage-tools.js"
 import { buildSessionToolsContext } from "./session-tools/context.js"
 import { registerListingTools } from "./session-tools/listing.js"
 import { registerSessionStateTools } from "./session-tools/session-state.js"

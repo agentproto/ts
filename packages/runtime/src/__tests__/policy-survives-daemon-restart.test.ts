@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
-import { createCompletionPolicySupervisor } from "../supervisor.js"
+import { createCompletionPolicySupervisor } from "../orchestration/supervisor.js"
 
 /**
  * Ordering regression (§5 of the session-survivability plan).

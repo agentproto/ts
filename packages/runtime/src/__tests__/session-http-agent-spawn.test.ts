@@ -20,10 +20,10 @@ import { createSessionsRegistry } from "../sessions.js"
 import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { encodeWhsecSecret } from "../webhook-egress/signing.js"
-import { createOrchestratorInjector, createScopeTokenRegistry } from "../orchestrator-gateway.js"
+import { createOrchestratorInjector, createScopeTokenRegistry } from "../orchestration/orchestrator-gateway.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { ROTATION_MODEL } from "./helpers/catalog-models.js"
 
 function freePort(): Promise<number> {

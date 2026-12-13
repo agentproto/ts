@@ -7,14 +7,14 @@
       "apps/state.ts"
     ],
     [
-      "orchestration-tools.ts",
-      "task-tools.ts"
+      "orchestration/orchestration-tools.ts",
+      "orchestration/task-tools.ts"
     ]
   ],
   "valueCycleEdges": [
     "apps/data.ts -> apps/state.ts",
     "apps/state.ts -> apps/data.ts",
-    "orchestration-tools.ts -> task-tools.ts",
-    "task-tools.ts -> orchestration-tools.ts"
+    "orchestration/orchestration-tools.ts -> orchestration/task-tools.ts",
+    "orchestration/task-tools.ts -> orchestration/orchestration-tools.ts"
   ]
 }

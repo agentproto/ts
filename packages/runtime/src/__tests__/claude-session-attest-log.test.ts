@@ -14,7 +14,7 @@ import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { classifyAttestation, createAttestationLogGate } from "../claude-session-attest-log.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 const HEADER = "x-agentproto-claude-session"
 const ID = "0b9f2c1e-4d3a-4f6b-9c1d-7e8a5b6c7d8e"

@@ -26,7 +26,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import type { AcpMcpServer } from "@agentproto/acp"
 
 import { registerSessionTools } from "../session-tools.js"
-import { registerOrchestrationTools } from "../orchestration-tools.js"
+import { registerOrchestrationTools } from "../orchestration/orchestration-tools.js"
 import { createEventRing } from "../event-ring.js"
 import { McpProxyRegistry, type ProxyToolDescriptor } from "../mcp/proxy.js"
 import {
@@ -35,7 +35,7 @@ import {
   DEFAULT_ORCHESTRATOR_TOOLS,
   type ScopeTokenRegistry,
   type OrchestratorScope,
-} from "../orchestrator-gateway.js"
+} from "../orchestration/orchestrator-gateway.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import type {

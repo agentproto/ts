@@ -25,7 +25,7 @@ import {
   type ActivityTurnSession,
   type ActivityWaitingOn,
   type ActivityWorkflowRunSlice,
-} from "../activity-projection.js"
+} from "../orchestration/activity-projection.js"
 
 const T0 = "2026-07-22T10:00:00.000Z"
 const T1 = "2026-07-22T10:05:00.000Z"

@@ -5,7 +5,7 @@
  */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { A2aTaskHttpConfig } from "./a2a-task-http.js"
-import type { ActivityProjector } from "./activities.js"
+import type { ActivityProjector } from "./orchestration/activities.js"
 import type { AppRegistry } from "./apps/registry.js"
 import type { AppToolCallDeps } from "./apps/tools.js"
 import type { BranchGcOperatorApprover, BranchGcRunner, BranchGcVerdictRecorder } from "./git/branch-gc.js"
@@ -16,7 +16,7 @@ import type { ConversationStore } from "./conversations/conversations.js"
 import type { DelegationGateMode } from "./permissions/delegation-gate.js"
 import type { EventRing } from "./event-ring.js"
 import type { RuntimeEvents } from "./events.js"
-import type { HeartbeatRunner } from "./heartbeat.js"
+import type { HeartbeatRunner } from "./automation/heartbeat.js"
 import type { HostRegistry } from "./host-registry.js"
 import type { SessionTokenMode } from "./config/identity-defaults.js"
 import type { InboundEndpointStore } from "./inbound-endpoints.js"
@@ -31,23 +31,23 @@ import type { McpProxyRegistry } from "./mcp/proxy.js"
 import type { McpObservationStore } from "./mcp/session-observer.js"
 import type { ResolvedMessagingDefaults } from "./config/messaging-defaults.js"
 import type { ModelCooldownEntry } from "./model-cooldowns.js"
-import type { OrchestratorMcpServerFactory, OrchestratorScope } from "./orchestrator-gateway.js"
+import type { OrchestratorMcpServerFactory, OrchestratorScope } from "./orchestration/orchestrator-gateway.js"
 import type { PairingRegistry } from "./devices/pairing-registry.js"
 import type { ProfileGateMode } from "./accounts/profile-gate.js"
 import type { RequireProofAction } from "./permissions/proof-gate.js"
 import type { RemoteController } from "./remote-controller.js"
 import type { SessionEventBus } from "./session-event-bus.js"
-import type { SessionFollowDeps } from "./session-follow-tools.js"
+import type { SessionFollowDeps } from "./orchestration/session-follow-tools.js"
 import type { SessionLiveRelay } from "./session-live-relay.js"
 import type { SessionScreencastReader } from "./browser/session-screencast.js"
 import type { BuildOrchestratorMcp, SpawnAgentSessionDeps } from "./session-spawn.js"
 import type { SandboxSessionStats, SessionsRegistry } from "./sessions/types.js"
 import type { StdioMountGateMode } from "./permissions/stdio-mount-gate.js"
-import type { CompletionPolicySupervisor } from "./supervisor.js"
-import type { TaskLedger } from "./task-ledger.js"
+import type { CompletionPolicySupervisor } from "./orchestration/supervisor.js"
+import type { TaskLedger } from "./orchestration/task-ledger.js"
 import type { TelegramBotCredsStore } from "./telegram-bot-creds.js"
 import type { TunnelRegistry } from "./tunnels/registry.js"
-import type { WorkflowRunner } from "./workflow-runner.js"
+import type { WorkflowRunner } from "./orchestration/workflow-runner.js"
 import type { WorkspaceBrains } from "./memory/workspace-brains.js"
 import type { WorktreeGcRunner } from "./git/gc.js"
 import type { WorktreeProvisioner } from "./git/isolation.js"
@@ -563,7 +563,7 @@ export interface RuntimeHttpServerOptions {
   ) => string | undefined | Promise<string | undefined>
   /** Optional — when wired, exposes /cron routes for creating and
    *  managing durable cron jobs. Without it the routes 404. */
-  cronScheduler?: import("./cron-scheduler.js").CronScheduler
+  cronScheduler?: import("./automation/cron-scheduler.js").CronScheduler
   /** Optional — when wired, exposes `POST /routine-defs/:id/trigger` — fires
    *  an AIP-41 `.routines/<id>/ROUTINE.md` routine's target immediately,
    *  bypassing its schedule (mirrors `POST /cron/:id/run`) — and
@@ -573,7 +573,7 @@ export interface RuntimeHttpServerOptions {
    *  after boot schedules without a daemon restart). Also backs
    *  `GET /routines` (routine DEFINITIONS). Without it `/routine-defs/*`
    *  404s and `GET /routines` 404s. */
-  routineRegistrar?: import("./routine-registrar.js").RoutineRegistrar
+  routineRegistrar?: import("./automation/routine-registrar.js").RoutineRegistrar
   /** Optional — when wired, exposes `GET /reactions` with the reaction
    *  runner's health read model and the wiring's current live/refused set.
    *  Without it the route 404s. */

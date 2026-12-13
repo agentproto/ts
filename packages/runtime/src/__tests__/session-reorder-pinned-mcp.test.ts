@@ -23,7 +23,7 @@ import {
   createScopeTokenRegistry,
   type OrchestratorScope,
   type ScopeTokenRegistry,
-} from "../orchestrator-gateway.js"
+} from "../orchestration/orchestrator-gateway.js"
 
 let n = 0
 function fakeAgentSession(): AgentSessionLike {

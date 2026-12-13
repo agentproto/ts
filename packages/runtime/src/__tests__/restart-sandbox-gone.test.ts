@@ -29,7 +29,7 @@ import {
   type RestartPolicy,
   type SessionsRegistry,
 } from "../sessions.js"
-import { createRestartScheduler, runRestartSweepPass } from "../restart-scheduler.js"
+import { createRestartScheduler, runRestartSweepPass } from "../automation/restart-scheduler.js"
 import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
 import { hasSandboxGoneEvidence, isBoxGoneMessage, isSandboxBoxGone } from "../sandbox/gone.js"
 import { sessionTranscriptDir } from "../transcripts/transcript-writer.js"

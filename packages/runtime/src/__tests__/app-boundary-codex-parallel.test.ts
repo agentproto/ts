@@ -27,7 +27,7 @@ import { createAppRegistry } from "../apps/registry.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { adapterConfigDirFor, type SessionDescriptor, type SessionsRegistry } from "../sessions.js"
-import { createWorkflowRunner } from "../workflow-runner.js"
+import { createWorkflowRunner } from "../orchestration/workflow-runner.js"
 
 const CODEX_MARKER = "@agentclientprotocol/codex-acp"
 const codexSpawns: Array<{ bin: string; args: string[]; env: Record<string, string> }> = []

@@ -11,7 +11,7 @@ import {
   FOLLOW_DIGEST_MERGE_MAX_ENTRIES,
   formatFollowDigest,
   mergeQueuedDigests,
-} from "../session-follow.js"
+} from "../orchestration/session-follow.js"
 import type { DigestEntry } from "../sessions.js"
 
 const TS = "2026-10-25T00:00:00.000Z"

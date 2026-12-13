@@ -22,16 +22,16 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { z } from "zod"
-import { createCronScheduler, type CronScheduler, type CronJob } from "../cron-scheduler.js"
+import { createCronScheduler, type CronScheduler, type CronJob } from "../automation/cron-scheduler.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createSessionsRegistry } from "../sessions.js"
-import { createRoutineRegistrar, routineTargetToToolCall } from "../routine-registrar.js"
+import { createRoutineRegistrar, routineTargetToToolCall } from "../automation/routine-registrar.js"
 import { createEventRing } from "../event-ring.js"
-import { registerOrchestrationTools } from "../orchestration-tools.js"
+import { registerOrchestrationTools } from "../orchestration/orchestration-tools.js"
 import { createInboundEndpointStore } from "../inbound-endpoints.js"
 import type { InboundWatcher } from "../inbound-watcher.js"
-import type { ActivityProjector } from "../activities.js"
-import type { ActivityRecord } from "../activity-projection.js"
+import type { ActivityProjector } from "../orchestration/activities.js"
+import type { ActivityRecord } from "../orchestration/activity-projection.js"
 
 function makeTmpWorkspace(): string {
   return mkdtempSync(join(tmpdir(), "routine-registrar-test-"))
@@ -680,7 +680,7 @@ describe("routine_trigger MCP tool", () => {
     const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js")
     const { Client } = await import("@modelcontextprotocol/sdk/client/index.js")
     const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js")
-    const { registerOrchestrationTools } = await import("../orchestration-tools.js")
+    const { registerOrchestrationTools } = await import("../orchestration/orchestration-tools.js")
     const { createEventRing } = await import("../event-ring.js")
 
     const workspace = mkdtempSync(join(tmpdir(), "routine-trigger-mcp-test-"))
@@ -750,7 +750,7 @@ describe("routine_reconcile MCP tool", () => {
   })
 
   it("is gated behind routineRegistrar and excluded from DEFAULT_ORCHESTRATOR_TOOLS", async () => {
-    const { DEFAULT_ORCHESTRATOR_TOOLS } = await import("../orchestrator-gateway.js")
+    const { DEFAULT_ORCHESTRATOR_TOOLS } = await import("../orchestration/orchestrator-gateway.js")
     expect(DEFAULT_ORCHESTRATOR_TOOLS).not.toContain("routine_reconcile")
   })
 
@@ -758,7 +758,7 @@ describe("routine_reconcile MCP tool", () => {
     const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js")
     const { Client } = await import("@modelcontextprotocol/sdk/client/index.js")
     const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js")
-    const { registerOrchestrationTools } = await import("../orchestration-tools.js")
+    const { registerOrchestrationTools } = await import("../orchestration/orchestration-tools.js")
 
     const workspace = mkdtempSync(join(tmpdir(), "routine-reconcile-mcp-test-"))
     tmpDirs.push(workspace)

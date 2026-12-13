@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { createLivenessTickGuard } from "../liveness-tick-guard.js"
+import { createLivenessTickGuard } from "../automation/liveness-tick-guard.js"
 
 describe("liveness tick guard", () => {
   it("runs on-time ticks and skips a tick that fired late (loop starved)", () => {

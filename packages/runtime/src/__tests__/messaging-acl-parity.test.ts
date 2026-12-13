@@ -28,7 +28,7 @@ import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionDescriptor, type SessionsRegistry } from "../sessions.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { DEFAULT_MESSAGING_DEFAULTS, type ResolvedMessagingDefaults } from "../config/messaging-defaults.js"
 import { decide } from "../permissions/permissions.js"
 import {
@@ -36,7 +36,7 @@ import {
   mintParentRelayGrant,
   PARENT_RELAY_PATH,
   PARENT_RELAY_TOKEN_HEADER,
-} from "../parent-relay.js"
+} from "../orchestration/parent-relay.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

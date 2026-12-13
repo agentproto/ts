@@ -1,6 +1,6 @@
 /**
  * Local mirror of the daemon's Task ledger shapes actually read by this
- * panel (packages/runtime/src/task-ledger.ts `TaskRecord`/`TaskWriteResult`).
+ * panel (packages/runtime/src/orchestration/task-ledger.ts `TaskRecord`/`TaskWriteResult`).
  * Deliberately NOT imported from @agentproto/runtime — this package stays
  * dependency-isolated from the daemon (see work-board/index.ts's
  * `WorkBoardOps<TTask>` generic) and the wire payload is plain JSON anyway.

@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect } from "vitest"
-import { parseRolePack } from "../role-pack.js"
+import { parseRolePack } from "../orchestration/role-pack.js"
 
 function rolePackMd(fields: Record<string, string>, body: string): string {
   const frontmatter = Object.entries(fields)

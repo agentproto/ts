@@ -4,7 +4,7 @@
  * re-exported there, so `planMissedFire` stays part of that module's surface.
  */
 
-import type { CronJob } from "../cron-scheduler.js"
+import type { CronJob } from "../automation/cron-scheduler.js"
 
 /** A missed recurring slot older than this is not caught up (14 days — the
  *  23/11 → 04/12 outage was ~11.7 days). */

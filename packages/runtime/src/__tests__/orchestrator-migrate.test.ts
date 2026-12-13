@@ -19,7 +19,7 @@ import {
   createScopeTokenRegistry,
   reapOrphanedDescendants,
   type OrchestratorScope,
-} from "../orchestrator-gateway.js"
+} from "../orchestration/orchestrator-gateway.js"
 import { collectSubtree } from "../agent-tools.js"
 import { migrateSandboxSession, type SessionMigrateDeps } from "../session-migrate.js"
 import { resetContinueFreshMemoForTests } from "../session-continue-fresh.js"

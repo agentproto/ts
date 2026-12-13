@@ -12,7 +12,7 @@ import {
 import {
   runCrashDetectPass,
   type CrashReaperRegistry,
-} from "../crash-reaper.js"
+} from "../automation/crash-reaper.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 
 /**

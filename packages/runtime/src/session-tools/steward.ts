@@ -8,7 +8,7 @@ import { planSessionWrapup, type SessionWrapupClass, type SessionWrapupSignals }
 import { buildSessionEvidence, readLastMessageTimesSync, readRecentToolCallRecordsSync, readRecentTurnsSync, summarizeToolCalls } from "../session-evidence.js"
 import { judgeSessionWithJev, resolveJevApiKey, resolveJevConfig } from "../jev-client.js"
 import { sessionWorktreeScope, type WorktreeStatusView } from "../git/status.js"
-import { timedOutWaiting } from "../background-jobs.js"
+import { timedOutWaiting } from "../automation/background-jobs.js"
 import { sessionRefSchema } from "../session-ref.js"
 import { publicSessionDescriptor } from "../session-descriptor-public.js"
 import type { SessionToolsContext } from "./context.js"

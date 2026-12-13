@@ -1,5 +1,5 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
-import type { WorkflowRunner, WorkflowStage } from "../../workflow-runner.js"
+import type { WorkflowRunner, WorkflowStage } from "../../orchestration/workflow-runner.js"
 import { readJsonBody } from "../../http-request-body.js"
 
 /**

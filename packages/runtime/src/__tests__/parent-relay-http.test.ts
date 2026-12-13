@@ -14,13 +14,13 @@ import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import {
   mintParentRelayGrant,
   PARENT_RELAY_PATH,
   PARENT_RELAY_TOKEN_HEADER,
   revokeParentRelayGrant,
-} from "../parent-relay.js"
+} from "../orchestration/parent-relay.js"
 
 const TOKEN = "tunnel-bearer-token"
 

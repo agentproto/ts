@@ -49,7 +49,7 @@ import {
   type MemoryStore,
 } from "@agentproto/memory"
 import { CallerRefusedError, memoryScopeOf, type CallerScope } from "../permissions/caller-scope.js"
-import { SUPERVISOR_ROLE, mergeRoleRegistry } from "../role.js"
+import { SUPERVISOR_ROLE, mergeRoleRegistry } from "../orchestration/role.js"
 
 export type MemoryCaller =
   | { kind: "operator" }

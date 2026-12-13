@@ -26,7 +26,7 @@ import { resolveEffectiveCommandSandbox } from "../session-spawn.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import {
   sessionWorktreeScope,
   toWorktreeStatusView,

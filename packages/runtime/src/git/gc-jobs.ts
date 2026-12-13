@@ -8,7 +8,7 @@
  */
 import { agentprotoHome } from "../agentproto-home.js"
 import { join } from "node:path"
-import { createBackgroundJobRegistry, type BackgroundJob } from "../background-jobs.js"
+import { createBackgroundJobRegistry, type BackgroundJob } from "../automation/background-jobs.js"
 import type { WorktreeGcResult } from "./gc.js"
 
 export const worktreeGcJobs = createBackgroundJobRegistry<WorktreeGcResult>({

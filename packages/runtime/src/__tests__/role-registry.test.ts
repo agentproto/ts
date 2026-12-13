@@ -15,7 +15,7 @@ import { describe, it, expect, afterEach } from "vitest"
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { loadRoleRegistry } from "../role-registry.js"
+import { loadRoleRegistry } from "../orchestration/role-registry.js"
 
 async function makeRoleFixtureDir(): Promise<string> {
   return mkdtemp(join(tmpdir(), "agentproto-role-registry-test-"))

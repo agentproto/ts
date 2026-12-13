@@ -12,7 +12,7 @@ import {
   computeAgentRoleRefresh,
   fingerprintAgentRole,
   renderRoleUpdateNotice,
-} from "../agent-role-refresh.js"
+} from "../orchestration/agent-role-refresh.js"
 
 /** Write a minimal valid AGENT.md to `dir/<id>/AGENT.md`, body given verbatim. */
 async function writeAgentMd(workspace: string, id: string, body: string): Promise<string> {

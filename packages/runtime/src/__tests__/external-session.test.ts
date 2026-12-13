@@ -33,12 +33,12 @@ import {
 } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createSessionMessage } from "../session-message.js"
-import { createWorkflowRunner } from "../workflow-runner.js"
+import { createWorkflowRunner } from "../orchestration/workflow-runner.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { isNoiseSession } from "../session-list-filters.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 function fyi(to: string, text: string) {
   return createSessionMessage({ to, from: { relation: "system" }, kind: "notice", urgency: "fyi", text })

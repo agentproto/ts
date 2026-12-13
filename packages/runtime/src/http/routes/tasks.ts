@@ -1,7 +1,7 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
-import type { GateSpec } from "../../supervisor.js"
-import { parseTaskStatus } from "../../task-ledger.js"
-import type { TaskArtifactLink, TaskCaller, TaskCreateInput, TaskLedger, TaskUpdateInput, TaskWriteResult } from "../../task-ledger.js"
+import type { GateSpec } from "../../orchestration/supervisor.js"
+import { parseTaskStatus } from "../../orchestration/task-ledger.js"
+import type { TaskArtifactLink, TaskCaller, TaskCreateInput, TaskLedger, TaskUpdateInput, TaskWriteResult } from "../../orchestration/task-ledger.js"
 import { isJsonRecord, isStringRecord } from "../../http-json-guards.js"
 import { readJsonBody } from "../../http-request-body.js"
 

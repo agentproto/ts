@@ -23,7 +23,7 @@ import { PUBLIC_BASE_HEADER, signPublicBase } from "../public-origins.js"
 import { createRuntimeEvents } from "../events.js"
 import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 const APP_ID = "@agentproto/media-viewer"
 

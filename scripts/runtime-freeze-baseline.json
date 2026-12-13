@@ -6,21 +6,21 @@
     "packages/runtime/src/apps/tools.ts": 4610,
     "packages/runtime/src/config/config-schema.ts": 3445,
     "packages/runtime/src/config/config.ts": 1527,
-    "packages/runtime/src/cron-scheduler.ts": 1641,
+    "packages/runtime/src/automation/cron-scheduler.ts": 1641,
     "packages/runtime/src/host-registry.ts": 1536,
     "packages/runtime/src/http-server.ts": 9199,
     "packages/runtime/src/index.ts": 7269,
-    "packages/runtime/src/orchestration-tools.ts": 3089,
+    "packages/runtime/src/orchestration/orchestration-tools.ts": 3089,
     "packages/runtime/src/sandbox/agent-session-proxy.ts": 1686,
     "packages/runtime/src/session-descriptor.ts": 1653,
     "packages/runtime/src/session-event-bus.ts": 1503,
-    "packages/runtime/src/session-follow.ts": 1552,
+    "packages/runtime/src/orchestration/session-follow.ts": 1552,
     "packages/runtime/src/session-restart-core.ts": 3031,
     "packages/runtime/src/session-spawn.ts": 9519,
     "packages/runtime/src/sessions.ts": 12240,
-    "packages/runtime/src/supervisor.ts": 1827,
+    "packages/runtime/src/orchestration/supervisor.ts": 1827,
     "packages/runtime/src/transcripts/transcript-export.ts": 2319,
     "packages/runtime/src/turn-retry.ts": 1846,
-    "packages/runtime/src/workflow-runner.ts": 3797
+    "packages/runtime/src/orchestration/workflow-runner.ts": 3797
   }
 }

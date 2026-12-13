@@ -12,9 +12,9 @@
 import { join } from "node:path"
 import { agentprotoHome } from "../agentproto-home.js"
 import type { AppRegistry } from "../apps/registry.js"
-import type { CronScheduler } from "../cron-scheduler.js"
+import type { CronScheduler } from "../automation/cron-scheduler.js"
 import type { HostEventRegistration } from "@agentproto/lifecycle"
-import { createRoutineRegistrar, type RoutineRegistrar } from "../routine-registrar.js"
+import { createRoutineRegistrar, type RoutineRegistrar } from "../automation/routine-registrar.js"
 
 /** How long between periodic reconciles. */
 export const ROUTINE_RECONCILE_INTERVAL_MS = 5 * 60_000

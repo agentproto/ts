@@ -16,7 +16,7 @@ import {
   createRestartScheduler,
   runRestartSweepPass,
   type RestartSchedulerRegistry,
-} from "../restart-scheduler.js"
+} from "../automation/restart-scheduler.js"
 import { createSessionEventBus, type SessionExitedEvent } from "../session-event-bus.js"
 
 /**

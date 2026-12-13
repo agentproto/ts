@@ -6,7 +6,7 @@
 
 import { describe, it, expect, vi } from "vitest"
 
-import { createSessionTurnObserver } from "../cron-turn-observer.js"
+import { createSessionTurnObserver } from "../automation/cron-turn-observer.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createEventRing } from "../event-ring.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"

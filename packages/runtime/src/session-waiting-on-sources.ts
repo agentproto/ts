@@ -8,7 +8,7 @@
 
 import { parseSessionSubject, type Sentinel } from "@agentproto/sentinel"
 
-import { CRON_AGENT_TARGET_PREFIX, type CronJob } from "./cron-scheduler.js"
+import { CRON_AGENT_TARGET_PREFIX, type CronJob } from "./automation/cron-scheduler.js"
 import type { WaitingOnScheduleSource, WaitingOnWatchSource } from "./session-waiting-on.js"
 
 /** A `*`-suffixed subject matches by prefix: it names no single target. */

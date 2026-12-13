@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync }
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { runSessionRetentionPass, type SessionRetentionRegistry } from "../session-retention.js"
+import { runSessionRetentionPass, type SessionRetentionRegistry } from "../automation/session-retention.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions.js"

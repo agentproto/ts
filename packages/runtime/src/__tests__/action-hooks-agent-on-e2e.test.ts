@@ -16,8 +16,8 @@ import {
   type AgentSessionLike,
   type SessionsRegistry,
 } from "../sessions.js"
-import { createRoutineRegistrar } from "../routine-registrar.js"
-import type { CronScheduler, CronJob } from "../cron-scheduler.js"
+import { createRoutineRegistrar } from "../automation/routine-registrar.js"
+import type { CronScheduler, CronJob } from "../automation/cron-scheduler.js"
 import {
   createActionRegistry,
   createAgentOnScanner,

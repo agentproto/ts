@@ -275,8 +275,8 @@ describe("renderMarkdown autolinking", () => {
   })
 
   it("autolinks a file path with a :line-range citation using the first line", () => {
-    const html = renderMarkdown("packages/runtime/src/supervisor.ts:1028-1061")
-    expect(html).toContain('data-target="packages/runtime/src/supervisor.ts"')
+    const html = renderMarkdown("packages/runtime/src/orchestration/supervisor.ts:1028-1061")
+    expect(html).toContain('data-target="packages/runtime/src/orchestration/supervisor.ts"')
     expect(html).toContain('data-line="1028"')
   })
 

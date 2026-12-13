@@ -24,7 +24,7 @@ import { registerAgentTools } from "../agent-tools.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import type { CatalogModelsResponse, CatalogRoute } from "../catalog-models.js"
 
 function freePort(): Promise<number> {

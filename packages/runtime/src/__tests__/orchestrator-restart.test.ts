@@ -22,7 +22,7 @@ import {
   reapOrphanedDescendants,
   type OrchestratorScope,
   type ScopeTokenRegistry,
-} from "../orchestrator-gateway.js"
+} from "../orchestration/orchestrator-gateway.js"
 import { collectSubtree } from "../agent-tools.js"
 import { restartAgentSession, tryRestartInPlace } from "../session-restart-core.js"
 import {

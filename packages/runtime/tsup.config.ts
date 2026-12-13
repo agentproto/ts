@@ -23,7 +23,7 @@ export default createTsupConfig({
     "catalog-models": "src/catalog-models.ts",
     "command-allowlist": "src/command-allowlist.ts",
     conversations: "src/conversations/conversations.ts",
-    heartbeat: "src/heartbeat.ts",
+    heartbeat: "src/automation/heartbeat.ts",
     "workspace-fs": "src/workspace-fs.ts",
     "workspaces-config": "src/config/workspaces-config.ts",
     "agentproto-home": "src/agentproto-home.ts",

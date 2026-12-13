@@ -25,13 +25,13 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
-import { registerOrchestrationTools } from "../orchestration-tools.js"
+import { registerOrchestrationTools } from "../orchestration/orchestration-tools.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createEventRing } from "../event-ring.js"
 import type { WatcherDescriptor } from "../inbound-watcher.js"
 import type { InboundEndpoint } from "../inbound-endpoints.js"
-import type { CronJob } from "../cron-scheduler.js"
+import type { CronJob } from "../automation/cron-scheduler.js"
 import type { RoutineFrontmatter } from "@agentproto/routine"
 
 function textOf(result: unknown): string {

@@ -30,7 +30,7 @@ import { createGateway, type GatewayHandle } from "../index.js"
 import {
   createOrchestratorMcpServerFactory,
   createScopeTokenRegistry,
-} from "../orchestrator-gateway.js"
+} from "../orchestration/orchestrator-gateway.js"
 import {
   createSessionsRegistry,
   type SessionsRegistry,

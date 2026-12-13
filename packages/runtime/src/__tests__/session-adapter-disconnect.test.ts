@@ -8,7 +8,7 @@ import {
   isResumable,
   type AgentSessionLike,
 } from "../sessions.js"
-import { runCrashDetectPass } from "../crash-reaper.js"
+import { runCrashDetectPass } from "../automation/crash-reaper.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 
 /**
