@@ -23,7 +23,7 @@ import {
   handleA2aCardRoute,
   matchA2aCardRoute,
   type CardHandleView,
-} from "../a2a-card-http.js"
+} from "../messaging/a2a-card-http.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 

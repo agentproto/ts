@@ -67,7 +67,7 @@ import { isRetired, resolveSuccessor } from "./session-retirement.js"
 import { authProfileAsAdapterHint, type AuthProfileLookup } from "../adapter-slug-hint.js"
 import { toAgentStartCall, type DetachedAgentStartInput } from "../agent-start-schema.js"
 import { isCronCreator, type CronCreator } from "./cron-creator.js"
-import { createSessionMessage } from "../session-message.js"
+import { createSessionMessage } from "../messaging/session-message.js"
 
 export type { CronCreator }
 

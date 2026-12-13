@@ -19,7 +19,7 @@ import { join } from "node:path"
 
 import type { ClaudeSocketWakeConfig } from "../claude-socket-wake.js"
 import { createSessionEventBus } from "../session-event-bus.js"
-import { createSessionMessage } from "../session-message.js"
+import { createSessionMessage } from "../messaging/session-message.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
 import { createFakeSentinelProvider, createSentinelRuntime, createSentinelStore, makeFakeEvent, singleMatch } from "@agentproto/sentinel"
 

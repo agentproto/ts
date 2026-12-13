@@ -93,12 +93,12 @@ import {
   unverifiedSenderPrefix,
   type MessageKind,
   type MessageUrgency,
-} from "./session-message.js"
+} from "./messaging/session-message.js"
 import { DELIVERY_LEDGER_FILE, appendLedgerLine } from "@agentproto/delivery/ledger-writer"
 import { type LedgerLine, type LedgerOutcome, type Level, shadowDeliveryGrant } from "@agentproto/delivery"
-import { sendMessageWithDeadRecipientRoute } from "./message-dead-route.js"
+import { sendMessageWithDeadRecipientRoute } from "./messaging/message-dead-route.js"
 import { resolveMessagingDefaults, type ResolvedMessagingDefaults } from "./config/messaging-defaults.js"
-import { buildMessagingPermissionContext } from "./messaging-context.js"
+import { buildMessagingPermissionContext } from "./messaging/messaging-context.js"
 import { resolveOperatorDelegates } from "./permissions/effective-grants.js"
 
 import type { AllowlistEntry } from "./command-allowlist.js"
@@ -135,14 +135,14 @@ import {
   presentsAppLinkSession,
 } from "./apps/link-gate.js"
 
-import { handleA2aTaskRequest } from "./a2a-task-http.js"
+import { handleA2aTaskRequest } from "./messaging/a2a-task-http.js"
 
 import { appBasePath } from "./apps/ui-install.js"
 import { parseAppUiPagePath } from "./apps/ui-page-path.js"
 
 import { appUiContentType, ifNoneMatchHits, strongEtag } from "./apps/ui-delivery.js"
 
-import { handleA2aCardRoute, matchA2aCardRoute } from "./a2a-card-http.js"
+import { handleA2aCardRoute, matchA2aCardRoute } from "./messaging/a2a-card-http.js"
 
 import {
   loadWorkspacesConfig,
@@ -9143,7 +9143,7 @@ function identityRouteClass(path: string): string {
   return path
 }
 
-import { handleNativeInbound, handleProviderInbound, journaledInbound } from "./http-inbound.js"
+import { handleNativeInbound, handleProviderInbound, journaledInbound } from "./messaging/http-inbound.js"
 
 import { APP_ICON_RE, APP_MANIFEST_RE, APP_UI_ASSET_RE, INSTALLED_STORE_APP_ID, handleAppExternalBlob, handleAppIcon, handleAppManifest, handleAppUiAsset, handleAppUiPage, iframeEmbedOriginAllowed, isAppUiShellRequest, normalizeStoreRedirectUrl, requestEmbedToken, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 export { INSTALLED_STORE_APP_ID, normalizeStoreRedirectUrl, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"

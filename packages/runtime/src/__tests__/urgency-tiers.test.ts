@@ -18,7 +18,7 @@ import {
   type SessionsRegistry,
 } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
-import { createSessionMessage, MESSAGE_PREAMBLE, type MessageUrgency } from "../session-message.js"
+import { createSessionMessage, MESSAGE_PREAMBLE, type MessageUrgency } from "../messaging/session-message.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 
 type SteerFn = (content: unknown) => Promise<"steered" | "promptRequired" | "unsupported">

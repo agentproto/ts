@@ -13,7 +13,7 @@ import { join } from "node:path"
 import { makeSetupLedger } from "@agentproto/provider-kit"
 import { afterEach, describe, expect, it } from "vitest"
 
-import { INBOUND_PROVIDERS, normalizeInbound, verifyInboundSignature } from "../inbound-adapters.js"
+import { INBOUND_PROVIDERS, normalizeInbound, verifyInboundSignature } from "../messaging/inbound-adapters.js"
 import { makeSentinelCredsStore, makeSentinelLister, type SentinelAdapterInfo } from "@agentproto/sentinel"
 import {
   makePublicUrlResolver,

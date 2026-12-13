@@ -22,8 +22,8 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import type { RuntimeWorkflow } from "@agentproto/workflow-runtime"
 
 import { registerAgentTools } from "../agent-tools.js"
-import { registerMessageTools } from "../message-tools.js"
-import { renderSessionMessage } from "../session-message.js"
+import { registerMessageTools } from "../messaging/message-tools.js"
+import { renderSessionMessage } from "../messaging/session-message.js"
 import type { ActionGrant } from "@agentproto/policy"
 import {
   createSessionsRegistry,
@@ -32,7 +32,7 @@ import {
   type SessionsRegistry,
 } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
-import { createSessionMessage } from "../session-message.js"
+import { createSessionMessage } from "../messaging/session-message.js"
 import { createWorkflowRunner } from "../orchestration/workflow-runner.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"

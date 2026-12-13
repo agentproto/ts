@@ -33,8 +33,8 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { startHttpServer } from "../src/http-server.js"
 import { createRuntimeEvents } from "../src/events.js"
 import { createSessionsRegistry } from "../src/sessions.js"
-import { createTransmitterBindingStore } from "../src/transmitter-bindings.js"
-import { routeInboundMessage } from "../src/inbound-router.js"
+import { createTransmitterBindingStore } from "../src/messaging/transmitter-bindings.js"
+import { routeInboundMessage } from "../src/messaging/inbound-router.js"
 
 function parseArgs() {
   const out = {}

@@ -13,7 +13,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import {
   makeTelegramBotCredsStore,
   registerTelegramBotTools,
-} from "../telegram-bot-creds.js"
+} from "../messaging/telegram-bot-creds.js"
 
 function textOf(res: { content?: Array<{ type: string; text?: string }>; isError?: boolean }): string {
   return res.content?.find(c => c.type === "text")?.text ?? ""

@@ -14,7 +14,7 @@
  */
 
 import type { AppBackupStatus } from "./apps/backup.js"
-import type { DeliverySupervisionHealth } from "./delivery-supervision-wiring.js"
+import type { DeliverySupervisionHealth } from "./messaging/delivery-supervision-wiring.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { ModelCooldownEntry } from "./model-cooldowns.js"
 import type { SandboxSessionStats } from "./sessions/types.js"

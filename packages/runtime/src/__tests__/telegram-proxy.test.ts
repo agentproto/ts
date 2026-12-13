@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest"
 import { createServer, request, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 
-import { createTelegramProxy } from "../telegram-proxy.js"
+import { createTelegramProxy } from "../messaging/telegram-proxy.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

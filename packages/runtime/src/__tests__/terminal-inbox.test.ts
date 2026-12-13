@@ -12,8 +12,8 @@ import { join } from "node:path"
 
 import { createSessionsRegistry, hasVisiblePaint } from "../sessions.js"
 import type { PtyFactory, SessionsRegistry } from "../sessions.js"
-import { createSessionMessage } from "../session-message.js"
-import type { MessageUrgency } from "../session-message.js"
+import { createSessionMessage } from "../messaging/session-message.js"
+import type { MessageUrgency } from "../messaging/session-message.js"
 
 const QUIET = 1_000
 const POLL = 100

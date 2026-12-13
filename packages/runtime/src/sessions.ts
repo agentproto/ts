@@ -299,7 +299,7 @@ import {
   type MessageFilter,
   type MessageUrgency,
   type SessionMessage,
-} from "./session-message.js"
+} from "./messaging/session-message.js"
 import { assertDecisionAllows, type Decision } from "./permissions/permissions.js"
 import { forgetSandboxSpawnAuth } from "./sandbox/spawn-auth.js"
 // Reused, not reimplemented — same parser `applyModelCommand`'s dedicated

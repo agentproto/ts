@@ -30,8 +30,8 @@ import {
   publicLinkClaims,
   type VerifiedAppLinkToken,
 } from "./link-token.js"
-import { validateTelegramInitData } from "../telegram-init-data.js"
-import type { TelegramBotCredsStore } from "../telegram-bot-creds.js"
+import { validateTelegramInitData } from "../messaging/telegram-init-data.js"
+import type { TelegramBotCredsStore } from "../messaging/telegram-bot-creds.js"
 
 const DEFAULT_INIT_DATA_MAX_AGE_SECONDS = 300
 const DEFAULT_SESSION_TTL_MS = 30 * 60_000

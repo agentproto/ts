@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto"
 import type { ClaudeSocketWakeOutcome } from "./claude-socket-wake.js"
 import type { CodexDesktopWakeOutcome } from "./codex-desktop-wake.js"
-import type { MessageDeliveryVia, MessageUrgency, SessionMessage } from "./session-message.js"
+import type { MessageDeliveryVia, MessageUrgency, SessionMessage } from "./messaging/session-message.js"
 import type { SessionDescriptor } from "./sessions/types.js"
 
 /** One event in a coalesced follow digest, as plain JSON. Everything

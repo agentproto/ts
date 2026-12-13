@@ -17,8 +17,8 @@ import { createSessionsRegistry } from "../sessions.js"
 import type { SessionsRegistry } from "../sessions.js"
 import type { McpProxyRegistry } from "../mcp/proxy.js"
 import type { ProxyCallOutcome } from "../mcp/proxy.js"
-import type { TransmitterBinding, TransmitterBindingStore } from "../transmitter-bindings.js"
-import type { TelegramBotCredsStore } from "../telegram-bot-creds.js"
+import type { TransmitterBinding, TransmitterBindingStore } from "../messaging/transmitter-bindings.js"
+import type { TelegramBotCredsStore } from "../messaging/telegram-bot-creds.js"
 import { readFile } from "node:fs/promises"
 
 vi.mock("node:fs/promises", () => ({ readFile: vi.fn() }))

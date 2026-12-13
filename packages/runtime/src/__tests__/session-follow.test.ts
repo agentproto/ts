@@ -5,7 +5,7 @@ import { join } from "node:path"
 
 import { createSessionsRegistry, SessionNotAliveError, type AgentSessionLike, type SessionDescriptor } from "../sessions.js"
 import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
-import type { SessionMessage } from "../session-message.js"
+import type { SessionMessage } from "../messaging/session-message.js"
 import { createSessionFollowStore, type SessionFollowInput } from "../orchestration/session-follow-store.js"
 import {
   excerptOf,

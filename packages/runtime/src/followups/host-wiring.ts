@@ -5,7 +5,7 @@
  */
 
 import type { ApprovalsEngine } from "../approvals/engine.js"
-import { createSessionMessage } from "../session-message.js"
+import { createSessionMessage } from "../messaging/session-message.js"
 import { applyReachAnswer, type ReachAnswerJudges } from "../reach/answer.js"
 import { approvalDedupeKey } from "../reach/message.js"
 import type { FollowupLedger } from "./ledger.js"

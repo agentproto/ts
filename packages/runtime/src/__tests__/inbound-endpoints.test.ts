@@ -3,8 +3,8 @@
  */
 
 import { describe, expect, it, vi } from "vitest"
-import { isUnsignedLegacyEndpoint } from "../inbound-endpoints.js"
-import { createInboundEndpointStore } from "../inbound-endpoints.js"
+import { isUnsignedLegacyEndpoint } from "../messaging/inbound-endpoints.js"
+import { createInboundEndpointStore } from "../messaging/inbound-endpoints.js"
 
 describe("InboundEndpointStore", () => {
   it("upserts and retrieves an endpoint", () => {

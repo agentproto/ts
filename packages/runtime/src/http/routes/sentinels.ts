@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto"
 import { type IncomingMessage, type ServerResponse } from "node:http"
 import { join } from "node:path"
-import { type MessageUrgency } from "../../session-message.js"
+import { type MessageUrgency } from "../../messaging/session-message.js"
 import { mintSentinelId } from "@agentproto/sentinel"
 import { deliveryPreferenceFor, singleMatch, type SentinelHandle, type SentinelSpec, type SentinelTarget, type SentinelUntil } from "@agentproto/sentinel"
 import { GITHUB_DEFAULT_PR_TYPES } from "@agentproto/sentinel"

@@ -30,7 +30,7 @@ import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "..
 import { initDataRoot } from "../apps/data-markers.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
-import type { TelegramBotCredsStore } from "../telegram-bot-creds.js"
+import type { TelegramBotCredsStore } from "../messaging/telegram-bot-creds.js"
 import { FAKE_BOT_TOKEN } from "./helpers/telegram-init-data-fixture.js"
 
 const TOOL = "session_screencast_frame"

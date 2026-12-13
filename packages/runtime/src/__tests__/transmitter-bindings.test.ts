@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createTransmitterBindingStore } from "../transmitter-bindings.js"
+import { createTransmitterBindingStore } from "../messaging/transmitter-bindings.js"
 
 describe("TransmitterBindingStore", () => {
   let dir: string

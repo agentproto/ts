@@ -61,7 +61,7 @@ import type {
 } from "../session-prompt-queue.js"
 import type { Grant } from "@agentproto/policy"
 import type { McpAppToolCallRecord } from "../mcp/apps-host.js"
-import type { MessageFilter, SessionMessage } from "../session-message.js"
+import type { MessageFilter, SessionMessage } from "../messaging/session-message.js"
 import type { Posture } from "../config/session-config.js"
 import type { PrFooterState } from "../git/provenance-stamp.js"
 import type { SandboxDeliveryRecord, SandboxDeliveryTarget } from "../sandbox/delivery.js"

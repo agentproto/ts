@@ -42,21 +42,21 @@ import type { PolicyRunState } from "./supervisor.js"
 import type { WorkflowRun } from "./workflow-runner.js"
 import type { RoutineStepState } from "@agentproto/run"
 import type { ActivityRecord } from "./activity-projection.js"
-import type { InboundWatcher } from "../inbound-watcher.js"
+import type { InboundWatcher } from "../messaging/inbound-watcher.js"
 import type { McpProxyRegistry } from "../mcp/proxy.js"
-import type { TransmitterBindingStore } from "../transmitter-bindings.js"
-import type { InboundEndpointStore } from "../inbound-endpoints.js"
-import type { InboundEndpoint } from "../inbound-endpoints.js"
-import type { WatcherDescriptor } from "../inbound-watcher.js"
+import type { TransmitterBindingStore } from "../messaging/transmitter-bindings.js"
+import type { InboundEndpointStore } from "../messaging/inbound-endpoints.js"
+import type { InboundEndpoint } from "../messaging/inbound-endpoints.js"
+import type { WatcherDescriptor } from "../messaging/inbound-watcher.js"
 import { cronJobHealth, type CronJob } from "../automation/cron-scheduler.js"
 import type { RoutineFrontmatter } from "@agentproto/routine"
-import { type InboundProvider, INBOUND_PROVIDERS } from "../inbound-adapters.js"
+import { type InboundProvider, INBOUND_PROVIDERS } from "../messaging/inbound-adapters.js"
 import {
   type OutboundProvider,
   OUTBOUND_PROVIDERS,
   sendOutbound,
   type TelegramBotCredsStore,
-} from "../outbound-adapters.js"
+} from "../messaging/outbound-adapters.js"
 import { randomBytes } from "node:crypto"
 import type { CronScheduler } from "../automation/cron-scheduler.js"
 import { isSelfSchedulingTool } from "../automation/cron-scheduler.js"

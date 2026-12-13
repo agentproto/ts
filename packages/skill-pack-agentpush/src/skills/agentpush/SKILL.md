@@ -23,7 +23,7 @@ can bind the recipient to the sending session, and inbound replies from that
 contact then route straight into the SAME session as a real user turn —
 instead of spawning a brand-new agent for every reply.
 
-Source: `packages/runtime/src/transmitter-bindings.ts`,
+Source: `packages/runtime/src/messaging/transmitter-bindings.ts`,
 `inbound-adapters.ts`, `outbound-adapters.ts`, `inbound-router.ts`,
 `inbound-watcher.ts`, the `inbound_*`/`transmit_message`/`telegram_bot_*`
 tools in `orchestration-tools.ts`/`telegram-bot-creds.ts`, and the

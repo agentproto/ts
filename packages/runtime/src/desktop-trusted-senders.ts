@@ -31,7 +31,7 @@
  */
 
 import { z } from "zod"
-import type { SessionMessageFrom } from "./session-message.js"
+import type { SessionMessageFrom } from "./messaging/session-message.js"
 
 export type TrustedSendersMode = "off" | "operator" | "tree"
 export type TrustedSenders = TrustedSendersMode | readonly string[]

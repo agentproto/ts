@@ -98,7 +98,7 @@ import {
   MESSAGE_URGENCIES,
   type MessageKind,
   type MessageUrgency,
-} from "./session-message.js"
+} from "./messaging/session-message.js"
 import type { Grant } from "@agentproto/policy"
 
 import {
@@ -108,7 +108,7 @@ import {
   resolveLiveLabelAddress,
   type ToolResult,
   type RegisterMessageToolsOptions,
-} from "./message-tools.js"
+} from "./messaging/message-tools.js"
 import { registerPermissionsTools } from "./permissions/permissions-tools.js"
 import { decide } from "./permissions/permissions.js"
 import { createWorkspaceOfCwd } from "./workspace-binding.js"

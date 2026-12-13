@@ -22,8 +22,8 @@
 
 import { shouldApplyDelivery, type DeliveryApplyConfig } from "@agentproto/delivery"
 
-import type { Decision } from "./permissions/permissions.js"
-import { SessionNotAliveError, SessionRetiredError, type SendMessageResult, type SessionDescriptor, type SessionsRegistry } from "./sessions/contract.js"
+import type { Decision } from "../permissions/permissions.js"
+import { SessionNotAliveError, SessionRetiredError, type SendMessageResult, type SessionDescriptor, type SessionsRegistry } from "../sessions/contract.js"
 import type { SessionMessage } from "./session-message.js"
 
 type SendOptions = Parameters<SessionsRegistry["sendMessage"]>[1]

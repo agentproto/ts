@@ -13,7 +13,7 @@ import { createAppRegistry } from "../apps/registry.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { authorizeAppLink } from "../apps/link-auth.js"
 import { verifyAppLinkSessionToken, verifyAppLinkToken } from "../apps/link-token.js"
-import type { TelegramBotCredsStore } from "../telegram-bot-creds.js"
+import type { TelegramBotCredsStore } from "../messaging/telegram-bot-creds.js"
 import { FAKE_BOT_TOKEN, signInitData, buildInitDataFields } from "./helpers/telegram-init-data-fixture.js"
 
 const APP_ID = "@test/approvals"

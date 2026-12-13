@@ -10,7 +10,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
-import type { SessionMessage } from "../session-message.js"
+import type { SessionMessage } from "../messaging/session-message.js"
 import { createSessionFollowStore, type SessionFollowInput } from "../orchestration/session-follow-store.js"
 import { wireSessionFollow, type SessionFollowHandle } from "../orchestration/session-follow.js"
 import type { SessionDescriptor } from "../sessions.js"

@@ -20,7 +20,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 import type { Grant } from "@agentproto/policy"
 
-import { registerMessageTools } from "../message-tools.js"
+import { registerMessageTools } from "../messaging/message-tools.js"
 import { decide } from "../permissions/permissions.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
 import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions.js"

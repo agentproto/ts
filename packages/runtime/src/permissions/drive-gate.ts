@@ -11,7 +11,7 @@
 
 import type { Grant } from "@agentproto/policy"
 
-import { buildSessionGrantContext } from "../messaging-context.js"
+import { buildSessionGrantContext } from "../messaging/messaging-context.js"
 import { decide, type SessionResource } from "./permissions.js"
 import type { SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
 import { createWorkspaceOfCwd } from "../workspace-binding.js"

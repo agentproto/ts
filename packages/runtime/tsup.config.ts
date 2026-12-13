@@ -45,7 +45,7 @@ export default createTsupConfig({
     "session-story": "src/session-story.ts",
     "user-presets": "src/user-presets.ts",
     "pr-provenance": "src/git/provenance.ts",
-    "telegram-proxy": "src/telegram-proxy.ts",
+    "telegram-proxy": "src/messaging/telegram-proxy.ts",
     "tool-envelope": "src/tools/tool-envelope.ts",
     "app-ui-delivery": "src/apps/ui-delivery.ts",
     "app-ui-build": "src/apps/ui-build.ts",

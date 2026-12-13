@@ -25,7 +25,7 @@ import {
   type SessionDescriptor,
   type SessionsRegistry,
 } from "../sessions.js"
-import { MESSAGE_PREAMBLE } from "../session-message.js"
+import { MESSAGE_PREAMBLE } from "../messaging/session-message.js"
 import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 

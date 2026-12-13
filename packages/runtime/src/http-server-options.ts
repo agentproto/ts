@@ -4,7 +4,7 @@
  * Moved verbatim out of `http-server.ts`, which re-exports it.
  */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import type { A2aTaskHttpConfig } from "./a2a-task-http.js"
+import type { A2aTaskHttpConfig } from "./messaging/a2a-task-http.js"
 import type { ActivityProjector } from "./orchestration/activities.js"
 import type { AppRegistry } from "./apps/registry.js"
 import type { AppToolCallDeps } from "./apps/tools.js"
@@ -19,9 +19,9 @@ import type { RuntimeEvents } from "./events.js"
 import type { HeartbeatRunner } from "./automation/heartbeat.js"
 import type { HostRegistry } from "./host-registry.js"
 import type { SessionTokenMode } from "./config/identity-defaults.js"
-import type { InboundEndpointStore } from "./inbound-endpoints.js"
-import type { InboundJournal } from "./inbound-journal.js"
-import type { InboundMessage, InboundRouteMode } from "./inbound-router.js"
+import type { InboundEndpointStore } from "./messaging/inbound-endpoints.js"
+import type { InboundJournal } from "./messaging/inbound-journal.js"
+import type { InboundMessage, InboundRouteMode } from "./messaging/inbound-router.js"
 import type { ProbeResponder } from "./ingress-guard.js"
 import type { JoinTokenRegistry } from "./join-token-registry.js"
 import type { LlmEndpointRegistry } from "./llm-endpoint-registry.js"
@@ -45,7 +45,7 @@ import type { SandboxSessionStats, SessionsRegistry } from "./sessions/types.js"
 import type { StdioMountGateMode } from "./permissions/stdio-mount-gate.js"
 import type { CompletionPolicySupervisor } from "./orchestration/supervisor.js"
 import type { TaskLedger } from "./orchestration/task-ledger.js"
-import type { TelegramBotCredsStore } from "./telegram-bot-creds.js"
+import type { TelegramBotCredsStore } from "./messaging/telegram-bot-creds.js"
 import type { TunnelRegistry } from "./tunnels/registry.js"
 import type { WorkflowRunner } from "./orchestration/workflow-runner.js"
 import type { WorkspaceBrains } from "./memory/workspace-brains.js"
@@ -764,7 +764,7 @@ export interface RuntimeHttpServerOptions {
      *  `daemon_health` MCP tool's `appRegistryRepairs`. */
     appRegistryRepairs?: () => readonly { kind: string; appId: string; from: string; to: string; at: string }[]
     /** Push-feed delivery supervision; kept in sync with `daemon_health`'s `ingress`. */
-    ingressHealth?: () => import("./delivery-supervision-wiring.js").DeliverySupervisionHealth
+    ingressHealth?: () => import("./messaging/delivery-supervision-wiring.js").DeliverySupervisionHealth
     /** AIP-53 app-data backup freshness; kept in sync with `daemon_health`'s `appBackup`. */
     appBackup?: () => import("./apps/backup.js").AppBackupStatus
   }

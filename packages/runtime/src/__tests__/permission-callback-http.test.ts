@@ -13,7 +13,7 @@ import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
-import { createInboundEndpointStore } from "../inbound-endpoints.js"
+import { createInboundEndpointStore } from "../messaging/inbound-endpoints.js"
 
 const SECRET = "tg-webhook-secret"
 const TAP = { update_id: 1, callback_query: { id: "c", data: "perm:abc:a", from: { id: 1 }, message: { message_id: 5, chat: { id: 7 } } } }
