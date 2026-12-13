@@ -21,11 +21,11 @@ import {
   type ActionGate,
   type ActionJournalEntry,
   type ActionGateMode,
-} from "../action-gate.js"
-import { READ_ONLY_NATIVE_TOOLS } from "../default-action-declarations.js"
+} from "../permissions/action-gate.js"
+import { READ_ONLY_NATIVE_TOOLS } from "../permissions/default-action-declarations.js"
 import { authorizeAppTool } from "../apps/tool-approval.js"
-import { createImportedCallGuard } from "../imported-call-gate.js"
-import { readOnlyHintOf, withToolDenyGate } from "../tool-deny-gate.js"
+import { createImportedCallGuard } from "../permissions/imported-call-gate.js"
+import { readOnlyHintOf, withToolDenyGate } from "../tools/tool-deny-gate.js"
 
 function memoryGate(mode: ActionGateMode, registry = new ActionRegistry()) {
   const entries: ActionJournalEntry[] = []

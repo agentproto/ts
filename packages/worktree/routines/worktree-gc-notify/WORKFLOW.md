@@ -6,7 +6,7 @@ description: |
   reports the outcome to Telegram via the hosted agentpush `send_message`
   tool. Dogfoods a real multi-tool-step WORKFLOW.md now that the daemon's
   `compileWorkflow` resolves `tool` steps through `dispatchTool` (see
-  `packages/runtime/src/workflow-tool-registry.ts`) instead of failing every
+  `packages/runtime/src/tools/workflow-tool-registry.ts`) instead of failing every
   `tool` step with "no tool registered". The `format` step is entry-based —
   there is no string expression language for a `transform` step's `compute`
   in the declarative manifest.

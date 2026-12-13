@@ -1,6 +1,6 @@
 /**
  * `agentproto help <tool>` — CLI counterpart to the `tool_help` MCP tool
- * (see `packages/runtime/src/tool-help-mcp.ts`). Same source: both read
+ * (see `packages/runtime/src/tools/tool-help-mcp.ts`). Same source: both read
  * `docs/mcp-tools/<tool>.md` from `@agentproto/runtime` via `getToolHelp`,
  * so a doc written once shows up identically whether an agent fetches it
  * over MCP or an operator reads it from a terminal.

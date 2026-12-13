@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { extractCommandArgs } from "../tool-call-record.js"
+import { extractCommandArgs } from "../tools/tool-call-record.js"
 
 describe("extractCommandArgs", () => {
   it("extracts command + args from a Bash-shaped input", () => {

@@ -21,7 +21,7 @@ import {
   withDeferredTools,
   resolveDeferredToolsGatewayOption,
   resolveSpawnDeferredTools,
-} from "../deferred-tools.js"
+} from "../tools/deferred-tools.js"
 
 function parseToolJson(result: unknown): any {
   const content = (result as { content?: Array<{ type: string; text?: string }> }).content

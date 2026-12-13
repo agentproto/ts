@@ -7,7 +7,7 @@
 
 import { describe, it, expect } from "vitest"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { withToolSubset, withToolExclusion } from "../tool-subset.js"
+import { withToolSubset, withToolExclusion } from "../tools/tool-subset.js"
 
 function registerProbeTools(server: McpServer, names: readonly string[]): void {
   for (const name of names) {

@@ -59,7 +59,7 @@ import type {
   SpawnDefaultsConfig,
 } from "./spawn-defaults.js"
 import type { ContextContinuityPolicy } from "../context-continuity.js"
-import type { DeferredToolsConfig } from "../deferred-tools.js"
+import type { DeferredToolsConfig } from "../tools/deferred-tools.js"
 import type { SpawnBrowserMode } from "../browser/mount.js"
 import { DEFAULT_CHECKPOINT_DEADLINE_MS, DEFAULT_CHECKPOINT_INTERVAL_MS, type SandboxCheckpointConfig } from "../sandbox/delivery.js"
 import { CHECKPOINT_BRANCH_PREFIX } from "../sandbox/workspace-remote.js"
@@ -84,7 +84,7 @@ import {
 import { DEFAULT_SPAWN_ATTACH, SPAWN_ATTACH_ENV } from "../config-constants/spawn-attach.js"
 import { DEFAULT_SPAWN_DEDUPE, SPAWN_DEDUPE_ENV } from "../config-constants/spawn-dedupe.js"
 import { DEFAULT_ATTENTION_DELAY_SEC, ATTENTION_DELAY_ENV } from "../session-status.js"
-import { DEFAULT_PERMISSION_GRANTS, PERMISSION_RULE_PATTERN } from "../permission-grants.js"
+import { DEFAULT_PERMISSION_GRANTS, PERMISSION_RULE_PATTERN } from "../permissions/permission-grants.js"
 import {
   TERMINAL_CELL_SIZE_ENV,
   TERMINAL_CELL_SIZE_PATTERN,
@@ -99,9 +99,9 @@ import { DEFAULT_TITLER_MODEL } from "../config-constants/session-titler.js"
 import { DEFAULT_MODEL_ROLES, MODEL_ROLE_PRESETS, MODEL_ROLE_PRESET_NAMES } from "../model-roles.js"
 import { DEFAULT_BG_TASK_WAKE_GRACE_MS } from "../background-task-wake.js"
 import { DEFAULT_NESTED_AGENT, DEFAULT_ROLE_DEPTH_CUTOFF, DEFAULT_ROOT_AGENT } from "../role.js"
-import { DEFAULT_DELEGATION_GATE_MODE, type DelegationGateMode } from "../delegation-gate.js"
+import { DEFAULT_DELEGATION_GATE_MODE, type DelegationGateMode } from "../permissions/delegation-gate.js"
 import { DEFAULT_PROFILE_GATE_MODE, type ProfileGateMode } from "../accounts/profile-gate.js"
-import { DEFAULT_STDIO_MOUNT_GATE_MODE, type StdioMountGateMode } from "../stdio-mount-gate.js"
+import { DEFAULT_STDIO_MOUNT_GATE_MODE, type StdioMountGateMode } from "../permissions/stdio-mount-gate.js"
 import {
   DEFAULT_BRAIN_MAX_TRANSCRIPT_BYTES,
   DEFAULT_BRAIN_MAX_TRANSCRIPT_TEXT_BYTES,

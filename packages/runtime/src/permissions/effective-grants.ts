@@ -1,7 +1,7 @@
 import type { Grant } from "@agentproto/policy"
 
-import { loadConfig } from "./config/config.js"
-import type { SpawnDefaultsConfig } from "./config/spawn-defaults.js"
+import { loadConfig } from "../config/config.js"
+import type { SpawnDefaultsConfig } from "../config/spawn-defaults.js"
 
 /** One AIP-38 grant a configuration switch is equivalent to. */
 export interface EffectiveGrant {

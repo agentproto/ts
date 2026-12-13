@@ -40,8 +40,8 @@ import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:pa
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { type AppBoundary, resolveBoundaryPath } from "./apps/boundary.js"
-import { assertServed, callerScopes, type CallerScope, type CallerScopes } from "./caller-scope.js"
-import { paginate } from "./tool-envelope.js"
+import { assertServed, callerScopes, type CallerScope, type CallerScopes } from "./permissions/caller-scope.js"
+import { paginate } from "./tools/tool-envelope.js"
 
 export interface RegisterFsToolsOptions {
   workspace: string

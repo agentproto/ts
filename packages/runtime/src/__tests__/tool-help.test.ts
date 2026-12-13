@@ -16,9 +16,9 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { createGateway } from "../index.js"
-import { registerToolHelpTool } from "../tool-help-mcp.js"
-import { getToolHelp, listToolHelpTopics } from "../tool-help.js"
-import { getToolFamilyHelp, suggestToolNames } from "../tool-help-family.js"
+import { registerToolHelpTool } from "../tools/tool-help-mcp.js"
+import { getToolHelp, listToolHelpTopics } from "../tools/tool-help.js"
+import { getToolFamilyHelp, suggestToolNames } from "../tools/tool-help-family.js"
 
 async function buildHarness(): Promise<{ client: Client; close: () => Promise<void> }> {
   const { server } = await createMcpServer({ specs: [], name: "test", version: "0" })

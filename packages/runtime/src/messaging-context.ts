@@ -20,7 +20,7 @@
 import type { Grant } from "@agentproto/policy"
 
 import type { ResolvedMessagingDefaults } from "./config/messaging-defaults.js"
-import type { PermissionContext } from "./permissions.js"
+import type { PermissionContext } from "./permissions/permissions.js"
 import { isLiveSession } from "./lineage-handover.js"
 import type { SessionsRegistry } from "./sessions/types.js"
 

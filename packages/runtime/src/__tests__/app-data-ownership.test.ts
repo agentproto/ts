@@ -5,7 +5,7 @@
  * unchanged.
  */
 
-import { HOST_CALLER } from "../caller-scope.js"
+import { HOST_CALLER } from "../permissions/caller-scope.js"
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"

@@ -19,7 +19,7 @@ import { describe, it, expect } from "vitest"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { cleanAgentLines } from "../session-spawn.js"
-import { ARTIFACT_MARKER } from "../tool-presenter.js"
+import { ARTIFACT_MARKER } from "../tools/tool-presenter.js"
 
 const RECORD = '{"kind":"review","id":5000347376,"url":"https://github.com/x","sha":"8fbf80c"}'
 

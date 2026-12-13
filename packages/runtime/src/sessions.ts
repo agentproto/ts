@@ -47,7 +47,7 @@ import {
 } from "./conversations/conversation-store.js"
 import { readCommandLogEntry, writeCommandLogEntry } from "./command-log.js"
 import { readSandboxLedger } from "./sandbox/ledger.js"
-import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "./tool-call-log.js"
+import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "./tools/tool-call-log.js"
 import { readUsageSnapshots as readUsageSnapshotLines } from "./accounts/usage-snapshot-log.js"
 import { paidCostFor } from "./accounts/terminal-usage.js"
 import { stripTerminalQueries } from "./terminal-query-filter.js"
@@ -59,7 +59,7 @@ import {
   type ScannedChunk,
   type TerminalQueryOptions,
 } from "./terminal-query-responder.js"
-import { extractCommandArgs, type ToolCallRecord } from "./tool-call-record.js"
+import { extractCommandArgs, type ToolCallRecord } from "./tools/tool-call-record.js"
 import { decideRule, loadHooksConfig } from "./config/hooks-config.js"
 import { runShellGate } from "./supervisor.js"
 import { deriveSessionTitle, MAX_LENGTH as TITLE_MAX_LENGTH } from "./session-title.js"
@@ -131,7 +131,7 @@ import {
   filterSessionObserver,
   type SessionObserver,
 } from "./session-observer.js"
-import { artifactMarkerLines, formatToolCall, formatToolResult } from "./tool-presenter.js"
+import { artifactMarkerLines, formatToolCall, formatToolResult } from "./tools/tool-presenter.js"
 import { createTranscriptWriter, sessionEventsPath } from "./transcripts/transcript-writer.js"
 import { isReviewOrWorkflowSession } from "./session-list-filters.js"
 import {
@@ -300,7 +300,7 @@ import {
   type MessageUrgency,
   type SessionMessage,
 } from "./session-message.js"
-import { assertDecisionAllows, type Decision } from "./permissions.js"
+import { assertDecisionAllows, type Decision } from "./permissions/permissions.js"
 import { forgetSandboxSpawnAuth } from "./sandbox/spawn-auth.js"
 // Reused, not reimplemented — same parser `applyModelCommand`'s dedicated
 // control turn uses, branched onto the ORDINARY prompt flow below so a

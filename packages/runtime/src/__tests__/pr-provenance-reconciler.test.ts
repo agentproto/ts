@@ -18,7 +18,7 @@ import {
   type ReconcilerSession,
 } from "../git/provenance-reconciler.js"
 import type { GhRunner } from "../git/provenance-stamp.js"
-import type { ToolCallRecord } from "../tool-call-record.js"
+import type { ToolCallRecord } from "../tools/tool-call-record.js"
 import { MARKER } from "../git/provenance.js"
 
 const flush = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0))

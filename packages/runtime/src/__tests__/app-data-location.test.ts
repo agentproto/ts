@@ -31,7 +31,7 @@ import {
 import { resetAppDataPlan, setAppDataPlan } from "../apps/data-plan.js"
 import { registerAppTools, resolveInstallDataDir } from "../apps/tools.js"
 import { registerAppDataTools } from "../apps/data.js"
-import { HOST_CALLER } from "../caller-scope.js"
+import { HOST_CALLER } from "../permissions/caller-scope.js"
 import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"

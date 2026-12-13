@@ -22,7 +22,7 @@ import { registerSessionTools } from "../session-tools.js"
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
-import { DAEMON_TOOL_NAMES } from "../daemon-tool-names.generated.js"
+import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

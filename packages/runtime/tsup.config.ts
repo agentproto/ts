@@ -5,7 +5,7 @@ import { createTsupConfig } from "@agentproto/tooling/tsup/base"
 const externalizeRuntimeIndex = {
   name: "externalize-runtime-index",
   setup(build: { onResolve: (o: { filter: RegExp }, cb: (a: { importer: string }) => unknown) => void }) {
-    build.onResolve({ filter: /^\.\/index\.js$/ }, args =>
+    build.onResolve({ filter: /^\.{1,2}\/index\.js$/ }, args =>
       /tool-surface\.ts$/.test(args.importer) ? { path: "./index.mjs", external: true } : undefined,
     )
   },
@@ -46,12 +46,12 @@ export default createTsupConfig({
     "user-presets": "src/user-presets.ts",
     "pr-provenance": "src/git/provenance.ts",
     "telegram-proxy": "src/telegram-proxy.ts",
-    "tool-envelope": "src/tool-envelope.ts",
+    "tool-envelope": "src/tools/tool-envelope.ts",
     "app-ui-delivery": "src/apps/ui-delivery.ts",
     "app-ui-build": "src/apps/ui-build.ts",
     "app-ui-placeholder": "src/apps/ui-placeholder.ts",
     "app-catalog": "src/apps/catalog.ts",
-    "daemon-tool-names": "src/daemon-tool-names.generated.ts",
+    "daemon-tool-names": "src/tools/daemon-tool-names.generated.ts",
     "cloudflare-tunnel-engine": "src/tunnels/cloudflare-engine.ts",
     "first-party-catalog-gen": "src/first-party-catalog-gen.ts",
     "app-remote-install": "src/apps/remote-install.ts",
@@ -60,7 +60,7 @@ export default createTsupConfig({
     "app-data-location": "src/apps/data-location.ts",
     "app-data-markers": "src/apps/data-markers.ts",
     "app-mcp-server": "src/apps/mcp-server.ts",
-    "tool-surface": "src/tool-surface.ts",
+    "tool-surface": "src/tools/tool-surface.ts",
     "tool-docs": "src/tool-docs/index.ts",
   },
   format: ["esm"],

@@ -25,7 +25,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
-import { assertServed, callerScopes, type CallerScope, type CallerScopes } from "../caller-scope.js"
+import { assertServed, callerScopes, type CallerScope, type CallerScopes } from "../permissions/caller-scope.js"
 import type { SessionsRegistry } from "../sessions/types.js"
 import { archivedInclusiveRegistry, sessionRefSchema, resolveSessionRef } from "../session-ref.js"
 import type { WorkspaceBrains } from "./workspace-brains.js"

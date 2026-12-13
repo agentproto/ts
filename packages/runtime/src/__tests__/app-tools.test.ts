@@ -32,7 +32,7 @@ import {
   loadAgentPromptDefaults,
   resolveAgentModelRef,
 } from "../apps/tools.js"
-import { createDaemonToolRegistry, mergeAppAndDaemonToolRegistry } from "../workflow-tool-registry.js"
+import { createDaemonToolRegistry, mergeAppAndDaemonToolRegistry } from "../tools/workflow-tool-registry.js"
 import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import { setAppDataPlan } from "../apps/data-plan.js"
 import { initDataRoot } from "../apps/data-markers.js"

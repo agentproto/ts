@@ -16,10 +16,10 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { createRequire } from "node:module"
 
 const require = createRequire(import.meta.url)
-const sourcePath = fileURLToPath(new URL("../tool-help.ts", import.meta.url))
+const sourcePath = fileURLToPath(new URL("../tools/tool-help.ts", import.meta.url))
 const shippedDocs = fileURLToPath(new URL("../../docs/mcp-tools", import.meta.url))
 
-type BundledHelp = typeof import("../tool-help.js")
+type BundledHelp = typeof import("../tools/tool-help.js")
 
 /** A fake package root with the transpiled source at `dist/cli.mjs`. */
 async function makeBundle(): Promise<string> {

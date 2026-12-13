@@ -21,10 +21,10 @@
  * ever reaches the log or the report.
  */
 
-import type { ClaimOnlyClass } from "./identity-observations.js"
-import type { SessionDescriptor } from "./sessions/types.js"
-import { hasSessionCredential } from "./session-credentials.js"
-import { sessionTokenDeliverySafe } from "./config/identity-defaults.js"
+import type { ClaimOnlyClass } from "../identity-observations.js"
+import type { SessionDescriptor } from "../sessions/types.js"
+import { hasSessionCredential } from "../session-credentials.js"
+import { sessionTokenDeliverySafe } from "../config/identity-defaults.js"
 
 /** What the gate concluded for one spawn. */
 export type SpawnProofVerdict =

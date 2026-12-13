@@ -214,7 +214,7 @@ describe("ops panel — sandboxes (real panel script, fake bridge)", () => {
 
   it("keeps every OPS_PANEL_TOOLS entry a registered daemon tool (app validate mirror)", () => {
     const here = dirname(fileURLToPath(import.meta.url))
-    const generated = join(here, "..", "..", "..", "runtime", "src", "daemon-tool-names.generated.ts")
+    const generated = join(here, "..", "..", "..", "runtime", "src", "tools", "daemon-tool-names.generated.ts")
     const names = [...readFileSync(generated, "utf8").matchAll(/^\s*"([^"]+)",\s*$/gm)].map(m => m[1]!)
     expect(names).toContain("sandbox_list")
     for (const tool of OPS_PANEL_TOOLS) {

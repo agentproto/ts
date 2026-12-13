@@ -91,7 +91,7 @@ import type { GhRunner } from "./git/provenance-stamp.js"
 import { loadFooterSkipRepos } from "./git/provenance-skip.js"
 import { loadWorkspacesConfig, type WorkspacesConfig } from "./config/workspaces-config.js"
 import { type AppBoundary, boundaryToSandboxZones, resolveBoundaryPath } from "./apps/boundary.js"
-import type { ToolCallRecord } from "./tool-call-record.js"
+import type { ToolCallRecord } from "./tools/tool-call-record.js"
 import {
   COMMAND_SANDBOX_MODE_ENV,
   loadSandboxConfig,

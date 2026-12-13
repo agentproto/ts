@@ -52,14 +52,14 @@ import {
 import {
   isCommandAllowed,
   type AllowlistEntry,
-} from "./command-allowlist.js"
+} from "../command-allowlist.js"
 import {
   samePeerGroup,
   sameWorkspace,
   type MessageRelation,
   type MessageTreeNode,
-} from "./session-message.js"
-import { checkSessionOwnerGate } from "./session-owner.js"
+} from "../session-message.js"
+import { checkSessionOwnerGate } from "../session-owner.js"
 
 // ── Action vocabulary (v1) ─────────────────────────────────────────────
 

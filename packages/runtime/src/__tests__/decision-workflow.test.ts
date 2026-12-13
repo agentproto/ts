@@ -26,7 +26,7 @@ import {
   stageRunReview,
   type DecisionWorkflowDeps,
 } from "../review/decision-workflow-tools.js"
-import { createDaemonToolRegistry, type DispatchTool } from "../workflow-tool-registry.js"
+import { createDaemonToolRegistry, type DispatchTool } from "../tools/workflow-tool-registry.js"
 import { readFileSync } from "node:fs"
 import { FREE_MODEL } from "./helpers/catalog-models.js"
 

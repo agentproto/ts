@@ -130,14 +130,14 @@ import {
 import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 import { SubscriptionSourceError } from "../config/spawn-defaults.js"
 import { EXECUTOR_ROLE, SUPERVISOR_ROLE } from "../role.js"
-import { delegationReport, resetDelegationObservations } from "../delegation-gate.js"
+import { delegationReport, resetDelegationObservations } from "../permissions/delegation-gate.js"
 import { profileReport, resetProfileObservations } from "../accounts/profile-gate.js"
-import { resetStdioMountObservations, stdioMountReport } from "../stdio-mount-gate.js"
+import { resetStdioMountObservations, stdioMountReport } from "../permissions/stdio-mount-gate.js"
 import {
   recordSpawnProof,
   resetSpawnProofObservations,
   spawnProofReport,
-} from "../proof-gate.js"
+} from "../permissions/proof-gate.js"
 import { clearSessionCredentials, mintSessionToken } from "../session-credentials.js"
 import { getMcpCredentialDeps, setMcpCredentialDeps } from "../mcp/credential-deps.js"
 import {

@@ -20,7 +20,7 @@ vi.mock("../workspace-binding.js", async importOriginal => {
   }
 })
 
-import { checkDrive } from "../drive-gate.js"
+import { checkDrive } from "../permissions/drive-gate.js"
 import { registerAgentTools } from "../agent-tools.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionDescriptor } from "../sessions.js"
 

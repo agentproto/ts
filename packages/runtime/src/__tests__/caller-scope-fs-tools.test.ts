@@ -12,7 +12,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 
-import { HOST_CALLER, type CallerScope } from "../caller-scope.js"
+import { HOST_CALLER, type CallerScope } from "../permissions/caller-scope.js"
 import { registerFsTools } from "../fs-tools.js"
 import { SESSION, buildCallerFixture, type CallerFixture } from "./caller-scope-fixture.js"
 

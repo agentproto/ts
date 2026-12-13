@@ -19,7 +19,7 @@ import {
   mergeAppAndDaemonToolRegistry,
   type AppToolRegistry,
   type DispatchTool,
-} from "../workflow-tool-registry.js"
+} from "../tools/workflow-tool-registry.js"
 
 /** MCP `CallToolResult` shape — what `dispatchTool` (the in-process McpServer
  *  call) actually returns, per `index.ts`'s `dispatchToolBox.fn`. */

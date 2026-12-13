@@ -16,7 +16,7 @@
 
 import { appendFile, mkdir, readFile } from "node:fs/promises"
 import { dirname } from "node:path"
-import { sessionEventsPath } from "./transcripts/transcript-writer.js"
+import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 import type { ToolCallRecord } from "./tool-call-record.js"
 
 interface ToolCallRecordLine extends ToolCallRecord {

@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
-import { readToolCallRecords, writeToolCallRecord } from "../tool-call-log.js"
-import type { ToolCallRecord } from "../tool-call-record.js"
+import { readToolCallRecords, writeToolCallRecord } from "../tools/tool-call-log.js"
+import type { ToolCallRecord } from "../tools/tool-call-record.js"
 
 function fakeRecord(overrides: Partial<ToolCallRecord> = {}): ToolCallRecord {
   return {

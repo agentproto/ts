@@ -8,8 +8,8 @@ import { describe, expect, it } from "vitest"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { Grant } from "@agentproto/policy"
 
-import { decide } from "../permissions.js"
-import { registerPermissionsTools } from "../permissions-tools.js"
+import { decide } from "../permissions/permissions.js"
+import { registerPermissionsTools } from "../permissions/permissions-tools.js"
 import type { SessionsRegistry } from "../sessions.js"
 
 type Handler = (input: Record<string, unknown>) => Promise<{

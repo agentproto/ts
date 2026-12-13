@@ -28,7 +28,7 @@ import { projectAgentToSpawn, type AgentProjectionCaps } from "./agent-projectio
 import { parseAgentClerkHook, type ClerkHookConfig } from "@agentproto/clerk"
 import { agentOnEnablesClerk } from "./action-hooks/clerk-on-entry.js"
 import { parseAgentMemoryBinding, type AgentMemoryBinding } from "./memory/stores.js"
-import { resolveManifestDelegatesTo, type ManifestDelegates } from "./delegation-gate.js"
+import { resolveManifestDelegatesTo, type ManifestDelegates } from "./permissions/delegation-gate.js"
 
 export interface AgentManifestRef {
   /** Logical agent id, resolved under `<root>/.agents/<id>/AGENT.md`. */

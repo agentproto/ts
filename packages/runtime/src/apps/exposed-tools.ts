@@ -24,7 +24,7 @@ import {
   planExposedTools,
   type ExposedToolCaller,
   type ExposedToolsMode,
-} from "../exposed-tools-policy.js"
+} from "../tools/exposed-tools-policy.js"
 
 const GENERIC_ARGS_SHAPE: ZodRawShape = {
   args: z.record(z.string(), z.unknown()).optional().describe("Arguments for the underlying tool."),

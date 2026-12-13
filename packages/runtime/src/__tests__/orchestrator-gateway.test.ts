@@ -36,7 +36,7 @@ import {
 import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
-import { resetStdioMountObservations, stdioMountReport } from "../stdio-mount-gate.js"
+import { resetStdioMountObservations, stdioMountReport } from "../permissions/stdio-mount-gate.js"
 import { createEventRing } from "../event-ring.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"

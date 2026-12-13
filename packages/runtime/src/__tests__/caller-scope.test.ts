@@ -20,7 +20,7 @@ import {
   memoryScopeOf,
   nodeVisibleToCaller,
   type CallerScope,
-} from "../caller-scope.js"
+} from "../permissions/caller-scope.js"
 import { NOTES_ID, PERSO_ID, SESSION, USER_ROOT_ID, buildCallerFixture, declare, type CallerFixture } from "./caller-scope-fixture.js"
 
 let fx: CallerFixture

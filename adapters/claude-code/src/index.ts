@@ -289,7 +289,7 @@ export const claudeCode: AgentCliHandle = defineHarness({
     // tool (docs: code.claude.com/docs/en/mcp "MCP Tool Search"; modes
     // standard/tst/tst-auto in the pinned binary, see the `lean` mode below).
     // The daemon therefore mounts itself eager here — see
-    // `resolveSpawnDeferredTools` (packages/runtime/src/deferred-tools.ts).
+    // `resolveSpawnDeferredTools` (packages/runtime/src/tools/deferred-tools.ts).
     nativeToolSearch: true,
     // AIP-72 section 9: the driver projects in-force memory into the
     // session's auto-memory dir (`<configDir>/memory`, pinned through

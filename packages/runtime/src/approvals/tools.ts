@@ -16,7 +16,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
-import { CREATED_TOOL_APPROVAL_KIND, describeCreatedToolApproval } from "../create-tool-tool.js"
+import { CREATED_TOOL_APPROVAL_KIND, describeCreatedToolApproval } from "../tools/create-tool-tool.js"
 import { jsonTolerant } from "../json-tolerant.js"
 import { ApprovalError } from "./types.js"
 import { approvalCardResourceUri } from "./card.js"

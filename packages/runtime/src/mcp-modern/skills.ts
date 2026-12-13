@@ -31,7 +31,7 @@ import { promises as fs } from "node:fs"
 import { extname, join, relative, sep } from "node:path"
 import matter from "gray-matter"
 import type { Grant } from "@agentproto/policy"
-import { toolDenyRefusal } from "../tool-deny-gate.js"
+import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import {

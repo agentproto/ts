@@ -97,7 +97,7 @@ import {
 } from "./accounts/health.js"
 import { egressHealthLedger, isEgressHealthErrorClass, type EgressHealthLedger } from "./egress-health.js"
 import { getModelListSource } from "./model-list-store.js"
-import { isReadOnlyToolName } from "./read-only-tool-call.js"
+import { isReadOnlyToolName } from "./tools/read-only-tool-call.js"
 import { checkModelPolicy } from "./model-policy.js"
 import {
   isSlotRef,
@@ -251,7 +251,7 @@ export function computeTurnRetryDelayMs(
 /** Which recorded tool calls count as read-only for the side-effect gate:
  *  bare harness read tools and shell command lines made only of read-only
  *  programs. See `read-only-tool-call.ts`. */
-export { isReadOnlyShellCommand, isReadOnlyToolName } from "./read-only-tool-call.js"
+export { isReadOnlyShellCommand, isReadOnlyToolName } from "./tools/read-only-tool-call.js"
 
 /** What happened at the end of (or during) the failed turn. */
 export type TurnRetryTrigger =

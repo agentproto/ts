@@ -12,17 +12,21 @@
  * `docs/mcp-tools/` sits at the PACKAGE root (a sibling of `src`/`dist`, not
  * the repo-level `docs/`) so it ships inside the published npm tarball —
  * see the `files` array in `package.json`. Resolved relative to this
- * module's own directory rather than by package name: whether this code is
- * running from `src` (vitest, no build) or `dist` (built/published), the
- * module's directory is always a direct child of the package root, so one
- * `..` reaches it either way — no `require.resolve` needed.
+ * module's own directory rather than by package name. In the repo the module
+ * is at `src/tools/` (two levels under the package root); the published CLI
+ * bundle inlines it at `dist/cli.mjs` (one level under the CLI root). Take
+ * the nearest ancestor that actually holds `docs/mcp-tools`, so both layouts
+ * resolve to the same directory.
  */
 
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
+const moduleDir = dirname(fileURLToPath(import.meta.url))
+const packageRoot = existsSync(join(moduleDir, "..", "docs", "mcp-tools"))
+  ? resolve(moduleDir, "..")
+  : resolve(moduleDir, "..", "..")
 const helpDir = join(packageRoot, "docs", "mcp-tools")
 
 const cache = new Map<string, string | undefined>()

@@ -41,7 +41,7 @@ import type {
   WakeWarning,
 } from "./types.js"
 import type { BracketedPasteMode } from "../session-terminal-output.js"
-import type { Decision } from "../permissions.js"
+import type { Decision } from "../permissions/permissions.js"
 import type {
   EagerResumeOutcome,
   SessionCrashReason,
@@ -72,7 +72,7 @@ import type { SessionEndReason } from "../session-end-reason.js"
 import type { SessionPlacement } from "../placement-ladder.js"
 import type { SessionRetentionOptions, SessionRetentionResult } from "../session-retention.js"
 import type { SessionSummary } from "../session-summary.js"
-import type { ToolCallRecord } from "../tool-call-record.js"
+import type { ToolCallRecord } from "../tools/tool-call-record.js"
 import type { WorktreeProvisionProgress } from "../git/isolation.js"
 
 export interface SessionsRegistry {

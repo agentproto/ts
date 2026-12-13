@@ -12,7 +12,7 @@
 
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { opaqueSchema as opaque } from "./tool-schema-opaque.js"
+import { opaqueSchema as opaque } from "./tools/tool-schema-opaque.js"
 
 import {
   FOLLOW_EVENTS,

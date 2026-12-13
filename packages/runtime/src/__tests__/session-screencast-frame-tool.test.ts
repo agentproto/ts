@@ -26,8 +26,8 @@ import {
   type SessionScreencastReader,
 } from "../browser/session-screencast.js"
 import { DEFAULT_ORCHESTRATOR_TOOLS } from "../orchestrator-gateway.js"
-import { CLASSIFIED_TOOL_NAMES, CORE_PROFILE_TOOLS, PROFILE_TOOLS } from "../tool-profiles.js"
-import { DAEMON_TOOL_NAMES } from "../daemon-tool-names.generated.js"
+import { CLASSIFIED_TOOL_NAMES, CORE_PROFILE_TOOLS, PROFILE_TOOLS } from "../tools/tool-profiles.js"
+import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
 
 const TOOL = "session_screencast_frame"
 const MISS = "No open browser tab for this session."

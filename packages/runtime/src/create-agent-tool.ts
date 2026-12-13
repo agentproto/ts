@@ -28,7 +28,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import { z } from "zod"
 import { renderAgentManifest } from "@agentproto/app"
-import { assertActionGranted, type CallerIdentityInput } from "./create-tool-tool.js"
+import { assertActionGranted, type CallerIdentityInput } from "./tools/create-tool-tool.js"
 
 /** Default model stamped into a created manifest when the caller names none. */
 export const DEFAULT_CREATED_AGENT_MODEL = "claude-sonnet-5"

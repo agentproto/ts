@@ -1,5 +1,5 @@
 import { isSameApp } from "@agentproto/apps"
-import { resolveExposedToolsMode } from "../../exposed-tools-policy.js"
+import { resolveExposedToolsMode } from "../../tools/exposed-tools-policy.js"
 import { type IncomingMessage, type ServerResponse } from "node:http"
 import { join } from "node:path"
 import type { AppRegistry } from "../../apps/registry.js"

@@ -40,7 +40,7 @@ import { makeCwdAnchor, registerCommandTools } from "./command-tools.js"
 import { isCommandAllowed, loadAllowlistEntries } from "./command-allowlist.js"
 import { fileConversationStore } from "./conversations/conversations.js"
 import { createRuntimeEvents } from "./events.js"
-import { callerScopes } from "./caller-scope.js"
+import { callerScopes } from "./permissions/caller-scope.js"
 import { registerFsTools } from "./fs-tools.js"
 import {
   registerSessionTools,
@@ -51,7 +51,7 @@ import {
 } from "./session-tools.js"
 import { registerCreateAgentTool } from "./create-agent-tool.js"
 import { registerDesktopConversationListTool, registerDesktopConversationReadTool, registerDesktopConversationCreateTool } from "./conversations/desktop-conversations.js"
-import { registerCreateToolTools } from "./create-tool-tool.js"
+import { registerCreateToolTools } from "./tools/create-tool-tool.js"
 import { collectSubtree } from "./agent-tools.js"
 import { registerBrainTools } from "./memory/brain-tools.js"
 import { createWorkspaceBrains } from "./memory/workspace-brains.js"
@@ -112,7 +112,7 @@ import { registerUserPresetTools } from "./user-preset-tools.js"
 import { registerModelListTools } from "./model-list-tools.js"
 import { loadModelListSource } from "./model-list-store.js"
 import { registerCredentialDiscoveryTools } from "./accounts/credential-discovery.js"
-import { registerWebSearchTools } from "./web-search-tools.js"
+import { registerWebSearchTools } from "./tools/web-search-tools.js"
 import { registerMcpApps } from "./mcp/apps-adapter.js"
 import { DEFAULT_BUCKET, resolveBucketSlug } from "./workspace-buckets.js"
 import { makeBuiltinPanelApps } from "./apps/builtin-apps.js"
@@ -163,7 +163,7 @@ import {
 import { createIdentityModeReader, resolveIdentityDefaults } from "./config/identity-defaults.js"
 import { identityObservationsFile } from "./identity-observations.js"
 import { preCompactCommandFor } from "./config/native-hooks-defaults.js"
-import { permissionAllowFor } from "./permission-grants.js"
+import { permissionAllowFor } from "./permissions/permission-grants.js"
 import { withSessionToken } from "./session-spawn.js"
 import {
   DEFAULT_KEEPALIVE_BOOT_RESUME_MAX_IDLE_MS,
@@ -224,7 +224,7 @@ import {
 import { registerServedSkills } from "./mcp-modern/skills.js"
 import { buildApprovalUrl } from "./mcp-modern/human-gate.js"
 import { registerExposedAppTools } from "./apps/exposed-tools.js"
-import { exposedToolGrantsFor, resolveExposedToolsMode } from "./exposed-tools-policy.js"
+import { exposedToolGrantsFor, resolveExposedToolsMode } from "./tools/exposed-tools-policy.js"
 import { spawningCallerContext } from "./spawning-caller-context.js"
 import type { AnonymousMessageApprovalDetail } from "./message-tools.js"
 import { resolveTaskDefaults } from "./config/task-defaults.js"
@@ -343,8 +343,8 @@ import {
 import { createMcpObservationStore, wireMcpDegradedWarnings } from "./mcp/session-observer.js"
 import { createEventRing } from "./event-ring.js"
 import { createWebhookNotifier } from "./webhook-notifier.js"
-import { createActionGate, createFileActionJournal, installActionGate } from "./action-gate.js"
-import { createImportedCallGuard } from "./imported-call-gate.js"
+import { createActionGate, createFileActionJournal, installActionGate } from "./permissions/action-gate.js"
+import { createImportedCallGuard } from "./permissions/imported-call-gate.js"
 import { getMcpCredentialDeps } from "./mcp/credential-deps.js"
 import { IMPORTED_MCPS_PATH, loadImportedMcps, saveImportedMcps, withImportsLock } from "./mcp/imports.js"
 import { resolveImportConnection } from "./mcp/import-resolve.js"
@@ -366,13 +366,13 @@ import { createSeatHost } from "./conversations/conversation-seat-host.js"
 import { createConversationRunner, defaultConversationStateDir } from "./conversations/conversation-runner.js"
 import { registerConversationTools } from "./conversations/conversation-tools.js"
 import { compileWorkflow } from "@agentproto/workflow-runtime"
-import { withDeferredTools } from "./deferred-tools.js"
-export { resolveDeferredToolsGatewayOption, type DeferredToolsConfig } from "./deferred-tools.js"
+import { withDeferredTools } from "./tools/deferred-tools.js"
+export { resolveDeferredToolsGatewayOption, type DeferredToolsConfig } from "./tools/deferred-tools.js"
 import {
   resolveToolProfileAllowSet,
   resolveToolProfileSelection,
   type ToolProfileName,
-} from "./tool-profiles.js"
+} from "./tools/tool-profiles.js"
 export {
   parseToolProfileList,
   profilesExposingTool,
@@ -380,10 +380,10 @@ export {
   resolveToolProfileSelection,
   TOOL_PROFILE_NAMES,
   type ToolProfileName,
-} from "./tool-profiles.js"
-import { withToolExclusion, withToolSubset } from "./tool-subset.js"
+} from "./tools/tool-profiles.js"
+import { withToolExclusion, withToolSubset } from "./tools/tool-subset.js"
 import { createSessionScreencastReader } from "./browser/session-screencast.js"
-import { withToolDenyGate } from "./tool-deny-gate.js"
+import { withToolDenyGate } from "./tools/tool-deny-gate.js"
 import { boundaryFromMeta, boundaryRestartOptions } from "./apps/boundary.js"
 import { createAppReadGrantResolver } from "./apps/read-grants.js"
 import { createCompletionPolicySupervisor } from "./supervisor.js"
@@ -453,7 +453,7 @@ import {
   loadWorkspaceClerkHook,
   resolveClerkHookConfig,
 } from "@agentproto/clerk"
-import { createDaemonToolRegistry, mergeAppAndDaemonToolRegistry } from "./workflow-tool-registry.js"
+import { createDaemonToolRegistry, mergeAppAndDaemonToolRegistry } from "./tools/workflow-tool-registry.js"
 export type {
   WatcherStartInput,
   WatcherDescriptor,
@@ -631,16 +631,16 @@ export {
   defineBraveSearchHttpDriver,
   defineSerperHttpDriver,
   webSearchTool,
-} from "./web-search-tools.js"
+} from "./tools/web-search-tools.js"
 export type {
   RegisterWebSearchToolsOptions,
   WebSearchInput,
   WebSearchOutput,
   WebSearchResult,
-} from "./web-search-tools.js"
+} from "./tools/web-search-tools.js"
 export type { RegisterBrainToolsOptions } from "./memory/brain-tools.js"
-export { HOST_CALLER, CallerScopes, callerScopes, CallerRefusedError } from "./caller-scope.js"
-export type { CallerScope } from "./caller-scope.js"
+export { HOST_CALLER, CallerScopes, callerScopes, CallerRefusedError } from "./permissions/caller-scope.js"
+export type { CallerScope } from "./permissions/caller-scope.js"
 export { createWorkspaceBrains, readSessionForBrain } from "./memory/workspace-brains.js"
 export type { WorkspaceBrains } from "./memory/workspace-brains.js"
 export {
@@ -1198,16 +1198,16 @@ export {
   type StallWatchdogSummary,
   type StallWatchdogRegistry,
 } from "./stall-watchdog.js"
-export { formatToolCall, formatToolResult } from "./tool-presenter.js"
+export { formatToolCall, formatToolResult } from "./tools/tool-presenter.js"
 export {
   measureTool,
   measureToolList,
   type MeasurableTool,
   type MeasuredToolEntry,
   type ToolListMeasurement,
-} from "./tool-schema-measure.js"
-export { extractHelpSection, getToolHelp, listToolHelpTopics } from "./tool-help.js"
-export { getToolFamilyHelp, isKnownDaemonTool, suggestToolNames, unknownToolHelpMessage } from "./tool-help-family.js"
+} from "./tools/tool-schema-measure.js"
+export { extractHelpSection, getToolHelp, listToolHelpTopics } from "./tools/tool-help.js"
+export { getToolFamilyHelp, isKnownDaemonTool, suggestToolNames, unknownToolHelpMessage } from "./tools/tool-help-family.js"
 export { deriveSessionUsage, pickUsageDetail, projectSessionUsage } from "./accounts/usage.js"
 export type { UsageBilling } from "./accounts/usage.js"
 export {
@@ -1238,7 +1238,7 @@ export {
   unknownDefaultAgents,
   type DefaultAgentConfig,
 } from "./role.js"
-export type { DelegationGateMode, DelegationVerdict, DelegationReport } from "./delegation-gate.js"
+export type { DelegationGateMode, DelegationVerdict, DelegationReport } from "./permissions/delegation-gate.js"
 export type { ProfileGateMode, ProfileVerdict, ProfileReport } from "./accounts/profile-gate.js"
 export {
   decide as decidePermission,
@@ -1254,7 +1254,7 @@ export {
   type PermissionContext,
   type PermissionResource,
   type Principal as PermissionPrincipal,
-} from "./permissions.js"
+} from "./permissions/permissions.js"
 export {
   getMcpCredentialDeps,
   setMcpCredentialDeps,
@@ -1341,7 +1341,7 @@ import {
 } from "./apps/backup.js"
 import { respawnMemoryProjection } from "./memory/digest.js"
 import { buildRouteAwareLaunchConfig } from "./config/launch-config.js"
-import { registerToolHelpTool } from "./tool-help-mcp.js"
+import { registerToolHelpTool } from "./tools/tool-help-mcp.js"
 import { TunnelRegistry } from "./tunnels/registry.js"
 import { registerTunnelTools } from "./tunnels/tools.js"
 import { registerAppTunnelTools } from "./tunnels/app-tools.js"

@@ -16,8 +16,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { Grant } from "@agentproto/policy"
 
-import type { ActionGate } from "./action-gate.js"
-import { decide, type Decision } from "./permissions.js"
+import type { ActionGate } from "../permissions/action-gate.js"
+import { decide, type Decision } from "../permissions/permissions.js"
 import { toolListsAdmit, type ToolLists } from "./tool-subset.js"
 
 export interface ToolDenyRefusal {

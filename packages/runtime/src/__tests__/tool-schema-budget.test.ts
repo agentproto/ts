@@ -25,7 +25,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 
 import { createGateway, type GatewayHandle } from "../index.js"
-import { measureTool, measureToolList } from "../tool-schema-measure.js"
+import { measureTool, measureToolList } from "../tools/tool-schema-measure.js"
 
 /** Always-on set: ~38.98 KB measured after the round-2 structural slimming
  *  (`agent_start` collapsed from 28.2 KB to ~9.7 KB by advertising its rarely

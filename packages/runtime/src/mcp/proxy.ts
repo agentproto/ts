@@ -55,7 +55,7 @@ import {
   type ImportedMcpEntry,
 } from "./imports.js"
 import type { DiscoveredMcp } from "./discovery.js"
-import { matchesAnyToolPattern } from "../tool-name-pattern.js"
+import { matchesAnyToolPattern } from "../tools/tool-name-pattern.js"
 
 interface ProxyClient {
   entry: ImportedMcpEntry

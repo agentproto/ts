@@ -25,7 +25,7 @@ import {
   PERMISSION_ACTION_INFO,
   PermissionDeniedError,
   type Principal,
-} from "../permissions.js"
+} from "../permissions/permissions.js"
 import {
   createSessionMessage,
   isMessageAllowed,

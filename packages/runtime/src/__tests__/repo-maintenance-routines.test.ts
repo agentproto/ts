@@ -13,7 +13,7 @@ import { join } from "node:path"
 import { parseRoutineManifest } from "@agentproto/routine"
 import { routineTargetToToolCall } from "../routine-registrar.js"
 import { resolveRepoMaintenanceApp } from "../git/maintain-run-tool.js"
-import { DAEMON_TOOL_NAMES } from "../daemon-tool-names.generated.js"
+import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
 
 const routinesDir = join(resolveRepoMaintenanceApp().appDir, "routines")
 

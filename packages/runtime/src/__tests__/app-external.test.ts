@@ -17,7 +17,7 @@ import {
   resolveExternalPath,
   ExternalPathTraversalError,
 } from "../apps/external.js"
-import { HOST_CALLER } from "../caller-scope.js"
+import { HOST_CALLER } from "../permissions/caller-scope.js"
 import { createAppRegistry } from "../apps/registry.js"
 
 function parseToolJson(result: unknown): any {

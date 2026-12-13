@@ -14,7 +14,7 @@ import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.
 import { restartAgentSession } from "../session-restart-core.js"
 import { cdContractLine } from "../agents-md.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import { HOST_STOP_PROCESS_RULE } from "../permission-grants.js"
+import { HOST_STOP_PROCESS_RULE } from "../permissions/permission-grants.js"
 
 let tmp: string
 beforeEach(() => {

@@ -4,7 +4,7 @@
  * parseToolJson pattern — no heavy mocking.
  */
 
-import { HOST_CALLER } from "../caller-scope.js"
+import { HOST_CALLER } from "../permissions/caller-scope.js"
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
 import { mkdtemp, mkdir, rm, readFile, writeFile, symlink } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"

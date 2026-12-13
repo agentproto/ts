@@ -8,7 +8,7 @@ import {
   resolveManifestDelegatesTo,
   DEFAULT_DELEGATION_GATE_MODE,
   type DelegationGateMode,
-} from "../delegation-gate.js"
+} from "../permissions/delegation-gate.js"
 
 describe("decideDelegation", () => {
   it("returns no_caller when no trusted caller session is known", () => {

@@ -15,7 +15,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 import { FilesMemoryStore, type MemoryDocument } from "@agentproto/memory"
 
-import { HOST_CALLER, type CallerScope } from "../caller-scope.js"
+import { HOST_CALLER, type CallerScope } from "../permissions/caller-scope.js"
 import { registerMemoryTools, type MemoryCaller } from "../memory/tools.js"
 import { COMPANY_ID, NOTES_ID, PERSO_ID, SESSION, USER_ROOT_ID, buildCallerFixture, type CallerFixture } from "./caller-scope-fixture.js"
 

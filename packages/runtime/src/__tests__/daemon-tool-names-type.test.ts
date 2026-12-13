@@ -8,7 +8,7 @@
  */
 
 import { describe, expectTypeOf, it } from "vitest"
-import type { DaemonToolName } from "../daemon-tool-names.generated.js"
+import type { DaemonToolName } from "../tools/daemon-tool-names.generated.js"
 
 describe("DaemonToolName", () => {
   it("contains a registered daemon tool", () => {

@@ -45,14 +45,14 @@
  */
 
 import type { ActionGate } from "./action-gate.js"
-import type { ApprovalsEngine } from "./approvals/engine.js"
-import { ApprovalError, type ApprovalRequester } from "./approvals/types.js"
+import type { ApprovalsEngine } from "../approvals/engine.js"
+import { ApprovalError, type ApprovalRequester } from "../approvals/types.js"
 import { callerHeaders, callerScopes, type CallerScopes } from "./caller-scope.js"
-import { decideRule, loadHooksConfig, type HookRule } from "./config/hooks-config.js"
-import type { ProxyCallGuard } from "./mcp/proxy.js"
-import type { SessionsRegistry } from "./sessions/types.js"
-import type { createSubsessionMinter } from "./subsession-minter.js"
-import { toolDenyRefusal } from "./tool-deny-gate.js"
+import { decideRule, loadHooksConfig, type HookRule } from "../config/hooks-config.js"
+import type { ProxyCallGuard } from "../mcp/proxy.js"
+import type { SessionsRegistry } from "../sessions/types.js"
+import type { createSubsessionMinter } from "../subsession-minter.js"
+import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
 
 export interface ImportedCallGuardOptions {
   registry: Pick<SessionsRegistry, "requestToolPermission" | "get">

@@ -30,7 +30,7 @@ import {
   recordSpawnProof,
   resetSpawnProofObservations,
   spawnProofReport,
-} from "../proof-gate.js"
+} from "../permissions/proof-gate.js"
 import { createRuntimeEvents } from "../events.js"
 import { cdContractLine } from "../agents-md.js"
 import { configSet, registerConfigTools, type ConfigToolsDeps, type ConfigWriteCaller } from "../config/config-tools.js"
