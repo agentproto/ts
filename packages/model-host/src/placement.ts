@@ -85,6 +85,9 @@ export interface Refusal {
   reasons: RefusalReason[]
 }
 
+/** Capacity signal for one rung, read by a driver: `shortage` sends the rung to the end of the ladder. */
+export type Availability = "available" | "scarce" | "shortage" | "unknown"
+
 export interface PlacementContext {
   nowMs: number
   creditEur: number
@@ -94,6 +97,11 @@ export interface PlacementContext {
   recentFailureRate?: Readonly<Record<string, number>>
   /** Pairs currently resting after a failure (provider/reserve/flavor). */
   restingPairs?: ReadonlySet<string>
+  /**
+   * Optional capacity signal per target id; absent = unknown. A `shortage` rung is demoted, never excluded.
+   * planPlacement stays pure: it never reads a driver. The caller reads `ServeDriver.availability()` and fills this.
+   */
+  availability?: Readonly<Record<string, Availability>>
   /** Serve an adapter on top of the base. */
   adapter?: { base: ModelRegistryEntry; spec: AdapterSpec; stack: string; hotAdapterCount?: number; mergedArtifactAvailable: boolean }
 }
@@ -175,8 +183,10 @@ export function planPlacement(rule: PlacementRule, targets: readonly Target[], c
   }
 
   const fail = ctx.recentFailureRate ?? {}
+  const short = (r: Rung) => (ctx.availability?.[r.target.id] === "shortage" ? 1 : 0)
   rungs.sort(
     (a, b) =>
+      short(a) - short(b) ||
       a.scoreEurPerHour - b.scoreEurPerHour ||
       (a.wakeEstimateSeconds ?? Infinity) - (b.wakeEstimateSeconds ?? Infinity) ||
       (fail[pairKey(a.target)] ?? 0) - (fail[pairKey(b.target)] ?? 0) ||

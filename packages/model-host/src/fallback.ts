@@ -26,6 +26,14 @@ export class RestBook {
   resting(nowMs: number): Set<string> {
     return new Set([...this.until].filter(([, u]) => u > nowMs).map(([k]) => k))
   }
+  /** Serializable copy, to persist the rests across a restart. */
+  snapshot(): Record<string, number> {
+    return Object.fromEntries(this.until)
+  }
+  /** Loads a snapshot (entries already past are harmless: `isResting` ignores them). */
+  restore(snap: Readonly<Record<string, number>>): void {
+    for (const [k, u] of Object.entries(snap)) if (Number.isFinite(u)) this.until.set(k, u)
+  }
   clear(pair?: string): void {
     if (pair) this.until.delete(pair)
     else this.until.clear()
@@ -48,23 +56,37 @@ export interface WakeSuccess {
 export interface FallbackOptions {
   plan: PlacementPlan
   /** Tries to bring the rung's target to ready. Throws ModelHostError. */
-  attempt: (rung: Rung, info: { attemptNo: number; sameTargetRetry: number }) => Promise<void>
+  attempt: (rung: Rung, info: { attemptNo: number; sameTargetRetry: number; hasNextRung: boolean }) => Promise<void>
   /** Cancels whatever is pending on the rung (queued wake, min replicas, metric). Called after every failed attempt. */
   cancel: (rung: Rung) => Promise<void>
   rests: RestBook
   nowMs: () => number
+  /**
+   * Rest applied to every cause when given alone (legacy behavior). Without it,
+   * the causes below have their own defaults and other failures rest 600 s.
+   */
   restSeconds?: number
+  /** Rest after a queue wait that ran out. Default: `restSeconds` if set, else 300. */
+  queueRestSeconds?: number
+  /** Rest after the provider refused capacity (capacity_unavailable, quota_exceeded). Default: `restSeconds` if set, else 1800. */
+  capacityRestSeconds?: number
   maxSameTargetRetries?: number
 }
 
 export async function wakeWithFallback(o: FallbackOptions): Promise<WakeSuccess> {
-  const restMs = (o.restSeconds ?? 600) * 1000
+  const restFor = (code: ModelHostError["code"]): number => {
+    if (code === "host_queue_timeout") return (o.queueRestSeconds ?? o.restSeconds ?? 300) * 1000
+    if (code === "capacity_unavailable" || code === "quota_exceeded") return (o.capacityRestSeconds ?? o.restSeconds ?? 1800) * 1000
+    return (o.restSeconds ?? 600) * 1000
+  }
   const maxRetry = o.maxSameTargetRetries ?? 1
   const trace: WakeTraceEntry[] = []
   let attemptNo = 0
   let last: ModelHostError | undefined
 
-  for (const rung of o.plan.ladder) {
+  const ladder = o.plan.ladder
+  for (const [i, rung] of ladder.entries()) {
+    const hasNextRung = ladder.slice(i + 1).some(r => !o.rests.isResting(pairKey(r.target), o.nowMs()))
     const pair = pairKey(rung.target)
     if (o.rests.isResting(pair, o.nowMs())) {
       const t = o.nowMs()
@@ -75,7 +97,7 @@ export async function wakeWithFallback(o: FallbackOptions): Promise<WakeSuccess>
       const started = o.nowMs()
       attemptNo++
       try {
-        await o.attempt(rung, { attemptNo, sameTargetRetry: retry })
+        await o.attempt(rung, { attemptNo, sameTargetRetry: retry, hasNextRung })
         trace.push({ targetId: rung.target.id, pair, outcome: "ok", startedAtMs: started, endedAtMs: o.nowMs() })
         return { rung, trace }
       } catch (e) {
@@ -87,7 +109,7 @@ export async function wakeWithFallback(o: FallbackOptions): Promise<WakeSuccess>
         if (spec.retrySameTarget && retry < maxRetry) continue
         if (spec.advancesFallback || spec.retrySameTarget) {
           // advances, or exhausted same-target retries: rest the pair and move on
-          o.rests.rest(pair, o.nowMs() + restMs)
+          o.rests.rest(pair, o.nowMs() + restFor(err.code))
           break
         }
         throw withTrace(err, trace)

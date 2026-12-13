@@ -7,6 +7,7 @@
 import type { ArtifactFormat, ModelRef, ResourceRef } from "./core"
 import type { DeploymentPhase } from "./lease"
 import type { WakeTraceEntry as WakeTraceLike } from "./fallback"
+import type { Availability } from "./placement"
 import type { Target } from "./target"
 
 // ── Service ────────────────────────────────────────────────────────────────
@@ -113,6 +114,8 @@ export interface ServeDriver {
   verify?(target: Target, variant: PublishVariant): Promise<VerifyResult>
   /** Optional: exposes the lease gauge for providers that scale on a custom metric. */
   setLeaseMetric?(target: Target, alive: boolean): Promise<void>
+  /** Optional: capacity signal for the target. Nothing in this package calls it: the caller passes the result as `PlacementContext.availability`. */
+  availability?(target: Target): Promise<Availability>
   /** Hard stop. The only action that reliably ends spend. */
   stop(target: Target): Promise<void>
   /** Cancels a queued / pending wake so it does not queue and bill in parallel. */
