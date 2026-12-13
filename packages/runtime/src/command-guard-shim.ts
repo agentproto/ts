@@ -172,14 +172,15 @@ const DEFAULT_POLL_MS = ${DEFAULT_POLL_MS}
 const BAKED_HOME = ${JSON.stringify(opts.home)}
 
 // Shared implementations, embedded from their single source in the runtime.
-const slotKit = (${machineSlotKit.toString()})(fs, path, group => {
-  const result = spawnSync("ps", ["-A", "-o", "pgid=,stat="], { encoding: "utf8", timeout: 2000 })
+function groupHasLiveMembers(group, excludePid) {
+  const result = spawnSync("ps", ["-A", "-o", "pid=,pgid=,stat="], { encoding: "utf8", timeout: 2000 })
   if (result.status !== 0) return true
   return result.stdout.trim().split("\n").some(line => {
-    const [pgid, status] = line.trim().split(/\s+/)
-    return Number(pgid) === group && !status?.startsWith("Z")
+    const [pid, pgid, status] = line.trim().split(/\s+/)
+    return Number(pgid) === group && Number(pid) !== excludePid && Number(pid) !== result.pid && !status?.startsWith("Z")
   })
-})
+}
+const slotKit = (${machineSlotKit.toString()})(fs, path, groupHasLiveMembers)
 const memParsers = (${hostMemoryParsers.toString()})()
 const classifier = (${commandGuardClassifier.toString()})(fs, path)
 
@@ -215,7 +216,22 @@ function deny(reason) {
 }
 const INSTALL_WORKER_ENV = "AGENTPROTO_INSTALL_WORKER"
 const installWorker = Boolean(process.send && process.env[INSTALL_WORKER_ENV] === "1")
-if (installWorker) process.disconnect()
+let runningInstall = false
+let cancellingInstall = false
+if (installWorker) {
+  const cancel = () => {
+    if (cancellingInstall) return
+    cancellingInstall = true
+    if (!runningInstall) process.exit(1)
+    // The IPC channel closes even when SIGKILL prevents the outer shim from
+    // forwarding signals. Keep the worker alive to escalate for descendants.
+    process.kill(-process.pid, "SIGTERM")
+    setTimeout(() => process.kill(-process.pid, "SIGKILL"), 4000)
+  }
+  process.on("disconnect", cancel)
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, cancel)
+  if (!process.connected) cancel()
+}
 
 function startInstallWorker() {
   // The worker is its own process group. Its lease remains on disk until
@@ -225,16 +241,8 @@ function startInstallWorker() {
     stdio: ["inherit", "inherit", "inherit", "ipc"],
     env: { ...process.env, [INSTALL_WORKER_ENV]: "1" },
   })
-  let escalation
-  function signalGroup(signal) {
-    if (!worker.pid) return
-    try { process.kill(-worker.pid, signal) } catch { /* group already gone */ }
-  }
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
-    process.on(signal, () => {
-      signalGroup(signal)
-      if (!escalation) escalation = setTimeout(() => signalGroup("SIGKILL"), 4000)
-    })
+    process.on(signal, () => worker.kill(signal))
   }
   worker.on("error", err => {
     process.stderr.write("agentproto command guard: cannot start install worker: " + err.message + "\n")
@@ -247,8 +255,27 @@ function startInstallWorker() {
 
 function run(real, env) {
   const started = elapsedMs()
+  if (installWorker) {
+    runningInstall = true
+    const child = spawn(real, args, { stdio: "inherit", env: env })
+    const finish = (code, signal) => {
+      if (cancellingInstall) return
+      if (groupHasLiveMembers(process.pid, process.pid)) {
+        setTimeout(() => finish(code, signal), 100)
+        return
+      }
+      if (execution) journal({ ...execution, phase: "finished", runMs: elapsedMs() - started, exitCode: code, signal })
+      try { releaseSlot() } catch { /* the heavy slot is reclaimed when the worker exits */ }
+      process.exit(code == null ? 1 : code)
+    }
+    child.on("error", err => {
+      process.stderr.write("agentproto command guard: cannot run " + NAME + ": " + err.message + "\n")
+      finish(127, null)
+    })
+    child.on("exit", finish)
+    return
+  }
   const r = spawnSync(real, args, { stdio: "inherit", env: env })
-  if (execution) journal({ ...execution, phase: "finished", runMs: elapsedMs() - started, exitCode: r.status, signal: r.signal })
   try { releaseSlot() } catch { /* the slot is reclaimed once this pid is gone */ }
   if (r.error) {
     process.stderr.write("agentproto command guard: cannot run " + NAME + ": " + r.error.message + "\n")
@@ -408,7 +435,7 @@ const admittedEnv = Object.assign({}, baseEnv)
 admittedEnv[ADMITTED_ENV] = "1"
 let childEnv = baseEnv
 
-function admitAndRun() {
+async function admitAndRun() {
   let enforcingInstall = false
   try {
     const start = Date.now()
@@ -504,7 +531,9 @@ function admitAndRun() {
             ". Attendu " + Math.round(waited / 1000) + " s sur " + Math.round(maxWaitMs / 1000) + " s max.\n"
           )
         }
-        sleepMs(Math.min(pollMs, Math.max(1, maxWaitMs - waited)))
+        const delay = Math.min(pollMs, Math.max(1, maxWaitMs - waited))
+        if (installWorker) await new Promise(resolve => setTimeout(resolve, delay))
+        else sleepMs(delay)
         slept = true
       }
 
