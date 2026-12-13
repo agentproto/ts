@@ -19,11 +19,11 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { defineAgent } from "@agentproto/agent"
 import { defineApp } from "@agentproto/app"
 import { HOST_CALLER } from "../caller-scope.js"
-import { registerAppDataTools } from "../app-data.js"
-import { initDataRoot } from "../app-data-markers.js"
-import { createAppRegistry } from "../app-registry.js"
-import { performInstall } from "../app-tools.js"
-import { resetAppDataPlan, setAppDataPlan } from "../app-data-plan.js"
+import { registerAppDataTools } from "../apps/data.js"
+import { initDataRoot } from "../apps/data-markers.js"
+import { createAppRegistry } from "../apps/registry.js"
+import { performInstall } from "../apps/tools.js"
+import { resetAppDataPlan, setAppDataPlan } from "../apps/data-plan.js"
 
 function parseToolJson(result: unknown): any {
   const content = (result as { content?: Array<{ type: string; text?: string }> }).content

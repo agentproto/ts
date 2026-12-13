@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import type { ToolHandle } from "@agentproto/tool"
-import { authorizeAppTool, type AppToolApprovals } from "../app-tool-approval.js"
+import { authorizeAppTool, type AppToolApprovals } from "../apps/tool-approval.js"
 
 const tool = (approval: ToolHandle["approval"], mutates: string[] = []) => ({ id: "sample.tool", name: "Sample", version: "1.0.0", approval, mutates }) as unknown as ToolHandle
 

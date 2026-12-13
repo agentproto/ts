@@ -44,7 +44,7 @@ import {
   unenforceableMessage,
   unenforceableWarning,
   type AppBoundary,
-} from "./app-boundary.js"
+} from "./apps/boundary.js"
 import { reviewProbeReadZone, reviewWorktreeReadZones } from "./review-worktree.js"
 import { canonicalizePath } from "@agentproto/command-sandbox"
 

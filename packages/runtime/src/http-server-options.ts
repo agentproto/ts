@@ -6,8 +6,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { A2aTaskHttpConfig } from "./a2a-task-http.js"
 import type { ActivityProjector } from "./activities.js"
-import type { AppRegistry } from "./app-registry.js"
-import type { AppToolCallDeps } from "./app-tools.js"
+import type { AppRegistry } from "./apps/registry.js"
+import type { AppToolCallDeps } from "./apps/tools.js"
 import type { BranchGcOperatorApprover, BranchGcRunner, BranchGcVerdictRecorder } from "./branch-gc.js"
 import type { BrowserAdapterLister, BrowserAdapterResolver } from "./browser/tools.js"
 import type { AllowlistEntry } from "./command-allowlist.js"
@@ -766,6 +766,6 @@ export interface RuntimeHttpServerOptions {
     /** Push-feed delivery supervision; kept in sync with `daemon_health`'s `ingress`. */
     ingressHealth?: () => import("./delivery-supervision-wiring.js").DeliverySupervisionHealth
     /** AIP-53 app-data backup freshness; kept in sync with `daemon_health`'s `appBackup`. */
-    appBackup?: () => import("./app-backup.js").AppBackupStatus
+    appBackup?: () => import("./apps/backup.js").AppBackupStatus
   }
 }

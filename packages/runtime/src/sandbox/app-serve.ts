@@ -52,7 +52,7 @@ import {
   type AsyncGitRunner,
   type GithubStorageConfig,
 } from "@agentproto/storage-github"
-import { declaredGithubWorkspace } from "../app-workspace.js"
+import { declaredGithubWorkspace } from "../apps/workspace.js"
 import { getMcpCredentialDeps } from "../mcp/credential-deps.js"
 import type { SyncTree } from "@agentproto/storage-github"
 

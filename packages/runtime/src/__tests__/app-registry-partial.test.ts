@@ -12,9 +12,9 @@ import { join } from "node:path"
 import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
-import { createAppRegistry } from "../app-registry.js"
-import { initDataRoot } from "../app-data-markers.js"
-import { repairIncompleteApps, resolveAgentRefsForWorkflow } from "../app-tools.js"
+import { createAppRegistry } from "../apps/registry.js"
+import { initDataRoot } from "../apps/data-markers.js"
+import { repairIncompleteApps, resolveAgentRefsForWorkflow } from "../apps/tools.js"
 
 let root: string
 let persistPath: string

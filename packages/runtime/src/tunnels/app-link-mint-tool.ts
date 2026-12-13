@@ -13,8 +13,8 @@ import { z } from "zod"
 
 import { resolveInstalledAppId } from "@agentproto/apps"
 
-import type { AppRegistry } from "../app-registry.js"
-import { mintAppLinkToken, validateGenericLinkClaims } from "../app-link-token.js"
+import type { AppRegistry } from "../apps/registry.js"
+import { mintAppLinkToken, validateGenericLinkClaims } from "../apps/link-token.js"
 import { resolveAppShareLink, type AppShareDefaults, type AppShareLink } from "./app-links.js"
 
 const DEFAULT_APP_LINK_TTL_MS = 60 * 60_000

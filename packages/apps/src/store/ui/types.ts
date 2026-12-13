@@ -1,6 +1,6 @@
 /**
  * Local mirror of the app-store surfaces the daemon exposes over the MCP
- * bridge (packages/runtime/src/app-tools.ts / app-catalog.ts). Deliberately
+ * bridge (packages/runtime/src/apps/tools.ts / app-catalog.ts). Deliberately
  * NOT imported from @agentproto/runtime — this package stays
  * dependency-isolated from the daemon (same shape convention as
  * work-board/ui/types.ts); only what the UI renders is modelled.

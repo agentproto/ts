@@ -33,9 +33,9 @@ import {
   initDataRoot,
   readAppDataMarkerAt,
   readDataRootMarkerAt,
-} from "../app-data-markers.js"
-import { assertAppDataAvailable, auditAppDataAvailability, registerAppDataTools } from "../app-data.js"
-import { resetAppDataPlan, setAppDataPlan } from "../app-data-plan.js"
+} from "../apps/data-markers.js"
+import { assertAppDataAvailable, auditAppDataAvailability, registerAppDataTools } from "../apps/data.js"
+import { resetAppDataPlan, setAppDataPlan } from "../apps/data-plan.js"
 import {
   buildAppServiceEnsurer,
   createAppDataAvailabilitySweep,
@@ -43,9 +43,9 @@ import {
   performAppToolCall,
   performInstall,
   registerAppTools,
-} from "../app-tools.js"
-import { createAppRegistry, type AppRegistry, type InstalledApp } from "../app-registry.js"
-import { createAppServiceStore, type SpawnServiceOwner } from "../app-services.js"
+} from "../apps/tools.js"
+import { createAppRegistry, type AppRegistry, type InstalledApp } from "../apps/registry.js"
+import { createAppServiceStore, type SpawnServiceOwner } from "../apps/services.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { HOST_CALLER } from "../caller-scope.js"

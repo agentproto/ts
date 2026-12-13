@@ -8,9 +8,9 @@
  */
 
 import { describe, expect, it, vi } from "vitest"
-import { LINK_OWNERSHIP_CHECKED_TOOL_IDS, performAppToolCall, performBuiltinPanelToolCall } from "../app-tools.js"
+import { LINK_OWNERSHIP_CHECKED_TOOL_IDS, performAppToolCall, performBuiltinPanelToolCall } from "../apps/tools.js"
 import { TOOL_SCOPE_OWNERSHIP_CHECKED_TOOLS } from "@agentproto/app"
-import { createAppRegistry, type AppRegistry } from "../app-registry.js"
+import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import { APP_UI_DISCOVERY_TOOLS } from "@agentproto/app-client/runner-select"
 
 function bodyOf(result: { content: { text: string }[] }): unknown {

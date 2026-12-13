@@ -27,8 +27,8 @@ import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import type { ApprovalRecord } from "../approvals/types.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
-import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../app-link-token.js"
-import { appLinkTunnelBypass } from "../app-link-gate.js"
+import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
+import { appLinkTunnelBypass } from "../apps/link-gate.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

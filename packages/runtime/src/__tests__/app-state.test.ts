@@ -22,11 +22,11 @@ import {
   legacyAppStateEventsPath,
   readAppStateEvents,
   ulid,
-} from "../app-state.js"
-import { registerAppDataTools } from "../app-data.js"
+} from "../apps/state.js"
+import { registerAppDataTools } from "../apps/data.js"
 import { withToolExclusion } from "../tool-subset.js"
-import { createAppRegistry } from "../app-registry.js"
-import type { AppStateEvent, AppStateEventInput } from "../app-state.js"
+import { createAppRegistry } from "../apps/registry.js"
+import type { AppStateEvent, AppStateEventInput } from "../apps/state.js"
 
 function parseToolJson(result: unknown): any {
   const content = (result as { content?: Array<{ type: string; text?: string; isError?: boolean }> })

@@ -19,8 +19,8 @@ import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
 import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
-import { createAppRegistry } from "../app-registry.js"
-import { performAppToolCall } from "../app-tools.js"
+import { createAppRegistry } from "../apps/registry.js"
+import { performAppToolCall } from "../apps/tools.js"
 
 let n = 0
 function fakeAgentSession(): AgentSessionLike {

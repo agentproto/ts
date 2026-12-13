@@ -18,7 +18,7 @@ import {
   newestSourceMtime,
   peekInFlightBuild,
   resolveAppUiBuildState,
-} from "../app-ui-build.js"
+} from "../apps/ui-build.js"
 
 describe("ensureAppUiBuilt", () => {
   let dir: string

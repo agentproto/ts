@@ -115,13 +115,13 @@ import { registerCredentialDiscoveryTools } from "./accounts/credential-discover
 import { registerWebSearchTools } from "./web-search-tools.js"
 import { registerMcpApps } from "./mcp/apps-adapter.js"
 import { DEFAULT_BUCKET, resolveBucketSlug } from "./workspace-buckets.js"
-import { makeBuiltinPanelApps } from "./builtin-apps.js"
+import { makeBuiltinPanelApps } from "./apps/builtin-apps.js"
 import { SESSION_CHAT_APP_ID, resolveInstalledAppId } from "@agentproto/apps"
 export { RENAMED_APPS, canonicalAppId, appIdAliases, isSameApp, resolveInstalledAppId } from "@agentproto/apps"
 import { deriveWsBaseUrl, resolvePublicAppOrigins } from "./public-origins.js"
 import { registerSummarizeSessionTool } from "./summarize-session-tool.js"
-import { makeTerminalPanelApp } from "./terminal-panel-app.js"
-import { registerAppPullTools } from "./app-pull-tools.js"
+import { makeTerminalPanelApp } from "./apps/terminal-panel-app.js"
+import { registerAppPullTools } from "./apps/pull-tools.js"
 import {
   loadWorkspacesConfig,
   findWorkspace,
@@ -205,7 +205,7 @@ import { createModelCooldowns } from "./model-cooldowns.js"
 import { createRotationTargetCheck } from "./turn-retry-eligibility.js"
 import { migrateSandboxSession } from "./session-migrate.js"
 import { createCheckpointSources } from "./checkpoint-extract.js"
-import { sweepAppRuns } from "./app-run-liveness.js"
+import { sweepAppRuns } from "./apps/run-liveness.js"
 import { deliverToFeedWatchers, wireDeliverySupervision } from "./delivery-supervision-wiring.js"
 import { CONFIG_FILE_PATH, harnessCacheRetentionDays, loadConfig } from "./config/config.js"
 import type { DeliveryApplyConfig } from "@agentproto/delivery"
@@ -223,13 +223,13 @@ import {
 } from "./mcp-modern/index.js"
 import { registerServedSkills } from "./mcp-modern/skills.js"
 import { buildApprovalUrl } from "./mcp-modern/human-gate.js"
-import { registerExposedAppTools } from "./app-exposed-tools.js"
+import { registerExposedAppTools } from "./apps/exposed-tools.js"
 import { exposedToolGrantsFor, resolveExposedToolsMode } from "./exposed-tools-policy.js"
 import { spawningCallerContext } from "./spawning-caller-context.js"
 import type { AnonymousMessageApprovalDetail } from "./message-tools.js"
 import { resolveTaskDefaults } from "./config/task-defaults.js"
-import { appToolTimeoutResolver } from "./app-tool-timeout.js"
-import { createAppEventRouter } from "./app-events.js"
+import { appToolTimeoutResolver } from "./apps/tool-timeout.js"
+import { createAppEventRouter } from "./apps/events.js"
 import { defaultTranscriptBaseDir, sessionEventsPath, setDefaultSessionsBaseDir } from "./transcripts/transcript-writer.js"
 import { readLastAssistantTextSync } from "./session-outcome.js"
 import { backfillSessionIndexesAsync } from "./session-index.js"
@@ -313,15 +313,15 @@ import {
   resolveAppToolsForWorkflow,
   resolveWorkflowToolHostEnv,
   performInstall,
-} from "./app-tools.js"
-import { createAppServiceStore, type AppServiceStore } from "./app-services.js"
-import { appDataDir, auditAppDataAvailability, registerAppDataTools } from "./app-data.js"
-import { registerAppDataRelocateTools } from "./app-data-relocate.js"
-import { APP_STATE_APPEND_TOOL_NAME } from "./app-state.js"
-import { registerAppExternalTools } from "./app-external.js"
-import { createAppRegistry } from "./app-registry.js"
+} from "./apps/tools.js"
+import { createAppServiceStore, type AppServiceStore } from "./apps/services.js"
+import { appDataDir, auditAppDataAvailability, registerAppDataTools } from "./apps/data.js"
+import { registerAppDataRelocateTools } from "./apps/data-relocate.js"
+import { APP_STATE_APPEND_TOOL_NAME } from "./apps/state.js"
+import { registerAppExternalTools } from "./apps/external.js"
+import { createAppRegistry } from "./apps/registry.js"
 import { appEventName, hostEventRegistrations } from "./action-hooks/event-bindings.js"
-import { makeInstalledAppUiApps, createUiHtmlCache } from "./app-ui-apps.js"
+import { makeInstalledAppUiApps, createUiHtmlCache } from "./apps/ui-apps.js"
 import { createSessionEventBus } from "./session-event-bus.js"
 import {
   createActionRegistry,
@@ -384,8 +384,8 @@ export {
 import { withToolExclusion, withToolSubset } from "./tool-subset.js"
 import { createSessionScreencastReader } from "./browser/session-screencast.js"
 import { withToolDenyGate } from "./tool-deny-gate.js"
-import { boundaryFromMeta, boundaryRestartOptions } from "./app-boundary.js"
-import { createAppReadGrantResolver } from "./app-read-grants.js"
+import { boundaryFromMeta, boundaryRestartOptions } from "./apps/boundary.js"
+import { createAppReadGrantResolver } from "./apps/read-grants.js"
 import { createCompletionPolicySupervisor } from "./supervisor.js"
 import { createPrProvenanceReconciler, type OpenPrResolver } from "./pr-provenance-reconciler.js"
 import { loadFooterSkipRepos } from "./pr-provenance-skip.js"
@@ -548,7 +548,7 @@ export type {
   WorktreeStatusView,
 } from "./worktree-status.js"
 export { toWorktreeStatusView } from "./worktree-status.js"
-export { APP_INSTALL_WORKTREE_REPOINT_REFUSED } from "./app-tools.js"
+export { APP_INSTALL_WORKTREE_REPOINT_REFUSED } from "./apps/tools.js"
 export type {
   WorktreeGcRunner,
   WorktreeGcRunInput,
@@ -624,7 +624,7 @@ export type {
 // runner-select), exported so a host (or a local harness that stands in for
 // one) can serve an app UI through the exact same path the daemon does
 // instead of re-deriving it.
-export { injectMcpAppBridge, injectPublicBaseUrl, MCP_APP_BRIDGE_SCRIPT } from "./app-ui-apps.js"
+export { injectMcpAppBridge, injectPublicBaseUrl, MCP_APP_BRIDGE_SCRIPT } from "./apps/ui-apps.js"
 export { registerBrainTools } from "./memory/brain-tools.js"
 export {
   registerWebSearchTools,
@@ -1011,7 +1011,7 @@ export {
   sortNewestActivityFirst,
   type SessionListFilterInput,
 } from "./session-list-filters.js"
-export { createAppEventRouter, APP_EVENT_NOTIFICATION_METHOD } from "./app-events.js"
+export { createAppEventRouter, APP_EVENT_NOTIFICATION_METHOD } from "./apps/events.js"
 export { defaultTranscriptBaseDir, sessionEventsPath, sessionTranscriptDir, setDefaultSessionsBaseDir } from "./transcripts/transcript-writer.js"
 export {
   INDEX_DEFAULT_LIMIT,
@@ -1331,22 +1331,22 @@ import { registerCatalogDiffTool } from "./catalog-diff-tool.js"
 import { registerQuotaStatusTool } from "./accounts/quota-status-tool.js"
 import { registerMemoryTools, resolveMemoryCaller } from "./memory/tools.js"
 import { defaultMemoryRoot, memoryStoreAt, setDefaultMemoryRoot } from "./memory/stores.js"
-import { setAppDataPlan, configuredAppStateRoot } from "./app-data-plan.js"
-import { auditAppDataLocations } from "./app-data-location.js"
+import { setAppDataPlan, configuredAppStateRoot } from "./apps/data-plan.js"
+import { auditAppDataLocations } from "./apps/data-location.js"
 import {
   appBackupStatus,
   setAppBackupPlan,
   startAppBackupScheduler,
   stopAppBackupScheduler,
-} from "./app-backup.js"
+} from "./apps/backup.js"
 import { respawnMemoryProjection } from "./memory/digest.js"
 import { buildRouteAwareLaunchConfig } from "./config/launch-config.js"
 import { registerToolHelpTool } from "./tool-help-mcp.js"
 import { TunnelRegistry } from "./tunnels/registry.js"
 import { registerTunnelTools } from "./tunnels/tools.js"
 import { registerAppTunnelTools } from "./tunnels/app-tools.js"
-import { createTunnelRegistryExposer } from "./app-service-expose.js"
-import { stopAllOnDemandServices } from "./app-service-on-demand.js"
+import { createTunnelRegistryExposer } from "./apps/service-expose.js"
+import { stopAllOnDemandServices } from "./apps/service-on-demand.js"
 import { LlmEndpointRegistry } from "./llm-endpoint-registry.js"
 import { registerLlmEndpointTools } from "./llm-endpoint-tools.js"
 import { registerBuiltinRoutes } from "./builtin-routes.js"

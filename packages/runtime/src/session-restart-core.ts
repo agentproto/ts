@@ -53,7 +53,7 @@ import { resolveContextContinuityPolicy, type ContextContinuityPolicy } from "./
 import { carryMemoryMeta, respawnMemoryProjection, type NativeMemoryProjection } from "./memory/digest.js"
 import { carryAgentIdentityMeta, stageSpawningCaller } from "./spawning-caller-context.js"
 import { memoryStoreAt as defaultMemoryStoreAt, shouldDisableNativeMemory } from "./memory/stores.js"
-import { boundaryFromMeta, boundaryMeta, boundaryRestartOptions } from "./app-boundary.js"
+import { boundaryFromMeta, boundaryMeta, boundaryRestartOptions } from "./apps/boundary.js"
 import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, carrySessionPin, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, SessionRetiredError, type AgentSessionLike, type SessionDescriptor, type SessionsRegistry, type SessionAuthEcho, type SessionAccessProfileEcho } from "./sessions/contract.js"
 import { liveRestart, reserveRestart, tryRestartInPlace } from "./sessions/restart-in-place.js"
 import { isRetired } from "./session-retirement.js"

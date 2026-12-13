@@ -21,8 +21,8 @@ import { defineApp, packApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
 
-import { registerAppTools } from "../app-tools.js"
-import { createAppRegistry } from "../app-registry.js"
+import { registerAppTools } from "../apps/tools.js"
+import { createAppRegistry } from "../apps/registry.js"
 import { createSessionsRegistry } from "../sessions.js"
 
 function parse(result: unknown): any {

@@ -10,7 +10,7 @@ import { compileWorkflow } from "@agentproto/workflow-runtime"
 import { createWorkflowRunner } from "../workflow-runner.js"
 import { runStoreDir, runFilePath, readRunFull } from "@agentproto/run"
 import { createSessionEventBus } from "../session-event-bus.js"
-import { createAppRegistry } from "../app-registry.js"
+import { createAppRegistry } from "../apps/registry.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 

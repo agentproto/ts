@@ -94,14 +94,14 @@ import {
   type WorkflowOutputLimits,
 } from "@agentproto/run"
 import { SessionsRegistryAgentHost } from "./sessions-registry-agent-host.js"
-import { appendAppStateEvent } from "./app-state.js"
-import type { AppStateEventInput } from "./app-state.js"
-import { appDataDir } from "./app-data.js"
-import type { AppRegistry, InstalledApp } from "./app-registry.js"
+import { appendAppStateEvent } from "./apps/state.js"
+import type { AppStateEventInput } from "./apps/state.js"
+import { appDataDir } from "./apps/data.js"
+import type { AppRegistry, InstalledApp } from "./apps/registry.js"
 import { loadWorkspacesConfig, getActiveWorkspace } from "./config/workspaces-config.js"
-import { buildAppBoundary, isPathWithin, type AppBoundary } from "./app-boundary.js"
-import type { AppReadGrantResolver } from "./app-read-grants.js"
-import { ownedAppWorkspaceSlug } from "./app-workspace.js"
+import { buildAppBoundary, isPathWithin, type AppBoundary } from "./apps/boundary.js"
+import type { AppReadGrantResolver } from "./apps/read-grants.js"
+import { ownedAppWorkspaceSlug } from "./apps/workspace.js"
 import { copyFile, mkdir, readFile } from "node:fs/promises"
 
 export type {

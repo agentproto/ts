@@ -31,19 +31,19 @@ import {
   sanitizeOutputBlocks,
   loadAgentPromptDefaults,
   resolveAgentModelRef,
-} from "../app-tools.js"
+} from "../apps/tools.js"
 import { createDaemonToolRegistry, mergeAppAndDaemonToolRegistry } from "../workflow-tool-registry.js"
-import { createAppRegistry, type AppRegistry } from "../app-registry.js"
-import { setAppDataPlan } from "../app-data-plan.js"
-import { initDataRoot } from "../app-data-markers.js"
-import { boundaryFromMeta } from "../app-boundary.js"
+import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
+import { setAppDataPlan } from "../apps/data-plan.js"
+import { initDataRoot } from "../apps/data-markers.js"
+import { boundaryFromMeta } from "../apps/boundary.js"
 import { resolveCommandSandbox } from "@agentproto/command-sandbox"
 import { createSessionsRegistry } from "../sessions.js"
-import { appDataDir } from "../app-data.js"
+import { appDataDir } from "../apps/data.js"
 import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import { registerMcpApps } from "../mcp/apps-adapter.js"
-import { makeInstalledAppUiApps, createUiHtmlCache } from "../app-ui-apps.js"
+import { makeInstalledAppUiApps, createUiHtmlCache } from "../apps/ui-apps.js"
 
 function parseToolJson(result: unknown): any {
   const content = (result as { content?: Array<{ type: string; text?: string; isError?: boolean }> })
@@ -2592,7 +2592,7 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
     const request = vi.fn(() => ({ id: "approval-1", status: "pending" }))
     const wait = vi.fn(async () => ({ id: "approval-1", status: "approved" }))
     const consume = vi.fn()
-    const approvals = { request, wait, consume } as unknown as NonNullable<import("../app-tools.js").AppToolCallDeps["approvals"]>
+    const approvals = { request, wait, consume } as unknown as NonNullable<import("../apps/tools.js").AppToolCallDeps["approvals"]>
     const args = { name: "World", apiToken: "private-value" }
     const result = await performAppToolCall(appRegistry, { appId: "@test/bundled-tools-app", tool: "greet", args }, { approvals })
     expect(isError(result)).toBe(false)

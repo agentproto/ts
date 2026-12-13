@@ -10,8 +10,8 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { appLinkToolCallAuth } from "../app-link-gate.js"
-import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../app-link-token.js"
+import { appLinkToolCallAuth } from "../apps/link-gate.js"
+import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
 
 const OLD = "@agentik/session-chat"
 const NEW = "@agentproto/session-chat"

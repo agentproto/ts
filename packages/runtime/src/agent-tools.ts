@@ -88,7 +88,7 @@ import type {
   WorktreeIsolationMode,
   WorktreeProvisioner,
 } from "./worktree-isolation.js"
-import { appUiToolId } from "./app-ui-apps.js"
+import { appUiToolId } from "./apps/ui-apps.js"
 import {
   createSessionMessage,
   DECLARED_CC_ADDRESS,

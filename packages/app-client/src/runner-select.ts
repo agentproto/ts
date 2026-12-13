@@ -2,7 +2,7 @@
  * `@agentproto/app-client/runner-select` — a framework-free harness+model
  * picker for app UIs, injected as a `<script>` tag the same way
  * `injectMcpAppBridge` injects `window.McpApp` (see
- * `packages/runtime/src/app-ui-apps.ts`). Every installed app UI hand-rolled
+ * `packages/runtime/src/apps/ui-apps.ts`). Every installed app UI hand-rolled
  * (or omitted) its own picker with no way to discover what the host
  * actually has installed; this module is the one shared implementation,
  * mounted via `window.AgentprotoUI.mountRunnerSelect(container, opts)`.

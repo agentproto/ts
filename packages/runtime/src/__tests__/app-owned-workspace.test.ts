@@ -16,13 +16,13 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
-import { registerAppTools } from "../app-tools.js"
-import { createAppRegistry } from "../app-registry.js"
-import { boundaryFromMeta } from "../app-boundary.js"
-import { initDataRoot } from "../app-data-markers.js"
+import { registerAppTools } from "../apps/tools.js"
+import { createAppRegistry } from "../apps/registry.js"
+import { boundaryFromMeta } from "../apps/boundary.js"
+import { initDataRoot } from "../apps/data-markers.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import { appWorkspaceSlug } from "../app-workspace.js"
+import { appWorkspaceSlug } from "../apps/workspace.js"
 import {
   addWorkspace,
   getActiveWorkspace,

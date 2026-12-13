@@ -21,7 +21,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { compileWorkflow } from "@agentproto/workflow-runtime"
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
-import { createAppRegistry } from "../app-registry.js"
+import { createAppRegistry } from "../apps/registry.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import type { SessionDescriptor, SessionsRegistry } from "../sessions.js"
@@ -33,8 +33,8 @@ const gate = vi.hoisted(() => {
   return g
 })
 
-vi.mock("../app-state.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../app-state.js")>()
+vi.mock("../apps/state.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../apps/state.js")>()
   return {
     ...actual,
     appendAppStateEvent: async (

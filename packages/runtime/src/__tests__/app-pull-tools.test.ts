@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { readSessionEventsSince } from "../app-pull-tools.js"
+import { readSessionEventsSince } from "../apps/pull-tools.js"
 
 describe("readSessionEventsSince", () => {
   let tmp: string

@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from "vitest"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createAppRegistry } from "../app-registry.js"
+import { createAppRegistry } from "../apps/registry.js"
 
 describe("app-registry persistence", () => {
   let dir: string

@@ -2,9 +2,9 @@ import { afterAll, beforeAll, describe, it, expect, vi } from "vitest"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createAppRegistry, type InstalledApp } from "../app-registry.js"
-import { performAppCall } from "../app-tools.js"
-import { initDataRoot } from "../app-data-markers.js"
+import { createAppRegistry, type InstalledApp } from "../apps/registry.js"
+import { performAppCall } from "../apps/tools.js"
+import { initDataRoot } from "../apps/data-markers.js"
 import type { WorkflowRunner } from "../workflow-runner.js"
 
 // AIP-53 availability guard: performAppCall runs the provider's workflow, so

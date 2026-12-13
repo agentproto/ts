@@ -15,7 +15,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
-import { createAppRegistry, type AppRegistry } from "../app-registry.js"
+import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { createSessionEventBus } from "../session-event-bus.js"

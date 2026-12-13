@@ -25,8 +25,8 @@ import {
   setAppBackupStatePath,
   startAppBackupScheduler,
   stopAppBackupScheduler,
-} from "../app-backup.js"
-import { resetAppDataPlan, setAppDataPlan } from "../app-data-plan.js"
+} from "../apps/backup.js"
+import { resetAppDataPlan, setAppDataPlan } from "../apps/data-plan.js"
 
 describe("app backup hook", () => {
   let scratch: string

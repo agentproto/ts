@@ -27,12 +27,12 @@ import {
   auditAppDataLocations,
   checkDataLocation,
   setDataLocationTempRoots,
-} from "../app-data-location.js"
-import { resetAppDataPlan, setAppDataPlan } from "../app-data-plan.js"
-import { registerAppTools, resolveInstallDataDir } from "../app-tools.js"
-import { registerAppDataTools } from "../app-data.js"
+} from "../apps/data-location.js"
+import { resetAppDataPlan, setAppDataPlan } from "../apps/data-plan.js"
+import { registerAppTools, resolveInstallDataDir } from "../apps/tools.js"
+import { registerAppDataTools } from "../apps/data.js"
 import { HOST_CALLER } from "../caller-scope.js"
-import { createAppRegistry, type AppRegistry } from "../app-registry.js"
+import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 

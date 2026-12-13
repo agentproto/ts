@@ -34,7 +34,7 @@ import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { loadAppHandle } from "@agentproto/app"
-import type { AppRegistry } from "./app-registry.js"
+import type { AppRegistry } from "./apps/registry.js"
 import { writeSseHead } from "./sse-headers.js"
 import { createA2aPushService, getA2aPushService, type A2aPushDeps } from "./a2a-push.js"
 import {

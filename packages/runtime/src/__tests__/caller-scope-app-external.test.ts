@@ -11,8 +11,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
-import { registerAppExternalTools } from "../app-external.js"
-import { createAppRegistry } from "../app-registry.js"
+import { registerAppExternalTools } from "../apps/external.js"
+import { createAppRegistry } from "../apps/registry.js"
 import { HOST_CALLER, type CallerScope } from "../caller-scope.js"
 import { SESSION, buildCallerFixture, type CallerFixture } from "./caller-scope-fixture.js"
 

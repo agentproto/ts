@@ -12,7 +12,7 @@ import {
   APP_UI_BUILDING_STATUS_ATTR,
   renderAppUiBuildingHtml,
   renderAppUiErrorHtml,
-} from "../app-ui-placeholder.js"
+} from "../apps/ui-placeholder.js"
 
 describe("renderAppUiBuildingHtml", () => {
   it("carries the building status marker", () => {

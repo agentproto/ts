@@ -9,7 +9,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 
 import { registerAgentTools } from "../agent-tools.js"
-import { registerAppPullTools } from "../app-pull-tools.js"
+import { registerAppPullTools } from "../apps/pull-tools.js"
 import { makeLiveSessionApp } from "@agentproto/apps"
 import { registerMcpApps } from "../mcp/apps-adapter.js"
 import { createSessionsRegistry } from "../sessions.js"

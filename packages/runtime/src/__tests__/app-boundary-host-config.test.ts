@@ -28,7 +28,7 @@ import {
   FsZoneError,
   resolveBoundaryPath,
   type AppBoundary,
-} from "../app-boundary.js"
+} from "../apps/boundary.js"
 
 let base: string
 let repo: string

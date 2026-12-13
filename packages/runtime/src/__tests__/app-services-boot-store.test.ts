@@ -22,12 +22,12 @@ import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
 
 import { createGateway, type GatewayHandle } from "../index.js"
-import { initDataRoot } from "../app-data-markers.js"
-import { createAppServiceStore } from "../app-services.js"
+import { initDataRoot } from "../apps/data-markers.js"
+import { createAppServiceStore } from "../apps/services.js"
 import {
   readProcessStartTicks,
   stopAppServiceSupervisor,
-} from "../app-service-process.js"
+} from "../apps/service-process.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 
 const APP_ID = "@test/boot-store-app"

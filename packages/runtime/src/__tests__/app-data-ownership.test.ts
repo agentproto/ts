@@ -14,9 +14,9 @@ import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
-import { registerAppDataTools } from "../app-data.js"
-import { createAppRegistry } from "../app-registry.js"
-import { performAppToolCall } from "../app-tools.js"
+import { registerAppDataTools } from "../apps/data.js"
+import { createAppRegistry } from "../apps/registry.js"
+import { performAppToolCall } from "../apps/tools.js"
 
 function errorText(result: unknown): string {
   const content = (result as { content?: Array<{ type: string; text?: string }> }).content

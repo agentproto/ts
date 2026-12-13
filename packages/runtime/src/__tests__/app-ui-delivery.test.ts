@@ -11,7 +11,7 @@ import {
   negotiateContentEncoding,
   sendRepresentation,
   strongEtag,
-} from "../app-ui-delivery.js"
+} from "../apps/ui-delivery.js"
 
 describe("app-ui-delivery", () => {
   it("negotiates br, then gzip, then identity, honouring q=0 and *", () => {

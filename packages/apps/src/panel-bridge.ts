@@ -33,7 +33,7 @@
  * No auto-request: panels stay inline until the user clicks. The buttons
  * themselves are NOT implemented here — `@agentproto/app-client/display-mode`
  * is the one implementation, shared with the `window.McpApp` bridge injected
- * into installed apps (`packages/runtime/src/app-ui-apps.ts`); this module
+ * into installed apps (`packages/runtime/src/apps/ui-apps.ts`); this module
  * only hands it `getHostContext`/`onHostContext`/`requestDisplayMode`. It
  * also leaves `window.AgentprotoUI.installDisplayMode` defined in the panel,
  * which is what a panel with its own header calls to place the toggle

@@ -16,7 +16,7 @@ import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { AgentprotoConfig } from "../config/config.js"
 import { registerMaintainRunTools, runMaintainRun, type MaintainRunDeps } from "../maintain-run-tool.js"
-import { APP_INSTALL_WORKTREE_REPOINT_REFUSED } from "../app-tools.js"
+import { APP_INSTALL_WORKTREE_REPOINT_REFUSED } from "../apps/tools.js"
 
 const cleanup: string[] = []
 afterEach(async () => {

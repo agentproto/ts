@@ -15,8 +15,8 @@ import { join } from "node:path"
 import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
-import { createAppRegistry, type AppRegistry } from "../app-registry.js"
-import { APP_INSTALL_WORKTREE_REPOINT_REFUSED, performInstall, repairWorktreeMissingApps } from "../app-tools.js"
+import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
+import { APP_INSTALL_WORKTREE_REPOINT_REFUSED, performInstall, repairWorktreeMissingApps } from "../apps/tools.js"
 import { resolveMainRepoPath, resolveWorktreeIdentity } from "../worktree-identity.js"
 
 const APP_REL = join("packages", "apps", "fx")

@@ -18,13 +18,13 @@ import {
   describeBoundary,
   FsZoneError,
   resolveBoundaryPath,
-} from "../app-boundary.js"
+} from "../apps/boundary.js"
 import {
   createAppReadGrantResolver,
   findSecretsInTree,
   isSecretFileName,
   validateAppReadGrants,
-} from "../app-read-grants.js"
+} from "../apps/read-grants.js"
 import { agentprotoConfigSchema, findConfigKey, validateConfigKeyType, validateConfigKeyValue } from "../config/config-schema.js"
 
 let base: string

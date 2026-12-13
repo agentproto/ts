@@ -17,9 +17,9 @@ vi.mock("../mcp/client-pool.js", async importOriginal => {
   return { ...actual, openMcpClient: openMock }
 })
 
-import { createAppEventRouter, APP_EVENT_MAX_ID_BYTES } from "../app-events.js"
-import { createAppRegistry } from "../app-registry.js"
-import { performInstall } from "../app-tools.js"
+import { createAppEventRouter, APP_EVENT_MAX_ID_BYTES } from "../apps/events.js"
+import { createAppRegistry } from "../apps/registry.js"
+import { performInstall } from "../apps/tools.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"

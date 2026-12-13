@@ -8,8 +8,8 @@ import { describe, it, expect } from "vitest"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { reconcileAppRunStatus, sweepAppRuns } from "../app-run-liveness.js"
-import { createAppRegistry } from "../app-registry.js"
+import { reconcileAppRunStatus, sweepAppRuns } from "../apps/run-liveness.js"
+import { createAppRegistry } from "../apps/registry.js"
 
 describe("reconcileAppRunStatus", () => {
   it("running while any session is live, regardless of workflow-run state", () => {

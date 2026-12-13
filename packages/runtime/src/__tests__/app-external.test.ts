@@ -16,9 +16,9 @@ import {
   registerAppExternalTools,
   resolveExternalPath,
   ExternalPathTraversalError,
-} from "../app-external.js"
+} from "../apps/external.js"
 import { HOST_CALLER } from "../caller-scope.js"
-import { createAppRegistry } from "../app-registry.js"
+import { createAppRegistry } from "../apps/registry.js"
 
 function parseToolJson(result: unknown): any {
   const content = (result as { content?: Array<{ type: string; text?: string; isError?: boolean }> })

@@ -30,7 +30,7 @@ import {
   FsZoneError,
   resolveBoundaryPath,
   type AppBoundary,
-} from "../app-boundary.js"
+} from "../apps/boundary.js"
 import { registerFsTools } from "../fs-tools.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"

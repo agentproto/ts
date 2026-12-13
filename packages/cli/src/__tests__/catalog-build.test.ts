@@ -251,7 +251,7 @@ describe("catalog build", () => {
     // type import at the installed runtime package, place it inside the
     // package (vitest's transform root), then import it.
     const emitted = await readFile(tsFile, "utf8")
-    expect(emitted).toContain('import type { AppCatalogEntry } from "./app-catalog.js"')
+    expect(emitted).toContain('import type { AppCatalogEntry } from "./apps/catalog.js"')
     expect(emitted).toContain("export const FIRST_PARTY_CATALOG_ENTRIES")
     expect(emitted.indexOf('"alpha"')).toBeLessThan(emitted.indexOf('"beta"')) // sorted
 
@@ -259,7 +259,7 @@ describe("catalog build", () => {
     emitFiles.push(importable)
     await writeFile(
       importable,
-      emitted.replace('from "./app-catalog.js"', 'from "@agentproto/runtime/app-catalog"'),
+      emitted.replace('from "./apps/catalog.js"', 'from "@agentproto/runtime/app-catalog"'),
       "utf8",
     )
     const mod = (await import(pathToFileURL(importable).href)) as {

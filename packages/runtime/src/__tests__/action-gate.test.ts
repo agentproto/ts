@@ -23,7 +23,7 @@ import {
   type ActionGateMode,
 } from "../action-gate.js"
 import { READ_ONLY_NATIVE_TOOLS } from "../default-action-declarations.js"
-import { authorizeAppTool } from "../app-tool-approval.js"
+import { authorizeAppTool } from "../apps/tool-approval.js"
 import { createImportedCallGuard } from "../imported-call-gate.js"
 import { readOnlyHintOf, withToolDenyGate } from "../tool-deny-gate.js"
 

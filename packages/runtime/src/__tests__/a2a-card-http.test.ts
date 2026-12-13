@@ -18,7 +18,7 @@ import { A2A_PROTOCOL_VERSION, type AgentCard } from "@agentproto/a2a"
 
 import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
-import { createAppRegistry, type AppRegistry } from "../app-registry.js"
+import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import {
   handleA2aCardRoute,
   matchA2aCardRoute,

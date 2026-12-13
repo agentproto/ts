@@ -3,7 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
-import { createAppRegistry } from "../app-registry.js"
+import { createAppRegistry } from "../apps/registry.js"
 import { DeviceAccessStore, setDeviceAccessStoreForTests } from "../devices/access.js"
 import { createTelegramLinkSender, registerDeviceAccessTools, type TelegramLinkSender } from "../devices/access-tools.js"
 

@@ -934,7 +934,7 @@ function htmlRepresentation(html: string): EncodedRepresentation {
  * </head>` fallback string). Matching the first `</head>` in the raw HTML
  * text lands the bridge inside that JS string instead of the document head,
  * breaking the page. Mirrors `injectAfterStructuralTag` in
- * `packages/runtime/src/app-ui-apps.ts`, which the daemon's own
+ * `packages/runtime/src/apps/ui-apps.ts`, which the daemon's own
  * `/apps/:appId/ui` route already relies on for the same reason.
  */
 export function injectBridge(html: string, bridgeScript: string): string {

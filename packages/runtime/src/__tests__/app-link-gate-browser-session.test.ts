@@ -12,8 +12,8 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { appLinkSessionReadAuth, appLinkTunnelBypass } from "../app-link-gate.js"
-import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../app-link-token.js"
+import { appLinkSessionReadAuth, appLinkTunnelBypass } from "../apps/link-gate.js"
+import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
 
 const APP_ID = "@agentik/session-chat"
 const SCREENCAST_SPELLINGS = ["screencast", "screencast.jpg", "screencast.mjpg"]

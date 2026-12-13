@@ -17,11 +17,11 @@ import {
   purgeAppData,
   acquireRelocationLock,
   type RelocateReport,
-} from "../app-data-relocate.js"
-import { createAppRegistry } from "../app-registry.js"
-import { initDataRoot } from "../app-data-markers.js"
-import { registerAppDataTools } from "../app-data.js"
-import { registerAppDataRelocateTools } from "../app-data-relocate.js"
+} from "../apps/data-relocate.js"
+import { createAppRegistry } from "../apps/registry.js"
+import { initDataRoot } from "../apps/data-markers.js"
+import { registerAppDataTools } from "../apps/data.js"
+import { registerAppDataRelocateTools } from "../apps/data-relocate.js"
 import { HOST_CALLER } from "../caller-scope.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"

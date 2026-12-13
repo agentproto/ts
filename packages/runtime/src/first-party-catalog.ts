@@ -10,7 +10,7 @@
  * refuses any digest mismatch.
  */
 
-import type { AppCatalogEntry } from "./app-catalog.js"
+import type { AppCatalogEntry } from "./apps/catalog.js"
 
 export const FIRST_PARTY_CATALOG_ENTRIES: readonly AppCatalogEntry[] = [
   {
