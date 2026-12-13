@@ -124,8 +124,39 @@ export function machineSlotKit(fs, path) {
     }
   }
 
+  function tryAcquireInstall(dir, token, now, extra) {
+    const staged = fs.mkdtempSync(dir + ".pending-")
+    const info = {
+      ...extra,
+      pid: process.pid,
+      startedAt: new Date(now).toISOString(),
+      cwd: process.cwd(),
+      token,
+    }
+    try {
+      // Publish a complete, nonempty directory. Rename cannot overwrite
+      // another holder's nonempty directory.
+      fs.writeFileSync(path.join(staged, LOCK_INFO), JSON.stringify(info))
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          fs.renameSync(staged, dir)
+          return { held: false, info }
+        } catch (err) {
+          if (!err || (err.code !== "EEXIST" && err.code !== "ENOTEMPTY")) throw err
+          const current = readInfo(dir)
+          if (current && !isStale(dir, current, now)) return { held: true, info: current }
+          if (!reclaimInstall(dir, now)) break
+        }
+      }
+      return { held: true, info: readInfo(dir) }
+    } finally {
+      fs.rmSync(staged, { recursive: true, force: true })
+    }
+  }
+
   /** Try to take the slot at `dir`. `extra` fields ride along in its info. */
   function tryAcquireSlot(dir, token, now, extra) {
+    if (extra && extra.installQuota) return tryAcquireInstall(dir, token, now, extra)
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         fs.mkdirSync(dir)
@@ -133,7 +164,7 @@ export function machineSlotKit(fs, path) {
         if (!err || err.code !== "EEXIST") throw err
         const info = readInfo(dir)
         if (!isStale(dir, info, now)) return { held: true, info: info }
-        if (!(extra && extra.installQuota ? reclaimInstall(dir, now) : reclaim(dir, info ? info.pid : undefined))) return { held: true, info: readInfo(dir) }
+        if (!reclaim(dir, info ? info.pid : undefined)) return { held: true, info: readInfo(dir) }
         continue
       }
       const info = Object.assign({}, extra || {}, {
@@ -184,7 +215,12 @@ export function machineSlotKit(fs, path) {
   /** Release the slot at `dir` only if it still carries `token`. */
   function releaseSlot(dir, token) {
     const info = readInfo(dir)
-    if (info && info.token === token) fs.rmSync(dir, { recursive: true, force: true })
+    if (!info || info.token !== token) return
+    if (info.installQuota) {
+      reclaim(dir, info.pid)
+      return
+    }
+    fs.rmSync(dir, { recursive: true, force: true })
   }
 
   /** `pid 123 (pnpm build) in /x since <iso>` for each holder. */
