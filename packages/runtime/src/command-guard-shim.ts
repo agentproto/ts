@@ -452,17 +452,18 @@ async function admitAndRun() {
       const install = c.kind === "install"
       enforcingInstall = install && mode === "active"
       const resultFile = process.env.AGENTPROTO_WORKTREE_ADMISSION_RESULT
-      if (resultFile && statSync(resultFile).size > 0) process.exit(1)
+      let refused = false
+      try { refused = Boolean(resultFile) && statSync(resultFile).size > 0 } catch { /* no result file: nothing was refused */ }
+      if (refused) process.exit(1)
       if (enforcingInstall && process.platform === "win32") {
         process.stderr.write("agentproto command guard: install admission requires process-group support\n")
         deny("unsupported_process_group")
       }
-      if (enforcingInstall && !installWorker) {
-        const owner = Number(process.env[INSTALL_OWNER_ENV])
-        if (owner > 0 && ancestorPids().has(owner)) {
-          process.stderr.write("agentproto command guard: a nested install cannot acquire its ancestor's quota\n")
-          deny("nested_install")
-        }
+      // An install started by an install that already holds the quota is
+      // re-entrant: it runs inside that quota instead of waiting on it.
+      const ownerPid = Number(process.env[INSTALL_OWNER_ENV])
+      const nestedInstall = enforcingInstall && !installWorker && ownerPid > 0 && ancestorPids().has(ownerPid)
+      if (enforcingInstall && !installWorker && !nestedInstall) {
         startInstallWorker()
         return
       }
@@ -486,7 +487,7 @@ async function admitAndRun() {
       let reasonCode = null
 
       const marker = process.env[ADMITTED_ENV]
-      if (!install && marker && marker !== "0") decision = "nested"
+      if (nestedInstall || (!install && marker && marker !== "0")) decision = "nested"
       else {
         holders = slotKit.liveHolders(paths, Date.now())
         if (holders.length > 0) {
@@ -580,13 +581,14 @@ async function admitAndRun() {
       if (install && mode === "active") execution = rec
     }
   } catch (error) {
-    if (enforcingInstall || process.env.AGENTPROTO_WORKTREE_ADMISSION_RESULT) {
+    if (enforcingInstall) {
       try { releaseSlot() } finally {
         process.stderr.write("agentproto command guard: admission failed: " + error.message + "\n")
         try { deny("admission_error") } finally { process.exit(1) }
       }
     }
-    // Other commands retain the guard's fail-open behavior.
+    // Only an enforced install fails closed; every other command keeps the
+    // guard's fail-open behavior.
   }
 
   run(real, childEnv)

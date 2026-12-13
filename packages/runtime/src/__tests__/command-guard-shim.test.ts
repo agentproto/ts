@@ -384,12 +384,12 @@ describe("queue", () => {
     expect(run("npm", ["install"], { ...QUEUE, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "3" }).status).toBe(0)
   }, 12_000)
 
-  it("refuses a nested install immediately instead of waiting for its own quota", () => {
+  it("lets an install started by a running install reuse its quota instead of waiting", () => {
     writeFileSync(join(realDir, "pnpm"), '#!/bin/sh\nnpm install\n')
-    const result = run("pnpm", ["install"], QUEUE)
-    expect(result.status).toBe(1)
-    expect(result.stderr).toContain("a nested install cannot acquire its ancestor's quota")
+    const result = run("pnpm", ["install"], { ...QUEUE, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "3" })
+    expect(result.status).toBe(0)
     expect(result.stderr).not.toContain("en attente")
+    expect(journal().map(rec => rec.decision)).toContain("nested")
   })
 
   it("cancels the install group when the outer shim is killed", async () => {
