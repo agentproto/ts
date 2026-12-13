@@ -1,4 +1,4 @@
-// GENERATED FILE — do not edit; regenerate with scripts/catalog-sync/sync-mistral.mjs (data: Mistral GET /v1/model-catalog?surface=vibe-code + the prices of mistral-pricing.generated.ts, synced 2026-12-13T17:09:34.188Z)
+// GENERATED FILE — do not edit; regenerate with scripts/catalog-sync/sync-mistral.mjs (data: Mistral GET /v1/model-catalog?surface=vibe-code + the prices of mistral-pricing.generated.ts, synced 2026-12-13T17:27:30.199Z)
 
 export interface MistralVibeModel {
   id: string
@@ -22,4 +22,5 @@ export const MISTRAL_VIBE_MODELS: readonly MistralVibeModel[] = [
   { id: "zai-glm-5-3-flash", label: "GLM 5.3 Flash (Mistral Hosted)", aliases: [], listPrice: { inputPer1M: 0.15, outputPer1M: 0.5 }, relativeCost: 0.2262, costTier: "low" },
   { id: "zai-glm-5-3-flash-vibe-free", label: "GLM 5.3 Flash (Mistral Hosted)", aliases: ["zai-glm-5-3-flash"], listPrice: { inputPer1M: 0.15, outputPer1M: 0.5 }, relativeCost: 0.2262, costTier: "low" },
   { id: "deepseek-v4-1-flash-1017", label: "DeepSeek V4.1 Flash (Mistral Hosted)", aliases: [], listPrice: { inputPer1M: 0.3, outputPer1M: 1.2 }, relativeCost: 0.5, costTier: "low" },
+  { id: "zai-glm-5-4", label: "GLM 5.4 (Mistral Hosted)", aliases: [], listPrice: { inputPer1M: 1.4, outputPer1M: 4.4 }, relativeCost: 2.0476, costTier: "high" },
 ]

@@ -10,7 +10,7 @@
  * list does not carry. Every row says which one it came from.
  *
  * The models the Vibe subscription serves are read from Vibe's own catalog
- * (`GET /v1/model-catalog?surface=vibe-code`). A priced model is marked
+ * (`GET /v1/model-catalog?surface=vibe-code`), plus VIBE_LOCAL_MODELS. A priced model is marked
  * `subscriptionIncluded: ["mistral-vibe"]` when it is one of them (or bills as
  * one), and `mistral-vibe-models.generated.ts` lists them with their list price
  * and their cost relative to VIBE_COST_REFERENCE_ID.
@@ -33,6 +33,11 @@ const MIN_PUBLIC_PRICED_IDS = 10
 
 // Regex to exclude non-chat models
 const EXCLUDE_REGEX = /-(embed|moderation|ocr|transcribe|tts|realtime)-/i
+
+/** Models Vibe runs through a local model entry although its own catalog does not list them. */
+const VIBE_LOCAL_MODELS = [
+  { id: "zai-glm-5-4", label: "GLM 5.4 (Mistral Hosted)", aliases: [], requires: undefined },
+]
 
 /** Relative cost is expressed against this model's blended list price (1.0). */
 const VIBE_COST_REFERENCE_ID = "mistral-large-4-0"
@@ -230,7 +235,9 @@ async function main() {
   console.log(`  ${Object.keys(openRouterMap).length} Mistral models with pricing found`)
 
   console.log("→ Fetching the Vibe model catalog…")
-  const vibeModels = await fetchVibeCatalog(apiKey)
+  const catalogModels = await fetchVibeCatalog(apiKey)
+  const catalogIds = new Set(catalogModels.map((v) => v.id))
+  const vibeModels = [...catalogModels, ...VIBE_LOCAL_MODELS.filter((v) => !catalogIds.has(v.id))]
   console.log(`  ${vibeModels.length} Vibe models`)
   const vibeNames = vibeBillingNames(mistralModels, vibeModels)
 

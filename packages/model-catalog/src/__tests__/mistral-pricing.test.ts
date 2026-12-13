@@ -40,10 +40,11 @@ describe("Mistral pricing rows", () => {
 describe("Mistral Vibe models", () => {
   const byId = (id: string) => MISTRAL_VIBE_MODELS.find((m) => m.id === id)
 
-  it("lists what Vibe's catalog offers, not every served model", () => {
+  it("lists the models Vibe runs, not every served model", () => {
     expect(byId("zai-glm-5-3")).toBeDefined()
     expect(byId("zai-glm-5-3-flash")).toBeDefined()
-    expect(byId("zai-glm-5-4")).toBeUndefined()
+    expect(byId("zai-glm-5-4")).toBeDefined()
+    expect(byId("mistral-ocr-latest")).toBeUndefined()
   })
 
   it("states each model's cost against Mistral Large 4", () => {
@@ -51,6 +52,12 @@ describe("Mistral Vibe models", () => {
     expect(byId("zai-glm-5-3")?.costTier).toBe("high")
     expect(byId("zai-glm-5-3-flash")?.costTier).toBe("low")
     expect(byId("zai-glm-5-3")!.relativeCost!).toBeGreaterThan(byId("zai-glm-5-3-flash")!.relativeCost! * 5)
+  })
+
+  it("states GLM 5.4's cost against GLM 5.3 and its flash version", () => {
+    const glm54 = byId("zai-glm-5-4")!.relativeCost!
+    expect(glm54).toBe(byId("zai-glm-5-3")!.relativeCost)
+    expect(glm54 / byId("zai-glm-5-3-flash")!.relativeCost!).toBeGreaterThan(8)
   })
 
   it("marks every listed model as included in the subscription", () => {
