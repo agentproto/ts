@@ -113,7 +113,10 @@ export const readNativeMcpServers: NativeMcpReader = async (harness, cwd) => {
       return { servers: parseCodexMcpServers(await readFile(join(home, "config.toml"), "utf8")) }
     }
     if (harness === "claude-code") {
-      const cfg = JSON.parse(await readFile(join(homedir(), ".claude.json"), "utf8")) as Record<string, any>
+      const cfg = JSON.parse(await readFile(join(homedir(), ".claude.json"), "utf8")) as {
+        mcpServers?: unknown
+        projects?: Record<string, { mcpServers?: unknown } | undefined>
+      }
       const project = cwd ? cfg.projects?.[cwd]?.mcpServers : undefined
       return { servers: [...claudeEntries(cfg.mcpServers), ...claudeEntries(project)] }
     }
