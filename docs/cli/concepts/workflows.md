@@ -151,3 +151,6 @@ plus **resume-cache**. When you **embed** the engine directly you also get:
   run; the next spawn past the cap fails `budget_exceeded`.
 
 See the package README for the embedding API and examples.
+
+For when to use this default engine versus the Mastra or AI SDK projections, see
+[Workflow engines and projections](workflow-engines.md).
