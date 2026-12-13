@@ -1,7 +1,7 @@
 import { defineToolFamilyDoc } from "./types.js"
 
 /**
- * Sources: `mcp-app-host-tools.ts` (the three tools), `mcp-apps-host.ts`
+ * Sources: `mcp/app-host-tools.ts` (the three tools), `mcp/apps-host.ts`
  * (resolution, caching), `tool-profiles.ts` (profiles).
  */
 export const mcpAppsToolDoc = defineToolFamilyDoc({

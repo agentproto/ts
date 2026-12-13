@@ -2,7 +2,7 @@
  * Dynamic MCP-app panels for installed `@agentproto/app` apps that ship
  * a `ui` block (`defineApp({ ui: { html, title?, tools?, csp? } })`,
  * `app-tools.ts`'s `performInstall`). Bridges `AppRegistry` → `AgnoMcpApp[]`
- * so `registerMcpApps` (mcp-apps-adapter.ts) can mount them next to the
+ * so `registerMcpApps` (mcp/apps-adapter.ts) can mount them next to the
  * built-in panels (agentproto_sessions, agents_overview, ...).
  *
  * `mcpServerFactory` (index.ts) rebuilds a fresh McpServer per `/mcp`

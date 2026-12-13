@@ -11,7 +11,7 @@
  *   there would be buried inside the text payload and invisible to the host.
  *
  * Usage:
- *   import { registerMcpApps } from "./mcp-apps-adapter.js"
+ *   import { registerMcpApps } from "./mcp/apps-adapter.js"
  *   import { makeSessionsPanelApp } from "@agentproto/apps"
  *
  *   registerMcpApps(server, [

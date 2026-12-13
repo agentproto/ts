@@ -47,7 +47,7 @@ export interface McpCredentialDeps {
  * subpath (or both through `./index`, which inlines everything into one
  * chunk) actually share state. Treat any cross-subpath read of this
  * singleton as unreliable; pass the resolved deps explicitly instead (see
- * `createDaemonOAuthProvider`'s `io` parameter and `mcp-proxy.ts`'s
+ * `createDaemonOAuthProvider`'s `io` parameter and `mcp/proxy.ts`'s
  * `openClient` for the pattern).
  */
 let deps: McpCredentialDeps = {}

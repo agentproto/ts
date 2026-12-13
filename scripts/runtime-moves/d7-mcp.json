@@ -1,0 +1,7 @@
+{
+  "$comment": "Lot D7: the Model Context Protocol cluster of packages/runtime/src (client pool, config, discovery, imports and import resolution, OAuth, proxy, the app MCP hosts and adapters, the events surface, the session observer) moves into mcp/, next to the already-foldered tool-schema.ts. app-mcp-server.ts (app host) and tool-help-mcp.ts (tool-help family) stay out on purpose. Regenerate from a fresh main with: node scripts/runtime-move.mjs --spec scripts/runtime-moves/d7-mcp.json --from origin/main --branch <name> --commit \"<message>\", then lower maxFlatFiles in scripts/runtime-freeze-baseline.json.",
+  "package": "packages/runtime",
+  "moves": [
+    { "glob": "mcp-*.ts", "to": "mcp/", "stripPrefix": "mcp-" }
+  ]
+}

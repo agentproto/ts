@@ -4517,7 +4517,7 @@ export async function createGateway(
   // several apps do, the longest wins (the safe side for a long job).
   mcpProxy.setToolTimeoutResolver(appToolTimeoutResolver(appRegistry))
 
-  // MCP Apps host (mcp-apps-host.ts) — the daemon fetches app UIs for a
+  // MCP Apps host (mcp/apps-host.ts) — the daemon fetches app UIs for a
   // session's chat. Its own config-keyed client pool: a harness alias is
   // resolved per session (session → project → user → imports), so two
   // sessions can mean different servers by the same name.

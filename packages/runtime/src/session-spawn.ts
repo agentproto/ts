@@ -8627,7 +8627,7 @@ export async function bootSandboxAgentSession(opts: {
       ...(reuseSandboxId !== undefined ? { sandboxId: reuseSandboxId } : {}),
       // AMENDMENT — do NOT default to `process.env`: always pass an
       // explicit resolver backed by the host's own secrets broker
-      // (`mcp-credential-deps.ts`'s `resolveSandboxSecret`, the same DI
+      // (`mcp/credential-deps.ts`'s `resolveSandboxSecret`, the same DI
       // seam `resolveMcpCredentialHeaders` above uses), never the bare
       // `defaultProcessEnvResolver` fallback `@agentproto/sandbox` would
       // otherwise apply when `resolver` is omitted.
@@ -9532,7 +9532,7 @@ function markFailedBootLedger(opts: {
 
 /**
  * `SandboxSecretsConfig.resolver` — resolves an AIP-36 env slug through the
- * host's secrets broker (`mcp-credential-deps.ts`), never `process.env`
+ * host's secrets broker (`mcp/credential-deps.ts`), never `process.env`
  * directly. Returns null (not a thrown error) on any failure or when no
  * broker is wired — `@agentproto/sandbox`'s own `resolveSandboxSecretsEnv`
  * is what turns a null into the loud "missing secret" failure, so a

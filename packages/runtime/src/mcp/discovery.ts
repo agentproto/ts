@@ -339,7 +339,7 @@ function pushMcpMap(args: {
  * Classify one `mcpServers`-shaped entry (`{ type?, command?, args?, env?,
  * url?, headers? }`) into a `DiscoveredMcp`. Null when `raw` isn't an
  * object. Shared by the discovery scan and the MCP Apps host's per-session
- * resolution (mcp-app-resolve.ts), so both read a config file identically.
+ * resolution (mcp/app-resolve.ts), so both read a config file identically.
  */
 export function parseMcpServerEntry(args: {
   source: DiscoveredMcp["source"]

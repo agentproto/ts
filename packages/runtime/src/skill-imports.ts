@@ -2,7 +2,7 @@
  * `~/.agentproto/imported-skills.json` — the user's curated set of skill
  * folders the daemon should deliver to spawned sessions.
  *
- * Mirrors `mcp-imports.ts` for MCP servers. Where `mcp_import` snapshots a
+ * Mirrors `mcp/imports.ts` for MCP servers. Where `mcp_import` snapshots a
  * discovered server, a skill import COPIES a skill folder (the dir holding
  * `SKILL.md`) into `~/.agentproto/skills/<id>/` and records a content hash.
  * Copying, not symlinking, keeps the delivered tree stable if the source is

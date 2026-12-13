@@ -26,7 +26,7 @@
  * only open a WebSocket to an origin the resource's `_meta.ui.csp
  * .connectDomains` allowlist declares. `csp.connectDomains` below is set to
  * the exact origin `wsUrl` resolves to, threaded by `registerMcpApps`
- * (mcp-apps-adapter.ts) into the RESOURCE's `_meta.ui.csp` — CSP is
+ * (mcp/apps-adapter.ts) into the RESOURCE's `_meta.ui.csp` — CSP is
  * resource-only, never on the tool. Whether Cowork's host actually enforces
  * (or even reads) this declaration is unverified; this only builds the
  * correct declaration.
@@ -427,7 +427,7 @@ initBridge().then(function() {
   if (init.wsUrl) return init;
   // The static ui:// resource is rendered once at server-registration
   // time with an EMPTY initData (see registerMcpApps in
-  // mcp-apps-adapter.ts) — window.__APP_INIT__ above is therefore
+  // mcp/apps-adapter.ts) — window.__APP_INIT__ above is therefore
   // "{}" unless a future host wires the real tool-call result back
   // into the iframe. Fall back to calling the tool ourselves over the
   // bridge, same as the other panels' initial load.

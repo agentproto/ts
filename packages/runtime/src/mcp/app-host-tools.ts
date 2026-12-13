@@ -1,6 +1,6 @@
 /**
  * The MCP Apps host verbs — `mcp_app_ui_index`, `mcp_app_ui_read`,
- * `mcp_app_tool_call` — over `McpAppsHostService` (mcp-apps-host.ts).
+ * `mcp_app_tool_call` — over `McpAppsHostService` (mcp/apps-host.ts).
  * MCP tools only, no HTTP route: session-chat reaches the daemon through
  * tool calls on its APP.md `ui.tools` allowlist.
  *

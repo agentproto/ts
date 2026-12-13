@@ -752,7 +752,7 @@ export function registerAgentTools(
       // Session-chat widget: rendering agent_start's result auto-mounts the
       // session-chat launcher for the new session (ext-apps
       // `_meta.ui.resourceUri` at the tool-definition level — same mechanism
-      // as the panel apps in mcp-apps-adapter.ts). The widget reads the
+      // as the panel apps in mcp/apps-adapter.ts). The widget reads the
       // spawned `{ id: "sess_…" }` off the host's tool-result notification
       // and deep-links the installed `@agentproto/session-chat` app straight
       // into that session (apps/src/session-chat/panel.ts). The older

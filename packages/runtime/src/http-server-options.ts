@@ -182,7 +182,7 @@ export interface RuntimeHttpServerOptions {
   /**
    * Optional — when wired, every `/mcp` request carrying a
    * `?callerSessionId=` has its `initialize` / `server/discover` /
-   * `tools/list` outcome recorded per session (see `mcp-session-observer.ts`)
+   * `tools/list` outcome recorded per session (see `mcp/session-observer.ts`)
    * so `session_capabilities` can report what the harness actually loaded.
    * Absent → `/mcp` behaves exactly as before.
    */

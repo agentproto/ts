@@ -2145,7 +2145,7 @@ export async function startHttpServer(
    * hides tools from `tools/list` AND rejects `tools/call` of a filtered
    * name with a JSON-RPC error (deny applied after allow). An
    * upstream that's down surfaces as a tool-call error result, never a hang
-   * (the registry's own connect path already bounds it — see mcp-proxy.ts).
+   * (the registry's own connect path already bounds it — see mcp/proxy.ts).
    */
   async function handleImportedMcp(
     req: IncomingMessage,

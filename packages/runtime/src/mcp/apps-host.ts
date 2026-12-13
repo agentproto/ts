@@ -6,8 +6,8 @@
  * keeps a tool's `_meta.ui.resourceUri` and the `ui://` resource to itself,
  * and the transcript only carries `mcp__<server>__<tool>` + input + result.
  * So the chat asks the daemon, which resolves `<server>` for that session
- * (mcp-app-resolve.ts), connects through a config-keyed pool
- * (mcp-client-pool.ts), and answers three questions:
+ * (mcp/app-resolve.ts), connects through a config-keyed pool
+ * (mcp/client-pool.ts), and answers three questions:
  *
  *   uiIndex   which of this server's tools declare a UI (+ app-only tools)
  *   readUi    the HTML + `_meta.ui` of one of those `ui://` resources

@@ -3,7 +3,7 @@
  * over the MCP-App postMessage bridge. Registered with
  * `_meta.ui.visibility: ["app"]` (never `"model"`) so they never show up
  * in a regular agent's tool list; they exist purely for the widget's own
- * fetch loop. No resource is registered here — see `mcp-apps-adapter.ts`
+ * fetch loop. No resource is registered here — see `mcp/apps-adapter.ts`
  * for the tool that actually mounts the widget's HTML.
  */
 
