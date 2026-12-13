@@ -17,7 +17,6 @@
     "packages/runtime/src/session-follow.ts": 1552,
     "packages/runtime/src/session-restart-core.ts": 3031,
     "packages/runtime/src/session-spawn.ts": 9575,
-    "packages/runtime/src/session-tools.ts": 9032,
     "packages/runtime/src/sessions.ts": 12264,
     "packages/runtime/src/supervisor.ts": 1827,
     "packages/runtime/src/transcript-export.ts": 2319,
