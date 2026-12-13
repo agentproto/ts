@@ -40,6 +40,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  omitLinks = false
   engine.dispose()
   rmSync(home, { recursive: true, force: true })
   resetApprovalsRegistryForTests()
@@ -91,7 +92,7 @@ async function setup(caller: Caller, runOwner: string | undefined = "kid") {
     sessionEvents: createSessionEventBus(),
     eventRing: createEventRing(),
     workflowRunner,
-    delegatedAnswers: { approvals: engine, linkedApprovalIds: () => linked },
+    delegatedAnswers: omitLinks ? { approvals: engine } : { approvals: engine, linkedApprovalIds: () => linked },
     ...caller,
   })
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
@@ -107,6 +108,8 @@ async function setup(caller: Caller, runOwner: string | undefined = "kid") {
 }
 
 let linked: string[] = []
+/** When true the tools get no `linkedApprovalIds`, as in production today. */
+let omitLinks = false
 
 const openApproval = () =>
   engine.request(
@@ -277,11 +280,61 @@ describe("who is recorded for a workflow approval answer", () => {
     expect(resolveApproval).toHaveBeenCalledWith("wf_1", { approvalId: "a1", approved: true, who: "delegated:orch" })
   })
 
+  it("a delegate passing who: operator is still recorded as the delegate", async () => {
+    linked = []
+    const { call, resolveApproval } = await setup({ callerScope: { ownerSessionId: "orch" }, callerSessionId: "orch" })
+    await call("workflow_escalation_resolve", { runId: "wf_1", approvalId: "a1", approved: true, who: "operator" })
+    expect(resolveApproval).toHaveBeenCalledWith("wf_1", { approvalId: "a1", approved: true, who: "delegated:orch" })
+  })
+
   it("the operator's own call stays human", async () => {
     linked = []
     const { call, resolveApproval } = await setup({})
     await call("workflow_escalation_resolve", { runId: "wf_1", approvalId: "a1", approved: true })
     expect(resolveApproval).toHaveBeenCalledWith("wf_1", { approvalId: "a1", approved: true, who: "human" })
+  })
+})
+
+describe("every delegated or operator answer leaves an audit line", () => {
+  const lines = () => auditLines().filter(l => l["action"] === "approval.delegated-answer")
+
+  it("a delegate's answer with no linked approval (production today)", async () => {
+    omitLinks = true
+    const { call } = await setup({ callerScope: { ownerSessionId: "orch" }, callerSessionId: "orch" })
+    expect((await call("permissions_respond", { id: "perm_kid", decision: "approve" })).isError).toBe(false)
+    expect(lines()).toHaveLength(1)
+    expect(lines()[0]).toMatchObject({
+      actorKind: "agent",
+      actorId: "orch",
+      payload: {
+        subject: { kind: "harness-permission", id: "perm_kid", sessionId: "kid" },
+        delegate: "orch",
+        scope: { kind: "subtree", root: "orch" },
+        outcome: "approve",
+        cancelledApprovalIds: [],
+      },
+    })
+    expect(typeof lines()[0]?.["payload"]?.["at"]).toBe("string")
+  })
+
+  it("the operator's answer with no linked approval", async () => {
+    omitLinks = true
+    const { call } = await setup({})
+    await call("workflow_escalation_resolve", { runId: "wf_1", approvalId: "a1", approved: true })
+    expect(lines()).toHaveLength(1)
+    expect(lines()[0]).toMatchObject({
+      actorKind: "operator",
+      payload: { delegate: "operator", scope: { kind: "operator" }, subject: { kind: "workflow-approval", id: "a1" }, cancelledApprovalIds: [] },
+    })
+  })
+
+  it("a linked approval adds its cancel event and is listed on the line", async () => {
+    const approval = openApproval()
+    linked = [approval.id]
+    const { call } = await setup({ callerScope: { ownerSessionId: "orch" }, callerSessionId: "orch" })
+    await call("permissions_respond", { id: "perm_kid", decision: "approve" })
+    expect(lines()[0]?.["payload"]).toMatchObject({ cancelledApprovalIds: [approval.id] })
+    expect(auditLines().some(l => l["action"] === "approval.cancelled")).toBe(true)
   })
 })
 

@@ -259,10 +259,11 @@ export interface ApprovalsEngine {
    *  orchestrator answered the harness-side request on its own authority, so
    *  the daemon withdraws every still-pending engine approval linked to that
    *  request (`pending -> cancelled`, reason `delegated`, never a signature)
-   *  and appends one `approval.cancelled` audit event each, whose payload names
-   *  the delegating session, the subject and the outcome. An approval that is
-   *  no longer pending is left untouched (a human decided first). Resolves
-   *  with the ids it cancelled; nothing is written when none is linked. */
+   *  and appends one `approval.cancelled` audit event each (it names the
+   *  delegating session). It always appends one `approval.delegated-answer`
+   *  event: subject, delegate, scope, time, outcome and the cancelled ids
+   *  (empty when nothing is linked). An approval that is no longer pending is
+   *  left untouched (a human decided first). Resolves with the cancelled ids. */
   recordDelegatedAnswer(input: DelegatedAnswerInput): Promise<{ cancelled: string[] }>
   dispose(): void
 }
@@ -722,6 +723,25 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
         },
       })
     }
+    // Always one line per delegated or operator answer, even with no linked approval.
+    await recordAuditEvent(resolveApprovalsGovernanceConfig(homeDir), {
+      ...(input.delegateSessionId
+        ? { actorKind: "agent" as const, actorId: input.delegateSessionId }
+        : { actorKind: "operator" as const, actorId: "local" }),
+      entityType: "approval",
+      entityId: `delegated/${input.subject.kind}/${input.subject.id}`,
+      action: "approval.delegated-answer",
+      payload: {
+        subject: input.subject,
+        delegate: input.delegateSessionId ?? "operator",
+        scope: input.delegateSessionId
+          ? { kind: "subtree", root: input.delegateSessionId }
+          : { kind: "operator" },
+        outcome: input.outcome,
+        at: new Date().toISOString(),
+        cancelledApprovalIds: cancelled,
+      },
+    })
     return { cancelled }
   }
 
