@@ -21,7 +21,7 @@ import {
 } from "../host/stop-process.js"
 import type { ProcRow } from "../host/process-stats.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { createRuntimeEvents } from "../events.js"
 
 const row = (pid: number, ppid: number, args: string, uid = 501): ProcRow => ({

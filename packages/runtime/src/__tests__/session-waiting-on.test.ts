@@ -9,7 +9,7 @@ import {
   type SessionWaitRef,
 } from "../session-waiting-on.js"
 import { cronScheduleSources, sentinelWatchSources, watchSubjectTarget } from "../session-waiting-on-sources.js"
-import type { CronJob } from "../cron-scheduler.js"
+import type { CronJob } from "../automation/cron-scheduler.js"
 import type { Sentinel } from "@agentproto/sentinel"
 
 describe("buildWaitingOnIndex", () => {

@@ -30,7 +30,7 @@ import { execFile } from "node:child_process"
 import type { SessionDescriptor } from "../sessions/types.js"
 import { createSessionMessage, type SessionMessage } from "../session-message.js"
 import { agentIdentityOf } from "../agent-identity.js"
-import { isRetired } from "../session-retirement.js"
+import { isRetired } from "../automation/session-retirement.js"
 import { PermanentDeliveryError, renderDueNoticeText, type DueNotice, type FollowupHost, type FollowupSessionTarget } from "./host.js"
 
 export type FollowupLauncher =

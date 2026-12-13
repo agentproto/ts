@@ -7,7 +7,7 @@
  */
 
 import type { AgentPromptQuestion } from "@agentproto/acp"
-import type { SessionBackgroundTask } from "./background-task-wake.js"
+import type { SessionBackgroundTask } from "./automation/background-task-wake.js"
 
 export interface AgentStreamEvent {
   kind: string

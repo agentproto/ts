@@ -8,7 +8,7 @@ import {
   DEFAULT_FOLLOW_BATCH_MS,
   DEFAULT_FOLLOW_TTL_MS,
   FOLLOW_EVENTS,
-} from "../session-follow-store.js"
+} from "../orchestration/session-follow-store.js"
 
 describe("session-follow-store", () => {
   let dir: string

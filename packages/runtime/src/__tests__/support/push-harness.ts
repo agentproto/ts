@@ -110,7 +110,7 @@ import { startHttpServer } from "../../http-server.js"
 import { wireDeliverySupervision, type DeliverySupervisionWiring } from "../../delivery-supervision-wiring.js"
 import { createRuntimeEvents } from "../../events.js"
 import type { ConversationStore } from "../../conversations/conversations.js"
-import type { HeartbeatRunner } from "../../heartbeat.js"
+import type { HeartbeatRunner } from "../../automation/heartbeat.js"
 import { createInboundJournal, type InboundJournal } from "../../inbound-journal.js"
 import {
   createIngressGuard,

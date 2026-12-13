@@ -26,7 +26,7 @@ import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine
 import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import type { ApprovalRecord } from "../approvals/types.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
 import { appLinkTunnelBypass } from "../apps/link-gate.js"
 

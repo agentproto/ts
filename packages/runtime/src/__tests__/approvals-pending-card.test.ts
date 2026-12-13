@@ -28,7 +28,7 @@ import { buildApprovalCardsServer } from "../approvals/card-surface.js"
 import { renderPendingApprovalsHtml } from "../approvals/card.js"
 import { runCardPage } from "./helpers/approvals-card-page.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 const PENDING_URI = "ui://agentproto/approval/pending"
 

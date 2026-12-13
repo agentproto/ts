@@ -39,7 +39,7 @@ import type { AgentAdapterResolver, AgentAdapterLister } from "./http-adapter-ty
 import { APP_AGENT_META_KEY, APP_DATA_DIR_META_KEY, CALLER_SESSION_ID_HEADER, carrySessionPin, type SessionDescriptor, type SessionsRegistry } from "./sessions/contract.js"
 import { carryNativeMcp, type NativeMcpReader } from "./handoff/native-mcp.js"
 import { replayableSpawnFields } from "./handoff/spawn-request.js"
-import { handoverLineage } from "./lineage-handover.js"
+import { handoverLineage } from "./orchestration/lineage-handover.js"
 import { carryAgentIdentityMeta } from "./spawning-caller-context.js"
 import { SESSION_TOKEN_HEADER } from "./session-credentials.js"
 

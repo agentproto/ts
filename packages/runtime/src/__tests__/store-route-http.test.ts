@@ -27,7 +27,7 @@ import { STORE_PANEL_APP_ID, resolveBuiltinPanelUi } from "../apps/builtin-apps.
 import { createRuntimeEvents } from "../events.js"
 import { createAppRegistry } from "../apps/registry.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

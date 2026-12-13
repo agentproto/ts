@@ -19,7 +19,7 @@ import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } 
 import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 const ENV_CANARY = "synthetic-mount-env-canary-not-a-credential"
 const HEADER_CANARY = "synthetic-mount-header-canary-not-a-credential"

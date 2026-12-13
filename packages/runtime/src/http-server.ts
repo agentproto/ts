@@ -59,7 +59,7 @@ import { WebSocketServer } from "ws"
 import { ZodError } from "zod"
 
 import { isValidAppEmbedToken } from "./embed-tokens.js"
-import { checkSuccessorDeclaration, findLiveLabelHolder, reserveOperatorLabel, handoverLineage } from "./lineage-handover.js"
+import { checkSuccessorDeclaration, findLiveLabelHolder, reserveOperatorLabel, handoverLineage } from "./orchestration/lineage-handover.js"
 import { promptCallerLabel } from "./session-owner.js"
 
 import type { RuntimeEvent } from "./events.js"
@@ -73,13 +73,13 @@ import {
   sortNewestActivityFirst,
 } from "./session-list-filters.js"
 import { worktreeGcJobs, worktreeGcBackgroundView, worktreeGcJobView } from "./git/gc-jobs.js"
-import type { BackgroundJobProgress } from "./background-jobs.js"
+import type { BackgroundJobProgress } from "./automation/background-jobs.js"
 import { resolveCodexThreadClaim } from "./codex-caller-claim.js"
 import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, retiredErrorWire, CALLER_SESSION_ID_HEADER } from "./sessions.js"
 import { createSessionScreencastReader, serveSessionScreencast } from "./browser/session-screencast.js"
 import { createSessionLiveRelay } from "./session-live-relay.js"
 import { classifyAttestation, createAttestationLogGate } from "./claude-session-attest-log.js"
-import { retireSession } from "./session-retirement.js"
+import { retireSession } from "./automation/session-retirement.js"
 import { continueInterruptedSessions } from "./continue-interrupted.js"
 import { injectProviderKeysIntoEnv } from "./accounts/providers-store.js"
 import {
@@ -201,7 +201,7 @@ import { listSessionArtifacts, resolveArtifactPath, resolveSiteFile } from "./se
 import { openEventRecords } from "./transcripts/events-jsonl-reader.js"
 
 import { createTranscriptToUiMapper } from "./chat-stream.js"
-import { monitorSessionWait, type SessionWaitEvent } from "./orchestration-tools.js"
+import { monitorSessionWait, type SessionWaitEvent } from "./orchestration/orchestration-tools.js"
 import type { SessionEventBus } from "./session-event-bus.js"
 import type { EventRing } from "./event-ring.js"
 
@@ -211,7 +211,7 @@ import {
   parseActivitySource,
   parseActivityState,
   type ActivityListFilter,
-} from "./activity-projection.js"
+} from "./orchestration/activity-projection.js"
 
 import { handleApprovals } from "./approvals/http.js"
 
@@ -224,12 +224,12 @@ import {
 import { buildOccurrenceKey } from "./action-hooks/occurrence-key.js"
 import { computeContextPct, layerContextSettings, withContextPolicy } from "./context-continuity.js"
 import { ContinueFreshSpawnError, validateHandoffSpawnEligibility } from "./session-continue-fresh.js"
-import { HandoffError, performSessionHandoff } from "./session-handoff.js"
+import { HandoffError, performSessionHandoff } from "./orchestration/session-handoff.js"
 import { handoffUnsupportedReason } from "./handoff/spawn-request.js"
 import { SessionMigrateError, migrateSandboxSession, summarizeMigration } from "./session-migrate.js"
 import { resolveTerminalAccess } from "./terminal-access.js"
 import { spawnAgentSession, resolveAccessProfileAuth, cleanAgentLines, type BuildOrchestratorMcp, type SpawnAgentSessionDeps } from "./session-spawn.js"
-import { deliverParentRelayMessage, resolveParentRelayGrant, PARENT_RELAY_PATH, PARENT_RELAY_TOKEN_HEADER } from "./parent-relay.js"
+import { deliverParentRelayMessage, resolveParentRelayGrant, PARENT_RELAY_PATH, PARENT_RELAY_TOKEN_HEADER } from "./orchestration/parent-relay.js"
 import { CREDENTIAL_RELAY_PATH, grantRelayedCredential, parseCredentialRelayRequest } from "./accounts/credential-relay.js"
 import { CLOUD_ADAPTER_PLACEHOLDER } from "@agentproto/cloud-agent"
 import { stripAnsi } from "./agent-tools.js"
@@ -5964,7 +5964,7 @@ async function handleSessions(
   // The daemon's cron scheduler: `POST /sessions/:id/restart` re-arms the
   // `prompt-session` jobs that targeted the restarted session (the restart
   // continues the conversation under a NEW id). Absent ⇒ no re-arm.
-  cronScheduler?: import("./cron-scheduler.js").CronScheduler,
+  cronScheduler?: import("./automation/cron-scheduler.js").CronScheduler,
   // The caller identity resolver `/mcp` uses (`?callerSessionId=` query,
   // else the trusted `x-agentproto-caller-session-id` header). Absent ⇒
   // the query only.

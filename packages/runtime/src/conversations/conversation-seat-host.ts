@@ -37,7 +37,7 @@ import type { SessionEventBus } from "../session-event-bus.js"
 import type { EventRing } from "../event-ring.js"
 import type { AgentAdapterResolver } from "../http-adapter-types.js"
 import { cleanAgentLines, spawnAgentSession, type SpawnAgentSessionDeps, type SpawnAgentSessionInput } from "../session-spawn.js"
-import { monitorSessionWait } from "../orchestration-tools.js"
+import { monitorSessionWait } from "../orchestration/orchestration-tools.js"
 import {
   clip,
   createWalletCooldowns,

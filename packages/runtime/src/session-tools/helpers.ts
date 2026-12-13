@@ -12,7 +12,7 @@ import { compactOutcome, sanitizeOutcomeDetail, type OutcomeBy, type OutcomeDeta
 import { isReviewOrWorkflowSession } from "../session-list-filters.js"
 import { type SessionWrapupClass, type SessionWrapupEntry } from "../session-wrapup.js"
 import { type WorktreeStatusView } from "../git/status.js"
-import { createBackgroundJobRegistry, type BackgroundJob } from "../background-jobs.js"
+import { createBackgroundJobRegistry, type BackgroundJob } from "../automation/background-jobs.js"
 import { sliceBranchGcResult, summarizeBranchGcApply, type BranchGcResultSliceInput, type BranchGcResult } from "../git/branch-gc.js"
 import { summarizeSandboxCheckpointGcApply, type SandboxCheckpointGcResult } from "../sandbox/checkpoint-gc.js"
 import { basename, join } from "node:path"

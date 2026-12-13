@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest"
 
-import { resolveCronRunOk, type CronRunTriageRecord } from "../cron-run-triage.js"
+import { resolveCronRunOk, type CronRunTriageRecord } from "../automation/cron-run-triage.js"
 import {
   classifyFollowEvent,
   DEFAULT_FOLLOW_TRIAGE_RULES,
   type TriageEvent,
   type TriageFacts,
-} from "../follow-triage.js"
+} from "../orchestration/follow-triage.js"
 
 const EXIT_AT = "2026-10-05T00:05:00.000Z"
 const JOB_ID = "cron_e89272da-fbd9-4c6d-9d6c-84825a829cfe"

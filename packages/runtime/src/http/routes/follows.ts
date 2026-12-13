@@ -1,5 +1,5 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
-import { followView, removeSessionFollow, upsertSessionFollow, type SessionFollowDeps } from "../../session-follow-tools.js"
+import { followView, removeSessionFollow, upsertSessionFollow, type SessionFollowDeps } from "../../orchestration/session-follow-tools.js"
 import { readJsonBody } from "../../http-request-body.js"
 
 /**

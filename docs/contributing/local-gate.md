@@ -118,7 +118,7 @@ yielding so you can "check back later" is a dead end, not a pause: a stopped
 agent-cli session has no timer and no completion hook of its own, and
 `policy_attach` can't rescue you either. A lone watched session's `exited`
 event cancels a completion policy instead of completing it
-(`packages/runtime/src/supervisor.ts:1376-1417`), so attaching one to yourself
+(`packages/runtime/src/orchestration/supervisor.ts:1376-1417`), so attaching one to yourself
 before yielding doesn't wake you back up. The session sits there indefinitely,
 looking alive in `session_list` but never re-prompted, until a human happens
 to notice. Run the gate in the foreground and block on its real exit code

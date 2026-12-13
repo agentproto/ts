@@ -81,7 +81,7 @@ Four steps, in order:
   documentation/future-wiring purposes only — **the runtime does not
   dispatch them today**. `packages/routine/src/types.ts`'s `ScheduleEvent`
   (`schedule.kind: "event"`) exists in the AIP-41 schema but
-  `packages/runtime/src/routine-registrar.ts`'s `reconcile()` only fires
+  `packages/runtime/src/automation/routine-registrar.ts`'s `reconcile()` only fires
   `schedule.kind: "cron"` — any other kind is skipped
   (`"schedule.kind '<kind>' not yet supported by the runtime registrar —
   only 'cron' fires today"`). There is also no generic internal event bus:

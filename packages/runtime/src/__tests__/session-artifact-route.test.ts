@@ -18,7 +18,7 @@ import type { PtyFactory, PtyProcess } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 const fakePtyFactory: PtyFactory = (): PtyProcess => ({
   pid: 7777,

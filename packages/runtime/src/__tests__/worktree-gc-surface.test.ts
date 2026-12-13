@@ -24,7 +24,7 @@ import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import type {
   WorktreeGcRunner,
   WorktreeGcRunInput,

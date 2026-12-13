@@ -16,12 +16,12 @@ import {
   createActivityProjector,
   type ActivityProjectorSession,
   type PrStateResolver,
-} from "../activities.js"
+} from "../orchestration/activities.js"
 import type {
   ActivityPolicySlice,
   ActivityTaskSlice,
   ActivityWorkflowRunSlice,
-} from "../activity-projection.js"
+} from "../orchestration/activity-projection.js"
 
 const T0 = "2026-07-22T10:00:00.000Z"
 

@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 import { cdContractLine } from "../agents-md.js"
-import { parseRolePack } from "../role-pack.js"
+import { parseRolePack } from "../orchestration/role-pack.js"
 
 function fakeSession(sent: string[]): AgentSessionLike {
   return {

@@ -14,7 +14,7 @@ adapter translates it for its host.
 
 Use `workflow-runtime` unless you specifically need one of the two projections
 below. It is the default for the daemon's `workflow_start` /
-`workflow_run_file` path and for embedded apps: `packages/runtime/src/workflow-runner.ts`
+`workflow_run_file` path and for embedded apps: `packages/runtime/src/orchestration/workflow-runner.ts`
 calls `runWorkflow` and nothing routes execution through an adapter.
 
 It supports every step kind (`tool`, `agent`, `artifact`, `transform`, `map`,

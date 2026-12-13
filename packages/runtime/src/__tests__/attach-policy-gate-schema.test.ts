@@ -6,7 +6,7 @@
  * (c) empty / invalid gate rejected with a readable error
  */
 import { describe, it, expect } from "vitest"
-import { gateInputSchema } from "../orchestration-tools.js"
+import { gateInputSchema } from "../orchestration/orchestration-tools.js"
 
 describe("policy_attach gate input schema", () => {
   it("(a) judge gate { judge: { adapter, prompt } } is accepted", () => {

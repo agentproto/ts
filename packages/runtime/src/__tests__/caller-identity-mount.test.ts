@@ -35,7 +35,7 @@ import {
   stripSessionTokenHeaders,
 } from "../session-spawn.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 /** The identity header's wire name (spelled out here, not imported, so the
  *  test states the CONTRACT rather than the implementation's constant). */

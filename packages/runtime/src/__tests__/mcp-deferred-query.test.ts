@@ -19,7 +19,7 @@ import { withToolExclusion } from "../tools/tool-subset.js"
 import { withDeferredTools } from "../tools/deferred-tools.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

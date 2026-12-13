@@ -39,7 +39,7 @@ import {
 } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 /** Ephemeral port — `0` lets the OS pick, no fixed port hard-coded. */
 function freePort(): Promise<number> {

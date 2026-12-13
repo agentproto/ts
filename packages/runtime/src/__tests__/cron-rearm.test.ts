@@ -16,7 +16,7 @@ import { describe, it, expect, afterEach } from "vitest"
 import { join } from "node:path"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { createCronScheduler } from "../cron-scheduler.js"
+import { createCronScheduler } from "../automation/cron-scheduler.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createSessionsRegistry } from "../sessions.js"
 

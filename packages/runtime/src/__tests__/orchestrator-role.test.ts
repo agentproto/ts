@@ -27,7 +27,7 @@ import {
   createScopeTokenRegistry,
   createOrchestratorInjector,
   DEFAULT_ORCHESTRATOR_TOOLS,
-} from "../orchestrator-gateway.js"
+} from "../orchestration/orchestrator-gateway.js"
 import { createSessionsRegistry } from "../sessions.js"
 import {
   createSessionEventBus,

@@ -13,9 +13,9 @@ import {
 import {
   runIdleReapPass,
   type IdleReaperRegistry,
-} from "../idle-reaper.js"
+} from "../automation/idle-reaper.js"
 import { createTaskWake } from "../tasks/idle-wake.js"
-import type { TaskRecord } from "../task-ledger.js"
+import type { TaskRecord } from "../orchestration/task-ledger.js"
 import { runEagerResumePass } from "../eager-resume.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 

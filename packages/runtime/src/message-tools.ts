@@ -27,12 +27,12 @@ import {
 
 import { sendMessageWithDeadRecipientRoute } from "./message-dead-route.js"
 import { buildMessagingPermissionContext } from "./messaging-context.js"
-import type { OrchestratorScope } from "./orchestrator-gateway.js"
+import type { OrchestratorScope } from "./orchestration/orchestrator-gateway.js"
 import { SessionRetiredError, retiredErrorWire, type SessionDescriptor, type SessionsRegistry } from "./sessions/contract.js"
 import { TITLE_ADDRESS_PREFIX, resolveDesktopTitle } from "./desktop-row-info.js"
 import type { DesktopListOptions } from "./conversations/desktop-conversations.js"
 import { ANONYMOUS_SEND_RULE, REPLY_RULE, decide, isDesktopConversationRow, type PermissionContext } from "./permissions/permissions.js"
-import { isExternalInboxOpen, isRetired } from "./session-retirement.js"
+import { isExternalInboxOpen, isRetired } from "./automation/session-retirement.js"
 import { warnPeerUnverified } from "./workspace-binding.js"
 import {
   DECLARED_CC_ADDRESS,

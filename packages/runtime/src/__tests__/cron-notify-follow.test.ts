@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createCronScheduler, type CronScheduler } from "../cron-scheduler.js"
+import { createCronScheduler, type CronScheduler } from "../automation/cron-scheduler.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
@@ -17,8 +17,8 @@ import {
   type SessionsRegistry,
 } from "../sessions.js"
 import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
-import { createSessionFollowStore } from "../session-follow-store.js"
-import { wireSessionFollow, type SessionFollowHandle } from "../session-follow.js"
+import { createSessionFollowStore } from "../orchestration/session-follow-store.js"
+import { wireSessionFollow, type SessionFollowHandle } from "../orchestration/session-follow.js"
 
 const NOW = (): string => new Date().toISOString()
 

@@ -21,7 +21,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { createMcpServer } from "@agentproto/mcp-server"
 import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 import {
   DEFAULT_ORCHESTRATOR_TOOLS,
@@ -31,7 +31,7 @@ import {
   createOrchestratorMcpServerFactory,
   adoptLegacyOrchestratorScopes,
   pruneOrchestratorScopesOnBoot,
-} from "../orchestrator-gateway.js"
+} from "../orchestration/orchestrator-gateway.js"
 import { startHttpServer } from "../http-server.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"

@@ -129,7 +129,7 @@ import {
 } from "@agentproto/auth"
 import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 import { SubscriptionSourceError } from "../config/spawn-defaults.js"
-import { EXECUTOR_ROLE, SUPERVISOR_ROLE } from "../role.js"
+import { EXECUTOR_ROLE, SUPERVISOR_ROLE } from "../orchestration/role.js"
 import { delegationReport, resetDelegationObservations } from "../permissions/delegation-gate.js"
 import { profileReport, resetProfileObservations } from "../accounts/profile-gate.js"
 import { resetStdioMountObservations, stdioMountReport } from "../permissions/stdio-mount-gate.js"
@@ -155,7 +155,7 @@ import { cdContractLine } from "../agents-md.js"
 import { SessionsRegistryAgentHost } from "../sessions-registry-agent-host.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { OrchestratorScope } from "../orchestrator-gateway.js"
+import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
 import { CALLER_SESSION_ID_HEADER, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
 import type {
   WorktreeIsolationMode,

@@ -19,7 +19,7 @@ import { TunnelRegistry } from "../tunnels/registry.js"
 import { makeTunnelCredsStore } from "../tunnels/adapters.js"
 import type { RemoteController } from "../remote-controller.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

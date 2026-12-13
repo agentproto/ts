@@ -24,7 +24,7 @@ import type {
 import type { ResolvedEventBinding } from "./event-bindings.js"
 import { isActionKind } from "./occurrence-key.js"
 import { appEventName, matchEventFilter, parseAppEventName } from "./event-bindings.js"
-import { routineTargetToToolCall } from "../routine-registrar.js"
+import { routineTargetToToolCall } from "../automation/routine-registrar.js"
 import { toAgentStartCall } from "../agent-start-schema.js"
 
 const LOG_PREFIX = "[reaction-bindings]"

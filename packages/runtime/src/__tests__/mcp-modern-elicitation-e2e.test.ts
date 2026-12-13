@@ -10,7 +10,7 @@ import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createEventRing } from "../event-ring.js"
-import { registerOrchestrationTools } from "../orchestration-tools.js"
+import { registerOrchestrationTools } from "../orchestration/orchestration-tools.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
@@ -23,7 +23,7 @@ import {
   type HumanGateAuditEntry,
 } from "../mcp-modern/index.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 type Json = Record<string, any>
 

@@ -71,7 +71,7 @@ import {
   pruneExpiredParentRelayGrants,
   resolveParentRelayGrant,
   type ParentRelayRegistry,
-} from "../parent-relay.js"
+} from "../orchestration/parent-relay.js"
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 
 const handle = {

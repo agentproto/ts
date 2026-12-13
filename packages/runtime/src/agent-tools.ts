@@ -53,7 +53,7 @@ import {
   promptCallerLabel,
 } from "./session-owner.js"
 import { checkDrive } from "./permissions/drive-gate.js"
-import { isRetired } from "./session-retirement.js"
+import { isRetired } from "./automation/session-retirement.js"
 import {
   checkSuccessorDeclaration,
   findLiveLabelHolder,
@@ -62,10 +62,10 @@ import {
   isLiveSession,
   resolveLiveParent,
   type LineageHandoverOutcome,
-} from "./lineage-handover.js"
+} from "./orchestration/lineage-handover.js"
 import { promptInputSchema } from "./spawn-field-schemas.js"
 import { opaqueSchema } from "./tools/tool-schema-opaque.js"
-import type { OrchestratorScope } from "./orchestrator-gateway.js"
+import type { OrchestratorScope } from "./orchestration/orchestrator-gateway.js"
 import type { AllowlistEntry } from "./command-allowlist.js"
 import type { WebhookNotifier } from "./webhook-notifier.js"
 import {
@@ -73,12 +73,12 @@ import {
   cleanAgentLines,
   type SpawnAgentSessionDeps,
 } from "./session-spawn.js"
-import type { CompletionPolicySupervisor } from "./supervisor.js"
+import type { CompletionPolicySupervisor } from "./orchestration/supervisor.js"
 import { parsePostureInput } from "./canonical-posture.js"
 import { listUserPresets } from "./user-presets.js"
-import { listRoles, spawnableRolesFor } from "./role.js"
-import type { RoleProfile } from "./role.js"
-import { loadDefaultRoleRegistry } from "./role-registry.js"
+import { listRoles, spawnableRolesFor } from "./orchestration/role.js"
+import type { RoleProfile } from "./orchestration/role.js"
+import { loadDefaultRoleRegistry } from "./orchestration/role-registry.js"
 import { buildCatalogProviderModels } from "./catalog-provider-models.js"
 import type { CatalogProviderModel } from "./catalog-provider-models.js"
 import type { CatalogRoute } from "./catalog-models.js"
@@ -112,7 +112,7 @@ import {
 import { registerPermissionsTools } from "./permissions/permissions-tools.js"
 import { decide } from "./permissions/permissions.js"
 import { createWorkspaceOfCwd } from "./workspace-binding.js"
-import { postParentRelayMessage, relayTokenForSession } from "./parent-relay.js"
+import { postParentRelayMessage, relayTokenForSession } from "./orchestration/parent-relay.js"
 import { SESSION_CHAT_APP_ID } from "@agentproto/apps"
 import { redactSessionMounts } from "./session-descriptor-public.js"
 import { currentTurnTaskReservation } from "./turn-task-context.js"

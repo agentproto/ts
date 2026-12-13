@@ -21,7 +21,7 @@ import {
   createWorkflowRunner,
   type WorkflowRun,
   type WorkflowRunner,
-} from "../workflow-runner.js"
+} from "../orchestration/workflow-runner.js"
 import {
   DEFAULT_OUTPUT_LIMITS,
   boundOutput,

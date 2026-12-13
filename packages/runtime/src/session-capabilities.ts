@@ -18,7 +18,7 @@ import { CANONICAL_POSTURES, postureEnforcement, type PostureEnforcement } from 
 import type { CanonicalPosture } from "./config/session-config.js"
 import { deriveInterception, type DerivedInterception } from "./action-hooks/interception.js"
 import { conversationTerminalSlugFor } from "./conversations/conversation-store.js"
-import { redactOrchestratorScopeRef } from "./orchestrator-scope-ref.js"
+import { redactOrchestratorScopeRef } from "./orchestration/orchestrator-scope-ref.js"
 import {
   daemonMountStatus,
   isDaemonMountFor,

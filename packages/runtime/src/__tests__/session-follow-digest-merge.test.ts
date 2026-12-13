@@ -18,8 +18,8 @@ import {
   type SessionsRegistry,
 } from "../sessions.js"
 import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
-import { createSessionFollowStore, type SessionFollowInput } from "../session-follow-store.js"
-import { wireSessionFollow, type SessionFollowHandle } from "../session-follow.js"
+import { createSessionFollowStore, type SessionFollowInput } from "../orchestration/session-follow-store.js"
+import { wireSessionFollow, type SessionFollowHandle } from "../orchestration/session-follow.js"
 
 const NOW = "2026-10-25T00:00:00.000Z"
 

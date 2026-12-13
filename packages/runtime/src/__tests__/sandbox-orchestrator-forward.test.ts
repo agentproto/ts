@@ -49,7 +49,7 @@ import {
   bootSandboxAgentSession,
   narrowSandboxOrchestratorForward,
 } from "../session-spawn.js"
-import type { OrchestratorScope } from "../orchestrator-gateway.js"
+import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 
 const handle = {

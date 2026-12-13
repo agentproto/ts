@@ -35,7 +35,7 @@ import { cdContractLine } from "../agents-md.js"
 import { createIdentityModeReader } from "../config/identity-defaults.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import type { AcpMcpServer } from "@agentproto/acp"
 import type { WorktreeProvisionOutcome } from "../git/isolation.js"
 

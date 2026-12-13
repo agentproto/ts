@@ -22,7 +22,7 @@ import { createSessionEventBus, type SessionEvent } from "../session-event-bus.j
 import { registerAgentTools } from "../agent-tools.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { OTHER_ROTATION_MODEL, PAID_MODEL, ROTATION_MODEL } from "./helpers/catalog-models.js"
 
 // Deterministic named-profile resolution for the live-switch allow-list gate.

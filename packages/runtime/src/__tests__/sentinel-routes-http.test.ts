@@ -22,7 +22,7 @@ import {
 import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 function provider(slug: string, subjects: string[], ready: boolean | string = true): SentinelProviderHandle {
   return Object.assign(createFakeSentinelProvider({ slug, subjects }), {

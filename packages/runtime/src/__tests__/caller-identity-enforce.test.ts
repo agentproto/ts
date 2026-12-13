@@ -42,7 +42,7 @@ import {
   mintSessionToken,
 } from "../session-credentials.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import type { AcpMcpServer } from "@agentproto/acp"
 
 const TOKEN_HEADER = "x-agentproto-session-token"

@@ -34,7 +34,7 @@ import {
   mintRelayForBox,
   revokeParentRelayGrant,
   type CredentialRelay,
-} from "./parent-relay.js"
+} from "./orchestration/parent-relay.js"
 import { requestRelayedCredential, withBoxProfileHint } from "./accounts/credential-relay.js"
 import {
   discoverRestoredAdapterConversation,
@@ -65,7 +65,7 @@ import { resolveSpawnAuthIntent } from "./accounts/spawn-auth-intent.js"
 import { resolveWorktreeIdentity } from "./git/identity.js"
 import { isPrimaryCheckout, isSharedDirtyCwd } from "./git/checkout-signals.js"
 import { createPreparationLink } from "./git/preparation-link.js"
-import type { OrchestratorScope } from "./orchestrator-gateway.js"
+import type { OrchestratorScope } from "./orchestration/orchestrator-gateway.js"
 import type { WebhookNotifier } from "./webhook-notifier.js"
 import {
   resolveSpawnDefaults,
@@ -222,8 +222,8 @@ import {
   mergeRoleRegistry,
   unknownDefaultAgents,
   DELEGATION_TOOL_NAMES,
-} from "./role.js"
-import type { DelegationReach, RoleProfile } from "./role.js"
+} from "./orchestration/role.js"
+import type { DelegationReach, RoleProfile } from "./orchestration/role.js"
 import {
   DEFAULT_DELEGATION_GATE_MODE,
   decideDelegation,
@@ -254,7 +254,7 @@ import {
 } from "./permissions/proof-gate.js"
 import { decide as decidePermission } from "./permissions/permissions.js"
 import { resolveDeferredToolsGatewayOption, resolveSpawnDeferredTools } from "./tools/deferred-tools.js"
-import { loadDefaultRoleRegistry } from "./role-registry.js"
+import { loadDefaultRoleRegistry } from "./orchestration/role-registry.js"
 import {
   resolveAgentsMd as realResolveAgentsMd,
   loadAgentsMdInlineMaxKb,
@@ -266,7 +266,7 @@ import {
   resolveWorkspaceRules as realResolveWorkspaceRules,
   type WorkspaceRulesResolution,
 } from "./workspace-rules.js"
-import { composeContextFiles } from "./role-context-files.js"
+import { composeContextFiles } from "./orchestration/role-context-files.js"
 import { deriveSessionTitle } from "./session-title.js"
 import { resolveOperatorBinding } from "./session-operator.js"
 import { isAbsolute, join } from "node:path"
@@ -454,7 +454,7 @@ import { antigravitySurfaceProfile } from "./antigravity-surface.js"
 import { loadAgentManifestDefaults, resolveAgentManifestPath } from "./spawn-agent-manifest.js"
 import { resolveAgentRef } from "./agent-ref.js"
 import { parseAgentClerkHook, type ClerkHookConfig } from "@agentproto/clerk"
-import { fingerprintAgentRole } from "./agent-role-refresh.js"
+import { fingerprintAgentRole } from "./orchestration/agent-role-refresh.js"
 import { mintSessionToken, revokeSessionTokens, SESSION_TOKEN_HEADER } from "./session-credentials.js"
 import {
   currentSecretSessionProvider,

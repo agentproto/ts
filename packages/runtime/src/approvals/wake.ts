@@ -14,7 +14,7 @@ import type { SessionDescriptor } from "../sessions/types.js"
 import { createSessionMessage, type SessionMessage } from "../session-message.js"
 import type { SessionEventBus } from "../session-event-bus.js"
 import { agentIdentityOf } from "../agent-identity.js"
-import { isRetired, resolveSuccessor } from "../session-retirement.js"
+import { isRetired, resolveSuccessor } from "../automation/session-retirement.js"
 import type { ApprovalRecord } from "./types.js"
 
 export interface ApprovalWakeRegistry {

@@ -11,7 +11,7 @@ import {
 import {
   runStallWatchdogPass,
   type StallWatchdogRegistry,
-} from "../stall-watchdog.js"
+} from "../automation/stall-watchdog.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 
 /**

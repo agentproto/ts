@@ -36,7 +36,7 @@ import { mkdirSync, writeFileSync, promises as fs, readFileSync, existsSync, ren
 import type { FSWatcher } from "node:fs"
 import { RESUME_STRATEGIES } from "./resume-strategies.js"
 import type { PrFooterState } from "./git/provenance-stamp.js"
-import { computeAgentRoleRefresh, renderRoleUpdateNotice } from "./agent-role-refresh.js"
+import { computeAgentRoleRefresh, renderRoleUpdateNotice } from "./orchestration/agent-role-refresh.js"
 import type { AgentManifestRefError } from "./spawn-agent-manifest.js"
 import { encodeCloudSessionMeta, resolveCloudResumeId } from "@agentproto/cloud-agent"
 import { codexDesktopThreadId, createCodexDesktopWake, type CodexDesktopWakeOptions } from "./codex-desktop-wake.js"
@@ -61,7 +61,7 @@ import {
 } from "./terminal-query-responder.js"
 import { extractCommandArgs, type ToolCallRecord } from "./tools/tool-call-record.js"
 import { decideRule, loadHooksConfig } from "./config/hooks-config.js"
-import { runShellGate } from "./supervisor.js"
+import { runShellGate } from "./orchestration/supervisor.js"
 import { deriveSessionTitle, MAX_LENGTH as TITLE_MAX_LENGTH } from "./session-title.js"
 import { mintSlug, resolveSessionRef } from "./session-ref.js"
 import {
@@ -90,7 +90,7 @@ import {
   harnessDisplayName,
   listHandoffHarnesses,
   parseHandoffOption,
-} from "./handoff-suggestion.js"
+} from "./orchestration/handoff-suggestion.js"
 import type {
   SessionEventBus,
   SessionAwaitingQuestion,
@@ -112,7 +112,7 @@ import {
   DEFAULT_BG_TASK_WAKE_GRACE_MS,
   readOutputTail,
   type SessionBackgroundTask,
-} from "./background-task-wake.js"
+} from "./automation/background-task-wake.js"
 import {
   finalizeWaitingOn,
   rowWaitRefs,
@@ -138,12 +138,12 @@ import {
   runSessionRetentionPass,
   type SessionRetentionOptions,
   type SessionRetentionResult,
-} from "./session-retention.js"
+} from "./automation/session-retention.js"
 import {
   runAdapterCacheRetentionPass,
   type AdapterCacheRetentionOptions,
   type AdapterCacheRetentionResult,
-} from "./adapter-config-retention.js"
+} from "./automation/adapter-config-retention.js"
 import {
   addSessionArtifact as addSessionArtifactImpl,
   getSessionArtifact as getSessionArtifactImpl,
@@ -198,7 +198,7 @@ import {
   rememberCredentialRelay,
   rememberRelayToken,
   revokeParentRelayGrantsForSession,
-} from "./parent-relay.js"
+} from "./orchestration/parent-relay.js"
 import type { SessionAppServeInfo } from "./sandbox/app-serve.js"
 import type {
   WorktreeAutoReclaimer,
@@ -221,7 +221,7 @@ import {
   type AutoCompactDecision,
   type AutoCompactOutcome,
   type WorkInProgressSnapshot,
-} from "./auto-compact.js"
+} from "./automation/auto-compact.js"
 import {
   CONTEXT_CONTINUITY_DEFAULTS,
   computeContextContinuityStatus,
@@ -261,14 +261,14 @@ import {
 import { noteTurnEnd, noteTurnStart, sessionMustNotReap } from "./sessions/session-waits.js"
 import { clearInFlightFlags } from "./sessions/in-flight.js"; import { createWorktreePreparationTracker } from "./sessions/worktree-preparation.js"
 import { persistBeforeTurn } from "./sessions/persist-before-turn.js"
-import { isAutomatedPromptSource, isExternalInboxOpen, isRetired } from "./session-retirement.js"
+import { isAutomatedPromptSource, isExternalInboxOpen, isRetired } from "./automation/session-retirement.js"
 import type { TurnRetryPolicy } from "./turn-retry-policy.js"
 import { emptyTurnWarningLine } from "./turn-retry.js"
 import type { ModelPolicy } from "./model-policy.js"
 import { checkModelPolicy } from "./model-policy.js"
 import { getModelListSource } from "./model-list-store.js"
 import type { ClerkHookConfig } from "@agentproto/clerk"
-export { isRetired, isExternalInboxOpen, resolveSuccessor, isAutomatedPromptSource } from "./session-retirement.js"
+export { isRetired, isExternalInboxOpen, resolveSuccessor, isAutomatedPromptSource } from "./automation/session-retirement.js"
 import {
   INDEX_TAIL_BYTES,
   indexEntryFromDescriptor,
@@ -480,7 +480,7 @@ import type { SessionCurrentPhase, SessionKind, SessionStatus } from "./session-
 export { SessionNotAliveError, SessionRetiredError, retiredErrorWire } from "./session-errors.js"
 export type { SessionCurrentPhase, SessionKind, SessionStatus } from "./session-errors.js"
 
-import { HANDOFF_PROMPT_SOURCE } from "./handoff-markers.js"
+import { HANDOFF_PROMPT_SOURCE } from "./orchestration/handoff-markers.js"
 import {
   BlockingPrompts,
   isControllerPrompt,

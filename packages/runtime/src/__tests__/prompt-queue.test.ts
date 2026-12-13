@@ -39,7 +39,7 @@ import {
 import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 /** `runAgentTurn` auto-wraps a raw string prompt into a single ACP text
  *  content block before handing it to `agentSession.send()`. */

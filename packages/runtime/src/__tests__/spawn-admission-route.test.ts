@@ -8,7 +8,7 @@ import { createSessionsRegistry } from "../sessions.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import {
   recordSpawnAdmission,
   resetSpawnAdmissionCounters,

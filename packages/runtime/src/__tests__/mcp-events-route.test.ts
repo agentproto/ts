@@ -7,7 +7,7 @@ import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.j
 import { createRuntimeEvents } from "../events.js"
 import { createEventsSurfaceServer } from "../mcp/events-surface.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 const SECRET = "s3cr3t-".repeat(6)
 const DAEMON_TOKEN = "daemon-bearer-token-not-the-events-secret"

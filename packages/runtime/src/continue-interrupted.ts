@@ -48,7 +48,7 @@
 import { existsSync } from "node:fs"
 import { canResume, isResumable, MAX_RESUME_ATTEMPTS, type SessionDescriptor, type SessionsRegistry } from "./sessions/contract.js"
 import { byLastActivityDesc } from "./eager-resume.js"
-import { isRetired } from "./session-retirement.js"
+import { isRetired } from "./automation/session-retirement.js"
 
 /** The prompt sent when the caller doesn't supply one. */
 export const DEFAULT_CONTINUE_PROMPT =

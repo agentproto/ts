@@ -33,7 +33,7 @@ import {
   resolveParentRelayGrant,
   sweepParentRelayGrants,
   type ParentRelayLiveness,
-} from "../parent-relay.js"
+} from "../orchestration/parent-relay.js"
 
 function fakeAgentSession(): AgentSessionLike {
   return {

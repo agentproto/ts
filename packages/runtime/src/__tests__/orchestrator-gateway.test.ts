@@ -21,7 +21,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { createMcpServer } from "@agentproto/mcp-server"
-import type { CompletionPolicySupervisor, PolicyRunState } from "../supervisor.js"
+import type { CompletionPolicySupervisor, PolicyRunState } from "../orchestration/supervisor.js"
 import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
 
 import {
@@ -32,7 +32,7 @@ import {
   createOrchestratorInjector,
   reapOrphanedDescendants,
   type OrchestratorScope,
-} from "../orchestrator-gateway.js"
+} from "../orchestration/orchestrator-gateway.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
@@ -40,7 +40,7 @@ import { resetStdioMountObservations, stdioMountReport } from "../permissions/st
 import { createEventRing } from "../event-ring.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 // Tools that MUST NEVER appear on the scoped surface (the danger set —
 // ADR §4.3). Used to assert absence rather than just checking the

@@ -13,7 +13,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
-import { registerTaskTools } from "../task-tools.js"
+import { registerTaskTools } from "../orchestration/task-tools.js"
 import type {
   TaskCaller,
   TaskCreateInput,
@@ -22,7 +22,7 @@ import type {
   TaskRecord,
   TaskUpdateInput,
   TaskWriteResult,
-} from "../task-ledger.js"
+} from "../orchestration/task-ledger.js"
 
 // ── Fixtures ──────────────────────────────────────────────────────────
 

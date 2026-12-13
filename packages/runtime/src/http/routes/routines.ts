@@ -13,7 +13,7 @@ export async function handleRoutinesListing(
   req: IncomingMessage,
   res: ServerResponse,
   path: string,
-  routineRegistrar: import("../../routine-registrar.js").RoutineRegistrar,
+  routineRegistrar: import("../../automation/routine-registrar.js").RoutineRegistrar,
 ): Promise<boolean> {
   if (path !== "/routines" || req.method !== "GET") return false
   res.writeHead(200, { "content-type": "application/json" })
@@ -38,7 +38,7 @@ export async function handleRoutineDefs(
   req: IncomingMessage,
   res: ServerResponse,
   path: string,
-  registrar: import("../../routine-registrar.js").RoutineRegistrar,
+  registrar: import("../../automation/routine-registrar.js").RoutineRegistrar,
 ): Promise<boolean> {
   const json = (status: number, body: unknown): void => {
     res.writeHead(status, { "content-type": "application/json" })

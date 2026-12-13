@@ -40,7 +40,7 @@ import {
   type SessionEvent,
   type SessionSpawnedEvent,
 } from "../session-event-bus.js"
-import { createScopeTokenRegistry } from "../orchestrator-gateway.js"
+import { createScopeTokenRegistry } from "../orchestration/orchestrator-gateway.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 
 function fakeAgentSession(): AgentSessionLike {

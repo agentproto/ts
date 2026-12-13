@@ -19,8 +19,8 @@ import type { AgentAdapterResolver } from "../http-server.js"
 import { createSeatHost } from "../conversations/conversation-seat-host.js"
 import { createConversationRunner, createFloorRule, defaultConversationStateDir, type ConversationRun, type ConversationRunner } from "../conversations/conversation-runner.js"
 import { registerConversationTools } from "../conversations/conversation-tools.js"
-import { createFileJournal, createJuryRunner } from "../jury-runner.js"
-import { createJurorHost } from "../jury-juror-host.js"
+import { createFileJournal, createJuryRunner } from "../orchestration/jury-runner.js"
+import { createJurorHost } from "../orchestration/jury-juror-host.js"
 import { parseJuriesFile } from "../config/jury-config.js"
 
 vi.setConfig({ testTimeout: 30_000 })

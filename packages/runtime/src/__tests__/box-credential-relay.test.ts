@@ -62,7 +62,7 @@ import { bootSandboxAgentSession, spawnAgentSession, type SpawnAgentSessionDeps 
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionsRegistry } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
-import { clearCredentialRelays, clearParentRelayGrants, revokeParentRelayGrantsForSession } from "../parent-relay.js"
+import { clearCredentialRelays, clearParentRelayGrants, revokeParentRelayGrantsForSession } from "../orchestration/parent-relay.js"
 import { requestRelayedCredential } from "../accounts/credential-relay.js"
 
 const DESCRIPTOR: AdapterAuthDescriptor = {

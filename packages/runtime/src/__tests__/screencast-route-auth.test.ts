@@ -18,7 +18,7 @@ import { createSessionsRegistry } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import { forgetLiveBrowserInstance, setLiveBrowserInstance } from "../browser/tools.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 const TOKEN = "screencast-test-token"
 const FRAME_BYTES = Buffer.from("fake-jpeg-frame")

@@ -18,7 +18,7 @@ call on whether/how to build it belongs to Jeremy.
   `packages/` tree for a reader of `.routines/*/ROUTINE.md` outside this
   package's own manifest parser and its tests turns up nothing.
 - The one LIVE scheduling primitive in the daemon is
-  `packages/runtime/src/cron-scheduler.ts`'s `CronScheduler` — persisted,
+  `packages/runtime/src/automation/cron-scheduler.ts`'s `CronScheduler` — persisted,
   ticks every 20s, fires a `CronAction`. Its `CronAction` union
   (`cron-scheduler.ts:50-72`) has exactly three kinds: `command` (spawn a
   shell command), `agent` (spawn a fresh agent session), `prompt-session`

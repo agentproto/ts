@@ -1,8 +1,8 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
 import type { SessionsRegistry } from "../../sessions/types.js"
-import { monitorPolicyWait } from "../../orchestration-tools.js"
-import { policyWatchesSession } from "../../supervisor.js"
-import type { CompletionPolicySupervisor, AttachPolicyInput } from "../../supervisor.js"
+import { monitorPolicyWait } from "../../orchestration/orchestration-tools.js"
+import { policyWatchesSession } from "../../orchestration/supervisor.js"
+import type { CompletionPolicySupervisor, AttachPolicyInput } from "../../orchestration/supervisor.js"
 import { clampInt } from "../../http-session-streams.js"
 import { readJsonBody } from "../../http-request-body.js"
 

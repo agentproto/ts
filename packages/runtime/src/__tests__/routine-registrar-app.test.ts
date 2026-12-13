@@ -13,8 +13,8 @@ import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
 import { createAppRegistry } from "../apps/registry.js"
 import { performInstall } from "../apps/tools.js"
-import type { CronScheduler, CronJob } from "../cron-scheduler.js"
-import { createRoutineRegistrar, routineTargetToToolCall, type AppRoutineSource } from "../routine-registrar.js"
+import type { CronScheduler, CronJob } from "../automation/cron-scheduler.js"
+import { createRoutineRegistrar, routineTargetToToolCall, type AppRoutineSource } from "../automation/routine-registrar.js"
 
 function makeFakeCronScheduler(): CronScheduler {
   const jobs = new Map<string, CronJob>()

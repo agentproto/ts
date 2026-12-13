@@ -15,11 +15,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
-import { registerOrchestrationTools } from "../orchestration-tools.js"
+import { registerOrchestrationTools } from "../orchestration/orchestration-tools.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createEventRing } from "../event-ring.js"
 import type { SessionsRegistry } from "../sessions.js"
-import type { WorkflowRunner } from "../workflow-runner.js"
+import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
 
 function parseToolJson(result: unknown): any {
   const content = (result as { content?: Array<{ type: string; text?: string }> }).content

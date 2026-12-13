@@ -25,7 +25,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
 import { SESSION_CACHE_MANIFEST } from "@agentproto/harness"
-import { runAdapterCacheRetentionPass } from "../adapter-config-retention.js"
+import { runAdapterCacheRetentionPass } from "../automation/adapter-config-retention.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { SessionDescriptor } from "../sessions.js"
 

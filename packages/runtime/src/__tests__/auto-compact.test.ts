@@ -31,7 +31,7 @@ import {
   hasWorkInProgress,
   type AutoCompactControllerDeps,
   type WorkInProgressSnapshot,
-} from "../auto-compact.js"
+} from "../automation/auto-compact.js"
 import {
   CONTEXT_CONTINUITY_DEFAULTS,
   computeContextContinuityStatus,

@@ -18,7 +18,7 @@ surface**, only ergonomic presets + a turn-aware wrapper.
 ### 1.1 The session tools (the substrate we wrap)
 
 Registered in `packages/runtime/src/session-tools.ts` (and orchestration extras
-in `packages/runtime/src/orchestration-tools.ts`), exposed as MCP tools on the
+in `packages/runtime/src/orchestration/orchestration-tools.ts`), exposed as MCP tools on the
 daemon's `/mcp` endpoint:
 
 | Tool | Purpose | Key params (verified) |
@@ -68,7 +68,7 @@ Adapters live in top-level `adapters/`. The `adapter` field of
 
 ### 1.3 Existing harness-like code
 
-- **`packages/runtime/src/supervisor.ts`** — `CompletionPolicySupervisor`: a
+- **`packages/runtime/src/orchestration/supervisor.ts`** — `CompletionPolicySupervisor`: a
   server-side state machine that watches `session:turn-end`, gates on a shell
   command or judge-agent, then acts (emit / git auto-commit), with fan-in across
   N sessions and DAG chaining. This is a **post-spawn workflow engine**, not a

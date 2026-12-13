@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { continueAgentSessionFresh, resetContinueFreshMemoForTests } from "../session-continue-fresh.js"
-import { performSessionHandoff } from "../session-handoff.js"
+import { performSessionHandoff } from "../orchestration/session-handoff.js"
 import { carryNativeMcp, parseCodexMcpServers } from "../handoff/native-mcp.js"
 import {
   SPAWN_REQUEST_META_KEY,

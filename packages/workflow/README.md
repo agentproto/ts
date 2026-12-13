@@ -101,7 +101,7 @@ to import, only a single `generateText`+`tools` call — the only sensible
 ### B. Agentflow (`workflow_start`) → WORKFLOW.md agent-step unification
 
 **What already exists.** `workflow_start`'s per-step schema
-(`workflowStepSchema`, `packages/runtime/src/orchestration-tools.ts:747`) —
+(`workflowStepSchema`, `packages/runtime/src/orchestration/orchestration-tools.ts:747`) —
 `label`/`adapter`/`prompt`/`sessionRef`/`cacheable`/`sandbox`/`policy` — is a
 near-exact structural subset of AIP-15's `AgentStep`
 (`packages/workflow-runtime/src/types.ts`): `label`→`id`, everything else is

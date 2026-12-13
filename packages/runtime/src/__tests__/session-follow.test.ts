@@ -6,14 +6,14 @@ import { join } from "node:path"
 import { createSessionsRegistry, SessionNotAliveError, type AgentSessionLike, type SessionDescriptor } from "../sessions.js"
 import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
 import type { SessionMessage } from "../session-message.js"
-import { createSessionFollowStore, type SessionFollowInput } from "../session-follow-store.js"
+import { createSessionFollowStore, type SessionFollowInput } from "../orchestration/session-follow-store.js"
 import {
   excerptOf,
   followCoversSession,
   FOLLOW_EXCERPT_MAX,
   wireSessionFollow,
   type SessionFollowHandle,
-} from "../session-follow.js"
+} from "../orchestration/session-follow.js"
 
 const NOW = "2026-10-05T00:00:00.000Z"
 

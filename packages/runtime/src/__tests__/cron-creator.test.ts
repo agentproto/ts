@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { cronCreatorOf, isCronCreator } from "../cron-creator.js"
+import { cronCreatorOf, isCronCreator } from "../automation/cron-creator.js"
 import type { SessionDescriptor, SessionsRegistry } from "../sessions.js"
 
 /** A registry that only answers `get`, with just the fields the creator reads. */

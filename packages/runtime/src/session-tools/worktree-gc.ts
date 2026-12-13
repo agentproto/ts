@@ -9,7 +9,7 @@ import { DEFAULT_SANDBOX_GC_PROVIDER_SLUGS, makeSandboxCredsStore, makeSandboxRe
 import { resolveWorktreeQueryRoot, sessionWorktreeScope, type WorktreeStatusView } from "../git/status.js"
 import { livingSessionCwds, parseExpectedPlan } from "../git/gc.js"
 import { worktreeGcJobs, worktreeGcBackgroundView } from "../git/gc-jobs.js"
-import { timedOutWaiting } from "../background-jobs.js"
+import { timedOutWaiting } from "../automation/background-jobs.js"
 import { BRANCH_GC_PAGE_MAX, branchGcReply, decodeBranchGcCursor, withBranchGcApplySummary, type BranchGcReplyInput, type BranchGcResultSliceInput, type BranchGcRunInput } from "../git/branch-gc.js"
 import { withSandboxCheckpointGcApplySummary, type SandboxCheckpointGcRunInput } from "../sandbox/checkpoint-gc.js"
 import { sessionRefSchema } from "../session-ref.js"

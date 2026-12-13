@@ -11,7 +11,7 @@ import {
 } from "../sessions.js"
 import { runEagerResumePass } from "../eager-resume.js"
 import { createSessionEventBus } from "../session-event-bus.js"
-import { createCompletionPolicySupervisor } from "../supervisor.js"
+import { createCompletionPolicySupervisor } from "../orchestration/supervisor.js"
 import { cloudMetaOf, encodeCloudSessionMeta } from "@agentproto/cloud-agent"
 
 /**

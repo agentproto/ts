@@ -25,7 +25,7 @@ import {
 } from "../sessions.js"
 import { registerSessionTools } from "../session-tools.js"
 import { CONTEXT_CONTINUITY_DEFAULTS, type ResolvedContextContinuityPolicy } from "../context-continuity.js"
-import { HANDOFF_PROMPT_OPENER } from "../handoff-markers.js"
+import { HANDOFF_PROMPT_OPENER } from "../orchestration/handoff-markers.js"
 import { sessionTranscriptDir } from "../transcripts/transcript-writer.js"
 import type { ContextCheckpoint } from "../context-checkpoint.js"
 

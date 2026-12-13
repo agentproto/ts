@@ -87,7 +87,7 @@ import { APP_SERVICE_PUBLIC_URL_ENV, isExposedService, type AppServiceExposer, t
 import type { SessionsRegistry } from "../sessions/types.js"
 import { APP_CALLER_SESSION_ENV, APP_DATA_DIR_ENV } from "../sessions/contract.js"
 import type { AgentAdapterResolver } from "../http-adapter-types.js"
-import type { WorkflowRunner } from "../workflow-runner.js"
+import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
 import { createAppRegistry, type AppRegistry, type AppSource, type InstalledApp, type InstalledAppRef } from "./registry.js"
 import { appDataPlanDir, configuredAppDataDir } from "./data-plan.js"
 import { checkDataLocation } from "./data-location.js"
@@ -117,7 +117,7 @@ import { appDataDir } from "./data.js"
 import { appDataPlaneDir, assertAppDataAvailable, auditAppDataAvailability } from "./data.js"
 import { AppDataAvailabilityError } from "./data-markers.js"
 import { reconcileAppRunStatus } from "./run-liveness.js"
-import { compactWorkflowRunStatus } from "../orchestration-tools.js"
+import { compactWorkflowRunStatus } from "../orchestration/orchestration-tools.js"
 import { appStateLedgerExists, appStateSnapshot } from "./state.js"
 import {
   loadAppCatalogFile,

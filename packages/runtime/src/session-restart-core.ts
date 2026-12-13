@@ -56,7 +56,7 @@ import { memoryStoreAt as defaultMemoryStoreAt, shouldDisableNativeMemory } from
 import { boundaryFromMeta, boundaryMeta, boundaryRestartOptions } from "./apps/boundary.js"
 import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, carrySessionPin, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, SessionRetiredError, type AgentSessionLike, type SessionDescriptor, type SessionsRegistry, type SessionAuthEcho, type SessionAccessProfileEcho } from "./sessions/contract.js"
 import { liveRestart, reserveRestart, tryRestartInPlace } from "./sessions/restart-in-place.js"
-import { isRetired } from "./session-retirement.js"
+import { isRetired } from "./automation/session-retirement.js"
 import {
   CloudSpawnError,
   CLOUD_SESSION_META_FILE_ENV,
@@ -107,7 +107,7 @@ import { sessionTokenModeOf } from "./config/identity-defaults.js"
 import { preCompactCommandFor } from "./config/native-hooks-defaults.js"
 import { permissionAllowFor } from "./permissions/permission-grants.js"
 import { revokeSessionTokens } from "./session-credentials.js"
-import { mintRemoteParentForBox, revokeParentRelayGrant } from "./parent-relay.js"
+import { mintRemoteParentForBox, revokeParentRelayGrant } from "./orchestration/parent-relay.js"
 import { getSandboxSpawnAuth, moveSandboxSpawnAuth } from "./sandbox/spawn-auth.js"
 import { sandboxConfigForReattach } from "./sandbox/session-holder.js"
 import { recordSandboxBoot, recordSessionDetach } from "./sandbox/ledger.js"
@@ -192,9 +192,9 @@ import {
 } from "./sandbox/app-serve.js"
 import type { SandboxProviderResolver } from "./sandbox/adapters.js"
 import type { AcpMcpServer } from "@agentproto/acp"
-import { handoverLineage, isLiveSession } from "./lineage-handover.js"
+import { handoverLineage, isLiveSession } from "./orchestration/lineage-handover.js"
 import { withCommandGuardEnv } from "./command-guard-shim.js"
-import { redactOrchestratorScopeRef } from "./orchestrator-scope-ref.js"
+import { redactOrchestratorScopeRef } from "./orchestration/orchestrator-scope-ref.js"
 
 /**
  * Axis overrides a restart-with-override applies (SPEC §4.3, build step 6).

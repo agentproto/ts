@@ -18,7 +18,7 @@
  */
 
 import { DAEMON_TOOL_NAMES } from "./daemon-tool-names.generated.js"
-import { DEFAULT_ORCHESTRATOR_TOOLS } from "../orchestrator-gateway.js"
+import { DEFAULT_ORCHESTRATOR_TOOLS } from "../orchestration/orchestrator-gateway.js"
 export { ANTIGRAVITY_HARNESS_SLUG, antigravitySurfaceProfile } from "../antigravity-surface.js"
 
 export const TOOL_PROFILE_NAMES = [

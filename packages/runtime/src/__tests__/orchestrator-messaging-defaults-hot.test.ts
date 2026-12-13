@@ -31,7 +31,7 @@ import {
   createOrchestratorMcpServerFactory,
   createScopeTokenRegistry,
   type OrchestratorScope,
-} from "../orchestrator-gateway.js"
+} from "../orchestration/orchestrator-gateway.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createEventRing } from "../event-ring.js"

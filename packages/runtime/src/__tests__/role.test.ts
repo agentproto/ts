@@ -21,7 +21,7 @@ import {
   DEFAULT_NESTED_AGENT,
   unknownDefaultAgents,
   type RoleProfile,
-} from "../role.js"
+} from "../orchestration/role.js"
 
 const PLANNER_ROLE: RoleProfile = {
   name: "planner",

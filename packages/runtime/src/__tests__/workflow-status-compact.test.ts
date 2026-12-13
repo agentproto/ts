@@ -5,9 +5,9 @@
  * a ~150k-char `branchGcApply` in the run output.
  */
 import { describe, expect, it } from "vitest"
-import { compactWorkflowRunStatus, COMPACT_OUTPUT_VALUE_MAX_CHARS } from "../orchestration-tools.js"
+import { compactWorkflowRunStatus, COMPACT_OUTPUT_VALUE_MAX_CHARS } from "../orchestration/orchestration-tools.js"
 import type { RoutineStepState } from "@agentproto/run"
-import type { WorkflowRun } from "../workflow-runner.js"
+import type { WorkflowRun } from "../orchestration/workflow-runner.js"
 
 const ITEM_STEPS = ["reviewWorktreeAdd", "reviewOne", "verdictCheck", "nudge", "reviewSettled", "reviewWorktreeRemove"]
 const CIRCUIT = `circuit-open: ${"agent step spawn refused (app_boundary_cwd_outside): … ".repeat(14)}`

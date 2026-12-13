@@ -5,7 +5,7 @@
  * (`packages/runtime/src/http-server.ts`) — the same
  * `CompletionPolicySupervisor` the MCP `policy_attach` / `policy_status` /
  * `policy_cancel` / `policy_ack` / `policy_list` tools drive
- * (`packages/runtime/src/orchestration-tools.ts`). Zero daemon change: this
+ * (`packages/runtime/src/orchestration/orchestration-tools.ts`). Zero daemon change: this
  * file adds no route, no schema, no behaviour the engine didn't already have.
  *
  * Why this exists: the completion-policy engine (shell/judge gates, commit +

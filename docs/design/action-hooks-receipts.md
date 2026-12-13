@@ -164,13 +164,13 @@ and restart resume by exact bytes at
 ### Idle reaper
 
 The sweep entry point is
-`packages/runtime/src/idle-reaper.ts:198` `export function runIdleReapPass(opts: {`.
+`packages/runtime/src/automation/idle-reaper.ts:198` `export function runIdleReapPass(opts: {`.
 Eligibility requires a running row:
-`packages/runtime/src/idle-reaper.ts:161` `  if (desc.status !== "running") return false`
+`packages/runtime/src/automation/idle-reaper.ts:161` `  if (desc.status !== "running") return false`
 and excludes `keepAlive`:
-`packages/runtime/src/idle-reaper.ts:166` `  if (desc.keepAlive === true) return false`.
+`packages/runtime/src/automation/idle-reaper.ts:166` `  if (desc.keepAlive === true) return false`.
 The mutation is `registry.reapIdle`:
-`packages/runtime/src/idle-reaper.ts:246` `    if (registry.reapIdle(d.id, idle)) {`.
+`packages/runtime/src/automation/idle-reaper.ts:246` `    if (registry.reapIdle(d.id, idle)) {`.
 That primitive refuses anything not running agent-cli:
 `packages/runtime/src/sessions.ts:13536` `      if (rt.desc.kind !== "agent-cli" || rt.desc.status !== "running") {`.
 The descriptor mutation is persisted:
@@ -324,14 +324,14 @@ The once-only latch is
 ### Policy state
 
 Completion policies persist to `~/.agentproto/policies.json`:
-`packages/runtime/src/supervisor.ts:655` `export const POLICIES_FILE_PATH = (): string =>`
-and `packages/runtime/src/supervisor.ts:656` `  resolve(homedir(), ".agentproto", "policies.json")`.
+`packages/runtime/src/orchestration/supervisor.ts:655` `export const POLICIES_FILE_PATH = (): string =>`
+and `packages/runtime/src/orchestration/supervisor.ts:656` `  resolve(homedir(), ".agentproto", "policies.json")`.
 The persisted envelope carries each input and state:
-`packages/runtime/src/supervisor.ts:532` `interface PolicySnapshot {`.
+`packages/runtime/src/orchestration/supervisor.ts:532` `interface PolicySnapshot {`.
 Judge verdicts are persisted on the run state:
-`packages/runtime/src/supervisor.ts:417` `  verdict?: JudgeVerdict`.
+`packages/runtime/src/orchestration/supervisor.ts:417` `  verdict?: JudgeVerdict`.
 Boot re-arms active policies and keeps terminal states:
-`packages/runtime/src/supervisor.ts:71` ` * re-armed to "watching" and re-subscribed to the bus. Terminal states (done/`.
+`packages/runtime/src/orchestration/supervisor.ts:71` ` * re-armed to "watching" and re-subscribed to the bus. Terminal states (done/`.
 
 ### Sentinel state
 

@@ -21,7 +21,7 @@ import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { resolveApprovalOrigin } from "../approvals/origin.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 let home: string
 let engine: ApprovalsEngine

@@ -23,7 +23,7 @@ import { createSessionEventBus } from "../session-event-bus.js"
 import { SessionsRegistryAgentHost } from "../sessions-registry-agent-host.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import { isAutomatedPromptSource } from "../session-retirement.js"
+import { isAutomatedPromptSource } from "../automation/session-retirement.js"
 
 function makeFakeRegistry(sessionId: string): {
   registry: SessionsRegistry

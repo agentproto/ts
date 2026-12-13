@@ -40,7 +40,7 @@ import {
   type ParticipantReply,
 } from "@agentproto/conversation"
 import type { SeatHost } from "./conversation-seat-host.js"
-import { createFileJournal } from "../jury-runner.js"
+import { createFileJournal } from "../orchestration/jury-runner.js"
 
 export const defaultConversationStateDir = (): string =>
   join(agentprotoHome(), "conversations")

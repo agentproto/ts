@@ -23,7 +23,7 @@ vi.mock("../session-continue-fresh.js", async importOriginal => {
 import {
   createOrchestratorMcpServerFactory,
   type OrchestratorScope,
-} from "../orchestrator-gateway.js"
+} from "../orchestration/orchestrator-gateway.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createEventRing } from "../event-ring.js"

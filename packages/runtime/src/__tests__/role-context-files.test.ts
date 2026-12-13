@@ -7,9 +7,9 @@
 
 import { describe, it, expect } from "vitest"
 import { readFileSync } from "node:fs"
-import { parseRolePack } from "../role-pack.js"
-import { composeContextFiles, expandContextPath } from "../role-context-files.js"
-import type { RoleProfile } from "../role.js"
+import { parseRolePack } from "../orchestration/role-pack.js"
+import { composeContextFiles, expandContextPath } from "../orchestration/role-context-files.js"
+import type { RoleProfile } from "../orchestration/role.js"
 
 function md(fields: Record<string, string>, body = "Tu cherches large."): string {
   const fm = Object.entries(fields)

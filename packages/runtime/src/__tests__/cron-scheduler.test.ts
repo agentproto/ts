@@ -20,7 +20,7 @@ import {
   type CronJob,
   type CronTurnObservation,
   type CronTurnObserver,
-} from "../cron-scheduler.js"
+} from "../automation/cron-scheduler.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
 

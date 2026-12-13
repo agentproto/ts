@@ -4,7 +4,7 @@ Moved out of `AGENTS.md` (the definition of done). Nothing here is a rule; it is
 
 These are already possible through the supervisor's completion-policy engine
 (`policy_attach` MCP verb / `POST /policies` REST route,
-`packages/runtime/src/orchestration-tools.ts#policy_attach`,
+`packages/runtime/src/orchestration/orchestration-tools.ts#policy_attach`,
 `packages/runtime/src/http-server.ts#/policies/:id/wait`) — they just aren't written
 down anywhere else. These use today's verb names (`policy_*`, `policy_attach`,
 `policy_status`, `policy_ack`, `policy_cancel`, `policy_list`) — that's the
@@ -17,7 +17,7 @@ real surface, not a placeholder for something else.
   `gh` must be in the workspace's `.agentproto/allowed-commands.json` for
   this to run (`packages/runtime/src/command-tools.ts#allowed-commands.json`). Each attempt
   defaults to a 60s timeout (`gate.timeoutMs`,
-  `packages/runtime/src/supervisor.ts#ShellGateSpec`) — for a CI watch, raise
+  `packages/runtime/src/orchestration/supervisor.ts#ShellGateSpec`) — for a CI watch, raise
   `timeoutMs` and lean on `onFail` retries as a poor-man's poll rather than
   expecting one attempt to cover a full run.
 
@@ -51,7 +51,7 @@ real surface, not a placeholder for something else.
   (`supervisor.ts` `AttachPolicyInput.next`, DAG chaining WP6); `sessionIds`
   makes a gate fan-in and run once only after every listed session finishes
   its turn; a gate can be a judge agent instead of a shell command
-  (`JudgeGateSpec`, `packages/runtime/src/supervisor.ts#JudgeGateSpec`); and
+  (`JudgeGateSpec`, `packages/runtime/src/orchestration/supervisor.ts#JudgeGateSpec`); and
   `GET /policies/:id/wait` (`packages/runtime/src/http-server.ts#/policies/:id/wait`) is a blocking
   long-poll if you'd rather not spin a gate loop yourself.
 

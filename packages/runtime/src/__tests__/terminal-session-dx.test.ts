@@ -23,7 +23,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { PtyFactory, PtyProcess, SessionsRegistry } from "../sessions.js"
-import type { OrchestratorScope } from "../orchestrator-gateway.js"
+import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
 
 // These tests exercise parent attribution, not the terminal gate — opt the
 // harness workspace out explicitly rather than weakening the default.

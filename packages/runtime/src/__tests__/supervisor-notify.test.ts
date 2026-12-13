@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
-import { wireSupervisorNotify } from "../supervisor-notify.js"
+import { wireSupervisorNotify } from "../orchestration/supervisor-notify.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 
 /**

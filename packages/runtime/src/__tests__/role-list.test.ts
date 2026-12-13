@@ -13,7 +13,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerAgentTools } from "../agent-tools.js"
 import { createSessionsRegistry } from "../sessions.js"
-import type { RoleProfile } from "../role.js"
+import type { RoleProfile } from "../orchestration/role.js"
 
 async function harness(loadRoleRegistry?: () => Promise<Record<string, RoleProfile>>) {
   const registry = createSessionsRegistry({ persist: false })

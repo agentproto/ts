@@ -37,7 +37,7 @@ import { agentprotoHome } from "../agentproto-home.js"
 import { exec } from "node:child_process"
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { parseDuration } from "../heartbeat.js"
+import { parseDuration } from "../automation/heartbeat.js"
 import {
   appDataPlanRoot,
   configuredAppDataDirs,

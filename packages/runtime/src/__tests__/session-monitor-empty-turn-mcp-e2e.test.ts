@@ -13,7 +13,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
-import { registerOrchestrationTools } from "../orchestration-tools.js"
+import { registerOrchestrationTools } from "../orchestration/orchestration-tools.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createEventRing } from "../event-ring.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"

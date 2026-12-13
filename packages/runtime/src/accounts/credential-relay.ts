@@ -44,7 +44,7 @@ import {
   resolveParentRelayGrant,
   slideParentRelayGrant,
   type CredentialRelay,
-} from "../parent-relay.js"
+} from "../orchestration/parent-relay.js"
 
 /** The host's credential-relay route. */
 export const CREDENTIAL_RELAY_PATH = "/relay/credentials"

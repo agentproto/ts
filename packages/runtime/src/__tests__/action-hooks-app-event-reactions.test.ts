@@ -9,8 +9,8 @@ import { join } from "node:path"
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 
-import { createRoutineRegistrar } from "../routine-registrar.js"
-import type { CronScheduler } from "../cron-scheduler.js"
+import { createRoutineRegistrar } from "../automation/routine-registrar.js"
+import type { CronScheduler } from "../automation/cron-scheduler.js"
 import { createAppEventRouter } from "../apps/events.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import {

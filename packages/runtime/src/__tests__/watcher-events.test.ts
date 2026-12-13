@@ -10,7 +10,7 @@
 
 import { describe, it, expect, vi } from "vitest"
 
-import { monitorSessionWait } from "../orchestration-tools.js"
+import { monitorSessionWait } from "../orchestration/orchestration-tools.js"
 import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
 import { createEventRing } from "../event-ring.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"

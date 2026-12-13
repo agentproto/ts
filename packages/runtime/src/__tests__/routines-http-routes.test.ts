@@ -13,8 +13,8 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
-import type { HeartbeatRunner } from "../heartbeat.js"
-import type { RoutineRegistrar } from "../routine-registrar.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
+import type { RoutineRegistrar } from "../automation/routine-registrar.js"
 
 function makeMockRegistrar(definitions: unknown[] = [], overrides: Partial<RoutineRegistrar> = {}): RoutineRegistrar {
   return {

@@ -10,7 +10,7 @@
  */
 
 import type { AcpMcpServer } from "@agentproto/acp"
-import { redactOrchestratorScopeRef } from "./orchestrator-scope-ref.js"
+import { redactOrchestratorScopeRef } from "./orchestration/orchestrator-scope-ref.js"
 import type { SessionDescriptor } from "./sessions/types.js"
 
 /** Stand-in for a redacted mount `env` / `headers` value. */

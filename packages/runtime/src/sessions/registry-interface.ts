@@ -7,7 +7,7 @@
 import type {
   AdapterCacheRetentionOptions,
   AdapterCacheRetentionResult,
-} from "../adapter-config-retention.js"
+} from "../automation/adapter-config-retention.js"
 import type {
   AddSessionArtifactInput,
   ArtifactRecord,
@@ -65,12 +65,12 @@ import type { MessageFilter, SessionMessage } from "../session-message.js"
 import type { Posture } from "../config/session-config.js"
 import type { PrFooterState } from "../git/provenance-stamp.js"
 import type { SandboxDeliveryRecord, SandboxDeliveryTarget } from "../sandbox/delivery.js"
-import type { SessionBackgroundTask } from "../background-task-wake.js"
+import type { SessionBackgroundTask } from "../automation/background-task-wake.js"
 import type { SessionConfigChangedEvent } from "../session-event-bus.js"
 import type { SessionDescriptor } from "../session-descriptor.js"
 import type { SessionEndReason } from "../session-end-reason.js"
 import type { SessionPlacement } from "../placement-ladder.js"
-import type { SessionRetentionOptions, SessionRetentionResult } from "../session-retention.js"
+import type { SessionRetentionOptions, SessionRetentionResult } from "../automation/session-retention.js"
 import type { SessionSummary } from "../session-summary.js"
 import type { ToolCallRecord } from "../tools/tool-call-record.js"
 import type { WorktreeProvisionProgress } from "../git/isolation.js"

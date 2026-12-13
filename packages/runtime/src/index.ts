@@ -17,7 +17,7 @@
 
 import { agentprotoHome } from "./agentproto-home.js"
 import { withCommandGuardEnv } from "./command-guard-shim.js"
-import { createLivenessTickGuard } from "./liveness-tick-guard.js"
+import { createLivenessTickGuard } from "./automation/liveness-tick-guard.js"
 import { heapLogIntervalFromEnv, startHeapMonitor, writeHeapSnapshotGuarded } from "./heap-diagnostics.js"
 import { eventsIndexCacheSize } from "./transcripts/events-jsonl-reader.js"
 import { sweepSessionBrowser } from "./browser/mount.js"
@@ -140,7 +140,7 @@ import type {
   BranchGcRestorer,
 } from "./git/branch-gc.js"
 import type { SandboxCheckpointGcRunner } from "./sandbox/checkpoint-gc.js"
-import { startHeartbeat, type BuildHeartbeatAgent } from "./heartbeat.js"
+import { startHeartbeat, type BuildHeartbeatAgent } from "./automation/heartbeat.js"
 import {
   startHttpServer,
   type AuthOptions,
@@ -153,8 +153,8 @@ import {
 import { createSessionsRegistry } from "./sessions.js"
 import { canResume, SANDBOX_GONE_DEFAULT_RESTART_POLICY, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, APP_AGENT_META_KEY, SessionRetiredError, type SessionsRegistry, type SessionDescriptor, type PtyFactory } from "./sessions/contract.js"
 import { resolveTerminalQueryOptions } from "./terminal-query-responder.js"
-import { isRetired, resolveSuccessor } from "./session-retirement.js"
-import { sweepWiringLifecycle, wireRetirementCleanup } from "./retirement-cleanup.js"
+import { isRetired, resolveSuccessor } from "./automation/session-retirement.js"
+import { sweepWiringLifecycle, wireRetirementCleanup } from "./automation/retirement-cleanup.js"
 import {
   attachSessionCredentialStore,
   revokeSessionTokens,
@@ -183,7 +183,7 @@ import {
   DEFAULT_SANDBOX_IDLE_REAP_AFTER_MS,
   runIdleReapPass,
   type IdleReapSummary,
-} from "./idle-reaper.js"
+} from "./automation/idle-reaper.js"
 import {
   DEFAULT_SANDBOX_GC_INTERVAL_MS,
   parsePausedBoxMaxAge,
@@ -191,9 +191,9 @@ import {
   startSandboxGcTimer,
   type SandboxGcSessionLineage,
 } from "./sandbox/gc.js"
-import { runCrashDetectPass } from "./crash-reaper.js"
-import { runStallWatchdogPass } from "./stall-watchdog.js"
-import { createRestartScheduler, runRestartSweepPass } from "./restart-scheduler.js"
+import { runCrashDetectPass } from "./automation/crash-reaper.js"
+import { runStallWatchdogPass } from "./automation/stall-watchdog.js"
+import { createRestartScheduler, runRestartSweepPass } from "./automation/restart-scheduler.js"
 import { isSandboxBoxGone } from "./sandbox/gone.js"
 import {
   createTurnRetryController,
@@ -236,7 +236,7 @@ import { backfillSessionIndexesAsync } from "./session-index.js"
 import {
   DEFAULT_SESSION_RETENTION_BOOT_DELAY_MS,
   DEFAULT_SESSION_RETENTION_INTERVAL_MS,
-} from "./session-retention.js"
+} from "./automation/session-retention.js"
 import {
   cloudRelayEnv,
   resolveResumeAuth,
@@ -265,15 +265,15 @@ import {
   cancelSentinelWatch,
 } from "@agentproto/sentinel"
 import { registerGithubDeliveryModule } from "@agentproto/delivery-github"
-import { createSessionFollowStore } from "./session-follow-store.js"
-import { wireSessionFollow } from "./session-follow.js"
+import { createSessionFollowStore } from "./orchestration/session-follow-store.js"
+import { wireSessionFollow } from "./orchestration/session-follow.js"
 import {
   defaultFollowTriageConfig,
   resolveFollowTriageConfig,
   type FollowTriageInput,
   type TriageEvent,
-} from "./follow-triage.js"
-import { registerSessionFollowTools } from "./session-follow-tools.js"
+} from "./orchestration/follow-triage.js"
+import { registerSessionFollowTools } from "./orchestration/session-follow-tools.js"
 import {
   eventsList,
   eventsPoll,
@@ -303,7 +303,7 @@ import { McpClientPool } from "./mcp/client-pool.js"
 import { McpAppsHostService } from "./mcp/apps-host.js"
 import { resolveMcpServer } from "./mcp/app-resolve.js"
 import { registerMcpAppHostTools } from "./mcp/app-host-tools.js"
-import { registerOrchestrationTools } from "./orchestration-tools.js"
+import { registerOrchestrationTools } from "./orchestration/orchestration-tools.js"
 import {
   buildAppServiceEnsurer,
   createAppDataAvailabilitySweep,
@@ -353,15 +353,15 @@ import { buildWaitingOnIndex, type WaitingOnSources } from "./session-waiting-on
 import { cronScheduleSources, sentinelWatchSources } from "./session-waiting-on-sources.js"
 import { createSubsessionMinter, wireSubsessionLifecycle } from "./subsession-minter.js"
 import { createPermissionTelegramBridge, DEFAULT_BRIDGED_TOOLS } from "@agentproto/reach-telegram"
-import { createWorkflowRunner } from "./workflow-runner.js"
+import { createWorkflowRunner } from "./orchestration/workflow-runner.js"
 import { createReviewRunner } from "./review/runner.js"
 import { createReviewLedger } from "./review/ledger.js"
 import { createDaemonReviewerHost } from "./review/reviewer-host.js"
 import { registerReviewTools, reviewLedgerView } from "./review/tools.js"
-import { createJurorHost } from "./jury-juror-host.js"
-import { createJuryRunner, defaultJuryStateDir } from "./jury-runner.js"
+import { createJurorHost } from "./orchestration/jury-juror-host.js"
+import { createJuryRunner, defaultJuryStateDir } from "./orchestration/jury-runner.js"
 import { loadJuriesFile, DEFAULT_MAX_CONCURRENT_PER_PROFILE } from "./config/jury-config.js"
-import { registerJuryTools } from "./jury-tools.js"
+import { registerJuryTools } from "./orchestration/jury-tools.js"
 import { createSeatHost } from "./conversations/conversation-seat-host.js"
 import { createConversationRunner, defaultConversationStateDir } from "./conversations/conversation-runner.js"
 import { registerConversationTools } from "./conversations/conversation-tools.js"
@@ -386,12 +386,12 @@ import { createSessionScreencastReader } from "./browser/session-screencast.js"
 import { withToolDenyGate } from "./tools/tool-deny-gate.js"
 import { boundaryFromMeta, boundaryRestartOptions } from "./apps/boundary.js"
 import { createAppReadGrantResolver } from "./apps/read-grants.js"
-import { createCompletionPolicySupervisor } from "./supervisor.js"
+import { createCompletionPolicySupervisor } from "./orchestration/supervisor.js"
 import { createPrProvenanceReconciler, type OpenPrResolver } from "./git/provenance-reconciler.js"
 import { loadFooterSkipRepos } from "./git/provenance-skip.js"
-import { createActivityProjector, type PrResolution, type PrStateResolver } from "./activities.js"
+import { createActivityProjector, type PrResolution, type PrStateResolver } from "./orchestration/activities.js"
 import { createTaskWake } from "./tasks/idle-wake.js"
-import { createTaskLedger } from "./task-ledger.js"
+import { createTaskLedger } from "./orchestration/task-ledger.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "./approvals/engine.js"
 import { resolveApprovalOrigin } from "./approvals/origin.js"
 import type { ApprovalSurfaceRegistration } from "./approvals/registry.js"
@@ -418,7 +418,7 @@ import {
 import { agentIdentityOf } from "./agent-identity.js"
 import { registerApprovalTools } from "./approvals/tools.js"
 import { buildApprovalCardsServer } from "./approvals/card-surface.js"
-import { wireSupervisorNotify } from "./supervisor-notify.js"
+import { wireSupervisorNotify } from "./orchestration/supervisor-notify.js"
 import { wireApprovalWake } from "./approvals/wake.js"
 import {
   createAgentWakeHost,
@@ -436,13 +436,13 @@ import {
 import { createHostTestChannel, createWaitChannelAnswerer, waitAnswerJudges } from "./followups/host-wiring.js"
 import { normalizeTrustedSenders } from "./desktop-trusted-senders.js"
 import { createInboundWatcher } from "./inbound-watcher.js"
-import { createCronScheduler, DEFAULT_OBSERVE_TIMEOUT_MS } from "./cron-scheduler.js"
-import { cronJobIdFromLabel, resolveCronRunOk } from "./cron-run-triage.js"
-import { createSessionTurnObserver } from "./cron-turn-observer.js"
+import { createCronScheduler, DEFAULT_OBSERVE_TIMEOUT_MS } from "./automation/cron-scheduler.js"
+import { cronJobIdFromLabel, resolveCronRunOk } from "./automation/cron-run-triage.js"
+import { createSessionTurnObserver } from "./automation/cron-turn-observer.js"
 import { getAuthProfile } from "@agentproto/auth"
 import { AnthropicRemainingQuotaReader } from "./accounts/remaining-quota.js"
 import { toQuotaReadableProfile } from "./accounts/usage-rollup-service.js"
-import { createRoutineRegistrar } from "./routine-registrar.js"
+import { createRoutineRegistrar } from "./automation/routine-registrar.js"
 import { alertRoutineReconcileMissing, createDaemonRoutineRegistrar } from "./routines/reconcile-supervisor.js"
 import { createClerkTurnEndController } from "@agentproto/clerk"
 import { createNativeMemoryCapture } from "./memory/capture.js"
@@ -499,7 +499,7 @@ import {
   adoptLegacyOrchestratorScopes,
   pruneOrchestratorScopesOnBoot,
   type OrchestratorScope,
-} from "./orchestrator-gateway.js"
+} from "./orchestration/orchestrator-gateway.js"
 
 export type {
   AgentAdapterResolver,
@@ -610,7 +610,7 @@ export { createPrProvenanceReconciler } from "./git/provenance-reconciler.js"
 export type { OpenPrResolver } from "./git/provenance-reconciler.js"
 export { openPrForSession } from "./git/open.js"
 export type { OpenPrForSessionInput, OpenPrForSessionOutcome } from "./git/open.js"
-export { createActivityProjector } from "./activities.js"
+export { createActivityProjector } from "./orchestration/activities.js"
 export type {
   ActivityProjector,
   ActivityProjectorRegistry,
@@ -619,7 +619,7 @@ export type {
   ActivityWorkflowLister,
   PrStateResolver,
   PrResolution,
-} from "./activities.js"
+} from "./orchestration/activities.js"
 // The app-UI injection pipeline (bridge + display-mode toggle +
 // runner-select), exported so a host (or a local harness that stands in for
 // one) can serve an app UI through the exact same path the daemon does
@@ -662,7 +662,7 @@ export {
   filterActivities,
   activityCounts,
   isTerminalActivityState,
-} from "./activity-projection.js"
+} from "./orchestration/activity-projection.js"
 export type {
   ActivityRecord,
   ActivityState,
@@ -671,7 +671,7 @@ export type {
   ActivityWaitingOn,
   ActivityListFilter,
   PrResolvedState,
-} from "./activity-projection.js"
+} from "./orchestration/activity-projection.js"
 export {
   createReviewRunner,
   createReviewLaneExecutor,
@@ -728,10 +728,10 @@ export type { GhRunner, PrLookupErrorCode } from "./review/pr.js"
 export { createDaemonReviewerHost, resolveReviewerPreset } from "./review/reviewer-host.js"
 export type { DaemonReviewerHostDeps } from "./review/reviewer-host.js"
 export { registerReviewTools } from "./review/tools.js"
-export { registerJuryTools, juryRunView } from "./jury-tools.js"
-export { createJuryRunner, createFileJournal, defaultJuryStateDir } from "./jury-runner.js"
-export type { JuryRun, JuryRunner, JuryRunnerDeps, JuryRunStatus, StartJuryInput } from "./jury-runner.js"
-export { createJurorHost, jurorOpenRouterViolation, KeyedSemaphore } from "./jury-juror-host.js"
+export { registerJuryTools, juryRunView } from "./orchestration/jury-tools.js"
+export { createJuryRunner, createFileJournal, defaultJuryStateDir } from "./orchestration/jury-runner.js"
+export type { JuryRun, JuryRunner, JuryRunnerDeps, JuryRunStatus, StartJuryInput } from "./orchestration/jury-runner.js"
+export { createJurorHost, jurorOpenRouterViolation, KeyedSemaphore } from "./orchestration/jury-juror-host.js"
 export { createSeatHost, seatOpenRouterViolation, isClaudeSeat, writeSeatPackage } from "./conversations/conversation-seat-host.js"
 export type { SeatHost, SeatHostDeps, RunSeatPort, SeatCall, SeatReply, SeatSpec, SeatPackage, SeatRunOptions } from "./conversations/conversation-seat-host.js"
 export { createConversationRunner, createFloorRule, defaultConversationStateDir } from "./conversations/conversation-runner.js"
@@ -745,7 +745,7 @@ export type {
   StartConversationInput,
 } from "./conversations/conversation-runner.js"
 export { registerConversationTools, conversationRunView } from "./conversations/conversation-tools.js"
-export type { JurorHost, JurorHostDeps, RunJurorPort } from "./jury-juror-host.js"
+export type { JurorHost, JurorHostDeps, RunJurorPort } from "./orchestration/jury-juror-host.js"
 export { defaultJuriesPath, loadJuriesFile, parseJuriesFile, resolveJuryRequest, JuryConfigError } from "./config/jury-config.js"
 export type { JuriesFile } from "./config/jury-config.js"
 export type { RegisterReviewToolsOptions } from "./review/tools.js"
@@ -755,7 +755,7 @@ export {
   parseTaskStatus,
   isClosedTaskStatus,
   TASK_STATUSES,
-} from "./task-ledger.js"
+} from "./orchestration/task-ledger.js"
 export type {
   TaskRecord,
   TaskStatus,
@@ -772,7 +772,7 @@ export type {
   TaskClaimInput,
   TaskUpdateInput,
   TaskWriteResult,
-} from "./task-ledger.js"
+} from "./orchestration/task-ledger.js"
 export type { TaskChangedEvent } from "./session-event-bus.js"
 export {
   userPresetsPath,
@@ -1078,7 +1078,7 @@ export {
   type SessionRestartAction,
   type SessionRestartErrorPayload,
 } from "./session-restart-core.js"
-export { isRetired, resolveSuccessor, isAutomatedPromptSource } from "./session-retirement.js"
+export { isRetired, resolveSuccessor, isAutomatedPromptSource } from "./automation/session-retirement.js"
 export { launchedByOf, launchedByText, type LaunchedBy } from "./launched-by.js"
 // Session identity env var names injected into every spawned process
 // (assigned last, after caller-supplied env, so they cannot be forged).
@@ -1163,7 +1163,7 @@ export {
   type SessionRetentionOptions,
   type SessionRetentionRegistry,
   type SessionRetentionResult,
-} from "./session-retention.js"
+} from "./automation/session-retention.js"
 export {
   DEFAULT_ADAPTER_CACHE_RETENTION_DAYS,
   LEGACY_CACHE_PATHS,
@@ -1171,13 +1171,13 @@ export {
   type AdapterCacheRetentionOptions,
   type AdapterCacheRetentionRegistry,
   type AdapterCacheRetentionResult,
-} from "./adapter-config-retention.js"
+} from "./automation/adapter-config-retention.js"
 export {
   DEFAULT_SANDBOX_IDLE_REAP_AFTER_MS,
   runIdleReapPass,
   type IdleReapSummary,
   type IdleReaperRegistry,
-} from "./idle-reaper.js"
+} from "./automation/idle-reaper.js"
 export {
   DEFAULT_PAUSED_BOX_MAX_AGE_MS,
   DEFAULT_SANDBOX_GC_INTERVAL_MS,
@@ -1192,12 +1192,12 @@ export {
   runCrashDetectPass,
   type CrashDetectSummary,
   type CrashReaperRegistry,
-} from "./crash-reaper.js"
+} from "./automation/crash-reaper.js"
 export {
   runStallWatchdogPass,
   type StallWatchdogSummary,
   type StallWatchdogRegistry,
-} from "./stall-watchdog.js"
+} from "./automation/stall-watchdog.js"
 export { formatToolCall, formatToolResult } from "./tools/tool-presenter.js"
 export {
   measureTool,
@@ -1237,7 +1237,7 @@ export {
   DEFAULT_NESTED_AGENT,
   unknownDefaultAgents,
   type DefaultAgentConfig,
-} from "./role.js"
+} from "./orchestration/role.js"
 export type { DelegationGateMode, DelegationVerdict, DelegationReport } from "./permissions/delegation-gate.js"
 export type { ProfileGateMode, ProfileVerdict, ProfileReport } from "./accounts/profile-gate.js"
 export {
@@ -1373,13 +1373,13 @@ import type { WorktreeProvisioner, WorktreeAutoReclaimer, SandboxCheckpointRecla
 import { registerEvalReporterTools } from "./eval-reporter-tools.js"
 import { registerPresetTools } from "./preset-tools.js"
 import { createWorkspaceFs, type WorkspaceFs } from "./workspace-fs.js"
-import { DELEGATION_TOOL_NAMES } from "./role.js"
+import { DELEGATION_TOOL_NAMES } from "./orchestration/role.js"
 
 import { runGh, startGhReconciler } from "./git/runner.js"
 import "./sentinel-platform.js"
 
 export type { ConversationStore, ConversationMeta, ConversationTurn } from "./conversations/conversations.js"
-export type { HeartbeatRunner, BuildHeartbeatAgent, HeartbeatAgent } from "./heartbeat.js"
+export type { HeartbeatRunner, BuildHeartbeatAgent, HeartbeatAgent } from "./automation/heartbeat.js"
 export type { RuntimeEvent, RuntimeEvents } from "./events.js"
 export type { WorkspaceFs } from "./workspace-fs.js"
 export type { TunnelDescriptor, TunnelStatus, TunnelProvider } from "./tunnels/registry.js"
@@ -1394,8 +1394,8 @@ export {
   type FollowEvent,
   type SessionFollow,
   type SessionFollowStore,
-} from "./session-follow-store.js"
-export { wireSessionFollow, type SessionFollowHandle } from "./session-follow.js"
+} from "./orchestration/session-follow-store.js"
+export { wireSessionFollow, type SessionFollowHandle } from "./orchestration/session-follow.js"
 // Session-follow triage (deterministic pre-wake classification).
 export {
   classifyFollowEvent,
@@ -1426,7 +1426,7 @@ export {
   type SessionLifecycleClassifierOptions,
   type TriageFacts,
   type TriageResult,
-} from "./follow-triage.js"
+} from "./orchestration/follow-triage.js"
 // MCP Events adapter (W-C of .plans/sentinel-mcp-events): deterministic
 // subscription ids, the per-scheme event registry, and the three native
 // methods' logic (`eventsList`/`eventsSubscribe`/`eventsUnsubscribe`). The
@@ -1665,7 +1665,7 @@ export {
   POSTURE_NATIVE_ALIASES,
 } from "./canonical-posture.js"
 export type { PostureEnforcement, PostureResolution, SessionMode } from "./canonical-posture.js"
-export { parseDuration } from "./heartbeat.js"
+export { parseDuration } from "./automation/heartbeat.js"
 export { servingCliCommand, setServingCli } from "./config/native-hooks-defaults.js"
 export { createWorkspaceFs } from "./workspace-fs.js"
 export {
@@ -1775,7 +1775,7 @@ export {
   type OrchestratorInjectorDeps,
   reapOrphanedDescendants,
   type OrphanReaperRegistry,
-} from "./orchestrator-gateway.js"
+} from "./orchestration/orchestrator-gateway.js"
 
 // Blocking-wait service functions + supervisor types — shared between the
 // MCP tool surface (session_monitor / policy_status) and the REST HTTP
@@ -1785,7 +1785,7 @@ export {
   monitorPolicyWait,
   type SessionWaitEvent,
   type SessionWaitResult,
-} from "./orchestration-tools.js"
+} from "./orchestration/orchestration-tools.js"
 export type {
   AttachPolicyInput,
   CommitSpec,
@@ -1796,11 +1796,11 @@ export type {
   PolicyRunState,
   PolicyRunStatus,
   ShellGateSpec,
-} from "./supervisor.js"
+} from "./orchestration/supervisor.js"
 // The policy→session link read backwards — shared by the `policy_list`
 // MCP filter and the `GET /policies?sessionId=` route so both transports
 // agree on what "attached to this session" means.
-export { policyWatchesSession } from "./supervisor.js"
+export { policyWatchesSession } from "./orchestration/supervisor.js"
 
 type AnySpec = DoctypeSpec<any, any>
 

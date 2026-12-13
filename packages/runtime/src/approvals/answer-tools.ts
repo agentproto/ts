@@ -14,7 +14,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import type { SessionsRegistry } from "../sessions/types.js"
-import type { WorkflowRunner } from "../workflow-runner.js"
+import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
 import { answerAuthority, answerWho, NOT_DELEGATED_RESULT, noteDelegatedAnswer, type AnswerCaller, type DelegatedAnswerDeps } from "./delegated.js"
 
 export interface AnswerToolsContext extends AnswerCaller {

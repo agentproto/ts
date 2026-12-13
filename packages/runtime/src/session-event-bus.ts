@@ -11,10 +11,10 @@
 import { EventEmitter } from "node:events"
 import type { AgentPromptAnswers, AgentPromptField } from "@agentproto/acp"
 
-import type { ActivityRecord } from "./activity-projection.js"
+import type { ActivityRecord } from "./orchestration/activity-projection.js"
 import type { AppEventUrgency } from "@agentproto/app"
 import type { SessionConfig } from "./config/session-config.js"
-import type { TaskStatus } from "./task-ledger.js"
+import type { TaskStatus } from "./orchestration/task-ledger.js"
 import type { SessionEndReason } from "./session-end-reason.js"
 
 export type SessionEventType =
