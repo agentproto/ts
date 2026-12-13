@@ -1585,6 +1585,10 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
     const delivered: string[] = []
     const replayed = new Set<string>()
     const failed = new Set<string>()
+    // Targets that refused as definitively not alive this pass: remembered so
+    // the next no-arg tick does not retry (and log) the same dead target. A
+    // restart / respawn of that session replays through the explicit path.
+    const deadTargets = new Set<string>()
     for (const line of raw.split("\n")) {
       if (!line.trim()) continue
       let entry: { sentinelId?: string; event?: SentinelEvent; replay?: boolean }
@@ -1614,7 +1618,12 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         deliveryDedupe.release(target.sessionId, entry.event.id, sentinel.id)
         failed.add(sentinel.id)
         eligible.set(sentinel.id, false) // target still unreachable; later entries would fail too
-        log(`[sentinel-runtime] parked replay for ${sentinel.id} failed: ${describeError(err)}`)
+        if (sentinelPlatform().messages.isSessionNotAlive(err)) {
+          deadTargets.add(sentinel.id)
+          log(`[sentinel-runtime] parked replay for ${sentinel.id} paused: ${describeError(err)} (retried when the session comes back)`)
+        } else {
+          log(`[sentinel-runtime] parked replay for ${sentinel.id} failed: ${describeError(err)}`)
+        }
         continue
       }
       replayed.add(sentinel.id)
@@ -1632,6 +1641,10 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
     // before (or on failure) would make the next no-arg tick treat it as
     // unchanged and strand the event forever after a transient failure.
     if (sessionId === undefined) {
+      for (const id of deadTargets) {
+        const target = store.get(id)?.spec.target
+        if (target?.kind === "session") replayTried.set(id, target.sessionId)
+      }
       for (const id of replayed) {
         if (failed.has(id)) continue
         const target = store.get(id)?.spec.target

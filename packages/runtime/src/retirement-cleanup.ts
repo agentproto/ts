@@ -158,6 +158,23 @@ export async function sweepWiringLifecycle(
     )
   }
 
+  // An `untilExit` follow closes on a live exit event, but a follow made on a
+  // session that was already dead, or one that outlived a restart, never sees
+  // one: close it here once every followed session is over (superseded ones
+  // were relinked above; a row that no longer exists counts as over).
+  const isOver = (id: string): boolean => {
+    const desc = deps.registry.get(id)
+    if (!desc) return true
+    return !desc.continuedTo && (desc.status === "exited" || desc.status === "killed" || desc.status === "error")
+  }
+  for (const follow of deps.followStore.list()) {
+    const ids = follow.selector.sessionIds
+    if (follow.untilExit === false || !ids || ids.length === 0 || !ids.every(isOver)) continue
+    deps.followStore.remove(follow.id)
+    result.followsRemoved++
+    log(`[retirement-cleanup] closed follow ${follow.id}: all followed sessions have ended`)
+  }
+
   for (const sentinel of deps.sentinelStore.list()) {
     const target = sentinel.spec.target
     const expired = isExpiresAtReached(sentinel.expiresAt, now)

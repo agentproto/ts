@@ -130,10 +130,10 @@ describe("session-follow-store", () => {
     expect(createSessionFollowStore({ filePath: file }).find("k")?.urgency).toBe("next-turn")
   })
 
-  it("without a key every upsert creates a new follow", () => {
+  it("without a key, a different selector creates a new follow", () => {
     const store = createSessionFollowStore({ persist: false })
     store.upsert({ follower: "c", selector: { all: true } })
-    store.upsert({ follower: "c", selector: { all: true } })
+    store.upsert({ follower: "c", selector: { cwdPrefix: "/w" } })
     expect(store.list()).toHaveLength(2)
   })
 
@@ -203,5 +203,22 @@ describe("session-follow-store", () => {
   it("a corrupt file starts empty instead of throwing", () => {
     writeFileSync(file, "{not json")
     expect(createSessionFollowStore({ filePath: file }).list()).toEqual([])
+  })
+
+  it("does not create a second follow for an identical selector of the same follower", () => {
+    const store = createSessionFollowStore({ persist: false })
+    const first = store.upsert({ follower: "chief", key: "child-a", selector: { sessionIds: ["a", "b"] } })
+    const again = store.upsert({ follower: "chief", selector: { sessionIds: ["b", "a"] }, batchMs: 5_000 })
+    expect(again.created).toBe(false)
+    expect(again.follow.id).toBe(first.follow.id)
+    expect(again.follow.key).toBe("child-a")
+    expect(store.upsert({ follower: "chief", key: "x", selector: { sessionIds: ["a", "b"] } }).follow.key).toBe("child-a")
+    expect(again.follow.batchMs).toBe(5_000)
+    expect(store.list()).toHaveLength(1)
+    // another follower, or another selector, is a distinct follow
+    expect(store.upsert({ follower: "other", selector: { sessionIds: ["a", "b"] } }).created).toBe(true)
+    expect(store.upsert({ follower: "chief", selector: { sessionIds: ["a"] } }).created).toBe(true)
+    expect(store.upsert({ follower: "z", selector: { all: true, cwdPrefix: "/w" } }).created).toBe(true)
+    expect(store.upsert({ follower: "z", selector: { cwdPrefix: "/w", all: true } }).created).toBe(false)
   })
 })

@@ -1334,6 +1334,27 @@ describe("SentinelRuntime parked-event replay", () => {
     }
   })
 
+  it("stops retrying a target that stays dead: one attempt, then silence until it comes back", async () => {
+    const reachable = new Set<string>()
+    const { dir, parkedPath, registry, runtime } = setup(reachable)
+    try {
+      await runtime.pollOnce()
+      expect(parkedLines(parkedPath)).toHaveLength(1)
+      const attempts = () => registry.calls.filter(c => c.msg.to === "sess_dead").length
+      await runtime.pollOnce() // first replay attempt fails
+      const afterFirst = attempts()
+      await runtime.pollOnce()
+      await runtime.pollOnce()
+      expect(attempts()).toBe(afterFirst)
+      expect(parkedLines(parkedPath)).toHaveLength(1)
+
+      reachable.add("sess_dead")
+      expect(await runtime.replayParked("sess_dead")).toBe(1)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("replayParked(sessionId) redelivers for a session that registers, and only once", async () => {
     const reachable = new Set<string>()
     const { dir, parkedPath, registry, runtime } = setup(reachable)

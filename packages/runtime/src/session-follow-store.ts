@@ -133,7 +133,9 @@ export interface SessionFollowStore {
   find(idOrKey: string, follower?: string): SessionFollow | undefined
   list(filter?: { follower?: string }): SessionFollow[]
   /** UPSERT by (`follower`, `key`) when a key is given (keeps `id` +
-   *  `createdAt`), else create. Two followers may use the same key. */
+   *  `createdAt`), else create. Two followers may use the same key. A follow of
+   *  the same follower with an identical selector and exclusions is updated
+   *  rather than duplicated (a second one would deliver every event twice). */
   upsert(input: SessionFollowInput): { follow: SessionFollow; created: boolean }
   /** Re-point a follow at another follower session (a revived follower). */
   setFollower(id: string, follower: string): SessionFollow | undefined
@@ -195,6 +197,17 @@ export function resolveFollowDefaults(input: SessionFollowInput): Omit<SessionFo
     ...(expiresAt ? { expiresAt } : {}),
     ...(selector.sessionIds && selector.sessionIds.length > 0 ? { untilExit: input.untilExit ?? true } : {}),
   }
+}
+
+/** Order-independent identity of what a follow watches. */
+function canonicalTarget(selector: FollowSelector, exclude: FollowExclude | undefined): string {
+  const sorted = (xs: readonly string[] | undefined): string[] | undefined => (xs ? [...xs].sort() : undefined)
+  const { sessionIds, ...rest } = selector
+  return JSON.stringify([
+    sessionIds ? { sessionIds: sorted(sessionIds) } : null,
+    Object.fromEntries(Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1))),
+    exclude ? { sessionIds: sorted(exclude.sessionIds), labels: sorted(exclude.labels) } : null,
+  ])
 }
 
 // ── Factory ───────────────────────────────────────────────────────────
@@ -305,6 +318,26 @@ export function createSessionFollowStore(opts?: SessionFollowStoreOptions): Sess
     return undefined
   }
 
+  /** A follow of the same follower with the very same selector and
+   *  exclusions: a second one would only deliver every event twice. */
+  const findIdentical = (
+    follower: string,
+    selector: FollowSelector,
+    exclude: FollowExclude | undefined,
+    key: string | undefined,
+  ): SessionFollow | undefined => {
+    const want = canonicalTarget(selector, exclude)
+    // Two different explicit keys on a broad selector (`all`, `cwdPrefix`) are
+    // two deliberate subscriptions; on explicit session ids they are the same
+    // thing watched twice.
+    const keysMayDiffer = (selector.sessionIds?.length ?? 0) > 0
+    for (const f of follows.values()) {
+      if (f.follower !== follower || canonicalTarget(f.selector, f.exclude) !== want) continue
+      if (keysMayDiffer || !key || !f.key || f.key === key) return f
+    }
+    return undefined
+  }
+
   return {
     get: id => follows.get(id),
     find: (idOrKey, follower) => follows.get(idOrKey) ?? findByKey(idOrKey, follower),
@@ -314,12 +347,16 @@ export function createSessionFollowStore(opts?: SessionFollowStoreOptions): Sess
     },
     upsert(input) {
       const resolved = resolveFollowDefaults(input)
-      const existing = input.key ? findByKey(input.key, resolved.follower) : undefined
+      const existing =
+        (input.key ? findByKey(input.key, resolved.follower) : undefined) ??
+        findIdentical(resolved.follower, resolved.selector, resolved.exclude, input.key)
       if (existing) {
         const next: SessionFollow = {
           id: existing.id,
           createdAt: existing.createdAt,
+          // The first follow keeps the key it was created with.
           ...resolved,
+          ...(existing.key ? { key: existing.key } : {}),
           // An upsert-by-key that omits `expiresAt` keeps the existing cap.
           ...(resolved.expiresAt ? {} : existing.expiresAt ? { expiresAt: existing.expiresAt } : {}),
         }
