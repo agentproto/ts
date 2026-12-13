@@ -63,7 +63,8 @@ import { loadConfig } from "./config/config.js"
 import { recordSandboxSpawnAuth } from "./sandbox/spawn-auth.js"
 import { resolveSpawnAuthIntent } from "./accounts/spawn-auth-intent.js"
 import { resolveWorktreeIdentity } from "./git/identity.js"
-import { isPrimaryCheckout, isSharedDirtyCwd } from "./git/checkout-signals.js"; import { createPreparationLink } from "./git/preparation-link.js"
+import { isPrimaryCheckout, isSharedDirtyCwd } from "./git/checkout-signals.js"
+import { createPreparationLink } from "./git/preparation-link.js"
 import type { OrchestratorScope } from "./orchestrator-gateway.js"
 import type { WebhookNotifier } from "./webhook-notifier.js"
 import {
@@ -6880,12 +6881,9 @@ async function spawnAgentSessionOnce(
           }
         }
         try {
+          // Started before the abort check so an aborted spawn still settles it.
+          if (preparation) preparationLink.start(preparation, { id: pendingDesc.id, controller: provisionAbort })
           provisionAbort.signal.throwIfAborted()
-          if (preparation) {
-            // The worktree is still being prepared: exit-time reclaim stays off.
-            pendingDesc.worktreeAutoProvisioned = false
-            preparationLink.start(preparation, { id: pendingDesc.id, controller: provisionAbort })
-          }
           const effectiveCommandSandbox = await localCommandSandbox(finalCwd)
           if (effectiveCommandSandbox) pendingDesc.commandSandbox = effectiveCommandSandbox
           const { agentSession, resumed } = await startLocalAgentSession(
@@ -7016,11 +7014,7 @@ async function spawnAgentSessionOnce(
         if (spawnAdmissionOutcome(syncCollisionAdmission) !== "allow") {
           throw new Error("unreachable spawn admission outcome")
         }
-        if (outcome.preparation) {
-          // The worktree is still being prepared: exit-time reclaim stays off.
-          worktreeAutoProvisioned = false
-          preparationLink.start(outcome.preparation)
-        }
+        if (outcome.preparation) preparationLink.start(outcome.preparation)
       }
     }
     // The registry doesn't assign a session id until `spawnAgent`

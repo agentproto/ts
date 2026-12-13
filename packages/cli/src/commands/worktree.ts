@@ -54,6 +54,7 @@ import type {
 } from "@agentproto/runtime"
 import {
   provisionWorktreeTool,
+  settledWorktreePreparation,
   waitForWorktreePreparation,
   cleanupWorktreeTool,
   worktreeProvider,
@@ -867,6 +868,10 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
  */
 export function makeWorktreeAutoReclaimer(): WorktreeAutoReclaimer {
   return async (worktreePath: string): Promise<void> => {
+    // A session that started from prepared sources may still have background
+    // phases running in its worktree; its exit has cancelled them, so wait for
+    // them to stop before the worktree is classified for removal.
+    await settledWorktreePreparation(worktreePath)
     const repoRoot = repoRootOf(resolve(worktreePath))
     if (!repoRoot) return
     const [forge, defaultBranch] = await Promise.all([

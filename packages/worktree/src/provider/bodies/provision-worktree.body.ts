@@ -1,4 +1,3 @@
-import { prepareSourcesFirst } from "../../sources-first.js"
 import { randomUUID } from "node:crypto"
 import { mkdir, copyFile, symlink, lstat, appendFile, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
@@ -10,6 +9,7 @@ import { execGit } from "../../exec.js"
 import { expandGlob } from "../../glob.js"
 import { loadConfigFromBase, normalizeHook } from "../../config.js"
 import { loadLocalWorktreeConfig, resolveLocalWriteFiles } from "../../local-config.js"
+import { prepareSourcesFirst } from "../../sources-first.js"
 import { cloneEntries } from "../../clone.js"
 import { runSetup, HookError } from "../../lifecycle.js"
 import { nonInteractiveEnv } from "../../env.js"
@@ -154,18 +154,36 @@ export const provisionWorktreeBuiltin = implementTool(
       }
     }
 
-    if (ctx?.onSourcesReady && ctx.adapter && localConfig?.sourcesFirst?.adapters.includes(ctx.adapter)
-      && !depsCmd && cloneGlobs.length === 0
-      && (!hasSetup || localConfig.sourcesFirst.replaceSetup === true)) {
+    const sourcesFirst =
+      ctx?.onSourcesReady && ctx.adapter && localConfig?.sourcesFirst?.adapters.includes(ctx.adapter)
+        ? localConfig.sourcesFirst
+        : undefined
+    const sourcesFirstCtx = sourcesFirst ? ctx : undefined
+    const sourcesFirstBlocker =
+      depsCmd || cloneGlobs.length > 0
+        ? "dependency or clone settings are configured"
+        : hasSetup && !sourcesFirst?.replaceSetup
+          ? "the repo commits worktree.setup hooks and sourcesFirst.replaceSetup is not set"
+          : undefined
+    if (sourcesFirst && sourcesFirstBlocker) {
+      const notice = `[worktree] sourcesFirst ignored: ${sourcesFirstBlocker}; using the regular provisioning path.`
+      console.warn(notice)
+      try {
+        ctx?.onOutput?.(notice + "\n", "stderr")
+      } catch {
+        // An observer must never break provisioning.
+      }
+    }
+    if (sourcesFirst && sourcesFirstCtx && !sourcesFirstBlocker) {
       try {
         await copyEntries(signal)
-        const preparation = await prepareSourcesFirst(localConfig.sourcesFirst, {
+        const preparation = await prepareSourcesFirst(sourcesFirst, {
           cwd,
           repoRoot: input.repoRoot,
           ...(input.setupLogPath ? { logPath: input.setupLogPath } : {}),
-        }, ctx)
+        }, sourcesFirstCtx)
         signal?.throwIfAborted()
-        ctx.onSourcesReady(preparation)
+        sourcesFirstCtx.onSourcesReady?.(preparation)
         report({ kind: "done", outcome: "ok" })
         return { cwd, branch }
       } catch (error) {

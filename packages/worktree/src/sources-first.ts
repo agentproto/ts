@@ -1,5 +1,5 @@
 import { appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { execGit, execShell, withExecDeadline } from "./exec.js"
 import { nonInteractiveEnv } from "./env.js"
@@ -7,6 +7,9 @@ import { provisionScheduler, type ProvisionRunContext } from "./provision-schedu
 import { startProvisionWatchdog } from "./provision-watchdog.js"
 import type { LocalWorktreeConfig } from "./local-config.js"
 
+// Mirrored by `WorktreePreparationState` / `WorktreePreparation` in
+// `@agentproto/runtime` (`git/isolation.ts`): the packages do not depend on
+// each other, so keep the shapes identical.
 type Capability = "deps" | "typescript"
 type Status = "queued" | "running" | "ready" | "failed" | "cancelled"
 
@@ -20,6 +23,32 @@ export interface WorktreePreparationState {
 export interface WorktreePreparation {
   state: WorktreePreparationState
   start(signal: AbortSignal, report: (state: WorktreePreparationState) => void): void
+}
+
+/** Preparations still running, by worktree path; each entry settles when its background phases end. */
+const unsettled = new Map<string, Promise<void>>()
+
+/** Longest wait for a cancelled preparation to stop. */
+const SETTLE_TIMEOUT_MS = 60_000
+
+/** Resolves once no background preparation is running in `cwd` (at once when none is). */
+export async function settledWorktreePreparation(cwd: string): Promise<void> {
+  const key = resolve(cwd)
+  const pending = unsettled.get(key)
+  if (!pending) return
+  let timer: NodeJS.Timeout | undefined
+  const expired = new Promise<void>(done => {
+    timer = setTimeout(() => {
+      console.warn(`[worktree] preparation in ${cwd} still running ${SETTLE_TIMEOUT_MS} ms after cancellation`)
+      done()
+    }, SETTLE_TIMEOUT_MS)
+    timer.unref()
+  })
+  try {
+    await Promise.race([pending, expired])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 async function preparationPath(cwd: string): Promise<string> {
@@ -120,6 +149,7 @@ export async function prepareSourcesFirst(
   }
 
   const state: WorktreePreparationState = { sources: "ready", deps: "queued", typescript: "queued" }
+  const key = resolve(input.cwd)
   async function persist(): Promise<void> {
     await writeFile(path + ".tmp", JSON.stringify({ state, pid: process.pid }), { mode: 0o600 })
     await rename(path + ".tmp", path)
@@ -132,6 +162,10 @@ export async function prepareSourcesFirst(
     start(signal, report) {
       if (started) return
       started = true
+      // Registered only once the phases really run, so a preparation that is
+      // never started leaves nothing for an exit to wait on.
+      let settle = (): void => {}
+      unsettled.set(key, new Promise<void>(done => { settle = done }))
       const publish = async (): Promise<void> => {
         await persist()
         report({ ...state })
@@ -182,6 +216,8 @@ export async function prepareSourcesFirst(
           watchdog?.stop()
           lease?.release()
           await rm(admissionDir, { recursive: true, force: true })
+          unsettled.delete(key)
+          settle()
         }
       })().catch(error => console.warn("[worktree] could not publish preparation state", error))
     },

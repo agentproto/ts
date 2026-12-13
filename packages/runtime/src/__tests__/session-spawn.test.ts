@@ -4253,6 +4253,23 @@ describe("spawnAgentSession — worktree isolation", () => {
     expect(registry.list()[0]?.worktreeAutoProvisioned).toBe(true)
   })
 
+  it("always + a preparation → the implicit worktree stays reclaimable on exit", async () => {
+    const { registry, deps } = baseDeps()
+    const state = { sources: "ready", deps: "queued", typescript: "queued" } as const
+    const start = vi.fn<NonNullable<Extract<WorktreeProvisionOutcome, { isolated: true }>["preparation"]>["start"]>()
+    const { provisionWorktree } = spyProvisioner({ ...isolated, preparation: { state, start } })
+    const result = await spawnAgentSession(
+      { ...deps, provisionWorktree, resolveWorktreeIsolation: pinMode("always") },
+      { adapter: "mock", cwd: ORIGINAL },
+    )
+    expect(result.ok).toBe(true)
+    await vi.waitFor(() => {
+      expect(registry.list()[0]?.status).toBe("running")
+    })
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(registry.list()[0]?.worktreeAutoProvisioned).toBe(true)
+  })
+
   it("always + an explicit worktree field → still provisions, but NEVER marks it auto-provisioned", async () => {
     const { registry, deps } = baseDeps()
     const { provisionWorktree, calls } = spyProvisioner(isolated)

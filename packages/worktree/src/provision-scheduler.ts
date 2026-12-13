@@ -24,6 +24,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { cpus, homedir, loadavg } from "node:os"
 import { basename, resolve } from "node:path"
+import type { WorktreePreparation } from "./sources-first.js"
 
 /** Default cap on concurrently running heavy segments. */
 export const DEFAULT_PROVISION_CONCURRENCY = 2
@@ -125,8 +126,10 @@ export type ProvisionProgress =
  *  and the runner's own abort signal is bound to the tool's 30s default
  *  timeout, which must never cancel a multi-minute install. */
 export interface ProvisionRunContext {
+  /** Adapter the session will run, matched against `sourcesFirst.adapters`. */
   adapter?: string
-  onSourcesReady?: (preparation: import("./sources-first.js").WorktreePreparation) => void
+  /** Receives the background preparation when the worktree starts from its sources alone. */
+  onSourcesReady?: (preparation: WorktreePreparation) => void
   /** Whose spawn this is, for fair-share. Typically the parent session id. */
   callerKey?: string
   /** Cancels this provisioning (queued or running). */
