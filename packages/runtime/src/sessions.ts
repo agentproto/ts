@@ -224,11 +224,14 @@ import {
 } from "./automation/auto-compact.js"
 import {
   CONTEXT_CONTINUITY_DEFAULTS,
+  clearStaleContextQuestion,
   computeContextContinuityStatus,
   computeContextPct,
   contextContinuityNextAction,
   contextContinuityStateForPct,
+  hasOtherContextInteraction,
   isContextContinuityHardStopped,
+  shouldAskContextQuestion,
   type ContextContinuityPolicy,
   type ResolvedContextContinuityPolicy,
   withContextPolicy,
@@ -864,6 +867,7 @@ interface SessionRuntime {
   /** `Date.now()` when the current turn started; folded into
    *  `desc.durationMs` and cleared when the turn ends. */
   turnStartedAtMs?: number
+  contextDecisionGeneration?: number
   /** True once THIS turn has produced any output or usage — an assistant
    *  text delta, a tool call/result, a thought, a plan, or a `usage_update`.
    *  Reset at every turn start. Read by `markStalled`: a turn that goes
@@ -3899,6 +3903,7 @@ export function createSessionsRegistry(opts?: {
             rt.desc.contextUsed = used
           }
           rt.contextUsedInconsistent = used === undefined
+          if (used !== undefined && clearStaleContextQuestion(rt.desc, contextPctNow(rt))) schedulePersist()
         }
         if (evt.cost) {
           rt.desc.costUsd = evt.cost.amount
@@ -5589,36 +5594,24 @@ export function createSessionsRegistry(opts?: {
     // Read after it, every session would look like a clean, completed turn
     // and nothing would ever be resumed.
     const snapshot = autoCompactSnapshot(rt)
+    rt.contextDecisionGeneration = (rt.contextDecisionGeneration ?? 0) + 1
     // The lock is taken in the same synchronous run as the controller's idle
     // check, and held until the compaction turn has ended: a prompt arriving
     // meanwhile waits in the queue until the lock is released.
     const run = async (): Promise<AutoCompactOutcome> => {
-      let compacted = false
       let outcome: AutoCompactOutcome | undefined
       try {
         outcome = await sendAutoCompactPrompt(rt, snapshot)
-        compacted = true
         return outcome
       } finally {
         rt.contextRescue = undefined
-        // The compaction turn's own boundary check ran under the lock and
-        // skipped continue-fresh and the floor: evaluate once more now, so a
-        // compaction that did not free enough is acted on without waiting for
-        // the next prompt. Only after a compaction that ran (a refused one
-        // changed nothing), and without re-scheduling auto-compact, so this
-        // cannot loop. Before the queue drain: an action that takes the lock
-        // holds the queue until it is done.
-        // Do not re-evaluate while a resume turn will be injected for work in
-        // progress: that resume would race the re-evaluation and can be dropped
-        // or leave a stale question.
-        if (
-          compacted &&
-          isSessionAlive(rt) &&
-          !rt.busy &&
-          outcome &&
-          !hasWorkInProgress(outcome.snapshot)
-        ) {
-          void evaluateContextContinuity(rt, { skipAutoCompact: true }).catch(() => undefined)
+        // Reconcile after releasing the lock, unless the controller is about
+        // to resume work. A failed compaction can still leave a valid question.
+        if (isSessionAlive(rt) && !rt.busy && (!outcome || !hasWorkInProgress(outcome.snapshot))) {
+          void evaluateContextContinuity(rt, {
+            skipAutoCompact: true,
+            askOnly: !outcome,
+          }).catch(() => undefined)
         }
         if (isSessionAlive(rt)) dispatchQueuedPrompt(rt)
       }
@@ -5776,27 +5769,31 @@ export function createSessionsRegistry(opts?: {
 
   async function evaluateContextContinuity(
     rt: SessionRuntime,
-    evalOpts?: { skipAutoCompact?: boolean },
+    evalOpts?: { skipAutoCompact?: boolean; askOnly?: boolean; generation?: number },
   ): Promise<void> {
-    if (rt.desc.kind !== "agent-cli") return
+    if (rt.desc.kind !== "agent-cli" || (evalOpts?.generation !== undefined &&
+      evalOpts.generation !== rt.contextDecisionGeneration)) return
     // Autocompact is ABSOLUTE and window-independent: it must be evaluated
     // even when the window size is unknown (the percent ladder cannot act
     // without one, and that is exactly the 1M-context case).
     if (!evalOpts?.skipAutoCompact) scheduleAutoCompact(rt)
     const policy = rt.desc.contextContinuity
-    const pct = computeContextPct(rt.desc.contextSize, rt.desc.contextUsed)
+    const pct = contextPctNow(rt)
+    if (clearStaleContextQuestion(rt.desc, pct)) schedulePersist()
+    if (pct === null || !Number.isFinite(pct)) return
     if (!policy) {
       // No policy, no percent ladder (no warning, no question, no
       // continue-fresh below the floor), but the default floor still holds.
-      if (pct !== null && pct >= CONTEXT_CONTINUITY_DEFAULTS.hardStopAtPct) rescueAtFloor(rt, pct)
+      if (!evalOpts?.askOnly && pct >= CONTEXT_CONTINUITY_DEFAULTS.hardStopAtPct) rescueAtFloor(rt, pct)
       return
     }
-    if (pct === null) return
 
     const nextAction = contextContinuityNextAction(
       contextContinuityStateForPct(pct, policy),
       policy.mode,
     )
+
+    if (evalOpts?.askOnly && nextAction !== "ask") return
 
     switch (nextAction) {
       case "none":
@@ -5812,24 +5809,24 @@ export function createSessionsRegistry(opts?: {
         return
       }
       case "ask": {
-        // Suppress re-asking the same question at (or below) the pct the
-        // user already answered "keep-going" at — the `ask` action covers
-        // the whole `[compactAtPct, hardStopAtPct)` band, not just the
-        // instant a threshold is crossed, so without this the very next
-        // turn-boundary check (context hasn't moved) would immediately
-        // re-raise a question the user just dismissed. `hard-stop` is a
-        // separate `nextAction` entirely (checked ahead of `ask` in
-        // `contextContinuityStateForPct`), so it's never suppressed by this.
-        const ackedAtPct = rt.desc.contextContinuityAckedAtPct
-        if (ackedAtPct !== undefined && pct <= ackedAtPct) return
+        const question = rt.desc.awaitingQuestion
+        if (rt.busy || rt.contextRescue || hasOtherContextInteraction(rt.desc) || !shouldAskContextQuestion(rt.desc, pct)) return
+        const generation = rt.contextDecisionGeneration
         const handoffHarnesses = await listHandoffHarnesses(
           rt.desc.harness ?? rt.desc.adapterSlug ?? "claude-code",
           opts?.listHarnessCapabilities,
         )
+        if (
+          !isSessionAlive(rt) || rt.busy || rt.contextRescue ||
+          rt.contextDecisionGeneration !== generation ||
+          rt.desc.awaitingQuestion !== question || hasOtherContextInteraction(rt.desc)
+        ) return
+        const currentPct = contextPctNow(rt)
+        if (currentPct === null || !Number.isFinite(currentPct) || !shouldAskContextQuestion(rt.desc, currentPct)) return
         rt.desc.awaitingInput = true
         rt.desc.awaitingQuestion = {
           source: "structured",
-          text: `Context is at ${pct}%. Continue fresh to avoid losing continuity?`,
+          text: `Context is at ${currentPct}%. Continue fresh to avoid losing continuity?`,
           options: [
             "continue-fresh",
             ...handoffHarnesses.map(h => `${HANDOFF_OPTION_PREFIX}${h}`),
@@ -5842,7 +5839,7 @@ export function createSessionsRegistry(opts?: {
         }
         appendLine(
           rt,
-          `[context] context at ${pct}% — waiting for user decision (continue fresh or keep going)`,
+          `[context] context at ${currentPct}% — waiting for user decision (continue fresh or keep going)`,
           "stdout",
         )
         schedulePersist()
@@ -6447,6 +6444,7 @@ export function createSessionsRegistry(opts?: {
         system: turnOpts?.system ? `${autoCompactNote}\n\n${turnOpts.system}` : autoCompactNote,
       }
     }
+    const generation = rt.contextDecisionGeneration = (rt.contextDecisionGeneration ?? 0) + 1
     rt.busy = true
     rt.desc.busy = true             // mirror onto the public descriptor for session_monitor
     rt.emitter.emit("busy", true)
@@ -6928,7 +6926,7 @@ export function createSessionsRegistry(opts?: {
         transcriptWriter.recordUsageSnapshot(rt.desc.id, usage)
 
         // ── Context-continuity policy evaluation ─────────────────────
-        await evaluateContextContinuity(rt)
+        await evaluateContextContinuity(rt, { generation })
         if (opts?.quotaWatch && rt.desc.contextContinuity?.handoffAtQuotaRemaining !== undefined) {
           await evaluateQuotaHandoff(rt)
         }
@@ -7181,6 +7179,7 @@ export function createSessionsRegistry(opts?: {
   // must release the queue. The handoff turn runs inside this reservation.
   const runAgentTurn: typeof executeAgentTurn = (rt, message, options) => {
     if (!isCompactPrompt(message)) return executeAgentTurn(rt, message, options)
+    rt.contextDecisionGeneration = (rt.contextDecisionGeneration ?? 0) + 1
     rt.compacting = true
     return executeAgentTurn(rt, message, options).finally(() => {
       rt.compacting = false
@@ -7348,6 +7347,7 @@ export function createSessionsRegistry(opts?: {
     // It woke itself — the registry's fallback wake is moot.
     const settled = takeBackgroundTaskWake(rt)
     rt.autonomousTurn = { pendingToolCallIds: new Set() }
+    rt.contextDecisionGeneration = (rt.contextDecisionGeneration ?? 0) + 1
     rt.busy = true
     rt.desc.busy = true
     rt.emitter.emit("busy", true)

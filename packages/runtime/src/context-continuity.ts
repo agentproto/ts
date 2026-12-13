@@ -1,4 +1,5 @@
 import { clampAutoCompactTokens, resolveAutoCompactTokens } from "./automation/auto-compact.js"
+import type { SessionDescriptor } from "./session-descriptor.js"
 
 /**
  * Canonical context-continuity policy for long-running agent sessions.
@@ -485,4 +486,29 @@ export function isContextContinuityHardStopped(
   policy: ResolvedContextContinuityPolicy,
 ): boolean {
   return pct !== null && pct >= policy.hardStopAtPct
+}
+
+export function shouldAskContextQuestion(desc: SessionDescriptor, pct: number): boolean {
+  const policy = desc.contextContinuity
+  const ackedAtPct = desc.contextContinuityAckedAtPct
+  return policy !== undefined &&
+    contextContinuityNextAction(contextContinuityStateForPct(pct, policy), policy.mode) === "ask" &&
+    (ackedAtPct === undefined || pct > ackedAtPct)
+}
+
+export function hasOtherContextInteraction(desc: SessionDescriptor): boolean {
+  return desc.awaitingPermission === true ||
+    (desc.awaitingQuestion?.kind !== "context" &&
+      (desc.awaitingInput === true || desc.awaitingQuestion !== undefined))
+}
+
+export function clearStaleContextQuestion(desc: SessionDescriptor, pct: number | null): boolean {
+  if (
+    pct === null || !Number.isFinite(pct) ||
+    desc.awaitingQuestion?.kind !== "context" ||
+    shouldAskContextQuestion(desc, pct)
+  ) return false
+  desc.awaitingQuestion = undefined
+  desc.awaitingInput = false
+  return true
 }

@@ -73,7 +73,7 @@ describe("autocompact at the turn boundary", () => {
     rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   })
 
-  const spawn = (h: AgentSessionLike, autoCompactAtTokens: number, adapterSlug = "fake") =>
+  const spawn = (h: AgentSessionLike, autoCompactAtTokens: number, adapterSlug = "fake", mode: "manual" | "ask" = "manual") =>
     reg.spawnAgent({
       workspaceSlug: "default",
       cwd: tmp,
@@ -81,7 +81,7 @@ describe("autocompact at the turn boundary", () => {
       adapterSlug,
       contextContinuity: {
         ...CONTEXT_CONTINUITY_DEFAULTS,
-        mode: "manual",
+        mode,
         autoCompactAtTokens,
       },
     }).id
@@ -93,6 +93,77 @@ describe("autocompact at the turn boundary", () => {
     await vi.waitFor(() => expect(h.prompts.some(p => p.startsWith("/compact"))).toBe(true))
     // The percent ladder never fires here: 200k of 1M is 20%.
     expect(reg.get(id)?.status).toBe("running")
+  })
+
+  it.each([22_275, 170_000])("rechecks the context question after compaction leaves %i tokens", async used => {
+    let finishDiscovery!: () => void
+    const discovery = new Promise<void>(resolve => { finishDiscovery = resolve })
+    let finishCompaction!: () => void
+    const compaction = new Promise<void>(resolve => { finishCompaction = resolve })
+    const listHarnessCapabilities = vi.fn(async () => {
+      await discovery
+      return []
+    })
+    reg.shutdown()
+    reg = createSessionsRegistry({ persist: false, transcriptDir: tmp, listHarnessCapabilities })
+    const h = harness(173_752, 258_400, used)
+    const send = h.send.bind(h)
+    h.send = async function* (message) {
+      for await (const event of send(message)) {
+        if (event.kind === "usage_update" && h.prompts.at(-1)?.startsWith("/compact")) {
+          finishDiscovery()
+          await compaction
+        }
+        yield event
+      }
+    }
+    const id = spawn(h, 150_000, "fake", "ask")
+    const firstTurn = reg.sendPrompt(id, "do the thing")
+    try {
+      await vi.waitFor(() => expect(h.prompts.at(-1)).toMatch(/^\/compact/))
+      expect(listHarnessCapabilities).toHaveBeenCalledTimes(1)
+      await firstTurn
+      expect(reg.get(id)?.awaitingQuestion).toBeUndefined()
+      expect(reg.get(id)?.awaitingInput).toBe(false)
+    } finally {
+      finishDiscovery()
+      finishCompaction()
+    }
+    await vi.waitFor(() => {
+      const session = reg.get(id)
+      expect(session?.contextUsed).toBe(used)
+      expect(session?.busy).toBe(false)
+      if (used === 170_000) {
+        expect(session?.awaitingQuestion).toMatchObject({ kind: "context", text: expect.stringContaining("66%") })
+        expect(session?.awaitingInput).toBe(true)
+      } else {
+        expect(session?.awaitingQuestion).toBeUndefined()
+        expect(session?.awaitingInput).toBe(false)
+      }
+    })
+  })
+
+  it.each([false, true])("reconciles late usage while preserving other input waits (%s)", async otherInput => {
+    let emitUsage!: (event: AgentStreamEvent) => void
+    const h = harness(173_752, 258_400)
+    h.onOutOfTurnEvent = listener => {
+      emitUsage = listener
+      return () => {}
+    }
+    const id = spawn(h, 250_000, "fake", otherInput ? "manual" : "ask")
+    await reg.sendPrompt(id, "do the thing")
+    if (otherInput) {
+      reg.flagAwaitingInput(id, { awaitingInput: true, reason: "Waiting for user input" })
+    } else {
+      expect(reg.get(id)?.awaitingQuestion?.kind).toBe("context")
+    }
+
+    emitUsage({ kind: "usage_update", size: 0, used: 0 })
+    expect(reg.get(id)?.awaitingInput).toBe(true)
+    emitUsage({ kind: "usage_update", size: 258_400, used: 22_275 })
+    expect(reg.get(id)?.contextUsed).toBe(22_275)
+    expect(reg.get(id)?.awaitingQuestion).toBeUndefined()
+    expect(reg.get(id)?.awaitingInput).toBe(otherInput)
   })
 
   it("leaves a session below the threshold alone", async () => {
