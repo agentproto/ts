@@ -299,8 +299,17 @@ async function importEntryHandle(
  * manifest. The returned handle still needs `compileWorkflow` + a tool registry
  * to run — this stops at the validated, in-memory handle.
  */
+export interface LoadWorkflowOptions {
+  /**
+   * Receives each deprecation warning (`entry`, `runtime`, `requires` on the
+   * manifest). Defaults to a Node process warning (`DeprecationWarning`).
+   */
+  readonly onWarning?: (message: string) => void
+}
+
 export async function loadWorkflowHandle(
   workflowMdPath: string,
+  options: LoadWorkflowOptions = {},
 ): Promise<WorkflowHandle> {
   let source: string
   try {
@@ -311,6 +320,14 @@ export async function loadWorkflowHandle(
     )
   }
   const manifest: WorkflowManifest = parseWorkflowManifest(source)
+  const onWarning =
+    options.onWarning ??
+    ((message: string) =>
+      process.emitWarning(`${workflowMdPath}: ${message}`, {
+        type: "DeprecationWarning",
+        code: "AIP15_MANIFEST_DEPRECATED",
+      }))
+  for (const warning of manifest.warnings) onWarning(warning)
   // gray-matter memoizes its YAML parse by content — a second load of an
   // identical manifest would otherwise hand back the SAME objects a previous
   // load already rewrote in place (absolute workspaces, prompt text, the

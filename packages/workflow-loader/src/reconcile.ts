@@ -40,6 +40,19 @@ export function reconcileEntry(
   }
   const declared = idKind(fm.steps as readonly IdKind[])
   const actual = idKind(handle.steps as readonly IdKind[])
+  const declaredIds = new Set(declared.map((d) => d.id))
+  const actualIds = new Set(actual.map((a) => a.id))
+  const onlyManifest = declared.filter((d) => !actualIds.has(d.id))
+  const onlyEntry = actual.filter((a) => !declaredIds.has(a.id))
+  if (onlyManifest.length > 0 || onlyEntry.length > 0) {
+    const parts = [
+      ...onlyManifest.map((d) => `step '${d.id}:${d.kind}' is only in the manifest`),
+      ...onlyEntry.map((a) => `step '${a.id}:${a.kind}' is only in the entry`),
+    ]
+    throw new WorkflowReconcileError(
+      `${parts.join("; ")}. manifest [${summary(declared)}] vs entry [${summary(actual)}].`,
+    )
+  }
   if (declared.length !== actual.length) {
     throw new WorkflowReconcileError(
       `step count differs — manifest declares ${declared.length} [${summary(declared)}], ` +

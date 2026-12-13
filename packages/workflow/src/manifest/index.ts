@@ -17,6 +17,10 @@
 import matter from "gray-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { workflowFrontmatterSchema, type WorkflowFrontmatter } from "../schema.js"
+import {
+  deprecatedManifestFieldWarnings,
+  removedManifestFieldErrors,
+} from "../manifest-fields.js"
 import { defineWorkflow } from "../define-workflow.js"
 import type { WorkflowHandle } from "../types.js"
 
@@ -27,12 +31,18 @@ export { workflowFrontmatterSchema, type WorkflowFrontmatter }
 export interface WorkflowManifest {
   frontmatter: WorkflowFrontmatter
   body: string
+  /** One message per deprecated manifest field present (`entry`, `runtime`, `requires`). */
+  warnings: readonly string[]
 }
 
 export function parseWorkflowManifest(source: string): WorkflowManifest {
   const parsed = matter(source)
   if (Object.keys(parsed.data).length === 0) {
     throw new Error("parseWorkflowManifest: missing or empty frontmatter")
+  }
+  const removed = removedManifestFieldErrors(parsed.data)
+  if (removed.length > 0) {
+    throw new Error(`parseWorkflowManifest: invalid frontmatter — ${removed.join("; ")}`)
   }
   const result = workflowFrontmatterSchema.safeParse(parsed.data)
   if (!result.success) {
@@ -42,7 +52,11 @@ export function parseWorkflowManifest(source: string): WorkflowManifest {
         .join("; ")}`,
     )
   }
-  return { frontmatter: result.data, body: parsed.content }
+  return {
+    frontmatter: result.data,
+    body: parsed.content,
+    warnings: deprecatedManifestFieldWarnings(parsed.data),
+  }
 }
 
 export function workflowFromManifest(manifest: WorkflowManifest): WorkflowHandle {

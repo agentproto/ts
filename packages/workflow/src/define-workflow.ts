@@ -1,4 +1,5 @@
 import { createDoctype } from "@agentproto/doctype"
+import { removedManifestFieldErrors } from "./manifest-fields.js"
 import { harnessSchema, workflowFrontmatterSchema } from "./schema.js"
 import type { WorkflowDefinition, WorkflowHandle } from "./types.js"
 
@@ -39,6 +40,10 @@ export const defineWorkflow = createDoctype<WorkflowDefinition, WorkflowHandle>(
   aip: 15,
   name: "workflow",
   validate(def) {
+    const removed = removedManifestFieldErrors(def)
+    if (removed.length > 0) {
+      throw new Error(`defineWorkflow (AIP-15): ${removed.join("; ")}`)
+    }
     const result = workflowFrontmatterSchema.safeParse(def)
     if (!result.success) {
       throw new Error(

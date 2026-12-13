@@ -6,5 +6,5 @@
  * is where it lives.
  */
 
-export { loadWorkflowHandle, WorkflowLoadError } from "./load-workflow.js"
+export { loadWorkflowHandle, WorkflowLoadError, type LoadWorkflowOptions } from "./load-workflow.js"
 export { reconcileEntry, WorkflowReconcileError } from "./reconcile.js"
