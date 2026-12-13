@@ -1,0 +1,38 @@
+name: tmp-dts-hash
+on:
+  push:
+    branches: [wt/audit-meta-ap-dts-oom-b026f27f]
+jobs:
+  hash:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: base, ref: 5e2270cab6a21d1e81b27b4409285e9789334f40 }
+          - { name: head, ref: a7b4889aabdc243627b3024139ab44744dd5469d }
+    steps:
+      - uses: actions/checkout@v5
+        with: { ref: "${{ matrix.ref }}" }
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Build everything, no remote cache
+        run: pnpm exec turbo run build --force --filter="./packages/**" --filter="./adapters/**"
+        env: { TURBO_TELEMETRY_DISABLED: "1" }
+      - name: Hash declarations
+        run: |
+          find packages adapters -path '*/node_modules' -prune -o -path '*/dist/*' \( -name '*.d.ts' -o -name '*.d.mts' \) -type f -print | LC_ALL=C sort | xargs sha256sum > /tmp/dts-${{ matrix.name }}.txt
+          wc -l /tmp/dts-${{ matrix.name }}.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: "dts-${{ matrix.name }}", path: "/tmp/dts-${{ matrix.name }}.txt" }
+  diff:
+    needs: hash
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+      - run: |
+          wc -l dts-base/dts-base.txt dts-head/dts-head.txt
+          diff dts-base/dts-base.txt dts-head/dts-head.txt && echo IDENTICAL || echo DIFFERENT
