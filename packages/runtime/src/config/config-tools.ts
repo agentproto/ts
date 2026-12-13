@@ -58,6 +58,7 @@ import {
 } from "../git/isolation.js"
 import { WORKTREE_ISOLATION_ENV, WORKTREE_SHARED_CHECKOUT_ENV } from "../config-constants/worktree-isolation.js"
 import { loadSpawnAttach, parseSpawnAttachMode } from "../spawn-attach.js"
+import { registerToolModeTools } from "../tool-mode/mcp-tools.js"
 import { SPAWN_ATTACH_ENV } from "../config-constants/spawn-attach.js"
 import { loadSpawnDedupe, parseSpawnDedupeMode } from "../spawn-dedupe.js"
 import { SPAWN_DEDUPE_ENV } from "../config-constants/spawn-dedupe.js"
@@ -247,16 +248,12 @@ export type ConfigSetResult =
       revision?: string
     }
 
-/** Who is writing (AIP-46 §Operator-only configuration). Absent means the
- *  operator (an in-process caller, a test). */
-export interface ConfigWriteCaller {
-  /** The session a valid session token on the request was minted for. */
-  credentialSessionId?: string
-  /** The caller's trusted claim (`?callerSessionId=` or the identity header). */
-  claimedSessionId?: string
-  /** True when `id` is a session the daemon spawned (not an `external` row). */
-  isHostSpawned(id: string): boolean
-}
+/** Who is writing (AIP-46 §Operator-only configuration): the leaf module
+ *  `principal.ts` owns the shape and the session-principal check; this file
+ *  re-exports them for its importers. */
+import { isSessionPrincipal, type ConfigWriteCaller } from "./principal.js"
+export { isSessionPrincipal } from "./principal.js"
+export type { ConfigWriteCaller } from "./principal.js"
 
 /** The keys only the operator may write: who may message or drive whom, and
  *  the identity mode. An ancestor of one of them is protected too, since a
@@ -272,15 +269,6 @@ const OPERATOR_ONLY_KEYS = [
 
 export function isOperatorOnlyConfigKey(key: string): boolean {
   return OPERATOR_ONLY_KEYS.some(p => key === p || key.startsWith(`${p}.`) || p.startsWith(`${key}.`))
-}
-
-/** A session principal: a caller with a valid session token, or one whose
- *  trusted claim names a session the daemon spawned. Anonymous callers, no
- *  claim and an external identifier are the operator. */
-function isSessionPrincipal(caller: ConfigWriteCaller | undefined): boolean {
-  if (!caller) return false
-  if (caller.credentialSessionId !== undefined) return true
-  return caller.claimedSessionId !== undefined && caller.isHostSpawned(caller.claimedSessionId)
 }
 
 // ── env-override parsing, keyed by env var name ──
@@ -923,5 +911,11 @@ export function registerConfigTools(server: McpServer, deps: ConfigToolsDeps, ca
       }
       return text(result)
     },
+  )
+
+  registerToolModeTools(
+    server,
+    { loadCfg: deps.loadCfg, saveCfg: deps.saveCfg, configPath: deps.configPath, events: deps.events },
+    caller,
   )
 }

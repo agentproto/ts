@@ -344,6 +344,7 @@ import { createMcpObservationStore, wireMcpDegradedWarnings } from "./mcp/sessio
 import { createEventRing } from "./event-ring.js"
 import { createWebhookNotifier } from "./webhook-notifier.js"
 import { createActionGate, createFileActionJournal, installActionGate } from "./permissions/action-gate.js"
+export { TOOL_APPROVERS, TOOL_EXECUTION_MODES, TOOL_MODES_CONFIG_KEY, isToolApprover, isToolExecutionMode, isToolModeTarget, toolModesFromConfig, type ToolApprover, type ToolExecutionMode, type ToolModeSetting } from "./tool-mode/index.js"
 import { createImportedCallGuard } from "./permissions/imported-call-gate.js"
 import { getMcpCredentialDeps } from "./mcp/credential-deps.js"
 import { IMPORTED_MCPS_PATH, loadImportedMcps, saveImportedMcps, withImportsLock } from "./mcp/imports.js"
@@ -4499,8 +4500,7 @@ export async function createGateway(
   })
   mcpProxy.setAppEventSink((appId, params) => void appEventRouter.accept(appId, params))
   void mcpProxy.connectAppImports().catch(() => {})
-  // Action decision shared by the native, imported and app tool sites. Mode
-  // `observe` (default) journals what `enforce` would refuse and refuses nothing more.
+  // Action decision shared by the native, imported and app tool sites: `observe` (default) journals what `enforce` would refuse, nothing more.
   const daemonActionGate = createActionGate({ journal: createFileActionJournal() })
   installActionGate(daemonActionGate)
   mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, approvals: approvalsEngine, actionGate: daemonActionGate, readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) }))

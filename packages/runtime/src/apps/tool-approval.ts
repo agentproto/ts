@@ -1,8 +1,10 @@
 /** Approval gate for an app-bundled tool. Unknown policy references fail closed. */
 import type { ToolHandle } from "@agentproto/tool"
 import type { ApprovalRequester, ApprovalStatus } from "../approvals/types.js"
+import { requestHumanApproval } from "../approvals/human-approval.js"
 import { installedActionGate, type ActionGate } from "../permissions/action-gate.js"
 import { payloadSha256 } from "../approvals/canonical.js"
+import { appToolModeTarget, authorizeToolMode, declaredToolAction, toolModeForApprovalClass, type ToolModeResolver } from "../tool-mode/index.js"
 
 export type ToolPolicyDecision = "allow" | "deny" | "approve"
 export type ToolApprovalPolicy = (policy: string, tool: ToolHandle, args: Record<string, unknown>, appId: string) => Promise<ToolPolicyDecision> | ToolPolicyDecision
@@ -24,30 +26,80 @@ function preview(value: unknown, depth = 0): unknown {
   return Object.fromEntries(Object.entries(value).slice(0, 50).map(([k, v]) => [k, SENSITIVE.test(k) ? "[redacted]" : preview(v, depth + 1)]))
 }
 
+/**
+ * Register the action a bundled tool declares (its TOOL.md metadata) in the
+ * action gate's registry, so the call is classified and a user setting can
+ * target the action id. The effect class comes from the tool's own `mutates`:
+ * a tool that lists none has none. Idempotent; a no-op without an installed gate.
+ */
+export function declareAppToolActions(appId: string, tools: readonly ToolHandle[]): void {
+  const gate = installedActionGate()
+  if (!gate) return
+  for (const tool of tools) {
+    const action = declaredToolAction(tool.metadata)
+    if (action === undefined) continue
+    gate.registry.declare({
+      tool: appToolModeTarget(appId, tool.id),
+      action,
+      effect: tool.mutates.length > 0 ? "effect" : "none",
+    })
+  }
+}
+
 /** Never execute without the declared policy and a human decision when required. */
 export async function authorizeAppTool(
   tool: ToolHandle,
   appId: string,
   args: Record<string, unknown>,
-  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; signal?: AbortSignal; timeoutMs?: number; actionGate?: ActionGate },
+  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; signal?: AbortSignal; timeoutMs?: number; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void },
 ): Promise<void> {
   if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
+  // A TOOL.md may declare the action it performs; register it (idempotent) so
+  // the action gate classifies the call and a user setting can target the id.
+  declareAppToolActions(appId, [tool])
   let decision: ToolPolicyDecision
-  const action = (opts.actionGate ?? installedActionGate())?.decide({
+  const gate = opts.actionGate ?? installedActionGate()
+  const action = gate?.decide({
     site: "app",
-    tool: `app:${appId}/${tool.id}`,
+    tool: appToolModeTarget(appId, tool.id),
     callerSessionId: opts.callerSessionId,
     mutates: tool.mutates,
   })
+  // An explicit deny verdict from the action gate is applied in every mode.
   if (action?.verdict === "deny") throw new Error(`${action.reason}; tool was not executed`)
-  if (tool.approval === "auto") return
-  if (tool.approval === "on-mutate" && tool.mutates.length === 0) return
-  if (tool.approval.startsWith("policy:")) {
-    if (!opts.policy) throw new Error(`approval policy '${tool.approval}' is not configured; tool was not executed`)
-    decision = await opts.policy(tool.approval.slice(7), tool, args, appId)
-    if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
-    if (decision === "allow") return
-    if (decision !== "approve") throw new Error(`approval policy '${tool.approval}' refused the call; tool was not executed`)
+  const resolved = await authorizeToolMode(opts, {
+    appId,
+    toolId: tool.id,
+    action: declaredToolAction(tool.metadata),
+    // The owner's bypass applies to the owner only: a session caller names
+    // itself, an in-process caller is the owner.
+    principal: opts.callerSessionId ?? "owner",
+    appDefault:
+      tool.approval === "on-mutate"
+        ? tool.mutates.length === 0 ? "auto" : "approve"
+        : toolModeForApprovalClass(tool.approval),
+  })
+  if (resolved?.mode === "bypass") {
+    // No verdict consulted, no prompt: the journal line is the audit trail.
+    gate?.bypassed?.({ site: "app", tool: appToolModeTarget(appId, tool.id), callerSessionId: opts.callerSessionId })
+    return
+  }
+  // The action gate's ask verdict forces a human decision in every mode but
+  // bypass, the tool's own default included: the early returns below skip it.
+  const ask = action?.verdict === "ask"
+  const userMode = resolved?.source === "app-default" ? undefined : resolved?.mode
+  if (userMode === "auto" && !ask) return
+  if (userMode === undefined && !ask) {
+    // No user setting: the tool's own declared class, unchanged.
+    if (tool.approval === "auto") return
+    if (tool.approval === "on-mutate" && tool.mutates.length === 0) return
+    if (tool.approval.startsWith("policy:")) {
+      if (!opts.policy) throw new Error(`approval policy '${tool.approval}' is not configured; tool was not executed`)
+      decision = await opts.policy(tool.approval.slice(7), tool, args, appId)
+      if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
+      if (decision === "allow") return
+      if (decision !== "approve") throw new Error(`approval policy '${tool.approval}' refused the call; tool was not executed`)
+    }
   }
   if (!opts.approvals) throw new Error("approval engine is not available; tool was not executed")
   const requester: ApprovalRequester = opts.callerSessionId ? { sessionId: opts.callerSessionId } : { operator: true }
@@ -59,31 +111,21 @@ export async function authorizeAppTool(
   // Preview redaction uses field names; callers must not put secrets under unrelated names.
   const argsPreview = preview(args)
   const boundedPreview = JSON.stringify(argsPreview).length > 4000 ? "[preview too large]" : argsPreview
-  const record = opts.approvals.request({
+  // The wait loop is the shared one (`approvals/human-approval.ts`): this site
+  // words its own exits and consumes the approval on its own terms.
+  const outcome = await requestHumanApproval(opts.approvals, {
     kind: `app-tool:${appId}/${tool.id}`,
     title: `Approve ${tool.name}`,
     appId,
+    ...(resolved?.approver !== undefined ? { approver: resolved.approver } : {}),
     preview: { appId, toolId: tool.id, approval: tool.approval, args: boundedPreview },
     payload,
     expiresAt: new Date(deadline).toISOString(),
-  }, requester)
-  let current = record
-  while (current.status === "pending") {
-    const remaining = deadline - Date.now()
-    if (remaining <= 0) throw new Error("approval timed out; tool was not executed")
-    const waiting = opts.approvals.wait(record.id, Math.min(remaining, 30_000))
-    const next = opts.signal ? await new Promise<GateRecord | undefined>((resolve, reject) => {
-      const signal = opts.signal!
-      const cancelled = () => { signal.removeEventListener("abort", cancelled); reject(new Error("approval cancelled; tool was not executed")) }
-      if (signal.aborted) { cancelled(); return }
-      signal.addEventListener("abort", cancelled, { once: true })
-      waiting.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancelled))
-    }) : await waiting
-    if (!next) throw new Error("approval disappeared; tool was not executed")
-    current = next
-  }
-  if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
-  if (current.status !== "approved") throw new Error(`approval ${current.status}; tool was not executed`)
+  }, requester, { deadline, signal: opts.signal })
+  if (outcome.outcome === "expired") throw new Error("approval timed out; tool was not executed")
+  if (outcome.outcome === "cancelled") throw new Error("approval cancelled; tool was not executed")
+  if (outcome.outcome === "disappeared") throw new Error("approval disappeared; tool was not executed")
+  if (outcome.outcome === "decided" && outcome.status !== "approved") throw new Error(`approval ${outcome.status}; tool was not executed`)
   // Recompute the digest from the arguments about to be passed to the driver.
-  opts.approvals.consume(record.id, requester, { ...payload, inputHash: payloadSha256(args) })
+  opts.approvals.consume(outcome.id, requester, { ...payload, inputHash: payloadSha256(args) })
 }

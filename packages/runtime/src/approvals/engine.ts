@@ -76,6 +76,7 @@ import {
   type ApprovalChannel,
   type ApprovalDecision,
   type ApprovalOrigin,
+  type ApprovalApprover,
   type ApprovalReachOption,
   type ApprovalRecord,
   type ApprovalRequester,
@@ -94,6 +95,9 @@ export interface ApprovalRequestInput {
   payload: unknown
   taskId?: string
   appId?: string
+  /** Who may answer. Stored on the record as given; absent reads as `human`.
+   *  Written by the tool-mode sites today, decided on by a later step. */
+  approver?: ApprovalApprover
   /** Restrict to a subset of the enabled channels. Omit for "every
    *  channel this daemon has enabled" (see {@link ApprovalsEngineOptions.channels}). */
   channels?: readonly ApprovalChannel[]
@@ -418,6 +422,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       requestedAt: now,
       ...(expiresAt ? { expiresAt } : {}),
       ...(input.reach !== undefined ? { reach: input.reach } : {}),
+      ...(input.approver !== undefined ? { approver: input.approver } : {}),
     }
     writePayload(homeDir, id, canonicalJson)
     writeApprovalRecord(homeDir, record)

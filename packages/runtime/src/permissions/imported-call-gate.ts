@@ -46,6 +46,7 @@
 
 import type { ActionGate } from "./action-gate.js"
 import type { ApprovalsEngine } from "../approvals/engine.js"
+import { requestHumanApproval } from "../approvals/human-approval.js"
 import { ApprovalError, type ApprovalRequester } from "../approvals/types.js"
 import { callerHeaders, callerScopes, type CallerScopes } from "./caller-scope.js"
 import { decideRule, loadHooksConfig, type HookRule } from "../config/hooks-config.js"
@@ -76,8 +77,6 @@ export interface ImportedCallGuardOptions {
 
 /** Default lifetime of an approval request and ceiling on waiting for it. */
 const DEFAULT_APPROVAL_TTL_MS = 10 * 60 * 1000
-/** One engine wait never blocks longer than this; the loop re-checks. */
-const WAIT_SLICE_MS = 30_000
 const PREVIEW_MAX_STRING = 500
 const PREVIEW_MAX_DEPTH = 6
 const SENSITIVE_KEY = /secret|token|passw|authorization|api[-_]?key|credential|cookie|private[-_]?key|signature|bearer/i
@@ -116,38 +115,38 @@ async function requireApproval(
   const ttlMs = Math.min(rule.approve?.expiresInMs ?? DEFAULT_APPROVAL_TTL_MS, totalTimeoutMs ?? Infinity)
   const deadline = Date.now() + ttlMs + 1_000
   try {
-    const record = engine.request(
-      {
-        kind: `imported-tool:${alias}/${toolName}`,
-        title: `Approve ${label}`,
-        preview: { alias, toolName, args: previewValue(args) },
-        payload: { alias, toolName, args },
-        expiresAt: new Date(Date.now() + ttlMs).toISOString(),
-      },
-      requester,
-    )
-    let current = record
-    while (current.status === "pending") {
-      const remaining = deadline - Date.now()
-      if (remaining <= 0) {
-        return { allow: false, reason: `${label} timed out waiting for approval; nothing was sent.` }
-      }
-      const next = await engine.wait(record.id, Math.min(remaining, WAIT_SLICE_MS))
-      if (!next) return { allow: false, reason: `${label}: the approval request disappeared; nothing was sent.` }
-      current = next
+    // The wait loop is the shared one (`approvals/human-approval.ts`): this
+    // site words its own exits and consumes the approval on its own terms.
+    const outcome = await requestHumanApproval(engine, {
+      kind: `imported-tool:${alias}/${toolName}`,
+      title: `Approve ${label}`,
+      preview: { alias, toolName, args: previewValue(args) },
+      payload: { alias, toolName, args },
+      expiresAt: new Date(Date.now() + ttlMs).toISOString(),
+    }, requester, { deadline })
+    if (outcome.outcome === "expired") {
+      return { allow: false, reason: `${label} timed out waiting for approval; nothing was sent.` }
     }
-    if (current.status === "denied") {
-      return { allow: false, reason: `${label} was rejected by the operator; nothing was sent.` }
+    if (outcome.outcome === "disappeared") {
+      return { allow: false, reason: `${label}: the approval request disappeared; nothing was sent.` }
     }
-    if (current.status === "expired") {
-      return { allow: false, reason: `${label}: the approval expired before a decision; nothing was sent.` }
+    if (outcome.outcome === "cancelled") {
+      // Unreachable today: this site passes no signal. A cancelled wait
+      // refuses the call like any other non-decision.
+      return { allow: false, reason: `${label} was cancelled before a decision; nothing was sent.` }
     }
-    if (current.status !== "approved") {
-      return { allow: false, reason: `${label}: the approval is "${current.status}", not approved; nothing was sent.` }
+    // Decided: the terminal status words the refusal, approved falls through.
+    if (outcome.status !== "approved") {
+      const reason = outcome.status === "denied"
+        ? `${label} was rejected by the operator; nothing was sent.`
+        : outcome.status === "expired"
+          ? `${label}: the approval expired before a decision; nothing was sent.`
+          : `${label}: the approval is "${outcome.status}", not approved; nothing was sent.`
+      return { allow: false, reason }
     }
     // Recomputed now from the arguments about to be forwarded: a change since
     // the request, or a reused approval, makes this throw.
-    engine.consume(record.id, requester, { alias, toolName, args })
+    engine.consume(outcome.id, requester, { alias, toolName, args })
     return { allow: true }
   } catch (err) {
     const detail = err instanceof ApprovalError ? err.code : err instanceof Error ? err.message : String(err)
