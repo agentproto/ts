@@ -32,6 +32,10 @@ const localWriteFileEntrySchema = z.object({
 const localWorktreeConfigSchema = z.object({
   sourcesFirst: z.object({
     adapters: z.array(z.string().min(1)).min(1),
+    /** When the repo also commits `worktree.setup` hooks, run the three
+     *  phases below instead of them. Without it such a repo keeps the
+     *  regular provisioning path, so its hooks still run. */
+    replaceSetup: z.boolean().optional(),
     sourcesCmd: z.string().min(1),
     depsCmd: z.string().min(1),
     typescriptCmd: z.string().min(1),

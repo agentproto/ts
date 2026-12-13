@@ -154,7 +154,8 @@ export const provisionWorktreeBuiltin = implementTool(
     }
 
     if (ctx?.onSourcesReady && ctx.adapter && localConfig?.sourcesFirst?.adapters.includes(ctx.adapter)
-      && !depsCmd && cloneGlobs.length === 0) {
+      && !depsCmd && cloneGlobs.length === 0
+      && (!hasSetup || localConfig.sourcesFirst.replaceSetup === true)) {
       try {
         await copyEntries(signal)
         const preparation = await prepareSourcesFirst(localConfig.sourcesFirst, {

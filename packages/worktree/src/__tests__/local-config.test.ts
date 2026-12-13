@@ -31,6 +31,13 @@ describe("parseLocalWorktreeConfig", () => {
     expect(config.linkPaths).toEqual(["../sibling-repo"])
   })
 
+  it("keeps the committed setup hooks unless sourcesFirst opts into replacing them", () => {
+    const sourcesFirst = { adapters: ["mock"], sourcesCmd: "a", depsCmd: "b", typescriptCmd: "c" }
+    expect(parseLocalWorktreeConfig(JSON.stringify({ sourcesFirst })).sourcesFirst?.replaceSetup).toBeUndefined()
+    const replaced = parseLocalWorktreeConfig(JSON.stringify({ sourcesFirst: { ...sourcesFirst, replaceSetup: true } }))
+    expect(replaced.sourcesFirst?.replaceSetup).toBe(true)
+  })
+
   it("accepts an empty object", () => {
     expect(parseLocalWorktreeConfig("{}")).toEqual({})
   })

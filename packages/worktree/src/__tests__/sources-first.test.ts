@@ -54,6 +54,10 @@ describe("sources-first preparation", () => {
     await expect(readFile(join(cwd, "installs"))).rejects.toMatchObject({ code: "ENOENT" })
   })
 
+  it("explains a wait in a worktree without recorded preparation", async () => {
+    await expect(waitForWorktreePreparation(cwd, "deps", 50)).rejects.toThrow("No worktree preparation is recorded")
+  })
+
   it("expires the preparation budget while queued and never starts dependencies", async () => {
     const preparation = await prepareSourcesFirst(recipe, { cwd, repoRoot: cwd }, { maxMs: 1000 })
     provisionScheduler.configure({ ...DEFAULT_PROVISION_LIMITS, concurrency: 1 })

@@ -157,13 +157,12 @@ export type WorktreeProvisionProgress =
   | { kind: "phase"; phase: WorktreeProvisionPhase }
   | { kind: "done"; outcome: "ok" | "failed" | "cancelled" }
 
-/** The provisioner's outcome. `isolated: false` is NOT a failure — it means
- *  there was nothing to isolate (`cwd` sits in no git repo), and the caller
- *  should spawn plain at the original cwd. A genuine failure throws. */
+type WorktreePreparationStatus = "queued" | "running" | "ready" | "failed" | "cancelled"
+
 export interface WorktreePreparationState {
   sources: "ready"
-  deps: "queued" | "running" | "ready" | "failed" | "cancelled"
-  typescript: WorktreePreparationState["deps"]
+  deps: WorktreePreparationStatus
+  typescript: WorktreePreparationStatus
   message?: string
 }
 
@@ -172,6 +171,9 @@ export interface WorktreePreparation {
   start(signal: AbortSignal, report: (state: WorktreePreparationState) => void): void
 }
 
+/** The provisioner's outcome. `isolated: false` is NOT a failure — it means
+ *  there was nothing to isolate (`cwd` sits in no git repo), and the caller
+ *  should spawn plain at the original cwd. A genuine failure throws. */
 export type WorktreeProvisionOutcome =
   | { isolated: true; cwd: string; branch: string; preparation?: WorktreePreparation }
   | { isolated: false; reason: "not-a-git-repo" }

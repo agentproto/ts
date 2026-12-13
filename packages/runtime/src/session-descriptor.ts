@@ -38,8 +38,7 @@ export interface SessionDescriptor {
   command: string
   pid: number | null
   status: SessionStatus
-  /** Worktree-provisioning progress of a `starting` row — see
-   *  {@link SessionProvisioning}. Absent once the session left `starting`. */
+  /** Worktree-provisioning progress of a `starting` row ({@link SessionProvisioning}); absent once it left `starting`. */
   provisioning?: SessionProvisioning
   worktreePreparation?: import("./git/isolation.js").WorktreePreparationState
   /** Unambiguous liveness signal, stamped at read time (list()/get()/

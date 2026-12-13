@@ -1,4 +1,4 @@
-import { appendFile, mkdir, mkdtemp, readFile, rename, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { execGit, execShell, withExecDeadline } from "./exec.js"
@@ -36,10 +36,13 @@ export async function waitForWorktreePreparation(
   try {
     const path = await withExecDeadline(signal, () => preparationPath(cwd))
     while (true) {
-      const { state, pid } = JSON.parse(await readFile(path, { encoding: "utf8", signal })) as {
-        state: WorktreePreparationState
-        pid: number
-      }
+      const raw = await readFile(path, { encoding: "utf8", signal }).catch(error => {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          throw new Error("No worktree preparation is recorded for this worktree.")
+        }
+        throw error
+      })
+      const { state, pid } = JSON.parse(raw) as { state: WorktreePreparationState; pid: number }
       signal.throwIfAborted()
       if (state[capability] === "ready") return
       if (state[capability] === "failed" || state[capability] === "cancelled") {
@@ -76,6 +79,7 @@ export async function prepareSourcesFirst(
   }
   async function run(command: string, phase: string, watchdog: ReturnType<typeof startProvisionWatchdog>, signal: AbortSignal): Promise<void> {
     signal.throwIfAborted()
+    // Each command gets a file it can write to refuse itself; a non-empty file fails the phase.
     const admissionPath = join(admissionDir, phase)
     await writeFile(admissionPath, "", { mode: 0o600, flag: "wx" })
     signal.throwIfAborted()
@@ -108,6 +112,7 @@ export async function prepareSourcesFirst(
       ? AbortSignal.any([context.signal, sourceWatchdog.signal])
       : sourceWatchdog.signal)
   } catch (error) {
+    await rm(admissionDir, { recursive: true, force: true })
     const timeout = sourceWatchdog.tripped()
     throw timeout && !context.signal?.aborted ? new Error(timeout.message) : error
   } finally {
@@ -176,6 +181,7 @@ export async function prepareSourcesFirst(
         } finally {
           watchdog?.stop()
           lease?.release()
+          await rm(admissionDir, { recursive: true, force: true })
         }
       })().catch(error => console.warn("[worktree] could not publish preparation state", error))
     },
