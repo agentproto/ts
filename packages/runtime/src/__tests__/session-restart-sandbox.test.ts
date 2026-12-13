@@ -28,7 +28,7 @@ import type { AgentAdapterResolver } from "../http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import type { SandboxDeliveryTarget } from "../sandbox/delivery.js"
 import { sessionTranscriptDir, setDefaultSessionsBaseDir } from "../transcript-writer.js"
-import { setMcpCredentialDeps } from "../mcp-credential-deps.js"
+import { setMcpCredentialDeps } from "../mcp/credential-deps.js"
 import { readTarTarget, tarArchivePath, writePendingTarRecord } from "../sandbox/tar-checkpoint.js"
 import {
   BOX_ADAPTER_STORE_RESTORE_PATH,

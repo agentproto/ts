@@ -26,7 +26,7 @@ import type {
   OAuthClientMetadata,
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js"
-import { getMcpCredentialDeps } from "./mcp-credential-deps.js"
+import { getMcpCredentialDeps } from "./credential-deps.js"
 
 export const MCP_OAUTH_CLIENT_NAME = "agentproto"
 

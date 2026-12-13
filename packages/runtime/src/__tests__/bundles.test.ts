@@ -13,8 +13,8 @@ import {
   loadBundles,
   updateBundle,
 } from "../bundles.js"
-import { addImport, saveImportedMcps, type ImportedMcpsConfig } from "../mcp-imports.js"
-import type { DiscoveredMcp } from "../mcp-discovery.js"
+import { addImport, saveImportedMcps, type ImportedMcpsConfig } from "../mcp/imports.js"
+import type { DiscoveredMcp } from "../mcp/discovery.js"
 
 let previousHome: string | undefined
 let home: string

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { McpError } from "@modelcontextprotocol/sdk/types.js"
 import { createMcpServer, registerEventsMethods } from "@agentproto/mcp-server"
 import { handleModernRequest, type ModernDeps } from "../mcp-modern/index.js"
-import { createMcpObservationStore } from "../mcp-session-observer.js"
+import { createMcpObservationStore } from "../mcp/session-observer.js"
 
 const META = {
   "io.modelcontextprotocol/protocolVersion": "2026-07-28",

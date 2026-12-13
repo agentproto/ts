@@ -18,7 +18,7 @@ import { z } from "zod"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
-import { registerMcpApps } from "../mcp-apps-adapter.js"
+import { registerMcpApps } from "../mcp/apps-adapter.js"
 import type { AgnoMcpApp, OpenAIIcon, OpenAIEntrypoint } from "@agentproto/apps"
 
 async function connect(server: McpServer): Promise<Client> {

@@ -11,7 +11,7 @@
  *    take an `appId` from a caller.
  */
 
-import type { ImportedMcpEntry, ImportedMcpsConfig } from "./mcp-imports.js"
+import type { ImportedMcpEntry, ImportedMcpsConfig } from "./mcp/imports.js"
 import type { InstalledApp } from "./app-registry.js"
 
 export interface ImportStore {

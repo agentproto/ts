@@ -12,7 +12,7 @@ import { agentprotoHome } from "./agentproto-home.js"
 import { promises as fs } from "node:fs"
 import { dirname, resolve as resolvePath } from "node:path"
 import { z } from "zod"
-import { loadImportedMcps, type ImportedMcpsConfig } from "./mcp-imports.js"
+import { loadImportedMcps, type ImportedMcpsConfig } from "./mcp/imports.js"
 
 /** Per-import tool filter, applied on the `/mcp/imported/<id>` mount as
  *  `?allowTools=` / `?denyTools=`. Entries are exact tool names or `*`

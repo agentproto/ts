@@ -32,8 +32,8 @@ import {
   RESOURCE_MIME_TYPE,
 } from "@modelcontextprotocol/ext-apps/app-bridge"
 import { EXTENSION_ID } from "@modelcontextprotocol/ext-apps/server"
-import type { DiscoveredMcp } from "./mcp-discovery.js"
-import { createDaemonOAuthProvider, type McpOAuthConfig, type McpOAuthSecretIO } from "./mcp-oauth.js"
+import type { DiscoveredMcp } from "./discovery.js"
+import { createDaemonOAuthProvider, type McpOAuthConfig, type McpOAuthSecretIO } from "./oauth.js"
 import { registerChildPid, unregisterChildPid } from "@agentproto/harness"
 
 /** The connection-relevant slice of a server config — what a transport

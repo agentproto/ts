@@ -21,7 +21,7 @@ import { spawnAgentSession, type SandboxSpecInput, type SpawnAgentSessionDeps } 
 import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
 import { sessionTranscriptDir, setDefaultSessionsBaseDir } from "../transcript-writer.js"
 import { readTarTarget, tarArchivePath } from "../sandbox/tar-checkpoint.js"
-import { setMcpCredentialDeps } from "../mcp-credential-deps.js"
+import { setMcpCredentialDeps } from "../mcp/credential-deps.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import { sandboxSpecWithReuseSchema } from "../sandbox/spec-schema.js"

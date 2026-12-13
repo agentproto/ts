@@ -29,11 +29,11 @@
 import { promises as fs } from "node:fs"
 import { homedir } from "node:os"
 import { resolve as resolvePath } from "node:path"
-import { readCodexMcpServers } from "./codex-config.js"
+import { readCodexMcpServers } from "../codex-config.js"
 import {
   loadWorkspacesConfig,
   type WorkspaceEntry,
-} from "./workspaces-config.js"
+} from "../workspaces-config.js"
 
 export interface DiscoveredMcp {
   /** Stable id within (source, scope, name) — for de-dupe and

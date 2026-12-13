@@ -21,8 +21,8 @@ import {
   openMcpClient,
   shouldForwardCallerHeaders,
   withCallHeaders,
-} from "../mcp-client-pool.js"
-import { McpProxyRegistry } from "../mcp-proxy.js"
+} from "../mcp/client-pool.js"
+import { McpProxyRegistry } from "../mcp/proxy.js"
 import { createSubsessionMinter } from "../subsession-minter.js"
 import { PERSO_ID, NOTES_ID, SESSION, buildCallerFixture, type CallerFixture } from "./caller-scope-fixture.js"
 
@@ -264,7 +264,7 @@ describe("an AIP-59 import is identified by a minted sub-session token", () => {
 
 describe("per-call headers reach an AIP-59 import even when it is remote", () => {
   it("forwardsCallHeaders: remote http import forwards only when it speaks AIP-59 or opted in", async () => {
-    const { forwardsCallHeaders } = await import("../mcp-proxy.js")
+    const { forwardsCallHeaders } = await import("../mcp/proxy.js")
     const remote = { type: "http", url: "https://bureau.example/mcp" } as never
     expect(forwardsCallHeaders({}, remote)).toBe(false)
     expect(forwardsCallHeaders({ subsession: "aip-59" }, remote)).toBe(true)

@@ -25,7 +25,7 @@ import { CallerScopes, HOST_CALLER, type CallerScope } from "../caller-scope.js"
 import { registerFsTools } from "../fs-tools.js"
 import { createImportedCallGuard } from "../imported-call-gate.js"
 import { registerMemoryTools } from "../memory/tools.js"
-import { McpProxyRegistry } from "../mcp-proxy.js"
+import { McpProxyRegistry } from "../mcp/proxy.js"
 import { FakeSessions } from "./caller-scope-fixture.js"
 
 const SESSION_ID = "sess_free_tree"

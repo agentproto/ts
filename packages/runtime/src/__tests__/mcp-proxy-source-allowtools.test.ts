@@ -16,9 +16,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
 import { z } from "zod"
 
-import { McpProxyRegistry } from "../mcp-proxy.js"
-import { addImport, loadImportedMcps } from "../mcp-imports.js"
-import type { DiscoveredMcp } from "../mcp-discovery.js"
+import { McpProxyRegistry } from "../mcp/proxy.js"
+import { addImport, loadImportedMcps } from "../mcp/imports.js"
+import type { DiscoveredMcp } from "../mcp/discovery.js"
 
 const READS = ["list_items", "get_item"]
 const WRITES = ["create_item", "delete_item", "send_item"]

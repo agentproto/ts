@@ -27,7 +27,7 @@ import type { AgentAdapterResolver } from "../http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import { cdContractLine } from "../agents-md.js"
 import type { BundlesFile } from "../bundles.js"
-import type { ImportedMcpsConfig } from "../mcp-imports.js"
+import type { ImportedMcpsConfig } from "../mcp/imports.js"
 import type { ImportedSkillsConfig } from "../skill-imports.js"
 
 async function freePort(): Promise<number> {

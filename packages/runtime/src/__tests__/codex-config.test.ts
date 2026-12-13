@@ -7,7 +7,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { parseCodexMcpServers, parseToml } from "../codex-config.js"
-import { discoverMcps } from "../mcp-discovery.js"
+import { discoverMcps } from "../mcp/discovery.js"
 
 const CODEX_TOML = `
 model = "gpt-5.5"   # trailing comment

@@ -184,7 +184,7 @@ import {
   savedTarArchive,
   tarCheckpointProxyOpts,
 } from "./sandbox/tar-checkpoint.js"
-import { getMcpCredentialDeps } from "./mcp-credential-deps.js"
+import { getMcpCredentialDeps } from "./mcp/credential-deps.js"
 import {
   composeTeardownHooks,
   createGithubWorkspacePushAtClose,

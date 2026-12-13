@@ -15,16 +15,16 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
-import { openMcpClient } from "../mcp-client-pool.js"
-import { setMcpCredentialDeps } from "../mcp-credential-deps.js"
-import { resolveImportConnection } from "../mcp-import-resolve.js"
-import { loadImportedMcps, saveImportedMcps, type ImportedMcpEntry } from "../mcp-imports.js"
+import { openMcpClient } from "../mcp/client-pool.js"
+import { setMcpCredentialDeps } from "../mcp/credential-deps.js"
+import { resolveImportConnection } from "../mcp/import-resolve.js"
+import { loadImportedMcps, saveImportedMcps, type ImportedMcpEntry } from "../mcp/imports.js"
 import {
   loginMcpOAuth,
   mcpOAuthRef,
   McpOAuthLoginRequiredError,
   type McpOAuthSecretIO,
-} from "../mcp-oauth.js"
+} from "../mcp/oauth.js"
 
 interface FakeOAuthServer {
   url: string

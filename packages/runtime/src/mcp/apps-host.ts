@@ -22,8 +22,8 @@ import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js"
 import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { SseError } from "@modelcontextprotocol/sdk/client/sse.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
-import type { McpClientPool, PooledMcpClient } from "./mcp-client-pool.js"
-import type { McpServerConfigSource, ResolvedMcpServer } from "./mcp-app-resolve.js"
+import type { McpClientPool, PooledMcpClient } from "./client-pool.js"
+import type { McpServerConfigSource, ResolvedMcpServer } from "./app-resolve.js"
 
 export type McpAppServerStatus =
   | "ok"

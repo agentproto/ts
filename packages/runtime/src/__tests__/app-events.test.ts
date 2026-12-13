@@ -12,8 +12,8 @@ import { join } from "node:path"
 import type { AppEventDecl } from "@agentproto/app"
 
 const openMock = vi.hoisted(() => vi.fn())
-vi.mock("../mcp-client-pool.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../mcp-client-pool.js")>()
+vi.mock("../mcp/client-pool.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../mcp/client-pool.js")>()
   return { ...actual, openMcpClient: openMock }
 })
 
@@ -25,8 +25,8 @@ import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
 import { mkdtemp, rm } from "node:fs/promises"
 import type { AppEvent } from "../session-event-bus.js"
-import { McpProxyRegistry } from "../mcp-proxy.js"
-import { addImportWithSecrets, saveImportedMcps, type ImportedMcpEntry } from "../mcp-imports.js"
+import { McpProxyRegistry } from "../mcp/proxy.js"
+import { addImportWithSecrets, saveImportedMcps, type ImportedMcpEntry } from "../mcp/imports.js"
 
 const DECLARED: AppEventDecl[] = [
   { name: "run-ended", description: "A run finished." },

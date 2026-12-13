@@ -14,11 +14,11 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
-import type { McpProxyRegistry, ProxyAliasSummary } from "../mcp-proxy.js"
-import type { ImportedMcpsConfig } from "../mcp-imports.js"
-import type { DiscoveredMcp } from "../mcp-discovery.js"
+import type { McpProxyRegistry, ProxyAliasSummary } from "../mcp/proxy.js"
+import type { ImportedMcpsConfig } from "../mcp/imports.js"
+import type { DiscoveredMcp } from "../mcp/discovery.js"
 import { computeCapabilitiesInventory, computeImportedReach } from "../capabilities-inventory.js"
-import { normUrl, stdioKey, sameNativeUpstream } from "../mcp-import-resolve.js"
+import { normUrl, stdioKey, sameNativeUpstream } from "../mcp/import-resolve.js"
 
 const IMPORTED_SNAPSHOT: DiscoveredMcp = {
   id: "claude-code:global:chrome-devtools",

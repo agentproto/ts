@@ -69,7 +69,7 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js"
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/app-bridge"
-import { buildUiToolIndex } from "./mcp-client-pool.js"
+import { buildUiToolIndex } from "./mcp/client-pool.js"
 import { WebSocketServer, type WebSocket } from "ws"
 import { ZodError } from "zod"
 import type { UIMessageChunk } from "ai"
@@ -281,8 +281,8 @@ import {
 } from "./workspaces-config.js"
 import { configGet, configSet, type ConfigToolsDeps } from "./config-tools.js"
 import type { ConfigKeySection } from "./config-schema.js"
-import { discoverMcps } from "./mcp-discovery.js"
-import type { McpProxyRegistry } from "./mcp-proxy.js"
+import { discoverMcps } from "./mcp/discovery.js"
+import type { McpProxyRegistry } from "./mcp/proxy.js"
 import { computeCapabilitiesInventory } from "./capabilities-inventory.js"
 import type { InboundMessage, InboundRouteMode } from "./inbound-router.js"
 import type { InboundEndpoint, InboundEndpointStore } from "./inbound-endpoints.js"
@@ -310,15 +310,15 @@ import {
   MAX_CALL_TIMEOUT_MS,
   removeImport,
   sessionsUsingMcpImport,
-} from "./mcp-imports.js"
-import { getMcpCredentialDeps } from "./mcp-credential-deps.js"
+} from "./mcp/imports.js"
+import { getMcpCredentialDeps } from "./mcp/credential-deps.js"
 import { exportAgentSession } from "./transcript-export.js"
 import { parseWindow, rollupUsage } from "./accounts/usage-rollup.js"
 import { buildSessionReportFromRegistry } from "./session-report-service.js"
 import { projectSessionUsage } from "./accounts/usage.js"
 import { rollupSessionSubtree } from "./accounts/usage-subtree.js"
 import { buildSessionCapabilities } from "./session-capabilities.js"
-import type { McpObservationStore } from "./mcp-session-observer.js"
+import type { McpObservationStore } from "./mcp/session-observer.js"
 import {
   collectSessionSnapshots,
   enrichRollupWithAccountCredits,

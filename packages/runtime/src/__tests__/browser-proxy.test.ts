@@ -21,8 +21,8 @@ import {
   resolveBrowserProxyImport,
 } from "../browser/proxy.js"
 import { builtinBrowserBundle, effectiveBundles, type Bundle } from "../bundles.js"
-import type { ImportedMcpsConfig } from "../mcp-imports.js"
-import type { ProxyCallContext, ProxyCallOutcome } from "../mcp-proxy.js"
+import type { ImportedMcpsConfig } from "../mcp/imports.js"
+import type { ProxyCallContext, ProxyCallOutcome } from "../mcp/proxy.js"
 
 const CALLER = "sess-caller"
 const SESSION_NOTE = 'ignored "sessionId": Bureau identifies the caller session itself'

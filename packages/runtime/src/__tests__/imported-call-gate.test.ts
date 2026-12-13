@@ -23,7 +23,7 @@ import { join } from "node:path"
 
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
 import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
-import { McpProxyRegistry } from "../mcp-proxy.js"
+import { McpProxyRegistry } from "../mcp/proxy.js"
 import { createImportedCallGuard } from "../imported-call-gate.js"
 
 function writeHooks(workspace: string, rules: unknown[]): void {

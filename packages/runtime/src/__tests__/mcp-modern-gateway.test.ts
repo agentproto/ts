@@ -6,7 +6,7 @@ import { createMcpServer, registerEventsMethods } from "@agentproto/mcp-server"
 
 import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
-import { createMcpObservationStore } from "../mcp-session-observer.js"
+import { createMcpObservationStore } from "../mcp/session-observer.js"
 import { GATEWAY_ADVERTISED_VERSIONS, MODERN_PROTOCOL_VERSION } from "../mcp-modern/index.js"
 import type { ConversationStore } from "../conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"

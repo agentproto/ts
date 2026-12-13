@@ -30,12 +30,12 @@
  * stops listing it as "available to import."
  */
 
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
 import { dirname, resolve as resolvePath } from "node:path"
-import type { DiscoveredMcp } from "./mcp-discovery.js"
-import type { SessionDescriptor } from "./sessions/types.js"
+import type { DiscoveredMcp } from "./discovery.js"
+import type { SessionDescriptor } from "../sessions/types.js"
 
 export const IMPORTED_MCPS_PATH = (): string =>
   resolvePath(agentprotoHome(), "imported-mcps.json")

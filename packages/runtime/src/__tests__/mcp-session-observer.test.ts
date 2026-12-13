@@ -26,7 +26,7 @@ import {
   isDaemonMountFor,
   wireMcpDegradedWarnings,
   type McpSessionObservation,
-} from "../mcp-session-observer.js"
+} from "../mcp/session-observer.js"
 import { buildSessionCapabilities } from "../session-capabilities.js"
 import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"

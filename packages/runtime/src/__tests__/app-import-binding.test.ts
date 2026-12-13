@@ -21,11 +21,11 @@ import { registerAppTools } from "../app-tools.js"
 import { createAppRegistry } from "../app-registry.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
-import { loadImportedMcps, saveImportedMcps, withImportsLock, type ImportedMcpEntry, type ImportedMcpsConfig } from "../mcp-imports.js"
+import { loadImportedMcps, saveImportedMcps, withImportsLock, type ImportedMcpEntry, type ImportedMcpsConfig } from "../mcp/imports.js"
 
 const discovered = vi.hoisted(() => ({ list: [] as unknown[] }))
-vi.mock("../mcp-discovery.js", async importOriginal => ({
-  ...(await importOriginal<typeof import("../mcp-discovery.js")>()),
+vi.mock("../mcp/discovery.js", async importOriginal => ({
+  ...(await importOriginal<typeof import("../mcp/discovery.js")>()),
   discoverMcps: async () => discovered.list,
 }))
 
@@ -246,7 +246,7 @@ describe("a caller can never set appId", () => {
 
   it("keeps the daemon-set owner when the same import is re-imported with an appId", async () => {
     await saveImportedMcps(cfg(entry("docs", "@acme/owner")))
-    const { addImportWithSecrets } = await import("../mcp-imports.js")
+    const { addImportWithSecrets } = await import("../mcp/imports.js")
     const out = await addImportWithSecrets(await loadImportedMcps(), { snapshot: entry("docs").snapshot }, {})
     expect(out.entry.appId).toBe("@acme/owner")
   })

@@ -22,7 +22,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { AgnoMcpApp } from "@agentproto/apps"
 import { registerUiResource } from "@agentproto/mcp-server"
-import { mintAppEmbedToken } from "./embed-tokens.js"
+import { mintAppEmbedToken } from "../embed-tokens.js"
 
 /**
  * Placeholder the panel HTML carries inside its bridge script

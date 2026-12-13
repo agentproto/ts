@@ -18,7 +18,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
-import type { McpAppsHostService } from "./mcp-apps-host.js"
+import type { McpAppsHostService } from "./apps-host.js"
 
 export interface RegisterMcpAppHostToolsOptions {
   service: McpAppsHostService

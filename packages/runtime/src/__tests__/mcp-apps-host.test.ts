@@ -13,16 +13,16 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { ListToolsRequestSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import { makeSessionsPanelApp, makeWorkBoardApp } from "@agentproto/apps"
 import { registerUiResource } from "@agentproto/mcp-server"
-import { registerMcpApps } from "../mcp-apps-adapter.js"
-import { McpClientPool, openMcpClient, MCP_APPS_CLIENT_CAPABILITIES, type McpConnectionConfig } from "../mcp-client-pool.js"
+import { registerMcpApps } from "../mcp/apps-adapter.js"
+import { McpClientPool, openMcpClient, MCP_APPS_CLIENT_CAPABILITIES, type McpConnectionConfig } from "../mcp/client-pool.js"
 import {
   McpAppsHostService,
   classifyMcpError,
   type McpAppToolCallRecord,
   type McpAppUi,
   type McpAppUiReadError,
-} from "../mcp-apps-host.js"
-import type { ResolvedMcpServer } from "../mcp-app-resolve.js"
+} from "../mcp/apps-host.js"
+import type { ResolvedMcpServer } from "../mcp/app-resolve.js"
 
 let httpServer: Server
 let baseUrl: string

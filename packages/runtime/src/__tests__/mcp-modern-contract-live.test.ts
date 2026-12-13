@@ -22,7 +22,7 @@ import {
 } from "../mcp-modern/index.js"
 import { eventsList, type EventsListRequest } from "../mcp-events/adapter.js"
 import { daemonBearerPrincipal } from "../mcp-events/events-registry.js"
-import { registerPushAwareEventsList } from "../mcp-events-surface.js"
+import { registerPushAwareEventsList } from "../mcp/events-surface.js"
 
 type Json = Record<string, any>
 type Headers = Record<string, string | string[] | undefined>

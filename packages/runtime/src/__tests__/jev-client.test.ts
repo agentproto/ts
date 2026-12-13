@@ -6,7 +6,7 @@
 
 import { afterEach, describe, it, expect, vi } from "vitest"
 import { createResolvedJevJudge, callJevSystemOne, judgeSessionWithJev, resolveJevApiKey, resolveJevConfig, setJevConfigLoader } from "../jev-client.js"
-import { setMcpCredentialDeps } from "../mcp-credential-deps.js"
+import { setMcpCredentialDeps } from "../mcp/credential-deps.js"
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })

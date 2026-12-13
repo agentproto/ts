@@ -41,7 +41,7 @@ import {
   createTurnTaskLedger,
   type TaskProjector,
 } from "../mcp-modern/index.js"
-import { resolveHumanGate, resolveHumanGateSurfaces, resolveModernEra, resolveSkillsExtension, resolveTaskSettings } from "../mcp-config.js"
+import { resolveHumanGate, resolveHumanGateSurfaces, resolveModernEra, resolveSkillsExtension, resolveTaskSettings } from "../mcp/config.js"
 import type { McpConfig } from "../config.js"
 
 type Json = Record<string, any>

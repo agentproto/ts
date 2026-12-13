@@ -28,7 +28,7 @@ import type {
   AgentPromptQuestion,
 } from "@agentproto/acp"
 import { QUESTION_SUBMIT_OPTION_ID, summarizeAgentPromptAnswers, validateAgentPromptAnswers } from "@agentproto/acp"
-import type { McpAppToolCallRecord } from "./mcp-apps-host.js"
+import type { McpAppToolCallRecord } from "./mcp/apps-host.js"
 import type { SessionConfigOption, SessionMode } from "@agentproto/acp/client"
 import { spawn, type ChildProcess } from "node:child_process"
 import { EventEmitter } from "node:events"

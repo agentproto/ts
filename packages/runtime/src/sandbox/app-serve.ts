@@ -53,7 +53,7 @@ import {
   type GithubStorageConfig,
 } from "@agentproto/storage-github"
 import { declaredGithubWorkspace } from "../app-workspace.js"
-import { getMcpCredentialDeps } from "../mcp-credential-deps.js"
+import { getMcpCredentialDeps } from "../mcp/credential-deps.js"
 import type { SyncTree } from "@agentproto/storage-github"
 
 /** Default port `appServe` serves on when the caller doesn't pin one. */

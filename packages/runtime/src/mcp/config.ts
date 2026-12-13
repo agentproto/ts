@@ -5,8 +5,8 @@
  * take effect on the very next call without a restart.
  */
 
-import { loadConfig } from "./config.js"
-import type { McpConfig } from "./config.js"
+import { loadConfig } from "../config.js"
+import type { McpConfig } from "../config.js"
 
 export type NoCallerIdentityPolicy = "block" | "ask" | "accept"
 

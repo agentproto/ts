@@ -85,7 +85,7 @@ import {
   forwardedSubaccountAuthInputs,
 } from "./spawn-defaults.js"
 import { effectiveBundles, loadBundles, type BundlesFile } from "./bundles.js"
-import { loadImportedMcps, type ImportedMcpsConfig } from "./mcp-imports.js"
+import { loadImportedMcps, type ImportedMcpsConfig } from "./mcp/imports.js"
 import {
   loadImportedSkills,
   resolveSessionSkills,
@@ -323,7 +323,7 @@ function additionalReadPathsForAgentsMd(
   return [resolvedPath]
 }
 
-import { getMcpCredentialDeps } from "./mcp-credential-deps.js"
+import { getMcpCredentialDeps } from "./mcp/credential-deps.js"
 import {
   createSandboxAgentSessionHost,
   isSandboxBootCancelledError,

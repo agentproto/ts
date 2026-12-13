@@ -9,16 +9,16 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 const openMock = vi.hoisted(() => vi.fn())
-vi.mock("../mcp-client-pool.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../mcp-client-pool.js")>()
+vi.mock("../mcp/client-pool.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../mcp/client-pool.js")>()
   return { ...actual, openMcpClient: openMock }
 })
 
-import { McpClientPool } from "../mcp-client-pool.js"
-import { McpProxyRegistry } from "../mcp-proxy.js"
-import { resolveMcpServer } from "../mcp-app-resolve.js"
-import { resolveImportConnection } from "../mcp-import-resolve.js"
-import { saveImportedMcps, type ImportedMcpEntry } from "../mcp-imports.js"
+import { McpClientPool } from "../mcp/client-pool.js"
+import { McpProxyRegistry } from "../mcp/proxy.js"
+import { resolveMcpServer } from "../mcp/app-resolve.js"
+import { resolveImportConnection } from "../mcp/import-resolve.js"
+import { saveImportedMcps, type ImportedMcpEntry } from "../mcp/imports.js"
 
 const snapshot = {
   id: "claude-code:global:up",
