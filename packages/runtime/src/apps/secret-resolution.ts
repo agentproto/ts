@@ -17,8 +17,8 @@ import matter from "gray-matter"
 import { KeychainStore, type CredentialStore, type StoreRef } from "@agentproto/auth"
 import { agentprotoHome } from "../agentproto-home.js"
 
-/** Env var that turns the `process.env` fallback back on for declared secrets
- *  with no stored value. Off unless set to `1`. */
+/** Env var that controls the `process.env` fallback for declared secrets with
+ *  no stored value. On unless set to `0`. */
 export const APP_SECRETS_ENV_FALLBACK_ENV = "AGENTPROTO_APP_SECRETS_ENV_FALLBACK"
 
 /** Keychain service under which app secrets live; the account is `<appId>/<slug>`. */
@@ -71,11 +71,12 @@ export function createStoreAppSecretSource(opts: {
       await mkdir(dirname(path), { recursive: true })
       await appendFile(path, `${JSON.stringify(line)}\n`, "utf8")
     },
-    envFallback: opts.envFallback ?? (() => process.env[APP_SECRETS_ENV_FALLBACK_ENV] === "1"),
+    envFallback: opts.envFallback ?? (() => process.env[APP_SECRETS_ENV_FALLBACK_ENV] !== "0"),
   }
 }
 
 let defaultSource: AppSecretSource | undefined
+const warnedEnvFallback = new Set<string>()
 
 export function defaultAppSecretSource(): AppSecretSource {
   defaultSource ??= createStoreAppSecretSource()
@@ -110,6 +111,31 @@ export function driverRequestedSecrets(
 }
 
 /**
+ * Secrets for a driver of an app, or none when the app declares none or the
+ * driver asks for none. Reads APP.md only when the driver asks for something.
+ */
+export async function resolveDeclaredSecretsForDriver(input: {
+  source?: AppSecretSource
+  appId: string
+  appDir: string
+  toolId: string
+  requested: readonly string[]
+  supplied?: Readonly<Record<string, string>>
+}): Promise<Record<string, string>> {
+  if (input.requested.length === 0) return {}
+  const declared = await readDeclaredAppSecrets(input.appDir)
+  if (declared.length === 0) return {}
+  return resolveAppToolSecrets({
+    source: input.source ?? defaultAppSecretSource(),
+    appId: input.appId,
+    toolId: input.toolId,
+    declared,
+    requested: input.requested,
+    ...(input.supplied ? { supplied: input.supplied } : {}),
+  })
+}
+
+/**
  * Values for the names both declared by the app and requested by the driver,
  * skipping names the caller already supplied. A declared name with no value
  * throws an error naming the app and the slug.
@@ -132,6 +158,15 @@ export async function resolveAppToolSecrets(input: {
     if (!value && input.source.envFallback()) {
       value = process.env[slug]
       origin = "env"
+      const key = `${input.appId}\u0000${slug}`
+      if (value && !warnedEnvFallback.has(key)) {
+        warnedEnvFallback.add(key)
+        console.warn(
+          `[app-secrets] app '${input.appId}': secret '${slug}' was read from the daemon environment; ` +
+            `store it under '${APP_SECRET_STORE_PATH}' account '${input.appId}/${slug}'. ` +
+            `The environment fallback is deprecated (set ${APP_SECRETS_ENV_FALLBACK_ENV}=0 to disable it).`,
+        )
+      }
     }
     if (!value) {
       await input.source.audit({
@@ -144,7 +179,7 @@ export async function resolveAppToolSecrets(input: {
       throw new Error(
         `app '${input.appId}': required secret '${slug}' has no stored value ` +
           `(store it under '${APP_SECRET_STORE_PATH}' account '${input.appId}/${slug}', ` +
-          `or set ${APP_SECRETS_ENV_FALLBACK_ENV}=1 to read the daemon environment).`,
+          `or define it in the daemon environment while ${APP_SECRETS_ENV_FALLBACK_ENV} is not 0).`,
       )
     }
     await input.source.audit({

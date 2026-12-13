@@ -22,10 +22,8 @@
 import { resolveInstalledAppId } from "@agentproto/apps"
 import { agentprotoHome, expandHomePath } from "../agentproto-home.js"
 import {
-  defaultAppSecretSource,
   driverRequestedSecrets,
-  readDeclaredAppSecrets,
-  resolveAppToolSecrets,
+  resolveDeclaredSecretsForDriver,
   type AppSecretSource,
 } from "./secret-resolution.js"
 import { getDeviceAccessStore } from "../devices/access.js"
@@ -501,7 +499,7 @@ export async function resolveAppToolsForWorkflow(
   appRegistry: AppRegistry,
   workflowId: string,
   workflowMdPath?: string,
-  approvalDeps: Pick<AppToolCallDeps, "approvals" | "toolApprovalPolicy" | "caller" | "approvalTimeoutMs"> = {},
+  approvalDeps: Pick<AppToolCallDeps, "approvals" | "toolApprovalPolicy" | "caller" | "approvalTimeoutMs" | "appSecrets"> = {},
 ): Promise<AppToolRegistry | undefined> {
   const dir =
     workflowMdPath !== undefined
@@ -527,7 +525,17 @@ export async function resolveAppToolsForWorkflow(
           timeoutMs: approvalDeps.approvalTimeoutMs,
         })
         if (args.signal.aborted) throw new Error("workflow cancelled; tool was not executed")
-        return execute(args)
+        const priorSecrets = (args.driverCtx as { secrets?: Record<string, string> }).secrets
+        const stored = await resolveDeclaredSecretsForDriver({
+          ...(approvalDeps.appSecrets ? { source: approvalDeps.appSecrets } : {}),
+          appId,
+          appDir: dir,
+          toolId: tool.id,
+          requested: driver.auth?.state?.env ?? [],
+          ...(priorSecrets ? { supplied: priorSecrets } : {}),
+        })
+        if (Object.keys(stored).length === 0) return execute(args)
+        return execute({ ...args, driverCtx: { ...args.driverCtx, secrets: { ...stored, ...priorSecrets } } })
       }]
     })),
   }))
@@ -935,18 +943,16 @@ async function runBundledAppTool(
   if (!bundledTool) return { found: false }
   await authorizeAppTool(bundledTool, approvalContext?.appId ?? "", args, { approvals: approvalContext?.approvals, policy: approvalContext?.policy, callerSessionId, signal: approvalContext?.signal, timeoutMs: approvalContext?.timeoutMs })
   const requested = driverRequestedSecrets(bundled.drivers, toolId)
-  const declared = requested.length > 0 && approvalContext?.appId ? await readDeclaredAppSecrets(appDir) : []
-  const stored =
-    declared.length > 0 && approvalContext?.appId
-      ? await resolveAppToolSecrets({
-          source: approvalContext.appSecrets ?? defaultAppSecretSource(),
-          appId: approvalContext.appId,
-          toolId,
-          declared,
-          requested,
-          ...(secrets ? { supplied: secrets } : {}),
-        })
-      : {}
+  const stored = approvalContext?.appId
+    ? await resolveDeclaredSecretsForDriver({
+        ...(approvalContext.appSecrets ? { source: approvalContext.appSecrets } : {}),
+        appId: approvalContext.appId,
+        appDir,
+        toolId,
+        requested,
+        ...(secrets ? { supplied: secrets } : {}),
+      })
+    : {}
   const mergedSecrets = Object.keys(stored).length > 0 ? { ...stored, ...(secrets ?? {}) } : secrets
   const hostEnv: Record<string, string> = {
     ...(appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: appDataDir } : {}),

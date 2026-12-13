@@ -8,7 +8,8 @@ import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
 import { createAppRegistry } from "../apps/registry.js"
-import { performExposedToolCall } from "../apps/tools.js"
+import { performExposedToolCall, resolveAppToolsForWorkflow } from "../apps/tools.js"
+import { runTool } from "@agentproto/driver"
 import {
   appSecretRef,
   createStoreAppSecretSource,
@@ -189,19 +190,70 @@ describe("app tool secret resolution from a stored source", () => {
     expect(seenAuth).toEqual([])
   })
 
-  it("ignores the daemon environment unless the fallback is explicitly enabled", async () => {
+  it("falls back to the daemon environment by default, auditing it and warning once", async () => {
     const dir = await buildApp(root, { declareSecret: true })
     process.env[SLUG] = VALUE
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const source = createStoreAppSecretSource({ store, auditPath })
 
-    const refused = await call(dir, createStoreAppSecretSource({ store, auditPath }))
-    expect((refused as { isError?: boolean }).isError).toBe(true)
-    expect(seenAuth).toEqual([])
+    await call(dir, source)
+    await call(dir, source)
 
-    const allowed = await call(dir, createStoreAppSecretSource({ store, auditPath, envFallback: () => true }))
-    expect((allowed as { isError?: boolean }).isError).not.toBe(true)
-    expect(seenAuth).toEqual([`Bearer ${VALUE}`])
+    expect(seenAuth).toEqual([`Bearer ${VALUE}`, `Bearer ${VALUE}`])
     const lines = (await readFile(auditPath, "utf8")).trim().split("\n").map(l => JSON.parse(l) as AppSecretAuditLine)
-    expect(lines.at(-1)).toMatchObject({ event: "app-secret.resolve", source: "env" })
+    expect(lines).toHaveLength(2)
+    expect(lines.every(l => l.event === "app-secret.resolve" && l.source === "env")).toBe(true)
+    expect(warn.mock.calls.filter(c => String(c[0]).includes(`'${SLUG}'`))).toHaveLength(1)
+    warn.mockRestore()
+  })
+
+  it("prefers the stored value over the environment", async () => {
+    const dir = await buildApp(root, { declareSecret: true })
+    process.env[SLUG] = "env-value-should-lose"
+    await store.write(appSecretRef(APP_ID, SLUG), { value: VALUE, kind: "pat" })
+
+    await call(dir, createStoreAppSecretSource({ store, auditPath }))
+
+    expect(seenAuth).toEqual([`Bearer ${VALUE}`])
+  })
+
+  it("refuses the environment when the fallback is switched off with =0", async () => {
+    const dir = await buildApp(root, { declareSecret: true })
+    process.env[SLUG] = VALUE
+    vi.stubEnv("AGENTPROTO_APP_SECRETS_ENV_FALLBACK", "0")
+
+    const res = await call(dir, createStoreAppSecretSource({ store, auditPath }))
+    vi.unstubAllEnvs()
+
+    expect((res as { isError?: boolean }).isError).toBe(true)
+    expect(textOf(res)).toContain(SLUG)
+    expect(seenAuth).toEqual([])
+  })
+
+  it("resolves the same secret for a workflow tool step", async () => {
+    const dir = await buildApp(root, { declareSecret: true })
+    await store.write(appSecretRef(APP_ID, SLUG), { value: VALUE, kind: "pat" })
+    const source = createStoreAppSecretSource({ store, auditPath })
+
+    const reg = await resolveAppToolsForWorkflow(registryFor(dir), "ping-flow", join(dir, ".agentproto", "workflows", "ping-flow", "WORKFLOW.md"), { appSecrets: source })
+    expect(reg).toBeDefined()
+    await runTool({ tool: reg!.tools[TOOL]!, candidates: reg!.candidates, input: {} })
+
+    expect(seenAuth).toEqual([`Bearer ${VALUE}`])
+    const log = await readFile(auditPath, "utf8")
+    expect(log).toContain(fingerprintSecret(VALUE))
+    expect(log).not.toContain(VALUE)
+  })
+
+  it("fails a workflow tool step naming the slug when nothing resolves it", async () => {
+    const dir = await buildApp(root, { declareSecret: true })
+    vi.stubEnv("AGENTPROTO_APP_SECRETS_ENV_FALLBACK", "0")
+    const source = createStoreAppSecretSource({ store, auditPath })
+
+    const reg = await resolveAppToolsForWorkflow(registryFor(dir), "ping-flow", join(dir, ".agentproto", "workflows", "ping-flow", "WORKFLOW.md"), { appSecrets: source })
+    await expect(runTool({ tool: reg!.tools[TOOL]!, candidates: reg!.candidates, input: {} })).rejects.toThrow(SLUG)
+    vi.unstubAllEnvs()
+    expect(seenAuth).toEqual([])
   })
 
   it("writes one audit line per resolution with app, slug and a value fingerprint", async () => {
