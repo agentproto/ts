@@ -218,6 +218,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
         action: "A human decides: approve or reject (`agentproto workflow resolve <runId> --approve` or `--reject`); an agent should not approve on its own.",
       },
       pitfalls: [
+        "The approval form never signs an approval. An agent session with no delegation is refused with `not_delegated`; an orchestrator answers only a run started from its own subtree, as a delegated answer (recorded `by: delegated` on the app ledger with `who: delegated:<sessionId>`; once an engine approval is linked to the step, it is cancelled with reason `delegated`, no signature).",
         "Pick one form: `approvalId` selects the approval form, `payload` the suspend form, and `stageIndex` + `stepIndex` + `response` the legacy escalate form.",
       ],
       aip: [58],

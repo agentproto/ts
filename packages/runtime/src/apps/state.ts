@@ -104,7 +104,8 @@ export const APP_STATE_KINDS = [
 ] as const
 export type AppStateEventKind = (typeof APP_STATE_KINDS)[number]
 
-export const APP_STATE_ACTORS = ["runner", "human", "policy", "system"] as const
+/** `delegated`: an orchestrator answered on its own authority; never a human decision. */
+export const APP_STATE_ACTORS = ["runner", "human", "policy", "system", "delegated"] as const
 export type AppStateEventActor = (typeof APP_STATE_ACTORS)[number]
 
 /** Per-kind payload requirements (loose — extra keys pass through, since

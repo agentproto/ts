@@ -103,6 +103,7 @@ import { buildAppBoundary, isPathWithin, type AppBoundary } from "./apps/boundar
 import type { AppReadGrantResolver } from "./apps/read-grants.js"
 import { ownedAppWorkspaceSlug } from "./apps/workspace.js"
 import { copyFile, mkdir, readFile } from "node:fs/promises"
+import { ledgerActorOf } from "./approvals/delegated.js"
 
 export type {
   RoutinePolicy,
@@ -1560,13 +1561,12 @@ async function executeRunWorkflowBody(
               ...(decision.note !== undefined ? { note: decision.note } : {}),
               ts,
             })
-            // The trame rule: the human decision — not the agent — writes the
-            // approval onto the ledger. Daemon-side verdicts (timeout, cancel)
-            // are not human decisions and carry `by: "system"`.
+            // The trame rule: the human decision writes the approval onto the ledger;
+            // daemon verdicts carry `by: "system"`, a delegated answer `by: "delegated"`.
             ledgerAppend?.({
               stage: req.stepId,
               kind: "approval",
-              by: decision.who === "timeout" || decision.who === "cancelled" ? "system" : "human",
+              by: ledgerActorOf(decision.who),
               payload: {
                 approved: decision.approved,
                 who: decision.who,
@@ -2708,7 +2708,7 @@ export function createWorkflowRunner(opts: {
             ledger.append({
               stage: aa.stepId,
               kind: "approval",
-              by: decision.who === "timeout" || decision.who === "cancelled" ? "system" : "human",
+              by: ledgerActorOf(decision.who),
               payload: {
                 approved: decision.approved,
                 who: decision.who,

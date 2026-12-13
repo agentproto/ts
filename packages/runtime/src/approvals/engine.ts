@@ -255,8 +255,33 @@ export interface ApprovalsEngine {
    *  (`approval_not_pending`) and one the caller did not create
    *  (`not_requester`); an existing decision is never altered. */
   cancel(id: string, requester: ApprovalRequester, opts?: ApprovalCancelOptions): Promise<ApprovalRecord>
+  /** The "delegated answer" path (AIP-7: agents never decide). An
+   *  orchestrator answered the harness-side request on its own authority, so
+   *  the daemon withdraws every still-pending engine approval linked to that
+   *  request (`pending -> cancelled`, reason `delegated`, never a signature)
+   *  and appends one `approval.cancelled` audit event each (it names the
+   *  delegating session). It always appends one `approval.delegated`
+   *  event: subject, delegate, scope, time, outcome and the cancelled ids
+   *  (empty when nothing is linked). An approval that is no longer pending is
+   *  left untouched (a human decided first). Resolves with the cancelled ids. */
+  recordDelegatedAnswer(input: DelegatedAnswerInput): Promise<{ cancelled: string[] }>
   dispose(): void
 }
+
+/** What an orchestrator answered, for {@link ApprovalsEngine.recordDelegatedAnswer}. */
+export interface DelegatedAnswerInput {
+  /** The orchestrator session that answered; absent for the local operator's own call. */
+  delegateSessionId?: string
+  /** The request it answered: a held harness permission or a parked workflow approval. */
+  subject: { kind: "harness-permission" | "workflow-approval"; id: string; sessionId?: string }
+  /** The outcome it chose, as the tool reported it. */
+  outcome: string
+  /** Engine approvals linked to the subject; the pending ones are cancelled. */
+  approvalIds?: readonly string[]
+}
+
+/** Cancel reason of an approval withdrawn by a delegated answer. */
+export const APPROVAL_DELEGATED_CANCEL_REASON = "delegated"
 
 export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEngine {
   const homeDir = opts.homeDir ?? defaultApprovalsHomeDir()
@@ -665,6 +690,61 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     return record
   }
 
+  const recordDelegatedAnswer = async (input: DelegatedAnswerInput): Promise<{ cancelled: string[] }> => {
+    const cancelled: string[] = []
+    for (const approvalId of input.approvalIds ?? []) {
+      const existing = liveGet(approvalId)
+      if (!existing || existing.status !== "pending") continue
+      const record: ApprovalRecord = {
+        ...existing,
+        status: "cancelled",
+        cancelledAt: new Date().toISOString(),
+        cancelReason: APPROVAL_DELEGATED_CANCEL_REASON,
+      }
+      approvals.set(approvalId, record)
+      writeApprovalRecord(homeDir, record)
+      emit("approval:cancelled", record)
+      notifyWaiters(record)
+      cancelled.push(approvalId)
+      // AIP-7 (delegated answers): the `approval:cancelled` audit event names the delegating session.
+      await recordAuditEvent(resolveApprovalsGovernanceConfig(homeDir), {
+        ...(input.delegateSessionId
+          ? { actorKind: "agent" as const, actorId: input.delegateSessionId }
+          : { actorKind: "operator" as const, actorId: "local" }),
+        entityType: "approval",
+        entityId: payloadRelativePath(record.id),
+        action: "approval.cancelled",
+        payload: {
+          approvalId: record.id,
+          reason: APPROVAL_DELEGATED_CANCEL_REASON,
+          delegatedBy: input.delegateSessionId ?? "operator",
+          subject: input.subject,
+          outcome: input.outcome,
+        },
+      })
+    }
+    // Always one line per delegated or operator answer, even with no linked approval.
+    await recordAuditEvent(resolveApprovalsGovernanceConfig(homeDir), {
+      ...(input.delegateSessionId
+        ? { actorKind: "agent" as const, actorId: input.delegateSessionId }
+        : { actorKind: "operator" as const, actorId: "local" }),
+      entityType: "approval",
+      entityId: `delegated/${input.subject.kind}/${input.subject.id}`,
+      action: "approval.delegated",
+      payload: {
+        subject: input.subject,
+        delegate: input.delegateSessionId ?? "operator",
+        scope: input.delegateSessionId
+          ? { kind: "subtree", root: input.delegateSessionId }
+          : { kind: "operator" },
+        outcome: input.outcome,
+        at: new Date().toISOString(),
+        cancelledApprovalIds: cancelled,
+      },
+    })
+    return { cancelled }
+  }
+
   return {
     enabledChannels,
     request,
@@ -687,6 +767,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     mintCardTicket,
     consume,
     cancel,
+    recordDelegatedAnswer,
     dispose(): void {
       waiters.clear()
     },

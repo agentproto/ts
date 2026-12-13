@@ -75,6 +75,7 @@ export const permissionsToolDoc = defineToolFamilyDoc({
         "Pass `decision` or `answers`; an explicit `optionId` wins over the decision mapping.",
         "`scope: \"always\"` picks an allow-always option when one is offered, which lets the agent repeat that tool call without asking again.",
         "A scoped caller can resolve only requests of its own subtree; others answer `not_found`.",
+        "An agent session with no delegation is refused with `not_delegated`. An orchestrator answers inside its own subtree as a delegated answer: it resolves the harness request, signs nothing. Once a producer links an engine approval to a request (not the case yet), that approval is cancelled with reason `delegated` and the `approval:cancelled` audit event names the delegating session; until then the answer only resolves the harness request. Every such answer, by an orchestrator or the operator, leaves an unsigned `approval.delegated` audit line (subject, delegate, scope, time, cancelled approvals, possibly none). This tool never signs an approval; a human decides through an approval channel and can still take over.",
       ],
       humanGate: {
         when: "approving a request that runs a command or changes state, unless the operator already told you to allow it",
