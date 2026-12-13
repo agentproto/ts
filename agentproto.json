@@ -1,6 +1,6 @@
 {
   "worktree": {
-    "setup": ["pnpm install --prefer-offline", "pnpm build"]
+    "setup": ["pnpm install --frozen-lockfile --prefer-offline"]
   },
   "scripts": {
     "build": { "command": "pnpm build" },

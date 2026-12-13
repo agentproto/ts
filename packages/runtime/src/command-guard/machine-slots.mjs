@@ -30,7 +30,7 @@ export const DEFAULT_POLL_MS = 5_000
  * The slot primitives, bound to the given `node:fs` and `node:path` modules.
  * Synchronous on purpose: the guard shim is a synchronous program.
  */
-export function machineSlotKit(fs, path) {
+export function machineSlotKit(fs, path, groupHasLiveMembers) {
   const LOCK_INFO = "info.json"
   // A slot dir is created before its info file is written; within this window
   // an unreadable info file means "being written", not "stale".
@@ -43,6 +43,16 @@ export function machineSlotKit(fs, path) {
       return true
     } catch (err) {
       // EPERM = exists but owned by someone else: alive.
+      return Boolean(err && err.code === "EPERM")
+    }
+  }
+
+  function groupAlive(group) {
+    if (!Number.isInteger(group) || group <= 0) return false
+    try {
+      process.kill(-group, 0)
+      return groupHasLiveMembers ? groupHasLiveMembers(group) : true
+    } catch (err) {
       return Boolean(err && err.code === "EPERM")
     }
   }
@@ -66,7 +76,7 @@ export function machineSlotKit(fs, path) {
 
   /** True when the slot at `dir` has no live holder. */
   function isStale(dir, info, now) {
-    if (info) return !pidAlive(info.pid)
+    if (info) return info.processGroup ? !groupAlive(info.processGroup) : !pidAlive(info.pid)
     try {
       return now - fs.statSync(dir).mtimeMs > INFO_GRACE_MS
     } catch {
@@ -96,8 +106,65 @@ export function machineSlotKit(fs, path) {
     return true
   }
 
+  const INSTALL_OWNER_PREFIX = "owner-"
+
+  function readInstallOwner(dir) {
+    try {
+      const file = fs.readdirSync(dir).find(name => name.startsWith(INSTALL_OWNER_PREFIX))
+      if (!file) return null
+      const info = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"))
+      return file === INSTALL_OWNER_PREFIX + info.token ? { file, info } : null
+    } catch {
+      return null
+    }
+  }
+
+  function reclaimInstall(dir, owner) {
+    // The generation is part of the filename. A delayed cleanup can only
+    // unlink its own generation, and rmdir cannot remove a new, nonempty lease.
+    try {
+      if (owner) fs.unlinkSync(path.join(dir, owner.file))
+    } catch (err) {
+      if (!err || err.code !== "ENOENT") throw err
+    }
+    try {
+      fs.rmdirSync(dir)
+    } catch (err) {
+      if (!err || !["ENOENT", "ENOTEMPTY", "EEXIST"].includes(err.code)) throw err
+    }
+  }
+
+  function tryAcquireInstall(dir, token, now, extra) {
+    const staged = fs.mkdtempSync(dir + ".pending-")
+    const info = {
+      ...extra,
+      pid: process.pid,
+      startedAt: new Date(now).toISOString(),
+      cwd: process.cwd(),
+      token,
+    }
+    try {
+      fs.writeFileSync(path.join(staged, INSTALL_OWNER_PREFIX + token), JSON.stringify(info))
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          fs.renameSync(staged, dir)
+          return { held: false, info }
+        } catch (err) {
+          if (!err || !["EEXIST", "ENOTEMPTY"].includes(err.code)) throw err
+          const owner = readInstallOwner(dir)
+          if (owner && !isStale(dir, owner.info, now)) return { held: true, info: owner.info }
+          reclaimInstall(dir, owner)
+        }
+      }
+      return { held: true, info: readInstallOwner(dir)?.info ?? null }
+    } finally {
+      fs.rmSync(staged, { recursive: true, force: true })
+    }
+  }
+
   /** Try to take the slot at `dir`. `extra` fields ride along in its info. */
   function tryAcquireSlot(dir, token, now, extra) {
+    if (extra && extra.installQuota) return tryAcquireInstall(dir, token, now, extra)
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         fs.mkdirSync(dir)
@@ -156,7 +223,8 @@ export function machineSlotKit(fs, path) {
   /** Release the slot at `dir` only if it still carries `token`. */
   function releaseSlot(dir, token) {
     const info = readInfo(dir)
-    if (info && info.token === token) fs.rmSync(dir, { recursive: true, force: true })
+    if (!info || info.token !== token) return
+    fs.rmSync(dir, { recursive: true, force: true })
   }
 
   /** `pid 123 (pnpm build) in /x since <iso>` for each holder. */

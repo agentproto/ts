@@ -6,7 +6,7 @@
  * argv). No real pnpm/npm/yarn runs and nothing heavy is executed.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { spawn, spawnSync } from "node:child_process"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -49,6 +49,7 @@ afterEach(() => {
 function baseEnv(env: Record<string, string>): Record<string, string> {
   return {
     PATH: [shimDir, realDir, "/usr/bin", "/bin"].join(delimiter),
+    HOME: home,
     AGENTPROTO_COMMAND_GUARD_HOME: home,
     AGENTPROTO_SESSION_ID: "sess_test",
     // Deterministic memory: healthy unless a test says otherwise.
@@ -344,6 +345,104 @@ describe("queue", () => {
     expect(journal()[0]).toMatchObject({ decision: "allow", slot: 0 })
     // Released on exit.
     expect(existsSync(SLOT_BASE())).toBe(false)
+  })
+
+  it("recovers an install lease left empty by a killed cleaner", () => {
+    const directory = join(home, ".agentproto-install-admission")
+    mkdirSync(join(directory, "lease"), { recursive: true })
+    mkdirSync(join(directory, "slot.reaper"))
+    expect(run("pnpm", ["install"], { ...QUEUE, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" }).status).toBe(0)
+  })
+
+  it("keeps the install lease while a descendant outlives the package manager", async () => {
+    const pidFile = join(root, "descendant.pid")
+    writeFileSync(join(realDir, "pnpm"), [
+      "#!/bin/sh",
+      'sleep 30 </dev/null >/dev/null 2>&1 &',
+      `echo "$!" > "${pidFile}"`,
+      "exit 0",
+    ].join("\n"))
+    let pid: number | undefined
+    const first = runAsync("pnpm", ["install"], QUEUE)
+    try {
+      await vi.waitFor(() => {
+        pid = Number(readFileSync(pidFile, "utf8"))
+        expect(pid).toBeGreaterThan(0)
+      }, { timeout: 5000 })
+      const denied = run("npm", ["install"], {
+        ...QUEUE,
+        AGENTPROTO_COMMAND_GUARD_HOME: join(root, "other-guard"),
+        AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0",
+      })
+      expect(denied.status).toBe(1)
+      expect(denied.ran).toBe(false)
+      expect(denied.stderr).toContain("une installation est déjà en cours")
+    } finally {
+      if (pid) process.kill(pid, "SIGKILL")
+    }
+    expect((await first).status).toBe(0)
+    expect(run("npm", ["install"], { ...QUEUE, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "3" }).status).toBe(0)
+  }, 12_000)
+
+  it("lets an install started by a running install reuse its quota instead of waiting", () => {
+    writeFileSync(join(realDir, "pnpm"), '#!/bin/sh\nnpm install\n')
+    const result = run("pnpm", ["install"], { ...QUEUE, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "3" })
+    expect(result.status).toBe(0)
+    expect(result.stderr).not.toContain("en attente")
+    expect(journal().map(rec => rec.decision)).toContain("nested")
+  })
+
+  it("cancels the install group when the outer shim is killed", async () => {
+    const pidFile = join(root, "install.pid")
+    writeFileSync(join(realDir, "pnpm"), [
+      "#!/bin/sh",
+      "trap '' TERM",
+      `echo "$$" > "${pidFile}"`,
+      "exec sleep 30",
+    ].join("\n"))
+    const outer = spawn(join(shimDir, "pnpm"), ["install"], { env: baseEnv(QUEUE), stdio: "ignore" })
+    const exited = new Promise(resolve => outer.once("exit", (_code, signal) => resolve(signal)))
+    let installPid: number | undefined
+    try {
+      await vi.waitFor(() => {
+        installPid = Number(readFileSync(pidFile, "utf8"))
+        expect(installPid).toBeGreaterThan(0)
+      }, { timeout: 5000 })
+      outer.kill("SIGKILL")
+      expect(await exited).toBe("SIGKILL")
+      const followup = await runAsync("npm", ["install"], {
+        ...QUEUE,
+        AGENTPROTO_COMMAND_GUARD_HOME: join(root, "other-guard"),
+        AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "8",
+      })
+      expect(followup.status).toBe(0)
+      const state = spawnSync("ps", ["-o", "stat=", "-p", String(installPid)], { encoding: "utf8" })
+      expect(state.status === 1 || state.stdout.trim().startsWith("Z")).toBe(true)
+      installPid = undefined
+    } finally {
+      outer.kill("SIGKILL")
+      if (installPid) {
+        try { process.kill(installPid, "SIGKILL") } catch { /* already exited */ }
+      }
+    }
+  }, 16_000)
+
+  it("serializes installs across guard homes with distinct heavy slot pools", async () => {
+    const env = { ...QUEUE, AGENTPROTO_COMMAND_GUARD_SLOTS: "2" }
+    const installs = Array.from({ length: 4 }, (_, index) =>
+      runAsync("pnpm", ["install"], {
+        ...env,
+        AGENTPROTO_COMMAND_GUARD_HOME: join(root, "guard-" + index),
+        FAKE_SLEEP: "0.2",
+      }),
+    )
+    expect((await Promise.all(installs)).map(result => result.status)).toEqual([0, 0, 0, 0])
+    const records = installs.flatMap((_, index) =>
+      readFileSync(join(root, "guard-" + index, "command-guard", "journal.jsonl"), "utf8")
+        .trim().split("\n").map(line => JSON.parse(line)),
+    )
+    expect(records.some(record => record.decision === "queued")).toBe(true)
+    expect(records.filter(record => record.phase === "finished")).toHaveLength(4)
   })
 
   it("runs N heavy commands at once and queues the next", async () => {

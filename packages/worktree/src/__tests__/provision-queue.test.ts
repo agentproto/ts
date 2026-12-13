@@ -103,6 +103,31 @@ describe("worktree.provision through the daemon-wide scheduler (real git, real c
     expect(lines).toEqual(["start:a", "end:a", "start:b", "end:b", "start:c", "end:c"])
   })
 
+  it("reports one slow-provisioning event after five minutes in the scheduler queue", async () => {
+    const lease = await provisionScheduler.acquire({ repoKey: repoRoot })
+    const output: string[] = []
+    let notifyQueued!: () => void
+    const queued = new Promise<void>(resolve => { notifyQueued = resolve })
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] })
+    const request = provision("slow", "true", {
+      onProgress: progress => { if (progress.kind === "queued") notifyQueued() },
+      onOutput: text => output.push(text),
+    })
+    try {
+      await Promise.race([queued, request])
+      await vi.advanceTimersByTimeAsync(299_999)
+      expect(output).toEqual([])
+      await vi.advanceTimersByTimeAsync(300_001)
+      expect(output.map(line => JSON.parse(line))).toEqual([
+        { kind: "provision_slow", phase: "deps", state: "queued", elapsedMs: 300_000 },
+      ])
+    } finally {
+      vi.useRealTimers()
+      lease.release()
+      await request
+    }
+  })
+
   it("does not queue a provisioning that has no heavy phase", async () => {
     const holder = new AbortController()
     const hold = provision("holder", `node -e "setTimeout(()=>{},60000)"`, { signal: holder.signal }).catch(() => {})

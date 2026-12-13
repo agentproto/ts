@@ -4,7 +4,8 @@ import { dirname, join, resolve } from "node:path"
 import { implementTool } from "@agentproto/driver"
 import { ToolError } from "@agentproto/tool"
 import { provisionWorktreeTool } from "../../tools/provision-worktree.tool.js"
-import { execGit, execShell } from "../../exec.js"
+import { runSetupCommand } from "../../setup-command.js"
+import { execGit } from "../../exec.js"
 import { expandGlob } from "../../glob.js"
 import { loadConfigFromBase, normalizeHook } from "../../config.js"
 import { loadLocalWorktreeConfig, resolveLocalWriteFiles } from "../../local-config.js"
@@ -153,14 +154,29 @@ export const provisionWorktreeBuiltin = implementTool(
     // running deps/setup process via the existing abort path.
     let watchdog: ProvisionWatchdog | undefined
     let runSignal = signal
-    const onOutput = (text: string, stream: "stdout" | "stderr"): void => {
-      watchdog?.output(text)
+    const forwardOutput = (text: string, stream: "stdout" | "stderr"): void => {
       try {
         ctx?.onOutput?.(text, stream)
       } catch {
         // An observer must never break provisioning.
       }
     }
+    const onOutput = (text: string, stream: "stdout" | "stderr"): void => {
+      watchdog?.output(text)
+      forwardOutput(text, stream)
+    }
+    const queuedAt = performance.now()
+    // Send a single structured line to the provisioning output stream. The
+    // session registry tails this stream into the starting session's transcript.
+    const alert = setTimeout(() => {
+      forwardOutput(JSON.stringify({
+        kind: "provision_slow",
+        phase,
+        state: lease ? "running" : "queued",
+        elapsedMs: Math.round(performance.now() - queuedAt),
+      }) + "\n", "stderr")
+    }, 300_000)
+    alert.unref()
     try {
       lease = await provisionScheduler.acquire({
         repoKey: resolve(input.repoRoot),
@@ -209,7 +225,7 @@ export const provisionWorktreeBuiltin = implementTool(
         // with `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY` instead of
         // purging a stale modules dir (2026-10-21 incident); see
         // `nonInteractiveEnv`.
-        const result = await execShell(depsCmd, cwd, {
+        const result = await runSetupCommand(depsCmd, cwd, {
           env: { ...nonInteractiveEnv(process.env, ctx?.env), ...(ctx?.env ?? {}) },
           onOutput,
           ...(runSignal ? { signal: runSignal } : {}),
@@ -282,6 +298,7 @@ export const provisionWorktreeBuiltin = implementTool(
       if (cancelled) await discardCancelledWorktree(input.repoRoot, cwd, branch)
       throw err
     } finally {
+      clearTimeout(alert)
       watchdog?.stop()
       lease?.release()
     }

@@ -9,6 +9,7 @@ import {
   type WorktreeEnvContext,
 } from "./env.js"
 import { execShell, type ExecResult } from "./exec.js"
+import { runSetupCommand } from "./setup-command.js"
 import { ProvisionCancelledError } from "./provision-scheduler.js"
 import { worktreesPnpmStoreEnv } from "./pnpm-store.js"
 
@@ -156,7 +157,8 @@ async function appendHookLog(
  * default (`agentproto worktree new`, and this function's own default): an
  * interactive human watching a genuine, deterministic build failure gets it
  * on the first try instead of waiting through an identical, doomed rerun.
- * Both attempts are logged (when `logPath` is given); the thrown
+ * An explicit command admission refusal is terminal even when retries are
+ * enabled. Both attempts are logged (when `logPath` is given); the thrown
  * `HookError` carries the RETRY's own result, since that's the one the
  * caller is actually giving up on.
  *
@@ -204,14 +206,14 @@ export async function runSetup(
   }
   for (const command of commands) {
     if (opts.signal?.aborted) throw new ProvisionCancelledError()
-    let result = await execShell(command, ctx.worktreePath, execOpts)
+    let result = await runSetupCommand(command, ctx.worktreePath, execOpts)
     let run = { command, result }
     runs.push(run)
     await appendHookLog(opts.logPath, command, result)
     // A killed hook is a cancellation, not a hook failure, and is never retried.
     if (opts.signal?.aborted) throw new ProvisionCancelledError()
-    if (result.exitCode !== 0 && opts.retryOnFailure) {
-      result = await execShell(command, ctx.worktreePath, execOpts)
+    if (result.exitCode !== 0 && !result.admissionDenied && opts.retryOnFailure) {
+      result = await runSetupCommand(command, ctx.worktreePath, execOpts)
       run = { command, result }
       runs.push(run)
       await appendHookLog(opts.logPath, `${command} (retry 1/1)`, result)
