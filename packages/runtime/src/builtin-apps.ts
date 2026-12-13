@@ -10,13 +10,13 @@
  * separate `make<Name>App(ops)` factory producing the `AgnoMcpApp` shape
  * this file mounts directly. This module wraps each factory with runtime's
  * own SessionDescriptor-typed `listSessions` ops and feeds the result
- * straight into `registerMcpApps` (mcp-apps-adapter.ts) alongside
+ * straight into `registerMcpApps` (mcp/apps-adapter.ts) alongside
  * `installedAppUiApps`, exactly where `builtinPanelApps` used to be built
  * inline in index.ts — no `app_install`/`AppRegistry` step, because the
  * factory needs LIVE daemon closures (`listSessions`, `httpBaseUrl`) that
  * the static `AppHandle`'s emitted `ui.html` snapshot can't carry. Public
  * tool ids, input schemas, resourceUris (`ui://<id>/view`, derived by
- * mcp-apps-adapter.ts), and `execute()` behavior are byte-identical to
+ * mcp/apps-adapter.ts), and `execute()` behavior are byte-identical to
  * before the move — only where the code lives changed.
  *
  * Kept separate from index.ts's terminal-panel-app wiring (which stays

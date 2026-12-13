@@ -113,7 +113,7 @@ import { registerModelListTools } from "./model-list-tools.js"
 import { loadModelListSource } from "./model-list-store.js"
 import { registerCredentialDiscoveryTools } from "./accounts/credential-discovery.js"
 import { registerWebSearchTools } from "./web-search-tools.js"
-import { registerMcpApps } from "./mcp-apps-adapter.js"
+import { registerMcpApps } from "./mcp/apps-adapter.js"
 import { DEFAULT_BUCKET, resolveBucketSlug } from "./workspace-buckets.js"
 import { makeBuiltinPanelApps } from "./builtin-apps.js"
 import { SESSION_CHAT_APP_ID, resolveInstalledAppId } from "@agentproto/apps"
@@ -212,7 +212,7 @@ import type { DeliveryApplyConfig } from "@agentproto/delivery"
 import { MESSAGE_URGENCIES, createSessionMessage, type MessageUrgency } from "./session-message.js"
 import { resolveMessagingDefaults } from "./messaging-defaults.js"
 import { valueScanRedactor } from "@agentproto/processor"
-import { resolveHumanGate, resolveModernEra, resolveNoCallerIdentity, resolveSkillsExtension, resolveEventsExtension, resolveEventsStream, resolveHumanGateSurfaces, resolveTaskSettings } from "./mcp-config.js"
+import { resolveHumanGate, resolveModernEra, resolveNoCallerIdentity, resolveSkillsExtension, resolveEventsExtension, resolveEventsStream, resolveHumanGateSurfaces, resolveTaskSettings } from "./mcp/config.js"
 import {
   createHumanGate,
   createMrtrStateStore,
@@ -293,16 +293,16 @@ import type { EventsStreamHandler } from "./mcp-modern/index.js"
 import type { Principal } from "./mcp-events/events-registry.js"
 import { daemonBearerPrincipal, sessionPrincipal } from "./mcp-events/events-registry.js"
 import { createSentinelAutoLinker } from "@agentproto/sentinel"
-import { createEventsSurfaceServer, guardEventsStream, registerPushAwareEventsList } from "./mcp-events-surface.js"
+import { createEventsSurfaceServer, guardEventsStream, registerPushAwareEventsList } from "./mcp/events-surface.js"
 import { makeTelegramBotCredsStore, registerTelegramBotTools } from "./telegram-bot-creds.js"
 import type { InboundMessage, InboundRouteMode } from "./inbound-router.js"
 import { langfuseSessionTracer } from "./langfuse-session-tracer.js"
 import { makeEvalReporterCredsStore } from "@agentproto/eval-reporters"
-import { McpProxyRegistry } from "./mcp-proxy.js"
-import { McpClientPool } from "./mcp-client-pool.js"
-import { McpAppsHostService } from "./mcp-apps-host.js"
-import { resolveMcpServer } from "./mcp-app-resolve.js"
-import { registerMcpAppHostTools } from "./mcp-app-host-tools.js"
+import { McpProxyRegistry } from "./mcp/proxy.js"
+import { McpClientPool } from "./mcp/client-pool.js"
+import { McpAppsHostService } from "./mcp/apps-host.js"
+import { resolveMcpServer } from "./mcp/app-resolve.js"
+import { registerMcpAppHostTools } from "./mcp/app-host-tools.js"
 import { registerOrchestrationTools } from "./orchestration-tools.js"
 import {
   buildAppServiceEnsurer,
@@ -340,14 +340,14 @@ import {
   wireSessionCompletion,
   type ClerkReaction,
 } from "./action-hooks/index.js"
-import { createMcpObservationStore, wireMcpDegradedWarnings } from "./mcp-session-observer.js"
+import { createMcpObservationStore, wireMcpDegradedWarnings } from "./mcp/session-observer.js"
 import { createEventRing } from "./event-ring.js"
 import { createWebhookNotifier } from "./webhook-notifier.js"
 import { createActionGate, createFileActionJournal, installActionGate } from "./action-gate.js"
 import { createImportedCallGuard } from "./imported-call-gate.js"
-import { getMcpCredentialDeps } from "./mcp-credential-deps.js"
-import { IMPORTED_MCPS_PATH, loadImportedMcps, saveImportedMcps, withImportsLock } from "./mcp-imports.js"
-import { resolveImportConnection } from "./mcp-import-resolve.js"
+import { getMcpCredentialDeps } from "./mcp/credential-deps.js"
+import { IMPORTED_MCPS_PATH, loadImportedMcps, saveImportedMcps, withImportsLock } from "./mcp/imports.js"
+import { resolveImportConnection } from "./mcp/import-resolve.js"
 import { sessionHoldsApproval } from "./approvals/session-hold.js"
 import { buildWaitingOnIndex, type WaitingOnSources } from "./session-waiting-on.js"
 import { cronScheduleSources, sentinelWatchSources } from "./session-waiting-on-sources.js"
@@ -1259,7 +1259,7 @@ export {
   getMcpCredentialDeps,
   setMcpCredentialDeps,
   type McpCredentialDeps,
-} from "./mcp-credential-deps.js"
+} from "./mcp/credential-deps.js"
 export type {
   UsageSource,
   SessionUsage,
@@ -4517,7 +4517,7 @@ export async function createGateway(
   // several apps do, the longest wins (the safe side for a long job).
   mcpProxy.setToolTimeoutResolver(appToolTimeoutResolver(appRegistry))
 
-  // MCP Apps host (mcp-apps-host.ts) — the daemon fetches app UIs for a
+  // MCP Apps host (mcp/apps-host.ts) — the daemon fetches app UIs for a
   // session's chat. Its own config-keyed client pool: a harness alias is
   // resolved per session (session → project → user → imports), so two
   // sessions can mean different servers by the same name.

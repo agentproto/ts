@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest"
 import { buildApprovalUrl, checkApprovalUrl, coerceFormContent, type ElicitRequestedSchema } from "../mcp-modern/index.js"
-import { resolveHumanGateSurfaces } from "../mcp-config.js"
+import { resolveHumanGateSurfaces } from "../mcp/config.js"
 
 describe("buildApprovalUrl", () => {
   it("adds only the approval id to the console URL", () => {

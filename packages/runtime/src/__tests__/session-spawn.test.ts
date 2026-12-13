@@ -139,7 +139,7 @@ import {
   spawnProofReport,
 } from "../proof-gate.js"
 import { clearSessionCredentials, mintSessionToken } from "../session-credentials.js"
-import { getMcpCredentialDeps, setMcpCredentialDeps } from "../mcp-credential-deps.js"
+import { getMcpCredentialDeps, setMcpCredentialDeps } from "../mcp/credential-deps.js"
 import {
   createSessionsRegistry,
   SESSION_ID_ENV,

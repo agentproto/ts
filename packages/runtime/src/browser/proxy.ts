@@ -34,7 +34,7 @@
  */
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
-import type { ProxyCallContext, ProxyCallOutcome } from "../mcp-proxy.js"
+import type { ProxyCallContext, ProxyCallOutcome } from "../mcp/proxy.js"
 import { extractPageText } from "../page-text.js"
 
 export const BROWSER_PROXY_DEPRECATED =

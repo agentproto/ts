@@ -38,8 +38,8 @@ const actualRef = vi.hoisted(() => ({
 }))
 const openMock = vi.hoisted(() => vi.fn())
 
-vi.mock("../mcp-client-pool.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../mcp-client-pool.js")>()
+vi.mock("../mcp/client-pool.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../mcp/client-pool.js")>()
   actualRef.open = actual.openMcpClient as never
   return { ...actual, openMcpClient: openMock }
 })
@@ -47,13 +47,13 @@ vi.mock("../mcp-client-pool.js", async importOriginal => {
 import {
   McpClientPool,
   type McpConnectionConfig,
-} from "../mcp-client-pool.js"
-import { McpProxyRegistry } from "../mcp-proxy.js"
+} from "../mcp/client-pool.js"
+import { McpProxyRegistry } from "../mcp/proxy.js"
 import {
   IMPORTED_MCPS_PATH,
   saveImportedMcps,
   type ImportedMcpEntry,
-} from "../mcp-imports.js"
+} from "../mcp/imports.js"
 
 let httpServer: Server
 let baseUrl: string

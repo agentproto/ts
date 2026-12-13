@@ -10,8 +10,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 const openMock = vi.hoisted(() => vi.fn())
-vi.mock("../mcp-client-pool.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../mcp-client-pool.js")>()
+vi.mock("../mcp/client-pool.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../mcp/client-pool.js")>()
   return { ...actual, openMcpClient: openMock }
 })
 
@@ -23,7 +23,7 @@ import { performInstall } from "../app-tools.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
-import { McpProxyRegistry } from "../mcp-proxy.js"
+import { McpProxyRegistry } from "../mcp/proxy.js"
 import { appToolTimeoutResolver } from "../app-tool-timeout.js"
 import { callTimeoutMsSchema } from "../session-tools.js"
 import {
@@ -35,7 +35,7 @@ import {
   parseCallTimeoutInput,
   saveImportedMcps,
   type ImportedMcpEntry,
-} from "../mcp-imports.js"
+} from "../mcp/imports.js"
 
 const snapshot = { id: "manual:slow", source: "manual", scope: "global", name: "slow", type: "http", url: "http://127.0.0.1:1/mcp" } as never
 

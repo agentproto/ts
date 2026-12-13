@@ -25,7 +25,7 @@ import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.
 import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
-import { setMcpCredentialDeps, getMcpCredentialDeps } from "../mcp-credential-deps.js"
+import { setMcpCredentialDeps, getMcpCredentialDeps } from "../mcp/credential-deps.js"
 
 function portOf(address: string | AddressInfo | null): number {
   if (address === null || typeof address === "string") {

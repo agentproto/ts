@@ -1,6 +1,6 @@
 /**
  * The MCP Apps host verbs — `mcp_app_ui_index`, `mcp_app_ui_read`,
- * `mcp_app_tool_call` — over `McpAppsHostService` (mcp-apps-host.ts).
+ * `mcp_app_tool_call` — over `McpAppsHostService` (mcp/apps-host.ts).
  * MCP tools only, no HTTP route: session-chat reaches the daemon through
  * tool calls on its APP.md `ui.tools` allowlist.
  *
@@ -18,7 +18,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
-import type { McpAppsHostService } from "./mcp-apps-host.js"
+import type { McpAppsHostService } from "./apps-host.js"
 
 export interface RegisterMcpAppHostToolsOptions {
   service: McpAppsHostService

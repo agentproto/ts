@@ -171,7 +171,7 @@ describe("capability bundles — REST routes", () => {
     await withServer(async base => {
       // Import via the daemon-internal store directly (no HTTP route needed
       // for this fixture — /mcps/imports is exercised elsewhere).
-      const { saveImportedMcps, addImport } = await import("../mcp-imports.js")
+      const { saveImportedMcps, addImport } = await import("../mcp/imports.js")
       await saveImportedMcps(
         addImport(
           { version: 1, imports: [] },
@@ -194,7 +194,7 @@ describe("capability bundles — REST routes", () => {
       })
 
       // Remove the import out from under the bundle.
-      const { removeImport, loadImportedMcps } = await import("../mcp-imports.js")
+      const { removeImport, loadImportedMcps } = await import("../mcp/imports.js")
       await saveImportedMcps(removeImport(await loadImportedMcps(), "imp1"))
 
       const listed = (await (await fetch(`${base}/bundles`)).json()) as { bundles: BundleShape[] }
@@ -203,7 +203,7 @@ describe("capability bundles — REST routes", () => {
   })
 
   it("requires confirmation to delete an import mounted in an active session", async () => {
-    const { saveImportedMcps, loadImportedMcps } = await import("../mcp-imports.js")
+    const { saveImportedMcps, loadImportedMcps } = await import("../mcp/imports.js")
     const id = "workspace:global:example"
     await saveImportedMcps({ version: 1, imports: [{
       id, alias: "example", addedAt: "2026-01-01T00:00:00Z",

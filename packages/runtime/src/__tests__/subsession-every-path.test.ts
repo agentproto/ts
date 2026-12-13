@@ -31,7 +31,7 @@ import {
   IMPORTED_MCPS_PATH,
   saveImportedMcps,
   type ImportedMcpEntry,
-} from "../mcp-imports.js"
+} from "../mcp/imports.js"
 
 const IMPORT_ID = "fixture:global:bureau"
 const IMPORT_ALIAS = "bureau"

@@ -42,7 +42,7 @@ import { createSessionsRegistry } from "../sessions.js"
 import { appDataDir } from "../app-data.js"
 import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import { registerMcpApps } from "../mcp-apps-adapter.js"
+import { registerMcpApps } from "../mcp/apps-adapter.js"
 import { makeInstalledAppUiApps, createUiHtmlCache } from "../app-ui-apps.js"
 
 function parseToolJson(result: unknown): any {
@@ -1549,7 +1549,7 @@ describe("app_run: the AGENT.md reaches every harness (AIP-42 projection)", () =
     // the data plan's default root follows AGENTPROTO_HOME: initialize it, as an operator would
     initDataRoot(join(home, "app-data"))
     try {
-      const { saveImportedMcps } = await import("../mcp-imports.js")
+      const { saveImportedMcps } = await import("../mcp/imports.js")
       await saveImportedMcps({
         version: 1,
         imports: [

@@ -2,10 +2,10 @@ import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
-import { parseMcpServerEntry } from "../mcp-discovery.js"
-import { resolveImportConnection } from "../mcp-import-resolve.js"
+import { parseMcpServerEntry } from "../mcp/discovery.js"
+import { resolveImportConnection } from "../mcp/import-resolve.js"
 import * as workspacesConfig from "../workspaces-config.js"
-import { loadImportedMcps, saveImportedMcps, sessionsUsingMcpImport, type ImportedMcpEntry } from "../mcp-imports.js"
+import { loadImportedMcps, saveImportedMcps, sessionsUsingMcpImport, type ImportedMcpEntry } from "../mcp/imports.js"
 
 const entry: ImportedMcpEntry = {
   id: "fixture:global:test",

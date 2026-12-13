@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { registerMcpApps } from "../mcp-apps-adapter.js"
+import { registerMcpApps } from "../mcp/apps-adapter.js"
 import { isValidAppEmbedToken } from "../embed-tokens.js"
 import type { AgnoMcpApp } from "@agentproto/apps"
 

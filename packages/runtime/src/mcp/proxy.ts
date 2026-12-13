@@ -34,8 +34,8 @@ import { promises as fs } from "node:fs"
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { NotificationSchema, ToolListChangedNotificationSchema, type ReadResourceResult } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
-import { APP_EVENT_NOTIFICATION_METHOD } from "./app-events.js"
-import { flattenLeafTypeUnions } from "./mcp/tool-schema.js"
+import { APP_EVENT_NOTIFICATION_METHOD } from "../app-events.js"
+import { flattenLeafTypeUnions } from "./tool-schema.js"
 import {
   DEFAULT_TOOL_CACHE_TTL_MS,
   DEAD_CONNECTION_RE,
@@ -45,17 +45,17 @@ import {
   safeClose,
   shouldForwardCallerHeaders,
   withCallHeaders,
-} from "./mcp-client-pool.js"
-import { getMcpCredentialDeps } from "./mcp-credential-deps.js"
-import { liveSourcePaths, resolveImportConnection } from "./mcp-import-resolve.js"
+} from "./client-pool.js"
+import { getMcpCredentialDeps } from "./credential-deps.js"
+import { liveSourcePaths, resolveImportConnection } from "./import-resolve.js"
 import {
   loadImportedMcps,
   secretRefKeys,
   IMPORTED_MCPS_PATH,
   type ImportedMcpEntry,
-} from "./mcp-imports.js"
-import type { DiscoveredMcp } from "./mcp-discovery.js"
-import { matchesAnyToolPattern } from "./tool-name-pattern.js"
+} from "./imports.js"
+import type { DiscoveredMcp } from "./discovery.js"
+import { matchesAnyToolPattern } from "../tool-name-pattern.js"
 
 interface ProxyClient {
   entry: ImportedMcpEntry

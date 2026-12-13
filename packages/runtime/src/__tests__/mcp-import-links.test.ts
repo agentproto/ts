@@ -9,15 +9,15 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 const openMock = vi.hoisted(() => vi.fn())
-vi.mock("../mcp-client-pool.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../mcp-client-pool.js")>()
+vi.mock("../mcp/client-pool.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../mcp/client-pool.js")>()
   return { ...actual, openMcpClient: openMock }
 })
 
-import { McpProxyRegistry } from "../mcp-proxy.js"
-import { resolveImportConnection } from "../mcp-import-resolve.js"
+import { McpProxyRegistry } from "../mcp/proxy.js"
+import { resolveImportConnection } from "../mcp/import-resolve.js"
 import { computeCapabilitiesInventory } from "../capabilities-inventory.js"
-import { setMcpCredentialDeps } from "../mcp-credential-deps.js"
+import { setMcpCredentialDeps } from "../mcp/credential-deps.js"
 import {
   addImport,
   addImportWithSecrets,
@@ -25,8 +25,8 @@ import {
   saveImportedMcps,
   SECRET_REF_MARKER,
   type ImportedMcpEntry,
-} from "../mcp-imports.js"
-import type { DiscoveredMcp } from "../mcp-discovery.js"
+} from "../mcp/imports.js"
+import type { DiscoveredMcp } from "../mcp/discovery.js"
 
 const SECRET = "s3cr3t-value-DO-NOT-LEAK"
 

@@ -18,10 +18,10 @@ import type { AgentSessionLike } from "../sessions.js"
 
 import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry } from "../sessions.js"
-import { loadImportedMcps, saveImportedMcps } from "../mcp-imports.js"
-import type { DiscoveredMcp } from "../mcp-discovery.js"
+import { loadImportedMcps, saveImportedMcps } from "../mcp/imports.js"
+import type { DiscoveredMcp } from "../mcp/discovery.js"
 
-vi.mock("../mcp-discovery.js", () => ({
+vi.mock("../mcp/discovery.js", () => ({
   discoverMcps: async (): Promise<DiscoveredMcp[]> => [
     { id: "claude-code:global:chrome-devtools", source: "claude-code", scope: "global", name: "chrome-devtools", type: "stdio", command: "npx", args: ["chrome-devtools-mcp"] },
     { id: "cursor:global:github", source: "cursor", scope: "global", name: "github", type: "http", url: "https://mcp.example.test/github" },

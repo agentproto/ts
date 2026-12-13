@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { handleModernRequest } from "../mcp-modern/index.js"
-import { createEventsSurfaceServer, guardEventsStream, isSubscriptionPermitted } from "../mcp-events-surface.js"
+import { createEventsSurfaceServer, guardEventsStream, isSubscriptionPermitted } from "../mcp/events-surface.js"
 
 const META = {
   "io.modelcontextprotocol/protocolVersion": "2026-07-28",

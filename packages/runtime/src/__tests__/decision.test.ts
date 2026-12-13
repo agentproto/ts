@@ -24,7 +24,7 @@ import {
 import { decisionPolicyHash, parseDecisionPolicy } from "@agentproto/decision"
 import { jevClassifierIdentity, makeJevDecisionClassifier } from "../decision-tools.js"
 import { setJevConfigLoader } from "../jev-client.js"
-import { setMcpCredentialDeps } from "../mcp-credential-deps.js"
+import { setMcpCredentialDeps } from "../mcp/credential-deps.js"
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "decision", "review-router.md")
 

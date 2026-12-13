@@ -25,7 +25,7 @@ import { createSessionsRegistry } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
-import type { McpProxyRegistry } from "../mcp-proxy.js"
+import type { McpProxyRegistry } from "../mcp/proxy.js"
 
 const TOKEN = "test-secret-token"
 

@@ -21,15 +21,15 @@
 
 import { homedir } from "node:os"
 import { isAbsolute, resolve as resolvePath } from "node:path"
-import type { McpConnectionConfig } from "./mcp-client-pool.js"
-import type { McpCredentialDeps } from "./mcp-credential-deps.js"
-import { discoverMcps, type DiscoveredMcp } from "./mcp-discovery.js"
+import type { McpConnectionConfig } from "./client-pool.js"
+import type { McpCredentialDeps } from "./credential-deps.js"
+import { discoverMcps, type DiscoveredMcp } from "./discovery.js"
 import {
   SECRET_REF_MARKER,
   type ImportedMcpEntry,
   type ImportedMcpOrigin,
-} from "./mcp-imports.js"
-import { loadWorkspacesConfig } from "./workspaces-config.js"
+} from "./imports.js"
+import { loadWorkspacesConfig } from "../workspaces-config.js"
 
 export interface ResolvedImportConnection {
   config: McpConnectionConfig

@@ -36,7 +36,7 @@ import type { AgentStreamEvent } from "./sessions/types.js"
 import { extractCommandArgs } from "./tool-call-record.js"
 import { detectShellPrCreate, detectShellWorkflowDispatch } from "./pr-provenance.js"
 import { pickUsageDetail, type SessionUsage } from "./accounts/usage.js"
-import type { McpAppToolCallRecord } from "./mcp-apps-host.js"
+import type { McpAppToolCallRecord } from "./mcp/apps-host.js"
 
 /** Debounce window for flushing a buffered text-delta/thought fragment
  *  that hasn't hit a newline yet. Keeps a long no-newline stream from
@@ -328,7 +328,7 @@ export interface TranscriptWriter extends SessionObserver {
    *  daemon restart doesn't lose the session's accumulated usage. */
   recordUsageSnapshot(sessionId: string, usage: SessionUsage): void
   /** Record a `tools/call` an MCP App iframe made through the daemon
-   *  (`mcp_app_tool_call`, mcp-apps-host.ts) — a side-channel call the
+   *  (`mcp_app_tool_call`, mcp/apps-host.ts) — a side-channel call the
    *  model didn't make, so it gets its own `kind: "mcp_app_tool_call"`
    *  record ("called from app UI") rather than a harness `tool-call`.
    *  Carries no args and no result. */

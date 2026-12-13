@@ -25,7 +25,7 @@ import {
   type McpMountStatus,
   type McpObservedTool,
   type McpSessionObservation,
-} from "./mcp-session-observer.js"
+} from "./mcp/session-observer.js"
 
 export type SessionArm = "acp" | "print" | "pty" | "other"
 

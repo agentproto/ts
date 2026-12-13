@@ -27,12 +27,12 @@ import {
   type PtyFactory,
   type SessionsRegistry,
 } from "../sessions.js"
-import { McpProxyRegistry, type ProxyToolDescriptor } from "../mcp-proxy.js"
-import { saveImportedMcps } from "../mcp-imports.js"
-import type { DiscoveredMcp } from "../mcp-discovery.js"
+import { McpProxyRegistry, type ProxyToolDescriptor } from "../mcp/proxy.js"
+import { saveImportedMcps } from "../mcp/imports.js"
+import type { DiscoveredMcp } from "../mcp/discovery.js"
 import type { WorktreeStatusLister, WorktreeStatusView } from "../worktree-status.js"
 
-vi.mock("../mcp-discovery.js", () => ({
+vi.mock("../mcp/discovery.js", () => ({
   discoverMcps: async (): Promise<DiscoveredMcp[]> => [
     {
       id: "claude-code:global:chrome-devtools",

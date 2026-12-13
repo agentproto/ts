@@ -29,11 +29,11 @@
 import { promises as fs } from "node:fs"
 import { homedir } from "node:os"
 import { resolve as resolvePath } from "node:path"
-import { readCodexMcpServers } from "./codex-config.js"
+import { readCodexMcpServers } from "../codex-config.js"
 import {
   loadWorkspacesConfig,
   type WorkspaceEntry,
-} from "./workspaces-config.js"
+} from "../workspaces-config.js"
 
 export interface DiscoveredMcp {
   /** Stable id within (source, scope, name) — for de-dupe and
@@ -339,7 +339,7 @@ function pushMcpMap(args: {
  * Classify one `mcpServers`-shaped entry (`{ type?, command?, args?, env?,
  * url?, headers? }`) into a `DiscoveredMcp`. Null when `raw` isn't an
  * object. Shared by the discovery scan and the MCP Apps host's per-session
- * resolution (mcp-app-resolve.ts), so both read a config file identically.
+ * resolution (mcp/app-resolve.ts), so both read a config file identically.
  */
 export function parseMcpServerEntry(args: {
   source: DiscoveredMcp["source"]

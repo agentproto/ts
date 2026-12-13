@@ -10,7 +10,7 @@ import { describe, it, expect } from "vitest"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { registerMcpApps } from "../mcp-apps-adapter.js"
+import { registerMcpApps } from "../mcp/apps-adapter.js"
 import { makeBuiltinPanelApps, isValidDeepLinkSessionId, resolveBuiltinPanelUi } from "../builtin-apps.js"
 
 const EXPECTED = [

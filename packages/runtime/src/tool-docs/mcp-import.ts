@@ -1,7 +1,7 @@
 import { defineToolFamilyDoc } from "./types.js"
 
 /**
- * Sources: `session-tools.ts` (all seven tools), `mcp-imports.ts` (allow-list),
+ * Sources: `session-tools.ts` (all seven tools), `mcp/imports.ts` (allow-list),
  * `tool-profiles.ts` (profiles), `commands/mcp.ts` in the CLI (verbs).
  */
 export const mcpImportToolDoc = defineToolFamilyDoc({

@@ -1,9 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { McpError } from "@modelcontextprotocol/sdk/types.js"
 import { EventsListRequestSchema, registerEventsMethods, type EventsMethodsHandlers } from "@agentproto/mcp-server"
-import type { EventsStreamHandler } from "./mcp-modern/index.js"
-import { McpEventsError, eventsList, type EventsListRequest } from "./mcp-events/adapter.js"
-import type { Principal } from "./mcp-events/events-registry.js"
+import type { EventsStreamHandler } from "../mcp-modern/index.js"
+import { McpEventsError, eventsList, type EventsListRequest } from "../mcp-events/adapter.js"
+import type { Principal } from "../mcp-events/events-registry.js"
 
 /** MCP Events `-32024 Forbidden`. */
 const ERR_FORBIDDEN = -32024

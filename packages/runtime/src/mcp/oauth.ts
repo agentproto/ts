@@ -26,7 +26,7 @@ import type {
   OAuthClientMetadata,
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js"
-import { getMcpCredentialDeps } from "./mcp-credential-deps.js"
+import { getMcpCredentialDeps } from "./credential-deps.js"
 
 export const MCP_OAUTH_CLIENT_NAME = "agentproto"
 
@@ -218,7 +218,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
  * the `getMcpCredentialDeps()` fallback: `@agentproto/runtime`'s multi-entry
  * tsup build (`splitting: false`) gives `./mcp-oauth`, `./mcp-client-pool`
  * and `./mcp-credential-deps` each their OWN bundled copy of
- * `mcp-credential-deps.ts`'s module state, so a `setMcpCredentialDeps` call
+ * `mcp/credential-deps.ts`'s module state, so a `setMcpCredentialDeps` call
  * reached through one subpath is invisible to `getMcpCredentialDeps()`
  * reached through another — the fallback only actually works when both ends
  * happen to be inlined into the same chunk (true for `./index`, false for a

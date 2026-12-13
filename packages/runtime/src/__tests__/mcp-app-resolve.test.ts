@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { resolveMcpServer } from "../mcp-app-resolve.js"
+import { resolveMcpServer } from "../mcp/app-resolve.js"
 
 const ALIAS = "acme"
 

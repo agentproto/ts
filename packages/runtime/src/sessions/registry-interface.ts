@@ -60,7 +60,7 @@ import type {
   WaitForMessagesResult,
 } from "../session-prompt-queue.js"
 import type { Grant } from "@agentproto/policy"
-import type { McpAppToolCallRecord } from "../mcp-apps-host.js"
+import type { McpAppToolCallRecord } from "../mcp/apps-host.js"
 import type { MessageFilter, SessionMessage } from "../session-message.js"
 import type { Posture } from "../session-config.js"
 import type { PrFooterState } from "../pr-provenance-stamp.js"

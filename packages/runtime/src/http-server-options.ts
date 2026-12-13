@@ -27,8 +27,8 @@ import type { JoinTokenRegistry } from "./join-token-registry.js"
 import type { LlmEndpointRegistry } from "./llm-endpoint-registry.js"
 import type { McpAppSandboxOptions } from "./sandbox/mcp-app.js"
 import type { CacheHints, EventsStreamHandler, HumanGate, TaskProjector } from "./mcp-modern/index.js"
-import type { McpProxyRegistry } from "./mcp-proxy.js"
-import type { McpObservationStore } from "./mcp-session-observer.js"
+import type { McpProxyRegistry } from "./mcp/proxy.js"
+import type { McpObservationStore } from "./mcp/session-observer.js"
 import type { ResolvedMessagingDefaults } from "./messaging-defaults.js"
 import type { ModelCooldownEntry } from "./model-cooldowns.js"
 import type { OrchestratorMcpServerFactory, OrchestratorScope } from "./orchestrator-gateway.js"
@@ -182,7 +182,7 @@ export interface RuntimeHttpServerOptions {
   /**
    * Optional — when wired, every `/mcp` request carrying a
    * `?callerSessionId=` has its `initialize` / `server/discover` /
-   * `tools/list` outcome recorded per session (see `mcp-session-observer.ts`)
+   * `tools/list` outcome recorded per session (see `mcp/session-observer.ts`)
    * so `session_capabilities` can report what the harness actually loaded.
    * Absent → `/mcp` behaves exactly as before.
    */

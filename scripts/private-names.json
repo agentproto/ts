@@ -69,7 +69,7 @@
     "packages/model-catalog/tsup.config.ts",
     "packages/model-routing/src/__tests__/parity-agent-framework.test.ts",
     "packages/ref/src/types.ts",
-    "packages/runtime/src/mcp-apps-adapter.ts",
+    "packages/runtime/src/mcp/apps-adapter.ts",
     "packages/runtime/src/terminal-panel-app.ts",
     "packages/skill-pack-agentproto/src/skills/pb-build-pack/SKILL.md",
     "packages/tooling/CHANGELOG.md"

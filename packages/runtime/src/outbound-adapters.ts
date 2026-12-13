@@ -8,7 +8,7 @@
 import { readFile } from "node:fs/promises"
 import { basename, extname } from "node:path"
 
-import type { McpProxyRegistry } from "./mcp-proxy.js"
+import type { McpProxyRegistry } from "./mcp/proxy.js"
 import type { TelegramBotCredsStore } from "./telegram-bot-creds.js"
 
 export type OutboundProvider =

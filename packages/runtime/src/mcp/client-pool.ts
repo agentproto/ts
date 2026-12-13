@@ -2,8 +2,8 @@
  * mcp-client-pool — the daemon as an MCP *client* to any resolved server
  * config, not just an `imported-mcps.json` entry.
  *
- * `McpProxyRegistry` (mcp-proxy.ts) keys its clients on import ids; the MCP
- * Apps host (mcp-apps-host.ts) instead resolves a harness's server alias
+ * `McpProxyRegistry` (mcp/proxy.ts) keys its clients on import ids; the MCP
+ * Apps host (mcp/apps-host.ts) instead resolves a harness's server alias
  * per session (session config → project → user → imports), and two sessions
  * in different projects may resolve the same alias to different servers.
  * So this pool keys clients on a stable hash of the resolved connection
@@ -32,8 +32,8 @@ import {
   RESOURCE_MIME_TYPE,
 } from "@modelcontextprotocol/ext-apps/app-bridge"
 import { EXTENSION_ID } from "@modelcontextprotocol/ext-apps/server"
-import type { DiscoveredMcp } from "./mcp-discovery.js"
-import { createDaemonOAuthProvider, type McpOAuthConfig, type McpOAuthSecretIO } from "./mcp-oauth.js"
+import type { DiscoveredMcp } from "./discovery.js"
+import { createDaemonOAuthProvider, type McpOAuthConfig, type McpOAuthSecretIO } from "./oauth.js"
 import { registerChildPid, unregisterChildPid } from "@agentproto/harness"
 
 /** The connection-relevant slice of a server config — what a transport
@@ -375,7 +375,7 @@ export function resultIsUnknownTool(result: unknown): boolean {
 /** `tools/list` is a paginated MCP result (`nextCursor`); a server with
  *  enough tools may spread them over several pages. The UI index needs
  *  every tool the server has — a first-page-only read would make page-2+
- *  tools read as nonexistent to `mcp-apps-host.ts`'s app-UI `callTool`
+ *  tools read as nonexistent to `mcp/apps-host.ts`'s app-UI `callTool`
  *  gate. Capped so a server whose cursor never terminates can't hang a
  *  connect forever. */
 const MAX_TOOL_LIST_PAGES = 50

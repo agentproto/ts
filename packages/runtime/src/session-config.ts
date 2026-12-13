@@ -9,7 +9,7 @@
  *
  * Boundary note: this module deliberately does NOT import from
  * `@agentproto/auth`. `packages/runtime` intentionally has no dependency on
- * that package (`mcp-credential-deps.ts:1-9`), so the named-profile record it
+ * that package (`mcp/credential-deps.ts:1-9`), so the named-profile record it
  * owns — `AuthProfile` (`packages/auth/src/profile-types.ts:24`, shipped in
  * #470) — is referenced by citation, never redefined here: the `access` axis
  * only needs a `profileRef` string, and the profile record itself stays in

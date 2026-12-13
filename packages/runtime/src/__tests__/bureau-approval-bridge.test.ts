@@ -26,7 +26,7 @@ import {
   IMPORTED_MCPS_PATH,
   saveImportedMcps,
   type ImportedMcpEntry,
-} from "../mcp-imports.js"
+} from "../mcp/imports.js"
 import { approvalCardResourceUri } from "../approvals/card.js"
 import { createBureauApprovalBridge } from "../approvals/bureau-bridge.js"
 import { createApprovalsEngine } from "../approvals/engine.js"

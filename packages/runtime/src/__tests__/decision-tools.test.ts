@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { registerDecisionTools } from "../decision-tools.js"
 import { clearDecisionCache } from "@agentproto/decision"
 import { setJevConfigLoader } from "../jev-client.js"
-import { setMcpCredentialDeps } from "../mcp-credential-deps.js"
+import { setMcpCredentialDeps } from "../mcp/credential-deps.js"
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "decision", "review-router.md")
 

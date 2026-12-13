@@ -62,7 +62,7 @@
  *
  * Both SDK registration entry points are intercepted — `server.tool(...)`
  * AND `server.registerTool(...)` (the config-object overload; e.g.
- * mcp-apps-adapter.ts's `agentproto_sessions` panel tool uses the latter,
+ * mcp/apps-adapter.ts's `agentproto_sessions` panel tool uses the latter,
  * and would silently skip the catalog if only one were patched).
  *
  * Tools registered on the server BEFORE it's wrapped — e.g. `self_inspect`,
@@ -185,7 +185,7 @@ export function withDeferredTools(
   type RawRegisteredTool = { description?: string; inputSchema?: unknown }
 
   /** Shared by both SDK registration entry points (`tool()` AND
-   *  `registerTool()` — mcp-apps-adapter.ts uses the latter; missing
+   *  `registerTool()` — mcp/apps-adapter.ts uses the latter; missing
    *  either one would silently let those tools skip the catalog). */
   const intercept =
     (fn: (...a: unknown[]) => RawRegisteredTool) =>

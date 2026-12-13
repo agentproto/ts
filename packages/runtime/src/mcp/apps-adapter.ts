@@ -11,7 +11,7 @@
  *   there would be buried inside the text payload and invisible to the host.
  *
  * Usage:
- *   import { registerMcpApps } from "./mcp-apps-adapter.js"
+ *   import { registerMcpApps } from "./mcp/apps-adapter.js"
  *   import { makeSessionsPanelApp } from "@agentproto/apps"
  *
  *   registerMcpApps(server, [
@@ -22,7 +22,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { AgnoMcpApp } from "@agentproto/apps"
 import { registerUiResource } from "@agentproto/mcp-server"
-import { mintAppEmbedToken } from "./embed-tokens.js"
+import { mintAppEmbedToken } from "../embed-tokens.js"
 
 /**
  * Placeholder the panel HTML carries inside its bridge script

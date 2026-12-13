@@ -23,7 +23,7 @@ import { daemonBearerPrincipal } from "../mcp-events/events-registry.js"
 import { createPollJournal, journalKey, type PollJournal } from "../mcp-events/poll-journal.js"
 import { createPollLeaseManager, type PollLeaseManager } from "../mcp-events/poll-lease.js"
 import { createStreamSlots, openEventsStream, type StreamSlots } from "../mcp-events/stream.js"
-import { resolveEventsStream } from "../mcp-config.js"
+import { resolveEventsStream } from "../mcp/config.js"
 import type { EventsStreamHandler } from "../mcp-modern/index.js"
 
 const NAME = "github.pull_request.closed"

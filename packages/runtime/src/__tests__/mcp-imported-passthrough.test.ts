@@ -21,10 +21,10 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { createImportedCallGuard } from "../imported-call-gate.js"
-import { McpProxyRegistry } from "../mcp-proxy.js"
+import { McpProxyRegistry } from "../mcp/proxy.js"
 import type { ConversationStore } from "../conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
-import type { ProxyAliasSummary, ProxyCallOutcome, ProxyToolDescriptor } from "../mcp-proxy.js"
+import type { ProxyAliasSummary, ProxyCallOutcome, ProxyToolDescriptor } from "../mcp/proxy.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

@@ -14,7 +14,7 @@
 
 import { z } from "zod"
 import { createJevJudge, type JevChoiceQuestion, type Judge } from "@agentproto/decision"
-import { getMcpCredentialDeps } from "./mcp-credential-deps.js"
+import { getMcpCredentialDeps } from "./mcp/credential-deps.js"
 import { loadConfig } from "./config.js"
 import type { JevConfig } from "./config.js"
 
