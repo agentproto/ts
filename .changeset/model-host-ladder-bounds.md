@@ -1,0 +1,5 @@
+---
+"@agentproto/model-host": minor
+---
+
+Bound how long a fallback rung may hold a wake, and rest a failed rung according to why it failed. New optional `Target.hostWaitSeconds` limits the host queue to min(hostWaitSeconds, queueTimeoutSeconds) when another rung follows (the last rung keeps the full limit); `Target.startTimeoutSeconds` limits initializing + starting, stops the machine on expiry, then the ladder advances. `wakeWithFallback` gains `queueRestSeconds` (default 300) and `capacityRestSeconds` (default 1800), both defaulting to `restSeconds` when that is given alone, so existing callers behave as before; `RestBook` gains `snapshot()` / `restore()`. Image qualification compares the `@sha256:` digest alone when both images carry one, and `Target.requireDigest` refuses an image without a digest. `planPlacement` accepts an optional `availability` signal per target (`available | scarce | shortage | unknown`) and sends `shortage` rungs to the end of the ladder; `ServeDriver` gains an optional `availability()`.

@@ -30,6 +30,8 @@ export interface EnsureReadyOptions {
   queueTimeoutSeconds: number
   /** Give up on the whole wake after this long (seconds). Default 3 x queue timeout + 1800. */
   totalTimeoutSeconds?: number
+  /** True when another rung follows: then `target.hostWaitSeconds` bounds the queue. */
+  hasNextRung?: boolean
   pollSeconds?: number
   strategy?: LeaseStrategy
 }
@@ -51,11 +53,17 @@ export async function ensureReady(o: EnsureReadyOptions): Promise<EnsureReadyRes
   let queuedMs = 0
   let lastLoop = start
   let idleSince: number | undefined
+  let startingMs = 0
+  const queueLimitSeconds =
+    o.hasNextRung && o.target.hostWaitSeconds !== undefined
+      ? Math.min(o.target.hostWaitSeconds, o.queueTimeoutSeconds)
+      : o.queueTimeoutSeconds
 
   for (;;) {
     const now = o.clock.nowMs()
     const st = await o.driver.state(o.target)
     if (st.phase === "queued") queuedMs += now - lastLoop
+    if (st.phase === "initializing" || st.phase === "starting") startingMs += now - lastLoop
     lastLoop = now
 
     if (st.phase === "ready") {
@@ -65,11 +73,21 @@ export async function ensureReady(o: EnsureReadyOptions): Promise<EnsureReadyRes
       await o.driver.cancelPending(o.target)
       throw new ModelHostError("standby_interrupted", { targetId: o.target.id, detail: `after ${Math.round((now - start) / 1000)} s` })
     }
-    if (queuedMs > o.queueTimeoutSeconds * 1000) {
+    if (queuedMs > queueLimitSeconds * 1000) {
       await o.driver.cancelPending(o.target)
       throw new ModelHostError("host_queue_timeout", {
         targetId: o.target.id,
-        detail: `queued ${Math.round(queuedMs / 1000)} s (limit ${o.queueTimeoutSeconds} s)`,
+        detail: `queued ${Math.round(queuedMs / 1000)} s (limit ${queueLimitSeconds} s)`,
+      })
+    }
+    const startLimit = o.target.startTimeoutSeconds
+    if (startLimit !== undefined && startingMs > startLimit * 1000) {
+      // a real stop, not a release: a machine stuck while starting keeps billing
+      await o.driver.cancelPending(o.target)
+      await o.driver.stop(o.target)
+      throw new ModelHostError("provider_unavailable", {
+        targetId: o.target.id,
+        detail: `start timeout: ${Math.round(startingMs / 1000)} s in initializing/starting (limit ${startLimit} s), machine stopped`,
       })
     }
     if (now - start > total) {

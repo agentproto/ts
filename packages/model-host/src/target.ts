@@ -101,14 +101,48 @@ export interface Target {
   qualified: readonly QualificationKey[]
   /** Quota the reserve declares full in configuration: the wake skips it. */
   declaredFull?: boolean
+  /**
+   * Longest this rung may wait in the host queue (seconds) when another rung follows
+   * in the ladder; the effective bound is min(hostWaitSeconds, queueTimeoutSeconds).
+   * The last rung keeps the full queueTimeoutSeconds.
+   */
+  hostWaitSeconds?: number
+  /**
+   * Longest the initializing + starting phases may last (seconds). On expiry the
+   * machine is stopped and the ladder advances.
+   */
+  startTimeoutSeconds?: number
+  /**
+   * Refuse a requested image that carries no `@sha256:` digest. Set it on targets
+   * whose provider is not the one the qualification was made on: a tag or a
+   * registry name proves nothing there, only the content digest does.
+   */
+  requireDigest?: boolean
 }
 
 export const pairKey = (t: Pick<Target, "provider" | "reserve" | "flavor">): string =>
   `${t.provider}/${t.reserve}/${t.flavor}`
 
+/** The content digest of an image reference (`registry/name@sha256:<hex>`), if it has one. */
+export function imageDigest(image: string): string | undefined {
+  return /@sha256:([a-z0-9]+)$/i.exec(image)?.[1]?.toLowerCase()
+}
+
+/**
+ * Image match: when both references carry a digest, only the digests are
+ * compared (registry and tag are ignored); otherwise the strings must be equal.
+ */
+export function sameImage(qualified: string, requested: string): boolean {
+  const a = imageDigest(qualified)
+  const b = imageDigest(requested)
+  if (a !== undefined && b !== undefined) return a === b
+  return qualified === requested
+}
+
 export function isQualified(t: Target, k: QualificationKey): boolean {
   if (k.adapterSha256 !== undefined && !/^[a-f0-9]{64}$/.test(k.adapterSha256)) return false
-  return t.qualified.some(q => q.baseId === k.baseId && q.quantization === k.quantization && q.image === k.image && q.adapterSha256 === k.adapterSha256)
+  if (t.requireDigest && imageDigest(k.image) === undefined) return false
+  return t.qualified.some(q => q.baseId === k.baseId && q.quantization === k.quantization && sameImage(q.image, k.image) && q.adapterSha256 === k.adapterSha256)
 }
 
 /**
