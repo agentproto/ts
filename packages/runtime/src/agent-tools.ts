@@ -179,6 +179,7 @@ export interface AgentStartCompactDescriptor {
   awaitingInput?: boolean
   blockedOn?: string
   provisioning?: SessionDescriptor["provisioning"]
+  worktreePreparation?: SessionDescriptor["worktreePreparation"]
   workspaceSlug: string
   cwd?: string
   command: string
@@ -281,6 +282,7 @@ export const compactAgentStartDescriptor = (
   ...(desc.awaitingInput !== undefined ? { awaitingInput: desc.awaitingInput } : {}),
   ...(desc.blockedOn ? { blockedOn: desc.blockedOn } : {}),
   ...(desc.provisioning ? { provisioning: desc.provisioning } : {}),
+  ...(desc.worktreePreparation ? { worktreePreparation: { ...desc.worktreePreparation } } : {}),
   workspaceSlug: desc.workspaceSlug,
   ...(desc.cwd ? { cwd: desc.cwd } : {}),
   command: desc.command,
@@ -2326,6 +2328,7 @@ export function registerAgentTools(
     label: s.label,
     status: s.status,
     ...(s.provisioning ? { provisioning: { ...s.provisioning } } : {}),
+    ...(s.worktreePreparation ? { worktreePreparation: { ...s.worktreePreparation } } : {}),
     pty: s.pty,
     command: s.command,
     cwd: s.cwd,

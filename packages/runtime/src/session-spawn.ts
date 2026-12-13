@@ -6382,6 +6382,8 @@ async function spawnAgentSessionOnce(
   let sandboxPendingId: string | undefined
   // Clears the context a local spawn stages for the gateway while its
   // driver starts; a no-op for the other placements.
+  let syncPreparationAbort: AbortController | undefined
+  let syncPreparationState: SessionDescriptor["worktreePreparation"]
   let unstageSpawningCaller = (): void => {}
   try {
     // Independent of cwd/the worktree — safe to resolve before either the
@@ -6816,6 +6818,7 @@ async function spawnAgentSessionOnce(
             () =>
               provisionWorktree({
                 cwd: baseCwd,
+                adapter: input.adapter,
                 ...(worktreeRequest.slug ? { slug: worktreeRequest.slug } : {}),
                 ...(worktreeRequest.base ? { base: worktreeRequest.base } : {}),
                 ...(input.label ? { labelHint: input.label } : {}),
@@ -6846,6 +6849,7 @@ async function spawnAgentSessionOnce(
           return
         }
         const finalCwd = outcome.isolated ? outcome.cwd : baseCwd
+        const preparation = outcome.isolated ? outcome.preparation : undefined
         if (outcome.isolated) {
           // WP-H: same refusal as the synchronous branch, timed to run
           // BEFORE the driver process is forked — the caller already holds
@@ -6876,6 +6880,14 @@ async function spawnAgentSessionOnce(
           }
         }
         try {
+          provisionAbort.signal.throwIfAborted()
+          if (preparation) {
+            pendingDesc.worktreeAutoProvisioned = false
+            registry.bindWorktreePreparation(pendingDesc.id, () => provisionAbort.abort())
+            preparation.start(provisionAbort.signal, state => {
+              registry.reportWorktreePreparation(pendingDesc.id, state)
+            })
+          }
           const effectiveCommandSandbox = await localCommandSandbox(finalCwd)
           if (effectiveCommandSandbox) pendingDesc.commandSandbox = effectiveCommandSandbox
           const { agentSession, resumed } = await startLocalAgentSession(
@@ -6923,6 +6935,7 @@ async function spawnAgentSessionOnce(
             ...(asyncPrompt ? { initialPromptSystem: composedPreamble(asyncPrompt, input.prompt) } : {}),
           })
         } catch (err) {
+          if (preparation) provisionAbort.abort()
           // The row never went live: drop the credential minted for it.
           revokeSessionTokens(mintedSessionId)
           void releaseSecretSession(mintedSessionId)
@@ -6953,6 +6966,7 @@ async function spawnAgentSessionOnce(
           () =>
             provisionWorktree({
               cwd: provisionCwd,
+              adapter: input.adapter,
               ...(worktreeRequest.slug ? { slug: worktreeRequest.slug } : {}),
               ...(worktreeRequest.base ? { base: worktreeRequest.base } : {}),
               ...(input.label ? { labelHint: input.label } : {}),
@@ -7003,6 +7017,14 @@ async function spawnAgentSessionOnce(
         }
         if (spawnAdmissionOutcome(syncCollisionAdmission) !== "allow") {
           throw new Error("unreachable spawn admission outcome")
+        }
+        if (outcome.preparation) {
+          worktreeAutoProvisioned = false
+          syncPreparationAbort = new AbortController()
+          outcome.preparation.start(syncPreparationAbort.signal, state => {
+            syncPreparationState = state
+            registry.reportWorktreePreparation(mintedSessionId, state)
+          })
         }
       }
     }
@@ -7523,6 +7545,12 @@ async function spawnAgentSessionOnce(
     })
     // The placeholder (if any) is now the live row: `spawnAgent` adopted it in
     // place, so the error path must not try to remove it as an orphan.
+    if (syncPreparationAbort) {
+      const controller = syncPreparationAbort
+      registry.bindWorktreePreparation(desc.id, () => controller.abort())
+      if (syncPreparationState) registry.reportWorktreePreparation(desc.id, syncPreparationState)
+      syncPreparationAbort = undefined
+    }
     sandboxPendingId = undefined
     // The registry now serves this caller's context itself.
     unstageSpawningCaller()
@@ -7700,6 +7728,8 @@ async function spawnAgentSessionOnce(
         err instanceof Error ? err.message : String(err)
       }`,
     })
+  } finally {
+    syncPreparationAbort?.abort()
   }
 }
 

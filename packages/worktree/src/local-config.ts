@@ -30,6 +30,12 @@ const localWriteFileEntrySchema = z.object({
 })
 
 const localWorktreeConfigSchema = z.object({
+  sourcesFirst: z.object({
+    adapters: z.array(z.string().min(1)).min(1),
+    sourcesCmd: z.string().min(1),
+    depsCmd: z.string().min(1),
+    typescriptCmd: z.string().min(1),
+  }).optional(),
   copyGlobs: z.array(z.string()).optional(),
   /** Gitignored dirs/files cloned (copy-on-write where the filesystem
    *  supports it) from the source checkout into the worktree before

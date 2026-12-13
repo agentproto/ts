@@ -831,6 +831,7 @@ interface SessionRuntime {
    *  running child tree killed). Set by `spawnAgentPending`'s `onCancel`;
    *  fired once from `emitExited`, the funnel every terminal path shares. */
   provisionCancel?: () => void
+  worktreePreparationCancel?: () => void
   /** Partial trailing line of the provisioning output not yet newline-ended. */
   provisionOutCarry?: string
   /** Per-session cost cap. When set, the turn-end finally block checks
@@ -2104,6 +2105,8 @@ export function createSessionsRegistry(opts?: {
     // running for this row (its queue entry is dropped, its child tree
     // killed). Once-only via the hook clearing itself.
     delete rt.desc.provisioning
+    rt.worktreePreparationCancel?.()
+    rt.worktreePreparationCancel = undefined
     const cancelProvision = rt.provisionCancel
     if (cancelProvision) {
       rt.provisionCancel = undefined
@@ -8264,6 +8267,20 @@ export function createSessionsRegistry(opts?: {
       for (const line of parts) {
         if (line.trim() !== "") appendLine(rt, `[${phase}] ${line}`, stream)
       }
+    },
+    bindWorktreePreparation(id, cancel) {
+      const rt = sessions.get(id)
+      if (rt && (rt.desc.status === "starting" || rt.desc.status === "running")) {
+        rt.worktreePreparationCancel = cancel
+      } else {
+        cancel()
+      }
+    },
+    reportWorktreePreparation(id, state) {
+      const rt = sessions.get(id)
+      if (!rt) return
+      rt.desc.worktreePreparation = { ...state }
+      schedulePersist()
     },
     reportProvisioning(id, progress) {
       const rt = sessions.get(id)

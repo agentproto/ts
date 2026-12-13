@@ -96,6 +96,7 @@ export interface WorktreeRequest {
  *  otherwise spawn; the provisioner resolves the owning repo from it. */
 export interface WorktreeProvisionRequest {
   cwd: string
+  adapter?: string
   /** Explicit slug from the caller; omitted ⇒ the provisioner mints a
    *  collision-free one (see the host implementation). */
   slug?: string
@@ -159,8 +160,20 @@ export type WorktreeProvisionProgress =
 /** The provisioner's outcome. `isolated: false` is NOT a failure — it means
  *  there was nothing to isolate (`cwd` sits in no git repo), and the caller
  *  should spawn plain at the original cwd. A genuine failure throws. */
+export interface WorktreePreparationState {
+  sources: "ready"
+  deps: "queued" | "running" | "ready" | "failed" | "cancelled"
+  typescript: WorktreePreparationState["deps"]
+  message?: string
+}
+
+export interface WorktreePreparation {
+  state: WorktreePreparationState
+  start(signal: AbortSignal, report: (state: WorktreePreparationState) => void): void
+}
+
 export type WorktreeProvisionOutcome =
-  | { isolated: true; cwd: string; branch: string }
+  | { isolated: true; cwd: string; branch: string; preparation?: WorktreePreparation }
   | { isolated: false; reason: "not-a-git-repo" }
 
 /**

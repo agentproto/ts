@@ -352,3 +352,5 @@ export {
   type CheckpointSafetyVerdict,
 } from "./checkpoint-gc.js"
 export { setGhExecutor, type GhExecutor } from "./gh-exec.js"
+
+export { waitForWorktreePreparation } from "./sources-first.js"

@@ -133,6 +133,8 @@ export interface SessionsRegistry {
    *  id with no registry row (a synchronous provision, whose session doesn't
    *  exist until it finishes) — only the descriptor update is skipped. Never
    *  touches a row that already left `starting`. */
+  bindWorktreePreparation(id: string, cancel: () => void): void
+  reportWorktreePreparation(id: string, state: NonNullable<SessionDescriptor["worktreePreparation"]>): void
   reportProvisioning(id: string, progress: WorktreeProvisionProgress): void
   /** Append the live stdout/stderr of a still-`starting` row's provisioning
    *  (deps / `worktree.setup` hooks) to its output, one `[phase] line` per
