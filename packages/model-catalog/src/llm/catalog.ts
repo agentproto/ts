@@ -512,9 +512,7 @@ export const MODEL_ALIASES = {
   "mistralai/mistral-medium-3-5": "mistral-medium-3-5",
   "mistralai/codestral-latest": "codestral-latest",
   "mistralai/ministral-8b-latest": "ministral-8b-latest",
-  "mistralai/devstral-latest": "devstral-latest",
   "mistralai/magistral-small-latest": "magistral-small-latest",
-  "mistralai/devstral-medium-latest": "devstral-medium-latest",
   // xAI — alias grok-latest to grok-4.3 (current default).
   "grok-latest": "grok-4.3",
 } satisfies Record<string, string>
