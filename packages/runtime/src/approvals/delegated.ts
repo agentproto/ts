@@ -1,0 +1,80 @@
+/**
+ * Who may answer a harness permission or a parked workflow approval through a
+ * model-callable tool, and what the daemon records when they do.
+ *
+ * AIP-7: agents never decide an approval. A signed decision comes only from a
+ * declared human channel (`ApprovalsEngine.decideByChannel`). A tool a model
+ * can call (`permissions_respond`, `workflow_escalation_resolve`) therefore
+ * never signs: it answers the request itself, and an orchestrator inside its
+ * delegation does so as a "delegated answer", which withdraws any engine
+ * approval linked to that request (`cancelled`, reason `delegated`) and
+ * leaves an unsigned audit line (`ApprovalsEngine.recordDelegatedAnswer`).
+ */
+
+import type { ApprovalsEngine, DelegatedAnswerInput } from "./engine.js"
+
+/** The calling context a tool is mounted with. */
+export interface AnswerCaller {
+  /** Set on the scoped orchestrator gateway: the delegating session's subtree. */
+  callerScope?: { ownerSessionId?: string }
+  /** Trusted id of the calling agent session on the root gateway. */
+  callerSessionId?: string
+}
+
+export type AnswerAuthority =
+  /** An orchestrator answering inside its delegation (its own subtree). */
+  | { kind: "delegate"; sessionId: string }
+  /** The local operator's own call, no agent session behind it. */
+  | { kind: "operator" }
+  /** An agent session with no delegation. */
+  | { kind: "refused" }
+
+/** Classify the caller of an answering tool. A scoped gateway whose scope has
+ *  no owner, and any agent session on the root gateway, hold no delegation. */
+export function answerAuthority(caller: AnswerCaller): AnswerAuthority {
+  if (caller.callerScope) {
+    const sessionId = caller.callerScope.ownerSessionId
+    return sessionId ? { kind: "delegate", sessionId } : { kind: "refused" }
+  }
+  return caller.callerSessionId ? { kind: "refused" } : { kind: "operator" }
+}
+
+/** MCP tool result for a caller without delegation. */
+export const NOT_DELEGATED_RESULT = {
+  content: [
+    {
+      type: "text" as const,
+      text: JSON.stringify({
+        error: "not_delegated",
+        message:
+          "this session holds no delegation to answer permissions or approvals; " +
+          "a human decides through an approval channel, an orchestrator only inside its own subtree",
+      }),
+    },
+  ],
+  isError: true as const,
+}
+
+/** What the answering tool needs besides its caller. */
+export interface DelegatedAnswerDeps {
+  /** The engine that records the audit line and withdraws linked approvals. */
+  approvals?: Pick<ApprovalsEngine, "recordDelegatedAnswer">
+  /** Engine approvals linked to a request; absent until a producer links them. */
+  linkedApprovalIds?: (subject: DelegatedAnswerInput["subject"]) => readonly string[]
+}
+
+/** Record that an orchestrator or the operator answered `subject`. Never signs. */
+export async function noteDelegatedAnswer(
+  deps: DelegatedAnswerDeps,
+  authority: AnswerAuthority,
+  subject: DelegatedAnswerInput["subject"],
+  outcome: string,
+): Promise<void> {
+  if (!deps.approvals || authority.kind === "refused") return
+  await deps.approvals.recordDelegatedAnswer({
+    ...(authority.kind === "delegate" ? { delegateSessionId: authority.sessionId } : {}),
+    subject,
+    outcome,
+    approvalIds: deps.linkedApprovalIds?.(subject) ?? [],
+  })
+}

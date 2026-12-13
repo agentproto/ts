@@ -8,6 +8,8 @@
  * and external-client retrigger without burning polling tokens.
  */
 
+import type { DelegatedAnswerDeps } from "./approvals/delegated.js"
+import { registerPermissionsRespondTool, registerWorkflowEscalationResolveTool } from "./approvals/answer-tools.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { isCompilableJsonSchema } from "@agentproto/workflow-runtime"
@@ -714,6 +716,8 @@ export interface RegisterOrchestrationToolsOptions {
    *  only from inside a workflow-spawned session's own turn, resolved from
    *  this id, never a caller-supplied one. */
   callerSessionId?: string
+  /** Records a delegated answer (audit + withdrawn engine approvals); see `approvals/delegated.ts`. */
+  delegatedAnswers?: DelegatedAnswerDeps
   /** `config.json`'s `defaults.tasks.operatorDelegates`, resolved for this
    *  request (read per `/mcp` call, same discipline as
    *  `defaults.messaging.*`). Named sessions keep the task ledger's operator
@@ -874,6 +878,8 @@ export function registerOrchestrationTools(
     ).has(sessionId)
   }
 
+  const answerCtx = { registry, isSessionInScope, callerScope, callerSessionId, delegatedAnswers: opts.delegatedAnswers }
+
   // ── session_events_poll ───────────────────────────────────────────
   server.tool(
     "session_events_poll",
@@ -986,109 +992,7 @@ export function registerOrchestrationTools(
     ],
   })
 
-  server.tool(
-    "permissions_respond",
-    "Resolve a permission request from `permissions_list` (approve/deny, or `answers` for a " +
-      "multi-field question). The agent's turn unblocks with the outcome. " +
-      "Details: tool_help {name:\"permissions_respond\"}.",
-    {
-      id: z.string().describe("Pending permission id from `permissions_list`."),
-      decision: z
-        .enum(["approve", "deny"])
-        .optional()
-        .describe(
-          "approve → an allow option; deny → a reject option / cancel. Required unless `answers` is given.",
-        ),
-      answers: z
-        .record(
-          z.string(),
-          z.object({
-            selected: z.array(z.string()).optional(),
-            text: z.string().optional(),
-            value: z.union([z.boolean(), z.number()]).optional(),
-          }),
-        )
-        .optional()
-        .describe(
-          "Answers to a multi-field question (`question.fields`), keyed by field id. Submits the question.",
-        ),
-      optionId: z
-        .string()
-        .optional()
-        .describe("Explicit offered optionId — wins over `decision` mapping."),
-      scope: z
-        .enum(["once", "always"])
-        .optional()
-        .describe("For approve: prefer allow-always when the request offers it."),
-      feedback: z
-        .string()
-        .optional()
-        .describe(
-          "Optional free text sent alongside the outcome (e.g. \"reject, but do X " +
-            "instead\"). Adapters that support it (mastra-agent suspensions) fold it " +
-            "into the tool's resume data.",
-        ),
-    },
-    async input => {
-      // WP6 scoping: a scoped child may only resolve permissions for sessions
-      // in its own subtree. Report "not found" for anything out of scope (no
-      // information leak about a sibling's pending requests).
-      const pending = registry.listPendingPermissions().find(p => p.id === input.id)
-      if (!pending || !isSessionInScope(pending.sessionId)) {
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({ error: "not_found", message: `no pending permission "${input.id}"` }),
-            },
-          ],
-          isError: true,
-        }
-      }
-      if (!input.decision && !input.answers) {
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({ error: "invalid_input", message: "pass `decision` or `answers`" }),
-            },
-          ],
-          isError: true,
-        }
-      }
-      const result = await registry.respondPermission(input.id, {
-        decision: input.decision ?? "approve",
-        ...(input.answers ? { answers: input.answers } : {}),
-        ...(input.optionId ? { optionId: input.optionId } : {}),
-        ...(input.scope ? { scope: input.scope } : {}),
-        ...(input.feedback ? { feedback: input.feedback } : {}),
-      })
-      if (!result.ok) {
-        return {
-          content: [{ type: "text", text: JSON.stringify({ error: result.error, message: result.message }) }],
-          isError: true,
-        }
-      }
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(
-              {
-                ok: true,
-                id: input.id,
-                sessionId: result.permission.sessionId,
-                decision: result.decision,
-                ...(result.optionId ? { optionId: result.optionId } : {}),
-              },
-              null,
-              2,
-            ),
-          },
-        ],
-      }
-    },
-  )
+  registerPermissionsRespondTool(server, answerCtx)
 
   // ── Workflow tools (optional — only registered when workflowRunner is provided) ─
   // A workflow is an ordered list of STAGES,
@@ -1096,6 +1000,7 @@ export function registerOrchestrationTools(
   // barrier before the next stage starts.
   const { workflowRunner } = opts
   if (workflowRunner) {
+    registerWorkflowEscalationResolveTool(server, answerCtx, workflowRunner)
     const workflowStepSchema = z.object({
       label: z.string(),
       harness: z.string().optional().describe("Harness slug to spawn a NEW session for this step."),
@@ -1476,149 +1381,6 @@ export function registerOrchestrationTools(
             isError: true,
           }
         }
-      },
-    )
-
-    server.tool(
-      "workflow_escalation_resolve",
-        "Provide an external answer to a workflow step that escalated because a " +
-        "session asked for human input (policy=escalate), OR resolve a " +
-        "workflow run's parked human APPROVAL (`kind: \"approval\"` step): " +
-        "pass `approvalId` (from `workflow_status`'s `awaitingApproval`) plus " +
-        "`approved` + `who` (+ optional `note`) — the run resumes on the " +
-        "approve/reject branch and the decision is ledgered. OR resume a run " +
-        "parked at a `kind: \"suspend\"` step: pass `payload` (from " +
-        "`workflow_status`'s `awaitingSuspend`).",
-      {
-        runId: z.string().describe("Run id."),
-        stageIndex: z
-          .number()
-          .int()
-          .min(0)
-          .optional()
-          .describe("Stage index containing the escalated step (0-based). Legacy escalate form."),
-        stepIndex: z
-          .number()
-          .int()
-          .min(0)
-          .optional()
-          .describe("Step index within the stage to resolve (0-based). Legacy escalate form."),
-        response: z
-          .string()
-          .optional()
-          .describe("The answer to inject into the awaiting session. Legacy escalate form."),
-        approvalId: z
-          .string()
-          .optional()
-          .describe("Parked approval id from `workflow_status`'s `awaitingApproval.approvalId`. Presence selects the approval form."),
-        approved: z
-          .boolean()
-          .optional()
-          .describe("Approval form: true → the step's onApprove branch; false → onReject."),
-        who: z
-          .string()
-          .optional()
-          .describe("Approval form: who decided (recorded on the run + app ledger). Defaults to \"human\"."),
-        note: z.string().optional().describe("Approval form: optional free-text note recorded with the decision."),
-        // Optional: the approval and escalate forms carry no payload. A
-        // required `z.any()` made the SDK reject them with "-32602 ...
-        // expected nonoptional at payload" before this handler ran.
-        payload: z
-          .any()
-          .optional()
-          .describe("Suspend form: resume payload supplied to the parked `kind: \"suspend\"` step. Presence (not undefined) selects the suspend form; omit it for the approval and escalate forms."),
-      },
-      async input => {
-        const approvalForm =
-          input.approvalId !== undefined ||
-          input.approved !== undefined ||
-          input.note !== undefined
-        const suspendForm = input.payload !== undefined
-        if (suspendForm && !approvalForm) {
-          const result = workflowRunner.resumeSuspend(input.runId, {
-            payload: input.payload,
-          })
-          if (!result.ok) {
-            return {
-              content: [{ type: "text", text: JSON.stringify({ error: result.error, message: result.message }) }],
-              isError: true,
-            }
-          }
-          const run = workflowRunner.status(input.runId)
-          return {
-            content: [
-              { type: "text", text: JSON.stringify({ ok: true, runId: input.runId, status: run?.status }) },
-            ],
-          }
-        }
-        if (approvalForm) {
-          if (input.approved === undefined) {
-            return {
-              content: [
-                {
-                  type: "text",
-                  text: JSON.stringify({
-                    error: "missing_approved",
-                    message: "the approval form requires boolean `approved`",
-                  }),
-                },
-              ],
-              isError: true,
-            }
-          }
-          const result = workflowRunner.resolveApproval(input.runId, {
-            ...(input.approvalId !== undefined ? { approvalId: input.approvalId } : {}),
-            approved: input.approved,
-            who: input.who ?? "human",
-            ...(input.note !== undefined ? { note: input.note } : {}),
-          })
-          if (!result.ok) {
-            return {
-              content: [{ type: "text", text: JSON.stringify({ error: result.error, message: result.message }) }],
-              isError: true,
-            }
-          }
-          const run = workflowRunner.status(input.runId)
-          return {
-            content: [
-              { type: "text", text: JSON.stringify({ ok: true, runId: input.runId, status: run?.status }) },
-            ],
-          }
-        }
-        if (input.stageIndex === undefined || input.stepIndex === undefined || input.response === undefined) {
-          // A run parked at a `kind: "suspend"` step can only resume with a
-          // payload: say so instead of listing the escalate form's fields.
-          if (workflowRunner.status(input.runId)?.awaitingSuspend !== undefined) {
-            return {
-              content: [
-                {
-                  type: "text",
-                  text: JSON.stringify({
-                    error: "missing_payload",
-                    message:
-                      "this run is parked at a `kind: \"suspend\"` step: resume it with `payload` (from `workflow_status`'s `awaitingSuspend`); pass `payload: null` to resume with no data",
-                  }),
-                },
-              ],
-              isError: true,
-            }
-          }
-          return {
-            content: [
-              {
-                type: "text",
-                text: JSON.stringify({
-                  error: "missing_fields",
-                  message:
-                    "escalate form requires `stageIndex` + `stepIndex` + `response`; approval form requires `approved` (+ `approvalId`); suspend form requires `payload`",
-                }),
-              },
-            ],
-            isError: true,
-          }
-        }
-        workflowRunner.resolve(input.runId, input.stageIndex, input.stepIndex, input.response)
-        return { content: [{ type: "text", text: JSON.stringify({ ok: true }) }] }
       },
     )
 

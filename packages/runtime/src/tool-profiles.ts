@@ -157,7 +157,6 @@ export const ANTIGRAVITY_PROFILE_TOOLS: readonly string[] = [
   "policy_list",
   "policy_cancel",
   "permissions_list",
-  "permissions_respond",
   "task_create",
   "task_list",
   "task_claim",

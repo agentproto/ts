@@ -556,7 +556,7 @@ describe("Bureau approval bridge", () => {
         decision: "approve",
       }),
     )
-    expect(responded["error"]).toBe("not_found")
+    expect(responded["error"]).toBe("not_delegated")
 
     const got = bodyOf(await callViaDaemonMcp(h.gateway, h.sessionId, "approval_get", { id: approvalId }))
     expect(got["status"]).toBe("pending")

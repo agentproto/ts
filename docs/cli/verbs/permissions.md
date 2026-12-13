@@ -47,6 +47,18 @@ Discovers the daemon via `<workspace>/.agentproto/runtime.json` (same as
 mutating `approve`/`deny`/`answer` routes; `ls` is read-only. Override with
 `AGENTPROTO_DAEMON_URL` / `AGENTPROTO_DAEMON_TOKEN`.
 
+## Who may answer
+
+A permission answer never signs an engine approval (AIP-7: agents never
+decide). The CLI and `POST /permissions/:id` are the operator's own surface,
+behind the daemon token. The MCP tools `permissions_respond` and
+`workflow_escalation_resolve` (approval form) are refused with `not_delegated`
+to an agent session that holds no delegation. An orchestrator answers only
+inside its own subtree, as a delegated answer: the harness request is
+resolved, any engine approval linked to it is cancelled with reason
+`delegated`, and an unsigned `approval.delegated-answer` audit line names the
+delegate. A human can still decide through an approval channel.
+
 ## Subverbs
 
 ### `ls`

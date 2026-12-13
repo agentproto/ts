@@ -36,6 +36,7 @@ import type { AcpMcpServer } from "@agentproto/acp"
 
 import { registerSessionTools } from "./session-tools.js"
 import { registerOrchestrationTools } from "./orchestration-tools.js"
+import type { ApprovalsEngine } from "./approvals/engine.js"
 import { withToolSubset } from "./tool-subset.js"
 import { collectSubtree } from "./agent-tools.js"
 import { resolveMessagingDefaults } from "./config/messaging-defaults.js"
@@ -745,6 +746,8 @@ export interface OrchestratorGatewayDeps {
    *  (they're in the default allowlist either way; without a ledger they
    *  answer a structured error). Same instance as the root gateway's. */
   taskLedger?: TaskLedger
+  /** Engine that records a delegated answer (`permissions_respond`); see `approvals/delegated.ts`. */
+  approvals?: ApprovalsEngine
   resolveAgentAdapter?: AgentAdapterResolver
   listAgentAdapters?: AgentAdapterLister
   listHarnessCapabilities?: AdapterCapabilitiesLister
@@ -903,6 +906,7 @@ export function createOrchestratorMcpServerFactory(
       callerScope: scope,
       ...(deps.supervisor ? { supervisor: deps.supervisor } : {}),
       ...(deps.taskLedger ? { taskLedger: deps.taskLedger } : {}),
+      ...(deps.approvals ? { delegatedAnswers: { approvals: deps.approvals } } : {}),
     })
     return server
   }
