@@ -1,5 +1,5 @@
 {
-  "maxFlatFiles": 309,
+  "maxFlatFiles": 277,
   "lineLimit": 1500,
   "frozenFiles": {
     "packages/runtime/src/agent-tools.ts": 3128,

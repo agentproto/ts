@@ -2,7 +2,7 @@ import { defineToolFamilyDoc } from "./types.js"
 
 /**
  * Sources: `session-tools.ts` (the `branch_gc*` registrations, every tool
- * claim), `branch-gc.ts` (page cap, apply summary), `review-worktree.ts`
+ * claim), `git/branch-gc.ts` (page cap, apply summary), `review/worktree.ts`
  * (review worktree root), `tool-profiles.ts` (profile),
  * `docs/cli/verbs/branch.md` (CLI).
  */
