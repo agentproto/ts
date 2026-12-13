@@ -260,6 +260,7 @@ import {
 } from "./session-end-reason.js"
 import { noteTurnEnd, noteTurnStart, sessionMustNotReap } from "./sessions/session-waits.js"
 import { clearInFlightFlags } from "./sessions/in-flight.js"; import { createWorktreePreparationTracker } from "./sessions/worktree-preparation.js"
+import { persistBeforeTurn } from "./sessions/persist-before-turn.js"
 import { isAutomatedPromptSource, isExternalInboxOpen, isRetired } from "./session-retirement.js"
 import type { TurnRetryPolicy } from "./turn-retry-policy.js"
 import { emptyTurnWarningLine } from "./turn-retry.js"
@@ -4195,10 +4196,7 @@ export function createSessionsRegistry(opts?: {
     if (!queue?.length || rt.busy || rt.steerInFlight || holdsPrompts(rt)) return
     const next = onlyId ? queue.find(p => p.id === onlyId) : queue[0]
     if (!next) return
-    // A typed message at the head drains together with every envelope item
-    // queued right behind it — one turn, N sibling tags — but a plain
-    // prompt always stops the run: a message batch and a human prompt are
-    // never one turn.
+    // A typed message at the head drains with every envelope item queued right behind it (one turn, N sibling tags); a plain prompt always stops the run, so a message batch and a human prompt are never one turn.
     const batch: QueuedPrompt[] = [next]
     if (next.envelope && !onlyId) {
       for (const item of queue.slice(1)) {
@@ -4211,9 +4209,11 @@ export function createSessionsRegistry(opts?: {
     // cancel that lands in this window finds it (and drops it below) instead of finding nothing.
     rt.dispatching = true
     if (!next.envelope) rt.dispatchingTicket = next.id
-    schedulePersist()
     void (async () => {
       try {
+        // The pop must be on disk before the turn starts: a stale queue on a
+        // hard kill would re-run a turn whose tools are not idempotent.
+        if (persist) await persistBeforeTurn({ isPersisting: () => persistRunning, persist: persistSnapshot })
         try {
           await maybeResumeAgent(rt, "daemon-restart", next.source ? { source: next.source } : {})
         } finally {
@@ -9635,10 +9635,10 @@ export function createSessionsRegistry(opts?: {
       // Same code path as the lazy trigger — auth re-resolution, event/banner,
       // and the attempt counter all live inside it. `canResume` was already
       // true above so it won't throw ResumeDisabledError; on adapter refusal it
-      // records a failed attempt and returns WITHOUT fresh-spawning (the eager pass must never fresh-spawn).
+      // records a failed attempt and returns WITHOUT fresh-spawning, exactly the
+      // no-fresh-spawn rule the eager pass needs.
       await maybeResumeAgent(rt, "daemon-restart", { source: "boot" })
-      // A queued prompt leaves `promptQueue` only at a turn end, and a resumed
-      // row is idle: start its head now, its turn end drains the next.
+      // A queued prompt leaves `promptQueue` only at a turn end, and a resumed row is idle: start its head now.
       if (rt.agentSession) dispatchQueuedPrompt(rt)
       return rt.agentSession ? { status: "resumed" } : { status: "failed", reason: "resume-failed" }
     },

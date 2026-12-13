@@ -112,12 +112,6 @@ async function waitFor(cond: () => boolean, what: string, timeoutMs = 3000): Pro
   }
 }
 
-/** `runAgentTurn` wraps a raw string prompt into one ACP text content block
- *  before handing it to `agentSession.send()`. */
-function wrapped(text: string): string {
-  return JSON.stringify({ type: "text", text })
-}
-
 describe("registry.resumeOnBoot (per-row eager resume)", () => {
   let tmp: string
   let persistPath: string
@@ -361,12 +355,12 @@ describe("registry.resumeOnBoot (per-row eager resume)", () => {
         ],
       },
     ])
-    const sent: string[] = []
+    const sent: unknown[] = []
     const resumer: AgentSessionResumer = vi.fn(async (input: { descriptor: SessionDescriptor }) => {
       const fresh: AgentSessionLike = {
         sessionId: input.descriptor.adapterSessionId ?? "acp-fresh",
         async *send(message: unknown) {
-          sent.push(message as string)
+          sent.push(message)
           yield { kind: "turn-end", reason: "completed" }
         },
         async cancel() {},
@@ -379,7 +373,10 @@ describe("registry.resumeOnBoot (per-row eager resume)", () => {
     expect(await reg.resumeOnBoot("parked")).toEqual({ status: "resumed" })
     await waitFor(() => sent.length >= 2, "the parked prompts to be dispatched")
 
-    expect(sent).toEqual([wrapped("first"), wrapped("second")])
+    expect(sent).toEqual([
+      { type: "text", text: "first" },
+      { type: "text", text: "second" },
+    ])
     expect(reg.get("parked")?.promptQueue ?? []).toEqual([])
     reg.shutdown()
   })
