@@ -5,7 +5,9 @@
  * not spawn: Claude desktop's Code tab, a plain `claude` CLI. When the tool
  * call was a successful `gh pr create`, it appends the `@agentproto-bot`
  * provenance footer to the created PR's body, naming the harness's own
- * session id, the host and the cwd. The hook stamps, never the model.
+ * session id, the host and the cwd. The hook stamps, never the model. It also
+ * records the PR on the daemon (`POST /sessions/<cc:id>/opened-prs`) so the
+ * session gets the PR sentinel auto-link like a daemon-spawned one.
  *
  * Skips a daemon-spawned session (`AGENTPROTO_SESSION_ID=sess_...`): the
  * daemon's gh shim and reconciler stamp those with a richer footer, and a
@@ -15,6 +17,8 @@
 import { spawn } from "node:child_process"
 import { hostname } from "node:os"
 import { appendFooterOnce, buildFooter, hasProvenanceFooter } from "@agentproto/runtime/pr-provenance"
+import { DESKTOP_HOST } from "./hook-install.js"
+import { discoverDaemon, httpPostJson } from "./_daemon-helpers.js"
 
 export const PR_STAMP_HOOK_COMMAND = "agentproto hook pr-stamp"
 
@@ -31,7 +35,14 @@ export interface PrStampPayload {
 
 export type GhRun = (args: readonly string[], cwd: string | undefined) => Promise<{ exitCode: number; stdout: string }>
 
-export interface PrStampDeps {
+/** The daemon POST seam: injected by the tests, the real helpers otherwise. */
+export interface PrStampDaemonDeps {
+  /** Resolves the live daemon endpoint (same discovery `hook inbox` uses). */
+  discoverDaemonEndpoint?: () => Promise<{ url: string; token?: string } | undefined>
+  postJson?: (url: string, body: unknown, token?: string) => Promise<unknown>
+}
+
+export interface PrStampDeps extends PrStampDaemonDeps {
   run?: GhRun
   host?: string
   env?: Record<string, string | undefined>
@@ -76,6 +87,40 @@ const realGh: GhRun = (args, cwd) =>
     child.on("close", code => resolve({ exitCode: code ?? 1, stdout }))
   })
 
+/**
+ * Report the opened PR to the daemon so the session gets the sentinel
+ * auto-link (`sentinel.autoWatchPrs`), exactly as a daemon-spawned session
+ * does through its own lanes. Touches the `cc:<session_id>` row first (same
+ * registration `hook inbox` performs) so the record call finds a row. Every
+ * failure is silent: a missing daemon, a refused claim or an old daemon
+ * without the route must never break the hook.
+ */
+export async function reportOpenedPrToDaemon(
+  payload: PrStampPayload,
+  url: string,
+  deps: PrStampDaemonDeps = {},
+): Promise<void> {
+  const sessionId = payload.session_id
+  if (!sessionId) return
+  try {
+    const discover = deps.discoverDaemonEndpoint ?? (async () => (await discoverDaemon()).found ?? undefined)
+    const endpoint = await discover()
+    if (!endpoint) return
+    const post = deps.postJson ?? httpPostJson
+    const id = `cc:${sessionId}`
+    // Touch first so the row exists even when this PR is the chat's first
+    // daemon contact; an existing row is only refreshed.
+    await post(
+      `${endpoint.url}/sessions/${encodeURIComponent(id)}/touch`,
+      { host: DESKTOP_HOST, ...(payload.cwd ? { cwd: payload.cwd } : {}) },
+      endpoint.token,
+    ).catch(() => {})
+    await post(`${endpoint.url}/sessions/${encodeURIComponent(id)}/opened-prs`, { url }, endpoint.token).catch(() => {})
+  } catch {
+    /* silent by contract */
+  }
+}
+
 export async function runPrStamp(raw: string, deps: PrStampDeps = {}): Promise<number> {
   const env = deps.env ?? process.env
   // Every daemon-spawned session id comes from `mintSessionId()` in
@@ -91,6 +136,9 @@ export async function runPrStamp(raw: string, deps: PrStampDeps = {}): Promise<n
   }
   const url = prUrlFromPayload(payload)
   if (!url) return 0
+  // Record the PR on the daemon BEFORE the footer lane, so a footer already
+  // present (or a `gh` failure) never skips the sentinel auto-link.
+  await reportOpenedPrToDaemon(payload, url, deps)
   const run = deps.run ?? realGh
   const view = await run(["pr", "view", url, "--json", "body", "--jq", ".body"], payload.cwd)
   if (view.exitCode !== 0) return 0

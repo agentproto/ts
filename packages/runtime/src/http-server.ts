@@ -7357,46 +7357,24 @@ code { color: #9ad; }
     }
     return true
   }
-  // POST /sessions/:id/touch — register or refresh an `external` row before
-  // it reads its inbox. Body `{ host, name?, hostSessionId?, entrypoint?, cwd?, permissionMode? }`. Only
-  // honoured on a trusted request (loopback or daemon bearer, as `/mcp`).
-  const touchMatch = path.match(/^\/sessions\/([^/]+)\/touch$/)
-  if (touchMatch && req.method === "POST") {
-    const id = decodePathId(touchMatch[1] ?? "")
-    if (!id) return true
-    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(id)) {
-      json(400, { error: "invalid_session_id", id })
-      return true
-    }
-    if (!externalClaimTrustedFor?.(req)) {
-      json(403, { error: "forbidden_external_claim" })
-      return true
-    }
-    const b = ((await readJsonBody(req)) ?? {}) as Record<string, unknown>
-    const host = typeof b.host === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(b.host) ? b.host : undefined
-    if (!host) {
-      json(400, { error: "host_required", message: "host must match [A-Za-z0-9._-]{1,64}" })
-      return true
-    }
-    const desc = registry.touchExternal({
-      id,
-      host,
-      ...(typeof b.name === "string" ? { name: b.name } : {}),
-      ...(typeof b.cwd === "string" ? { cwd: b.cwd } : {}),
-      ...(typeof b.hostSessionId === "string" ? { hostSessionId: b.hostSessionId } : {}),
-      ...(typeof b.entrypoint === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(b.entrypoint)
-        ? { entrypoint: b.entrypoint }
-        : {}),
-      ...(typeof b.permissionMode === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(b.permissionMode)
-        ? { permissionMode: b.permissionMode }
-        : {}),
+  // POST /sessions/:id/touch and POST /sessions/:id/opened-prs — the
+  // external-session routes (register/refresh an `external` row, record a
+  // PR it opened so the sentinel auto-link arms). Handler body lives in
+  // src/http/external-session-routes.ts (http-server.ts is freeze-frozen at
+  // its baseline line count).
+  if (
+    (path.match(/^\/sessions\/([^/]+)\/touch$/) || path.match(/^\/sessions\/([^/]+)\/opened-prs$/)) &&
+    req.method === "POST"
+  ) {
+    return await handleExternalSessionRoutes({
+      req,
+      path,
+      registry,
+      json,
+      readJsonBody,
+      decodePathId,
+      externalClaimTrustedFor,
     })
-    if (!desc) {
-      json(409, { error: "not_external", id })
-      return true
-    }
-    json(200, { ok: true, session: desc })
-    return true
   }
   // GET /sessions/:id/inbox — un-consumed messages, oldest first.
   const inboxMatch = path.match(/^\/sessions\/([^/]+)\/inbox$/)
@@ -9218,3 +9196,4 @@ import { handleAppUiToolCall, handleAppLinkAuth, handleApps } from "./http/route
 import {  } from "./http/routes/shared.js"
 export { HOST_SCOPE_HEADER } from "./http/routes/shared.js"
 export type { SentinelHttpDeps } from "./http/routes/shared.js"
+import { handleExternalSessionRoutes } from "./http/external-session-routes.js"
