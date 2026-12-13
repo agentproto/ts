@@ -14,7 +14,7 @@ import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import { authorizeAppLink } from "../apps/link-auth.js"
 import { mintAppLinkToken, verifyAppLinkSessionToken } from "../apps/link-token.js"
-import type { TelegramBotCredsStore } from "../telegram-bot-creds.js"
+import type { TelegramBotCredsStore } from "../messaging/telegram-bot-creds.js"
 import { FAKE_BOT_TOKEN, signInitData, buildInitDataFields } from "./helpers/telegram-init-data-fixture.js"
 
 function tmpKeyPath(): string {

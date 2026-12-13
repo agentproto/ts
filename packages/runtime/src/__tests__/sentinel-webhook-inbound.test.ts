@@ -24,7 +24,7 @@ import { handleSentinelInbound } from "@agentproto/sentinel"
 import { createWebhookHookStore } from "@agentproto/sentinel"
 import { webhookSentinelProvider, type WebhookGhRunner } from "@agentproto/sentinel"
 import { deliveryPreferenceFor, singleMatch, type SentinelSpec } from "@agentproto/sentinel"
-import type { SessionMessage } from "../session-message.js"
+import type { SessionMessage } from "../messaging/session-message.js"
 import type { SendMessageResult } from "../sessions.js"
 
 const TOKEN = "tunnel-bearer-token"

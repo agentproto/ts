@@ -13,7 +13,7 @@ import {
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { registerMessageTools } from "../message-tools.js"
+import { registerMessageTools } from "../messaging/message-tools.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,

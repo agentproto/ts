@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { createInboundWatcher } from "../inbound-watcher.js"
+import { createInboundWatcher } from "../messaging/inbound-watcher.js"
 import type { McpProxyRegistry } from "../mcp/proxy.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"

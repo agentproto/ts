@@ -11,7 +11,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 
 import type { Grant } from "@agentproto/policy"
 
-import { buildMessagingPermissionContext } from "../messaging-context.js"
+import { buildMessagingPermissionContext } from "../messaging/messaging-context.js"
 import { DRIVE_TOOL_ACTIONS } from "./drive-gate.js"
 import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
 import type { SessionsRegistry } from "../sessions/types.js"

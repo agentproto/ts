@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { sendOutbound, toFetchBody } from "../outbound-adapters.js"
+import { sendOutbound, toFetchBody } from "../messaging/outbound-adapters.js"
 import type { McpProxyRegistry, ProxyCallOutcome } from "../mcp/proxy.js"
-import type { TelegramBotCredsStore } from "../telegram-bot-creds.js"
+import type { TelegramBotCredsStore } from "../messaging/telegram-bot-creds.js"
 import { readFile } from "node:fs/promises"
 
 vi.mock("node:fs/promises", () => ({ readFile: vi.fn() }))

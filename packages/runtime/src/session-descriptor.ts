@@ -23,7 +23,7 @@ import type { ContextProfile, EffortLevel, Posture, RouteSpec } from "./config/s
 import type { SessionEndReason } from "./session-end-reason.js"
 import type { SessionAwaitingQuestion } from "./session-event-bus.js"
 import type { SessionWaitRef } from "./session-status.js"
-import type { SessionMessage } from "./session-message.js"
+import type { SessionMessage } from "./messaging/session-message.js"
 import type { OutcomeDetail, SessionOutcome } from "./session-outcome.js"
 import type { ResolvedSessionSkill } from "./skill-imports.js"
 import type { TurnRetryPolicy } from "./turn-retry-policy.js"

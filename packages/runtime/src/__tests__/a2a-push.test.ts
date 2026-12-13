@@ -18,13 +18,13 @@ import {
   parseA2aTaskPushNotificationConfig,
   type A2aTask,
   type A2aTaskPushNotificationConfig,
-} from "../a2a-tasks.js"
+} from "../messaging/a2a-tasks.js"
 import {
   A2A_NOTIFICATION_TOKEN_HEADER,
   createA2aPushService,
   deliverPushEvent,
   type A2aPushDeps,
-} from "../a2a-push.js"
+} from "../messaging/a2a-push.js"
 
 const APP_ID = "@test/push-app"
 const TASK_ID = "task-1"

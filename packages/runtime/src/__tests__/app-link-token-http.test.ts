@@ -29,7 +29,7 @@ import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { mintAppLinkToken, mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
-import type { TelegramBotCredsStore } from "../telegram-bot-creds.js"
+import type { TelegramBotCredsStore } from "../messaging/telegram-bot-creds.js"
 import { FAKE_BOT_TOKEN, signInitData, buildInitDataFields } from "./helpers/telegram-init-data-fixture.js"
 
 function freePort(): Promise<number> {

@@ -17,7 +17,7 @@ import {
   type AppCardInput,
   type SkillSource,
 } from "@agentproto/a2a"
-import type { AppRegistry, InstalledApp } from "./apps/registry.js"
+import type { AppRegistry, InstalledApp } from "../apps/registry.js"
 
 export type A2aCardRoute = { kind: "daemon" } | { kind: "app"; appId: string }
 

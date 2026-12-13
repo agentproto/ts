@@ -12,7 +12,7 @@ import { registerAgentTools } from "../agent-tools.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import { resolveMessagingDefaults } from "../config/messaging-defaults.js"
-import { registerMessageTools, resolveLiveLabelAddress } from "../message-tools.js"
+import { registerMessageTools, resolveLiveLabelAddress } from "../messaging/message-tools.js"
 
 type Mode = "open" | "tree" | "operator"
 

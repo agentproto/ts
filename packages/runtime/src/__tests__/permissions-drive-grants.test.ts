@@ -18,7 +18,7 @@ import {
   type PermissionResource,
   type Principal,
 } from "../permissions/permissions.js"
-import type { MessageTreeNode } from "../session-message.js"
+import type { MessageTreeNode } from "../messaging/session-message.js"
 
 type DriveTool = "agent_prompt" | "agent_interrupt" | "agent_kill" | "session_restart" | "session_continue_fresh"
 

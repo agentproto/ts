@@ -676,7 +676,7 @@ describe("injection coverage", () => {
     "session-spawn.ts",
     "session-restart-core.ts",
     "orchestration/supervisor.ts",
-    "inbound-watcher.ts",
+    "messaging/inbound-watcher.ts",
     "sessions-registry-agent-host.ts",
     "index.ts",
   ])("%s hands the adapter env through withCommandGuardEnv", file => {

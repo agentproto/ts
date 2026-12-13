@@ -7,7 +7,7 @@ import {
   normalizeInbound,
   verifyInboundSignature,
   type InboundProvider,
-} from "../inbound-adapters.js"
+} from "../messaging/inbound-adapters.js"
 import { createHmac, randomBytes } from "node:crypto"
 
 describe("normalizeInbound", () => {

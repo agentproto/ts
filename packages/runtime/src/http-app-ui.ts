@@ -41,7 +41,7 @@ import { appUiBridgeTarget, parseAppUiPagePath } from "./apps/ui-page-path.js"
 import { renderAppUiBuildingHtml, renderAppUiErrorHtml } from "./apps/ui-placeholder.js"
 import { STORE_PANEL_APP_ID, resolveBuiltinPanelUi } from "./apps/builtin-apps.js"
 import { isValidAppEmbedToken } from "./embed-tokens.js"
-import { mimeTypeFor } from "./outbound-adapters.js"
+import { mimeTypeFor } from "./messaging/outbound-adapters.js"
 import { resolveRequestHttpBaseUrl } from "./public-origins.js"
 
 /** The daemon's own HTTP origin as seen by THIS request — used to re-bake

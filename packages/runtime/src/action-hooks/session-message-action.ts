@@ -14,7 +14,7 @@
  * of an unknown outcome).
  */
 
-import { MESSAGE_URGENCIES, type MessageUrgency } from "../session-message.js"
+import { MESSAGE_URGENCIES, type MessageUrgency } from "../messaging/session-message.js"
 import { dispatchResultToOutcome, type ActionHandler, type ActionRunInput } from "./reaction-bindings.js"
 import type { ReactionTargetOutcome } from "./reaction-runner.js"
 

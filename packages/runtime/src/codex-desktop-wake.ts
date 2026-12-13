@@ -7,7 +7,7 @@ import {
   isTrustedSender, resolveTrustedSenders,
   type TrustedSenderLookup, type TrustedSenders,
 } from "./desktop-trusted-senders.js"
-import { sanitizeLabel, type SessionMessage } from "./session-message.js"
+import { sanitizeLabel, type SessionMessage } from "./messaging/session-message.js"
 
 export const CODEX_DESKTOP_THREAD_ID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
 const DIRECT_PAYLOAD_BYTES = 16 * 1024

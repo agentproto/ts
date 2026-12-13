@@ -31,7 +31,7 @@ import {
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
 import type { SessionMessageSentRecord, SessionObserver } from "../session-observer.js"
-import type { SessionMessage } from "../session-message.js"
+import type { SessionMessage } from "../messaging/session-message.js"
 import type { AgentStreamEvent } from "../sessions/types.js"
 import { extractCommandArgs } from "../tools/tool-call-record.js"
 import { detectShellPrCreate, detectShellWorkflowDispatch } from "../git/provenance.js"

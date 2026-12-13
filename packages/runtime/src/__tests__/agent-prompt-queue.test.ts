@@ -18,9 +18,9 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerAgentTools } from "../agent-tools.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
-import { routeInboundMessage } from "../inbound-router.js"
-import type { InboundRouterDeps } from "../inbound-router.js"
-import type { TransmitterBinding } from "../transmitter-bindings.js"
+import { routeInboundMessage } from "../messaging/inbound-router.js"
+import type { InboundRouterDeps } from "../messaging/inbound-router.js"
+import type { TransmitterBinding } from "../messaging/transmitter-bindings.js"
 
 /** `runAgentTurn` auto-wraps a raw string prompt into a single ACP
  *  text content block before handing it to `agentSession.send()` — the

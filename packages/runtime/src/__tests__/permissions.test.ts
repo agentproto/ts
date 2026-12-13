@@ -31,7 +31,7 @@ import {
   isMessageAllowed,
   resolveRelation,
   type MessageTreeNode,
-} from "../session-message.js"
+} from "../messaging/session-message.js"
 import { checkSessionOwnerGate } from "../session-owner.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 

@@ -16,7 +16,7 @@ import { describe, expect, it } from "vitest"
 import type { Grant, GrantInput } from "@agentproto/policy"
 
 import { decide, type PermissionContext, type Principal } from "../permissions/permissions.js"
-import type { MessageTreeNode } from "../session-message.js"
+import type { MessageTreeNode } from "../messaging/session-message.js"
 
 const P: MessageTreeNode = { id: "P" }
 const A: MessageTreeNode = { id: "A", parentSessionId: "P" }

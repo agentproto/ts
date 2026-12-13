@@ -206,10 +206,10 @@ import { createRotationTargetCheck } from "./turn-retry-eligibility.js"
 import { migrateSandboxSession } from "./session-migrate.js"
 import { createCheckpointSources } from "./checkpoint-extract.js"
 import { sweepAppRuns } from "./apps/run-liveness.js"
-import { deliverToFeedWatchers, wireDeliverySupervision } from "./delivery-supervision-wiring.js"
+import { deliverToFeedWatchers, wireDeliverySupervision } from "./messaging/delivery-supervision-wiring.js"
 import { CONFIG_FILE_PATH, harnessCacheRetentionDays, loadConfig } from "./config/config.js"
 import type { DeliveryApplyConfig } from "@agentproto/delivery"
-import { MESSAGE_URGENCIES, createSessionMessage, type MessageUrgency } from "./session-message.js"
+import { MESSAGE_URGENCIES, createSessionMessage, type MessageUrgency } from "./messaging/session-message.js"
 import { resolveMessagingDefaults } from "./config/messaging-defaults.js"
 import { valueScanRedactor } from "@agentproto/processor"
 import { resolveHumanGate, resolveModernEra, resolveNoCallerIdentity, resolveSkillsExtension, resolveEventsExtension, resolveEventsStream, resolveHumanGateSurfaces, resolveTaskSettings } from "./mcp/config.js"
@@ -226,7 +226,7 @@ import { buildApprovalUrl } from "./mcp-modern/human-gate.js"
 import { registerExposedAppTools } from "./apps/exposed-tools.js"
 import { exposedToolGrantsFor, resolveExposedToolsMode } from "./tools/exposed-tools-policy.js"
 import { spawningCallerContext } from "./spawning-caller-context.js"
-import type { AnonymousMessageApprovalDetail } from "./message-tools.js"
+import type { AnonymousMessageApprovalDetail } from "./messaging/message-tools.js"
 import { resolveTaskDefaults } from "./config/task-defaults.js"
 import { appToolTimeoutResolver } from "./apps/tool-timeout.js"
 import { createAppEventRouter } from "./apps/events.js"
@@ -245,10 +245,10 @@ import {
 } from "./session-restart-core.js"
 import { continueAgentSessionFresh } from "./session-continue-fresh.js"
 import { cloudMetaOf } from "@agentproto/cloud-agent"
-import { createTransmitterBindingStore } from "./transmitter-bindings.js"
-import { createInboundEndpointStore, isUnsignedLegacyEndpoint } from "./inbound-endpoints.js"
-import { createInboundJournal } from "./inbound-journal.js"
-import { routeInboundMessage } from "./inbound-router.js"
+import { createTransmitterBindingStore } from "./messaging/transmitter-bindings.js"
+import { createInboundEndpointStore, isUnsignedLegacyEndpoint } from "./messaging/inbound-endpoints.js"
+import { createInboundJournal } from "./messaging/inbound-journal.js"
+import { routeInboundMessage } from "./messaging/inbound-router.js"
 import { createSentinelStore } from "@agentproto/sentinel"
 import { createSentinelRuntime, getSharedFeedRegistry } from "@agentproto/sentinel"
 import { resolveSentinelProvider, configureSessionSentinelProvider } from "@agentproto/sentinel"
@@ -294,8 +294,8 @@ import type { Principal } from "./mcp-events/events-registry.js"
 import { daemonBearerPrincipal, sessionPrincipal } from "./mcp-events/events-registry.js"
 import { createSentinelAutoLinker } from "@agentproto/sentinel"
 import { createEventsSurfaceServer, guardEventsStream, registerPushAwareEventsList } from "./mcp/events-surface.js"
-import { makeTelegramBotCredsStore, registerTelegramBotTools } from "./telegram-bot-creds.js"
-import type { InboundMessage, InboundRouteMode } from "./inbound-router.js"
+import { makeTelegramBotCredsStore, registerTelegramBotTools } from "./messaging/telegram-bot-creds.js"
+import type { InboundMessage, InboundRouteMode } from "./messaging/inbound-router.js"
 import { langfuseSessionTracer } from "./langfuse-session-tracer.js"
 import { makeEvalReporterCredsStore } from "@agentproto/eval-reporters"
 import { McpProxyRegistry } from "./mcp/proxy.js"
@@ -435,7 +435,7 @@ import {
 } from "./followups/index.js"
 import { createHostTestChannel, createWaitChannelAnswerer, waitAnswerJudges } from "./followups/host-wiring.js"
 import { normalizeTrustedSenders } from "./desktop-trusted-senders.js"
-import { createInboundWatcher } from "./inbound-watcher.js"
+import { createInboundWatcher } from "./messaging/inbound-watcher.js"
 import { createCronScheduler, DEFAULT_OBSERVE_TIMEOUT_MS } from "./automation/cron-scheduler.js"
 import { cronJobIdFromLabel, resolveCronRunOk } from "./automation/cron-run-triage.js"
 import { createSessionTurnObserver } from "./automation/cron-turn-observer.js"
@@ -458,7 +458,7 @@ export type {
   WatcherStartInput,
   WatcherDescriptor,
   InboundWatcher,
-} from "./inbound-watcher.js"
+} from "./messaging/inbound-watcher.js"
 export type {
   InboundMessage,
   InboundRouteMode,
@@ -468,27 +468,27 @@ export type {
   InboundRestartSession,
   InboundSpawnForContact,
   InboundRouterLog,
-} from "./inbound-router.js"
-export type { TransmitterBinding, TransmitterBindingStore } from "./transmitter-bindings.js"
+} from "./messaging/inbound-router.js"
+export type { TransmitterBinding, TransmitterBindingStore } from "./messaging/transmitter-bindings.js"
 export {
   createInboundEndpointStore,
   type InboundEndpoint,
   type InboundEndpointStore,
   type InboundEndpointStoreOptions,
-} from "./inbound-endpoints.js"
+} from "./messaging/inbound-endpoints.js"
 export {
   createInboundJournal,
   type InboundJournal,
   type InboundJournalEntry,
   type InboundJournalWindow,
-} from "./inbound-journal.js"
+} from "./messaging/inbound-journal.js"
 export {
   normalizeInbound,
   verifyInboundSignature,
   type InboundProvider,
   INBOUND_PROVIDERS,
   type NormalizeInboundResult,
-} from "./inbound-adapters.js"
+} from "./messaging/inbound-adapters.js"
 import {
   createScopeTokenRegistry,
   createOrchestratorMcpServerFactory,
@@ -1231,7 +1231,7 @@ export {
   type SessionObserver,
   type SessionMessageSentRecord,
 } from "./session-observer.js"
-export * from "./session-message.js"
+export * from "./messaging/session-message.js"
 export {
   DEFAULT_ROOT_AGENT,
   DEFAULT_NESTED_AGENT,

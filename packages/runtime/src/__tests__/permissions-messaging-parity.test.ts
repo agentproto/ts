@@ -13,7 +13,7 @@
 import { describe, expect, it } from "vitest"
 
 import { decide, type PermissionContext, type Principal } from "../permissions/permissions.js"
-import type { MessageTreeNode } from "../session-message.js"
+import type { MessageTreeNode } from "../messaging/session-message.js"
 
 type Row = [
   key: string,

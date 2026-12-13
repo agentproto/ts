@@ -7,7 +7,7 @@
 
 import { execFile } from "node:child_process"
 import { createProcessTableSource } from "./process-stats.js"
-import { createSessionMessage, type SessionMessage } from "../session-message.js"
+import { createSessionMessage, type SessionMessage } from "../messaging/session-message.js"
 import {
   defaultStopProcessLogPath,
   jsonlLogger,

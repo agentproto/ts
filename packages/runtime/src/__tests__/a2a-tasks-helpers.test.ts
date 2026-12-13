@@ -17,7 +17,7 @@ import {
   resolveExposedSkill,
   unwrapToolResult,
   type A2aLedgerEntry,
-} from "../a2a-tasks.js"
+} from "../messaging/a2a-tasks.js"
 
 const entry: A2aLedgerEntry = {
   taskId: "t1",

@@ -8,7 +8,7 @@
  * (loadCursors/schedulePersist/flushSync).
  */
 
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { resolve, dirname } from "node:path"
 import { readFileSync, promises as fsp } from "node:fs"
 import type { OutboundProvider } from "./outbound-adapters.js"

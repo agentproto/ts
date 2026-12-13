@@ -53,7 +53,7 @@ import { createFakeSentinelProvider, makeFakeEvent, type FakeSentinelProvider } 
 import { resetChallengeCacheForTests } from "../webhook-egress/challenge.js"
 import { setEgressDispatcherForTests } from "../webhook-egress/ssrf-fetch.js"
 import type { SentinelEvent, SentinelProviderHandle } from "@agentproto/sentinel"
-import type { SessionMessage } from "../session-message.js"
+import type { SessionMessage } from "../messaging/session-message.js"
 
 vi.setConfig({ testTimeout: 30_000 })
 

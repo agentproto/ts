@@ -16,7 +16,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 import type { DeliveryApplyConfig } from "@agentproto/delivery"
 
-import { registerMessageTools } from "../message-tools.js"
+import { registerMessageTools } from "../messaging/message-tools.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"

@@ -37,7 +37,7 @@ import { lstat, readdir, readFile } from "node:fs/promises"
 import { connect } from "node:net"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import type { MessageUrgency } from "./session-message.js"
+import type { MessageUrgency } from "./messaging/session-message.js"
 
 export const CLAUDE_SOCKET_WAKE_DEFAULT_SOCKET_DIR = "/tmp/cc-socks"
 // A local unix socket accepts and drains in microseconds; these budgets only

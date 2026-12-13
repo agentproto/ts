@@ -13,7 +13,7 @@ import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { wireApprovalWake, type ApprovalWakeRegistry } from "../approvals/wake.js"
 import type { SessionDescriptor } from "../sessions.js"
-import type { SessionMessage } from "../session-message.js"
+import type { SessionMessage } from "../messaging/session-message.js"
 
 let home: string
 let engine: ApprovalsEngine

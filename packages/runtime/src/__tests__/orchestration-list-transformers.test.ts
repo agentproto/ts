@@ -29,8 +29,8 @@ import { registerOrchestrationTools } from "../orchestration/orchestration-tools
 import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createEventRing } from "../event-ring.js"
-import type { WatcherDescriptor } from "../inbound-watcher.js"
-import type { InboundEndpoint } from "../inbound-endpoints.js"
+import type { WatcherDescriptor } from "../messaging/inbound-watcher.js"
+import type { InboundEndpoint } from "../messaging/inbound-endpoints.js"
 import type { CronJob } from "../automation/cron-scheduler.js"
 import type { RoutineFrontmatter } from "@agentproto/routine"
 

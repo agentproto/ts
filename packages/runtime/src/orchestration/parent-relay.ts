@@ -66,7 +66,7 @@ import {
   type MessageKind,
   type MessageUrgency,
   type SessionMessage,
-} from "../session-message.js"
+} from "../messaging/session-message.js"
 
 /** The remote-parent block a host forwards into a box at spawn time. */
 export interface RemoteParent {

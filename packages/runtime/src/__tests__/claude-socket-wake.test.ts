@@ -18,7 +18,7 @@ import {
   type ClaudeSocketWakeConfig,
 } from "../claude-socket-wake.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
-import { createSessionMessage, renderSessionMessage } from "../session-message.js"
+import { createSessionMessage, renderSessionMessage } from "../messaging/session-message.js"
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 

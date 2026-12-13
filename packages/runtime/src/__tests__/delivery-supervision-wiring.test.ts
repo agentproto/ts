@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest"
 
-import { deliverToFeedWatchers, wireDeliverySupervision } from "../delivery-supervision-wiring.js"
+import { deliverToFeedWatchers, wireDeliverySupervision } from "../messaging/delivery-supervision-wiring.js"
 import { createPushHarness, prMergedPayload, type PushHarness } from "./support/push-harness.js"
 
 let h: PushHarness | undefined

@@ -24,7 +24,7 @@ import {
   resolveEffectiveRelation,
   resolveMessageAcl,
   type SessionMessage,
-} from "../session-message.js"
+} from "../messaging/session-message.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
 
 function quiet(sessionId: string): AgentSessionLike {

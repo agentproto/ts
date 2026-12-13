@@ -13,7 +13,7 @@ import {
   resolveRelation,
   sanitizeLabel,
   type SessionMessage,
-} from "../session-message.js"
+} from "../messaging/session-message.js"
 
 const base: SessionMessage = {
   id: "msg_3f2a91c0",

@@ -58,7 +58,7 @@ import {
   sameWorkspace,
   type MessageRelation,
   type MessageTreeNode,
-} from "../session-message.js"
+} from "../messaging/session-message.js"
 import { checkSessionOwnerGate } from "../session-owner.js"
 
 // ── Action vocabulary (v1) ─────────────────────────────────────────────

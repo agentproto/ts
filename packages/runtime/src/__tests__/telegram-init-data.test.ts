@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { validateTelegramInitData } from "../telegram-init-data.js"
+import { validateTelegramInitData } from "../messaging/telegram-init-data.js"
 import { FAKE_BOT_TOKEN, signInitData, buildInitDataFields } from "./helpers/telegram-init-data-fixture.js"
 
 describe("validateTelegramInitData", () => {

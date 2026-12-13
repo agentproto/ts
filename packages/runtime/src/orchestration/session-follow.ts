@@ -54,7 +54,7 @@ import {
 
 import type { ActivityRecord } from "./activity-projection.js"
 import { readTranscriptTail } from "../session-index.js"
-import { createSessionMessage, type SessionMessage } from "../session-message.js"
+import { createSessionMessage, type SessionMessage } from "../messaging/session-message.js"
 import type { SessionEvent, SessionEventBus } from "../session-event-bus.js"
 import type { FollowEvent, FollowUrgency, SessionFollow, SessionFollowStore } from "./session-follow-store.js"
 import { SessionNotAliveError, type DigestEntry, type QueuedDigest, type QueuedPrompt, type SessionDescriptor } from "../sessions/contract.js"

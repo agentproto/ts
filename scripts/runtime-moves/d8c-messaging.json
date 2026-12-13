@@ -1,0 +1,17 @@
+{
+  "$comment": "Lot D8c, part 3 of 3: the messaging cluster of packages/runtime/src (the A2A task protocol, inbound message ingestion: adapters, endpoint store, journal, router, poll watcher and the HTTP ingress, the inter-session message envelope and its tools plus the messaging permission context, the outbound transmit adapters and transmitter bindings, delivery-supervision glue, and the Telegram channel: bot creds store, initData verification and ingress proxy) moves into messaging/. Regenerate from a fresh main with: node scripts/runtime-move.mjs --spec scripts/runtime-moves/d8c-messaging.json --from origin/main --branch <name> --commit \"<message>\" --docs, then lower maxFlatFiles in scripts/runtime-freeze-baseline.json.",
+  "package": "packages/runtime",
+  "moves": [
+    { "glob": "a2a-*.ts", "to": "messaging/" },
+    { "glob": "inbound-*.ts", "to": "messaging/" },
+    { "glob": "telegram-*.ts", "to": "messaging/" },
+    { "from": "http-inbound.ts", "to": "messaging/http-inbound.ts" },
+    { "from": "message-dead-route.ts", "to": "messaging/message-dead-route.ts" },
+    { "from": "message-tools.ts", "to": "messaging/message-tools.ts" },
+    { "from": "messaging-context.ts", "to": "messaging/messaging-context.ts" },
+    { "from": "session-message.ts", "to": "messaging/session-message.ts" },
+    { "from": "outbound-adapters.ts", "to": "messaging/outbound-adapters.ts" },
+    { "from": "transmitter-bindings.ts", "to": "messaging/transmitter-bindings.ts" },
+    { "from": "delivery-supervision-wiring.ts", "to": "messaging/delivery-supervision-wiring.ts" }
+  ]
+}

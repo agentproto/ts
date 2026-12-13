@@ -23,7 +23,7 @@ import { createRuntimeEvents } from "../events.js"
 import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
-import type { A2aPushDeps } from "../a2a-push.js"
+import type { A2aPushDeps } from "../messaging/a2a-push.js"
 import {
   createA2aTaskLedger,
   decodePageToken,
@@ -37,7 +37,7 @@ import {
   type A2aAppHandleLike,
   type A2aTask,
   type A2aTaskPushNotificationConfig,
-} from "../a2a-tasks.js"
+} from "../messaging/a2a-tasks.js"
 
 const APP_ID = "@test/a2a-app"
 const OTHER_APP_ID = "@test/closed-app"

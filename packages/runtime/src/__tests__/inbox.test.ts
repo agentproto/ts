@@ -17,7 +17,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { registerAgentTools } from "../agent-tools.js"
 import { createSessionsRegistry, INBOX_CAP, INBOX_HARD_CAP, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
-import { createSessionMessage, messageFrom } from "../session-message.js"
+import { createSessionMessage, messageFrom } from "../messaging/session-message.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 
 function controllable(sessionId: string): { session: AgentSessionLike; sent: string[]; finishTurn: () => void } {

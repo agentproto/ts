@@ -107,11 +107,11 @@ import {
 } from "@agentproto/sentinel"
 
 import { startHttpServer } from "../../http-server.js"
-import { wireDeliverySupervision, type DeliverySupervisionWiring } from "../../delivery-supervision-wiring.js"
+import { wireDeliverySupervision, type DeliverySupervisionWiring } from "../../messaging/delivery-supervision-wiring.js"
 import { createRuntimeEvents } from "../../events.js"
 import type { ConversationStore } from "../../conversations/conversations.js"
 import type { HeartbeatRunner } from "../../automation/heartbeat.js"
-import { createInboundJournal, type InboundJournal } from "../../inbound-journal.js"
+import { createInboundJournal, type InboundJournal } from "../../messaging/inbound-journal.js"
 import {
   createIngressGuard,
   createProbeResponder,
@@ -121,7 +121,7 @@ import {
   type ProbeResponder,
 } from "../../ingress-guard.js"
 import type { TunnelConnector } from "../../remote-providers/types.js"
-import type { SessionMessage } from "../../session-message.js"
+import type { SessionMessage } from "../../messaging/session-message.js"
 import type { SendMessageResult } from "../../sessions.js"
 
 // ── Driven clock ───────────────────────────────────────────────────────────
