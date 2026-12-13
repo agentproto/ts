@@ -129,7 +129,7 @@ export interface ActionDecision {
 
 export interface ActionJournalEntry {
   t: string
-  kind: "would_deny" | "deny"
+  kind: "would_deny" | "deny" | "bypass"
   site: ActionSite
   tool: string
   session?: string
@@ -196,6 +196,9 @@ export interface ActionGate {
   readonly mode: ActionGateMode
   readonly registry: ActionRegistry
   decide(input: ActionDecisionInput): ActionDecision
+  /** Record a call that ran under a user's `bypass` setting: no verdict was
+   *  consulted, so the journal line is the audit trail. */
+  bypassed?(input: { site: ActionSite; tool: string; callerSessionId?: string | undefined }): void
 }
 
 export function resolveActionGateMode(env: NodeJS.ProcessEnv = process.env): ActionGateMode {
@@ -257,6 +260,17 @@ export function createActionGate(
       }
       record("would_deny", input, d)
       return { ...d, verdict: "allow" }
+    },
+    bypassed(input) {
+      journal?.append({
+        t: now().toISOString(),
+        kind: "bypass",
+        site: input.site,
+        tool: input.tool,
+        ...(input.callerSessionId ? { session: input.callerSessionId } : {}),
+        reason: "the owner's bypass setting ran this call without a verdict and without a prompt",
+        mode,
+      })
     },
   }
 }

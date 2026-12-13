@@ -60,6 +60,19 @@ afterEach(() => {
 const preview = { to: "you@example.invalid", subject: "Test invoice" }
 const requester = { sessionId: "sess_abc" }
 
+describe("ApprovalsEngine: the requested approver", () => {
+  it("is stored on the record as given", () => {
+    const payload = { to: "a@example.invalid", subject: "hi" }
+    const record = engine.request({ kind: "send", title: "Send", approver: "agent", preview, payload }, requester)
+    expect(record.approver).toBe("agent")
+  })
+  it("a request without approver stores no field: an old record reads as human", () => {
+    const payload = { to: "a@example.invalid", subject: "hi" }
+    const record = engine.request({ kind: "send", title: "Send", preview, payload }, requester)
+    expect("approver" in record).toBe(false)
+  })
+})
+
 describe("ApprovalsEngine: what is approved is what is consumed", () => {
   it("(a) consuming without any decision throws approval_not_approved", () => {
     const payload = { to: "a@example.invalid", subject: "hi" }

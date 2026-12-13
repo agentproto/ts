@@ -518,6 +518,8 @@ export const FULL_ONLY_TOOLS: readonly string[] = [
   "terminal_kill",
   "terminal_sessions_list",
   "tool_calls_list",
+  "tool_modes_get",
+  "tool_modes_set",
   "transcript_read",
   "transcript_search",
   "transmit_message",

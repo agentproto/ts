@@ -22,6 +22,7 @@
 import "./first-party-modules.js"
 import { runAuth } from "./commands/auth.js"
 import { runConfig } from "./commands/config.js"
+import { runToolModes } from "./commands/tool-modes.js"
 import { runInstall } from "./commands/install.js"
 import { runSetupCommand } from "./commands/setup.js"
 import { runAdapters } from "./commands/adapters.js"
@@ -85,6 +86,8 @@ Usage:
   agentproto auth      <provider|profile|discover|login|status|logout|…> [args]
                                            provider API keys, auth profiles, host login
   agentproto config    <show|path|get|set|unset|edit> [args]
+  agentproto tool-modes <list|set|unset> [args]
+                                           how an app tool call runs (auto/human/bypass)
   agentproto daemon    <install|uninstall|start|stop|status|logs> [args]
   agentproto doctor    [--json] [--fix] [--only <step>...] [--skip <step>...]
                                            read-only check of this install
@@ -291,6 +294,7 @@ Examples:
 const VERBS = new Set([
   "auth",
   "config",
+  "tool-modes",
   "daemon",
   "doctor",
   "install",
@@ -388,6 +392,8 @@ async function main(argv: readonly string[]): Promise<number> {
       return runAuth(rest)
     case "config":
       return runConfig(rest)
+    case "tool-modes":
+      return runToolModes(rest)
     case "daemon": {
       // Lazy-import the daemon command — its launchctl/systemd
       // shims pull in platform-specific code (plist templating,

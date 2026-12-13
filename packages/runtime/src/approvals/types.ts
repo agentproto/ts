@@ -22,6 +22,9 @@ export const APPROVAL_STATUSES = [
 ] as const
 export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number]
 
+/** Who may answer an approval request. Stored on the record as given; read by a later step. */
+export type ApprovalApprover = "human" | "agent" | "any"
+
 /** Parse a raw query/body value into an `ApprovalStatus`, or `undefined`
  *  when it isn't one — mirrors `task-ledger.ts`'s `parseTaskStatus`. */
 export function parseApprovalStatus(raw: string | null | undefined): ApprovalStatus | undefined {
@@ -117,6 +120,8 @@ export interface ApprovalRecord {
   wake?: ApprovalWakeTarget
   taskId?: string
   appId?: string
+  /** Who may answer, as requested. Absent reads as `human`; decided on by a later step. */
+  approver?: ApprovalApprover
   /** Human channels allowed to decide this approval. */
   channels: readonly ApprovalChannel[]
   requestedAt: string

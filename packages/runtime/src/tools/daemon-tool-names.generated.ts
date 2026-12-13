@@ -350,6 +350,8 @@ const DAEMON_TOOL_NAME_LIST = [
   "terminal_start",
   "tool_calls_list",
   "tool_help",
+  "tool_modes_get",
+  "tool_modes_set",
   "transcript_read",
   "transcript_search",
   "transmit_message",

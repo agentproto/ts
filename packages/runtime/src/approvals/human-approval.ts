@@ -1,0 +1,70 @@
+/**
+ * The mechanics the human-approval call sites share: open the request, wait
+ * in slices until the record leaves `pending`, and hand the outcome back.
+ *
+ * The outcome is the site's to interpret: this module words nothing, decides
+ * nothing and consumes nothing. A site maps the terminal record to its own
+ * wording (an app tool throws its own message; an imported tool answers
+ * `{allow, reason}`), so both keep their exact errors and only stop
+ * duplicating the wait loop.
+ */
+
+import type { ApprovalApprover, ApprovalRequester, ApprovalStatus } from "./types.js"
+
+/** The engine surface the wait loop needs. Both call sites pass a superset. */
+export interface HumanApprovalEngine {
+  request(input: { kind: string; title: string; appId?: string; approver?: ApprovalApprover; preview: unknown; payload: unknown; expiresAt: string }, requester: ApprovalRequester): { id: string; status: ApprovalStatus }
+  wait(id: string, timeoutMs: number): Promise<{ id: string; status: ApprovalStatus } | undefined>
+  consume(id: string, requester: ApprovalRequester, payload: unknown): unknown
+}
+
+/** One wait never blocks longer than this; the loop re-checks. */
+export const WAIT_SLICE_MS = 30_000
+
+/**
+ * One wait: the terminal record reached a decision, or why the wait ended
+ * without one. `expired` is the deadline passing, `cancelled` the caller's
+ * own signal aborting the wait, `disappeared` the record vanishing from the
+ * registry mid-wait.
+ */
+export type HumanApprovalOutcome =
+  | { outcome: "decided"; status: ApprovalStatus; id: string }
+  | { outcome: "expired" }
+  | { outcome: "cancelled" }
+  | { outcome: "disappeared" }
+
+/**
+ * Wait a human decision out, in slices.
+ *
+ * The shared wait of every human-approval call site: wait until the record
+ * leaves `pending` or the deadline passes, then hand the outcome back. The
+ * site words its own refusal and consumes on its own terms; this module
+ * words nothing and decides nothing.
+ */
+export async function requestHumanApproval(
+  engine: HumanApprovalEngine,
+  input: { kind: string; title: string; appId?: string; approver?: ApprovalApprover; preview: unknown; payload: unknown; expiresAt: string },
+  requester: ApprovalRequester,
+  opts: { deadline: number; signal?: AbortSignal; waitSliceMs?: number },
+): Promise<HumanApprovalOutcome> {
+  const record = await engine.request(input, requester)
+  let current = record
+  while (current.status === "pending") {
+    const remaining = opts.deadline - Date.now()
+    if (remaining <= 0) return { outcome: "expired" }
+    const waiting = engine.wait(record.id, Math.min(remaining, opts.waitSliceMs ?? WAIT_SLICE_MS))
+    const next = opts.signal
+      ? await new Promise<{ id: string; status: ApprovalStatus } | undefined>((resolve, reject) => {
+          const signal = opts.signal!
+          const cancelled = () => { signal.removeEventListener("abort", cancelled); reject(new Error("cancelled")) }
+          if (signal.aborted) { cancelled(); return }
+          signal.addEventListener("abort", cancelled, { once: true })
+          waiting.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancelled))
+        }).catch(() => undefined)
+      : await waiting
+    if (opts.signal?.aborted) return { outcome: "cancelled" }
+    if (!next) return { outcome: "disappeared" }
+    current = next
+  }
+  return { outcome: "decided", status: current.status, id: current.id }
+}
