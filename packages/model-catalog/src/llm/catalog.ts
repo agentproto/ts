@@ -82,6 +82,13 @@ export interface LLMPricing {
     then?: { inputPer1M: number; outputPer1M: number; cacheReadMultiplier?: number }
   }
   /**
+   * Subscriptions whose budget covers this model: while the subscription's
+   * quota lasts, a call adds no per-token cost. The flat prices above stay the
+   * list price (what the call costs once the budget is gone or on a plain key).
+   * Generator-owned (`sync-mistral.mjs`, `"mistral-vibe"`).
+   */
+  subscriptionIncluded?: readonly string[]
+  /**
    * Router / SDK used to call the model. Same model can be reachable via
    * multiple providers — `claude-sonnet-4-5` is `provider: "anthropic"`
    * when called through the Anthropic SDK and `provider: "openrouter"`
@@ -285,60 +292,6 @@ export const PRICING_OVERRIDES: Record<string, LLMPricing & { reason: string }> 
     reason:
       "Same as kimi-k2-0905-preview -- absent from Moonshot's current live model list.",
     inputPer1M: 0.6, outputPer1M: 3.0, cacheReadMultiplier: 0.17, vendor: "moonshot", provider: "moonshot",
-  },
-
-  // mistral-large-latest / mistral-small-latest / codestral-latest /
-  // ministral-8b-latest: "no generator produces this exact -latest
-  // spelling" is true and justifies the id existing here, but it does NOT
-  // justify a hand-typed NUMBER when a same-family dated sibling is already
-  // generated (mistral-large-2512, mistral-small-2603, codestral-2508,
-  // ministral-8b-2512 respectively) — that was the same mistake as the
-  // Anthropic/xAI bare-id overrides above, just not mechanically fixable at
-  // the generator (Mistral's dated suffixes, e.g. -2512, don't strip back
-  // to "-latest" the way Anthropic's -YYYYMMDD strips to a bare id). Spread
-  // the generated sibling's pricing directly instead of retyping it, so a
-  // re-sync that changes the dated price changes this too, automatically.
-  "mistral-large-latest": {
-    reason: "\"-latest\" alias spelling has no generated counterpart of its own; derives from mistral-large-4-0 (Mistral Large 4, the current flagship: /v1/models lists mistral-large-latest as its alias, checked 2026-11-18; price from the OpenRouter feed of the generator).",
-    ...MISTRAL_GENERATED_PRICING["mistral-large-4-0"],
-  },
-
-  "mistral-small-latest": {
-    reason: "\"-latest\" alias spelling has no generated counterpart of its own; derives from the dated sibling mistral-small-2603 (MISTRAL_GENERATED_PRICING) rather than a hand-typed number. The old hand-typed value here (0.06/0.18, cache 0.5) diverged from this — see the PR body's divergence table.",
-    ...MISTRAL_GENERATED_PRICING["mistral-small-2603"],
-  },
-
-  "codestral-latest": {
-    reason: "\"-latest\" alias spelling has no generated counterpart of its own; derives from the dated sibling codestral-2508 (MISTRAL_GENERATED_PRICING) rather than a hand-typed number. The old hand-typed value here (0.5/1.5, a copy-pasted placeholder) diverged from this — see the PR body's divergence table.",
-    ...MISTRAL_GENERATED_PRICING["codestral-2508"],
-  },
-
-  "ministral-8b-latest": {
-    reason: "\"-latest\" alias spelling has no generated counterpart of its own; derives from the dated sibling ministral-8b-2512 (MISTRAL_GENERATED_PRICING) rather than a hand-typed number. The old hand-typed value here (0.06/0.18, a copy-pasted placeholder) diverged from this — see the PR body's divergence table.",
-    ...MISTRAL_GENERATED_PRICING["ministral-8b-2512"],
-  },
-
-  "mistral-medium-latest": {
-    reason: "\"-latest\" alias of Mistral Medium 3.5: /v1/models (2026-11-18) lists mistral-medium-latest, -3-5, -3.5 and -2604 as aliases of one model; derives from mistral-medium-3-5 instead of the old 0.5/1.5 placeholder.",
-    ...MISTRAL_GENERATED_PRICING["mistral-medium-3-5"],
-  },
-
-  "devstral-latest": {
-    reason:
-      "LEGACY (Devstral is retired; absent from Mistral /v1/models on 2026-11-18, replaced by Mistral Medium 3.5). PLACEHOLDER, explicitly marked `// TODO verify pricing` -- copy-pasted 0.5/1.5 template value, never real. No generated counterpart at all (Mistral's chat-model sync doesn't currently return a devstral id).",
-    inputPer1M: 0.5, outputPer1M: 1.5, vendor: "mistral", provider: "mistral",
-  },
-
-  "magistral-small-latest": {
-    reason:
-      "PLACEHOLDER, explicitly marked `// TODO verify pricing` -- copy-pasted 0.06/0.18 template value, never real. No generated counterpart at all.",
-    inputPer1M: 0.06, outputPer1M: 0.18, vendor: "mistral", provider: "mistral",
-  },
-
-  "devstral-medium-latest": {
-    reason:
-      "LEGACY (Devstral is retired; absent from Mistral /v1/models on 2026-11-18, replaced by Mistral Medium 3.5). PLACEHOLDER, explicitly marked `// TODO verify pricing` -- copy-pasted 0.5/1.5 template value, never real. No generated counterpart at all.",
-    inputPer1M: 0.5, outputPer1M: 1.5, vendor: "mistral", provider: "mistral",
   },
 
   "gpt-5-codex": {
