@@ -51,7 +51,7 @@ import {
   appLinkApprovalRefusal,
   logAppLinkApprovalAccess,
   type AppLinkApprovalRequest,
-} from "../app-link-gate.js"
+} from "../apps/link-gate.js"
 import {
   APPROVAL_CANCEL_REASON_MAX,
   ApprovalError,

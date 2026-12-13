@@ -20,7 +20,7 @@ import { deliverEventEnvelope, serializeEnvelope, callbackHost, redactUrls } fro
 import { verifyInboundSignature } from "./inbound-adapters.js"
 import { createSessionMessage, MAX_MESSAGE_DATA_BYTES, MESSAGE_URGENCIES } from "./session-message.js"
 import { SessionNotAliveError } from "./sessions/contract.js"
-import { ulid } from "./app-state.js"
+import { ulid } from "./apps/state.js"
 import { isRetired } from "./session-retirement.js"
 import { DELIBERATE_END_REASONS } from "./session-end-reason.js"
 import { normalizeExpiresAt, isExpiresAtReached } from "./expires-at.js"

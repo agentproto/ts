@@ -6,7 +6,7 @@
  * catalog TypeScript file. Single source of truth -- no copies.
  */
 
-import { CATALOG_SCHEMA_V1, type AppCatalogEntry } from "./app-catalog.js"
+import { CATALOG_SCHEMA_V1, type AppCatalogEntry } from "./apps/catalog.js"
 
 /** A v1 catalog document as published at `DEFAULT_CATALOG_SOURCE_URL`. */
 export interface CatalogDocument {
@@ -104,7 +104,7 @@ export function renderFirstPartyCatalogTs(
  * refuses any digest mismatch.
  */
 
-import type { AppCatalogEntry } from "./app-catalog.js"
+import type { AppCatalogEntry } from "./apps/catalog.js"
 
 export const FIRST_PARTY_CATALOG_ENTRIES: readonly AppCatalogEntry[] = [
 ${body}

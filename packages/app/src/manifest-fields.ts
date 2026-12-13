@@ -973,7 +973,7 @@ export function normalizeManifestFields(
   }
 
   // `services[]` validation is shared with the install-time launcher
-  // (packages/runtime/src/app-tools.ts's parseAppServices), which reports an
+  // (packages/runtime/src/apps/tools.ts's parseAppServices), which reports an
   // "invalid services declaration" error. The loader is the FIRST validator
   // on the app_install path, so it carries the same phrase — a malformed
   // block fails the install with ONE recognizable message whichever gate

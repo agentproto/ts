@@ -1,0 +1,9 @@
+{
+  "$comment": "Lot D9: the apps cluster of packages/runtime/src (app registry, data, services, links, tools, UI delivery, builtin panels) moves into apps/. Regenerate from a fresh main with the script in the PR body.",
+  "package": "packages/runtime",
+  "moves": [
+    { "glob": "app-*.ts", "to": "apps/", "stripPrefix": "app-" },
+    { "from": "builtin-apps.ts", "to": "apps/builtin-apps.ts" },
+    { "from": "terminal-panel-app.ts", "to": "apps/terminal-panel-app.ts" }
+  ]
+}

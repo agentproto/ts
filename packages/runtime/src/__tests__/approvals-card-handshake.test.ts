@@ -16,7 +16,7 @@ import { renderApprovalCardHtml, renderPendingApprovalsHtml } from "../approvals
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import { createSessionEventBus } from "../session-event-bus.js"
-import { makeTerminalPanelApp } from "../terminal-panel-app.js"
+import { makeTerminalPanelApp } from "../apps/terminal-panel-app.js"
 import { connectCards, runCardPage, type CardPage } from "./helpers/approvals-card-page.js"
 
 let home: string

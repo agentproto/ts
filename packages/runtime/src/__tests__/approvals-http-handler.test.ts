@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { handleApprovals, type ApprovalsHttpAuth } from "../approvals/http.js"
 import type { ApprovalsEngine } from "../approvals/engine.js"
 import { ApprovalError, ApprovalNotPendingError } from "../approvals/types.js"
-import type { AppLinkApprovalRequest } from "../app-link-gate.js"
+import type { AppLinkApprovalRequest } from "../apps/link-gate.js"
 
 interface FakeRes {
   status?: number

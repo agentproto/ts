@@ -12,8 +12,8 @@ import { join } from "node:path"
 import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
-import { performInstall } from "../app-tools.js"
-import { createAppRegistry, type AppRegistry } from "../app-registry.js"
+import { performInstall } from "../apps/tools.js"
+import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 
 const OPENAI_EXTENSION = {
   entrypoints: [{ type: "global" }, { type: "thread" }] as const,

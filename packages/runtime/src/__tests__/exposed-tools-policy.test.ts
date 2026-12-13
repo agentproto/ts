@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createAppRegistry, type InstalledApp } from "../app-registry.js"
+import { createAppRegistry, type InstalledApp } from "../apps/registry.js"
 import {
   exposedAccessAllowed,
   exposedOptInMatches,

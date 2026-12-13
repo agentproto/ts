@@ -15,7 +15,7 @@ import {
   isCatalogUpdate,
   loadAppCatalogFile,
   resolveCatalogSources,
-} from "../app-catalog.js"
+} from "../apps/catalog.js"
 
 const gitEntry = (appId: string, name?: string) => ({
   appId,

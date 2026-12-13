@@ -20,13 +20,13 @@ import {
   type AppServiceExposer,
   type AppServiceExposure,
   type ExposedAppService,
-} from "../app-service-expose.js"
+} from "../apps/service-expose.js"
 import {
   createAppServiceStore,
   ensureAppServiceOwners,
   reensureAppServiceOwners,
   removeAppServiceOwners,
-} from "../app-services.js"
+} from "../apps/services.js"
 import { TunnelRegistry, type TunnelDescriptor } from "../tunnels/registry.js"
 import type { ProviderStartOptions, RemoteProvider, TunnelIdentity } from "../remote-providers/types.js"
 

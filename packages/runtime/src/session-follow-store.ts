@@ -15,7 +15,7 @@
 import { agentprotoHome } from "./agentproto-home.js"
 import { resolve, dirname, join } from "node:path"
 import { readFileSync, mkdirSync, writeFileSync, chmodSync, renameSync, promises as fsp } from "node:fs"
-import { ulid } from "./app-state.js"
+import { ulid } from "./apps/state.js"
 import { normalizeExpiresAt } from "./expires-at.js"
 import type { FollowTriageFollowInput } from "./follow-triage.js"
 

@@ -18,13 +18,13 @@ vi.mock("../mcp/client-pool.js", async importOriginal => {
 import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
 import { mkdtemp, rm } from "node:fs/promises"
-import { createAppRegistry } from "../app-registry.js"
-import { performInstall } from "../app-tools.js"
+import { createAppRegistry } from "../apps/registry.js"
+import { performInstall } from "../apps/tools.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { McpProxyRegistry } from "../mcp/proxy.js"
-import { appToolTimeoutResolver } from "../app-tool-timeout.js"
+import { appToolTimeoutResolver } from "../apps/tool-timeout.js"
 import { callTimeoutMsSchema } from "../session-tools.js"
 import {
   MAX_CALL_TIMEOUT_MS,

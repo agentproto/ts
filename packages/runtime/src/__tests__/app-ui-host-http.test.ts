@@ -21,7 +21,7 @@ import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.j
 import { mintAppEmbedToken } from "../embed-tokens.js"
 import { PUBLIC_BASE_HEADER, signPublicBase } from "../public-origins.js"
 import { createRuntimeEvents } from "../events.js"
-import { createAppRegistry, type AppRegistry } from "../app-registry.js"
+import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 

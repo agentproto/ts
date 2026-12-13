@@ -1,9 +1,9 @@
 {
-  "maxFlatFiles": 349,
+  "maxFlatFiles": 309,
   "lineLimit": 1500,
   "frozenFiles": {
     "packages/runtime/src/agent-tools.ts": 3128,
-    "packages/runtime/src/app-tools.ts": 4611,
+    "packages/runtime/src/apps/tools.ts": 4611,
     "packages/runtime/src/config/config-schema.ts": 3445,
     "packages/runtime/src/config/config.ts": 1527,
     "packages/runtime/src/cron-scheduler.ts": 1641,

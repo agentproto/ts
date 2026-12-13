@@ -47,7 +47,7 @@ import {
 	type PresetShadowedRole,
 } from "./model-roles.js"
 import { loadWorkspaceModelRoles } from "./model-roles-tools.js"
-import { APP_INSTALL_WORKTREE_REPOINT_REFUSED } from "./app-tools.js"
+import { APP_INSTALL_WORKTREE_REPOINT_REFUSED } from "./apps/tools.js"
 import {
 	mainRepoRootOf,
 	maintainWorkflowInput,

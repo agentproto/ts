@@ -56,7 +56,7 @@ beforeEach(async () => {
   // plan's default root (under this suite's stubbed $HOME); initialize it
   // (as an operator does once per host) so the availability guard serves
   // them through the exposed-tool routes.
-  const { initDataRoot } = await import("../app-data-markers.js")
+  const { initDataRoot } = await import("../apps/data-markers.js")
   initDataRoot(join(process.env.AGENTPROTO_HOME as string, "app-data"))
   const { createGateway } = await import("../index.js")
   gateway = await createGateway({

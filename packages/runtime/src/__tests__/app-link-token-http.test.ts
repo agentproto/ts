@@ -25,10 +25,10 @@ import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.j
 import { createRuntimeEvents } from "../events.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { PtyFactory, PtyProcess } from "../sessions.js"
-import { createAppRegistry, type AppRegistry } from "../app-registry.js"
+import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
-import { mintAppLinkToken, mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../app-link-token.js"
+import { mintAppLinkToken, mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
 import type { TelegramBotCredsStore } from "../telegram-bot-creds.js"
 import { FAKE_BOT_TOKEN, signInitData, buildInitDataFields } from "./helpers/telegram-init-data-fixture.js"
 

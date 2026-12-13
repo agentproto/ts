@@ -16,7 +16,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
-import { createAppRegistry, type AppRegistry } from "../app-registry.js"
+import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 

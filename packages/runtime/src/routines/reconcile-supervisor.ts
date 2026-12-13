@@ -11,7 +11,7 @@
 
 import { join } from "node:path"
 import { agentprotoHome } from "../agentproto-home.js"
-import type { AppRegistry } from "../app-registry.js"
+import type { AppRegistry } from "../apps/registry.js"
 import type { CronScheduler } from "../cron-scheduler.js"
 import type { HostEventRegistration } from "@agentproto/lifecycle"
 import { createRoutineRegistrar, type RoutineRegistrar } from "../routine-registrar.js"

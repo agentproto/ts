@@ -11,13 +11,13 @@ import { join } from "node:path"
 import { compileWorkflow } from "@agentproto/workflow-runtime"
 import { resolveCommandSandbox } from "@agentproto/command-sandbox"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { boundaryFromMeta } from "../app-boundary.js"
-import { createAppRegistry } from "../app-registry.js"
+import { boundaryFromMeta } from "../apps/boundary.js"
+import { createAppRegistry } from "../apps/registry.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import type { SessionDescriptor, SessionsRegistry } from "../sessions.js"
 import { createWorkflowRunner } from "../workflow-runner.js"
-import { registerAppWorkspace } from "../app-workspace.js"
+import { registerAppWorkspace } from "../apps/workspace.js"
 
 let tmp: string
 

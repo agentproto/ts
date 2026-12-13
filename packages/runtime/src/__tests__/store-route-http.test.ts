@@ -23,9 +23,9 @@ import {
   type RuntimeHttpServerOptions,
 } from "../http-server.js"
 import { createMcpServer } from "@agentproto/mcp-server"
-import { STORE_PANEL_APP_ID, resolveBuiltinPanelUi } from "../builtin-apps.js"
+import { STORE_PANEL_APP_ID, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
 import { createRuntimeEvents } from "../events.js"
-import { createAppRegistry } from "../app-registry.js"
+import { createAppRegistry } from "../apps/registry.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 

@@ -18,12 +18,12 @@ import {
   buildAppInstallPreview,
   performBuiltinPanelToolCall,
   performAppToolCall,
-} from "../app-tools.js"
-import { appInstallInputSchema } from "../app-remote-install.js"
+} from "../apps/tools.js"
+import { appInstallInputSchema } from "../apps/remote-install.js"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { createAppRegistry, type AppRegistry } from "../app-registry.js"
-import { initDataRoot } from "../app-data-markers.js"
+import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
+import { initDataRoot } from "../apps/data-markers.js"
 
 const STORE_UI_TOOLS = [
   "app_catalog",

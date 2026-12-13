@@ -8,7 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { defineApp } from "@agentproto/app"
-import { loadPublishedApp, startAppMcpHttp } from "../app-mcp-server.js"
+import { loadPublishedApp, startAppMcpHttp } from "../apps/mcp-server.js"
 
 async function writeBundled(dir: string, kind: "tools" | "drivers", id: string, file: string, data: Record<string, unknown>) {
   const target = join(dir, ".agentproto", kind, id, file)

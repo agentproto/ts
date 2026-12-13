@@ -16,8 +16,8 @@ import { workBoardApp } from "@agentproto/apps"
 
 import { startHttpServer } from "../http-server.js"
 import { createRuntimeEvents } from "../events.js"
-import { createAppRegistry } from "../app-registry.js"
-import { appUiBridgeTarget, parseAppUiPagePath } from "../app-ui-page-path.js"
+import { createAppRegistry } from "../apps/registry.js"
+import { appUiBridgeTarget, parseAppUiPagePath } from "../apps/ui-page-path.js"
 
 const APP = "@acme/my-app"
 const BEARER = "subpath-bearer-secret"

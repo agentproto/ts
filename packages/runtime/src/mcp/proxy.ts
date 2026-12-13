@@ -34,7 +34,7 @@ import { promises as fs } from "node:fs"
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { NotificationSchema, ToolListChangedNotificationSchema, type ReadResourceResult } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
-import { APP_EVENT_NOTIFICATION_METHOD } from "../app-events.js"
+import { APP_EVENT_NOTIFICATION_METHOD } from "../apps/events.js"
 import { flattenLeafTypeUnions } from "./tool-schema.js"
 import {
   DEFAULT_TOOL_CACHE_TTL_MS,

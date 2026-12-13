@@ -13,10 +13,10 @@ import {
   isExternalRootGranted,
   realpathExternalRoot,
   resolveExternalPath,
-} from "./app-external.js"
-import type { AppRegistry } from "./app-registry.js"
-import { injectStandaloneAppBridge } from "./app-ui-apps.js"
-import { resolveAppUiBuildState } from "./app-ui-build.js"
+} from "./apps/external.js"
+import type { AppRegistry } from "./apps/registry.js"
+import { injectStandaloneAppBridge } from "./apps/ui-apps.js"
+import { resolveAppUiBuildState } from "./apps/ui-build.js"
 import {
   IMMUTABLE_CACHE_CONTROL,
   appUiContentType,
@@ -27,7 +27,7 @@ import {
   sendRepresentation,
   strongEtag,
   type EncodedRepresentation,
-} from "./app-ui-delivery.js"
+} from "./apps/ui-delivery.js"
 import {
   appBasePath,
   appleIconIndex,
@@ -36,10 +36,10 @@ import {
   installHeadTags,
   readInstallIcon,
   servedInstallIcons,
-} from "./app-ui-install.js"
-import { appUiBridgeTarget, parseAppUiPagePath } from "./app-ui-page-path.js"
-import { renderAppUiBuildingHtml, renderAppUiErrorHtml } from "./app-ui-placeholder.js"
-import { STORE_PANEL_APP_ID, resolveBuiltinPanelUi } from "./builtin-apps.js"
+} from "./apps/ui-install.js"
+import { appUiBridgeTarget, parseAppUiPagePath } from "./apps/ui-page-path.js"
+import { renderAppUiBuildingHtml, renderAppUiErrorHtml } from "./apps/ui-placeholder.js"
+import { STORE_PANEL_APP_ID, resolveBuiltinPanelUi } from "./apps/builtin-apps.js"
 import { isValidAppEmbedToken } from "./embed-tokens.js"
 import { mimeTypeFor } from "./outbound-adapters.js"
 import { resolveRequestHttpBaseUrl } from "./public-origins.js"

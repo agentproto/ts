@@ -27,7 +27,7 @@ import {
   type AppRequirement,
 } from "@agentproto/app"
 import type { Grant } from "@agentproto/policy"
-import type { AppRegistry, InstalledApp } from "./app-registry.js"
+import type { AppRegistry, InstalledApp } from "./apps/registry.js"
 import { loadConfig } from "./config/config.js"
 import { DAEMON_TOOL_NAMES } from "./daemon-tool-names.generated.js"
 import { APP_AGENT_META_KEY } from "./sessions/contract.js"

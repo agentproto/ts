@@ -11,7 +11,7 @@ import { tmpdir } from "node:os"
 
 import { createRoutineRegistrar } from "../routine-registrar.js"
 import type { CronScheduler } from "../cron-scheduler.js"
-import { createAppEventRouter } from "../app-events.js"
+import { createAppEventRouter } from "../apps/events.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import {
   createActionRegistry,

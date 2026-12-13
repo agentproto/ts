@@ -17,7 +17,7 @@ import {
   declaredGithubWorkspace,
   declaredWorkspaceHome,
   registerAppWorkspace,
-} from "../app-workspace.js"
+} from "../apps/workspace.js"
 import { findWorkspace, loadWorkspacesConfig } from "../config/workspaces-config.js"
 import { realGitRunner } from "@agentproto/storage-github"
 

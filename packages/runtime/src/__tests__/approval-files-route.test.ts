@@ -19,7 +19,7 @@ import { createSessionEventBus } from "../session-event-bus.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import type { ApprovalRecord } from "../approvals/types.js"
 import { approvalAttachmentDir } from "@agentproto/reach"
-import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../app-link-token.js"
+import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

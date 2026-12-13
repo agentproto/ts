@@ -219,8 +219,8 @@ import {
 } from "./devices/access-http.js"
 import { createReconnectLogGate } from "./reconnect-log-gate.js"
 import type { WorkflowRunner, WorkflowStage } from "./workflow-runner.js"
-import type { AppRegistry } from "./app-registry.js"
-import { performAppToolCall, performBuiltinPanelToolCall, type AppToolCallDeps } from "./app-tools.js"
+import type { AppRegistry } from "./apps/registry.js"
+import { performAppToolCall, performBuiltinPanelToolCall, type AppToolCallDeps } from "./apps/tools.js"
 import {
   appLinkApprovalRequest,
   appLinkSessionReadAuth,
@@ -230,12 +230,12 @@ import {
   isSameOriginRequest,
   logAppLinkAccess,
   presentsAppLinkSession,
-} from "./app-link-gate.js"
-import { authorizeAppLink } from "./app-link-auth.js"
+} from "./apps/link-gate.js"
+import { authorizeAppLink } from "./apps/link-auth.js"
 import type { TelegramBotCredsStore } from "./telegram-bot-creds.js"
 import { handleA2aTaskRequest, type A2aTaskHttpConfig } from "./a2a-task-http.js"
-import { injectStandaloneAppBridge } from "./app-ui-apps.js"
-import { resolveAppUiBuildState } from "./app-ui-build.js"
+import { injectStandaloneAppBridge } from "./apps/ui-apps.js"
+import { resolveAppUiBuildState } from "./apps/ui-build.js"
 import {
   appBasePath,
   appleIconIndex,
@@ -244,9 +244,9 @@ import {
   installHeadTags,
   readInstallIcon,
   servedInstallIcons,
-} from "./app-ui-install.js"
-import { appUiBridgeTarget, parseAppUiPagePath } from "./app-ui-page-path.js"
-import { renderAppUiBuildingHtml, renderAppUiErrorHtml } from "./app-ui-placeholder.js"
+} from "./apps/ui-install.js"
+import { appUiBridgeTarget, parseAppUiPagePath } from "./apps/ui-page-path.js"
+import { renderAppUiBuildingHtml, renderAppUiErrorHtml } from "./apps/ui-placeholder.js"
 import {
   IMMUTABLE_CACHE_CONTROL,
   appUiContentType,
@@ -258,8 +258,8 @@ import {
   sendRepresentation,
   strongEtag,
   type EncodedRepresentation,
-} from "./app-ui-delivery.js"
-import { resolveBuiltinPanelUi, STORE_PANEL_APP_ID } from "./builtin-apps.js"
+} from "./apps/ui-delivery.js"
+import { resolveBuiltinPanelUi, STORE_PANEL_APP_ID } from "./apps/builtin-apps.js"
 import { resolveRequestHttpBaseUrl } from "./public-origins.js"
 import { handleA2aCardRoute, matchA2aCardRoute } from "./a2a-card-http.js"
 import {
@@ -267,7 +267,7 @@ import {
   isExternalRootGranted,
   realpathExternalRoot,
   resolveExternalPath,
-} from "./app-external.js"
+} from "./apps/external.js"
 import { mimeTypeFor } from "./outbound-adapters.js"
 import {
   loadWorkspacesConfig,

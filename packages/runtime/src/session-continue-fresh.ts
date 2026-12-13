@@ -22,7 +22,7 @@
  */
 
 import { carriedAccessSlot, slotRef } from "./accounts/slots.js"
-import { boundaryFromMeta } from "./app-boundary.js"
+import { boundaryFromMeta } from "./apps/boundary.js"
 import { buildContextCheckpoint, persistCheckpoint, renderCheckpointPrompt } from "./context-checkpoint.js"
 import type { ContextCheckpoint } from "./context-checkpoint.js"
 import type { CheckpointSources, HandoffAsker } from "./checkpoint-extract.js"

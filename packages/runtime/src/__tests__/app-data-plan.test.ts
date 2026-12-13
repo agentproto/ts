@@ -21,8 +21,8 @@ import {
   expandAppDataPlanPath,
   resetAppDataPlan,
   setAppDataPlan,
-} from "../app-data-plan.js"
-import { resolveInstallDataDir } from "../app-tools.js"
+} from "../apps/data-plan.js"
+import { resolveInstallDataDir } from "../apps/tools.js"
 
 const ENC = encodeURIComponent
 

@@ -14,7 +14,7 @@ import {
   mintAppLinkSessionToken,
   verifyAppLinkSessionToken,
   extractAppLinkBearer,
-} from "../app-link-token.js"
+} from "../apps/link-token.js"
 
 function tmpKeyPath(): string {
   return join(mkdtempSync(join(tmpdir(), "app-link-token-test-")), "key")

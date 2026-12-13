@@ -21,8 +21,8 @@ import {
   type OnDemandAppService,
   type OnDemandService,
   type StartOnDemandServiceDeps,
-} from "../app-service-on-demand.js"
-import { isAppServiceSupervised, stopAppServiceSupervisor } from "../app-service-process.js"
+} from "../apps/service-on-demand.js"
+import { isAppServiceSupervised, stopAppServiceSupervisor } from "../apps/service-process.js"
 import { createSessionsRegistry } from "../sessions.js"
 
 const APP_ID = "@test/on-demand"

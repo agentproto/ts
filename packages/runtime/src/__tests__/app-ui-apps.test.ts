@@ -18,8 +18,8 @@ import {
   makeInstalledAppUiApps,
   MCP_APP_BRIDGE_SCRIPT,
   STANDALONE_REST_BRIDGE_SCRIPT,
-} from "../app-ui-apps.js"
-import { createAppRegistry, type AppRegistry } from "../app-registry.js"
+} from "../apps/ui-apps.js"
+import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 
 // Wraps the real readFile in a vi.fn so `createUiHtmlCache`'s "unchanged
 // file -> no re-read" behavior is verifiable by call count, not just by

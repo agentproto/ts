@@ -20,7 +20,7 @@ import {
   serviceDisplayEntry,
   serviceOwnerLabel,
   type AppServiceOwner,
-} from "../app-services.js"
+} from "../apps/services.js"
 
 describe("parseAppServices (frozen semantics)", () => {
   it("absent block is the no-op case", () => {

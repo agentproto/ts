@@ -278,7 +278,7 @@ import {
   unenforceableMessage,
   unenforceableWarning,
   type AppBoundary,
-} from "./app-boundary.js"
+} from "./apps/boundary.js"
 import { syncPiModels } from "@agentproto/inference-endpoint"
 import {
   fitCheckForTarget,

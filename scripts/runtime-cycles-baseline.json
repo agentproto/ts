@@ -3,8 +3,8 @@
   "largestValueComponent": 2,
   "valueComponents": [
     [
-      "app-data.ts",
-      "app-state.ts"
+      "apps/data.ts",
+      "apps/state.ts"
     ],
     [
       "orchestration-tools.ts",
@@ -12,8 +12,8 @@
     ]
   ],
   "valueCycleEdges": [
-    "app-data.ts -> app-state.ts",
-    "app-state.ts -> app-data.ts",
+    "apps/data.ts -> apps/state.ts",
+    "apps/state.ts -> apps/data.ts",
     "orchestration-tools.ts -> task-tools.ts",
     "task-tools.ts -> orchestration-tools.ts"
   ]

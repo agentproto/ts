@@ -19,9 +19,9 @@ import {
   collapseLegacyDataPrefix,
   appDataDir,
   AppPathTraversalError,
-} from "../app-data.js"
-import { createAppRegistry } from "../app-registry.js"
-import { initDataRoot } from "../app-data-markers.js"
+} from "../apps/data.js"
+import { createAppRegistry } from "../apps/registry.js"
+import { initDataRoot } from "../apps/data-markers.js"
 
 function parseToolJson(result: unknown): any {
   const content = (result as { content?: Array<{ type: string; text?: string; isError?: boolean }> })

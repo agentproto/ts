@@ -11,8 +11,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
-import { createAppRegistry } from "../app-registry.js"
-import { performExposedToolCall } from "../app-tools.js"
+import { createAppRegistry } from "../apps/registry.js"
+import { performExposedToolCall } from "../apps/tools.js"
 import type { GatewayHandle } from "../index.js"
 
 function freePort(): Promise<number> {

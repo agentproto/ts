@@ -21,7 +21,7 @@ import { join } from "node:path"
 import type { IncomingMessage, ServerResponse } from "node:http"
 
 import type { ApprovalsEngine } from "../approvals/engine.js"
-import type { AppRegistry } from "../app-registry.js"
+import type { AppRegistry } from "../apps/registry.js"
 import {
   extractDeviceToken,
   getDeviceAccessStore,

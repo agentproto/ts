@@ -6,7 +6,7 @@
  * It replaces two hand-rolled copies that had drifted apart:
  *   - `packages/apps/src/panel-bridge.ts` — the `#dm`/`#pin` buttons every
  *     built-in panel (sessions, work-board, session-story, …) embedded.
- *   - `packages/runtime/src/app-ui-apps.ts` — the `window.McpApp` bridge
+ *   - `packages/runtime/src/apps/ui-apps.ts` — the `window.McpApp` bridge
  *     injected into every INSTALLED app's `ui.path` html, which had no
  *     toggle at all, so an installed app could never leave `inline`.
  * Both now call `window.AgentprotoUI.installDisplayMode(api, opts)` with
@@ -437,7 +437,7 @@ export const DISPLAY_MODE_SCRIPT_BODY = `(function () {
 
 /** {@link DISPLAY_MODE_SCRIPT_BODY} wrapped in a `<script>` tag, for callers
  *  that inject into html (`injectMcpAppBridge` /
- *  `injectStandaloneAppBridge`, `packages/runtime/src/app-ui-apps.ts`). */
+ *  `injectStandaloneAppBridge`, `packages/runtime/src/apps/ui-apps.ts`). */
 export const DISPLAY_MODE_SCRIPT = `<script>
 ${DISPLAY_MODE_SCRIPT_BODY}
 </script>

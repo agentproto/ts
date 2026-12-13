@@ -11,7 +11,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { registerMcpApps } from "../mcp/apps-adapter.js"
-import { makeBuiltinPanelApps, isValidDeepLinkSessionId, resolveBuiltinPanelUi } from "../builtin-apps.js"
+import { makeBuiltinPanelApps, isValidDeepLinkSessionId, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
 
 const EXPECTED = [
   { toolId: "agentproto_sessions", resourceUri: "ui://agentproto_sessions/view" },
