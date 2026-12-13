@@ -28,7 +28,7 @@ import {
   type PresetShadowedRole,
   type ResolvedModelRole,
 } from "./model-roles.js"
-import { resolveWorktreeQueryRoot } from "./worktree-status.js"
+import { resolveWorktreeQueryRoot } from "./git/status.js"
 
 export interface ModelRolesInput {
   /** Narrow to these roles. Omit for every built-in + configured role. */

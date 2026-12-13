@@ -28,7 +28,7 @@
  * `~/.agentproto`.
  */
 
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {

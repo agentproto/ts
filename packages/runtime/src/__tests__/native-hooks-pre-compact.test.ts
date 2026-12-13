@@ -19,7 +19,7 @@ import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.
 import { restartAgentSession } from "../session-restart-core.js"
 import { cdContractLine } from "../agents-md.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { WorktreeProvisionOutcome } from "../worktree-isolation.js"
+import type { WorktreeProvisionOutcome } from "../git/isolation.js"
 import { findConfigKey, validateConfig, validateConfigKeyValue } from "../config/config-schema.js"
 import { registerConfigTools } from "../config/config-tools.js"
 import { loadConfig, saveConfig } from "../config/config.js"

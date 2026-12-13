@@ -9,7 +9,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
-import { stageValidateVerdict, type ValidateStageInput } from "../decision-workflow-tools.js"
+import { stageValidateVerdict, type ValidateStageInput } from "../review/decision-workflow-tools.js"
 
 const PKG = join(dirname(fileURLToPath(import.meta.url)), "..", "..")
 const POLICY = readFileSync(join(PKG, "workflows", "decision-route", "examples", "DECISION.md"), "utf8")

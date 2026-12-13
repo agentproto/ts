@@ -45,7 +45,7 @@ import {
   unenforceableWarning,
   type AppBoundary,
 } from "./apps/boundary.js"
-import { reviewProbeReadZone, reviewWorktreeReadZones } from "./review-worktree.js"
+import { reviewProbeReadZone, reviewWorktreeReadZones } from "./review/worktree.js"
 import { canonicalizePath } from "@agentproto/command-sandbox"
 
 /** Prompt provenance for workflow steps — classified as automated (`isAutomatedPromptSource`)

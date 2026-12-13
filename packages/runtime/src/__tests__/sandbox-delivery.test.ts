@@ -12,7 +12,7 @@ import { join } from "node:path"
 import { spawnSync } from "node:child_process"
 import type { SandboxExecOpts, SandboxExecResult } from "@agentproto/sandbox"
 
-import { sessionIdsFromTrailers } from "../pr-provenance.js"
+import { sessionIdsFromTrailers } from "../git/provenance.js"
 import {
   buildProvenanceStampCommand,
   PROVENANCE_COMMIT_SUBJECT,

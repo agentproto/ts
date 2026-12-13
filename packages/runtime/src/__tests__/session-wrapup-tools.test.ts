@@ -18,7 +18,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { AgentSessionLike, AgentStreamEvent, SessionsRegistry } from "../sessions.js"
-import type { WorktreeStatusLister, WorktreeStatusView } from "../worktree-status.js"
+import type { WorktreeStatusLister, WorktreeStatusView } from "../git/status.js"
 
 function idleAgentSession(id: string): AgentSessionLike {
   return {

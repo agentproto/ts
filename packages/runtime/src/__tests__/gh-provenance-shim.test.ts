@@ -18,7 +18,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readFileSync, existsS
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 
-import { MARKER } from "../pr-provenance.js"
+import { MARKER } from "../git/provenance.js"
 import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "../sessions.js"
 import {
   assembleShimPath,
@@ -32,7 +32,7 @@ import {
   parseWrapGh,
   PROVENANCE_WRAP_GH_ENV,
   renderGhShimScript,
-} from "../gh-provenance-shim.js"
+} from "../git/provenance-shim.js"
 
 /** Env var the generated shim reads its opt-out list from. Written as a
  *  literal in these tests so the file still loads (and then fails on the

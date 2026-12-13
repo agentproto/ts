@@ -37,9 +37,9 @@ import type {
   BranchGcOperatorApprover,
   BranchGcRestorer,
   BranchGcRestoreInput,
-} from "../branch-gc.js"
+} from "../git/branch-gc.js"
 import { mintSessionToken, revokeSessionTokens, SESSION_TOKEN_HEADER } from "../session-credentials.js"
-import { compactBranchGcEntry, summarizeBranchGcApply, withBranchGcApplySummary, type BranchGcPlanEntryView } from "../branch-gc.js"
+import { compactBranchGcEntry, summarizeBranchGcApply, withBranchGcApplySummary, type BranchGcPlanEntryView } from "../git/branch-gc.js"
 import type { OrchestratorScope } from "../orchestrator-gateway.js"
 
 function freePort(): Promise<number> {

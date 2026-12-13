@@ -17,8 +17,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { registerConfigTools, deriveValueType, isOperatorOnlyConfigKey, type ConfigToolsDeps } from "../config/config-tools.js"
 import { loadConfig, saveConfig, type AgentprotoConfig } from "../config/config.js"
 import { createRuntimeEvents, type RuntimeEvents } from "../events.js"
-import { WORKTREE_ISOLATION_ENV } from "../worktree-isolation.js"
-import { PROVENANCE_WRAP_GH_ENV } from "../gh-provenance-shim.js"
+import { WORKTREE_ISOLATION_ENV } from "../git/isolation.js"
+import { PROVENANCE_WRAP_GH_ENV } from "../git/provenance-shim.js"
 
 function parse(result: Awaited<ReturnType<Client["callTool"]>>): any {
   const content = (result as { content?: Array<{ type: string; text?: string }> }).content

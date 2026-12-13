@@ -35,7 +35,7 @@ import type {
   WorktreeIsolationMode,
   WorktreeProvisioner,
   WorktreeProvisionOutcome,
-} from "../worktree-isolation.js"
+} from "../git/isolation.js"
 
 type ObservedAdmission = {
   stage: string

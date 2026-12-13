@@ -14,7 +14,7 @@ import {
 } from "../sessions.js"
 import { cdContractLine } from "../agents-md.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { WorktreeProvisioner, WorktreeProvisionOutcome } from "../worktree-isolation.js"
+import type { WorktreeProvisioner, WorktreeProvisionOutcome } from "../git/isolation.js"
 import { runInReactionContext, sessionFactsOf } from "../action-hooks/index.js"
 
 function fakeAgentSession(): AgentSessionLike {

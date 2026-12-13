@@ -40,16 +40,16 @@
  */
 
 import { homedir } from "node:os"
-import type { SessionEventBus } from "./session-event-bus.js"
-import { stampFooterOnPr, type GhRunner, type PrFooterState } from "./pr-provenance-stamp.js"
-import { checkpointRefPrefixForSession } from "./sandbox/delivery.js"
-import { isFooterSkipped, resolveFooterSkipRepos } from "./pr-provenance-skip.js"
-import type { FooterSession } from "./pr-provenance.js"
-import { readToolCallRecords } from "./tool-call-log.js"
-import type { ToolCallRecord } from "./tool-call-record.js"
-import { readRecentTurnsSync } from "./session-evidence.js"
-import { parsePrUrl } from "./review-pr.js"
-import { OUTPUT_SCAN_ADAPTER } from "./sessions/contract.js"
+import type { SessionEventBus } from "../session-event-bus.js"
+import { stampFooterOnPr, type GhRunner, type PrFooterState } from "./provenance-stamp.js"
+import { checkpointRefPrefixForSession } from "../sandbox/delivery.js"
+import { isFooterSkipped, resolveFooterSkipRepos } from "./provenance-skip.js"
+import type { FooterSession } from "./provenance.js"
+import { readToolCallRecords } from "../tool-call-log.js"
+import type { ToolCallRecord } from "../tool-call-record.js"
+import { readRecentTurnsSync } from "../session-evidence.js"
+import { parsePrUrl } from "../review/pr.js"
+import { OUTPUT_SCAN_ADAPTER } from "../sessions/contract.js"
 
 /**
  * Resolve the OPEN pull request for a session's working directory — i.e. the
@@ -114,7 +114,7 @@ export interface ReconcilerRegistry {
   recordPrFooterState?(sessionId: string, url: string, state: PrFooterState): unknown
 }
 
-export { repoFromPrUrl } from "./pr-provenance-skip.js"
+export { repoFromPrUrl } from "./provenance-skip.js"
 
 export interface PrProvenanceReconciler {
   /** Detach both bus subscriptions and clear in-memory state. */

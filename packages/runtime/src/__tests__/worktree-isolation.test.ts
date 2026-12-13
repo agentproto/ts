@@ -20,7 +20,7 @@ import {
   WORKTREE_ISOLATION_ENV,
   type WorktreeField,
   type WorktreeIsolationMode,
-} from "../worktree-isolation.js"
+} from "../git/isolation.js"
 
 describe("normalizeWorktreeField", () => {
   it("treats absent / false as no request", () => {

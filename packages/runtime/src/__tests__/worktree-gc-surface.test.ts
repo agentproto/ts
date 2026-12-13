@@ -29,7 +29,7 @@ import type {
   WorktreeGcRunner,
   WorktreeGcRunInput,
   WorktreeGcResult,
-} from "../worktree-gc.js"
+} from "../git/gc.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

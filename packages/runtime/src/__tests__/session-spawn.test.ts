@@ -161,7 +161,7 @@ import type {
   WorktreeIsolationMode,
   WorktreeProvisioner,
   WorktreeProvisionOutcome,
-} from "../worktree-isolation.js"
+} from "../git/isolation.js"
 
 function fakeAgentSession(): AgentSessionLike {
   return {

@@ -26,7 +26,7 @@ import {
   JEV_DEFAULT_URL,
   resolveJevApiKey,
   resolveJevConfig,
-} from "./jev-client.js"
+} from "../jev-client.js"
 
 const JEV_QUESTION_KEY = "decision"
 

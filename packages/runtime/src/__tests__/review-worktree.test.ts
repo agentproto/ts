@@ -16,7 +16,7 @@ import {
   reviewProbeDir,
   reviewProbeReadZone,
   reviewWorktreeRoot,
-} from "../review-worktree.js"
+} from "../review/worktree.js"
 
 const cleanup: string[] = []
 afterEach(() => {

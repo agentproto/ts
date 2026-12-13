@@ -55,11 +55,11 @@ import {
   type ResolvedTarget,
 } from "./decision-profile.js"
 import { jevClassifierIdentity, makeJevDecisionClassifier } from "./decision-tools.js"
-import { resolveJevApiKey, resolveJevConfig } from "./jev-client.js"
-import { createReviewPackLoader } from "./review-pack-loader.js"
-import type { ReviewRecoveryConfig } from "./review-reviewer-host.js"
-import { resolveRepo, type ReviewRun, type ReviewRunInput, type ReviewRunner } from "./review-runner.js"
-import { adapterDeprecation } from "./harness-alias.js"
+import { resolveJevApiKey, resolveJevConfig } from "../jev-client.js"
+import { createReviewPackLoader } from "./pack-loader.js"
+import type { ReviewRecoveryConfig } from "./reviewer-host.js"
+import { resolveRepo, type ReviewRun, type ReviewRunInput, type ReviewRunner } from "./runner.js"
+import { adapterDeprecation } from "../harness-alias.js"
 
 export const DECISION_WORKFLOW_ID = "decision-route"
 

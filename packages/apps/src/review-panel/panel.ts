@@ -5,7 +5,7 @@
  * the `agentproto_reviews` tool defined in ./index.ts.
  *
  * A verdict panel over the daemon's review ledger
- * (`packages/runtime/src/review-ledger.ts` + `review-runner.ts`'s in-flight
+ * (`packages/runtime/src/review/ledger.ts` + `review-runner.ts`'s in-flight
  * runs) — list view (running first, then newest) and a per-run detail view
  * (lanes, findings, agent-lane provenance).
  *

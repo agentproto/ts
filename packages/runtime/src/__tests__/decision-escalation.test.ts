@@ -19,8 +19,8 @@ import {
   type EscalationHost,
   type EscalationHostResult,
   type EscalationHostRun,
-} from "../decision-escalation.js"
-import { resolveExecProfile, type DecisionExecProfile, type ResolvedTarget } from "../decision-profile.js"
+} from "../review/decision-escalation.js"
+import { resolveExecProfile, type DecisionExecProfile, type ResolvedTarget } from "../review/decision-profile.js"
 import { createEventRing } from "../event-ring.js"
 import type { AgentAdapterResolver } from "../http-server.js"
 import { createSessionEventBus } from "../session-event-bus.js"

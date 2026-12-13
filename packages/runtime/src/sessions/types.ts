@@ -34,7 +34,7 @@ import type { SessionDescriptor } from "../session-descriptor.js"
 import type { SessionKind, SessionStatus } from "../session-errors.js"
 import type { TurnRetryPolicy } from "../turn-retry-policy.js"
 import type { UsageReadResult } from "../accounts/usage.js"
-import type { WorktreeProvisionPhase } from "../worktree-isolation.js"
+import type { WorktreeProvisionPhase } from "../git/isolation.js"
 
 // The registry interface and the session types declared next to their logic,
 // re-exported so the whole type contract has one import path.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { loadFooterOwnerOrgs } from "../pr-provenance-skip.js"
+import { loadFooterOwnerOrgs } from "../git/provenance-skip.js"
 
 describe("loadFooterOwnerOrgs", () => {
   it("passes a configured list through, dropping non-strings", async () => {

@@ -36,8 +36,8 @@ import { ATTESTATION_SCHEMA } from "@agentproto/review"
 import { registerSessionTools } from "../src/session-tools.js"
 import { createSessionsRegistry } from "../src/sessions.js"
 import { createSessionEventBus } from "../src/session-event-bus.js"
-import { createReviewRunner } from "../src/review-runner.js"
-import { createReviewLedger } from "../src/review-ledger.js"
+import { createReviewRunner } from "../src/review/runner.js"
+import { createReviewLedger } from "../src/review/ledger.js"
 
 let acpCounter = 0
 function fakeAgentSession() {

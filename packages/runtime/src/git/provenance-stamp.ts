@@ -24,9 +24,9 @@
 
 import { createHash } from "node:crypto"
 import { hostname } from "node:os"
-import { runGh } from "./gh-runner.js"
-import { checkpointBranchOf, checkpointRefPrefixForSession } from "./sandbox/delivery.js"
-import { isFooterSkipped, resolveFooterSkipRepos } from "./pr-provenance-skip.js"
+import { runGh } from "./runner.js"
+import { checkpointBranchOf, checkpointRefPrefixForSession } from "../sandbox/delivery.js"
+import { isFooterSkipped, resolveFooterSkipRepos } from "./provenance-skip.js"
 import {
   appendFooterOnce,
   buildSessionPrFooter,
@@ -43,7 +43,7 @@ import {
   pickExecutorSession,
   type FooterAuthor,
   type FooterSession,
-} from "./pr-provenance.js"
+} from "./provenance.js"
 
 /** A minimal `gh` runner — resolves with the captured exit code + stdout.
  *  Injected so tests drive stamping without spawning a real `gh`. */

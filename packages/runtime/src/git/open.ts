@@ -22,8 +22,8 @@
  * The `gh` runner is injected so tests drive everything without `gh`.
  */
 
-import { parseGhPrCreate, type FooterSession } from "./pr-provenance.js"
-import { stampFooterOnPr, defaultGhRunner, type GhRunner } from "./pr-provenance-stamp.js"
+import { parseGhPrCreate, type FooterSession } from "./provenance.js"
+import { stampFooterOnPr, defaultGhRunner, type GhRunner } from "./provenance-stamp.js"
 
 /** Registry slice `openPrForSession` needs — the full `SessionsRegistry`
  *  satisfies it structurally; a fake suffices in tests. */

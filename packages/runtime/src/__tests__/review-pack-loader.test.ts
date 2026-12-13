@@ -12,7 +12,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { createReviewPackLoader, defaultReviewPackCacheDir } from "../review-pack-loader.js"
+import { createReviewPackLoader, defaultReviewPackCacheDir } from "../review/pack-loader.js"
 import { opensslAvailable, startGitHttpsFixture, type GitHttpsFixture } from "./helpers/git-https-fixture.js"
 
 // Top-level await: whether the ONE test that needs a real git+https://

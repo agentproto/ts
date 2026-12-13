@@ -36,8 +36,8 @@ import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
-import { loadConfig as defaultLoadConfig, type AgentprotoConfig } from "./config/config.js"
-import { DEFAULT_MAINTAIN_CONCURRENCY } from "./config/config-schema.js"
+import { loadConfig as defaultLoadConfig, type AgentprotoConfig } from "../config/config.js"
+import { DEFAULT_MAINTAIN_CONCURRENCY } from "../config/config-schema.js"
 import {
 	MODEL_ROLE_PRESET_NAMES,
 	listModelRoles,
@@ -45,9 +45,9 @@ import {
 	presetShadowedRoles,
 	type ModelRoleValue,
 	type PresetShadowedRole,
-} from "./model-roles.js"
-import { loadWorkspaceModelRoles } from "./model-roles-tools.js"
-import { APP_INSTALL_WORKTREE_REPOINT_REFUSED } from "./apps/tools.js"
+} from "../model-roles.js"
+import { loadWorkspaceModelRoles } from "../model-roles-tools.js"
+import { APP_INSTALL_WORKTREE_REPOINT_REFUSED } from "../apps/tools.js"
 import {
 	mainRepoRootOf,
 	maintainWorkflowInput,
@@ -56,7 +56,7 @@ import {
 	type MaintainRunOptions,
 	type ResolvedMaintainRepos,
 } from "./maintain-repos.js"
-import type { WorkspaceEntry } from "./config/workspaces-config.js"
+import type { WorkspaceEntry } from "../config/workspaces-config.js"
 
 export type MaintainDispatchTool = (name: string, inputs: Record<string, unknown>) => Promise<unknown>
 

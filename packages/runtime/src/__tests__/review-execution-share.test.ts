@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { createReviewExecutionShare, shareKeyOf } from "../review-execution-share.js"
+import { createReviewExecutionShare, shareKeyOf } from "../review/execution-share.js"
 
 const tick = (ms = 0) => new Promise<void>((r) => setTimeout(r, ms))
 

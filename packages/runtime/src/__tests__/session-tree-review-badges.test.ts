@@ -23,8 +23,8 @@ import {
   type SessionDescriptor,
 } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
-import type { ReviewRunner, ReviewRun } from "../review-runner.js"
-import type { LedgerEntry, ReviewLedgerFilter, LedgerAnnotations } from "../review-ledger.js"
+import type { ReviewRunner, ReviewRun } from "../review/runner.js"
+import type { LedgerEntry, ReviewLedgerFilter, LedgerAnnotations } from "../review/ledger.js"
 
 let acpCounter = 0
 function fakeAgentSession(): AgentSessionLike {

@@ -16,7 +16,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { ATTESTATION_SCHEMA, PACK_DIGEST_ALG, ledgerKeyOf, type Attestation, type PackDigest } from "@agentproto/review"
-import { createReviewLedger, repoSlug } from "../review-ledger.js"
+import { createReviewLedger, repoSlug } from "../review/ledger.js"
 
 function fakeAttestation(overrides: Partial<Attestation> & { requesterSessionId: string }): Attestation {
   const { requesterSessionId, ...rest } = overrides

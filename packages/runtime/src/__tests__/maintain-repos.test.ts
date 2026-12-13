@@ -18,7 +18,7 @@ import {
 	readMaintainConfig,
 	resolveMaintainRepos,
 	type CloneCandidate,
-} from "../maintain-repos.js"
+} from "../git/maintain-repos.js"
 
 const cleanup: string[] = []
 afterEach(async () => {

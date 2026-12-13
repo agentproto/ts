@@ -18,14 +18,14 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { ledgerKeyOf, rangeSha, verifyAttestation, type Attestation } from "@agentproto/review"
-import { createReviewLedger } from "../review-ledger.js"
+import { createReviewLedger } from "../review/ledger.js"
 import {
   createReviewRunner,
   normalizeRemote,
   type ReviewerSessionHost,
   type ReviewRunner,
-} from "../review-runner.js"
-import { registerReviewTools } from "../review-tools.js"
+} from "../review/runner.js"
+import { registerReviewTools } from "../review/tools.js"
 
 // Real git + subprocesses (+ sessions) per test: the 5s default is too tight
 // on a loaded machine or CI runner.

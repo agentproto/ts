@@ -31,7 +31,7 @@
 
 import { execFile } from "node:child_process"
 import { rangeSha, type Attestation } from "@agentproto/review"
-import type { ReviewLedger } from "./review-ledger.js"
+import type { ReviewLedger } from "./ledger.js"
 
 function isAncestor(root: string, ancestor: string, descendant: string): Promise<boolean> {
   if (ancestor === descendant) return Promise.resolve(false)

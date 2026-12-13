@@ -17,9 +17,9 @@
  * throwing.
  */
 
-import { createGhRunner, type RunGhResult } from "./gh-runner.js"
+import { createGhRunner, type RunGhResult } from "../git/runner.js"
 import type { ReviewPrRef } from "@agentproto/review"
-import type { PrStatusSnapshot } from "./review-ledger.js"
+import type { PrStatusSnapshot } from "./ledger.js"
 
 export type PrLookupErrorCode = "gh_unavailable" | "gh_failed" | "unsupported_remote" | "no_pr"
 

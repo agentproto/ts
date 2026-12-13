@@ -10,7 +10,7 @@ import {
   resolveExecProfile,
   validateSpawnTarget,
   type PresetLookups,
-} from "../decision-profile.js"
+} from "../review/decision-profile.js"
 import { FREE_MODEL } from "./helpers/catalog-models.js"
 
 const free = () => {

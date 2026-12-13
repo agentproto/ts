@@ -5,7 +5,7 @@ import type { SpawnAgentSessionDeps } from "../session-spawn.js"
 import { withToolSubset } from "../tool-subset.js"
 import { catchErrors, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
-import { worktreeGcJobs } from "../worktree-gc-jobs.js"
+import { worktreeGcJobs } from "../git/gc-jobs.js"
 import type { RegisterSessionToolsOptions } from "./options.js"
 import { branchGcJobs, sandboxCheckpointGcJobs, sessionGcJobs, sessionWrapupApplyJobs, sessionWrapupJobs } from "./helpers.js"
 

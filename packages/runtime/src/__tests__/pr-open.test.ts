@@ -11,9 +11,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { buildFooter } from "../pr-provenance.js"
-import { checkPrOpenScope, openPrForSession, prCreateArgs, resolvePrOpenWorkspace, type OpenPrRegistry } from "../pr-open.js"
-import { stampFooterOnPr } from "../pr-provenance-stamp.js"
+import { buildFooter } from "../git/provenance.js"
+import { checkPrOpenScope, openPrForSession, prCreateArgs, resolvePrOpenWorkspace, type OpenPrRegistry } from "../git/open.js"
+import { stampFooterOnPr } from "../git/provenance-stamp.js"
 import { buildProbeCommand } from "../sandbox/delivery.js"
 
 type Row = {

@@ -31,7 +31,7 @@ import { resolveEnvProfiles } from "../sandbox/exec-env-profiles.js"
 import { addHarnessPreset, getHarnessPreset, HarnessPresetValidationError } from "../harness-preset-store.js"
 import { registerLlmEndpointTools } from "../llm-endpoint-tools.js"
 import type { LlmEndpointRegistry } from "../llm-endpoint-registry.js"
-import { resolveAndValidateTarget, resolveExecProfile } from "../decision-profile.js"
+import { resolveAndValidateTarget, resolveExecProfile } from "../review/decision-profile.js"
 import type { SessionDescriptor } from "../sessions.js"
 
 let prevHome: string | undefined

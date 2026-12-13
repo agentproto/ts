@@ -38,7 +38,7 @@
  * see its doc comment.
  */
 
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { execFile } from "node:child_process"
 import { createRequire } from "node:module"
 import { mkdir, mkdtemp, readFile, realpath, rename, rm } from "node:fs/promises"

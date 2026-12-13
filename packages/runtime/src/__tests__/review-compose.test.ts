@@ -13,8 +13,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { ATTESTATION_SCHEMA, PACK_DIGEST_ALG, type Attestation, type PackDigest } from "@agentproto/review"
-import { findComposeCandidate, type FindComposeCandidateInput } from "../review-compose.js"
-import type { LedgerEntry, ReviewLedger } from "../review-ledger.js"
+import { findComposeCandidate, type FindComposeCandidateInput } from "../review/compose.js"
+import type { LedgerEntry, ReviewLedger } from "../review/ledger.js"
 
 const sh = (cwd: string, ...args: string[]): string =>
   execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()

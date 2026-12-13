@@ -7,8 +7,8 @@
 import { describe, expect, it, vi } from "vitest"
 import { rangeSha as computeRangeSha } from "@agentproto/review"
 
-import { reviewLedgerView } from "../review-tools.js"
-import type { ReviewRunner } from "../review-runner.js"
+import { reviewLedgerView } from "../review/tools.js"
+import type { ReviewRunner } from "../review/runner.js"
 
 const SHA_A = "a".repeat(40)
 const SHA_B = "b".repeat(40)

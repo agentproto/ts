@@ -87,7 +87,7 @@ import type { SandboxProviderResolver } from "./sandbox/adapters.js"
 import type {
   WorktreeIsolationMode,
   WorktreeProvisioner,
-} from "./worktree-isolation.js"
+} from "./git/isolation.js"
 import { appUiToolId } from "./apps/ui-apps.js"
 import {
   createSessionMessage,

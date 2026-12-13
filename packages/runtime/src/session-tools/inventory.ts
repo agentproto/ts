@@ -1,4 +1,4 @@
-import { readGhJournal } from "../gh-call-journal.js"
+import { readGhJournal } from "../git/call-journal.js"
 import { z } from "zod"
 import type { SessionDescriptor } from "../sessions/types.js"
 import { collectSubtree } from "../agent-tools.js"

@@ -34,7 +34,7 @@ import {
 import { parseTurnRetryPolicy } from "./turn-retry-policy.js"
 import type { UserPreset } from "./user-presets.js"
 import { decodeWhsecSecret } from "./webhook-egress/signing.js"
-import type { WorktreeField } from "./worktree-isolation.js"
+import type { WorktreeField } from "./git/isolation.js"
 
 /** The harness slug of a spawn body: `harness ?? adapter ?? preset.harness
  *  ?? preset.adapter` (`adapter` is the deprecated alias; the warning for it

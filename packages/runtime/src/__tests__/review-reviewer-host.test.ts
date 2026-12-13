@@ -26,8 +26,8 @@ import {
   reviewerOpenRouterViolation,
   WALLET_EXHAUSTED_COOLDOWN_MS,
   WALLET_RATE_LIMIT_COOLDOWN_MS,
-} from "../review-reviewer-host.js"
-import { createReviewExecutionShare, type ReviewExecutionShare } from "../review-execution-share.js"
+} from "../review/reviewer-host.js"
+import { createReviewExecutionShare, type ReviewExecutionShare } from "../review/execution-share.js"
 import type { HarnessPreset } from "../harness-preset-store.js"
 import type { UserPreset } from "../user-presets.js"
 
@@ -197,7 +197,7 @@ function setup(
     /** Clock for the exhausted-wallet cooldowns. */
     now?: () => number
     /** The verdict-recovery model selection. */
-    recovery?: import("../review-reviewer-host.js").ReviewRecoveryConfig
+    recovery?: import("../review/reviewer-host.js").ReviewRecoveryConfig
   } = {},
 ) {
   const sessionEvents = createSessionEventBus()

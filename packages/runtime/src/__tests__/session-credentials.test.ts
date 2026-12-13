@@ -37,7 +37,7 @@ import type { AgentAdapterResolver } from "../http-server.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
 import type { AcpMcpServer } from "@agentproto/acp"
-import type { WorktreeProvisionOutcome } from "../worktree-isolation.js"
+import type { WorktreeProvisionOutcome } from "../git/isolation.js"
 
 const TOKEN_HEADER = "x-agentproto-session-token"
 const CALLER_HEADER = "x-agentproto-caller-session-id"
