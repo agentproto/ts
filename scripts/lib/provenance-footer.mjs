@@ -7,7 +7,7 @@
  * box can't know about itself.
  *
  * The canonical implementation now lives in `@agentproto/runtime`
- * (`packages/runtime/src/pr-provenance.ts`) so the DAEMON PR-open lane
+ * (`packages/pr-provenance-core/src/pr-provenance.ts`) so the DAEMON PR-open lane
  * (`command_execute` → `gh pr create`) stamps the exact same footer — one
  * format, one marker, one renderer. This module re-exports it so the
  * runner-side scripts (stamp-pr-footer, stamp-review-footer, the `gh_open_pr`

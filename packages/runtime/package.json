@@ -347,6 +347,7 @@
     "@agentproto/sandbox-e2b": "workspace:*"
   },
   "devDependencies": {
+    "@agentproto/pr-provenance-core": "workspace:*",
     "@agentproto/reach-signal": "workspace:*",
     "@agentproto/rendezvous": "workspace:*",
     "@agentproto/tooling": "workspace:*",
