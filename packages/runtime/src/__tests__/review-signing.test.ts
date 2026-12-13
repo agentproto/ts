@@ -17,7 +17,7 @@ import {
   resolvePrincipal,
   signAttestation,
   verifySignedAttestation,
-} from "../review-signing.js"
+} from "../review/signing.js"
 
 const cleanup: string[] = []
 afterEach(async () => {

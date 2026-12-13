@@ -10,7 +10,7 @@
 
 import { closeSync, fstatSync, openSync, readSync } from "node:fs"
 import type { SessionDescriptor } from "./sessions/types.js"
-import type { WorktreeStatusView } from "./worktree-status.js"
+import type { WorktreeStatusView } from "./git/status.js"
 
 /** How much of the transcript's tail is read — enough for ~10 turns of a
  *  chatty session without ever reading a multi-MB transcript whole. */

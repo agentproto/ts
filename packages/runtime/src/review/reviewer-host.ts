@@ -21,15 +21,15 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { SessionsRegistry } from "./sessions/types.js"
-import type { SessionEventBus } from "./session-event-bus.js"
-import type { EventRing } from "./event-ring.js"
-import type { AgentAdapterResolver } from "./http-adapter-types.js"
-import { spawnAgentSession, cleanAgentLines, type SpawnAgentSessionDeps, type SpawnAgentSessionInput } from "./session-spawn.js"
-import { monitorSessionWait } from "./orchestration-tools.js"
-import type { HarnessPreset } from "./harness-preset-store.js"
-import type { UserPreset } from "./user-presets.js"
-import type { ReviewerRunResult, ReviewerSessionHost } from "./review-runner.js"
+import type { SessionsRegistry } from "../sessions/types.js"
+import type { SessionEventBus } from "../session-event-bus.js"
+import type { EventRing } from "../event-ring.js"
+import type { AgentAdapterResolver } from "../http-adapter-types.js"
+import { spawnAgentSession, cleanAgentLines, type SpawnAgentSessionDeps, type SpawnAgentSessionInput } from "../session-spawn.js"
+import { monitorSessionWait } from "../orchestration-tools.js"
+import type { HarnessPreset } from "../harness-preset-store.js"
+import type { UserPreset } from "../user-presets.js"
+import type { ReviewerRunResult, ReviewerSessionHost } from "./runner.js"
 import { parseAgentLaneReport, type LaneFallback, type LaneRecovery, type LaneSharedExecution } from "@agentproto/review"
 import {
   RECOVERY_FOLLOWUP_MIN_MS,
@@ -47,9 +47,9 @@ import {
   type RecoveryDecision,
   type ReviewerLifecycle,
   type ReviewerTranscript,
-} from "./review-verdict-recovery.js"
+} from "./verdict-recovery.js"
 import { getAuthProfile, type AuthProfile } from "@agentproto/auth"
-import { shareKeyOf } from "./review-execution-share.js"
+import { shareKeyOf } from "./execution-share.js"
 import {
   clip,
   createWalletCooldowns,
@@ -61,7 +61,7 @@ import {
   reviewerProfileRef,
   WALLET_EXHAUSTED_COOLDOWN_MS,
   WALLET_RATE_LIMIT_COOLDOWN_MS,
-} from "./session-host-shared.js"
+} from "../session-host-shared.js"
 
 // Re-exported: these used to live here and are imported from this module.
 export {

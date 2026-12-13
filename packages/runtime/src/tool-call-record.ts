@@ -38,7 +38,7 @@ export interface ToolCallRecord {
   durationMs?: number
   /** The PR this call CREATED, when the call was a successful shell-shaped
    *  `gh pr create` (detected at write time via `detectShellPrCreate` in
-   *  pr-provenance.ts, from the command string + the call's result text).
+   *  git/provenance.ts, from the command string + the call's result text).
    *  This is the exact-attribution source the PR-provenance reconciler
    *  prefers over branch→PR guessing: the session whose events.jsonl holds
    *  this record IS the session that opened the PR, no matter what branch

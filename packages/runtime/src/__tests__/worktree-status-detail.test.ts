@@ -32,7 +32,7 @@ import {
   toWorktreeStatusView,
   type WorktreeStatusListOptions,
   type WorktreeStatusView,
-} from "../worktree-status.js"
+} from "../git/status.js"
 
 const idleAgent = (): AgentSessionLike => ({
   sessionId: "fake",

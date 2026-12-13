@@ -22,9 +22,9 @@
  * `@route` suffix or an unreadable auth profile is refused (fail closed).
  */
 
-import { getModelListSource, ZERO_COST_LIST_ID } from "./model-list-store.js"
-import { checkModelPolicy, type ModelPolicy } from "./model-policy.js"
-import { adapterForModelId, type ResolvedModelRole } from "./model-roles.js"
+import { getModelListSource, ZERO_COST_LIST_ID } from "../model-list-store.js"
+import { checkModelPolicy, type ModelPolicy } from "../model-policy.js"
+import { adapterForModelId, type ResolvedModelRole } from "../model-roles.js"
 import {
   reviewerFingerprint,
   reviewerModel,
@@ -32,11 +32,11 @@ import {
   reviewerProfileRef,
   resolveReviewerPreset,
   type DaemonReviewerHostDeps,
-} from "./review-reviewer-host.js"
-import { getDefaultHarnessPreset } from "./harness-preset-store.js"
-import { AccountSlotError, isSlotRef, resolveProfileRef, type AccountSlots } from "./accounts/slots.js"
-import type { UserPreset } from "./user-presets.js"
-import type { SpawnAgentSessionInput } from "./session-spawn.js"
+} from "./reviewer-host.js"
+import { getDefaultHarnessPreset } from "../harness-preset-store.js"
+import { AccountSlotError, isSlotRef, resolveProfileRef, type AccountSlots } from "../accounts/slots.js"
+import type { UserPreset } from "../user-presets.js"
+import type { SpawnAgentSessionInput } from "../session-spawn.js"
 import type { AuthProfile } from "@agentproto/auth"
 
 export type DecisionEntitlement = "free-only" | "subscription"

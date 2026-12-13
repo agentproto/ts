@@ -17,7 +17,7 @@ import {
   loadWorkspacesConfig,
   findWorkspace,
   getActiveWorkspace,
-} from "./config/workspaces-config.js"
+} from "../config/workspaces-config.js"
 
 /** Trimmed, VSCode-friendly projection of one worktree status. */
 export interface WorktreeStatusView {

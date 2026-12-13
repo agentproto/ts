@@ -35,7 +35,7 @@ import { EventEmitter } from "node:events"
 import { mkdirSync, writeFileSync, promises as fs, readFileSync, existsSync, renameSync, watch as watchFsPath } from "node:fs"
 import type { FSWatcher } from "node:fs"
 import { RESUME_STRATEGIES } from "./resume-strategies.js"
-import type { PrFooterState } from "./pr-provenance-stamp.js"
+import type { PrFooterState } from "./git/provenance-stamp.js"
 import { computeAgentRoleRefresh, renderRoleUpdateNotice } from "./agent-role-refresh.js"
 import type { AgentManifestRefError } from "./spawn-agent-manifest.js"
 import { encodeCloudSessionMeta, resolveCloudResumeId } from "@agentproto/cloud-agent"
@@ -190,7 +190,7 @@ import {
   NATIVE_COMPACTION_GUARD_WINDOW_MS,
   type UsageSample,
 } from "./native-compaction.js"
-import { resolveWorktreeIdentity } from "./worktree-identity.js"
+import { resolveWorktreeIdentity } from "./git/identity.js"
 import {
   attachParentRelayStore,
   forgetRelayToken,
@@ -205,7 +205,7 @@ import type {
   WorktreeProvisionPhase,
   WorktreeProvisionProgress,
   SandboxCheckpointReclaimer,
-} from "./worktree-isolation.js"
+} from "./git/isolation.js"
 import type { AgentsMdMode } from "./agents-md.js"
 import {
   buildAutoCompactCompactInstructions,

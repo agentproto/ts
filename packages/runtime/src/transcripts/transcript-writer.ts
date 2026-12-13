@@ -34,7 +34,7 @@ import type { SessionMessageSentRecord, SessionObserver } from "../session-obser
 import type { SessionMessage } from "../session-message.js"
 import type { AgentStreamEvent } from "../sessions/types.js"
 import { extractCommandArgs } from "../tool-call-record.js"
-import { detectShellPrCreate, detectShellWorkflowDispatch } from "../pr-provenance.js"
+import { detectShellPrCreate, detectShellWorkflowDispatch } from "../git/provenance.js"
 import { pickUsageDetail, type SessionUsage } from "../accounts/usage.js"
 import type { McpAppToolCallRecord } from "../mcp/apps-host.js"
 

@@ -64,7 +64,7 @@ import { prefixPrompt, projectAgentToSpawn, type AgentProjectionCaps } from "../
 import { buildAppBoundary } from "./boundary.js"
 import type { AppReadGrantResolver } from "./read-grants.js"
 import { ensureAppWorkspace, registerAppWorkspace, unregisterAppWorkspace } from "./workspace.js"
-import { resolveMainRepoPath, resolveWorktreeIdentity } from "../worktree-identity.js"
+import { resolveMainRepoPath, resolveWorktreeIdentity } from "../git/identity.js"
 import { loadWorkspacesConfig } from "../config/workspaces-config.js"
 import {
   createAppServiceStore,

@@ -10,9 +10,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 
-import { classifyGhArgs } from "../gh-buckets.js"
-import { aggregateGhJournal, readGhJournal } from "../gh-call-journal.js"
-import { buildGhShimEnv, GH_COUNT_LOG_ENV, GH_COUNT_MAX_BYTES_ENV, renderGhShimScript, resolveGhCount } from "../gh-provenance-shim.js"
+import { classifyGhArgs } from "../git/buckets.js"
+import { aggregateGhJournal, readGhJournal } from "../git/call-journal.js"
+import { buildGhShimEnv, GH_COUNT_LOG_ENV, GH_COUNT_MAX_BYTES_ENV, renderGhShimScript, resolveGhCount } from "../git/provenance-shim.js"
 
 const TOKEN = "ghp_SECRETTOKEN1234567890"
 let dir: string

@@ -14,10 +14,10 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { ledgerKeyOf } from "@agentproto/review"
-import { createReviewLedger, withPr, withPrStatus, type ReviewLedger } from "../review-ledger.js"
-import { createReviewRunner, type ReviewRunner } from "../review-runner.js"
-import { githubRepoOf, parsePrUrl } from "../review-pr.js"
-import { registerReviewTools } from "../review-tools.js"
+import { createReviewLedger, withPr, withPrStatus, type ReviewLedger } from "../review/ledger.js"
+import { createReviewRunner, type ReviewRunner } from "../review/runner.js"
+import { githubRepoOf, parsePrUrl } from "../review/pr.js"
+import { registerReviewTools } from "../review/tools.js"
 
 vi.setConfig({ testTimeout: 30_000 })
 

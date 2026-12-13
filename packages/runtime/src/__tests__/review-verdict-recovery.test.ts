@@ -9,7 +9,7 @@ import {
   evaluateRecoveryReply,
   extractExplicitReport,
   substantiveChars,
-} from "../review-verdict-recovery.js"
+} from "../review/verdict-recovery.js"
 
 const EVIDENCE = [
   "Checked src/a.ts and its callers.",

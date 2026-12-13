@@ -11,8 +11,8 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { createReviewLedger } from "../review-ledger.js"
-import { createReviewRunner, type ReviewerSessionHost, type ReviewRunner } from "../review-runner.js"
+import { createReviewLedger } from "../review/ledger.js"
+import { createReviewRunner, type ReviewerSessionHost, type ReviewRunner } from "../review/runner.js"
 
 vi.setConfig({ testTimeout: 30_000 })
 

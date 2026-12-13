@@ -10,8 +10,8 @@
  */
 
 import { configureSentinelPlatform } from "@agentproto/sentinel"
-import { createGhRunner } from "./gh-runner.js"
-import { execGh, ghErrorMapper, fetchPrStatus, prRef, parsePrUrl, PrLookupError } from "./review-pr.js"
+import { createGhRunner } from "./git/runner.js"
+import { execGh, ghErrorMapper, fetchPrStatus, prRef, parsePrUrl, PrLookupError } from "./review/pr.js"
 import { sharedAdapterDiscovery, sharedProviderProbe } from "./provider-probes.js"
 import { loadImportedMcps } from "./mcp/imports.js"
 import { writeFileDurable, writeFileDurableSync, appendLineDurableSync } from "./durable-file.js"

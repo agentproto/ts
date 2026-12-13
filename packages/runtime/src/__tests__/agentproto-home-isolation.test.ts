@@ -17,7 +17,7 @@ import { dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { agentprotoHome, expandHomePath } from "../agentproto-home.js"
-import { configuredWorktreesRoot, resolveMaintainRepos } from "../maintain-repos.js"
+import { configuredWorktreesRoot, resolveMaintainRepos } from "../git/maintain-repos.js"
 import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
 import { traceFs, type FsTouch, type FsTrace } from "./helpers/fs-trace.js"
 

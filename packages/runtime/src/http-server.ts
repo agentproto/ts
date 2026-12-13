@@ -89,7 +89,7 @@ import {
   parseSessionListFilterParams,
   sortNewestActivityFirst,
 } from "./session-list-filters.js"
-import { worktreeGcJobs, worktreeGcBackgroundView, worktreeGcJobView } from "./worktree-gc-jobs.js"
+import { worktreeGcJobs, worktreeGcBackgroundView, worktreeGcJobView } from "./git/gc-jobs.js"
 import type { BackgroundJobProgress } from "./background-jobs.js"
 import { resolveCodexThreadClaim } from "./codex-caller-claim.js"
 import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, retiredErrorWire, CALLER_SESSION_ID_HEADER } from "./sessions.js"
@@ -163,7 +163,7 @@ import {
   type SentinelRouteSite,
   type SentinelRoutingDeps,
 } from "@agentproto/sentinel"
-import { parsePrUrl } from "./review-pr.js"
+import { parsePrUrl } from "./review/pr.js"
 import { decodeWhsecSecret, encodeWhsecSecret } from "./webhook-egress/signing.js"
 import { handleSentinelInbound, type SentinelInboundDeps } from "@agentproto/sentinel"
 import {
@@ -414,7 +414,7 @@ import {
   type Bundle,
 } from "./bundles.js"
 import { matchesAnyToolPattern } from "./tool-name-pattern.js"
-import type { WorktreeProvisioner } from "./worktree-isolation.js"
+import type { WorktreeProvisioner } from "./git/isolation.js"
 import type { ModelCooldownEntry } from "./model-cooldowns.js"
 import { contextContinuityInputSchema } from "./spawn-field-schemas.js"
 import { makeSandboxCredsStore, makeSandboxResolver } from "./sandbox/adapters.js"
@@ -430,15 +430,15 @@ import {
   resolveWorktreeQueryRoot,
   sessionWorktreeScope,
   type WorktreeStatusLister,
-} from "./worktree-status.js"
-import { livingSessionCwds, parseExpectedPlan, type WorktreeGcRunner } from "./worktree-gc.js"
+} from "./git/status.js"
+import { livingSessionCwds, parseExpectedPlan, type WorktreeGcRunner } from "./git/gc.js"
 import {
   withBranchGcApplySummary,
   type BranchGcKind,
   type BranchGcOperatorApprover,
   type BranchGcRunner,
   type BranchGcVerdictRecorder,
-} from "./branch-gc.js"
+} from "./git/branch-gc.js"
 import type {
   CatalogModelsQuery,
   CatalogModelsResponse,

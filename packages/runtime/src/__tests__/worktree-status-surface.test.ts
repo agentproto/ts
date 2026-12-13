@@ -19,7 +19,7 @@ import { createSessionsRegistry } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../heartbeat.js"
-import type { WorktreeStatusLister, WorktreeStatusView } from "../worktree-status.js"
+import type { WorktreeStatusLister, WorktreeStatusView } from "../git/status.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

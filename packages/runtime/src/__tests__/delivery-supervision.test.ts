@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { createDeliverySupervisor, webhookSentinelProvider, type IngressAlert } from "@agentproto/sentinel"
 
 import { EgressMeter } from "../egress-meter.js"
-import { classifyGhArgs } from "../gh-buckets.js"
+import { classifyGhArgs } from "../git/buckets.js"
 import { createPushHarness, prMergedPayload, type PushHarness } from "./support/push-harness.js"
 
 let h: PushHarness | undefined

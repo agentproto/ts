@@ -55,7 +55,7 @@ import {
   parseWorktreeIsolationMode,
   parseSharedCheckoutPolicy,
   loadSharedCheckoutPolicy,
-} from "../worktree-isolation.js"
+} from "../git/isolation.js"
 import { WORKTREE_ISOLATION_ENV, WORKTREE_SHARED_CHECKOUT_ENV } from "../config-constants/worktree-isolation.js"
 import { loadSpawnAttach, parseSpawnAttachMode } from "../spawn-attach.js"
 import { SPAWN_ATTACH_ENV } from "../config-constants/spawn-attach.js"
@@ -73,7 +73,7 @@ import {
   TERMINAL_NAME_ENV,
   TERMINAL_QUERIES_ENV,
 } from "../terminal-query-responder.js"
-import { loadProvenanceWrapGh, parseWrapGh } from "../gh-provenance-shim.js"
+import { loadProvenanceWrapGh, parseWrapGh } from "../git/provenance-shim.js"
 import { PROVENANCE_WRAP_GH_ENV } from "../config-constants/gh-provenance.js"
 import { loadAgentsMdInlineMaxKb } from "../agents-md.js"
 import type { RuntimeEvents } from "../events.js"

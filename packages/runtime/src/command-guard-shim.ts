@@ -60,7 +60,7 @@ import { join, resolve, sep } from "node:path"
 
 import { agentprotoHome } from "./agentproto-home.js"
 import { commandGuardClassifier } from "./command-guard/classify.js"
-import { assembleShimPath, defaultGhShimBaseDir } from "./gh-provenance-shim.js"
+import { assembleShimPath, defaultGhShimBaseDir } from "./git/provenance-shim.js"
 import { HOST_MEM_PRESSURE_LIMITS, hostMemoryParsers } from "./command-guard/memory-probe.js"
 import { DEFAULT_POLL_MS, DEFAULT_WAIT_TIMEOUT_MS, machineSlotKit } from "./command-guard/machine-slots.mjs"
 import { SESSION_ID_ENV } from "./sessions/contract.js"

@@ -1,0 +1,17 @@
+{
+  "$comment": "Lot D5: the review and git clusters of packages/runtime/src move into review/ and git/. review/ holds the REVIEW.md runner, ledger, tools and the closed-set decision routing that feeds it. git/ holds the gh CLI runner, pull-request provenance, worktrees and branch maintenance. Jury (jury-*.ts) is left out on purpose: it belongs with the conversation domain, not review. release-check.ts is left out: it is release packaging, not git. Regenerate from a fresh main with: node scripts/runtime-move.mjs --spec scripts/runtime-moves/d5-review-git.json --from origin/main --branch <name> --commit \"<message>\"",
+  "package": "packages/runtime",
+  "moves": [
+    { "glob": "review-*.ts", "to": "review/", "stripPrefix": "review-" },
+    { "from": "decision-escalation.ts", "to": "review/decision-escalation.ts" },
+    { "from": "decision-profile.ts", "to": "review/decision-profile.ts" },
+    { "from": "decision-tools.ts", "to": "review/decision-tools.ts" },
+    { "from": "decision-workflow-tools.ts", "to": "review/decision-workflow-tools.ts" },
+    { "glob": "gh-*.ts", "to": "git/", "stripPrefix": "gh-" },
+    { "glob": "pr-*.ts", "to": "git/", "stripPrefix": "pr-" },
+    { "glob": "worktree-*.ts", "to": "git/", "stripPrefix": "worktree-" },
+    { "from": "branch-gc.ts", "to": "git/branch-gc.ts" },
+    { "from": "maintain-repos.ts", "to": "git/maintain-repos.ts" },
+    { "from": "maintain-run-tool.ts", "to": "git/maintain-run-tool.ts" }
+  ]
+}

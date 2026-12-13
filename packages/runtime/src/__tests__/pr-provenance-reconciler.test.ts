@@ -16,10 +16,10 @@ import {
   type OpenPrResolver,
   type ReconcilerRegistry,
   type ReconcilerSession,
-} from "../pr-provenance-reconciler.js"
-import type { GhRunner } from "../pr-provenance-stamp.js"
+} from "../git/provenance-reconciler.js"
+import type { GhRunner } from "../git/provenance-stamp.js"
 import type { ToolCallRecord } from "../tool-call-record.js"
-import { MARKER } from "../pr-provenance.js"
+import { MARKER } from "../git/provenance.js"
 
 const flush = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0))
 

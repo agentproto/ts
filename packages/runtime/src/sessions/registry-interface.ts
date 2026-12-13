@@ -63,7 +63,7 @@ import type { Grant } from "@agentproto/policy"
 import type { McpAppToolCallRecord } from "../mcp/apps-host.js"
 import type { MessageFilter, SessionMessage } from "../session-message.js"
 import type { Posture } from "../config/session-config.js"
-import type { PrFooterState } from "../pr-provenance-stamp.js"
+import type { PrFooterState } from "../git/provenance-stamp.js"
 import type { SandboxDeliveryRecord, SandboxDeliveryTarget } from "../sandbox/delivery.js"
 import type { SessionBackgroundTask } from "../background-task-wake.js"
 import type { SessionConfigChangedEvent } from "../session-event-bus.js"
@@ -73,7 +73,7 @@ import type { SessionPlacement } from "../placement-ladder.js"
 import type { SessionRetentionOptions, SessionRetentionResult } from "../session-retention.js"
 import type { SessionSummary } from "../session-summary.js"
 import type { ToolCallRecord } from "../tool-call-record.js"
-import type { WorktreeProvisionProgress } from "../worktree-isolation.js"
+import type { WorktreeProvisionProgress } from "../git/isolation.js"
 
 export interface SessionsRegistry {
   spawn(input: SpawnSessionInput): SessionDescriptor

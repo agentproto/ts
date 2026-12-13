@@ -16,7 +16,7 @@ import { readRecentTurnsSync, readRecentToolCallRecordsSync, summarizeToolCalls 
 import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
-import type { WorktreeStatusLister } from "../worktree-status.js"
+import type { WorktreeStatusLister } from "../git/status.js"
 
 function writeEvents(records: unknown[]): string {
   const dir = mkdtempSync(join(tmpdir(), "session-evidence-"))

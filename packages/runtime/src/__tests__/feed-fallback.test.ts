@@ -21,7 +21,7 @@ import {
 } from "@agentproto/sentinel"
 
 import { createPushHarness, type PushHarness } from "./support/push-harness.js"
-import { classifyGhArgs } from "../gh-buckets.js"
+import { classifyGhArgs } from "../git/buckets.js"
 import { EgressMeter } from "../egress-meter.js"
 
 let h: PushHarness | undefined

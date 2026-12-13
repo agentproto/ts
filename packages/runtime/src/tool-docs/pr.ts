@@ -1,7 +1,7 @@
 import { defineToolFamilyDoc } from "./types.js"
 
 /**
- * Sources: `command-tools.ts` (`pr_open` registration), `pr-open.ts` (scope,
+ * Sources: `command-tools.ts` (`pr_open` registration), `git/open.ts` (scope,
  * workspace resolution, outcome), `tool-profiles.ts` (profile).
  */
 export const prToolDoc = defineToolFamilyDoc({

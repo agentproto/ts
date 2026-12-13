@@ -18,14 +18,14 @@ import { loadWorkflowHandle } from "@agentproto/workflow-loader"
 import { compileWorkflow, runWorkflow } from "@agentproto/workflow-runtime"
 import type { AgentSessionHost } from "@agentproto/workflow-runtime"
 import { clearDecisionCache, decisionCacheSize } from "@agentproto/decision"
-import type { EscalationHost, EscalationHostResult, EscalationHostRun } from "../decision-escalation.js"
+import type { EscalationHost, EscalationHostResult, EscalationHostRun } from "../review/decision-escalation.js"
 import { parseDecisionPolicy } from "@agentproto/decision"
-import type { PresetLookups } from "../decision-profile.js"
+import type { PresetLookups } from "../review/decision-profile.js"
 import {
   registerDecisionWorkflowTools,
   stageRunReview,
   type DecisionWorkflowDeps,
-} from "../decision-workflow-tools.js"
+} from "../review/decision-workflow-tools.js"
 import { createDaemonToolRegistry, type DispatchTool } from "../workflow-tool-registry.js"
 import { readFileSync } from "node:fs"
 import { FREE_MODEL } from "./helpers/catalog-models.js"

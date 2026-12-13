@@ -9,8 +9,8 @@
  */
 
 import { describe, expect, it, vi } from "vitest"
-import { stampPrProvenance, stampFooterOnPr, type GhRunner, type StampRegistry } from "../pr-provenance-stamp.js"
-import { MARKER, type FooterSession } from "../pr-provenance.js"
+import { stampPrProvenance, stampFooterOnPr, type GhRunner, type StampRegistry } from "../git/provenance-stamp.js"
+import { MARKER, type FooterSession } from "../git/provenance.js"
 
 const EXECUTOR: FooterSession = {
   id: "sess_exec",

@@ -7,7 +7,7 @@ import { describe, it, expect } from "vitest"
 import {
   toWorktreeStatusView,
   type WorktreeStatusView,
-} from "../worktree-status.js"
+} from "../git/status.js"
 
 function makeEntry(
   overrides: Partial<Parameters<typeof toWorktreeStatusView>[0]> = {},

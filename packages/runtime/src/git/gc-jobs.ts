@@ -6,10 +6,10 @@
  * `GET /worktrees/gc/jobs/:id` instead of holding one request open for the
  * whole plan + apply.
  */
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { join } from "node:path"
-import { createBackgroundJobRegistry, type BackgroundJob } from "./background-jobs.js"
-import type { WorktreeGcResult } from "./worktree-gc.js"
+import { createBackgroundJobRegistry, type BackgroundJob } from "../background-jobs.js"
+import type { WorktreeGcResult } from "./gc.js"
 
 export const worktreeGcJobs = createBackgroundJobRegistry<WorktreeGcResult>({
   idPrefix: "wgc_",

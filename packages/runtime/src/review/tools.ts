@@ -26,7 +26,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { ledgerKeyOf, rangeSha as computeRangeSha, type Attestation, type ReviewPrRef } from "@agentproto/review"
-import { withPr, withPrStatus, type LedgerAnnotations, type LedgerEntry, type ReviewLedger } from "./review-ledger.js"
+import { withPr, withPrStatus, type LedgerAnnotations, type LedgerEntry, type ReviewLedger } from "./ledger.js"
 import {
   execGh,
   fetchPrStatus,
@@ -38,8 +38,8 @@ import {
   prRef,
   toPrLookupError,
   type GhRunner,
-} from "./review-pr.js"
-import { resolveRepo, revParse, type ReviewRun, type ReviewRunner } from "./review-runner.js"
+} from "./pr.js"
+import { resolveRepo, revParse, type ReviewRun, type ReviewRunner } from "./runner.js"
 
 function jsonContent(payload: unknown): { content: Array<{ type: "text"; text: string }> } {
   return { content: [{ type: "text", text: JSON.stringify(payload) }] }

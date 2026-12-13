@@ -61,7 +61,7 @@ import {
 import { loadConfig } from "./config/config.js"
 import { recordSandboxSpawnAuth } from "./sandbox/spawn-auth.js"
 import { resolveSpawnAuthIntent } from "./accounts/spawn-auth-intent.js"
-import { resolveWorktreeIdentity } from "./worktree-identity.js"
+import { resolveWorktreeIdentity } from "./git/identity.js"
 import type { OrchestratorScope } from "./orchestrator-gateway.js"
 import type { WebhookNotifier } from "./webhook-notifier.js"
 import {
@@ -414,7 +414,7 @@ import {
   type WorktreeIsolationMode,
   type WorktreeProvisioner,
   type WorktreeRequest,
-} from "./worktree-isolation.js"
+} from "./git/isolation.js"
 import {
   decideSpawnAttach,
   loadSpawnAttach,
@@ -441,9 +441,9 @@ import {
   buildGhShimEnv,
   resolveGhCount,
   defaultGhCountLogPath,
-} from "./gh-provenance-shim.js"
+} from "./git/provenance-shim.js"
 import { commandGuardHookEnv, withCommandGuardEnv } from "./command-guard-shim.js"
-import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "./pr-provenance-skip.js"
+import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "./git/provenance-skip.js"
 import { prefixPrompt } from "./agent-projection.js"
 import { stripOwner } from "@agentproto/app"
 import { matchesAnyToolPattern } from "./tool-name-pattern.js"

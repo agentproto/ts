@@ -42,16 +42,16 @@
  * driving it against a FAKE `gh` — no real `gh` required (see the tests).
  */
 
-import { agentprotoHome } from "./agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { mkdir, writeFile, chmod } from "node:fs/promises"
 import { delimiter, join, resolve } from "node:path"
 
-import { MARKER } from "./pr-provenance.js"
-import { GH_BUCKET_TABLE } from "./gh-buckets.js"
-import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "./sessions/contract.js"
-import { PROVENANCE_WRAP_GH_ENV, DEFAULT_WRAP_GH } from "./config-constants/gh-provenance.js"
+import { MARKER } from "./provenance.js"
+import { GH_BUCKET_TABLE } from "./buckets.js"
+import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "../sessions/contract.js"
+import { PROVENANCE_WRAP_GH_ENV, DEFAULT_WRAP_GH } from "../config-constants/gh-provenance.js"
 
-export { PROVENANCE_WRAP_GH_ENV, DEFAULT_WRAP_GH } from "./config-constants/gh-provenance.js"
+export { PROVENANCE_WRAP_GH_ENV, DEFAULT_WRAP_GH } from "../config-constants/gh-provenance.js"
 
 /** Flag the daemon sets so the shim knows it was intentionally installed
  *  (belt-and-braces; the shim's presence on PATH is the real signal). */
@@ -132,7 +132,7 @@ export async function loadProvenanceWrapGh(
 // Lazy import to avoid a config.ts <-> here import cycle at module load, and to
 // keep this module importable by the tests without pulling the config reader.
 async function defaultLoadConfig(): Promise<{ provenance?: { wrapGh?: boolean } }> {
-  const { loadConfig } = await import("./config/config.js")
+  const { loadConfig } = await import("../config/config.js")
   return loadConfig()
 }
 

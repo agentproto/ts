@@ -66,14 +66,14 @@ import { resolveBrowserBuiltin } from "./browser/proxy.js"
 import { registerAuthProfileTools } from "./accounts/profile-tools.js"
 import { registerConfigTools, type ConfigToolsDeps } from "./config/config-tools.js"
 import { modelRoles, registerModelRolesTools } from "./model-roles-tools.js"
-import { registerMaintainRunTools } from "./maintain-run-tool.js"
+import { registerMaintainRunTools } from "./git/maintain-run-tool.js"
 import { resolveModelRole as resolveModelRoleEntry } from "./model-roles.js"
-import { registerDecisionTools } from "./decision-tools.js"
-import { createDaemonEscalationHost } from "./decision-escalation.js"
-import { registerDecisionWorkflowTools } from "./decision-workflow-tools.js"
+import { registerDecisionTools } from "./review/decision-tools.js"
+import { createDaemonEscalationHost } from "./review/decision-escalation.js"
+import { registerDecisionWorkflowTools } from "./review/decision-workflow-tools.js"
 import { withContextPolicy } from "./context-continuity.js"
 export { layerContextSettings, type ContextSettings } from "./context-continuity.js"
-export { makeJevDecisionClassifier } from "./decision-tools.js"
+export { makeJevDecisionClassifier } from "./review/decision-tools.js"
 export {
   DEFAULT_MODEL_ROLES,
   MODEL_ROLE_PRESETS,
@@ -103,7 +103,7 @@ export {
   type FirstPartyModuleLoader,
 } from "./first-party-modules.js"
 export { loadWorkspaceModelRoles, type ModelRolesInput, type ModelRolesOutput } from "./model-roles-tools.js"
-export { registerMaintainRunTools, runMaintainRun, resolveRepoMaintenanceApp, reviewModelWorkflowInputs, previewPresetShadowed, MAINTAIN_CONCURRENCY_GROUP, MAINTAIN_REVIEW_ROLES, type MaintainRunDeps, type MaintainRunInput, type MaintainRunResult, type MaintainReviewModels } from "./maintain-run-tool.js"
+export { registerMaintainRunTools, runMaintainRun, resolveRepoMaintenanceApp, reviewModelWorkflowInputs, previewPresetShadowed, MAINTAIN_CONCURRENCY_GROUP, MAINTAIN_REVIEW_ROLES, type MaintainRunDeps, type MaintainRunInput, type MaintainRunResult, type MaintainReviewModels } from "./git/maintain-run-tool.js"
 export { DEFAULT_MAINTAIN_CONCURRENCY } from "./config/config-schema.js"
 import { registerHarnessPresetTools } from "./harness-preset-tools.js"
 import { registerAccountSlotTools } from "./accounts/slot-tools.js"
@@ -130,15 +130,15 @@ import {
 } from "./config/workspaces-config.js"
 import {
   type WorktreeStatusLister,
-} from "./worktree-status.js"
-import type { WorktreeGcRunner } from "./worktree-gc.js"
+} from "./git/status.js"
+import type { WorktreeGcRunner } from "./git/gc.js"
 import type {
   BranchGcRunner,
   BranchGcVerdictRecorder,
   BranchGcVerdictReader,
   BranchGcOperatorApprover,
   BranchGcRestorer,
-} from "./branch-gc.js"
+} from "./git/branch-gc.js"
 import type { SandboxCheckpointGcRunner } from "./sandbox/checkpoint-gc.js"
 import { startHeartbeat, type BuildHeartbeatAgent } from "./heartbeat.js"
 import {
@@ -354,10 +354,10 @@ import { cronScheduleSources, sentinelWatchSources } from "./session-waiting-on-
 import { createSubsessionMinter, wireSubsessionLifecycle } from "./subsession-minter.js"
 import { createPermissionTelegramBridge, DEFAULT_BRIDGED_TOOLS } from "@agentproto/reach-telegram"
 import { createWorkflowRunner } from "./workflow-runner.js"
-import { createReviewRunner } from "./review-runner.js"
-import { createReviewLedger } from "./review-ledger.js"
-import { createDaemonReviewerHost } from "./review-reviewer-host.js"
-import { registerReviewTools, reviewLedgerView } from "./review-tools.js"
+import { createReviewRunner } from "./review/runner.js"
+import { createReviewLedger } from "./review/ledger.js"
+import { createDaemonReviewerHost } from "./review/reviewer-host.js"
+import { registerReviewTools, reviewLedgerView } from "./review/tools.js"
 import { createJurorHost } from "./jury-juror-host.js"
 import { createJuryRunner, defaultJuryStateDir } from "./jury-runner.js"
 import { loadJuriesFile, DEFAULT_MAX_CONCURRENT_PER_PROFILE } from "./config/jury-config.js"
@@ -387,8 +387,8 @@ import { withToolDenyGate } from "./tool-deny-gate.js"
 import { boundaryFromMeta, boundaryRestartOptions } from "./apps/boundary.js"
 import { createAppReadGrantResolver } from "./apps/read-grants.js"
 import { createCompletionPolicySupervisor } from "./supervisor.js"
-import { createPrProvenanceReconciler, type OpenPrResolver } from "./pr-provenance-reconciler.js"
-import { loadFooterSkipRepos } from "./pr-provenance-skip.js"
+import { createPrProvenanceReconciler, type OpenPrResolver } from "./git/provenance-reconciler.js"
+import { loadFooterSkipRepos } from "./git/provenance-skip.js"
 import { createActivityProjector, type PrResolution, type PrStateResolver } from "./activities.js"
 import { createTaskWake } from "./tasks/idle-wake.js"
 import { createTaskLedger } from "./task-ledger.js"
@@ -546,8 +546,8 @@ export type {
 export type {
   WorktreeStatusLister,
   WorktreeStatusView,
-} from "./worktree-status.js"
-export { toWorktreeStatusView } from "./worktree-status.js"
+} from "./git/status.js"
+export { toWorktreeStatusView } from "./git/status.js"
 export { APP_INSTALL_WORKTREE_REPOINT_REFUSED } from "./apps/tools.js"
 export type {
   WorktreeGcRunner,
@@ -557,7 +557,7 @@ export type {
   WorktreeGcReclaimReason,
   WorktreeGcPlanEntryView,
   WorktreeGcOutcomeView,
-} from "./worktree-gc.js"
+} from "./git/gc.js"
 export type {
   BranchGcRunner,
   BranchGcRunInput,
@@ -588,8 +588,8 @@ export type {
   BranchGcVerifiedPrView,
   BranchGcApplySummary,
   BranchGcApplyScopeCounts,
-} from "./branch-gc.js"
-export { summarizeBranchGcApply, withBranchGcApplySummary } from "./branch-gc.js"
+} from "./git/branch-gc.js"
+export { summarizeBranchGcApply, withBranchGcApplySummary } from "./git/branch-gc.js"
 export type {
   SandboxCheckpointGcRunner,
   SandboxCheckpointGcRunInput,
@@ -606,10 +606,10 @@ export {
   summarizeSandboxCheckpointGcPlan,
   withSandboxCheckpointGcApplySummary,
 } from "./sandbox/checkpoint-gc.js"
-export { createPrProvenanceReconciler } from "./pr-provenance-reconciler.js"
-export type { OpenPrResolver } from "./pr-provenance-reconciler.js"
-export { openPrForSession } from "./pr-open.js"
-export type { OpenPrForSessionInput, OpenPrForSessionOutcome } from "./pr-open.js"
+export { createPrProvenanceReconciler } from "./git/provenance-reconciler.js"
+export type { OpenPrResolver } from "./git/provenance-reconciler.js"
+export { openPrForSession } from "./git/open.js"
+export type { OpenPrForSessionInput, OpenPrForSessionOutcome } from "./git/open.js"
 export { createActivityProjector } from "./activities.js"
 export type {
   ActivityProjector,
@@ -678,7 +678,7 @@ export {
   hostPlaceholders,
   normalizeRemote,
   runShellLane,
-} from "./review-runner.js"
+} from "./review/runner.js"
 export type {
   ReviewRun,
   ReviewRunInput,
@@ -688,7 +688,7 @@ export type {
   ReviewerSessionHost,
   CreateReviewRunnerOptions,
   ReviewComposeContext,
-} from "./review-runner.js"
+} from "./review/runner.js"
 export {
   allowedSignersLine,
   defaultReviewKeysDir,
@@ -698,12 +698,12 @@ export {
   signAttestation,
   verifySignedAttestation,
   SIGN_NAMESPACE,
-} from "./review-signing.js"
-export type { ReviewSignature, ReviewSigningKey, VerifySignedAttestationResult } from "./review-signing.js"
-export { composedFromRangeSha, findComposeCandidate } from "./review-compose.js"
-export type { ComposeCandidate, FindComposeCandidateInput } from "./review-compose.js"
-export { createReviewPackLoader, defaultReviewPackCacheDir } from "./review-pack-loader.js"
-export { createReviewLedger, defaultReviewLedgerRoot, repoSlug, withPr, withPrStatus } from "./review-ledger.js"
+} from "./review/signing.js"
+export type { ReviewSignature, ReviewSigningKey, VerifySignedAttestationResult } from "./review/signing.js"
+export { composedFromRangeSha, findComposeCandidate } from "./review/compose.js"
+export type { ComposeCandidate, FindComposeCandidateInput } from "./review/compose.js"
+export { createReviewPackLoader, defaultReviewPackCacheDir } from "./review/pack-loader.js"
+export { createReviewLedger, defaultReviewLedgerRoot, repoSlug, withPr, withPrStatus } from "./review/ledger.js"
 export type {
   ReviewLedger,
   LedgerEntry,
@@ -711,7 +711,7 @@ export type {
   ReviewLedgerFilter,
   LedgerAnnotations,
   PrStatusSnapshot,
-} from "./review-ledger.js"
+} from "./review/ledger.js"
 export {
   PrLookupError,
   execGh,
@@ -720,14 +720,14 @@ export {
   githubRepoOf,
   parsePrUrl,
   prHeadSha,
-} from "./review-pr.js"
+} from "./review/pr.js"
 export { EgressMeter, sharedEgressMeter, type EgressEvent, type EgressReport } from "./egress-meter.js"
-export { classifyGhArgs, GH_BUCKET_TABLE, GH_SUBCOMMANDS_USED, type GhBucket } from "./gh-buckets.js"
-export { runGh, createGhRunner, reconcileGhRateLimit, startGhReconciler, type RunGhOptions, type RunGhResult } from "./gh-runner.js"
-export type { GhRunner, PrLookupErrorCode } from "./review-pr.js"
-export { createDaemonReviewerHost, resolveReviewerPreset } from "./review-reviewer-host.js"
-export type { DaemonReviewerHostDeps } from "./review-reviewer-host.js"
-export { registerReviewTools } from "./review-tools.js"
+export { classifyGhArgs, GH_BUCKET_TABLE, GH_SUBCOMMANDS_USED, type GhBucket } from "./git/buckets.js"
+export { runGh, createGhRunner, reconcileGhRateLimit, startGhReconciler, type RunGhOptions, type RunGhResult } from "./git/runner.js"
+export type { GhRunner, PrLookupErrorCode } from "./review/pr.js"
+export { createDaemonReviewerHost, resolveReviewerPreset } from "./review/reviewer-host.js"
+export type { DaemonReviewerHostDeps } from "./review/reviewer-host.js"
+export { registerReviewTools } from "./review/tools.js"
 export { registerJuryTools, juryRunView } from "./jury-tools.js"
 export { createJuryRunner, createFileJournal, defaultJuryStateDir } from "./jury-runner.js"
 export type { JuryRun, JuryRunner, JuryRunnerDeps, JuryRunStatus, StartJuryInput } from "./jury-runner.js"
@@ -748,7 +748,7 @@ export { registerConversationTools, conversationRunView } from "./conversations/
 export type { JurorHost, JurorHostDeps, RunJurorPort } from "./jury-juror-host.js"
 export { defaultJuriesPath, loadJuriesFile, parseJuriesFile, resolveJuryRequest, JuryConfigError } from "./config/jury-config.js"
 export type { JuriesFile } from "./config/jury-config.js"
-export type { RegisterReviewToolsOptions } from "./review-tools.js"
+export type { RegisterReviewToolsOptions } from "./review/tools.js"
 export {
   createTaskLedger,
   createSupervisorTaskGateRunner,
@@ -1369,13 +1369,13 @@ import {
 import { registerSandboxAttachTool } from "./sandbox/attach.js"
 import { registerSandboxExecTool } from "./sandbox/exec.js"
 import { registerSandboxEgressHealthTool } from "./egress-health-report.js"
-import type { WorktreeProvisioner, WorktreeAutoReclaimer, SandboxCheckpointReclaimer } from "./worktree-isolation.js"
+import type { WorktreeProvisioner, WorktreeAutoReclaimer, SandboxCheckpointReclaimer } from "./git/isolation.js"
 import { registerEvalReporterTools } from "./eval-reporter-tools.js"
 import { registerPresetTools } from "./preset-tools.js"
 import { createWorkspaceFs, type WorkspaceFs } from "./workspace-fs.js"
 import { DELEGATION_TOOL_NAMES } from "./role.js"
 
-import { runGh, startGhReconciler } from "./gh-runner.js"
+import { runGh, startGhReconciler } from "./git/runner.js"
 import "./sentinel-platform.js"
 
 export type { ConversationStore, ConversationMeta, ConversationTurn } from "./conversations/conversations.js"
@@ -1556,7 +1556,7 @@ export {
   WORKTREE_PROVISION_MAX_ENV,
   DEFAULT_WORKTREE_PROVISION_STALL_TIMEOUT_MS,
   DEFAULT_WORKTREE_PROVISION_MAX_MS,
-} from "./worktree-isolation.js"
+} from "./git/isolation.js"
 export type {
   WorktreeField,
   WorktreeIsolationMode,
@@ -1569,7 +1569,7 @@ export type {
   WorktreeProvisionProgress,
   WorktreeDecision,
   WorktreeRequest,
-} from "./worktree-isolation.js"
+} from "./git/isolation.js"
 export {
   createPairingRegistry,
   readPairingsSnapshot,

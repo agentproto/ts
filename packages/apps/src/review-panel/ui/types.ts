@@ -1,6 +1,6 @@
 /**
  * Local mirror of the daemon's review shapes actually read by this panel
- * (packages/runtime/src/review-tools.ts's `review_ledger`/`review_status`
+ * (packages/runtime/src/review/tools.ts's `review_ledger`/`review_status`
  * rows, packages/review/src/types.ts's `Attestation`/`LaneResult`/`Finding`).
  * Deliberately NOT imported from @agentproto/runtime or @agentproto/review —
  * this package stays dependency-isolated from the daemon (same reasoning as

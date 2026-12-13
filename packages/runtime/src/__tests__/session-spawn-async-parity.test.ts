@@ -18,7 +18,7 @@ import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, t
 import { restartAgentSession } from "../session-restart-core.js"
 import { buildAppBoundary } from "../apps/boundary.js"
 import type { AgentAdapterResolver } from "../http-server.js"
-import type { WorktreeIsolationMode } from "../worktree-isolation.js"
+import type { WorktreeIsolationMode } from "../git/isolation.js"
 
 let root: string
 let previousHome: string | undefined

@@ -22,7 +22,7 @@ import {
   type EscalationOutcome,
 } from "@agentproto/decision"
 import { decisionPolicyHash, parseDecisionPolicy } from "@agentproto/decision"
-import { jevClassifierIdentity, makeJevDecisionClassifier } from "../decision-tools.js"
+import { jevClassifierIdentity, makeJevDecisionClassifier } from "../review/decision-tools.js"
 import { setJevConfigLoader } from "../jev-client.js"
 import { setMcpCredentialDeps } from "../mcp/credential-deps.js"
 

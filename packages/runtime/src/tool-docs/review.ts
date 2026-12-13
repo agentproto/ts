@@ -1,8 +1,8 @@
 import { defineToolFamilyDoc } from "./types.js"
 
 /**
- * Sources: `review-tools.ts` (every tool claim), `review-runner.ts` (run
- * lifecycle, dedupe, supersede), `review-pr.ts` (`gh` lookups),
+ * Sources: `review/tools.ts` (every tool claim), `review/runner.ts` (run
+ * lifecycle, dedupe, supersede), `review/pr.ts` (`gh` lookups),
  * `tool-profiles.ts` (profile), `docs/cli/verbs/review.md` (CLI).
  */
 export const reviewToolDoc = defineToolFamilyDoc({

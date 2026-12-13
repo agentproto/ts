@@ -9,7 +9,7 @@
 
 import { open } from "node:fs/promises"
 
-import { defaultGhCountLogPath } from "./gh-provenance-shim.js"
+import { defaultGhCountLogPath } from "./provenance-shim.js"
 
 export interface GhJournalSessionRow {
   total: number

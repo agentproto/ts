@@ -1,7 +1,7 @@
 /**
  * McpApp definition for the agentproto review verdict panel — a list +
  * detail view over the daemon's review ledger
- * (`packages/runtime/src/review-ledger.ts`) and its in-flight runs
+ * (`packages/runtime/src/review/ledger.ts`) and its in-flight runs
  * (`review-runner.ts`'s `ReviewRunner.list()`).
  *
  * Uses the AgnoMcpApp contract (a local McpApp-compatible shape, no

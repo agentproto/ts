@@ -49,7 +49,7 @@ import {
   shellQuote,
   type SandboxExec,
 } from "./workspace-remote.js"
-import { commitMessageWithSessionTrailer } from "../pr-provenance.js"
+import { commitMessageWithSessionTrailer } from "../git/provenance.js"
 import {
   ADAPTER_STORE_TIMEOUT_MS,
   archiveAdapterStore,

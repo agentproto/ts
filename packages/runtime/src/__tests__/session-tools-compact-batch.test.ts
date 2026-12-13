@@ -30,7 +30,7 @@ import {
 import { McpProxyRegistry, type ProxyToolDescriptor } from "../mcp/proxy.js"
 import { saveImportedMcps } from "../mcp/imports.js"
 import type { DiscoveredMcp } from "../mcp/discovery.js"
-import type { WorktreeStatusLister, WorktreeStatusView } from "../worktree-status.js"
+import type { WorktreeStatusLister, WorktreeStatusView } from "../git/status.js"
 
 vi.mock("../mcp/discovery.js", () => ({
   discoverMcps: async (): Promise<DiscoveredMcp[]> => [

@@ -21,14 +21,14 @@
  * than silently spawning unisolated.
  */
 
-import { loadConfig } from "./config/config.js"
-import type { SharedCheckoutPolicy, WorktreeIsolationMode } from "./config/config.js"
+import { loadConfig } from "../config/config.js"
+import type { SharedCheckoutPolicy, WorktreeIsolationMode } from "../config/config.js"
 import {
   DEFAULT_SHARED_CHECKOUT_POLICY,
   DEFAULT_WORKTREE_ISOLATION,
   WORKTREE_ISOLATION_ENV,
   WORKTREE_SHARED_CHECKOUT_ENV,
-} from "./config-constants/worktree-isolation.js"
+} from "../config-constants/worktree-isolation.js"
 
 export type { SharedCheckoutPolicy, WorktreeIsolationMode }
 
@@ -43,7 +43,7 @@ export {
   WORKTREE_SHARED_CHECKOUT_ENV,
   DEFAULT_SHARED_CHECKOUT_POLICY,
   DEFAULT_WORKTREE_ISOLATION,
-} from "./config-constants/worktree-isolation.js"
+} from "../config-constants/worktree-isolation.js"
 
 /**
  * The `agent_start.worktree` field. `true` isolates with an auto-minted slug;
