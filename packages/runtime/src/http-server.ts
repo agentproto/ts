@@ -377,7 +377,8 @@ import {
 } from "./context-checkpoint.js"
 import { buildOccurrenceKey } from "./action-hooks/occurrence-key.js"
 import { computeContextPct, layerContextSettings, withContextPolicy } from "./context-continuity.js"
-import { ContinueFreshSpawnError, continueAgentSessionFresh, validateHandoffSpawnEligibility } from "./session-continue-fresh.js"
+import { ContinueFreshSpawnError, validateHandoffSpawnEligibility } from "./session-continue-fresh.js"
+import { HandoffError, performSessionHandoff } from "./session-handoff.js"
 import { SessionMigrateError, migrateSandboxSession, summarizeMigration } from "./session-migrate.js"
 import { resolveTerminalAccess } from "./terminal-access.js"
 import { spawnAgentSession, resolveAccessProfileAuth, cleanAgentLines, type BuildOrchestratorMcp, type SpawnAgentSessionDeps } from "./session-spawn.js"
@@ -7889,10 +7890,10 @@ code { color: #9ad; }
     return true
   }
   // POST /sessions/:id/handoff — checkpoint :id and spawn a NEW session on
-  // another harness/model/access profile that resumes from it (the REST twin
-  // of `session_continue_fresh`). Body `{ to, model?, access?, notes?,
-  // dryRun? }`. `dryRun: true` builds the checkpoint and the resume prompt
-  // only: nothing is persisted, nothing is spawned, :id is left untouched.
+  // another harness/model/access profile (`performSessionHandoff`, the same
+  // path as `session_handoff`). Body `{ to, model?, access?, notes?,
+  // keepSource?, dryRun? }`; :id is stopped once the successor runs, unless
+  // `keepSource`. `dryRun` persists and spawns nothing.
   const handoffMatch = path.match(/^\/sessions\/([^/]+)\/handoff$/)
   if (handoffMatch && req.method === "POST") {
     const id = handoffMatch[1]
@@ -7915,9 +7916,11 @@ code { color: #9ad; }
       json(400, { error: "invalid_notes", message: "notes must be a string" })
       return true
     }
-    if (b.dryRun !== undefined && typeof b.dryRun !== "boolean") {
-      json(400, { error: "invalid_dry_run", message: "dryRun must be a boolean" })
-      return true
+    for (const flag of ["dryRun", "keepSource"] as const) {
+      if (b[flag] !== undefined && typeof b[flag] !== "boolean") {
+        json(400, { error: flag === "dryRun" ? "invalid_dry_run" : "invalid_keep_source", message: `${flag} must be a boolean` })
+        return true
+      }
     }
     const access = b.access as Record<string, unknown> | undefined
     if (
@@ -7935,12 +7938,9 @@ code { color: #9ad; }
     const to = b.to
     const notes = b.notes as string | undefined
     if (b.dryRun === true) {
-      // Dry runs must fail EARLY with the SAME refusal the real handoff would
-      // give (issue 2026-11-21): validate the target harness resolves and the
-      // access the successor would spawn with — explicit `access.profileRef`
-      // or the source's carried wallet — against the profile ↔ adapter ↔
-      // route ↔ model eligibility ladder BEFORE building the checkpoint
-      // preview. Read-only, like the rest of the branch.
+      // Fail early with the refusal the real handoff would give: the target
+      // harness resolves and the successor's access passes the eligibility
+      // ladder. Read-only.
       if (resolveAgentAdapter) {
         const refusal = await validateHandoffSpawnEligibility(
           {
@@ -7989,46 +7989,45 @@ code { color: #9ad; }
       return true
     }
     if (!resolveAgentAdapter) {
-      json(501, {
-        error: "handoff_not_enabled",
-        message: "POST /sessions/:id/handoff needs the host to inject `resolveAgentAdapter`.",
-      })
+      json(501, { error: "handoff_not_enabled", message: "POST /sessions/:id/handoff needs the host to inject `resolveAgentAdapter`." })
       return true
     }
     try {
-      const result = await continueAgentSessionFresh(
+      const result = await performSessionHandoff(
         {
-          registry,
-          resolveAgentAdapter,
-          buildOrchestratorMcp,
-          daemonMcpUrl,
-          ...(provisionWorktree ? { provisionWorktree } : {}),
-          ...(listCatalogModels ? { listCatalogModels } : {}),
-          ...(resolveSandboxProvider ? { resolveSandboxProvider } : {}),
-          ...(webhookNotifier ? { webhookNotifier } : {}),
-          ...(ensureLlmEndpointRunning ? { ensureLlmEndpointRunning } : {}),
-          ...(listAgentAdapters ? { listAgentAdapters } : {}),
+          spawn: {
+            registry, resolveAgentAdapter, buildOrchestratorMcp, daemonMcpUrl,
+            ...(provisionWorktree ? { provisionWorktree } : {}),
+            ...(listCatalogModels ? { listCatalogModels } : {}),
+            ...(resolveSandboxProvider ? { resolveSandboxProvider } : {}),
+            ...(webhookNotifier ? { webhookNotifier } : {}),
+            ...(ensureLlmEndpointRunning ? { ensureLlmEndpointRunning } : {}),
+            ...(listAgentAdapters ? { listAgentAdapters } : {}),
+          },
+          ...(cronScheduler ? { rearmCrons: (from, to) => cronScheduler.rearmSessionTarget(from, to) } : {}),
         },
         withContextPolicy(prev).source,
         {
           harness: to,
+          allowNoChange: true,
+          closeSource: b.keepSource !== true,
           ...(typeof b.model === "string" ? { model: b.model } : {}),
           ...(access ? { access: { profileRef: access.profileRef as string } } : {}),
           ...(notes ? { notes } : {}),
         },
       )
+      const session = registry.get(result.to)
       json(201, {
-        ok: true,
-        continuedFrom: result.continuedFrom,
-        continuedTo: result.descriptor.id,
-        checkpointId: result.checkpoint.checkpointId,
-        path: result.checkpoint.checkpointPath,
-        handoff: result.descriptor.handoff,
-        session: sessionDescriptorForHttp(result.descriptor),
+        ok: true, continuedFrom: result.from, continuedTo: result.to, checkpointId: result.checkpointId,
+        path: result.checkpointPath, handoff: session?.handoff, sourceClosed: result.sourceClosed,
+        ...(result.rearmedCrons ? { rearmedCrons: result.rearmedCrons } : {}),
+        warnings: result.warnings,
+        ...(session ? { session: sessionDescriptorForHttp(session) } : {}),
       })
     } catch (err) {
-      if (err instanceof ContinueFreshSpawnError) {
-        json(spawnFailureStatus(err.code), { error: err.code, message: err.message, ...err.details })
+      if (err instanceof HandoffError) {
+        const spawnCode = typeof err.details?.spawnCode === "string" ? err.details.spawnCode : undefined
+        json(spawnCode ? spawnFailureStatus(spawnCode) : 409, { error: spawnCode ?? err.code, message: err.message, ...(err.details ?? {}) })
         return true
       }
       json(500, { error: "handoff_failed", message: err instanceof Error ? err.message : String(err) })

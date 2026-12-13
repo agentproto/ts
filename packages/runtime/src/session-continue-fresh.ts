@@ -37,6 +37,8 @@ import {
 } from "./session-spawn.js"
 import type { AgentAdapterResolver, AgentAdapterLister } from "./http-adapter-types.js"
 import { APP_AGENT_META_KEY, APP_DATA_DIR_META_KEY, CALLER_SESSION_ID_HEADER, carrySessionPin, type SessionDescriptor, type SessionsRegistry } from "./sessions/contract.js"
+import { carryNativeMcp, type NativeMcpReader } from "./handoff/native-mcp.js"
+import { replayableSpawnFields } from "./handoff/spawn-request.js"
 import { handoverLineage } from "./lineage-handover.js"
 import { carryAgentIdentityMeta } from "./spawning-caller-context.js"
 import { SESSION_TOKEN_HEADER } from "./session-credentials.js"
@@ -46,6 +48,8 @@ export interface ContinueAgentSessionFreshResult {
   descriptor: SessionDescriptor
   checkpoint: ContextCheckpoint
   continuedFrom: string
+  /** Non-fatal notes: native MCP servers carried or left behind. */
+  warnings?: string[]
 }
 
 /** Thrown when the fresh session's spawn is refused; `code` is the
@@ -66,6 +70,8 @@ export interface ContinueAgentSessionFreshOptions {
    *  the refusal is a {@link ContinueFreshSpawnError} with code
    *  `continuation_cap`. Tests / explicit operator overrides only. */
   maxRapidContinuations?: number
+  /** Reader for the source harness's own MCP config (tests). */
+  readNativeMcp?: NativeMcpReader
   /** Optional policy override for the fresh session. */
   contextContinuity?: import("./context-continuity.js").ContextContinuityPolicy
   /** Optional base directory for checkpoint storage (tests). */
@@ -483,7 +489,22 @@ async function continueAgentSessionFreshOnce(
   // gateway's tools, same as `session_restart` (spawning-caller-context.ts).
   const carriedIdentity = bindingOverridden ? undefined : carryAgentIdentityMeta(prev.meta)
 
+  // The source harness's own MCP config does not follow a harness change.
+  const native = adapterChanged
+    ? await carryNativeMcp({
+        fromHarness: prev.harness ?? prev.adapterSlug ?? "claude-code",
+        toHarness: adapter,
+        cwd: prev.cwd,
+        existing: prev.mcpServers,
+        ...(opts.readNativeMcp ? { read: opts.readNativeMcp } : {}),
+      })
+    : { mounts: [], warnings: [] }
+  const carriedMcp = stripOwnCallerStamp(prev.mcpServers, prev.id)
+
   const spawnInput: SpawnAgentSessionInput = {
+    // The source's original spawn request: skills, secrets, model policy,
+    // tool filters, budgets, restart policy, orchestrator.
+    ...replayableSpawnFields(prev),
     adapter,
     harness,
     cwd: prev.cwd,
@@ -496,7 +517,7 @@ async function continueAgentSessionFreshOnce(
     access,
     posture: formatPostureForSpawn(prev),
     contextProfile: prev.contextProfile,
-    mcpServers: stripOwnCallerStamp(prev.mcpServers, prev.id),
+    mcpServers: native.mounts.length > 0 ? [...(carriedMcp ?? []), ...native.mounts] : carriedMcp,
     label: prev.label ? stripContinuedSuffix(prev.label) : undefined,
     title: prev.title ? stripContinuedSuffix(prev.title) : undefined,
     // The continuation takes over the retired row's slug, like a restart.
@@ -630,6 +651,7 @@ async function continueAgentSessionFreshOnce(
     descriptor: fresh,
     checkpoint,
     continuedFrom: prev.id,
+    ...(native.warnings.length > 0 ? { warnings: native.warnings } : {}),
   }
 }
 
