@@ -29,12 +29,12 @@ Packages in the `spec-reference` tier: reference implementations of AIP file for
 | @agentproto/persona | `packages/persona` | AIP-25 | 0.2.3 | @agentproto/persona — AIP-25 PERSONA.md reference implementation. |
 | @agentproto/playbook | `packages/playbook` | AIP-12 | 0.2.3 | @agentproto/playbook — AIP-12 PLAYBOOK.md reference implementation. |
 | @agentproto/policy | `packages/policy` | AIP-38 | 0.3.4 | @agentproto/policy — AIP-38 POLICY.md reference implementation. |
-| @agentproto/routine | `packages/routine` | AIP-41 | 1.0.4 | @agentproto/routine — AIP-41 ROUTINE.md reference implementation. |
+| @agentproto/routine | `packages/routine` | AIP-41 | 1.0.5 | @agentproto/routine — AIP-41 ROUTINE.md reference implementation. |
 | @agentproto/runner | `packages/runner` | AIP-17 | 0.2.3 | @agentproto/runner — AIP-17 RUNNER.md reference implementation. |
 | @agentproto/skill | `packages/skill` | AIP-3 | 0.4.4 | @agentproto/skill — AIP-3 SKILL.md reference implementation. |
 | @agentproto/storage | `packages/storage` | AIP-35 | 0.4.5 | @agentproto/storage — AIP-35 STORAGE.md reference implementation. |
 | @agentproto/tool | `packages/tool` | AIP-14 | 0.9.1 | agentproto/tool-runtime — reference implementation of AIP-14 TOOL.md `defineTool` contract. |
 | @agentproto/wallet | `packages/wallet` | AIP-49 | 0.5.0 | @agentproto/wallet — AIP-49 principal-owned multi-asset wallet primitive. |
 | @agentproto/work | `packages/work` | AIP-20 | 0.3.4 | @agentproto/work — AIP-20 WORK.md reference implementation. |
-| @agentproto/workflow | `packages/workflow` | AIP-15 | 0.8.3 | @agentproto/workflow — AIP-15 WORKFLOW.md reference implementation. |
+| @agentproto/workflow | `packages/workflow` | AIP-15 | 0.8.4 | @agentproto/workflow — AIP-15 WORKFLOW.md reference implementation. |
 | @agentproto/workspace | `packages/workspace` | AIP-34 | 2.0.5 | @agentproto/workspace — AIP-34 WORKSPACE.md reference implementation. |
