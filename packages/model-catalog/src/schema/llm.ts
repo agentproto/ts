@@ -1,6 +1,18 @@
 import { z } from "zod"
 import { baseEntryShape } from "./base.js"
 
+export const LlmBatchFacetSchema = z.object({
+  supported: z.boolean(),
+  multiplier: z.number().positive().optional(),
+  windowMs: z.number().int().positive().optional(),
+  maxRequests: z.number().int().positive().optional(),
+  maxInlineRequests: z.number().int().positive().optional(),
+  maxBytes: z.number().int().positive().optional(),
+  cancellation: z.enum(["supported", "unsupported", "conditional"]),
+  webhook: z.boolean(),
+})
+export type LlmBatchFacet = Readonly<z.infer<typeof LlmBatchFacetSchema>>
+
 /**
  * LLM pricing — token-based. Mirrors the historical `LLMPricing` shape in
  * `packages/core/src/config/llm-pricing.ts` so the existing
@@ -37,5 +49,6 @@ export const LLMEntrySchema = z.object({
   kind: z.literal("llm"),
   pricing: LlmPricingSchema,
   contextWindow: z.number().int().positive().optional(),
+  batch: LlmBatchFacetSchema.optional(),
 })
 export type LLMEntry = z.infer<typeof LLMEntrySchema>

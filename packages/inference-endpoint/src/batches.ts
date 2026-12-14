@@ -16,7 +16,6 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
@@ -42,6 +41,7 @@ import {
   type BatchDriver,
   type BatchHandle,
   type BatchOutcome,
+  type BatchRegistry,
   type BatchRequest,
   type BatchResultError,
   type LocalQueueDriver,
@@ -98,11 +98,8 @@ function defaultLoopbackPort(): number {
 }
 
 // ── Durable proxy-level batch record ────────────────────────────────────────
-// A composite record over one or more @agentproto/batch sub-batches, stored
-// as its own small JSON file under `<stateDir>/proxy-batches/<id>.json` — a
-// distinct namespace from `@agentproto/batch`'s own `<stateDir>/batches/<id>/`
-// layout (used below for the local-queue driver's per-item store), so the two
-// never collide even though they share a state root.
+// A composite record over one or more sub-batches. The registry owns
+// persistence while the proxy owns the Anthropic wire representation.
 
 const proxySubBatchSchema = z.object({
   provider: z.enum(['anthropic', 'openrouter', 'local-queue']),
@@ -146,59 +143,17 @@ function newProxyBatchId(): string {
   return `msgbatch_${ulid()}`;
 }
 
-class ProxyBatchFileStore {
-  constructor(private readonly dir: string) {}
-
-  private file(id: string): string {
-    return path.join(this.dir, `${id}.json`);
-  }
-
-  async save(record: ProxyBatchRecord): Promise<void> {
-    await mkdir(this.dir, { recursive: true });
-    const target = this.file(record.id);
-    const tmp = `${target}.tmp-${randomBytes(8).toString('hex')}`;
-    await writeFile(tmp, JSON.stringify(record, null, 2), 'utf8');
-    await rename(tmp, target);
-  }
-
-  async remove(id: string): Promise<void> {
-    await rm(this.file(id), { force: true });
-  }
-
-  /** Loads a record, pruning (and returning `undefined` for) one older than 29 days. */
-  async load(id: string): Promise<ProxyBatchRecord | undefined> {
-    const raw = await readFile(this.file(id), 'utf8').catch(() => undefined);
-    if (raw === undefined) return undefined;
-    const record = proxyBatchRecordSchema.parse(JSON.parse(raw));
-    if (Date.now() - Date.parse(record.createdAt) > PRUNE_AFTER_MS) {
-      await this.remove(id);
-      return undefined;
-    }
-    return record;
-  }
-
-  async list(): Promise<ProxyBatchRecord[]> {
-    const entries = await readdir(this.dir).catch((): string[] => []);
-    const records: ProxyBatchRecord[] = [];
-    for (const entry of entries) {
-      if (!entry.endsWith('.json') || entry.includes('.tmp-')) continue;
-      const record = await this.load(entry.slice(0, -'.json'.length));
-      if (record) records.push(record);
-    }
-    return records;
-  }
+let _store: BatchStore | undefined;
+function batchStore(): BatchStore {
+  return _store ??= new BatchStore({ stateDir: stateDir() });
 }
 
-let _proxyStore: ProxyBatchFileStore | undefined;
-function proxyStore(): ProxyBatchFileStore {
-  if (!_proxyStore) _proxyStore = new ProxyBatchFileStore(path.join(stateDir(), 'proxy-batches'));
-  return _proxyStore;
-}
-
-let _localQueueStore: BatchStore | undefined;
-function localQueueStore(): BatchStore {
-  if (!_localQueueStore) _localQueueStore = new BatchStore({ stateDir: stateDir() });
-  return _localQueueStore;
+let _registry: BatchRegistry<ProxyBatchRecord> | undefined;
+function batchRegistry(): BatchRegistry<ProxyBatchRecord> {
+  return _registry ??= batchStore().registry(proxyBatchRecordSchema, {
+    legacyDir: path.join(stateDir(), 'proxy-batches'),
+    retentionMs: PRUNE_AFTER_MS,
+  });
 }
 
 // ── Test seam ────────────────────────────────────────────────────────────
@@ -219,8 +174,8 @@ export function configureBatchDrivers(factories: BatchDriverFactories): void {
 /** Resets driver overrides and cached store handles — call between tests. */
 export function resetBatchState(): void {
   driverOverrides = {};
-  _proxyStore = undefined;
-  _localQueueStore = undefined;
+  _registry = undefined;
+  _store = undefined;
 }
 
 // ── Loopback transport for local-queue emulation ────────────────────────────
@@ -285,7 +240,7 @@ function defaultLocalQueueDriver(opts: { store: BatchStore; concurrency: number 
 
 function localQueueDriverInstance(port: number): LocalQueueDriver {
   const factory = driverOverrides.localQueue ?? ((o: { store: BatchStore; concurrency: number }) => defaultLocalQueueDriver(o, port));
-  return factory({ store: localQueueStore(), concurrency: batchConcurrency() });
+  return factory({ store: batchStore(), concurrency: batchConcurrency() });
 }
 
 /** Thrown when a resolved credential can't be used for batch operations — mapped to a 401. */
@@ -347,7 +302,7 @@ async function getStatusAndPersist(record: ProxyBatchRecord, port: number): Prom
   const status = await computeAggregateStatus(record, port);
   if (status.endedAt && !record.endedAt) {
     record.endedAt = status.endedAt;
-    await proxyStore().save(record);
+    await batchRegistry().save(record);
   }
   return status;
 }
@@ -641,6 +596,7 @@ async function handleCreate(req: IncomingMessage, res: ServerResponse, ctx: Batc
       subBatches.push({ provider: 'openrouter', handle, customIds: requests.map((r) => r.customId), cancelError: null });
     } else {
       const handle: BatchHandle = {
+        version: 1,
         id: newBatchId(),
         driver: 'local-queue',
         provider: { batchIds: [] },
@@ -648,11 +604,7 @@ async function handleCreate(req: IncomingMessage, res: ServerResponse, ctx: Batc
         requestCount: requests.length,
         models: Array.from(new Set(requests.map((r) => r.body.model))),
       };
-      await localQueueStore().create(handle, requests);
-      const driver = localQueueDriverInstance(port);
-      void driver.resume(handle).catch((err: unknown) => {
-        console.error(`[Proxy][batches] local-queue batch "${handle.id}" failed`, err);
-      });
+      await batchStore().create(handle, requests);
       subBatches.push({ provider: 'local-queue', handle, customIds: requests.map((r) => r.customId), cancelError: null });
     }
   }
@@ -667,7 +619,8 @@ async function handleCreate(req: IncomingMessage, res: ServerResponse, ctx: Batc
     subBatches,
     cachedResults: null,
   };
-  await proxyStore().save(record);
+  await batchRegistry().save(record);
+  resumeLocalQueueSubBatches(record, port);
   const status = await getStatusAndPersist(record, port);
   respondJson(res, 200, toBatchObject(record, status));
 }
@@ -675,7 +628,7 @@ async function handleCreate(req: IncomingMessage, res: ServerResponse, ctx: Batc
 // ── Retrieve / list ──────────────────────────────────────────────────────
 
 async function handleRetrieve(res: ServerResponse, id: string, port: number): Promise<void> {
-  const record = await proxyStore().load(id);
+  const record = await batchRegistry().load(id);
   if (!record) {
     respondJson(res, 404, notFoundBatch(id));
     return;
@@ -685,7 +638,7 @@ async function handleRetrieve(res: ServerResponse, id: string, port: number): Pr
 }
 
 async function handleList(res: ServerResponse, parsedUrl: URL, port: number): Promise<void> {
-  const records = await proxyStore().list();
+  const records = await batchRegistry().list();
   records.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   const limitParam = parsedUrl.searchParams.get('limit');
@@ -709,7 +662,7 @@ async function handleList(res: ServerResponse, parsedUrl: URL, port: number): Pr
 // ── Results ──────────────────────────────────────────────────────────────
 
 async function handleResults(res: ServerResponse, id: string, port: number): Promise<void> {
-  const record = await proxyStore().load(id);
+  const record = await batchRegistry().load(id);
   if (!record) {
     respondJson(res, 404, notFoundBatch(id));
     return;
@@ -738,7 +691,7 @@ async function handleResults(res: ServerResponse, id: string, port: number): Pro
       }
     }
     record.cachedResults = lines;
-    await proxyStore().save(record);
+    await batchRegistry().save(record);
   }
 
   res.writeHead(200, { 'Content-Type': 'application/x-jsonl; charset=utf-8' });
@@ -751,7 +704,7 @@ async function handleResults(res: ServerResponse, id: string, port: number): Pro
 // ── Cancel / delete ──────────────────────────────────────────────────────
 
 async function handleCancel(res: ServerResponse, id: string, port: number): Promise<void> {
-  const record = await proxyStore().load(id);
+  const record = await batchRegistry().load(id);
   if (!record) {
     respondJson(res, 404, notFoundBatch(id));
     return;
@@ -767,7 +720,7 @@ async function handleCancel(res: ServerResponse, id: string, port: number): Prom
       sub.cancelError = err.message;
     }
   }
-  await proxyStore().save(record);
+  await batchRegistry().save(record);
 
   const status = await getStatusAndPersist(record, port);
   const forced: AggregateStatus = status.state === 'ended' ? status : { ...status, state: 'canceling' };
@@ -786,7 +739,7 @@ async function bestEffortDeleteAnthropicBatch(sub: ProxySubBatch): Promise<void>
 }
 
 async function handleDeleteBatch(res: ServerResponse, id: string, port: number): Promise<void> {
-  const record = await proxyStore().load(id);
+  const record = await batchRegistry().load(id);
   if (!record) {
     respondJson(res, 404, notFoundBatch(id));
     return;
@@ -799,7 +752,7 @@ async function handleDeleteBatch(res: ServerResponse, id: string, port: number):
   for (const sub of record.subBatches) {
     if (sub.provider === 'anthropic') await bestEffortDeleteAnthropicBatch(sub);
   }
-  await proxyStore().remove(id);
+  await batchRegistry().remove(id);
   respondJson(res, 200, { id, type: 'message_batch_deleted' });
 }
 
@@ -812,14 +765,17 @@ async function handleDeleteBatch(res: ServerResponse, id: string, port: number):
  */
 export async function resumeIncompleteLocalQueueBatches(): Promise<void> {
   const port = defaultLoopbackPort();
-  const records = await proxyStore().list();
-  for (const record of records) {
-    for (const sub of record.subBatches) {
-      if (sub.provider !== 'local-queue') continue;
-      const driver = localQueueDriverInstance(port);
-      void driver.resume(sub.handle).catch((err: unknown) => {
-        console.error(`[Proxy][batches] failed to resume local-queue batch "${sub.handle.id}" on boot`, err);
-      });
-    }
+  const records = await batchRegistry().list();
+  for (const record of records) resumeLocalQueueSubBatches(record, port);
+}
+
+function resumeLocalQueueSubBatches(record: ProxyBatchRecord, port: number): void {
+  if (record.endedAt !== null) return;
+  for (const sub of record.subBatches) {
+    if (sub.provider !== 'local-queue') continue;
+    const driver = localQueueDriverInstance(port);
+    void driver.resume(sub.handle).catch((err: unknown) => {
+      console.error(`[Proxy][batches] failed to resume local-queue batch "${sub.handle.id}"`, err);
+    });
   }
 }

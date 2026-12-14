@@ -1,7 +1,8 @@
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { z } from "zod"
 import { BatchStore } from "../store.js"
 import type { BatchHandle, BatchRequest, BatchResult } from "../types.js"
 
@@ -89,5 +90,23 @@ describe("BatchStore", () => {
 
   it("list is empty when nothing was ever created", async () => {
     expect(await store.list()).toEqual([])
+  })
+
+  it("lists registry jobs once, prunes expired records, and retains separately stored items", async () => {
+    const legacyDir = join(dir, "legacy")
+    const schema = z.object({ id: z.string(), createdAt: z.string(), label: z.string() })
+    const registry = store.registry(schema, { legacyDir, retentionMs: 60_000 })
+    const job = { id: "job", createdAt: new Date().toISOString(), label: "old" }
+    const expired = { ...job, id: "expired", createdAt: new Date(Date.now() - 120_000).toISOString() }
+    await mkdir(legacyDir)
+    await writeFile(join(legacyDir, "job.json"), JSON.stringify(job))
+    await writeFile(join(legacyDir, "expired.json"), JSON.stringify(expired))
+    await store.create(handle, requests)
+
+    expect(await registry.list()).toEqual([job])
+    await registry.save({ ...job, label: "updated" })
+    expect(await registry.list()).toEqual([{ ...job, label: "updated" }])
+    expect(await store.list()).toEqual([handle])
+    await expect(rm(join(legacyDir, "expired.json"))).rejects.toMatchObject({ code: "ENOENT" })
   })
 })

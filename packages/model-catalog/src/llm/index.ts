@@ -18,11 +18,14 @@ export {
   listUnpricedKnownLlmIds,
   getModelProvider,
   resolveModelRoute,
+  resolveBatchFacet,
+  resolveBatchPricing,
   calculateLLMCreditCost,
   getCacheStats,
   selectPricingTier,
   effectivePricing,
 } from "./catalog.js"
+export { getProviderBatchFacet } from "./batch.js"
 export type {
   LLMPricing,
   LLMPricingTier,

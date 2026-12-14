@@ -20,6 +20,9 @@ export * from "./schema/index.js"
 // At the top level we prefer the cross-kind `resolveAlias` from the registry.
 export {
   LLM_PRICING_CATALOG,
+  getProviderBatchFacet,
+  resolveBatchFacet,
+  resolveBatchPricing,
   MODEL_ALIASES,
   DEFAULT_PRICING,
   DEFAULT_ANTHROPIC_MODEL,

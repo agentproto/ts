@@ -18,6 +18,8 @@ import { z } from "zod"
 import { newBatchId } from "../id.js"
 import {
   anthropicMessageSchema,
+  batchSubmitOptionsSchema,
+  normalizeBatchStatus,
   validateBatchRequests,
   BatchUnsupportedError,
   type BatchCounts,
@@ -163,12 +165,24 @@ export function openrouterBatchDriver(opts: OpenrouterBatchDriverOptions): Batch
 
   return {
     id: "openrouter",
+    capabilities: {
+      native: true,
+      windowMs: 24 * 60 * 60 * 1000,
+      modelPerBatch: true,
+      cancellation: "unsupported",
+      list: false,
+      webhook: true,
+      structuredOutput: false,
+      retentionMs: 30 * 24 * 60 * 60 * 1000,
+      acceptedEndpoints: ["/v1/messages"],
+    },
 
     async submit(
       requests: readonly BatchRequest[],
-      _submitOpts?: BatchSubmitOptions,
+      submitOpts?: BatchSubmitOptions,
     ): Promise<BatchHandle> {
       validateBatchRequests(requests)
+      const { webhookUrl } = batchSubmitOptionsSchema.parse(submitOpts ?? {})
       const grouped = groupByModel(requests)
       const groups: OpenrouterGroup[] = []
 
@@ -183,6 +197,7 @@ export function openrouterBatchDriver(opts: OpenrouterBatchDriverOptions): Batch
               custom_id: request.customId,
               body: request.body,
             })),
+            ...(webhookUrl === undefined ? {} : { callback_url: webhookUrl }),
           }),
         })
         if (!res.ok) {
@@ -199,6 +214,7 @@ export function openrouterBatchDriver(opts: OpenrouterBatchDriverOptions): Batch
       }
 
       const handle: BatchHandle = {
+        version: 1,
         id: newBatchId(),
         driver: "openrouter",
         provider: { batchIds: groups.map(g => g.batchId) },
@@ -232,11 +248,11 @@ export function openrouterBatchDriver(opts: OpenrouterBatchDriverOptions): Batch
         counts.processing = Math.max(0, handle.requestCount - accounted)
       }
 
-      return {
+      return normalizeBatchStatus({
         state,
         counts,
         providerStatus: batches.map(b => b.status).join(","),
-      }
+      })
     },
 
     async *results(handle: BatchHandle): AsyncIterable<BatchResult> {

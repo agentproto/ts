@@ -46,9 +46,11 @@
  */
 
 import type { LLMPricing } from "../llm/catalog.js"
+import type { LlmBatchFacet } from "../schema/llm.js"
 import {
   resolvePricing,
   resolveAlias,
+  resolveBatchFacet,
   DEFAULT_PRICING,
 } from "../llm/catalog.js"
 import { OPENROUTER_ROUTES } from "../llm/openrouter-routes.generated.js"
@@ -434,6 +436,7 @@ export interface ModelRouteMeta<TPricing = unknown> {
   availability: ModelRouteAvailability
   limits: ModelRouteLimits
   pricing: TPricing
+  batch?: LlmBatchFacet
 }
 
 /** Fully resolved model route: product identity + route metadata. */
@@ -743,6 +746,9 @@ function buildLlmRoute(
   transport: ModelRouteTransport,
   opts?: { availability?: ModelRouteAvailability; limits?: ModelRouteLimits }
 ): ResolvedLlmModelRoute {
+  const batch = pricing.batch ?? (ref.route === pricing.provider && ref.route === ref.vendor
+    ? resolveBatchFacet(ref.product)
+    : undefined)
   return {
     ref,
     vendor: ref.vendor,
@@ -753,6 +759,7 @@ function buildLlmRoute(
     availability: opts?.availability ?? "available",
     limits: opts?.limits ?? {},
     pricing,
+    ...(batch === undefined ? {} : { batch }),
   }
 }
 

@@ -57,6 +57,22 @@ promptTokens)` flattens a row to the rates for a given prompt length, and the
 cost calculators bill the whole request at the tier its prompt falls in
 (cache-read and cache-write input count toward that length).
 
+### Native batch pricing
+
+`getProviderBatchFacet(provider)` reports native batch API capabilities.
+`resolveBatchFacet(modelId)` reports the capabilities for an exact catalog
+model or alias. An absent facet means the catalog has no confirmed
+capabilities for that route. A facet with `supported: false` marks a
+provider or route known to lack native batch.
+
+Use `calculateLLMCost(modelId, usage, { billing: "batch" })` for native batch
+usage. The catalog uses an explicit batch price when available and otherwise
+derives an estimate from the provider multiplier and catalog rates.
+Use an exact catalog ID or alias. Dated snapshots absent from the catalog
+require an explicit alias or price before they can be priced in batch mode.
+The price book accepts `billing: "batch"` on an LLM usage event. Use standard
+pricing for local queue usage.
+
 ## License
 
 MIT

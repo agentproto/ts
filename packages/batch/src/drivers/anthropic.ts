@@ -16,6 +16,9 @@ import { newBatchId } from "../id.js"
 import {
   anthropicMessageSchema,
   batchOutcomeSchema,
+  batchSubmitOptionsSchema,
+  BatchUnsupportedError,
+  normalizeBatchStatus,
   validateBatchRequests,
   type BatchDriver,
   type BatchHandle,
@@ -25,6 +28,7 @@ import {
 } from "../types.js"
 
 const MAX_REQUESTS_PER_BATCH = 100_000
+const DAY_MS = 24 * 60 * 60 * 1000
 
 const anthropicBatchObjectSchema = z
   .object({
@@ -40,6 +44,7 @@ const anthropicBatchObjectSchema = z
       })
       .loose(),
     results_url: z.string().nullable().optional(),
+    expires_at: z.string().optional(),
   })
   .loose()
 
@@ -90,12 +95,28 @@ export function anthropicBatchDriver(opts: AnthropicBatchDriverOptions): BatchDr
 
   return {
     id: "anthropic",
+    capabilities: {
+      native: true,
+      discountMultiplier: 0.5,
+      windowMs: DAY_MS,
+      maxRequests: MAX_REQUESTS_PER_BATCH,
+      maxBytes: 256_000_000,
+      modelPerBatch: false,
+      cancellation: "supported",
+      list: false,
+      webhook: false,
+      structuredOutput: true,
+      retentionMs: 29 * DAY_MS,
+      acceptedEndpoints: ["/v1/messages"],
+    },
 
     async submit(
       requests: readonly BatchRequest[],
-      _submitOpts?: BatchSubmitOptions,
+      submitOpts?: BatchSubmitOptions,
     ): Promise<BatchHandle> {
       validateBatchRequests(requests)
+      const { webhookUrl } = batchSubmitOptionsSchema.parse(submitOpts ?? {})
+      if (webhookUrl !== undefined) throw new BatchUnsupportedError("webhook", "anthropic")
       if (requests.length > MAX_REQUESTS_PER_BATCH) {
         throw new Error(
           `anthropic batch: ${requests.length} requests exceeds the ${MAX_REQUESTS_PER_BATCH} limit`,
@@ -118,10 +139,12 @@ export function anthropicBatchDriver(opts: AnthropicBatchDriverOptions): BatchDr
       const batch = anthropicBatchObjectSchema.parse(await res.json())
 
       return {
+        version: 1,
         id: newBatchId(),
         driver: "anthropic",
         provider: { batchIds: [batch.id] },
         createdAt: new Date().toISOString(),
+        ...(batch.expires_at === undefined ? {} : { expiresAt: batch.expires_at }),
         requestCount: requests.length,
         models: Array.from(new Set(requests.map(request => request.body.model))),
       }
@@ -129,7 +152,7 @@ export function anthropicBatchDriver(opts: AnthropicBatchDriverOptions): BatchDr
 
     async status(handle: BatchHandle) {
       const batch = await fetchBatch(requireProviderId(handle))
-      return {
+      return normalizeBatchStatus({
         state: batch.processing_status,
         counts: {
           processing: batch.request_counts.processing,
@@ -139,7 +162,7 @@ export function anthropicBatchDriver(opts: AnthropicBatchDriverOptions): BatchDr
           expired: batch.request_counts.expired,
         },
         providerStatus: batch.processing_status,
-      }
+      })
     },
 
     async *results(handle: BatchHandle): AsyncIterable<BatchResult> {

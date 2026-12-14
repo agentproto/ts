@@ -26,7 +26,7 @@
  * provider cost quoted too low is a silent loss.
  */
 import { calculateCost, CostUsageKindMismatchError, type CostUsage } from "../cost/index.js"
-import { resolvePricing } from "../llm/index.js"
+import { resolveBatchPricing, resolvePricing } from "../llm/index.js"
 import { getModel } from "../registry/index.js"
 
 /** What the book reads from an event. A pricer's own event type has all of these. */
@@ -34,6 +34,8 @@ export interface PriceBookEvent {
   kind: string
   /** Catalog model id or alias. */
   model?: string
+  /** Delivery mode used to bill an LLM event. */
+  billing?: "standard" | "batch"
   /** For an audio model: `characters` or `seconds` picks the quantity `units` counts (default: the model's own billing unit). */
   op?: string
   /** Image: outputs. Video: clips. Audio: characters or seconds (see `op`). Default 1. */
@@ -131,6 +133,9 @@ export function createModelCatalogPriceBook(opts: ModelCatalogPriceBookOptions =
       if (!modelId) return null
       const detail = event.detail === undefined ? undefined : usageOfDetail(event.detail)
       if (event.detail !== undefined && !detail) return null
+      if (event.billing === "batch" && (detail?.kind !== "llm" || !resolveBatchPricing(modelId))) {
+        return null
+      }
       if (detail?.kind === "llm") {
         // An LLM is priced by its own table (a route-style id can have a row the registry does not list): no row means no price, unless the host accepts the catalog's default rate.
         if (!resolvePricing(modelId) && opts.unpricedLlm !== "default-rate") return null
@@ -162,7 +167,7 @@ export function createModelCatalogPriceBook(opts: ModelCatalogPriceBookOptions =
       }
       let r
       try {
-        r = calculateCost(modelId, usage)
+        r = calculateCost(modelId, usage, { billing: event.billing })
       } catch (e) {
         // A usage of the wrong kind for the model is not a price.
         if (e instanceof CostUsageKindMismatchError) return null

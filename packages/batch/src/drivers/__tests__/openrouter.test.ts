@@ -52,6 +52,16 @@ describe("openrouterBatchDriver.submit", () => {
     )
     expect(calls).toHaveLength(0)
   })
+
+  it("forwards the generic webhook URL to each provider sub-batch", async () => {
+    const { fetch, calls } = fakeFetch(() => ({ body: { id: "batch-created", status: "validating" } }))
+    const driver = openrouterBatchDriver({ apiKey: "or-key", fetch })
+    const webhookUrl = "https://example.com/batches"
+    const handle = await driver.submit([req("a", "m1"), req("b", "m2")], { webhookUrl })
+    expect(driver.capabilities?.webhook).toBe(true)
+    expect(handle.version).toBe(1)
+    expect(calls.map(call => JSON.parse(String(call.init?.body)).callback_url)).toEqual([webhookUrl, webhookUrl])
+  })
 })
 
 describe("openrouterBatchDriver.status", () => {

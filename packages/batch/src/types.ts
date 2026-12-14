@@ -111,6 +111,7 @@ export type BatchRequest = z.infer<typeof batchRequestSchema>
 export const batchSubmitOptionsSchema = z.object({
   label: z.string().optional(),
   metadata: z.record(z.string(), z.string()).optional(),
+  webhookUrl: z.url({ protocol: /^https?$/ }).optional(),
 })
 
 export type BatchSubmitOptions = z.infer<typeof batchSubmitOptionsSchema>
@@ -119,15 +120,65 @@ export type BatchSubmitOptions = z.infer<typeof batchSubmitOptionsSchema>
  *  see `newBatchId`), stable across process restarts; `provider.batchIds` are
  *  whatever the underlying API assigned (one driver may fan out to several). */
 export const batchHandleSchema = z.object({
+  version: z.literal(1).optional(),
   id: z.string(),
   driver: z.string(),
   provider: z.object({ batchIds: z.array(z.string()) }),
   createdAt: z.string(),
+  expiresAt: z.string().optional(),
   requestCount: z.number().int().nonnegative(),
   models: z.array(z.string()),
 })
 
 export type BatchHandle = z.infer<typeof batchHandleSchema>
+
+export const batchReferenceSchema = z.object({
+  version: z.literal(1),
+  id: z.string(),
+  provider: z.string(),
+})
+
+/** Portable identity for a handle kept in the registry. */
+export type BatchReference = z.infer<typeof batchReferenceSchema>
+
+export function toBatchReference(handle: BatchHandle): BatchReference {
+  return { version: handle.version ?? 1, id: handle.id, provider: handle.driver }
+}
+
+export interface BatchCapabilities {
+  readonly native: boolean
+  /** Price relative to synchronous delivery. Omit for model-dependent rates. */
+  readonly discountMultiplier?: number
+  /** Typical or configured completion window. Omit when there is no provider window. */
+  readonly windowMs?: number
+  readonly maxRequests?: number
+  readonly maxBytes?: number
+  readonly modelPerBatch: boolean
+  readonly cancellation: "supported" | "unsupported" | "conditional"
+  readonly list: boolean
+  readonly webhook: boolean
+  readonly structuredOutput: boolean
+  readonly retentionMs?: number
+  readonly acceptedEndpoints?: readonly string[]
+}
+
+export type CompletionSink =
+  | { kind: "inbox"; sessionId: string }
+  | { kind: "workflow"; runId: string; stepId: string }
+  | { kind: "task"; taskId: string }
+  | { kind: "webhook"; url: string }
+  | { kind: "agent"; prompt: string }
+
+export interface BatchJob {
+  id: string
+  handle: BatchHandle
+  driverId: string
+  requestCount: number
+  estimatedCostUsd?: number
+  onComplete: CompletionSink
+  createdAt: string
+  expiresAt?: string
+}
 
 export const batchStateSchema = z.enum(["queued", "in_progress", "canceling", "ended", "failed"])
 
@@ -143,13 +194,57 @@ export const batchCountsSchema = z.object({
 
 export type BatchCounts = z.infer<typeof batchCountsSchema>
 
+export const normalizedBatchStateSchema = z.enum(["pending", "completed", "failed"])
+export type NormalizedBatchState = z.infer<typeof normalizedBatchStateSchema>
+
+const countSchema = z.number().int().nonnegative()
+export const batchRequestCountsSchema = z.object({
+  total: countSchema,
+  pending: countSchema,
+  completed: countSchema,
+  failed: countSchema,
+  canceled: countSchema,
+  expired: countSchema,
+})
+export type BatchRequestCounts = z.infer<typeof batchRequestCountsSchema>
+
 export const batchStatusSchema = z.object({
+  /** @deprecated Read status for the normalized lifecycle. */
   state: batchStateSchema,
+  /** @deprecated Read requestCounts for the normalized lifecycle. */
   counts: batchCountsSchema,
+  status: normalizedBatchStateSchema.optional(),
+  requestCounts: batchRequestCountsSchema.optional(),
   providerStatus: z.string().optional(),
 })
 
 export type BatchStatus = z.infer<typeof batchStatusSchema>
+
+/** Also accepts statuses from drivers written before the normalized fields. */
+export function normalizeBatchStatus(
+  batch: BatchStatus,
+): BatchStatus & { status: NormalizedBatchState; requestCounts: BatchRequestCounts } {
+  const { state, counts } = batch
+  const states: Record<BatchState, NormalizedBatchState> = {
+    queued: "pending",
+    in_progress: "pending",
+    canceling: "pending",
+    ended: "completed",
+    failed: "failed",
+  }
+  return {
+    ...batch,
+    status: batch.status ?? states[state],
+    requestCounts: batch.requestCounts ?? {
+      total: counts.processing + counts.succeeded + counts.errored + counts.canceled + counts.expired,
+      pending: counts.processing,
+      completed: counts.succeeded,
+      failed: counts.errored,
+      canceled: counts.canceled,
+      expired: counts.expired,
+    },
+  }
+}
 
 export const batchOutcomeSchema = z.enum(["succeeded", "errored", "canceled", "expired"])
 
@@ -162,16 +257,37 @@ export const batchResultSchema = z.object({
   outcome: batchOutcomeSchema,
   message: anthropicMessageSchema.optional(),
   error: batchResultErrorSchema.optional(),
+  output: z.unknown().optional(),
+  outputError: batchResultErrorSchema.optional(),
 })
 
 export type BatchResult = z.infer<typeof batchResultSchema>
 
+/** Parse a successful item's response with the output schema shared by its batch. */
+export function parseBatchOutput(result: BatchResult, schema: z.ZodType): BatchResult {
+  if (result.outcome !== "succeeded") return result
+  const { output: _output, outputError: _outputError, ...raw } = result
+  try {
+    const text = result.message?.content
+      .filter(block => block.type === "text")
+      .map(block => block.text ?? "")
+      .join("")
+    const output = schema.parse(JSON.parse(text ?? ""))
+    return { ...raw, output }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return { ...raw, outputError: { type: "invalid_structured_output", message } }
+  }
+}
+
 export interface BatchDriver {
   readonly id: string
+  readonly capabilities?: BatchCapabilities
   submit(requests: readonly BatchRequest[], opts?: BatchSubmitOptions): Promise<BatchHandle>
   status(handle: BatchHandle): Promise<BatchStatus>
   results(handle: BatchHandle): AsyncIterable<BatchResult>
   cancel(handle: BatchHandle): Promise<void>
+  list?(): Promise<BatchHandle[]>
 }
 
 /** Thrown by `cancel()` when a driver's provider doesn't document/support it
