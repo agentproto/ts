@@ -144,3 +144,71 @@ honoured only when the token's verified `telegramUserId` is listed in
 digits only, applied on restart). The list is empty by default, which keeps
 approval links off. The decision record (`decision.telegramUserId`) and the
 `approval:decided` event name the Telegram user who decided.
+
+## Deciding by delegation
+
+An agent may decide an approval whose request names `approver: "agent"` or
+`"any"` (set by the tool-mode line, see `docs/cli/verbs/tool-modes.md`). This
+changes the AIP-7 rule "Agents never decide": an agent decides only what is
+declared approvable by an agent, under its own identity, by a delegation the
+operator wrote. A request with `approver: "human"`, or a record with no
+`approver`, stays a human decision; the unsigned delegated answer of an
+orchestrator on a harness permission is unchanged.
+
+**The delegation is an AIP-38 grant**, read by the same grant evaluation as the
+session grants (`permissions/permissions.ts`), from the daemon config key
+`approvals.grants` (owner-only, `writable: false`, accepts only the `approval:decide` action):
+
+```json
+{
+  "principal": "operator://accountant",
+  "actions": [{ "action": "approval:decide", "scope": "app:crm/*" }],
+  "ttl_seconds": 28800,
+  "granted_at": "2026-12-14T08:00:00Z"
+}
+```
+
+- The principal is `operator://<operator>`, the AIP-9 operator the calling
+  session was launched with (`SessionDescriptor.operator`). The default AIP-38
+  principal `session-label://<operator label>` does not count for this action:
+  an operator label can be set by the tool `agent_set_operator_label`, while
+  `SessionDescriptor.operator` is fixed at launch and no tool the model can call
+  changes it (`session-spawn.ts` records it; only a restart copies it).
+- The scope is a target id or a bounded prefix (`app:crm/send`, `app:crm/*`),
+  matched against the request's `target` (else `targetOfKind(kind)`).
+- Caveat: the caller is identified by the session claim of the connection; on a plain loopback socket that claim is not verified unless `defaults.identity.sessionTokens` is `enforce`, the same local-trust boundary every session-scoped tool has.
+- Only an identity the daemon attests holds the delegation: the `operator` of a
+  session the daemon spawned. The shared, unverified `claude-desktop` identity,
+  an `external` row (a `cc:<id>` the caller only declares, or one a bridge
+  attests but that has no `operator`) and an unknown session carry no operator,
+  so they get `not_delegated`. So does a grant whose principal is a class or a
+  wildcard (`*`, `operator://*`, `group://...`, `role://...`).
+- `ttl_seconds` and `granted_at` are required. A grant with no expiration, a
+  scope of `*` alone (or `app:*`, or no scope), a principal of `*`, or an action
+  pattern other than `approval:decide` itself is not a delegation: the request
+  gets `not_delegated`. A matching deny, a revoked grant and an expired grant
+  are honoured.
+
+Who writes the grant: the operator, by editing `~/.agentproto/config.json`
+(`config_set` refuses the key: `writable: false`, and a session caller is also
+refused as operator-only, `config/config-tools.ts` `OPERATOR_ONLY_KEYS`); no
+other tool the model can call writes it. Issuing such a grant through an AIP-82 mandate (human
+approved text, expiry, caps, revocation, usage register) is not implemented yet.
+
+`approval_decide_delegated` is turned on per connection with `?profile=delegate`
+on `/mcp` (or `defaults.mcp.profile`, composable: `core,delegate`); the default
+and `full` surfaces never register it. It calls `decideByDelegate(id, caller, verdict,
+reason?)` and nothing else; it exists only on a connection that asks for the
+`delegate` profile. Refusals: `not_pending`, `human_only`, `not_delegated`. An
+approve is signed `agent:<operator slug>-<hash>` (`signerKind: "agent"`, method
+`agent_confirm`: the signature schema only allows lowercase letters, digits and
+hyphens, so the slug is the readable part of the operator ref plus a short hash
+of the whole ref, and two operators never share a signer) and audited with
+`actorKind: "agent"`. The decision record carries channel `delegate` and
+`by: "delegated:<operator>"`. With `any`, the first decision wins and the other
+gets `not_pending`; a human on an authenticated channel can always decide too.
+`approver` is a constraint on the type of principal that may decide: `human` is
+`user://` only, `agent` is `operator://` only, `any` both.
+
+Known gap: a human decision is still signed `user:local` for every human; naming
+the real `user:<id>` is a separate ticket.

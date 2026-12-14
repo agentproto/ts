@@ -88,6 +88,7 @@ describe("MCP surface profile budgets", () => {
       antigravity: ANTIGRAVITY_PROFILE_TOOLS,
       apps: APPS_PROFILE_TOOLS,
       admin: ADMIN_PROFILE_TOOLS,
+      delegate: PROFILE_TOOLS.delegate,
       fullOnly: FULL_ONLY_TOOLS,
     })) {
       expect(new Set(names).size, `${label} repeats a tool name`).toBe(names.length)
@@ -101,6 +102,8 @@ describe("MCP surface profile budgets", () => {
     expectAllGenerated(APPS_PROFILE_TOOLS, "apps")
     expectAllGenerated(ADMIN_PROFILE_TOOLS, "admin")
     expectAllGenerated(FULL_ONLY_TOOLS, "full-only")
+    // `approval_decide_delegated` is registered only under ?profile=delegate, so it is not generated.
+    expectAllGenerated(PROFILE_TOOLS.delegate.filter(n => n !== "approval_decide_delegated"), "delegate")
   })
 
   it("classifies every generated daemon tool exactly once across profiles + full-only", () => {
@@ -157,7 +160,7 @@ describe("MCP surface profile budgets", () => {
 
   it("reports every always-on tool as exposed by every named profile", () => {
     for (const name of ALWAYS_ON_TOOLS) {
-      expect(profilesExposingTool(name)).toEqual(["core", "orchestrator", "antigravity", "apps", "admin", "full"])
+      expect(profilesExposingTool(name)).toEqual(["core", "orchestrator", "antigravity", "apps", "admin", "delegate", "full"])
     }
   })
 
@@ -171,7 +174,7 @@ describe("MCP surface profile budgets", () => {
   })
 
   it("exposes every named profile with a valid profile name", () => {
-    const expected: ToolProfileName[] = ["core", "orchestrator", "antigravity", "apps", "admin"]
+    const expected: ToolProfileName[] = ["core", "orchestrator", "antigravity", "apps", "admin", "delegate"]
     expect(Object.keys(PROFILE_TOOLS).sort()).toEqual([...expected].sort())
   })
 

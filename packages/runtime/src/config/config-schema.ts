@@ -23,6 +23,7 @@ import { sentinelRoutesSchema, sentinelRoutingModeSchema } from "@agentproto/sen
 import { adapterDeprecation } from "../harness-alias.js"
 import { FOLLOWUPS_CONFIG_KEYS, followupsConfigSchema, followupsLauncherSchema } from "../followups/config-schema.js"
 export { followupsLauncherSchema }
+import { APPROVAL_GRANTS_CONFIG_KEYS } from "../approvals/grants-config.js"
 import { ACCOUNT_SLOT_NAME_RE, SLOT_REF_PREFIX } from "../accounts/slot-ref.js"
 // The browser entry: the same pure URL helpers, without pulling node:crypto in.
 import { resolvePairPageUrl, DEFAULT_PAIR_PAGE } from "@agentproto/secrets/pairing/browser"
@@ -867,18 +868,15 @@ export const agentprotoConfigSchema = z
 // here: every nested object schema is `.passthrough()`'d (by requirement —
 // unknown keys must survive), and a `.passthrough()` schema's inferred
 // output always carries an implicit `[x: string]: unknown` catchall. That
-// catchall structurally satisfies ANY interface shape (every property type
-// is assignable to `unknown`), so `AgentprotoConfig[K] extends
-// ConfigSchemaOutput[K]` is both vacuous — it can never actually catch "the
-// interface grew a field the schema forgot" — AND empirically fails to
-// compile even for the most trivial single-field case, for reasons internal
-// to how TypeScript resolves a passthrough object's catchall against a
-// plain (non-indexed) interface. Since it can't do the job it would be
-// there for, it's dropped rather than kept as a check that always passes
-// (or always breaks) for reasons unrelated to real drift. The
-// `findUnclassifiedConfigPaths` drift TEST (`__tests__/config-schema.test.ts`)
-// covers the complementary direction at runtime: every leaf the schema
-// itself declares must be classified in `CONFIG_KEYS`.
+// catchall structurally satisfies ANY interface shape (every property type is assignable to
+// `unknown`), so `AgentprotoConfig[K] extends ConfigSchemaOutput[K]` is both vacuous (it can never
+// catch "the interface grew a field the schema forgot") AND empirically fails to compile even for
+// the most trivial single-field case, for reasons internal to how TypeScript resolves a
+// passthrough object's catchall against a plain (non-indexed) interface. Since it can't do the
+// job it would be there for, it's dropped rather than kept as a check that always passes (or
+// always breaks) for reasons unrelated to real drift. The `findUnclassifiedConfigPaths` drift
+// TEST (`__tests__/config-schema.test.ts`) covers the complementary direction at runtime: every
+// leaf the schema itself declares must be classified in `CONFIG_KEYS`.
 type ConfigSchemaOutput = z.infer<typeof agentprotoConfigSchema>
 type Extends<A, B> = [A] extends [B] ? true : false
 type AssertTrue<_T extends true> = void
@@ -1445,6 +1443,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     help: "Base URL of the authenticated human approval page (an external console). A pending approval is projected to MCP clients as a url elicitation to <uiBaseUrl>?approval=<id>, never with a credential in the link. The Telegram approval card also links it: a card that announces the page (a cut, more sections or links) or that needs it (preview presentation \"webview\", or files the chat does not receive) carries a Voir button to it. Without it, such a request is not left without a path: the full text is sent in successive Telegram messages, closed by the native Approve / Refuse. Unset (default): no approval elicitation is produced. Owner-only: an agent must not point humans at another page.",
   },
   ...FOLLOWUPS_CONFIG_KEYS,
+  ...APPROVAL_GRANTS_CONFIG_KEYS,
   {
     path: "approvals.defaultTtlMs",
     schema: z.number().int().min(0),
@@ -2574,7 +2573,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     writable: true,
     section: "defaults",
     label: "MCP surface profile",
-    help: "Default /mcp tool surface: core, orchestrator, antigravity, apps, admin, full, or a comma-composed list. Absent ⇒ full. A ?profile= query wins.",
+    help: "Default /mcp tool surface: core, orchestrator, antigravity, apps, admin, delegate, full, or a comma-composed list. Absent ⇒ full. A ?profile= query wins.",
     default: "full",
   },
   {

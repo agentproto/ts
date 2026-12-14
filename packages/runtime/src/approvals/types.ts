@@ -82,6 +82,11 @@ export interface ApprovalDecisionRecord {
    *  adapter's verified member). Absent for every decision whose surface
    *  proves the actor another way (a ticket, an Origin pair). */
   actorId?: string
+  /** Set only on a decision made by a delegated agent: `delegated:<operator>`
+   *  (the canonical AIP-9 operator ref). Absent on every human decision. */
+  by?: string
+  /** The reason a delegated agent gave, when it gave one. */
+  reason?: string
 }
 
 export interface ApprovalRecord {
@@ -181,6 +186,33 @@ export class ApprovalNotPendingError extends Error {
   constructor(readonly status: ApprovalStatus) {
     super(`approval is "${status}", not pending`)
   }
+}
+
+/** Channel id recorded on a decision made by a delegated agent. */
+export const DELEGATE_CHANNEL = "delegate"
+
+/** Stable refusal codes of `decideByDelegate`. */
+export type ApprovalDelegateErrorCode = "not_delegated" | "human_only" | "not_pending"
+
+export class ApprovalDelegateError extends Error {
+  readonly name = "ApprovalDelegateError" as const
+  constructor(
+    readonly code: ApprovalDelegateErrorCode,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+/** The caller of `decideByDelegate`: the daemon-derived identity of the
+ *  calling session, never a value the caller typed. */
+export interface DelegateCaller {
+  /** The AIP-9 operator ref recorded on the calling session at launch. */
+  operator?: string
+  /** The calling session, for the audit trail. */
+  sessionId?: string
+  /** The model the calling session runs, recorded as signature evidence. */
+  modelId?: string
 }
 
 /** One-time card ticket for the `ui_card` channel (M2 wire-up point) — only
