@@ -6,7 +6,9 @@
  * HTTP: `web_click` (`POST /approvals/:id/decision`) and every configured
  * adapter channel (`POST /approvals/:id/decision/:channel` — the registry
  * is `auth.adapterSurfaces`; a channel with no registered surface has no
- * route). There is no HTTP
+ * route). The `approvals.routing` operator routes (the routing table's
+ * reads and its one token-gated write, `routing-http.ts`) dispatch from
+ * this handler too, before link mode. There is no HTTP
  * ticket-minting or `ui_card` decide route — those live only inside the
  * card's `ui://` resource (`card.ts`) and the app-only
  * `approval_card_decide` MCP tool (`card-tool.ts`).
@@ -46,6 +48,8 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { join } from "node:path"
 
 import { isInside, readAttachmentNames, resolveAttachments } from "@agentproto/reach"
+
+import { handleApprovalRouting } from "./routing-http.js"
 
 import {
   appLinkApprovalRefusal,
@@ -429,6 +433,13 @@ export async function handleApprovals(
   auth: ApprovalsHttpAuth,
 ): Promise<boolean> {
   const requester: ApprovalRequester = { operator: true }
+
+  // The `approvals.routing` operator routes come first, before link mode:
+  // no approval link can ever read or write the routing table, and the
+  // write route carries its own bearer-token gate (routing-http.ts).
+  if (await handleApprovalRouting(req, res, path, engine, { ...(auth.token !== undefined ? { token: auth.token } : {}) })) {
+    return true
+  }
 
   if (auth.link) {
     await handleApprovalLink(req, res, engine, auth)

@@ -210,6 +210,11 @@ export interface ApprovalDecideEvidence {
 
 export interface ApprovalsEngine {
   enabledChannels: readonly ApprovalChannel[]
+  /** The approvals home dir the engine was built with: the root the audit
+   *  chain, signatures and records live under. Read by the routing HTTP
+   *  surface (routing-http.ts) to anchor its audit events in the same
+   *  chain. */
+  governanceHomeDir: string
   request(input: ApprovalRequestInput, requester: ApprovalRequester): ApprovalRecord
   get(id: string): ApprovalRecord | undefined
   /** The pinned payload's parsed JSON, read from `<id>/payload.json`. This is
@@ -884,6 +889,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
   }
 
   return {
+    governanceHomeDir: homeDir,
     enabledChannels,
     request,
     get,

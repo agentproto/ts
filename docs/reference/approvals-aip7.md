@@ -146,7 +146,23 @@ with a warning. `approvals.permissionTelegramTools` is a harness-permissions
 setting and is not converted here.
 
 The key is read from the config file; it is not a `config_set`-writable key
-(an unknown key is refused), so the owner edits `config.json`. Resolution is
+(an unknown key is refused). The operator's write path is the CLI:
+`agentproto approvals routing ls|get|set|unset|explain <target>` (an optional
+`--principal` rides on every sub-verb, `owner` by default; `set` takes
+`--channels a,b`, `--urgency`, `--ttl` and `--on-undelivered`, and merges the
+given fields over the existing line). The CLI writes through the daemon's
+token-gated operator route, `POST /approvals/routing/<target>` (an `unset`
+flag removes the line); there is no MCP tool that writes this table, on
+purpose: a session must never move where its own approvals are delivered.
+Every write re-validates the WHOLE table the way a boot does, so the same
+refusals apply (a `bypass` target, a non-target key, a malformed field) and an
+absent channel is warned and dropped; the write then applies hot (the
+resolver reads the config on the next call) and appends one hash-chained
+audit event under the approvals workspace naming the principal, the target,
+and the previous and next line. The read side also has an MCP twin,
+`approval_routing_explain`: for one target, the line that answers, the
+priority level that gave it, the resolved channels and the table's
+load-time warnings. Resolution is
 pure and applies on the next call. The resolver is read-only for now; delivery
 still follows the prior path until the delivery step reads it. This is the
 delivery half of a target's setting; the execution mode and approver live in

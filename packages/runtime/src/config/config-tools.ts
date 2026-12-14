@@ -59,6 +59,7 @@ import {
 import { WORKTREE_ISOLATION_ENV, WORKTREE_SHARED_CHECKOUT_ENV } from "../config-constants/worktree-isolation.js"
 import { loadSpawnAttach, parseSpawnAttachMode } from "../spawn/attach.js"
 import { registerToolModeTools } from "../tool-mode/mcp-tools.js"
+import { registerApprovalRoutingTools } from "../approvals/routing-tools.js"
 import { SPAWN_ATTACH_ENV } from "../config-constants/spawn-attach.js"
 import { loadSpawnDedupe, parseSpawnDedupeMode } from "../spawn/dedupe.js"
 import { SPAWN_DEDUPE_ENV } from "../config-constants/spawn-dedupe.js"
@@ -919,4 +920,10 @@ export function registerConfigTools(server: McpServer, deps: ConfigToolsDeps, ca
     { loadCfg: deps.loadCfg, saveCfg: deps.saveCfg, configPath: deps.configPath, events: deps.events },
     caller,
   )
+  // `approval_routing_explain` — the READ-ONLY introspection twin of the
+  // `approvals.routing` table (approvals/routing-tools.ts). There is no MCP
+  // tool that writes that table: the write route is the daemon's
+  // token-gated operator HTTP route, driven by the CLI. Same root-only
+  // exposure as the twins above.
+  registerApprovalRoutingTools(server, { loadCfg: deps.loadCfg })
 }

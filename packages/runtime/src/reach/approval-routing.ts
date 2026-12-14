@@ -264,9 +264,31 @@ export function loadApprovalRouting(
   return { routing, warnings }
 }
 
-/** True for a routing key: a target id (prefix included) or the global `default`. */
-function isApprovalRoutingKey(key: string): boolean {
+/** True for a routing key: a target id (prefix included), an `action:<id>`,
+ *  or the global `default`. */
+export function isApprovalRoutingKey(key: string): boolean {
   return key === APPROVAL_ROUTING_DEFAULT_KEY || isTargetId(key)
+}
+
+/** The principal's `reach.routes.<principal>` entries, only the bits
+ *  routing checks (id, kind). `undefined` when the principal declares no
+ *  route, so the caller can skip the channel check the same way
+ *  {@link loadApprovalRouting} does. */
+export function reachRoutesForPrincipal(
+  config: AgentprotoConfig,
+  principal: string,
+): ApprovalRouteEntryRef[] | undefined {
+  const routes = getConfigKey(config, "reach.routes")
+  if (routes === null || typeof routes !== "object" || Array.isArray(routes)) return undefined
+  const entries = (routes as Record<string, unknown>)[principal]
+  if (!Array.isArray(entries)) return undefined
+  return entries
+    .filter((entry): entry is Record<string, unknown> => typeof entry === "object" && entry !== null)
+    .map(entry => ({
+      id: typeof entry.id === "string" ? entry.id : "",
+      ...(typeof entry.kind === "string" ? { kind: entry.kind } : {}),
+    }))
+    .filter(entry => entry.id !== "")
 }
 
 /** The legacy telegram settings, turned into equivalent routing lines. Returns the `principal.key` it added. */
@@ -366,5 +388,91 @@ function dropAbsentChannels(
           (kept.length > 0 ? `keeping ${kept.join(", ")}` : "falling back to the session chat surface only"),
       )
     }
+  }
+}
+
+/** What one explain call answers about a target. */
+export interface ApprovalRoutingExplain {
+  /** The principal whose block was read (the owner unless named). */
+  principal: string
+  /** The target that was resolved. */
+  target: string
+  /** The action named alongside the target, when given. */
+  action?: string
+  /** The key that answered, when a line matched (the target itself on an
+   *  exact line, `action:<id>` on an action line, the matching prefix, or
+   *  `default`). Undefined when nothing matched (source `app-default` or
+   *  `none`). */
+  matchedKey?: string
+  /** The priority level that answered, per the ladder's order. */
+  source: ApprovalRoutingSource
+  /** The routing the target resolves to. */
+  resolved: ResolvedApprovalRouting
+  /** The load-time warnings the table produced (the same ones a daemon
+   *  boot reports). */
+  warnings: readonly string[]
+}
+
+/** What one explain call reads. */
+export interface ApprovalRoutingExplainOptions {
+  /** The call's canonical target id to resolve. */
+  target: string
+  /** The action the tool declares, when it does. */
+  action?: string
+  /** The principal; `owner` by default. */
+  principal?: string
+  /** The route entries to check channels against. Absent: channels are
+   *  not checked against any route. */
+  route?: readonly ApprovalRouteEntryRef[]
+}
+
+/**
+ * Explain how one target resolves: the line that answered, the priority
+ * level that gave it, the resolved channels and hints, and the table's
+ * load-time warnings. Read-only: pure over the given config, never written
+ * anywhere. Backed by the same {@link loadApprovalRouting} +
+ * {@link resolveApprovalRouting} the daemon applies.
+ */
+export function explainApprovalRouting(
+  config: AgentprotoConfig,
+  opts: ApprovalRoutingExplainOptions,
+): ApprovalRoutingExplain {
+  const principal = opts.principal ?? "owner"
+  const { routing, warnings } = loadApprovalRouting(config, { ...(opts.route ? { route: opts.route } : {}) })
+  const resolved = resolveApprovalRouting(routing, {
+    target: opts.target,
+    ...(opts.action !== undefined ? { action: opts.action } : {}),
+    principal,
+  })
+  const matchedKey = matchedKeyOf(routing[principal] ?? {}, opts, resolved)
+  return {
+    principal,
+    target: opts.target,
+    ...(opts.action !== undefined ? { action: opts.action } : {}),
+    ...(matchedKey !== undefined ? { matchedKey } : {}),
+    source: resolved.source,
+    resolved,
+    warnings,
+  }
+}
+
+/** The key that answered the resolution, from the level the resolver named. */
+function matchedKeyOf(
+  block: ApprovalRoutingBlock,
+  opts: ApprovalRoutingExplainOptions,
+  resolved: ResolvedApprovalRouting,
+): string | undefined {
+  switch (resolved.source) {
+    case "user-tool":
+      return opts.target
+    case "user-action":
+      return opts.action !== undefined ? actionTarget(opts.action) : undefined
+    case "user-prefix":
+      return longestPrefixKey(block, opts.target)
+    case "user-default":
+      return APPROVAL_ROUTING_DEFAULT_KEY
+    case "app-default":
+    case "none":
+      return undefined
   }
 }

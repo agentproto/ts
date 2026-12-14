@@ -1,0 +1,100 @@
+# `agentproto approvals routing`
+
+```text
+agentproto approvals routing ls      [--json] [--principal <p>]
+agentproto approvals routing get     <target> [--principal <p>] [--json]
+agentproto approvals routing set     <target> [--channels <a,b>] [--urgency low|normal|high]
+                                     [--ttl <ms>] [--on-undelivered wait|deny] [--principal <p>]
+agentproto approvals routing unset   <target> [--principal <p>] [--json]
+agentproto approvals routing explain <target> [--principal <p>] [--action <a>] [--json]
+```
+
+The delivery half of a target's approval setting (`approvals.routing` in
+`~/.agentproto/config.json`, see `docs/reference/approvals-aip7.md`): where
+the daemon sends an approval for a principal, per target. The execution mode
+and approver stay in `tools.modes` (`agentproto tool-modes`); the two are
+resolved separately and a routing change never rewrites a mode pin.
+
+## Subcommands
+
+### `ls`
+
+```bash
+agentproto approvals routing ls
+agentproto approvals routing ls --json
+```
+
+Prints the whole table, one block per principal, every line validated the
+way a boot validates it (a load-time warning is printed on stderr). With no
+line at all, says so.
+
+### `get`
+
+```bash
+agentproto approvals routing get app:crm/send_mail
+```
+
+Prints one stored line, or says it has none (the call then falls back down
+the resolution ladder).
+
+### `set`
+
+```bash
+agentproto approvals routing set app:crm/send_mail --channels owner-tg --urgency high
+agentproto approvals routing set app:crm/send_mail --on-undelivered deny
+agentproto approvals routing set "app:crm/*" --urgency low
+```
+
+Merges the given fields over the target's line (a line that already carries
+`channels` keeps them unless `--channels` is passed again). `--channels`
+takes a comma-separated list of `reach.routes.<principal>` entry ids; a
+channel absent from the route is warned and dropped, not refused. Every
+write re-validates the WHOLE table the way a boot does: `channels` on a
+target pinned `bypass` in `tools.modes` is refused (a bypass call asks no
+decision), an unknown target shape is refused, a malformed field is refused,
+and nothing is written in those cases.
+
+The write goes over the daemon's operator route
+(`POST /approvals/routing/<target>`) and requires the daemon's bearer token,
+which the CLI discovers the same way every mutating verb does. There is no
+MCP tool that writes this table: a session must never move where its own
+approvals are delivered, and `config_set` refuses the key on purpose.
+
+Each write applies hot (the resolver reads the config on the next call) and
+appends one hash-chained audit event under the approvals workspace naming
+the principal, the target, and the previous and next line.
+
+### `unset`
+
+```bash
+agentproto approvals routing unset app:crm/send_mail
+```
+
+Removes the line. A line the legacy `approvals.telegramApprovalCards`
+setting still derives re-appears on the next read; clear the legacy setting
+itself to remove it for good.
+
+### `explain`
+
+```bash
+agentproto approvals routing explain app:crm/send_mail
+agentproto approvals routing explain app:crm/other --action mail:send
+```
+
+How the daemon resolves the target: the line that answers, the priority
+level that gave it (exact tool line, the declared action's line, the longest
+matching prefix, the app's default, the principal's global `default`, or
+nothing), the resolved channels and hints, and the table's warnings.
+"Nothing" means the session chat surface only, never without a control.
+`--action` resolves the way a tool declaring that action would.
+
+## Principals
+
+Every sub-verb accepts `--principal <p>` (default `owner`), the block key
+the routing applies to. The daemon reads `owner` today.
+
+## MCP equivalent
+
+`approval_routing_explain` exposes the read side over the daemon's MCP
+server. It is read-only on purpose; the write path is this CLI over the
+daemon's token-gated HTTP route.
