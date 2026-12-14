@@ -41,11 +41,14 @@ export async function approvalRoutingExplain(
 ): Promise<ApprovalRoutingExplain & { path: string }> {
   const loadCfg = deps.loadCfg ?? loadConfig
   const config = await loadCfg()
-  const principal = input.principal ?? undefined
-  const route = principal ? reachRoutesForPrincipal(config, principal) : undefined
+  // The doc's stated default is `owner`: an explain without a principal
+  // resolves the owner's block WITH its route, so the reported channels
+  // are what a boot would apply.
+  const principal = input.principal ?? "owner"
+  const route = reachRoutesForPrincipal(config, principal)
   const explain = explainApprovalRouting(config, {
     target: input.target,
-    ...(principal !== undefined ? { principal } : {}),
+    principal,
     ...(input.action !== undefined ? { action: input.action } : {}),
     ...(route ? { route } : {}),
   })

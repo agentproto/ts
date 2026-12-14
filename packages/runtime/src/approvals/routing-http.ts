@@ -65,6 +65,19 @@ export interface ApprovalRoutingHttpAuth {
  *  path, so it is refused here. */
 const PRINCIPAL_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/
 
+/** Routing writes serialize in-process: load, validate and save are one
+ *  critical section, so two routing writes cannot interleave. A write can
+ *  still race a `config_set` (which carries its own revision discipline
+ *  through deps these routes do not receive, `http-server.ts` being a
+ *  frozen file); the audit event keeps either outcome traceable. */
+let writeChain: Promise<unknown> = Promise.resolve()
+
+async function withWriteLock<T>(run: () => Promise<T>): Promise<T> {
+  const result = writeChain.then(run, run)
+  writeChain = result.catch(() => undefined)
+  return result
+}
+
 function json(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "content-type": "application/json" })
   res.end(JSON.stringify(body))
@@ -152,18 +165,21 @@ export async function handleApprovalRouting(
       return true
     }
     const qs = new URLSearchParams(req.url?.split("?")[1] ?? "")
-    const principal = qs.get("principal") ?? undefined
+    // The doc's stated default is `owner`: an explain without --principal
+    // resolves the owner's block WITH its route, so the reported channels
+    // are what a boot would apply.
+    const principal = qs.get("principal") ?? "owner"
     const action = qs.get("action") ?? undefined
-    if (principal !== undefined && !PRINCIPAL_RE.test(principal)) {
+    if (!PRINCIPAL_RE.test(principal)) {
       json(res, 400, { error: "invalid_principal", message: "principal must be a short block key" })
       return true
     }
     const config = await loadConfig()
     try {
-      const route = principal ? reachRoutesForPrincipal(config, principal) : undefined
+      const route = reachRoutesForPrincipal(config, principal)
       const explain = explainApprovalRouting(config, {
         target,
-        ...(principal !== undefined ? { principal } : {}),
+        principal,
         ...(action !== undefined ? { action } : {}),
         ...(route ? { route } : {}),
       })
@@ -182,6 +198,11 @@ export async function handleApprovalRouting(
       json(res, 400, { error: "invalid_principal", message: "principal must be a short block key" })
       return true
     }
+    // Channel checks against a route are per principal (each principal has
+    // its own `reach.routes.<principal>`): a `?principal=` filter checks
+    // that principal's channels against its route, the same way a boot
+    // does; the unfiltered table is validated shape-wise and the checks
+    // apply when a principal is named.
     const config = await loadConfig()
     try {
       const route = principal ? reachRoutesForPrincipal(config, principal) : undefined
@@ -197,9 +218,20 @@ export async function handleApprovalRouting(
 
   const setMatch = path.match(/^\/approvals\/routing\/([^/]+)$/)
   if (setMatch && method === "POST") {
-    // Operator write: the daemon's per-boot bearer token, the same gate the
-    // decide routes apply. A write without it is refused 401 before the
-    // body is even read, and nothing changes.
+    return withWriteLock(() => handleRoutingWrite(req, res, setMatch[1] ?? "", engine, auth))
+  }
+/** The write half of `POST /approvals/routing/<target>`, under the
+ *  module-level write lock. */
+async function handleRoutingWrite(
+  req: IncomingMessage,
+  res: ServerResponse,
+  encodedTarget: string,
+  engine: ApprovalsEngine,
+  auth: ApprovalRoutingHttpAuth,
+): Promise<boolean> {
+  // Operator write: the daemon's per-boot bearer token, the same gate the
+  // decide routes apply. A write without it is refused 401 before the body
+  // is even read, and nothing changes.
     const header = req.headers.authorization
     if (!auth.token || header !== `Bearer ${auth.token}`) {
       json(res, 401, { error: "unauthorized", message: "approvals routing writes require the daemon's bearer token." })
@@ -207,7 +239,7 @@ export async function handleApprovalRouting(
     }
     let target: string
     try {
-      target = decodeURIComponent(setMatch[1] ?? "")
+      target = decodeURIComponent(encodedTarget)
     } catch {
       json(res, 400, { error: "invalid_target", message: "the target segment is not a valid encoding" })
       return true
@@ -273,7 +305,7 @@ export async function handleApprovalRouting(
       : undefined
     const block: Record<string, ApprovalRoutingLine> = { ...(base.routing[principal] ?? {}) }
     if (wantsUnset) delete block[target]
-    else block[target] = fields.line
+    else block[target] = { ...(base.routing[principal]?.[target] ?? {}), ...fields.line }
     const nextConfig = setConfigKey(config, APPROVAL_ROUTING_CONFIG_KEY, { ...base.routing, [principal]: block })
 
     // 1. The U-4a validator over the WHOLE resulting config: a malformed
@@ -333,7 +365,7 @@ export async function handleApprovalRouting(
       warnings: loaded.warnings,
     })
     return true
-  }
+}
 
   if (path === "/approvals/routing" || setMatch || explainMatch || path.startsWith("/approvals/routing/")) {
     json(res, 405, { error: "method_not_allowed" })

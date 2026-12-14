@@ -163,6 +163,18 @@ describe("POST /approvals/routing/<target>", () => {
     })
   })
 
+  it("a partial set merges over the existing line instead of replacing it", async () => {
+    await writeConfig({
+      approvals: { routing: { owner: { "app:crm/send_mail": { channels: ["owner-tg"], urgency: "high" } } } },
+      reach: { routes: { owner: ROUTE } },
+    })
+    const { res } = await call("POST", "/approvals/routing/app%3Acrm%2Fsend_mail", { ttlMs: 30_000 })
+    expect(res.status).toBe(200)
+    expect(await storedRouting()).toEqual({
+      owner: { "app:crm/send_mail": { channels: ["owner-tg"], urgency: "high", ttlMs: 30_000 } },
+    })
+  })
+
   it("unset removes the line and audits the removal", async () => {
     await writeConfig({
       approvals: { routing: { owner: { "app:crm/send_mail": { channels: ["owner-tg"] } } } },
