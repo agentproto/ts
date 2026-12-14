@@ -96,6 +96,12 @@ export function commandGuardClassifier(
       if (a.startsWith("-")) {
         if (a.startsWith("--filter=")) filters.push(a.slice("--filter=".length))
         else if (a === "--filter" || a === "-F") filters.push(argv[i + 1] ?? "")
+        else if (a === "-C" || a === "--dir" || a === "--prefix" || a === "--cwd") {
+          // The target directory is the effective cwd: a subdirectory is a
+          // scope, the workspace root itself (`.`) is not.
+          const dir = argv[i + 1] ?? ""
+          if (dir !== "" && dir !== "." && dir !== "./") filters.push(dir)
+        }
         if (valueFlags.indexOf(a) >= 0) i++
         continue
       }
@@ -120,14 +126,25 @@ export function commandGuardClassifier(
       fs.statSync(path.join(dir, "pnpm-workspace.yaml"))
       return true
     } catch {
-      return rootTurboJson(dir)
+      return rootTurboJson(dir) || packageJsonWorkspaces(dir)
+    }
+  }
+
+  /** An npm / yarn workspaces root declares `workspaces` in its `package.json`. */
+  function packageJsonWorkspaces(dir: string): boolean {
+    try {
+      const pkgJson = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as { workspaces?: unknown } | null
+      return Boolean(pkgJson && typeof pkgJson === "object" && pkgJson.workspaces)
+    } catch {
+      return false
     }
   }
 
   /** `dir` holds the root `turbo.json`; a package-level one `extends` the root. */
   function rootTurboJson(dir: string): boolean {
     try {
-      return !/"extends"\s*:/.test(fs.readFileSync(path.join(dir, "turbo.json"), "utf8"))
+      const cfg = JSON.parse(fs.readFileSync(path.join(dir, "turbo.json"), "utf8")) as { extends?: unknown } | null
+      return !(cfg && typeof cfg === "object" && "extends" in cfg)
     } catch {
       return false
     }

@@ -744,11 +744,17 @@ describe("recursion through another PATH wrapper", () => {
 describe("commandGuardHookEnv (worktree setup hooks)", () => {
   it("puts the shim dir first on PATH and carries the session id", async () => {
     const env = await commandGuardHookEnv("sess_1", { shimDir: "/shims", processEnv: { PATH: "/p" } })
-    expect(env).toEqual({ AGENTPROTO_SESSION_ID: "sess_1", PATH: ["/shims", "/p"].join(delimiter) })
+    // The bootstrap build is workspace wide: it queues, it is never refused.
+    expect(env).toEqual({
+      AGENTPROTO_SESSION_ID: "sess_1",
+      AGENTPROTO_COMMAND_GUARD_BROAD: "queue",
+      PATH: ["/shims", "/p"].join(delimiter),
+    })
   })
   it("carries only the session id when the guard is off", async () => {
     const env = await commandGuardHookEnv("sess_1", { shimDir: "/shims", processEnv: { AGENTPROTO_COMMAND_GUARD: "off" } })
-    expect(env).toEqual({ AGENTPROTO_SESSION_ID: "sess_1" })
+    expect(env).toMatchObject({ AGENTPROTO_SESSION_ID: "sess_1" })
+    expect(env.PATH).toBeUndefined()
   })
 })
 

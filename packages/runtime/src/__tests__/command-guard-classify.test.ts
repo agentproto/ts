@@ -123,6 +123,23 @@ describe("broad (workspace-wide) commands", () => {
     expect(r.broad).toBe(true)
   })
 
+  it("a -C / --dir / --prefix subdirectory is a scope, not broad", () => {
+    expect(at(ws, "pnpm", "-C", "packages/a", "build").broad).toBeFalsy()
+    expect(at(ws, "npm", "--prefix", "packages/a", "run", "build").broad).toBeFalsy()
+    expect(at(ws, "pnpm", "--dir", "packages/a", "test").broad).toBeFalsy()
+    expect(at(ws, "pnpm", "-C", ".", "build").broad).toBe(true)
+  })
+
+  it("a package.json workspaces root is broad too", () => {
+    const npmWs = mkdtempSync(join(tmpdir(), "cg-npmws-"))
+    try {
+      writeFileSync(join(npmWs, "package.json"), '{ "workspaces": ["packages/*"] }')
+      expect(at(npmWs, "npm", "run", "build").broad).toBe(true)
+    } finally {
+      rmSync(npmWs, { recursive: true, force: true })
+    }
+  })
+
   it("-r is broad from anywhere", () => {
     expect(at(pkg, "pnpm", "-r", "build").broad).toBe(true)
   })

@@ -11,7 +11,8 @@
  * the build tools `turbo`, `tsup`, `tsc`, `vitest`). The daemon puts the shim
  * dir first on the PATH of every agent session AND of every worktree
  * `setup`/`depsCmd` hook it launches ({@link commandGuardHookEnv}), so a
- * bootstrap build queues like any other.
+ * bootstrap build queues like any other (those hooks run with the broad
+ * policy set to `queue`, so the workspace-wide build is held, never refused).
  *
  * Behaviour (the shim is a self-contained CommonJS program, node built-ins
  * only, no daemon round-trip, so it answers even when the daemon is down):
@@ -718,6 +719,9 @@ export async function commandGuardHookEnv(
   sessionId: string | undefined,
   opts: { processEnv?: NodeJS.ProcessEnv; shimDir?: string } = {},
 ): Promise<Record<string, string>> {
-  const base: Record<string, string> = sessionId ? { [SESSION_ID_ENV]: sessionId } : {}
+  // A bootstrap `pnpm install && pnpm build` at the worktree root is workspace
+  // wide by nature: it queues like any heavy command instead of being refused
+  // (a refusal ends the provisioning attempt).
+  const base: Record<string, string> = { [COMMAND_GUARD_BROAD_ENV]: "queue", ...(sessionId ? { [SESSION_ID_ENV]: sessionId } : {}) }
   return withCommandGuardEnv(base, opts)
 }
