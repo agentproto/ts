@@ -10,7 +10,7 @@ import type { Grant } from "@agentproto/policy"
 
 import { decide } from "../permissions/permissions.js"
 import { registerPermissionsTools } from "../permissions/permissions-tools.js"
-import type { SessionsRegistry } from "../sessions.js"
+import type { SessionsRegistry } from "../sessions/sessions.js"
 
 type Handler = (input: Record<string, unknown>) => Promise<{
   content: Array<{ type: string; text: string }>

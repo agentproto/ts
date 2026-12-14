@@ -15,7 +15,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { registerUiResource } from "@agentproto/mcp-server"
 
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { registerApprovalTools } from "../approvals/tools.js"

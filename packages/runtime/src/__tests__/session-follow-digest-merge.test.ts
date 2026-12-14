@@ -16,8 +16,8 @@ import {
   type QueuedPrompt,
   type SessionDescriptor,
   type SessionsRegistry,
-} from "../sessions.js"
-import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
 import { createSessionFollowStore, type SessionFollowInput } from "../orchestration/session-follow-store.js"
 import { wireSessionFollow, type SessionFollowHandle } from "../orchestration/session-follow.js"
 

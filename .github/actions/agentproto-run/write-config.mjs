@@ -19,7 +19,7 @@
  *  2. `defaults.adapters.<slug>.options` — AIP-45 adapter options
  *     (`model` / `base_url` / `thinking`). `resolveSpawnDefaults` shallow-merges
  *     `defaults.adapters.<slug>.options` into the spawn's effective options
- *     (packages/runtime/src/session-spawn.ts), and `compose.ts` in
+ *     (packages/runtime/src/spawn/session-spawn.ts), and `compose.ts` in
  *     `@agentproto/harness` renders each declared option's
  *     `bin_args_template` (`model` → `--model <id>`) / `env` (`base_url` →
  *     `ANTHROPIC_BASE_URL`) into the adapter subprocess's argv + env

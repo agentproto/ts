@@ -8,14 +8,14 @@
  */
 
 import { describe, it, expect } from "vitest"
-import type { SessionDescriptor } from "../sessions.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
 import {
   classifyTurnError,
   decideTurnRetry,
   emptyTurnWarningLine,
   extractRetryAfterMs,
-} from "../turn-retry.js"
-import { resolveTurnRetryPolicy } from "../turn-retry-policy.js"
+} from "../lifecycle/turn-retry.js"
+import { resolveTurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 
 const CAPACITY_REFUSAL =
   "AI_APICallError: Upstream request failed: [ttft_admission_refused] the cell is at capacity; retry shortly (after 8 s)"

@@ -172,12 +172,12 @@ and excludes `keepAlive`:
 The mutation is `registry.reapIdle`:
 `packages/runtime/src/automation/idle-reaper.ts:246` `    if (registry.reapIdle(d.id, idle)) {`.
 That primitive refuses anything not running agent-cli:
-`packages/runtime/src/sessions.ts:13536` `      if (rt.desc.kind !== "agent-cli" || rt.desc.status !== "running") {`.
+`packages/runtime/src/sessions/sessions.ts:13536` `      if (rt.desc.kind !== "agent-cli" || rt.desc.status !== "running") {`.
 The descriptor mutation is persisted:
-`packages/runtime/src/sessions.ts:13600` `      schedulePersist()`.
+`packages/runtime/src/sessions/sessions.ts:13600` `      schedulePersist()`.
 Durable fact: the descriptor's status and `endedReason` are persisted on the
-session row (`packages/runtime/src/sessions.ts:1416` `  status: SessionStatus`
-and `packages/runtime/src/sessions.ts:1475` `  endedReason?: SessionEndReason`).
+session row (`packages/runtime/src/sessions/sessions.ts:1416` `  status: SessionStatus`
+and `packages/runtime/src/sessions/sessions.ts:1475` `  endedReason?: SessionEndReason`).
 Replay after a crash is safe: after the first reap the status is no longer
 `running`, so a second pass refuses at the cited guard. Re-running the sweep
 does not produce a second durable retirement.
@@ -216,23 +216,23 @@ Ingest idempotency is therefore durable, but the trigger is not.
 ### Archive
 
 `archiveSession` starts at
-`packages/runtime/src/sessions.ts:13906` `    archiveSession(id) {`.
+`packages/runtime/src/sessions/sessions.ts:13906` `    archiveSession(id) {`.
 It refuses a live row:
-`packages/runtime/src/sessions.ts:13912` `      const isAlive = rt.desc.status === "running" || rt.desc.status === "starting"`.
+`packages/runtime/src/sessions/sessions.ts:13912` `      const isAlive = rt.desc.status === "running" || rt.desc.status === "starting"`.
 It then sets the durable flag and timestamp:
-`packages/runtime/src/sessions.ts:13919` `      rt.desc.archived = true`
-and `packages/runtime/src/sessions.ts:13920` `      rt.desc.archivedAt = new Date().toISOString()`,
+`packages/runtime/src/sessions/sessions.ts:13919` `      rt.desc.archived = true`
+and `packages/runtime/src/sessions/sessions.ts:13920` `      rt.desc.archivedAt = new Date().toISOString()`,
 persists them at
-`packages/runtime/src/sessions.ts:13921` `      schedulePersist()`
+`packages/runtime/src/sessions/sessions.ts:13921` `      schedulePersist()`
 and calls the retirement hook at
-`packages/runtime/src/sessions.ts:13922` `      retireRow(rt, "archived")`.
+`packages/runtime/src/sessions/sessions.ts:13922` `      retireRow(rt, "archived")`.
 There is no already-archived guard in this method: a second call on a terminal
 archived row repeats the assignment, the persist schedule, and `retireRow`.
 `retireRow` re-fires every retirement listener:
-`packages/runtime/src/sessions.ts:7063` `    for (const listener of retiredListeners) {`.
+`packages/runtime/src/sessions/sessions.ts:7063` `    for (const listener of retiredListeners) {`.
 Durable fact: `archived` and `archivedAt` are descriptor fields, cited at
-`packages/runtime/src/sessions.ts:1935` `  archived?: boolean` and
-`packages/runtime/src/sessions.ts:1938` `  archivedAt?: string`.
+`packages/runtime/src/sessions/sessions.ts:1935` `  archived?: boolean` and
+`packages/runtime/src/sessions/sessions.ts:1938` `  archivedAt?: string`.
 Replay after a crash is state-safe but not event-safe: the flag converges, but
 each replay re-fires retirement listeners. A reaction targeting archive would
 need its own receipt dedupe, not the primitive. The `session:archive` action
@@ -265,17 +265,17 @@ checkpoint is not a safe replay target on its own.
 ### session_continue_fresh
 
 The `continuedTo` marker is written on the prior descriptor through
-`packages/runtime/src/session-continue-fresh.ts:311` `  const prevUpdated = registry.markRetired(prev.id, { continuedTo: fresh.id, cause: "continued" })`.
+`packages/runtime/src/lifecycle/continue-fresh.ts:311` `  const prevUpdated = registry.markRetired(prev.id, { continuedTo: fresh.id, cause: "continued" })`.
 `markRetired` delegates to `retireRow`, which sets the field:
-`packages/runtime/src/sessions.ts:7045` `    if (continuedTo) rt.desc.continuedTo = continuedTo`
+`packages/runtime/src/sessions/sessions.ts:7045` `    if (continuedTo) rt.desc.continuedTo = continuedTo`
 and persists:
-`packages/runtime/src/sessions.ts:7057` `    schedulePersist()`.
+`packages/runtime/src/sessions/sessions.ts:7057` `    schedulePersist()`.
 The fresh row records the reverse link:
-`packages/runtime/src/session-continue-fresh.ts:297` `  fresh.continuedFrom = prev.id`.
+`packages/runtime/src/lifecycle/continue-fresh.ts:297` `  fresh.continuedFrom = prev.id`.
 Durable fact: `continuedTo` and `continuedFrom` round-trip through
 `sessions.json`, cited at
-`packages/runtime/src/sessions.ts:2589` `  continuedFrom?: string` and
-`packages/runtime/src/sessions.ts:2599` `  continuedTo?: string`.
+`packages/runtime/src/sessions/sessions.ts:2589` `  continuedFrom?: string` and
+`packages/runtime/src/sessions/sessions.ts:2599` `  continuedTo?: string`.
 Replay after a crash is safe as a marker check: a reaction can see that the
 prior session already points at a successor and skip spawning a second one,
 provided the check and the write share a lock. The continuation spawn itself is
@@ -286,40 +286,40 @@ not idempotent without that check.
 ### Where session state lives
 
 The session store path is
-`packages/runtime/src/sessions.ts:828` `export const SESSIONS_FILE_PATH = (): string =>`.
+`packages/runtime/src/sessions/sessions.ts:828` `export const SESSIONS_FILE_PATH = (): string =>`.
 Descriptors persist through the debounced writer:
-`packages/runtime/src/sessions.ts:7078` `  const schedulePersist = (): void => {`.
+`packages/runtime/src/sessions/sessions.ts:7078` `  const schedulePersist = (): void => {`.
 The fields relevant to rediscovery are all descriptor fields: `status` at
-`packages/runtime/src/sessions.ts:1416` `  status: SessionStatus`, `endedReason`
-at `packages/runtime/src/sessions.ts:1475` `  endedReason?: SessionEndReason`,
-`outcome` at `packages/runtime/src/sessions.ts:1502` `  outcome?: SessionOutcome`,
-`archived` at `packages/runtime/src/sessions.ts:1935` `  archived?: boolean`,
-`turnsCompleted` at `packages/runtime/src/sessions.ts:2430` `  turnsCompleted?: number`,
-`continuedTo` at `packages/runtime/src/sessions.ts:2599` `  continuedTo?: string`
-and `resumedFrom` at `packages/runtime/src/sessions.ts:2659` `  resumedFrom?: string`.
+`packages/runtime/src/sessions/sessions.ts:1416` `  status: SessionStatus`, `endedReason`
+at `packages/runtime/src/sessions/sessions.ts:1475` `  endedReason?: SessionEndReason`,
+`outcome` at `packages/runtime/src/sessions/sessions.ts:1502` `  outcome?: SessionOutcome`,
+`archived` at `packages/runtime/src/sessions/sessions.ts:1935` `  archived?: boolean`,
+`turnsCompleted` at `packages/runtime/src/sessions/sessions.ts:2430` `  turnsCompleted?: number`,
+`continuedTo` at `packages/runtime/src/sessions/sessions.ts:2599` `  continuedTo?: string`
+and `resumedFrom` at `packages/runtime/src/sessions/sessions.ts:2659` `  resumedFrom?: string`.
 
 The terminal status vocabulary is `exited`, `killed`, `error`:
-`packages/runtime/src/sessions.ts:936` `  | "exited"`,
-`packages/runtime/src/sessions.ts:937` `  | "killed"` and
-`packages/runtime/src/sessions.ts:938` `  | "error"`.
+`packages/runtime/src/sessions/sessions.ts:936` `  | "exited"`,
+`packages/runtime/src/sessions/sessions.ts:937` `  | "killed"` and
+`packages/runtime/src/sessions/sessions.ts:938` `  | "error"`.
 `"completed"` is a phase string, not a status:
-`packages/runtime/src/sessions.ts:945` `  | "completed"`.
+`packages/runtime/src/sessions/sessions.ts:945` `  | "completed"`.
 
 ### Boot reconciliation already derives terminal facts
 
 At boot, a row that was alive in the snapshot is reclassified:
-`packages/runtime/src/sessions.ts:14950` `    const wasAlive = desc.status === "running" || desc.status === "starting"`,
+`packages/runtime/src/sessions/sessions.ts:14950` `    const wasAlive = desc.status === "running" || desc.status === "starting"`,
 then marked killed with reason `daemon-restart`:
-`packages/runtime/src/sessions.ts:14978` `          status: "killed",`
-`packages/runtime/src/sessions.ts:14980` `          endedReason: "daemon-restart",`.
+`packages/runtime/src/sessions/sessions.ts:14978` `          status: "killed",`
+`packages/runtime/src/sessions/sessions.ts:14980` `          endedReason: "daemon-restart",`.
 The derived outcome is recomputed for such a row:
-`packages/runtime/src/sessions.ts:15042` `      reclassified.outcome = deriveSessionOutcome(reclassified, {`.
+`packages/runtime/src/sessions/sessions.ts:15042` `      reclassified.outcome = deriveSessionOutcome(reclassified, {`.
 The live exit funnel records the outcome before emitting:
-`packages/runtime/src/sessions.ts:6627` `    recordOutcome(rt)`
+`packages/runtime/src/sessions/sessions.ts:6627` `    recordOutcome(rt)`
 and emits `session:exited` once:
-`packages/runtime/src/sessions.ts:6691` `      type: "session:exited",`.
+`packages/runtime/src/sessions/sessions.ts:6691` `      type: "session:exited",`.
 The once-only latch is
-`packages/runtime/src/sessions.ts:6600` `    if (rt.exitedEmitted) return`.
+`packages/runtime/src/sessions/sessions.ts:6600` `    if (rt.exitedEmitted) return`.
 
 ### Policy state
 
@@ -629,14 +629,14 @@ Brain ingestion:
 Archive-only cleanup:
 
 - The archive primitive refuses a live row at
-  `packages/runtime/src/sessions.ts:13912` `      const isAlive = rt.desc.status === "running" || rt.desc.status === "starting"`,
+  `packages/runtime/src/sessions/sessions.ts:13912` `      const isAlive = rt.desc.status === "running" || rt.desc.status === "starting"`,
   which makes it terminal-only.
 - A repeat call is not guarded: the method unconditionally sets the flag at
-  `packages/runtime/src/sessions.ts:13919` `      rt.desc.archived = true` and
+  `packages/runtime/src/sessions/sessions.ts:13919` `      rt.desc.archived = true` and
   calls `retireRow` at
-  `packages/runtime/src/sessions.ts:13922` `      retireRow(rt, "archived")`.
+  `packages/runtime/src/sessions/sessions.ts:13922` `      retireRow(rt, "archived")`.
 - `retireRow` re-fires listeners at
-  `packages/runtime/src/sessions.ts:7063` `    for (const listener of retiredListeners) {`.
+  `packages/runtime/src/sessions/sessions.ts:7063` `    for (const listener of retiredListeners) {`.
 - The durable flag converges, but the side effects repeat. Archive is less
   idempotent than brain ingestion at the observable level.
 

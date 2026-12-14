@@ -16,9 +16,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerOrchestrationTools } from "../orchestration/orchestration-tools.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createEventRing } from "../event-ring.js"
-import type { SessionsRegistry } from "../sessions.js"
+import type { SessionsRegistry } from "../sessions/sessions.js"
 import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
 
 function parseToolJson(result: unknown): any {

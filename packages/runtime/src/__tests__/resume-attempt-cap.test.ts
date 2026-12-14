@@ -11,7 +11,7 @@ import {
   type AgentSessionLike,
   type AgentSessionResumer,
   type SessionDescriptor,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 
 /**
  * Resume attempt bookkeeping (§5 "Cap/backoff — no resurrect-forever" of the

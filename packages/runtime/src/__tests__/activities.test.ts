@@ -11,7 +11,7 @@ import {
   createSessionEventBus,
   type ActivityChangedEvent,
   type SessionEvent,
-} from "../session-event-bus.js"
+} from "../sessions/event-bus.js"
 import {
   createActivityProjector,
   type ActivityProjectorSession,

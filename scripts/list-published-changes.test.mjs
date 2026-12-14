@@ -159,7 +159,7 @@ test('a private package that a public package bundles: its src/ and package.json
   assert.deepEqual(
     filterPublishedChanges(
       [
-        'packages/runtime/src/session-spawn.ts',
+        'packages/runtime/src/spawn/session-spawn.ts',
         'packages/runtime/package.json',
         'packages/runtime/src/__tests__/spawn.test.ts',
         'packages/runtime/README.md',
@@ -167,7 +167,7 @@ test('a private package that a public package bundles: its src/ and package.json
       ],
       bundledIndex,
     ),
-    ['packages/runtime/src/session-spawn.ts', 'packages/runtime/package.json'],
+    ['packages/runtime/src/spawn/session-spawn.ts', 'packages/runtime/package.json'],
   )
 })
 

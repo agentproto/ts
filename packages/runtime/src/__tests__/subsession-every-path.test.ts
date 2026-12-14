@@ -26,7 +26,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 
 import { createGateway, type GatewayHandle } from "../index.js"
-import type { AgentSessionLike } from "../sessions.js"
+import type { AgentSessionLike } from "../sessions/sessions.js"
 import {
   IMPORTED_MCPS_PATH,
   saveImportedMcps,

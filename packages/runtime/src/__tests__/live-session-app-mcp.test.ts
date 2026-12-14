@@ -12,7 +12,7 @@ import { registerAgentTools } from "../agent-tools.js"
 import { registerAppPullTools } from "../apps/pull-tools.js"
 import { makeLiveSessionApp } from "@agentproto/apps"
 import { registerMcpApps } from "../mcp/apps-adapter.js"
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 
 async function setup(isSessionChatInstalled?: () => boolean) {
   const registry = createSessionsRegistry({ persist: false })

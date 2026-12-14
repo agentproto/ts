@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect } from "vitest"
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 
 function instantAgentSession(): AgentSessionLike {
   return {

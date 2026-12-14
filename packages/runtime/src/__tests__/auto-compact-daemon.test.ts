@@ -23,14 +23,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { CONTEXT_CONTINUITY_DEFAULTS } from "../context-continuity.js"
+import { CONTEXT_CONTINUITY_DEFAULTS } from "../lifecycle/context-continuity.js"
 import { sessionTranscriptDir } from "../transcripts/transcript-writer.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
   type AgentStreamEvent,
   type SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 
 interface Harness extends AgentSessionLike {
   prompts: string[]

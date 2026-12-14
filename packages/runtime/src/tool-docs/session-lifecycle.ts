@@ -3,7 +3,7 @@ import { defineToolFamilyDoc } from "./types.js"
 /**
  * Sources: `session-tools.ts` (every tool but `session_adopt`), `lineage-tools.ts`
  * (`session_adopt`), `session-handoff.ts` (context modes, result shape),
- * `session-migrate.ts` (result shape), `outcome-detail-schema.ts` (outcome
+ * `lifecycle/migrate.ts` (result shape), `lifecycle/outcome-detail-schema.ts` (outcome
  * detail fields), `docs/cli/verbs/sessions.md` (CLI).
  */
 export const sessionLifecycleToolDoc = defineToolFamilyDoc({

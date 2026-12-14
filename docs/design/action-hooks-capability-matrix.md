@@ -267,7 +267,7 @@ surface:
 - packages/runtime/src/hooks-config.ts:256 `export function loadHooksConfig(workspace: string): HookRule[] {`
 
 That engine is consulted at the ACP permission seam in
-packages/runtime/src/sessions.ts:7767 `const hookRules = loadHooksConfig(workspace)`.
+packages/runtime/src/sessions/sessions.ts:7767 `const hookRules = loadHooksConfig(workspace)`.
 It is not projected into Claude Code, Codex, Gemini, Copilot or OpenCode
 configuration.
 
@@ -448,18 +448,18 @@ that block:
 `session_capabilities` is built by one shared function used by both the MCP
 tool and the HTTP twin:
 
-- packages/runtime/src/session-capabilities.ts:141 `export function buildSessionCapabilities(`
+- packages/runtime/src/sessions/capabilities.ts:141 `export function buildSessionCapabilities(`
 - packages/runtime/src/session-tools.ts:2510 `"session_capabilities",`
 
 The `SessionCapabilities` body has an optional hook block:
 
-- packages/runtime/src/session-capabilities.ts:101 `hooks?: { native: readonly HookCapabilityView[] }`
+- packages/runtime/src/sessions/capabilities.ts:101 `hooks?: { native: readonly HookCapabilityView[] }`
 
 `buildSessionCapabilities` emits it when the session descriptor carries
 native hook declarations:
 
-- packages/runtime/src/session-capabilities.ts:185 `...(desc.nativeHooks !== undefined && desc.nativeHooks.length > 0`
-- packages/runtime/src/session-capabilities.ts:186 `? { hooks: { native: desc.nativeHooks } }`
+- packages/runtime/src/sessions/capabilities.ts:185 `...(desc.nativeHooks !== undefined && desc.nativeHooks.length > 0`
+- packages/runtime/src/sessions/capabilities.ts:186 `? { hooks: { native: desc.nativeHooks } }`
 
 The lifecycle package names these two surfaces as the only advertised homes
 for hook capability discovery:

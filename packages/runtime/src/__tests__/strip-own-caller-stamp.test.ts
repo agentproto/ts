@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { stripOwnCallerStamp } from "../session-continue-fresh.js"
-import { CALLER_SESSION_ID_HEADER, type SessionDescriptor } from "../sessions.js"
+import { stripOwnCallerStamp } from "../lifecycle/continue-fresh.js"
+import { CALLER_SESSION_ID_HEADER, type SessionDescriptor } from "../sessions/sessions.js"
 
 type Servers = NonNullable<SessionDescriptor["mcpServers"]>
 

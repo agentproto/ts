@@ -15,7 +15,7 @@ import {
   loadSpawnDedupe,
   parseSpawnDedupeMode,
   SPAWN_DEDUPE_ENV,
-} from "../spawn-dedupe.js"
+} from "../spawn/dedupe.js"
 
 describe("deriveImplicitIdempotencyKey", () => {
   it("returns undefined with no label — the fan-out safety boundary", () => {

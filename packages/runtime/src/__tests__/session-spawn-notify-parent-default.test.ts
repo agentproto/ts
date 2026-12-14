@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest"
 
-import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
+import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
   type AgentStreamEvent,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import { cdContractLine } from "../agents-md.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 

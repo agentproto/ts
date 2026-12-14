@@ -59,7 +59,7 @@ from source before writing any code:
    - `target.agent = { harness, prompt, model?, cwd?, ...any other
      agent_start field }` → dispatched as `tool:"agent_start"` with those
      fields as `inputs`, validated against agent_start's own input schema
-     (`packages/runtime/src/agent-start-schema.ts`; `wait` is dropped). **New target kind —
+     (`packages/runtime/src/spawn/agent-start-schema.ts`; `wait` is dropped). **New target kind —
      `TargetAgent` does not exist in the current AIP-41 draft's
      `target: TargetAction | TargetWorkflow | TargetTool` union**
      (`packages/routine/src/types.ts:46`). Flagged as a specs-repo follow-up

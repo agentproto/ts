@@ -16,9 +16,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerSessionTools } from "../session-tools.js"
-import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
-import { resetColdSessionCache } from "../session-cold-list.js"
-import type { SessionIndexEntry } from "../session-index.js"
+import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions/sessions.js"
+import { resetColdSessionCache } from "../sessions/cold-list.js"
+import type { SessionIndexEntry } from "../sessions/index-store.js"
 
 let tmp: string
 let transcriptDir: string

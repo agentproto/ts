@@ -9,7 +9,7 @@ import { computeCapabilitiesInventory } from "../capabilities-inventory.js"
 import { parseWindow, rollupUsage } from "../accounts/usage-rollup.js"
 import { sharedEgressMeter } from "../egress-meter.js"
 import { collectSessionSnapshots, enrichRollupWithAccountCredits, enrichRollupWithProviderQuota } from "../accounts/usage-rollup-service.js"
-import { publicSessionDescriptor } from "../session-descriptor-public.js"
+import { publicSessionDescriptor } from "../sessions/descriptor-public.js"
 import type { SessionToolsContext } from "./context.js"
 import { compactDiscoveredMcp, compactImportedMcpEntry, compactSessionItemWithProvenance } from "./helpers.js"
 

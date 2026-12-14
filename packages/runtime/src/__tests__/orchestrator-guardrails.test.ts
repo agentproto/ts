@@ -36,13 +36,13 @@ import {
   type ScopeTokenRegistry,
   type OrchestratorScope,
 } from "../orchestration/orchestrator-gateway.js"
-import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import type {
   AgentSessionLike,
   AgentStreamEvent,
   SessionDescriptor,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
 const PORT = 18790

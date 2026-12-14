@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from "vitest"
 
-import { sessionDisplayName, shortSessionId, type SessionNameFields } from "../session-title.js"
+import { sessionDisplayName, shortSessionId, type SessionNameFields } from "../sessions/title.js"
 
 function session(over: Partial<SessionNameFields> = {}): SessionNameFields {
   return { id: "s1", kind: "agent-cli", ...over }

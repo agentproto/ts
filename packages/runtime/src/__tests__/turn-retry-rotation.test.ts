@@ -18,26 +18,26 @@ import {
   type AgentSessionLike,
   type AgentStreamEvent,
   type SessionDescriptor,
-} from "../sessions.js"
-import { createSessionEventBus, type SessionTurnRetryEvent } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionTurnRetryEvent } from "../sessions/event-bus.js"
 import { createModelCooldowns } from "../model-cooldowns.js"
 import {
   createTurnRetryController,
   rotationTargetRejection,
   type RotationTargetCheck,
-} from "../turn-retry.js"
-import { createRotationTargetCheck } from "../turn-retry-eligibility.js"
+} from "../lifecycle/turn-retry.js"
+import { createRotationTargetCheck } from "../lifecycle/turn-retry-eligibility.js"
 import {
   parseTurnRetryPolicy,
   resolveTurnRetryPolicy,
   validateTurnRetryRotate,
-} from "../turn-retry-policy.js"
+} from "../lifecycle/turn-retry-policy.js"
 import { inModelList } from "@agentproto/model-catalog/lists"
 import { seedModelListSource, ZERO_COST_LIST_ID } from "../model-list-store.js"
 import type { ModelPolicy } from "../model-policy.js"
 
 const ZERO_COST_ONLY: ModelPolicy = { allow: [ZERO_COST_LIST_ID] }
-import { spawnAgentSession } from "../session-spawn.js"
+import { spawnAgentSession } from "../spawn/session-spawn.js"
 import { addHarnessPreset } from "../harness-preset-store.js"
 import { saveUserPreset } from "../user-presets.js"
 import { registerDaemonHealthTools } from "../daemon-health-tools.js"

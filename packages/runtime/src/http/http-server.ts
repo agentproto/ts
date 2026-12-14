@@ -60,7 +60,7 @@ import { ZodError } from "zod"
 
 import { isValidAppEmbedToken } from "../embed-tokens.js"
 import { checkSuccessorDeclaration, findLiveLabelHolder, reserveOperatorLabel, handoverLineage } from "../orchestration/lineage-handover.js"
-import { promptCallerLabel } from "../session-owner.js"
+import { promptCallerLabel } from "../sessions/owner.js"
 
 import type { RuntimeEvent } from "../events.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions/types.js"
@@ -71,16 +71,16 @@ import {
   hasSessionListFilters,
   parseSessionListFilterParams,
   sortNewestActivityFirst,
-} from "../session-list-filters.js"
+} from "../sessions/list-filters.js"
 import { worktreeGcJobs, worktreeGcBackgroundView, worktreeGcJobView } from "../git/gc-jobs.js"
 import type { BackgroundJobProgress } from "../automation/background-jobs.js"
 import { resolveCodexThreadClaim } from "../codex-caller-claim.js"
-import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, retiredErrorWire, CALLER_SESSION_ID_HEADER } from "../sessions.js"
+import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, retiredErrorWire, CALLER_SESSION_ID_HEADER } from "../sessions/sessions.js"
 import { createSessionScreencastReader, serveSessionScreencast } from "../browser/session-screencast.js"
-import { createSessionLiveRelay } from "../session-live-relay.js"
+import { createSessionLiveRelay } from "../sessions/live-relay.js"
 import { classifyAttestation, createAttestationLogGate } from "../claude-session-attest-log.js"
 import { retireSession } from "../automation/session-retirement.js"
-import { continueInterruptedSessions } from "../continue-interrupted.js"
+import { continueInterruptedSessions } from "../lifecycle/continue-interrupted.js"
 import { injectProviderKeysIntoEnv } from "../accounts/providers-store.js"
 import {
   CLAUDE_SESSION_HEADER,
@@ -184,10 +184,10 @@ import {
 import { getMcpCredentialDeps } from "../mcp/credential-deps.js"
 import { exportAgentSession } from "../transcripts/transcript-export.js"
 import { parseWindow, rollupUsage } from "../accounts/usage-rollup.js"
-import { buildSessionReportFromRegistry } from "../session-report-service.js"
+import { buildSessionReportFromRegistry } from "../sessions/report-service.js"
 import { projectSessionUsage } from "../accounts/usage.js"
 import { rollupSessionSubtree } from "../accounts/usage-subtree.js"
-import { buildSessionCapabilities } from "../session-capabilities.js"
+import { buildSessionCapabilities } from "../sessions/capabilities.js"
 import type { McpObservationStore } from "../mcp/session-observer.js"
 import {
   collectSessionSnapshots,
@@ -196,13 +196,13 @@ import {
 } from "../accounts/usage-rollup-service.js"
 import { readConversation, resolveRestartTarget } from "../conversations/conversation-read.js"
 import { mimeTypeForExtension, sessionAttachmentsDir, sessionEventsPath } from "../transcripts/transcript-writer.js"
-import { listSessionArtifacts, resolveArtifactPath, resolveSiteFile } from "../session-artifacts.js"
+import { listSessionArtifacts, resolveArtifactPath, resolveSiteFile } from "../sessions/artifacts.js"
 
 import { openEventRecords } from "../transcripts/events-jsonl-reader.js"
 
 import { createTranscriptToUiMapper } from "../chat-stream.js"
 import { monitorSessionWait, type SessionWaitEvent } from "../orchestration/orchestration-tools.js"
-import type { SessionEventBus } from "../session-event-bus.js"
+import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { EventRing } from "../event-ring.js"
 
 import {
@@ -220,15 +220,15 @@ import {
   buildContextCheckpoint,
   persistCheckpoint,
   renderCheckpointPrompt,
-} from "../context-checkpoint.js"
+} from "../lifecycle/context-checkpoint.js"
 import { buildOccurrenceKey } from "../action-hooks/occurrence-key.js"
-import { computeContextPct, layerContextSettings, withContextPolicy } from "../context-continuity.js"
-import { ContinueFreshSpawnError, validateHandoffSpawnEligibility } from "../session-continue-fresh.js"
+import { computeContextPct, layerContextSettings, withContextPolicy } from "../lifecycle/context-continuity.js"
+import { ContinueFreshSpawnError, validateHandoffSpawnEligibility } from "../lifecycle/continue-fresh.js"
 import { HandoffError, performSessionHandoff } from "../orchestration/session-handoff.js"
 import { handoffUnsupportedReason } from "../handoff/spawn-request.js"
-import { SessionMigrateError, migrateSandboxSession, summarizeMigration } from "../session-migrate.js"
+import { SessionMigrateError, migrateSandboxSession, summarizeMigration } from "../lifecycle/migrate.js"
 import { resolveTerminalAccess } from "../terminal-access.js"
-import { spawnAgentSession, resolveAccessProfileAuth, cleanAgentLines, type BuildOrchestratorMcp, type SpawnAgentSessionDeps } from "../session-spawn.js"
+import { spawnAgentSession, resolveAccessProfileAuth, cleanAgentLines, type BuildOrchestratorMcp, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
 import { deliverParentRelayMessage, resolveParentRelayGrant, PARENT_RELAY_PATH, PARENT_RELAY_TOKEN_HEADER } from "../orchestration/parent-relay.js"
 import { CREDENTIAL_RELAY_PATH, grantRelayedCredential, parseCredentialRelayRequest } from "../accounts/credential-relay.js"
 import { CLOUD_ADAPTER_PLACEHOLDER } from "@agentproto/cloud-agent"
@@ -239,9 +239,9 @@ import {
   sessionRestartErrorBody,
   sessionRestartErrorStatus,
   type RestartOverrides,
-} from "../session-restart-core.js"
+} from "../lifecycle/restart-core.js"
 import { parsePostureInput } from "../canonical-posture.js"
-import { mcpServerMountsOverrideSchema } from "../agent-start-schema.js"
+import { mcpServerMountsOverrideSchema } from "../spawn/agent-start-schema.js"
 import { ADAPTER_FIELD_DEPRECATION, adapterDeprecation } from "../harness-alias.js"
 import {
   deleteUserPreset,
@@ -264,7 +264,7 @@ import {
 import { matchesAnyToolPattern } from "../tools/tool-name-pattern.js"
 import type { WorktreeProvisioner } from "../git/isolation.js"
 
-import { contextContinuityInputSchema } from "../spawn-field-schemas.js"
+import { contextContinuityInputSchema } from "../spawn/field-schemas.js"
 
 import { resolveWorktreeQueryRoot, sessionWorktreeScope } from "../git/status.js"
 import { livingSessionCwds, parseExpectedPlan } from "../git/gc.js"
@@ -273,8 +273,8 @@ import { withBranchGcApplySummary, type BranchGcKind } from "../git/branch-gc.js
 import { defaultProfileProvisionDeps } from "../accounts/profile-tools.js"
 import { readRegisteredSlugs, DEFAULT_BUCKET } from "../workspace-buckets.js"
 import { writeSseHead } from "../sse-headers.js"
-import { parseStopOutcome } from "../session-outcome.js"
-import { SESSION_TOKEN_HEADER, verifySessionToken } from "../session-credentials.js"
+import { parseStopOutcome } from "../lifecycle/outcome.js"
+import { SESSION_TOKEN_HEADER, verifySessionToken } from "../sessions/credentials.js"
 import {
   SESSION_TOKEN_ADAPTERS,
   type SessionTokenMode,
@@ -301,7 +301,7 @@ import {
   AuthProfileValidationError,
   type CostBudget,
 } from "@agentproto/auth"
-import { publicSessionDescriptor } from "../session-descriptor-public.js"
+import { publicSessionDescriptor } from "../sessions/descriptor-public.js"
 
 import {
   buildSpawnSessionHttpArgs,
@@ -2863,7 +2863,7 @@ export async function startHttpServer(
           try {
             const record = opts.sessions.addSessionArtifact(id, {
               ...(body.key ? { key: body.key } : {}),
-              ...(body.kind ? { kind: body.kind as import("../session-artifacts.js").ArtifactKind } : {}),
+              ...(body.kind ? { kind: body.kind as import("../sessions/artifacts.js").ArtifactKind } : {}),
               ...(body.label ? { label: body.label } : {}),
               createdBy: "user",
               ...(body.sourceRef ? { sourceRef: body.sourceRef } : {}),

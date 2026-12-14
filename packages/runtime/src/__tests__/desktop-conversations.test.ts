@@ -18,7 +18,7 @@ import {
   createSessionsRegistry,
   type AgentSessionLike,
   type AgentStreamEvent,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import { claudeCodeProjectDir } from "../conversations/conversation-store.js"
 
 // Record every claudeCodeProjectDir() call so a test can assert that a Codex

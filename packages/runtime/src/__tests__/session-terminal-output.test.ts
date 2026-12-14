@@ -7,8 +7,8 @@ import {
   shouldWrapBracketedPaste,
   stripAnsiCodes,
   wrapBracketedPaste,
-} from "../session-terminal-output.js"
-import * as sessions from "../sessions.js"
+} from "../sessions/terminal-output.js"
+import * as sessions from "../sessions/sessions.js"
 
 describe("session-terminal-output", () => {
   it("is re-exported from sessions.ts unchanged", () => {

@@ -14,7 +14,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 
 import { createGateway, type GatewayHandle } from "../index.js"
-import type { AgentSessionLike } from "../sessions.js"
+import type { AgentSessionLike } from "../sessions/sessions.js"
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

@@ -5,7 +5,7 @@
  * stranded these files?").
  *
  * The join is over the EXISTING sessions registry
- * (`packages/runtime/src/sessions.ts`) — upholding the no-registry
+ * (`packages/runtime/src/sessions/sessions.ts`) — upholding the no-registry
  * principle (PLAN.md §1.4): nothing new is mirrored, this only reads
  * files another package already owns and persists. Read directly off disk
  * (not via a running daemon) so `worktree ls --status` works with no
@@ -35,7 +35,7 @@
  *
  * Two known limits, both designed in rather than hidden (PLAN.md §1.5):
  *   - each snapshot is a recency window (`HISTORY_CAP = 200` per bucket,
- *     `packages/runtime/src/sessions.ts`), not an archive — an old
+ *     `packages/runtime/src/sessions/sessions.ts`), not an archive — an old
  *     worktree's sessions may already be evicted.
  *   - Without a per-worktree creation marker, the join can span
  *     generations (a worktree removed and recreated at the same path
@@ -61,7 +61,7 @@ export const SESSIONS_FILE_PATH = (): string => resolve(process.env.AGENTPROTO_H
  *  `<root>/<slug>/sessions.json`. */
 export const SESSIONS_BUCKETS_ROOT = (): string => resolve(process.env.AGENTPROTO_HOME || resolve(homedir(), ".agentproto"), "workspaces")
 
-/** The subset of `SessionDescriptor` (`packages/runtime/src/sessions.ts`) provenance needs. */
+/** The subset of `SessionDescriptor` (`packages/runtime/src/sessions/sessions.ts`) provenance needs. */
 const sessionRefSchema = z.object({
   id: z.string(),
   label: z.string().optional(),

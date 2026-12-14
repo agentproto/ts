@@ -22,10 +22,10 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { SessionsRegistry } from "../sessions/types.js"
-import type { SessionEventBus } from "../session-event-bus.js"
+import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { EventRing } from "../event-ring.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
-import { spawnAgentSession, cleanAgentLines, type SpawnAgentSessionDeps, type SpawnAgentSessionInput } from "../session-spawn.js"
+import { spawnAgentSession, cleanAgentLines, type SpawnAgentSessionDeps, type SpawnAgentSessionInput } from "../spawn/session-spawn.js"
 import { monitorSessionWait } from "../orchestration/orchestration-tools.js"
 import type { HarnessPreset } from "../harness-preset-store.js"
 import type { UserPreset } from "../user-presets.js"
@@ -61,7 +61,7 @@ import {
   reviewerProfileRef,
   WALLET_EXHAUSTED_COOLDOWN_MS,
   WALLET_RATE_LIMIT_COOLDOWN_MS,
-} from "../session-host-shared.js"
+} from "../sessions/host-shared.js"
 
 // Re-exported: these used to live here and are imported from this module.
 export {

@@ -23,7 +23,7 @@
 
 import type { ClaimOnlyClass } from "../identity-observations.js"
 import type { SessionDescriptor } from "../sessions/types.js"
-import { hasSessionCredential } from "../session-credentials.js"
+import { hasSessionCredential } from "../sessions/credentials.js"
 import { sessionTokenDeliverySafe } from "../config/identity-defaults.js"
 
 /** What the gate concluded for one spawn. */

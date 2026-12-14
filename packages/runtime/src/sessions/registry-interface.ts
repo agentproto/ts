@@ -12,7 +12,7 @@ import type {
   AddSessionArtifactInput,
   ArtifactRecord,
   GetSessionArtifactResult,
-} from "../session-artifacts.js"
+} from "./artifacts.js"
 import type {
   AgentRoleRefreshOutcome,
   CloseWithOutcomeInput,
@@ -40,14 +40,14 @@ import type {
   ToolPermissionRequest,
   WakeWarning,
 } from "./types.js"
-import type { BracketedPasteMode } from "../session-terminal-output.js"
+import type { BracketedPasteMode } from "./terminal-output.js"
 import type { Decision } from "../permissions/permissions.js"
 import type {
   EagerResumeOutcome,
   SessionCrashReason,
   SessionRetiredCause,
   SessionRetiredEvent,
-} from "../session-resume.js"
+} from "../lifecycle/resume.js"
 import type {
   EnqueuePromptResult,
   PendingPromptSweepSummary,
@@ -58,7 +58,7 @@ import type {
   QueuedPromptView,
   SendMessageResult,
   WaitForMessagesResult,
-} from "../session-prompt-queue.js"
+} from "./prompt-queue.js"
 import type { Grant } from "@agentproto/policy"
 import type { McpAppToolCallRecord } from "../mcp/apps-host.js"
 import type { MessageFilter, SessionMessage } from "../messaging/session-message.js"
@@ -66,12 +66,12 @@ import type { Posture } from "../config/session-config.js"
 import type { PrFooterState } from "../git/provenance-stamp.js"
 import type { SandboxDeliveryRecord, SandboxDeliveryTarget } from "../sandbox/delivery.js"
 import type { SessionBackgroundTask } from "../automation/background-task-wake.js"
-import type { SessionConfigChangedEvent } from "../session-event-bus.js"
-import type { SessionDescriptor } from "../session-descriptor.js"
-import type { SessionEndReason } from "../session-end-reason.js"
+import type { SessionConfigChangedEvent } from "./event-bus.js"
+import type { SessionDescriptor } from "./descriptor.js"
+import type { SessionEndReason } from "../lifecycle/end-reason.js"
 import type { SessionPlacement } from "../placement-ladder.js"
 import type { SessionRetentionOptions, SessionRetentionResult } from "../automation/session-retention.js"
-import type { SessionSummary } from "../session-summary.js"
+import type { SessionSummary } from "./summary.js"
 import type { ToolCallRecord } from "../tools/tool-call-record.js"
 import type { WorktreeProvisionProgress } from "../git/isolation.js"
 
@@ -854,7 +854,7 @@ export interface SessionsRegistry {
   reassignParent(id: string, newParentId: string | undefined): SessionDescriptor
   /** Emit a `session:lineage-handover` journal entry on the session event
    *  bus - the lineage handover's own audit trail. Daemon-internal. */
-  emitLineageHandover(event: import("../session-event-bus.js").SessionLineageHandoverEvent): void
+  emitLineageHandover(event: import("./event-bus.js").SessionLineageHandoverEvent): void
   /** Stamp (or clear) the operator-assigned `operatorLabel` (see
    *  `SessionDescriptor.operatorLabel`). Called by the `agent_start` handler
    *  for operator spawns, by the restart / continue-fresh carry-forward, and

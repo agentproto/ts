@@ -22,13 +22,13 @@ import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.
 import {
   createSessionEventBus,
   type SessionContextCompactedEvent,
-} from "../session-event-bus.js"
+} from "../sessions/event-bus.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
   type AgentStreamEvent,
   type SessionDescriptor,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 
 function freePort(): Promise<number> {

@@ -31,10 +31,10 @@ import {
   type CatalogAdapterInput,
   type CatalogModelsResponse,
 } from "../catalog-models.js"
-import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
-import { restartAgentSession, RestartOverrideError } from "../session-restart-core.js"
-import { createSessionsRegistry } from "../sessions.js"
-import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
+import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
+import { restartAgentSession, RestartOverrideError } from "../lifecycle/restart-core.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import type { AgentSessionLike, AgentStreamEvent } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 

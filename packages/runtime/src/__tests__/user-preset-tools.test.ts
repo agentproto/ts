@@ -16,7 +16,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { registerUserPresetTools, type UserPresetToolsDeps } from "../user-preset-tools.js"
 import { saveUserPreset } from "../user-presets.js"
-import type { SessionDescriptor } from "../sessions.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
 
 function parseToolJson(result: unknown): any {
   const content = (result as { content?: Array<{ type: string; text?: string }> }).content

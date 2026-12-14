@@ -13,9 +13,9 @@
  */
 
 import { describe, it, expect } from "vitest"
-import type { SessionDescriptor } from "../sessions.js"
-import { classifyTurnError, computeTurnRetryDelayMs, decideTurnRetry, emptyTurnWarningLine } from "../turn-retry.js"
-import { resolveTurnRetryPolicy } from "../turn-retry-policy.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
+import { classifyTurnError, computeTurnRetryDelayMs, decideTurnRetry, emptyTurnWarningLine } from "../lifecycle/turn-retry.js"
+import { resolveTurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 
 /** What `parseStderrStreamError` hands the registry for the observed line. */
 const TLS_HANDSHAKE = "EPROTO: The TLS handshake failed. Does the server speak TLS on this port?"

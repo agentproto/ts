@@ -40,8 +40,8 @@ vi.mock("../config/workspaces-config.js", async importOriginal => {
 })
 
 const { registerSessionTools } = await import("../session-tools.js")
-const { createSessionsRegistry } = await import("../sessions.js")
-import type { PtyFactory, PtyProcess } from "../sessions.js"
+const { createSessionsRegistry } = await import("../sessions/sessions.js")
+import type { PtyFactory, PtyProcess } from "../sessions/sessions.js"
 
 function fakePtyFactory(): PtyFactory {
   return (): PtyProcess => ({

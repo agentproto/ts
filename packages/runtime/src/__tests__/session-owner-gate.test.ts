@@ -22,12 +22,12 @@ import {
   checkSessionOwnerGate,
   checkPromptPolicyEditor,
   matchesSessionGrant,
-} from "../session-owner.js"
+} from "../sessions/owner.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
-} from "../sessions.js"
-import type { SessionEvent, SessionEventBus } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import type { SessionEvent, SessionEventBus } from "../sessions/event-bus.js"
 
 function instantAgentSession(): AgentSessionLike {
   return {

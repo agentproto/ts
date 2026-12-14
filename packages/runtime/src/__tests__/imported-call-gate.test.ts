@@ -21,8 +21,8 @@ import { existsSync, readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
-import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
+import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
 import { McpProxyRegistry } from "../mcp/proxy.js"
 import { createImportedCallGuard } from "../permissions/imported-call-gate.js"
 

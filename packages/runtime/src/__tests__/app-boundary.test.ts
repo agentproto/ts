@@ -33,9 +33,9 @@ import {
 } from "../apps/boundary.js"
 import { registerFsTools } from "../fs-tools.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
-import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
-import { SessionsRegistryAgentHost, withReviewWorktreeZones } from "../sessions-registry-agent-host.js"
+import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
+import { SessionsRegistryAgentHost, withReviewWorktreeZones } from "../sessions/registry-agent-host.js"
 import { addReviewWorktree, removeReviewWorktrees, reviewWorktreeRoot } from "../review/worktree.js"
 
 let base: string

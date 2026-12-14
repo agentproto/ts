@@ -14,14 +14,14 @@ import {
   CONTEXT_CONTINUITY_DEFAULTS,
   resolveContextContinuityPolicy,
   type ResolvedContextContinuityPolicy,
-} from "../context-continuity.js"
+} from "../lifecycle/context-continuity.js"
 import { resolveSpawnDefaults } from "../config/spawn-defaults.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
   type AgentStreamEvent,
   type SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 
 interface Harness extends AgentSessionLike {
   prompts: string[]

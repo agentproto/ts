@@ -19,13 +19,13 @@ import type {
 } from "./config/session-config.js"
 import type { SpawnBrowserMode } from "./browser/mount.js"
 import type { SessionDescriptor } from "./sessions/types.js"
-import { turnRetryInputSchema, type TurnRetryInput } from "./turn-retry-policy.js"
+import { turnRetryInputSchema, type TurnRetryInput } from "./lifecycle/turn-retry-policy.js"
 import { modelPolicyInputSchema, type ModelPolicy } from "./model-policy.js"
 import {
   defaultPresetFor,
   presetChain,
   SessionPresetResolutionError,
-} from "./session-preset-resolver.js"
+} from "./sessions/preset-resolver.js"
 
 const effortSchema = z.enum(["low", "medium", "high", "xhigh", "max", "ultracode"])
 const postureSchema = z.union([

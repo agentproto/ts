@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createSessionsRegistry } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createCompletionPolicySupervisor } from "../orchestration/supervisor.js"
 
 /**

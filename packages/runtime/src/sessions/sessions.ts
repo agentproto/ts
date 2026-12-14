@@ -1,0 +1,12240 @@
+/**
+ * Sessions registry — tracks long-lived child processes spawned by
+ * the agentproto daemon (terminals, agent CLIs, custom commands).
+ *
+ * The registry lives in-memory for the daemon's lifetime; a recent
+ * snapshot also persists to `~/.agentproto/sessions.json` so a fresh
+ * daemon restart can show "you had these running before" instead of
+ * losing all visibility on a crash.
+ *
+ * Each session owns:
+ *   - identity: id, kind, workspace slug, command + args, started time
+ *   - lifecycle: status (starting/running/exited/killed/error)
+ *   - output:    last N lines (ring buffer) for instant attach + a
+ *                Node EventEmitter for live streaming consumers
+ *
+ * Consumers:
+ *   - HTTP routes (GET /sessions, /sessions/:id, /sessions/:id/stream,
+ *     POST /sessions/:id/kill)
+ *   - CLI `agentproto sessions` (TUI navigation + attach)
+ *   - acme-web Active tab (session cards + terminal viewer)
+ */
+
+import { agentprotoHome } from "../agentproto-home.js"
+import type {
+  AcpMcpServer,
+  AcpPermissionResolution,
+  AgentPromptAnswers,
+  AgentPromptQuestion,
+} from "@agentproto/acp"
+import { QUESTION_SUBMIT_OPTION_ID, summarizeAgentPromptAnswers, validateAgentPromptAnswers } from "@agentproto/acp"
+import type { McpAppToolCallRecord } from "../mcp/apps-host.js"
+import type { SessionConfigOption, SessionMode } from "@agentproto/acp/client"
+import { spawn, type ChildProcess } from "node:child_process"
+import { EventEmitter } from "node:events"
+import { mkdirSync, writeFileSync, promises as fs, readFileSync, existsSync, renameSync, watch as watchFsPath } from "node:fs"
+import type { FSWatcher } from "node:fs"
+import { RESUME_STRATEGIES } from "../lifecycle/resume-strategies.js"
+import type { PrFooterState } from "../git/provenance-stamp.js"
+import { computeAgentRoleRefresh, renderRoleUpdateNotice } from "../orchestration/agent-role-refresh.js"
+import type { AgentManifestRefError } from "../spawn/agent-manifest.js"
+import { encodeCloudSessionMeta, resolveCloudResumeId } from "@agentproto/cloud-agent"
+import { codexDesktopThreadId, createCodexDesktopWake, type CodexDesktopWakeOptions } from "../codex-desktop-wake.js"
+import {
+  CONVERSATION_STORES,
+  conversationTerminalSlugFor,
+  isConversationTerminal,
+} from "../conversations/conversation-store.js"
+import { readCommandLogEntry, writeCommandLogEntry } from "../command-log.js"
+import { readSandboxLedger } from "../sandbox/ledger.js"
+import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "../tools/tool-call-log.js"
+import { readUsageSnapshots as readUsageSnapshotLines } from "../accounts/usage-snapshot-log.js"
+import { paidCostFor } from "../accounts/terminal-usage.js"
+import { stripTerminalQueries } from "../terminal-query-filter.js"
+import {
+  answerTerminalQuery,
+  pixelSizeOf,
+  DEFAULT_TERMINAL_PROFILE,
+  TerminalQueryScanner,
+  type ScannedChunk,
+  type TerminalQueryOptions,
+} from "../terminal-query-responder.js"
+import { extractCommandArgs, type ToolCallRecord } from "../tools/tool-call-record.js"
+import { decideRule, loadHooksConfig } from "../config/hooks-config.js"
+import { runShellGate } from "../orchestration/supervisor.js"
+import { deriveSessionTitle, MAX_LENGTH as TITLE_MAX_LENGTH } from "./title.js"
+import { mintSlug, resolveSessionRef } from "./ref.js"
+import {
+  regenerateActivitySummary,
+  type SessionActivitySummary,
+} from "./activity.js"
+import type {
+  AuthMethod,
+  ContextProfile,
+  EffortLevel,
+  Posture,
+  RouteSpec,
+} from "../config/session-config.js"
+import { getAuthProfile, type CostBudget } from "@agentproto/auth"
+import { profileAllowsModelId, profileModelAllowlistMessage } from "../accounts/profile-model-allowlist.js"
+import type { Grant } from "@agentproto/policy"
+import type { HookCapabilityView } from "@agentproto/provider-kit"
+import type { SandboxProviderChoice } from "@agentproto/sandbox"
+import type { ResolvedSessionSkill } from "../skill-imports.js"
+import type { AdapterCapabilitiesLister, AgentAdapterResolver } from "../http/http-adapter-types.js"
+import type { QuotaReadableProfile, RemainingQuotaReader } from "../accounts/remaining-quota.js"
+import {
+  HANDOFF_OPTION_PREFIX,
+  buildHandoffSuggestions,
+  handoffSuggestionLines,
+  harnessDisplayName,
+  listHandoffHarnesses,
+  parseHandoffOption,
+} from "../orchestration/handoff-suggestion.js"
+import type {
+  SessionEventBus,
+  SessionAwaitingQuestion,
+  SessionConfigChangedEvent,
+  ContextRescueOutcome,
+} from "./event-bus.js"
+import {
+  exceedsPostureCeiling,
+  postureEnforcement,
+  postureForModeId,
+  resolvePosture,
+  restartPosture,
+  samePosture,
+  type PostureEnforcement,
+} from "../canonical-posture.js"
+import { isSandboxBoxExpiredError } from "../sandbox/agent-session-proxy.js"
+import {
+  buildBackgroundTaskWakePrompt,
+  DEFAULT_BG_TASK_WAKE_GRACE_MS,
+  readOutputTail,
+  type SessionBackgroundTask,
+} from "../automation/background-task-wake.js"
+import {
+  finalizeWaitingOn,
+  rowWaitRefs,
+  type WaitingOnContext,
+  type WaitingOnIndex,
+} from "./waiting-on.js"
+import {
+  wakeClaudeSocket,
+  type ClaudeSocketWakeConfig,
+  type ClaudeSocketWakeOutcome,
+} from "../claude-socket-wake.js"
+import { resolveEffectiveRoute } from "../catalog-models.js"
+import { effectiveAdapterProvider, normalizeModelForWire } from "../model-wire.js"
+import {
+  composeSessionObservers,
+  filterSessionObserver,
+  type SessionObserver,
+} from "./observer.js"
+import { artifactMarkerLines, formatToolCall, formatToolResult } from "../tools/tool-presenter.js"
+import { createTranscriptWriter, sessionEventsPath } from "../transcripts/transcript-writer.js"
+import { isReviewOrWorkflowSession } from "./list-filters.js"
+import {
+  runSessionRetentionPass,
+  type SessionRetentionOptions,
+  type SessionRetentionResult,
+} from "../automation/session-retention.js"
+import {
+  runAdapterCacheRetentionPass,
+  type AdapterCacheRetentionOptions,
+  type AdapterCacheRetentionResult,
+} from "../automation/adapter-config-retention.js"
+import {
+  addSessionArtifact as addSessionArtifactImpl,
+  getSessionArtifact as getSessionArtifactImpl,
+  listSessionArtifacts as listSessionArtifactsImpl,
+  pinSessionArtifact as pinSessionArtifactImpl,
+  type AddSessionArtifactInput,
+  type ArtifactRecord,
+  type GetSessionArtifactResult,
+} from "./artifacts.js"
+import { maybeTitleSession } from "./titler.js"
+import { buildResumeContextDigest } from "../lifecycle/resume-context-digest.js"
+import {
+  appendConversationRecord,
+  resolveNativeLink,
+  type ConversationIndexRecord,
+} from "../conversations/conversation-index.js"
+import {
+  BUCKETS_ROOT,
+  bucketSessionsFile,
+  listBuckets,
+  mergeBucketRows,
+  migrateLegacySessionsFile,
+  readBucketRows,
+  readRegisteredSlugs,
+  resolveBucketSlug,
+  writeBucketSnapshot,
+  writeBucketSnapshotSync,
+} from "../workspace-buckets.js"
+import {
+  createTerminalTranscriptWriter,
+  readTerminalLogTail,
+} from "../transcripts/terminal-transcript-writer.js"
+import {
+  deriveSessionUsage,
+  pricingResolverFor,
+  pickUsageDetail,
+  plausibleContextUsed,
+  type SessionUsage,
+  type UsageReadResult,
+} from "../accounts/usage.js"
+import { foldUsageFrameWindow, resetContextWindowForModel, type ContextSizeSource } from "../context-window.js"
+import {
+  detectNativeCompaction,
+  NATIVE_COMPACTION_GUARD_WINDOW_MS,
+  type UsageSample,
+} from "../lifecycle/native-compaction.js"
+import { resolveWorktreeIdentity } from "../git/identity.js"
+import {
+  attachParentRelayStore,
+  forgetRelayToken,
+  forgetCredentialRelay,
+  rememberCredentialRelay,
+  rememberRelayToken,
+  revokeParentRelayGrantsForSession,
+} from "../orchestration/parent-relay.js"
+import type { SessionAppServeInfo } from "../sandbox/app-serve.js"
+import type {
+  WorktreeAutoReclaimer,
+  WorktreeProvisionPhase,
+  WorktreeProvisionProgress,
+  SandboxCheckpointReclaimer,
+} from "../git/isolation.js"
+import type { AgentsMdMode } from "../agents-md.js"
+import {
+  buildAutoCompactCompactInstructions,
+  buildAutoCompactResumePrompt,
+  buildAutoCompactTranscriptNote,
+  compactCommandTakesInstructions,
+  createAutoCompactController,
+  deriveLastTurnOutcome,
+  hasWorkInProgress,
+  readFiniteTokens,
+  resolveAutoCompactTokens,
+  type AutoCompactController,
+  type AutoCompactDecision,
+  type AutoCompactOutcome,
+  type WorkInProgressSnapshot,
+} from "../automation/auto-compact.js"
+import {
+  CONTEXT_CONTINUITY_DEFAULTS,
+  clearStaleContextQuestion,
+  computeContextContinuityStatus,
+  computeContextPct,
+  contextContinuityNextAction,
+  contextContinuityStateForPct,
+  hasOtherContextInteraction,
+  isContextContinuityHardStopped,
+  shouldAskContextQuestion,
+  type ContextContinuityPolicy,
+  type ResolvedContextContinuityPolicy,
+  withContextPolicy,
+} from "../lifecycle/context-continuity.js"
+import {
+  buildContextCheckpoint,
+  persistCheckpoint,
+  renderCheckpointPrompt,
+  type ContextCheckpoint,
+} from "../lifecycle/context-checkpoint.js"
+import { ContinueFreshSpawnError, continueAgentSessionFresh } from "../lifecycle/continue-fresh.js"
+import {
+  deriveSessionOutcome,
+  OUTCOME_SUMMARY_MAX,
+  readLastAssistantTextSync,
+  sanitizeOutcomeDetail,
+  shouldReplaceOutcome,
+  trimOutcomeText,
+  type OutcomeDetail,
+  type SessionOutcome,
+  type StopOutcome,
+} from "../lifecycle/outcome.js"
+import {
+  DELIBERATE_END_REASONS,
+  isProviderLimitError,
+  providerLimitFromTurnText,
+  tagLimitErrorWithWallet,
+  type SessionEndReason,
+} from "../lifecycle/end-reason.js"
+import { noteTurnEnd, noteTurnStart, sessionMustNotReap } from "./session-waits.js"
+import { clearInFlightFlags } from "./in-flight.js"; import { createWorktreePreparationTracker } from "./worktree-preparation.js"
+import { persistBeforeTurn } from "./persist-before-turn.js"
+import { isAutomatedPromptSource, isExternalInboxOpen, isRetired } from "../automation/session-retirement.js"
+import type { TurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
+import { emptyTurnWarningLine } from "../lifecycle/turn-retry.js"
+import type { ModelPolicy } from "../model-policy.js"
+import { checkModelPolicy } from "../model-policy.js"
+import { getModelListSource } from "../model-list-store.js"
+import type { ClerkHookConfig } from "@agentproto/clerk"
+export { isRetired, isExternalInboxOpen, resolveSuccessor, isAutomatedPromptSource } from "../automation/session-retirement.js"
+import {
+  INDEX_TAIL_BYTES,
+  indexEntryFromDescriptor,
+  readTranscriptTail,
+  writeSessionIndex,
+  type TranscriptPrompt,
+} from "./index-store.js"
+import { basename, dirname, join, resolve } from "node:path"
+
+import { randomUUID } from "node:crypto"
+import { formatUncommittedRescueNotice } from "../sandbox/delivery.js"
+import type { SandboxCheckpointConfig, SandboxDeliveryRecord, SandboxDeliveryTarget } from "../sandbox/delivery.js"
+import type { SessionPlacement } from "../placement-ladder.js"
+import { checkpointRefFromRecord, type SessionCheckpointRef } from "../lifecycle/checkpoint-resume.js"
+import {
+  createSessionMessage,
+  effectiveMessageUrgency,
+  escapeHumanPrompt,
+  isNoiseMessage,
+  isProtectedMessage,
+  matchesMessageFilter,
+  MESSAGE_PREAMBLE,
+  normalizeMessageRelation,
+  renderInboxDigest,
+  renderSessionMessage,
+  renderSessionMessages,
+  type MessageDeliveryVia,
+  type MessageFilter,
+  type MessageUrgency,
+  type SessionMessage,
+} from "../messaging/session-message.js"
+import { assertDecisionAllows, type Decision } from "../permissions/permissions.js"
+import { forgetSandboxSpawnAuth } from "../sandbox/spawn-auth.js"
+// Reused, not reimplemented — same parser `applyModelCommand`'s dedicated
+// control turn uses, branched onto the ORDINARY prompt flow below so a
+// `/model <id>` typed as a plain turn (never routed through
+// `agent_set_model`) still gets learned. See `activeModel`'s doc on
+// `SessionDescriptor` for why this is a display hint, not billing truth.
+// A lean, dependency-free pair of string helpers — doesn't pull in any
+// driver session/runtime type, so this stays consistent with
+// `AgentSessionLike`'s driver-decoupling above (same precedent as
+// `session-config.ts`'s `inferLegacyModeKind` import).
+import {
+  isModelSwitchAcknowledgement,
+  killTrackedChildTreesSync,
+  parseModelSwitchCommand,
+} from "@agentproto/harness"
+
+// The registry's type contract lives in sessions/types.ts and its leaf values
+// (constants, id minting, pure helpers) in sessions/contract.ts, so modules
+// that only need those do not import this file. Re-exported for existing importers.
+import type {
+  AgentSessionLike,
+  SandboxDetachRecord,
+  SandboxReattachProbe,
+  SetSessionModelResult,
+  SetSessionEffortResult,
+  SetSessionModeResult,
+  SetSessionPostureResult,
+  PtyProcess,
+  PtyFactoryOptions,
+  PtyFactory,
+  SessionAuthEcho,
+  SessionAccessProfileEcho,
+  SessionWatcherInfo,
+  SessionHandoff,
+  SessionProvisioning,
+  SandboxReattachRecord,
+  PendingPermission,
+  ToolPermissionRequest,
+  ToolPermissionOutcome,
+  PermissionRespondInput,
+  PermissionRespondResult,
+  AgentRoleRefreshOutcome,
+  CloseWithOutcomeInput,
+  StopOutcomeInput,
+  SessionsRegistry,
+  SandboxReattachResult,
+  SandboxReattachOutcome,
+  WakeWarning,
+  SandboxSessionStats,
+  RegisterBrowserInput,
+  RegisterSessionInput,
+  SpawnAgentInput,
+  SpawnAgentPendingInput,
+  PendingAgentOutcome,
+  SpawnSessionInput,
+  SpawnPtyInput,
+  RecordCommandInput,
+  OpenedPullRequest,
+  RecordOpenedPrInput,
+  AgentSessionResumer,
+} from "./types.js"
+export type {
+  AgentSessionLike,
+  SandboxDetachRecord,
+  SandboxReattachProbe,
+  SetSessionModelResult,
+  SetSessionEffortResult,
+  SetSessionModeResult,
+  SetSessionPostureResult,
+  PtyProcess,
+  PtyFactoryOptions,
+  PtyFactory,
+  SessionAuthEcho,
+  SessionAccessProfileEcho,
+  SessionWatcherInfo,
+  SessionHandoff,
+  SessionProvisioning,
+  SandboxReattachRecord,
+  PendingPermission,
+  ToolPermissionRequest,
+  ToolPermissionOutcome,
+  PermissionRespondInput,
+  PermissionRespondResult,
+  AgentRoleRefreshOutcome,
+  CloseWithOutcomeInput,
+  StopOutcomeInput,
+  SessionsRegistry,
+  SandboxReattachResult,
+  SandboxReattachOutcome,
+  WakeWarning,
+  SandboxSessionStats,
+  RegisterBrowserInput,
+  RegisterSessionInput,
+  SpawnAgentInput,
+  SpawnAgentPendingInput,
+  PendingAgentOutcome,
+  SpawnSessionInput,
+  SpawnPtyInput,
+  RecordCommandInput,
+  OpenedPullRequest,
+  RecordOpenedPrInput,
+  AgentSessionResumer,
+} from "./types.js"
+import {
+  SESSIONS_FILE_PATH,
+  mintSessionId,
+  adapterConfigDirFor,
+  getSlug,
+  INTERRUPT_SETTLE_TIMEOUT_MS,
+  interruptDeliveryNotice,
+  OUTPUT_SCAN_ADAPTER,
+  computePinnedOrder,
+  carrySessionPin,
+} from "./contract.js"
+export {
+  SESSIONS_FILE_PATH,
+  mintSessionId,
+  adapterConfigDirFor,
+  getSlug,
+  INTERRUPT_SETTLE_TIMEOUT_MS,
+  interruptDeliveryNotice,
+  OUTPUT_SCAN_ADAPTER,
+  computePinnedOrder,
+  carrySessionPin,
+} from "./contract.js"
+
+// Stream-event shape and its pure helpers live in session-stream-event.ts.
+import {
+  agentPromptQuestionKind,
+  applyRelayedBoxLine,
+  asAgentPromptQuestion,
+  classifyBlockedOn,
+  isAbortError,
+  isBackgroundToolCallArguments,
+  isTurnOutputEvent,
+  NO_OUTPUT_STALL_TURN_ERROR,
+  normalizeAgentPromptOptions,
+  normalizePermissionOptions,
+  selectPermissionOptionId,
+  type AgentStreamEvent,
+} from "./stream-event.js"
+export { NO_OUTPUT_STALL_TURN_ERROR, type AgentStreamEvent } from "./stream-event.js"
+
+/**
+ * Release `blockedOn` — the thing the turn was waiting on is no longer
+ * pending.
+ *
+ * `blockedOn` is a claim about the PRESENT ("this turn is waiting on a
+ * command right now"), so every path that disproves the claim has to clear
+ * it. Keying the release solely on a tool-result whose `toolCallId` matches
+ * made the flag latch: a tool that FAILS emits `error`, never a tool-result,
+ * so the session kept advertising "blocked on command · <id>" for the rest of
+ * the turn while the agent had long since recovered and moved on. The turn's
+ * `finally` did eventually clear it, which is why the lie was invisible on
+ * short turns and glaring on long ones.
+ */
+function releaseBlockedOn(desc: SessionDescriptor): void {
+  desc.blockedOn = undefined
+  desc.pendingToolCallId = undefined
+}
+
+import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "./env.js"; import { createEndedSessionSweeper } from "./process-sweep.js"
+export {
+  ADDITIONAL_READ_PATHS_ENV,
+  APP_AGENT_META_KEY,
+  APP_CALLER_SESSION_ENV,
+  APP_DATA_DIR_ENV,
+  APP_DATA_DIR_META_KEY,
+  APP_ID_ENV,
+  CALLER_SESSION_ID_HEADER,
+  PARENT_SESSION_ID_ENV,
+  SESSION_ID_ENV,
+  WORKSPACE_SLUG_ENV,
+} from "./env.js"
+import { SessionNotAliveError, SessionRetiredError } from "./errors.js"
+import type { SessionCurrentPhase, SessionKind, SessionStatus } from "./errors.js"
+export { SessionNotAliveError, SessionRetiredError, retiredErrorWire } from "./errors.js"
+export type { SessionCurrentPhase, SessionKind, SessionStatus } from "./errors.js"
+
+import { HANDOFF_PROMPT_SOURCE } from "../orchestration/handoff-markers.js"
+import {
+  BlockingPrompts,
+  isControllerPrompt,
+  prioritizeStaleInstructions,
+  DEFAULT_EXTERNAL_SESSION_LIVENESS_MS,
+  DEFAULT_PENDING_PROMPT_STALE_MS,
+  INBOX_CAP,
+  INBOX_HARD_CAP,
+  LEGACY_CHILD_NOTICE_SOURCE,
+  PROMPT_DEDUPE_MAX,
+  PROMPT_DEDUPE_TTL_MS,
+  STEER_MIN_INTERVAL_MS,
+  USAGE_REFRESH_INTERVAL_MS,
+  findPromptDedupe,
+  isChildPromptSource,
+  isRuntimeAutoCompactSource,
+  migratePendingChildNotices,
+  pendingPromptViews,
+  previewPrompt,
+  promptOriginLabel,
+  recordPromptDedupe,
+} from "./prompt-queue.js"
+import type {
+  DigestEntry,
+  EnqueuePromptResult,
+  PendingPromptSweepSummary,
+  PendingPromptView,
+  PromptDelivery,
+  PromptTicketEvent,
+  PromptTicketState,
+  QueuedDigest,
+  QueuedPrompt,
+  QueuedPromptView,
+  SendMessageResult,
+  WaitForMessagesResult,
+} from "./prompt-queue.js"
+export {
+  DEFAULT_EXTERNAL_SESSION_LIVENESS_MS,
+  DEFAULT_PENDING_PROMPT_STALE_MS,
+  INBOX_CAP,
+  INBOX_HARD_CAP,
+  LEGACY_CHILD_NOTICE_SOURCE,
+  PROMPT_DEDUPE_MAX,
+  PROMPT_DEDUPE_TTL_MS,
+  STEER_MIN_INTERVAL_MS,
+  USAGE_REFRESH_INTERVAL_MS,
+  isChildPromptSource,
+  isRuntimeAutoCompactSource,
+  migratePendingChildNotices,
+  pendingPromptViews,
+  previewPrompt,
+  promptOriginLabel,
+} from "./prompt-queue.js"
+export type {
+  DigestEntry,
+  EnqueuePromptResult,
+  PendingPromptSweepSummary,
+  PendingPromptView,
+  PromptDelivery,
+  PromptTicketEvent,
+  PromptTicketState,
+  QueuedDigest,
+  QueuedPrompt,
+  QueuedPromptView,
+  SendMessageResult,
+  WaitForMessagesResult,
+} from "./prompt-queue.js"
+
+import type { SessionDescriptor } from "./descriptor.js"
+export type { SessionDescriptor } from "./descriptor.js"
+
+import { isShellOnlyRow, stampHarness, toSessionSummary, type SessionSummary } from "./summary.js"
+export { isShellOnlyRow, stampHarness, type SessionSummary } from "./summary.js"
+
+interface SessionRuntime {
+  desc: SessionDescriptor
+  /** Poll timer of the terminal inbox injector (conversation terminals only):
+   *  armed while a non-`fyi` message waits in the inbox for the TUI to go
+   *  quiet, cleared as soon as the inbox is drained or the PTY exits. */
+  terminalInjectTimer?: ReturnType<typeof setInterval>
+  /** True between typing an injected message and its Enter keystroke, so a
+   *  poll tick cannot start a second injection on top of it. */
+  terminalInjecting?: boolean
+  /** Epoch ms of the last PTY paint that counts as TUI activity (see
+   *  `notePtyPaint`) — the injector's idle clock. Distinct from
+   *  `desc.lastOutputAt`, which any byte (a title-bar clock tick) bumps. */
+  lastPaintAt?: number
+  /** Epoch ms of the last visible chunk, activity or not (burst detection). */
+  lastVisibleAt?: number
+  /** True while the latest `usage_update` carrying `used` was dropped by
+   *  `plausibleContextUsed` (more tokens than the window holds). The held
+   *  `desc.contextUsed` is then a stale reading, so context-continuity must
+   *  not act on it with an irreversible hard-stop. */
+  contextUsedInconsistent?: boolean
+  /** In flight while the runtime rescues a session that reached
+   *  `hardStopAtPct` (auto-compact, then continue fresh, then — last resort —
+   *  stop). Prompts are held (queued / answered "retry") until it settles.
+   *  The one lock for every runtime-initiated compaction: the absolute
+   *  auto-compact and the turn-boundary continue-fresh hold it too, and skip
+   *  when another owner already does. */
+  contextRescue?: Promise<void>
+  /** Includes the checkpoint and optional handoff before the adapter becomes busy. */
+  compacting?: boolean
+  dispatching?: boolean
+  /** The checkpoint the `/compact` gate in `runAgentTurn` wrote last, so the
+   *  auto-compaction reads its goal without writing a second one. In memory
+   *  only: never persisted, never on the descriptor. */
+  lastCompactionCheckpoint?: ContextCheckpoint
+  /** The last `usage_update` reading accepted as tokens-in-context (not
+   *  dropped by `plausibleContextUsed`): the native-compaction detector
+   *  compares the next one against it. In memory only, on purpose: the
+   *  persisted `desc.contextUsed` survives a daemon restart and would make
+   *  the first frame after a resume look like a drop. */
+  lastUsageSample?: UsageSample
+  /** `Date.now()` when a checkpoint was last written for this session (the
+   *  compaction gate, a hard stop, the checkpoint route or tool). A native
+   *  compaction within `NATIVE_COMPACTION_GUARD_WINDOW_MS` of it is guarded.
+   *  In memory only. */
+  lastCheckpointAtMs?: number
+  /** True while the current turn is a compaction prompt (`/compact`,
+   *  `/compress`): its usage drop is the compaction the turn asked for, not
+   *  a native one. Set with `turnStartedAtMs`, cleared when the turn ends. */
+  compactionTurn?: boolean
+  /** Set when a compaction turn ends and consumed by the next accepted
+   *  usage sample: a harness may report the compacted window only after the
+   *  turn is over, and that late frame is the compaction the turn asked for,
+   *  not a native one. In memory only. */
+  compactionDropExpected?: boolean
+  /** The autocompact controller for this session (absolute token
+   *  threshold). Created lazily on the first turn boundary that reaches it. */
+  autoCompact?: AutoCompactController
+  /** True while an autocompact check is scheduled but has not run yet. It
+   *  keeps a burst of turn boundaries from queueing several checks. */
+  autoCompactScheduled?: boolean
+  /** Active tool calls in announcement order. Multiple calls can overlap;
+   *  removing the latest one falls back to the previous still-active call. */
+  activeToolCalls?: Map<string, string>
+  /** Monotonic key source for tool calls reconstructed from a sandbox
+   *  relay's flattened `[tool]` lines (see `applyRelayedBoxLine`). Kept
+   *  separate from adapter `toolCallId`s so the two sources never collide. */
+  relayToolSeq?: number
+  /** Distinct tool-call ids seen during this turn, for enrichment de-dup. */
+  toolCallIdsThisTurn?: Set<string>
+  /** Per-turn tool-call count surfaced by the read-time status projection. */
+  toolCallsThisTurn?: number
+  /** Per-turn record of `inbox_ack({ noop: true })` calls that actually acked
+   *  at least one message. Keyed on the turn number the ack landed in (the
+   *  caller's `turnsCompleted + 1` at ack time) so a stale record from an
+   *  earlier turn can never make a later turn look silent. `count` is the
+   *  number of noop-ack tool calls this turn; `attention` is true when any
+   *  acked message was a `blocker` or `question`. In-memory only, cleared at
+   *  turn end. */
+  noopAcks?: { turn: number; count: number; attention: boolean }
+  /** Per-turn counter of tool-calls started with `run_in_background: true`
+   *  (see `SessionDescriptor.pendingBgTasks`). Reset at each turn start by
+   *  `runAgentTurn`; read at turn-end to decide whether the session parked
+   *  with background work pending. NOT persisted — lives on the runtime
+   *  entry, not the descriptor. */
+  bgTaskStarts?: number
+  /** Per-turn dedup set backing `bgTaskStarts`: toolCallIds already counted
+   *  this turn. A tool-call can be announced once and then re-announced by
+   *  one or more `isUpdate` enrichments under the SAME toolCallId — and the
+   *  `run_in_background: true` flag can arrive on EITHER the first announce
+   *  OR a later enrichment (transcript-writer merges late-arriving arguments
+   *  for exactly this reason). Keying dedup on the toolCallId — not on
+   *  `isUpdate` — counts BOTH flows exactly once: first-announce-with-
+   *  arguments (enrichment deduped by id) and announce-then-enrich (counted
+   *  when the arguments finally show the flag). Reset with the counter. */
+  bgTaskCountedIds?: Set<string>
+  /** Unsubscribes the registry from the live agent session's out-of-turn
+   *  events — see `bindOutOfTurnEvents`. Replaced on every (re)bind. */
+  outOfTurnUnsubscribe?: () => void
+  /** Set while the agent works WITHOUT a prompt (an autonomous
+   *  task-notification cycle) — the registry tracks that stretch as a turn:
+   *  `busy` is true, events are recorded, and it closes with a turn-end. */
+  /** When this session last had a message steered into it — the R3 rate
+   *  limit (`STEER_MIN_INTERVAL_MS`). In-memory only. */
+  lastSteerAt?: number
+  /** Queue id of the prompt whose steer RPC is in flight — while set,
+   *  `dispatchQueuedPrompt` holds off so a turn ending mid-RPC can't also
+   *  dispatch it (double delivery). In-memory only. */
+  steerInFlight?: string
+  /** Serializes `flushSteerableQueue` runs per session (FIFO steering). */
+  steerChain?: Promise<void>
+  /** Queue id → ISO time for prompts steered into the running turn, read once
+   *  by the `enqueuePrompt` call that queued them. Bounded. In-memory only. */
+  steeredPromptAt?: Map<string, string>
+  /** Prompt ticket of the turn now running (`enqueuePrompt`'s `promptId`). In-memory only. */
+  activePromptId?: string
+  /** Tickets steered into the running turn: they end with it. In-memory only. */
+  steeredTickets?: Set<string>
+  /** Ticket sliced off the queue whose turn has not started yet (the async admission window). In-memory only. */
+  dispatchingTicket?: string
+  /** Set by `cancelPromptTicket` while the ticket sits in that window: the dispatch then drops it. In-memory only. */
+  cancelledDispatch?: string
+  /** Messages this session received that have since left its inbox (acked
+   *  by a wait, a turn, `inbox_ack`, or steered in), newest last, bounded
+   *  by `INBOX_CAP`. `findReceivedMessage` reads this before the transcript:
+   *  the `session-message` record goes through an async append stream, so a
+   *  reply issued right after the ack can beat it to disk. In-memory only —
+   *  after a restart the transcript is flushed and is the source. */
+  recentlyReceived?: SessionMessage[]
+  autonomousTurn?: {
+    /** Tool calls announced and not yet resulted — synthesized at close,
+     *  and the silence-close fallback holds off while any are open. */
+    pendingToolCallIds: Set<string>
+    silenceTimer?: ReturnType<typeof setTimeout>
+  }
+  /** Background tasks that settled while the session was idle, awaiting
+   *  either the agent's own wake-up or the registry's wake prompt when
+   *  `timer` fires — see `SessionsRegistryOptions.backgroundTaskWake`. */
+  bgWake?: {
+    settled: SessionBackgroundTask[]
+    timer?: ReturnType<typeof setTimeout>
+  }
+  /** True once the agent has reported any background-task lifecycle event:
+   *  its tasks are tracked for real (and woken on), so the turn-end
+   *  `pendingBgTasks` heuristic — "parked, no wake-up path" — no longer
+   *  applies to it. */
+  reportsBackgroundTasks?: boolean
+  /** Set when the session is a raw spawn (`kind: "command"|"terminal"`).
+   *  Agent sessions don't expose the underlying process — the
+   *  driver-agent-cli runtime owns it. */
+  child?: ChildProcess
+  /** Set when the session is an agent-cli (multi-turn). The registry
+   *  keeps it alive across turns; sendPrompt(id, prompt) re-uses it. */
+  agentSession?: AgentSessionLike
+  /** Adapter slug — only set for agent sessions, helps the UI render
+   *  "claude-code" / "hermes" badges. */
+  adapterSlug?: string
+  /** Set when the session is a PTY (spawnPty). Bytes flow through
+   *  pty.onData → recentBytes ring + emitter "data" event. */
+  pty?: PtyProcess
+  /** Per-subscriber size requests for the PTY. Min cols/rows
+   *  across the live set is what we actually call pty.resize with
+   *  (mirrors tmux's "smallest attached client wins" rule). */
+  ptySubscribers?: Map<number, { cols: number; rows: number; answersQueries: boolean }>
+  /** Current PTY grid size (spawn size, then every reconcile). */
+  ptySize?: { cols: number; rows: number }
+  /** Finds the terminal queries in the PTY output (see
+   *  terminal-query-responder.ts). Absent when terminal query handling is
+   *  off: the output then reaches every client untouched. */
+  queryScanner?: TerminalQueryScanner
+  /** Ring buffer of recent stdout+stderr lines. Capped so a runaway
+   *  child can't blow the daemon's heap. */
+  recentLines: string[]
+  /** UTF-16 code units retained in the replay ring (at most 1 MiB of string payload). */
+  recentLinesChars?: number
+  /** Ring buffer of recent PTY bytes for replay-on-attach. Total
+   *  size capped at RECENT_BYTES_CAP — oldest chunks dropped first. */
+  recentBytes: Buffer[]
+  recentBytesSize: number
+  emitter: EventEmitter
+  /** True while a turn is in flight. POST /sessions/:id/prompt rejects
+   *  with 409 when busy — the agent can only handle one turn at a
+   *  time per session. */
+  busy: boolean
+  /** Buffer for partial text-delta fragments — agent text events
+   *  arrive as chunks, we coalesce them across deltas and split on
+   *  newlines so each line lands as a discrete ring-buffer entry. */
+  textBuf: string
+  /** Same as textBuf but for `thought` events. Some agents (hermes)
+   *  stream chain-of-thought as one delta per token, which made the
+   *  ring buffer unreadable when each token got its own
+   *  `[thought]` line — coalesce the same way text-delta does. */
+  thoughtBuf: string
+  /** The latest assistant message — the run of text-delta chunks since the
+   *  last tool call, tail-capped at `LAST_ASSISTANT_TEXT_CAP`. Feeds the
+   *  derived outcome's `summary` without re-reading the transcript. Not
+   *  persisted. */
+  lastAssistantText?: string
+  /** Snapshot of `lastAssistantText` taken at the moment this row went
+   *  terminal (see `emitExited`). A late relayed event can still append to
+   *  the live buffer after death, but the output-tail reader must keep
+   *  serving what the session actually finished with, not that straggler. */
+  finalOutputText?: string
+  /** Set by a tool call: the next text-delta starts a new message. */
+  lastAssistantTextSealed?: boolean
+  /** Assistant text accumulated during the CURRENT turn, tail-capped like
+   *  `lastAssistantText`. Unlike that field it is reset at every turn start
+   *  and never sealed by a tool call, so it never carries a previous turn's
+   *  text into this turn's classification (see
+   *  `providerLimitFromTurnText`). Not persisted. */
+  turnAssistantText?: string
+  /** The most recent user prompt for this session (the caller's own ask, with
+   *  any daemon-composed system preamble stripped), captured at turn start so
+   *  the index sidecar can carry it without a transcript read on the write
+   *  path. In-memory only; backfill recovers it from the transcript tail for
+   *  rows this daemon never ran. */
+  lastUserPrompt?: TranscriptPrompt
+  /** The most recent driver-reported `error` stream event's message this
+   *  session lifetime, kept so a LATER death that carries no error text of
+   *  its own (a bare "adapter process gone", from `markCrashed`'s pid probe)
+   *  can still be classified — e.g. `isProviderLimitError` distinguishing a
+   *  usage-cap death from a genuine crash. Not persisted; overwritten by
+   *  each new `error` event, never cleared mid-session. */
+  lastErrorMessage?: string
+  /** Set by `interruptInFlightTurn` when the daemon cancels the in-flight
+   *  turn; consumed (and cleared) at the top of that turn's `finally`. An
+   *  interrupted turn does NOT drain `promptQueue` — queued prompts are
+   *  delivered only after a turn that ends on its own — except the one item
+   *  `deliverQueuedPrompt` interrupted for (`deliverQueueId`). */
+  interruptRequested?: { by: string; deliverQueueId?: string }
+  /** Model-facing line explaining that the previous turn was cut to deliver
+   *  a prompt NOW (deliver-now / `interrupt: true`), set by
+   *  `interruptInFlightTurn` and prepended — once — to the next turn's
+   *  string prompt by `runAgentTurn`. Without it the model only sees its
+   *  turn cancelled then a new prompt, which reads exactly like a human
+   *  Esc/stop, and an agent may park itself waiting for a go-ahead.
+   *  Never set for a bare stop (`interruptSession`), which clears it. */
+  pendingInterruptNotice?: string
+  /** One-line reminder armed by an autocompact: the path of the full
+   *  transcript plus the two lookup tools (`transcript_search` /
+   *  `transcript_read`). It is prepended, ONCE, to the next prompt the
+   *  session receives (`runAgentTurn`), never delivered as a turn of its
+   *  own: waking an idle session just to tell it where the transcript is
+   *  would cost a turn and a model call for nothing. Cleared when it is
+   *  consumed (and by the resume prompt, which cites the path itself). */
+  pendingAutoCompactNote?: string
+  /** In-flight resume promise. Deduplicates concurrent prompt
+   *  attempts on a dead agent session — only one resume call hits
+   *  the adapter, the rest await this promise. Cleared once
+   *  resolved (success or failure). */
+  resumePromise?: Promise<void>
+  /** In-flight fresh-box move of an idle-reaped box session
+   *  ({@link SessionsRegistryOptions.moveReapedBox}) — concurrent prompts
+   *  share one move and the one successor id. Cleared once settled. */
+  reapedBoxMove?: Promise<string>
+  /** The in-flight box teardown an idle reap started (final checkpoint, branch
+   *  delivery, box stop). A prompt that wakes the row waits for it, so the
+   *  fresh box cold-boots from the FINAL checkpoint, not one that predates it. */
+  reapTeardown?: Promise<void>
+  /** Async stop callback for browser sessions (kind="browser").
+   *  Called by kill() best-effort — the descriptor is already flipped
+   *  to "killed" before this fires. */
+  browserStop?: () => Promise<void>
+  /** Reasons a `session:handoff-suggested` was already emitted for this
+   *  session — each reason fires at most once (a quota-threshold suggestion
+   *  is additionally keyed per window, see `quotaSuggestedResetsAt`). */
+  handoffSuggested?: Set<string>
+  /** `resetsAt` of the quota window a threshold suggestion was last made
+   *  for — a window is only suggested once. */
+  quotaSuggestedResetsAt?: string
+  /** Epoch ms of the last quota read, to throttle the poll. */
+  quotaCheckedAt?: number
+  /** Guard: true once session:exited has been emitted to sessionEvents.
+   *  Prevents duplicate emissions when both kill() and an OS exit event fire. */
+  exitedEmitted?: boolean
+  /** Cancels this row's in-flight worktree provisioning (queued entry dropped,
+   *  running child tree killed). Set by `spawnAgentPending`'s `onCancel`;
+   *  fired once from `emitExited`, the funnel every terminal path shares. */
+  provisionCancel?: () => void
+  /** Partial trailing line of the provisioning output not yet newline-ended. */
+  provisionOutCarry?: string
+  /** Per-session cost cap. When set, the turn-end finally block checks
+   *  the accumulated costUsd against this ceiling and kills the session
+   *  if exceeded. */
+  maxCostUsd?: number
+  /** Windowed cost-budget cap (phase 4). Recorded here for provenance/read-back;
+   *  DISTINCT from `maxCostUsd` — it never kills the session. Enforcement is a
+   *  governance policy auto-attached at spawn time (`policy:failed` on windowed
+   *  overage), not this turn-end block. */
+  costBudget?: CostBudget
+  /** Best-effort usage reader called after each turn. The adapter returns
+   *  accumulated cost/token counts which are mirrored onto the descriptor. */
+  readUsage?: () => Promise<import("../accounts/usage.js").UsageReadResult | null>
+  /** Live-usage poll handle while the session runs — see `armUsageRefresh`.
+   *  An unref'd interval that self-clears once the descriptor's status stops
+   *  being "running". */
+  usageRefreshTimer?: ReturnType<typeof setInterval>
+  /** In-flight guard so overlapping async reader calls can't interleave. */
+  usageRefreshInFlight?: boolean
+  /** Serialized content hash of the last `readUsage` snapshot the poller
+   *  mirrored — so idle-without-change polls write nothing. */
+  lastUsageReadKey?: string
+  /** True once `readUsage` returned real token counts. From then on a
+   *  cost-less usage_update frame's `used` (tokens-in-context, a much
+   *  weaker proxy) no longer drives the running cost estimate, so the two
+   *  estimates can't flap against each other. */
+  readerReportedTokens?: boolean
+  /** `Date.now()` when the current turn started; folded into
+   *  `desc.durationMs` and cleared when the turn ends. */
+  turnStartedAtMs?: number
+  contextDecisionGeneration?: number
+  /** True once THIS turn has produced any output or usage — an assistant
+   *  text delta, a tool call/result, a thought, a plan, or a `usage_update`.
+   *  Reset at every turn start. Read by `markStalled`: a turn that goes
+   *  silent with NO output/usage at all is a provider stuck retrying (and
+   *  gets a readable turn error), whereas a turn that streamed something
+   *  and THEN stalled keeps the pre-existing stalled-only behavior. */
+  turnHadOutput?: boolean
+  /** True once an authoritative cost has been observed from the adapter —
+   *  either its `readUsage` returned a `costUsd`, or a `usage_update` carried
+   *  a `cost` block. Drives the `"adapter"` vs `"computed"` source decision at
+   *  turn-end. */
+  adapterReportedCost?: boolean
+  /** True when the session was spawned in permission-hold mode — its
+   *  `agent-prompt` events carry respondable permission requests that get
+   *  registered in the pending-permissions inbox. Default false. */
+  permissionHold?: boolean
+  /** Bracketed-paste mode tracker for PTY sessions — see
+   *  `scanBracketedPaste`'s doc. Updated on every `pty.onData` chunk;
+   *  read by `writeTerminalInput`'s caller (the `terminal_input` tool)
+   *  to decide whether multi-line input needs the `\x1b[200~`…`\x1b[201~`
+   *  wrapper. Undefined until the first chunk arrives — treated the
+   *  same as `{ mode: "unknown", carry: "" }`. */
+  bracketedPaste?: BracketedPasteScanState
+  /** True for a PTY classified as a conversation terminal at spawn
+   *  (`isConversationTerminal`) — gates the per-chunk resume-hint line
+   *  sniffing so plain shells never pay for it. Computed once. */
+  conversationTerminal?: boolean
+  /** Carry for a partial output line across PTY `onData` chunks, so the
+   *  conversation-terminal resume-hint sniffer only ever matches COMPLETE
+   *  lines. Capped — a TUI redraw with no newlines must not grow it. */
+  sniffCarry?: string
+  /** Stops this conversation terminal's link-probe timers. Called from
+   *  `emitExited` (the shared exit funnel) and by the probe itself once a
+   *  link lands. */
+  linkProbeStop?: () => void
+}
+
+// Bracketed-paste tracking and other terminal-output helpers live in
+// session-terminal-output.ts.
+import {
+  deriveHeuristicQuestion,
+  hasVisiblePaint,
+  scanBracketedPaste,
+  stripAnsiCodes,
+  wrapBracketedPaste,
+  type BracketedPasteMode,
+  type BracketedPasteScanState,
+} from "./terminal-output.js"
+export {
+  applyBracketedPasteWrap,
+  hasVisiblePaint,
+  scanBracketedPaste,
+  shouldWrapBracketedPaste,
+  wrapBracketedPaste,
+  type BracketedPasteMode,
+  type BracketedPasteScanState,
+} from "./terminal-output.js"
+
+const RECENT_LINES_CAP = 500
+const RECENT_LINES_CHARS_CAP = 512 * 1024
+const RECENT_LINE_CHARS_CAP = 32 * 1024
+const RECENT_BYTES_CAP = 64 * 1024
+/** Tail cap on `SessionRuntime.lastAssistantText` — generous next to the
+ *  outcome summary's own 600-char cap, small enough to never matter. */
+const LAST_ASSISTANT_TEXT_CAP = 4 * 1024
+const PERSIST_DEBOUNCE_MS = 1_500
+
+/** Shared, never-mutated empty set — the `heldIdsByBucket` lookup for a
+ *  bucket this process has never placed anything in falls back to this
+ *  instead of allocating a fresh empty `Set` on every persist. */
+const EMPTY_ID_SET: ReadonlySet<string> = new Set()
+
+/** Record that this daemon process has, at some point, placed session
+ *  `id` in bucket `slug` — see `heldIdsByBucket`'s docblock at its
+ *  declaration in `createSessionsRegistry` for why this has to be
+ *  monotonic (never remove an id once added). Shared by the boot-time
+ *  load path (`loadHistorySnapshot`) and the live resolve path
+ *  (`groupRowsByBucket`) so both feed the same set. */
+function markHeldId(map: Map<string, Set<string>>, slug: string, id: string): void {
+  let set = map.get(slug)
+  if (!set) {
+    set = new Set()
+    map.set(slug, set)
+  }
+  set.add(id)
+}
+
+/** Cap on the number of historical descriptors loaded from ONE
+ *  sessions.json at boot. Older entries (by startedAt) are dropped
+ *  on overflow — newest history wins. Adjust upward if the file
+ *  starts feeling sparse; downward if the dashboard takes too long
+ *  to render.
+ *
+ *  Per BUCKET, not per daemon (AIP-46 §Per-bucket bounds). That falls
+ *  out of the load path calling `loadHistorySnapshot` once per bucket
+ *  file rather than once over a pooled one, so this constant never has
+ *  to know buckets exist — but the distinction is the whole point of
+ *  the partition, so it is worth stating where the number lives.
+ *
+ *  When it WAS global, retention was a race between workspaces: the cap
+ *  was spent by whoever was busiest, and the workspace that lost history
+ *  was the one that had done nothing. A daemon pooling a few hundred rows
+ *  across several workspaces reaches this ceiling in ordinary use, at
+ *  which point a workspace holding a handful of rows loses them to a
+ *  neighbour's busy afternoon. Per-bucket, a workspace's history is
+ *  bounded by its own volume and nothing else's, so this is now a
+ *  readability bound rather than a budget to contest. */
+const HISTORY_CAP = 200
+
+/** How long the daemon's stop waits for boxes to confirm a lifetime extension. */
+const DETACH_LIFETIME_TIMEOUT_MS = 5_000
+
+/** Human-readable names for `interruptInFlightTurn`'s `caller`, used in the
+ *  transcript notice so a `cancelled` turn-end can be traced to the surface
+ *  that asked for it. */
+const INTERRUPT_CALLER_LABELS: Record<string, string> = {
+  interruptSession: "a stop request (agent_interrupt / POST /sessions/:id/interrupt)",
+  enqueuePrompt: "a prompt sent with interrupt: true",
+  sendPrompt: "a prompt sent with interrupt: true",
+  deliverQueuedPrompt: "a queue deliver-now (session_queue_deliver)",
+}
+
+/** Stamp the derived `desc.alive` liveness signal (§SessionDescriptor.alive):
+ *  true iff the row's status counts as alive — the same "running" or
+ *  "starting" test `validateAgentTurn` (and every internal isAlive check)
+ *  uses. Mutates `desc` in place; called at read time, never persisted. */
+function stampAlive(desc: SessionDescriptor): void {
+  desc.alive = desc.status === "running" || desc.status === "starting"
+}
+
+/** Read-time liveness projection for BOTH planes: the local OS process
+ *  (`stampProcessAlive`, which also stamps the status-derived `alive`
+ *  above) and, for remote sandbox sessions, the box's provider-liveness
+ *  ledger verdict (`stampSandboxLiveness`). */
+function stampReadLiveness(desc: SessionDescriptor): void {
+  stampProcessAlive(desc)
+  stampSandboxLiveness(desc)
+}
+
+/** Compute `desc.processAlive` from `desc.pid` via the standard POSIX
+ *  "signal 0" check — `process.kill(pid, 0)` throws `ESRCH` (or
+ *  `EPERM`, treated as "exists but not ours") when the process is
+ *  dead, and is a no-op (no actual signal delivered) when it succeeds.
+ *  Mutates `desc` in place; called at read time (list()/get()) rather
+ *  than persisted, since it's a live OS query that goes stale the
+ *  instant it's written to disk. Also stamps the status-derived
+ *  `alive` signal, so every read path that refreshes processAlive
+ *  refreshes liveness too. */
+function stampProcessAlive(desc: SessionDescriptor): void {
+  stampAlive(desc)
+  if (desc.pid === null || desc.pid === undefined) {
+    delete desc.processAlive
+    return
+  }
+  try {
+    process.kill(desc.pid, 0)
+    desc.processAlive = true
+  } catch {
+    desc.processAlive = false
+  }
+}
+
+/** Project the sandbox ledger's provider-liveness verdict
+ *  (`sandboxAlive`/`sandboxCheckedAt`, stamped by the `GET /sandboxes/:id/
+ *  alive` route, `sandbox list`'s probe, or a reconnect that hit the
+ *  provider's not-found) onto a REMOTE session's descriptor at read time —
+ *  same convention as `stampProcessAlive`: ephemeral, never persisted, and
+ *  the descriptor's only box-death signal since a remote session has no
+ *  local PID. No-op (fields deleted) for local sessions or boxes never
+ *  probed — absent must never be read as "alive". */
+function stampSandboxLiveness(desc: SessionDescriptor): void {
+  if (!desc.sandboxId) {
+    delete desc.sandboxAlive
+    delete desc.sandboxCheckedAt
+    return
+  }
+  const row = readSandboxLedger().find(e => e.sandboxId === desc.sandboxId)
+  if (!row || row.sandboxAlive === undefined) {
+    delete desc.sandboxAlive
+    delete desc.sandboxCheckedAt
+    return
+  }
+  desc.sandboxAlive = row.sandboxAlive
+  desc.sandboxCheckedAt = row.sandboxCheckedAt
+}
+
+/** SIGTERM/SIGKILL a session's OS child, but ONLY if it actually
+ *  spawned. A ChildProcess whose spawn FAILED (bad cwd, missing binary
+ *  — `pid` is `undefined` and the async "error" event may not have
+ *  fired yet) still holds a live libuv handle whose internal pid is 0,
+ *  and `.kill()` on it becomes `kill(0, sig)`: a signal to the CALLER'S
+ *  OWN PROCESS GROUP — the daemon and every process it spawned.
+ *  (Discovered 2026-08-14: the shutdown kill-loop hitting such a child
+ *  SIGTERM'd an entire vitest worker tree.) */
+function killChildIfSpawned(
+  child: ChildProcess | undefined,
+  signal: NodeJS.Signals,
+): void {
+  if (!child) return
+  if (typeof child.pid !== "number" || child.pid <= 0) return
+  try {
+    child.kill(signal)
+  } catch {
+    // already gone
+  }
+}
+
+/** Compute the DERIVED `desc.interrupted` marker (§4 interrupted-turn
+ *  contract): true iff the session died with a turn in flight under a daemon
+ *  restart (`killedMidTurn && endedReason === "daemon-restart"`). Mutates
+ *  `desc` in place; called at read time (list()/get()/findByIdOrName) — never
+ *  persisted, since it derives entirely from two fields that ARE persisted, and
+ *  it must go false the moment the next successful turn-end clears those. When
+ *  the condition doesn't hold the field is deleted rather than set false, so a
+ *  session that was never interrupted carries no `interrupted` key at all
+ *  (same convention as `processAlive`). */
+function stampInterrupted(desc: SessionDescriptor): void {
+  if (desc.killedMidTurn === true && desc.endedReason === "daemon-restart") {
+    desc.interrupted = true
+  } else {
+    delete desc.interrupted
+  }
+}
+
+/**
+ * Read-time projection of the LIVE agent session's advertised ACP mode registry
+ * onto the descriptor (`availableModes`). Same convention as
+ * the other read-time stampers (`processAlive`, `watchers`): ephemeral, never
+ * persisted — `availableModes` is a connect-time snapshot held on the runtime
+ * handle, not a descriptor field. Deleted (not left stale) when the handle is
+ * gone or advertises no registry, so a client never reads a mode list off a
+ * dead/print-arm session (SPEC §3.4a, #482 read-surface). This is the daemon
+ * half of the VS Code posture picker's native-vs-advisory resolution: without
+ * it the client can only offer prompt-injected advisory postures.
+ */
+/**
+ * Read-time projection of the LIVE agent session's TRANSPORT liveness onto
+ * the descriptor (`adapterConnected`) — the `isConnected()` sibling of
+ * `stampProcessAlive`, and the only way a caller that holds a descriptor can
+ * see the failure mode a pid probe misses: wrapper alive, ACP stream dead.
+ *
+ * Same convention as `stampProcessAlive`/`stampLiveModes`: ephemeral, never
+ * persisted, and the field is DELETED rather than set false when there's no
+ * live binding to ask — a dead row must not read as "disconnected" (that
+ * would make the crash-detect sweep try to re-kill every terminal session),
+ * and an adapter that models no long-lived connection must not either.
+ */
+function stampAdapterConnected(desc: SessionDescriptor, rt: SessionRuntime): void {
+  const probe = rt.agentSession?.isConnected
+  if (!probe) {
+    delete desc.adapterConnected
+    return
+  }
+  try {
+    desc.adapterConnected = probe.call(rt.agentSession)
+  } catch {
+    // A driver whose liveness probe itself throws tells us nothing we can
+    // act on — treat it as unprobed rather than as proof of death.
+    delete desc.adapterConnected
+  }
+}
+
+function stampLiveModes(desc: SessionDescriptor, rt: SessionRuntime): void {
+  const modes = rt.agentSession?.availableModes
+  if (modes && modes.length > 0) {
+    desc.availableModes = [...modes]
+  } else {
+    delete desc.availableModes
+  }
+  const spawnEnforced = rt.agentSession?.spawnEnforcedPostures
+  if (spawnEnforced && spawnEnforced.length > 0) {
+    desc.spawnEnforcedPostures = [...spawnEnforced]
+  } else {
+    delete desc.spawnEnforcedPostures
+  }
+}
+
+/**
+ * Read-time projection of the LIVE agent session's advertised ACP CONFIG
+ * options onto the descriptor (`configOptions`) -- the sibling of
+ * `stampLiveModes`, same convention: ephemeral, never persisted, DELETED
+ * (rather than left stale) when the live handle is gone or advertises no
+ * registry.
+ *
+ * This is what carries the agent's OWN model vocabulary to a client picker:
+ * the `model` entry lists the values the running agent accepts for its model
+ * config option, so a picker can offer a live switch that the agent will
+ * actually apply instead of sending a catalog id the agent rejects outright.
+ */
+function stampLiveConfigOptions(desc: SessionDescriptor, rt: SessionRuntime): void {
+  const options = rt.agentSession?.availableConfigOptions
+  if (options && options.length > 0) {
+    desc.configOptions = options.map(o => ({ ...o }))
+  } else {
+    delete desc.configOptions
+  }
+}
+
+/**
+ * True when `modelId` is one of the values the LIVE harness advertises for its
+ * `model` config option (the ACP `configOptions` read-surface).
+ *
+ * Such a value is the agent's OWN vocabulary -- the exact string it accepts
+ * for its model config option, and rejects everything else ("Invalid value
+ * for config option model"). It must therefore reach the agent VERBATIM: the
+ * catalog wire normalization (vendor-prefix stripping, `@route` suffix
+ * handling) rewrites CATALOG ids into the adapter's wire form, and applying
+ * it to an already-advertised value could produce a string the agent does not
+ * accept -- the live switch would fail with exactly the error the advertised
+ * vocabulary exists to prevent.
+ */
+function isAdvertisedLiveModel(rt: SessionRuntime, modelId: string): boolean {
+  const options = rt.agentSession?.availableConfigOptions
+  if (!options || options.length === 0) return false
+  const option =
+    options.find(o => o.id?.toLowerCase() === "model") ??
+    options.find(o => o.category?.toLowerCase() === "model")
+  if (!option || option.type !== "select") return false
+  for (const entry of option.options) {
+    if ("value" in entry) {
+      if (entry.value === modelId) return true
+      continue
+    }
+    // A GROUPED option list -- the value sits one level down.
+    for (const nested of entry.options) {
+      if (nested.value === modelId) return true
+    }
+  }
+  return false
+}
+
+import {
+  INTERRUPTED_PENDING_BOOT,
+  MAX_RESUME_ATTEMPTS,
+  ResumeDisabledError,
+  SANDBOX_GONE_DEFAULT_RESTART_POLICY,
+  canResume,
+  isProviderBoxSession,
+  isResumable,
+  crashReasonText,
+} from "../lifecycle/resume.js"
+import type {
+  EagerResumeFailReason,
+  EagerResumeOutcome,
+  EagerResumeSkipReason,
+  RestartPolicy,
+  SessionCrashReason,
+  SessionRetiredCause,
+  SessionRetiredEvent,
+} from "../lifecycle/resume.js"
+export {
+  INTERRUPTED_PENDING_BOOT,
+  MAX_RESUME_ATTEMPTS,
+  ResumeDisabledError,
+  SANDBOX_GONE_DEFAULT_RESTART_POLICY,
+  canResume,
+  isProviderBoxSession,
+  isResumable,
+} from "../lifecycle/resume.js"
+export type {
+  EagerResumeFailReason,
+  EagerResumeOutcome,
+  EagerResumeSkipReason,
+  RestartPolicy,
+  SessionCrashReason,
+  SessionRetiredCause,
+  SessionRetiredEvent,
+} from "../lifecycle/resume.js"
+
+/** Find the most recently-completed `kind: "command"` session whose `cwd`
+ *  matches, for stamping `priorCommandSessionId` on a freshly spawned
+ *  agent-cli/PTY session in the same workspace. Scans the in-memory
+ *  registry (not the filesystem) — that's the same source of truth
+ *  `command_list`/`session_list({kind:"command"})` themselves read from,
+ *  including sessions restored from sessions.json at boot. A pure map
+ *  scan over what's typically a handful of entries; no I/O, so nothing to
+ *  fail here the way a filesystem lookup could. */
+function findPriorCommandSessionId(
+  liveSessions: Map<string, SessionRuntime>,
+  cwd: string,
+): string | undefined {
+  let best: SessionRuntime | undefined
+  for (const rt of liveSessions.values()) {
+    if (rt.desc.kind !== "command" || rt.desc.cwd !== cwd) continue
+    const bestTs = best ? (best.desc.endedAt ?? best.desc.startedAt) : undefined
+    const candidateTs = rt.desc.endedAt ?? rt.desc.startedAt
+    if (!best || candidateTs > bestTs!) best = rt
+  }
+  return best?.desc.id
+}
+
+/**
+ * The route-identity a session is currently pinned to, for the model↔route
+ * guard (SPEC risk R2 / §4.4). Delegates to the canonical resolver so the
+ * runtime and the vscode picker never disagree on precedence.
+ */
+function currentRouteOf(desc: SessionDescriptor): string | undefined {
+  return resolveEffectiveRoute(desc.model, desc.route?.gateway)
+}
+
+/** Spread-ready worktree identity for a spawn path's `cwd` — see
+ *  `SessionDescriptor.worktreePath`. Returns `{}` (not `{worktreePath:
+ *  undefined}`) for the common case of a cwd outside any worktree, so the
+ *  descriptor keeps the keys absent rather than persisting nulls into
+ *  sessions.json. */
+function worktreeFields(
+  cwd: string,
+): Pick<SessionDescriptor, "worktreePath" | "worktreeId" | "mainRepoPath"> {
+  const identity = resolveWorktreeIdentity(cwd)
+  if (!identity) return {}
+  return {
+    worktreePath: identity.worktreePath,
+    ...(identity.worktreeId === undefined ? {} : { worktreeId: identity.worktreeId }),
+    ...(identity.mainRepoPath === undefined ? {} : { mainRepoPath: identity.mainRepoPath }),
+  }
+}
+
+/** Best-effort plain-text tail of a PTY's raw output — used to give an
+ *  abnormal PTY exit (see `spawnPty`'s `pty.onExit`) a readable `lastError`
+ *  instead of a silent "exited". Broader than `stripAnsiCodes` (CSI only):
+ *  raw PTY output also carries OSC window-title sequences and single-char
+ *  cursor-save/charset-select escapes a real terminal would consume
+ *  invisibly, which `deriveHeuristicQuestion`'s narrower pass doesn't need
+ *  to handle since it only ever sees `appendLine`d agent-cli text. */
+function terminalOutputTail(rt: SessionRuntime, maxChars = 500): string {
+  if (rt.recentBytes.length === 0) return ""
+  const text = Buffer.concat(rt.recentBytes, rt.recentBytesSize).toString("utf8")
+  const plain = stripAnsiCodes(text)
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "") // OSC ... BEL/ST
+    .replace(/\x1b[()][A-Za-z0-9]/g, "") // charset designators
+    .replace(/\x1b[0-9A-Za-z=>]/g, "") // single-char ESC sequences (7,8,>,=,c...)
+    .replace(/[\x00-\x09\x0b-\x1f]/g, "") // remaining control chars except \n
+    .trim()
+  if (!plain) return ""
+  return plain.length > maxChars ? plain.slice(-maxChars) : plain
+}
+
+/** The descriptor fields for a REMOTE parent (host relay), plus the side
+ *  effect that keeps the relay TOKEN out of the descriptor entirely: the
+ *  token is a secret, so it goes into an in-memory map keyed by the session
+ *  id (see `parent-relay.ts`) and never onto a descriptor - and therefore
+ *  never onto disk. */
+function remoteParentFields(
+  remoteParent: { sessionId: string; url: string; token: string } | undefined,
+  sessionId: string,
+  credentialRelay?: { url: string; token: string },
+): { remoteParent?: { sessionId: string; url: string } } {
+  if (credentialRelay) rememberCredentialRelay(sessionId, credentialRelay)
+  if (!remoteParent) return {}
+  rememberRelayToken(sessionId, remoteParent.token)
+  return { remoteParent: { sessionId: remoteParent.sessionId, url: remoteParent.url } }
+}
+
+/** `endedReason` values the daemon sets on an external row on its own
+ *  (shutdown sweep `daemon-restart`, crash sweep `crashed`). The host session
+ *  behind the row is a separate process that may still be alive, so a later
+ *  `touchExternal` revives such a row; any other reason is a deliberate end. */
+const DAEMON_ENDED_EXTERNAL_REASONS: ReadonlySet<string> = new Set(["daemon-restart", "crashed"])
+
+export function createSessionsRegistry(opts?: {
+  /** Liveness window for `external` sessions, ms. Default
+   *  {@link DEFAULT_EXTERNAL_SESSION_LIVENESS_MS}. */
+  externalSessionLivenessMs?: number
+  /** Clock override (ms since epoch) for external-session liveness — tests. */
+  externalNow?: () => number
+  /** Opt-in `claude-socket` wake adapter for `cc:<session_id>` external rows.
+   *  When enabled, a level 2+ (next-turn / steer) message written to such a
+   *  row also wakes the idle Claude Code process over its unix socket; every
+   *  skip or failure falls back to the inbox and is reported on
+   *  `SendMessageResult.wake`. Off unless `enabled` is true. */
+  claudeSocketWake?: ClaudeSocketWakeConfig
+  codexDesktopWake?: CodexDesktopWakeOptions
+  /** How long a queued prompt may wait before it is reported stuck
+   *  (`pendingPrompts[].stale`, sender notice). Default
+   *  {@link DEFAULT_PENDING_PROMPT_STALE_MS}; `sweepPendingPrompts({staleMs})`
+   *  overrides it live (the daemon passes the hot `config.json` value). */
+  pendingPromptStaleMs?: number
+  /** Fires exactly once per NEWLY-recorded opened PR (AIP-60 §6/step 4
+   *  sentinel auto-link) — every lane that calls `recordOpenedPr`
+   *  (`command_execute`'s stamper, both `pr-provenance-reconciler.ts` lanes)
+   *  funnels through this one hook. Best-effort from the registry's side —
+   *  a throw here is caught and logged, never propagated. `desc` is the
+   *  session's descriptor AFTER the PR was recorded. */
+  onOpenedPr?: (sessionId: string, input: RecordOpenedPrInput, desc: SessionDescriptor) => void
+  /** Fired mid-turn when a session's shell dispatches a workflow
+   *  (`gh workflow run`) — the sentinel auto-link uses it to watch the repo's
+   *  failed runs for that session. Best-effort; a throw is swallowed. */
+  onWorkflowDispatched?: (sessionId: string, dispatch: { repo?: string }, desc: SessionDescriptor) => void
+  /** Override the persistence path — tests pin a tmpdir.
+   *
+   *  Setting this also opts OUT of per-workspace partitioning: it names
+   *  one exact file, and one file is by definition unpartitioned. The
+   *  knob predates partitioning (it exists so a test can assert on the
+   *  file the gateway would have written) and keeping its meaning literal
+   *  is what lets those tests keep working unchanged. Production passes
+   *  neither this nor `bucketsRoot` and gets buckets. To exercise
+   *  partitioning in a test, pin `bucketsRoot` instead. */
+  persistPath?: string
+  /** Root of the per-workspace state buckets — tests pin a tmpdir.
+   *  Defaults to `~/.agentproto/workspaces` (AIP-46 §State partitioning).
+   *  Ignored when `persistPath` is set. */
+  bucketsRoot?: string
+  /** Path to the workspaces registry that bucket resolution consults —
+   *  tests pin a tmpdir. Defaults to `~/.agentproto/workspaces.json`.
+   *  Only the registry's slugs are read; a slug that isn't in it lands
+   *  in the `default` bucket. */
+  workspacesConfigPath?: string
+  /** Disable persistence entirely. */
+  persist?: boolean
+  /** PTY factory (node-pty wrapper). When omitted, `spawnPty()`
+   *  throws — the daemon advertises PTY support only when the cli
+   *  layer resolved node-pty successfully. */
+  spawnPty?: PtyFactory
+  /** Who answers the terminal queries a PTY child sends (see
+   *  terminal-query-responder.ts). Absent: mode `auto` with the default
+   *  profile. */
+  terminalQueries?: TerminalQueryOptions
+  /** Hook called when a prompt arrives for an agent-cli session whose
+   *  agentSession binding is gone (daemon restart). When provided,
+   *  the registry transparently resumes the session via the adapter's
+   *  resumeSessionId before dispatching the turn. When omitted,
+   *  killed agent-cli sessions surface the legacy "not an agent
+   *  session" error and the user must spawn fresh. */
+  resumeAgent?: AgentSessionResumer
+  /** Orchestrator scope-token hooks for a revival, wired by the gateway
+   *  (index.ts, `createOrchestratorScopeHooks`) to the daemon's scope-token
+   *  registry. `reinstate(id)` brings back the scopes a row lost when it
+   *  died, BEFORE its adapter is started again on the same mount, and
+   *  returns a rollback for a revival that fails; `transfer(from, to)`
+   *  hands a restarted row's scopes to its successor. Omitted ⇒ both
+   *  `reinstateOrchestratorScopes` and `transferOrchestratorScopes` are
+   *  no-ops. */
+  orchestratorScopes?: {
+    reinstate(sessionId: string): () => void
+    transfer(from: string, to: string): void
+  }
+  /** Hook the restart-scheduler's `"sandbox-gone"` policy drives: move a dead
+   *  box session (its box is gone) to a FRESH box — the same
+   *  `restartAgentSession` path `session_restart` takes. Wired by the gateway
+   *  (index.ts) with the daemon's adapter/sandbox resolvers; omitted ⇒
+   *  `triggerSandboxGoneRestart` consumes the schedule and stamps one
+   *  `[sandbox-gone]` notice (the restart is blocked; no retry loop). Return
+   *  `{ ok: true, newSessionId }` after the fresh descriptor was minted (the
+   *  hook is also responsible for prompting it to continue the work), or
+   *  `{ ok: false, blocker }` naming why the move cannot proceed. Throws are
+   *  treated as a blocker with the error message. */
+  restartSandboxGone?: (input: {
+    sessionId: string
+    prev: SessionDescriptor
+  }) => Promise<{ ok: true; newSessionId: string } | { ok: false; blocker: string }>
+  /** Hook a prompt to an IDLE-REAPED box session drives: the reap tore the box
+   *  down (`daemon.sandboxIdleReapAfterMs`), so the row cannot revive in place —
+   *  move it to a FRESH box (cold boot from the checkpoint branch, the same
+   *  `restartAgentSession` path `session_restart` takes) WITHOUT a continuation
+   *  prompt (the caller's own prompt is the continuation). Same contract as
+   *  {@link restartSandboxGone}. Omitted ⇒ a reaped box row is not revived
+   *  and the prompt fails with `session_not_alive`. */
+  moveReapedBox?: (input: {
+    sessionId: string
+    prev: SessionDescriptor
+  }) => Promise<{ ok: true; newSessionId: string } | { ok: false; blocker: string }>
+  /** Default `restartPolicy` for a BOX spawn (`sandboxId` set) that carries
+   *  NO explicit `restartPolicy` — the `daemon.sandboxGoneRestartDefault`
+   *  opt-in, wired by the gateway as
+   *  {@link SANDBOX_GONE_DEFAULT_RESTART_POLICY}. OFF unless set: omitted ⇒
+   *  nothing changes and a policy-less spawn stays policy-less, exactly as
+   *  before. An explicit `SpawnAgentInput.restartPolicy` always wins. */
+  boxRestartPolicyDefault?: RestartPolicy
+  /** When provided, the registry translates internal lifecycle transitions
+   *  (turn-end, awaiting-input, exit) into SessionEvents on this bus. */
+  sessionEvents?: SessionEventBus
+  /** Override the structured-transcript base directory. Defaults to a
+   *  `sessions` sibling of `persistPath` (`~/.agentproto/sessions` in
+   *  production) — tests that already pin `persistPath` to a tmpdir get
+   *  transcript isolation for free without also having to pass this. */
+  transcriptDir?: string
+  /** Configured on-disk retention defaults (`daemon.reviewSessionRetentionDays`
+   *  / `daemon.sessionRetentionDays`) — what `pruneSessionDirs` uses for an
+   *  option its caller leaves unset. Omitted ⇒ review lanes 7 days, others off. */
+  sessionRetention?: { reviewMaxAgeDays?: number | null; maxAgeDays?: number | null }
+  /** Adapter-config cache retention (`daemon.adapterCacheRetentionDays`):
+   *  default for `pruneAdapterConfigCaches`, plus the root it sweeps
+   *  (default `~/.agentproto/adapter-config`; tests pin a tmpdir). */
+  adapterCacheRetention?: { maxAgeDays?: number | null; baseDir?: string }
+  /** Shared, opt-in Langfuse session observer. Built once in the bootstrap
+   *  from eval-reporter creds. Events only reach it for sessions in the
+   *  registry's traced-session set — see `langfuseTracingDefault`. */
+  langfuseTracer?: SessionObserver
+  /** Default per-session tracing opt-in when `SpawnAgentInput.trace` is
+   *  omitted. Defaults to false (tracing off). */
+  langfuseTracingDefault?: boolean
+  /**
+   * Background-task wake (config `defaults.backgroundTaskWake`). When an
+   * agent's background task settles while the session is idle, Claude Code
+   * wakes the model itself (an autonomous task-notification cycle, which the
+   * registry now tracks as a turn). If no such self-wake shows up within
+   * `graceMs` (default {@link DEFAULT_BG_TASK_WAKE_GRACE_MS}), the registry
+   * sends the wake prompt itself — so an agent that ended its turn "waiting
+   * for the notification" is never left parked. `enabled` defaults to true.
+   * A task that settles mid-turn is left to the agent (it gets the
+   * notification in-turn); settles are coalesced into one wake.
+   */
+  backgroundTaskWake?: { enabled?: boolean; graceMs?: number }
+  /** Adapter resolver used for context-continuity "continue fresh" spawns.
+   *  When omitted, auto-continuation degrades to a hard-stop instead of
+   *  spawning a replacement session. */
+  resolveAgentAdapter?: AgentAdapterResolver
+  /** Harness capability lister — the "which installed harness has usable
+   *  credentials" signal behind handoff suggestions (the `handoff:<harness>`
+   *  options of the `ask`-mode context question and the
+   *  `session:handoff-suggested` event). Omitted → nothing is suggested. */
+  listHarnessCapabilities?: AdapterCapabilitiesLister
+  /** Proactive quota watch for `contextContinuity.handoffAtQuotaRemaining`:
+   *  the reader + the profile resolver for the session's `accessProfile`.
+   *  Omitted → the threshold is inert. */
+  quotaWatch?: {
+    reader: RemainingQuotaReader
+    resolveProfile: (profileRef: string) => Promise<QuotaReadableProfile | undefined>
+    /** Rolling window to read. Default "5h". */
+    window?: string
+    /** Minimum ms between two reads for one session. Default 5 min. */
+    minIntervalMs?: number
+  }
+  /** Optional — best-effort exit-time worktree auto-reclaim, called from
+   *  `emitExited` for a session whose `worktreeAutoProvisioned` flag is set
+   *  (see that field's doc). Injected by the CLI over `@agentproto/worktree`;
+   *  omitted → auto-reclaim is simply skipped, matching today's behaviour
+   *  (manual/scheduled `gc` is still the only way an implicit worktree gets
+   *  reclaimed). */
+  runWorktreeAutoReclaim?: WorktreeAutoReclaimer
+  /** Exit-time best-effort checkpoint reclaimer for SANDBOXED sessions:
+   *  when such a session reaches a terminal status and the work it rescued
+   *  onto `agentproto-checkpoint/<branch>` is provably elsewhere (PR merged
+   *  or closed, content in base or the work branch), the ref is deleted
+   *  from the workspace remote. Injected by the CLI over
+   *  `@agentproto/worktree`; omitted → nothing is deleted here, and
+   *  `agentproto sandbox checkpoint-gc` remains the manual tool. Never
+   *  fails the session: a rejection is logged and swallowed. */
+  runSandboxCheckpointGc?: SandboxCheckpointReclaimer
+  /** Conversation-terminal link-probe cadence — how soon after spawn the
+   *  first native-store discover runs, and how often it re-runs while the
+   *  PTY is alive and unlinked. Tests pin tiny values; production default
+   *  is `{ initialMs: 3_000, intervalMs: 15_000 }`. */
+  conversationLinkProbeMs?: { initialMs: number; intervalMs: number }
+  /** Terminal inbox injector cadence (see `scheduleTerminalInjection`):
+   *  `quietMs` of PTY silence = the TUI is idle and may receive a typed
+   *  message; `pollMs` is how often the injector re-checks; `submitDelayMs`
+   *  separates the typed text from its Enter so a paste-detecting TUI sees
+   *  the CR as a keystroke. Tests pin tiny values; production default is
+   *  `{ quietMs: 2_000, pollMs: 500, submitDelayMs: 200, burstMs: 600 }`.
+   *  `burstMs`: a visible paint only counts as activity when another one
+   *  came within that window (a working TUI repaints several times a
+   *  second; an idle status-bar clock ticks once a second). */
+  terminalInject?: { quietMs?: number; pollMs?: number; submitDelayMs?: number; burstMs?: number }
+  /** Override for the live-usage poll cadence (`USAGE_REFRESH_INTERVAL_MS`,
+   *  root default 5s). Tests pin a small value so `armUsageRefresh`'s polling
+   *  can be observed in guest time. */
+  usageRefreshIntervalMs?: number
+  /** Native-TUI usage readers by harness slug (`createTerminalUsageReaders`
+   *  in terminal-usage.ts). A conversation-terminal PTY whose native
+   *  conversation is linked (`adapterSessionId`) polls the matching reader,
+   *  so a real `claude` / `codex` / `opencode` TUI gets model, tokens and
+   *  cost like an agent-cli session. Omitted → terminals carry no usage
+   *  (previous behaviour). */
+  terminalUsageReaders?: Record<string, import("../accounts/terminal-usage.js").TerminalUsageReader>
+  /** How long the context rescue waits, after its auto-compaction turn, for
+   *  the usage reading to drop under `hardStopAtPct` before falling back to
+   *  continue-fresh / stop. Default 30s. */
+  contextRescueSettleMs?: number
+  holdsTask?: (desc: SessionDescriptor) => boolean; holdsApproval?: (id: string) => boolean
+  /** Builds the cross-session `waitingOn` index (follows, watches, scheduled
+   *  prompts, held approvals; see `buildWaitingOnIndex`). Called ONCE per
+   *  `list()` / `listSummaries()` / `get()` call, never per row; `ctx`
+   *  carries every known session for naming and agent-label resolution.
+   *  Must not read back through this registry. Omitted: only the per-row
+   *  sources (background tasks, busy sub-agents, supervisors, restarts)
+   *  fill `waitingOn`. */
+  waitingOnIndex?: (ctx: WaitingOnContext) => WaitingOnIndex
+}): SessionsRegistry {
+  // `persistPath` names one exact file, so passing it means "don't
+  // partition" (see its docblock). Absent it, state partitions per
+  // workspace under `bucketsRoot` — AIP-46 §State partitioning — and
+  // this path is only still consulted as the legacy artifact to migrate
+  // FROM, read-only, once.
+  const legacyPath = opts?.persistPath ?? SESSIONS_FILE_PATH()
+  const partitioned = !opts?.persistPath
+  const bucketsRoot = opts?.bucketsRoot ?? BUCKETS_ROOT()
+  const workspacesConfigPath = opts?.workspacesConfigPath
+  const persist = opts?.persist ?? true
+  // Unchanged in both modes: transcripts still live in the shared
+  // `~/.agentproto/sessions/`. AIP-46 §Layout makes them a per-bucket
+  // SHOULD rather than a MUST precisely because moving them is its own
+  // change — the read side has callers that ignore this base dir and
+  // resolve off `homedir()` directly (`http-server.ts`,
+  // `transcript-export.ts`), so a partial move loses transcripts rather
+  // than partitioning them. Tracked as follow-up; `bucketTranscriptDir`
+  // holds the path rule for it.
+  const transcriptBaseDir = opts?.transcriptDir ?? join(dirname(legacyPath), "sessions")
+  // Late-bound: the registry object doesn't exist yet when the writer is built.
+  const onPrCreatedBox: { fn?: (sessionId: string, pr: { url: string; number: number }) => void } = {}
+  const baseTranscriptWriter = createTranscriptWriter({
+    baseDir: transcriptBaseDir,
+    onPrCreated: (sessionId, pr) => onPrCreatedBox.fn?.(sessionId, pr),
+    onWorkflowDispatched: (sessionId, dispatch) => {
+      const desc = sessions.get(sessionId)?.desc
+      if (desc) opts?.onWorkflowDispatched?.(sessionId, dispatch, desc)
+    },
+  })
+  // Sibling writer for PTY (`terminal`) sessions — same per-id directory,
+  // a `terminal.jsonl` file instead of `events.jsonl` since raw bytes
+  // (not structured StreamEvents) are what a PTY has to persist.
+  const terminalTranscriptWriter = createTerminalTranscriptWriter({ baseDir: transcriptBaseDir })
+  // The transcript writer is the first (today only) per-session observer. The
+  // composite fans every prompt/event/usage/close call out to its members, so
+  // additional observers (e.g. an opt-in Langfuse session tracer) attach here
+  // without touching any of the turn-loop call sites below. With a single
+  // member the behaviour is identical to calling the writer directly.
+  const tracedSessions = new Set<string>()
+  const extraObservers: readonly SessionObserver[] = opts?.langfuseTracer
+    ? [filterSessionObserver(opts.langfuseTracer, (id) => tracedSessions.has(id))]
+    : []
+  const transcriptWriter: SessionObserver = composeSessionObservers([
+    baseTranscriptWriter,
+    ...extraObservers,
+  ])
+  const ptyFactory = opts?.spawnPty
+  const terminalQueries = opts?.terminalQueries
+  const terminalQueryMode = terminalQueries?.mode ?? "auto"
+  const terminalProfile = terminalQueries?.profile ?? DEFAULT_TERMINAL_PROFILE
+  const resumeAgent = opts?.resumeAgent
+  const orchestratorScopes = opts?.orchestratorScopes
+  const restartSandboxGoneHook = opts?.restartSandboxGone
+  const moveReapedBoxHook = opts?.moveReapedBox
+  const boxRestartPolicyDefault = opts?.boxRestartPolicyDefault
+  /** The `restartPolicy` a spawn lands on its descriptor with: the caller's
+   *  own policy when given (always wins), else — a BOX spawn with
+   *  `daemon.sandboxGoneRestartDefault` on — the sandbox-gone default.
+   *  Absent ⇒ undefined, i.e. today's policy-less spawn, unchanged. */
+  const effectiveRestartPolicy = (
+    input: { restartPolicy?: RestartPolicy; sandboxId?: string },
+  ): RestartPolicy | undefined =>
+    input.restartPolicy ??
+    (boxRestartPolicyDefault !== undefined && input.sandboxId !== undefined
+      ? boxRestartPolicyDefault
+      : undefined)
+  const sessionEvents = opts?.sessionEvents
+  const resolveAgentAdapter = opts?.resolveAgentAdapter
+  const runWorktreeAutoReclaim = opts?.runWorktreeAutoReclaim
+  const runSandboxCheckpointGc = opts?.runSandboxCheckpointGc
+  const sessions = new Map<string, SessionRuntime>()
+  const externalLivenessMs =
+    typeof opts?.externalSessionLivenessMs === "number" && opts.externalSessionLivenessMs > 0
+      ? opts.externalSessionLivenessMs
+      : DEFAULT_EXTERNAL_SESSION_LIVENESS_MS
+  const externalNowMs = opts?.externalNow ?? Date.now
+  const claudeSocketWake = opts?.claudeSocketWake
+  const codexDesktopWake = opts?.codexDesktopWake
+    ? createCodexDesktopWake({
+      senderLookup: id => sessions.get(id)?.desc,
+      ...opts.codexDesktopWake,
+    })
+    : undefined
+  const wakeWarningsByReceiver = new Map<string, WakeWarning>()
+  /** Lazily expire an `external` row whose last sighting fell out of the
+   *  liveness window: there is no process whose exit could flip it, so every
+   *  read/deliver path calls this first. Terminal status carries no
+   *  `endedReason` (nothing killed it) — a later sighting revives it. */
+  const expireExternalIfStale = (rt: SessionRuntime): void => {
+    const desc = rt.desc
+    if (desc.kind !== "external" || (desc.status !== "running" && desc.status !== "starting")) return
+    const seen = Date.parse(desc.lastSeenAt ?? desc.startedAt)
+    if (Number.isFinite(seen) && externalNowMs() - seen <= externalLivenessMs) return
+    desc.status = "exited"
+    desc.endedAt = Number.isFinite(seen) ? new Date(seen).toISOString() : new Date(externalNowMs()).toISOString()
+  }
+  /** Unique per registry instance (= per daemon boot) — see
+   *  `SessionsRegistry.bootId`. Minted before the boot reload so it can stamp
+   *  `interruptedAtBoot`. */
+  const bootId = `boot_${new Date().toISOString()}_${randomUUID().slice(0, 8)}`
+  /** Stamp the fields callers use for a quick status read. These are kept off
+   *  disk because phase and elapsed time are meaningful only against the live
+   *  runtime and current clock. */
+  const stampCurrentStatus = (rt: SessionRuntime): void => {
+    const desc = rt.desc
+    desc.toolCallsThisTurn = rt.toolCallsThisTurn ?? 0
+    desc.eventsPath = sessionEventsPath(desc.id, transcriptBaseDir)
+
+    if (desc.lastActivityAt) {
+      const lastActivityMs = Date.parse(desc.lastActivityAt)
+      if (Number.isFinite(lastActivityMs)) {
+        desc.secondsSinceLastActivity = Math.floor(
+          (Date.now() - lastActivityMs) / 1_000,
+        )
+      } else {
+        delete desc.secondsSinceLastActivity
+      }
+    } else {
+      delete desc.secondsSinceLastActivity
+    }
+
+    if (desc.status === "killed") {
+      desc.currentPhase = "killed"
+      return
+    }
+    if (desc.status === "exited" || desc.status === "error") {
+      desc.currentPhase = "completed"
+      return
+    }
+    if (desc.awaitingPermission) {
+      desc.currentPhase = "awaiting-permission"
+      return
+    }
+    if (desc.awaitingInput) {
+      desc.currentPhase = "awaiting-input"
+      return
+    }
+    const activeToolNames = rt.activeToolCalls
+      ? Array.from(rt.activeToolCalls.values())
+      : []
+    const activeToolName = activeToolNames.at(-1)
+    if (activeToolName) {
+      desc.currentPhase = `tool-call:${activeToolName}`
+      return
+    }
+    desc.currentPhase = desc.busy ? "thinking" : "idle"
+  }
+  // Ephemeral per-session waiter counter (#session-visibility) — how many live
+  // supervisors are blocked on this id via `monitorSessionWait`. Kept off the
+  // persisted SessionRuntime rows (a waiter can't survive a restart) and
+  // stamped onto the descriptor at read time, like `processAlive`.
+  const watchersById = new Map<string, number>()
+  /** Per-waiter detail behind `watchersById`'s count (#session-visibility) —
+   *  see {@link SessionWatcherInfo}. Kept as a parallel map rather than
+   *  folding the count into `.length` so a caller that never passes `detail`
+   *  (an anonymous waiter) still counts without needing a placeholder entry. */
+  const watcherDetailsById = new Map<string, SessionWatcherInfo[]>()
+  /** Stamp the live waiter count + detail onto a descriptor at read time
+   *  (mirrors `stampProcessAlive`). 0/empty when nothing is waiting — both
+   *  fields are always set so a reader can tell "no watchers" from "field
+   *  unsupported". A shallow copy so a caller can't mutate the live list. */
+  let pendingPromptStaleMs = opts?.pendingPromptStaleMs ?? DEFAULT_PENDING_PROMPT_STALE_MS
+  /** Read-time `pendingPrompts` projection (age + stale flag) of the queue. */
+  const stampPendingPrompts = (desc: SessionDescriptor): void => {
+    if (desc.promptQueue?.length) {
+      desc.pendingPrompts = pendingPromptViews(desc.promptQueue, Date.now(), pendingPromptStaleMs)
+    } else {
+      delete desc.pendingPrompts
+    }
+  }
+  const stampWatchers = (desc: SessionDescriptor): void => {
+    desc.watchers = watchersById.get(desc.id) ?? 0
+    desc.watcherDetails = [...(watcherDetailsById.get(desc.id) ?? [])]
+  }
+  /** Read-time subtree rollup (#session-visibility): for every session, how
+   *  many of its descendants (via `parentSessionId`) are currently mid-turn.
+   *  Computed by walking each busy session's ancestor chain and crediting each
+   *  ancestor — O(n · depth), with a per-walk cycle guard. A descendant counts
+   *  only while genuinely mid-turn (busy AND alive), so a stale busy flag on a
+   *  killed child doesn't make a parent look like it's still delegating. */
+  const busyDescendants = (): Map<string, string[]> => {
+    const all = Array.from(sessions.values())
+    const parentOf = new Map<string, string | undefined>(all.map(s => [s.desc.id, s.desc.parentSessionId]))
+    const busy = new Map<string, string[]>()
+    for (const s of all) {
+      const d = s.desc
+      const midTurn = d.busy === true && (d.status === "running" || d.status === "starting")
+      if (!midTurn) continue
+      const seen = new Set<string>([d.id])
+      let pid = d.parentSessionId
+      while (pid && !seen.has(pid)) {
+        seen.add(pid)
+        const list = busy.get(pid)
+        if (list) list.push(d.id)
+        else busy.set(pid, [d.id])
+        pid = parentOf.get(pid)
+      }
+    }
+    return busy
+  }
+  /** One `waitingOn` index per read call (see the `waitingOnIndex` option).
+   *  A throwing provider degrades to the per-row sources only. */
+  const readWaitingOnIndex = (): WaitingOnIndex | undefined => {
+    if (!opts?.waitingOnIndex) return undefined
+    try {
+      return opts.waitingOnIndex({ sessions: Array.from(sessions.values(), rt => rt.desc) })
+    } catch (err) {
+      console.warn(`[sessions] waitingOn index failed: ${(err as Error).message}`)
+      return undefined
+    }
+  }
+  /** Last seen wait-state signature per session, and the read that saw it
+   *  change (`waitStateChangedAt`). In memory only. */
+  const waitStateById = new Map<string, { sig: string; at?: string }>()
+  const EMPTY_WAIT_SIG = JSON.stringify([[], 0, 0, 0])
+  /** Stamp `childrenBusy`, `waitingOn`, `waitingOnMore` and
+   *  `waitStateChangedAt` (after `stampWatchers`). The signature covers the
+   *  three fields a delta reader cannot see move through `lastActivityAt`. */
+  const stampWaitState = (
+    desc: SessionDescriptor,
+    index: WaitingOnIndex | undefined,
+    busy: ReadonlyMap<string, readonly string[]>,
+  ): void => {
+    const busyIds = busy.get(desc.id) ?? []
+    desc.childrenBusy = busyIds.length
+    const named = busyIds.map(id => ({ id, label: sessions.get(id)?.desc.label }))
+    const { waitingOn, more } = finalizeWaitingOn(index?.get(desc.id), rowWaitRefs(desc, named))
+    if (waitingOn) desc.waitingOn = waitingOn
+    else delete desc.waitingOn
+    if (more > 0) desc.waitingOnMore = more
+    else delete desc.waitingOnMore
+    const sig = JSON.stringify([waitingOn ?? [], more, desc.childrenBusy, desc.watchers ?? 0])
+    const prev = waitStateById.get(desc.id)
+    if (prev === undefined) {
+      // First sight: an empty state is the baseline; a non-empty one is news.
+      const at = sig === EMPTY_WAIT_SIG ? undefined : new Date().toISOString()
+      waitStateById.set(desc.id, at ? { sig, at } : { sig })
+    } else if (prev.sig !== sig) {
+      prev.sig = sig
+      prev.at = new Date().toISOString()
+    }
+    const at = waitStateById.get(desc.id)?.at
+    if (at) desc.waitStateChangedAt = at
+    else delete desc.waitStateChangedAt
+  }
+  // Cross-session pending-permissions inbox: every request parked by a
+  // permission-hold session, keyed by the driver's stable request id.
+  // Insertion order is preserved so `listPendingPermissions` reads oldest→
+  // newest without a sort.
+  const pendingPermissions = new Map<string, PendingPermission>()
+  /** Daemon-originated permissions (`requestToolPermission`): the settle
+   *  callback that resumes the awaiting daemon-side caller. Keyed like
+   *  `pendingPermissions`; an id present here has no driver RPC. */
+  const daemonGatePermissions = new Map<
+    string,
+    { settle: (outcome: ToolPermissionOutcome) => void; timer: ReturnType<typeof setTimeout> }
+  >()
+  let persistTimer: ReturnType<typeof setTimeout> | null = null
+  // Monotonically-growing PTY-subscriber id. Detach is O(1) on
+  // Map.delete(subId), so we never reuse — overflow at Number.MAX_-
+  // SAFE_INTEGER would take ~285 years at 1M attaches/sec.
+  let nextSubId = 1
+  // Guards `shutdown()` from running twice — double-stop happens in
+  // serve --interactive's Ctrl-C race; without this, the second
+  // call writes an empty snapshot over the real one.
+  let shutdownDone = false; const sweeper = createEndedSessionSweeper<SessionRuntime>({ isBoxSession: rt => isProviderBoxSession(rt.desc), killChild: (rt, sig) => killChildIfSpawned(rt.child, sig), log: (rt, line) => appendLine(rt, line, "stderr") })
+  // In-flight best-effort per-session writes fired fire-and-forget
+  // (`recordCommand`'s CommandLogEntry → ToolCallRecord chain, and the
+  // transcript-stream closes `forget()`/`shutdown()` start). Tracked only
+  // so `settlePendingWrites()` can await them settling. A live daemon never
+  // needs this — nothing removes `transcriptBaseDir` under it — but a caller
+  // that tears that dir down right after the write was kicked off (tests do)
+  // races the write: its `mkdir(recursive)` re-creates a dir the removal
+  // just emptied (→ ENOTEMPTY on the parent rmdir) or its `appendFile` hits a
+  // dir already removed (→ ENOENT). Draining first makes that deterministic.
+  const pendingWrites = new Set<Promise<void>>()
+  function trackWrite(p: Promise<unknown>): void {
+    // Swallow inside the tracked promise (the underlying writers already
+    // `.catch` and log) so `settlePendingWrites` never rejects, and self-
+    // remove on settle so the set only ever holds genuinely in-flight work.
+    const tracked = p.then(
+      () => {},
+      () => {},
+    ).finally(() => {
+      pendingWrites.delete(tracked)
+    })
+    pendingWrites.add(tracked)
+  }
+
+  // ── boot-time history load ──
+  // Read sessions.json synchronously at construction so the dashboard
+  // shows historical sessions immediately on daemon restart. Anything
+  // that was "running" or "starting" when the daemon last died gets
+  // marked "killed" — we have no way to know if the orphan child
+  // survived the daemon's exit, and pretending it's still alive would
+  // make attach calls fail mysteriously.
+  //
+  // Historical entries are GHOSTS: descriptor only, no child / no
+  // agentSession / no pty. Calls like kill(id) / attach(id) work on
+  // them but degrade to no-ops (the underlying process is gone). The
+  // session's `endedAt` is set to now when we infer a kill, so the
+  // dashboard ages them from this boot rather than the daemon's last
+  // life.
+  //
+  // Partitioned mode reads one snapshot PER BUCKET, which is what makes
+  // HISTORY_CAP a per-bucket bound (AIP-46 §Per-bucket bounds) without
+  // the cap itself having to know buckets exist: each call caps its own
+  // file, so a busy workspace can no longer spend a quiet one's budget.
+  //
+  // Buckets a workspace once had but has no live rows in are still
+  // tracked (`knownBuckets`) so a later persist rewrites them empty
+  // rather than leaving a stale file behind.
+  const knownBuckets = new Set<string>()
+  // The bucket each LOADED (historical) session's rows actually came
+  // from, keyed by session id. This is the authoritative home for a
+  // loaded row — `groupRowsByBucket` persists it back here regardless
+  // of whether `desc.workspaceSlug` still resolves against a (possibly
+  // transiently unreadable) registry. Sessions with no entry here are
+  // new this boot and resolve normally via `resolveBucketSlug`. See the
+  // 2026-07-18 bucket-clobber incident: without this, a registry read
+  // that failed for one persist cycle made every loaded row look
+  // unregistered, relocating it to `default` and emptying its real
+  // bucket on write.
+  const sourceBucketOf = new Map<string, string>()
+  // Every session id this daemon process has EVER placed in a given
+  // bucket — at load time (a row read from that bucket's file at boot)
+  // or at resolve time (a new session that landed there via
+  // `resolveBucketSlug`). Grows monotonically: an id is added once and
+  // never removed, even after the session itself is forgotten
+  // (`sessions.delete`). This is what lets `mergeBucketRows` tell a
+  // genuinely FOREIGN on-disk row (never held by us — safe to preserve)
+  // apart from one this daemon deliberately removed (held here once,
+  // absent from `rows` now — must NOT be resurrected). See
+  // `mergeBucketRows`'s docblock in `workspace-buckets.ts`.
+  const heldIdsByBucket = new Map<string, Set<string>>()
+  // Boot-time bookkeeping for sandbox sessions the previous daemon process
+  // detached (or died holding) — see `loadHistorySnapshot` and the
+  // `finishSandboxReattach` registry method.
+  const reattachBoot = { detachedAtBoot: 0, reattached: 0, gone: 0, failed: 0, unserved: 0 }
+  if (persist) {
+    if (partitioned) {
+      // Read-only on the legacy artifact, once, guarded by its own
+      // marker — see `migrateLegacySessionsFile`.
+      migrateLegacySessionsFile({
+        root: bucketsRoot,
+        legacyFile: legacyPath,
+        registered: readRegisteredSlugs(workspacesConfigPath),
+      })
+      for (const slug of listBuckets(bucketsRoot)) {
+        knownBuckets.add(slug)
+        loadHistorySnapshot(
+          bucketSessionsFile(bucketsRoot, slug),
+          sessions,
+          sessionEvents,
+          transcriptBaseDir,
+          slug,
+          sourceBucketOf,
+          heldIdsByBucket,
+          bootId,
+          reattachBoot,
+        )
+      }
+    } else {
+      loadHistorySnapshot(
+        legacyPath,
+        sessions,
+        sessionEvents,
+        transcriptBaseDir,
+        undefined,
+        undefined,
+        undefined,
+        bootId,
+        reattachBoot,
+      )
+    }
+  }
+  // Frozen at boot, deliberately never mutated again — distinct from
+  // `knownBuckets`, which keeps growing as new rows resolve into
+  // buckets over the daemon's life. This one answers "did THIS daemon
+  // instance actually read what was on disk for this bucket", which is
+  // exactly the question a merge-before-write needs: a bucket that
+  // shows up in `knownBuckets` later (a brand-new session resolved into
+  // it) was never read, so writing it verbatim would silently discard
+  // whatever another process already put there.
+  const bootLoadedBuckets = new Set(knownBuckets)
+
+  // Belt-and-suspenders: `process.on("exit")` runs even on uncaught
+  // throws, terminal-close (SIGHUP), and any termination path that
+  // bypassed the regular SIGINT/SIGTERM cleanup. The handler must be
+  // sync (Node won't await async there); we already use sync IO in
+  // `shutdown()` so this is safe. Idempotency guard inside shutdown
+  // prevents a double-write when both this handler and the explicit
+  // SIGINT path fire.
+  const onProcessExit = (): void => {
+    shutdownImpl()
+  }
+  if (persist) {
+    process.on("exit", onProcessExit)
+  }
+
+  // PARENT RELAY (host side): the grants this daemon minted for its box
+  // sessions persist next to the registry's own state (token HASHES only,
+  // see `parent-relay.ts`), so a host daemon restart does not turn every
+  // live box's relay into `relay_token_unknown`. The liveness probe lets the
+  // periodic sweep renew a grant while both its sessions are live and revoke
+  // it once either is dead. Detached again by `shutdown()`.
+  const detachParentRelayStore = persist
+    ? attachParentRelayStore({
+        dir: dirname(legacyPath),
+        liveness: id => {
+          const rt = sessions.get(id)
+          if (!rt) return "unknown"
+          return rt.desc.status === "running" || rt.desc.status === "starting" ? "live" : "dead"
+        },
+      })
+    : undefined
+
+  // Record (or refresh) the derived outcome of an ended agent-cli session —
+  // see `SessionDescriptor.outcome`. Idempotent via `shouldReplaceOutcome`,
+  // so every terminal path can call it without coordinating. The summary
+  // falls back to the one already recorded: a ghost row (no live buffer)
+  // refreshed by a late PR must not lose it.
+  const recordOutcome = (rt: SessionRuntime): void => {
+    if (rt.desc.kind !== "agent-cli") return
+    if (rt.desc.status === "running" || rt.desc.status === "starting") return
+    // Pinned session artifacts ride the outcome as `type: "file"` refs —
+    // best-effort: a store read failure (e.g. a corrupt ledger line) must
+    // never block recording the rest of the outcome.
+    let pinnedArtifacts: import("../lifecycle/outcome.js").SessionOutcomeArtifact[] = []
+    try {
+      pinnedArtifacts = listSessionArtifactsImpl(rt.desc.id, transcriptBaseDir)
+        .filter(a => a.pinned)
+        .map(a => ({ type: "file" as const, ref: a.key, title: a.label ?? a.key }))
+    } catch {
+      // Ignore — see comment above.
+    }
+    const next = deriveSessionOutcome(rt.desc, {
+      lastAssistantText: rt.lastAssistantText ?? rt.desc.outcome?.summary,
+      ...(pinnedArtifacts.length > 0 ? { artifacts: pinnedArtifacts } : {}),
+    })
+    if (!shouldReplaceOutcome(rt.desc.outcome, next)) return
+    rt.desc.outcome = next
+    schedulePersist()
+  }
+
+  // Announce a Level-2 outcome write so consumers (notably the
+  // `agentproto:session-completed` wiring) can re-derive from the updated
+  // descriptor. A terminal path flips the row and emits `session:exited`
+  // BEFORE layering the judged/declared outcome on top, so an exit-time
+  // reader would miss it; this is the "outcome changed" trigger. The Level-1
+  // outcome `recordOutcome` writes from inside `emitExited` deliberately does
+  // NOT announce — `session:exited` itself covers that one.
+  const emitOutcomeRecorded = (rt: SessionRuntime): void => {
+    if (!sessionEvents) return
+    sessionEvents.emit({
+      type: "session:outcome-recorded",
+      sessionId: rt.desc.id,
+      ...(rt.desc.endedAt ? { endedAt: rt.desc.endedAt } : {}),
+      ts: new Date().toISOString(),
+    })
+  }
+
+  // "Mark as completed" (UI affordance): an operator saying
+  // reason:"operator-completed" about a row that's ALREADY terminal isn't an
+  // error — `kill()` relabels the persisted outcome's `termination.reason`
+  // in place rather than refusing the call. Idempotent: the true original
+  // mechanism is captured in `termination.previousReason` on the FIRST call
+  // only, so relabeling twice never overwrites it with "operator-completed"
+  // itself. Never touches `desc.endedReason` — that stays the ground truth
+  // for HOW the row actually died; only the outcome's operator-facing label
+  // changes.
+  const markOutcomeCompleted = (rt: SessionRuntime): void => {
+    const existing =
+      rt.desc.outcome ??
+      deriveSessionOutcome(rt.desc, { lastAssistantText: rt.lastAssistantText })
+    const previousReason =
+      existing.termination.reason === "operator-completed"
+        ? existing.termination.previousReason
+        : existing.termination.reason
+    rt.desc.outcome = {
+      ...existing,
+      termination: {
+        ...existing.termination,
+        reason: "operator-completed",
+        ...(previousReason ? { previousReason } : {}),
+      },
+      recordedAt: new Date().toISOString(),
+    }
+    // A completed session is no longer a permanent agent — drop the
+    // idle-reaper exemption so a later boot pass (and every other keepAlive
+    // consumer) stops treating it as live-forever. The row stays exactly as
+    // terminal as it was; only the revival exemption is lifted.
+    delete rt.desc.keepAlive
+    schedulePersist()
+    emitOutcomeRecorded(rt)
+  }
+
+  // Layer a declared Level-2 outcome (verdict + structured detail) on the
+  // row's existing outcome — the shared tail of a manual stop and of a
+  // steward label on an already-ended row. Keeps the derived summary /
+  // artifacts / cost / termination under the declared fields.
+  const layerDeclaredOutcome = (rt: SessionRuntime, outcome: StopOutcomeInput): void => {
+    const base = rt.desc.outcome ?? deriveSessionOutcome(rt.desc, { lastAssistantText: rt.lastAssistantText })
+    const detail = sanitizeOutcomeDetail({ ...outcome, by: outcome.by ?? "user" })
+    const note = trimOutcomeText(outcome.note, OUTCOME_SUMMARY_MAX, "head")
+    rt.desc.outcome = {
+      ...base,
+      source: "declared",
+      ...(outcome.verdict ? { verdict: outcome.verdict } : {}),
+      ...(outcome.judgedBy !== undefined ? { judgedBy: outcome.judgedBy } : {}),
+      ...(note ? { note } : {}),
+      ...detail,
+      recordedAt: new Date().toISOString(),
+    }
+    schedulePersist()
+    emitOutcomeRecorded(rt)
+  }
+
+  // Layer a Level-2 (judged/declared) resolution onto the row's outcome —
+  // the shared tail of `closeWithOutcome` (live) and `resolveOutcome`
+  // (already-terminal), so both write the SAME fields with the same
+  // "merge on top of what deriveSessionOutcome computed" shape as
+  // `markOutcomeCompleted`: the derived summary/artifacts/cost survive
+  // under the judged/declared verdict. Assumes the caller has already
+  // decided this row is eligible.
+  const layerStewardOutcome = (rt: SessionRuntime, input: CloseWithOutcomeInput): void => {
+    const base = rt.desc.outcome ?? deriveSessionOutcome(rt.desc, { lastAssistantText: rt.lastAssistantText })
+    rt.desc.outcome = {
+      ...base,
+      source: input.source,
+      verdict: input.verdict,
+      ...(input.summary !== undefined
+        ? { summary: trimOutcomeText(input.summary, OUTCOME_SUMMARY_MAX, "tail") }
+        : {}),
+      ...(input.judgedBy !== undefined ? { judgedBy: input.judgedBy } : {}),
+      ...(input.note !== undefined ? { note: input.note } : {}),
+      ...sanitizeOutcomeDetail(input),
+      recordedAt: new Date().toISOString(),
+    }
+    schedulePersist()
+    emitOutcomeRecorded(rt)
+  }
+
+  const blockingPrompts = new BlockingPrompts()
+  // Emit session:exited once per session, deduplicated via exitedEmitted flag.
+  const emitExited = (rt: SessionRuntime): void => {
+    if (rt.exitedEmitted) return
+    blockingPrompts.onExit(rt.desc.id)
+    // PARENT RELAY: this session is over, so it must not be able to report
+    // up to its host parent any more. Revoke the grants the host minted for
+    // it (the grant names this row as its box session) and forget this row's
+    // own outgoing relay token. Runs from the ONE exit funnel every
+    // terminal path funnels through (clean exit, kill, crash, idle-reap).
+    // The same funnel also covers a PARENT that ends: its children's grants
+    // have nobody left to deliver to, so they are revoked as well.
+    revokeParentRelayGrantsForSession(rt.desc.id)
+    forgetRelayToken(rt.desc.id)
+    forgetCredentialRelay(rt.desc.id)
+    // Terminal means provisioning is over, one way or another: drop the
+    // progress field, and abort whatever provisioning may still be queued or
+    // running for this row (its queue entry is dropped, its child tree
+    // killed). Once-only via the hook clearing itself.
+    delete rt.desc.provisioning
+    worktreePreparations.cancel(rt.desc.id)
+    const cancelProvision = rt.provisionCancel
+    if (cancelProvision) {
+      rt.provisionCancel = undefined
+      try {
+        cancelProvision()
+      } catch {
+        // A cancel hook must never break the exit funnel.
+      }
+    }
+    // The one exit funnel every terminal path goes through — derive what
+    // the session produced before anything announces its death, so a
+    // `session:exited` consumer reading the descriptor already sees it.
+    recordOutcome(rt)
+    // Refresh the sidecar now: an exit is a terminal state, so its index
+    // must land regardless of the throttled turn-end writes.
+    writeIndexNow(rt)
+    // The row is terminal: its live replay buffers have done their job. The
+    // final text was captured above (`recordOutcome` / the index write), and
+    // durable history lives in `events.jsonl` / the command log, so a finished
+    // row must not keep its output rings for the rest of the daemon's life.
+    // Every terminal path funnels through here (kill, crash, pty exit, idle
+    // reap, steward close). Freeze the final text first: a relayed event can
+    // still land after this point and append to `lastAssistantText`, and the
+    // output-tail reader must keep serving the real result, not that late line.
+    if (rt.lastAssistantText !== undefined) rt.finalOutputText = rt.lastAssistantText
+    rt.recentLines.length = 0
+    rt.recentLinesChars = 0
+    // Keep a PTY's byte ring: it is already capped at 64 KiB, and it is the
+    // scrollback `terminal_output` / `/preview` must serve the instant the
+    // process exits. The durable `terminal.jsonl` write is asynchronous, so
+    // clearing the ring here would race that flush and briefly answer with
+    // zero bytes. Agent-cli rows drop their byte buffer as before.
+    if (!rt.pty) {
+      rt.recentBytes.length = 0
+      rt.recentBytesSize = 0
+    }
+    rt.textBuf = ""
+    rt.thoughtBuf = ""
+    // A dead PTY has no transcript left to discover — stop its link probe.
+    rt.linkProbeStop?.()
+    stopTerminalInjection(rt)
+    // A dying session must never leave a held permission RPC dangling — cancel
+    // its parked requests (resolves them as `cancelled`) before anything else.
+    // Runs even when no bus is wired, so the driver RPC always settles.
+    cancelPendingPermissionsForSession(rt)
+    // Exit-time worktree auto-reclaim (best-effort, fire-and-forget, never
+    // blocks or throws past this point) — see `SessionDescriptor.
+    // worktreeAutoProvisioned`'s doc. Runs from this ONE shared exit point,
+    // which every terminal path funnels through (clean exit, kill, crash,
+    // idle-reap, a failed async provision), since the actual data-safety
+    // gating lives entirely in the reclaimer's own classify (clean tree,
+    // merged/fresh, idle) — an exit that left real uncommitted work simply
+    // doesn't reclaim, regardless of why it exited. The flag is cleared
+    // immediately so a session whose `emitExited` runs more than once (e.g.
+    // no `sessionEvents` bus wired, so the dedup guard above never latches)
+    // never attempts a second reclaim.
+    if (runWorktreeAutoReclaim && rt.desc.worktreeAutoProvisioned && rt.desc.worktreePath) {
+      const worktreePath = rt.desc.worktreePath
+      rt.desc.worktreeAutoProvisioned = false
+      try {
+        void runWorktreeAutoReclaim(worktreePath).catch(err => {
+          console.error(
+            `[worktree-auto-reclaim] best-effort reclaim of ${worktreePath} failed ` +
+              `(session ${rt.desc.id}): ${err instanceof Error ? err.message : String(err)}`,
+          )
+        })
+      } catch (err) {
+        console.error(
+          `[worktree-auto-reclaim] best-effort reclaim of ${worktreePath} threw synchronously ` +
+            `(session ${rt.desc.id}): ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
+    }
+    // Exit-time sandbox checkpoint gc (best-effort, fire-and-forget, same
+    // funnel shape as the auto-reclaim above): a terminal sandboxed session
+    // whose checkpoint branch is provably superseded (PR merged/closed, or
+    // the snapshot's content already in base or the work branch) deletes
+    // that ref from the workspace remote. The gating lives in the
+    // reclaimer's own classify; absent port or absent work branch = no-op.
+    if (runSandboxCheckpointGc && rt.desc.kind === "agent-cli" && rt.desc.sandboxDeliveryTarget?.branch) {
+      const branch = rt.desc.sandboxDeliveryTarget.branch
+      // A sandbox session's `cwd` is a path INSIDE the box. The checkpoint
+      // refs live on the HOST workspace repo, which is why this used to
+      // no-op silently (repoRootOf(boxPath) == null) and left every
+      // `agentproto-checkpoint/wt/*` branch on the studio remote forever.
+      const input = { cwd: rt.desc.sandboxRepoRoot ?? rt.desc.cwd, branch }
+      try {
+        void runSandboxCheckpointGc(input).catch(err => {
+          console.error(
+            `[sandbox-checkpoint-gc] best-effort reclaim of ${branch} failed ` +
+              `(session ${rt.desc.id}): ${err instanceof Error ? err.message : String(err)}`,
+          )
+        })
+      } catch (err) {
+        console.error(
+          `[sandbox-checkpoint-gc] best-effort reclaim of ${branch} threw synchronously ` +
+            `(session ${rt.desc.id}): ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
+    }
+    if (!sessionEvents) return
+    rt.exitedEmitted = true
+    sessionEvents.emit({
+      type: "session:exited",
+      sessionId: rt.desc.id,
+      exitCode: rt.desc.exitCode,
+      status: rt.desc.status as "exited" | "killed" | "error",
+      label: rt.desc.label,
+      ts: new Date().toISOString(),
+      ...(rt.desc.endedReason ? { reason: rt.desc.endedReason } : {}),
+    })
+  }
+
+  // Clear a row's `stalledSinceMs` flag the instant any activity disproves
+  // the stall claim — shared by `pulseActivity` (new adapter traffic), turn
+  // start, and the turn's own `finally` (busy flips false), and by the
+  // `clearStalled` registry method itself. No-ops (no persist, no event)
+  // when the row wasn't flagged, so recovery is silent for the overwhelming
+  // majority of turns that were never stalled in the first place.
+  const clearStalledFlag = (rt: SessionRuntime): void => {
+    if (rt.desc.stalledSinceMs === undefined) return
+    rt.desc.stalledSinceMs = undefined
+    schedulePersist()
+    sessionEvents?.emit({
+      type: "session:stall-cleared",
+      sessionId: rt.desc.id,
+      ...(rt.desc.label ? { label: rt.desc.label } : {}),
+      ts: new Date().toISOString(),
+    })
+  }
+
+  // ── Pending-permissions inbox helpers ────────────────────────────────
+  //
+  // A permission-hold session surfaces each `session/request_permission` as an
+  // `agent-prompt` StreamEvent (see the driver's ACP arm). `projectEvent`
+  // routes that here to register a PendingPermission and emit
+  // `session:permission-request`; `respondPermission` resolves it back through
+  // the held driver RPC.
+
+  /** Recompute `desc.awaitingPermission` from the live pending set — true iff
+   *  the session still has at least one parked request. */
+  const refreshAwaitingPermission = (rt: SessionRuntime): void => {
+    let has = false
+    for (const p of pendingPermissions.values()) {
+      if (p.sessionId === rt.desc.id) {
+        has = true
+        break
+      }
+    }
+    if (has) rt.desc.awaitingPermission = true
+    else delete rt.desc.awaitingPermission
+  }
+
+  /** Register a permission request surfaced by an `agent-prompt` event on a
+   *  permission-hold session, and announce it on the bus. */
+  const registerPendingPermission = (
+    rt: SessionRuntime,
+    evt: AgentStreamEvent,
+  ): void => {
+    const id = evt.toolCallId
+    if (!id) return // nothing to respond to — treat as a plain awaiting-input
+    const options = normalizePermissionOptions(evt.options)
+    const toolName = evt.toolName
+    const text =
+      evt.text ?? (toolName ? `Allow "${toolName}"?` : "The agent is requesting permission.")
+    const pending: PendingPermission = {
+      id,
+      sessionId: rt.desc.id,
+      toolCallId: id,
+      ...(toolName ? { toolName } : {}),
+      text,
+      options,
+      requestedAt: new Date().toISOString(),
+      ...(evt.rawInput !== undefined ? { rawInput: evt.rawInput } : {}),
+      ...(evt._meta !== undefined ? { _meta: evt._meta } : {}),
+      ...(evt.request !== undefined ? { request: evt.request } : {}),
+      ...(asAgentPromptQuestion(evt.question) ? { question: asAgentPromptQuestion(evt.question) } : {}),
+      ...(evt.planApproval !== undefined ? { planApproval: evt.planApproval } : {}),
+    }
+    pendingPermissions.set(id, pending)
+    rt.desc.awaitingPermission = true
+    schedulePersist()
+    if (sessionEvents) {
+      sessionEvents.emit({
+        type: "session:permission-request",
+        sessionId: rt.desc.id,
+        permissionId: id,
+        ...(toolName ? { toolName } : {}),
+        text,
+        ...(rt.desc.label ? { label: rt.desc.label } : {}),
+        ts: pending.requestedAt,
+      })
+    }
+  }
+
+  /** Cancel (resolve as `cancelled`) every request parked for a dying session
+   *  so no held driver RPC dangles. Emits `session:permission-resolved` with
+   *  `decision: "cancelled"` for each. Best-effort — the driver session may
+   *  already be closing. */
+  const cancelPendingPermissionsForSession = (rt: SessionRuntime): void => {
+    for (const [id, pending] of pendingPermissions) {
+      if (pending.sessionId !== rt.desc.id) continue
+      pendingPermissions.delete(id)
+      const gate = daemonGatePermissions.get(id)
+      if (gate) {
+        daemonGatePermissions.delete(id)
+        clearTimeout(gate.timer)
+        gate.settle({ decision: "cancelled", reason: "session-ended" })
+      } else {
+        try {
+          void rt.agentSession?.respondPermission?.(id, { cancelled: true })
+        } catch {
+          // driver already gone - the RPC is moot
+        }
+      }
+      if (sessionEvents) {
+        sessionEvents.emit({
+          type: "session:permission-resolved",
+          sessionId: rt.desc.id,
+          permissionId: id,
+          decision: "cancelled",
+          ...(rt.desc.label ? { label: rt.desc.label } : {}),
+          ts: new Date().toISOString(),
+        })
+      }
+      // Durable counterpart to the "agent-prompt" this resolves — without
+      // it the book view's structured log never learns the ask was
+      // answered and shows it as pending forever (see transcript-writer.ts's
+      // "permission-resolved" case).
+      transcriptWriter.recordEvent(rt.desc.id, {
+        kind: "permission-resolved",
+        toolCallId: id,
+        decision: "cancelled",
+      })
+    }
+    delete rt.desc.awaitingPermission
+  }
+
+  /**
+   * Submit a parked multi-field question (`pending.question.fields`) with
+   * `answers`: validate them against the fields, resolve the held driver RPC
+   * with `{ answers }`, clear the session's awaiting state, and emit
+   * `session:permission-resolved` (approve) plus
+   * `session:awaiting-question-answered` carrying the answers.
+   */
+  const resolvePendingQuestion = async (
+    pending: PendingPermission,
+    answers: AgentPromptAnswers,
+  ): Promise<PermissionRespondResult> => {
+    const { id } = pending
+    const fields = pending.question?.fields
+    if (!fields?.length || daemonGatePermissions.has(id)) {
+      return {
+        ok: false,
+        error: "unsupported",
+        message: `permission "${id}" is not a multi-field question; answer it with decision/optionId`,
+      }
+    }
+    const invalid = validateAgentPromptAnswers(fields, answers)
+    if (invalid) return { ok: false, error: "invalid_answers", message: invalid }
+    const rt = sessions.get(pending.sessionId)
+    if (!rt || !rt.agentSession) {
+      pendingPermissions.delete(id)
+      if (rt) refreshAwaitingPermission(rt)
+      return {
+        ok: false,
+        error: "session_gone",
+        message: `session "${pending.sessionId}" for permission "${id}" is no longer alive`,
+      }
+    }
+    const respond = rt.agentSession.respondPermission
+    if (!respond) {
+      return {
+        ok: false,
+        error: "unsupported",
+        message: `session "${pending.sessionId}" driver does not support held permissions`,
+      }
+    }
+    pendingPermissions.delete(id)
+    const question: SessionAwaitingQuestion =
+      rt.desc.awaitingQuestion?.requestId === id
+        ? rt.desc.awaitingQuestion
+        : { text: pending.question!.prompt, source: "structured", kind: "harness", requestId: id, fields }
+    delete rt.desc.awaitingInput
+    rt.desc.awaitingQuestion = undefined
+    refreshAwaitingPermission(rt)
+    await respond(id, { answers })
+    const ts = new Date().toISOString()
+    if (sessionEvents) {
+      sessionEvents.emit({
+        type: "session:permission-resolved",
+        sessionId: pending.sessionId,
+        permissionId: id,
+        decision: "approve",
+        ...(rt.desc.label ? { label: rt.desc.label } : {}),
+        ts,
+      })
+      sessionEvents.emit({
+        type: "session:awaiting-question-answered",
+        sessionId: pending.sessionId,
+        answer: summarizeAgentPromptAnswers(fields, answers),
+        answers,
+        question,
+        ...(rt.desc.label ? { label: rt.desc.label } : {}),
+        ts,
+      })
+    }
+    transcriptWriter.recordEvent(pending.sessionId, {
+      kind: "permission-resolved",
+      toolCallId: id,
+      decision: "approve",
+    })
+    schedulePersist()
+    return { ok: true, permission: pending, decision: "approve" }
+  }
+
+  /**
+   * Resolve a parked permission by id — maps the decision (or explicit
+   * optionId) to one of the offered options, resolves the held driver RPC,
+   * clears the session's awaiting-permission state, and emits
+   * `session:permission-resolved`. Body of the public `respondPermission`
+   * API method, factored out so the `action:"gate"` path in the
+   * `agent-prompt` handler below (which resolves a permission itself, from
+   * a shell exit code rather than a human/orchestrator call) can reuse the
+   * exact same resolution logic instead of duplicating it.
+   */
+  const resolvePendingPermission = async (
+    id: string,
+    input: PermissionRespondInput,
+  ): Promise<PermissionRespondResult> => {
+    const pending = pendingPermissions.get(id)
+    if (!pending) {
+      return {
+        ok: false,
+        error: "not_found",
+        message: `no pending permission "${id}" (unknown or already resolved)`,
+      }
+    }
+    if (input.answers !== undefined) return resolvePendingQuestion(pending, input.answers)
+    const gate = daemonGatePermissions.get(id)
+    // A bare submit (the `submit` option, or an approve that would pick it)
+    // on a fields question carries no answers: forwarding it would accept an
+    // empty form and the agent would read it as "did not answer".
+    if (
+      !gate &&
+      pending.question?.fields?.length &&
+      (input.optionId === QUESTION_SUBMIT_OPTION_ID || (!input.optionId && input.decision === "approve"))
+    ) {
+      return {
+        ok: false,
+        error: "invalid_answers",
+        message:
+          `permission "${id}" is a question with fields; submitting it needs \`answers\` keyed by field id ` +
+          `(use decision "deny" or optionId "skip" to skip it)`,
+      }
+    }
+    if (gate) {
+      const selected = selectPermissionOptionId(pending.options, input)
+      if (selected === null || "cancelled" in selected) {
+        return {
+          ok: false,
+          error: "no_matching_option",
+          message:
+            `permission "${id}" offers no matching option; pass an explicit optionId ` +
+            `(one of: ${pending.options.map(o => o.optionId).join(", ")})`,
+        }
+      }
+      daemonGatePermissions.delete(id)
+      clearTimeout(gate.timer)
+      pendingPermissions.delete(id)
+      const owner = sessions.get(pending.sessionId)
+      if (owner) refreshAwaitingPermission(owner)
+      const chosen = pending.options.find(o => o.optionId === selected.optionId)
+      const decision = chosen?.kind?.startsWith("allow") ? "approve" : "deny"
+      gate.settle({
+        decision,
+        optionId: selected.optionId,
+        ...(input.feedback ? { feedback: input.feedback } : {}),
+      })
+      sessionEvents?.emit({
+        type: "session:permission-resolved",
+        sessionId: pending.sessionId,
+        permissionId: id,
+        decision,
+        optionId: selected.optionId,
+        ...(owner?.desc.label ? { label: owner.desc.label } : {}),
+        ts: new Date().toISOString(),
+      })
+      if (owner) {
+        transcriptWriter.recordEvent(pending.sessionId, {
+          kind: "permission-resolved",
+          toolCallId: id,
+          decision,
+          optionId: selected.optionId,
+        })
+      }
+      schedulePersist()
+      return { ok: true, permission: pending, decision, optionId: selected.optionId }
+    }
+    const rt = sessions.get(pending.sessionId)
+    if (!rt || !rt.agentSession) {
+      // Session vanished between registration and response — drop the stale
+      // entry so it stops showing up in the inbox.
+      pendingPermissions.delete(id)
+      if (rt) refreshAwaitingPermission(rt)
+      return {
+        ok: false,
+        error: "session_gone",
+        message: `session "${pending.sessionId}" for permission "${id}" is no longer alive`,
+      }
+    }
+    const respond = rt.agentSession.respondPermission
+    if (!respond) {
+      return {
+        ok: false,
+        error: "unsupported",
+        message: `session "${pending.sessionId}" driver does not support held permissions`,
+      }
+    }
+    const selected = selectPermissionOptionId(pending.options, input)
+    if (selected === null) {
+      return {
+        ok: false,
+        error: "no_matching_option",
+        message:
+          `permission "${id}" offers no ${input.decision === "approve" ? "allow" : "reject"}` +
+          `-flavored option; pass an explicit optionId (one of: ${pending.options
+            .map(o => o.optionId)
+            .join(", ")})`,
+      }
+    }
+    // Resolve the held driver RPC — the agent's turn unblocks with the chosen
+    // outcome. Clear inbox state BEFORE awaiting so a slow driver can't leave
+    // a resolved request visible.
+    pendingPermissions.delete(id)
+    const chosenOptionId = "optionId" in selected ? selected.optionId : undefined
+    // The request is resolved either way — the agent's turn resumes, so it is
+    // no longer awaiting a human. Mirrors how a new turn clears these.
+    delete rt.desc.awaitingInput
+    rt.desc.awaitingQuestion = undefined
+    refreshAwaitingPermission(rt)
+    // Free-text feedback rides on the optionId resolution — the acp client
+    // forwards it on the ACP outcome's `_meta` (agentproto/feedback). A
+    // cancelled resolution has nothing to attach it to.
+    const resolution: { optionId: string; feedback?: string } | { cancelled: true } =
+      "optionId" in selected
+        ? { optionId: selected.optionId, ...(input.feedback ? { feedback: input.feedback } : {}) }
+        : selected
+    const okResolved = await respond(id, resolution)
+    if (sessionEvents) {
+      sessionEvents.emit({
+        type: "session:permission-resolved",
+        sessionId: pending.sessionId,
+        permissionId: id,
+        decision: input.decision,
+        ...(chosenOptionId ? { optionId: chosenOptionId } : {}),
+        ...(rt.desc.label ? { label: rt.desc.label } : {}),
+        ts: new Date().toISOString(),
+      })
+    }
+    // Durable counterpart to the "agent-prompt" this resolves — see
+    // cancelPendingPermissionsForSession's identical call for why.
+    transcriptWriter.recordEvent(pending.sessionId, {
+      kind: "permission-resolved",
+      toolCallId: id,
+      decision: input.decision,
+      ...(chosenOptionId ? { optionId: chosenOptionId } : {}),
+    })
+    schedulePersist()
+    if (!okResolved) {
+      // The driver had already resolved this request (race with a
+      // session-death cancel). Report success anyway — the inbox entry is
+      // gone and the caller's intent is moot.
+      return { ok: true, permission: pending, decision: input.decision, ...(chosenOptionId ? { optionId: chosenOptionId } : {}) }
+    }
+    return {
+      ok: true,
+      permission: pending,
+      decision: input.decision,
+      ...(chosenOptionId ? { optionId: chosenOptionId } : {}),
+    }
+  }
+
+  /**
+   * Append one record to this session's workspace-bucket conversation
+   * index (`conversation-index.ts`) — the persisted, append-only memo of
+   * the session ↔ native-transcript link (DESIGN.md §6). Called at every
+   * point the link is freshly known: spawn (`spawnAgent`), an ACP-level
+   * resume (`maybeResumeAgent`), and a native graceful-exit resume-hint
+   * (`sniffResumeHints`).
+   *
+   * Best-effort by design, same discipline as `persistSnapshot` and the
+   * transcript writer: a filesystem hiccup here must never throw into the
+   * turn path, so every failure is caught and only logged. Fire-and-forget
+   * (`void`) — none of the three call sites has anything useful to do
+   * with a write's completion, and none of them is on a path a caller is
+   * blocked on.
+   *
+   * `adapterSessionIdOverride` is for the graceful-exit resume-hint call
+   * site: a raw-PTY claude session may never have gotten an ACP
+   * `adapterSessionId` at all, and the printed `claude --resume <uuid>`
+   * IS that same id space (the on-disk `.jsonl` uuid — see
+   * resume-strategies.ts's fsProbe docblock), so it's the more current
+   * value to record even when `desc.adapterSessionId` is already set.
+   *
+   * Gated on `persist` AND `partitioned` — the same two flags
+   * `schedulePersist`/`persistSnapshot` already answer to:
+   *   - `persist: false` (most of this file's own tests) means "write
+   *     nothing to disk, ever" — honour that for this store too.
+   *   - a caller that passed an explicit `persistPath` (single pooled
+   *     file — `sessions.test.ts`'s own convention) is opting OUT of the
+   *     per-workspace-bucket architecture entirely, and `bucketsRoot` in
+   *     that mode still defaults to the REAL `~/.agentproto/workspaces`
+   *     unless separately overridden — `persistSnapshot` never touches it
+   *     either in this mode (see `partitioned` branch below), so this
+   *     shouldn't either.
+   * Neither override (production, and `sessions-partitioning.test.ts`
+   * which HOME-isolates) ⇒ both true ⇒ this proceeds normally.
+   */
+  const recordConversationLink = (
+    rt: SessionRuntime,
+    adapterSessionIdOverride?: string,
+  ): void => {
+    if (!persist || !partitioned) return
+    const desc = rt.desc
+    // agent-cli sessions as before, PLUS conversation terminals (a native
+    // provider TUI in a PTY — claude/hermes/…): those hold a real provider
+    // conversation too, discovered by the link probe / exit-hint sniffer
+    // below. Plain shells and command rows still never get an index row.
+    const isConvTerminal = desc.kind === "terminal" && isConversationTerminal(desc)
+    if (desc.kind !== "agent-cli" && !isConvTerminal) return
+    // A bare native launch (argv ["claude"]) may have no stamped
+    // adapterSlug — derive it from the same classifier table.
+    const adapterSlug =
+      desc.adapterSlug ?? (isConvTerminal ? conversationTerminalSlugFor(desc) : undefined)
+    const adapterSessionId = adapterSessionIdOverride ?? desc.adapterSessionId
+    const cwd = desc.cwd
+    if (!adapterSlug || !adapterSessionId || !cwd) return
+    void (async () => {
+      try {
+        const native = await resolveNativeLink({
+          cwd,
+          adapterSlug,
+          adapterSessionId,
+          // Config-dir-isolated session (#824): the native transcript lives
+          // under the session's own CLAUDE_CONFIG_DIR, not ~/.claude.
+          ...(desc.adapterConfigDir ? { adapterConfigDir: desc.adapterConfigDir } : {}),
+        })
+        const registered = readRegisteredSlugs(workspacesConfigPath)
+        const slug = resolveBucketSlug(desc.workspaceSlug, registered)
+        const record: ConversationIndexRecord = {
+          sessionId: desc.id,
+          workspace: slug,
+          cwd,
+          adapterSlug,
+          adapterSessionId,
+          ...(desc.adapterConfigDir ? { adapterConfigDir: desc.adapterConfigDir } : {}),
+          ...(native ? { native } : {}),
+          agentprotoTranscript: sessionEventsPath(desc.id, transcriptBaseDir),
+          ...(desc.title ? { title: desc.title } : {}),
+          startedAt: desc.startedAt,
+          ...(desc.endedAt ? { endedAt: desc.endedAt } : {}),
+        }
+        await appendConversationRecord(bucketsRoot, slug, record)
+      } catch (err) {
+        console.warn(
+          `[sessions] conversation-index write failed for ${desc.id}: ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        )
+      }
+    })()
+  }
+
+  /** A revival (restart / lazy fork) mints a NEW descriptor for the SAME
+   *  conversation. `resumedFrom` alone is invisible to list/tree consumers,
+   *  so every revival also records `continuedFrom` — the field the session
+   *  list, tree and UI group by — and back-links `continuedTo` on the prior
+   *  row (see {@link linkContinuedTo}). */
+  const resumeLineage = (
+    resumedFrom: string | undefined,
+  ): { resumedFrom?: string; continuedFrom?: string; continuationGeneration?: number } => {
+    if (!resumedFrom) return {}
+    // The revived row is ONE more hop of the same lineage: prev's own
+    // generation + 1 (prev without a stamp counts as a base row, gen 0 → 1).
+    // Keeping the count here means a later `session_continue_fresh` of the
+    // revived row continues the chain instead of resetting to 1.
+    // The prior generation is read from the in-memory `sessions` map ONLY:
+    // persisted rows are rehydrated into it at startup, so a predecessor is
+    // normally resident. A predecessor that is NOT in the map (forgotten, or
+    // never loaded) reads as gen 0, so that one revival restarts at 1.
+    const prevGen = sessions.get(resumedFrom)?.desc.continuationGeneration
+    return {
+      resumedFrom,
+      continuedFrom: resumedFrom,
+      continuationGeneration: (prevGen ?? 0) + 1,
+    }
+  }
+
+  const retiredListeners = new Set<(ev: SessionRetiredEvent) => void>()
+
+  const ticketListeners = new Set<(ev: PromptTicketEvent) => void>()
+  /** Session id -> ticket of the first turn it will run (see `expectFirstTurnTicket`). */
+  const firstTurnTickets = new Map<string, string>()
+  /** Tell the ticket observers; a listener must never break the session it observes. */
+  const emitTicket = (ev: PromptTicketEvent): void => {
+    blockingPrompts.onTicket(ev)
+    for (const listener of ticketListeners) {
+      try {
+        listener(ev)
+      } catch {
+        // an observer failing never disturbs the turn
+      }
+    }
+  }
+
+  /** Stamp a row retired (see `isRetired`) and tell the cleanup listeners.
+   *  `killed` also stamps `retiredAt` (the only retirement signal a row that
+   *  had already ended can carry); archive/forget/continue are already carried
+   *  by `archived` / the row's absence / `continuedTo`. */
+  const retireRow = (rt: SessionRuntime, cause: SessionRetiredCause, continuedTo?: string): void => {
+    if (continuedTo) rt.desc.continuedTo = continuedTo
+    if (cause === "killed" && rt.desc.retiredAt === undefined) {
+      rt.desc.retiredAt = new Date().toISOString()
+    }
+    // A retired session's AGENT.md is no longer worth watching — stop the
+    // opt-in hot-role-refresh watch, if any (never leaked across retirement).
+    stopAgentRoleWatch(rt.desc.id)
+    // A session removed for good never restarts: drop its in-memory spawn auth.
+    if (cause === "forgotten") forgetSandboxSpawnAuth(rt.desc.id)
+    // PARENT RELAY: an archived / forgotten / retired row (box session or
+    // parent) never takes part in a relay again - revoke its grants (the
+    // exit funnel already did for a row that ended; this covers a retire
+    // that did not go through it).
+    revokeParentRelayGrantsForSession(rt.desc.id)
+    schedulePersist()
+    const ev: SessionRetiredEvent = {
+      sessionId: rt.desc.id,
+      cause,
+      ...(rt.desc.continuedTo ? { continuedTo: rt.desc.continuedTo } : {}),
+    }
+    for (const listener of retiredListeners) {
+      try {
+        listener(ev)
+      } catch {
+        // A cleanup listener must never break the retirement itself.
+      }
+    }
+  }
+
+  const linkContinuedTo = (resumedFrom: string | undefined, newId: string): void => {
+    if (!resumedFrom || resumedFrom === newId) return
+    const prevRt = sessions.get(resumedFrom)
+    if (prevRt) retireRow(prevRt, "continued", newId)
+  }
+
+  const schedulePersist = (): void => {
+    if (!persist || shutdownDone) return
+    if (persistTimer) clearTimeout(persistTimer)
+    persistTimer = setTimeout(() => {
+      void persistSnapshot()
+    }, PERSIST_DEBOUNCE_MS)
+  }
+
+  const worktreePreparations = createWorktreePreparationTracker(sessions, schedulePersist)
+
+  // ── Per-session index sidecar (sessions find / session_recap) ─────────
+  // A compact `<sessionsDir>/<id>/index.json` kept best-effort and throttled.
+  // Turn-end schedules a trailing write (never one per streaming frame);
+  // spawn/rename/exit write immediately. A failed index write is swallowed
+  // and can never fail a session write. See `session-index.ts`.
+  const INDEX_WRITE_THROTTLE_MS = 400
+  const dirtyIndexIds = new Set<string>()
+  let indexFlushTimer: ReturnType<typeof setTimeout> | undefined
+
+  /** The transcript-derived slice of an entry: prefer the live in-memory
+   *  buffers (a turn's just-finished output may not have hit the debounced
+   *  transcript writer yet), fall back to a bounded tail read only when a
+   *  field is missing (a row loaded from history, a rename of an old row). */
+  const captureIndexTail = (
+    rt: SessionRuntime,
+  ): { lastUserPrompt?: TranscriptPrompt; lastOutputText?: string } => {
+    let lastUserPrompt = rt.lastUserPrompt
+    let lastOutputText = rt.lastAssistantText
+    if (lastUserPrompt === undefined || lastOutputText === undefined) {
+      const tail = readTranscriptTail(sessionEventsPath(rt.desc.id, transcriptBaseDir), INDEX_TAIL_BYTES)
+      if (lastUserPrompt === undefined && tail.prompts.length > 0) {
+        lastUserPrompt = tail.prompts[tail.prompts.length - 1]
+      }
+      if (lastOutputText === undefined) lastOutputText = tail.lastOutputText
+    }
+    return {
+      ...(lastUserPrompt ? { lastUserPrompt } : {}),
+      ...(lastOutputText ? { lastOutputText } : {}),
+    }
+  }
+
+  const writeIndexNow = (rt: SessionRuntime): void => {
+    try {
+      writeSessionIndex(indexEntryFromDescriptor(rt.desc, captureIndexTail(rt)), transcriptBaseDir)
+    } catch {
+      // best-effort — an index write must never fail a session write
+    }
+  }
+
+  /** True when any held session already carries `candidate` as its handle
+   *  (`getSlug` — slug, or legacy name). `exceptId` excludes one session so a
+   *  row's own legacy `name` never blocks minting its replacement `slug`
+   *  during backfill. */
+  const isSlugTaken = (candidate: string, exceptId?: string): boolean => {
+    for (const rt of sessions.values()) {
+      if (rt.desc.id === exceptId) continue
+      if (getSlug(rt.desc) === candidate) return true
+    }
+    return false
+  }
+
+  /** The slug a spawn inherits from the row it REPLACES (see
+   *  `SpawnAgentInput.replaces`), or `undefined` when there is nothing to
+   *  inherit: no such row, a row without a slug, or a slug some OTHER row
+   *  also holds (legacy duplicates), in which case the caller mints as usual.
+   *  Read BEFORE minting and regardless of the replaced row's status: a
+   *  restart mints while its predecessor is still `running` (it is stopped
+   *  only after the spawn), so a "free dead holders" rule cannot apply. */
+  const slugInheritedFrom = (replaces: string | undefined): string | undefined => {
+    if (!replaces) return undefined
+    const prev = sessions.get(replaces)
+    const inherited = prev ? getSlug(prev.desc) : undefined
+    if (!inherited || isSlugTaken(inherited, replaces)) return undefined
+    return inherited
+  }
+
+  /** Give up the replaced row's slug once the new row owns it. Called in the
+   *  same synchronous block that registers the new row, so a spawn that throws
+   *  earlier leaves the predecessor's slug intact, and no other spawn can
+   *  observe the slug held twice or by neither. */
+  const releaseSlugOf = (replaces: string | undefined): void => {
+    if (!replaces) return
+    const prev = sessions.get(replaces)
+    if (!prev) return
+    prev.desc.slug = undefined
+    prev.desc.name = undefined
+    schedulePersist()
+  }
+
+  /** Lazy slug backfill (session-addressing PLAN §4 WP-B1). A descriptor
+   *  restored from `sessions.json` before `slug` existed (or one whose slug
+   *  was somehow dropped) gets one minted here, from the same frozen
+   *  derivation `spawnAgent`/`spawnPty` use. Idempotent by construction: a
+   *  row that already has a non-empty `slug` is left untouched, so a user
+   *  override (or a prior boot's mint) is never rewritten. Rows minted in one
+   *  pass are visible to the next (they're written straight onto `sessions`),
+   *  so two restored rows with the same title land `x` and `x-2`. Persists via
+   *  the ordinary debounced snapshot (sessions.json) — the per-session
+   *  `index.json` sidecar has no `slug` field, so there is nothing to refresh
+   *  there and this deliberately does not pay for a synchronous index write
+   *  (with its transcript-tail read) per restored row at boot. */
+  const backfillMissingSlugs = (): void => {
+    let changed = false
+    for (const rt of sessions.values()) {
+      const desc = rt.desc
+      if (desc.slug !== undefined && desc.slug !== "") continue
+      desc.slug = mintSlug(
+        // Prefer a legacy row's existing `name` handle so backfill keeps the
+        // address a human already knows, rather than deriving a new one.
+        desc.name || desc.title || desc.label || desc.adapterSlug || desc.kind,
+        candidate => isSlugTaken(candidate, desc.id),
+        desc.id,
+      )
+      changed = true
+    }
+    if (changed) schedulePersist()
+  }
+
+  backfillMissingSlugs()
+
+  const flushDirtyIndexes = (): void => {
+    if (indexFlushTimer) {
+      clearTimeout(indexFlushTimer)
+      indexFlushTimer = undefined
+    }
+    if (dirtyIndexIds.size === 0) return
+    const ids = [...dirtyIndexIds]
+    dirtyIndexIds.clear()
+    for (const id of ids) {
+      const rt = sessions.get(id)
+      if (rt) writeIndexNow(rt)
+    }
+  }
+
+  const scheduleIndexWrite = (rt: SessionRuntime): void => {
+    if (shutdownDone) return
+    dirtyIndexIds.add(rt.desc.id)
+    if (indexFlushTimer) return
+    indexFlushTimer = setTimeout(() => {
+      indexFlushTimer = undefined
+      flushDirtyIndexes()
+    }, INDEX_WRITE_THROTTLE_MS)
+    indexFlushTimer.unref?.()
+  }
+
+  /**
+   * Terminal inbox injector — what makes a native provider TUI launched with
+   * `agentproto sessions terminal -- <harness>` RECEIVE messages (a PTY has no
+   * agent turn loop, so `enqueuePrompt` can never reach it).
+   *
+   * Design: a message addressed to a conversation terminal (a PTY the daemon
+   * classified as a provider TUI — never a plain shell, where typed text would
+   * be EXECUTED) is parked in its inbox like any other recipient's. A poll
+   * timer then types it into the PTY as a prompt and presses Enter, but only
+   * once the TUI has been silent for `quietMs`: a TUI that is mid-turn keeps
+   * repainting (spinner, streamed tokens), so silence is the harness-agnostic
+   * "idle at the prompt" signal. One message per quiet window — typing it
+   * produces output, which re-arms the wait for the next one.
+   */
+  const terminalInject = {
+    quietMs: opts?.terminalInject?.quietMs ?? 2_000,
+    pollMs: opts?.terminalInject?.pollMs ?? 500,
+    submitDelayMs: opts?.terminalInject?.submitDelayMs ?? 200,
+    burstMs: opts?.terminalInject?.burstMs ?? 600,
+  }
+  /** Feed the injector's idle clock from one PTY chunk. Invisible chunks
+   *  (title updates, cursor moves) never count. A visible chunk counts when
+   *  it is the first the TUI ever painted or follows another visible one
+   *  within `burstMs`: Hermes idles with a once-a-second status-bar elapsed
+   *  counter ("9" → "10s") that is visible but not activity, while a turn
+   *  in progress (spinner, streamed tokens) repaints several times a second. */
+  const notePtyPaint = (rt: SessionRuntime, chunk: string): void => {
+    if (!hasVisiblePaint(chunk)) return
+    const now = Date.now()
+    const prev = rt.lastVisibleAt
+    rt.lastVisibleAt = now
+    if (rt.lastPaintAt === undefined || (prev !== undefined && now - prev < terminalInject.burstMs)) {
+      rt.lastPaintAt = now
+    }
+  }
+  /** A PTY that can be addressed by `message_send`: a live provider TUI. */
+  const isAddressableTerminal = (rt: SessionRuntime): boolean =>
+    rt.desc.kind === "terminal" &&
+    rt.pty !== undefined &&
+    rt.conversationTerminal === true &&
+    (rt.desc.status === "running" || rt.desc.status === "starting")
+  const stopTerminalInjection = (rt: SessionRuntime): void => {
+    if (rt.terminalInjectTimer) clearInterval(rt.terminalInjectTimer)
+    rt.terminalInjectTimer = undefined
+  }
+  /** Messages waiting to be typed: everything but `fyi` (inbox-only by
+   *  contract — it never wakes the recipient). */
+  const pendingTerminalMessages = (rt: SessionRuntime): SessionMessage[] =>
+    (rt.desc.inbox ?? []).filter(m => m.urgency !== "fyi")
+  const tickTerminalInjection = (rt: SessionRuntime): void => {
+    if (!isAddressableTerminal(rt)) return stopTerminalInjection(rt)
+    const pending = pendingTerminalMessages(rt)
+    if (pending.length === 0) return stopTerminalInjection(rt)
+    if (rt.terminalInjecting) return
+    // Never typed into a TUI that is still painting (mid-turn), and never
+    // before it painted anything at all (still booting).
+    if (!rt.lastPaintAt || Date.now() - rt.lastPaintAt < terminalInject.quietMs) return
+    const msg = pending[0]!
+    const at = new Date().toISOString()
+    const stamped: SessionMessage = { ...msg, delivered: { via: "turn", at } }
+    let content = renderSessionMessage(stamped)
+    if (!rt.desc.messagePreambleSent) content = `${MESSAGE_PREAMBLE}\n\n${content}`
+    // Bracketed paste keeps the multi-line envelope one input; without it a
+    // raw "\n" would submit early, so the envelope is flattened instead.
+    const typed =
+      rt.bracketedPaste?.mode === "on"
+        ? wrapBracketedPaste(content)
+        : content.replace(/\s*\n+\s*/g, " ")
+    rt.terminalInjecting = true
+    try {
+      rt.pty!.write(typed)
+    } catch {
+      rt.terminalInjecting = false
+      return
+    }
+    rt.desc.messagePreambleSent = true
+    removeFromInbox(rt, new Set([msg.id]))
+    transcriptWriter.recordSessionMessage?.(rt.desc.id, stamped)
+    emitSessionMessage(stamped)
+    appendLine(rt, `[message] ${msg.id} from ${msg.from.relation} typed into the terminal`, "stdout")
+    const submit = setTimeout(() => {
+      rt.terminalInjecting = false
+      // The typed text counts as paint: restart the quiet window.
+      rt.lastPaintAt = Date.now()
+      try {
+        rt.pty?.write("\r")
+      } catch (err) {
+        // The text is already in the TUI's composer, so re-queueing it would
+        // type it twice: leave a trace instead of failing silently. A dead PTY
+        // is the usual cause (the exit handler reports the session itself).
+        appendLine(
+          rt,
+          `[message] ${msg.id} was typed but its Enter could not be written: ${err instanceof Error ? err.message : String(err)}`,
+          "stderr",
+        )
+      }
+    }, terminalInject.submitDelayMs)
+    submit.unref?.()
+  }
+  const scheduleTerminalInjection = (rt: SessionRuntime): void => {
+    if (rt.terminalInjectTimer) return
+    rt.terminalInjectTimer = setInterval(() => tickTerminalInjection(rt), terminalInject.pollMs)
+    rt.terminalInjectTimer.unref?.()
+  }
+
+  /**
+   * Conversation-terminal link probe. A fresh native launch (argv
+   * `["claude"]`, no `CLAUDE_CONFIG_DIR` threaded) writes its transcript to
+   * the provider's GLOBAL store — there is no id to record until the
+   * provider creates the file. This probe watches for it: first shortly
+   * after spawn, then on a debounced interval while the PTY is alive and
+   * unlinked (never per output byte). Exact-bind discipline mirrors the
+   * fs-probe's: exactly ONE fresh transcript since `startedAt` in this cwd
+   * binds; several ⇒ record nothing and mark `linkStatus: "ambiguous"` —
+   * never bind a sibling. On a bind it records `adapterSessionId` +
+   * `resumeMetadata[storeAs]`, derives the title ONCE from the transcript's
+   * own first user message (the discover candidate's `preview` — the
+   * existing scanner, no second parser), and writes the conversations.jsonl
+   * link. Adapters with a launch entry but no conversation store yet
+   * (grok) are classify-only: no probe, title stays the spawn label.
+   */
+  const conversationLinkProbeMs = opts?.conversationLinkProbeMs ?? {
+    initialMs: 3_000,
+    intervalMs: 15_000,
+  }
+  const startConversationTerminalLinkProbe = (rt: SessionRuntime): void => {
+    const desc = rt.desc
+    const slug = desc.adapterSlug ?? conversationTerminalSlugFor(desc)
+    const store = slug ? CONVERSATION_STORES[slug] : undefined
+    const cwd = desc.cwd
+    if (!store || !cwd) return
+    let inFlight = false
+    let stopped = false
+    const timers: Array<ReturnType<typeof setTimeout>> = []
+    const stop = (): void => {
+      stopped = true
+      for (const t of timers) clearTimeout(t)
+      timers.length = 0
+    }
+    rt.linkProbeStop = stop
+    const tick = async (): Promise<void> => {
+      if (stopped || inFlight) return
+      if (desc.status !== "running") {
+        stop()
+        return
+      }
+      // Wait for the provider to have SAID anything before hitting the fs.
+      if (!desc.lastOutputAt) return
+      if (desc.adapterSessionId) {
+        stop()
+        return
+      }
+      inFlight = true
+      try {
+        const candidates = await store.discover({
+          cwd,
+          since: desc.startedAt,
+          // A PTY writes through the provider's native arm, never ACP.
+          attachmentMode: "native",
+          // No configDir on purpose: nothing threaded CLAUDE_CONFIG_DIR
+          // into this PTY, so the global store is where the file is.
+        })
+        if (candidates.length === 1) {
+          const candidate = candidates[0]!
+          desc.adapterSessionId = candidate.conversationId
+          desc.resumeMetadata = {
+            ...(desc.resumeMetadata ?? {}),
+            [store.storeAs]: candidate.conversationId,
+          }
+          delete desc.linkStatus
+          if (!desc.title && candidate.preview) {
+            const derived = deriveSessionTitle(candidate.preview)
+            if (derived) desc.title = derived
+          }
+          schedulePersist()
+          recordConversationLink(rt, candidate.conversationId)
+          armTerminalUsage(rt)
+          stop()
+        } else if (candidates.length > 1) {
+          desc.linkStatus = "ambiguous"
+          schedulePersist()
+        }
+      } catch {
+        // Best-effort, like every other conversation-index write point.
+      } finally {
+        inFlight = false
+      }
+    }
+    const schedule = (delayMs: number): void => {
+      if (stopped) return
+      const t = setTimeout(() => {
+        void tick().finally(() => schedule(conversationLinkProbeMs.intervalMs))
+      }, delayMs)
+      t.unref?.()
+      // Only one pending timer at a time — drop the fired one's handle.
+      timers.length = 0
+      timers.push(t)
+    }
+    schedule(conversationLinkProbeMs.initialMs)
+  }
+
+  /** Descriptors as they go to disk. Read-time projections are stripped so a
+   *  restored descriptor is never seen with a stale value before the next
+   *  list()/get() recomputes it.
+   *
+   *  The remote parent's relay TOKEN is stripped too (belt and braces: the
+   *  descriptor never carries it in the first place - see
+   *  `remoteParentFields`), so a secret can never reach `sessions.json`. */
+  const snapshotRows = (): SessionDescriptor[] =>
+    Array.from(sessions.values()).map(s => {
+      const {
+        processAlive: _processAlive,
+        interrupted: _interrupted,
+        currentPhase: _currentPhase,
+        secondsSinceLastActivity: _secondsSinceLastActivity,
+        toolCallsThisTurn: _toolCallsThisTurn,
+        eventsPath: _eventsPath,
+        availableModes: _availableModes,
+        spawnEnforcedPostures: _spawnEnforcedPostures,
+        configOptions: _configOptions,
+        availableCommands: _availableCommands,
+        waitingOn: _waitingOn,
+        waitingOnMore: _waitingOnMore,
+        waitStateChangedAt: _waitStateChangedAt,
+        ...rest
+      } = s.desc
+      if (rest.remoteParent) {
+        const { token: _token, ...remoteParent } = rest.remoteParent as {
+          sessionId: string
+          url: string
+          token?: string
+        }
+        rest.remoteParent = remoteParent
+      }
+      // A live provider-box session keeps its re-attach record on disk, so a
+      // daemon that dies without a graceful shutdown (crash, SIGKILL) still
+      // leaves the next boot something to reattach with. The cursor can be
+      // stale — a reattach then replays a little duplicated tail rather than
+      // losing events.
+      if ((s.desc.status === "running" || s.desc.status === "starting") && s.agentSession?.detachRecord) {
+        const rec = s.agentSession.detachRecord()
+        if (rec) {
+          return {
+            ...rest,
+            sandboxReattach: { ...rec, ...(rest.sandboxReattach?.detachedAt ? { detachedAt: rest.sandboxReattach.detachedAt } : {}) },
+          }
+        }
+      }
+      return rest
+    })
+
+  /** Group the live registry by bucket, re-reading the workspaces
+   *  registry each time so a workspace registered mid-run starts
+   *  bucketing without a daemon restart.
+   *
+   *  A row this daemon LOADED from disk (`sourceBucketOf`) goes back to
+   *  the bucket it came from, full stop — never recomputed from
+   *  `workspaceSlug` against the registry, so a registry read that fails
+   *  or races a concurrent writer for one persist cycle cannot relocate
+   *  rows that are already correctly homed (2026-07-18 bucket-clobber
+   *  incident). Only sessions with no recorded source — new this boot —
+   *  resolve via `resolveBucketSlug`, same as always: an unregistered new
+   *  session still lands in `default` (AIP-46 semantics, unchanged).
+   *
+   *  Every known bucket gets an entry even when it has no rows left —
+   *  otherwise forgetting a bucket's last session would leave its old
+   *  snapshot on disk to be re-loaded at the next boot.
+   *
+   *  Also stamps `heldIdsByBucket` for every row it places — the id is
+   *  recorded against the bucket it resolves to THIS round, whether that
+   *  came from `sourceBucketOf` or fresh resolution, so `rowsToWrite`'s
+   *  merge backstop can tell "never held by us" (safe to preserve from
+   *  disk) apart from "held once, gone now" (a deliberate forget, must
+   *  not resurrect) even for a bucket this daemon never loaded at
+   *  boot. */
+  const groupRowsByBucket = (): Map<string, SessionDescriptor[]> => {
+    const registered = readRegisteredSlugs(workspacesConfigPath)
+    const groups = new Map<string, SessionDescriptor[]>()
+    for (const slug of knownBuckets) groups.set(slug, [])
+    for (const desc of snapshotRows()) {
+      const slug = sourceBucketOf.get(desc.id) ?? resolveBucketSlug(desc.workspaceSlug, registered)
+      markHeldId(heldIdsByBucket, slug, desc.id)
+      const list = groups.get(slug)
+      if (list) list.push(desc)
+      else groups.set(slug, [desc])
+    }
+    for (const slug of groups.keys()) knownBuckets.add(slug)
+    return groups
+  }
+
+  /** What to actually write for one bucket in a persist round.
+   *
+   *  A bucket this daemon authoritatively loaded at boot
+   *  (`bootLoadedBuckets`) is written exactly as computed — it may
+   *  legitimately shrink, e.g. the user forgot a session (`d` in the
+   *  TUI) and this daemon's in-memory view is the freshest truth there
+   *  is for it.
+   *
+   *  A bucket it never loaded gets merged against whatever is on disk
+   *  first. That's the case a daemon which never read a bucket at boot —
+   *  a second/skewed-build instance, one that only loaded its own
+   *  workspace — hits the moment ANY row (even a single brand-new
+   *  session) happens to resolve into it: without the merge, writing
+   *  `rows` verbatim would silently discard every row already on disk
+   *  that this process's memory never held. `heldIdsByBucket` bounds the
+   *  merge so it only ever RESTORES foreign rows, never resurrects one
+   *  this daemon deliberately forgot — see `mergeBucketRows`. */
+  const rowsToWrite = (slug: string, rows: SessionDescriptor[]): unknown[] =>
+    bootLoadedBuckets.has(slug)
+      ? rows
+      : mergeBucketRows(
+          readBucketRows(bucketsRoot, slug),
+          rows,
+          heldIdsByBucket.get(slug) ?? EMPTY_ID_SET,
+        )
+
+  const persistOnce = async (): Promise<void> => {
+    try {
+      // The sync flush in `shutdownImpl` is the FINAL word on disk. Any
+      // async round still alive past that point is working from a
+      // registry that `shutdownImpl` has since cleared (or is about to),
+      // and its writes would land after the flush — the 2026-08-14
+      // evening wipe: a child killed at shutdown re-armed the debounce
+      // timer, and the round it fired wrote `sessions: []` over every
+      // bucket. Checked per bucket, not just at entry, so a round that
+      // was mid-loop when shutdown started stops writing immediately.
+      if (shutdownDone) return
+      const savedAt = new Date().toISOString()
+      if (partitioned) {
+        for (const [slug, rows] of groupRowsByBucket()) {
+          if (shutdownDone) return
+          await writeBucketSnapshot(bucketsRoot, slug, {
+            savedAt,
+            sessions: rowsToWrite(slug, rows),
+          })
+        }
+        return
+      }
+      const snapshot = { savedAt, sessions: snapshotRows() }
+      await fs.mkdir(dirname(legacyPath), { recursive: true })
+      await fs.writeFile(legacyPath, JSON.stringify(snapshot, null, 2) + "\n")
+    } catch (err) {
+      // Persistence is best-effort — log only, never throw.
+      console.warn(
+        `[sessions] persist failed: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      )
+    }
+  }
+
+  // Serialize persist rounds. `schedulePersist` debounces only the START
+  // of a round — under churn a new debounce timer fires while the
+  // previous (async, multi-await) round is still writing, and the two
+  // rounds then interleave writes to the same bucket files. With the
+  // old shared tmp path that interleaving truncated snapshots (the
+  // 2026-08-14 registry wipe); with unique tmp names it "only" wastes
+  // writes and can land an older round's rename after a newer one's.
+  // One round in flight at a time, with a single coalesced re-run for
+  // every request that arrived mid-round, removes the overlap entirely.
+  let persistRunning = false
+  let persistRerun = false
+  const persistSnapshot = async (): Promise<void> => {
+    if (shutdownDone) return
+    if (persistRunning) {
+      persistRerun = true
+      return
+    }
+    persistRunning = true
+    try {
+      do {
+        persistRerun = false
+        await persistOnce()
+        // A rerun coalesced before shutdown must not execute after it:
+        // `shutdownImpl` runs synchronously between this round's awaits,
+        // clears the sessions Map, and a post-clear `groupRowsByBucket()`
+        // would persist that emptiness verbatim into every boot-loaded
+        // bucket (same wipe as the timer path — see `persistOnce`).
+      } while (persistRerun && !shutdownDone)
+    } finally {
+      persistRunning = false
+    }
+  }
+
+  const appendLine = (
+    rt: SessionRuntime,
+    line: string,
+    stream: "stdout" | "stderr"
+  ): void => {
+    // A line-count cap alone allows 500 multi-megabyte tool-result lines.
+    // Keep a bounded replay preview; observers and the durable transcript
+    // still receive the original event. Copy a truncated suffix through a
+    // Buffer so V8 cannot keep the entire large parent string via a slice.
+    const preview = line.length > RECENT_LINE_CHARS_CAP
+      ? `[output preview truncated] ${Buffer.from(line.slice(-RECENT_LINE_CHARS_CAP), "utf8").toString("utf8")}`
+      : line
+    rt.recentLines.push(preview)
+    rt.recentLinesChars = (rt.recentLinesChars ?? 0) + preview.length
+    while (rt.recentLines.length > RECENT_LINES_CAP || rt.recentLinesChars > RECENT_LINES_CHARS_CAP) {
+      rt.recentLinesChars -= rt.recentLines.shift()!.length
+    }
+    rt.desc.lastOutputAt = new Date().toISOString()
+    sniffResumeHints(rt, line)
+    rt.emitter.emit("line", { line, stream })
+  }
+
+  /**
+   * Provider-specific resume-hint sniffer. Looks up the adapter's
+   * strategy in `RESUME_STRATEGIES` and runs its `outputHint` regex
+   * against each agent-cli line. The captured id is recorded on the
+   * descriptor so `agentproto sessions restart` can use it.
+   *
+   * ANSI-stripped before matching so dim/color codes don't break the
+   * pattern. Adapters without a strategy entry (or without an
+   * outputHint) are skipped — they fall back to ACP-level resume.
+   */
+  const sniffResumeHints = (rt: SessionRuntime, line: string): void => {
+    // agent-cli lines as before, plus conversation-terminal PTY lines
+    // (fed by `sniffConversationTerminalChunk`) — a native TUI prints the
+    // same `claude --resume <uuid>` hint on graceful exit, and dropping it
+    // used to lose the PTY's only conversation handle.
+    if (rt.desc.kind !== "agent-cli" && rt.conversationTerminal !== true) return
+    const strategySlug = rt.desc.adapterSlug ?? conversationTerminalSlugFor(rt.desc)
+    const strategy = strategySlug ? RESUME_STRATEGIES[strategySlug] : undefined
+    if (!strategy?.outputHint) return
+    const plain = stripAnsiCodes(line)
+    const m = plain.match(strategy.outputHint)
+    if (m && m[1]) {
+      rt.desc.resumeMetadata = {
+        ...(rt.desc.resumeMetadata ?? {}),
+        [strategy.storeAs]: m[1],
+      }
+      schedulePersist()
+      // Write point 3/3: graceful-exit resume hint. Covers the raw-PTY
+      // case where no ACP adapterSessionId was ever set — the captured
+      // id is the only handle to this conversation the daemon will have.
+      recordConversationLink(rt, m[1])
+    }
+  }
+
+  /**
+   * PTY byte ring buffer. Keeps the last ~64 KiB of raw bytes so a
+   * fresh attacher sees the current screenful (alt-screen apps like
+   * Claude TUI / vim repaint on next interaction but a snapshot is
+   * still better than blank). Drops oldest chunks when over cap;
+   * never splits within a chunk — Buffer arithmetic on UTF-8 mid-
+   * sequence would corrupt multi-byte glyphs.
+   */
+  /**
+   * Line-assembly shim between a conversation terminal's raw byte stream
+   * and `sniffResumeHints` (which matches per COMPLETE line). Carries a
+   * partial trailing line across chunks; capped so an alt-screen redraw
+   * that never emits a newline can't grow it unboundedly. Only called for
+   * `rt.conversationTerminal` rows — plain shells skip it entirely.
+   */
+  const sniffConversationTerminalChunk = (rt: SessionRuntime, chunk: Buffer): void => {
+    const text = (rt.sniffCarry ?? "") + chunk.toString("utf8")
+    const lines = text.split(/\r?\n|\r/)
+    rt.sniffCarry = (lines.pop() ?? "").slice(-4096)
+    for (const line of lines) {
+      if (line) sniffResumeHints(rt, line)
+    }
+  }
+
+  /** The subscriber that answers the terminal queries: the most recently
+   *  attached one that declared it can. Undefined when none is attached. */
+  const queryAnsweringSubscriber = (rt: SessionRuntime): number | undefined => {
+    let found: number | undefined
+    for (const [subId, sub] of rt.ptySubscribers ?? []) {
+      if (sub.answersQueries && (found === undefined || subId > found)) found = subId
+    }
+    return found
+  }
+
+  /** No attached terminal will see these queries: the daemon answers the
+   *  ones it can (see `answerTerminalQuery`). */
+  const answerQueriesWithoutTerminal = (rt: SessionRuntime, queries: string[]): void => {
+    if (!rt.pty || queryAnsweringSubscriber(rt) !== undefined) return
+    const size = rt.ptySize ?? { cols: 80, rows: 24 }
+    for (const query of queries) {
+      const reply = answerTerminalQuery(query, terminalProfile, size)
+      if (reply === undefined) continue
+      try {
+        rt.pty.write(reply)
+      } catch {
+        // PTY already exited.
+      }
+    }
+  }
+
+  /** `scanned` is what the query scanner released for `chunk` (see
+   *  `TerminalQueryScanner`): the query-answering subscriber receives its
+   *  `withQueries` stream, every other subscriber `withoutQueries`. The
+   *  ring buffer and the transcript always keep the raw chunk. */
+  const appendBytes = (rt: SessionRuntime, chunk: Buffer, scanned?: ScannedChunk): void => {
+    // Durable copy BEFORE the RAM ring drops anything — same ordering
+    // rule transcript-writer.ts follows for agent-cli StreamEvents.
+    terminalTranscriptWriter.appendChunk(rt.desc.id, chunk)
+    rt.recentBytes.push(chunk)
+    rt.recentBytesSize += chunk.byteLength
+    while (
+      rt.recentBytesSize > RECENT_BYTES_CAP &&
+      rt.recentBytes.length > 1
+    ) {
+      const dropped = rt.recentBytes.shift()
+      if (dropped) rt.recentBytesSize -= dropped.byteLength
+    }
+    rt.desc.lastOutputAt = new Date().toISOString()
+    if (rt.conversationTerminal === true) sniffConversationTerminalChunk(rt, chunk)
+    if (scanned) {
+      rt.emitter.emit("data", scanned.withQueries, scanned.withoutQueries, scanned.queries.length > 0)
+    } else {
+      rt.emitter.emit("data", chunk, chunk, false)
+    }
+  }
+
+  /**
+   * Recompute the smallest cols/rows across the active subscriber
+   * set and resize the PTY accordingly (tmux's "smallest attached
+   * client wins" rule). No-op when the subscriber map is empty.
+   */
+  const reconcilePtySize = (rt: SessionRuntime): void => {
+    if (!rt.pty || !rt.ptySubscribers || rt.ptySubscribers.size === 0) return
+    let cols = Infinity
+    let rows = Infinity
+    for (const dim of rt.ptySubscribers.values()) {
+      if (dim.cols < cols) cols = dim.cols
+      if (dim.rows < rows) rows = dim.rows
+    }
+    if (!Number.isFinite(cols) || !Number.isFinite(rows)) return
+    rt.ptySize = { cols, rows }
+    try {
+      rt.pty.resize(cols, rows, pixelSizeOf(terminalProfile, { cols, rows }))
+    } catch {
+      // pty may have exited between the emit and the resize — swallow.
+    }
+  }
+
+  /** Record one tool-call announcement in the live phase state. ACP may emit
+   *  later enrichment events for the same id; those refresh the name/order but
+   *  do not increment the per-turn count. */
+  const trackToolCall = (rt: SessionRuntime, evt: AgentStreamEvent): void => {
+    if (!rt.activeToolCalls) rt.activeToolCalls = new Map()
+    if (!rt.toolCallIdsThisTurn) rt.toolCallIdsThisTurn = new Set()
+
+    let key: string
+    if (evt.toolCallId) {
+      key = evt.toolCallId
+      if (!rt.toolCallIdsThisTurn.has(key)) {
+        rt.toolCallIdsThisTurn.add(key)
+        rt.toolCallsThisTurn = (rt.toolCallsThisTurn ?? 0) + 1
+      }
+    } else if (evt.isUpdate && rt.activeToolCalls.size > 0) {
+      key = Array.from(rt.activeToolCalls.keys()).at(-1)!
+    } else {
+      rt.toolCallsThisTurn = (rt.toolCallsThisTurn ?? 0) + 1
+      key = `anonymous:${rt.toolCallsThisTurn}`
+    }
+
+    const toolName = evt.toolName ?? rt.activeToolCalls.get(key) ?? "unknown"
+    // Re-insert so the most recently announced/enriched active call is the
+    // phase shown when calls overlap.
+    rt.activeToolCalls.delete(key)
+    rt.activeToolCalls.set(key, toolName)
+  }
+
+  const resolveToolCall = (rt: SessionRuntime, toolCallId?: string): void => {
+    if (!rt.activeToolCalls || rt.activeToolCalls.size === 0) return
+    if (toolCallId) {
+      rt.activeToolCalls.delete(toolCallId)
+      return
+    }
+    const latest = Array.from(rt.activeToolCalls.keys()).at(-1)
+    if (latest) rt.activeToolCalls.delete(latest)
+  }
+
+  /**
+   * Project ACP-style stream events into ring-buffer lines. Keeps
+   * the line shape simple so the existing /stream SSE consumer
+   * (and the xterm panel) just renders them as-is.
+   */
+  /**
+   * Rewrite a `usage_update`'s `size` to the session's effective window
+   * (see `context-window.ts`) BEFORE it's recorded, so events.jsonl and every
+   * live consumer of the stream (session UIs, the VS Code transcript, SSE)
+   * see the same corrected figure the descriptor holds, instead of each
+   * re-deriving occupancy from the adapter's inferred size. The adapter's own
+   * value is kept as `reportedSize` whenever it differs.
+   */
+  const normalizeUsageFrame = (rt: SessionRuntime, evt: AgentStreamEvent): AgentStreamEvent => {
+    const size = foldUsageFrameWindow(rt.desc, evt, rt.desc.activeModel ?? rt.desc.model)
+    if (size === undefined || typeof evt.size !== "number" || evt.size <= 0 || size === evt.size) {
+      return evt
+    }
+    return { ...evt, size, reportedSize: evt.size }
+  }
+
+  /**
+   * Fold an agent-caused AIP-45 mode switch onto the descriptor's `posture`
+   * (the canonical posture when the mode id maps to one, else the raw id). A
+   * caller-caused switch is not applied here: every caller path (spawn,
+   * `setPosture`, restart) already wrote the descriptor, and its stream echo
+   * must not apply it twice. The caller's last posture is kept as
+   * `postureCeiling`; moving past it is recorded (the harness IS in that
+   * mode) but announced as a warning, and a restart clamps back to it.
+   */
+  const followAgentMode = (rt: SessionRuntime, modeId: string): void => {
+    const posture = postureForModeId(modeId)
+    if (samePosture(rt.desc.posture, posture)) return
+    if (rt.desc.postureSource !== "agent") {
+      if (rt.desc.posture !== undefined) rt.desc.postureCeiling = rt.desc.posture
+      else delete rt.desc.postureCeiling
+      rt.desc.postureSource = "agent"
+    }
+    rt.desc.posture = posture
+    schedulePersist()
+    if (!sessionEvents) return
+    const ts = new Date().toISOString()
+    sessionEvents.emit({
+      type: "session:config-changed",
+      sessionId: rt.desc.id,
+      axis: "posture",
+      value: posture,
+      label: rt.desc.label,
+      ts,
+    })
+    if (exceedsPostureCeiling(posture, rt.desc.postureCeiling)) {
+      const ceiling = rt.desc.postureCeiling
+      const describe = (p: Posture | undefined) =>
+        p === undefined ? "the adapter default" : typeof p === "object" ? p.harnessModeId : p
+      const widerThan =
+        ceiling === undefined ? "the adapter default" : `the caller's ${describe(ceiling)}`
+      sessionEvents.emit({
+        type: "session:harness-warning",
+        sessionId: rt.desc.id,
+        warnings: [
+          `the agent switched to "${modeId}" (posture ${describe(posture)}), wider than ` +
+            `${widerThan}; a restart starts at ${describe(ceiling)}`,
+        ],
+        ...(rt.desc.label ? { label: rt.desc.label } : {}),
+        ts,
+      })
+    }
+  }
+
+  const projectEvent = (rt: SessionRuntime, evt: AgentStreamEvent): void => {
+    switch (evt.kind) {
+      case "text-delta":
+        // Assistant text means the model has the floor again, so it cannot
+        // still be waiting on the tool that blocked it — the result landed
+        // (whether or not the adapter bothered to emit one; several don't).
+        // This is the catch-all behind the explicit releases below.
+        releaseBlockedOn(rt.desc)
+        // A LOCAL adapter's text-delta is assistant text, full stop. A REMOTE
+        // (sandbox) session's flattened relay, however, carries the box's
+        // whole ring-buffer projection, including its `[tool]` / `[tool-result]`
+        // lines: those must feed the live tool-call state (see
+        // `applyRelayedBoxLine`) rather than be blanket-cleared here, or a box
+        // running a long tool call looks like a silent dead stream.
+        if (rt.desc.remote !== true) rt.activeToolCalls?.clear()
+        if (evt.text) {
+          const prior = rt.lastAssistantTextSealed ? "" : (rt.lastAssistantText ?? "")
+          const text = prior + evt.text
+          rt.lastAssistantText =
+            text.length > LAST_ASSISTANT_TEXT_CAP ? text.slice(text.length - LAST_ASSISTANT_TEXT_CAP) : text
+          rt.lastAssistantTextSealed = false
+          const turnText = (rt.turnAssistantText ?? "") + evt.text
+          rt.turnAssistantText =
+            turnText.length > LAST_ASSISTANT_TEXT_CAP
+              ? turnText.slice(turnText.length - LAST_ASSISTANT_TEXT_CAP)
+              : turnText
+          // text-delta is a stream of chunks — split on newlines so
+          // each line lands in the ring buffer separately. Coalesce
+          // a trailing fragment via rt.textBuf.
+          const combined = rt.textBuf + evt.text
+          const lines = combined.split(/\r?\n/)
+          rt.textBuf = lines.pop() ?? ""
+          for (const line of lines) {
+            if (rt.desc.remote === true) applyRelayedBoxLine(rt, line)
+            appendLine(rt, line, "stdout")
+          }
+        }
+        break
+      case "thought":
+        // Thinking means the model has the floor again, just like assistant
+        // text, even when an adapter omitted the preceding tool-result.
+        rt.activeToolCalls?.clear()
+        if (evt.text) {
+          // Same coalescing as text-delta — some adapters stream
+          // chain-of-thought one token at a time, which would
+          // otherwise produce ~100 [thought] lines per turn.
+          const combined = rt.thoughtBuf + evt.text
+          const lines = combined.split(/\r?\n/)
+          rt.thoughtBuf = lines.pop() ?? ""
+          for (const line of lines) {
+            if (line.trim()) {
+              appendLine(rt, `\x1b[2m[thought] ${line}\x1b[0m`, "stdout")
+            }
+          }
+        }
+        break
+      case "tool-call": {
+        trackToolCall(rt, evt)
+        rt.lastAssistantTextSealed = true
+        // Surface what the turn is now blocked on (sub-agent / command) when
+        // the tool name classifies. The toolCallId is remembered so a nested
+        // tool's result can't clear an outer tool's block — but a matching
+        // result is only ONE of the ways the block ends; see releaseBlockedOn.
+        const blocked = classifyBlockedOn(evt.toolName)
+        if (blocked) {
+          rt.desc.blockedOn = blocked
+          rt.desc.pendingToolCallId = evt.toolCallId
+        }
+        // An enrichment restates a call already announced under this
+        // toolCallId (the agent only learned its input afterwards — see
+        // @agentproto/acp's tool_call_update handling). The structured
+        // transcript merges it by id; the ring buffer must NOT print a second
+        // [tool] line for one call.
+        if (!evt.isUpdate) {
+          appendLine(
+            rt,
+            `\x1b[36m[tool] ${formatToolCall(evt.toolName ?? "?", evt.arguments)}\x1b[0m`,
+            "stdout"
+          )
+        }
+        break
+      }
+      case "tool-result": {
+        resolveToolCall(rt, evt.toolCallId)
+        if (rt.desc.blockedOn && evt.toolCallId === rt.desc.pendingToolCallId) {
+          releaseBlockedOn(rt.desc)
+        }
+        // Keep this to ONE line per result — some drivers stream huge
+        // payloads (file dumps, search hits) and the ring buffer is a
+        // fixed-size window, not a log store.
+        const summary = formatToolResult(evt.toolName, evt.result, evt.isError ?? false)
+        if (summary) {
+          appendLine(
+            rt,
+            evt.isError
+              ? `\x1b[31m[tool-error] ${summary}\x1b[0m`
+              : `\x1b[2m[tool-result] ${summary}\x1b[0m`,
+            evt.isError ? "stderr" : "stdout"
+          )
+        } else if (evt.isError) {
+          appendLine(rt, `\x1b[31m[tool-error]\x1b[0m`, "stderr")
+        }
+        // Artifact-ledger passthrough: the CI delivery helper
+        // (`deliver-artifact.mjs`) prints `::agentproto-artifact::{…}` to a
+        // tool's stdout so the agentproto-run driver can harvest created
+        // PR/review/comment ids back out of `agent_output` — the one-line
+        // summary above would otherwise destroy the marker ("N lines, XB")
+        // and the provenance stamp degrades to sha-discovery every time.
+        // Re-emit marker lines verbatim under a `[tool-artifact]` prefix:
+        // clean mode still strips them from human-facing output (the
+        // `[tool…` filter in `cleanAgentLines`), while the raw ring keeps
+        // them harvestable. NO ANSI styling — the harvester JSON-parses the
+        // line's tail, and a trailing reset code would corrupt it.
+        for (const marker of artifactMarkerLines(evt.result)) {
+          appendLine(rt, `[tool-artifact] ${marker}`, "stdout")
+        }
+        break
+      }
+      case "agent-prompt": {
+        rt.desc.awaitingInput = true
+        const fieldsQuestion = evt.request === "question" ? asAgentPromptQuestion(evt.question) : undefined
+        if (fieldsQuestion?.fields?.length && evt.toolCallId) {
+          // A multi-field harness question (an ACP form elicitation). Always
+          // parked for a human: the hook rule table decides tool calls, and
+          // no rule can answer a question. `options` keeps the first single
+          // field's labels for clients that only know `options`.
+          const firstSingle = fieldsQuestion.fields.find(f => f.input === "single")
+          const labels = firstSingle?.choices?.map(c => c.label) ?? []
+          rt.desc.awaitingQuestion = {
+            text: fieldsQuestion.prompt,
+            ...(labels.length > 0 ? { options: labels } : {}),
+            source: "structured",
+            kind: "harness",
+            requestId: evt.toolCallId,
+            fields: fieldsQuestion.fields,
+          }
+          registerPendingPermission(rt, evt)
+          appendLine(rt, `\x1b[33m[question] ${fieldsQuestion.prompt}\x1b[0m`, "stdout")
+          break
+        }
+        const options = normalizeAgentPromptOptions(evt.options)
+        if (options) {
+          rt.desc.awaitingQuestion = {
+            text: evt.text ?? (evt.toolName ? `Allow "${evt.toolName}"?` : "Agent is requesting input."),
+            options,
+            source: "structured",
+            kind: agentPromptQuestionKind(evt),
+          }
+        }
+        // The rule table (`.agentproto/hooks.json`) generalizes the old
+        // `permissionHold` boolean into a per-tool/command decision. An
+        // empty or log-only rule set (today's default — see hooks-config.ts)
+        // falls through to `fallback`, reproducing the pre-engine behavior
+        // exactly: no `.agentproto/hooks.json` or a log-only one changes
+        // nothing about whether a request is held.
+        const { command, args } = extractCommandArgs(evt.rawInput)
+        const workspace = rt.desc.cwd ?? process.cwd()
+        const hookRules = loadHooksConfig(workspace)
+        const { decision, rule } = decideRule(
+          hookRules,
+          { tool: evt.toolName ?? "", command, args },
+          rt.permissionHold ? "hold" : "allow",
+        )
+        // Permission-hold sessions park the request in the cross-session inbox
+        // so a human/orchestrator can approve/deny it out-of-band. The RPC is
+        // held open by the driver until `respondPermission` resolves it. A
+        // "deny" decision degrades to the same hold-for-human path — this PR
+        // ships the rule-engine + config substrate, not an auto-deny action
+        // that blocks real work (see hooks-config.ts); no shipped default
+        // config produces "deny" today.
+        if (decision === "gate" && rule?.gate && evt.toolCallId) {
+          // action:"gate" auto-resolves the held request itself, from a
+          // shell command's exit code, instead of waiting on a human — but
+          // it still parks it in the pending-permissions inbox first (same
+          // as "hold") so a session that dies mid-gate gets cancelled
+          // cleanly by `cancelPendingPermissionsForSession` rather than
+          // leaking a driver RPC.
+          registerPendingPermission(rt, evt)
+          const toolCallId = evt.toolCallId
+          const gate = rule.gate
+          appendLine(
+            rt,
+            `\x1b[33m[gate] running ${gate.command}${gate.args?.length ? " " + gate.args.join(" ") : ""}\x1b[0m`,
+            "stdout",
+          )
+          void runShellGate(gate, { workspace, sessionCwd: workspace })
+            .then(outcome => {
+              const passed = outcome.kind === "ran" && outcome.passed
+              const detail = outcome.kind === "ran" ? `exit ${outcome.exitCode}` : outcome.message
+              appendLine(
+                rt,
+                passed
+                  ? `\x1b[32m[gate] passed (${detail}) — approving\x1b[0m`
+                  : `\x1b[31m[gate] failed (${detail}) — denying\x1b[0m`,
+                passed ? "stdout" : "stderr",
+              )
+              return resolvePendingPermission(toolCallId, { decision: passed ? "approve" : "deny" })
+            })
+            .catch(err => {
+              appendLine(
+                rt,
+                `\x1b[31m[gate] error resolving permission: ${err instanceof Error ? err.message : String(err)}\x1b[0m`,
+                "stderr",
+              )
+            })
+        } else if (decision === "hold" || decision === "deny" || decision === "gate" || decision === "approve") {
+          // A "gate" decision with no toolCallId to resolve can't auto-approve
+          // or auto-deny (there is nothing to call `respondPermission` with),
+          // so it degrades to the same hold-for-human path as "hold"/"deny"
+          // rather than silently hanging the request forever.
+          registerPendingPermission(rt, evt)
+          appendLine(rt, `\x1b[33m[permission] ${evt.text ?? evt.toolName ?? "requesting permission"}\x1b[0m`, "stdout")
+        } else {
+          appendLine(rt, `\x1b[33m[awaiting input]\x1b[0m`, "stdout")
+        }
+        break
+      }
+      case "turn-end": {
+        rt.activeToolCalls?.clear()
+        if (evt.reason === "awaiting-input") rt.desc.awaitingInput = true
+        // Flush any buffered text/thought fragments as final lines.
+        if (rt.thoughtBuf.trim()) {
+          appendLine(
+            rt,
+            `\x1b[2m[thought] ${rt.thoughtBuf}\x1b[0m`,
+            "stdout"
+          )
+        }
+        rt.thoughtBuf = ""
+        if (rt.textBuf) {
+          appendLine(rt, rt.textBuf, "stdout")
+          rt.textBuf = ""
+        }
+        appendLine(
+          rt,
+          `\x1b[2m── turn-end (${evt.reason ?? "completed"}) ──\x1b[0m`,
+          "stdout"
+        )
+        break
+      }
+      case "error": {
+        // A failing tool reports `error`, NOT a tool-result — so this is the
+        // only signal that the thing we were blocked on is done. Without this
+        // release the flag survived the failure and the session advertised
+        // "blocked on command · <toolCallId>" while the agent worked on.
+        releaseBlockedOn(rt.desc)
+        rt.activeToolCalls?.clear()
+        const errorMessage = evt.error?.message
+          ? tagLimitErrorWithWallet(evt.error.message, rt.desc.accessProfile)
+          : undefined
+        if (errorMessage) rt.lastErrorMessage = errorMessage
+        const code =
+          typeof evt.error?.code === "number" ? ` (code ${evt.error.code})` : ""
+        appendLine(
+          rt,
+          `\x1b[31m[error]${code} ${errorMessage ?? "unknown"}\x1b[0m`,
+          "stderr"
+        )
+        // Project the child's stderr tail when define-agent-cli
+        // attached it — otherwise the user sees only "Invalid
+        // params" and has to dig into the daemon log for context.
+        const data = evt.error?.data as
+          | { stderr?: unknown }
+          | null
+          | undefined
+        if (data && typeof data === "object" && typeof data.stderr === "string") {
+          for (const line of data.stderr.split(/\r?\n/)) {
+            if (line) appendLine(rt, `\x1b[2m  ${line}\x1b[0m`, "stderr")
+          }
+        }
+        break
+      }
+      case "notice": {
+        // Daemon-synthesized banners are written straight to the transcript
+        // (`transcriptWriter.recordEvent`, never through `send()`), so no
+        // adapter reaches this case — the only producer is the sandbox proxy
+        // forwarding a HOST session's notice. Render it so a device spawn's
+        // surfaced host-side error line lands in `agent_output` too, not just
+        // `agent_export`. Not assistant text, so the empty-turn
+        // classification is unaffected.
+        if (evt.text) {
+          for (const line of evt.text.split(/\r?\n/)) {
+            if (line.trim()) appendLine(rt, `\x1b[2m[notice] ${line}\x1b[0m`, "stderr")
+          }
+        }
+        break
+      }
+      case "plan": {
+        const entries = evt.entries ?? []
+        const done = entries.filter(e => e.status === "completed").length
+        const label = evt.title ? `[plan] ${evt.title} ${done}/${entries.length}` : `[plan] ${done}/${entries.length}`
+        appendLine(
+          rt,
+          `\x1b[35m${label} ${entries.map(e => e.content).join("; ")}\x1b[0m`,
+          "stdout"
+        )
+        break
+      }
+      // "usage_update" is high-frequency telemetry (context size/cost) — the
+      // ring buffer isn't the right place for it (cost is surfaced via
+      // rt.desc.costUsd at turn-end); it still lands in events.jsonl via the
+      // transcript writer tap point. We DO mirror its structured fields onto
+      // the descriptor here so the latest context window + any adapter-
+      // reported cost/tokens are available live to session_list / session_usage.
+      case "usage_update": {
+        // A session whose connect-time model apply was rejected must stop
+        // claiming the requested model once the adapter tells us what it is
+        // actually on. Usage frames are the live truth (claude-agent-acp names
+        // the model in `_meta`); prefer that id over the rejected request.
+        if (
+          rt.desc.modelApplyRejection &&
+          typeof evt.model === "string" &&
+          evt.model.length > 0 &&
+          evt.model !== rt.desc.model
+        ) {
+          rt.desc.model = evt.model
+          rt.desc.activeModel = evt.model
+          resetContextWindowForModel(rt.desc, evt.model)
+          schedulePersist()
+        }
+        // Not "latest frame wins": an adapter's in-turn frames can carry an
+        // INFERRED window (claude-agent-acp guesses 200k for a bare 1M model
+        // id until its first result) — `foldUsageFrameWindow` keeps a
+        // cost-bearing frame's size sticky and prefers the catalog over a
+        // guess. Idempotent, so the frame already normalized by
+        // `normalizeUsageFrame` folds to the same state here.
+        foldUsageFrameWindow(rt.desc, evt, rt.desc.activeModel ?? rt.desc.model)
+        // `used` claims to be tokens currently in context (see the field's
+        // doc comment above) — but at least one adapter's ACP server has
+        // been observed sending a cumulative session-lifetime token total
+        // in this same field instead, which routinely lands 10-70x past the
+        // window. A `used` that exceeds the window it's supposedly inside
+        // of is provably not that; `plausibleContextUsed` drops it rather
+        // than let a fabricated-looking >100% occupancy figure through.
+        if (typeof evt.used === "number" && evt.used > 0) {
+          const used = plausibleContextUsed(rt.desc.contextSize, evt.used)
+          if (used !== undefined) {
+            const sample: UsageSample = {
+              used,
+              ...(rt.desc.contextSize !== undefined ? { size: rt.desc.contextSize } : {}),
+            }
+            noteNativeCompaction(rt, rt.lastUsageSample, sample)
+            rt.lastUsageSample = sample
+            rt.desc.contextUsed = used
+          }
+          rt.contextUsedInconsistent = used === undefined
+          if (used !== undefined && clearStaleContextQuestion(rt.desc, contextPctNow(rt), "usage-update")) schedulePersist()
+        }
+        if (evt.cost) {
+          rt.desc.costUsd = evt.cost.amount
+          rt.adapterReportedCost = true
+        }
+        if (typeof evt.tokensIn === "number") rt.desc.tokensIn = evt.tokensIn
+        if (typeof evt.tokensOut === "number") rt.desc.tokensOut = evt.tokensOut
+        if (typeof evt.cacheReadTokens === "number") rt.desc.cacheReadTokens = evt.cacheReadTokens
+        if (typeof evt.cacheWriteTokens === "number") rt.desc.cacheWriteTokens = evt.cacheWriteTokens
+        if (typeof evt.reasoningTokens === "number") rt.desc.reasoningTokens = evt.reasoningTokens
+        // ── Running-cost estimate (best-effort, live) ────────────────
+        // In-turn frames are frequently COST-LESS: claude-code's `used`-only
+        // occupancy frames stream the whole turn, opencode's live arm never
+        // carries a cost block (its cost/tokens arrive via the turn-end
+        // readUsage hook), and hermes only prices at its own reader — so a
+        // busy session's row showed NO cost at all until the first
+        // adapter-priced signal at turn-end. While NO authoritative cost has
+        // ever arrived (`adapterReportedCost` false — a cost-bearing frame
+        // above, or the turn-end reader, flips it), price the latest
+        // cumulative token count the frame carries against the in-repo
+        // catalog and surface that as a running estimate tagged
+        // `source: "computed"`. The moment an authoritative cost lands it
+        // REPLACES this estimate (never adds to it) — `adapterReportedCost`
+        // gates this branch off and the adapter branch above already
+        // overwrote `costUsd`, so there is no double counting window.
+        //
+        // Token basis, per frame shape: explicit cumulative tokensIn/tokensOut
+        // when the adapter reports them; otherwise `used`. For claude-code
+        // `used` is tokens-in-context (a LOWER bound on consumed input — each
+        // API call re-charges its context prefix), so the estimate reads low,
+        // not high — the right direction for a "best-effort running" figure.
+        // An unpriced model yields nothing (`no-pricing`), never a cost.
+        if (!rt.adapterReportedCost) {
+          // The model this usage belongs to: the frame's own report first
+          // (claude-agent-acp names it in `_meta["_claude/model"]`), then the
+          // session's active/spawned model.
+          const model =
+            (typeof evt.model === "string" && evt.model.length > 0 ? evt.model : undefined) ??
+            rt.desc.activeModel ??
+            rt.desc.model
+          const usage = deriveSessionUsage({
+            ...(model !== undefined ? { model } : {}),
+            ...(typeof evt.tokensIn === "number" ? { tokensIn: evt.tokensIn } : {}),
+            ...(typeof evt.tokensOut === "number" ? { tokensOut: evt.tokensOut } : {}),
+            ...(typeof evt.cacheReadTokens === "number" ? { cacheReadTokens: evt.cacheReadTokens } : {}),
+            ...(typeof evt.cacheWriteTokens === "number" ? { cacheWriteTokens: evt.cacheWriteTokens } : {}),
+            ...(typeof evt.reasoningTokens === "number" ? { reasoningTokens: evt.reasoningTokens } : {}),
+            ...(typeof evt.tokensIn !== "number" &&
+            typeof evt.tokensOut !== "number" &&
+            typeof evt.used === "number" &&
+            evt.used > 0
+              ? { tokensIn: evt.used }
+              : {}),
+          }, pricingResolverFor(rt.desc.route?.gateway))
+          if (
+            usage.source === "computed" &&
+            usage.costUsd !== undefined &&
+            // A reader's real token split (applyUsageRead) is the better
+            // estimate; don't let a `used`-only frame overwrite it.
+            (!rt.readerReportedTokens ||
+              typeof evt.tokensIn === "number" ||
+              typeof evt.tokensOut === "number")
+          ) {
+            rt.desc.costUsd = usage.costUsd
+            rt.desc.usageSource = "computed"
+          }
+        }
+        break
+      }
+      // Mirror the latest command list onto the descriptor, same as
+      // usage_update above — read-only state for session_list/GET /sessions,
+      // no ring-buffer line (this isn't turn output, it's capability
+      // metadata that changes rarely and isn't part of the conversation).
+      case "available-commands":
+        rt.desc.availableCommands = evt.commands ?? []
+        break
+      // AIP-45 mode change: one dim line, so the output shows when and why
+      // the session left its mode (e.g. an approved plan).
+      case "mode-changed":
+        if (evt.modeId) {
+          const why = evt.reason ? `${evt.cause ?? "agent"}: ${evt.reason}` : (evt.cause ?? "agent")
+          appendLine(
+            rt,
+            `\x1b[2m[mode] ${evt.previousModeId ?? "?"} -> ${evt.modeId} (${why})\x1b[0m`,
+            "stdout",
+          )
+          if (evt.cause === "agent") followAgentMode(rt, evt.modeId)
+        }
+        break
+      case "background-task":
+        noteBackgroundTask(rt, evt)
+        break
+    }
+  }
+
+  /**
+   * Drive one agent turn. Sets busy=true, drains the event stream
+   * into the ring buffer, clears busy on completion. Bumps the
+   * descriptor status to "error" if the iteration throws (network
+   * drop, child died mid-turn).
+   */
+  /**
+   * Shared sync validation for sendPrompt + enqueuePrompt. Throws on
+   * missing session / wrong kind / dead session / busy so both code
+   * paths surface the exact same error messages — the only difference
+   * is whether the caller awaits the turn.
+   *
+   * Must be called AFTER `maybeResumeAgent(rt)` has already been
+   * awaited — a dead-but-resumable agent-cli session only regains
+   * `rt.agentSession` there.
+   *
+   * Liveness is checked via `rt.desc.status`, NOT merely
+   * `!rt.agentSession` — `kill()` flips status to "killed" but leaves
+   * `rt.agentSession` referencing the now-closed session object (it
+   * only calls `.close()`, it doesn't clear the field), so a
+   * `!rt.agentSession` check alone would miss a live-killed session
+   * and let `runAgentTurn` call `.send()` on a dead connection. Status
+   * catches that case too, not just the daemon-restart/dead-and-
+   * unresumable case where `agentSession` really is absent. Either way
+   * this throws `SessionNotAliveError` (not a generic Error) so
+   * ingress can report status/409 truthfully instead of the caller
+   * getting back a lie like `{queued: true}`.
+   */
+  const validateAgentTurn = (
+    id: string,
+    caller: string,
+    admit?: { compaction?: boolean },
+  ): SessionRuntime => {
+    const rt = sessions.get(id)
+    if (!rt) throw new Error(`${caller}: no session "${id}"`)
+    if (rt.desc.kind !== "agent-cli") {
+      throw new Error(
+        `${caller}: session "${id}" is not an agent session (kind=${rt.desc.kind})`
+      )
+    }
+    const isAlive = rt.desc.status === "running" || rt.desc.status === "starting"
+    if (!isAlive || !rt.agentSession) {
+      throw new SessionNotAliveError(id, rt.desc.status, caller)
+    }
+    if (rt.busy) {
+      throw new Error(
+        `${caller}: session "${id}" is mid-turn — wait for it to finish or cancel`
+      )
+    }
+    // A flag left by an earlier daemon on a session that is still alive is
+    // stale: the rescue below acts on the live reading instead.
+    if (rt.desc.contextContinuityHardStopped) {
+      delete rt.desc.contextContinuityHardStopped
+      schedulePersist()
+    }
+    // Context floor: never admit a prompt into a window the policy calls
+    // full — and never leave the session stuck behind it either: start the
+    // rescue (auto-compact) and tell the caller to retry. A compaction prompt
+    // is the way out, so it is always admitted. A session with no policy
+    // still has the default floor.
+    if (!admit?.compaction) {
+      if (rt.contextRescue) {
+        throw new Error(`${caller}: session "${id}" ${CONTEXT_RESCUE_BUSY_MESSAGE}`)
+      }
+      const pct = computeContextPct(rt.desc.contextSize, rt.desc.contextUsed)
+      if (
+        pct !== null &&
+        !rt.contextUsedInconsistent &&
+        isContextContinuityHardStopped(pct, rt.desc.contextContinuity ?? CONTEXT_CONTINUITY_DEFAULTS)
+      ) {
+        void performContextRescue(rt, pct)
+        throw new Error(`${caller}: session "${id}" ${CONTEXT_RESCUE_BUSY_MESSAGE} (context at ${pct}%)`)
+      }
+    }
+    return rt
+  }
+
+  /**
+   * Race-free wait for a mid-turn session to settle to idle: resolves
+   * the instant `rt.busy` flips false (the same flag `validateAgentTurn`
+   * reads), driven by the "busy" event `runAgentTurn`'s finally block
+   * emits — never a fixed sleep. Resolves immediately if the turn is
+   * already over by the time this is called. Rejects if the turn
+   * hasn't settled within `INTERRUPT_SETTLE_TIMEOUT_MS` (a hung/buggy
+   * adapter that never delivers a turn-end for the cancelled turn).
+   */
+  const waitForTurnSettled = (
+    rt: SessionRuntime,
+    id: string,
+    caller: string
+  ): Promise<void> => {
+    if (!rt.busy) return Promise.resolve()
+    return new Promise<void>((resolve, reject) => {
+      const onBusy = (busy: boolean): void => {
+        if (busy) return
+        cleanup()
+        resolve()
+      }
+      const cleanup = (): void => {
+        clearTimeout(timer)
+        rt.emitter.off("busy", onBusy)
+      }
+      const timer = setTimeout(() => {
+        cleanup()
+        reject(
+          new Error(
+            `${caller}: session "${id}" did not settle after interrupt within ${INTERRUPT_SETTLE_TIMEOUT_MS}ms`
+          )
+        )
+      }, INTERRUPT_SETTLE_TIMEOUT_MS)
+      rt.emitter.on("busy", onBusy)
+    })
+  }
+
+  /**
+   * The `{interrupt: true}` mid-turn arm, shared by `sendPrompt` and
+   * `enqueuePrompt`: cancel the in-flight turn via the session handle's
+   * `cancel()` (the CLI-side equivalent of Ctrl-C — ACP `session/cancel`,
+   * or an adapter-specific SIGINT for process/PTY-backed adapters), then
+   * await the turn actually settling before returning. Does NOT run
+   * admission itself — the caller still goes through `validateAgentTurn`
+   * afterward, now finding the session idle.
+   *
+   * `caller` shapes error messages and the transcript notice; every entry
+   * point reaches the same logic, so a message naming the wrong one would
+   * misdirect debugging.
+   *
+   * Marks the turn as daemon-interrupted (`rt.interruptRequested`) so its
+   * `finally` holds `promptQueue` instead of draining it — pass
+   * `deliverQueueId` to drain exactly that item. Also writes a `notice`
+   * into the session's events log: an adapter-side `cancelled` turn-end
+   * is otherwise indistinguishable from the agent stopping on its own.
+   */
+  const interruptInFlightTurn = async (
+    rt: SessionRuntime,
+    id: string,
+    caller: string,
+    deliverQueueId?: string,
+    deliveryOrigin?: string
+  ): Promise<void> => {
+    // A bare stop means stop: a delivery notice armed by an earlier
+    // interrupt whose prompt never ran must not ride on the next turn.
+    if (deliveryOrigin === undefined) rt.pendingInterruptNotice = undefined
+    // An autonomous turn has no `session/prompt` to cancel (cancelling with
+    // none in flight would mark the adapter's session cancelled and swallow
+    // the NEXT prompt's result). Close the daemon-side turn; the agent folds
+    // the incoming prompt into the cycle it is running.
+    if (rt.autonomousTurn) {
+      endAutonomousTurn(rt, "cancelled")
+      autonomousReopenHoldUntil.set(rt.desc.id, Date.now() + AUTONOMOUS_REOPEN_HOLD_MS)
+      return
+    }
+    const session = rt.agentSession
+    if (!session) {
+      // Invariant: `runAgentTurn` requires `agentSession` before it
+      // ever sets `busy = true`, and nothing clears the field once set
+      // (see the `validateAgentTurn` doc comment on `kill()`) — this
+      // only fires if that invariant is ever violated.
+      throw new Error(
+        `${caller}: session "${id}" is mid-turn but has no live agent session to cancel`
+      )
+    }
+    if (rt.busy) {
+      rt.interruptRequested = { by: caller, ...(deliverQueueId ? { deliverQueueId } : {}) }
+      if (deliveryOrigin !== undefined) {
+        rt.pendingInterruptNotice = interruptDeliveryNotice(deliveryOrigin)
+      }
+      const held = (rt.desc.promptQueue ?? []).filter(p => p.id !== deliverQueueId).length
+      const banner =
+        `── turn interrupted by ${INTERRUPT_CALLER_LABELS[caller] ?? caller}` +
+        (held > 0
+          ? `; ${held} queued prompt(s) held until the next turn ends on its own ──`
+          : " ──")
+      appendLine(rt, banner, "stdout")
+      transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: banner })
+    }
+    try {
+      await session.cancel()
+    } catch (err) {
+      // Nothing was cancelled — the turn will end on its own, so its
+      // `finally` must drain the queue as usual.
+      rt.interruptRequested = undefined
+      rt.pendingInterruptNotice = undefined
+      throw new Error(
+        `${caller}: session "${id}" does not support interrupt — cancelling the in-flight turn failed: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      )
+    }
+    await waitForTurnSettled(rt, id, caller)
+  }
+
+  const holdsPrompts = (rt: SessionRuntime): boolean =>
+    isSessionAlive(rt) && !!(rt.compacting || rt.contextRescue || rt.dispatching)
+
+  /** Reserve the slot through async admission. A new wake cannot take it
+   * while a queued item is between the FIFO and the adapter. */
+  const dispatchQueuedPrompt = (rt: SessionRuntime, onlyId?: string): void => {
+    const queue = rt.desc.promptQueue
+    if (!queue?.length || rt.busy || rt.steerInFlight || holdsPrompts(rt)) return
+    const next = onlyId ? queue.find(p => p.id === onlyId) : queue[0]
+    if (!next) return
+    // A typed message at the head drains with every envelope item queued right behind it (one turn, N sibling tags); a plain prompt always stops the run, so a message batch and a human prompt are never one turn.
+    const batch: QueuedPrompt[] = [next]
+    if (next.envelope && !onlyId) {
+      for (const item of queue.slice(1)) {
+        if (!item.envelope) break
+        batch.push(item)
+      }
+    }
+    rt.desc.promptQueue = queue.filter(p => !batch.includes(p))
+    // The ticket is off the queue but its turn has not started: it is "in flight" from now on, so a
+    // cancel that lands in this window finds it (and drops it below) instead of finding nothing.
+    rt.dispatching = true
+    if (!next.envelope) rt.dispatchingTicket = next.id
+    void (async () => {
+      try {
+        // The pop must be on disk before the turn starts: a stale queue on a
+        // hard kill would re-run a turn whose tools are not idempotent.
+        if (persist) await persistBeforeTurn({ isPersisting: () => persistRunning, persist: persistSnapshot })
+        try {
+          await maybeResumeAgent(rt, "daemon-restart", next.source ? { source: next.source } : {})
+        } finally {
+          rt.dispatching = false
+        }
+        if (!next.envelope && rt.cancelledDispatch === next.id) {
+          rt.cancelledDispatch = undefined
+          rt.dispatchingTicket = undefined
+          emitTicket({ type: "dropped", sessionId: rt.desc.id, promptId: next.id, cause: "cancelled" })
+          dispatchQueuedPrompt(rt)
+          return
+        }
+        const liveRt = validateAgentTurn(rt.desc.id, "queue-drain", { compaction: isCompactPrompt(next.message) })
+        if (next.envelope) {
+          await runMessageTurn(
+            liveRt,
+            batch.map(p => p.envelope!),
+            "turn",
+            next.source,
+          )
+          return
+        }
+        const answer = isChildPromptSource(next.source)
+          ? undefined
+          : matchStructuredQuestionAnswer(liveRt, next.message)
+        if (answer) {
+          if (rt.dispatchingTicket === next.id) rt.dispatchingTicket = undefined
+          emitTicket({ type: "dropped", sessionId: rt.desc.id, promptId: next.id, cause: "answered-question" })
+          await answerStructuredQuestion(liveRt, answer)
+          dispatchQueuedPrompt(rt)
+          return
+        }
+        await runAgentTurn(liveRt, next.message, {
+          ...(next.source ? { promptSource: next.source } : {}),
+          promptId: next.id,
+          ...(next.system ? { system: next.system } : {}),
+        })
+      } catch (err) {
+        // A floor rescue can start in validateAgentTurn itself. Keep the
+        // original tickets and envelopes together until it releases the queue.
+        if (rt.contextRescue && err instanceof Error && err.message.includes(CONTEXT_RESCUE_BUSY_MESSAGE)) {
+          rt.dispatchingTicket = undefined
+          rt.desc.promptQueue = [...batch, ...(rt.desc.promptQueue ?? [])]
+          schedulePersist()
+          return
+        }
+        if (rt.dispatchingTicket === next.id) {
+          rt.dispatchingTicket = undefined
+          emitTicket({ type: "dropped", sessionId: rt.desc.id, promptId: next.id, cause: "dispatch-failed" })
+          if (isSessionAlive(rt)) dispatchQueuedPrompt(rt)
+        }
+        appendLine(
+          rt,
+          `[error] queued prompt dropped — ${err instanceof Error ? err.message : String(err)}`,
+          "stderr"
+        )
+      }
+    })()
+  }
+
+  /**
+   * Record one FAILED in-place resume attempt (§5 cap/backoff): bump the
+   * persisted `resumeAttempts` counter and stamp `lastResumeAt`. Persisted (not
+   * in-memory) so the cap survives a daemon restart — a crash-looping daemon
+   * can't re-attempt a broken session past `MAX_RESUME_ATTEMPTS` on each boot.
+   * Called from both resume failure modes (adapter returned null / resume
+   * threw). Reset to idle by the next successful turn-end.
+   */
+  const recordFailedResume = (rt: SessionRuntime): void => {
+    rt.desc.resumeAttempts = (rt.desc.resumeAttempts ?? 0) + 1
+    rt.desc.lastResumeAt = new Date().toISOString()
+    schedulePersist()
+  }
+
+  /**
+   * Attempt to resume a dead agent-cli session by re-spawning the
+   * adapter with the persisted `adapterSessionId`. The conversation
+   * continues from where it left off — ACP's `resumeSessionId`
+   * contract guarantees the adapter rehydrates state from the
+   * upstream provider (Anthropic / OpenAI / etc.) when supported.
+   *
+   * Returns silently when:
+   *   - resumeAgent hook wasn't provided (older daemon embedding)
+   *   - session is already alive (binding present)
+   *   - session is a non-agent kind (terminal/command can't resume)
+   *   - descriptor lacks adapterSessionId or adapterSlug (legacy row
+   *     persisted before resume metadata was tracked)
+   *
+   * Concurrent prompt arrivals share one resume attempt via
+   * `rt.resumePromise`.
+   *
+   * `resumedFrom` (default `"daemon-restart"`, the lazy/eager prompt-path
+   * value) is what the emitted `session:resumed` event's `resumedFrom` field
+   * carries — the restart-scheduler's `triggerResume` passes `"restarted"`
+   * so a proactive crash/error restart isn't misreported as a daemon-restart
+   * revival.
+   */
+  /** A reaped row whose BOX is gone and must be cold-booted again: killed by
+   *  the idle reaper, ran in a provider box, and not already superseded. */
+  const isReapedBoxRow = (desc: SessionDescriptor): boolean =>
+    desc.status === "killed" &&
+    desc.endedReason === "idle-reaped" &&
+    isProviderBoxSession(desc) &&
+    desc.archived !== true &&
+    desc.continuedTo === undefined
+
+  /** Prompt-time revival of an idle-reaped box session: move it to a fresh box
+   *  (once, however many prompts race) and return the successor id the prompt
+   *  must be delivered to. `undefined` ⇒ not a reaped box row / no hook wired —
+   *  the caller carries on with its normal path. A failed move throws, loudly:
+   *  falling through to the local in-place resume would start the adapter on
+   *  the HOST against a path that only exists inside the dead box. */
+  const needsReapedBoxMove = (rt: SessionRuntime): boolean =>
+    rt.reapedBoxMove !== undefined ||
+    (moveReapedBoxHook !== undefined && !rt.agentSession && isReapedBoxRow(rt.desc))
+
+  const moveReapedBoxIfNeeded = async (rt: SessionRuntime): Promise<string | undefined> => {
+    if (rt.reapedBoxMove) return rt.reapedBoxMove
+    if (!needsReapedBoxMove(rt) || !moveReapedBoxHook) return undefined
+    const id = rt.desc.id
+    const move = (async () => {
+      // Let the reap's own teardown (final checkpoint + delivery) finish first.
+      await rt.reapTeardown
+      delete rt.reapTeardown
+      let outcome: Awaited<ReturnType<typeof moveReapedBoxHook>>
+      try {
+        outcome = await moveReapedBoxHook({ sessionId: id, prev: rt.desc })
+      } catch (err) {
+        outcome = { ok: false, blocker: err instanceof Error ? err.message : String(err) }
+      }
+      if (!outcome.ok) {
+        const text =
+          `[idle-reaped] cannot move this session to a fresh box: ${outcome.blocker} — ` +
+          "fix the cause and `session_restart` it manually."
+        appendLine(rt, text, "stderr")
+        transcriptWriter.recordEvent(id, { kind: "notice", text })
+        schedulePersist()
+        throw new Error(`session "${id}" was idle-reaped and could not be moved to a fresh box: ${outcome.blocker}`)
+      }
+      return outcome.newSessionId
+    })()
+    rt.reapedBoxMove = move
+    try {
+      return await move
+    } finally {
+      // Keep the settled promise only while a racing prompt may still hold it;
+      // the old row is superseded (`continuedTo`) after a successful move, so
+      // later prompts take the standard `session_superseded` path.
+      if (rt.reapedBoxMove === move) delete rt.reapedBoxMove
+    }
+  }
+
+  const maybeResumeAgent = async (
+    rt: SessionRuntime,
+    resumedFrom: "daemon-restart" | "restarted" = "daemon-restart",
+    intent: { source?: string; force?: boolean } = {},
+  ): Promise<void> => {
+    // A RETIRED dead row is never revived by an automated path, and never by
+    // anyone once it has a successor (`session_superseded`) — unless the
+    // caller explicitly forces it. Checked FIRST so a stale `kill()` binding
+    // can't mask it behind a generic "not alive".
+    if (rt.desc.status !== "running" && rt.desc.status !== "starting") {
+      if (!intent.force && isRetired(rt.desc)) {
+        const { continuedTo } = rt.desc
+        if (continuedTo || isAutomatedPromptSource(intent.source)) {
+          throw new SessionRetiredError(rt.desc.id, rt.desc.status, "maybeResumeAgent", continuedTo)
+        }
+      }
+    }
+    if (rt.agentSession) {
+      // A bound session is normally proof of life — but a bound session whose
+      // TRANSPORT is provably dead is the exact shape this whole path used to
+      // be blind to: `rt.agentSession` set, `status: "running"`, and every
+      // prompt rejecting "ACP connection closed" into the void. Reconcile it
+      // here, at the choke point every prompt path (sendPrompt, enqueuePrompt,
+      // queue drain) already funnels through, so the very next prompt revives
+      // the session instead of dispatching into a dead socket.
+      //
+      // Normally the push watcher (`bindAgentSession`) has already done this
+      // within microseconds of the close; this is the backstop for a session
+      // whose adapter exposes no `onDisconnect` subscription, and the reason a
+      // prompt never has to wait up to a sweep interval to find out.
+      //
+      // `markCrashedInternal` clears the binding, so control falls through to
+      // the resume below. If it refuses (the row is already terminal), the
+      // binding stays and we return — `validateAgentTurn` then raises
+      // `SessionNotAliveError`, a clear error rather than a silent drop.
+      if (rt.agentSession.isConnected?.() === false) {
+        markCrashedInternal(rt.desc.id, "transport-closed")
+      }
+      if (rt.agentSession) return
+    }
+    if (!resumeAgent) return
+    // Descriptor-level eligibility (§5): agent-cli with the resume essentials
+    // (adapterSlug, adapterSessionId, cwd) and not archived. PTY/command/
+    // archived rows never resume in place — they revive only via new-id
+    // session_restart. The eager boot pass (PR-4) layers
+    // `endedReason === "daemon-restart"` on top of this predicate; the lazy
+    // prompt path here deliberately lets an operator's prompt to any killed
+    // row through, treating it as explicit intent.
+    if (!isResumable(rt.desc)) return
+    // A provider-box row's `cwd` is a path INSIDE the box (`/home/user/...`),
+    // not a host path. Resuming it in place would spawn the adapter on the
+    // HOST against a directory that does not exist here — Node reports that
+    // as `spawn <resolved npx> ENOENT`, indistinguishable from a missing
+    // binary, and the session dies for the wrong reason. Only a sandbox
+    // re-attach or a new-box restart (`session_restart`) can revive it. Fail
+    // loud instead of spawning against a box path.
+    if (isProviderBoxSession(rt.desc)) {
+      throw new Error(
+        `session "${rt.desc.id}" ran in provider sandbox "${rt.desc.sandboxId}" and cannot be resumed in place on the host ` +
+          `(its cwd "${rt.desc.cwd}" only exists inside the box) — use session_restart, which re-attaches or boots a replacement box.`,
+      )
+    }
+    // Cap/backoff (§5): a session whose adapter fails to resume must not be
+    // retried on every prompt forever. `isResumable` is already true here, so
+    // a false `canResume` means the attempt counter has hit
+    // MAX_RESUME_ATTEMPTS — refuse to spawn and fail LOUD (no silent no-op, no
+    // fourth spawn). The prompter is told to fall back to new-id
+    // session_restart. Because `resumeAttempts` is persisted, this also caps a
+    // launchd KeepAlive crash-loop's total re-attempts across boots.
+    if (!canResume(rt.desc)) {
+      throw new ResumeDisabledError(rt.desc.id, rt.desc.resumeAttempts ?? 0)
+    }
+    const adapterSlug = rt.desc.adapterSlug ?? rt.adapterSlug
+    const adapterSessionId = rt.desc.adapterSessionId
+    const cwd = rt.desc.cwd
+    // isResumable already guaranteed all three; this guard re-narrows the
+    // optional descriptor fields for the type-checker.
+    if (!adapterSlug || !adapterSessionId || !cwd) return
+    if (rt.resumePromise) {
+      await rt.resumePromise
+      return
+    }
+    // A restart/recovery clamps the descriptor's posture to the caller's
+    // ceiling before the adapter starts, and reconciles the descriptor to the
+    // mode actually handed to `startSession` (passed to the resume hook as
+    // `posture`). Source/ceiling stay in place so a non-clamping revival does not
+    // re-baseline the caller's last pick.
+    const revivalPosture = restartPosture(rt.desc)
+    rt.resumePromise = (async () => {
+      appendLine(
+        rt,
+        `── resuming ${adapterSlug} session ${adapterSessionId} ──`,
+        "stdout"
+      )
+      // A row that died for real had its orchestrator scope revoked; the
+      // adapter is about to dial the same mount again, so bring the scope
+      // back first (same token, same parameters). Revoked again below if
+      // the resume does not take.
+      const rollbackScopes = orchestratorScopes?.reinstate(rt.desc.id)
+      try {
+        const fresh = await resumeAgent({
+          adapterSlug,
+          cwd,
+          // AIP-66 cloud: the cloud adapter resumes the VENDOR's own session
+          // id, learned onto `meta.cloud.sessionId` — prefer it over the ACP
+          // uuid (which is not the vendor id). resolveCloudResumeId also
+          // falls back to the relay's meta file inside this row's own config
+          // dir when the descriptor never learned the id (the spawn-time
+          // watch died with a daemon restart), stamping it back through
+          // mergeMeta. A row with neither source falls back to
+          // `adapterSessionId` and fails closed at the vendor if that isn't
+          // resolvable there.
+          resumeSessionId:
+            (await resolveCloudResumeId(rt.desc, cloud =>
+              registry.mergeMeta(rt.desc.id, { cloud: encodeCloudSessionMeta(cloud) }),
+            )) ?? adapterSessionId,
+          // The prior descriptor — the hook re-resolves billing-auth off its
+          // `auth.mode` echo / `accessProfile` / model / route (money bug fix).
+          descriptor: rt.desc,
+          ...(revivalPosture !== undefined ? { posture: revivalPosture } : {}),
+          // Re-mount the persisted spawn-time toolset (orchestrator WP1).
+          ...(rt.desc.mcpServers ? { mcpServers: rt.desc.mcpServers } : {}),
+          // Keep pulsing lastActivityAt across a resume the same way the
+          // original spawn did.
+          onActivity: () => {
+            rt.desc.lastActivityAt = new Date().toISOString()
+            schedulePersist()
+          },
+        })
+        if (!fresh) {
+          appendLine(
+            rt,
+            `[error] resume failed: adapter '${adapterSlug}' returned null`,
+            "stderr"
+          )
+          recordFailedResume(rt)
+          rollbackScopes?.()
+          return
+        }
+        bindAgentSession(rt, fresh)
+        bindOutOfTurnEvents(rt)
+        stampCapabilities(rt)
+        if (!samePosture(rt.desc.posture, revivalPosture)) {
+          if (revivalPosture !== undefined) rt.desc.posture = revivalPosture
+          else delete rt.desc.posture
+          if (revivalPosture !== undefined) {
+            sessionEvents?.emit({
+              type: "session:config-changed",
+              sessionId: rt.desc.id,
+              axis: "posture",
+              value: revivalPosture,
+              label: rt.desc.label,
+              ts: new Date().toISOString(),
+            })
+          }
+        }
+        rt.adapterSlug = adapterSlug
+        rt.desc.adapterSessionId = fresh.sessionId
+        // The resumed session is a fresh child process — refresh pid so
+        // `processAlive` reflects the new process, not the dead one that
+        // triggered this resume.
+        rt.desc.pid = fresh.pid ?? null
+        if (rt.desc.status !== "running") {
+          rt.desc.status = "running"
+          // An explicit revival lifts a deliberate retirement — otherwise the
+          // row would read as retired while alive.
+          delete rt.desc.retiredAt
+          if (rt.desc.endedReason && DELIBERATE_END_REASONS.has(rt.desc.endedReason)) {
+            delete rt.desc.endedReason
+          }
+          delete rt.desc.endedAt
+          delete rt.desc.exitCode
+          // Alive again — the next death records its own outcome.
+          delete rt.desc.outcome
+          rt.emitter.emit("status", rt.desc.status)
+        }
+        // `emitExited` is a once-per-`rt`-lifetime latch (dedup via
+        // `exitedEmitted`) — without clearing it here, a session that
+        // crashes, resumes, then crashes AGAIN would never re-emit
+        // `session:exited` for the second death (the in-memory `rt` object
+        // survives the resume), silently breaking any consumer — including
+        // the restart-scheduler — that relies on that event firing once per
+        // death. A successful resume proves this session has a fresh death
+        // to report next time.
+        rt.exitedEmitted = false
+        schedulePersist()
+        // Write point 2/3: adapterSessionId just refreshed post-resume —
+        // the old id's native transcript stops growing, the new one starts.
+        recordConversationLink(rt)
+        // ── Interrupted-turn contract (§4) ──────────────────────────────
+        // Announce the resume on the bus so watchers/policies learn the
+        // session is promptable again (distinct from the session:exited that
+        // marked its death). When it died with a turn IN FLIGHT under a daemon
+        // restart, also warn — in the ring buffer AND durably in events.jsonl —
+        // that the dropped turn was NOT re-run: this path never auto-retries a
+        // prompt (its tool calls aren't idempotent), the caller must re-issue.
+        // `killedMidTurn`/`endedReason` are left in place; the next successful
+        // turn-end clears them (and with them the derived `interrupted` field).
+        const interrupted =
+          rt.desc.killedMidTurn === true &&
+          rt.desc.endedReason === "daemon-restart"
+        // Symmetric honesty banner (resume-honesty fix): this adapter declared
+        // `capabilities.resumable: false` (hermes, mastra-agent, …) — the
+        // in-place revival got a live process back, but it CANNOT rehydrate
+        // the prior conversation from `adapterSessionId`, so what just came
+        // back is a blank session wearing the old id, not a continuation.
+        // Announced exactly as loudly as the interrupted-turn banner below so
+        // a lazily-revived unresumable session never looks like a silent,
+        // empty continuation. `resumable !== false` (true/unknown — every
+        // adapter this fix doesn't touch, including claude-code) stays silent.
+        const contextNotRestored = rt.desc.resumable === false
+        // Fix D: this is an in-place revival — same session id, same
+        // `events.jsonl` — so that file's own pre-death content IS the prior
+        // conversation to summarize. Read here, BEFORE either banner below is
+        // written into that same file — `transcriptWriter.recordEvent`'s
+        // write and this read are two independent stream handles on one
+        // path, so building the digest AFTER a banner write raced that
+        // write's buffered, asynchronous flush: read late and the banner's
+        // own "notice" text could be read back as if it were prior
+        // conversation, injecting a bogus digest into a session with no real
+        // transcript at all — the source of the CI flake reddening PR
+        // #721/#724. Best-effort: stashed for `runAgentTurn` to inject once;
+        // absent when there's nothing to summarize (see
+        // `buildResumeContextDigest`).
+        let digestRecovered = false
+        if (contextNotRestored) {
+          const result = await buildResumeContextDigest(rt.desc.id)
+          if (result.digest) {
+            rt.desc.pendingResumeContext = result.digest
+            digestRecovered = result.hasContent
+          }
+        }
+        if (interrupted) {
+          const banner =
+            "── resumed after daemon restart; previous turn was interrupted " +
+            "and was NOT re-run — re-prompt to continue ──"
+          appendLine(rt, banner, "stdout")
+          transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: banner })
+        }
+        if (contextNotRestored) {
+          const banner = digestRecovered
+            ? `── resumed WITH PARTIAL context — adapter '${adapterSlug}' ` +
+              "does not support resume; context was recovered from the daemon " +
+              "transcript, not the adapter's native conversation ──"
+            : `── resumed WITHOUT prior context — adapter '${adapterSlug}' ` +
+              "does not support resume, this is a fresh session, not a " +
+              "continuation ──"
+          appendLine(rt, banner, "stdout")
+          transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: banner })
+        }
+        sessionEvents?.emit({
+          type: "session:resumed",
+          sessionId: rt.desc.id,
+          interrupted,
+          resumedFrom,
+          ...(contextNotRestored ? { contextRestored: false } : {}),
+          ...(rt.desc.label ? { label: rt.desc.label } : {}),
+          ts: new Date().toISOString(),
+        })
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        appendLine(rt, `[error] resume failed: ${msg}`, "stderr")
+        recordFailedResume(rt)
+        if (rt.desc.status !== "running") rollbackScopes?.()
+      }
+    })()
+    try {
+      await rt.resumePromise
+    } finally {
+      rt.resumePromise = undefined
+    }
+  }
+
+  /**
+   * The crash-mark ACTION, shared by the `markCrashed` registry method (the
+   * crash-detect sweep's entry point) and the push-based transport watcher
+   * below. See `SessionsRegistry.markCrashed` for the full contract.
+   *
+   * The `status !== "running"` guard is doing double duty. For the sweep
+   * it's idempotence. For the transport watcher it's the entire "was this
+   * death expected?" test: `kill()` and `reapIdle()` both flip `status`
+   * BEFORE closing the adapter connection, so the disconnect their own
+   * teardown triggers arrives here and is correctly refused as a no-op —
+   * only a connection that died while the row still believed it was running
+   * is a crash.
+   */
+  const markCrashedInternal = (
+    id: string,
+    reason: SessionCrashReason = "process-gone",
+  ): boolean => {
+    const rt = sessions.get(id)
+    if (!rt) return false
+    // Only a LIVE agent-cli row can be marked crashed — same guard as
+    // reapIdle, kept honest for any caller regardless of what the sweep
+    // already filtered for.
+    if (rt.desc.kind !== "agent-cli" || rt.desc.status !== "running") {
+      return false
+    }
+    const pid = rt.desc.pid
+    // A recent driver-reported usage-cap error (Claude Code's "hit your
+    // session limit" et al) explains the process going away far better
+    // than a generic "crashed" — the crash-detect sweep only ever
+    // observes the pid gone, never why, so lean on the last `error`
+    // stream event this session saw.
+    const providerLimitMessage = isProviderLimitError(rt.lastErrorMessage)
+      ? rt.lastErrorMessage
+      : undefined
+    // A provider-limit death outranks the discovered `reason`: whichever
+    // liveness axis failed, a driver-reported cap is the truer explanation.
+    // Otherwise `reason` picks the wording ("process-gone" vs
+    // "transport-closed") so the banner names the axis that actually failed.
+    const detail = providerLimitMessage
+      ? `provider usage limit hit: ${providerLimitMessage}`
+      : crashReasonText(reason, pid)
+    rt.desc.status = "error"
+    rt.desc.endedAt = new Date().toISOString()
+    rt.desc.endedReason = providerLimitMessage ? "provider-limit" : "crashed"
+    rt.desc.crashedAt = rt.desc.endedAt
+    rt.desc.lastError = detail
+    if (rt.agentSession) {
+      releaseOutOfTurnEvents(rt)
+      delete rt.desc.backgroundTasks
+      // Durable usage recap on exit — before close() flushes the stream.
+      recordExitUsageSnapshot(rt)
+      void sweeper.closing(rt, rt.agentSession.close().catch(() => undefined))
+      void transcriptWriter.close(rt.desc.id)
+      tracedSessions.delete(rt.desc.id)
+      // THE difference from a plain kill(): drop the binding so the row is
+      // immediately lazy-resumable — `maybeResumeAgent` early-returns while
+      // `rt.agentSession` is set. adapterSessionId/cwd stay on the
+      // descriptor, so `isResumable` still holds.
+      rt.agentSession = undefined
+    }
+    schedulePersist()
+    const banner = providerLimitMessage
+      ? `[provider-limit] ${providerLimitMessage}`
+      : `[crashed] ${detail}`
+    appendLine(rt, banner, "stderr")
+    transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: banner })
+    // The usual lifecycle exit (carrying reason:"crashed" or "provider-limit"
+    // via emitExited, which reads desc.endedReason) so existing
+    // session:exited consumers see the row leave "running".
+    emitExited(rt)
+    if (providerLimitMessage) void suggestHandoff(rt, "provider-limit", "exit")
+    return true
+  }
+
+  /**
+   * The EXPECTED-EXPIRY end action — the clean twin of
+   * {@link markCrashedInternal} for a sandbox box the proxy declared dead at
+   * or past its known lifetime deadline while idle
+   * (`sandbox-agent-session-proxy.ts`'s `SandboxBoxExpiredError`): the box's
+   * work was checkpointed/delivered while it was alive, so this is the box
+   * lifecycle running its course, not a failure. Mirrors `markCrashed`'
+   * cleanup (same close/clear-binding shape so the row stays
+   * operationally identical — `isResumable` holds, the thread of record is
+   * closed) but flips the row to `status: "exited"` /
+   * `endedReason: "sandbox-expired"` instead of `error`/`crashed`, so restart
+   * policies (`restart-scheduler.ts` — crash-restart and sandbox-gone alike)
+   * never fire on a death the system designed, and the UI shows the session
+   * ENDED (with its delivered work branch in the outcome), not FAILED
+   * without an artifact. Same `running`-only guard, hence idempotent.
+   */
+  const markSandboxExpiredInternal = (id: string, detail: string): boolean => {
+    const rt = sessions.get(id)
+    if (!rt || rt.desc.kind !== "agent-cli" || rt.desc.status !== "running") {
+      return false
+    }
+    rt.desc.status = "exited"
+    rt.desc.endedAt = new Date().toISOString()
+    rt.desc.endedReason = "sandbox-expired"
+    rt.desc.lastError = detail
+    if (rt.agentSession) {
+      releaseOutOfTurnEvents(rt)
+      delete rt.desc.backgroundTasks
+      // Durable usage recap on exit — before close() flushes the stream.
+      recordExitUsageSnapshot(rt)
+      // close() runs the teardown delivery / final checkpoint on a best-effort
+      // basis; the box is already gone, so this is mostly a no-op salvage.
+      void rt.agentSession.close().catch(() => undefined)
+      void transcriptWriter.close(rt.desc.id)
+      tracedSessions.delete(rt.desc.id)
+      // Drop the binding exactly as a crash would: the row becomes
+      // lazy-resumable (a future prompt to this session can revive it).
+      rt.agentSession = undefined
+    }
+    schedulePersist()
+    const banner = `[sandbox-expired] ${detail}`
+    appendLine(rt, banner, "stdout")
+    transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: banner })
+    emitExited(rt)
+    return true
+  }
+
+  /**
+   * Bind an agent session onto its runtime handle AND subscribe to its
+   * transport death — the single place `rt.agentSession` is ever assigned a
+   * live session, so spawn, lazy resume, and adopt-into-existing-row all get
+   * the same watcher without each remembering to add it.
+   *
+   * What it buys: the daemon learns an ACP stream died the INSTANT it dies,
+   * instead of at the next crash-detect sweep (≤30s later) or — for a parked
+   * session nobody prompts — never. That was the `sess_950d1251` failure:
+   * connection closed at 15:04Z, row still `running`/`alive: true` 40+
+   * minutes later, `agent_prompt` going nowhere.
+   *
+   * Orderly teardown is not special-cased here on purpose: `markCrashed`'s
+   * own `running`-only guard already rejects it (see above), so this stays a
+   * one-line subscription rather than a second copy of the liveness rules.
+   */
+  const bindAgentSession = (rt: SessionRuntime, session: AgentSessionLike): void => {
+    rt.agentSession = session
+    if (rt.desc.remote === true && typeof session.sessionId === "string" && session.sessionId.length > 0) {
+      rt.desc.sandboxRemoteSessionId = session.sessionId
+    }
+    session.onDisconnect?.(err => {
+      const id = rt.desc.id
+      // Re-read the CURRENT binding rather than closing over `session`: by
+      // the time a stale connection's abort lands, the row may already have
+      // been resumed onto a fresh session. Crash-marking then would kill a
+      // healthy session on the strength of its dead predecessor.
+      if (rt.agentSession !== session) return
+      // A sandbox box dying AT/PAST its known lifetime deadline while idle is
+      // expected expiry, not a crash — end the row cleanly with the delivered
+      // work branch surfaced (see `SandboxBoxExpiredError` in
+      // `sandbox-agent-session-proxy.ts`).
+      if (isSandboxBoxExpiredError(err)) {
+        if (markSandboxExpiredInternal(id, err.message)) {
+          console.warn(
+            `[sessions] ${id}: sandbox box lifetime expired (${err.message}) — ` +
+              "marked sandbox-expired; the row stays lazy-resumable.",
+          )
+        }
+        return
+      }
+      if (markCrashedInternal(id, "transport-closed")) {
+        console.warn(
+          `[sessions] ${id}: adapter connection closed (${err.message}) — ` +
+            "marked crashed; the row stays lazy-resumable.",
+        )
+      }
+    })
+  }
+
+  /**
+   * Resolve a session's usage snapshot from the descriptor's accumulated
+   * signals: the adapter-reported cost (readUsage or a usage_update cost
+   * block) is authoritative; otherwise tokens are priced against the in-repo
+   * catalog (`deriveSessionUsage`), or tagged no-pricing when the model is
+   * unknown. Pure read of `rt` — mutation is the caller's job.
+   */
+  const buildUsageSnapshot = (rt: SessionRuntime): SessionUsage =>
+    deriveSessionUsage({
+      ...(rt.desc.model !== undefined ? { model: rt.desc.model } : {}),
+      ...(rt.adapterReportedCost && rt.desc.costUsd !== undefined
+        ? { adapterCostUsd: rt.desc.costUsd }
+        : {}),
+      ...(rt.desc.tokensIn !== undefined ? { tokensIn: rt.desc.tokensIn } : {}),
+      ...(rt.desc.tokensOut !== undefined ? { tokensOut: rt.desc.tokensOut } : {}),
+      ...pickUsageDetail({ ...rt.desc, turns: rt.desc.turnsCompleted }),
+      ...(rt.desc.contextSize !== undefined ? { contextSize: rt.desc.contextSize } : {}),
+      ...(rt.desc.contextUsed !== undefined ? { contextUsed: rt.desc.contextUsed } : {}),
+    }, pricingResolverFor(rt.desc.route?.gateway))
+
+  /**
+   * Report a native compaction: the harness compacted its context on its own
+   * (Claude Code, Codex), which no `/compact` gate saw. Passive: one bus
+   * event and one transcript line per drop, nothing else changes. A drop the
+   * daemon or the operator caused is not one: a compaction turn, or any
+   * frame while the context rescue lock is held.
+   */
+  function noteNativeCompaction(rt: SessionRuntime, prev: UsageSample | undefined, next: UsageSample): void {
+    if (rt.contextRescue || rt.compactionTurn) return
+    if (rt.compactionDropExpected) {
+      rt.compactionDropExpected = undefined
+      return
+    }
+    const verdict = detectNativeCompaction(prev, next)
+    if (!verdict) return
+    const now = Date.now()
+    const sinceCheckpointMs = rt.lastCheckpointAtMs === undefined ? undefined : now - rt.lastCheckpointAtMs
+    const guarded =
+      sinceCheckpointMs !== undefined && sinceCheckpointMs >= 0 && sinceCheckpointMs <= NATIVE_COMPACTION_GUARD_WINDOW_MS
+    const checkpointNote = guarded ? `written ${Math.round(sinceCheckpointMs / 1000)}s earlier` : "none"
+    appendLine(
+      rt,
+      `[context] native compaction detected: ${verdict.usedBefore} -> ${verdict.usedAfter} tokens (checkpoint: ${checkpointNote})`,
+      "stderr",
+    )
+    const ts = new Date(now).toISOString()
+    sessionEvents?.emit({
+      type: "agentproto:context-compacted",
+      sessionId: rt.desc.id,
+      occurrenceId: `compact:${ts}`,
+      usedBefore: verdict.usedBefore,
+      usedAfter: verdict.usedAfter,
+      ...(next.size !== undefined ? { contextSize: next.size } : {}),
+      guarded,
+      ...(rt.desc.label ? { label: rt.desc.label } : {}),
+      ts,
+    })
+  }
+
+  /**
+   * Fold the turn in progress into the cumulative `durationMs` / `toolCalls`
+   * descriptor fields. Idempotent per turn (keyed on `turnStartedAtMs`), so
+   * the exit recap and the turn's own `finally` can both call it.
+   */
+  const closeTurnStats = (rt: SessionRuntime): void => {
+    if (rt.turnStartedAtMs === undefined) return
+    rt.desc.durationMs =
+      (rt.desc.durationMs ?? 0) + Math.max(0, Date.now() - rt.turnStartedAtMs)
+    rt.desc.toolCalls = (rt.desc.toolCalls ?? 0) + (rt.toolCallsThisTurn ?? 0)
+    rt.turnStartedAtMs = undefined
+    if (rt.compactionTurn) rt.compactionDropExpected = true
+    rt.compactionTurn = undefined
+  }
+
+  /**
+   * Write a final `usage_snapshot` recap when an agent session exits (kill,
+   * turn error, cost-cap, shutdown). Stamps `usageSource` on the descriptor
+   * and skips writing when there's nothing measured (`source: "none"`) so a
+   * never-run session doesn't leave an empty transcript file. Must run BEFORE
+   * `transcriptWriter.close(id)`.
+   */
+  const recordExitUsageSnapshot = (rt: SessionRuntime): void => {
+    if (rt.desc.kind !== "agent-cli") return
+    closeTurnStats(rt)
+    const usage = buildUsageSnapshot(rt)
+    rt.desc.usageSource = usage.source
+    if (usage.source === "none") return
+    transcriptWriter.recordUsageSnapshot(rt.desc.id, usage)
+  }
+
+  /** Adapter-reader usage: the shape `readUsage` hooks return, modulo the doc
+   *  on `SessionRuntime.readUsage`. */
+  type AdapterUsageRead = UsageReadResult
+
+  /**
+   * Mirror one adapter-reader usage snapshot onto a session — the shared body
+   * behind the turn-end cost refresh AND the live-usage poller
+   * (`armUsageRefresh` below). Mirrors model, cost, and tokens onto the
+   * descriptor, stamps `adapterReportedCost` (which demotes any running
+   * "computed" estimate to the authoritative adapter figure — replacement,
+   * never addition), and records a `usage_update` into the transcript plus a
+   * refreshed durable `usage_snapshot` when the reader returned any signal
+   * (size/used 0, cost + tokens when present).
+   *
+   * `dedupe: true` (the live poller) skips both the mirror and the recording
+   * when the read is content-identical to the previous one — an idle session
+   * polls every few seconds and its reader returns the same numbers every
+   * time; writing those out would spam events.jsonl without carrying news.
+   */
+  const applyUsageRead = (
+    rt: SessionRuntime,
+    usage: AdapterUsageRead,
+    opts?: { dedupe?: boolean },
+  ): void => {
+    if (rt.desc.kind !== "agent-cli" && !rt.conversationTerminal) return
+    const key = [
+      usage.model ?? "",
+      usage.costUsd ?? "",
+      usage.tokensIn ?? "",
+      usage.tokensOut ?? "",
+      usage.cacheReadTokens ?? "",
+      usage.cacheWriteTokens ?? "",
+      usage.reasoningTokens ?? "",
+      usage.billing ?? "",
+    ].join("|")
+    if (opts?.dedupe && rt.lastUsageReadKey === key) return
+    rt.lastUsageReadKey = key
+
+    // A reader that knows the model (a sandbox box's `session_usage`)
+    // fills a descriptor that was spawned without one, so the
+    // provenance footer / session_usage can name it. Never
+    // overrides a model the spawn itself pinned.
+    if (typeof usage.model === "string" && usage.model.length > 0 && rt.desc.model === undefined) {
+      rt.desc.model = usage.model
+    }
+    if (usage.costUsd !== undefined) {
+      rt.desc.costUsd = usage.costUsd
+      rt.adapterReportedCost = true
+      // Live adapter-priced truth — stamped immediately, not only at the
+      // turn-end re-derivation, so `session_usage`'s `source` is truthful
+      // while the session is busy.
+      rt.desc.usageSource = "adapter"
+    }
+    if (usage.tokensIn !== undefined) rt.desc.tokensIn = usage.tokensIn
+    if (usage.tokensOut !== undefined) rt.desc.tokensOut = usage.tokensOut
+    if (usage.cacheReadTokens !== undefined) rt.desc.cacheReadTokens = usage.cacheReadTokens
+    if (usage.cacheWriteTokens !== undefined) rt.desc.cacheWriteTokens = usage.cacheWriteTokens
+    if (usage.reasoningTokens !== undefined) rt.desc.reasoningTokens = usage.reasoningTokens
+    const readerHasTokens =
+      usage.tokensIn !== undefined ||
+      usage.tokensOut !== undefined ||
+      usage.cacheReadTokens !== undefined ||
+      usage.cacheWriteTokens !== undefined
+    if (readerHasTokens) rt.readerReportedTokens = true
+
+    // Tokens without an adapter cost (opencode's broker store reports a
+    // tokens-only row on some sessions) still surface a computed running
+    // figure — the same derivation the usage_update-frame path does, so a
+    // live session never shows bare tokens with an unexplained absent cost.
+    if (!rt.adapterReportedCost && usage.costUsd === undefined && readerHasTokens) {
+      const model = rt.desc.activeModel ?? rt.desc.model
+      const derived = deriveSessionUsage({
+        ...(model !== undefined ? { model } : {}),
+        ...(usage.tokensIn !== undefined ? { tokensIn: usage.tokensIn } : {}),
+        ...(usage.tokensOut !== undefined ? { tokensOut: usage.tokensOut } : {}),
+        ...(usage.cacheReadTokens !== undefined ? { cacheReadTokens: usage.cacheReadTokens } : {}),
+        ...(usage.cacheWriteTokens !== undefined ? { cacheWriteTokens: usage.cacheWriteTokens } : {}),
+      }, pricingResolverFor(rt.desc.route?.gateway))
+      if (derived.source === "computed" && derived.costUsd !== undefined) {
+        rt.desc.costUsd = derived.costUsd
+        rt.desc.usageSource = "computed"
+      }
+    }
+
+    // Native-TUI billing: keep `costUsd` as the value at API price and
+    // derive what the account actually pays from the billing mode.
+    if (usage.billing !== undefined) rt.desc.billing = usage.billing
+    const paid = paidCostFor(rt.desc.billing, rt.desc.costUsd)
+    if (paid !== undefined) rt.desc.paidCostUsd = paid
+
+    // Only when the reader actually returned a signal — never
+    // synthesize a usage event from nothing. Shape is identical to
+    // the ACP-arm's usage_update: size/used default to 0 (this reader
+    // carries no context-window figure, and `projectEvent` guards on
+    // >0 so the 0s never clobber a real size already mirrored onto
+    // the descriptor).
+    if (usage.costUsd !== undefined || readerHasTokens) {
+      const usageEvent: AgentStreamEvent = {
+        kind: "usage_update",
+        size: 0,
+        used: 0,
+        ...(usage.costUsd !== undefined
+          ? { cost: { amount: usage.costUsd, currency: "USD" } }
+          : {}),
+        ...(usage.tokensIn !== undefined
+          ? { tokensIn: usage.tokensIn }
+          : {}),
+        ...(usage.tokensOut !== undefined
+          ? { tokensOut: usage.tokensOut }
+          : {}),
+      }
+      transcriptWriter.recordEvent(rt.desc.id, usageEvent)
+      // Refresh the durable recap too: snapshots are cumulatives and the
+      // rollup sums latest-in-window deltas (usage-rollup pin 1), so an extra
+      // mid-turn row is a delta input, never a double count. This also heals
+      // the "reader beat the adapter's own state-store write at turn-end"
+      // race, which used to strand a `source:"none"` row in the snapshot log
+      // while the live descriptor carried real numbers.
+      const snapshot = buildUsageSnapshot(rt)
+      if (snapshot.source !== "none") {
+        rt.desc.usageSource = snapshot.source
+        transcriptWriter.recordUsageSnapshot(rt.desc.id, snapshot)
+      }
+      schedulePersist()
+    }
+  }
+
+  /** Stop the live-usage poller, if armed. */
+  const stopUsageRefresh = (rt: SessionRuntime): void => {
+    if (rt.usageRefreshTimer) {
+      clearInterval(rt.usageRefreshTimer)
+      rt.usageRefreshTimer = undefined
+    }
+    rt.usageRefreshInFlight = false
+  }
+
+  /** One live-usage poll: re-read the adapter's usage reader and mirror any
+   *  changed values onto the descriptor + transcript. See `armUsageRefresh`. */
+  const pollUsageOnce = async (rt: SessionRuntime): Promise<void> => {
+    if (rt.usageRefreshInFlight) return
+    // The poll's own lifecycle gate: a session that is no longer "running"
+    // (killed / exited / errored, or still "starting") has no live usage to
+    // read and its timer is stale — disarm it. Checked before anything async
+    // so a raced stop still lands on the next tick rather than never.
+    if (rt.desc.status !== "running" || sessions.get(rt.desc.id) !== rt) {
+      stopUsageRefresh(rt)
+      return
+    }
+    if (!rt.readUsage) return
+    rt.usageRefreshInFlight = true
+    try {
+      const usage = await rt.readUsage()
+      // Re-check after the await: the session may have been killed or
+      // replaced mid-read; a late read must not touch the descriptor.
+      if (usage && rt.desc.status === "running" && sessions.get(rt.desc.id) === rt) {
+        applyUsageRead(rt, usage, { dedupe: true })
+      }
+    } catch {
+      // best-effort — swallow, same contract as the turn-end refresh
+    } finally {
+      rt.usageRefreshInFlight = false
+    }
+  }
+
+  /**
+   * Arm the live-usage poller for a session that carries a `readUsage` hook.
+   *
+   * WHY this exists: those readers were polled ONLY at turn-end
+   * (`runAgentTurn`'s turnCompleted block) — for hermes, whose ACP server
+   * emits NO usage frames at all, an entire long turn showed no cost/tokens
+   * until the turn ended; on the observed hermes executor session the first
+   * (and only) `usage_update` landed together with its aborted turn-end
+   * about 30 minutes after spawn. A calm 5s re-read keeps the cost/token
+   * fields on `session_list` / `session_usage` live for the whole session
+   * instead. The turn-end refresh keeps running too — the poller is merely
+   * the between-ends filler, and both paths funnel through `applyUsageRead`
+   * so mirroring cannot drift apart.
+   */
+  const armUsageRefresh = (rt: SessionRuntime): void => {
+    if (!rt.readUsage || rt.usageRefreshTimer) return
+    if (rt.desc.kind !== "agent-cli" && !rt.conversationTerminal) return
+    const ms = opts?.usageRefreshIntervalMs ?? USAGE_REFRESH_INTERVAL_MS
+    const timer = setInterval(() => void pollUsageOnce(rt), ms)
+    // Never hold the daemon open for an idle poller.
+    timer.unref?.()
+    rt.usageRefreshTimer = timer
+  }
+
+  /**
+   * Native-TUI usage capture: once a conversation-terminal PTY is linked to
+   * its provider conversation (`adapterSessionId`), point `readUsage` at the
+   * harness's own journal reader and arm the shared live poller. Idempotent;
+   * a no-op without an injected reader for the harness.
+   */
+  const armTerminalUsage = (rt: SessionRuntime): void => {
+    const desc = rt.desc
+    if (!rt.conversationTerminal || rt.readUsage || !desc.adapterSessionId) return
+    const slug = desc.adapterSlug ?? conversationTerminalSlugFor(desc)
+    const reader = slug ? opts?.terminalUsageReaders?.[slug] : undefined
+    if (!reader) return
+    const sid = desc.adapterSessionId
+    rt.readUsage = () =>
+      reader(sid, {
+        ...(desc.cwd ? { cwd: desc.cwd } : {}),
+        ...(desc.adapterConfigDir ? { configDir: desc.adapterConfigDir } : {}),
+      })
+    void pollUsageOnce(rt)
+    armUsageRefresh(rt)
+  }
+
+  /** One last read when a terminal ends, so the final tokens/cost land
+   *  after the poller is disarmed. Best-effort. */
+  const finalTerminalUsage = async (rt: SessionRuntime): Promise<void> => {
+    stopUsageRefresh(rt)
+    if (!rt.readUsage) return
+    try {
+      const usage = await rt.readUsage()
+      if (usage) {
+        applyUsageRead(rt, usage)
+        schedulePersist()
+      }
+    } catch {
+      // best-effort
+    }
+  }
+
+  function adapterSupportsCompact(agentSession: AgentSessionLike | undefined): boolean {
+    if (!agentSession?.availableModes) return false
+    return agentSession.availableModes.some(m => m.id.toLowerCase() === "compact")
+  }
+
+  /** The slash command this session's harness compacts with. */
+  function compactCommandFor(rt: SessionRuntime): "/compact" | "/compress" {
+    return (rt.desc.harness ?? rt.desc.adapterSlug ?? "").includes("hermes") ? "/compress" : "/compact"
+  }
+
+  /**
+   * Whether the session can be compacted by PROMPT: its harness advertises
+   * the exact slash command the runtime would send. The ACP adapters list
+   * compaction as a command (claude-code's `available_commands_update`
+   * carries `compact`), never as a session mode, so a mode-only check is
+   * false for every real session.
+   */
+  function harnessAdvertisesCompactCommand(rt: SessionRuntime): boolean {
+    const name = compactCommandFor(rt).slice(1)
+    return (rt.desc.availableCommands ?? []).some(c => c.name.toLowerCase() === name)
+  }
+
+
+  /**
+   * Write a checkpoint (goal, plan, decisions, changed files, tests, errors,
+   * risks, next step) BEFORE a step that discards conversation context —
+   * runtime compaction, a `/compact` prompt, a hard stop. Throws when the
+   * checkpoint can't be built or persisted; the caller decides whether the
+   * step may proceed without it (compaction: no; hard stop: yes, loudly).
+   *
+   * `askSource` puts a handoff turn to the live session so the checkpoint
+   * carries its own decisions/risks. That needs the session idle, so only the
+   * pre-turn `/compact` gate can ask; the turn-boundary paths run while the
+   * finishing turn still holds `busy` and extract from the transcript alone
+   * (the checkpoint's `handoffTurn` says which happened).
+   */
+  async function checkpointBeforeContextLoss(
+    rt: SessionRuntime,
+    reason: string,
+    askSource: boolean,
+  ): Promise<ContextCheckpoint> {
+    const policy = rt.desc.contextContinuity ?? CONTEXT_CONTINUITY_DEFAULTS
+    const pct = computeContextPct(rt.desc.contextSize, rt.desc.contextUsed) ?? policy.continueFreshAtPct
+    // The checkpoint reads events.jsonl: make the turn that just ended durable first.
+    await transcriptWriter.drain?.(rt.desc.id)
+    const checkpoint = await buildContextCheckpoint(
+      rt.desc.contextContinuity ? rt.desc : { ...rt.desc, contextContinuity: policy },
+      { contextPct: pct, baseDir: transcriptBaseDir, registry, askSource },
+    )
+    await persistCheckpoint(checkpoint)
+    rt.lastCheckpointAtMs = Date.now()
+    const line = `[context] checkpoint ${checkpoint.checkpointId} written to ${checkpoint.checkpointPath} before ${reason}`
+    appendLine(rt, line, "stdout")
+    transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: line })
+    return checkpoint
+  }
+
+  /** Compaction slash commands a harness acts on: `/compact` (claude-code,
+   *  opencode, codex) and `/compress` (hermes). Harness-specific aliases
+   *  beyond these are not recognised. */
+  const COMPACT_PROMPT_RE = /^\s*\/(?:compact|compress)(?=\s|$)/i
+
+  function isCompactPrompt(message: unknown): boolean {
+    let text: unknown = message
+    if (Array.isArray(text)) text = text[0]
+    if (text && typeof text === "object") text = (text as { text?: unknown }).text
+    return typeof text === "string" && COMPACT_PROMPT_RE.test(text)
+  }
+
+  /** Synchronous admission check for a compaction prompt: a session whose
+   *  policy sets `compactRequiresOperator` takes it only from the operator
+   *  (a source-less prompt), never from a session — itself included. */
+  function assertCompactionAllowed(rt: SessionRuntime, message: unknown, source: string | undefined, caller: string): void {
+    if (!rt.desc.contextContinuity?.compactRequiresOperator) return
+    if (!isCompactPrompt(message)) return
+    if (source === undefined || !source.startsWith("agent:")) return
+    throw new Error(
+      `${caller}: session "${rt.desc.id}" requires the operator's agreement to compact its context — a compaction prompt from ${source} is refused`,
+    )
+  }
+
+  /**
+   * Announce — never perform — a cross-harness handoff: a
+   * `session:handoff-suggested` event plus readable transcript lines carrying
+   * the command in clear. Once per `key` per session; silent when no other
+   * harness is eligible. Best-effort: never throws.
+   */
+  async function suggestHandoff(
+    rt: SessionRuntime,
+    reason: "provider-limit" | "quota-threshold",
+    key: string,
+    quota?: { remaining: number; window: string },
+  ): Promise<void> {
+    try {
+      const tag = `${reason}:${key}`
+      if (rt.handoffSuggested?.has(tag)) return
+      ;(rt.handoffSuggested ??= new Set()).add(tag)
+      const fromHarness = rt.desc.harness ?? rt.desc.adapterSlug ?? "claude-code"
+      const harnesses = await listHandoffHarnesses(fromHarness, opts?.listHarnessCapabilities)
+      if (harnesses.length === 0) return
+      const suggestions = buildHandoffSuggestions(rt.desc.id, harnesses)
+      for (const line of handoffSuggestionLines({
+        sessionId: rt.desc.id,
+        fromHarness,
+        reason,
+        suggestions,
+        ...(quota ? { quota } : {}),
+      })) {
+        appendLine(rt, line, "stderr")
+        transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: line })
+      }
+      sessionEvents?.emit({
+        type: "session:handoff-suggested",
+        sessionId: rt.desc.id,
+        fromHarness,
+        reason,
+        suggestions,
+        ...(rt.desc.label ? { label: rt.desc.label } : {}),
+        ts: new Date().toISOString(),
+      })
+    } catch {
+      // a suggestion is a courtesy — it must never break the exit/turn path
+    }
+  }
+
+  /** Proactive quota threshold (`contextContinuity.handoffAtQuotaRemaining`):
+   *  suggest once per quota window when the session's auth profile is at or
+   *  under the threshold. Throttled; best-effort. */
+  async function evaluateQuotaHandoff(rt: SessionRuntime): Promise<void> {
+    const watch = opts?.quotaWatch
+    const threshold = rt.desc.contextContinuity?.handoffAtQuotaRemaining
+    const profileRef = rt.desc.accessProfile?.profileRef
+    if (!watch || threshold === undefined || !profileRef || rt.desc.kind !== "agent-cli") return
+    const now = Date.now()
+    if (rt.quotaCheckedAt !== undefined && now - rt.quotaCheckedAt < (watch.minIntervalMs ?? 300_000)) return
+    rt.quotaCheckedAt = now
+    try {
+      const profile = await watch.resolveProfile(profileRef)
+      if (!profile) return
+      const window = watch.window ?? "5h"
+      const quota = await watch.reader.readRemainingQuota(profile, window)
+      if (!quota || quota.remaining > threshold) return
+      if (rt.quotaSuggestedResetsAt === quota.resetsAt) return
+      rt.quotaSuggestedResetsAt = quota.resetsAt
+      await suggestHandoff(rt, "quota-threshold", quota.resetsAt, {
+        remaining: quota.remaining,
+        window: quota.window,
+      })
+    } catch {
+      // best-effort — a failing reader must never break the turn boundary
+    }
+  }
+
+  /** The user picked a `handoff:<harness>` option: the same path as
+   *  `POST /sessions/:id/handoff`. The source session is left running, like
+   *  the explicit verb. */
+  async function performContextHandoff(rt: SessionRuntime, harness: string): Promise<void> {
+    rt.desc.awaitingInput = false
+    rt.desc.awaitingQuestion = undefined
+    const pct = computeContextPct(rt.desc.contextSize, rt.desc.contextUsed)
+    if (pct !== null) rt.desc.contextContinuityAckedAtPct = pct
+    schedulePersist()
+    if (!resolveAgentAdapter) {
+      appendLine(rt, "[context] handoff requested but no adapter resolver is configured", "stderr")
+      return
+    }
+    try {
+      const result = await continueAgentSessionFresh(
+        { registry, resolveAgentAdapter },
+        withContextPolicy(rt.desc).source,
+        {
+          harness,
+          baseDir: transcriptBaseDir,
+        },
+      )
+      appendLine(
+        rt,
+        `[context] handed off to ${harnessDisplayName(harness)} as ${result.descriptor.id} (checkpoint ${result.checkpoint.checkpointId})`,
+        "stdout",
+      )
+      schedulePersist()
+    } catch (err) {
+      appendLine(
+        rt,
+        `[context] handoff to ${harness} failed: ${err instanceof Error ? err.message : String(err)}`,
+        "stderr",
+      )
+    }
+  }
+
+  const CONTEXT_RESCUE_SOURCE = "runtime:context-rescue"
+  const CONTEXT_RESCUE_BUSY_MESSAGE = "is compacting its context automatically — retry shortly (mid-turn)"
+  const CONTEXT_RESCUE_FOCUS =
+    "Keep the current goal, open tasks and decisions, running child sessions, pending reports, and who is waiting for what."
+
+  const isSessionAlive = (rt: SessionRuntime): boolean =>
+    rt.desc.status === "running" || rt.desc.status === "starting"
+
+  const sleepMs = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
+
+  function contextPctNow(rt: SessionRuntime): number | null {
+    return rt.contextUsedInconsistent ? null : computeContextPct(rt.desc.contextSize, rt.desc.contextUsed)
+  }
+
+  function announceContextRescue(
+    rt: SessionRuntime,
+    outcome: ContextRescueOutcome,
+    pctBefore: number,
+    pctAfter?: number | null,
+  ): void {
+    const after = pctAfter === null || pctAfter === undefined ? "" : ` → ${pctAfter}%`
+    const text =
+      outcome === "compacted"
+        ? `[context] auto-compacted at the hard-stop floor (${pctBefore}%${after}); the session continues`
+        : outcome === "continued"
+          ? `[context] auto-compaction could not free the window (${pctBefore}%${after}); the session was continued fresh`
+          : `[context-hard-stop] context at ${pctBefore}% and neither compaction nor a fresh continuation was possible; the session was ended`
+    appendLine(rt, text, outcome === "hard-stopped" ? "stderr" : "stdout")
+    // The rescue announces AFTER `performContextHardStop` (which used to close
+    // the transcript), so recording the notice there reopened a writer for a
+    // session that was already terminal. Write the notice first and let THIS
+    // be the one close for a dead session: one stream, no write to reopen.
+    try {
+      transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text })
+    } finally {
+      if (outcome !== "compacted") trackWrite(transcriptWriter.close(rt.desc.id))
+    }
+    sessionEvents?.emit({
+      type: "session:context-rescue",
+      sessionId: rt.desc.id,
+      outcome,
+      pctBefore,
+      ...(pctAfter !== null && pctAfter !== undefined ? { pctAfter } : {}),
+      ...(rt.desc.label ? { label: rt.desc.label } : {}),
+      ts: new Date().toISOString(),
+    })
+  }
+
+  /**
+   * The policy floor (`hardStopAtPct`) used to end the session outright — and,
+   * reached while the session was idle, left it "running" but rejecting every
+   * prompt. Now the floor is a trigger, not an exit: compact first (checkpoint
+   * written, then `/compact` as the runtime itself), continue fresh when that
+   * did not free the window, and only then stop — loudly. One rescue per
+   * session at a time; prompts wait for it.
+   */
+  function performContextRescue(rt: SessionRuntime, pct: number): Promise<void> {
+    if (rt.contextRescue) return rt.contextRescue
+    const run = async (): Promise<void> => {
+      await Promise.resolve()
+      try {
+        while (rt.busy && isSessionAlive(rt)) await sleepMs(250)
+        if (!isSessionAlive(rt)) return
+        const pctBefore = contextPctNow(rt) ?? pct
+        const floor = rt.desc.contextContinuity?.hardStopAtPct ?? CONTEXT_CONTINUITY_DEFAULTS.hardStopAtPct
+        if (pctBefore < floor) return
+        appendLine(
+          rt,
+          `[context] context at ${pctBefore}% — compacting automatically (checkpoint first, queued prompts wait)`,
+          "stdout",
+        )
+        const cmd = (rt.desc.harness ?? rt.desc.adapterSlug ?? "").includes("hermes") ? "/compress" : "/compact"
+        try {
+          await runAgentTurn(rt, `${cmd} ${CONTEXT_RESCUE_FOCUS}`, { promptSource: CONTEXT_RESCUE_SOURCE })
+        } catch (err) {
+          appendLine(
+            rt,
+            `[context] auto-compaction failed: ${err instanceof Error ? err.message : String(err)}`,
+            "stderr",
+          )
+        }
+        if (!isSessionAlive(rt)) return
+        const deadline = Date.now() + (opts?.contextRescueSettleMs ?? 30_000)
+        let pctAfter = contextPctNow(rt)
+        while ((pctAfter === null || pctAfter >= floor) && Date.now() < deadline && isSessionAlive(rt)) {
+          await sleepMs(500)
+          pctAfter = contextPctNow(rt)
+        }
+        if (!isSessionAlive(rt)) return
+        if (pctAfter !== null && pctAfter < floor) {
+          delete rt.desc.contextContinuityHardStopped
+          delete rt.desc.contextContinuityAckedAtPct
+          schedulePersist()
+          announceContextRescue(rt, "compacted", pctBefore, pctAfter)
+          return
+        }
+        if (resolveAgentAdapter) {
+          // The rescue owns the final notice, so it also owns the one close.
+          await performContextContinueFresh(rt, { deferTranscriptClose: true })
+          if (!isSessionAlive(rt)) {
+            announceContextRescue(rt, "continued", pctBefore, pctAfter)
+            return
+          }
+        }
+        await performContextHardStop(rt, pctAfter ?? pctBefore, { deferTranscriptClose: true })
+        announceContextRescue(rt, "hard-stopped", pctBefore, pctAfter)
+      } finally {
+        rt.contextRescue = undefined
+        if (isSessionAlive(rt)) dispatchQueuedPrompt(rt)
+      }
+    }
+    rt.contextRescue = run()
+    return rt.contextRescue
+  }
+
+  async function performContextHardStop(
+    rt: SessionRuntime,
+    pct: number,
+    opts?: { deferTranscriptClose?: boolean },
+  ): Promise<void> {
+    // The stop itself is not optional (a prompt into a full window is
+    // truncated or rejected), but the work done so far must survive it:
+    // checkpoint first, while the transcript is still open. A failure here
+    // is reported, never silent — the operator then knows to recover from
+    // `events.jsonl` by hand.
+    try {
+      await checkpointBeforeContextLoss(rt, "hard stop", false)
+    } catch (err) {
+      appendLine(
+        rt,
+        `[context-hard-stop] WARNING: stopping WITHOUT a checkpoint — it could not be written (${err instanceof Error ? err.message : String(err)}). The transcript at ${sessionEventsPath(rt.desc.id, transcriptBaseDir)} is the only record.`,
+        "stderr",
+      )
+    }
+    if (rt.desc.status !== "running" && rt.desc.status !== "starting") return
+    appendLine(
+      rt,
+      `[context-hard-stop] context at ${pct}% — no new prompts will be admitted. Use continue fresh.`,
+      "stderr",
+    )
+    rt.desc.contextContinuityHardStopped = true
+    rt.desc.status = "killed"
+    rt.desc.endedAt = new Date().toISOString()
+    rt.desc.endedReason = "context-hard-stop"
+    void rt.agentSession?.close().catch(() => undefined)
+    // The rescue defers this close so its final notice lands on the same
+    // stream; `announceContextRescue` then closes it exactly once.
+    if (!opts?.deferTranscriptClose) trackWrite(transcriptWriter.close(rt.desc.id))
+    tracedSessions.delete(rt.desc.id)
+    schedulePersist()
+    emitExited(rt)
+  }
+
+  async function performContextContinueFresh(
+    rt: SessionRuntime,
+    opts?: { deferTranscriptClose?: boolean },
+  ): Promise<void> {
+    if (!resolveAgentAdapter) {
+      appendLine(
+        rt,
+        "[context] continue-fresh requested but no adapter resolver is configured; hard-stopping instead",
+        "stderr",
+      )
+      await performContextHardStop(
+        rt,
+        computeContextPct(rt.desc.contextSize, rt.desc.contextUsed) ?? 100,
+        { deferTranscriptClose: opts?.deferTranscriptClose },
+      )
+      return
+    }
+    try {
+      const result = await continueAgentSessionFresh(
+        { registry, resolveAgentAdapter },
+        // A session with no policy is continued under the defaults, like its checkpoint.
+        withContextPolicy(rt.desc).source,
+        // The session is at its context limit: don't spend another turn on
+        // a handoff question, extract from the transcript instead.
+        { askSource: false, baseDir: transcriptBaseDir },
+      )
+      appendLine(
+        rt,
+        `[context] continued fresh to ${result.descriptor.id} (checkpoint ${result.checkpoint.checkpointId})`,
+        "stdout",
+      )
+      // Gracefully end the original session now that the handoff is done.
+      rt.desc.status = "killed"
+      rt.desc.endedAt = new Date().toISOString()
+      rt.desc.contextContinuityHardStopped = true
+      void rt.agentSession?.close().catch(() => undefined)
+      tracedSessions.delete(rt.desc.id)
+      schedulePersist()
+      emitExited(rt)
+      retireRow(rt, "continued", result.descriptor.id)
+      // The rescue path defers and lets `announceContextRescue` write its
+      // notice before closing. The standalone callers (turn-boundary action,
+      // structured-question answer) have no rescue notice, so they close here.
+      if (!opts?.deferTranscriptClose) trackWrite(transcriptWriter.close(rt.desc.id))
+    } catch (err) {
+      appendLine(
+        rt,
+        `[context] continue-fresh failed: ${err instanceof Error ? err.message : String(err)}`,
+        "stderr",
+      )
+      // A chain of rapid continuations is a loop, not a long task: stop THIS
+      // link (hard stop, no further successor) and tell the parent, instead
+      // of letting every hop replay the handoff.
+      if (err instanceof ContinueFreshSpawnError && err.code === "continuation_cap") {
+        const pct = computeContextPct(rt.desc.contextSize, rt.desc.contextUsed) ?? 100
+        await performContextHardStop(rt, pct, { deferTranscriptClose: opts?.deferTranscriptClose })
+        await notifyContinuationCap(rt, err)
+      }
+    }
+  }
+
+  /** Signal the parent that a continuation chain was cut (typed `blocker`
+   *  message, delivered after its current turn — never an interrupt). */
+  async function notifyContinuationCap(rt: SessionRuntime, err: ContinueFreshSpawnError): Promise<void> {
+    const parentId = rt.desc.parentSessionId
+    if (!parentId || parentId === rt.desc.id || !sessions.has(parentId)) return
+    const name = rt.desc.label ? `${rt.desc.label} (session ${rt.desc.id})` : `session ${rt.desc.id}`
+    try {
+      await registry.sendMessage(
+        createSessionMessage({
+          to: parentId,
+          from: { relation: "system" },
+          kind: "blocker",
+          urgency: "next-turn",
+          text:
+            `[continuation-loop] ${name} was stopped: its context filled again right after each of the last ` +
+            `${(err.details?.rapidChain as number | undefined) ?? "several"} fresh continuations (cap ` +
+            `${(err.details?.cap as number | undefined) ?? "n/a"}). It was NOT continued again, so the original ` +
+            `task is not being replayed. Check its context size (eager MCP tools on a small-context harness?) ` +
+            `before restarting it.`,
+          data: { kind: "continuation-cap", sessionId: rt.desc.id, ...(err.details ?? {}) },
+        }),
+      )
+    } catch {
+      // Best-effort: the parent may have exited; the session row still shows the hard stop.
+    }
+  }
+
+  /**
+   * Ask the harness to compact the session's context, the same way the
+   * `session_compact` verb does (a `/compact` prompt; hermes gets
+   * `/compress`), and report the state of the session as it was BEFORE
+   * the compaction went out.
+   *
+   * The snapshot is taken FIRST, on purpose: the compaction is a turn of
+   * its own, and a turn overwrites the turn-end markers
+   * (`lastTurnReason` / `lastTurnErroredAt`) and clears `awaitingInput`.
+   * Read after it, every session would look like a clean, completed turn
+   * and nothing would ever be resumed.
+   *
+   * The compaction itself carries the full transcript path and a reminder
+   * that `transcript_search` / `transcript_read` exist, so the session can
+   * recover whatever the summary dropped. A harness whose compact command
+   * takes an argument gets that instruction on the command itself
+   * (claude-code: `/compact <instructions>`); every other harness gets the
+   * same one-line reminder as a pending note that rides along with the
+   * NEXT prompt the session receives, never as a turn of its own.
+   */
+  function requestAutoCompact(rt: SessionRuntime): Promise<AutoCompactOutcome> {
+    // Another owner (the floor rescue, a turn-boundary continue-fresh) is
+    // already acting on the context: skip, no queued retry.
+    if (holdsPrompts(rt)) {
+      return Promise.reject(new Error("another context compaction is in progress"))
+    }
+    // The snapshot is taken FIRST, on purpose: the compaction is a turn of
+    // its own, and a turn overwrites the turn-end markers
+    // (`lastTurnReason` / `lastTurnErroredAt`) and clears `awaitingInput`.
+    // Read after it, every session would look like a clean, completed turn
+    // and nothing would ever be resumed.
+    const snapshot = autoCompactSnapshot(rt)
+    rt.contextDecisionGeneration = (rt.contextDecisionGeneration ?? 0) + 1
+    // The lock is taken in the same synchronous run as the controller's idle
+    // check, and held until the compaction turn has ended: a prompt arriving
+    // meanwhile waits in the queue until the lock is released.
+    const run = async (): Promise<AutoCompactOutcome> => {
+      let outcome: AutoCompactOutcome | undefined
+      try {
+        outcome = await sendAutoCompactPrompt(rt, snapshot)
+        return outcome
+      } finally {
+        rt.contextRescue = undefined
+        // Reconcile after releasing the lock, unless the controller is about
+        // to resume work. A failed compaction can still leave a valid question.
+        if (isSessionAlive(rt) && !rt.busy && (!outcome || !hasWorkInProgress(outcome.snapshot))) {
+          void evaluateContextContinuity(rt, {
+            skipAutoCompact: true,
+            askOnly: !outcome,
+          }).catch(() => undefined)
+        }
+        if (isSessionAlive(rt)) dispatchQueuedPrompt(rt)
+      }
+    }
+    const outcome = run()
+    rt.contextRescue = outcome.then(
+      () => undefined,
+      () => undefined,
+    )
+    return outcome
+  }
+
+  async function sendAutoCompactPrompt(
+    rt: SessionRuntime,
+    snapshot: WorkInProgressSnapshot,
+  ): Promise<AutoCompactOutcome> {
+    const harness = rt.desc.harness ?? rt.desc.adapterSlug ?? ""
+    const cmd = compactCommandFor(rt)
+    // Harness support for a compact ARGUMENT (the instructions that tell
+    // the summary where the full transcript is):
+    //   - claude-code: its CLI accepts `/compact <instructions>`, and the
+    //     adapter advertises the command with an input hint ("optional
+    //     context about what to preserve").
+    //   - codex / opencode / hermes: the adapter dispatches the command by
+    //     NAME (opencode routes `/compact` to `session.summarize`, hermes
+    //     matches `_handle_slash_command`), so trailing text is not a
+    //     compaction instruction there.
+    const takesInstructions = compactCommandTakesInstructions(harness)
+    const prompt = takesInstructions
+      ? `${cmd} ${buildAutoCompactCompactInstructions({ transcriptPath: autoCompactTranscriptPath(rt) })}`
+      : cmd
+    // The runtime's own compaction prompt: not attributed to a session
+    // (`agent:<id>`), so a policy that reserves compaction for the operator
+    // (`compactRequiresOperator`) still refuses session-initiated
+    // compactions while the runtime may rescue a session on its own.
+    // The turn gate writes the checkpoint and refuses compaction on failure.
+    await registry.sendPrompt(rt.desc.id, prompt, { source: "runtime:auto-compact" })
+    // The checkpoint's goal section falls back to the session TITLE when the
+    // transcript carries no goal, and a title is not a mission: it is not
+    // repeated as one. The goal is optional TEXT in the resume prompt; it
+    // never decides whether that prompt is sent.
+    // (Cast: the narrowing from the reset above does not see the gate's write.)
+    const checkpoint = rt.lastCompactionCheckpoint as ContextCheckpoint | undefined
+    rt.lastCompactionCheckpoint = undefined
+    let goal: string | undefined
+    const checkpointGoal = checkpoint?.sections.goal?.trim()
+    const title = rt.desc.title?.trim()
+    if (checkpointGoal && checkpointGoal !== title) goal = checkpointGoal
+    // The pointer to the full transcript must reach the session after EVERY
+    // autocompaction, also when no resume prompt is sent (the idle case):
+    // arm it for the next prompt the session receives. It never starts a
+    // turn of its own.
+    // A harness that took the pointer on the compact command itself
+    // already has it: arming it again would deliver the same line twice.
+    if (!takesInstructions) {
+      rt.pendingAutoCompactNote = buildAutoCompactTranscriptNote(autoCompactTranscriptPath(rt))
+    }
+    return { ...(goal !== undefined ? { goal } : {}), snapshot }
+  }
+
+  /** The absolute path of the session's full transcript. */
+  function autoCompactTranscriptPath(rt: SessionRuntime): string {
+    return rt.desc.eventsPath ?? sessionEventsPath(rt.desc.id, transcriptBaseDir)
+  }
+
+  /**
+   * The runtime state of an idle session, read at the moment the
+   * autocompact fires: what was going on when the session was compacted.
+   *
+   * A session parked on an unanswered question (`awaitingInput`) is
+   * deliberately not read here: the resume prompt would clear the parked
+   * question and tell the agent to carry on without its answer. Likewise a
+   * `cancelled` turn end (a user stop) does not count as work in progress.
+   * A session that merely finished its work carries none of these flags,
+   * and gets no resume prompt.
+   */
+  function autoCompactSnapshot(rt: SessionRuntime): WorkInProgressSnapshot {
+    return {
+      backgroundTaskOutstanding:
+        (rt.desc.pendingBgTasks ?? 0) > 0 || (rt.desc.backgroundTasks?.length ?? 0) > 0,
+      pendingToolCall:
+        rt.desc.awaitingPermission === true || (rt.activeToolCalls?.size ?? 0) > 0,
+      lastTurnOutcome: deriveLastTurnOutcome({
+        reason: rt.desc.lastTurnReason,
+        errored: rt.desc.lastTurnErroredAt !== undefined,
+        interrupted: rt.desc.killedMidTurn === true,
+      }),
+    }
+  }
+
+  /**
+   * Autocompact: the ABSOLUTE token threshold path.
+   *
+   * The percent ladder (`warnAtPct` / `compactAtPct` / …) cannot see a
+   * session whose window is huge: 558k tokens in a 1M window is "55%",
+   * the warn band, so nothing ever compacts and every call re-reads the
+   * whole context. An absolute count does not care how big the window is.
+   *
+   * Fires only on an idle session (turn ended, no background task), at
+   * most once per compaction, and injects a short resume prompt only when
+   * the session really had WORK IN PROGRESS when it was compacted (see
+   * `hasWorkInProgress`). An idle session that was simply done gets its
+   * context freed and nothing else.
+   */
+  async function maybeAutoCompact(rt: SessionRuntime): Promise<void> {
+    if (rt.desc.kind !== "agent-cli") return
+    if (rt.desc.status !== "running" && rt.desc.status !== "starting") return
+    // A harness that does not advertise compact support would be sent
+    // `/compact` again on every growth re-arm — a repeated-prompt loop. Stay
+    // silent instead. Autocompact compacts by prompt, so the advertised
+    // slash command is what counts; a `compact` mode is still accepted.
+    if (!harnessAdvertisesCompactCommand(rt) && !adapterSupportsCompact(rt.agentSession)) return
+    const controller = (rt.autoCompact ??= createAutoCompactController({
+      readTokens: () => rt.desc.contextUsed,
+      readThreshold: () =>
+        resolveAutoCompactTokens(
+          rt.desc.contextContinuity?.autoCompactAtTokens,
+          rt.desc.contextSize,
+          (rt.desc.contextContinuity ?? CONTEXT_CONTINUITY_DEFAULTS).warnAtPct,
+        ),
+      isIdle: () => rt.busy !== true,
+      hasBackgroundTask: () =>
+        (rt.desc.pendingBgTasks ?? 0) > 0 || (rt.desc.backgroundTasks?.length ?? 0) > 0,
+      isCompacting: () => holdsPrompts(rt),
+      requestCompact: () => requestAutoCompact(rt),
+      requestResume: async prompt => {
+        // The resume prompt cites the transcript path and the lookup tools
+        // itself, so the pending note armed for the next prompt would
+        // repeat it: drop it.
+        rt.pendingAutoCompactNote = undefined
+        await registry.sendPrompt(rt.desc.id, prompt, { source: "runtime:auto-compact-resume" })
+      },
+      transcriptPath: () => autoCompactTranscriptPath(rt),
+      log: line => {
+        appendLine(rt, line, "stdout")
+        transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: line })
+      },
+    }))
+    await controller.maybeTrigger()
+  }
+
+  /**
+   * Schedule the autocompact check for the next tick: the check runs a
+   * compaction TURN, so it must not be re-entered from inside the turn
+   * that just ended.
+   */
+  function scheduleAutoCompact(rt: SessionRuntime): void {
+    if (rt.autoCompactScheduled) return
+    rt.autoCompactScheduled = true
+    setTimeout(() => {
+      rt.autoCompactScheduled = false
+      void maybeAutoCompact(rt).catch(() => undefined)
+    }, 0)
+  }
+
+  async function evaluateContextContinuity(
+    rt: SessionRuntime,
+    evalOpts?: { skipAutoCompact?: boolean; askOnly?: boolean; generation?: number },
+  ): Promise<void> {
+    if (rt.desc.kind !== "agent-cli" || (evalOpts?.generation !== undefined &&
+      evalOpts.generation !== rt.contextDecisionGeneration)) return
+    // Autocompact is ABSOLUTE and window-independent: it must be evaluated
+    // even when the window size is unknown (the percent ladder cannot act
+    // without one, and that is exactly the 1M-context case).
+    if (!evalOpts?.skipAutoCompact) scheduleAutoCompact(rt)
+    const policy = rt.desc.contextContinuity
+    const pct = contextPctNow(rt)
+    if (clearStaleContextQuestion(rt.desc, pct, "turn-boundary")) schedulePersist()
+    if (pct === null || !Number.isFinite(pct)) return
+    if (!policy) {
+      // No policy, no percent ladder (no warning, no question, no
+      // continue-fresh below the floor), but the default floor still holds.
+      if (!evalOpts?.askOnly && pct >= CONTEXT_CONTINUITY_DEFAULTS.hardStopAtPct) rescueAtFloor(rt, pct)
+      return
+    }
+
+    const nextAction = contextContinuityNextAction(
+      contextContinuityStateForPct(pct, policy),
+      policy.mode,
+    )
+
+    if (evalOpts?.askOnly && nextAction !== "ask") return
+
+    switch (nextAction) {
+      case "none":
+        return
+      case "warn": {
+        const status = computeContextContinuityStatus(
+          rt.desc.id,
+          policy,
+          rt.desc.contextSize,
+          rt.desc.contextUsed,
+        )
+        appendLine(rt, `[context] ${status.summary}`, "stderr")
+        return
+      }
+      case "ask": {
+        const question = rt.desc.awaitingQuestion
+        if (rt.busy || rt.contextRescue || hasOtherContextInteraction(rt.desc) || !shouldAskContextQuestion(rt.desc, pct)) return
+        const generation = rt.contextDecisionGeneration
+        const handoffHarnesses = await listHandoffHarnesses(
+          rt.desc.harness ?? rt.desc.adapterSlug ?? "claude-code",
+          opts?.listHarnessCapabilities,
+        )
+        if (
+          !isSessionAlive(rt) || rt.busy || rt.contextRescue ||
+          rt.contextDecisionGeneration !== generation ||
+          rt.desc.awaitingQuestion !== question || hasOtherContextInteraction(rt.desc)
+        ) return
+        const currentPct = contextPctNow(rt)
+        if (currentPct === null || !Number.isFinite(currentPct) || !shouldAskContextQuestion(rt.desc, currentPct)) return
+        rt.desc.awaitingInput = true
+        rt.desc.awaitingQuestion = {
+          source: "structured",
+          text: `Context is at ${currentPct}%. Continue fresh to avoid losing continuity?`,
+          options: [
+            "continue-fresh",
+            ...handoffHarnesses.map(h => `${HANDOFF_OPTION_PREFIX}${h}`),
+            "keep-going",
+          ],
+          // The question IS the recommendation — "Continue fresh" is the
+          // daemon's own sentence — so surface it for one-click answers.
+          recommended: "continue-fresh",
+          kind: "context",
+        }
+        appendLine(
+          rt,
+          `[context] context at ${currentPct}% — waiting for user decision (continue fresh or keep going)`,
+          "stdout",
+        )
+        schedulePersist()
+        return
+      }
+      case "compact":
+        // Percent-band compaction is not performed: the absolute auto-compact controller owns compaction.
+        return
+      case "continue-fresh": {
+        // The same lock as auto-compact and the floor rescue: skip when
+        // another owner already acts on the context. Taken here, not inside
+        // `performContextContinueFresh`, which the rescue calls while it
+        // already holds the lock.
+        if (rt.contextRescue) return
+        const run = async (): Promise<void> => {
+          try {
+            await performContextContinueFresh(rt)
+          } finally {
+            rt.contextRescue = undefined
+            if (isSessionAlive(rt)) dispatchQueuedPrompt(rt)
+          }
+        }
+        const fresh = run()
+        rt.contextRescue = fresh
+        await fresh
+        return
+      }
+      case "hard-stop":
+        rescueAtFloor(rt, pct)
+        return
+    }
+  }
+
+  /** The turn-boundary floor, with or without a policy. */
+  function rescueAtFloor(rt: SessionRuntime, pct: number): void {
+    // The latest frame's `used` contradicted the window (see
+    // `contextUsedInconsistent`), so `pct` is a stale reading: ending a
+    // session on it is irreversible, a warning is not.
+    if (rt.contextUsedInconsistent) {
+      appendLine(
+        rt,
+        `[context] hard-stop skipped at ${pct}%: the adapter's last usage frame reported more tokens than the window holds, so the reading is unreliable`,
+        "stderr",
+      )
+      return
+    }
+    // Not awaited: the rescue waits for this very turn to settle.
+    void performContextRescue(rt, pct)
+  }
+
+  // ── Inbox + waiters (AIP-46 §Session messages) ────────────────────────
+  interface InboxWaiter {
+    filter: MessageFilter
+    ack: boolean
+    resolve: (messages: SessionMessage[]) => void
+  }
+  const inboxWaiters = new Map<string, InboxWaiter[]>()
+  /** Ids already surfaced in an fyi digest (per daemon lifetime — a restart
+   *  re-surfaces them once, which is harmless). */
+  const digestedFyi = new Set<string>()
+
+  // ── AIP-42 hot role refresh: opt-in file watch ────────────────────────
+  // In-memory only (never persisted) — a daemon restart simply drops it,
+  // same as every other live-process-only watcher. Stopped explicitly via
+  // `setAgentRoleWatch(id, false)` or implicitly when the session retires
+  // (`retireRow`, below).
+  interface AgentRoleWatchState {
+    watcher: FSWatcher
+    debounce: ReturnType<typeof setTimeout> | null
+  }
+  const agentRoleWatchers = new Map<string, AgentRoleWatchState>()
+  const AGENT_ROLE_WATCH_DEBOUNCE_MS = 400
+  const stopAgentRoleWatch = (id: string): boolean => {
+    const state = agentRoleWatchers.get(id)
+    if (!state) return false
+    if (state.debounce) clearTimeout(state.debounce)
+    state.watcher.close()
+    agentRoleWatchers.delete(id)
+    return true
+  }
+
+  const setInbox = (rt: SessionRuntime, next: SessionMessage[]): void => {
+    rt.desc.inbox = next
+    schedulePersist()
+  }
+  /** Add `msg` to the inbox, evicting per policy. Returns `false` when the
+   *  message was REFUSED (inbox entirely blocker/question and `msg` is noise)
+   *  — the caller must not ack it as delivered. */
+  const addToInbox = (rt: SessionRuntime, msg: SessionMessage): boolean => {
+    let next = [...(rt.desc.inbox ?? []).filter(m => m.id !== msg.id), msg]
+    const dropped: SessionMessage[] = []
+    const incomingProtected = isProtectedMessage(msg)
+    let accepted = true
+    while (next.length > INBOX_CAP) {
+      // Evict noise first: an explicit fyi or a notice. Never a blocker or
+      // a question while it is still un-consumed.
+      const noiseIndex = next.findIndex(isNoiseMessage)
+      if (noiseIndex >= 0) {
+        const [removed] = next.splice(noiseIndex, 1)
+        if (removed?.id === msg.id) {
+          // The incoming message IS the only noise: the inbox is full of
+          // protected entries, so the new noise is the one to refuse. This
+          // must report a refusal — silently dropping it here is exactly the
+          // false "delivered: inbox" ack this PR removes.
+          accepted = false
+          appendLine(rt, `[inbox] refused ${msg.id} (inbox full of blocker/question, cap ${INBOX_CAP})`, "stderr")
+        } else if (removed) {
+          dropped.push(removed)
+        }
+        continue
+      }
+      // No noise left: a report/done is next, but protected kinds stay.
+      const evictableIndex = next.findIndex(m => !isProtectedMessage(m))
+      if (evictableIndex >= 0) {
+        dropped.push(...next.splice(evictableIndex, 1))
+        continue
+      }
+      if (!incomingProtected) {
+        // The inbox is entirely blocker/question. Refuse the new noisy entry
+        // instead of throwing away an important message.
+        next = next.filter(m => m.id !== msg.id)
+        accepted = false
+        appendLine(rt, `[inbox] refused ${msg.id} (inbox full of blocker/question, cap ${INBOX_CAP})`, "stderr")
+        break
+      }
+      // The incoming message is protected too: keep everything rather than
+      // dropping a blocker/question. The cap is a soft bound up to the hard
+      // ceiling below.
+      if (next.length > INBOX_HARD_CAP) {
+        // Hard ceiling: a blocker storm must not grow the persisted inbox
+        // without bound — evict the oldest protected entry. Log distinctly
+        // from the soft-cap/noise evictions above: this one drops a blocker.
+        const [evicted] = next.splice(0, 1)
+        appendLine(
+          rt,
+          `[inbox] dropped ${evicted?.id ?? "?"} (hard cap ${INBOX_HARD_CAP}, all blocker/question)`,
+          "stderr",
+        )
+        continue
+      }
+      appendLine(
+        rt,
+        `[inbox] soft cap exceeded (${next.length}/${INBOX_CAP}, all blocker/question; hard cap ${INBOX_HARD_CAP})`,
+        "stderr",
+      )
+      break
+    }
+    for (const d of dropped) {
+      appendLine(rt, `[inbox] dropped ${d.id} (inbox full, cap ${INBOX_CAP})`, "stderr")
+    }
+    setInbox(rt, next)
+    return accepted
+  }
+  const rememberReceived = (rt: SessionRuntime, msgs: readonly SessionMessage[]): void => {
+    if (!msgs.length) return
+    const ids = new Set(msgs.map(m => m.id))
+    const next = [...(rt.recentlyReceived ?? []).filter(m => !ids.has(m.id)), ...msgs]
+    rt.recentlyReceived = next.length > INBOX_CAP ? next.slice(-INBOX_CAP) : next
+  }
+  const removeFromInbox = (rt: SessionRuntime, ids: ReadonlySet<string>): void => {
+    if (!rt.desc.inbox?.some(m => ids.has(m.id))) return
+    rememberReceived(rt, rt.desc.inbox.filter(m => ids.has(m.id)))
+    setInbox(rt, rt.desc.inbox.filter(m => !ids.has(m.id)))
+  }
+  const dropQueuedEnvelopes = (rt: SessionRuntime, ids: ReadonlySet<string>): void => {
+    const queue = rt.desc.promptQueue
+    if (!queue?.some(p => p.envelope && ids.has(p.envelope.id))) return
+    rt.desc.promptQueue = queue.filter(p => !(p.envelope && ids.has(p.envelope.id)))
+    schedulePersist()
+  }
+  /** Consume matched messages for a waiter: stamp `via:"wait"` (recording a
+   *  `session-message` for any not already surfaced into a turn), pull them
+   *  out of the prompt queue, and ack them off the inbox when asked. */
+  const consumeForWait = (
+    rt: SessionRuntime,
+    msgs: readonly SessionMessage[],
+    ack: boolean,
+  ): SessionMessage[] => {
+    const at = new Date().toISOString()
+    const ids = new Set(msgs.map(m => m.id))
+    const out = msgs.map(m => {
+      if (m.delivered && m.delivered.via !== "inbox") return m
+      const stamped: SessionMessage = { ...m, delivered: { via: "wait", at } }
+      transcriptWriter.recordSessionMessage?.(rt.desc.id, stamped)
+      emitSessionMessage(stamped)
+      return stamped
+    })
+    dropQueuedEnvelopes(rt, ids)
+    if (ack) {
+      removeFromInbox(rt, ids)
+    } else {
+      const byId = new Map(out.map(m => [m.id, m]))
+      setInbox(rt, (rt.desc.inbox ?? []).map(m => byId.get(m.id) ?? m))
+    }
+    return out
+  }
+  /** Try to steer `msg` into `rt`'s running turn. True only when it was
+   *  injected (then it's consumed: recorded as `session-message` via
+   *  `steer`, never queued, never in the inbox). False — nothing sent, or
+   *  the agent said no turn is running — means "deliver as next-turn". */
+  const trySteer = async (rt: SessionRuntime, msg: SessionMessage): Promise<boolean> => {
+    const agent = rt.agentSession
+    // Host-turn gate: only while OUR prompt is in flight, never during an
+    // agent-autonomous cycle (#1410/#1412 — a steer there folds into a
+    // result the daemon never sees), and only for an agent that steers.
+    if (!agent?.steer || agent.steeringSupported !== true) return false
+    if (!rt.busy || rt.autonomousTurn || holdsPrompts(rt)) return false
+    const now = Date.now()
+    if (rt.lastSteerAt !== undefined && now - rt.lastSteerAt < STEER_MIN_INTERVAL_MS) return false
+    const at = new Date().toISOString()
+    const stamped: SessionMessage = {
+      ...msg,
+      delivered: { via: "steer", at, turnSeq: (rt.desc.turnsCompleted ?? 0) + 1 },
+    }
+    let content = renderSessionMessages([stamped])
+    const teach = !rt.desc.messagePreambleSent
+    if (teach) content = `${MESSAGE_PREAMBLE}\n\n${content}`
+    rt.lastSteerAt = now
+    const outcome = await agent.steer(content)
+    if (outcome !== "steered") {
+      rt.lastSteerAt = undefined
+      return false
+    }
+    if (teach) {
+      rt.desc.messagePreambleSent = true
+      schedulePersist()
+    }
+    recordSent(stamped)
+    transcriptWriter.recordSessionMessage?.(rt.desc.id, stamped)
+    rememberReceived(rt, [stamped])
+    emitSessionMessage(stamped)
+    appendLine(rt, `[message] ${stamped.id} from ${stamped.from.relation} steered into the running turn`, "stdout")
+    return true
+  }
+
+  const canSteerPrompt = (rt: SessionRuntime): boolean => {
+    const agent = rt.agentSession
+    return !!agent?.steer && agent.steeringSupported === true && rt.busy && !rt.autonomousTurn && !holdsPrompts(rt)
+  }
+
+  /** Inject one queued prompt into the running turn (ACP steering). Records it
+   *  as a user prompt in the transcript, like a turn it would have become. */
+  const steerQueuedPrompt = async (rt: SessionRuntime, item: QueuedPrompt): Promise<boolean> => {
+    const agent = rt.agentSession
+    if (!agent?.steer) return false
+    let outcome: "steered" | "promptRequired" | "unsupported"
+    try {
+      const content = typeof item.message === "string" ? escapeHumanPrompt(item.message) : item.message
+      outcome = await agent.steer(content)
+    } catch {
+      return false
+    }
+    if (outcome !== "steered") return false
+    const at = new Date().toISOString()
+    transcriptWriter.recordPrompt(
+      rt.desc.id,
+      item.message,
+      item.source ? { source: item.source } : undefined,
+    )
+    rt.lastUserPrompt = { ts: at, text: promptTextForIndex(item.message, undefined) }
+    appendLine(rt, `[prompt] ${item.id} from ${promptOriginLabel(item)} steered into the running turn`, "stdout")
+    const seen = (rt.steeredPromptAt ??= new Map())
+    seen.set(item.id, at)
+    // The prompt now rides the running turn: its ticket ends with it.
+    ;(rt.steeredTickets ??= new Set()).add(item.id)
+    emitTicket({ type: "steered", sessionId: rt.desc.id, promptId: item.id })
+    if (seen.size > 100) seen.delete(seen.keys().next().value as string)
+    return true
+  }
+
+  /** Steer every `steer`-flagged queued prompt into the running turn, in queue
+   *  (FIFO) order, as soon as the agent can take it. Non-steer items are
+   *  skipped (they keep waiting for turn end); a refused steer stops the run so
+   *  later items never overtake an earlier one. Serialized per session. */
+  const flushSteerableQueue = (rt: SessionRuntime): Promise<void> => {
+    const run = async (): Promise<void> => {
+      try {
+        while (canSteerPrompt(rt)) {
+          const head = rt.desc.promptQueue?.find(p => p.steer && !p.envelope)
+          if (!head) break
+          rt.steerInFlight = head.id
+          let ok = false
+          try {
+            ok = await steerQueuedPrompt(rt, head)
+          } finally {
+            rt.steerInFlight = undefined
+          }
+          if (!ok) break
+          rt.desc.promptQueue = (rt.desc.promptQueue ?? []).filter(p => p.id !== head.id)
+          schedulePersist()
+        }
+      } finally {
+        // The turn may have ended while a steer RPC was in flight and
+        // `dispatchQueuedPrompt` held off — drain now.
+        if (!rt.busy) dispatchQueuedPrompt(rt)
+      }
+    }
+    rt.steerChain = (rt.steerChain ?? Promise.resolve()).then(run, run)
+    return rt.steerChain
+  }
+
+  /** One pass over every session's prompt queue: force-deliver items past
+   *  their `deliverWithin` deadline, and tell the sender once about items that
+   *  have waited past the staleness threshold. */
+  const sweepPendingPrompts = async (
+    sweepOpts?: { now?: number; staleMs?: number },
+  ): Promise<PendingPromptSweepSummary> => {
+    const now = sweepOpts?.now ?? Date.now()
+    if (sweepOpts?.staleMs !== undefined && sweepOpts.staleMs > 0) {
+      pendingPromptStaleMs = sweepOpts.staleMs
+    }
+    const summary: PendingPromptSweepSummary = { stale: 0, forced: 0, ids: [] }
+    for (const rt of Array.from(sessions.values())) {
+      if (prioritizeStaleInstructions(rt.desc, now, pendingPromptStaleMs)) schedulePersist()
+      // Retry an opted-in injection once per sweep if the adapter initially
+      // refused it. Never upgrade an opt-out to a steer or cancel a turn.
+      if (canSteerPrompt(rt) && rt.desc.promptQueue?.some(p =>
+        p.steer && !p.deliverBy && isControllerPrompt(rt.desc, p) && now - Date.parse(p.queuedAt) >= pendingPromptStaleMs
+      )) {
+        await flushSteerableQueue(rt)
+      }
+      for (const item of [...(rt.desc.promptQueue ?? [])]) {
+        if (!rt.desc.promptQueue?.some(p => p.id === item.id)) continue
+        if (!holdsPrompts(rt) && item.deliverBy && Date.parse(item.deliverBy) <= now) {
+          const via = item.deliverVia ?? "auto"
+          if (via !== "interrupt" && canSteerPrompt(rt) && !isCompactPrompt(item.message)) {
+            rt.desc.promptQueue = rt.desc.promptQueue.map(p => (p.id === item.id ? { ...p, steer: true } : p))
+            await flushSteerableQueue(rt)
+          }
+          if (rt.desc.promptQueue?.some(p => p.id === item.id) && via !== "steer") {
+            try {
+              await registry.deliverQueuedPrompt(rt.desc.id, item.id)
+            } catch (err) {
+              appendLine(rt, `[error] deliverWithin: ${err instanceof Error ? err.message : String(err)}`, "stderr")
+            }
+          }
+          if (!rt.desc.promptQueue?.some(p => p.id === item.id)) {
+            summary.forced++
+            summary.ids.push(item.id)
+            continue
+          }
+        }
+        const age = now - Date.parse(item.queuedAt)
+        // Typed-message envelopes are skipped: a notice about a notice would loop.
+        if (!item.envelope && !item.staleNotifiedAt && age >= pendingPromptStaleMs) {
+          rt.desc.promptQueue = (rt.desc.promptQueue ?? []).map(p =>
+            p.id === item.id ? { ...p, staleNotifiedAt: new Date(now).toISOString() } : p,
+          )
+          schedulePersist()
+          summary.stale++
+          summary.ids.push(item.id)
+          await notifyStalePrompt(rt, item, age)
+        }
+      }
+    }
+    return summary
+  }
+
+  /** Tell the sender (the `agent:<id>` session that queued it, else the
+   *  target's parent) that a prompt is still undelivered — as a typed `notice`
+   *  into its inbox. A human sender has no inbox; they see `pendingPrompts`. */
+  const notifyStalePrompt = async (rt: SessionRuntime, item: QueuedPrompt, ageMs: number): Promise<void> => {
+    const caller = item.source?.startsWith("agent:") ? item.source.slice("agent:".length) : undefined
+    const recipientId = caller && sessions.has(caller) ? caller : rt.desc.parentSessionId
+    if (!recipientId || recipientId === rt.desc.id || !sessions.has(recipientId)) return
+    const minutes = Math.round(ageMs / 60_000)
+    try {
+      await registry.sendMessage(
+        createSessionMessage({
+          to: recipientId,
+          from: { relation: "system" },
+          kind: "notice",
+          urgency: "steer",
+          text:
+            `Prompt ${item.id} to session ${rt.desc.id} ("${previewPrompt(item.message, 60)}") has been ` +
+            `queued for ${minutes} min and has NOT been delivered: the target is mid-turn. ` +
+            `Re-send with agent_prompt interrupt:true to redirect it now, or deliverWithin to force it.`,
+          data: { kind: "prompt-stale", sessionId: rt.desc.id, queueId: item.id, ageMs },
+        }),
+      )
+    } catch {
+      // Best-effort: the recipient may have exited — pendingPrompts still shows it.
+    }
+  }
+
+  const recordSent = (msg: SessionMessage): void => {
+    if (!msg.from.sessionId) return
+    transcriptWriter.recordSessionMessageSent?.(msg.from.sessionId, {
+      messageId: msg.id,
+      to: msg.to,
+      kind: msg.kind,
+      urgency: msg.urgency,
+      text: msg.text,
+      ...(msg.replyAddress ? { replyAddress: msg.replyAddress } : {}),
+    })
+  }
+
+  /** Emit the bus `session:message` edge for one message — at send (no
+   *  `delivered`) and again at delivery. */
+  const emitSessionMessage = (msg: SessionMessage): void => {
+    sessionEvents?.emit({
+      type: "session:message",
+      sessionId: msg.to,
+      messageId: msg.id,
+      ...(msg.from.sessionId ? { fromSessionId: msg.from.sessionId } : {}),
+      // A message persisted in an inbox before `granted` replaced `peer`
+      // is delivered with its stored value: the bus speaks the new one.
+      relation: normalizeMessageRelation(msg.from.relation) ?? msg.from.relation,
+      kind: msg.kind,
+      urgency: msg.urgency,
+      ...(msg.delivered ? { delivered: msg.delivered } : {}),
+      ts: new Date().toISOString(),
+    })
+  }
+
+  /** Deliver a batch of typed messages as ONE turn: stamp `delivered`,
+   *  render the envelope tags, and run it — recorded as `session-message`
+   *  records, never a `user-prompt`, and never matched as a structured-
+   *  question answer. */
+  const runMessageTurn = async (
+    rt: SessionRuntime,
+    envelopes: readonly SessionMessage[],
+    via: MessageDeliveryVia,
+    promptSource?: string,
+  ): Promise<void> => {
+    const at = new Date().toISOString()
+    const turnSeq = (rt.desc.turnsCompleted ?? 0) + 1
+    const delivered = envelopes.map(m => ({ ...m, delivered: { via, at, turnSeq } }))
+    for (const m of delivered) emitSessionMessage(m)
+    // Surfaced into a turn ⇒ consumed: auto-ack off the durable inbox.
+    removeFromInbox(rt, new Set(delivered.map(m => m.id)))
+    await runAgentTurn(rt, renderSessionMessages(delivered), {
+      ...(promptSource ? { promptSource } : {}),
+      messages: delivered,
+    })
+  }
+
+  // Stamp `lastActivityAt` from a turn's own event stream. The ACP
+  // `onActivity` circuit only fires for adapter PROCESS traffic, so a
+  // SANDBOX proxy session (whose "adapter" runs on a remote box and streams
+  // events to the host) never pulses while its turn runs: `lastActivityAt`
+  // stays at `startedAt`, and both the stall watchdog and the idle reaper
+  // then measure silence from turn start. Observed 2026-10-18: a sandboxed
+  // session 72 tool calls into a busy first turn was flagged
+  // "stalled" and reaped "idle" 19m20s after its box was created.
+  // Feeding the pulse from the turn loop closes that gap for every driver
+  // shape, and `clearStalledFlag` mirrors `pulseActivity` so recovery
+  // disproves a stall claim without waiting for the next sweep tick.
+  // (Redundant-but-harmless for local sessions, which already pulse from
+  // `onActivity`; both stamp the same field.)
+  const pulseTurnActivity = (rt: SessionRuntime): void => {
+    rt.desc.lastActivityAt = new Date().toISOString()
+    clearStalledFlag(rt)
+    schedulePersist()
+  }
+
+  const executeAgentTurn = async (
+    rt: SessionRuntime,
+    message: unknown,
+    // Prompt provenance for the transcript's "user-prompt" record —
+    // `agent:<sessionId>` when another session injected this turn
+    // (agent_prompt from a supervisor, a parent's spawn prompt), absent for
+    // a human operator. Recording-only: never alters turn behavior.
+    // `messages` marks a typed-message turn (`runMessageTurn`): `message`
+    // is then the rendered envelope tags.
+    // `reattach` marks the turn a re-attached sandbox session picks up from
+    // its box after a host restart: the prompt already ran on the box, so
+    // nothing is sent and no `user-prompt` is recorded — the box's own events
+    // are replayed into the host transcript via `resumeTurn()`.
+    turnOpts?: {
+      promptSource?: string
+      system?: string
+      messages?: readonly SessionMessage[]
+      reattach?: boolean
+      /** Prompt ticket this turn serves (`enqueuePrompt`'s `promptId`). */
+      promptId?: string
+    }
+  ): Promise<void> => {
+    if (!rt.agentSession) {
+      throw new Error("runAgentTurn: session has no agentSession")
+    }
+    const reattachTurn = turnOpts?.reattach === true
+    const compactionTurn = isCompactPrompt(message)
+    // A compaction prompt discards context: refuse it where the policy
+    // reserves compaction to the operator, and otherwise checkpoint BEFORE
+    // it reaches the harness. This is the single choke point every prompt
+    // path funnels through (sendPrompt, enqueuePrompt, the queue drain), and
+    // it must run before `busy` is taken — a throw inside the turn would mark
+    // the session errored. No checkpoint, no compaction.
+    if (compactionTurn) {
+      assertCompactionAllowed(rt, message, turnOpts?.promptSource, "runAgentTurn")
+      // A handoff turn is opt-in (`compactHandoffTurn`), and the rescue never
+      // asks: default `/compact` writes the checkpoint from the transcript
+      // alone, with no billed model turn before the harness compacts in place.
+      const compactHandoffTurn = rt.desc.contextContinuity?.compactHandoffTurn ?? false
+      const askSource =
+        compactHandoffTurn && turnOpts?.promptSource !== CONTEXT_RESCUE_SOURCE
+      try {
+        // The rescue runs at the window's edge: no handoff turn into it.
+        const checkpoint = await checkpointBeforeContextLoss(rt, "compaction", askSource)
+        // Only the runtime auto-compaction reads it back: an operator
+        // `/compact` does not pin a checkpoint for the rest of the session.
+        if (isRuntimeAutoCompactSource(turnOpts?.promptSource)) rt.lastCompactionCheckpoint = checkpoint
+      } catch (err) {
+        throw new Error(
+          `runAgentTurn: compaction refused — no checkpoint could be written first (${err instanceof Error ? err.message : String(err)})`,
+        )
+      }
+      // The checkpoint awaited a handoff turn: the session may have moved on.
+      validateAgentTurn(rt.desc.id, "runAgentTurn", { compaction: true })
+    }
+    const messageTurn = turnOpts?.messages !== undefined && turnOpts.messages.length > 0
+    if (messageTurn) {
+      // Teach the envelope invariant once, the first time this session
+      // receives a message — as a `system-prompt` slice, not a user bubble.
+      if (!rt.desc.messagePreambleSent && typeof message === "string") {
+        message = `${MESSAGE_PREAMBLE}\n\n${message}`
+        turnOpts = { ...turnOpts, system: MESSAGE_PREAMBLE }
+        rt.desc.messagePreambleSent = true
+        schedulePersist()
+      }
+    } else if (typeof message === "string") {
+      // A human line opening with the envelope sentinel is escaped, so text
+      // outside an `<agentproto-message>` tag is always the human's.
+      message = escapeHumanPrompt(message)
+    }
+    // `fyi` messages never wake a session; the next turn it runs anyway
+    // opens with a one-line typed digest of them (a `system-prompt` slice,
+    // never glued into the human's text), once per message.
+    if (!rt.compacting && typeof message === "string") {
+      const fresh = (rt.desc.inbox ?? []).filter(m => m.urgency === "fyi" && !digestedFyi.has(m.id))
+      if (fresh.length) {
+        for (const m of fresh) digestedFyi.add(m.id)
+        const digest = renderInboxDigest(fresh)
+        message = `${digest}\n\n${message}`
+        turnOpts = { ...turnOpts, system: turnOpts?.system ? `${digest}\n\n${turnOpts.system}` : digest }
+      }
+    }
+    // This turn was delivered by cutting the previous one — say so first,
+    // as a `system-prompt` slice, so the model doesn't read the cancel as a
+    // human stop and park. String messages only (same rule as the resume
+    // digest below): a raw content block keeps it for the next string turn.
+    if (!compactionTurn && rt.pendingInterruptNotice && typeof message === "string") {
+      const notice = rt.pendingInterruptNotice
+      rt.pendingInterruptNotice = undefined
+      message = `${notice}\n\n${message}`
+      turnOpts = { ...turnOpts, system: turnOpts?.system ? `${notice}\n\n${turnOpts.system}` : notice }
+    }
+    // `if (!title)`, not "on turn 1": every session already running when this
+    // shipped has already had its first prompt, so a turn-1-only check would
+    // leave them unnamed forever. This way they self-heal on their NEXT
+    // prompt — free, gradual adoption, no backfill. Never overwrites: a
+    // conversation is named by what it was first about.
+    //
+    // `message` is the USER's turn text, NOT a role-prefixed composition — so
+    // this derives the title from the actual ask. The one turn where `message`
+    // *is* the composed prompt is a spawn's `initialPrompt` (it carries the
+    // role disposition ahead of the caller's ask); the spawn path forecloses
+    // that by stamping `SpawnAgentInput.title` from `input.prompt` up-front, so
+    // `rt.desc.title` is already set and this line is skipped for that turn.
+    if (!rt.desc.title && !messageTurn && !reattachTurn) rt.desc.title = deriveSessionTitle(message)
+    // Flush a queued best-effort resume-context digest (Fix D — see
+    // `SessionDescriptor.pendingResumeContext`'s doc) onto THIS turn's
+    // outgoing message, exactly once. String messages only — a non-string
+    // turn (a raw ACP ContentBlock) has no text slot to prepend into; the
+    // digest stays queued for the next turn that does. (Child reports and
+    // crash notices are NOT flushed this way any more — they're their own
+    // `promptQueue` turns, see `isChildPromptSource`.)
+    if (!compactionTurn && rt.desc.pendingResumeContext && typeof message === "string") {
+      message = `${rt.desc.pendingResumeContext}\n\n${message}`
+      rt.desc.pendingResumeContext = undefined
+    }
+    // A pending autocompact note (the path of the full transcript plus the
+    // two lookup tools) rides along with the NEXT prompt this session
+    // receives: it is delivered as part of that prompt, never as a turn of
+    // its own (waking an idle session just to tell it where the transcript
+    // is would cost a turn and a model call for nothing).
+    //
+    // Runtime-internal autocompact prompts (the compaction itself, the
+    // resume prompt) do not consume it: the compaction IS the thing the
+    // note is about, and the resume prompt already cites the path.
+    //
+    // A prompt that starts with "/" is left alone: the adapters dispatch a
+    // slash command on the LEADING slash of the first text block, so
+    // gluing the note in front of it would turn the command into prose.
+    // Such a prompt does not consume the note either: it stays armed for
+    // the next ordinary prompt.
+    //
+    // It is flushed AFTER the title is derived, so the note never leaks
+    // into the session's name.
+    const autoCompactNote = rt.pendingAutoCompactNote
+    if (
+      autoCompactNote !== undefined &&
+      !isRuntimeAutoCompactSource(turnOpts?.promptSource) &&
+      typeof message === "string" &&
+      !message.trimStart().startsWith("/")
+    ) {
+      rt.pendingAutoCompactNote = undefined
+      message = `${autoCompactNote}\n\n${message}`
+      turnOpts = {
+        ...turnOpts,
+        system: turnOpts?.system ? `${autoCompactNote}\n\n${turnOpts.system}` : autoCompactNote,
+      }
+    }
+    const generation = rt.contextDecisionGeneration = (rt.contextDecisionGeneration ?? 0) + 1
+    rt.busy = true
+    rt.desc.busy = true             // mirror onto the public descriptor for session_monitor
+    rt.emitter.emit("busy", true)
+    const reservedTicket = firstTurnTickets.get(rt.desc.id)
+    firstTurnTickets.delete(rt.desc.id)
+    const turnTicket =
+      turnOpts?.promptId ?? ((rt.desc.turnsCompleted ?? 0) === 0 ? reservedTicket : undefined)
+    // A reservation this turn does not run under (the turn carries its own ticket) will never start:
+    // drop it, or whoever observes it (an MCP task) waits on it until the session ends.
+    if (reservedTicket !== undefined && reservedTicket !== turnTicket) {
+      emitTicket({ type: "dropped", sessionId: rt.desc.id, promptId: reservedTicket, cause: "superseded" })
+    }
+    if (turnTicket) {
+      rt.activePromptId = turnTicket
+      if (rt.dispatchingTicket === turnTicket) rt.dispatchingTicket = undefined
+      emitTicket({ type: "started", sessionId: rt.desc.id, promptId: turnTicket })
+    }
+    rt.desc.awaitingInput = false  // clear stale awaiting-input flag from prior turn
+    rt.desc.awaitingQuestion = undefined
+    releaseBlockedOn(rt.desc)      // clear stale blocked-on from prior turn
+    clearStalledFlag(rt)           // clear stale stall flag from prior turn
+    rt.activeToolCalls = new Map()
+    rt.toolCallIdsThisTurn = new Set()
+    rt.toolCallsThisTurn = 0
+    rt.turnStartedAtMs = Date.now()
+    rt.compactionTurn = compactionTurn
+    rt.turnHadOutput = false
+    rt.turnAssistantText = undefined
+    noteTurnStart(rt.desc, messageTurn, turnOpts?.promptSource)
+    // Clear a stale parked-with-background-tasks flag from the prior turn —
+    // the session was re-prompted, so it is by definition no longer parked:
+    // this turn will see whatever its background tasks produced. Counter
+    // resets for the new turn either way; the descriptor flag + bus event
+    // only fire when the flag was actually set (mirrors clearStalledFlag's
+    // no-op-when-clean shape).
+    rt.bgTaskStarts = 0
+    rt.bgTaskCountedIds = new Set()
+    // A prompt reaches the agent anyway — it will see any task that settled
+    // meanwhile, so the fallback wake would only repeat the news.
+    takeBackgroundTaskWake(rt)
+    if (rt.desc.pendingBgTasks !== undefined) {
+      delete rt.desc.pendingBgTasks
+      sessionEvents?.emit({
+        type: "session:bg-tasks-cleared",
+        sessionId: rt.desc.id,
+        ...(rt.desc.label ? { label: rt.desc.label } : {}),
+        ts: new Date().toISOString(),
+      })
+    }
+    let turnCompleted = false
+    // Whether the adapter itself emitted a `turn-end` during this turn.
+    // Drives the P5 guarantee: when the event stream ends WITHOUT one
+    // (crash / exit / error / abort), the finally block synthesizes a
+    // terminal `turn-end` — but only if the adapter didn't already send
+    // one, so exactly one is emitted per turn.
+    let sawTurnEnd = false
+    // Set in `catch` to the abnormal-end reason ("error" | "aborted") so
+    // the finally block can tag the synthesized turn-end correctly.
+    let abnormalReason: string | undefined
+    // Captures the driver's reported `turn-end` reason (e.g.
+    // "completed", "watchdog-timeout") so it can ride along on the
+    // `session:turn-end` bus event below — otherwise it's dropped after
+    // `projectEvent` renders it into the ring buffer.
+    let turnEndReason: string | undefined
+    // Captures the message of an in-band `error` stream event observed
+    // during THIS turn — deliberately separate from `rt.lastErrorMessage`,
+    // which is cross-turn and never cleared (reserved for the
+    // markCrashed/provider-limit paths below). Lets the P5 fallback below
+    // classify a turn whose generator simply returns (no explicit
+    // adapter turn-end, no thrown error) after emitting an `error` event
+    // as "error" instead of the default "exited" — see
+    // `SessionDescriptor.lastTurnErroredAt`'s doc. Also rides along on
+    // `lastTurnErrorMessage` and the `session:turn-end` bus event's `error`.
+    let turnErrorMessage: string | undefined
+    // True once THIS turn was classified as a provider limit (whether from a
+    // specific driver error or the turn's own assistant text). The recovery
+    // branch below must not un-classify the same turn it just classified;
+    // only a cap carried over from an earlier turn is cleared by success.
+    let providerLimitThisTurn = false
+    // Productivity signals for empty-turn detection: a turn that produces
+    // ZERO assistant text AND zero tool calls is a silent no-op (a bad /
+    // unrecognized model id, or a provider that returned an empty
+    // completion) and must be flagged, not reported as a green turn-end.
+    let sawAssistantText = false
+    let sawToolCall = false
+    // Tool names this turn called, keyed by toolCallId (an enrichment update
+    // may name a call announced untitled). Rides on the `session:turn-end`
+    // event's `toolCalls` so the turn-retry controller can refuse to re-run
+    // a turn that already did something with side effects.
+    const turnToolNames = new Map<string, string>()
+    // Track tool-call IDs announced during this turn so the finally block can
+    // emit synthetic tool-results for adapters that silently drop them.
+    const pendingToolCallIds = new Set<string>()
+    // Settle missing adapter completions at the terminal boundary. This must
+    // run BEFORE a real turn-end is persisted: transcript consumers replay in
+    // sequence, and a terminal event is the last chance to close nested or
+    // parallel tool cards without making them look live forever.
+    const settlePendingToolCalls = (): void => {
+      for (const toolCallId of pendingToolCallIds) {
+        const synthetic: AgentStreamEvent = {
+          kind: "tool-result",
+          toolCallId,
+          result: null,
+          isError: false,
+        }
+        transcriptWriter.recordEvent(rt.desc.id, synthetic)
+        projectEvent(rt, synthetic)
+      }
+      pendingToolCallIds.clear()
+    }
+    try {
+      if (!reattachTurn) {
+        appendLine(
+          rt,
+          `\x1b[2m── ▶ ${typeof message === "string" ? message : JSON.stringify(message)} ──\x1b[0m`,
+          "stdout"
+        )
+        transcriptWriter.recordPrompt(
+          rt.desc.id,
+          message,
+          turnOpts?.promptSource || turnOpts?.system || messageTurn
+            ? {
+                ...(turnOpts?.promptSource ? { source: turnOpts.promptSource } : {}),
+                ...(turnOpts?.system ? { system: turnOpts.system } : {}),
+                ...(messageTurn ? { messages: turnOpts!.messages } : {}),
+              }
+            : undefined
+        )
+        // The prompt record is queued on the writer's in-memory stream, so a
+        // transcript read issued right after `sendPrompt` (the
+        // transcript-tools tests, and any caller that inspects the
+        // transcript at a turn boundary) can observe the file without the
+        // prompt. Track the flush through `pendingWrites` (see `trackWrite`)
+        // so `settlePendingWrites()` can gate those reads.
+        trackWrite(transcriptWriter.drain?.(rt.desc.id) ?? Promise.resolve())
+        // Capture the caller's own ask (system preamble stripped, mirroring the
+        // transcript writer) so the index sidecar carries it without a
+        // transcript read on the write path.
+        rt.lastUserPrompt = { ts: new Date().toISOString(), text: promptTextForIndex(message, turnOpts?.system) }
+      }
+      // ACP's `prompt` field expects ContentBlock[] (or a single
+      // block). Hosts that send a raw string get auto-wrapped into
+      // `{type: "text", text: "..."}` so callers can hand us
+      // human-friendly prompts without shaping the wire format.
+      const wrapped =
+        typeof message === "string" ? { type: "text", text: message } : message
+      // Learn a model switch sent as an ORDINARY prompt instead of the
+      // `agent_set_model` verb — the shape a `/model <id>` shortcut typed
+      // into chat actually produces (see `activeModel`'s doc on
+      // `SessionDescriptor`). Only bothers checking events against
+      // `isModelSwitchAcknowledgement` when the outgoing text looks like a
+      // switch request at all, so an ordinary chat turn pays nothing extra.
+      const switchCandidate =
+        typeof message === "string" ? parseModelSwitchCommand(message) : undefined
+      let switchLearned = false
+      const turnStream =
+        reattachTurn && rt.agentSession.resumeTurn
+          ? rt.agentSession.resumeTurn()
+          : rt.agentSession.send(wrapped)
+      for await (let evt of turnStream) {
+        // Every event from the turn stream is adapter activity — stamp
+        // `lastActivityAt` so the stall watchdog and idle reaper age the
+        // silence from the LAST output, not `startedAt` (sandbox proxies
+        // have no `onActivity` circuit; see `pulseTurnActivity` above).
+        pulseTurnActivity(rt)
+        // Hermes may end a turn with nested/parallel tool calls still lacking
+        // their terminal `tool_call_update`. Persist synthetic settlements
+        // first so durable replay observes result → turn-end, never the
+        // reverse. Real results already removed their ids from the set.
+        if (evt.kind === "turn-end") settlePendingToolCalls()
+        // Capture the structured event to events.jsonl BEFORE
+        // projectEvent flattens it into an ANSI ring-buffer line — the
+        // only point downstream of the driver where the original
+        // shape (tool arguments, plan entries, ...) still exists.
+        if (evt.kind === "usage_update") evt = normalizeUsageFrame(rt, evt)
+        if (evt.kind === "error" && evt.error?.message) {
+          const tagged = tagLimitErrorWithWallet(evt.error.message, rt.desc.accessProfile)
+          if (tagged !== evt.error.message) evt = { ...evt, error: { ...evt.error, message: tagged } }
+        }
+        // An interrupted turn must read `cancelled` even when the adapter — or a
+        // sandbox proxy relaying the box's own record — reports `completed` for
+        // the turn the interrupt cut short. The proxy already flips this when
+        // the box confirms the turn was busy, but a box that answers the
+        // interrupt request after its turn-end is already queued can report
+        // `wasBusy: false`; the host knows it interrupted a live turn (it only
+        // sets `interruptRequested` for one), so it is the reliable place to
+        // enforce the contract. See #3081.
+        if (evt.kind === "turn-end" && evt.reason === "completed" && rt.interruptRequested) {
+          evt = { ...evt, reason: "cancelled" }
+        }
+        transcriptWriter.recordEvent(rt.desc.id, evt)
+        projectEvent(rt, evt)
+        if (switchCandidate && !switchLearned && isModelSwitchAcknowledgement(evt)) {
+          switchLearned = true
+          if (rt.desc.activeModel !== switchCandidate) {
+            rt.desc.activeModel = switchCandidate
+            resetContextWindowForModel(rt.desc, switchCandidate)
+            schedulePersist()
+            sessionEvents?.emit({
+              type: "session:model-changed",
+              sessionId: rt.desc.id,
+              model: rt.desc.model ?? switchCandidate,
+              activeModel: switchCandidate,
+              label: rt.desc.label,
+              ts: new Date().toISOString(),
+            })
+          }
+        }
+        // `text-delta` is the sole assistant-text channel (see projectEvent);
+        // a whitespace-only delta doesn't count as real output.
+        if (evt.kind === "text-delta" && evt.text?.trim()) sawAssistantText = true
+        else if (evt.kind === "tool-call") {
+          sawToolCall = true
+          if (evt.toolCallId) pendingToolCallIds.add(evt.toolCallId)
+          const toolKey = evt.toolCallId ?? `anon-${turnToolNames.size}`
+          if (evt.toolName || !turnToolNames.has(toolKey)) turnToolNames.set(toolKey, evt.toolName ?? "")
+          // Count background task starts for the turn-end "parked" heuristic
+          // (`SessionDescriptor.pendingBgTasks`). Claude Code's Bash announces
+          // a background task as a tool-call whose arguments object carries
+          // `run_in_background: true` — matched generically on the property,
+          // not the tool name, so any adapter/tool with the same convention
+          // counts. Dedup is keyed on the toolCallId, NOT on `isUpdate`: an
+          // announce can arrive argument-less with a later isUpdate
+          // enrichment filling in the arguments (transcript-writer merges
+          // late arguments for exactly this flow), so the flag can show up on
+          // ANY announcement of the call — count the first one that carries
+          // it, dedupe the rest by id. A call with no toolCallId (defensive)
+          // falls back to counting once per bg-arguments event.
+          if (isBackgroundToolCallArguments(evt.arguments)) {
+            const alreadyCounted =
+              evt.toolCallId !== undefined && rt.bgTaskCountedIds?.has(evt.toolCallId) === true
+            if (!alreadyCounted) {
+              rt.bgTaskStarts = (rt.bgTaskStarts ?? 0) + 1
+              if (evt.toolCallId !== undefined) {
+                if (!rt.bgTaskCountedIds) rt.bgTaskCountedIds = new Set()
+                rt.bgTaskCountedIds.add(evt.toolCallId)
+              }
+            }
+          }
+        }
+        if (evt.kind === "tool-result" && evt.toolCallId) {
+          pendingToolCallIds.delete(evt.toolCallId)
+        }
+        // Any output or usage proves the provider is producing something —
+        // a later stall is then "slow", not "silently retrying", so the
+        // stall watchdog must NOT attach a provider-retry turn error.
+        if (isTurnOutputEvent(evt)) rt.turnHadOutput = true
+        if (evt.kind === "error" && evt.error?.message) {
+          turnErrorMessage = evt.error.message
+        }
+        if (evt.kind === "turn-end") {
+          sawTurnEnd = true
+          turnEndReason = evt.reason
+        }
+      }
+      turnCompleted = true
+    } catch (err) {
+      // A turn that ends by throwing is either a genuine error or an
+      // ABORT (cancel()/kill()). Aborts must not be mislabelled as turn
+      // errors — kill() already flipped status to "killed" and emitted
+      // session:exited, and cancel() leaves the session alive for the
+      // next turn — so only the genuine-error branch marks the session
+      // errored. Either way the finally block below still guarantees a
+      // terminal turn-end.
+      if (isAbortError(err) || rt.desc.status === "killed") {
+        abnormalReason = "aborted"
+      } else {
+        abnormalReason = "error"
+        rt.desc.status = "error"
+        rt.desc.endedAt = new Date().toISOString()
+        const message = tagLimitErrorWithWallet(
+          err instanceof Error ? err.message : String(err),
+          rt.desc.accessProfile,
+        )
+        appendLine(rt, `[turn error] ${message}`, "stderr")
+        // A thrown provider/subscription usage-cap error (or one reported via
+        // an `error` stream event just before the generator gave up) gets its
+        // own reason instead of the bare "turn error" — see
+        // `isProviderLimitError`'s doc. When the thrown error is an opaque
+        // generic one, the turn's assistant text may be the only place the cap
+        // was stated (see `providerLimitFromTurnText`).
+        const providerLimitMessage = isProviderLimitError(message)
+          ? message
+          : isProviderLimitError(rt.lastErrorMessage)
+            ? rt.lastErrorMessage
+            : providerLimitFromTurnText(message, rt.turnAssistantText)
+        if (providerLimitMessage) {
+          providerLimitThisTurn = true
+          rt.desc.endedReason = "provider-limit"
+          rt.desc.lastError = providerLimitMessage
+        }
+        recordExitUsageSnapshot(rt)
+        schedulePersist()
+        emitExited(rt)
+        if (rt.desc.endedReason === "provider-limit") void suggestHandoff(rt, "provider-limit", "exit")
+      }
+    } finally {
+      // Captured BEFORE `busy` flips: the awaits further down this block let
+      // the interrupting caller start its own turn (and that turn could be
+      // interrupted in turn), so reading the flag at the drain would see
+      // someone else's.
+      const interruptedBy = rt.interruptRequested
+      rt.interruptRequested = undefined
+      // Same reason for the prompt tickets of this turn: a prompt admitted while
+      // the awaits below run owns the NEXT turn's slot, never this one's.
+      const endedTickets = [...(rt.activePromptId ? [rt.activePromptId] : []), ...(rt.steeredTickets ?? [])]
+      rt.activePromptId = undefined
+      rt.steeredTickets = undefined
+      closeTurnStats(rt)
+      // Reserve the next slot across the usage refresh and turn-end hooks.
+      const draining = !interruptedBy && !!rt.desc.promptQueue?.length
+      if (draining) rt.dispatching = true
+      rt.busy = false
+      rt.desc.busy = false           // mirror onto the public descriptor for session_monitor
+      rt.emitter.emit("busy", false)
+      // Safety net: a tool-call that never receives its tool-result (child
+      // crashed, stream ended early) must not leave the session flagged
+      // blocked forever — the turn is over, nothing is pending anymore.
+      releaseBlockedOn(rt.desc)
+      rt.activeToolCalls?.clear()
+      // The turn is over either way — "mid-turn and silent" can no longer
+      // hold, so any stall flag from this turn is stale.
+      clearStalledFlag(rt)
+
+      // ── Synthetic tool-results for orphaned pending tool calls ─────────
+      // Adapters that execute a tool but silently drop the matching
+      // `tool_call_update status=completed` leave the tool card stuck
+      // "pending" in every UI consumer. Emit a synthetic `tool-result`
+      // before the turn-end so transcript reducers can resolve the segment.
+      settlePendingToolCalls()
+
+      // ── Provider cap printed as assistant text ────────────────────────
+      // Codex (codex-acp) reports the subscription cap as the final assistant
+      // message, then fails the turn with a bare "Internal error". A generic
+      // driver error names no cause, so the turn's own text is the only
+      // evidence — only then, and only the exact cap wording, classifies (see
+      // `providerLimitFromTurnText`). Replacing `turnErrorMessage` also lets
+      // the `session:turn-end` consumer (turn-retry) classify the failure.
+      const providerLimitFromText = providerLimitFromTurnText(turnErrorMessage, rt.turnAssistantText)
+      if (providerLimitFromText) {
+        providerLimitThisTurn = true
+        turnErrorMessage = providerLimitFromText
+        if (rt.desc.endedReason !== "provider-limit") {
+          rt.desc.endedReason = "provider-limit"
+          rt.desc.lastError = providerLimitFromText
+          appendLine(rt, `[provider-limit] ${providerLimitFromText}`, "stderr")
+          void suggestHandoff(rt, "provider-limit", "turn")
+        }
+      }
+
+      // ── P5: guarantee exactly one terminal turn-end per turn ──────────
+      // If the adapter's event stream ended without a turn-end (generator
+      // returned early, subprocess exited, threw, or was aborted), inject
+      // one so downstream orchestration can rely on turn-end as a uniform
+      // completion signal instead of hanging. Idempotent — `sawTurnEnd`
+      // short-circuits when the adapter already produced one.
+      if (!sawTurnEnd) {
+        // A generator that returns cleanly (no throw) after having emitted
+        // an in-band `error` event is still an errored turn, not a clean
+        // "exited" one — `abnormalReason`/`killed` (a real abort/kill) take
+        // precedence when set, since those are more specific than "the
+        // stream carried an error somewhere".
+        const reason =
+          abnormalReason ??
+          (rt.desc.status === "killed"
+            ? "aborted"
+            : turnErrorMessage !== undefined
+              ? "error"
+              : "exited")
+        const synthetic: AgentStreamEvent = { kind: "turn-end", reason }
+        // Record to the durable transcript first (matches the in-loop
+        // order: recordEvent before projectEvent), then flatten into the
+        // ring buffer so /stream + events.jsonl consumers both see it.
+        transcriptWriter.recordEvent(rt.desc.id, synthetic)
+        projectEvent(rt, synthetic)
+        sawTurnEnd = true
+        turnEndReason = reason
+      }
+
+      if (turnCompleted) {
+        // Record that a turn finished so a late `session_monitor` (subscribed
+        // after a fast turn already ended) can still fast-return.
+        const turnNumber = (rt.desc.turnsCompleted ?? 0) + 1
+        rt.desc.turnsCompleted = turnNumber
+        rt.desc.lastTurnEndedAt = new Date().toISOString()
+        noteTurnEnd(rt.desc, rt.turnAssistantText)
+
+        // ── Interrupted-turn contract (§4): a SUCCESSFUL turn-end clears the
+        // daemon-restart interruption markers, so the derived `interrupted`
+        // field (stampInterrupted) goes false — the session has demonstrably
+        // recovered and is doing fresh work. Only clears when they're actually
+        // set (a resumed-mid-turn row); a no-op for every ordinary turn.
+        if (rt.desc.killedMidTurn || rt.desc.endedReason === "daemon-restart") {
+          delete rt.desc.killedMidTurn
+          delete rt.desc.endedReason
+        }
+        // ...and the continue-interrupted bookkeeping that qualifies them: a
+        // recovered session is no longer "interrupted by the last restart",
+        // and its auto-continue budget starts fresh.
+        delete rt.desc.interruptedAtBoot
+        delete rt.desc.autoContinueAttempts
+        delete rt.desc.lastAutoContinueBoot
+
+        // ── Cap/backoff reset (§5): a turn that ran to completion proves the
+        // session resumed cleanly, so the failed-resume backoff is cleared —
+        // resumeAttempts goes back to 0 and lastResumeAt is dropped. Guarded so
+        // it's a no-op for the overwhelming majority of turns that never failed
+        // a resume (nothing to reset). Co-located with the interruption-marker
+        // clear above: both express "this session has demonstrably recovered".
+        if (rt.desc.resumeAttempts) {
+          delete rt.desc.resumeAttempts
+          delete rt.desc.lastResumeAt
+        }
+
+        // ── Crash-loop reset (restart-scheduler, PR-2): a turn that ran to
+        // completion proves the session is genuinely healthy again, not just
+        // resumed — so the crash-loop rolling window is cleared, letting a
+        // session that crashes again later start its backoff/cap fresh
+        // instead of inheriting a stale attempt count. Guarded the same way
+        // as the resumeAttempts reset above.
+        if (rt.desc.restartAttempts) {
+          delete rt.desc.restartAttempts
+          delete rt.desc.lastRestartAt
+          delete rt.desc.nextRestartAt
+          delete rt.desc.nextRestartFreshBox
+          delete rt.desc.recentRestartAts
+        }
+
+        // ── Turn-level adapter error (crash-reaper's twin for a turn that
+        // fails IN-BAND while the process stays alive — see
+        // `SessionDescriptor.lastTurnErroredAt`'s docblock). `turnEndReason`
+        // is only ever "error" here (inside `turnCompleted`) when the
+        // adapter's OWN turn-end event reported it — the thrown/rejected
+        // stream path is the separate `catch` branch above, which already
+        // flips `status` to `"error"`. A later turn that completes WITHOUT
+        // one proves recovery, so it clears the marker — same reset shape
+        // as `resumeAttempts`/`restartAttempts` above.
+        if (turnEndReason === "error") {
+          rt.desc.lastTurnErroredAt = new Date().toISOString()
+          if (turnErrorMessage !== undefined) {
+            rt.desc.lastTurnErrorMessage = turnErrorMessage
+          } else {
+            delete rt.desc.lastTurnErrorMessage
+          }
+          schedulePersist()
+        } else if (rt.desc.lastTurnErroredAt !== undefined || rt.desc.endedReason === "provider-limit") {
+          delete rt.desc.lastTurnErroredAt
+          delete rt.desc.lastTurnErrorMessage
+          // A cap stamped on a still-live row is spent once a turn succeeds
+          // again (the quota reset), so it must not outlive the failure. But
+          // a cap classified for THIS turn stays even when the adapter's own
+          // turn-end reason is not "error" — otherwise the block above would
+          // undo its own classification in the same turn.
+          if (rt.desc.endedReason === "provider-limit" && !providerLimitThisTurn) {
+            delete rt.desc.endedReason
+            delete rt.desc.lastError
+          }
+          schedulePersist()
+        }
+
+        // ── Cost refresh (best-effort) ───────────────────────────────
+        // The adapter's own reader (e.g. hermes state.db) is authoritative —
+        // a returned `costUsd` marks the session as adapter-priced.
+        if (rt.readUsage) {
+          try {
+            const usage = await rt.readUsage()
+            if (usage) applyUsageRead(rt, usage)
+          } catch {
+            // best-effort — swallow
+          }
+        }
+
+        // ── Resolve usage source (adapter / computed / no-pricing / none)
+        //    and write the durable turn-boundary recap. Runs on every
+        //    turn-end, even without a session-event bus wired.
+        const usage = buildUsageSnapshot(rt)
+        rt.desc.usageSource = usage.source
+        rt.desc.costUsd = usage.costUsd
+        transcriptWriter.recordUsageSnapshot(rt.desc.id, usage)
+
+        // ── Context-continuity policy evaluation ─────────────────────
+        await evaluateContextContinuity(rt, { generation })
+        if (opts?.quotaWatch && rt.desc.contextContinuity?.handoffAtQuotaRemaining !== undefined) {
+          await evaluateQuotaHandoff(rt)
+        }
+
+        // ── Cost cap (best-effort, turn-granular) ────────────────────
+        const overBudget =
+          rt.maxCostUsd !== undefined &&
+          rt.desc.costUsd !== undefined &&
+          rt.desc.costUsd > rt.maxCostUsd
+        if (overBudget) {
+          appendLine(
+            rt,
+            `[cost-cap] cost $${rt.desc.costUsd} exceeds max $${rt.maxCostUsd} — killing session`,
+            "stderr",
+          )
+          rt.desc.status = "killed"
+          rt.desc.endedAt = new Date().toISOString()
+          rt.desc.endedReason = "cost-cap-exceeded"
+          void rt.agentSession?.close().catch(() => undefined)
+          void transcriptWriter.close(rt.desc.id)
+          tracedSessions.delete(rt.desc.id)
+        }
+
+        // ── Empty-turn detection (#1/#2) ─────────────────────────────
+        // A turn that completed the normal way (stream ended, no error/
+        // abort) yet produced NO assistant text, NO tool call, and isn't
+        // awaiting input is a silent no-op — the usual cause is a bad or
+        // unrecognized model id, or a provider that returned an empty
+        // completion at $0. Flag it loudly (a warning line + `empty` on
+        // the bus event) so an orchestrator doesn't mistake a green
+        // turn-end for real progress.
+        const emptyTurn =
+          !sawAssistantText && !sawToolCall && !(rt.desc.awaitingInput ?? false)
+        // ── Silent-turn detection (host-recorded explicit no-op) ─────
+        // An agent woken by a daemon/session/system prompt can look at its
+        // inbox and decide there is nothing to do. When it says so through
+        // `inbox_ack({ noop: true })`, the host records that fact per turn
+        // and turns the whole turn into a `silent` turn-end, deterministic,
+        // never inferred from prose. Every guard below is deliberate: an
+        // extra tool call, any assistant text, an error/interrupt, an
+        // awaiting-input stop, an acked blocker/question, or a human-origin
+        // prompt all make the turn NOT silent.
+        const noopAck = rt.noopAcks?.turn === turnNumber ? rt.noopAcks : undefined
+        const silentTurn =
+          noopAck !== undefined &&
+          !sawAssistantText &&
+          turnToolNames.size === noopAck.count &&
+          turnEndReason !== "error" &&
+          turnErrorMessage === undefined &&
+          interruptedBy === undefined &&
+          !(rt.desc.awaitingInput ?? false) &&
+          !noopAck.attention &&
+          isAutomatedPromptSource(turnOpts?.promptSource)
+        if (emptyTurn) {
+          appendLine(
+            rt,
+            emptyTurnWarningLine({
+              ...(rt.desc.costUsd !== undefined ? { costUsd: rt.desc.costUsd } : {}),
+              ...(turnErrorMessage !== undefined ? { errorMessage: turnErrorMessage } : {}),
+            }),
+            "stderr",
+          )
+        }
+        // Persist alongside the bus event so `monitorSessionWait`'s sync
+        // fast-path (descriptor-only, no event object) can surface the
+        // same signal — see `SessionDescriptor.lastTurnEmpty`'s doc.
+        if (emptyTurn) {
+          rt.desc.lastTurnEmpty = true
+        } else if (rt.desc.lastTurnEmpty !== undefined) {
+          delete rt.desc.lastTurnEmpty
+        }
+        if (silentTurn) {
+          rt.desc.lastTurnSilent = true
+        } else if (rt.desc.lastTurnSilent !== undefined) {
+          delete rt.desc.lastTurnSilent
+        }
+        if (turnEndReason !== undefined) {
+          rt.desc.lastTurnReason = turnEndReason
+        } else if (rt.desc.lastTurnReason !== undefined) {
+          delete rt.desc.lastTurnReason
+        }
+        // Device-spawn first-turn failure — see `firstTurnFailed`'s doc.
+        if (
+          rt.desc.remote === true &&
+          rt.desc.sandboxProvider?.startsWith("device:") &&
+          rt.desc.turnsCompleted === 1 &&
+          (emptyTurn || turnEndReason === "error")
+        ) {
+          rt.desc.firstTurnFailed = true
+          schedulePersist()
+        }
+
+        // ── Activity summary (secondary dynamic label) ───────────────
+        // Regenerate the persisted "what is this session doing now" line
+        // from the SAME heuristic `summarize_session` serves the overview
+        // panel — no LLM. `regenerateActivitySummary` owns both invariants:
+        // it never touches `title`, and it returns null (a no-op) for a
+        // human-renamed session or one regenerated too recently (throttle).
+        // Swap its body for a model call to upgrade the line later.
+        const nextActivity = regenerateActivitySummary(rt.desc, rt.recentLines, Date.now())
+        if (nextActivity) {
+          rt.desc.activitySummary = nextActivity
+          schedulePersist()
+        }
+
+        if (sessionEvents) {
+          // No driver reports a structured "agent-prompt" today (every
+          // currently-supported adapter auto-answers ACP permission
+          // requests rather than surfacing them) — fall back to a
+          // best-effort scan of the transcript tail so awaiting-input still
+          // carries SOME signal beyond a bare boolean.
+          if (rt.desc.awaitingInput && !rt.desc.awaitingQuestion) {
+            rt.desc.awaitingQuestion = deriveHeuristicQuestion(rt.recentLines)
+          }
+
+          const ts = new Date().toISOString()
+          sessionEvents.emit({
+            type: "session:turn-end",
+            sessionId: rt.desc.id,
+            awaitingInput: rt.desc.awaitingInput ?? false,
+            label: rt.desc.label,
+            ts,
+            ...(rt.desc.awaitingQuestion ? { question: rt.desc.awaitingQuestion } : {}),
+            ...(turnEndReason ? { reason: turnEndReason } : {}),
+            ...(emptyTurn ? { empty: true } : {}),
+            ...(silentTurn ? { silent: true } : {}),
+            ...(turnErrorMessage !== undefined ? { error: turnErrorMessage } : {}),
+            ...(interruptedBy ? { interrupted: true } : {}),
+            ...(turnToolNames.size > 0 ? { toolCalls: [...turnToolNames.values()] } : {}),
+          })
+          if (rt.desc.awaitingInput) {
+            sessionEvents.emit({
+              type: "session:awaiting-input",
+              sessionId: rt.desc.id,
+              label: rt.desc.label,
+              ts,
+              ...(rt.desc.awaitingQuestion ? { question: rt.desc.awaitingQuestion } : {}),
+            })
+          }
+        }
+
+        // ── Parked-with-background-tasks (turn-END twin of session:stalled)
+        // The turn just ended having started one or more background tool
+        // calls and is NOT awaiting input — the harness's task-completion
+        // notification does NOT wake it, so the session is about to sit
+        // busy:false / awaitingInput:false with work pending: a silent dead
+        // end. Flag the descriptor (session_list consumers see it even with
+        // no bus wired) and announce on the bus. Detection + signal ONLY —
+        // no auto-wake (what to say is the supervisor's call, not the
+        // daemon's). Cleared on the next turn start / on session exit.
+        // Only for an agent that does NOT report its task lifecycle: one that
+        // does is tracked in `backgroundTasks` and woken when a task settles.
+        if ((rt.bgTaskStarts ?? 0) > 0 && !rt.desc.awaitingInput && !rt.reportsBackgroundTasks) {
+          rt.desc.pendingBgTasks = rt.bgTaskStarts
+          schedulePersist()
+          sessionEvents?.emit({
+            type: "session:bg-tasks-parked",
+            sessionId: rt.desc.id,
+            count: rt.bgTaskStarts ?? 0,
+            ...(rt.desc.label ? { label: rt.desc.label } : {}),
+            ts: new Date().toISOString(),
+          })
+        }
+        if (overBudget) emitExited(rt)
+
+        // ── Session titler (opt-in, first completed turn only) ──────
+        // Fire-and-forget: `maybeTitleSession` never throws and never
+        // blocks the turn-end path. Gated on the FIRST turn
+        // (`turnsCompleted` was just bumped, so 1 = first), agent-cli
+        // only; the titler itself re-checks eligibility (config off,
+        // default-label guard, once-only set) and no-ops otherwise.
+        if ((rt.desc.turnsCompleted ?? 0) === 1) {
+          void maybeTitleSession(registry, rt.desc.id)
+        }
+      } else {
+        // ── Abnormal turn end (error / abort) ────────────────────────
+        // The adapter's stream broke before a turn-end. We already
+        // synthesized the terminal turn-end above; still stamp
+        // turnsCompleted and emit the bus turn-end so a `session_monitor`
+        // (or any consumer waiting on completion) doesn't hang on a turn
+        // that will never signal done through the normal path.
+        rt.desc.turnsCompleted = (rt.desc.turnsCompleted ?? 0) + 1
+        rt.desc.lastTurnEndedAt = new Date().toISOString()
+        // Not an "empty" turn in the tracked sense (that classification is
+        // normal-path only, mirroring the bus event) — but the reason still
+        // needs to reach the sync fast-path the same way. See
+        // `SessionDescriptor.lastTurnEmpty`/`lastTurnReason`'s doc.
+        if (rt.desc.lastTurnEmpty !== undefined) delete rt.desc.lastTurnEmpty
+        if (rt.desc.lastTurnSilent !== undefined) delete rt.desc.lastTurnSilent
+        if (turnEndReason !== undefined) {
+          rt.desc.lastTurnReason = turnEndReason
+        } else if (rt.desc.lastTurnReason !== undefined) {
+          delete rt.desc.lastTurnReason
+        }
+        // Device-spawn first-turn failure — see `firstTurnFailed`'s doc.
+        if (
+          rt.desc.remote === true &&
+          rt.desc.sandboxProvider?.startsWith("device:") &&
+          rt.desc.turnsCompleted === 1 &&
+          turnEndReason === "error"
+        ) {
+          rt.desc.firstTurnFailed = true
+          schedulePersist()
+        }
+        if (sessionEvents) {
+          sessionEvents.emit({
+            type: "session:turn-end",
+            sessionId: rt.desc.id,
+            awaitingInput: rt.desc.awaitingInput ?? false,
+            label: rt.desc.label,
+            ts: new Date().toISOString(),
+            ...(turnEndReason ? { reason: turnEndReason } : {}),
+            ...(turnErrorMessage !== undefined ? { error: turnErrorMessage } : {}),
+            ...(interruptedBy ? { interrupted: true } : {}),
+            ...(turnToolNames.size > 0 ? { toolCalls: [...turnToolNames.values()] } : {}),
+          })
+        }
+      }
+
+      // The per-turn noop-ack record belongs to the turn that just ended.
+      delete rt.noopAcks
+
+      // A turn just ended (normal or abnormal) — refresh the sidecar on the
+      // throttled trailing schedule, never per streaming frame.
+      scheduleIndexWrite(rt)
+
+      // Natural turn ends drain the queue. A stop holds it for the next
+      // natural end, leaving the slot free for a redirect. Deliver-now
+      // alone interrupts to run one specific item.
+      // The ticket observers hear the end of the turn BEFORE the queue drains, so a
+      // ticket's terminal record always precedes the start of the next one.
+      for (const promptId of endedTickets) {
+        emitTicket({
+          type: "ended",
+          sessionId: rt.desc.id,
+          promptId,
+          interrupted: interruptedBy !== undefined || turnEndReason === "cancelled" || turnEndReason === "aborted",
+          ...(turnEndReason ? { reason: turnEndReason } : {}),
+        })
+      }
+      if (draining) rt.dispatching = false
+      if (!interruptedBy) dispatchQueuedPrompt(rt)
+      else if (interruptedBy.deliverQueueId) {
+        dispatchQueuedPrompt(rt, interruptedBy.deliverQueueId)
+      }
+    }
+  }
+
+  // Reserve before the first checkpoint await. Even a refused checkpoint
+  // must release the queue. The handoff turn runs inside this reservation.
+  const runAgentTurn: typeof executeAgentTurn = (rt, message, options) => {
+    if (!isCompactPrompt(message)) return executeAgentTurn(rt, message, options)
+    rt.contextDecisionGeneration = (rt.contextDecisionGeneration ?? 0) + 1
+    rt.compacting = true
+    return executeAgentTurn(rt, message, options).finally(() => {
+      rt.compacting = false
+      if (!rt.dispatchingTicket && isSessionAlive(rt)) dispatchQueuedPrompt(rt)
+    })
+  }
+
+  // ── Background tasks + autonomous turns ───────────────────────────────
+  // An agent can keep working with no prompt in flight: Claude Code wakes
+  // the model itself when a `run_in_background` task settles (a
+  // "task-notification" cycle) and streams that work as ordinary ACP
+  // updates. The ACP client hands those to `handleOutOfTurnEvent` (they used
+  // to be dropped — the session looked idle, "waiting on the notification",
+  // while the agent worked invisibly and a supervisor re-prompted or reaped
+  // it). The registry now tracks such a stretch as an AUTONOMOUS turn (busy,
+  // recorded, closed with a turn-end), mirrors the task lifecycle onto
+  // `SessionDescriptor.backgroundTasks`, and — for an agent that does NOT
+  // wake itself — sends the wake prompt when a task settles on an idle
+  // session (`backgroundTaskWake`, on by default).
+  const bgWakeEnabled = opts?.backgroundTaskWake?.enabled ?? true
+  const bgWakeGraceMs = opts?.backgroundTaskWake?.graceMs ?? DEFAULT_BG_TASK_WAKE_GRACE_MS
+  /** Silence after which an autonomous turn with no open tool call is closed
+   *  even though its closing cost frame never arrived. */
+  const AUTONOMOUS_SILENCE_CLOSE_MS = 120_000
+  /** The same fallback while a tool call is still open — generous, since a
+   *  foreground command inside the cycle can legitimately run for minutes. */
+  const AUTONOMOUS_SILENCE_CLOSE_WITH_TOOLS_MS = 30 * 60_000
+  /** After an interrupt closes an autonomous turn, the agent's in-progress
+   *  cycle keeps streaming until the new prompt lands on the wire; don't
+   *  re-open a turn (which would make the prompt's admission see `busy`)
+   *  for this long. */
+  const AUTONOMOUS_REOPEN_HOLD_MS = 5_000
+  /** Out-of-turn event kinds that mean the model is actually working. Task
+   *  lifecycle, usage and capability metadata alone do not open a turn. */
+  const AUTONOMOUS_WORK_KINDS = new Set([
+    "text-delta",
+    "thought",
+    "tool-call",
+    "tool-result",
+    "plan",
+    "agent-prompt",
+  ])
+  const autonomousReopenHoldUntil = new Map<string, number>()
+
+  /** Mirror one `background-task` lifecycle edge onto the descriptor, the
+   *  ring buffer and the bus; a settle on an idle session arms the wake. */
+  const noteBackgroundTask = (rt: SessionRuntime, evt: AgentStreamEvent): void => {
+    const info = evt.task
+    if (!info?.taskId) return
+    rt.reportsBackgroundTasks = true
+    const tasks = rt.desc.backgroundTasks ?? []
+    // A task that already settled can settle AGAIN: claude-agent-acp closes a
+    // task best-effort as "stopped" when its replace-level drops it, then
+    // corrects that with the authoritative "completed"/"failed" edge. Merge
+    // the correction onto the settled record (still held for the wake).
+    const settledBefore = rt.bgWake?.settled.find(t => t.taskId === info.taskId)
+    const prior = tasks.find(t => t.taskId === info.taskId) ?? settledBefore
+    const taskKind = info.taskKind ?? prior?.taskKind
+    const description = info.description ?? prior?.description
+    const outputFile = info.outputFile ?? prior?.outputFile
+    const summary = info.summary ?? prior?.summary
+    const toolCallId = info.toolCallId ?? prior?.toolCallId
+    const task: SessionBackgroundTask = {
+      taskId: info.taskId,
+      status: info.status ?? prior?.status ?? "running",
+      startedAt: prior?.startedAt ?? new Date().toISOString(),
+      ...(taskKind ? { taskKind } : {}),
+      ...(description ? { description } : {}),
+      ...(outputFile ? { outputFile } : {}),
+      ...(summary ? { summary } : {}),
+      ...(toolCallId ? { toolCallId } : {}),
+    }
+    const busEvent = (phase: "started" | "settled") =>
+      sessionEvents?.emit({
+        type: "session:bg-task",
+        sessionId: rt.desc.id,
+        phase,
+        taskId: task.taskId,
+        ...(task.taskKind ? { taskKind: task.taskKind } : {}),
+        ...(task.description ? { description: task.description } : {}),
+        ...(task.outputFile ? { outputFile: task.outputFile } : {}),
+        status: task.status,
+        ...(task.summary ? { summary: task.summary } : {}),
+        ...(rt.desc.label ? { label: rt.desc.label } : {}),
+        ts: new Date().toISOString(),
+      })
+    if (evt.phase === "settled") {
+      const rest = tasks.filter(t => t.taskId !== task.taskId)
+      if (rest.length > 0) rt.desc.backgroundTasks = rest
+      else delete rt.desc.backgroundTasks
+      // A repeated settle is only news when it corrects the status.
+      if (settledBefore?.status !== task.status) {
+        appendLine(
+          rt,
+          `\x1b[2m[bg-task] ${task.taskId} ${task.status}` +
+            `${task.description ? ` — ${task.description}` : ""}\x1b[0m`,
+          "stdout"
+        )
+        busEvent("settled")
+      }
+      // Mid-turn the agent hears about it in-turn; only an idle session
+      // can be left parked.
+      if (!rt.busy) queueBackgroundTaskWake(rt, task)
+    } else {
+      rt.desc.backgroundTasks = prior
+        ? tasks.map(t => (t.taskId === task.taskId ? task : t))
+        : [...tasks, task]
+      if (!prior) {
+        appendLine(
+          rt,
+          `\x1b[2m[bg-task] ${task.taskId} started` +
+            `${task.description ? ` — ${task.description}` : ""}\x1b[0m`,
+          "stdout"
+        )
+        busEvent("started")
+      }
+    }
+    schedulePersist()
+  }
+
+  /** Remember a settled task and arm the (coalescing) wake timer: every
+   *  settle inside one grace window rides the same wake. */
+  const queueBackgroundTaskWake = (rt: SessionRuntime, task: SessionBackgroundTask): void => {
+    if (!bgWakeEnabled || rt.desc.status !== "running") return
+    const wake = (rt.bgWake ??= { settled: [] })
+    // Latest edge wins — a corrected settle replaces the provisional one.
+    wake.settled = [...wake.settled.filter(t => t.taskId !== task.taskId), task]
+    if (wake.timer) return
+    wake.timer = setTimeout(() => {
+      void fireBackgroundTaskWake(rt)
+    }, bgWakeGraceMs)
+    wake.timer.unref?.()
+  }
+
+  /** Disarm the wake and hand back what it would have announced. */
+  const takeBackgroundTaskWake = (rt: SessionRuntime): SessionBackgroundTask[] => {
+    const wake = rt.bgWake
+    if (!wake) return []
+    if (wake.timer) clearTimeout(wake.timer)
+    rt.bgWake = undefined
+    return wake.settled
+  }
+
+  /** The grace window elapsed without the agent waking itself: prompt it. */
+  const fireBackgroundTaskWake = async (rt: SessionRuntime): Promise<void> => {
+    const settled = takeBackgroundTaskWake(rt)
+    if (settled.length === 0) return
+    // Working again (its own wake, or a prompt landed) — it hears the
+    // notification itself; a dead session has nobody to wake.
+    if ((rt.busy && !holdsPrompts(rt)) || rt.desc.status !== "running" || !rt.agentSession) return
+    const message = buildBackgroundTaskWakePrompt(settled)
+    try {
+      await registry.enqueuePrompt(rt.desc.id, message, { source: "background-task", queue: true })
+    } catch (err) {
+      appendLine(
+        rt,
+        `[error] background-task wake dropped — ${err instanceof Error ? err.message : String(err)}`,
+        "stderr"
+      )
+    }
+  }
+
+  /** Open an autonomous turn: the agent started working with no prompt. */
+  const beginAutonomousTurn = (rt: SessionRuntime): void => {
+    // It woke itself — the registry's fallback wake is moot.
+    const settled = takeBackgroundTaskWake(rt)
+    rt.autonomousTurn = { pendingToolCallIds: new Set() }
+    rt.contextDecisionGeneration = (rt.contextDecisionGeneration ?? 0) + 1
+    rt.busy = true
+    rt.desc.busy = true
+    rt.emitter.emit("busy", true)
+    rt.desc.awaitingInput = false
+    rt.desc.awaitingQuestion = undefined
+    releaseBlockedOn(rt.desc)
+    clearStalledFlag(rt)
+    rt.activeToolCalls = new Map()
+    rt.toolCallIdsThisTurn = new Set()
+    rt.toolCallsThisTurn = 0
+    rt.turnStartedAtMs = Date.now()
+    rt.compactionTurn = false
+    rt.turnHadOutput = false
+    rt.turnAssistantText = undefined
+    // No longer parked — same as a prompted turn start.
+    if (rt.desc.pendingBgTasks !== undefined) {
+      delete rt.desc.pendingBgTasks
+      sessionEvents?.emit({
+        type: "session:bg-tasks-cleared",
+        sessionId: rt.desc.id,
+        ...(rt.desc.label ? { label: rt.desc.label } : {}),
+        ts: new Date().toISOString(),
+      })
+    }
+    // Record WHY the agent is talking with nobody having prompted it — the
+    // transcript would otherwise show assistant output out of nowhere.
+    const note =
+      settled.length > 0
+        ? buildBackgroundTaskWakePrompt(settled, () => undefined)
+        : "(the agent resumed on its own)"
+    appendLine(rt, `\x1b[2m── ▶ [autonomous] ${note.split("\n")[0]} ──\x1b[0m`, "stdout")
+    transcriptWriter.recordPrompt(rt.desc.id, note, { source: "autonomous" })
+    schedulePersist()
+  }
+
+  /** Close the autonomous turn the same way a prompted one ends. */
+  const endAutonomousTurn = (rt: SessionRuntime, reason: string): void => {
+    const auto = rt.autonomousTurn
+    if (!auto) return
+    if (auto.silenceTimer) clearTimeout(auto.silenceTimer)
+    rt.autonomousTurn = undefined
+    for (const toolCallId of auto.pendingToolCallIds) {
+      const synthetic: AgentStreamEvent = { kind: "tool-result", toolCallId, result: null, isError: false }
+      transcriptWriter.recordEvent(rt.desc.id, synthetic)
+      projectEvent(rt, synthetic)
+    }
+    const turnEnd: AgentStreamEvent = { kind: "turn-end", reason }
+    transcriptWriter.recordEvent(rt.desc.id, turnEnd)
+    projectEvent(rt, turnEnd)
+    closeTurnStats(rt)
+    rt.busy = false
+    rt.desc.busy = false
+    rt.emitter.emit("busy", false)
+    releaseBlockedOn(rt.desc)
+    rt.activeToolCalls?.clear()
+    clearStalledFlag(rt)
+    rt.desc.turnsCompleted = (rt.desc.turnsCompleted ?? 0) + 1
+    rt.desc.lastTurnEndedAt = new Date().toISOString()
+    rt.desc.lastTurnReason = reason
+    if (rt.desc.lastTurnEmpty !== undefined) delete rt.desc.lastTurnEmpty
+    if (rt.desc.lastTurnSilent !== undefined) delete rt.desc.lastTurnSilent
+    delete rt.noopAcks
+    const usage = buildUsageSnapshot(rt)
+    rt.desc.usageSource = usage.source
+    rt.desc.costUsd = usage.costUsd
+    transcriptWriter.recordUsageSnapshot(rt.desc.id, usage)
+    schedulePersist()
+    sessionEvents?.emit({
+      type: "session:turn-end",
+      sessionId: rt.desc.id,
+      awaitingInput: rt.desc.awaitingInput ?? false,
+      label: rt.desc.label,
+      ts: new Date().toISOString(),
+      reason,
+      autonomous: true,
+    })
+    // A turn nobody prompted grows the context just like a prompted one: the
+    // policy must run here too, or a session that only wakes itself walks past
+    // every threshold unnoticed.
+    void evaluateContextContinuity(rt)
+      .catch(() => undefined)
+      .finally(() => dispatchQueuedPrompt(rt))
+  }
+
+  const armAutonomousSilenceClose = (rt: SessionRuntime): void => {
+    const auto = rt.autonomousTurn
+    if (!auto) return
+    if (auto.silenceTimer) clearTimeout(auto.silenceTimer)
+    auto.silenceTimer = setTimeout(
+      () => endAutonomousTurn(rt, "watchdog-timeout"),
+      auto.pendingToolCallIds.size > 0
+        ? AUTONOMOUS_SILENCE_CLOSE_WITH_TOOLS_MS
+        : AUTONOMOUS_SILENCE_CLOSE_MS
+    )
+    auto.silenceTimer.unref?.()
+  }
+
+  /** One event the agent emitted with no prompt in flight. */
+  const handleOutOfTurnEvent = (rt: SessionRuntime, evt: AgentStreamEvent): void => {
+    if (rt.desc.status !== "running") return
+    if (evt.kind === "usage_update") evt = normalizeUsageFrame(rt, evt)
+    if (
+      AUTONOMOUS_WORK_KINDS.has(evt.kind) &&
+      !rt.busy &&
+      (autonomousReopenHoldUntil.get(rt.desc.id) ?? 0) <= Date.now()
+    ) {
+      beginAutonomousTurn(rt)
+    }
+    const auto = rt.autonomousTurn
+    if (auto && evt.toolCallId) {
+      if (evt.kind === "tool-call") auto.pendingToolCallIds.add(evt.toolCallId)
+      else if (evt.kind === "tool-result") auto.pendingToolCallIds.delete(evt.toolCallId)
+    }
+    transcriptWriter.recordEvent(rt.desc.id, evt)
+    projectEvent(rt, evt)
+    if (!auto) return
+    // The cycle's closing result frame: claude-agent-acp reports every
+    // result's cost (tagged `origin: task-notification` for this lane).
+    if (evt.kind === "usage_update" && evt.cost) endAutonomousTurn(rt, "completed")
+    else armAutonomousSilenceClose(rt)
+  }
+
+  /** Stamp `desc.capabilities` from the agent session just attached.
+   *  `commandsSupported` uses `steer` presence alone (not `steeringSupported`,
+   *  which is a separate ACP extension a harness can decline) as the ACP-arm
+   *  signal — only `createAcpProtocolArm` wires a `steer` method onto
+   *  `AgentSessionLike`; the print and proprietary arms never do. */
+  const stampCapabilities = (rt: SessionRuntime): void => {
+    const isAcpArm = rt.agentSession?.steer !== undefined
+    const steering = isAcpArm && rt.agentSession?.steeringSupported === true
+    if (
+      rt.desc.capabilities?.steering === steering &&
+      rt.desc.capabilities?.commandsSupported === isAcpArm
+    ) {
+      return
+    }
+    rt.desc.capabilities = { steering, commandsSupported: isAcpArm }
+    schedulePersist()
+  }
+
+  /**
+   * (Re)subscribe the registry to the live agent session's out-of-turn
+   * events. Called wherever `rt.agentSession` is (re)bound. A new agent
+   * process owns none of the old one's background tasks or cycle, so both
+   * are reset.
+   */
+  const bindOutOfTurnEvents = (rt: SessionRuntime): void => {
+    releaseOutOfTurnEvents(rt)
+    delete rt.desc.backgroundTasks
+    const session = rt.agentSession
+    if (!session?.onOutOfTurnEvent) return
+    rt.outOfTurnUnsubscribe = session.onOutOfTurnEvent(evt => {
+      if (rt.agentSession !== session) return
+      try {
+        handleOutOfTurnEvent(rt, evt)
+      } catch (err) {
+        console.warn(
+          `[sessions] ${rt.desc.id}: out-of-turn event (${evt.kind}) failed:`,
+          err instanceof Error ? err.message : err
+        )
+      }
+    })
+  }
+
+  /** Drop the subscription, the pending wake and any open autonomous
+   *  turn's timer — for a session whose agent process is going away. */
+  const releaseOutOfTurnEvents = (rt: SessionRuntime): void => {
+    rt.outOfTurnUnsubscribe?.()
+    rt.outOfTurnUnsubscribe = undefined
+    takeBackgroundTaskWake(rt)
+    if (rt.autonomousTurn?.silenceTimer) clearTimeout(rt.autonomousTurn.silenceTimer)
+    if (rt.autonomousTurn) {
+      rt.autonomousTurn = undefined
+      rt.busy = false
+    }
+    autonomousReopenHoldUntil.delete(rt.desc.id)
+  }
+
+  /**
+   * Structured-question answer handlers, keyed by the exact option string a
+   * question declared (case-insensitive). Only options with a registered
+   * handler here are intercepted as answers — anything else (including a
+   * driver-reported `agent-prompt`'s dynamic options, e.g. a tool
+   * permission's "allow"/"deny") falls through to a normal turn unchanged,
+   * so this dispatch can't regress conversational replies to prompts it
+   * doesn't know about.
+   */
+  const STRUCTURED_QUESTION_HANDLERS: Record<
+    string,
+    (rt: SessionRuntime, pct: number | null) => Promise<void>
+  > = {
+    "continue-fresh": async rt => {
+      await performContextContinueFresh(rt)
+    },
+    "keep-going": async (rt, pct) => {
+      rt.desc.awaitingInput = false
+      rt.desc.awaitingQuestion = undefined
+      // Remember the pct this was acknowledged at so `evaluateContextContinuity`
+      // doesn't immediately re-ask on the very next turn-boundary check — see
+      // `SessionDescriptor.contextContinuityAckedAtPct`'s doc.
+      if (pct !== null) rt.desc.contextContinuityAckedAtPct = pct
+      appendLine(rt, `[context] user chose keep-going at ${pct ?? "?"}%`, "stdout")
+      schedulePersist()
+    },
+  }
+
+  interface StructuredQuestionAnswerMatch {
+    question: SessionAwaitingQuestion
+    matched: string
+    handler: (rt: SessionRuntime, pct: number | null) => Promise<void>
+  }
+
+  /**
+   * Synchronous match check, deliberately split out from
+   * `answerStructuredQuestion` below: every prompt-turn seam (`sendPrompt`,
+   * `enqueuePrompt`, `dispatchQueuedPrompt`) calls this on EVERY prompt, not
+   * just answers, and `runAgentTurn` stamps `busy = true` synchronously as
+   * its very first statement. An `async` matcher — even one that returns
+   * `false` without ever hitting an internal `await` — still costs the
+   * caller one microtask tick to `await`, since calling any `async`
+   * function always returns a not-yet-settled promise. Tests that assert
+   * `busy` flips true after exactly one `await Promise.resolve()` (see
+   * `prompt-queue.test.ts`) would silently see it one tick later than
+   * before. Keeping the common "no question to answer" path fully
+   * synchronous preserves that timing.
+   */
+  const matchStructuredQuestionAnswer = (
+    rt: SessionRuntime,
+    message: unknown,
+  ): StructuredQuestionAnswerMatch | undefined => {
+    if (!rt.desc.awaitingInput) return undefined
+    const question = rt.desc.awaitingQuestion
+    if (!question || question.source !== "structured" || !question.options?.length) return undefined
+    if (typeof message !== "string") return undefined
+    const trimmed = message.trim().toLowerCase()
+    const matched = question.options.find(o => o.toLowerCase() === trimmed)
+    if (!matched) return undefined
+    const handoffHarness = parseHandoffOption(matched)
+    const handler = handoffHarness
+      ? (r: SessionRuntime) => performContextHandoff(r, handoffHarness)
+      : STRUCTURED_QUESTION_HANDLERS[matched.toLowerCase()]
+    if (!handler) return undefined
+    return { question, matched, handler }
+  }
+
+  /**
+   * Runs the matched handler for a structured-question answer and emits the
+   * `session:awaiting-question-answered` event. Split from the sync matcher
+   * above so callers only pay for the `await` once a real answer is found.
+   * Shared by every prompt seam (`sendPrompt`, `enqueuePrompt`,
+   * `dispatchQueuedPrompt`) so `agent_prompt`, the HTTP prompt route, and
+   * the CLI all get this for free without a new tool.
+   */
+  const answerStructuredQuestion = async (
+    rt: SessionRuntime,
+    { question, matched, handler }: StructuredQuestionAnswerMatch,
+  ): Promise<void> => {
+    const pct = computeContextPct(rt.desc.contextSize, rt.desc.contextUsed)
+    sessionEvents?.emit({
+      type: "session:awaiting-question-answered",
+      sessionId: rt.desc.id,
+      answer: matched,
+      question,
+      ...(rt.desc.label ? { label: rt.desc.label } : {}),
+      ts: new Date().toISOString(),
+    })
+    await handler(rt, pct)
+  }
+
+  const wireOutputStreams = (rt: SessionRuntime): void => {
+    const onChunk =
+      (stream: "stdout" | "stderr") =>
+      (chunk: Buffer | string): void => {
+        const text = typeof chunk === "string" ? chunk : chunk.toString("utf8")
+        for (const line of text.split(/\r?\n/)) {
+          if (line.length > 0) appendLine(rt, line, stream)
+        }
+      }
+    // Only called from spawn() which always sets rt.child — narrow
+    // here so the stream listeners don't trip the optional-chain.
+    if (!rt.child) return
+    rt.child.stdout?.on("data", onChunk("stdout"))
+    rt.child.stderr?.on("data", onChunk("stderr"))
+  }
+
+  const registry: SessionsRegistry = {
+    bootId,
+    transcriptBaseDir,
+    flushSessionIndexes() {
+      flushDirtyIndexes()
+    },
+    recordAutoContinue(id) {
+      const rt = sessions.get(id)
+      if (!rt) return
+      rt.desc.autoContinueAttempts = (rt.desc.autoContinueAttempts ?? 0) + 1
+      rt.desc.lastAutoContinueBoot = bootId
+      schedulePersist()
+    },
+    spawn(input) {
+      const id = input.id ?? `sess_${randomUUID().slice(0, 8)}`
+      if (sessions.has(id)) {
+        throw new Error(`sessions.spawn: id "${id}" already in use`)
+      }
+      const env = { ...process.env, ...(input.env ?? {}) }
+      // Filter out Node bookkeeping that confuses subprocesses.
+      delete env.NODE_OPTIONS
+      // Session identity — assigned AFTER the caller-env merge above, per
+      // the rule at SESSION_ID_ENV's doc: `POST /sessions` forwards a
+      // caller-supplied `env`, so this must be last or a caller could spoof
+      // its own id (or hand a child its parent's).
+      env[SESSION_ID_ENV] = id
+      env[WORKSPACE_SLUG_ENV] = input.workspaceSlug
+      const [bin, ...args] = input.argv
+      if (!bin) throw new Error("sessions.spawn: argv must include a binary")
+      // Close stdin by default — most agent CLIs spawn-and-prompt
+      // (claude/codex/aider/etc.) read argv for the prompt and will
+      // otherwise sit waiting for piped input. Caller opts in to a
+      // writeable stdin via `keepStdin: true` (terminal/PTY kinds).
+      const stdinMode = input.keepStdin ? "pipe" : "ignore"
+      const child = spawn(bin, args, {
+        cwd: input.cwd,
+        env: env as NodeJS.ProcessEnv,
+        ...(input.detached ? { detached: true } : {}),
+        stdio: [stdinMode, "pipe", "pipe"],
+      })
+      const desc: SessionDescriptor = {
+        id,
+        kind: input.kind,
+        workspaceSlug: input.workspaceSlug,
+        command: [bin, ...args].map(quoteArg).join(" "),
+        pid: child.pid ?? null,
+        status: "starting",
+        startedAt: new Date().toISOString(),
+        argv: input.argv,
+        cwd: input.cwd,
+        ...worktreeFields(input.cwd),
+        ...(input.label ? { label: input.label } : {}),
+        ...(input.origin ? { origin: input.origin } : {}),
+        ...(input.keepAlive ? { keepAlive: true } : {}),
+      }
+      const rt: SessionRuntime = {
+        desc,
+        child,
+        recentLines: [],
+        recentBytes: [],
+        recentBytesSize: 0,
+        emitter: new EventEmitter(),
+        busy: false,
+        textBuf: "",
+        thoughtBuf: "",
+      }
+      // Don't crash the daemon when no listener is attached — the
+      // emitter's "error" event would otherwise propagate.
+      rt.emitter.setMaxListeners(50)
+
+      sessions.set(id, rt)
+      wireOutputStreams(rt)
+
+      child.once("spawn", () => {
+        desc.status = "running"
+        rt.emitter.emit("status", desc.status)
+        schedulePersist()
+      })
+      child.once("error", err => {
+        desc.status = "error"
+        desc.endedAt = new Date().toISOString()
+        appendLine(rt, `[spawn error] ${err.message}`, "stderr")
+        rt.emitter.emit("status", desc.status)
+        schedulePersist()
+        emitExited(rt)
+      })
+      child.once("exit", (code, signal) => {
+        if (signal && desc.status !== "killed") desc.status = "killed"
+        else if (desc.status === "running" || desc.status === "starting") {
+          desc.status = "exited"
+        }
+        desc.endedAt = new Date().toISOString()
+        if (typeof code === "number") desc.exitCode = code
+        rt.emitter.emit("status", desc.status)
+        schedulePersist()
+        emitExited(rt)
+      })
+      schedulePersist()
+      writeIndexNow(rt)
+      return desc
+    },
+    register(input) {
+      if (sessions.has(input.id)) {
+        // Already adopted (re-tracking is a noop). Return the
+        // existing descriptor so callers don't have to special-case.
+        const existing = sessions.get(input.id)
+        if (existing) return existing.desc
+      }
+      const desc: SessionDescriptor = {
+        id: input.id,
+        kind: input.kind ?? "command",
+        workspaceSlug: input.workspaceSlug,
+        command: input.command,
+        pid: input.child.pid ?? null,
+        status: input.child.killed ? "killed" : "running",
+        startedAt: new Date().toISOString(),
+        ...(input.label ? { label: input.label } : {}),
+        ...(input.origin ? { origin: input.origin } : {}),
+        ...(input.argv ? { argv: input.argv } : {}),
+        ...(input.cwd ? { cwd: input.cwd, ...worktreeFields(input.cwd) } : {}),
+      }
+      const rt: SessionRuntime = {
+        desc,
+        child: input.child,
+        recentLines: [],
+        recentBytes: [],
+        recentBytesSize: 0,
+        emitter: new EventEmitter(),
+        busy: false,
+        textBuf: "",
+        thoughtBuf: "",
+      }
+      rt.emitter.setMaxListeners(50)
+      sessions.set(input.id, rt)
+      wireOutputStreams(rt)
+      // Wire exit so the descriptor flips when the adopted child
+      // dies — same handlers as spawn() but registered post-hoc
+      // because the child is already alive.
+      input.child.once("exit", (code, signal) => {
+        if (signal && desc.status !== "killed") desc.status = "killed"
+        else if (desc.status === "running") desc.status = "exited"
+        desc.endedAt = new Date().toISOString()
+        if (typeof code === "number") desc.exitCode = code
+        rt.emitter.emit("status", desc.status)
+        schedulePersist()
+        emitExited(rt)
+      })
+      input.child.once("error", err => {
+        desc.status = "error"
+        desc.endedAt = new Date().toISOString()
+        appendLine(rt, `[child error] ${err.message}`, "stderr")
+        rt.emitter.emit("status", desc.status)
+        schedulePersist()
+        emitExited(rt)
+      })
+      schedulePersist()
+      writeIndexNow(rt)
+      return desc
+    },
+    spawnAgent(input) {
+      const id = input.id ?? mintSessionId()
+      const priorCommandSessionId = findPriorCommandSessionId(sessions, input.cwd)
+      const restartPolicy = effectiveRestartPolicy(input)
+      // The human handle. Derivation is frozen (PLAN §2): slugify the first
+      // present of title || label || adapterSlug || kind, de-duped against
+      // every session the registry currently holds. `id` is the fallback tail
+      // when the input slugifies to empty.
+      // A restart / continue-fresh (`replaces`) keeps its predecessor's slug.
+      const inheritedSlug = slugInheritedFrom(input.replaces)
+      const slug =
+        inheritedSlug ??
+        mintSlug(
+          input.title || input.label || input.adapterSlug || "agent-cli",
+          candidate => isSlugTaken(candidate),
+          id,
+        )
+      let desc: SessionDescriptor = {
+        id,
+        kind: "agent-cli",
+        slug,
+        workspaceSlug: input.workspaceSlug,
+        command: input.commandPreview ?? `${input.adapterSlug} (agent)`,
+        pid: input.agentSession.pid ?? null,
+        status: "running", // driver already started the session
+        startedAt: new Date().toISOString(),
+        cwd: input.cwd,
+        ...worktreeFields(input.cwd),
+        ...(input.worktreeAutoProvisioned ? { worktreeAutoProvisioned: true } : {}),
+        adapterSlug: input.adapterSlug,
+        ...(input.resumable !== undefined ? { resumable: input.resumable } : {}),
+        ...(input.nativeTerminalResume !== undefined
+          ? { nativeTerminalResume: input.nativeTerminalResume }
+          : {}),
+        ...(input.nativeHooks !== undefined && input.nativeHooks.length > 0
+          ? { nativeHooks: input.nativeHooks }
+          : {}),
+        harness: input.harness ?? input.adapterSlug,
+        ...(input.routeSelection !== undefined
+          ? { routeSelection: input.routeSelection }
+          : {}),
+        ...(input.adapterProvider !== undefined
+          ? { adapterProvider: input.adapterProvider }
+          : {}),
+        ...(input.modelDerivedApiKey !== undefined
+          ? { modelDerivedApiKey: input.modelDerivedApiKey }
+          : {}),
+        // ACP-level session id — sticks across daemon restart so
+        // `agentproto sessions restart <id>` can pass it as
+        // `resumeSessionId` and the adapter reattaches to the prior
+        // conversation rather than starting blank.
+        adapterSessionId: input.agentSession.sessionId,
+        ...(input.label ? { label: input.label } : {}),
+        // Correlation key of the work (crash resume): a relaunch naming the
+        // same task id resumes THIS session's checkpoint.
+        ...(input.taskId ? { taskId: input.taskId } : {}),
+        // Stamp the caller-derived title BEFORE `runAgentTurn` fires below, so
+        // the self-heal there never claims the title from the composed prompt.
+        ...(input.title ? { title: input.title } : {}),
+        // A spawn `label` is NOT a user rename — flag it so the display chain
+        // (`sessionDisplayName`) lets the derived `title` outrank it. Only
+        // `renameSession` sets this `true`.
+        ...(input.label ? { renamedByUser: false } : {}),
+        // Persist the spawn-time MCP mounts so resume re-mounts the same
+        // toolset (orchestrator WP1). Reference-only shape — no secrets.
+        ...(input.mcpServers ? { mcpServers: input.mcpServers } : {}),
+        // Persist the resolved skills list, whether or not this adapter
+        // consumes it (see `SessionDescriptor.skills`'s doc).
+        ...(input.skills && input.skills.length > 0 ? { skills: input.skills } : {}),
+        // Persist the delivered imported-skill folders so restart/lazy-resume
+        // re-deliver the same set (see `SessionDescriptor.sessionSkills`).
+        ...(input.sessionSkills && input.sessionSkills.length > 0
+          ? { sessionSkills: input.sessionSkills }
+          : {}),
+        // Persist the system-prompt text so restart/fresh-continuation can
+        // re-apply it (see `SessionDescriptor.appendSystemPrompt`).
+        ...(input.appendSystemPrompt !== undefined
+          ? { appendSystemPrompt: input.appendSystemPrompt }
+          : {}),
+        ...(input.bundles && input.bundles.length > 0 ? { bundles: input.bundles } : {}),
+        // Persist the isolated-config location so restart/lazy-resume can
+        // hand the respawned adapter the SAME dir (native-resume store).
+        ...(input.adapterConfigDir ? { adapterConfigDir: input.adapterConfigDir } : {}),
+        // Parent attribution + depth (orchestrator WP4). Depth is always
+        // recorded (defaults to 0) so subtree/depth logic never has to
+        // distinguish "absent" from "root".
+        ...(input.parentSessionId
+          ? { parentSessionId: input.parentSessionId }
+          : {}),
+        ...(input.detached ? { detached: true } : {}),
+        // The relay TOKEN stays in memory (see `remoteParentFields`) - the
+        // descriptor (and therefore the persisted row) carries only the
+        // parent session id and the relay URL.
+        ...remoteParentFields(input.remoteParent, id, input.credentialRelay),
+        ...(input.notifyParentOnCrash ? { notifyParentOnCrash: true } : {}),
+        ...(input.sentinelAutoWatch === false ? { sentinelAutoWatch: false } : {}),
+        ...(input.origin ? { origin: input.origin } : {}),
+        depth: input.depth ?? 0,
+        // Spawn-time hints (e.g. `boardId`) — copied, not aliased, so a
+        // caller mutating its own input map can't reach the descriptor.
+        ...(input.meta ? { meta: { ...input.meta } } : {}),
+        ...(input.model ? { model: input.model } : {}),
+        ...(input.activeModel ? { activeModel: input.activeModel } : {}),
+        ...(input.modelApplyRejection ? { modelApplyRejection: input.modelApplyRejection } : {}),
+        ...(input.mode ? { mode: input.mode } : {}),
+        ...(input.auth ? { auth: input.auth } : {}),
+        // Decomposed config-axis echoes (SPEC §3.7), same optional-spread
+        // shape as `model`/`mode`/`auth` above.
+        ...(input.effort ? { effort: input.effort } : {}),
+        ...(input.posture !== undefined ? { posture: input.posture } : {}),
+        ...(input.postureSource === "agent" ? { postureSource: "agent" as const } : {}),
+        ...(input.postureCeiling !== undefined ? { postureCeiling: input.postureCeiling } : {}),
+        ...(input.route ? { route: input.route } : {}),
+        ...(input.contextProfile ? { contextProfile: input.contextProfile } : {}),
+        ...(input.accessProfile ? { accessProfile: input.accessProfile } : {}),
+        ...(input.accessSlot ? { accessSlot: input.accessSlot } : {}),
+        ...(priorCommandSessionId ? { priorCommandSessionId } : {}),
+        ...(input.remote ? { remote: true } : {}),
+        ...(input.sandboxId ? { sandboxId: input.sandboxId } : {}),
+        // Device-sandbox identity mapping (BOOTSTRAP P7a) — rides the same
+        // `...desc` persistence every other field does, so it survives a
+        // daemon restart.
+        ...(input.hostSessionId ? { hostSessionId: input.hostSessionId } : {}),
+        ...(input.hostFingerprint ? { hostFingerprint: input.hostFingerprint } : {}),
+        ...(input.sandboxProvider ? { sandboxProvider: input.sandboxProvider } : {}),
+        ...(input.sandboxEgressIp ? { sandboxEgressIp: input.sandboxEgressIp } : {}),
+        ...(input.sandboxEgressSlot ? { sandboxEgressSlot: input.sandboxEgressSlot } : {}),
+        ...(input.sandboxProviderChoice ? { sandboxProviderChoice: input.sandboxProviderChoice } : {}),
+        ...(input.sandboxConfig ? { sandboxConfig: input.sandboxConfig } : {}),
+        ...(input.sandboxTeardown ? { sandboxTeardown: input.sandboxTeardown } : {}),
+        ...(input.sandboxPauseAfterIdleMs !== undefined
+          ? { sandboxPauseAfterIdleMs: input.sandboxPauseAfterIdleMs }
+          : {}),
+        ...(input.sandboxDeliveryTarget ? { sandboxDeliveryTarget: input.sandboxDeliveryTarget } : {}),
+        ...(input.sandboxRepoRoot ? { sandboxRepoRoot: input.sandboxRepoRoot } : {}),
+        ...(input.sandboxCheckpointOverride !== undefined
+          ? { sandboxCheckpointOverride: input.sandboxCheckpointOverride }
+          : {}),
+        ...(input.preflight && input.preflight.length > 0 ? { preflight: input.preflight } : {}),
+        ...(input.sandboxPorts ? { sandboxPorts: input.sandboxPorts } : {}),
+        ...(input.commandSandbox ? { commandSandbox: input.commandSandbox } : {}),
+        // Descriptor echo of the hold flag (it also lands on the runtime,
+        // below): what `session_restart` / `session_continue_fresh` read to
+        // keep a held session in hold, and what summaries report.
+        ...(input.permissionHold ? { permissionHold: true } : {}),
+        ...(input.appServe ? { appServe: input.appServe } : {}),
+        // Restart lineage (see SessionDescriptor.resumedFrom's doc). `resumeVia`
+        // can legitimately be "" (a fresh fallback spawn with no continuity),
+        // so it's gated on `!== undefined` rather than truthiness — a truthy
+        // gate would silently drop the empty-string case.
+        ...resumeLineage(input.resumedFrom),
+        ...(input.resumeVia !== undefined ? { resumeVia: input.resumeVia } : {}),
+        ...(restartPolicy ? { restartPolicy } : {}),
+        ...(input.turnRetry ? { turnRetry: input.turnRetry } : {}),
+        ...(input.modelPolicy ? { modelPolicy: input.modelPolicy } : {}),
+        ...(input.clerkHook ? { clerkHook: input.clerkHook } : {}),
+        ...(input.operator ? { operator: input.operator } : {}),
+        ...(input.operator && input.operatorDigest ? { operatorDigest: input.operatorDigest } : {}),
+        ...(input.toolDenyGrants?.length ? { toolDenyGrants: [...input.toolDenyGrants] } : {}),
+        ...(input.exposedToolOptIn?.length ? { exposedToolOptIn: [...input.exposedToolOptIn] } : {}),
+        ...(input.contextContinuity ? { contextContinuity: input.contextContinuity } : {}),
+        ...(input.keepAlive ? { keepAlive: true } : {}),
+      }
+      // Seed the window from the catalog so the first turn doesn't show the
+      // adapter's inferred size (see context-window.ts) — a no-op for models
+      // the catalog doesn't know.
+      resetContextWindowForModel(desc, desc.model)
+      if (input.trace ?? opts?.langfuseTracingDefault ?? false) {
+        tracedSessions.add(id)
+      }
+      // ADOPT a pre-registered placeholder of the SAME id. A sandbox spawn
+      // registers a `starting` row BEFORE it boots the box (so the row is
+      // visible during a long boot), then lands the real session here. Mutate
+      // that row in place; replacing it would orphan any listener already
+      // attached to the placeholder and hide the boot time from `startedAt`.
+      const pendingRt = sessions.get(id)
+      const adoptingPending = pendingRt !== undefined && pendingRt.desc.status === "starting"
+      if (pendingRt !== undefined && !adoptingPending) {
+        // NEVER resurrect an id that already reached a terminal status: a
+        // placeholder killed mid-boot must stay dead even if the boot
+        // finishes afterwards. Close the just-started driver session so its
+        // box is torn down and refuse to register it.
+        void input.agentSession.close().catch(() => undefined)
+        throw new Error(
+          `spawnAgent: refusing to resurrect session "${id}" (status "${pendingRt.desc.status}")`,
+        )
+      }
+      if (pendingRt !== undefined && adoptingPending) {
+        const startedAt = pendingRt.desc.startedAt
+        Object.assign(pendingRt.desc, desc, { startedAt, status: "running" })
+        delete pendingRt.desc.provisioning
+        pendingRt.provisionCancel = undefined
+        // Runtime-only policy fields live on the SessionRuntime, not the
+        // descriptor, so adopting the placeholder must copy them across or
+        // a sandbox spawn silently loses its cost caps and usage reader.
+        pendingRt.maxCostUsd = input.maxCostUsd
+        pendingRt.costBudget = input.costBudget
+        pendingRt.readUsage = input.readUsage
+        if (input.permissionHold) pendingRt.permissionHold = true
+        desc = pendingRt.desc
+        resetContextWindowForModel(desc, desc.model)
+      }
+      const rt: SessionRuntime = adoptingPending && pendingRt !== undefined
+        ? pendingRt
+        : {
+            desc,
+            adapterSlug: input.adapterSlug,
+            recentLines: [],
+            recentBytes: [],
+            recentBytesSize: 0,
+            emitter: new EventEmitter(),
+            busy: false,
+            textBuf: "",
+            thoughtBuf: "",
+            maxCostUsd: input.maxCostUsd,
+            costBudget: input.costBudget,
+            readUsage: input.readUsage,
+            ...(input.permissionHold ? { permissionHold: true } : {}),
+          }
+      if (adoptingPending) {
+        // The placeholder's listeners were attached while it was `starting`.
+        rt.emitter.emit("status", rt.desc.status)
+      } else {
+        rt.emitter.setMaxListeners(50)
+        sessions.set(id, rt)
+      }
+      if (inheritedSlug) releaseSlugOf(input.replaces)
+      linkContinuedTo(input.resumedFrom, id)
+      // Bind the agent session onto `rt` BEFORE the consumers below that read
+      // `rt.agentSession` (`bindOutOfTurnEvents`, `stampCapabilities`,
+      // `armUsageRefresh`). `bindAgentSession` is the single place that
+      // assignment — and the transport-death watcher — is made, so binding
+      // here keeps main's ordering: a connection that already died fires the
+      // watcher synchronously and the row is correctly reported dead from the
+      // start, rather than these consumers silently no-op'ing on an unbound
+      // `rt.agentSession`.
+      bindAgentSession(rt, input.agentSession)
+      bindOutOfTurnEvents(rt)
+      stampCapabilities(rt)
+      // Live usage refresh for reader-equipped adapters (hermes/opencode/
+      // sandbox) — armUsageRefresh is a no-op when no reader was wired.
+      armUsageRefresh(rt)
+      // Lineage-attribution signal (WP-R3): announce the new session's parent
+      // + depth the moment it's registered, so a live tree can nest it under
+      // `parentSessionId` without waiting for its next snapshot poll. Rides the
+      // same fan-out (EventRing → session_events_poll, webhook notifier) as
+      // every other lifecycle event; best-effort, so a bus-less registry no-ops.
+      // An adopted placeholder ALREADY emitted this at registration; a second
+      // `session:spawned` for the same id would double-count it downstream.
+      if (!adoptingPending) {
+        sessionEvents?.emit({
+          type: "session:spawned",
+          sessionId: id,
+          ...(desc.parentSessionId ? { parentSessionId: desc.parentSessionId } : {}),
+          ...(desc.label ? { label: desc.label } : {}),
+          depth: desc.depth ?? 0,
+          ts: new Date().toISOString(),
+        })
+      }
+      appendLine(
+        rt,
+        `── ${input.adapterSlug} agent session ${input.agentSession.sessionId} (cwd ${input.cwd}) ──`,
+        "stdout"
+      )
+      schedulePersist()
+      // Write point 1/3: cwd/adapterSlug/adapterSessionId are all known
+      // at spawn — record the link before the first turn even runs.
+      writeIndexNow(rt)
+      recordConversationLink(rt)
+      // Stamp the transcript path on the spawn response itself — the
+      // caller shouldn't have to wait for a get() to learn WHERE the
+      // durable transcript lands (same base dir the writer uses).
+      desc.eventsPath = sessionEventsPath(desc.id, transcriptBaseDir)
+      // Same read-time stamp a get() applies, so the spawn response itself
+      // reports the live modes + spawn-enforced postures — a host proxying
+      // this session from a sandbox reads them off this response.
+      stampLiveModes(desc, rt)
+      stampLiveConfigOptions(desc, rt)
+      // Fire-and-forget the initial prompt (if any). Errors land in
+      // the ring buffer + bump status to "error" but don't reject
+      // the spawn — the descriptor was already returned.
+      if (input.initialPrompt) {
+        // A spawn with a recorded parent got its opening prompt FROM that
+        // parent (agent_start), so attribute the turn to it — same
+        // provenance shape as an agent_prompt-injected turn.
+        void runAgentTurn(
+          rt,
+          input.initialPrompt,
+          {
+            ...(desc.parentSessionId
+              ? { promptSource: `agent:${desc.parentSessionId}` }
+              : {}),
+            ...(input.initialPromptSystem ? { system: input.initialPromptSystem } : {}),
+          }
+        ).catch(err => {
+          appendLine(
+            rt,
+            `[turn error] ${err instanceof Error ? err.message : String(err)}`,
+            "stderr"
+          )
+        })
+      }
+      return desc
+    },
+    spawnAgentPending(input) {
+      const id = input.id ?? mintSessionId()
+      const priorCommandSessionId = findPriorCommandSessionId(sessions, input.cwd)
+      const restartPolicy = effectiveRestartPolicy(input)
+      const desc: SessionDescriptor = {
+        id,
+        kind: "agent-cli",
+        workspaceSlug: input.workspaceSlug,
+        command: `${input.adapterSlug} (provisioning)`,
+        pid: null,
+        status: "starting",
+        startedAt: new Date().toISOString(),
+        cwd: input.cwd,
+        ...worktreeFields(input.cwd),
+        ...(input.worktreeAutoProvisioned ? { worktreeAutoProvisioned: true } : {}),
+        adapterSlug: input.adapterSlug,
+        harness: input.harness ?? input.adapterSlug,
+        ...(input.routeSelection !== undefined
+          ? { routeSelection: input.routeSelection }
+          : {}),
+        ...(input.adapterProvider !== undefined
+          ? { adapterProvider: input.adapterProvider }
+          : {}),
+        ...(input.modelDerivedApiKey !== undefined
+          ? { modelDerivedApiKey: input.modelDerivedApiKey }
+          : {}),
+        ...(input.label ? { label: input.label } : {}),
+        // Correlation key of the work (crash resume), same rule as
+        // `spawnAgent`: a relaunch naming this task id resumes the session.
+        ...(input.taskId ? { taskId: input.taskId } : {}),
+        ...(input.title ? { title: input.title } : {}),
+        ...(input.label ? { renamedByUser: false } : {}),
+        ...(input.mcpServers ? { mcpServers: input.mcpServers } : {}),
+        ...(input.skills && input.skills.length > 0 ? { skills: input.skills } : {}),
+        ...(input.sessionSkills && input.sessionSkills.length > 0
+          ? { sessionSkills: input.sessionSkills }
+          : {}),
+        ...(input.appendSystemPrompt !== undefined
+          ? { appendSystemPrompt: input.appendSystemPrompt }
+          : {}),
+        ...(input.adapterConfigDir ? { adapterConfigDir: input.adapterConfigDir } : {}),
+        ...(input.parentSessionId
+          ? { parentSessionId: input.parentSessionId }
+          : {}),
+        ...(input.detached ? { detached: true } : {}),
+        // The relay TOKEN stays in memory (see `remoteParentFields`) - the
+        // descriptor (and therefore the persisted row) carries only the
+        // parent session id and the relay URL.
+        ...remoteParentFields(input.remoteParent, id, input.credentialRelay),
+        ...(input.notifyParentOnCrash ? { notifyParentOnCrash: true } : {}),
+        ...(input.sentinelAutoWatch === false ? { sentinelAutoWatch: false } : {}),
+        ...(input.origin ? { origin: input.origin } : {}),
+        depth: input.depth ?? 0,
+        ...(input.meta ? { meta: { ...input.meta } } : {}),
+        ...(input.model ? { model: input.model } : {}),
+        ...(input.activeModel ? { activeModel: input.activeModel } : {}),
+        ...(input.modelApplyRejection ? { modelApplyRejection: input.modelApplyRejection } : {}),
+        ...(input.mode ? { mode: input.mode } : {}),
+        ...(input.auth ? { auth: input.auth } : {}),
+        ...(input.effort ? { effort: input.effort } : {}),
+        ...(input.posture !== undefined ? { posture: input.posture } : {}),
+        ...(input.postureSource === "agent" ? { postureSource: "agent" as const } : {}),
+        ...(input.postureCeiling !== undefined ? { postureCeiling: input.postureCeiling } : {}),
+        ...(input.route ? { route: input.route } : {}),
+        ...(input.contextProfile ? { contextProfile: input.contextProfile } : {}),
+        ...(input.accessProfile ? { accessProfile: input.accessProfile } : {}),
+        ...(input.accessSlot ? { accessSlot: input.accessSlot } : {}),
+        ...(priorCommandSessionId ? { priorCommandSessionId } : {}),
+        ...(input.remote ? { remote: true } : {}),
+        ...(input.sandboxId ? { sandboxId: input.sandboxId } : {}),
+        // Device-sandbox identity mapping (BOOTSTRAP P7a) — same rule as
+        // `spawnAgent` (the pending path settles through `spawnAgent`, but
+        // recording it here keeps a placeholder accurate too).
+        ...(input.hostSessionId ? { hostSessionId: input.hostSessionId } : {}),
+        ...(input.hostFingerprint ? { hostFingerprint: input.hostFingerprint } : {}),
+        ...(input.sandboxProvider ? { sandboxProvider: input.sandboxProvider } : {}),
+        ...(input.sandboxEgressIp ? { sandboxEgressIp: input.sandboxEgressIp } : {}),
+        ...(input.sandboxEgressSlot ? { sandboxEgressSlot: input.sandboxEgressSlot } : {}),
+        ...(input.sandboxProviderChoice ? { sandboxProviderChoice: input.sandboxProviderChoice } : {}),
+        ...(input.sandboxConfig ? { sandboxConfig: input.sandboxConfig } : {}),
+        ...(input.sandboxTeardown ? { sandboxTeardown: input.sandboxTeardown } : {}),
+        ...(input.sandboxPauseAfterIdleMs !== undefined
+          ? { sandboxPauseAfterIdleMs: input.sandboxPauseAfterIdleMs }
+          : {}),
+        ...(input.sandboxDeliveryTarget ? { sandboxDeliveryTarget: input.sandboxDeliveryTarget } : {}),
+        ...(input.sandboxRepoRoot ? { sandboxRepoRoot: input.sandboxRepoRoot } : {}),
+        ...(input.sandboxCheckpointOverride !== undefined
+          ? { sandboxCheckpointOverride: input.sandboxCheckpointOverride }
+          : {}),
+        ...(input.preflight && input.preflight.length > 0 ? { preflight: input.preflight } : {}),
+        ...(input.sandboxPorts ? { sandboxPorts: input.sandboxPorts } : {}),
+        ...(input.commandSandbox ? { commandSandbox: input.commandSandbox } : {}),
+        // Descriptor echo of the hold flag (it also lands on the runtime,
+        // below): what `session_restart` / `session_continue_fresh` read to
+        // keep a held session in hold, and what summaries report.
+        ...(input.permissionHold ? { permissionHold: true } : {}),
+        ...resumeLineage(input.resumedFrom),
+        ...(input.resumeVia !== undefined ? { resumeVia: input.resumeVia } : {}),
+        ...(restartPolicy ? { restartPolicy } : {}),
+        ...(input.turnRetry ? { turnRetry: input.turnRetry } : {}),
+        ...(input.modelPolicy ? { modelPolicy: input.modelPolicy } : {}),
+        ...(input.clerkHook ? { clerkHook: input.clerkHook } : {}),
+        ...(input.operator ? { operator: input.operator } : {}),
+        ...(input.operator && input.operatorDigest ? { operatorDigest: input.operatorDigest } : {}),
+        ...(input.toolDenyGrants?.length ? { toolDenyGrants: [...input.toolDenyGrants] } : {}),
+        ...(input.exposedToolOptIn?.length ? { exposedToolOptIn: [...input.exposedToolOptIn] } : {}),
+        ...(input.contextContinuity ? { contextContinuity: input.contextContinuity } : {}),
+        ...(input.keepAlive ? { keepAlive: true } : {}),
+      }
+      // Seed the window from the catalog so the first turn doesn't show the
+      // adapter's inferred size (see context-window.ts) — a no-op for models
+      // the catalog doesn't know.
+      resetContextWindowForModel(desc, desc.model)
+      if (input.trace ?? opts?.langfuseTracingDefault ?? false) {
+        tracedSessions.add(id)
+      }
+      const rt: SessionRuntime = {
+        desc,
+        adapterSlug: input.adapterSlug,
+        recentLines: [],
+        recentBytes: [],
+        recentBytesSize: 0,
+        emitter: new EventEmitter(),
+        busy: false,
+        textBuf: "",
+        thoughtBuf: "",
+        maxCostUsd: input.maxCostUsd,
+        costBudget: input.costBudget,
+        ...(input.permissionHold ? { permissionHold: true } : {}),
+        ...(input.onCancel ? { provisionCancel: input.onCancel } : {}),
+      }
+      // Provisioning is under way from the first instant: the cheap prep
+      // (`git worktree add`) runs unthrottled, so the row starts as `running`
+      // in the `worktree` phase and flips to `queued` only if the heavy
+      // segment has to wait for a slot. A sandbox boot passes its own phase.
+      desc.provisioning = {
+        state: "running",
+        phase: input.provisioningPhase ?? "worktree",
+        startedAt: desc.startedAt,
+      }
+      rt.emitter.setMaxListeners(50)
+      sessions.set(id, rt)
+      // `continuedTo` on the prior row is stamped by `settlePendingAgent` once
+      // this placeholder actually provisions — a failed provision must not
+      // leave the old row pointing at a successor that never came up.
+      sessionEvents?.emit({
+        type: "session:spawned",
+        sessionId: id,
+        ...(desc.parentSessionId ? { parentSessionId: desc.parentSessionId } : {}),
+        ...(desc.label ? { label: desc.label } : {}),
+        depth: desc.depth ?? 0,
+        ts: new Date().toISOString(),
+      })
+      appendLine(
+        rt,
+        `── ${input.adapterSlug} agent session provisioning (cwd ${input.cwd}) ──`,
+        "stdout"
+      )
+      schedulePersist()
+      writeIndexNow(rt)
+      desc.eventsPath = sessionEventsPath(desc.id, transcriptBaseDir)
+      return desc
+    },
+    appendProvisioningOutput(id, text, stream) {
+      const rt = sessions.get(id)
+      if (!rt || rt.desc.status !== "starting") return
+      const phase = rt.desc.provisioning?.phase ?? "worktree"
+      const parts = stripAnsiCodes((rt.provisionOutCarry ?? "") + text).split(/\r?\n|\r/)
+      rt.provisionOutCarry = (parts.pop() ?? "").slice(-4096)
+      for (const line of parts) {
+        if (line.trim() !== "") appendLine(rt, `[${phase}] ${line}`, stream)
+      }
+    },
+    bindWorktreePreparation: worktreePreparations.bind,
+    reportWorktreePreparation: worktreePreparations.report,
+    reportProvisioning(id, progress) {
+      const rt = sessions.get(id)
+      const ts = new Date().toISOString()
+      console.warn(
+        `[worktree] ${id}${rt?.desc.label ? ` (${rt.desc.label})` : ""} provisioning ` +
+          (progress.kind === "done"
+            ? `done: ${progress.outcome}`
+            : progress.kind === "queued"
+              ? `queued for ${progress.phase} (position ${progress.position})`
+              : progress.kind === "started"
+                ? `started (${progress.phase})`
+                : `phase ${progress.phase}`),
+      )
+      if (rt && rt.desc.status === "starting") {
+        if (progress.kind === "done" && rt.provisionOutCarry?.trim()) {
+          appendLine(rt, `[${rt.desc.provisioning?.phase ?? "worktree"}] ${rt.provisionOutCarry}`, "stdout")
+        }
+        if (progress.kind === "done") rt.provisionOutCarry = undefined
+        else {
+          appendLine(
+            rt,
+            progress.kind === "queued"
+              ? `── provisioning: queued for ${progress.phase} (position ${progress.position}) ──`
+              : progress.kind === "started"
+                ? `── provisioning: started (${progress.phase}) ──`
+                : `── provisioning: phase ${progress.phase} ──`,
+            "stdout",
+          )
+        }
+        const startedAt = rt.desc.provisioning?.startedAt ?? rt.desc.startedAt
+        if (progress.kind === "queued") {
+          rt.desc.provisioning = {
+            state: "queued",
+            position: progress.position,
+            phase: progress.phase,
+            startedAt,
+          }
+        } else if (progress.kind === "done") {
+          delete rt.desc.provisioning
+        } else {
+          rt.desc.provisioning = { state: "running", phase: progress.phase, startedAt }
+        }
+        schedulePersist()
+      }
+      sessionEvents?.emit({
+        type: "session:provisioning",
+        sessionId: id,
+        kind: progress.kind,
+        ...(progress.kind !== "done" ? { phase: progress.phase } : {}),
+        ...(progress.kind === "queued" ? { position: progress.position } : {}),
+        ...(progress.kind === "done" ? { outcome: progress.outcome } : {}),
+        ...(rt?.desc.label ? { label: rt.desc.label } : {}),
+        ts,
+      })
+    },
+    settlePendingAgent(id, outcome) {
+      const rt = sessions.get(id)
+      if (rt && rt.desc.status !== "starting") {
+        // Already resolved by something else (an operator killed it mid-
+        // provision, e.g.) — never resurrect a terminal descriptor.
+        if (outcome.ok) void outcome.agentSession.close().catch(() => undefined)
+        return
+      }
+      if (!rt) {
+        // Row removed entirely (shouldn't happen — "starting" is GC-exempt).
+        if (outcome.ok) void outcome.agentSession.close().catch(() => undefined)
+        return
+      }
+      // Provisioning finished (ok or not): nothing left to cancel or report.
+      rt.provisionCancel = undefined
+      delete rt.desc.provisioning
+      if (!outcome.ok) {
+        rt.desc.status = "error"
+        rt.desc.lastError = outcome.message
+        rt.desc.endedAt = new Date().toISOString()
+        rt.emitter.emit("status", rt.desc.status)
+        appendLine(rt, `[error] ${outcome.message}`, "stderr")
+        schedulePersist()
+        emitExited(rt)
+        return
+      }
+      bindAgentSession(rt, outcome.agentSession)
+      bindOutOfTurnEvents(rt)
+      stampCapabilities(rt)
+      rt.readUsage = outcome.readUsage
+      rt.desc.cwd = outcome.cwd
+      Object.assign(rt.desc, worktreeFields(outcome.cwd))
+      rt.desc.pid = outcome.agentSession.pid ?? null
+      rt.desc.adapterSessionId = outcome.agentSession.sessionId
+      rt.desc.command = outcome.commandPreview ?? `${rt.desc.adapterSlug} (agent)`
+      if (outcome.resumable !== undefined) rt.desc.resumable = outcome.resumable
+      if (outcome.nativeTerminalResume !== undefined) {
+        rt.desc.nativeTerminalResume = outcome.nativeTerminalResume
+      }
+      if (outcome.nativeHooks !== undefined && outcome.nativeHooks.length > 0) {
+        rt.desc.nativeHooks = outcome.nativeHooks
+      }
+      rt.desc.status = "running"
+      rt.emitter.emit("status", rt.desc.status)
+      linkContinuedTo(rt.desc.resumedFrom, id)
+      // The reader just arrived — arm the live-usage poller now that the
+      // session is actually running (a "starting" row would never poll).
+      armUsageRefresh(rt)
+      appendLine(
+        rt,
+        `── ${rt.desc.adapterSlug} agent session ${outcome.agentSession.sessionId} (cwd ${outcome.cwd}) ──`,
+        "stdout"
+      )
+      schedulePersist()
+      // Write point 1/3 (deferred): cwd/adapterSlug/adapterSessionId only
+      // became known now — same reasoning as `spawnAgent`'s own call.
+      writeIndexNow(rt)
+      recordConversationLink(rt)
+      // Fire-and-forget the initial prompt (if any) — deferred here,
+      // specifically, so it never dispatches into a tree that wasn't built
+      // yet (see `settlePendingAgent`'s doc).
+      if (outcome.initialPrompt) {
+        // Same parent attribution as `spawnAgent`'s own initial-prompt fire.
+        void runAgentTurn(
+          rt,
+          outcome.initialPrompt,
+          {
+            ...(rt.desc.parentSessionId
+              ? { promptSource: `agent:${rt.desc.parentSessionId}` }
+              : {}),
+            ...(outcome.initialPromptSystem ? { system: outcome.initialPromptSystem } : {}),
+          }
+        ).catch(err => {
+          appendLine(
+            rt,
+            `[turn error] ${err instanceof Error ? err.message : String(err)}`,
+            "stderr"
+          )
+        })
+      }
+    },
+    spawnPty(input) {
+      if (!ptyFactory) {
+        throw new Error(
+          "sessions.spawnPty: no PTY factory configured (node-pty optional dep missing in the daemon)"
+        )
+      }
+      const id = `sess_${randomUUID().slice(0, 8)}`
+      // A terminal's human handle is minted from a caller-supplied `name`
+      // (the legacy `--name`/`terminal_start.name`, still the most explicit
+      // request), else the display `label`, else the classified provider
+      // slug, else `terminal`. Deduped with `-2`, `-3`, … against every LIVE
+      // session the registry holds; a DEAD holder's handle is reclaimed so
+      // `stop X && terminal --name X` round-trips. The shared `mintSlug`
+      // replaces the old terminal-only guard — a colliding name no longer
+      // throws; it just gets the next free suffix. Computed after
+      // `conversationSlug` below.
+      const [bin, ...args] = input.argv
+      if (!bin) {
+        throw new Error("sessions.spawnPty: argv must include a binary")
+      }
+      // node-pty forces its own minimal env unless we forward — pass
+      // process.env merged with caller overrides. The factory layer
+      // also forces TERM=xterm-256color so alt-screen apps render.
+      const env = { ...(process.env as Record<string, string>), ...(input.env ?? {}) }
+      delete env.NODE_OPTIONS
+      // Scrub AFTER the override merge so an explicit `input.env` key always
+      // wins over a same-named scrub entry — see `unsetEnv`'s doc.
+      for (const key of input.unsetEnv ?? []) {
+        if (!(input.env && key in input.env)) delete env[key]
+      }
+      // Session identity — same assign-last rule as spawn() above
+      // (SESSION_ID_ENV's doc): `POST /sessions/terminal` also forwards a
+      // caller-supplied `env`.
+      env[SESSION_ID_ENV] = id
+      env[WORKSPACE_SLUG_ENV] = input.workspaceSlug
+      const pty: PtyProcess = ptyFactory({
+        command: bin,
+        args,
+        cwd: input.cwd,
+        env,
+        cols: input.cols,
+        rows: input.rows,
+      })
+      const priorCommandSessionId = findPriorCommandSessionId(sessions, input.cwd)
+      // Conversation-terminal identity (one row, two views): a native
+      // provider TUI launch (harness "Terminal" button, `terminal_start`
+      // with a NATIVE_LAUNCH_ARGV argv) gets its adapter slug stamped from
+      // the shared classifier table, so the Sessions list, the link probe,
+      // and a later harness switch all know WHICH provider this PTY is.
+      // `nativeTerminalResume` mirrors what the resume-strategy table can
+      // actually do for that slug (a declared native TUI resume argv).
+      // Plain shells derive nothing and stay exactly as before. The
+      // adapterSessionId stays UNSET on purpose — it is unknown until the
+      // provider writes a transcript or prints a resume hint.
+      const conversationSlug = conversationTerminalSlugFor({ argv: input.argv })
+      const conversationStore = conversationSlug ? CONVERSATION_STORES[conversationSlug] : undefined
+      // A provider-native RESUME launch (`claude --resume <id|/abs/….jsonl>`,
+      // e.g. session_restart's pty-native branch) already names its
+      // conversation — seed the identity from the argv instead of leaving
+      // the link probe to re-discover (and possibly mis-bind) it. The
+      // path form's uuid is its basename.
+      const resumeArgvId = (() => {
+        if (!conversationStore) return undefined
+        for (let i = 0; i < input.argv.length - 1; i++) {
+          if (
+            input.argv[i] !== "--resume" && input.argv[i] !== "-r" &&
+            !(conversationSlug === "opencode" && (input.argv[i] === "--session" || input.argv[i] === "-s"))
+          ) continue
+          const raw = input.argv[i + 1]!
+          const base = raw.slice(raw.lastIndexOf("/") + 1)
+          return base.endsWith(".jsonl") ? base.slice(0, -".jsonl".length) : raw
+        }
+        return undefined
+      })()
+      // The isolated provider config dir, when the caller threaded it into
+      // the PTY's env (`configDirEnvVar` — the pty-native restart path does)
+      // — recorded on the descriptor so a LATER restart / index write / fs
+      // probe resolves the SAME isolated store this PTY actually writes to.
+      const conversationConfigDir =
+        conversationStore?.configDirEnvVar && input.env
+          ? input.env[conversationStore.configDirEnvVar]
+          : undefined
+      // The handle this spawn wants. `stop X && terminal --name X` must
+      // round-trip: a DEAD holder's handle is free to reuse, so reclaim it
+      // (clearing the new `slug` and any legacy `name`) before minting, and
+      // only LIVE holders count as taken. `mintSlug` with an always-false
+      // predicate yields the bare slugified base (no de-dup), which is what
+      // we compare a holder against. Live collisions still append `-2`, `-3`.
+      // A restart (`replaces`) inherits its predecessor's slug. Read before the
+      // dead-holder reclaim below, which could otherwise clear it first.
+      const inheritedSlug = slugInheritedFrom(input.replaces)
+      const rawSlug = input.slug || input.name || input.label || conversationSlug || "terminal"
+      const baseSlug = mintSlug(rawSlug, () => false, id)
+      for (const rt of sessions.values()) {
+        if (getSlug(rt.desc) !== baseSlug) continue
+        const status = rt.desc.status
+        if (status === "running" || status === "starting") continue
+        rt.desc.slug = undefined
+        rt.desc.name = undefined
+      }
+      const slug = inheritedSlug ?? mintSlug(rawSlug, candidate => isSlugTaken(candidate), id)
+      const desc: SessionDescriptor = {
+        id,
+        kind: "terminal",
+        slug,
+        workspaceSlug: input.workspaceSlug,
+        command: [bin, ...args].map(quoteArg).join(" "),
+        pid: pty.pid,
+        status: "running",
+        startedAt: new Date().toISOString(),
+        pty: true,
+        argv: input.argv,
+        cwd: input.cwd,
+        ...worktreeFields(input.cwd),
+        ...(input.label ? { label: input.label } : {}),
+        // Same rule as spawnAgent: a NEW spawn's label is a slug, not a
+        // human rename — let a later derived title outrank it.
+        ...(input.label ? { renamedByUser: false } : {}),
+        ...(conversationSlug ? { adapterSlug: conversationSlug, harness: conversationSlug } : {}),
+        ...(conversationSlug && RESUME_STRATEGIES[conversationSlug]?.spawnArgs
+          ? { nativeTerminalResume: true }
+          : {}),
+        ...(conversationConfigDir ? { adapterConfigDir: conversationConfigDir } : {}),
+        ...(input.accessProfile ? { accessProfile: input.accessProfile } : {}),
+        ...(resumeArgvId && conversationStore
+          ? {
+              adapterSessionId: resumeArgvId,
+              resumeMetadata: { [conversationStore.storeAs]: resumeArgvId },
+            }
+          : {}),
+        ...(priorCommandSessionId ? { priorCommandSessionId } : {}),
+        // Parent attribution + depth (orchestrator WP4) — same recording
+        // rule as spawnAgent above: depth always set so subtree/depth
+        // logic never distinguishes "absent" from "root".
+        ...(input.parentSessionId
+          ? { parentSessionId: input.parentSessionId }
+          : {}),
+        ...(input.origin ? { origin: input.origin } : {}),
+        depth: input.depth ?? 0,
+        // Restart lineage — same gating rule as spawnAgent above (`resumeVia`
+        // can legitimately be "").
+        ...resumeLineage(input.resumedFrom),
+        ...(input.resumeVia !== undefined ? { resumeVia: input.resumeVia } : {}),
+        // Carried so a LATER `pty-plain` restart of THIS row can still
+        // replay the same extra env (see `ptyResumeEnv`'s doc) — the only
+        // record of it once this row is no longer an agent-cli descriptor.
+        ...(input.env && Object.keys(input.env).length > 0
+          ? { ptyResumeEnv: input.env }
+          : {}),
+      }
+      const rt: SessionRuntime = {
+        desc,
+        pty,
+        ptySubscribers: new Map(),
+        ptySize: { cols: input.cols, rows: input.rows },
+        ...(terminalQueryMode === "auto" ? { queryScanner: new TerminalQueryScanner() } : {}),
+        recentLines: [],
+        recentBytes: [],
+        recentBytesSize: 0,
+        emitter: new EventEmitter(),
+        busy: false,
+        textBuf: "",
+        thoughtBuf: "",
+        ...(isConversationTerminal(desc) ? { conversationTerminal: true } : {}),
+      }
+      rt.emitter.setMaxListeners(50)
+      sessions.set(id, rt)
+      if (inheritedSlug) releaseSlugOf(input.replaces)
+      linkContinuedTo(input.resumedFrom, id)
+      // Lineage-attribution signal (WP-R3) — same rule as spawnAgent above.
+      sessionEvents?.emit({
+        type: "session:spawned",
+        sessionId: id,
+        ...(desc.parentSessionId ? { parentSessionId: desc.parentSessionId } : {}),
+        ...(desc.label ? { label: desc.label } : {}),
+        depth: desc.depth ?? 0,
+        ts: new Date().toISOString(),
+      })
+      // Watch for the provider's native transcript so this PTY becomes a
+      // LINKED conversation (id + index row + derived title) — see
+      // `startConversationTerminalLinkProbe`'s doc. No-op for plain shells
+      // and for classified-but-storeless TUIs (grok). A resume launch
+      // already knows its conversation (seeded above): record the link
+      // now instead of probing.
+      if (rt.conversationTerminal) {
+        if (desc.adapterSessionId) {
+          recordConversationLink(rt)
+          armTerminalUsage(rt)
+        } else startConversationTerminalLinkProbe(rt)
+      }
+      pty.onData((chunk: string) => {
+        // node-pty emits utf-8 strings. Convert once at the boundary
+        // so the ring buffer + emitter consumers all see Buffer.
+        const buf = Buffer.from(chunk, "utf8")
+        // Track bracketed-paste mode (\x1b[?2004h/l) from the PTY's own
+        // OUTPUT stream — see scanBracketedPaste's doc. Read back by
+        // writeTerminalInput's caller (terminal_input) to decide whether
+        // multi-line `text` needs the \x1b[200~…\x1b[201~ wrapper.
+        rt.bracketedPaste = scanBracketedPaste(
+          rt.bracketedPaste ?? { mode: "unknown", carry: "" },
+          buf
+        )
+        const scanned = rt.queryScanner?.feed(buf)
+        if (scanned && scanned.queries.length > 0) {
+          answerQueriesWithoutTerminal(rt, scanned.queries)
+        }
+        appendBytes(rt, buf, scanned)
+        notePtyPaint(rt, chunk)
+      })
+      pty.onExit(evt => {
+        // An operator-targeted kill() already flipped status to "killed"
+        // BEFORE calling pty.kill() — see kill()'s own ordering comment.
+        // Anything else exiting with a nonzero code or a signal is the
+        // process dying on its own, e.g. a `claude --resume <id>` that
+        // rejected the id and quit before ever reaching a turn — nothing
+        // targeted it, so it must never read as the misleadingly-benign
+        // "exited". Surface it the same way markCrashed() does for a dead
+        // agent-cli process: status:"error" + a readable `lastError` + a
+        // real daemon.log line, so a restart that dies before its first
+        // turn is loudly diagnosable instead of a silent, empty transcript.
+        const wasKilled = rt.desc.status === "killed"
+        const abnormal = !wasKilled && (evt.exitCode !== 0 || (evt.signal ?? 0) !== 0)
+        if (!wasKilled) {
+          rt.desc.status = abnormal ? "error" : "exited"
+        }
+        rt.desc.endedAt = new Date().toISOString()
+        if (typeof evt.exitCode === "number") rt.desc.exitCode = evt.exitCode
+        if (abnormal) {
+          const signalPart = evt.signal ? `, signal ${evt.signal}` : ""
+          const tail = terminalOutputTail(rt)
+          rt.desc.lastError = tail
+            ? `pty exited with code ${evt.exitCode}${signalPart}: ${tail}`
+            : `pty exited with code ${evt.exitCode}${signalPart} — no output captured`
+          console.error(
+            `[session ${rt.desc.id}] pty '${rt.desc.command}' exited abnormally ` +
+              `(code=${evt.exitCode}${signalPart}): ${rt.desc.lastError}`,
+          )
+        }
+        // Bytes the query scanner still holds (an unfinished sequence at
+        // the very end of the output) go to the clients before the exit.
+        const held = rt.queryScanner?.flush()
+        if (held && held.byteLength > 0) rt.emitter.emit("data", held, held, false)
+        rt.emitter.emit("exit", evt)
+        rt.emitter.emit("status", rt.desc.status)
+        void terminalTranscriptWriter.close(rt.desc.id)
+        void finalTerminalUsage(rt)
+        schedulePersist()
+        emitExited(rt)
+      })
+      schedulePersist()
+      writeIndexNow(rt)
+      return desc
+    },
+    recordCommand(input) {
+      const id = input.id ?? `sess_${randomUUID().slice(0, 8)}`
+      const now = new Date()
+      // Backdate startedAt by durationMs — the command already ran to
+      // completion by the time this is called, so this is the best
+      // available estimate of when it actually started.
+      const startedAt = new Date(now.getTime() - Math.max(0, input.durationMs)).toISOString()
+      const argv = [input.command, ...input.args]
+      const desc: SessionDescriptor = {
+        id,
+        kind: "command",
+        workspaceSlug: input.workspaceSlug,
+        command: argv.map(quoteArg).join(" "),
+        pid: null,
+        status: input.exitCode === 0 ? "exited" : "error",
+        startedAt,
+        endedAt: now.toISOString(),
+        exitCode: input.exitCode,
+        argv,
+        cwd: input.cwd,
+        ...(input.label ? { label: input.label } : {}),
+        ...(input.origin ? { origin: input.origin } : {}),
+        ...(input.callerSessionId ? { callerSessionId: input.callerSessionId } : {}),
+        ...(input.parentSessionId ? { parentSessionId: input.parentSessionId } : {}),
+        depth: input.depth ?? 0,
+      }
+      const rt: SessionRuntime = {
+        desc,
+        recentLines: [],
+        recentBytes: [],
+        recentBytesSize: 0,
+        emitter: new EventEmitter(),
+        busy: false,
+        textBuf: "",
+        thoughtBuf: "",
+      }
+      sessions.set(id, rt)
+      // Fire-and-forget: the write is best-effort and must never delay the
+      // session's own lifecycle (its internal `.catch` swallows failures).
+      // Chained (not parallel): the ToolCallRecord line must land AFTER the
+      // CommandLogEntry line, because `readCommandLogEntry` trusts the
+      // file's FIRST non-empty line to be the CommandLogEntry — two
+      // independent fire-and-forget appendFile calls give no ordering
+      // guarantee on their own. Tracked (not bare-`void`) so
+      // `settlePendingWrites()` can drain it — see `pendingWrites`.
+      trackWrite(
+        writeCommandLogEntry(
+          id,
+          {
+            ts: now.toISOString(),
+            command: input.command,
+            args: input.args,
+            cwd: input.cwd,
+            exitCode: input.exitCode,
+            signal: input.signal,
+            durationMs: input.durationMs,
+            stdout: input.stdout,
+            stderr: input.stderr,
+            ...(input.truncated ? { truncated: true } : {}),
+            ...(input.timedOut ? { timedOut: true } : {}),
+          },
+          transcriptBaseDir,
+        ).then(() =>
+          writeToolCallRecord(
+            {
+              sessionId: id,
+              tool: "command_execute",
+              command: input.command,
+              args: input.args,
+              exitCode: input.exitCode,
+              isError: input.exitCode !== 0,
+              durationMs: input.durationMs,
+              ts: now.toISOString(),
+            },
+            transcriptBaseDir,
+          ),
+        ),
+      )
+      schedulePersist()
+      // No live process — the session is already over, so emit its
+      // `session:exited` right away (mirrors kill()'s "agent-cli has no
+      // OS exit event — emit here" rule just below).
+      emitExited(rt)
+      return desc
+    },
+    recordOpenedPr(sessionId, input) {
+      const rt = sessions.get(sessionId)
+      if (!rt) return undefined
+
+      // A network reply can be lost after the forge accepted the create.
+      // Repeating the reporting call must not manufacture a second
+      // provenance link for the same PR. Keyed on the url alone: the stamper,
+      // `pr_open` and the reconciler label the same PR with different
+      // adapters, and each new record fires the sentinel auto-link.
+      const existing = rt.desc.openedPrs ?? []
+      if (!existing.some(pr => pr.url === input.url)) {
+        rt.desc.openedPrs = [
+          ...existing,
+          {
+            adapter: input.adapter,
+            number: input.number,
+            url: input.url,
+            openedAt: new Date().toISOString(),
+          },
+        ]
+        schedulePersist()
+        // The provenance stamp can land after the session already ended —
+        // fold the PR into its recorded outcome (a richer write replaces).
+        if (rt.desc.outcome) recordOutcome(rt)
+        // Sentinel auto-link (AIP-60 §6/step 4) — fires exactly once per
+        // NEWLY-recorded PR, regardless of which lane recorded it
+        // (command_execute's stamper and both pr-provenance-reconciler.ts
+        // lanes all funnel through this same registry call). Best-effort:
+        // a throwing hook must never break PR-recording itself.
+        try {
+          opts?.onOpenedPr?.(sessionId, input, rt.desc)
+        } catch (err) {
+          console.warn(
+            `[sessions] onOpenedPr hook failed for ${sessionId}: ${err instanceof Error ? err.message : String(err)}`,
+          )
+        }
+      }
+      return rt.desc
+    },
+    recordPrFooterState(sessionId, url, state) {
+      const rt = sessions.get(sessionId)
+      if (!rt) return undefined
+      const existing = rt.desc.openedPrs ?? []
+      const index = existing.findIndex(pr => pr.url === url)
+      if (index === -1) return undefined
+      const next = { ...existing[index]! }
+      if (state.stampedAt !== undefined) next.footerStampedAt = state.stampedAt
+      if (state.bodyHash !== undefined) next.footerBodyHash = state.bodyHash
+      if (state.removals !== undefined) next.footerRemovals = state.removals
+      if (state.disabled !== undefined) next.footerDisabled = state.disabled
+      rt.desc.openedPrs = existing.map((pr, i) => (i === index ? next : pr))
+      schedulePersist()
+      return rt.desc
+    },
+    async readCommandLog(sessionId) {
+      const rt = sessions.get(sessionId)
+      if (!rt || rt.desc.kind !== "command") return null
+      return readCommandLogEntry(sessionId, transcriptBaseDir)
+    },
+    async readToolCallRecords(sessionId) {
+      return readToolCallRecordLines(sessionId, transcriptBaseDir)
+    },
+    async readUsageSnapshots(sessionId) {
+      return readUsageSnapshotLines(sessionId, transcriptBaseDir)
+    },
+    registerBrowser(input) {
+      const inputLocation = input.location ?? "local"
+      // Idempotent: reuse an alive session for the same (adapterId, port, location).
+      // Location is part of the key so a cloud call never returns a local session.
+      for (const rt of sessions.values()) {
+        if (
+          rt.desc.kind === "browser" &&
+          rt.desc.browserAdapterId === input.adapterId &&
+          rt.desc.browserPort === input.port &&
+          (rt.desc.browserLocation ?? "local") === inputLocation &&
+          (rt.desc.status === "running" || rt.desc.status === "starting")
+        ) {
+          // Update label on idempotent hit so callers can stamp correlation
+          // context (guild/op/workItem) onto a long-lived browser session.
+          if (input.label !== undefined) {
+            rt.desc.label = input.label
+            schedulePersist()
+          }
+          return rt.desc
+        }
+      }
+      const id = `sess_${randomUUID().slice(0, 8)}`
+      const desc: SessionDescriptor = {
+        id,
+        kind: "browser",
+        workspaceSlug: "",
+        command: `${input.adapterId} (browser)`,
+        pid: input.pid ?? null,
+        status: input.status ?? "running",
+        startedAt: new Date().toISOString(),
+        browserAdapterId: input.adapterId,
+        browserPort: input.port,
+        browserBaseUrl: input.baseUrl,
+        browserLocation: inputLocation,
+        ...(input.label ? { label: input.label } : {}),
+      }
+      const rt: SessionRuntime = {
+        desc,
+        browserStop: input.stop,
+        recentLines: [],
+        recentBytes: [],
+        recentBytesSize: 0,
+        emitter: new EventEmitter(),
+        busy: false,
+        textBuf: "",
+        thoughtBuf: "",
+      }
+      rt.emitter.setMaxListeners(50)
+      sessions.set(id, rt)
+      schedulePersist()
+      return desc
+    },
+    touchExternal(input) {
+      const nowIso = new Date(externalNowMs()).toISOString()
+      const existing = sessions.get(input.id)
+      if (existing) {
+        const desc = existing.desc
+        if (desc.kind !== "external") return undefined
+        // A deliberately ended row (operator kill / retire / archive /
+        // superseded) stays ended. A row the daemon itself ended (restart,
+        // crash) did not stop the host session, so a fresh sighting revives it.
+        const daemonEnded = desc.endedReason !== undefined && DAEMON_ENDED_EXTERNAL_REASONS.has(desc.endedReason)
+        const deliberate = (desc.endedReason !== undefined && !daemonEnded) || isRetired(desc)
+        if (desc.status !== "running" && desc.status !== "starting" && !deliberate) {
+          desc.status = "running"
+          delete desc.endedAt
+          delete desc.endedReason
+        }
+        desc.lastSeenAt = nowIso
+        if (input.host && !desc.externalHost) desc.externalHost = input.host
+        if (input.name) desc.name = input.name
+        if (input.cwd) desc.cwd = input.cwd
+        if (input.hostSessionId) desc.externalHostSessionId = input.hostSessionId
+        if (input.ownerSessionId && !desc.ownerSessionId) desc.ownerSessionId = input.ownerSessionId
+        if (input.workspaceSlug) desc.workspaceSlug = input.workspaceSlug
+        if (input.entrypoint) desc.externalEntrypoint = input.entrypoint
+        if (input.permissionMode) desc.externalPermissionMode = input.permissionMode
+        schedulePersist()
+        return desc
+      }
+      if (!input.host) return undefined
+      const desc: SessionDescriptor = {
+        id: input.id,
+        kind: "external",
+        workspaceSlug: input.workspaceSlug ?? "",
+        command: `${input.host} (external session)`,
+        pid: null,
+        status: "running",
+        startedAt: nowIso,
+        lastSeenAt: nowIso,
+        externalHost: input.host,
+        ...(input.name ? { name: input.name } : {}),
+        ...(input.cwd ? { cwd: input.cwd } : {}),
+        ...(input.hostSessionId ? { externalHostSessionId: input.hostSessionId } : {}),
+        ...(input.ownerSessionId ? { ownerSessionId: input.ownerSessionId } : {}),
+        ...(input.entrypoint ? { externalEntrypoint: input.entrypoint } : {}),
+        ...(input.permissionMode ? { externalPermissionMode: input.permissionMode } : {}),
+      }
+      const rt: SessionRuntime = {
+        desc,
+        recentLines: [],
+        recentBytes: [],
+        recentBytesSize: 0,
+        emitter: new EventEmitter(),
+        busy: false,
+        textBuf: "",
+        thoughtBuf: "",
+      }
+      rt.emitter.setMaxListeners(50)
+      sessions.set(input.id, rt)
+      schedulePersist()
+      return desc
+    },
+    async sendPrompt(id, message, opts) {
+      const rtPre = sessions.get(id)
+      if (rtPre) assertCompactionAllowed(rtPre, message, opts?.source, "sendPrompt")
+      const internal = opts?.source === HANDOFF_PROMPT_SOURCE || opts?.source === "runtime:auto-compact"
+      const park = (rt: SessionRuntime) => {
+        const done = blockingPrompts.park(rt.desc, message, opts)
+        schedulePersist()
+        return done
+      }
+      if (rtPre && !internal && holdsPrompts(rtPre)) return park(rtPre)
+      if (opts?.interrupt && rtPre?.busy) {
+        await interruptInFlightTurn(rtPre, id, "sendPrompt", undefined, promptOriginLabel({ source: opts.source }))
+      }
+      if (rtPre) {
+        // Synchronous gate: no extra microtask tick on the common path.
+        const movedTo = needsReapedBoxMove(rtPre) ? await moveReapedBoxIfNeeded(rtPre) : undefined
+        if (movedTo) return registry.sendPrompt(movedTo, message, opts)
+        await maybeResumeAgent(rtPre, "daemon-restart", {
+          ...(opts?.source ? { source: opts.source } : {}),
+          ...(opts?.forceResume ? { force: true } : {}),
+        })
+      }
+      if (rtPre && !internal && holdsPrompts(rtPre)) return park(rtPre)
+      const rt = validateAgentTurn(id, "sendPrompt", { compaction: isCompactPrompt(message) })
+      const structuredAnswer = isChildPromptSource(opts?.source)
+        ? undefined
+        : matchStructuredQuestionAnswer(rt, message)
+      if (structuredAnswer) {
+        await answerStructuredQuestion(rt, structuredAnswer)
+        return
+      }
+      await runAgentTurn(rt, message, {
+        ...(opts?.source ? { promptSource: opts.source } : {}),
+        ...(opts?.system ? { system: opts.system } : {}),
+      })
+    },
+    async enqueuePrompt(id, message, opts) {
+      const deliveredNow = (): EnqueuePromptResult => ({
+        queued: false,
+        delivery: "delivered",
+        deliveredAt: new Date().toISOString(),
+        pending: false,
+      })
+      // Await admission before reporting fire-and-forget delivery.
+      const rtPre = sessions.get(id)
+      if (!rtPre) {
+        throw new Error(`enqueuePrompt: no session "${id}"`)
+      }
+      const dedupeKey = opts?.dedupeKey?.trim()
+      if (dedupeKey !== undefined && (dedupeKey.length < 1 || dedupeKey.length > 200)) {
+        throw new Error("enqueuePrompt: dedupeKey must be 1 to 200 characters")
+      }
+      // Caller-reserved ticket: the queue item id and the tag of the turn this prompt starts.
+      const ticket = opts?.promptId
+      if (ticket !== undefined && opts?.envelope) {
+        throw new Error("enqueuePrompt: promptId is not supported with a typed envelope message")
+      }
+      // A typed envelope message already has its own daemon-minted id, and it
+      // records a sender trace on acceptance that a duplicate answer could
+      // not take back. Refuse the combination instead of leaking the trace.
+      if (dedupeKey !== undefined && opts?.envelope) {
+        throw new Error("enqueuePrompt: dedupeKey is not supported with a typed envelope message")
+      }
+      // A duplicate does NOTHING else: no interrupt, resume, compaction,
+      // envelope trace, inbox write, queue change, or persist.
+      const duplicateResult = (): EnqueuePromptResult => {
+        const waiting = (rtPre.desc.promptQueue ?? []).find(p => p.dedupeKey === dedupeKey)
+        return {
+          queued: false,
+          delivery: "duplicate",
+          pending: false,
+          duplicate: true,
+          ...(waiting ? { queueId: waiting.id } : {}),
+        }
+      }
+      if (dedupeKey !== undefined && findPromptDedupe(rtPre.desc.promptDedupe, dedupeKey, Date.now())) {
+        return duplicateResult()
+      }
+      assertCompactionAllowed(rtPre, message, opts?.source, "enqueuePrompt")
+      // Compaction takes precedence even over an explicit interrupt.
+      const interrupted = opts?.interrupt === true && rtPre.busy && !holdsPrompts(rtPre)
+      if (interrupted) {
+        await interruptInFlightTurn(
+          rtPre,
+          id,
+          "enqueuePrompt",
+          undefined,
+          promptOriginLabel({ source: opts?.source, origin: opts?.origin })
+        )
+      }
+      const envelope = opts?.envelope
+      if (holdsPrompts(rtPre) || (opts?.queue && rtPre.busy)) {
+        opts ??= {}
+        if (envelope) recordSent(envelope)
+        // Coalesce-in-place (sentinel notices, mostly): a newer enqueue that
+        // names a key an item is already waiting under REPLACES that item —
+        // same id, same queue position, newest message/envelope/timestamp,
+        // `coalescedCount` bumped — rather than parking a second item about
+        // the same underlying thing.
+        const coalesceKey = opts.coalesceKey
+        const waiting = rtPre.desc.promptQueue ?? []
+        if (coalesceKey !== undefined) {
+          const idx = waiting.findIndex(p => p.coalesceKey === coalesceKey)
+          if (idx !== -1) {
+            const existing = waiting[idx]!
+            const merged = opts.merge?.(existing)
+            const replacingEnvelope = merged?.envelope ?? envelope
+            const replacingMessage = merged?.message ?? (envelope ? envelope.text : message)
+            const finalEnvelope: SessionMessage | undefined = replacingEnvelope
+              ? replacingEnvelope.text === replacingMessage
+                ? replacingEnvelope
+                : {
+                    ...replacingEnvelope,
+                    text: typeof replacingMessage === "string" ? replacingMessage : replacingEnvelope.text,
+                  }
+              : undefined
+            const replaced: QueuedPrompt = {
+              ...existing,
+              message: replacingMessage,
+              queuedAt: new Date().toISOString(),
+              ...(finalEnvelope ? { envelope: finalEnvelope } : {}),
+              ...(merged?.digest ? { digest: merged.digest } : {}),
+              coalesceKey,
+              coalescedCount: (existing.coalescedCount ?? 1) + 1,
+            }
+            // A merge replaces the older digest's inbox copy too, so the
+            // inbox holds one digest rather than N.
+            if (merged) {
+              const toRemove = new Set<string>()
+              const superseded = existing.envelope?.id
+              if (superseded !== undefined && superseded !== finalEnvelope?.id) {
+                toRemove.add(superseded)
+              }
+              if (envelope?.id && envelope.id !== finalEnvelope?.id) {
+                toRemove.add(envelope.id)
+              }
+              if (toRemove.size > 0) {
+                removeFromInbox(rtPre, toRemove)
+              }
+              if (finalEnvelope) {
+                if (envelope && finalEnvelope.id === envelope.id && finalEnvelope.text !== envelope.text) {
+                  setInbox(
+                    rtPre,
+                    (rtPre.desc.inbox ?? []).map(m => (m.id === finalEnvelope.id ? finalEnvelope : m)),
+                  )
+                } else if (!envelope || finalEnvelope.id !== envelope.id) {
+                  // Replace fresh/stale inbox copy with the merged envelope.
+                  setInbox(
+                    rtPre,
+                    (rtPre.desc.inbox ?? []).filter(m => m.id !== finalEnvelope.id).concat([finalEnvelope]),
+                  )
+                }
+              }
+            }
+            const next = [...waiting]
+            next[idx] = replaced
+            rtPre.desc.promptQueue = next
+            if (dedupeKey !== undefined) recordPromptDedupe(rtPre.desc, dedupeKey, Date.now())
+            if (finalEnvelope) emitSessionMessage(finalEnvelope)
+            schedulePersist()
+            return { queued: true, delivery: "queued-mid-turn", pending: true, queueId: existing.id }
+          }
+        }
+        const steerable = opts.steer === true && !envelope && !isChildPromptSource(opts.source) && !isCompactPrompt(message)
+        const item: QueuedPrompt = {
+          id: ticket ?? opts.queueId ?? `q_${randomUUID().slice(0, 8)}`,
+          message: envelope ? envelope.text : message,
+          queuedAt: new Date().toISOString(),
+          ...(opts.source ? { source: opts.source } : {}),
+          ...(opts.origin ? { origin: opts.origin } : {}),
+          ...(envelope ? { envelope } : {}),
+          ...(steerable ? { steer: true } : {}),
+          ...(coalesceKey !== undefined ? { coalesceKey } : {}),
+          ...(dedupeKey !== undefined ? { dedupeKey } : {}),
+          ...(opts.digest ? { digest: opts.digest } : {}),
+          ...(opts.deliverWithinMs !== undefined && opts.deliverWithinMs > 0
+            ? {
+                deliverBy: new Date(Date.now() + opts.deliverWithinMs).toISOString(),
+                deliverVia: opts.deliverVia ?? "auto",
+              }
+            : {}),
+        }
+        if (envelope) emitSessionMessage(envelope)
+        rtPre.desc.promptQueue = opts.force
+          ? [item, ...(rtPre.desc.promptQueue ?? [])]
+          : [...(rtPre.desc.promptQueue ?? []), item]
+        if (dedupeKey !== undefined) recordPromptDedupe(rtPre.desc, dedupeKey, Date.now())
+        schedulePersist()
+        if (steerable) {
+          await flushSteerableQueue(rtPre)
+          const steeredAt = rtPre.steeredPromptAt?.get(item.id)
+          if (steeredAt) {
+            rtPre.steeredPromptAt?.delete(item.id)
+            return { queued: false, delivery: "steered", deliveredAt: steeredAt, pending: false, queueId: item.id }
+          }
+          if (!rtPre.desc.promptQueue?.some(p => p.id === item.id)) {
+            // The turn ended while the steer ran and the queue drain took it.
+            return { queued: false, delivery: "delivered", deliveredAt: new Date().toISOString(), pending: false, queueId: item.id }
+          }
+        }
+        // The ONLY path that parks the prompt behind a live turn — signal it
+        // so the caller can surface the "queued, not delivered yet" hint.
+        return { queued: true, delivery: "queued-mid-turn", pending: true, queueId: item.id }
+      }
+      const movedTo = needsReapedBoxMove(rtPre) ? await moveReapedBoxIfNeeded(rtPre) : undefined
+      if (movedTo) return registry.enqueuePrompt(movedTo, message, opts)
+      await maybeResumeAgent(rtPre, "daemon-restart", {
+        ...(opts?.source ? { source: opts.source } : {}),
+        ...(opts?.forceResume ? { force: true } : {}),
+      })
+      // Admission can race a checkpoint or the queue drain across the await.
+      if (holdsPrompts(rtPre) || (opts?.queue && rtPre.busy)) {
+        return registry.enqueuePrompt(id, message, { ...opts, interrupt: false })
+      }
+      if (dedupeKey !== undefined && findPromptDedupe(rtPre.desc.promptDedupe, dedupeKey, Date.now())) {
+        return duplicateResult()
+      }
+      const rt = validateAgentTurn(id, "enqueuePrompt", { compaction: isCompactPrompt(message) })
+      // Admission succeeded: record the key before any turn is launched, and
+      // before the structured-answer branch.
+      if (dedupeKey !== undefined) {
+        recordPromptDedupe(rtPre.desc, dedupeKey, Date.now())
+        schedulePersist()
+      }
+      if (envelope) {
+        recordSent(envelope)
+        void runMessageTurn(rt, [envelope], interrupted ? "interrupt" : "turn", opts?.source).catch(err => {
+          appendLine(rtPre, `[error] ${err instanceof Error ? err.message : String(err)}`, "stderr")
+        })
+        return deliveredNow()
+      }
+      // A structured-question answer is resolved synchronously (it never
+      // starts a turn — it's a flag flip, or a hand-off to a fresh session)
+      // so it's awaited here even though the rest of this method is
+      // fire-and-forget below. A child's report is never an answer — only
+      // the human decides a structured question.
+      const structuredAnswer = isChildPromptSource(opts?.source)
+        ? undefined
+        : matchStructuredQuestionAnswer(rt, message)
+      if (structuredAnswer) {
+        // The prompt answered a parked question: no turn starts, so its ticket (if any) never runs.
+        if (ticket) emitTicket({ type: "dropped", sessionId: id, promptId: ticket, cause: "answered-question" })
+        await answerStructuredQuestion(rt, structuredAnswer)
+        return deliveredNow()
+      }
+      // Execution phase — fire-and-forget from here on. Errors during
+      // the turn itself (network drop, child died mid-turn) land in
+      // the ring buffer as `[error]` lines so the SSE consumer sees
+      // them; admission already succeeded so there's nothing else to
+      // report back to the original caller.
+      void runAgentTurn(rt, message, {
+        ...(opts?.source ? { promptSource: opts.source } : {}),
+        ...(ticket ? { promptId: ticket } : {}),
+      }).catch(err => {
+        appendLine(
+          rtPre,
+          `[error] ${err instanceof Error ? err.message : String(err)}`,
+          "stderr"
+        )
+      })
+      // Admitted + dispatched now (idle session, or an interrupt that already
+      // settled the prior turn) — not parked, so no queued hint.
+      return deliveredNow()
+    },
+    sweepPendingPrompts,
+    async sendMessage(msg, opts) {
+      if (opts?.decision) assertDecisionAllows(opts.decision, "session.message", msg.to)
+      const rt = sessions.get(msg.to)
+      if (!rt) throw new Error(`sendMessage: no session "${msg.to}"`)
+      expireExternalIfStale(rt)
+      // An external row has no process to die: `exited` from a lapsed
+      // liveness window only means "not seen lately", so its inbox stays
+      // deliverable until the row is killed or retired. Otherwise a quiet
+      // Desktop session would bounce sentinel / follow events that nothing
+      // can restart (`restartSession` rejects external rows).
+      const externalInboxOpen = isExternalInboxOpen(rt.desc)
+      if (!externalInboxOpen && rt.desc.status !== "running" && rt.desc.status !== "starting") {
+        if (isRetired(rt.desc)) {
+          throw new SessionRetiredError(msg.to, rt.desc.status, "sendMessage", rt.desc.continuedTo)
+        }
+        throw new SessionNotAliveError(msg.to, rt.desc.status, "sendMessage")
+      }
+      // A blocker/question is never downgraded to fyi — it either wakes the
+      // recipient or parks with the inbox's non-loss guarantee.
+      const appliedUrgency = effectiveMessageUrgency(msg.kind, msg.urgency)
+      if (appliedUrgency !== msg.urgency) msg = { ...msg, urgency: appliedUrgency }
+      // Waiter first — the recipient is parked in `inbox_wait` for exactly
+      // this: hand it over as the tool's result, never also as a turn.
+      const waiters = inboxWaiters.get(msg.to)
+      const waiter = waiters?.find(w => matchesMessageFilter(msg, w.filter))
+      if (waiter) {
+        inboxWaiters.set(msg.to, waiters!.filter(w => w !== waiter))
+        recordSent(msg)
+        emitSessionMessage(msg)
+        addToInbox(rt, msg)
+        const [stamped] = consumeForWait(rt, [msg], waiter.ack)
+        waiter.resolve([stamped!])
+        return { messageId: msg.id, delivered: { via: "wait" }, queued: false, urgencyApplied: msg.urgency }
+      }
+      // An external session has no process to start a turn on. A level-2+
+      // envelope may be delivered straight over its Claude Code socket; a
+      // written wake IS the delivery, so it is never also parked in the
+      // inbox — a later Stop/UserPromptSubmit hook would re-inject a parked
+      // copy and the session would see the message twice. Every other case
+      // (fyi, disabled, any skip/fallback, a wake held by a bypassPermissions
+      // receiver) lands in the inbox for the hook / `inbox_list` to pull.
+      if (msg.urgency === "fyi" || rt.desc.kind === "external") {
+        let wake: ClaudeSocketWakeOutcome | undefined
+        if (rt.desc.kind === "external" && claudeSocketWake?.enabled) {
+          wake = await wakeClaudeSocket({
+            sessionId: rt.desc.id,
+            text: renderSessionMessage(msg),
+            urgency: msg.urgency,
+            config: claudeSocketWake,
+            ...(rt.desc.externalPermissionMode ? { rowPermissionMode: rt.desc.externalPermissionMode } : {}),
+          })
+          const held = wake.reason === "held-by-receiver-bypass"
+          ;(held ? console.warn : console.info)(
+            `[socket-wake] to=${msg.to} written=${wake.written} reason=${wake.reason} ` +
+              `pid=${wake.pid ?? "-"} rowMode=${rt.desc.externalPermissionMode ?? "-"}`,
+          )
+          if (held && !wakeWarningsByReceiver.has(msg.to)) {
+            wakeWarningsByReceiver.set(msg.to, {
+              kind: "held-by-receiver-bypass",
+              sessionId: msg.to,
+              ...(wake.pid !== undefined ? { pid: wake.pid } : {}),
+              since: new Date().toISOString(),
+              message:
+                `${msg.to} runs in bypassPermissions and Claude Code holds messages from other sessions ` +
+                `until crossSessionInbound is "accept": run \`agentproto doctor --fix\``,
+            })
+          }
+          if (wake.reason === "written") wakeWarningsByReceiver.delete(msg.to)
+          // A held wake is not a delivery: the receiver parks it, so the
+          // inbox copy below is what the session actually sees.
+          if (wake.written && !held) {
+            const delivered: SessionMessage = {
+              ...msg,
+              delivered: { via: "socket", at: new Date().toISOString() },
+            }
+            recordSent(delivered)
+            // Not parked in the inbox, so the receiver's copy must be recorded
+            // here: `findReceivedMessage` (hence `message_reply`) reads the
+            // recent buffer / transcript, and without this a reply to a
+            // socket-delivered message fails with `unknown_message`.
+            transcriptWriter.recordSessionMessage?.(rt.desc.id, delivered)
+            rememberReceived(rt, [delivered])
+            emitSessionMessage(delivered)
+            return {
+              messageId: msg.id,
+              delivered: { via: "socket" },
+              queued: false,
+              urgencyApplied: msg.urgency,
+              wake,
+            }
+          }
+        }
+        const wakeThread = msg.urgency === "next-turn" && codexDesktopWake?.configured(rt.desc)
+          ? codexDesktopThreadId(rt.desc.id)
+          : undefined
+        if (wakeThread && rt.desc.inbox?.some(entry => entry.id === msg.id)) {
+          return { messageId: msg.id, delivered: { via: "inbox" }, queued: false, urgencyApplied: msg.urgency }
+        }
+        const parked: SessionMessage = { ...msg, delivered: { via: "inbox", at: new Date().toISOString() } }
+        if (!addToInbox(rt, parked)) {
+          // Refused: don't ack a delivery that never happened, don't emit.
+          return {
+            messageId: msg.id,
+            delivered: null,
+            queued: false,
+            urgencyApplied: msg.urgency,
+            refused: "inbox-full",
+          }
+        }
+        recordSent(parked)
+        emitSessionMessage(parked)
+        const desktopWake = wakeThread ? await codexDesktopWake?.wake(wakeThread, parked, () => (
+          sessions.get(msg.to) === rt && !isRetired(rt.desc) &&
+          (rt.desc.status === "running" || rt.desc.status === "starting" || isExternalInboxOpen(rt.desc)) &&
+          rt.desc.inbox?.includes(parked) === true
+        )) : undefined
+        return {
+          messageId: msg.id,
+          delivered: { via: "inbox" },
+          queued: false,
+          urgencyApplied: msg.urgency,
+          ...(wake ? { wake } : {}),
+          ...(desktopWake ? { desktopWake } : {}),
+        }
+      }
+      // A provider TUI in a PTY has no turn loop to enqueue onto: park the
+      // message in its inbox and let the injector type it once the TUI is
+      // idle (see `scheduleTerminalInjection`). Interrupt/steer cannot cut or
+      // steer a native TUI's turn, so every non-`fyi` urgency lands as
+      // `next-turn`.
+      if (isAddressableTerminal(rt)) {
+        const parked: SessionMessage = { ...msg, delivered: { via: "inbox", at: new Date().toISOString() } }
+        if (!addToInbox(rt, parked)) {
+          return {
+            messageId: msg.id,
+            delivered: null,
+            queued: false,
+            urgencyApplied: msg.urgency,
+            refused: "inbox-full",
+          }
+        }
+        recordSent(parked)
+        emitSessionMessage(parked)
+        scheduleTerminalInjection(rt)
+        return { messageId: msg.id, delivered: null, queued: true, urgencyApplied: "next-turn" }
+      }
+      // An un-granted interrupt never cuts a turn: the fastest thing short
+      // of that is steering it in.
+      const requested: MessageUrgency =
+        msg.urgency === "interrupt" && opts?.allowInterrupt !== true ? "steer" : msg.urgency
+      const busy = rt.busy || rt.desc.busy === true
+      if (busy && requested === "steer") {
+        const steered = await trySteer(rt, msg)
+        if (steered) {
+          return { messageId: msg.id, delivered: { via: "steer" }, queued: false, urgencyApplied: "steer" }
+        }
+      }
+      addToInbox(rt, msg)
+      const interrupt = busy && requested === "interrupt" && !holdsPrompts(rt)
+      const { queued } = await registry.enqueuePrompt(msg.to, msg.text, {
+        envelope: msg,
+        queue: true,
+        ...(interrupt ? { interrupt: true } : {}),
+        ...(opts?.source ? { source: opts.source } : {}),
+        ...(opts?.origin ? { origin: opts.origin } : {}),
+        ...(opts?.coalesceKey ? { coalesceKey: opts.coalesceKey } : {}),
+        ...(opts?.digest ? { digest: opts.digest } : {}),
+        ...(opts?.merge ? { merge: opts.merge } : {}),
+      })
+      return {
+        messageId: msg.id,
+        delivered: queued ? null : { via: interrupt ? "interrupt" : "turn" },
+        queued,
+        // Idle: whatever was asked for, it simply started a turn. Busy: the
+        // tier that actually ran (a steer that couldn't inject is next-turn).
+        urgencyApplied: queued ? "next-turn" : !busy ? requested : interrupt ? "interrupt" : "next-turn",
+      }
+    },
+    async waitForMessages(id, filter, opts) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`waitForMessages: no session "${id}"`)
+      const ack = opts.ack !== false
+      const pending = (rt.desc.inbox ?? []).filter(m => matchesMessageFilter(m, filter))
+      if (pending.length) return { messages: consumeForWait(rt, pending, ack), timedOut: false }
+      if (opts.signal?.aborted) return { messages: [], timedOut: false }
+      const prevBlocked = rt.desc.blockedOn
+      if (!prevBlocked) rt.desc.blockedOn = "inbox"
+      return await new Promise<WaitForMessagesResult>(resolveWait => {
+        let settled = false
+        const waiter: InboxWaiter = {
+          filter,
+          ack,
+          resolve: messages => finish({ messages, timedOut: false }),
+        }
+        const finish = (result: WaitForMessagesResult): void => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          opts.signal?.removeEventListener("abort", onAbort)
+          const list = inboxWaiters.get(id)
+          if (list) inboxWaiters.set(id, list.filter(w => w !== waiter))
+          if (rt.desc.blockedOn === "inbox" && !prevBlocked) rt.desc.blockedOn = undefined
+          resolveWait(result)
+        }
+        const timer = setTimeout(() => finish({ messages: [], timedOut: true }), opts.timeoutMs)
+        const onAbort = (): void => finish({ messages: [], timedOut: false })
+        opts.signal?.addEventListener("abort", onAbort, { once: true })
+        inboxWaiters.set(id, [...(inboxWaiters.get(id) ?? []), waiter])
+      })
+    },
+    listInbox(id, filter) {
+      const rt = sessions.get(id)
+      if (!rt) return null
+      const matched = (rt.desc.inbox ?? []).filter(m => !filter || matchesMessageFilter(m, filter))
+      return filter?.limit !== undefined ? matched.slice(-filter.limit) : matched
+    },
+    findReceivedMessage(id, messageId) {
+      const rt = sessions.get(id)
+      if (!rt) return undefined
+      const inInbox = rt.desc.inbox?.find(m => m.id === messageId)
+      if (inInbox) return inInbox
+      // Consumed this daemon lifetime: its transcript record may still be
+      // in the append stream's buffer, not on disk yet.
+      const recent = rt.recentlyReceived?.find(m => m.id === messageId)
+      if (recent) return recent
+      let raw: string
+      try {
+        raw = readFileSync(sessionEventsPath(id, transcriptBaseDir), "utf8")
+      } catch {
+        return undefined
+      }
+      // Cheap pre-filter before parsing: only lines naming the id.
+      for (const line of raw.split("\n")) {
+        if (!line.includes(messageId) || !line.includes('"session-message"')) continue
+        try {
+          const rec = JSON.parse(line) as { kind?: string; message?: SessionMessage }
+          if (rec.kind === "session-message" && rec.message?.id === messageId) return rec.message
+        } catch {
+          // torn line — skip
+        }
+      }
+      return undefined
+    },
+    ackInbox(id, ids) {
+      const rt = sessions.get(id)
+      if (!rt) return { acked: [] }
+      const inbox = rt.desc.inbox ?? []
+      const target = new Set(ids === "all" ? inbox.map(m => m.id) : ids)
+      const acked = inbox.filter(m => target.has(m.id)).map(m => m.id)
+      const ackedSet = new Set(acked)
+      removeFromInbox(rt, ackedSet)
+      dropQueuedEnvelopes(rt, ackedSet)
+      return { acked }
+    },
+    recordNoopAck(id, acked) {
+      const rt = sessions.get(id)
+      if (!rt || acked.length === 0) return
+      const turn = (rt.desc.turnsCompleted ?? 0) + 1
+      const prior = rt.noopAcks?.turn === turn ? rt.noopAcks : undefined
+      rt.noopAcks = {
+        turn,
+        count: (prior?.count ?? 0) + 1,
+        attention:
+          (prior?.attention ?? false) ||
+          acked.some(m => m.kind === "blocker" || m.kind === "question"),
+      }
+    },
+    removeQueuedPrompt(id, queueId) {
+      const rt = sessions.get(id)
+      if (!rt?.desc.promptQueue?.length) return { removed: false }
+      const next = rt.desc.promptQueue.filter(p => p.id !== queueId)
+      const removed = next.length !== rt.desc.promptQueue.length
+      if (removed) {
+        rt.desc.promptQueue = next
+        schedulePersist()
+        emitTicket({ type: "dropped", sessionId: id, promptId: queueId, cause: "removed" })
+      }
+      return { removed }
+    },
+    expectFirstTurnTicket(id, promptId) {
+      firstTurnTickets.set(id, promptId)
+    },
+    releaseFirstTurnTicket(id) {
+      firstTurnTickets.delete(id)
+    },
+    onPromptTicket(listener) {
+      ticketListeners.add(listener)
+      return () => {
+        ticketListeners.delete(listener)
+      }
+    },
+    promptTicketState(id, promptId) {
+      const rt = sessions.get(id)
+      if (!rt) return "unknown"
+      if (rt.activePromptId === promptId || rt.steeredTickets?.has(promptId) || rt.dispatchingTicket === promptId) {
+        return "in-flight"
+      }
+      return rt.desc.promptQueue?.some(p => p.id === promptId) ? "queued" : "unknown"
+    },
+    async cancelPromptTicket(id, promptId) {
+      const rt = sessions.get(id)
+      if (!rt) return { outcome: "noop" }
+      // Everything from here to the action is synchronous: the ticket cannot move between the check and the act.
+      if (rt.desc.promptQueue?.some(p => p.id === promptId)) {
+        registry.removeQueuedPrompt(id, promptId)
+        return { outcome: "dropped" }
+      }
+      if (rt.dispatchingTicket === promptId) {
+        // Sliced off the queue, turn not started: it never starts.
+        rt.cancelledDispatch = promptId
+        return { outcome: "dropped" }
+      }
+      if (rt.steeredTickets?.has(promptId) || rt.activePromptId === promptId) {
+        const isAlive = rt.desc.status === "running" || rt.desc.status === "starting"
+        if (!isAlive || !rt.busy) return { outcome: "noop" }
+        await interruptInFlightTurn(rt, id, "interruptSession")
+        return { outcome: "interrupted" }
+      }
+      return { outcome: "noop" }
+    },
+    listQueuedPrompts(id) {
+      const rt = sessions.get(id)
+      if (!rt) return null
+      const queue = rt.desc.promptQueue ?? []
+      return queue.map((p, position) => ({
+        id: p.id,
+        origin: promptOriginLabel(p),
+        preview: previewPrompt(p.message),
+        queuedAt: p.queuedAt,
+        position,
+        ...(p.coalescedCount !== undefined ? { coalescedCount: p.coalescedCount } : {}),
+        ...(p.dedupeKey !== undefined ? { dedupeKey: p.dedupeKey } : {}),
+      }))
+    },
+    readBackgroundTaskTail(id, taskId) {
+      const rt = sessions.get(id)
+      if (!rt) return null
+      const task = rt.desc.backgroundTasks?.find(t => t.taskId === taskId)
+      if (!task) return null
+      return { task, tail: task.outputFile ? (readOutputTail(task.outputFile) ?? null) : null }
+    },
+    promoteQueuedPrompt(id, queueId) {
+      const rt = sessions.get(id)
+      const queue = rt?.desc.promptQueue
+      if (!rt || !queue?.length) return { promoted: false, position: -1 }
+      const idx = queue.findIndex(p => p.id === queueId)
+      if (idx < 0) return { promoted: false, position: -1 }
+      if (idx === 0) return { promoted: true, position: 0 }
+      // Always a NEW array reference (never in-place splice) — the webview
+      // diff rules on `!==` per field (see `promptQueue`'s doc).
+      const item = queue[idx]!
+      const rest = queue.filter(p => p !== item)
+      rt.desc.promptQueue = [item, ...rest]
+      schedulePersist()
+      return { promoted: true, position: 0 }
+    },
+    async deliverQueuedPrompt(id, queueId) {
+      const rt = sessions.get(id)
+      const queue = rt?.desc.promptQueue
+      if (!rt) return { delivered: false, reason: "no-session" }
+      if (!queue?.some(p => p.id === queueId)) {
+        return { delivered: false, reason: "not-in-queue" }
+      }
+      if (holdsPrompts(rt)) throw new Error("Session is compacting or dispatching a prompt. The item remains queued.")
+      const wasBusy = rt.busy
+      // Promote the target to front FIRST (synchronously), so that when a
+      // busy turn is cancelled its `dispatchQueuedPrompt` finally drains
+      // exactly this item as the new turn. On an idle session nothing is
+      // running to drain it, so dispatch the promoted front directly.
+      const item = queue.find(p => p.id === queueId)!
+      rt.desc.promptQueue = [item, ...queue.filter(p => p.id !== queueId)]
+      schedulePersist()
+      if (wasBusy) {
+        // Await the cancelled turn actually settling — the interruption is
+        // real and delivery is imminent (its finally dispatches the target).
+        await interruptInFlightTurn(rt, id, "deliverQueuedPrompt", queueId, promptOriginLabel(item))
+        return { delivered: true, interrupted: true }
+      }
+      dispatchQueuedPrompt(rt)
+      return { delivered: true, interrupted: false }
+    },
+    async resumeOnBoot(id) {
+      const rt = sessions.get(id)
+      if (!rt) return { status: "skipped", reason: "unknown" }
+      // Idempotent: a row already resumed (this pass or a lazy prompt that
+      // raced boot) has nothing to do — never a second spawn.
+      if (rt.agentSession) return { status: "skipped", reason: "already-live" }
+      // Base eligibility (§5): agent-cli with the resume essentials and not
+      // archived. PTY/command/archived rows are never in-place resumable.
+      if (!isResumable(rt.desc)) return { status: "skipped", reason: "not-resumable" }
+      if (isRetired(rt.desc)) return { status: "skipped", reason: "retired" }
+      // Eager-only clause layered on top of the base predicate (§5): the boot
+      // pass resurrects ONLY rows the daemon restart itself killed. Operator
+      // kills, natural exits, and errors keep the base `isResumable` shape but
+      // are deliberately left dead — the lazy prompt path still honours an
+      // explicit re-prompt of them, this automatic pass does not.
+      if (rt.desc.endedReason !== "daemon-restart") {
+        return { status: "skipped", reason: "not-daemon-restart" }
+      }
+      // Attempt cap (§5): a row that's already burned MAX_RESUME_ATTEMPTS
+      // never spawns again — the persisted counter is what bounds a launchd
+      // crash-loop across boots (skip, don't count a further attempt).
+      if (!canResume(rt.desc)) return { status: "skipped", reason: "cap-exhausted" }
+      // A provider-box row's `cwd` only exists inside the box. Resuming it in
+      // place would spawn the adapter on the host (and fail with a misleading
+      // `spawn <npx> ENOENT`); skip before the cwd preflight so a box row
+      // never burns a `resumeAttempts` slot for a spawn that cannot work. The
+      // sandbox reattach pass / `session_restart` owns these rows.
+      if (isProviderBoxSession(rt.desc)) return { status: "skipped", reason: "provider-box" }
+      // Worktree re-association (§5). `cwd` was already required by
+      // `isResumable`, so the non-null assertions below are narrowing only.
+      const cwd = rt.desc.cwd!
+      // (a) cwd gone (worktree GC'd/removed between death and this boot):
+      // fail clean and COUNT an attempt — the same debt a spawn into a missing
+      // dir would incur, so a permanently-gone worktree can't be retried on
+      // every boot forever.
+      if (!existsSync(cwd)) {
+        appendLine(
+          rt,
+          `[error] resume skipped: worktree gone — ${cwd} no longer exists; ` +
+            `use session_restart with a fresh cwd`,
+          "stderr"
+        )
+        recordFailedResume(rt)
+        return { status: "failed", reason: "cwd-missing" }
+      }
+      // (b) worktreeId pinned but the marker at cwd names a different
+      // generation (or is unmarked now): refuse — resuming into the wrong
+      // generation would attach the conversation to someone else's checkout.
+      // No attempt counted: nothing is broken about the session, the path is
+      // just occupied by a different worktree.
+      if (rt.desc.worktreeId) {
+        const current = resolveWorktreeIdentity(cwd)
+        if (current?.worktreeId !== rt.desc.worktreeId) {
+          appendLine(
+            rt,
+            `[error] resume skipped: worktree at ${cwd} is a different ` +
+              `generation (${current?.worktreeId ?? "unmarked"} ≠ ` +
+              `${rt.desc.worktreeId}); use session_restart`,
+            "stderr"
+          )
+          return { status: "skipped", reason: "worktree-generation-mismatch" }
+        }
+      }
+      // Same code path as the lazy trigger — auth re-resolution, event/banner,
+      // and the attempt counter all live inside it. `canResume` was already
+      // true above so it won't throw ResumeDisabledError; on adapter refusal it
+      // records a failed attempt and returns WITHOUT fresh-spawning, exactly the
+      // no-fresh-spawn rule the eager pass needs.
+      await maybeResumeAgent(rt, "daemon-restart", { source: "boot" })
+      // A queued prompt leaves `promptQueue` only at a turn end, and a resumed row is idle: start its head now.
+      if (rt.agentSession) dispatchQueuedPrompt(rt)
+      return rt.agentSession ? { status: "resumed" } : { status: "failed", reason: "resume-failed" }
+    },
+    async interruptSession(id) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`interruptSession: no session "${id}"`)
+      // Same liveness definition as `validateAgentTurn` — a terminal
+      // session is a no-op even if `busy` hasn't been flipped false yet
+      // (kill() doesn't clear it; `runAgentTurn`'s finally does, and that
+      // may not have run yet for a session killed mid-turn).
+      const isAlive = rt.desc.status === "running" || rt.desc.status === "starting"
+      if (!isAlive || !rt.busy) return { wasBusy: false }
+      await interruptInFlightTurn(rt, id, "interruptSession")
+      return { wasBusy: true }
+    },
+    async setModel(id, modelId) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`setModel: no session "${id}"`)
+      if (rt.desc.kind !== "agent-cli" || !rt.agentSession) {
+        throw new Error(`setModel: session "${id}" is not an agent-cli session`)
+      }
+      // Model↔route guard (SPEC risk R2 / §4.4). A live `setModel` can only
+      // change the model within the current route — the route is a spawn-time
+      // `ANTHROPIC_BASE_URL`, not a live ACP config option. If the requested
+      // model's route-identity crosses the session's current route/vendor
+      // boundary, refuse the live switch rather than silently keeping the old
+      // endpoint (the "pick a gateway model live, keep the old billing rail"
+      // hole), and hand back the override a restart-with-override should carry.
+      // Lenient by construction: the guard fires ONLY when BOTH the current and
+      // target routes are known AND differ — bare/unparseable ids leave the
+      // route unknown and fall through to a normal live switch, so this never
+      // blocks a same-endpoint model change. Use the same effective-route
+      // resolver as the current descriptor so router-prefixed legacy ids are
+      // covered too.
+      const targetRoute = resolveEffectiveRoute(modelId, undefined)
+      const currentRoute = currentRouteOf(rt.desc)
+      if (targetRoute && currentRoute && targetRoute !== currentRoute) {
+        return {
+          applied: false,
+          reason: "requires-restart",
+          suggestedOverride: { route: { gateway: targetRoute }, model: modelId },
+        }
+      }
+      // Auth-profile model curation is enforced on the LIVE switch too, not
+      // only at spawn: the profile's allow-list is the wallet's contract, and
+      // `agent_set_model` can otherwise bill a model the profile excludes.
+      // Resolve the CURRENT profile (not a spawn-time snapshot) so an edited
+      // allow-list takes effect on the next switch; a since-deleted profile is
+      // left to the spawn/restart gate rather than blocking a live switch.
+      const accessProfileRef = rt.desc.accessProfile?.profileRef
+      if (accessProfileRef) {
+        const profile = await getAuthProfile(accessProfileRef)
+        const route = targetRoute ?? currentRoute
+        if (profile && !profileAllowsModelId(profile, modelId, { ...(route ? { route } : {}) })) {
+          return {
+            applied: false,
+            reason: profileModelAllowlistMessage(profile.id, modelId, profile.models?.ids ?? []),
+          }
+        }
+      }
+      if (!rt.agentSession.setModel) {
+        return { applied: false, reason: "not-supported" }
+      }
+      // Descriptors persisted before wire-normalization metadata existed can
+      // still be revived in place after a daemon restart. Hydrate their
+      // adapter strategy lazily so the first subsequent live switch gets the
+      // same normalization as a newly spawned session. Resolution is best-
+      // effort for backward compatibility: an embedding without a resolver
+      // keeps the old suffix-only fallback rather than losing live switching.
+      let routeSelection = rt.desc.routeSelection
+      let adapterProvider = rt.desc.adapterProvider
+      let modelDerivedApiKey = rt.desc.modelDerivedApiKey
+      const needsAdapterMetadata =
+        routeSelection === undefined ||
+        modelDerivedApiKey === undefined ||
+        (routeSelection !== "derived-from-model" && adapterProvider === undefined)
+      const adapterSlug = rt.desc.adapterSlug ?? rt.adapterSlug
+      if (needsAdapterMetadata && resolveAgentAdapter && adapterSlug) {
+        try {
+          const resolved = await resolveAgentAdapter(adapterSlug)
+          let hydrated = false
+          if (routeSelection === undefined && resolved?.routeSelection !== undefined) {
+            routeSelection = resolved.routeSelection
+            rt.desc.routeSelection = routeSelection
+            hydrated = true
+          }
+          if (
+            adapterProvider === undefined &&
+            resolved?.authDescriptor?.provider !== undefined
+          ) {
+            adapterProvider = effectiveAdapterProvider(
+              adapterSlug,
+              resolved.authDescriptor.provider,
+              rt.desc.route?.gateway,
+            )
+            rt.desc.adapterProvider = adapterProvider
+            hydrated = true
+          }
+          if (
+            modelDerivedApiKey === undefined &&
+            resolved?.authDescriptor?.modelDerivedApiKey !== undefined
+          ) {
+            modelDerivedApiKey = resolved.authDescriptor.modelDerivedApiKey
+            rt.desc.modelDerivedApiKey = modelDerivedApiKey
+            hydrated = true
+          }
+          if (hydrated) schedulePersist()
+        } catch {
+          // Preserve legacy best-effort behavior when an optional resolver is
+          // temporarily unavailable; the driver still receives a suffix-free id.
+        }
+      }
+      // Normalize the catalog model id to the adapter's wire form using the
+      // same helper the spawn path uses, so live switches cannot drift.
+      // Derived-from-model adapters (hermes, pi, opencode, …) keep the vendor
+      // prefix and only lose the `@route` suffix; a `modelDerivedApiKey`
+      // adapter among them (opencode/mastracode/jcode/pi/mastra-agent) also
+      // gets the router re-added as a literal leading segment when the target
+      // route is a gateway — see `ModelWireOptions.modelDerivedApiKey`'s doc.
+      // Fixed native adapters get the bare product id their manifest declares.
+      const wireModel = isAdvertisedLiveModel(rt, modelId)
+        ? modelId
+        : normalizeModelForWire(modelId, {
+            routeSelection,
+            gateway: rt.desc.route?.gateway,
+            fixedProvider: adapterProvider,
+            modelDerivedApiKey,
+            adapter: adapterSlug,
+          })
+      const verdict = checkModelPolicy(modelId, rt.desc.modelPolicy, getModelListSource())
+      if (!verdict.ok) return { applied: false, reason: `policy:${verdict.code}: ${verdict.reason}` }
+      const result = await rt.agentSession.setModel(wireModel)
+      if (result.applied) {
+        // Record the CATALOG id the caller requested, not the wire form the
+        // driver consumed — the descriptor echo and UI picker must stay in
+        // canonical model-identity terms.
+        rt.desc.model = modelId
+        // The switch went through this daemon, so both facts genuinely
+        // agree — mirror onto `activeModel` too (SessionDescriptor's doc)
+        // rather than leaving it stale from a prior divergence.
+        rt.desc.activeModel = modelId
+        // A successful live switch resolves an earlier connect-time rejection:
+        // the descriptor now genuinely runs what it names.
+        delete rt.desc.modelApplyRejection
+        // The sticky window belonged to the previous model.
+        resetContextWindowForModel(rt.desc, modelId)
+        schedulePersist()
+        if (sessionEvents) {
+          const ts = new Date().toISOString()
+          // Axis-generic notification (SPEC step 4) — the shared event that
+          // live-effort/posture (step 5) and restart-override (step 6) also emit.
+          sessionEvents.emit({
+            type: "session:config-changed",
+            sessionId: id,
+            axis: "model",
+            value: rt.desc.model,
+            label: rt.desc.label,
+            ts,
+          })
+          // Back-compat alias — kept so existing `session:model-changed`
+          // subscribers keep working (SPEC step 4).
+          sessionEvents.emit({
+            type: "session:model-changed",
+            sessionId: id,
+            model: rt.desc.model,
+            activeModel: rt.desc.activeModel,
+            label: rt.desc.label,
+            ts,
+          })
+        }
+      }
+      return result.applied ? { ...result, model: modelId } : result
+    },
+    emitHarnessWarning(sessionId, warnings, label) {
+      if (warnings.length === 0) return
+      sessionEvents?.emit({
+        type: "session:harness-warning",
+        sessionId,
+        warnings: [...warnings],
+        ...(label ? { label } : {}),
+        ts: new Date().toISOString(),
+      })
+    },
+    emitConfigChanged(ev) {
+      // Best-effort forward — restart-with-override (session-restart-core.ts)
+      // builds the typed event off the NEW descriptor's axis value; the
+      // registry only owns the bus, not the event shape.
+      sessionEvents?.emit(ev)
+    },
+    async setEffort(id, effort) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`setEffort: no session "${id}"`)
+      if (rt.desc.kind !== "agent-cli" || !rt.agentSession) {
+        throw new Error(`setEffort: session "${id}" is not an agent-cli session`)
+      }
+      if (!rt.agentSession.setEffort) {
+        return { applied: false, reason: "not-supported" }
+      }
+      const result = await rt.agentSession.setEffort(effort)
+      if (result.applied) {
+        // The label the wrapper accepted (`result.effort`) is authoritative;
+        // fall back to the requested one. Cast: the ACP surface speaks a bare
+        // string and the descriptor's echo is the `EffortLevel` superset (SPEC
+        // §3.1) — a model-specific value outside the union is still recorded
+        // as-echoed rather than dropped.
+        rt.desc.effort = (result.effort ?? effort) as EffortLevel
+        schedulePersist()
+        if (sessionEvents) {
+          sessionEvents.emit({
+            type: "session:config-changed",
+            sessionId: id,
+            axis: "effort",
+            value: rt.desc.effort,
+            label: rt.desc.label,
+            ts: new Date().toISOString(),
+          })
+        }
+      }
+      return result
+    },
+    async setPosture(id, posture) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`setPosture: no session "${id}"`)
+      if (rt.desc.kind !== "agent-cli" || !rt.agentSession) {
+        throw new Error(`setPosture: session "${id}" is not an agent-cli session`)
+      }
+      // Resolve the requested posture against the harness's advertised modes
+      // (#482 read-surface). Native ⇒ switch live via `setSessionMode`; anything
+      // else (prompt-injected / env / a raw mode the session no longer
+      // advertises) is NOT forced live — it rides the system prompt or spawn
+      // env, so it needs a fresh spawn (SPEC §3.4a/§4.2). We hand back
+      // `requires-restart` and let the caller route it through the
+      // restart-with-override path (step 6, not implemented here).
+      const resolution = resolvePosture(posture, rt.agentSession.availableModes ?? [])
+      if (resolution.kind !== "native") {
+        return {
+          applied: false,
+          reason: "requires-restart",
+          resolution: resolution.kind,
+          enforcement: postureEnforcement(
+            posture,
+            rt.agentSession.availableModes ?? [],
+            rt.agentSession.spawnEnforcedPostures ?? [],
+          ),
+        }
+      }
+      if (!rt.agentSession.setSessionMode) {
+        return { applied: false, reason: "not-supported", resolution: "native" }
+      }
+      const result = await rt.agentSession.setSessionMode(resolution.mode.id)
+      if (!result.applied) {
+        return {
+          applied: false,
+          resolution: "native",
+          ...(result.reason ? { reason: result.reason } : {}),
+        }
+      }
+      rt.desc.posture = posture
+      // The caller's pick is the new ceiling.
+      delete rt.desc.postureSource
+      delete rt.desc.postureCeiling
+      schedulePersist()
+      if (sessionEvents) {
+        sessionEvents.emit({
+          type: "session:config-changed",
+          sessionId: id,
+          axis: "posture",
+          value: posture,
+          label: rt.desc.label,
+          ts: new Date().toISOString(),
+        })
+      }
+      return {
+        applied: true,
+        posture,
+        modeId: resolution.mode.id,
+        resolution: "native",
+        enforcement: "native",
+      }
+    },
+    pulseActivity(id) {
+      const rt = sessions.get(id)
+      if (!rt) return
+      rt.desc.lastActivityAt = new Date().toISOString()
+      // Any adapter traffic disproves a "the stream died" claim — clear it
+      // immediately rather than waiting for the next sweep tick.
+      clearStalledFlag(rt)
+      schedulePersist()
+    },
+    list(opts) {
+      const includeArchived = opts?.includeArchived ?? false
+      const busy = busyDescendants()
+      const waitIndex = readWaitingOnIndex()
+      return Array.from(sessions.values())
+        .filter(rt => includeArchived || !rt.desc.archived)
+        .sort((a, b) => b.desc.startedAt.localeCompare(a.desc.startedAt))
+        .map(rt => {
+          const desc = rt.desc
+          expireExternalIfStale(rt)
+          stampHarness(desc)
+          stampReadLiveness(desc)
+          stampInterrupted(desc)
+          stampCurrentStatus(rt)
+          stampWatchers(desc)
+          stampLiveModes(desc, rt)
+          stampLiveConfigOptions(desc, rt)
+          stampAdapterConnected(desc, rt)
+          stampWaitState(desc, waitIndex, busy)
+          desc.queuedPrompts = desc.promptQueue?.length ?? 0
+          stampPendingPrompts(desc)
+          return desc
+        })
+    },
+    listSummaries(opts) {
+      const includeArchived = opts?.includeArchived ?? false
+      const lane = opts?.lane
+      const limit = Math.max(1, Math.min(200, opts?.limit ?? 50))
+      const offset = Math.max(0, opts?.offset ?? 0)
+      const busy = busyDescendants()
+      const waitIndex = readWaitingOnIndex()
+      const hasMachineLineage = (rt: SessionRuntime): boolean => {
+        const ownMachine = (desc: SessionDescriptor): boolean =>
+          desc.origin === "cron" || desc.origin === "gate"
+        if (ownMachine(rt.desc)) return true
+
+        const seen = new Set<string>([rt.desc.id])
+        let current = rt.desc
+        while (current.parentSessionId) {
+          const parent = sessions.get(current.parentSessionId)?.desc
+          // Unreachable or cyclic ancestry is an Auto task, matching the webview's fallback.
+          if (!parent || seen.has(parent.id)) return true
+          // Shell roots are not shown in the Sessions panel; their descendants are Auto tasks.
+          if (parent.kind === "terminal" || parent.kind === "command") return true
+          seen.add(parent.id)
+          current = parent
+        }
+        return ownMachine(current)
+      }
+      const all = Array.from(sessions.values())
+        .filter(rt => includeArchived || !rt.desc.archived)
+        // Inbox-only rows are not agents: they never show up in a Sessions lane.
+        .filter(rt => rt.desc.kind !== "external")
+        .filter(rt => {
+          if (!lane) return true
+          // Shells and raw commands belong to the Activity panel, not either
+          // Sessions lane — but a CONVERSATION terminal (a native provider
+          // TUI in a PTY, `isConversationTerminal`) is a trackable session
+          // and stays in. One row, two doors: Activity keeps listing it too.
+          if (isShellOnlyRow(rt.desc)) return false
+          // Match the webview's lineage-aware lane classifier before paginating summary rows.
+          const machine = hasMachineLineage(rt)
+          return lane === "auto" ? machine : !machine
+        })
+        .sort((a, b) => b.desc.startedAt.localeCompare(a.desc.startedAt))
+      const slice = all.slice(offset, offset + limit)
+      const summaries = slice.map(rt => {
+        const desc = rt.desc
+        stampHarness(desc)
+        stampReadLiveness(desc)
+        stampInterrupted(desc)
+        stampCurrentStatus(rt)
+        stampWatchers(desc)
+        stampWaitState(desc, waitIndex, busy)
+        desc.queuedPrompts = desc.promptQueue?.length ?? 0
+        const summary = toSessionSummary(desc)
+        // Stamp the lane verdict on EVERY summary row (not only when a lane
+        // filter is set): it's this walk over the full `sessions` map that a
+        // paging client cannot reproduce from its page-local view. Shell
+        // rows carry no lane — they live in the Activity panel. A
+        // conversation terminal is NOT a shell: it gets a lane like any
+        // other session.
+        if (!isShellOnlyRow(desc)) {
+          summary.lane = hasMachineLineage(rt) ? "auto" : "agents"
+        }
+        return summary
+      })
+      return { summaries, total: all.length }
+    },
+    get(id) {
+      const rt = sessions.get(id)
+      const desc = rt?.desc
+      if (rt && desc) {
+        expireExternalIfStale(rt)
+        stampHarness(desc)
+        stampReadLiveness(desc)
+        stampInterrupted(desc)
+        stampCurrentStatus(rt)
+        stampWatchers(desc)
+        stampLiveModes(desc, rt)
+        stampLiveConfigOptions(desc, rt)
+        stampAdapterConnected(desc, rt)
+        stampWaitState(desc, readWaitingOnIndex(), busyDescendants())
+        desc.queuedPrompts = desc.promptQueue?.length ?? 0
+        stampPendingPrompts(desc)
+      }
+      return desc
+    },
+    incWatchers(id, detail) {
+      watchersById.set(id, (watchersById.get(id) ?? 0) + 1)
+      if (detail) {
+        const list = watcherDetailsById.get(id)
+        if (list) list.push(detail)
+        else watcherDetailsById.set(id, [detail])
+      }
+    },
+    decWatchers(id, detail) {
+      const next = (watchersById.get(id) ?? 0) - 1
+      if (next > 0) watchersById.set(id, next)
+      else watchersById.delete(id)
+      if (detail) {
+        const list = watcherDetailsById.get(id)
+        if (list) {
+          const idx = list.indexOf(detail)
+          if (idx >= 0) list.splice(idx, 1)
+          if (list.length === 0) watcherDetailsById.delete(id)
+        }
+      }
+    },
+    attach(id, onLine) {
+      const rt = sessions.get(id)
+      if (!rt) return null
+      // Backfill: synchronously replay the ring buffer so attaches
+      // see the recent context, then subscribe for new lines.
+      for (const line of rt.recentLines) onLine(line, "stdout")
+      const handler = (evt: {
+        line: string
+        stream: "stdout" | "stderr"
+      }): void => onLine(evt.line, evt.stream)
+      rt.emitter.on("line", handler)
+      return () => rt.emitter.off("line", handler)
+    },
+    subscribeToRecords(id, onRecord) {
+      return baseTranscriptWriter.subscribe(id, onRecord)
+    },
+    recordMcpAppToolCall(sessionId, record) {
+      baseTranscriptWriter.recordMcpAppToolCall(sessionId, record)
+    },
+    async findToolCallName(sessionId, toolCallId) {
+      let raw: string
+      try {
+        raw = await fs.readFile(sessionEventsPath(sessionId, transcriptBaseDir), "utf8")
+      } catch {
+        return undefined
+      }
+      let name: string | undefined
+      for (const line of raw.split("\n")) {
+        // Cheap pre-filter: only parse lines that can be the call's record.
+        if (!line.includes(toolCallId)) continue
+        try {
+          const rec = JSON.parse(line) as { kind?: unknown; toolCallId?: unknown; toolName?: unknown }
+          if (rec.kind === "tool-call" && rec.toolCallId === toolCallId && typeof rec.toolName === "string" && rec.toolName) {
+            name = rec.toolName
+          }
+        } catch {
+          // torn / partial line
+        }
+      }
+      return name
+    },
+    attachPty(id, initial, onData, onExit, options) {
+      const rt = sessions.get(id)
+      if (!rt || !rt.pty || !rt.ptySubscribers) return null
+      // Backfill: flush the byte ring buffer so a fresh attach lands
+      // on the recent screenful. Alt-screen apps repaint on next
+      // input but a snapshot is still better than blank. Terminal
+      // queries are left out: the attaching terminal would answer them
+      // long after the child stopped waiting, and the reply would land
+      // in the child's input. The buffer is joined first so a query
+      // split across two chunks is still recognised.
+      const replay = stripTerminalQueries(
+        Buffer.concat(rt.recentBytes, rt.recentBytesSize),
+      )
+      if (replay.byteLength > 0) onData(replay)
+      // Subscriber registration: a monotonically-growing key so the
+      // size map can hold the per-subscriber dims and detach is O(1).
+      const subId = nextSubId++
+      const answersQueries = options?.answersQueries ?? true
+      rt.ptySubscribers.set(subId, { cols: initial.cols, rows: initial.rows, answersQueries })
+      reconcilePtySize(rt)
+      const dataHandler = (withQueries: Buffer, withoutQueries: Buffer, hasQueries: boolean): void => {
+        if (queryAnsweringSubscriber(rt) === subId) onData(withQueries, { carriesQueries: hasQueries })
+        else onData(withoutQueries, { carriesQueries: false })
+      }
+      const exitHandler = (evt: {
+        exitCode: number
+        signal?: number
+      }): void => onExit(evt)
+      rt.emitter.on("data", dataHandler)
+      rt.emitter.once("exit", exitHandler)
+      return {
+        write(data: string): void {
+          if (!rt.pty) return
+          try {
+            rt.pty.write(data)
+          } catch {
+            // PTY already exited — drop the input silently.
+          }
+        },
+        resize(cols: number, rows: number): void {
+          if (!rt.ptySubscribers) return
+          rt.ptySubscribers.set(subId, { cols, rows, answersQueries })
+          reconcilePtySize(rt)
+        },
+        detach(): void {
+          rt.emitter.off("data", dataHandler)
+          rt.emitter.off("exit", exitHandler)
+          rt.ptySubscribers?.delete(subId)
+          reconcilePtySize(rt)
+        },
+      }
+    },
+    findByIdOrName(query) {
+      const resolved = resolveSessionRef(
+        {
+          get: id => sessions.get(id)?.desc,
+          list: () => Array.from(sessions.values(), rt => rt.desc),
+        },
+        { idOrName: query },
+      )
+      if (!resolved.ok) return undefined
+      const rt = sessions.get(resolved.id)
+      if (!rt) return undefined
+      stampReadLiveness(rt.desc)
+      stampInterrupted(rt.desc)
+      stampCurrentStatus(rt)
+      return rt.desc
+    },
+    writeTerminalInput(id, data) {
+      const rt = sessions.get(id)
+      if (!rt || !rt.pty) return false
+      try {
+        rt.pty.write(data)
+        return true
+      } catch {
+        return false
+      }
+    },
+    getBracketedPasteMode(id) {
+      const rt = sessions.get(id)
+      if (!rt || !rt.pty) return "unknown"
+      return rt.bracketedPaste?.mode ?? "unknown"
+    },
+    readTerminalOutput(id, lastBytes) {
+      const rt = sessions.get(id)
+      if (!rt || !rt.pty) return null
+      const cap =
+        typeof lastBytes === "number" && lastBytes > 0 ? lastBytes : RECENT_BYTES_CAP
+      if (rt.recentBytes.length > 0) {
+        const joined = Buffer.concat(rt.recentBytes, rt.recentBytesSize)
+        return joined.byteLength > cap ? joined.subarray(joined.byteLength - cap) : joined
+      }
+      // The ring is empty. A LIVE row simply has no output yet: never read
+      // disk for it, or stale scrollback from an earlier run would surface.
+      // A terminal row falls back to the durable `terminal.jsonl` copy.
+      if (rt.desc.status === "running" || rt.desc.status === "starting") {
+        return Buffer.alloc(0)
+      }
+      return readTerminalLogTail(rt.desc.id, cap, transcriptBaseDir)
+    },
+    readOutputTail(id, lastN) {
+      const rt = sessions.get(id)
+      if (!rt) return []
+      const terminal =
+        rt.desc.status !== "running" && rt.desc.status !== "starting"
+      if (!terminal) {
+        return rt.recentLines.slice(-lastN)
+      }
+      // Terminal-row reads must not be fooled by a late stream event that
+      // appended after `emitExited` cleared the ring: prefer the text frozen
+      // at the terminal transition over the still-mutable live buffer.
+      let text = rt.finalOutputText ?? rt.lastAssistantText
+      if (!text) {
+        text = readTranscriptTail(
+          sessionEventsPath(rt.desc.id, transcriptBaseDir),
+          INDEX_TAIL_BYTES,
+        ).lastOutputText
+      }
+      // External rows go terminal without passing through `emitExited`, so
+      // their ring may still be the only readable tail.
+      if (!text) return rt.recentLines.slice(-lastN)
+      return text.split(/\r?\n/).slice(-lastN)
+    },
+    kill(id, signal = "SIGTERM", reason, outcome) {
+      const rt = sessions.get(id)
+      if (!rt) return false
+      // An operator kill of the LAST session on a box is an explicit teardown,
+      // not a pause request: `reuse` alone used to resolve the lifecycle to
+      // "pause", so every killed reusable box was left parked and billing
+      // (2026-10-29: a 12 GB paused box held the whole host capacity). A
+      // spawn that explicitly asked to pause (`lifecycle.pause_after_idle` is
+      // stamped on the descriptor) still pauses on kill.
+      const killCloseOpts =
+        isProviderBoxSession(rt.desc) && rt.desc.sandboxPauseAfterIdleMs === undefined
+          ? { deathRelease: true as const }
+          : undefined
+      if (
+        rt.desc.status === "exited" ||
+        rt.desc.status === "killed" ||
+        rt.desc.status === "error"
+      ) {
+        // A sandboxed row can end ERROR before its box was torn down (the
+        // adapter died inside the box: `runAgentTurn` flips the row to
+        // `error` and leaves the binding in place). An operator kill on that
+        // row must still release the box instead of only refusing as a
+        // label-only no-op. `close()` is idempotent, so a row whose teardown
+        // already ran is unaffected.
+        let toreDownSandbox = false
+        if (isProviderBoxSession(rt.desc) && rt.agentSession) {
+          const session = rt.agentSession
+          delete rt.agentSession
+          toreDownSandbox = true
+          void session.close(killCloseOpts).catch(err => {
+            const detail = err instanceof Error ? err.message : String(err)
+            console.warn(
+              `[sessions] ${id}: sandbox teardown on kill of an ended row failed: ${detail} — ` +
+                `sandbox ${rt.desc.sandboxId} may still be running`,
+            )
+            appendLine(rt, `[warn] box teardown after kill failed: ${detail}`, "stderr")
+          })
+        }
+        // Label-only: an outcome on an ended row with no end reason just
+        // (re)labels the recorded outcome — nothing is retired or relabeled.
+        if (outcome && reason === undefined) {
+          layerDeclaredOutcome(rt, outcome)
+          if (outcome.verdict === "done") delete rt.desc.keepAlive
+          return true
+        }
+        // "Mark as completed" on an already-ended row (see
+        // `markOutcomeCompleted`'s doc) — every other reason (a plain
+        // "operator-stopped", or none at all) on a terminal row stays
+        // exactly today's no-op refusal.
+        if (reason === "operator-completed") {
+          markOutcomeCompleted(rt)
+          if (outcome) layerDeclaredOutcome(rt, outcome)
+          retireRow(rt, "killed")
+          return true
+        }
+        // Any other deliberate reason on a row that already ended (idle-reap,
+        // crash, daemon restart) stamps the retirement after the fact instead
+        // of silently no-oping — otherwise a stopped brain that had already
+        // died could never be marked dead. The original `endedReason` stays
+        // when there is one (it is the true cause of death); `retiredAt`
+        // carries the retirement.
+        if (reason && DELIBERATE_END_REASONS.has(reason)) {
+          if (rt.desc.endedReason === undefined) rt.desc.endedReason = reason
+          if (outcome) layerDeclaredOutcome(rt, outcome)
+          retireRow(rt, "killed")
+          return true
+        }
+        // A kill whose only effect was retrying an ended sandbox row's box
+        // teardown is a real success, not a no-op refusal.
+        return toreDownSandbox
+      }
+      // Read BEFORE the flip below — see killedMidTurn's docblock: this is
+      // the one moment `busy` is still guaranteed live, not whatever it was
+      // last set to by a `finally` that may never run again.
+      rt.desc.killedMidTurn = rt.desc.busy === true
+      rt.desc.status = "killed"
+      rt.desc.endedAt = new Date().toISOString()
+      // The descriptor flip is the poller's own stop signal — but clear the
+      // timer here rather than letting it expire on the next tick.
+      stopUsageRefresh(rt)
+      if (reason) rt.desc.endedReason = reason
+      // A completion ends the "permanent agent" contract: drop the idle-reaper
+      // exemption so the row can never look like a live-forever keepAlive
+      // session again (the eager boot pass also skips completed outcomes).
+      if (reason === "operator-completed" || outcome?.verdict === "done") {
+        delete rt.desc.keepAlive
+      }
+      // A dead row carries no live parked-with-background-tasks flag. kill()
+      // doesn't run clearInFlightFlags (an idle kill has no in-flight turn to
+      // unwind), so drop it here — same "no dangling flag on a dead row" rule.
+      delete rt.desc.pendingBgTasks
+      // Close agent session first (graceful protocol shutdown), then
+      // SIGTERM the underlying child/pty if any. Either branch is a
+      // best-effort — the descriptor flip is what the UI surfaces.
+      if (rt.agentSession) {
+        releaseOutOfTurnEvents(rt)
+        delete rt.desc.backgroundTasks
+        // Durable usage recap on exit — before close() flushes the stream.
+        recordExitUsageSnapshot(rt)
+        void sweeper.closing(rt, rt.agentSession.close(killCloseOpts).catch(() => undefined))
+        void transcriptWriter.close(rt.desc.id)
+        tracedSessions.delete(rt.desc.id)
+      }
+      if (rt.pty) {
+        try {
+          rt.pty.kill(signal)
+        } catch {
+          // pty already gone — fall through
+        }
+        void terminalTranscriptWriter.close(rt.desc.id)
+      }
+      sweeper.killChild(rt, signal)
+      if (rt.browserStop) {
+        void rt.browserStop().catch(() => undefined)
+      }
+      schedulePersist()
+      // Agent-cli sessions have no OS exit event — emit here.
+      // Child/PTY sessions emit from their exit handlers; the
+      // exitedEmitted guard prevents a duplicate from kill() AND exit.
+      emitExited(rt)
+      if (outcome) layerDeclaredOutcome(rt, outcome)
+      if (reason && DELIBERATE_END_REASONS.has(reason)) retireRow(rt, "killed")
+      return true
+    },
+    closeWithOutcome(id, input) {
+      const rt = sessions.get(id)
+      if (!rt) return false
+      // Same universe as reapIdle: a live agent-cli row only — a PTY/command/
+      // terminal/browser session, or one already terminal, is never touched.
+      if (rt.desc.kind !== "agent-cli") return false
+      if (rt.desc.status !== "running" && rt.desc.status !== "starting") return false
+      // Re-check liveness AT THE MOMENT OF THE CALL — the plan that picked
+      // this session may be stale by the time this actually lands. A
+      // background task (agent-reported or the turn-end heuristic) is the
+      // same kind of staleness: something is still in flight, so this
+      // REFUSES rather than silently dropping it.
+      if (rt.desc.busy === true || rt.desc.awaitingInput === true || rt.desc.awaitingPermission === true) {
+        return false
+      }
+      if ((rt.desc.pendingBgTasks ?? 0) > 0 || (rt.desc.backgroundTasks?.length ?? 0) > 0) return false
+
+      // "blocked" / "needs-input" are NOT completion — the session stays
+      // exactly as alive as it was, and the verdict is recorded as a flag
+      // instead of a termination. Only "done"/"abandoned" actually close.
+      if (input.verdict === "blocked" || input.verdict === "needs-input") {
+        rt.desc.wrapupFlag = {
+          verdict: input.verdict,
+          ...(input.note !== undefined ? { note: input.note } : {}),
+          ...(input.judgedBy !== undefined ? { judgedBy: input.judgedBy } : {}),
+          ...sanitizeOutcomeDetail(input),
+          at: new Date().toISOString(),
+        }
+        schedulePersist()
+        return true
+      }
+
+      // "done" closes as finished work; every other terminal verdict
+      // ("abandoned"/"partial"/"failed") closes as not-completed — the
+      // Level-2 `outcome.verdict` below keeps the nuance either way.
+      const reason: SessionEndReason = input.verdict === "done" ? "steward-completed" : "steward-abandoned"
+      // A declared completion ends the "permanent agent" contract too: clear
+      // the idle-reaper exemption so the row never looks like a live-forever
+      // keepAlive session again (the eager boot pass also skips completed
+      // outcomes, but clearing the flag is the durable half).
+      if (input.verdict === "done") delete rt.desc.keepAlive
+
+      rt.desc.killedMidTurn = false // guaranteed by the busy guard above
+      rt.desc.status = "killed"
+      rt.desc.endedAt = new Date().toISOString()
+      rt.desc.endedReason = reason
+      if (rt.agentSession) {
+        releaseOutOfTurnEvents(rt)
+        recordExitUsageSnapshot(rt)
+        void sweeper.closing(rt, rt.agentSession.close().catch(() => undefined))
+        void transcriptWriter.close(rt.desc.id)
+        tracedSessions.delete(rt.desc.id)
+        // THE difference from a plain kill(): clear the binding so the row is
+        // lazy-resumable in this same daemon lifetime — same as reapIdle.
+        rt.agentSession = undefined
+      }
+      sweeper.killChild(rt, "SIGTERM")
+      schedulePersist()
+      // Derives + records the Level 1 outcome first (source:"derived") —
+      // same one exit funnel every terminal path goes through.
+      emitExited(rt)
+      retireRow(rt, "killed")
+
+      // Layer the Level 2 fields on top of what emitExited just derived —
+      // same shared shape `resolveOutcome` uses on an already-ended row, so
+      // the derived summary/artifacts/cost survive under the judged/declared
+      // verdict.
+      layerStewardOutcome(rt, input)
+      return true
+    },
+    resolveOutcome(id, input) {
+      const rt = sessions.get(id)
+      if (!rt) return false
+      // The terminal twin of closeWithOutcome, and the exact mirror of its
+      // liveness guard: agent-cli rows only, and only one that has ALREADY
+      // ended. A live row belongs to closeWithOutcome (which owns the
+      // busy/awaiting/background-task staleness re-checks) — refusing here
+      // keeps the two primitives from racing over the same row.
+      if (rt.desc.kind !== "agent-cli") return false
+      if (rt.desc.status !== "exited" && rt.desc.status !== "killed" && rt.desc.status !== "error") {
+        return false
+      }
+      // "blocked" / "needs-input" mean "leave it running and wait for a
+      // human" — there is no live row left to wait on, so there is nothing
+      // honest to record. Same refusal closeWithOutcome would give for the
+      // stale half of the contract, returned here as a plain no-op.
+      if (input.verdict === "blocked" || input.verdict === "needs-input") return false
+
+      // "done" is the operator's "this was fine": relabel the recorded
+      // outcome as completed (the true death mechanism is kept in
+      // `termination.previousReason`) and retire the row so no automatic
+      // pass revives work an operator has already signed off on. Every other
+      // verdict only layers the resolution — the termination axis stays
+      // exactly what it was: status, endedReason, endedAt and exitCode are
+      // never touched here, so the row still shows HOW it really died.
+      if (input.verdict === "done") {
+        markOutcomeCompleted(rt)
+        retireRow(rt, "killed")
+      }
+      layerStewardOutcome(rt, input)
+      return true
+    },
+    reapIdle(id, idleMs = 0, endedReason: SessionEndReason = "idle-reaped") {
+      const rt = sessions.get(id)
+      if (!rt) return false
+      // Only a LIVE agent-cli row is reapable. A PTY/command/terminal/browser
+      // session, or one already terminal, must never be idle-reaped — reaping
+      // is an agent-cli-only, lazy-resume-preserving teardown. The sweep
+      // already filters for this; the guard keeps the primitive honest for any
+      // caller.
+      if (rt.desc.kind !== "agent-cli" || rt.desc.status !== "running") {
+        return false
+      }
+      // A busy (mid-turn) session is NEVER reapable — the sweep filters for
+      // this, and the guard makes the primitive honest for any caller: a
+      // turn in flight is work, not idleness, however long `lastActivityAt`
+      // claims the silence has lasted (observed 2026-10-18: a sandboxed
+      // session 72 tool calls into a busy turn was reaped because its
+      // sandbox proxy never pulsed `lastActivityAt`, and the idle span
+      // then measured from `startedAt`). Capture before refusing so the
+      // `killedMidTurn` mirror below would remain honest if this were ever
+      // relaxed.
+      const midTurn = rt.desc.busy === true
+      if (sessionMustNotReap(rt.desc, opts, busyDescendants().get(id)?.length ?? 0)) return false
+      // Read `busy` before the flip so `killedMidTurn` stays honest.
+      rt.desc.killedMidTurn = midTurn
+      rt.desc.status = "killed"
+      rt.desc.endedAt = new Date().toISOString()
+      // The one field that makes this a REAP, not a plain kill: an automatic
+      // teardown reason that (a) surfaces "reaped while idle" in the UI and (b)
+      // — critically — keeps this row OUT of the eager resume-on-boot pass,
+      // which gates on `endedReason === "daemon-restart"`. A reaped row must
+      // never join a boot-time resume-storm of dead work. The host guard passes
+      // `"guard-reaped"`; the idle reaper keeps the historical `"idle-reaped"`.
+      rt.desc.endedReason = endedReason
+      if (rt.agentSession) {
+        releaseOutOfTurnEvents(rt)
+        delete rt.desc.backgroundTasks
+        // Durable usage recap on exit — before close() flushes the stream.
+        recordExitUsageSnapshot(rt)
+        // A sandboxed row's close() is what ends the BOX: the proxy runs a
+        // final checkpoint, tears the box down per its lifecycle policy and
+        // stamps the ledger. Failure is surfaced, not swallowed: a box that
+        // survives its reaped session is exactly the leak this exists to stop.
+        const sandboxedBox = isProviderBoxSession(rt.desc)
+        const teardown = sweeper.closing(rt, rt.agentSession
+          .close(sandboxedBox ? { idleReap: { idleMs, sessionId: rt.desc.id } } : undefined)
+          .catch(err => {
+            if (!sandboxedBox) return
+            const detail = err instanceof Error ? err.message : String(err)
+            console.warn(
+              `[idle-reaper] closing the box of reaped session "${rt.desc.id}" ` +
+                `(sandbox ${rt.desc.sandboxId}) failed: ${detail} — it may still be running`,
+            )
+            appendLine(rt, `[warn] box teardown after idle reap failed: ${detail}`, "stderr")
+          }))
+        if (sandboxedBox) rt.reapTeardown = teardown
+        void transcriptWriter.close(rt.desc.id)
+        tracedSessions.delete(rt.desc.id)
+        // THE difference from kill(): drop the (now-closed) binding so the row
+        // is lazy-resumable in the SAME daemon lifetime. `maybeResumeAgent`
+        // early-returns while `rt.agentSession` is set (kill() leaves it
+        // referencing the closed object), so a reap that didn't clear it would
+        // leave a dead session no prompt could revive. adapterSessionId/cwd stay
+        // on the descriptor, so `isResumable` still holds.
+        rt.agentSession = undefined
+      }
+      // No PTY/child for an agent-cli row spawned via spawnAgent (the driver
+      // owns the process, torn down by close() above), but a registered/adopted
+      // one may carry a child — SIGTERM it best-effort, same as kill().
+      sweeper.killChild(rt, "SIGTERM")
+      schedulePersist()
+      const banner = isProviderBoxSession(rt.desc)
+        ? "── reaped after being idle past the sandbox threshold; its box was torn " +
+          "down (paused instead when its work was not checkpointed). Re-prompt to " +
+          "continue on the paused box, or a fresh one restored from the last checkpoint. ──"
+        : "── reaped after being idle past the threshold; the adapter process was " +
+          "freed. Re-prompt to resume this session in place. ──"
+      appendLine(rt, banner, "stdout")
+      transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: banner })
+      // The reaper-specific signal (names the actor + carries how long it was
+      // idle) …
+      sessionEvents?.emit({
+        type: "session:reaped",
+        sessionId: rt.desc.id,
+        idleMs,
+        ...(rt.desc.label ? { label: rt.desc.label } : {}),
+        ts: new Date().toISOString(),
+      })
+      // … alongside the usual lifecycle exit (carrying reason:"idle-reaped" via
+      // emitExited, which reads desc.endedReason) so existing session:exited
+      // consumers still see the row leave "running".
+      emitExited(rt)
+      return true
+    },
+    markCrashed(id, reason = "process-gone") {
+      return markCrashedInternal(id, reason)
+    },
+    markSandboxExpired(id, detail) {
+      return markSandboxExpiredInternal(id, detail)
+    },
+    markStalled(id, stalledSinceMs) {
+      const rt = sessions.get(id)
+      if (!rt) return false
+      // Only a LIVE, mid-turn, unblocked agent-cli row is stall-markable —
+      // same defensive shape as reapIdle/markCrashed's guards, kept honest
+      // for any caller regardless of what the sweep already filtered for.
+      if (rt.desc.kind !== "agent-cli" || rt.desc.status !== "running") return false
+      if (rt.desc.busy !== true || rt.desc.blockedOn !== undefined) return false
+      // Tool call in flight (e.g. a long `pnpm install` announced by a tool
+      // name `classifyBlockedOn` never maps into `blockedOn`) — expected
+      // silence, never a stall; same exclusion the sweep makes on the
+      // descriptor's stamped `currentPhase` (`tool-call:<name>`, derived
+      // from this very map), so the two layers cannot disagree.
+      if (rt.activeToolCalls !== undefined && rt.activeToolCalls.size > 0) return false
+      if (rt.desc.stalledSinceMs !== undefined) return false
+      rt.desc.stalledSinceMs = stalledSinceMs
+      // A turn that has produced NOTHING at all since its prompt and gone
+      // silent is a provider stuck retrying, not a slow one — give it a
+      // readable reason instead of only `stalledSinceMs` (the live incident:
+      // opencode swallowing a 429 into an internal retry loop forever). A
+      // turn that streamed output/usage first keeps the pre-existing
+      // stalled-only behavior.
+      if (rt.turnHadOutput !== true) {
+        rt.desc.lastTurnErroredAt = new Date().toISOString()
+        rt.desc.lastTurnErrorMessage = NO_OUTPUT_STALL_TURN_ERROR
+      }
+      schedulePersist()
+      sessionEvents?.emit({
+        type: "session:stalled",
+        sessionId: rt.desc.id,
+        stalledSinceMs,
+        ...(rt.desc.label ? { label: rt.desc.label } : {}),
+        ts: new Date().toISOString(),
+      })
+      return true
+    },
+    clearStalled(id) {
+      const rt = sessions.get(id)
+      if (!rt) return false
+      const wasFlagged = rt.desc.stalledSinceMs !== undefined
+      clearStalledFlag(rt)
+      return wasFlagged
+    },
+    isResuming(id) {
+      return !!sessions.get(id)?.resumePromise
+    },
+    async triggerResume(id, opts) {
+      const rt = sessions.get(id)
+      if (!rt) return false
+      try {
+        await maybeResumeAgent(rt, "restarted", {
+          source: "restart",
+          ...(opts?.force ? { force: true } : {}),
+        })
+      } catch (err) {
+        // Retired rows never revive: drop the landed schedule so the sweep
+        // stops re-picking this row every tick.
+        if (err instanceof SessionRetiredError && rt.desc.nextRestartAt !== undefined) {
+          delete rt.desc.nextRestartAt
+          schedulePersist()
+        }
+        // ResumeDisabledError (MAX_RESUME_ATTEMPTS burned) or an adapter
+        // throw — either way this row stays dead; the sweep just moves on to
+        // the next candidate rather than aborting the whole tick.
+      }
+      return !!rt.agentSession
+    },
+    applyRestartSchedule(id, update) {
+      const rt = sessions.get(id)
+      if (!rt) return false
+      rt.desc.nextRestartAt = update.nextRestartAt
+      rt.desc.restartAttempts = update.restartAttempts
+      rt.desc.recentRestartAts = update.recentRestartAts
+      rt.desc.lastRestartAt = update.lastRestartAt
+      if (update.freshBox === true) rt.desc.nextRestartFreshBox = true
+      else delete rt.desc.nextRestartFreshBox
+      schedulePersist()
+      return true
+    },
+    giveUpRestart(id, message) {
+      const rt = sessions.get(id)
+      if (!rt) return false
+      delete rt.desc.nextRestartAt
+      delete rt.desc.nextRestartFreshBox
+      appendLine(rt, message, "stderr")
+      transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: message })
+      return true
+    },
+    async triggerSandboxGoneRestart(id) {
+      const rt = sessions.get(id)
+      if (!rt) return false
+      // Consume the schedule up front: whatever the hook does, this row must
+      // never be re-picked for the same `nextRestartAt` on a later sweep tick
+      // (on success the row is a retired corpse; on failure retrying is the
+      // crash-loop the policy's cap exists to stop).
+      const prevRestart = {
+        ...(rt.desc.restartAttempts !== undefined
+          ? { restartAttempts: rt.desc.restartAttempts }
+          : {}),
+        ...(rt.desc.recentRestartAts ? { recentRestartAts: rt.desc.recentRestartAts } : {}),
+        ...(rt.desc.lastRestartAt ? { lastRestartAt: rt.desc.lastRestartAt } : {}),
+      }
+      delete rt.desc.nextRestartAt
+      delete rt.desc.nextRestartFreshBox
+      const blocked = (detail: string): false => {
+        appendLine(
+          rt,
+          `[sandbox-gone] cannot move this session to a fresh box: ${detail} — ` +
+            "leaving it dead; fix the cause and `session_restart` it manually.",
+          "stderr",
+        )
+        transcriptWriter.recordEvent(rt.desc.id, {
+          kind: "notice",
+          text:
+            `[sandbox-gone] cannot move this session to a fresh box: ${detail} — ` +
+            "leaving it dead; fix the cause and `session_restart` it manually.",
+        })
+        schedulePersist()
+        return false
+      }
+      if (!restartSandboxGoneHook) {
+        return blocked("this daemon has no fresh-box restart wiring (no sandbox provider/adapter resolvers)")
+      }
+      let outcome: Awaited<ReturnType<NonNullable<typeof restartSandboxGoneHook>>>
+      try {
+        outcome = await restartSandboxGoneHook({ sessionId: id, prev: rt.desc })
+      } catch (err) {
+        return blocked(err instanceof Error ? err.message : String(err))
+      }
+      if (!outcome.ok) return blocked(outcome.blocker)
+      // Carry the rolling restart window onto the fresh row so the policy's
+      // `maxRetries`/`windowMs` crash-loop cap keeps counting across moves —
+      // without this, every successful move would mint a row with a clean
+      // window and a dying box could bounce forever.
+      const fresh = sessions.get(outcome.newSessionId)
+      if (fresh && Object.keys(prevRestart).length > 0) {
+        if (prevRestart.restartAttempts !== undefined) {
+          fresh.desc.restartAttempts = prevRestart.restartAttempts
+        }
+        if (prevRestart.recentRestartAts) fresh.desc.recentRestartAts = prevRestart.recentRestartAts
+        if (prevRestart.lastRestartAt) fresh.desc.lastRestartAt = prevRestart.lastRestartAt
+      }
+      schedulePersist()
+      return true
+    },
+    patchTurnRetry(id, patch) {
+      const rt = sessions.get(id)
+      if (!rt) return false
+      for (const key of [
+        "turnRetryAttempts",
+        "turnMigrations",
+        "lastTurnRetryAt",
+        "nextTurnRetryAt",
+        "fallbackStep",
+        "fallbackBase",
+      ] as const) {
+        if (!(key in patch)) continue
+        const value = patch[key]
+        if (value === null || value === undefined) delete rt.desc[key]
+        else (rt.desc as unknown as Record<string, unknown>)[key] = value
+      }
+      schedulePersist()
+      return true
+    },
+    recordNotice(id, text) {
+      const rt = sessions.get(id)
+      if (!rt || rt.desc.kind !== "agent-cli") return false
+      appendLine(rt, text, "stdout")
+      transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text })
+      return true
+    },
+    recordSandboxDelivery(id, record, notice) {
+      const rt = sessions.get(id)
+      if (!rt || rt.desc.kind !== "agent-cli") return false
+      rt.desc.sandboxDelivery = record
+      // The teardown delivery can be the LAST checkpoint of the session (it
+      // snapshots the uncommitted work too): the session keeps the link to
+      // it, exactly like the periodic checkpoint above.
+      const deliveryCheckpoint = checkpointRefFromRecord(record, {
+        sessionId: id,
+        ...(rt.desc.label ? { label: rt.desc.label } : {}),
+        ...(rt.desc.taskId ? { taskId: rt.desc.taskId } : {}),
+      })
+      if (deliveryCheckpoint) rt.desc.lastCheckpoint = deliveryCheckpoint
+      appendLine(rt, notice, "stdout")
+      transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: notice })
+      // Delivery runs during teardown, after kill() already closed the writer,
+      // so the record above reopened an append stream nothing else will end.
+      void transcriptWriter.close(rt.desc.id)
+      // Teardown notice above lands in THIS (now-dead) session's own
+      // transcript — nobody's next turn reads that. When uncommitted work
+      // stayed in the box, tell the PARENT explicitly, same in-band channel
+      // `supervisor-notify.ts` uses for a crash notice.
+      const rescue = formatUncommittedRescueNotice(record)
+      const parentId = rt.desc.parentSessionId
+      if (rescue !== undefined && parentId && parentId !== rt.desc.id && sessions.has(parentId)) {
+        void registry
+          .sendMessage(
+            createSessionMessage({
+              to: parentId,
+              from: { relation: "system" },
+              kind: "notice",
+              urgency: "next-turn",
+              text: rescue,
+              data: { kind: "sandbox-uncommitted-work", sessionId: rt.desc.id, ref: record.checkpoint?.ref },
+            }),
+            { source: `sandbox:${rt.desc.id}`, origin: `sandbox:${rt.desc.id}` },
+          )
+          .catch(() => {})
+      }
+      schedulePersist()
+      return true
+    },
+    recordSandboxCheckpoint(id, record, notice) {
+      const rt = sessions.get(id)
+      if (!rt || rt.desc.kind !== "agent-cli") return false
+      rt.desc.sandboxCheckpoint = record
+      // CRASH RESUME - the session remembers the checkpoint it just took:
+      // the ref of the snapshot on the remote, so a relaunch (a restart or a
+      // new spawn linked to this session) restores THAT snapshot instead of
+      // starting from main. Written here, where the checkpoint is created,
+      // so the link can never drift from the checkpoint itself.
+      const checkpointRef = checkpointRefFromRecord(record, {
+        sessionId: id,
+        ...(rt.desc.label ? { label: rt.desc.label } : {}),
+        ...(rt.desc.taskId ? { taskId: rt.desc.taskId } : {}),
+      })
+      if (checkpointRef) rt.desc.lastCheckpoint = checkpointRef
+      const touchedRemote =
+        record.push.status !== "skipped" ||
+        record.checkpoint !== undefined ||
+        record.bundle.status !== "skipped"
+      if (!record.unchanged && touchedRemote) {
+        appendLine(rt, notice, "stdout")
+        transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: notice })
+      }
+      schedulePersist()
+      return true
+    },
+    setSandboxDeliveryTarget(id, target) {
+      const rt = sessions.get(id)
+      if (!rt || rt.desc.kind !== "agent-cli") return false
+      rt.desc.sandboxDeliveryTarget = target
+      schedulePersist()
+      return true
+    },
+    recordPlacement(id, placement) {
+      const rt = sessions.get(id)
+      if (!rt) return undefined
+      rt.desc.placement = placement
+      schedulePersist()
+      stampReadLiveness(rt.desc)
+      return rt.desc
+    },
+    appendDeviceMirrorRecords(id, records) {
+      const rt = sessions.get(id)
+      if (!rt || rt.desc.kind !== "agent-cli" || !rt.desc.hostSessionId) return 0
+      baseTranscriptWriter.recordMirrorEvents(rt.desc.id, records)
+      return records.length
+    },
+    scanDeviceMirrorState(id) {
+      // Same per-line scanner `highestSeqOnDisk` (transcript-writer.ts) uses —
+      // one read, two projections. The path is derived from THIS registry's
+      // own transcript base dir so tests with an injected `transcriptDir`
+      // never disagree with the device-mirror module's reads.
+      let raw: string
+      try {
+        raw = readFileSync(sessionEventsPath(id, transcriptBaseDir), "utf8")
+      } catch {
+        return { cursor: 0, localPromptTexts: [] as string[] }
+      }
+      let cursor = 0
+      const localPromptTexts: string[] = []
+      for (const line of raw.split("\n")) {
+        const trimmed = line.trim()
+        if (!trimmed) continue
+        let rec: Record<string, unknown>
+        try {
+          rec = JSON.parse(trimmed) as Record<string, unknown>
+        } catch {
+          continue
+        }
+        if (rec["origin"] === "device") {
+          const hostSeq = rec["hostSeq"]
+          if (typeof hostSeq === "number" && Number.isFinite(hostSeq) && hostSeq > cursor) cursor = hostSeq
+        } else if (rec["kind"] === "user-prompt" && typeof rec["text"] === "string" && rec["text"].length > 0) {
+          localPromptTexts.push(rec["text"] as string)
+        }
+      }
+      return { cursor, localPromptTexts }
+    },
+    archiveSession(id) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`archiveSession: no session "${id}"`)
+      // Same liveness definition as `validateAgentTurn`/`kill()` — a
+      // still-alive session must be refused rather than silently hidden
+      // from the daemon's own default view while it keeps running.
+      const isAlive = rt.desc.status === "running" || rt.desc.status === "starting"
+      if (isAlive) {
+        throw new Error(
+          `archiveSession: session "${id}" is still ${rt.desc.status} — only a ` +
+            "terminal-status session (exited/killed/error) can be archived."
+        )
+      }
+      rt.desc.archived = true
+      rt.desc.archivedAt = new Date().toISOString()
+      schedulePersist()
+      retireRow(rt, "archived")
+      stampReadLiveness(rt.desc)
+      return rt.desc
+    },
+    markRetired(id, opts) {
+      const rt = sessions.get(id)
+      if (!rt) return undefined
+      retireRow(rt, opts?.cause ?? "killed", opts?.continuedTo)
+      return rt.desc
+    },
+    onSessionRetired(listener) {
+      retiredListeners.add(listener)
+      return () => {
+        retiredListeners.delete(listener)
+      }
+    },
+    unarchiveSession(id) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`unarchiveSession: no session "${id}"`)
+      rt.desc.archived = false
+      delete rt.desc.archivedAt
+      schedulePersist()
+      stampReadLiveness(rt.desc)
+      return rt.desc
+    },
+    gcSessions(opts) {
+      const cutoff =
+        opts.olderThanDays !== undefined && opts.olderThanDays > 0
+          ? Date.now() - opts.olderThanDays * 86_400_000
+          : undefined
+      const ids = []
+      for (const [id, rt] of sessions) {
+        if (opts.onlyIds && !opts.onlyIds.has(id)) continue
+        const st = rt.desc.status
+        if (st === "running" || st === "starting") continue // never GC a live session
+        // Already archived: re-archiving is a no-op that still ran every
+        // retire listener, once per row, on every pass (thousands of rows on
+        // a long-lived daemon), so the pass grew with the archive itself.
+        if (!opts.forget && rt.desc.archived === true) continue
+        if (cutoff !== undefined) {
+          const tsStr = rt.desc.endedAt ?? rt.desc.startedAt
+          const ts = tsStr ? Date.parse(tsStr) : Number.NaN
+          if (Number.isFinite(ts) && ts > cutoff) continue // too recent — keep
+        }
+        if (opts.forget) {
+          retireRow(rt, "forgotten")
+          sessions.delete(id)
+          waitStateById.delete(id)
+        } else {
+          rt.desc.archived = true
+          retireRow(rt, "archived")
+        }
+        ids.push(id)
+      }
+      if (ids.length > 0) schedulePersist()
+      return { mode: opts.forget ? "forgotten" : "archived", ids, count: ids.length }
+    },
+    forgetSession(id) {
+      const rt = sessions.get(id)
+      if (!rt) return "missing"
+      const st = rt.desc.status
+      if (st === "running" || st === "starting") return "alive"
+      retireRow(rt, "forgotten")
+      sessions.delete(id)
+      waitStateById.delete(id)
+      schedulePersist()
+      return "forgotten"
+    },
+    pruneSessionDirs(pruneOpts) {
+      const defaults = opts?.sessionRetention ?? {}
+      const reviewMaxAgeDays =
+        pruneOpts?.reviewMaxAgeDays !== undefined ? pruneOpts.reviewMaxAgeDays : defaults.reviewMaxAgeDays
+      const maxAgeDays = pruneOpts?.maxAgeDays !== undefined ? pruneOpts.maxAgeDays : defaults.maxAgeDays
+      return runSessionRetentionPass({
+        baseDir: transcriptBaseDir,
+        registry,
+        ...(reviewMaxAgeDays !== undefined ? { reviewMaxAgeDays } : {}),
+        ...(maxAgeDays !== undefined ? { maxAgeDays } : {}),
+        ...(pruneOpts?.dryRun ? { dryRun: true } : {}),
+        ...(pruneOpts?.onlyIds ? { onlyIds: pruneOpts.onlyIds } : {}),
+      })
+    },
+    pruneAdapterConfigCaches(pruneOpts) {
+      const defaults = opts?.adapterCacheRetention ?? {}
+      const maxAgeDays = pruneOpts?.maxAgeDays !== undefined ? pruneOpts.maxAgeDays : defaults.maxAgeDays
+      return runAdapterCacheRetentionPass({
+        registry,
+        ...(defaults.baseDir ? { baseDir: defaults.baseDir } : {}),
+        ...(maxAgeDays !== undefined ? { maxAgeDays } : {}),
+        ...(pruneOpts?.dryRun ? { dryRun: true } : {}),
+        ...(pruneOpts?.onlyIds ? { onlyIds: pruneOpts.onlyIds } : {}),
+      })
+    },
+    renameSession(id, patch) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`renameSession: no session "${id}"`)
+      // Each field: undefined ⇒ leave as-is; null / empty-or-whitespace ⇒
+      // clear (revert to the derived title / friendly fallback); otherwise
+      // trim and cap to the SAME bound the derivation uses (by code point, so
+      // an astral char at the boundary isn't split into an orphan surrogate).
+      const apply = (field: "title" | "label"): void => {
+        const raw = patch[field]
+        if (raw === undefined) return
+        const trimmed = raw === null ? "" : raw.trim()
+        if (trimmed === "") {
+          rt.desc[field] = undefined
+          return
+        }
+        const points = Array.from(trimmed)
+        rt.desc[field] =
+          points.length > TITLE_MAX_LENGTH ? points.slice(0, TITLE_MAX_LENGTH).join("") : trimmed
+      }
+      apply("title")
+      apply("label")
+      // `slug` is the addressable human handle, not a display field — set it
+      // through the shared minter so the override stays unique (a collision
+      // gets `-2`, never a throw). Clearing reverts to no slug (the legacy
+      // `name` alias, if any, still resolves via `getSlug`).
+      if (patch.slug !== undefined) {
+        const rawSlug = patch.slug === null ? "" : patch.slug.trim()
+        rt.desc.slug =
+          rawSlug === ""
+            ? undefined
+            : mintSlug(rawSlug, candidate => isSlugTaken(candidate, rt.desc.id), rt.desc.id)
+      }
+      // This IS the explicit-user-rename write-path (both callers —
+      // `PATCH /sessions/:id` and the `session_rename` MCP verb — are
+      // human-driven). Flag it so a user's `label` outranks the derived
+      // `title` in `sessionDisplayName`; a spawn `label`, set by `spawnAgent`
+      // with `renamedByUser: false`, does not. Only the DISPLAY fields feed
+      // that chain, so a slug-only override deliberately leaves the flag (and
+      // the displayed name) untouched.
+      if (patch.title !== undefined || patch.label !== undefined) rt.desc.renamedByUser = true
+      schedulePersist()
+      // Announce it so a live UI repaints the name without waiting for its
+      // next snapshot poll — same bus every other lifecycle event rides.
+      // Fields are included only when set, so a clear reads as "absent" the
+      // same way the descriptor now does.
+      sessionEvents?.emit({
+        type: "session:renamed",
+        sessionId: id,
+        ...(rt.desc.slug !== undefined ? { slug: rt.desc.slug } : {}),
+        ...(rt.desc.title !== undefined ? { title: rt.desc.title } : {}),
+        ...(rt.desc.label !== undefined ? { label: rt.desc.label } : {}),
+        renamedByUser: rt.desc.renamedByUser === true,
+        ts: new Date().toISOString(),
+      })
+      stampReadLiveness(rt.desc)
+      // A rename is a write-path event — refresh the sidecar immediately so
+      // `sessions find` by the new label resolves at once.
+      writeIndexNow(rt)
+      return rt.desc
+    },
+    setKeepAlive(id, keepAlive) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`setKeepAlive: no session "${id}"`)
+      rt.desc.keepAlive = keepAlive
+      schedulePersist()
+      stampReadLiveness(rt.desc)
+      return rt.desc
+    },
+    mergeMeta(id, patch) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`mergeMeta: no session "${id}"`)
+      rt.desc.meta = { ...rt.desc.meta, ...patch }
+      schedulePersist()
+      stampReadLiveness(rt.desc)
+      return rt.desc
+    },
+    setBrowserRecordings(id, recordings) {
+      const rt = sessions.get(id)
+      if (!rt) return undefined
+      rt.desc.browserRecordings = recordings
+      schedulePersist()
+      stampReadLiveness(rt.desc)
+      return rt.desc
+    },
+    async refreshAgentRole(id, opts) {
+      const rt = sessions.get(id)
+      if (!rt) return { ok: false, code: "no_session", message: `refreshAgentRole: no session "${id}"` }
+      const agentManifestPath = rt.desc.meta?.agentManifestPath
+      if (!agentManifestPath) {
+        return {
+          ok: false,
+          code: "not_manifest_spawned",
+          message:
+            `refreshAgentRole: session "${id}" was not spawned from an AGENT.md ` +
+            "(no `meta.agentManifestPath`) — nothing to refresh.",
+        }
+      }
+      const diff = await computeAgentRoleRefresh({
+        agentManifestPath,
+        // Mirrors spawn's OWN resolution (`input.harness ?? input.adapter`,
+        // session-spawn.ts) exactly — `harness` is the canonical axis name,
+        // falling back to `adapterSlug` for a row that never set it
+        // (session-spawn.ts's own doc on `SessionDescriptor.harness`).
+        // Re-rendering with a DIFFERENT adapter slug than the one spawn used
+        // could project the manifest through a different system-prompt
+        // channel / skill-delivery capability and report a spurious change.
+        adapter: rt.desc.harness ?? rt.desc.adapterSlug ?? "",
+        ...(rt.desc.model !== undefined ? { model: rt.desc.model } : {}),
+        ...(rt.desc.meta?.agentRoleHash !== undefined ? { previousRoleHash: rt.desc.meta.agentRoleHash } : {}),
+        ...(rt.desc.meta?.agentToolsHash !== undefined ? { previousToolsHash: rt.desc.meta.agentToolsHash } : {}),
+        ...(resolveAgentAdapter ? { resolveAgentAdapter } : {}),
+      })
+      if (!diff.ok) return diff
+      if (opts?.dryRun) {
+        return {
+          ok: true,
+          roleChanged: diff.roleChanged,
+          toolsChanged: diff.toolsChanged,
+          roleHash: diff.roleHash,
+          toolsHash: diff.toolsHash,
+          warnings: diff.warnings,
+        }
+      }
+      let delivered: { via: MessageDeliveryVia } | undefined
+      if (diff.roleChanged && diff.roleText !== undefined) {
+        if (rt.desc.status !== "running" && rt.desc.status !== "starting") {
+          return {
+            ok: false,
+            code: "session_not_alive",
+            message: `refreshAgentRole: session "${id}" is ${rt.desc.status}, not running — nothing to steer.`,
+          }
+        }
+        const result = await registry.sendMessage(
+          createSessionMessage({
+            to: id,
+            from: { relation: "system" },
+            kind: "notice",
+            urgency: "steer",
+            text: renderRoleUpdateNotice(diff.roleText),
+            data: { kind: "agent-role-refresh", roleHash: diff.roleHash },
+          }),
+          { source: "agent-role-refresh", origin: "agent-role-refresh" },
+        )
+        if (result.delivered) delivered = result.delivered
+        // The role is now live — advance the baseline. `agentToolsHash` is
+        // deliberately left at its PRIOR value when toolsChanged: the tools
+        // ask has NOT taken effect (stdio MCP servers are fixed at spawn),
+        // so a later refresh should keep reporting the drift until an
+        // actual restart re-baselines it.
+        registry.mergeMeta(id, { agentRoleHash: diff.roleHash })
+      }
+      return {
+        ok: true,
+        roleChanged: diff.roleChanged,
+        toolsChanged: diff.toolsChanged,
+        roleHash: diff.roleHash,
+        toolsHash: diff.toolsHash,
+        ...(delivered ? { delivered } : {}),
+        warnings: diff.warnings,
+      }
+    },
+    setAgentRoleWatch(id, enabled) {
+      const rt = sessions.get(id)
+      if (!rt) return false
+      if (!enabled) return stopAgentRoleWatch(id)
+      const agentManifestPath = rt.desc.meta?.agentManifestPath
+      if (!agentManifestPath) return false
+      // Starting twice replaces the first watcher rather than stacking two.
+      stopAgentRoleWatch(id)
+      // Watch the PARENT DIRECTORY, not the file itself: most editors
+      // (VS Code, vim, emacs) save via write-temp + rename, which replaces
+      // the file's inode. A watch on the file's own path dies silently at
+      // that rename (no `error` event — it's just detached from an inode
+      // nothing points to anymore), so every edit after the FIRST save
+      // would otherwise go unnoticed. A directory watch survives the
+      // file being replaced underneath it; `filename` filters out every
+      // other entry in the directory.
+      const dir = dirname(agentManifestPath)
+      const base = basename(agentManifestPath)
+      const state: AgentRoleWatchState = { watcher: null as unknown as FSWatcher, debounce: null }
+      const scheduleRefresh = (): void => {
+        if (state.debounce) clearTimeout(state.debounce)
+        state.debounce = setTimeout(() => {
+          state.debounce = null
+          void registry.refreshAgentRole(id).catch(err => {
+            console.warn(
+              `[sessions] agent-role-watch refresh failed for ${id}: ${
+                err instanceof Error ? err.message : String(err)
+              }`
+            )
+          })
+        }, AGENT_ROLE_WATCH_DEBOUNCE_MS)
+      }
+      try {
+        // `fs.watch` throws synchronously (ENOENT) when `dir` doesn't exist
+        // (e.g. the manifest's directory was removed after spawn) — caught
+        // so this returns the documented `false` instead of throwing out of
+        // the MCP tool.
+        state.watcher = watchFsPath(dir, (_event, filename) => {
+          // `filename` is `null` on a platform/fs that can't report it
+          // (rare) — treat that as "might be ours" rather than miss it.
+          if (filename !== null && String(filename) !== base) return
+          scheduleRefresh()
+        })
+      } catch (err) {
+        console.warn(
+          `[sessions] agent-role-watch: could not watch "${dir}" for ${id}: ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        )
+        return false
+      }
+      state.watcher.on("error", err => {
+        console.warn(
+          `[sessions] agent-role-watch error for ${id}: ${err instanceof Error ? err.message : String(err)}`
+        )
+        stopAgentRoleWatch(id)
+      })
+      agentRoleWatchers.set(id, state)
+      return true
+    },
+    setPinned(id, pinned) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`setPinned: no session "${id}"`)
+      if (pinned) {
+        if (rt.desc.pinned !== true) {
+          // Append at the end of the pinned group: one past the max order over
+          // the currently pinned. Legacy pins (no order yet) are numbered first,
+          // in their startedAt order, so the new pin can't land ahead of them.
+          let max = -1
+          const legacy: SessionDescriptor[] = []
+          for (const other of sessions.values()) {
+            if (other.desc.pinned !== true) continue
+            if (other.desc.pinnedOrder === undefined) legacy.push(other.desc)
+            else if (other.desc.pinnedOrder > max) max = other.desc.pinnedOrder
+          }
+          legacy
+            .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id))
+            .forEach(d => {
+              d.pinnedOrder = ++max
+            })
+          rt.desc.pinnedOrder = max + 1
+        }
+        rt.desc.pinned = true
+      } else {
+        rt.desc.pinned = false
+        delete rt.desc.pinnedOrder
+      }
+      schedulePersist()
+      sessionEvents?.emit({
+        type: "session:pinned-changed",
+        sessionId: id,
+        pinned,
+        ts: new Date().toISOString(),
+      })
+      stampReadLiveness(rt.desc)
+      return rt.desc
+    },
+    setPromptPolicy(id, allowPromptFrom) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`setPromptPolicy: no session "${id}"`)
+      if (allowPromptFrom === undefined || allowPromptFrom.length === 0) {
+        delete rt.desc.allowPromptFrom
+      } else {
+        rt.desc.allowPromptFrom = allowPromptFrom
+      }
+      schedulePersist()
+      stampReadLiveness(rt.desc)
+      return rt.desc
+    },
+    setOperatorLabel(id, operatorLabel) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`setOperatorLabel: no session "${id}"`)
+      if (operatorLabel === undefined || operatorLabel === "") {
+        delete rt.desc.operatorLabel
+      } else {
+        rt.desc.operatorLabel = operatorLabel
+      }
+      schedulePersist()
+      stampReadLiveness(rt.desc)
+      return rt.desc
+    },
+    setLabelAddressing(id, mode) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`setLabelAddressing: no session "${id}"`)
+      if (mode === undefined) delete rt.desc.labelAddressing
+      else rt.desc.labelAddressing = mode
+      schedulePersist()
+      stampReadLiveness(rt.desc)
+      return rt.desc
+    },
+    inheritDisplayName(id, from) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`inheritDisplayName: no session "${id}"`)
+      if (from.title) rt.desc.title = from.title
+      // Same back-compat rule as `sessionDisplayName`: a labelled row with no
+      // flag predates it and counts as a human rename.
+      if (from.label) rt.desc.renamedByUser = from.renamedByUser ?? true
+      schedulePersist()
+      stampReadLiveness(rt.desc)
+      return rt.desc
+    },
+    setOperator(id, operator, operatorDigest) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`setOperator: no session "${id}"`)
+      if (operator === undefined || operator === "") {
+        delete rt.desc.operator
+        delete rt.desc.operatorDigest
+      } else {
+        rt.desc.operator = operator
+        if (operatorDigest) rt.desc.operatorDigest = operatorDigest
+        else delete rt.desc.operatorDigest
+      }
+      schedulePersist()
+      stampReadLiveness(rt.desc)
+      return rt.desc
+    },
+    setToolDenyGrants(id, grants) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`setToolDenyGrants: no session "${id}"`)
+      if (!grants || grants.length === 0) delete rt.desc.toolDenyGrants
+      else rt.desc.toolDenyGrants = [...grants]
+      schedulePersist()
+      stampReadLiveness(rt.desc)
+      return rt.desc
+    },
+    setExposedToolOptIn(id, optIn) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`setExposedToolOptIn: no session "${id}"`)
+      if (!optIn || optIn.length === 0) delete rt.desc.exposedToolOptIn
+      else rt.desc.exposedToolOptIn = [...optIn]
+      schedulePersist()
+      stampReadLiveness(rt.desc)
+      return rt.desc
+    },
+    reinstateOrchestratorScopes(id) {
+      return orchestratorScopes?.reinstate(id) ?? (() => {})
+    },
+    transferOrchestratorScopes(from, to) {
+      orchestratorScopes?.transfer(from, to)
+    },
+    setLineageSuccessor(fromId, toId) {
+      const from = sessions.get(fromId)
+      if (!from) throw new Error(`setLineageSuccessor: no session "${fromId}"`)
+      const to = sessions.get(toId)
+      if (!to) throw new Error(`setLineageSuccessor: no session "${toId}"`)
+      if (fromId === toId) {
+        throw new Error(`setLineageSuccessor: a session cannot succeed itself ("${fromId}")`)
+      }
+      from.desc.succeededBy = toId
+      to.desc.succeeds = fromId
+      schedulePersist()
+      stampReadLiveness(from.desc)
+      stampReadLiveness(to.desc)
+      return to.desc
+    },
+    reassignParent(id, newParentId) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`reassignParent: no session "${id}"`)
+      if (id === newParentId) {
+        throw new Error(`reassignParent: a session cannot be its own parent ("${id}")`)
+      }
+      if (newParentId !== undefined && !sessions.has(newParentId)) {
+        throw new Error(`reassignParent: no session "${newParentId}"`)
+      }
+      // Cycle guard: the new parent must not sit inside the moved row's own
+      // subtree (walk its ancestor chain up; reaching `id` means a loop).
+      if (newParentId !== undefined) {
+        const seen = new Set<string>()
+        let cursor: string | undefined = newParentId
+        while (cursor !== undefined && !seen.has(cursor)) {
+          if (cursor === id) {
+            throw new Error(
+              `reassignParent: "${newParentId}" is inside the subtree of "${id}", moving it there would create a cycle`,
+            )
+          }
+          seen.add(cursor)
+          cursor = sessions.get(cursor)?.desc.parentSessionId
+        }
+      }
+      if (newParentId === undefined) {
+        delete rt.desc.parentSessionId
+        rt.desc.depth = 0
+      } else {
+        rt.desc.parentSessionId = newParentId
+        const parent = sessions.get(newParentId)
+        rt.desc.depth = parent?.desc.depth !== undefined ? parent.desc.depth + 1 : parent ? 1 : 0
+      }
+      // The whole subtree moved with the row: re-derive its depths.
+      const childrenByParent = new Map<string, string[]>()
+      for (const [childId, child] of sessions) {
+        const pid = child.desc.parentSessionId
+        if (pid === undefined) continue
+        const list = childrenByParent.get(pid)
+        if (list) list.push(childId)
+        else childrenByParent.set(pid, [childId])
+      }
+      const visited = new Set<string>([id])
+      const queue: string[] = [id]
+      while (queue.length > 0) {
+        const parentId = queue.shift()!
+        const parentDepth = sessions.get(parentId)?.desc.depth ?? 0
+        for (const childId of childrenByParent.get(parentId) ?? []) {
+          if (visited.has(childId)) continue
+          visited.add(childId)
+          const child = sessions.get(childId)
+          if (!child) continue
+          child.desc.depth = parentDepth + 1
+          queue.push(childId)
+        }
+      }
+      schedulePersist()
+      stampReadLiveness(rt.desc)
+      return rt.desc
+    },
+    emitLineageHandover(event) {
+      sessionEvents?.emit(event)
+    },
+    noteSessionPrompt(id, caller, queued) {
+      sessionEvents?.emit({
+        type: "session:prompt",
+        sessionId: id,
+        caller,
+        queued,
+        ts: new Date().toISOString(),
+      })
+    },
+    reorderPinned(ids) {
+      const seen = new Set<string>()
+      for (const id of ids) {
+        if (seen.has(id)) throw new Error(`reorderPinned: duplicate session id "${id}"`)
+        seen.add(id)
+        const rt = sessions.get(id)
+        if (!rt) throw new Error(`reorderPinned: no session "${id}"`)
+        if (rt.desc.pinned !== true) {
+          throw new Error(`reorderPinned: session "${id}" is not pinned`)
+        }
+      }
+      const pinned = registry.list({ includeArchived: true }).filter(s => s.pinned === true)
+      const order = computePinnedOrder(pinned, ids)
+      for (const s of pinned) {
+        const rt = sessions.get(s.id)
+        if (rt) rt.desc.pinnedOrder = order.get(s.id)
+      }
+      schedulePersist()
+      sessionEvents?.emit({
+        type: "session:pinned-reordered",
+        ids: [...ids],
+        ts: new Date().toISOString(),
+      })
+      return pinned
+        .slice()
+        .sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
+        .map(s => sessions.get(s.id)?.desc ?? s)
+    },
+    addSessionArtifact(id, input) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`addSessionArtifact: no session "${id}"`)
+      const result = addSessionArtifactImpl(id, input, transcriptBaseDir)
+      if (result.added) {
+        sessionEvents?.emit({
+          type: "session:artifact-added",
+          sessionId: id,
+          key: result.record.key,
+          kind: result.record.kind,
+          version: result.version.version,
+          ...(result.record.label ? { label: result.record.label } : {}),
+          ts: new Date().toISOString(),
+        })
+      }
+      return result.record
+    },
+    listSessionArtifacts(id) {
+      if (!sessions.get(id)) throw new Error(`listSessionArtifacts: no session "${id}"`)
+      return listSessionArtifactsImpl(id, transcriptBaseDir)
+    },
+    getSessionArtifact(id, key, opts) {
+      if (!sessions.get(id)) throw new Error(`getSessionArtifact: no session "${id}"`)
+      return getSessionArtifactImpl(id, key, opts, transcriptBaseDir)
+    },
+    setArtifactPinned(id, key, pinned) {
+      if (!sessions.get(id)) throw new Error(`setArtifactPinned: no session "${id}"`)
+      const record = pinSessionArtifactImpl(id, key, pinned, transcriptBaseDir)
+      if (record) {
+        sessionEvents?.emit({
+          type: "session:artifact-pinned-changed",
+          sessionId: id,
+          key,
+          pinned,
+          ts: new Date().toISOString(),
+        })
+      }
+      return record
+    },
+    flagAwaitingInput(id, patch) {
+      const rt = sessions.get(id)
+      if (!rt) throw new Error(`flagAwaitingInput: no session "${id}"`)
+      // Inverse of archiveSession's guard: only a LIVE session has a turn
+      // that can meaningfully be "awaiting" anything — a terminal session's
+      // classification is stale by definition, and there's nothing
+      // downstream (session_monitor, the webhook notifier) left to observe
+      // a correction on a row that's already done.
+      const isAlive = rt.desc.status === "running" || rt.desc.status === "starting"
+      if (!isAlive) {
+        throw new Error(
+          `flagAwaitingInput: session "${id}" is ${rt.desc.status}, not live — only a ` +
+            "running/starting session's awaiting-input classification can be corrected."
+        )
+      }
+      rt.desc.awaitingInput = patch.awaitingInput
+      // false ALWAYS clears the question too — a question cannot outlive
+      // its awaiting-input flag. `source: "structured"` because an explicit
+      // human/orchestrator override is at least as authoritative as a
+      // driver-reported prompt (the other "structured" producer). No
+      // `kind`: the operator classified the wait in their own words, and
+      // the daemon cannot tell a permission from a question in free text,
+      // so it stays unclassified rather than guessed.
+      rt.desc.awaitingQuestion =
+        patch.awaitingInput && patch.question !== undefined
+          ? { text: patch.question, source: "structured" }
+          : undefined
+      schedulePersist()
+      sessionEvents?.emit({
+        type: "session:awaiting-input-flagged",
+        sessionId: id,
+        awaitingInput: patch.awaitingInput,
+        reason: patch.reason,
+        ...(rt.desc.awaitingQuestion ? { question: rt.desc.awaitingQuestion } : {}),
+        ...(rt.desc.label ? { label: rt.desc.label } : {}),
+        ts: new Date().toISOString(),
+      })
+      stampReadLiveness(rt.desc)
+      return rt.desc
+    },
+    listPendingPermissions(filter) {
+      const all = Array.from(pendingPermissions.values())
+      const scoped = filter?.sessionId
+        ? all.filter(p => p.sessionId === filter.sessionId)
+        : all
+      // Defensive copies — callers must not mutate the live inbox records.
+      return scoped.map(p => ({ ...p, options: p.options.map(o => ({ ...o })) }))
+    },
+    respondPermission(id, input) {
+      return resolvePendingPermission(id, input)
+    },
+    requestToolPermission(input) {
+      return requestToolPermissionImpl(input)
+    },
+    forget(id) {
+      const rt = sessions.get(id)
+      if (!rt) return false
+      // A live row gets the full kill() teardown first — close the adapter
+      // (whole process tree), SIGTERM any PTY/child, stop an attached
+      // browser, and emit session:exited so the exit subscribers (headless
+      // browser sweep, webhooks, brain ingest) run. Dropping it from the map
+      // alone left the adapter tree — and any headless Chrome — running with
+      // nothing left to track it.
+      if (rt.desc.status === "running" || rt.desc.status === "starting") {
+        registry.kill(id)
+      }
+      // Don't leak: tear down the emitter so backfill listeners stop.
+      rt.emitter.removeAllListeners()
+      trackWrite(transcriptWriter.close(id))
+      trackWrite(terminalTranscriptWriter.close(id))
+      tracedSessions.delete(id)
+      // Cleanup listeners read the row (to follow its `continuedTo` chain), so
+      // notify BEFORE it leaves the map.
+      retireRow(rt, "forgotten")
+      sessions.delete(id)
+      waitStateById.delete(id)
+      schedulePersist()
+      return true
+    },
+    async settlePendingWrites() {
+      // Drain until empty rather than awaiting a single snapshot: the
+      // tracked write is itself a chain (CommandLogEntry → ToolCallRecord),
+      // and a caller could enqueue another recordCommand between awaits.
+      // Each tracked promise self-removes on settle, so the set shrinks to
+      // empty and this terminates. Resolves immediately when nothing's
+      // pending.
+      while (pendingWrites.size > 0) {
+        await Promise.all([...pendingWrites])
+      }
+    },
+    async detachSandboxSessions() {
+      const lifetimeRequests: Promise<void>[] = []
+      let detached = 0
+      for (const rt of sessions.values()) {
+        if (!detachRow(rt)) continue
+        detached++
+        const extend = rt.agentSession?.extendDetachedLifetime
+        if (extend) lifetimeRequests.push(extend.call(rt.agentSession).catch(() => undefined))
+      }
+      // Bounded: a slow provider API must not hold the daemon's stop hostage;
+      // the box then simply keeps the lifetime it already had.
+      if (lifetimeRequests.length > 0) {
+        await Promise.race([
+          Promise.all(lifetimeRequests),
+          new Promise<void>(resolve => {
+            const t = setTimeout(resolve, DETACH_LIFETIME_TIMEOUT_MS)
+            t.unref?.()
+          }),
+        ])
+      }
+      if (detached > 0) schedulePersist()
+      return { detached }
+    },
+    releaseSandboxSession(id) {
+      const session = sessions.get(id)?.agentSession
+      if (!session?.detach) return undefined
+      return session.detach()?.remoteSessionId
+    },
+    sandboxReattachCandidates() {
+      return Array.from(sessions.values())
+        .filter(
+          rt =>
+            rt.desc.hostDetached === true &&
+            rt.desc.sandboxReattach !== undefined &&
+            rt.agentSession === undefined,
+        )
+        .map(rt => rt.desc)
+    },
+    finishSandboxReattach(id, result) {
+      const rt = sessions.get(id)
+      if (!rt || rt.desc.hostDetached !== true) {
+        if (result.kind === "attach") void result.agentSession.close().catch(() => undefined)
+        return { status: "skipped" }
+      }
+      const detachedAtIso = rt.desc.sandboxReattach?.detachedAt
+      const clearMarkers = (): void => {
+        delete rt.desc.hostDetached
+        delete rt.desc.sandboxReattach
+      }
+      const announce = (text: string): void => {
+        appendLine(rt, text, "stdout")
+        transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text })
+      }
+      if (result.kind === "attach") {
+        clearMarkers()
+        bindAgentSession(rt, result.agentSession)
+        bindOutOfTurnEvents(rt)
+        stampCapabilities(rt)
+        rt.readUsage = result.readUsage
+        rt.desc.pid = result.agentSession.pid ?? null
+        rt.desc.status = "running"
+        delete rt.desc.endedAt
+        delete rt.desc.endedReason
+        delete rt.desc.exitCode
+        delete rt.desc.killedMidTurn
+        delete rt.desc.interruptedAtBoot
+        delete rt.desc.outcome
+        rt.exitedEmitted = false
+        rt.emitter.emit("status", rt.desc.status)
+        armUsageRefresh(rt)
+        reattachBoot.reattached++
+        const replay = result.probe.state === "busy" || result.probe.state === "backlog"
+        announce(
+          "── re-attached to sandbox session after daemon restart" +
+            (detachedAtIso ? ` (detached ${detachedAtIso})` : "") +
+            (replay ? "; replaying events the box produced meanwhile" : "") +
+            " ──",
+        )
+        schedulePersist()
+        recordConversationLink(rt)
+        sessionEvents?.emit({
+          type: "session:resumed",
+          sessionId: rt.desc.id,
+          interrupted: false,
+          resumedFrom: "daemon-restart",
+          ...(rt.desc.label ? { label: rt.desc.label } : {}),
+          ts: new Date().toISOString(),
+        })
+        if (replay) {
+          void runAgentTurn(rt, null, { reattach: true }).catch(err => {
+            appendLine(
+              rt,
+              `[turn error] ${err instanceof Error ? err.message : String(err)}`,
+              "stderr",
+            )
+          })
+        }
+        return { status: "reattached", ...(replay ? { resumedTurn: true } : {}) }
+      }
+      clearMarkers()
+      if (result.kind === "gone" || result.kind === "ended") {
+        const gone = result.kind === "gone"
+        rt.desc.status = gone ? "killed" : "error"
+        rt.desc.endedReason = gone ? "sandbox_gone" : "crashed"
+        rt.desc.endedAt = new Date().toISOString()
+        delete rt.desc.killedMidTurn
+        delete rt.desc.interruptedAtBoot
+        if (gone) reattachBoot.gone++
+        else reattachBoot.failed++
+        announce(
+          gone
+            ? "── sandbox is gone — the box (or its session) no longer exists; nothing to re-attach to" +
+                (result.detail ? ` (${result.detail})` : "") +
+                " ──"
+            : "── sandbox session had already ended while the daemon was down" +
+                (result.detail ? ` (${result.detail})` : "") +
+                " ──",
+        )
+      } else {
+        // Transient: keep the plain `daemon-restart` ghost so eager resume /
+        // continue-interrupted can still pick the row up.
+        reattachBoot.failed++
+        announce(
+          "── could not re-attach to the sandbox after daemon restart" +
+            (result.detail ? ` (${result.detail})` : "") +
+            " ──",
+        )
+      }
+      rt.exitedEmitted = false
+      rt.emitter.emit("status", rt.desc.status)
+      schedulePersist()
+      emitExited(rt)
+      return { status: result.kind }
+    },
+    noteSandboxReattachUnserved(count) {
+      reattachBoot.unserved = Math.max(0, Math.floor(count))
+    },
+    wakeWarnings() {
+      return [...wakeWarningsByReceiver.values()]
+    },
+    sandboxSessionStats() {
+      let attached = 0
+      for (const rt of sessions.values()) {
+        if (
+          rt.desc.status === "running" &&
+          rt.agentSession?.detach !== undefined &&
+          rt.desc.hostDetached !== true
+        ) {
+          attached++
+        }
+      }
+      const resolved = reattachBoot.reattached + reattachBoot.gone + reattachBoot.failed
+      return {
+        attached,
+        reattach: {
+          detachedAtBoot: reattachBoot.detachedAtBoot,
+          reattached: reattachBoot.reattached,
+          gone: reattachBoot.gone,
+          failed: reattachBoot.failed,
+          unserved: reattachBoot.unserved,
+          pending: Math.max(0, reattachBoot.detachedAtBoot - resolved - reattachBoot.unserved),
+        },
+      }
+    },
+    noteCheckpointWritten(sessionId, notice) {
+      const rt = sessions.get(sessionId)
+      if (!rt) return
+      rt.lastCheckpointAtMs = Date.now()
+      if (notice) {
+        const line = `[context] checkpoint ${notice.checkpointId} written to ${notice.checkpointPath} before ${notice.before}`
+        appendLine(rt, line, "stdout")
+        transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: line })
+      }
+    },
+    shutdown() {
+      cancelDaemonGatePermissions("shutdown")
+      shutdownImpl()
+    },
+  }
+
+  // Mid-turn PR creation (shell `gh pr create` seen in the transcript): record
+  // it now so the sentinel auto-link arms immediately instead of at turn-end.
+  onPrCreatedBox.fn = (sessionId, pr) => {
+    const desc = sessions.get(sessionId)?.desc
+    registry.recordOpenedPr(sessionId, {
+      adapter: desc?.harness ?? desc?.adapterSlug ?? "gh",
+      number: pr.number,
+      url: pr.url,
+    })
+  }
+
+  return registry
+
+  function requestToolPermissionImpl(input: ToolPermissionRequest): Promise<ToolPermissionOutcome> {
+    const id = `gate_${randomUUID()}`
+    const owner = input.sessionId ? sessions.get(input.sessionId) : undefined
+    const sessionId = owner ? owner.desc.id : (input.sessionId ?? "daemon")
+    const pending: PendingPermission = {
+      id,
+      sessionId,
+      toolCallId: id,
+      toolName: input.toolName,
+      text: input.text,
+      options: [
+        { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+        { optionId: "reject_once", name: "Reject", kind: "reject_once" },
+      ],
+      requestedAt: new Date().toISOString(),
+      ...(input.rawInput !== undefined ? { rawInput: input.rawInput } : {}),
+      origin: "daemon-gate",
+    }
+    return new Promise<ToolPermissionOutcome>(resolve => {
+      const timer = setTimeout(() => {
+        if (!daemonGatePermissions.delete(id)) return
+        pendingPermissions.delete(id)
+        if (owner) {
+          refreshAwaitingPermission(owner)
+          schedulePersist()
+        }
+        sessionEvents?.emit({
+          type: "session:permission-resolved",
+          sessionId,
+          permissionId: id,
+          decision: "cancelled",
+          ...(owner?.desc.label ? { label: owner.desc.label } : {}),
+          ts: new Date().toISOString(),
+        })
+        resolve({ decision: "cancelled", reason: "timeout" })
+      }, input.timeoutMs ?? 10 * 60_000)
+      timer.unref?.()
+      daemonGatePermissions.set(id, { settle: resolve, timer })
+      pendingPermissions.set(id, pending)
+      if (owner) {
+        owner.desc.awaitingPermission = true
+        schedulePersist()
+      }
+      sessionEvents?.emit({
+        type: "session:permission-request",
+        sessionId,
+        permissionId: id,
+        toolName: input.toolName,
+        text: input.text,
+        ...(owner?.desc.label ? { label: owner.desc.label } : {}),
+        ts: pending.requestedAt,
+      })
+    })
+  }
+
+  function cancelDaemonGatePermissions(reason: "shutdown"): void {
+    for (const [id, gate] of daemonGatePermissions) {
+      daemonGatePermissions.delete(id)
+      pendingPermissions.delete(id)
+      clearTimeout(gate.timer)
+      gate.settle({ decision: "cancelled", reason })
+    }
+  }
+
+  /**
+   * Detach a live provider-box session from this daemon: close its connection
+   * only (the box and its remote agent session keep running), and stamp the
+   * re-attach record on the row. Returns whether THIS call detached it —
+   * false for rows that are not detachable (local, device-paired, ended) or
+   * already detached. Sync so the `process.on("exit")` path can use it too.
+   */
+  function detachRow(rt: SessionRuntime): boolean {
+    if (rt.desc.hostDetached === true) return false
+    if (rt.desc.status !== "running") return false
+    const session = rt.agentSession
+    if (!session?.detach) return false
+    const record = session.detach()
+    if (!record) return false
+    rt.desc.hostDetached = true
+    rt.desc.sandboxReattach = { ...record, detachedAt: new Date().toISOString() }
+    return true
+  }
+
+  /**
+   * The actual shutdown logic, hoisted so both the explicit
+   * `shutdown()` method AND the `process.on("exit")` safety net
+   * can call it. Sync (no awaits) so it works in the `exit` event
+   * handler.
+   *
+   * Idempotent — `serve --interactive` calls gateway.stop() twice in
+   * some Ctrl-C race paths (parent SIGINT handler + the child-exit
+   * promise both fire), and `process.on("exit")` ALSO fires at the
+   * end of every termination path. Without the guard, the second
+   * call clears the already-empty sessions Map and writes an empty
+   * snapshot back to sessions.json, wiping history.
+   */
+  function shutdownImpl(): void {
+    if (shutdownDone) return
+    shutdownDone = true
+    codexDesktopWake?.shutdown()
+    // In-memory-only fs watchers (agent-role-refresh opt-in watch) never
+    // outlive their registry.
+    for (const id of [...agentRoleWatchers.keys()]) stopAgentRoleWatch(id)
+    if (persistTimer) clearTimeout(persistTimer)
+    // Land any throttled index-sidecar writes before the final snapshot flush.
+    flushDirtyIndexes()
+    if (persist) {
+      try {
+        process.off("exit", onProcessExit)
+      } catch {
+        // ignore — handler may not be installed
+      }
+    }
+    // Mark any still-alive sessions as killed BEFORE the final
+    // flush so the snapshot accurately reflects what happened. On
+    // the next boot, load reads these and we won't have to guess
+    // ("was running last time → assume killed" is then a no-op).
+    //
+    // These sessions are being force-killed OUTSIDE their own turn loop —
+    // `runAgentTurn`'s `finally` (which normally clears busy/awaiting-*)
+    // never runs here, so without `clearInFlightFlags` a session that was
+    // mid-turn at shutdown would persist as "killed" yet forever "busy".
+    // `emitExited` announces the same way `kill()` does, so a watcher
+    // subscribed to `sessionEvents` (or polling after reconnect) learns
+    // these died with the daemon instead of finding out by accident.
+    const nowIso = new Date().toISOString()
+    for (const rt of sessions.values()) {
+      rt.emitter.removeAllListeners()
+      // Any live-usage poller dies with the registry — no strays.
+      stopUsageRefresh(rt)
+      // A provider-box session is DETACHED, not killed: only this daemon's
+      // connection closes; the box and its agent session keep running, and
+      // the row persists as `running` + `hostDetached` for the next boot's
+      // reattach pass. (The async `detachSandboxSessions` already did this
+      // and asked the box to extend its lifetime; this covers a shutdown that
+      // reached us without it — the process-exit net.)
+      if (rt.desc.hostDetached === true || detachRow(rt)) continue
+      // An external row (Claude Code / Desktop) owns no process here: the
+      // host session outlives this daemon, so the row is persisted exactly as
+      // a lapsed liveness window would leave it (`exited`, no `endedReason`),
+      // the status `isExternalInboxOpen` keeps deliverable. Marking it
+      // `killed` made every sentinel/follow delivery bounce after a restart
+      // until the session happened to act on its own.
+      if (rt.desc.kind === "external") {
+        if (rt.desc.status === "running" || rt.desc.status === "starting") {
+          rt.desc.status = "exited"
+          rt.desc.endedAt = rt.desc.lastSeenAt ?? nowIso
+          clearInFlightFlags(rt.desc)
+        }
+        continue
+      }
+      if (
+        rt.desc.status === "running" ||
+        rt.desc.status === "starting"
+      ) {
+        rt.desc.status = "killed"
+        rt.desc.endedAt = nowIso
+        rt.desc.endedReason = "daemon-restart"
+        // Same "read busy before it's cleared" rule as kill() — see
+        // killedMidTurn's docblock. clearInFlightFlags below zeroes busy
+        // right after, so this is the last honest look at it.
+        rt.desc.killedMidTurn = rt.desc.busy === true
+        // Interrupted (again) by THIS shutdown: park the pending marker so the
+        // next boot — and only the next boot — claims the row as its own
+        // restart's (see `interruptedAtBoot`).
+        if (rt.desc.killedMidTurn) rt.desc.interruptedAtBoot = INTERRUPTED_PENDING_BOOT
+        clearInFlightFlags(rt.desc)
+        if (rt.agentSession) {
+          recordExitUsageSnapshot(rt)
+          void rt.agentSession.close({ daemonShutdown: true }).catch(() => undefined)
+        }
+        if (rt.pty) {
+          try {
+            rt.pty.kill("SIGTERM")
+          } catch {
+            // already exited
+          }
+        }
+        sweeper.killChildAndCollect(rt, "SIGTERM")
+        emitExited(rt)
+      }
+    }
+    // PARENT RELAY: the exits above already revoked (and persisted) the
+    // grants of the sessions that died with this daemon; detached boxes keep
+    // theirs for the next boot. Stop writing to the store from here on.
+    detachParentRelayStore?.()
+    // Tracked so `settlePendingWrites()` after `shutdown()` waits for the
+    // streams to finish flushing into `transcriptBaseDir`.
+    trackWrite(transcriptWriter.closeAll())
+    trackWrite(terminalTranscriptWriter.closeAll())
+    // Sync flush so quick sessions (spawned + ended in less than
+    // PERSIST_DEBOUNCE_MS) aren't lost. The debounced async write
+    // may have been cancelled by clearTimeout above, but a 200-byte
+    // sync write at shutdown is cheap and the data needs to land.
+    if (persist) {
+      try {
+        if (partitioned) {
+          for (const [slug, rows] of groupRowsByBucket()) {
+            writeBucketSnapshotSync(bucketsRoot, slug, {
+              savedAt: nowIso,
+              sessions: rowsToWrite(slug, rows),
+            })
+          }
+        } else {
+          const snapshot = { savedAt: nowIso, sessions: snapshotRows() }
+          mkdirSync(dirname(legacyPath), { recursive: true })
+          writeFileSync(legacyPath, JSON.stringify(snapshot, null, 2) + "\n")
+        }
+      } catch {
+        // best-effort — same policy as the async path
+      }
+    }
+    // Belt-and-suspenders for the process-exit path: the per-session closes
+    // above are async (the adapter's `close()` awaits before it signals the
+    // tree), and an `exit` handler cannot await. SIGTERM/SIGKILL every child
+    // tree we spawned (adapters, stdio MCP servers) synchronously so none
+    // survives the daemon as an orphan. Idempotent, so a later or repeated
+    // call is harmless.
+    try {
+      killTrackedChildTreesSync()
+    } catch {
+      // best-effort, never block exiting on a teardown failure
+    }
+    sweeper.flushSync(); sessions.clear()
+  }
+}
+
+/**
+ * Read the persisted snapshot at boot and reinflate session
+ * descriptors as historical "ghost" entries. Sync-read because this
+ * runs once at construction, the file is small (~200 entries), and
+ * keeping it sync avoids making createSessionsRegistry async (would
+ * cascade through createGateway + every embedding host).
+ *
+ * Anything that was "running"/"starting" when the daemon last died
+ * gets re-classified as "killed" with endedAt=now — we can't tell
+ * if the orphan PID survived the daemon's exit, and pretending it's
+ * still alive would make attach/kill calls fail mysteriously. Its
+ * in-flight fields (busy, awaiting-*, blockedOn) get cleared the same
+ * way — see `clearInFlightFlags` — since nothing else will ever clear
+ * them for a process that's gone, and `endedReason: "daemon-restart"`
+ * is stamped so the UI can tell this apart from an operator kill. When
+ * `sessionEvents` is wired, each reclassified ghost also gets a
+ * `session:exited` announcement so a watcher polling `session_events_poll`
+ * (or long-polling `session_monitor`) learns its session died instead of
+ * discovering it later by accident. The descriptor stays in the registry
+ * for history; the dashboard sees it under SESSIONS, the user can `d` to
+ * forget.
+ *
+ * Ghosts carry NO live child / agentSession / pty — calls that
+ * would interact with the underlying process degrade to no-ops.
+ * Output ring buffers (lines + bytes) are empty: we don't persist
+ * those, only the descriptor metadata.
+ */
+function loadHistorySnapshot(
+  persistPath: string,
+  sessions: Map<string, SessionRuntime>,
+  sessionEvents: SessionEventBus | undefined,
+  /** Where the sessions' `events.jsonl` transcripts live — read (tail only)
+   *  to recover the last assistant message of a row that died with the
+   *  daemon, for its derived outcome. */
+  transcriptBaseDir: string,
+  /** The bucket `persistPath` was read from, in partitioned mode. When
+   *  given alongside `sourceBucketOf`, every loaded row's id is recorded
+   *  against it — see `sourceBucketOf`'s docblock at its declaration in
+   *  `createSessionsRegistry` for why persist has to honor this instead
+   *  of recomputing the bucket from `workspaceSlug`. */
+  bucketSlug?: string,
+  sourceBucketOf?: Map<string, string>,
+  /** See `heldIdsByBucket`'s docblock in `createSessionsRegistry` —
+   *  every loaded row's id is stamped against `bucketSlug` here too, so
+   *  a row this daemon read at boot is never mistaken for a foreign one
+   *  by `mergeBucketRows` after it's later forgotten. */
+  heldIdsByBucket?: Map<string, Set<string>>,
+  /** This daemon's `SessionsRegistry.bootId` — stamped onto rows found
+   *  interrupted (`interruptedAtBoot`). */
+  bootId?: string,
+  /** Counts the provider-box sessions found detached (see `hostDetached`) —
+   *  these are held for the boot reattach pass instead of being announced
+   *  as dead. */
+  reattachBoot?: { detachedAtBoot: number },
+): void {
+  let raw: string
+  try {
+    raw = readFileSync(persistPath, "utf8")
+  } catch {
+    return // ENOENT etc. — first boot, no history.
+  }
+  let parsed: { sessions?: SessionDescriptor[] }
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    // QUARANTINE, don't just ignore: this bucket still counts as
+    // boot-loaded, so the first persist will overwrite `persistPath`
+    // verbatim with the live-only view — if the corrupt bytes (usually a
+    // truncated snapshot from a write that died mid-flight) stay at the
+    // canonical path, that overwrite is the moment the user's history
+    // becomes unrecoverable. Moving them aside costs a rename and keeps
+    // the raw material a manual restore needs (2026-08-14 registry wipe).
+    const quarantine = `${persistPath}.corrupt-${Date.now()}`
+    try {
+      renameSync(persistPath, quarantine)
+      console.warn(
+        `[sessions] history file ${persistPath} is malformed — ` +
+          `quarantined to ${quarantine} and starting this bucket empty`,
+      )
+    } catch {
+      console.warn(
+        `[sessions] history file ${persistPath} is malformed and could ` +
+          `not be quarantined — ignoring`,
+      )
+    }
+    return
+  }
+  if (!Array.isArray(parsed.sessions)) return
+  // Newest first so the FIFO cap drops oldest — but spent per LANE: real
+  // sessions first, review-lane / workflow-stage noise last. A store that
+  // blew past the cap on review traffic (the ordinary busy-host shape: a
+  // handful of real sessions, hundreds of `review:`/`wf:` rows) keeps every
+  // real session and drops only the oldest noise, instead of the previous
+  // newest-first slice silently evicting real history while noise survived.
+  // The rows still on disk are reachable either way via the cold fallback
+  // (`session-cold-list.ts`), but what the registry holds should be the
+  // history worth holding.
+  const byNewestStart = (a: SessionDescriptor, b: SessionDescriptor): number =>
+    b.startedAt.localeCompare(a.startedAt)
+  const valid = parsed.sessions.filter((s): s is SessionDescriptor => !!s && typeof s.id === "string")
+  const sorted = [
+    ...valid.filter(s => !isReviewOrWorkflowSession(s)).sort(byNewestStart),
+    ...valid.filter(s => isReviewOrWorkflowSession(s)).sort(byNewestStart),
+  ].slice(0, HISTORY_CAP)
+  const now = new Date().toISOString()
+  for (const desc of sorted) {
+    if (sessions.has(desc.id)) continue // collision with a live entry — keep live
+    // Legacy rows carry only `adapterSlug`: read it once as `harness` (data
+    // compatibility, rewritten as both on the next persist).
+    stampHarness(desc)
+    const wasAlive = desc.status === "running" || desc.status === "starting"
+    // An external row has no process to have died with the daemon: it simply
+    // expires (lazily) like any other, and a later sighting revives it.
+    const externalAlive = wasAlive && desc.kind === "external"
+    // An external row an older daemon's shutdown sweep stamped
+    // `killed`/`daemon-restart` (or `crashed`) was never ended by anyone: the
+    // host session may well be alive. Heal it to the open-inbox shape.
+    const externalDaemonEnded =
+      desc.kind === "external" &&
+      // `killed` + `daemon-restart` from a graceful shutdown sweep, or
+      // `error` + `crashed` from a crash sweep.
+      (desc.status === "killed" || desc.status === "error") &&
+      desc.endedReason !== undefined &&
+      DAEMON_ENDED_EXTERNAL_REASONS.has(desc.endedReason) &&
+      !isRetired(desc)
+    if (externalDaemonEnded) {
+      desc.status = "exited"
+      // Same shape the live shutdown branch writes for this row.
+      desc.endedAt = desc.lastSeenAt ?? now
+      delete desc.endedReason
+      delete desc.killedMidTurn
+    }
+    // A provider-box session the previous process detached from (graceful
+    // shutdown) or died holding (crash: `snapshotRows` keeps the re-attach
+    // record fresh) — the box and its agent are presumably still running, so
+    // hold the row for the boot reattach pass instead of announcing a death.
+    // Until that pass resolves it the row reads as the plain `daemon-restart`
+    // ghost, flagged `hostDetached`; every outcome of the pass clears it.
+    // A row still pending from the previous boot (pass never finished — a
+    // second restart landed first) stays a candidate.
+    const detachCandidate =
+      (wasAlive ||
+        (desc.hostDetached === true &&
+          desc.status === "killed" &&
+          desc.endedReason === "daemon-restart")) &&
+      !externalAlive &&
+      desc.kind === "agent-cli" &&
+      desc.sandboxId !== undefined &&
+      desc.sandboxProvider !== undefined &&
+      desc.sandboxReattach !== undefined &&
+      typeof desc.sandboxReattach.remoteSessionId === "string"
+    const reclassified: SessionDescriptor = externalAlive
+      ? { ...desc, status: "exited", endedAt: desc.endedAt ?? desc.lastSeenAt ?? now }
+      : wasAlive
+      ? {
+          ...desc,
+          status: "killed",
+          endedAt: desc.endedAt ?? now,
+          endedReason: "daemon-restart",
+          // Read from the persisted `desc`, not `reclassified` —
+          // `clearInFlightFlags` below zeroes `busy` on `reclassified`, and
+          // this is the last honest look at what the snapshot actually
+          // recorded. Same rule as kill()/shutdownImpl — see killedMidTurn's
+          // docblock.
+          killedMidTurn: desc.busy === true,
+          ...(detachCandidate ? { hostDetached: true } : {}),
+        }
+      : desc
+    if (!detachCandidate) {
+      // A stale flag on a row that is not (or no longer) a candidate.
+      delete reclassified.hostDetached
+      if (reclassified.status !== "running") delete reclassified.sandboxReattach
+    } else {
+      reattachBoot && reattachBoot.detachedAtBoot++
+    }
+    // A row loaded from disk has no live provisioning, whatever it recorded.
+    delete reclassified.provisioning
+    // `availableCommands` is a live read-surface stamped by the ACP
+    // `available_commands_update` event, never a durable property. Snapshots
+    // written by older daemons may still carry it; drop it on the way back in
+    // so a ghost never holds a stale command list (and the next persist drops
+    // it from disk for good).
+    delete reclassified.availableCommands
+    // Unconditional, not `if (wasAlive)`: a ghost carries no child/
+    // agentSession, so it is idle whatever the snapshot claimed — and rows
+    // that were ALREADY terminal can carry frozen flags too. Two ways in: a
+    // kill that raced the turn's `finally`, and — the one actually observed —
+    // a snapshot written by a daemon predating this reconciliation, whose
+    // "killed + busy" rows are already terminal by the time a fixed daemon
+    // reads them, so a wasAlive-only guard never revisits them and the lie
+    // survives every future boot. Clearing idle flags on an idle session is a
+    // no-op, so there is nothing to lose by not asking how it got there.
+    clearInFlightFlags(reclassified)
+    migratePendingChildNotices(reclassified)
+    // Which restart interrupted it (see `interruptedAtBoot`). Only two shapes
+    // are THIS restart's: a row still alive on disk (the daemon died without
+    // a graceful shutdown), and one the graceful shutdown just parked with
+    // `INTERRUPTED_PENDING_BOOT`. Any other interrupted row keeps whatever it
+    // carries — an older boot's id, or nothing at all for a row persisted by
+    // a daemon predating the marker. That absence must NOT be read as "ours":
+    // those rows were cut off by an earlier restart (live: rows from the day
+    // before were stamped with the current boot and reported eligible).
+    if (
+      bootId !== undefined &&
+      reclassified.killedMidTurn === true &&
+      reclassified.endedReason === "daemon-restart" &&
+      (wasAlive || reclassified.interruptedAtBoot === INTERRUPTED_PENDING_BOOT)
+    ) {
+      reclassified.interruptedAtBoot = bootId
+    } else if (reclassified.interruptedAtBoot === INTERRUPTED_PENDING_BOOT) {
+      // A pending marker on a row no longer interrupted — nothing to claim.
+      delete reclassified.interruptedAtBoot
+    }
+    // Same reasoning as the in-flight flags above, for `contextUsed`: a
+    // snapshot written before `plausibleContextUsed` existed can carry an
+    // out-of-window value on disk, and a dead/historical ghost never gets
+    // a fresh usage_update to self-correct it — so re-validate on the way
+    // back into memory instead of resurrecting the stale figure forever.
+    reclassified.contextUsed = plausibleContextUsed(
+      reclassified.contextSize,
+      reclassified.contextUsed,
+    )
+    // A row that died with the daemon never went through `emitExited`, so
+    // derive its outcome here — the live text buffer died with the old
+    // process, so the summary comes from its transcript's tail instead.
+    if (wasAlive && !detachCandidate && reclassified.kind === "agent-cli" && !reclassified.outcome) {
+      reclassified.outcome = deriveSessionOutcome(reclassified, {
+        lastAssistantText: readLastAssistantTextSync(sessionEventsPath(reclassified.id, transcriptBaseDir)),
+      })
+    }
+    const rt: SessionRuntime = {
+      desc: reclassified,
+      recentLines: [],
+      recentBytes: [],
+      recentBytesSize: 0,
+      emitter: new EventEmitter(),
+      busy: false,
+      textBuf: "",
+      thoughtBuf: "",
+      exitedEmitted: wasAlive || detachCandidate,
+    }
+    rt.emitter.setMaxListeners(50)
+    sessions.set(desc.id, rt)
+    if (bucketSlug !== undefined) {
+      sourceBucketOf?.set(desc.id, bucketSlug)
+      if (heldIdsByBucket) markHeldId(heldIdsByBucket, bucketSlug, desc.id)
+    }
+    if (wasAlive && !externalAlive && !detachCandidate) {
+      sessionEvents?.emit({
+        type: "session:exited",
+        sessionId: reclassified.id,
+        exitCode: reclassified.exitCode,
+        status: "killed",
+        ...(reclassified.label ? { label: reclassified.label } : {}),
+        reason: "daemon-restart",
+        ts: now,
+      })
+    }
+  }
+}
+
+/** The caller's own ask for the index sidecar: the outgoing message's text
+ *  blocks, with a daemon-composed system preamble stripped off the front —
+ *  mirrors `transcript-writer.ts`'s `recordPrompt` extraction so `sessions
+ *  find`/`recap` show the human's words, not the boilerplate. */
+function promptTextForIndex(message: unknown, system: string | undefined): string {
+  const text =
+    typeof message === "string"
+      ? message
+      : (Array.isArray(message) ? message : [message])
+          .map(b =>
+            b && typeof b === "object" && typeof (b as { text?: unknown }).text === "string"
+              ? (b as { text: string }).text
+              : "",
+          )
+          .filter(Boolean)
+          .join("\n")
+  if (system && text.startsWith(system)) return text.slice(system.length).replace(/^\n\n/, "")
+  return text
+}
+
+/** Minimal shell-quote — wraps args containing whitespace or quotes
+ *  so the rendered `command` field is copy-pasteable. */
+function quoteArg(arg: string): string {
+  if (arg === "") return '""'
+  if (/^[a-zA-Z0-9._/=:@,+-]+$/.test(arg)) return arg
+  return `"${arg.replace(/(["\\$`])/g, "\\$1")}"`
+}

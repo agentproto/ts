@@ -26,16 +26,16 @@ import {
   restartAgentSession,
   RestartOverrideError,
   type AccessProfileResolver,
-} from "../session-restart-core.js"
-import { createSessionsRegistry } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
-import type { SessionEvent } from "../session-event-bus.js"
-import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
+} from "../lifecycle/restart-core.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import type { SessionEvent } from "../sessions/event-bus.js"
+import type { AgentSessionLike, AgentStreamEvent } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 import type { AuthProfile } from "@agentproto/auth"
 import type { AcpMcpServer } from "@agentproto/acp"
-import { mcpServerMountsOverrideSchema } from "../agent-start-schema.js"
+import { mcpServerMountsOverrideSchema } from "../spawn/agent-start-schema.js"
 import { OTHER_ROTATION_MODEL, PAID_MODEL, ROTATION_MODEL } from "./helpers/catalog-models.js"
 
 let acpCounter = 0

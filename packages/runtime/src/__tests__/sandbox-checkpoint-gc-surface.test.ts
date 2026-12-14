@@ -18,7 +18,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerSessionTools } from "../session-tools.js"
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import type {
   SandboxCheckpointGcPlanView,
   SandboxCheckpointGcResult,

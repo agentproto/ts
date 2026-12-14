@@ -12,7 +12,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerSessionTools } from "../session-tools.js"
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
 const fakeSession = (): AgentSessionLike => ({

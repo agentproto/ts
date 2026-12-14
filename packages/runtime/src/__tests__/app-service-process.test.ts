@@ -29,8 +29,8 @@ import {
   assessRecordedServicePid,
   cleanupLegacyServicePidFile,
 } from "../apps/service-process.js"
-import { SESSION_ID_ENV, APP_ID_ENV, APP_DATA_DIR_ENV, createSessionsRegistry } from "../sessions.js"
-import type { SessionsRegistry } from "../sessions.js"
+import { SESSION_ID_ENV, APP_ID_ENV, APP_DATA_DIR_ENV, createSessionsRegistry } from "../sessions/sessions.js"
+import type { SessionsRegistry } from "../sessions/sessions.js"
 import type { AppService } from "@agentproto/app"
 
 const APP_ID = "@test/proc-app"

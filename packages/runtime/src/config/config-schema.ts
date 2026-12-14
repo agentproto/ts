@@ -59,7 +59,7 @@ import type {
   McpDefaultsConfig,
   SpawnDefaultsConfig,
 } from "./spawn-defaults.js"
-import type { ContextContinuityPolicy } from "../context-continuity.js"
+import type { ContextContinuityPolicy } from "../lifecycle/context-continuity.js"
 import type { DeferredToolsConfig } from "../tools/deferred-tools.js"
 import type { SpawnBrowserMode } from "../browser/mount.js"
 import { DEFAULT_CHECKPOINT_DEADLINE_MS, DEFAULT_CHECKPOINT_INTERVAL_MS, type SandboxCheckpointConfig } from "../sandbox/delivery.js"
@@ -84,7 +84,7 @@ import {
 } from "../config-constants/worktree-isolation.js"
 import { DEFAULT_SPAWN_ATTACH, SPAWN_ATTACH_ENV } from "../config-constants/spawn-attach.js"
 import { DEFAULT_SPAWN_DEDUPE, SPAWN_DEDUPE_ENV } from "../config-constants/spawn-dedupe.js"
-import { DEFAULT_ATTENTION_DELAY_SEC, ATTENTION_DELAY_ENV } from "../session-status.js"
+import { DEFAULT_ATTENTION_DELAY_SEC, ATTENTION_DELAY_ENV } from "../sessions/status.js"
 import { DEFAULT_PERMISSION_GRANTS, PERMISSION_RULE_PATTERN } from "../permissions/permission-grants.js"
 import {
   TERMINAL_CELL_SIZE_ENV,

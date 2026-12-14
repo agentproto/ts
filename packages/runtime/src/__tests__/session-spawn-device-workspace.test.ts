@@ -54,8 +54,8 @@ vi.mock("@agentproto/sandbox", async importOriginal => {
   }
 })
 
-import { spawnAgentSession, type SpawnAgentSessionDeps, type SpawnAgentSessionInput } from "../session-spawn.js"
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionsRegistry } from "../sessions.js"
+import { spawnAgentSession, type SpawnAgentSessionDeps, type SpawnAgentSessionInput } from "../spawn/session-spawn.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionsRegistry } from "../sessions/sessions.js"
 import { gatewayAsAdapterHint } from "../adapter-slug-hint.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
@@ -371,7 +371,7 @@ describe("local spawn semantics unchanged (issue #1647 back-compat)", () => {
   })
 
   it("the marker rides the MCP schema (controller bridge → target agent_start) and survives zod", async () => {
-    const { agentStartInputSchema } = await import("../agent-start-schema.js")
+    const { agentStartInputSchema } = await import("../spawn/agent-start-schema.js")
     const parsed = agentStartInputSchema.parse({ adapter: "opencode", workspaceSlug: "x", deviceBridge: true })
     expect(parsed.deviceBridge).toBe(true)
     expect(parsed.workspaceSlug).toBe("x")

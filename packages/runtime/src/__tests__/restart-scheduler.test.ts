@@ -8,7 +8,7 @@ import {
   type AgentSessionLike,
   type SessionDescriptor,
   type RestartPolicy,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import {
   isEligibleForRestart,
   computeBackoffMs,
@@ -17,7 +17,7 @@ import {
   runRestartSweepPass,
   type RestartSchedulerRegistry,
 } from "../automation/restart-scheduler.js"
-import { createSessionEventBus, type SessionExitedEvent } from "../session-event-bus.js"
+import { createSessionEventBus, type SessionExitedEvent } from "../sessions/event-bus.js"
 
 /**
  * Restart scheduler (restart-scheduler PR-2).

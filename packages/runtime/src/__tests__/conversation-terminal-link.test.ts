@@ -18,8 +18,8 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createSessionsRegistry } from "../sessions.js"
-import type { PtyFactory, SessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import type { PtyFactory, SessionsRegistry } from "../sessions/sessions.js"
 import {
   claudeCodeProjectDir,
   conversationTerminalSlugFor,

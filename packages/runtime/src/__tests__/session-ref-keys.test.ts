@@ -24,7 +24,7 @@ import {
   type AgentSessionLike,
   type AgentStreamEvent,
   type SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import { registerSessionTools } from "../session-tools.js"
 import { HANDOFF_PROMPT_OPENER } from "../orchestration/handoff-markers.js"
 

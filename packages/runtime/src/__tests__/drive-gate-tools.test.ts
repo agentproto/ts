@@ -10,8 +10,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import type { Grant } from "@agentproto/policy"
 
-vi.mock("../session-continue-fresh.js", async importOriginal => {
-  const mod = await importOriginal<typeof import("../session-continue-fresh.js")>()
+vi.mock("../lifecycle/continue-fresh.js", async importOriginal => {
+  const mod = await importOriginal<typeof import("../lifecycle/continue-fresh.js")>()
   return {
     ...mod,
     continueAgentSessionFresh: vi.fn(async () => {
@@ -23,7 +23,7 @@ vi.mock("../session-continue-fresh.js", async importOriginal => {
 import { registerAgentTools } from "../agent-tools.js"
 import { registerSessionTools } from "../session-tools.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 
 function instantAgentSession(): AgentSessionLike {
   return {

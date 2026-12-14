@@ -22,8 +22,8 @@ import {
   registerSentinelRepeatKey,
   singleMatch,
 } from "@agentproto/sentinel"
-import { createSessionEventBus } from "../session-event-bus.js"
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 
 registerGithubDeliveryModule({
   registerClassifier: registerSentinelClassifier,

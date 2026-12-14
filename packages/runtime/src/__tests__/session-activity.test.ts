@@ -5,7 +5,7 @@ import {
   regenerateActivitySummary,
   ACTIVITY_MIN_INTERVAL_MS,
   type SessionActivitySummary,
-} from "../session-activity.js"
+} from "../sessions/activity.js"
 
 // A minimal descriptor slice — regenerateActivitySummary takes a Pick, so a
 // plain literal with just the fields it reads is enough.

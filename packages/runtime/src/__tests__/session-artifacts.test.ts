@@ -16,7 +16,7 @@ import {
   pinSessionArtifact,
   resolveArtifactPath,
   resolveSiteFile,
-} from "../session-artifacts.js"
+} from "../sessions/artifacts.js"
 
 describe("session-artifacts", () => {
   let tmp: string

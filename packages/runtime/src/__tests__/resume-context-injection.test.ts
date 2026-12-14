@@ -26,8 +26,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 import { registerSessionTools } from "../session-tools.js"
-import { createSessionsRegistry, type AgentSessionLike, type AgentSessionResumer, type AgentStreamEvent } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentSessionResumer, type AgentStreamEvent } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
 vi.mock("node:os", async importOriginal => {

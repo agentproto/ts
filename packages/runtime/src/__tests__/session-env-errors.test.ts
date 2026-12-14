@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from "vitest"
 
-import * as sessions from "../sessions.js"
+import * as sessions from "../sessions/sessions.js"
 import {
   ADDITIONAL_READ_PATHS_ENV,
   APP_AGENT_META_KEY,
@@ -15,8 +15,8 @@ import {
   PARENT_SESSION_ID_ENV,
   SESSION_ID_ENV,
   WORKSPACE_SLUG_ENV,
-} from "../session-env.js"
-import { SessionNotAliveError, SessionRetiredError, retiredErrorWire } from "../session-errors.js"
+} from "../sessions/env.js"
+import { SessionNotAliveError, SessionRetiredError, retiredErrorWire } from "../sessions/errors.js"
 
 describe("sessions.ts re-exports", () => {
   it("re-exports the moved names unchanged", () => {

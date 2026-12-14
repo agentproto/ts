@@ -9,7 +9,7 @@ import {
   resolveRoutineEventBinding,
   type EventFilter,
 } from "../action-hooks/event-bindings.js"
-import type { SessionCompletedEvent } from "../session-event-bus.js"
+import type { SessionCompletedEvent } from "../sessions/event-bus.js"
 
 const HEX16 = /^[0-9a-f]{16}$/
 

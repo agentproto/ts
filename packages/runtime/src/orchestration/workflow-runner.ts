@@ -42,7 +42,7 @@ import type { StepCache } from "@agentproto/workflow-runtime"
 import { loadWorkflowHandle } from "@agentproto/workflow-loader"
 import type { WorkflowHandle } from "@agentproto/workflow"
 import type { SessionsRegistry } from "../sessions/types.js"
-import type { SessionEvent, SessionEventBus } from "../session-event-bus.js"
+import type { SessionEvent, SessionEventBus } from "../sessions/event-bus.js"
 import { createSessionMessage } from "../messaging/session-message.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import type { SandboxProviderResolver } from "../sandbox/adapters.js"
@@ -93,7 +93,7 @@ import {
   type RunWorkspacePaths,
   type WorkflowOutputLimits,
 } from "@agentproto/run"
-import { SessionsRegistryAgentHost } from "../sessions-registry-agent-host.js"
+import { SessionsRegistryAgentHost } from "../sessions/registry-agent-host.js"
 import { appendAppStateEvent } from "../apps/state.js"
 import type { AppStateEventInput } from "../apps/state.js"
 import { appDataDir } from "../apps/data.js"

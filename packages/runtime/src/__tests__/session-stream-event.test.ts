@@ -11,8 +11,8 @@ import {
   normalizeAgentPromptOptions,
   normalizePermissionOptions,
   selectPermissionOptionId,
-} from "../session-stream-event.js"
-import * as sessions from "../sessions.js"
+} from "../sessions/stream-event.js"
+import * as sessions from "../sessions/sessions.js"
 
 describe("session-stream-event", () => {
   it("is re-exported from sessions.ts unchanged", () => {

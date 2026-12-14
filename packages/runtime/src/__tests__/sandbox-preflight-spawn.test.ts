@@ -20,8 +20,8 @@ import {
   type SandboxSpecInput,
   type SpawnAgentSessionDeps,
   type SpawnAgentSessionInput,
-} from "../session-spawn.js"
-import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
+} from "../spawn/session-spawn.js"
+import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"

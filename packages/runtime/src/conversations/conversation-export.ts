@@ -25,7 +25,7 @@ import { join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import type { SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
-import { archivedInclusiveRegistry, sessionRefSchema, resolveSessionRef } from "../session-ref.js"
+import { archivedInclusiveRegistry, sessionRefSchema, resolveSessionRef } from "../sessions/ref.js"
 import type { ExportedSession, ExportedMessage } from "../transcripts/transcript-export.js"
 import { claudeProjectSlug } from "./conversation-store.js"
 

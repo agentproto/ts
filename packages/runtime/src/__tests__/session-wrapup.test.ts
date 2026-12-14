@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest"
-import type { SessionDescriptor } from "../sessions.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
 import {
   planSessionWrapup,
   type SessionWrapupSignals,
   type PlanSessionWrapupInput,
-} from "../session-wrapup.js"
+} from "../lifecycle/wrapup.js"
 
 /** A base agent-cli row, idle since `00:00:00`, resumable. Override per case. */
 function row(over: Partial<SessionDescriptor> & { id: string }): SessionDescriptor {

@@ -16,8 +16,8 @@ import {
   coldSessionRows,
   resetColdSessionCache,
   sessionDescriptorFromIndexEntry,
-} from "../session-cold-list.js"
-import type { SessionIndexEntry } from "../session-index.js"
+} from "../sessions/cold-list.js"
+import type { SessionIndexEntry } from "../sessions/index-store.js"
 
 let baseDir: string
 

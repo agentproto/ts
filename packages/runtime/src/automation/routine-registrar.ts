@@ -23,7 +23,7 @@ import { readdirSync, readFileSync, existsSync, mkdirSync, writeFileSync, rename
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import { parseRoutineManifest, type RoutineFrontmatter } from "@agentproto/routine"
 import type { CronScheduler, CronAction } from "./cron-scheduler.js"
-import { toAgentStartCall } from "../agent-start-schema.js"
+import { toAgentStartCall } from "../spawn/agent-start-schema.js"
 import type { HostEventRegistration } from "@agentproto/lifecycle"
 import { resolveRoutineEventBinding, type ResolvedEventBinding } from "../action-hooks/event-bindings.js"
 

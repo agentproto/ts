@@ -16,13 +16,13 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 import {
   CONTEXT_CONTINUITY_DEFAULTS,
   computeContextContinuityStatus,
-} from "../context-continuity.js"
+} from "../lifecycle/context-continuity.js"
 import {
   catalogContextWindow,
   foldUsageFrameWindow,

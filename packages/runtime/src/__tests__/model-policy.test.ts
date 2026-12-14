@@ -7,9 +7,9 @@ import { describe, expect, it } from "vitest"
 import type { ModelList, ModelListSource } from "@agentproto/model-catalog/lists"
 
 import { checkModelPolicy, modelPolicyInputSchema, normalizeModelPolicy } from "../model-policy.js"
-import { agentStartInputSchema } from "../agent-start-schema.js"
-import { spawnAgentSession } from "../session-spawn.js"
-import { createSessionsRegistry } from "../sessions.js"
+import { agentStartInputSchema } from "../spawn/agent-start-schema.js"
+import { spawnAgentSession } from "../spawn/session-spawn.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import { ROTATION_MODEL } from "./helpers/catalog-models.js"
 
 const LISTS: Record<string, ModelList> = {

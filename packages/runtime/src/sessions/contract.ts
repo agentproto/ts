@@ -5,7 +5,7 @@
  * `../sessions.ts` re-exports everything here.
  */
 
-import type { SessionDescriptor } from "../session-descriptor.js"
+import type { SessionDescriptor } from "./descriptor.js"
 import type { SessionsRegistry } from "./types.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import { randomUUID } from "node:crypto"
@@ -24,8 +24,8 @@ export {
   PARENT_SESSION_ID_ENV,
   SESSION_ID_ENV,
   WORKSPACE_SLUG_ENV,
-} from "../session-env.js"
-export { SessionNotAliveError, SessionRetiredError, retiredErrorWire } from "../session-errors.js"
+} from "./env.js"
+export { SessionNotAliveError, SessionRetiredError, retiredErrorWire } from "./errors.js"
 export {
   INTERRUPTED_PENDING_BOOT,
   MAX_RESUME_ATTEMPTS,
@@ -34,7 +34,7 @@ export {
   canResume,
   isProviderBoxSession,
   isResumable,
-} from "../session-resume.js"
+} from "../lifecycle/resume.js"
 // The type contract, so one declaration can import values and types together.
 export type * from "./types.js"
 

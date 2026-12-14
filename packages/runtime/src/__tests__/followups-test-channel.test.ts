@@ -17,8 +17,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { agentIdentityOf } from "../agent-identity.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { WEB_CLICK_CHANNEL } from "../approvals/registry.js"
-import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
-import type { SessionDescriptor } from "../sessions.js"
+import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
 import {
   TEST_CHANNEL,
   createAgentWakeHost,

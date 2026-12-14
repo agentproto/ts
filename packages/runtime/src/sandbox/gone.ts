@@ -34,7 +34,7 @@
 import { isSandboxBoxGoneError } from "@agentproto/sandbox"
 import type { SessionDescriptor } from "../sessions/types.js"
 import { readSandboxLedger } from "./ledger.js"
-import { parseSandboxProviderSlug } from "../session-restart-core.js"
+import { parseSandboxProviderSlug } from "../lifecycle/restart-core.js"
 import type { SandboxProviderResolver } from "./adapters.js"
 
 /**

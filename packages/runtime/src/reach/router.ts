@@ -39,7 +39,7 @@ import { isAcknowledged, type ReachAdapter, type ReachCloseOutcome, type ReachMe
 
 import type { ApprovalsEngine } from "../approvals/engine.js"
 import type { ReachReceiptEntry } from "../approvals/types.js"
-import type { SessionEventBus } from "../session-event-bus.js"
+import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { PendingPermission } from "../sessions/types.js"
 import {
   approvalDedupeKey,

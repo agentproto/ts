@@ -34,7 +34,7 @@ import { join, resolve } from "node:path"
 import { z } from "zod"
 import { getAuthProfile, type AuthProfile } from "@agentproto/auth"
 import { splitContextWindowHint } from "@agentproto/model-catalog/llm"
-import { turnRetryInputSchema, type TurnRetryInput } from "./turn-retry-policy.js"
+import { turnRetryInputSchema, type TurnRetryInput } from "./lifecycle/turn-retry-policy.js"
 
 /**
  * A persisted harness→profile binding: for one adapter harness, which auth

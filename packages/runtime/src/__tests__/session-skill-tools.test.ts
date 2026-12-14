@@ -17,7 +17,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerSessionTools } from "../session-tools.js"
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import { saveImportedSkills, skillImportDir, IMPORTED_SKILLS_ROOT } from "../skill-imports.js"
 
 function parse(result: Awaited<ReturnType<Client["callTool"]>>): any {

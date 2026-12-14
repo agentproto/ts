@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect } from "vitest"
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 import { runIdleReapPass } from "../automation/idle-reaper.js"
 
 function eventfulAgentSession(events: unknown[]): AgentSessionLike {

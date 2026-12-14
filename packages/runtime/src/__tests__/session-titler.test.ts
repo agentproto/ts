@@ -21,7 +21,7 @@ import {
   sanitizeTitle,
   type FirstTurnText,
   type TitlerRegistry,
-} from "../session-titler.js"
+} from "../sessions/titler.js"
 
 interface FakeDescriptor {
   kind?: string

@@ -3,7 +3,7 @@ import { routeInboundMessage, attributeInboundText } from "../messaging/inbound-
 import type { InboundMessage, InboundRouterDeps } from "../messaging/inbound-router.js"
 import type { TransmitterBinding, TransmitterBindingStore } from "../messaging/transmitter-bindings.js"
 import { makeRestartForRouting } from "../index.js"
-import { createSessionsRegistry, type AgentSessionLike, type AgentSessionResumer } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentSessionResumer } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
 // ── Helpers ───────────────────────────────────────────────────────────

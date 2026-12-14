@@ -13,8 +13,8 @@ import { mkdtempSync, existsSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createSessionEventBus } from "../session-event-bus.js"
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import { createSentinelStore, createSentinelRuntime, createFakeSentinelProvider, makeFakeEvent, singleMatch } from "@agentproto/sentinel"
 
 const WINDOW = 10 * 60_000

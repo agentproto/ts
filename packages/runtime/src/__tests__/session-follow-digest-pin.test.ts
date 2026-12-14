@@ -12,7 +12,7 @@ import {
   formatFollowDigest,
   mergeQueuedDigests,
 } from "../orchestration/session-follow.js"
-import type { DigestEntry } from "../sessions.js"
+import type { DigestEntry } from "../sessions/sessions.js"
 
 const TS = "2026-10-25T00:00:00.000Z"
 const NOW_MS = Date.parse("2026-10-27T00:30:00.000Z")

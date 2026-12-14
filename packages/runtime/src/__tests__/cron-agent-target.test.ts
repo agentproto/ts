@@ -18,8 +18,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createCronScheduler, normalizeCronAction } from "../automation/cron-scheduler.js"
-import { createSessionEventBus } from "../session-event-bus.js"
-import { createSessionsRegistry, type SessionDescriptor, type SessionsRegistry } from "../sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import { createSessionsRegistry, type SessionDescriptor, type SessionsRegistry } from "../sessions/sessions.js"
 
 function setup() {
   const tmp = mkdtempSync(join(tmpdir(), "cron-agent-target-"))

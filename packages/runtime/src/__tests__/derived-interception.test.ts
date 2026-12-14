@@ -16,14 +16,14 @@ import {
   type InterceptionLevel,
 } from "../action-hooks/interception.js"
 import type { ActionInterception } from "../action-hooks/types.js"
-import { buildSessionCapabilities } from "../session-capabilities.js"
+import { buildSessionCapabilities } from "../sessions/capabilities.js"
 import { registerSessionTools } from "../session-tools.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
   type AgentStreamEvent,
   type PtyFactory,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 
 type Hook = {
   event: string

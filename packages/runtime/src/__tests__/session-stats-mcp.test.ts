@@ -12,8 +12,8 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerAgentTools } from "../agent-tools.js"
 import { registerSessionTools } from "../session-tools.js"
-import { createSessionsRegistry } from "../sessions.js"
-import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import type { AgentSessionLike, AgentStreamEvent } from "../sessions/sessions.js"
 import {
   createProcessStatsService,
   createProvisionTracker,

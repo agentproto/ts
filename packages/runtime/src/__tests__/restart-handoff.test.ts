@@ -37,8 +37,8 @@ import {
   type AgentSessionLike,
   type AgentStreamEvent,
   type SessionDescriptor,
-} from "../sessions.js"
-import { restartAgentSession } from "../session-restart-core.js"
+} from "../sessions/sessions.js"
+import { restartAgentSession } from "../lifecycle/restart-core.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import type { SandboxDeliveryTarget } from "../sandbox/delivery.js"
@@ -47,7 +47,7 @@ import {
   writeBoxPriorTranscripts,
   boxPriorSessionPath,
   ANCESTOR_HOP_CAP,
-} from "../restart-handoff.js"
+} from "../lifecycle/restart-handoff.js"
 
 // The in-box dir is a literal in restart-handoff.ts; mirror it here so the
 // assertion doesn't silently drift with an import of the constant under test.

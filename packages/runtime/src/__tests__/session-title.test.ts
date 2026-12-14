@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { deriveSessionTitle } from "../session-title.js"
+import { deriveSessionTitle } from "../sessions/title.js"
 
 describe("deriveSessionTitle", () => {
   it("ignores Claude local-command bookkeeping", () => {

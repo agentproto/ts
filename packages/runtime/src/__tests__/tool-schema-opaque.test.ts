@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest"
 import { z } from "zod"
 
 import { opaqueSchema } from "../tools/tool-schema-opaque.js"
-import { agentStartInputSchema } from "../agent-start-schema.js"
+import { agentStartInputSchema } from "../spawn/agent-start-schema.js"
 
 describe("opaqueSchema", () => {
   it("returns the real schema's parsed output (preprocess applied)", () => {

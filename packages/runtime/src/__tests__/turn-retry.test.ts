@@ -16,8 +16,8 @@ import {
   type AgentSessionLike,
   type AgentStreamEvent,
   type SessionDescriptor,
-} from "../sessions.js"
-import { createSessionEventBus, type SessionTurnRetryEvent } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionTurnRetryEvent } from "../sessions/event-bus.js"
 import {
   buildContinuationPrompt,
   classifyTurnError,
@@ -32,9 +32,9 @@ import {
   NO_OUTPUT_STALL_MARKER,
   TURN_RETRY_PROMPT_SOURCE,
   turnRetryGaveUpNotice,
-} from "../turn-retry.js"
-import { parseTurnRetryPolicy, resolveTurnRetryPolicy, type TurnRetryPolicy } from "../turn-retry-policy.js"
-import type { MigrateSandboxSessionResult } from "../session-migrate.js"
+} from "../lifecycle/turn-retry.js"
+import { parseTurnRetryPolicy, resolveTurnRetryPolicy, type TurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
+import type { MigrateSandboxSessionResult } from "../lifecycle/migrate.js"
 
 // ── pure halves ──────────────────────────────────────────────────────────
 
@@ -844,7 +844,7 @@ describe("turnRetry plumbing", () => {
   })
 
   it("agent_start accepts action and maxMigrations (object and JSON-string turnRetry)", async () => {
-    const { agentStartInputSchema } = await import("../agent-start-schema.js")
+    const { agentStartInputSchema } = await import("../spawn/agent-start-schema.js")
     const base = { adapter: "claude-code", prompt: "hi" }
     expect(agentStartInputSchema.parse({ ...base, turnRetry: { on: ["rate-limit"], action: "migrate", maxMigrations: 2 } }).turnRetry).toEqual({
       on: ["rate-limit"],

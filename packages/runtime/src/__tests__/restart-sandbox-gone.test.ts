@@ -28,9 +28,9 @@ import {
   type AgentStreamEvent,
   type RestartPolicy,
   type SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import { createRestartScheduler, runRestartSweepPass } from "../automation/restart-scheduler.js"
-import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
 import { hasSandboxGoneEvidence, isBoxGoneMessage, isSandboxBoxGone } from "../sandbox/gone.js"
 import { sessionTranscriptDir } from "../transcripts/transcript-writer.js"
 
@@ -83,7 +83,7 @@ describe("restartPolicy \"sandbox-gone\": fresh-box move for a dead box session"
   function setupReg(opts: {
     hook?: (input: {
       sessionId: string
-      prev: import("../sessions.js").SessionDescriptor
+      prev: import("../sessions/sessions.js").SessionDescriptor
     }) => Promise<{ ok: true; newSessionId: string } | { ok: false; blocker: string }>
     resumeAgent?: () => Promise<AgentSessionLike>
   } = {}): { hookCalls: string[]; counters: { resumeCalls: number } } {

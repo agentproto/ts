@@ -14,7 +14,7 @@ import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import type { ForwardHttpRequest, ForwardHttpResponse, HostRegistry } from "../host-registry.js"
 import type { PairingRegistry } from "../devices/pairing-registry.js"
-import type { SessionsRegistry } from "../sessions.js"
+import type { SessionsRegistry } from "../sessions/sessions.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

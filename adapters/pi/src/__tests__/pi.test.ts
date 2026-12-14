@@ -237,7 +237,7 @@ describe("mapPiEvent", () => {
     // contextWindow undefined (unknown model) — size must NOT fall back to
     // totalTokens (or any other used-derived number); it must be the
     // explicit 0 sentinel the runtime's usage_update ingestion (`evt.size >
-    // 0` guard, packages/runtime/src/sessions.ts) knows to ignore.
+    // 0` guard, packages/runtime/src/sessions/sessions.ts) knows to ignore.
     expect(mapPiEvent(event, SID, state, undefined)).toEqual([
       {
         kind: "usage_update",

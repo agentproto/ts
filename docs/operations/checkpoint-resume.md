@@ -80,7 +80,7 @@ graceful restart does not cover a crash.
 
 ## The implementation
 
-### `packages/runtime/src/checkpoint-resume.ts` (new)
+### `packages/runtime/src/lifecycle/checkpoint-resume.ts` (new)
 
 - `SessionCheckpointRef`: `{ ref, sha?, branch?, at, sessionId?, taskId?,
   label? }` - the session-metadata shape of "the last checkpoint of this

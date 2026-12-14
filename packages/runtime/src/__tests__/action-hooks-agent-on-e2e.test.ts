@@ -10,12 +10,12 @@ import { join } from "node:path"
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
   type SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import { createRoutineRegistrar } from "../automation/routine-registrar.js"
 import type { CronScheduler, CronJob } from "../automation/cron-scheduler.js"
 import {

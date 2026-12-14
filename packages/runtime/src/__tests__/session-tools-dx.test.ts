@@ -15,7 +15,7 @@ import {
   type AgentSessionLike,
   type PtyFactory,
   type PtyProcess,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 
 // ── stripAnsi ────────────────────────────────────────────────────────────────
 

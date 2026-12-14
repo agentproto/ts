@@ -46,8 +46,8 @@ import {
 } from "../apps/tools.js"
 import { createAppRegistry, type AppRegistry, type InstalledApp } from "../apps/registry.js"
 import { createAppServiceStore, type SpawnServiceOwner } from "../apps/services.js"
-import { createSessionsRegistry } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { HOST_CALLER } from "../permissions/caller-scope.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 

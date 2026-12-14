@@ -3,17 +3,17 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { createCompletionPolicySupervisor } from "../orchestration/supervisor.js"
-import { createSessionEventBus } from "../session-event-bus.js"
-import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
-import type { SessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import type { SessionsRegistry, SessionDescriptor } from "../sessions/sessions.js"
+import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 // WP-D: mocked so the wallet-passthrough tests below control the profile
 // resolution outcome directly, without touching real keychain/auth-profile
 // I/O — `resolveAccessProfileAuth` itself is exercised end-to-end by
 // session-spawn.test.ts's "billing-auth resolution wiring" suite.
-import { resolveAccessProfileAuth } from "../session-spawn.js"
+import { resolveAccessProfileAuth } from "../spawn/session-spawn.js"
 
-vi.mock("../session-spawn.js", () => ({
+vi.mock("../spawn/session-spawn.js", () => ({
   resolveAccessProfileAuth: vi.fn(),
 }))
 

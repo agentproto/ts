@@ -14,8 +14,8 @@
  *     with a log line instead (`makeRestartForRouting`, `routeInboundMessage`).
  */
 
-import { DELIBERATE_END_REASONS } from "../session-end-reason.js"
-import type { SessionEndReason } from "../session-end-reason.js"
+import { DELIBERATE_END_REASONS } from "../lifecycle/end-reason.js"
+import type { SessionEndReason } from "../lifecycle/end-reason.js"
 import { handoverLineage, isLiveSession } from "../orchestration/lineage-handover.js"
 import type { SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
 

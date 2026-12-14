@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { HandoffError, performSessionHandoff } from "../orchestration/session-handoff.js"
-import { ContinueFreshSpawnError } from "../session-continue-fresh.js"
-import type { SessionDescriptor } from "../sessions.js"
+import { ContinueFreshSpawnError } from "../lifecycle/continue-fresh.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
 
 const mkPrev = (over: Partial<SessionDescriptor> = {}): SessionDescriptor =>
   ({

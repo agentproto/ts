@@ -23,7 +23,7 @@ import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
-import type { SessionDescriptor, SessionsRegistry } from "../sessions.js"
+import type { SessionDescriptor, SessionsRegistry } from "../sessions/sessions.js"
 
 interface UserPresetShape {
   id: string

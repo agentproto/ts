@@ -7,7 +7,7 @@ import {
   resolveSessionConfig,
   SessionPresetResolutionError,
   type HarnessPresetOverlay,
-} from "../session-preset-resolver.js"
+} from "../sessions/preset-resolver.js"
 import { checkModelPolicy } from "../model-policy.js"
 import type { UserPreset } from "../user-presets.js"
 

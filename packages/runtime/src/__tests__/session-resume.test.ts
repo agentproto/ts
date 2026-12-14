@@ -5,8 +5,8 @@
  */
 import { describe, it, expect } from "vitest"
 
-import * as sessions from "../sessions.js"
-import type { SessionDescriptor } from "../sessions.js"
+import * as sessions from "../sessions/sessions.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
 import {
   INTERRUPTED_PENDING_BOOT,
   MAX_RESUME_ATTEMPTS,
@@ -16,7 +16,7 @@ import {
   crashReasonText,
   isProviderBoxSession,
   isResumable,
-} from "../session-resume.js"
+} from "../lifecycle/resume.js"
 
 function desc(fields: Record<string, unknown>): SessionDescriptor {
   return fields as unknown as SessionDescriptor

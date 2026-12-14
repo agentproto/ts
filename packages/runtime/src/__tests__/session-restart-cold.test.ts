@@ -17,10 +17,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { resolveRestartTarget } from "../conversations/conversation-read.js"
-import { coldRestartMissing, coldSessionDescriptor, resetColdSessionCache } from "../session-cold-list.js"
-import { indexEntryFromDescriptor, type SessionIndexEntry } from "../session-index.js"
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { coldRestartMissing, coldSessionDescriptor, resetColdSessionCache } from "../sessions/cold-list.js"
+import { indexEntryFromDescriptor, type SessionIndexEntry } from "../sessions/index-store.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 let dir: string
 

@@ -673,11 +673,11 @@ describe("commandGuardHookEnv (worktree setup hooks)", () => {
 describe("injection coverage", () => {
   const SRC = join(__dirname, "..")
   it.each([
-    "session-spawn.ts",
-    "session-restart-core.ts",
+    "spawn/session-spawn.ts",
+    "lifecycle/restart-core.ts",
     "orchestration/supervisor.ts",
     "messaging/inbound-watcher.ts",
-    "sessions-registry-agent-host.ts",
+    "sessions/registry-agent-host.ts",
     "index.ts",
   ])("%s hands the adapter env through withCommandGuardEnv", file => {
     const src = readFileSync(join(SRC, file), "utf8")

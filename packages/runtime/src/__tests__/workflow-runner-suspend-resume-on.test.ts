@@ -4,8 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { compileWorkflow } from "@agentproto/workflow-runtime"
 import { createWorkflowRunner } from "../orchestration/workflow-runner.js"
-import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
-import type { SessionsRegistry } from "../sessions.js"
+import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
+import type { SessionsRegistry } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
 // AIP-15 `kind: suspend`: the run resumes on an event matching `resume.on`,

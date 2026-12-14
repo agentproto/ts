@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { compactCommandNameFor, planSelfCommand } from "../session-self-command.js"
+import { compactCommandNameFor, planSelfCommand } from "../sessions/self-command.js"
 
 const allow = ["compact", "clear", "model"]
 const adv = (...names: string[]) => names.map(name => ({ name }))

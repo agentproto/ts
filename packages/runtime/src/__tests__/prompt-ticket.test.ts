@@ -13,8 +13,8 @@ import {
   type AgentSessionLike,
   type PromptTicketEvent,
   type SessionsRegistry,
-} from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createTaskProjector, createTurnTaskLedger } from "../mcp-modern/index.js"
 
 type SteerFn = (content: unknown) => Promise<"steered" | "promptRequired" | "unsupported">

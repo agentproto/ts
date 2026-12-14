@@ -16,7 +16,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { MODERN_PROTOCOL_VERSION } from "../mcp-modern/index.js"
-import { loadAgentManifestDefaults } from "../spawn-agent-manifest.js"
+import { loadAgentManifestDefaults } from "../spawn/agent-manifest.js"
 import { aip53SkillFilter, createSkillsCatalog, registerServedSkills } from "../mcp-modern/skills.js"
 import { importSkill, resyncImportedSkill, loadImportedSkills, saveImportedSkills } from "../skill-imports.js"
 

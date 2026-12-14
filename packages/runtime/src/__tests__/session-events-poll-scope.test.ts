@@ -17,12 +17,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerOrchestrationTools } from "../orchestration/orchestration-tools.js"
-import { createSessionEventBus } from "../session-event-bus.js"
-import type { SessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import type { SessionEventBus } from "../sessions/event-bus.js"
 import { createEventRing } from "../event-ring.js"
 import type { EventRing } from "../event-ring.js"
-import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
-import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
+import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions/sessions.js"
 
 // ── Fixtures ──────────────────────────────────────────────────────────
 

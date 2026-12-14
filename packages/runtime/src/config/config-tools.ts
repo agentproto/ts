@@ -57,13 +57,13 @@ import {
   loadSharedCheckoutPolicy,
 } from "../git/isolation.js"
 import { WORKTREE_ISOLATION_ENV, WORKTREE_SHARED_CHECKOUT_ENV } from "../config-constants/worktree-isolation.js"
-import { loadSpawnAttach, parseSpawnAttachMode } from "../spawn-attach.js"
+import { loadSpawnAttach, parseSpawnAttachMode } from "../spawn/attach.js"
 import { registerToolModeTools } from "../tool-mode/mcp-tools.js"
 import { SPAWN_ATTACH_ENV } from "../config-constants/spawn-attach.js"
-import { loadSpawnDedupe, parseSpawnDedupeMode } from "../spawn-dedupe.js"
+import { loadSpawnDedupe, parseSpawnDedupeMode } from "../spawn/dedupe.js"
 import { SPAWN_DEDUPE_ENV } from "../config-constants/spawn-dedupe.js"
-import { resolveAttentionDelaySec } from "../session-presence.js"
-import { ATTENTION_DELAY_ENV } from "../session-status.js"
+import { resolveAttentionDelaySec } from "../sessions/presence.js"
+import { ATTENTION_DELAY_ENV } from "../sessions/status.js"
 import {
   parseBool,
   parseCellSize,

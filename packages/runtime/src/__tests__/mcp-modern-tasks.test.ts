@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import type { PromptTicketEvent, SessionDescriptor, SessionRetiredEvent } from "../sessions.js"
+import type { PromptTicketEvent, SessionDescriptor, SessionRetiredEvent } from "../sessions/sessions.js"
 import {
   TASKS_EXTENSION,
   TURN_TASK_META,
@@ -18,7 +18,7 @@ import {
   type TaskSessions,
   type TurnTaskLedgerEntry,
 } from "../mcp-modern/index.js"
-import { currentTurnTaskReservation, runWithTurnTaskReservation } from "../turn-task-context.js"
+import { currentTurnTaskReservation, runWithTurnTaskReservation } from "../lifecycle/turn-task-context.js"
 
 const DECLARED = { extensions: { [TASKS_EXTENSION]: {} } }
 

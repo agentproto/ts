@@ -19,7 +19,7 @@ import { resolveApprovalsGovernanceConfig } from "../approvals/governance.js"
 import { WEB_CLICK_CHANNEL, resetApprovalsRegistryForTests } from "../approvals/registry.js"
 import { ApprovalDelegateError, ApprovalError, ApprovalNotPendingError, type ApprovalApprover, type ApprovalRecord } from "../approvals/types.js"
 import { authorizeAppTool } from "../apps/tool-approval.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 const OPERATOR = "operator:accountant"
 const APP = "@test/app"

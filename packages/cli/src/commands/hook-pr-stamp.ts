@@ -124,7 +124,7 @@ export async function reportOpenedPrToDaemon(
 export async function runPrStamp(raw: string, deps: PrStampDeps = {}): Promise<number> {
   const env = deps.env ?? process.env
   // Every daemon-spawned session id comes from `mintSessionId()` in
-  // packages/runtime/src/sessions.ts (`sess_` + 8 hex). A desktop session
+  // packages/runtime/src/sessions/sessions.ts (`sess_` + 8 hex). A desktop session
   // carries the id `hook install` wrote (`claude-desktop` unless `--session`
   // names another), so keep that prefix out of `--session` values.
   if (env.AGENTPROTO_SESSION_ID?.startsWith("sess_")) return 0

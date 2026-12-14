@@ -13,9 +13,9 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import type { SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
-import { sessionRefSchema } from "../session-ref.js"
+import { sessionRefSchema } from "../sessions/ref.js"
 import { CONVERSATION_STORES, type ConversationCandidate } from "./conversation-store.js"
-import { coldRestartMissing, coldSessionDescriptor, coldSessionIndexEntry } from "../session-cold-list.js"
+import { coldRestartMissing, coldSessionDescriptor, coldSessionIndexEntry } from "../sessions/cold-list.js"
 import { locateConversationBySessionId } from "./conversation-index.js"
 import { BUCKETS_ROOT, listBuckets } from "../workspace-buckets.js"
 import {

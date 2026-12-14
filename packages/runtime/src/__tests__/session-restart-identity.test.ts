@@ -20,9 +20,9 @@
 
 import { describe, it, expect } from "vitest"
 
-import { restartAgentSession } from "../session-restart-core.js"
-import { createSessionsRegistry } from "../sessions.js"
-import type { AgentSessionLike, AgentStreamEvent, RestartPolicy } from "../sessions.js"
+import { restartAgentSession } from "../lifecycle/restart-core.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import type { AgentSessionLike, AgentStreamEvent, RestartPolicy } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
 let acpCounter = 0

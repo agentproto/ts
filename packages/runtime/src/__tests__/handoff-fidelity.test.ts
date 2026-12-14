@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { continueAgentSessionFresh, resetContinueFreshMemoForTests } from "../session-continue-fresh.js"
+import { continueAgentSessionFresh, resetContinueFreshMemoForTests } from "../lifecycle/continue-fresh.js"
 import { performSessionHandoff } from "../orchestration/session-handoff.js"
 import { carryNativeMcp, parseCodexMcpServers } from "../handoff/native-mcp.js"
 import {
@@ -8,14 +8,14 @@ import {
   recordSpawnRequest,
   snapshotSpawnRequest,
 } from "../handoff/spawn-request.js"
-import type { SessionDescriptor } from "../sessions.js"
-import type { SpawnAgentSessionDeps, SpawnAgentSessionInput } from "../session-spawn.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
+import type { SpawnAgentSessionDeps, SpawnAgentSessionInput } from "../spawn/session-spawn.js"
 
-vi.mock("../session-spawn.js", async importOriginal => {
-  const mod = await importOriginal<typeof import("../session-spawn.js")>()
+vi.mock("../spawn/session-spawn.js", async importOriginal => {
+  const mod = await importOriginal<typeof import("../spawn/session-spawn.js")>()
   return { ...mod, spawnAgentSession: vi.fn() }
 })
-import { spawnAgentSession } from "../session-spawn.js"
+import { spawnAgentSession } from "../spawn/session-spawn.js"
 
 const REQUEST = {
   skills: ["review", "deploy"],

@@ -13,8 +13,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerAgentTools } from "../agent-tools.js"
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
-import { cloudRelayEnv, restartAgentSession, SessionRestartError } from "../session-restart-core.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
+import { cloudRelayEnv, restartAgentSession, SessionRestartError } from "../lifecycle/restart-core.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import {
   CLOUD_REPO_BRANCH_ENV,

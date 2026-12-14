@@ -22,7 +22,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { startHttpServer, type RuntimeHttpServerOptions } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import { createAppRegistry } from "../apps/registry.js"
 import { createSessionScreencastReader } from "../browser/session-screencast.js"
 import { McpProxyRegistry } from "../mcp/proxy.js"

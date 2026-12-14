@@ -24,7 +24,7 @@ import {
   createSessionsRegistry,
   type AgentSessionLike,
   type SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 
 async function buildHarness(
   registry: SessionsRegistry,

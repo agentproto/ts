@@ -9,11 +9,11 @@
  */
 
 import { describe, expect, it } from "vitest"
-import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
-import { createSessionsRegistry } from "../sessions.js"
-import { createSessionEventBus, type SessionFallbackEvent } from "../session-event-bus.js"
-import { createTurnRetryController } from "../turn-retry.js"
-import { resolveTurnRetryPolicy } from "../turn-retry-policy.js"
+import type { AgentSessionLike, AgentStreamEvent } from "../sessions/sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionFallbackEvent } from "../sessions/event-bus.js"
+import { createTurnRetryController } from "../lifecycle/turn-retry.js"
+import { resolveTurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 import { resolveProfileRef } from "../accounts/slots.js"
 
 const FAST = { baseDelayMs: 5, factor: 1, maxDelayMs: 5 }

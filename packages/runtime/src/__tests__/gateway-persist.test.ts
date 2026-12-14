@@ -27,7 +27,7 @@ import { createServer } from "node:net"
 import type { AddressInfo } from "node:net"
 
 import { createGateway, type GatewayHandle } from "../index.js"
-import type { AgentSessionLike } from "../sessions.js"
+import type { AgentSessionLike } from "../sessions/sessions.js"
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

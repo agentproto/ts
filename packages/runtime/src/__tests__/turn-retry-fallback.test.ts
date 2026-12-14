@@ -13,18 +13,18 @@
 
 import { describe, expect, it } from "vitest"
 import type { AuthProfile } from "@agentproto/auth"
-import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions.js"
-import { createSessionsRegistry } from "../sessions.js"
-import { createSessionEventBus, type SessionFallbackEvent, type SessionTurnRetryEvent } from "../session-event-bus.js"
+import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions/sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionFallbackEvent, type SessionTurnRetryEvent } from "../sessions/event-bus.js"
 import { createModelCooldowns } from "../model-cooldowns.js"
 import {
   classifyTurnError,
   createTurnRetryController,
   TURN_RETRY_PROMPT_SOURCE,
   type TurnRetryFallbackEffective,
-} from "../turn-retry.js"
-import { createRotationTargetCheck } from "../turn-retry-eligibility.js"
-import { resolveTurnRetryPolicy } from "../turn-retry-policy.js"
+} from "../lifecycle/turn-retry.js"
+import { createRotationTargetCheck } from "../lifecycle/turn-retry-eligibility.js"
+import { resolveTurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 import type { ModelPolicy } from "../model-policy.js"
 import { ZERO_COST_LIST_ID } from "../model-list-store.js"
 import { FREE_MODEL, OTHER_FREE_MODEL, PAID_MODEL, THIRD_FREE_MODEL } from "./helpers/catalog-models.js"

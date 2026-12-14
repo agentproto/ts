@@ -10,8 +10,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import type { Grant } from "@agentproto/policy"
 
-vi.mock("../session-continue-fresh.js", async importOriginal => {
-  const mod = await importOriginal<typeof import("../session-continue-fresh.js")>()
+vi.mock("../lifecycle/continue-fresh.js", async importOriginal => {
+  const mod = await importOriginal<typeof import("../lifecycle/continue-fresh.js")>()
   return {
     ...mod,
     continueAgentSessionFresh: vi.fn(async () => {
@@ -24,8 +24,8 @@ import {
   createOrchestratorMcpServerFactory,
   type OrchestratorScope,
 } from "../orchestration/orchestrator-gateway.js"
-import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createEventRing } from "../event-ring.js"
 
 function idle(): AgentSessionLike {

@@ -35,8 +35,8 @@ import {
   type AgentSessionLike,
   type AgentStreamEvent,
   type SessionDescriptor,
-} from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 

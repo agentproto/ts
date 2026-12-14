@@ -4,13 +4,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import Ajv2020 from "ajv/dist/2020.js"
-import { buildContextCheckpoint, persistCheckpoint } from "../context-checkpoint.js"
+import { buildContextCheckpoint, persistCheckpoint } from "../lifecycle/context-checkpoint.js"
 import {
   buildCheckpointJsonSchema,
   contextCheckpointSchema,
   CHECKPOINT_SCHEMA_VERSION,
-} from "../checkpoint-schema.js"
-import type { SessionDescriptor } from "../sessions.js"
+} from "../lifecycle/checkpoint-schema.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
 
 vi.mock("../transcripts/transcript-export.js", () => ({
   exportDaemonEventsSession: vi.fn(async () => ({

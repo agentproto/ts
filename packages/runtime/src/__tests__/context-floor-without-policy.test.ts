@@ -26,7 +26,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import {
   CONTEXT_CONTINUITY_DEFAULTS,
   type ResolvedContextContinuityPolicy,
-} from "../context-continuity.js"
+} from "../lifecycle/context-continuity.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import { createRuntimeEvents } from "../events.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
@@ -36,7 +36,7 @@ import {
   type AgentSessionLike,
   type AgentStreamEvent,
   type SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import { registerSessionTools } from "../session-tools.js"
 import { sessionTranscriptDir, setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 

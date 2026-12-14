@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { langfuseSessionTracer } from "../langfuse-session-tracer.js"
-import type { AgentStreamEvent } from "../sessions.js"
+import type { AgentStreamEvent } from "../sessions/sessions.js"
 
 interface PostedItem {
   readonly id: string

@@ -21,8 +21,8 @@ import {
   type CronTurnObservation,
   type CronTurnObserver,
 } from "../automation/cron-scheduler.js"
-import { createSessionEventBus } from "../session-event-bus.js"
-import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 
 // ── helpers ────────────────────────────────────────────────────────
 

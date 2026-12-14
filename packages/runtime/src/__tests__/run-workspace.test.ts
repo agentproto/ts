@@ -23,8 +23,8 @@ import { defineDriver, implementTool } from "@agentproto/driver"
 import { compileWorkflow } from "@agentproto/workflow-runtime"
 import { createWorkflowRunner, type WorkflowRun } from "../orchestration/workflow-runner.js"
 import { compactWorkflowRunStatus } from "../orchestration/orchestration-tools.js"
-import { createSessionEventBus } from "../session-event-bus.js"
-import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import type { SessionsRegistry, SessionDescriptor } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
 function makeMockRegistry(): SessionsRegistry {

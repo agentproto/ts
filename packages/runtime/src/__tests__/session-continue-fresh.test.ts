@@ -6,19 +6,19 @@ import {
   RAPID_CONTINUATION_WINDOW_MS,
   continueAgentSessionFresh,
   resetContinueFreshMemoForTests,
-} from "../session-continue-fresh.js"
-import type { SessionDescriptor } from "../sessions.js"
-import type { SpawnAgentSessionDeps } from "../session-spawn.js"
+} from "../lifecycle/continue-fresh.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
+import type { SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
 
-vi.mock("../session-spawn.js", async importOriginal => {
-  const mod = await importOriginal<typeof import("../session-spawn.js")>()
+vi.mock("../spawn/session-spawn.js", async importOriginal => {
+  const mod = await importOriginal<typeof import("../spawn/session-spawn.js")>()
   return {
     ...mod,
     spawnAgentSession: vi.fn(),
   }
 })
 
-import { spawnAgentSession } from "../session-spawn.js"
+import { spawnAgentSession } from "../spawn/session-spawn.js"
 
 // Unique id per call: continue-fresh is memoised per source id, so tests must
 // not share a source.

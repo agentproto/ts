@@ -19,7 +19,7 @@ import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
 
 import type { GatewayHandle } from "../index.js"
-import type { AgentSessionLike } from "../sessions.js"
+import type { AgentSessionLike } from "../sessions/sessions.js"
 import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
 
 function freePort(): Promise<number> {

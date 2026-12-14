@@ -23,8 +23,8 @@ import {
   permissionDedupeKey,
   type ReachRouter,
 } from "../reach/index.js"
-import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
-import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
+import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 
 const CHAT = "4242"
 const OWNER = "1001"

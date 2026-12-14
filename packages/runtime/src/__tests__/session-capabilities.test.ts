@@ -10,9 +10,9 @@
 
 import { describe, expect, it } from "vitest"
 
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 import { compactSessionItem } from "../session-tools.js"
-import { buildSessionCapabilities } from "../session-capabilities.js"
+import { buildSessionCapabilities } from "../sessions/capabilities.js"
 
 function agent(extra: Partial<AgentSessionLike>): AgentSessionLike {
   return {

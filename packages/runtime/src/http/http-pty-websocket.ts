@@ -6,7 +6,7 @@
 import type { IncomingMessage } from "node:http"
 import type { Duplex } from "node:stream"
 import type { WebSocket } from "ws"
-import { applyBracketedPasteWrap } from "../session-terminal-output.js"
+import { applyBracketedPasteWrap } from "../sessions/terminal-output.js"
 import type { SessionsRegistry } from "../sessions/types.js"
 
 /**

@@ -13,9 +13,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { runSessionRetentionPass, type SessionRetentionRegistry } from "../automation/session-retention.js"
-import { createSessionsRegistry } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
-import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions/sessions.js"
 
 const DAY = 86_400_000
 const NOW = Date.parse("2026-10-11T12:00:00.000Z")
@@ -277,7 +277,7 @@ describe("SessionsRegistry retention wiring", () => {
 
 describe("backfillSessionIndexesAsync", () => {
   it("matches the sync backfill: creates missing sidecars, skips valid ones", async () => {
-    const { backfillSessionIndexesAsync, readSessionIndex } = await import("../session-index.js")
+    const { backfillSessionIndexesAsync, readSessionIndex } = await import("../sessions/index-store.js")
     writeSessionDir("sess_has_index", 1, { origin: "review" })
     const bare = join(base, "sess_no_index")
     mkdirSync(bare)

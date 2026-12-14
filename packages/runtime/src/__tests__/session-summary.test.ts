@@ -4,9 +4,9 @@
  */
 import { describe, it, expect } from "vitest"
 
-import * as sessions from "../sessions.js"
-import type { SessionDescriptor } from "../sessions.js"
-import { isShellOnlyRow, stampHarness, toSessionSummary } from "../session-summary.js"
+import * as sessions from "../sessions/sessions.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
+import { isShellOnlyRow, stampHarness, toSessionSummary } from "../sessions/summary.js"
 
 function desc(fields: Record<string, unknown>): SessionDescriptor {
   return fields as unknown as SessionDescriptor

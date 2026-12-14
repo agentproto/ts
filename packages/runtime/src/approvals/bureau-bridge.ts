@@ -32,7 +32,7 @@
  * Nothing here can decide an approval. Only the engine's human channels can.
  */
 
-import type { SessionEventBus } from "../session-event-bus.js"
+import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { SubsessionTarget } from "../subsession-minter.js"
 import type { ApprovalsEngine } from "./engine.js"
 import type { ApprovalRecord, RelayOutboxEntry } from "./types.js"

@@ -24,13 +24,13 @@ import {
 import { ComputerApiError, ComputerSandboxError } from "@agentproto/sandbox-computer"
 
 import { createGateway, type GatewayHandle } from "../index.js"
-import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
+import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
   type AgentStreamEvent,
   type SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import { createAutoSandboxProviderHandle } from "../sandbox/providers/auto.js"

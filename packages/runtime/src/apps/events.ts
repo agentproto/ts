@@ -10,7 +10,7 @@
  */
 
 import type { AppEventDecl } from "@agentproto/app"
-import type { AppEvent } from "../session-event-bus.js"
+import type { AppEvent } from "../sessions/event-bus.js"
 
 /** Method an imported server uses to emit an app event (AIP-76 envelope). */
 export const APP_EVENT_NOTIFICATION_METHOD = "notifications/events/event"

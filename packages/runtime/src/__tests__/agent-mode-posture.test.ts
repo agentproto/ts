@@ -23,9 +23,9 @@ import {
   type AgentSessionLike,
   type AgentSessionResumer,
   type AgentStreamEvent,
-} from "../sessions.js"
-import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
-import { restartAgentSession, tryRestartInPlace } from "../session-restart-core.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
+import { restartAgentSession, tryRestartInPlace } from "../lifecycle/restart-core.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { Posture } from "../config/session-config.js"
 

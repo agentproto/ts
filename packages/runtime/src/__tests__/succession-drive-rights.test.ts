@@ -6,11 +6,11 @@
  */
 
 import { describe, it, expect } from "vitest"
-import { checkSessionOwnerGate, checkOperatorLabelStamp } from "../session-owner.js"
+import { checkSessionOwnerGate, checkOperatorLabelStamp } from "../sessions/owner.js"
 import { checkSuccessorDeclaration } from "../orchestration/lineage-handover.js"
 import { retireSession } from "../automation/session-retirement.js"
-import { healRestartParent } from "../session-restart-core.js"
-import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
+import { healRestartParent } from "../lifecycle/restart-core.js"
+import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions/sessions.js"
 
 function fake(): AgentSessionLike {
   return { sessionId: "s", async *send() {}, async cancel() {}, async close() {} }
@@ -159,7 +159,7 @@ describe("exclusive operatorLabel", () => {
   })
 
   it("the structured handoff prompt warns against re-running one-shot side effects", async () => {
-    const { renderCheckpointPrompt } = await import("../context-checkpoint.js")
+    const { renderCheckpointPrompt } = await import("../lifecycle/context-checkpoint.js")
     const text = renderCheckpointPrompt({
       checkpointId: "c",
       sourceSessionId: "s",

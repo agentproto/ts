@@ -11,10 +11,10 @@ import type { AddressInfo } from "node:net"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createRuntimeEvents } from "../events.js"
-import { resolveContextContinuityPolicy } from "../context-continuity.js"
+import { resolveContextContinuityPolicy } from "../lifecycle/context-continuity.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 

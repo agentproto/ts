@@ -8,8 +8,8 @@
  */
 
 import { describe, expect, it } from "vitest"
-import { restartAgentSession } from "../session-restart-core.js"
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
+import { restartAgentSession } from "../lifecycle/restart-core.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
 let counter = 0

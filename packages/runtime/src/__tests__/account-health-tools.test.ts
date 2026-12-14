@@ -17,7 +17,7 @@ import { registerAccountHealthTools, summarizeAccountHealth } from "../accounts/
 import { registerAccountSlotTools } from "../accounts/slot-tools.js"
 import { registerDaemonHealthTools } from "../daemon-health-tools.js"
 import type { AccountSlotPreferPlan, AccountSlots } from "../accounts/slots.js"
-import type { SessionDescriptor } from "../sessions.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
 
 const T0 = Date.parse("2026-11-15T10:00:00Z")
 const H = 3_600_000

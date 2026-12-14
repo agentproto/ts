@@ -17,8 +17,8 @@ import { defineWorkflow } from "@agentproto/workflow"
 import { loadWorkflowHandle } from "@agentproto/workflow-loader"
 import { registerAppTools, resolveAgentRefsForWorkflow } from "../apps/tools.js"
 import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
-import { createSessionsRegistry } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 function routableAgent(id: string, workflowIds: string[]) {
   return {

@@ -8,7 +8,7 @@
  * change.
  */
 import type { SessionDescriptor } from "../sessions/contract.js"
-import type { SpawnAgentSessionInput } from "../session-spawn.js"
+import type { SpawnAgentSessionInput } from "../spawn/session-spawn.js"
 
 export const SPAWN_REQUEST_META_KEY = "spawnRequest"
 

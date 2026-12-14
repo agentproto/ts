@@ -22,10 +22,10 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerSessionTools } from "../session-tools.js"
 import { claudeCodeProjectDir } from "../conversations/conversation-store.js"
-import { createSessionsRegistry } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
-import { resolveContextContinuityPolicy } from "../context-continuity.js"
-import { spawningCallerContext, type SpawningCallerContext } from "../spawning-caller-context.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import { resolveContextContinuityPolicy } from "../lifecycle/context-continuity.js"
+import { spawningCallerContext, type SpawningCallerContext } from "../spawn/caller-context.js"
 import type {
   AgentSessionLike,
   AgentSessionResumer,
@@ -33,7 +33,7 @@ import type {
   PtyFactory,
   PtyProcess,
   SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { AdapterAuthDescriptor, DeclaredAdapterOption, SpawnDefaultsConfig } from "../config/spawn-defaults.js"
 

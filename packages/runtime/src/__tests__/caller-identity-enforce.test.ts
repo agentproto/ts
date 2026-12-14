@@ -23,8 +23,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionsRegistry } from "../sessions.js"
-import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionsRegistry } from "../sessions/sessions.js"
+import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
 import {
   recordSpawnProof,
@@ -40,7 +40,7 @@ import {
   attachSessionCredentialStore,
   clearSessionCredentials,
   mintSessionToken,
-} from "../session-credentials.js"
+} from "../sessions/credentials.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import type { AcpMcpServer } from "@agentproto/acp"

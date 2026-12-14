@@ -14,9 +14,9 @@ import { describe, it, expect, afterEach } from "vitest"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import { SandboxBoxExpiredError } from "../sandbox/agent-session-proxy.js"
-import type { AgentSessionLike } from "../sessions.js"
+import type { AgentSessionLike } from "../sessions/sessions.js"
 
 /** A live parked session whose transport-death hook the test controls. */
 function disconnectableSession(): { session: AgentSessionLike; fireDisconnect: (err: Error) => void } {

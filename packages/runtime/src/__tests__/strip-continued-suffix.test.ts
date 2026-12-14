@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { stripContinuedSuffix } from "../session-continue-fresh.js"
+import { stripContinuedSuffix } from "../lifecycle/continue-fresh.js"
 
 describe("stripContinuedSuffix", () => {
   it("strips the plain legacy tail", () => {

@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect } from "vitest"
-import { launchedByOf, launchedByText } from "../launched-by.js"
+import { launchedByOf, launchedByText } from "../sessions/launched-by.js"
 
 describe("launchedByOf", () => {
   const all = {

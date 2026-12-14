@@ -9,14 +9,14 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { z } from "zod"
 import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createEventRing } from "../event-ring.js"
 import { createApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { registerApprovalTools } from "../approvals/tools.js"
 import {
   createSessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import {
   MODERN_PROTOCOL_VERSION,
   createHumanGate,

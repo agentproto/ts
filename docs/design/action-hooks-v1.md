@@ -220,11 +220,11 @@ of scope for this contract.
 | `packages/agent/src/load-agent.ts` | Loads and validates AGENT.md | Unchanged; the runtime scanner calls `loadAgent` and reads `handle.on` |
 | `packages/routine/src/schema.ts` | AIP-41 schedule and target validation | Event-routine config layer |
 | `packages/runtime/src/automation/routine-registrar.ts` | Registers cron jobs; event routines resolve to reaction bindings; `target.action` is skipped for a cron routine and refused for an event routine until a handler is registered | Event routines now fire through the reaction runner; event `action` arms are listed under `reactions.refused`. The daemon registry contains the builtin `session:clerk-pass` and `session:archive` handlers; every other action id is refused until registered. The runner exposes a health read model through `GET /reactions`. |
-| `packages/runtime/src/session-event-bus.ts` | In-memory `SessionEventType` pub/sub | Transport for lifecycle and reaction paths; not portable config names |
+| `packages/runtime/src/sessions/event-bus.ts` | In-memory `SessionEventType` pub/sub | Transport for lifecycle and reaction paths; not portable config names |
 | `packages/runtime/src/hooks-config.ts` | Existing semantic ACP permission hook engine | Separate surface; not renamed or merged |
 | `packages/runtime/src/capabilities-inventory.ts` | Existing MCP/skill inventory | Future host-level hook capability advertisement would extend existing capabilities surfaces |
 | `packages/sentinel/src/sentinel-webhook-outbox.ts` | Existing durable outbox precedent | Future reaction receipts must generalize or reuse this pattern, not introduce a parallel durability system |
-| `packages/runtime/src/session-capabilities.ts` | Frozen session capability response | Future optional additive hook block; unchanged in PR 1 |
+| `packages/runtime/src/sessions/capabilities.ts` | Frozen session capability response | Future optional additive hook block; unchanged in PR 1 |
 
 ## Out of scope for PR 1
 

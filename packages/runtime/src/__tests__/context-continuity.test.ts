@@ -11,7 +11,7 @@ import {
   resolveContextContinuityPolicy,
   validateContextContinuityPolicy,
   type ContextContinuityPolicy,
-} from "../context-continuity.js"
+} from "../lifecycle/context-continuity.js"
 
 describe("validateContextContinuityPolicy", () => {
   it("accepts the built-in defaults", () => {

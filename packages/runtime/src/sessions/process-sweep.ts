@@ -45,7 +45,7 @@ import { readFileSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { descendantsOf } from "@agentproto/harness"
 import { parsePsTable, psArgs, type ProcRow } from "../host/process-stats.js"
-import { SESSION_ID_ENV } from "../session-env.js"
+import { SESSION_ID_ENV } from "./env.js"
 
 /** One session to sweep. */
 export interface SessionSweepTarget {

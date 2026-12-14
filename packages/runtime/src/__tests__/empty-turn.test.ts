@@ -15,9 +15,9 @@ import { describe, it, expect } from "vitest"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
-} from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
-import type { SessionTurnEndEvent } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import type { SessionTurnEndEvent } from "../sessions/event-bus.js"
 
 /** Yields a turn-end with no text and no tool call — the empty case. */
 function silentAgentSession(): AgentSessionLike {

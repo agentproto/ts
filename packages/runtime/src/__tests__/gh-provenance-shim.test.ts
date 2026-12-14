@@ -19,7 +19,7 @@ import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 
 import { MARKER } from "../git/provenance.js"
-import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "../sessions.js"
+import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "../sessions/sessions.js"
 import {
   assembleShimPath,
   buildGhShimEnv,

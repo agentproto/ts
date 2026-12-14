@@ -10,8 +10,8 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createSessionsRegistry, hasVisiblePaint } from "../sessions.js"
-import type { PtyFactory, SessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry, hasVisiblePaint } from "../sessions/sessions.js"
+import type { PtyFactory, SessionsRegistry } from "../sessions/sessions.js"
 import { createSessionMessage } from "../messaging/session-message.js"
 import type { MessageUrgency } from "../messaging/session-message.js"
 

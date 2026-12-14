@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { decide } from "../permissions/permissions.js"
 import { registerPermissionsTools } from "../permissions/permissions-tools.js"
 import { resetProfileObservations } from "../accounts/profile-gate.js"
-import type { SessionsRegistry } from "../sessions.js"
+import type { SessionsRegistry } from "../sessions/sessions.js"
 
 type Handler = (input: Record<string, unknown>) => Promise<{
   content: Array<{ type: string; text: string }>

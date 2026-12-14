@@ -8,12 +8,12 @@ import {
   isResumable,
   type AgentSessionLike,
   type SessionDescriptor,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import {
   runCrashDetectPass,
   type CrashReaperRegistry,
 } from "../automation/crash-reaper.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 /**
  * Crash-detect sweep (crash-detect PR-1).

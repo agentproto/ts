@@ -8,7 +8,7 @@
  * off the descriptor.
  */
 import { describe, expect, it } from "vitest"
-import type { SessionsRegistry } from "../sessions.js"
+import type { SessionsRegistry } from "../sessions/sessions.js"
 import type { UsageRollup, UsageSnapshotRecord } from "../accounts/usage-rollup.js"
 import { collectSessionSnapshots, enrichWithRemainingQuota } from "../accounts/usage-rollup-service.js"
 import type {

@@ -11,7 +11,7 @@ import {
   probeNativeTranscript,
   tokenizeCommand,
   type FsProbeCandidate,
-} from "../resume-strategies.js"
+} from "../lifecycle/resume-strategies.js"
 
 /**
  * The resume-strategy table is consumed by two surfaces (daemon

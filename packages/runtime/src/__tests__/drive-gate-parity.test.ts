@@ -13,8 +13,8 @@ import { describe, expect, it } from "vitest"
 import type { Grant } from "@agentproto/policy"
 
 import { checkDrive, DRIVE_TOOL_ACTIONS } from "../permissions/drive-gate.js"
-import { checkSessionOwnerGate } from "../session-owner.js"
-import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
+import { checkSessionOwnerGate } from "../sessions/owner.js"
+import type { SessionsRegistry, SessionDescriptor } from "../sessions/sessions.js"
 
 type Row = [key: string, ok: boolean, message: string | null]
 

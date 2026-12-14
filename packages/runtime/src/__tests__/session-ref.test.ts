@@ -5,9 +5,9 @@ import {
   sessionRefSchema,
   mintSlug,
   type SessionRef,
-} from "../session-ref.js"
-import type { SessionsRegistry } from "../sessions.js"
-import { createSessionsRegistry } from "../sessions.js"
+} from "../sessions/ref.js"
+import type { SessionsRegistry } from "../sessions/sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 
 type Row = { id: string; name?: string; slug?: string }
 

@@ -30,13 +30,13 @@ import {
   SessionNotAliveError,
   DEFAULT_EXTERNAL_SESSION_LIVENESS_MS,
   type SessionsRegistry,
-} from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createSessionMessage } from "../messaging/session-message.js"
 import { createWorkflowRunner } from "../orchestration/workflow-runner.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
-import { isNoiseSession } from "../session-list-filters.js"
+import { isNoiseSession } from "../sessions/list-filters.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 

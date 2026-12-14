@@ -5,7 +5,7 @@
 
 import { describe, expect, it, vi } from "vitest"
 
-import type { SessionCompletedEvent, SessionEvent } from "../session-event-bus.js"
+import type { SessionCompletedEvent, SessionEvent } from "../sessions/event-bus.js"
 import type { BrainManager, IngestResult } from "@agentproto/workspace-brain"
 import {
   BRAIN_INGEST_ACTION_ID,

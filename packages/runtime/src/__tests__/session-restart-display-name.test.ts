@@ -6,11 +6,11 @@
  */
 import { describe, it, expect } from "vitest"
 
-import { restartAgentSession } from "../session-restart-core.js"
-import { createSessionsRegistry } from "../sessions.js"
-import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
+import { restartAgentSession } from "../lifecycle/restart-core.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import type { AgentSessionLike, AgentStreamEvent } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
-import { sessionDisplayName } from "../session-title.js"
+import { sessionDisplayName } from "../sessions/title.js"
 
 let n = 0
 const fake = (): AgentSessionLike => ({

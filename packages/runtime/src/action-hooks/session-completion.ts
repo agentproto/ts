@@ -23,8 +23,8 @@ import type {
   PolicyPassedEvent,
   SessionExitedEvent,
   SessionOutcomeRecordedEvent,
-} from "../session-event-bus.js"
-import { isOutcomeCompleted } from "../session-outcome.js"
+} from "../sessions/event-bus.js"
+import { isOutcomeCompleted } from "../lifecycle/outcome.js"
 
 const TERMINAL_STATUSES = new Set(["exited", "killed", "error"])
 const MAX_EMITTED = 5_000

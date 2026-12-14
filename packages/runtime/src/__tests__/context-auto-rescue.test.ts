@@ -9,9 +9,9 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionsRegistry } from "../sessions.js"
-import { createSessionEventBus, type SessionContextRescueEvent } from "../session-event-bus.js"
-import { CONTEXT_CONTINUITY_DEFAULTS } from "../context-continuity.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionContextRescueEvent } from "../sessions/event-bus.js"
+import { CONTEXT_CONTINUITY_DEFAULTS } from "../lifecycle/context-continuity.js"
 
 interface Gated extends AgentSessionLike {
   prompts: string[]

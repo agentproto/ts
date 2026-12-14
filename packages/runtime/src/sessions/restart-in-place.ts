@@ -6,7 +6,7 @@
 import { canResume, isProviderBoxSession, isResumable, type SessionDescriptor, type SessionsRegistry } from "./contract.js"
 import { isRetired } from "../automation/session-retirement.js"
 import { isLiveSession } from "../orchestration/lineage-handover.js"
-import type { RestartOverrides } from "../session-restart-core.js"
+import type { RestartOverrides } from "../lifecycle/restart-core.js"
 
 const restarting = new WeakMap<SessionsRegistry, Set<string>>()
 

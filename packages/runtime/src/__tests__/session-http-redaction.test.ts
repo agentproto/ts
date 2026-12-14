@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { startHttpServer } from "../http/http-server.js"
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"

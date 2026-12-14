@@ -33,7 +33,7 @@
  * `list()` never awaits and the runtime never touches a forge.
  */
 
-import type { SessionEvent, SessionEventBus } from "../session-event-bus.js"
+import type { SessionEvent, SessionEventBus } from "../sessions/event-bus.js"
 import {
   filterActivities,
   isTerminalActivityState,

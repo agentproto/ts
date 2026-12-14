@@ -1,10 +1,10 @@
 import { z } from "zod"
 import type { SessionDescriptor } from "../sessions/types.js"
 import { collectSubtree } from "../agent-tools.js"
-import { buildSessionCapabilities } from "../session-capabilities.js"
+import { buildSessionCapabilities } from "../sessions/capabilities.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { buildTranscriptChain, clampExcerptChars, clampMaxResults, clampTotalChars, readTranscriptFile, searchTranscriptFile, type TranscriptExcerpt, type TranscriptHit } from "../transcripts/transcript-search.js"
-import { sessionRefSchema } from "../session-ref.js"
+import { sessionRefSchema } from "../sessions/ref.js"
 import type { SessionToolsContext } from "./context.js"
 import { compactSessionCommandItem, resolveSessionDesc, sessionCommandItem, sessionRefQuery, type SessionCommandItem, type SessionRefInput } from "./helpers.js"
 

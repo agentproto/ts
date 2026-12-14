@@ -36,7 +36,7 @@ import {
   CONTEXT_CONTINUITY_DEFAULTS,
   computeContextContinuityStatus,
   resolveContextContinuityPolicy,
-} from "../context-continuity.js"
+} from "../lifecycle/context-continuity.js"
 
 describe("clampAutoCompactTokens", () => {
   it("defaults to 150k when unset", () => {

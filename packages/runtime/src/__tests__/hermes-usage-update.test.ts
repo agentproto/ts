@@ -18,7 +18,7 @@ import { mkdtempSync, rmSync, readFileSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 
 /** A hermes-shaped agent session: it streams NO usage over the wire (hermes'

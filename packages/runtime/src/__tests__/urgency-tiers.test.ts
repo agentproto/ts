@@ -16,8 +16,8 @@ import {
   type AgentSessionLike,
   type AgentStreamEvent,
   type SessionsRegistry,
-} from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createSessionMessage, MESSAGE_PREAMBLE, type MessageUrgency } from "../messaging/session-message.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 

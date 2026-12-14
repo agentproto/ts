@@ -17,7 +17,7 @@ import {
   sessionIndexPath,
   writeSessionIndex,
   type SessionIndexEntry,
-} from "../session-index.js"
+} from "../sessions/index-store.js"
 
 /**
  * Hermetic coverage for the per-session index sidecar: atomic read/write,

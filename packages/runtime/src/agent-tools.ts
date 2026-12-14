@@ -38,12 +38,12 @@ import type {
   AdapterListEntry,
   AdapterModelRow,
 } from "./http/http-adapter-types.js"
-import { agentStartInputShape, mcpBool } from "./agent-start-schema.js"
+import { agentStartInputShape, mcpBool } from "./spawn/agent-start-schema.js"
 import { ROLE_ALIAS_DEPRECATION } from "./agent-ref.js"
 import { adapterDeprecation, conflictingHarnessAlias, patchListResult, resolveHarnessAlias } from "./harness-alias.js"
 import { CLOUD_ADAPTER_PLACEHOLDER } from "@agentproto/cloud-agent"
-import { stopOutcomeSchema } from "./outcome-detail-schema.js"
-import { parseStopOutcome } from "./session-outcome.js"
+import { stopOutcomeSchema } from "./lifecycle/outcome-detail-schema.js"
+import { parseStopOutcome } from "./lifecycle/outcome.js"
 import { statsDetailOf, statsParamSchema, withSessionStats } from "./host/process-stats.js"
 import {
   checkOperatorLabelStamp,
@@ -51,7 +51,7 @@ import {
   effectiveCallerSessionId,
   ownerGateError,
   promptCallerLabel,
-} from "./session-owner.js"
+} from "./sessions/owner.js"
 import { checkDrive } from "./permissions/drive-gate.js"
 import { isRetired } from "./automation/session-retirement.js"
 import {
@@ -63,7 +63,7 @@ import {
   resolveLiveParent,
   type LineageHandoverOutcome,
 } from "./orchestration/lineage-handover.js"
-import { promptInputSchema } from "./spawn-field-schemas.js"
+import { promptInputSchema } from "./spawn/field-schemas.js"
 import { opaqueSchema } from "./tools/tool-schema-opaque.js"
 import type { OrchestratorScope } from "./orchestration/orchestrator-gateway.js"
 import type { AllowlistEntry } from "./command-allowlist.js"
@@ -72,7 +72,7 @@ import {
   spawnAgentSession,
   cleanAgentLines,
   type SpawnAgentSessionDeps,
-} from "./session-spawn.js"
+} from "./spawn/session-spawn.js"
 import type { CompletionPolicySupervisor } from "./orchestration/supervisor.js"
 import { parsePostureInput } from "./canonical-posture.js"
 import { listUserPresets } from "./user-presets.js"
@@ -114,8 +114,8 @@ import { decide } from "./permissions/permissions.js"
 import { createWorkspaceOfCwd } from "./workspace-binding.js"
 import { postParentRelayMessage, relayTokenForSession } from "./orchestration/parent-relay.js"
 import { SESSION_CHAT_APP_ID } from "@agentproto/apps"
-import { redactSessionMounts } from "./session-descriptor-public.js"
-import { currentTurnTaskReservation } from "./turn-task-context.js"
+import { redactSessionMounts } from "./sessions/descriptor-public.js"
+import { currentTurnTaskReservation } from "./lifecycle/turn-task-context.js"
 import { registerDesktopConversationAskTool } from "./conversations/desktop-conversations.js"
 
 /** Strip CSI/SGR ANSI escape sequences and bare carriage returns.
@@ -3102,7 +3102,7 @@ export function registerExportSessionTool(server: McpServer, ops: ExportSessionO
  */
 export function collectSubtree(
   rootId: string | undefined,
-  all: readonly import("./sessions.js").SessionDescriptor[],
+  all: readonly import("./sessions/sessions.js").SessionDescriptor[],
 ): Set<string> {
   const result = new Set<string>()
   if (!rootId) return result

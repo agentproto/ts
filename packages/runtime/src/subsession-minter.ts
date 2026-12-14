@@ -15,7 +15,7 @@
  * no `Authorization` value, is ever part of an error message or a log line.
  */
 
-import type { SessionEventBus } from "./session-event-bus.js"
+import type { SessionEventBus } from "./sessions/event-bus.js"
 import { isRetired } from "./automation/session-retirement.js"
 import type { SessionDescriptor } from "./sessions/types.js"
 

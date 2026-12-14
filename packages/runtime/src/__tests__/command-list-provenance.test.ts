@@ -15,7 +15,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerSessionTools } from "../session-tools.js"
-import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 
 async function buildHarness(
   registry: SessionsRegistry,

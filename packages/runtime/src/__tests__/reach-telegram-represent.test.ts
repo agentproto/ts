@@ -14,7 +14,7 @@ import { join } from "node:path"
 import { createApprovalTelegramBridge, type ApprovalTelegramBridge } from "@agentproto/reach-telegram"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL } from "../approvals/registry.js"
-import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
 
 const CHAT = "4242"
 const OWNER = "1001"

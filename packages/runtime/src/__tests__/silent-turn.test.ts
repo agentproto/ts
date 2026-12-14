@@ -23,8 +23,8 @@ import {
   createSessionsRegistry,
   type AgentSessionLike,
   type SessionsRegistry,
-} from "../sessions.js"
-import { createSessionEventBus, type SessionTurnEndEvent } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionTurnEndEvent } from "../sessions/event-bus.js"
 import { createSessionMessage, type MessageKind } from "../messaging/session-message.js"
 
 interface Scenario {

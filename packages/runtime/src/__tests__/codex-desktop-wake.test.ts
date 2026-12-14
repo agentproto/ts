@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { validateConfig, validateConfigKeyType, validateConfigKeyValue } from "../config/config-schema.js"
 import { createSessionMessage } from "../messaging/session-message.js"
-import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 
 const a = "00000000-0000-4000-8000-000000000001"
 const b = "00000000-0000-4000-8000-000000000002"

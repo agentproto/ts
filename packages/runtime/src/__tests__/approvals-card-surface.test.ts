@@ -26,7 +26,7 @@ import { createMcpServer, registerUiResource } from "@agentproto/mcp-server"
 
 import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import { registerApprovalTools } from "../approvals/tools.js"

@@ -36,8 +36,8 @@ import {
   createOrchestratorMcpServerFactory,
   createScopeTokenRegistry,
 } from "../orchestration/orchestrator-gateway.js"
-import { createSessionsRegistry } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createEventRing } from "../event-ring.js"
 
 const TASK_TOOLS = ["task_claim", "task_create", "task_list", "task_update"]

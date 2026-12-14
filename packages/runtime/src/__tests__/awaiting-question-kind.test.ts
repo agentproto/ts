@@ -13,14 +13,14 @@ import { join } from "node:path"
 import {
   CONTEXT_CONTINUITY_DEFAULTS,
   type ResolvedContextContinuityPolicy,
-} from "../context-continuity.js"
-import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
+} from "../lifecycle/context-continuity.js"
+import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
   type AgentStreamEvent,
   type SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 
 /** A fake harness that yields the same scripted events on every turn. */
 function harness(events: AgentStreamEvent[]): AgentSessionLike {

@@ -14,8 +14,8 @@ import {
   NO_OUTPUT_STALL_TURN_ERROR,
   type AgentSessionLike,
   type AgentStreamEvent,
-} from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 /** Wait until `predicate()` is true, or fail after a bounded number of
  *  macrotask turns — keeps the test off an arbitrary fixed sleep. */

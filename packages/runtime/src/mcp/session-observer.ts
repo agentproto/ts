@@ -17,7 +17,7 @@
  */
 
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js"
-import type { SessionEventBus } from "../session-event-bus.js"
+import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { SessionDescriptor } from "../sessions/types.js"
 
 /** Methods whose outcome tells us whether the harness loaded the mount. */

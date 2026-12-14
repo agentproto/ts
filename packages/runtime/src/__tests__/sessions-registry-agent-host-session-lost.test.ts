@@ -9,11 +9,11 @@
 
 import { describe, it, expect } from "vitest"
 import { AgentSessionLostError, isAgentTransportFailure } from "@agentproto/workflow-runtime"
-import { createSessionEventBus } from "../session-event-bus.js"
-import { SessionsRegistryAgentHost } from "../sessions-registry-agent-host.js"
-import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import { SessionsRegistryAgentHost } from "../sessions/registry-agent-host.js"
+import type { SessionsRegistry, SessionDescriptor } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
-import type { SessionEndReason } from "../session-end-reason.js"
+import type { SessionEndReason } from "../lifecycle/end-reason.js"
 
 const SID = "sess_step"
 

@@ -23,9 +23,9 @@ vi.mock("../config/workspaces-config.js", async (importOriginal) => {
 })
 
 import { respawnMemoryProjection } from "../memory/digest.js"
-import { restartAgentSession } from "../session-restart-core.js"
-import { spawnAgentSession } from "../session-spawn.js"
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
+import { restartAgentSession } from "../lifecycle/restart-core.js"
+import { spawnAgentSession } from "../spawn/session-spawn.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import { COMPANY_ID, NOTES_ID, PERSO_ID, USER_ROOT_ID, buildCallerFixture, type CallerFixture } from "./caller-scope-fixture.js"
 

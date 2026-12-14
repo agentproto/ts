@@ -12,7 +12,7 @@ cross-harness catalog each one actually reaches.
 seam: when an adapter is about to run a tool, it can ask the daemon whether
 to proceed, carrying the tool name and its `rawInput` (command/args). The
 daemon evaluates a rule table against that request and decides
-`allow | hold | deny` (`packages/runtime/src/sessions.ts:2406-2442`, rules
+`allow | hold | deny` (`packages/runtime/src/sessions/sessions.ts:2406-2442`, rules
 from `.agentproto/hooks.json` via `decide()` —
 `packages/runtime/src/hooks-config.ts`). This is **soft**: it only fires for
 adapters that raise the request, and only when the adapter's posture

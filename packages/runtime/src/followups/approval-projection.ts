@@ -23,7 +23,7 @@
 
 import type { ApprovalsEngine } from "../approvals/engine.js"
 import type { ApprovalRecord } from "../approvals/types.js"
-import type { SessionEventBus } from "../session-event-bus.js"
+import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { FollowupLedger } from "./ledger.js"
 import type { FollowUp } from "./types.js"
 import { normalizeAgentId } from "./ledger.js"

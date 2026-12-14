@@ -21,8 +21,8 @@ import {
   type OrchestratorScope,
 } from "../orchestration/orchestrator-gateway.js"
 import { collectSubtree } from "../agent-tools.js"
-import { migrateSandboxSession, type SessionMigrateDeps } from "../session-migrate.js"
-import { resetContinueFreshMemoForTests } from "../session-continue-fresh.js"
+import { migrateSandboxSession, type SessionMigrateDeps } from "../lifecycle/migrate.js"
+import { resetContinueFreshMemoForTests } from "../lifecycle/continue-fresh.js"
 import type { SandboxDeliveryRecord } from "../sandbox/delivery.js"
 import {
   createSessionsRegistry,
@@ -30,16 +30,16 @@ import {
   type AgentStreamEvent,
   type SessionDescriptor,
   type SessionsRegistry,
-} from "../sessions.js"
-import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
 import type { WorkspacesConfig } from "../config/workspaces-config.js"
 
-vi.mock("../session-spawn.js", async importOriginal => {
-  const mod = await importOriginal<typeof import("../session-spawn.js")>()
+vi.mock("../spawn/session-spawn.js", async importOriginal => {
+  const mod = await importOriginal<typeof import("../spawn/session-spawn.js")>()
   return { ...mod, spawnAgentSession: vi.fn() }
 })
 
-import { spawnAgentSession } from "../session-spawn.js"
+import { spawnAgentSession } from "../spawn/session-spawn.js"
 
 let counter = 0
 function fakeAgentSession(): AgentSessionLike {

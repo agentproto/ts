@@ -14,9 +14,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerAgentTools } from "../agent-tools.js"
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
-import { spawningCallerContext, type SpawningCallerContext } from "../spawning-caller-context.js"
+import { spawningCallerContext, type SpawningCallerContext } from "../spawn/caller-context.js"
 
 const fakeSession = (): AgentSessionLike => ({
   sessionId: "adapter_spawning_caller_test",

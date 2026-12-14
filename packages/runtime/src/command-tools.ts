@@ -84,7 +84,7 @@ import {
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV, mintSessionId, type SessionsRegistry } from "./sessions/contract.js"
-import { archivedInclusiveRegistry, sessionRefSchema, resolveSessionRef } from "./session-ref.js"
+import { archivedInclusiveRegistry, sessionRefSchema, resolveSessionRef } from "./sessions/ref.js"
 import { stampPrProvenance } from "./git/provenance-stamp.js"
 import { checkPrOpenScope, openPrForSession, resolvePrOpenWorkspace } from "./git/open.js"
 import type { GhRunner } from "./git/provenance-stamp.js"

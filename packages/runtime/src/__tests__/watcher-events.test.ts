@@ -11,9 +11,9 @@
 import { describe, it, expect, vi } from "vitest"
 
 import { monitorSessionWait } from "../orchestration/orchestration-tools.js"
-import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
+import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
 import { createEventRing } from "../event-ring.js"
-import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
+import type { SessionsRegistry, SessionDescriptor } from "../sessions/sessions.js"
 
 /**
  * A registry whose ONLY live behaviour is the watchers counter — the wait's

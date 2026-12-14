@@ -13,7 +13,7 @@
  * a single allow-flavored option is used directly, multiple are quick-picked
  * (see permissions.logic.ts's selectApprovalOption). Deny is passed through
  * without an optionId — the daemon maps decision → a reject-flavored option
- * itself (packages/runtime/src/sessions.ts PermissionRespondInput).
+ * itself (packages/runtime/src/sessions/sessions.ts PermissionRespondInput).
  */
 
 import * as vscode from "vscode"

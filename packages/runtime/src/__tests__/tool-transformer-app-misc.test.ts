@@ -20,7 +20,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { APP_LIST_RUNS_KEPT, registerAppTools } from "../apps/tools.js"
 import { createAppRegistry } from "../apps/registry.js"
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import { registerTaskTools } from "../orchestration/task-tools.js"
 import type { TaskCaller, TaskLedger, TaskRecord } from "../orchestration/task-ledger.js"
 import { registerTunnelTools } from "../tunnels/tools.js"

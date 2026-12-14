@@ -18,8 +18,8 @@ import type { ExportedSession, ExportedMessage } from "../transcripts/transcript
 /** Where a captured conversation id is recorded on the descriptor.
  *  Same union as resume-strategies.ts's ResumeMetadataKey — re-exported
  *  from there, NOT redefined, so the two can never drift. */
-export type { ResumeMetadataKey } from "../resume-strategies.js"
-import type { ResumeMetadataKey } from "../resume-strategies.js"
+export type { ResumeMetadataKey } from "../lifecycle/resume-strategies.js"
+import type { ResumeMetadataKey } from "../lifecycle/resume-strategies.js"
 
 /** One conversation found in a provider's native store, plus enough
  *  evidence for a caller (or a human) to pick between several. */

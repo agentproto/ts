@@ -59,9 +59,9 @@ vi.mock("../sandbox/agent-session-proxy.js", async importOriginal => {
 })
 
 import { registerAgentTools } from "../agent-tools.js"
-import { bootSandboxAgentSession } from "../session-spawn.js"
-import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
-import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
+import { bootSandboxAgentSession } from "../spawn/session-spawn.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
+import type { AgentSessionLike, AgentStreamEvent } from "../sessions/sessions.js"
 import {
   clearParentRelayGrants,
   deliverParentRelayMessage,

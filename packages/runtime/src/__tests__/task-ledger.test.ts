@@ -15,7 +15,7 @@ import {
   createSessionEventBus,
   type ApprovalDecidedEvent,
   type TaskChangedEvent,
-} from "../session-event-bus.js"
+} from "../sessions/event-bus.js"
 import {
   createSupervisorTaskGateRunner,
   createTaskLedger,

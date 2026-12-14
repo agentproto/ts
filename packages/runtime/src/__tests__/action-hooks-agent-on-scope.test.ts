@@ -11,8 +11,8 @@ import {
   type ResolvedEventBinding,
 } from "../action-hooks/index.js"
 import type { AgentOnScanResult } from "../action-hooks/agent-on-scanner.js"
-import type { SessionCompletedEvent } from "../session-event-bus.js"
-import type { SessionDescriptor } from "../sessions.js"
+import type { SessionCompletedEvent } from "../sessions/event-bus.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
 
 const EVENT = "agentproto:session-completed"
 

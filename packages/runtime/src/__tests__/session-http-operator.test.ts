@@ -10,7 +10,7 @@ import { AddressInfo } from "node:net"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { buildSpawnSessionHttpArgs, startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"

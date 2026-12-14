@@ -40,14 +40,14 @@
  */
 
 import { homedir } from "node:os"
-import type { SessionEventBus } from "../session-event-bus.js"
+import type { SessionEventBus } from "../sessions/event-bus.js"
 import { stampFooterOnPr, type GhRunner, type PrFooterState } from "./provenance-stamp.js"
 import { checkpointRefPrefixForSession } from "../sandbox/delivery.js"
 import { isFooterSkipped, resolveFooterSkipRepos } from "./provenance-skip.js"
 import type { FooterSession } from "./provenance.js"
 import { readToolCallRecords } from "../tools/tool-call-log.js"
 import type { ToolCallRecord } from "../tools/tool-call-record.js"
-import { readRecentTurnsSync } from "../session-evidence.js"
+import { readRecentTurnsSync } from "../sessions/evidence.js"
 import { parsePrUrl } from "../review/pr.js"
 import { OUTPUT_SCAN_ADAPTER } from "../sessions/contract.js"
 

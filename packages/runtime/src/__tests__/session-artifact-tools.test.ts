@@ -14,10 +14,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { registerSessionTools } from "../session-tools.js"
-import { createSessionsRegistry } from "../sessions.js"
-import type { PtyFactory, PtyProcess } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
-import type { SessionEvent } from "../session-event-bus.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import type { PtyFactory, PtyProcess } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import type { SessionEvent } from "../sessions/event-bus.js"
 
 const fakePtyFactory: PtyFactory = (): PtyProcess => ({
   pid: 7777,

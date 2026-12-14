@@ -17,7 +17,7 @@ import { mkdtemp, rm, writeFile, realpath } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { spawnSync } from "node:child_process"
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 import type { WorktreeAutoReclaimer } from "../git/isolation.js"
 
 function git(cwd: string, ...args: string[]): void {

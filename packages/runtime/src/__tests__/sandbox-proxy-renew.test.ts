@@ -13,7 +13,7 @@ import {
   DEFAULT_BOX_RENEW_LIFETIME_MS,
   createSandboxAgentSessionProxy,
 } from "../sandbox/agent-session-proxy.js"
-import type { AgentStreamEvent } from "../sessions.js"
+import type { AgentStreamEvent } from "../sessions/sessions.js"
 
 type FakeHost = Parameters<typeof createSandboxAgentSessionProxy>[0]["host"]
 

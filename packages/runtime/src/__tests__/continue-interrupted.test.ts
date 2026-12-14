@@ -8,20 +8,20 @@ import {
   type AgentSessionLike,
   type AgentSessionResumer,
   type SessionDescriptor,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import {
   continueInterruptedSessions,
   continueSkipReason,
   runContinueOnBootPass,
   DEFAULT_CONTINUE_PROMPT,
   MAX_AUTO_CONTINUE_ATTEMPTS,
-} from "../continue-interrupted.js"
-import { runEagerResumePass } from "../eager-resume.js"
+} from "../lifecycle/continue-interrupted.js"
+import { runEagerResumePass } from "../lifecycle/eager-resume.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 import { compactSessionItem, registerSessionTools } from "../session-tools.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createCompletionPolicySupervisor } from "../orchestration/supervisor.js"
 
 /**

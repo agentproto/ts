@@ -18,9 +18,9 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerAgentTools } from "../agent-tools.js"
 import { registerMessageTools } from "../messaging/message-tools.js"
-import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 import { renderSessionMessages, type SessionMessage } from "../messaging/session-message.js"
-import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions.js"
+import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions/sessions.js"
 import { agentprotoConfigSchema } from "../config/config-schema.js"
 
 function fakeAgentSession(): AgentSessionLike {

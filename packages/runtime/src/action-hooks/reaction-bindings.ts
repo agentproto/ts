@@ -14,7 +14,7 @@
  * every arm carries the reaction depth and caused event id of the chain.
  */
 
-import type { AppEvent, SessionEvent } from "../session-event-bus.js"
+import type { AppEvent, SessionEvent } from "../sessions/event-bus.js"
 import type {
   ReactionBinding,
   ReactionTarget,
@@ -25,7 +25,7 @@ import type { ResolvedEventBinding } from "./event-bindings.js"
 import { isActionKind } from "./occurrence-key.js"
 import { appEventName, matchEventFilter, parseAppEventName } from "./event-bindings.js"
 import { routineTargetToToolCall } from "../automation/routine-registrar.js"
-import { toAgentStartCall } from "../agent-start-schema.js"
+import { toAgentStartCall } from "../spawn/agent-start-schema.js"
 
 const LOG_PREFIX = "[reaction-bindings]"
 

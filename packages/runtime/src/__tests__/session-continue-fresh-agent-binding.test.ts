@@ -6,12 +6,12 @@ import { join } from "node:path"
 import {
   continueAgentSessionFresh,
   resetContinueFreshMemoForTests,
-} from "../session-continue-fresh.js"
+} from "../lifecycle/continue-fresh.js"
 import {
   spawnAgentSession,
   type SpawnAgentSessionDeps,
-} from "../session-spawn.js"
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionDescriptor, type SessionsRegistry } from "../sessions.js"
+} from "../spawn/session-spawn.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionDescriptor, type SessionsRegistry } from "../sessions/sessions.js"
 import { cdContractLine } from "../agents-md.js"
 import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
 
@@ -283,7 +283,7 @@ describe("continueAgentSessionFresh carries the source's agent binding", () => {
   })
 
   it("F: the picking function takes only the binding keys from the source meta", async () => {
-    const mod = (await import("../session-continue-fresh.js")) as unknown as {
+    const mod = (await import("../lifecycle/continue-fresh.js")) as unknown as {
       pickAgentBindingMeta?: (meta: Readonly<Record<string, string>> | undefined) => Record<string, string>
     }
     expect(typeof mod.pickAgentBindingMeta).toBe("function")

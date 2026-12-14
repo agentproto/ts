@@ -1,9 +1,9 @@
 import { z } from "zod"
-import { resolveSessionLabels, SessionLabelsInputError, sessionLabelsInputShape } from "../session-labels.js"
-import { operatorDigestStale } from "../session-operator.js"
+import { resolveSessionLabels, SessionLabelsInputError, sessionLabelsInputShape } from "../sessions/labels.js"
+import { operatorDigestStale } from "../sessions/operator.js"
 import { collectSubtree } from "../agent-tools.js"
-import { sessionRefSchema } from "../session-ref.js"
-import { publicSessionDescriptor } from "../session-descriptor-public.js"
+import { sessionRefSchema } from "../sessions/ref.js"
+import { publicSessionDescriptor } from "../sessions/descriptor-public.js"
 import type { SessionToolsContext } from "./context.js"
 import { mcpBool, resolveSessionDesc, sessionRefQuery } from "./helpers.js"
 

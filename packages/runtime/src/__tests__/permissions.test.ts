@@ -32,8 +32,8 @@ import {
   resolveRelation,
   type MessageTreeNode,
 } from "../messaging/session-message.js"
-import { checkSessionOwnerGate } from "../session-owner.js"
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
+import { checkSessionOwnerGate } from "../sessions/owner.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 
 // P ─┬─ A ── G
 //    └─ B

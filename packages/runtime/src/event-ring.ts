@@ -8,7 +8,7 @@
  * call with that value always starts just past the current tail.
  */
 
-import type { SessionEvent, SessionEventBus, SessionEventType } from "./session-event-bus.js"
+import type { SessionEvent, SessionEventBus, SessionEventType } from "./sessions/event-bus.js"
 
 const DEFAULT_CAP = 1_000
 

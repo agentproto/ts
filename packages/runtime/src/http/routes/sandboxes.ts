@@ -1,6 +1,6 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
 import { join } from "node:path"
-import { type SpawnAgentSessionDeps } from "../../session-spawn.js"
+import { type SpawnAgentSessionDeps } from "../../spawn/session-spawn.js"
 import { ADAPTER_FIELD_DEPRECATION } from "../../harness-alias.js"
 import { makeSandboxCredsStore, makeSandboxResolver } from "../../sandbox/adapters.js"
 import { readSandboxLedger, recordSandboxLiveness } from "../../sandbox/ledger.js"

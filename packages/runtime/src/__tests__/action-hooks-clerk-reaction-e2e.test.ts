@@ -12,12 +12,12 @@ import { tmpdir } from "node:os"
 import type { ClerkHookConfig, ClerkPassInput } from "@agentproto/clerk"
 import { createClerkTurnEndController } from "@agentproto/clerk"
 
-import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
+import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
   type SessionDescriptor,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import {
   createActionRegistry,
   createClerkReaction,

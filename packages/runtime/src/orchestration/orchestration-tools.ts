@@ -14,12 +14,12 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { isCompilableJsonSchema } from "@agentproto/workflow-runtime"
 import type { SessionsRegistry, SessionWatcherInfo } from "../sessions/types.js"
-import { sessionRefSchema } from "../session-ref.js"
+import { sessionRefSchema } from "../sessions/ref.js"
 import type {
   SessionEventBus,
   SessionEventType,
   SessionAwaitingQuestion,
-} from "../session-event-bus.js"
+} from "../sessions/event-bus.js"
 import type { EventRing } from "../event-ring.js"
 import type { WorkflowRunner } from "./workflow-runner.js"
 import { MAX_READ_ARTIFACT_BYTES } from "./workflow-runner.js"
@@ -61,12 +61,12 @@ import { randomBytes } from "node:crypto"
 import type { CronScheduler } from "../automation/cron-scheduler.js"
 import { isSelfSchedulingTool } from "../automation/cron-scheduler.js"
 import { cronCreatorOf } from "../automation/cron-creator.js"
-import { detachedAgentStartSchema } from "../agent-start-schema.js"
+import { detachedAgentStartSchema } from "../spawn/agent-start-schema.js"
 import type { RoutineRegistrar } from "../automation/routine-registrar.js"
 import type { ActivityProjector } from "./activities.js"
 import { registerTaskTools } from "./task-tools.js"
 import type { TaskLedger } from "./task-ledger.js"
-import { matchesSessionGrant } from "../session-owner.js"
+import { matchesSessionGrant } from "../sessions/owner.js"
 import { ADAPTER_FIELD_DEPRECATION, judgeGateAdapterWarnings } from "../harness-alias.js"
 import {
   activityCounts,

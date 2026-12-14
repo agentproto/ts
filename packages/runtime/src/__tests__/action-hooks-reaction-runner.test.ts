@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createSessionEventBus, type SessionCompletedEvent, type SessionEvent } from "../session-event-bus.js"
+import { createSessionEventBus, type SessionCompletedEvent, type SessionEvent } from "../sessions/event-bus.js"
 import {
   buildReactionReceiptKey,
   createReactionReceiptStore,

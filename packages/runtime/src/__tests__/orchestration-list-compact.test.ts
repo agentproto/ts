@@ -15,13 +15,13 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { registerOrchestrationTools } from "../orchestration/orchestration-tools.js"
-import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
 import type { CompletionPolicySupervisor, PolicyRunState } from "../orchestration/supervisor.js"
 import type { ActivityProjector } from "../orchestration/activities.js"
 import type { ActivityRecord } from "../orchestration/activity-projection.js"
 import { createEventRing } from "../event-ring.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 function parse(result: Awaited<ReturnType<Client["callTool"]>>): any {
   const content = "content" in result ? result.content : undefined

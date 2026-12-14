@@ -15,7 +15,7 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import { bucketSessionsFile, listBuckets } from "../workspace-buckets.js"
 
 /** HISTORY_CAP in sessions.ts. Duplicated deliberately: the constant is

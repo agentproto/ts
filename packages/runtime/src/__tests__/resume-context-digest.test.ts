@@ -11,7 +11,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import * as os from "node:os"
 import { join } from "node:path"
-import { buildResumeContextDigest } from "../resume-context-digest.js"
+import { buildResumeContextDigest } from "../lifecycle/resume-context-digest.js"
 
 vi.mock("node:os", async importOriginal => {
   const orig = await importOriginal<typeof import("node:os")>()

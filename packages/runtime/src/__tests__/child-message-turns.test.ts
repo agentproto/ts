@@ -24,9 +24,9 @@ import {
   type AgentSessionLike,
   type SessionDescriptor,
   type SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import { MESSAGE_PREAMBLE } from "../messaging/session-message.js"
-import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 
 /** `send()` blocks until `finishTurn()`; every message it was handed is

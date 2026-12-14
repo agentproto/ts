@@ -1,4 +1,4 @@
-import type { SessionDescriptor } from "../session-descriptor.js"
+import type { SessionDescriptor } from "./descriptor.js"
 
 /**
  * Reset the ephemeral in-flight fields a descriptor accumulates mid-turn

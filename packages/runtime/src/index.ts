@@ -70,8 +70,8 @@ import { resolveModelRole as resolveModelRoleEntry } from "./model-roles.js"
 import { registerDecisionTools } from "./review/decision-tools.js"
 import { createDaemonEscalationHost } from "./review/decision-escalation.js"
 import { registerDecisionWorkflowTools } from "./review/decision-workflow-tools.js"
-import { withContextPolicy } from "./context-continuity.js"
-export { layerContextSettings, type ContextSettings } from "./context-continuity.js"
+import { withContextPolicy } from "./lifecycle/context-continuity.js"
+export { layerContextSettings, type ContextSettings } from "./lifecycle/context-continuity.js"
 export { makeJevDecisionClassifier } from "./review/decision-tools.js"
 export {
   DEFAULT_MODEL_ROLES,
@@ -149,7 +149,7 @@ import {
   type CatalogModelsLister,
   type AdapterCapabilitiesLister,
 } from "./http/http-server.js"
-import { createSessionsRegistry } from "./sessions.js"
+import { createSessionsRegistry } from "./sessions/sessions.js"
 import { canResume, SANDBOX_GONE_DEFAULT_RESTART_POLICY, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, APP_AGENT_META_KEY, SessionRetiredError, type SessionsRegistry, type SessionDescriptor, type PtyFactory } from "./sessions/contract.js"
 import { resolveTerminalQueryOptions } from "./terminal-query-responder.js"
 import { isRetired, resolveSuccessor } from "./automation/session-retirement.js"
@@ -158,17 +158,17 @@ import {
   attachSessionCredentialStore,
   revokeSessionTokens,
   sessionCredentialsFile,
-} from "./session-credentials.js"
+} from "./sessions/credentials.js"
 import { createIdentityModeReader, resolveIdentityDefaults } from "./config/identity-defaults.js"
 import { identityObservationsFile } from "./identity-observations.js"
 import { preCompactCommandFor } from "./config/native-hooks-defaults.js"
 import { permissionAllowFor } from "./permissions/permission-grants.js"
-import { withSessionToken } from "./session-spawn.js"
+import { withSessionToken } from "./spawn/session-spawn.js"
 import {
   DEFAULT_KEEPALIVE_BOOT_RESUME_MAX_IDLE_MS,
   runEagerResumePass,
   type EagerResumeSummary,
-} from "./eager-resume.js"
+} from "./lifecycle/eager-resume.js"
 import {
   DEFAULT_REATTACH_TIMEOUT_MS,
   runSandboxReattachPass,
@@ -177,7 +177,7 @@ import {
 import {
   runContinueOnBootPass,
   type ContinueOnBootSummary,
-} from "./continue-interrupted.js"
+} from "./lifecycle/continue-interrupted.js"
 import {
   DEFAULT_SANDBOX_IDLE_REAP_AFTER_MS,
   runIdleReapPass,
@@ -199,11 +199,11 @@ import {
   type FallbackHandoffFn,
   type FallbackRestartFn,
   type MigrateSessionFn,
-} from "./turn-retry.js"
+} from "./lifecycle/turn-retry.js"
 import { createModelCooldowns } from "./model-cooldowns.js"
-import { createRotationTargetCheck } from "./turn-retry-eligibility.js"
-import { migrateSandboxSession } from "./session-migrate.js"
-import { createCheckpointSources } from "./checkpoint-extract.js"
+import { createRotationTargetCheck } from "./lifecycle/turn-retry-eligibility.js"
+import { migrateSandboxSession } from "./lifecycle/migrate.js"
+import { createCheckpointSources } from "./lifecycle/checkpoint-extract.js"
 import { sweepAppRuns } from "./apps/run-liveness.js"
 import { deliverToFeedWatchers, wireDeliverySupervision } from "./messaging/delivery-supervision-wiring.js"
 import { CONFIG_FILE_PATH, harnessCacheRetentionDays, loadConfig } from "./config/config.js"
@@ -224,14 +224,14 @@ import { registerServedSkills } from "./mcp-modern/skills.js"
 import { buildApprovalUrl } from "./mcp-modern/human-gate.js"
 import { registerExposedAppTools } from "./apps/exposed-tools.js"
 import { exposedToolGrantsFor, resolveExposedToolsMode } from "./tools/exposed-tools-policy.js"
-import { spawningCallerContext } from "./spawning-caller-context.js"
+import { spawningCallerContext } from "./spawn/caller-context.js"
 import type { AnonymousMessageApprovalDetail } from "./messaging/message-tools.js"
 import { resolveTaskDefaults } from "./config/task-defaults.js"
 import { appToolTimeoutResolver } from "./apps/tool-timeout.js"
 import { createAppEventRouter } from "./apps/events.js"
 import { defaultTranscriptBaseDir, sessionEventsPath, setDefaultSessionsBaseDir } from "./transcripts/transcript-writer.js"
-import { readLastAssistantTextSync } from "./session-outcome.js"
-import { backfillSessionIndexesAsync } from "./session-index.js"
+import { readLastAssistantTextSync } from "./lifecycle/outcome.js"
+import { backfillSessionIndexesAsync } from "./sessions/index-store.js"
 import {
   DEFAULT_SESSION_RETENTION_BOOT_DELAY_MS,
   DEFAULT_SESSION_RETENTION_INTERVAL_MS,
@@ -241,8 +241,8 @@ import {
   resolveResumeAuth,
   restartAgentSession,
   restartPreferInPlace,
-} from "./session-restart-core.js"
-import { continueAgentSessionFresh } from "./session-continue-fresh.js"
+} from "./lifecycle/restart-core.js"
+import { continueAgentSessionFresh } from "./lifecycle/continue-fresh.js"
 import { cloudMetaOf } from "@agentproto/cloud-agent"
 import { createTransmitterBindingStore } from "./messaging/transmitter-bindings.js"
 import { createInboundEndpointStore, isUnsignedLegacyEndpoint } from "./messaging/inbound-endpoints.js"
@@ -321,7 +321,7 @@ import { registerAppExternalTools } from "./apps/external.js"
 import { createAppRegistry } from "./apps/registry.js"
 import { appEventName, hostEventRegistrations } from "./action-hooks/event-bindings.js"
 import { makeInstalledAppUiApps, createUiHtmlCache } from "./apps/ui-apps.js"
-import { createSessionEventBus } from "./session-event-bus.js"
+import { createSessionEventBus } from "./sessions/event-bus.js"
 import {
   createActionRegistry,
   createAgentOnScanner,
@@ -350,8 +350,8 @@ import { getMcpCredentialDeps } from "./mcp/credential-deps.js"
 import { IMPORTED_MCPS_PATH, loadImportedMcps, saveImportedMcps, withImportsLock } from "./mcp/imports.js"
 import { resolveImportConnection } from "./mcp/import-resolve.js"
 import { sessionHoldsApproval } from "./approvals/session-hold.js"
-import { buildWaitingOnIndex, type WaitingOnSources } from "./session-waiting-on.js"
-import { cronScheduleSources, sentinelWatchSources } from "./session-waiting-on-sources.js"
+import { buildWaitingOnIndex, type WaitingOnSources } from "./sessions/waiting-on.js"
+import { cronScheduleSources, sentinelWatchSources } from "./sessions/waiting-on-sources.js"
 import { createSubsessionMinter, wireSubsessionLifecycle } from "./subsession-minter.js"
 import { createPermissionTelegramBridge, DEFAULT_BRIDGED_TOOLS } from "@agentproto/reach-telegram"
 import { createWorkflowRunner } from "./orchestration/workflow-runner.js"
@@ -527,7 +527,7 @@ export {
 } from "./public-origins.js"
 export type { PublicBase, PublicBaseSource } from "./public-origins.js"
 export { startHttpServer } from "./http/http-server.js"
-export { createSessionsRegistry } from "./sessions.js"
+export { createSessionsRegistry } from "./sessions/sessions.js"
 export {
   answerTerminalQuery,
   DEFAULT_TERMINAL_PROFILE,
@@ -775,7 +775,7 @@ export type {
   TaskUpdateInput,
   TaskWriteResult,
 } from "./orchestration/task-ledger.js"
-export type { TaskChangedEvent } from "./session-event-bus.js"
+export type { TaskChangedEvent } from "./sessions/event-bus.js"
 export {
   userPresetsPath,
   loadUserPresets,
@@ -792,7 +792,7 @@ export {
   defaultPresetFor,
   presetAxes,
   SessionPresetResolutionError,
-} from "./session-preset-resolver.js"
+} from "./sessions/preset-resolver.js"
 export type {
   SessionConfigAxis,
   SessionConfigLayer,
@@ -800,7 +800,7 @@ export type {
   SessionConfigResolution,
   HarnessPresetOverlay,
   ResolveSessionConfigInput,
-} from "./session-preset-resolver.js"
+} from "./sessions/preset-resolver.js"
 export { composeModelPolicies } from "./model-policy.js"
 export type { ModelPolicy, PolicyVerdict } from "./model-policy.js"
 export {
@@ -990,13 +990,13 @@ export {
   type SessionOutcomeArtifact,
   type SessionOutcomeCompact,
   type SessionOutcomeLink,
-} from "./session-outcome.js"
+} from "./lifecycle/outcome.js"
 export {
   SESSION_END_REASONS,
   isKnownSessionEndReason,
   isProviderLimitError,
   type SessionEndReason,
-} from "./session-end-reason.js"
+} from "./lifecycle/end-reason.js"
 export {
   SESSION_LIST_FILTER_KEYS,
   SessionListFilterError,
@@ -1012,7 +1012,7 @@ export {
   sessionListFilterShape,
   sortNewestActivityFirst,
   type SessionListFilterInput,
-} from "./session-list-filters.js"
+} from "./sessions/list-filters.js"
 export { createAppEventRouter, APP_EVENT_NOTIFICATION_METHOD } from "./apps/events.js"
 export { defaultTranscriptBaseDir, sessionEventsPath, sessionTranscriptDir, setDefaultSessionsBaseDir } from "./transcripts/transcript-writer.js"
 export {
@@ -1036,14 +1036,14 @@ export {
   type SessionRecap,
   type TranscriptPrompt,
   type TranscriptTail,
-} from "./session-index.js"
+} from "./sessions/index-store.js"
 export {
   COLD_TTL_MS,
   coldSessionDescriptor,
   coldSessionRows,
   resetColdSessionCache,
   sessionDescriptorFromIndexEntry,
-} from "./session-cold-list.js"
+} from "./sessions/cold-list.js"
 export type {
   AgentSessionLike,
   AgentStreamEvent,
@@ -1061,10 +1061,10 @@ export type {
   ToolPermissionRequest,
   ToolPermissionOutcome,
   PermissionRespondResult,
-} from "./sessions.js"
+} from "./sessions/sessions.js"
 // Value export (a class, used with `instanceof` at the HTTP/MCP boundary and by
 // PR-4's eager pass) — not a type-only export like the block above.
-export { ResumeDisabledError, SessionRetiredError } from "./sessions.js"
+export { ResumeDisabledError, SessionRetiredError } from "./sessions/sessions.js"
 // Typed restart failures: `code` + human `reason` + optional `action`, so the
 // HTTP/MCP/CLI/VS Code surfaces can show a sentence and a button instead of a
 // provider's raw string (session-restart-core.ts).
@@ -1079,21 +1079,21 @@ export {
   type SessionRestartErrorCode,
   type SessionRestartAction,
   type SessionRestartErrorPayload,
-} from "./session-restart-core.js"
+} from "./lifecycle/restart-core.js"
 export { isRetired, resolveSuccessor, isAutomatedPromptSource } from "./automation/session-retirement.js"
-export { launchedByOf, launchedByText, type LaunchedBy } from "./launched-by.js"
+export { launchedByOf, launchedByText, type LaunchedBy } from "./sessions/launched-by.js"
 // Session identity env var names injected into every spawned process
 // (assigned last, after caller-supplied env, so they cannot be forged).
-export { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "./sessions.js"
+export { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "./sessions/sessions.js"
 // Turn error stamped by the stall watchdog when a turn has produced no
 // output/usage since its prompt (a provider silently retrying).
-export { NO_OUTPUT_STALL_TURN_ERROR } from "./sessions.js"
+export { NO_OUTPUT_STALL_TURN_ERROR } from "./sessions/sessions.js"
 export type {
   EagerResumeOutcome,
   EagerResumeSkipReason,
   EagerResumeFailReason,
-} from "./sessions.js"
-export { runEagerResumePass, type EagerResumeSummary } from "./eager-resume.js"
+} from "./sessions/sessions.js"
+export { runEagerResumePass, type EagerResumeSummary } from "./lifecycle/eager-resume.js"
 export { runSandboxReattachPass, type SandboxReattachSummary } from "./sandbox/reattach.js"
 // Per-session process-tree resource stats (`session_stats`, `GET /sessions/stats`).
 export {
@@ -1155,7 +1155,7 @@ export {
   type ContinueInterruptedResult,
   type ContinueInterruptedSkipReason,
   type ContinueOnBootSummary,
-} from "./continue-interrupted.js"
+} from "./lifecycle/continue-interrupted.js"
 export {
   DEFAULT_REVIEW_SESSION_RETENTION_DAYS,
   DEFAULT_SESSION_RETENTION_BOOT_DELAY_MS,
@@ -1232,7 +1232,7 @@ export {
   composeSessionObservers,
   type SessionObserver,
   type SessionMessageSentRecord,
-} from "./session-observer.js"
+} from "./sessions/observer.js"
 export * from "./messaging/session-message.js"
 export {
   DEFAULT_ROOT_AGENT,
@@ -1303,7 +1303,7 @@ export {
   enrichRollupWithProviderQuota,
 } from "./accounts/usage-rollup-service.js"
 export { readUsageSnapshots } from "./accounts/usage-snapshot-log.js"
-export { buildSessionReport } from "./session-report.js"
+export { buildSessionReport } from "./sessions/report.js"
 export type {
   SessionReport,
   SessionReportInput,
@@ -1313,8 +1313,8 @@ export type {
   SessionReportTopEntry,
   SessionReportPrEntry,
   SessionReportActiveEntry,
-} from "./session-report.js"
-export { collectSessionReportInputs, buildSessionReportFromRegistry } from "./session-report-service.js"
+} from "./sessions/report.js"
+export { collectSessionReportInputs, buildSessionReportFromRegistry } from "./sessions/report-service.js"
 import { RemoteController } from "./remote-controller.js"
 import { registerRemoteTools } from "./remote-tools.js"
 import { registerPairingTools } from "./devices/pairing-tools.js"

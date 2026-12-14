@@ -10,8 +10,8 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createSessionsRegistry } from "../sessions.js"
-import type { PtyFactory, SessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import type { PtyFactory, SessionsRegistry } from "../sessions/sessions.js"
 import type { TerminalUsageReader } from "../accounts/terminal-usage.js"
 
 function ptyHarness(): { factory: PtyFactory; exit: () => void } {

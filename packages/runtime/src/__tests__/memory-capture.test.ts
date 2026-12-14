@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { FilesMemoryStore } from "@agentproto/memory"
 import { projectNativeMemory, writeNativeMemorySnapshot } from "@agentproto/harness"
 import { createNativeMemoryCapture, type NativeMemoryCaptureSession } from "../memory/capture.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 const NOW = new Date("2026-10-28T12:00:00.000Z")
 const RUN7 = `---

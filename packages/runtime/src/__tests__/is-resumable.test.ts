@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { isResumable, type SessionDescriptor } from "../sessions.js"
+import { isResumable, type SessionDescriptor } from "../sessions/sessions.js"
 
 /**
  * Truth table for the in-place-resume eligibility predicate (§5 of the

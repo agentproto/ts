@@ -38,7 +38,7 @@ import {
   layerContextSettings,
   type ContextContinuityPolicy,
   type ContextSettings,
-} from "../context-continuity.js"
+} from "../lifecycle/context-continuity.js"
 import type { DeferredToolsConfig } from "../tools/deferred-tools.js"
 import type { SandboxCheckpointConfig } from "../sandbox/delivery.js"
 import type { BoxLoginDecl } from "../accounts/box-login-bridge.js"

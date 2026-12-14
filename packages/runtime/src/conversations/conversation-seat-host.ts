@@ -33,10 +33,10 @@ import { dirname, join, resolve, sep } from "node:path"
 import type { AuthProfile } from "@agentproto/auth"
 import type { DropClass } from "@agentproto/conversation"
 import type { SessionsRegistry } from "../sessions/types.js"
-import type { SessionEventBus } from "../session-event-bus.js"
+import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { EventRing } from "../event-ring.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
-import { cleanAgentLines, spawnAgentSession, type SpawnAgentSessionDeps, type SpawnAgentSessionInput } from "../session-spawn.js"
+import { cleanAgentLines, spawnAgentSession, type SpawnAgentSessionDeps, type SpawnAgentSessionInput } from "../spawn/session-spawn.js"
 import { monitorSessionWait } from "../orchestration/orchestration-tools.js"
 import {
   clip,
@@ -49,7 +49,7 @@ import {
   type PresetLookups,
   type PresetSpawnFields,
   type WalletCooldowns,
-} from "../session-host-shared.js"
+} from "../sessions/host-shared.js"
 
 const CLAUDE_RE = /claude|anthropic|sonnet|opus|haiku/i
 

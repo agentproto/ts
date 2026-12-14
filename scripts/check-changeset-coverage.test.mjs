@@ -237,7 +237,7 @@ test('a src change in a private bundled package requires its bundle owners (the 
   try {
     // Before this rule, a private package was skipped: a runtime fix needed no
     // changeset and the CLI that bundles it was never republished.
-    const targets = changedReleaseTargets(['packages/runtime/src/session-spawn.ts'], { root })
+    const targets = changedReleaseTargets(['packages/runtime/src/spawn/session-spawn.ts'], { root })
     assert.deepEqual([...targets], ['@agentproto/cli'])
     // sandbox is reached through runtime (cli) and directly (harness-codex).
     const viaSandbox = changedReleaseTargets(['packages/sandbox/src/index.ts'], { root })

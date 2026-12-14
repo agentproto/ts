@@ -21,13 +21,13 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerOrchestrationTools } from "../orchestration/orchestration-tools.js"
 import { createCompletionPolicySupervisor } from "../orchestration/supervisor.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createEventRing } from "../event-ring.js"
 import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
-import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
+import type { SessionsRegistry, SessionDescriptor } from "../sessions/sessions.js"
 
 const QUESTION = {
   text: "Which environment should I target?",

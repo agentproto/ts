@@ -14,9 +14,9 @@
  */
 
 import { describe, it, expect, vi } from "vitest"
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
-import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
-import { SessionsRegistryAgentHost } from "../sessions-registry-agent-host.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
+import { SessionsRegistryAgentHost } from "../sessions/registry-agent-host.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 
@@ -176,14 +176,14 @@ describe("SessionsRegistryAgentHost.spawn — harness (sandbox branch)", () => {
         startedAt: new Date().toISOString(),
       },
     }))
-    vi.doMock("../session-spawn.js", async (importOriginal) => {
-      const actual = await importOriginal<typeof import("../session-spawn.js")>()
+    vi.doMock("../spawn/session-spawn.js", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("../spawn/session-spawn.js")>()
       return { ...actual, spawnAgentSession: spawnAgentSessionMock }
     })
     vi.resetModules()
-    const { SessionsRegistryAgentHost: MockedHost } = await import("../sessions-registry-agent-host.js")
-    const { createSessionsRegistry: mockedCreateRegistry } = await import("../sessions.js")
-    const { createSessionEventBus: mockedCreateBus } = await import("../session-event-bus.js")
+    const { SessionsRegistryAgentHost: MockedHost } = await import("../sessions/registry-agent-host.js")
+    const { createSessionsRegistry: mockedCreateRegistry } = await import("../sessions/sessions.js")
+    const { createSessionEventBus: mockedCreateBus } = await import("../sessions/event-bus.js")
 
     const sessionEvents = mockedCreateBus()
     const registry = mockedCreateRegistry({ sessionEvents, persist: false })
@@ -209,7 +209,7 @@ describe("SessionsRegistryAgentHost.spawn — harness (sandbox branch)", () => {
         skills: ["review"],
       }),
     )
-    vi.doUnmock("../session-spawn.js")
+    vi.doUnmock("../spawn/session-spawn.js")
     vi.resetModules()
   })
 })

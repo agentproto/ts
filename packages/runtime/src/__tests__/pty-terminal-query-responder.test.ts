@@ -8,8 +8,8 @@
 
 import { describe, it, expect } from "vitest"
 
-import { createSessionsRegistry } from "../sessions.js"
-import type { PtyFactory, PtyProcess } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import type { PtyFactory, PtyProcess } from "../sessions/sessions.js"
 import {
   answerTerminalQuery,
   DEFAULT_TERMINAL_PROFILE,
