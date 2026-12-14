@@ -18,6 +18,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { makeBillingRegistry, type BillingRegistry } from "@agentproto/billing"
 import { makeVoiceRegistry, type VoiceRegistry } from "@agentproto/voice"
+import { z } from "zod"
 
 import { importProviderModule } from "./first-party-modules.js"
 
@@ -54,6 +55,8 @@ export async function registerVoiceBillingTools(
     },
   })
 
+  registerVoiceTranscribeTool(server, voice)
+
   const billing =
     opts.billingRegistry ?? makeBillingRegistry({ importPackage: importProviderModule })
   await billing.family.registerTools(server, {
@@ -75,4 +78,76 @@ export async function registerVoiceBillingTools(
         "set on the host. Field values are never echoed back.",
     },
   })
+}
+
+/** Providers tried, in order, when the caller names none: file STT only. */
+export const TRANSCRIBE_PROVIDER_ORDER = ["groq", "openai", "elevenlabs", "assemblyai"] as const
+/** ~25 MB of audio once decoded; the common vendor upload ceiling. */
+/** Ceiling on one vendor transcription request. */
+export const TRANSCRIBE_TIMEOUT_MS = 120_000
+const MAX_AUDIO_BASE64_CHARS = 34_000_000
+
+/**
+ * `voice_transcribe`: audio in, text out, through the host's own STT provider
+ * (the same registry as `list_voice_providers`, same host-side credentials).
+ * Lets a UI dictate without the browser's Web Speech API, which needs the
+ * vendor's cloud and fails with a "network" error in Electron or any browser
+ * build without that service.
+ */
+export function registerVoiceTranscribeTool(server: McpServer, voice: VoiceRegistry): void {
+  server.tool(
+    "voice_transcribe",
+    "Transcribe one audio clip to text with a configured voice provider " +
+      "(file STT). Pass the clip base64-encoded with its MIME type. Without " +
+      "`provider`, the first ready one of groq, openai, elevenlabs, " +
+      "assemblyai is used. Credentials come from the host environment.",
+    {
+      audioBase64: z.string().min(1).describe("The audio clip, base64-encoded (no data: prefix)."),
+      mimeType: z.string().min(1).describe("Container type, e.g. audio/webm, audio/mp4, audio/wav."),
+      language: z.string().optional().describe("BCP-47 or ISO-639 hint, e.g. fr or fr-FR."),
+      provider: z.string().optional().describe("Voice provider slug; default: first ready file-STT provider."),
+    },
+    async args => {
+      const fail = (message: string) => ({
+        isError: true as const,
+        content: [{ type: "text" as const, text: JSON.stringify({ ok: false, error: message }) }],
+      })
+      if (args.audioBase64.length > MAX_AUDIO_BASE64_CHARS) return fail("audio clip is too large")
+      // Raw PCM needs a sample rate this tool does not take: send a container.
+      if (/^audio\/(x-)?pcm/i.test(args.mimeType)) {
+        return fail("raw audio/pcm is not supported; send a container such as audio/webm or audio/wav")
+      }
+      try {
+        const slugs = args.provider ? [args.provider] : [...TRANSCRIBE_PROVIDER_ORDER]
+        let chosen: { slug: string; stt: Awaited<ReturnType<VoiceRegistry["stt"]>> } | undefined
+        for (const slug of slugs) {
+          const p = await voice.provider(slug)
+          if (!p?.stt || !p.stt.capabilities.file || !voice.apiKey(p)) continue
+          chosen = { slug: p.slug, stt: p.stt }
+          break
+        }
+        if (!chosen) {
+          return fail(
+            args.provider
+              ? `voice provider "${args.provider}" has no ready file STT (check its API key on the host)`
+              : "no voice provider with file STT is ready; set GROQ_API_KEY (or OPENAI_API_KEY) on the daemon host",
+          )
+        }
+        const bytes = Buffer.from(args.audioBase64, "base64")
+        const language = args.language?.split("-")[0]?.toLowerCase()
+        // Bound a hung vendor request instead of holding the tool open.
+        const res = await chosen.stt.transcribe(
+          { bytes, mimeType: args.mimeType },
+          { signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS), ...(language ? { language } : {}) },
+        )
+        return {
+          content: [
+            { type: "text" as const, text: JSON.stringify({ ok: true, provider: chosen.slug, text: res.text.trim() }) },
+          ],
+        }
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : "transcription failed")
+      }
+    },
+  )
 }

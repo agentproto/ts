@@ -32,6 +32,7 @@ describe("registerVoiceBillingTools", () => {
       "list_voice_providers",
       "setup_billing_provider",
       "setup_voice_provider",
+      "voice_transcribe",
     ])
   })
 
@@ -100,5 +101,43 @@ describe("registerVoiceBillingTools", () => {
     })
     expect(res.content[0]!.text).not.toContain(SECRET)
     expect(res.content[0]!.text).toMatch(/read-only/)
+  })
+})
+
+describe("voice_transcribe", () => {
+  const audio = Buffer.from("fake-audio").toString("base64")
+  const setup = async (env: Record<string, string>, stt = makeFakeStt({ slug: "groq" })) => {
+    const { server, tools } = fakeServer()
+    const groq = defineVoiceProvider({ slug: "groq", name: "Groq", env: { apiKey: "GROQ_API_KEY" }, stt })
+    await registerVoiceBillingTools(server, {
+      voiceRegistry: makeVoiceRegistry({ providers: [groq], env, importPackage: async () => ({}) }),
+      billingRegistry: makeBillingRegistry({ env: {}, importPackage: async () => ({}) }),
+    })
+    return tools.get("voice_transcribe")!
+  }
+
+  it("answers a clear error, not a crash, when no provider has a key", async () => {
+    const call = await setup({})
+    const res = await call({ audioBase64: audio, mimeType: "audio/webm" })
+    expect(res.isError).toBe(true)
+    expect(JSON.parse(res.content[0]!.text).error).toMatch(/GROQ_API_KEY/)
+  })
+
+  it("transcribes through the first ready file-STT provider", async () => {
+    const stt = makeFakeStt({ slug: "groq" })
+    const call = await setup({ GROQ_API_KEY: "k" }, stt)
+    const res = await call({ audioBase64: audio, mimeType: "audio/webm", language: "fr-FR" })
+    expect(res.isError).toBeFalsy()
+    const body = JSON.parse(res.content[0]!.text) as { ok: boolean; provider: string; text: string }
+    expect(body.ok).toBe(true)
+    expect(body.provider).toBe("groq")
+    expect(stt.transcribed).toHaveLength(1)
+  })
+
+  it("refuses raw PCM, which would need a sample rate the tool does not take", async () => {
+    const call = await setup({ GROQ_API_KEY: "k" })
+    const res = await call({ audioBase64: audio, mimeType: "audio/pcm" })
+    expect(res.isError).toBe(true)
+    expect(JSON.parse(res.content[0]!.text).error).toMatch(/pcm/)
   })
 })

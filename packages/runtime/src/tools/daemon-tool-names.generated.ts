@@ -370,6 +370,7 @@ const DAEMON_TOOL_NAME_LIST = [
   "user_preset_list",
   "user_preset_resolve",
   "user_preset_save",
+  "voice_transcribe",
   "workflow_artifact_get",
   "workflow_cancel",
   "workflow_escalation_resolve",
