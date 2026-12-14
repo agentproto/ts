@@ -84,7 +84,9 @@ jobs:
           # CatalogSource.headers.
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           MINIMAX_API_KEY: ${{ secrets.MINIMAX_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.DEV_ANTHROPIC_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
           MOONSHOT_API_KEY: ${{ secrets.MOONSHOT_API_KEY }}
           REPLICATE_API_TOKEN: ${{ secrets.REPLICATE_API_TOKEN }}
@@ -123,8 +125,7 @@ jobs:
       # run-all.mjs owns the exit-code contract: exit 2 from a script whose
       # optional API key is absent is a SKIP, not a failure (same tolerance the
       # generators have for a missing secret), while a genuine vendor-API break
-      # still fails the job. MISTRAL_API_KEY is listed here and not above
-      # because sync-mistral.mjs is the only consumer of it.
+      # exits nonzero and is reported on the step.
       #
       # `continue-on-error` because this job's product is a REVIEWABLE DIFF,
       # and one vendor must not be able to withhold the other six. Observed
