@@ -72,7 +72,12 @@ function fakeRes(): ServerResponse & FakeRes {
   return res as unknown as ServerResponse & FakeRes
 }
 
-async function call(method: string, path: string, body?: unknown, token?: string): Promise<{ handled: boolean; res: ServerResponse & FakeRes }> {
+async function call(
+  method: string,
+  path: string,
+  body?: unknown,
+  token: string | undefined = TOKEN,
+): Promise<{ handled: boolean; res: ServerResponse & FakeRes }> {
   const res = fakeRes()
   const handled = await handleApprovalRouting(fakeReq(method, path, body, token), res, path, engine, { token: TOKEN })
   return { handled, res }
@@ -106,7 +111,7 @@ describe("POST /approvals/routing/<target>", () => {
   it("refuses a write without the daemon's bearer token, before anything changes", async () => {
     await writeConfig({ approvals: { routing: {} } })
     const before = await readConfig()
-    const { handled, res } = await call("POST", "/approvals/routing/app%3Acrm%2Fsend_mail", { channels: ["owner-tg"] })
+    const { handled, res } = await call("POST", "/approvals/routing/app%3Acrm%2Fsend_mail", { channels: ["owner-tg"] }, undefined)
     expect(handled).toBe(true)
     expect(res.status).toBe(401)
     expect(res.body?.error).toBe("unauthorized")
@@ -212,8 +217,9 @@ describe("GET /approvals/routing/explain/<target>", () => {
     const global = await call("GET", `/approvals/routing/explain/${encodeURIComponent("agentproto/file_write")}`)
     expect(global.res.body).toMatchObject({ source: "user-default", matchedKey: "default" })
 
-    const none = await call("GET", `/approvals/routing/explain/${encodeURIComponent("app:other/tool")}`)
-    expect(none.res.body).toMatchObject({ source: "none", resolved: { channels: [] } })
+    // A principal with no block falls back to the session chat surface only.
+    const none = await call("GET", `/approvals/routing/explain/${encodeURIComponent("app:crm/send_mail")}?principal=accountant`)
+    expect(none.res.body).toMatchObject({ principal: "accountant", source: "none", resolved: { channels: [] } })
   })
 })
 
