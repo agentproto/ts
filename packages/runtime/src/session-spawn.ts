@@ -26,7 +26,7 @@ import { resolveTurnRetryPolicy, validateTurnRetryRotate, defaultTurnRetryForSpa
 import { checkModelPolicy, type ModelPolicy } from "./model-policy.js"
 import { getModelListSource } from "./model-list-store.js"
 import { sessionTranscriptDir } from "./transcripts/transcript-writer.js"
-import type { AgentAdapterLister, AgentAdapterResolver, CatalogModelsLister } from "./http-adapter-types.js"
+import type { AgentAdapterLister, AgentAdapterResolver, CatalogModelsLister } from "./http/http-adapter-types.js"
 import { loadWorkspacesConfig, findWorkspace, findWorkspaceByPath, getActiveWorkspace, type WorkspaceRemote, workspaceRemotePort } from "./config/workspaces-config.js"
 import { loadConfig } from "./config/config.js"
 import { recordSandboxSpawnAuth } from "./sandbox/spawn-auth.js"

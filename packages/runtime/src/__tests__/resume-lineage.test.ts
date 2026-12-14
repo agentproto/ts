@@ -23,7 +23,7 @@ import { createSentinelStore } from "@agentproto/sentinel"
 import { createSentinelRuntime } from "@agentproto/sentinel"
 import { createFakeSentinelProvider, makeFakeEvent } from "@agentproto/sentinel"
 import { singleMatch } from "@agentproto/sentinel"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 let counter = 0
 function fakeAgentSession(): AgentSessionLike {

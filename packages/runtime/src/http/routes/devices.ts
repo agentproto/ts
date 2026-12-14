@@ -7,7 +7,7 @@ import type { HostRegistry, ForwardHttpResponse } from "../../host-registry.js"
 import type { JoinTokenRegistry } from "../../join-token-registry.js"
 import { createDeviceRegistry, promptDeviceSession, type DevicePromptSessionsLike } from "../../devices/registry.js"
 import { getDeviceAccessStore } from "../../devices/access.js"
-import { readJsonBody } from "../../http-request-body.js"
+import { readJsonBody } from "../http-request-body.js"
 
 /**
  * /devices routes — a device view over the pairing registry, plus (PR-C)

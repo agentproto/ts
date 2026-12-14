@@ -32,7 +32,7 @@ import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.
 import { restartAgentSession, RestartOverrideError } from "../session-restart-core.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 
 let acpCounter = 0

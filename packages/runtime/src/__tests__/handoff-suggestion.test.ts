@@ -7,7 +7,7 @@ import {
   parseHandoffOption,
 } from "../orchestration/handoff-suggestion.js"
 import { CONTEXT_CONTINUITY_DEFAULTS, type ResolvedContextContinuityPolicy } from "../context-continuity.js"
-import type { AdapterCapabilitiesLister } from "../http-server.js"
+import type { AdapterCapabilitiesLister } from "../http/http-server.js"
 import type { RemainingQuotaReader } from "../accounts/remaining-quota.js"
 import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"

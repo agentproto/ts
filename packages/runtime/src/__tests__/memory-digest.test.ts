@@ -28,7 +28,7 @@ import {
 } from "../memory/digest.js"
 import { spawnAgentSession } from "../session-spawn.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 const NOW = new Date("2026-10-28T12:00:00.000Z")
 

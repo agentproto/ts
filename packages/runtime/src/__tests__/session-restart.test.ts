@@ -34,7 +34,7 @@ import type {
   PtyProcess,
   SessionsRegistry,
 } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { AdapterAuthDescriptor, DeclaredAdapterOption, SpawnDefaultsConfig } from "../config/spawn-defaults.js"
 
 let acpCounter = 0

@@ -43,7 +43,7 @@ import type {
   AgentStreamEvent,
   SessionDescriptor,
 } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 const PORT = 18790
 

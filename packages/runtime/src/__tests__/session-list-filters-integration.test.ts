@@ -11,7 +11,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
+import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
 import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry, type PtyFactory } from "../sessions.js"
 import type { AgentSessionLike, AgentStreamEvent, SessionsRegistry } from "../sessions.js"

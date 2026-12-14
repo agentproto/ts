@@ -6,7 +6,7 @@ import {
 import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
 import { cdContractLine } from "../agents-md.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 const rows: Record<string, TrustedSenderSession> = {
   root: { kind: "agent", operatorLabel: "brain" },

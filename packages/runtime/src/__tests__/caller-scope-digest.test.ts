@@ -26,7 +26,7 @@ import { respawnMemoryProjection } from "../memory/digest.js"
 import { restartAgentSession } from "../session-restart-core.js"
 import { spawnAgentSession } from "../session-spawn.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import { COMPANY_ID, NOTES_ID, PERSO_ID, USER_ROOT_ID, buildCallerFixture, type CallerFixture } from "./caller-scope-fixture.js"
 
 const NOW = new Date("2026-10-28T12:00:00.000Z")

@@ -25,7 +25,7 @@ import { createWorkflowRunner } from "../orchestration/workflow-runner.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createAppRegistry } from "../apps/registry.js"
 import { APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, type SessionsRegistry, type SessionDescriptor } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { SessionEventBus } from "../session-event-bus.js"
 
 const APP_ID = "@test/env-app"

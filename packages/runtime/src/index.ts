@@ -149,7 +149,7 @@ import {
   type AgentAdapterInstaller,
   type CatalogModelsLister,
   type AdapterCapabilitiesLister,
-} from "./http-server.js"
+} from "./http/http-server.js"
 import { createSessionsRegistry } from "./sessions.js"
 import { canResume, SANDBOX_GONE_DEFAULT_RESTART_POLICY, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, APP_AGENT_META_KEY, SessionRetiredError, type SessionsRegistry, type SessionDescriptor, type PtyFactory } from "./sessions/contract.js"
 import { resolveTerminalQueryOptions } from "./terminal-query-responder.js"
@@ -510,12 +510,12 @@ export type {
   AdapterListEntry,
   CatalogModelsLister,
   AdapterCapabilitiesLister,
-} from "./http-server.js"
+} from "./http/http-server.js"
 // Header the tunnel server injects on a host-scoped pairing's forwarded
 // requests (DEVICES-PLAN item 1) — re-exported so `packages/cli`'s
 // `buildDaemonTunnelServerOptions` (which sets it) and http-server.ts's own
 // `handleDeviceInference` (which checks it) share one literal, not two.
-export { HOST_SCOPE_HEADER } from "./http-server.js"
+export { HOST_SCOPE_HEADER } from "./http/http-server.js"
 // Public-base resolver + the daemon-signed header carrying it on the pairing
 // path / link-guard (packages/cli sets it, http-server.ts reads it).
 export {
@@ -525,7 +525,7 @@ export {
   signPublicBase,
 } from "./public-origins.js"
 export type { PublicBase, PublicBaseSource } from "./public-origins.js"
-export { startHttpServer } from "./http-server.js"
+export { startHttpServer } from "./http/http-server.js"
 export { createSessionsRegistry } from "./sessions.js"
 export {
   answerTerminalQuery,

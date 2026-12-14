@@ -21,21 +21,21 @@
  */
 
 import { resolveInstalledAppId } from "@agentproto/apps"
-import { readActionReport, resolveActionGateMode } from "./permissions/action-gate.js"
-import { agentprotoHome } from "./agentproto-home.js"
-import "./sentinel-platform.js"
+import { readActionReport, resolveActionGateMode } from "../permissions/action-gate.js"
+import { agentprotoHome } from "../agentproto-home.js"
+import "../sentinel-platform.js"
 
-import { buildLabeledStatsReport } from "./host/process-stats.js"
-import { handleReapOrphansRequest } from "./host/orphan-reap-http.js"
-import { handleStopProcessRequest } from "./host/stop-process-http.js"
-import { loadConfig } from "./config/config.js"
-import { exposedToolGrantsFor } from "./tools/exposed-tools-policy.js"
-import { getHostLoadService } from "./host/load.js"
-import { defaultBrowserAdapterIds } from "./browser/adapters.js"
+import { buildLabeledStatsReport } from "../host/process-stats.js"
+import { handleReapOrphansRequest } from "../host/orphan-reap-http.js"
+import { handleStopProcessRequest } from "../host/stop-process-http.js"
+import { loadConfig } from "../config/config.js"
+import { exposedToolGrantsFor } from "../tools/exposed-tools-policy.js"
+import { getHostLoadService } from "../host/load.js"
+import { defaultBrowserAdapterIds } from "../browser/adapters.js"
 import { randomUUID, timingSafeEqual } from "node:crypto"
-import { GATEWAY_ADVERTISED_VERSIONS, META_PROTOCOL_VERSION, MODERN_ONLY_METHODS, MODERN_PROTOCOL_VERSION, handleModernRequest, isJsonContentType as isModernJsonContentType, type ModernResponse } from "./mcp-modern/index.js"
+import { GATEWAY_ADVERTISED_VERSIONS, META_PROTOCOL_VERSION, MODERN_ONLY_METHODS, MODERN_PROTOCOL_VERSION, handleModernRequest, isJsonContentType as isModernJsonContentType, type ModernResponse } from "../mcp-modern/index.js"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
-import { createMcpAppSandbox, parseRegistration } from "./sandbox/mcp-app.js"
+import { createMcpAppSandbox, parseRegistration } from "../sandbox/mcp-app.js"
 
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import { basename, extname, isAbsolute, join, resolve as resolvePath, sep } from "node:path"
@@ -54,16 +54,16 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js"
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/app-bridge"
-import { buildUiToolIndex } from "./mcp/client-pool.js"
+import { buildUiToolIndex } from "../mcp/client-pool.js"
 import { WebSocketServer } from "ws"
 import { ZodError } from "zod"
 
-import { isValidAppEmbedToken } from "./embed-tokens.js"
-import { checkSuccessorDeclaration, findLiveLabelHolder, reserveOperatorLabel, handoverLineage } from "./orchestration/lineage-handover.js"
-import { promptCallerLabel } from "./session-owner.js"
+import { isValidAppEmbedToken } from "../embed-tokens.js"
+import { checkSuccessorDeclaration, findLiveLabelHolder, reserveOperatorLabel, handoverLineage } from "../orchestration/lineage-handover.js"
+import { promptCallerLabel } from "../session-owner.js"
 
-import type { RuntimeEvent } from "./events.js"
-import type { SessionsRegistry, SessionDescriptor } from "./sessions/types.js"
+import type { RuntimeEvent } from "../events.js"
+import type { SessionsRegistry, SessionDescriptor } from "../sessions/types.js"
 import {
   SessionListFilterError,
   collapseLineageChains,
@@ -71,17 +71,17 @@ import {
   hasSessionListFilters,
   parseSessionListFilterParams,
   sortNewestActivityFirst,
-} from "./session-list-filters.js"
-import { worktreeGcJobs, worktreeGcBackgroundView, worktreeGcJobView } from "./git/gc-jobs.js"
-import type { BackgroundJobProgress } from "./automation/background-jobs.js"
-import { resolveCodexThreadClaim } from "./codex-caller-claim.js"
-import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, retiredErrorWire, CALLER_SESSION_ID_HEADER } from "./sessions.js"
-import { createSessionScreencastReader, serveSessionScreencast } from "./browser/session-screencast.js"
-import { createSessionLiveRelay } from "./session-live-relay.js"
-import { classifyAttestation, createAttestationLogGate } from "./claude-session-attest-log.js"
-import { retireSession } from "./automation/session-retirement.js"
-import { continueInterruptedSessions } from "./continue-interrupted.js"
-import { injectProviderKeysIntoEnv } from "./accounts/providers-store.js"
+} from "../session-list-filters.js"
+import { worktreeGcJobs, worktreeGcBackgroundView, worktreeGcJobView } from "../git/gc-jobs.js"
+import type { BackgroundJobProgress } from "../automation/background-jobs.js"
+import { resolveCodexThreadClaim } from "../codex-caller-claim.js"
+import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, retiredErrorWire, CALLER_SESSION_ID_HEADER } from "../sessions.js"
+import { createSessionScreencastReader, serveSessionScreencast } from "../browser/session-screencast.js"
+import { createSessionLiveRelay } from "../session-live-relay.js"
+import { classifyAttestation, createAttestationLogGate } from "../claude-session-attest-log.js"
+import { retireSession } from "../automation/session-retirement.js"
+import { continueInterruptedSessions } from "../continue-interrupted.js"
+import { injectProviderKeysIntoEnv } from "../accounts/providers-store.js"
 import {
   CLAUDE_SESSION_HEADER,
   SHARED_CLAUDE_DESKTOP_ID,
@@ -93,16 +93,16 @@ import {
   unverifiedSenderPrefix,
   type MessageKind,
   type MessageUrgency,
-} from "./messaging/session-message.js"
+} from "../messaging/session-message.js"
 import { DELIVERY_LEDGER_FILE, appendLedgerLine } from "@agentproto/delivery/ledger-writer"
 import { type LedgerLine, type LedgerOutcome, type Level, shadowDeliveryGrant } from "@agentproto/delivery"
-import { sendMessageWithDeadRecipientRoute } from "./messaging/message-dead-route.js"
-import { resolveMessagingDefaults, type ResolvedMessagingDefaults } from "./config/messaging-defaults.js"
-import { buildMessagingPermissionContext } from "./messaging/messaging-context.js"
-import { resolveOperatorDelegates } from "./permissions/effective-grants.js"
+import { sendMessageWithDeadRecipientRoute } from "../messaging/message-dead-route.js"
+import { resolveMessagingDefaults, type ResolvedMessagingDefaults } from "../config/messaging-defaults.js"
+import { buildMessagingPermissionContext } from "../messaging/messaging-context.js"
+import { resolveOperatorDelegates } from "../permissions/effective-grants.js"
 
-import type { AllowlistEntry } from "./command-allowlist.js"
-import { spawnAdmissionReport } from "./action-hooks/spawn-admission-counters.js"
+import type { AllowlistEntry } from "../command-allowlist.js"
+import { spawnAdmissionReport } from "../action-hooks/spawn-admission-counters.js"
 import {
   ANONYMOUS_SEND_RULE,
   isDesktopConversationRow,
@@ -110,19 +110,19 @@ import {
   decide,
   type PermissionContext,
   type Principal,
-} from "./permissions/permissions.js"
-import { createWorkspaceOfCwd, warnPeerUnverified } from "./workspace-binding.js"
+} from "../permissions/permissions.js"
+import { createWorkspaceOfCwd, warnPeerUnverified } from "../workspace-binding.js"
 
 import { handleSentinelInbound } from "@agentproto/sentinel"
 
-import { extractDeviceToken } from "./devices/access.js"
+import { extractDeviceToken } from "../devices/access.js"
 import {
   deviceMaySessionRead,
   deviceRoute,
   deviceToolCallAuth,
   handleDeviceRoute,
-} from "./devices/access-http.js"
-import { createReconnectLogGate } from "./reconnect-log-gate.js"
+} from "../devices/access-http.js"
+import { createReconnectLogGate } from "../reconnect-log-gate.js"
 
 import {
   appLinkApprovalRequest,
@@ -133,16 +133,16 @@ import {
   isSameOriginRequest,
   logAppLinkAccess,
   presentsAppLinkSession,
-} from "./apps/link-gate.js"
+} from "../apps/link-gate.js"
 
-import { handleA2aTaskRequest } from "./messaging/a2a-task-http.js"
+import { handleA2aTaskRequest } from "../messaging/a2a-task-http.js"
 
-import { appBasePath } from "./apps/ui-install.js"
-import { parseAppUiPagePath } from "./apps/ui-page-path.js"
+import { appBasePath } from "../apps/ui-install.js"
+import { parseAppUiPagePath } from "../apps/ui-page-path.js"
 
-import { appUiContentType, ifNoneMatchHits, strongEtag } from "./apps/ui-delivery.js"
+import { appUiContentType, ifNoneMatchHits, strongEtag } from "../apps/ui-delivery.js"
 
-import { handleA2aCardRoute, matchA2aCardRoute } from "./messaging/a2a-card-http.js"
+import { handleA2aCardRoute, matchA2aCardRoute } from "../messaging/a2a-card-http.js"
 
 import {
   loadWorkspacesConfig,
@@ -153,14 +153,14 @@ import {
   findWorkspace,
   findWorkspaceByPath,
   getActiveWorkspace,
-} from "./config/workspaces-config.js"
-import { configGet, configSet } from "./config/config-tools.js"
-import type { ConfigKeySection } from "./config/config-schema.js"
-import { discoverMcps } from "./mcp/discovery.js"
+} from "../config/workspaces-config.js"
+import { configGet, configSet } from "../config/config-tools.js"
+import type { ConfigKeySection } from "../config/config-schema.js"
+import { discoverMcps } from "../mcp/discovery.js"
 
-import { computeCapabilitiesInventory } from "./capabilities-inventory.js"
+import { computeCapabilitiesInventory } from "../capabilities-inventory.js"
 
-import { INGRESS_PROBE_PATH } from "./ingress-guard.js"
+import { INGRESS_PROBE_PATH } from "../ingress-guard.js"
 
 import {
   setLiveBrowserInstance,
@@ -168,7 +168,7 @@ import {
   forgetLiveBrowserInstance,
   type BrowserAdapterResolver,
   type BrowserAdapterLister,
-} from "./browser/tools.js"
+} from "../browser/tools.js"
 
 import {
   loadImportedMcps,
@@ -180,30 +180,30 @@ import {
   MAX_CALL_TIMEOUT_MS,
   removeImport,
   sessionsUsingMcpImport,
-} from "./mcp/imports.js"
-import { getMcpCredentialDeps } from "./mcp/credential-deps.js"
-import { exportAgentSession } from "./transcripts/transcript-export.js"
-import { parseWindow, rollupUsage } from "./accounts/usage-rollup.js"
-import { buildSessionReportFromRegistry } from "./session-report-service.js"
-import { projectSessionUsage } from "./accounts/usage.js"
-import { rollupSessionSubtree } from "./accounts/usage-subtree.js"
-import { buildSessionCapabilities } from "./session-capabilities.js"
-import type { McpObservationStore } from "./mcp/session-observer.js"
+} from "../mcp/imports.js"
+import { getMcpCredentialDeps } from "../mcp/credential-deps.js"
+import { exportAgentSession } from "../transcripts/transcript-export.js"
+import { parseWindow, rollupUsage } from "../accounts/usage-rollup.js"
+import { buildSessionReportFromRegistry } from "../session-report-service.js"
+import { projectSessionUsage } from "../accounts/usage.js"
+import { rollupSessionSubtree } from "../accounts/usage-subtree.js"
+import { buildSessionCapabilities } from "../session-capabilities.js"
+import type { McpObservationStore } from "../mcp/session-observer.js"
 import {
   collectSessionSnapshots,
   enrichRollupWithAccountCredits,
   enrichRollupWithProviderQuota,
-} from "./accounts/usage-rollup-service.js"
-import { readConversation, resolveRestartTarget } from "./conversations/conversation-read.js"
-import { mimeTypeForExtension, sessionAttachmentsDir, sessionEventsPath } from "./transcripts/transcript-writer.js"
-import { listSessionArtifacts, resolveArtifactPath, resolveSiteFile } from "./session-artifacts.js"
+} from "../accounts/usage-rollup-service.js"
+import { readConversation, resolveRestartTarget } from "../conversations/conversation-read.js"
+import { mimeTypeForExtension, sessionAttachmentsDir, sessionEventsPath } from "../transcripts/transcript-writer.js"
+import { listSessionArtifacts, resolveArtifactPath, resolveSiteFile } from "../session-artifacts.js"
 
-import { openEventRecords } from "./transcripts/events-jsonl-reader.js"
+import { openEventRecords } from "../transcripts/events-jsonl-reader.js"
 
-import { createTranscriptToUiMapper } from "./chat-stream.js"
-import { monitorSessionWait, type SessionWaitEvent } from "./orchestration/orchestration-tools.js"
-import type { SessionEventBus } from "./session-event-bus.js"
-import type { EventRing } from "./event-ring.js"
+import { createTranscriptToUiMapper } from "../chat-stream.js"
+import { monitorSessionWait, type SessionWaitEvent } from "../orchestration/orchestration-tools.js"
+import type { SessionEventBus } from "../session-event-bus.js"
+import type { EventRing } from "../event-ring.js"
 
 import {
   activityCounts,
@@ -211,38 +211,38 @@ import {
   parseActivitySource,
   parseActivityState,
   type ActivityListFilter,
-} from "./orchestration/activity-projection.js"
+} from "../orchestration/activity-projection.js"
 
-import { handleApprovals } from "./approvals/http.js"
+import { handleApprovals } from "../approvals/http.js"
 
 import {
   HANDOFF_DRY_RUN_NOTE,
   buildContextCheckpoint,
   persistCheckpoint,
   renderCheckpointPrompt,
-} from "./context-checkpoint.js"
-import { buildOccurrenceKey } from "./action-hooks/occurrence-key.js"
-import { computeContextPct, layerContextSettings, withContextPolicy } from "./context-continuity.js"
-import { ContinueFreshSpawnError, validateHandoffSpawnEligibility } from "./session-continue-fresh.js"
-import { HandoffError, performSessionHandoff } from "./orchestration/session-handoff.js"
-import { handoffUnsupportedReason } from "./handoff/spawn-request.js"
-import { SessionMigrateError, migrateSandboxSession, summarizeMigration } from "./session-migrate.js"
-import { resolveTerminalAccess } from "./terminal-access.js"
-import { spawnAgentSession, resolveAccessProfileAuth, cleanAgentLines, type BuildOrchestratorMcp, type SpawnAgentSessionDeps } from "./session-spawn.js"
-import { deliverParentRelayMessage, resolveParentRelayGrant, PARENT_RELAY_PATH, PARENT_RELAY_TOKEN_HEADER } from "./orchestration/parent-relay.js"
-import { CREDENTIAL_RELAY_PATH, grantRelayedCredential, parseCredentialRelayRequest } from "./accounts/credential-relay.js"
+} from "../context-checkpoint.js"
+import { buildOccurrenceKey } from "../action-hooks/occurrence-key.js"
+import { computeContextPct, layerContextSettings, withContextPolicy } from "../context-continuity.js"
+import { ContinueFreshSpawnError, validateHandoffSpawnEligibility } from "../session-continue-fresh.js"
+import { HandoffError, performSessionHandoff } from "../orchestration/session-handoff.js"
+import { handoffUnsupportedReason } from "../handoff/spawn-request.js"
+import { SessionMigrateError, migrateSandboxSession, summarizeMigration } from "../session-migrate.js"
+import { resolveTerminalAccess } from "../terminal-access.js"
+import { spawnAgentSession, resolveAccessProfileAuth, cleanAgentLines, type BuildOrchestratorMcp, type SpawnAgentSessionDeps } from "../session-spawn.js"
+import { deliverParentRelayMessage, resolveParentRelayGrant, PARENT_RELAY_PATH, PARENT_RELAY_TOKEN_HEADER } from "../orchestration/parent-relay.js"
+import { CREDENTIAL_RELAY_PATH, grantRelayedCredential, parseCredentialRelayRequest } from "../accounts/credential-relay.js"
 import { CLOUD_ADAPTER_PLACEHOLDER } from "@agentproto/cloud-agent"
-import { stripAnsi } from "./agent-tools.js"
+import { stripAnsi } from "../agent-tools.js"
 import {
   restartAgentSession,
   RestartOverrideError,
   sessionRestartErrorBody,
   sessionRestartErrorStatus,
   type RestartOverrides,
-} from "./session-restart-core.js"
-import { parsePostureInput } from "./canonical-posture.js"
-import { mcpServerMountsOverrideSchema } from "./agent-start-schema.js"
-import { ADAPTER_FIELD_DEPRECATION, adapterDeprecation } from "./harness-alias.js"
+} from "../session-restart-core.js"
+import { parsePostureInput } from "../canonical-posture.js"
+import { mcpServerMountsOverrideSchema } from "../agent-start-schema.js"
+import { ADAPTER_FIELD_DEPRECATION, adapterDeprecation } from "../harness-alias.js"
 import {
   deleteUserPreset,
   deriveRecentSpawnConfigs,
@@ -250,7 +250,7 @@ import {
   listUserPresets,
   saveUserPreset,
   type UserPreset,
-} from "./user-presets.js"
+} from "../user-presets.js"
 import {
   loadBundles,
   createBundle,
@@ -260,25 +260,25 @@ import {
   effectiveBundles,
   BundleValidationError,
   type Bundle,
-} from "./bundles.js"
-import { matchesAnyToolPattern } from "./tools/tool-name-pattern.js"
-import type { WorktreeProvisioner } from "./git/isolation.js"
+} from "../bundles.js"
+import { matchesAnyToolPattern } from "../tools/tool-name-pattern.js"
+import type { WorktreeProvisioner } from "../git/isolation.js"
 
-import { contextContinuityInputSchema } from "./spawn-field-schemas.js"
+import { contextContinuityInputSchema } from "../spawn-field-schemas.js"
 
-import { resolveWorktreeQueryRoot, sessionWorktreeScope } from "./git/status.js"
-import { livingSessionCwds, parseExpectedPlan } from "./git/gc.js"
-import { withBranchGcApplySummary, type BranchGcKind } from "./git/branch-gc.js"
+import { resolveWorktreeQueryRoot, sessionWorktreeScope } from "../git/status.js"
+import { livingSessionCwds, parseExpectedPlan } from "../git/gc.js"
+import { withBranchGcApplySummary, type BranchGcKind } from "../git/branch-gc.js"
 
-import { defaultProfileProvisionDeps } from "./accounts/profile-tools.js"
-import { readRegisteredSlugs, DEFAULT_BUCKET } from "./workspace-buckets.js"
-import { writeSseHead } from "./sse-headers.js"
-import { parseStopOutcome } from "./session-outcome.js"
-import { SESSION_TOKEN_HEADER, verifySessionToken } from "./session-credentials.js"
+import { defaultProfileProvisionDeps } from "../accounts/profile-tools.js"
+import { readRegisteredSlugs, DEFAULT_BUCKET } from "../workspace-buckets.js"
+import { writeSseHead } from "../sse-headers.js"
+import { parseStopOutcome } from "../session-outcome.js"
+import { SESSION_TOKEN_HEADER, verifySessionToken } from "../session-credentials.js"
 import {
   SESSION_TOKEN_ADAPTERS,
   type SessionTokenMode,
-} from "./config/identity-defaults.js"
+} from "../config/identity-defaults.js"
 import {
   addIdentityTotals,
   emptyIdentityCounters,
@@ -291,8 +291,8 @@ import {
   type IdentityCounters,
   type IdentityKind,
   type IdentityTotals,
-} from "./identity-observations.js"
-import { claimClassOf, spawnProofReport } from "./permissions/proof-gate.js"
+} from "../identity-observations.js"
+import { claimClassOf, spawnProofReport } from "../permissions/proof-gate.js"
 import {
   createAuthProfile,
   deleteAuthProfile,
@@ -301,7 +301,7 @@ import {
   AuthProfileValidationError,
   type CostBudget,
 } from "@agentproto/auth"
-import { publicSessionDescriptor } from "./session-descriptor-public.js"
+import { publicSessionDescriptor } from "../session-descriptor-public.js"
 
 import {
   buildSpawnSessionHttpArgs,
@@ -2863,7 +2863,7 @@ export async function startHttpServer(
           try {
             const record = opts.sessions.addSessionArtifact(id, {
               ...(body.key ? { key: body.key } : {}),
-              ...(body.kind ? { kind: body.kind as import("./session-artifacts.js").ArtifactKind } : {}),
+              ...(body.kind ? { kind: body.kind as import("../session-artifacts.js").ArtifactKind } : {}),
               ...(body.label ? { label: body.label } : {}),
               createdBy: "user",
               ...(body.sourceRef ? { sourceRef: body.sourceRef } : {}),
@@ -5964,7 +5964,7 @@ async function handleSessions(
   // The daemon's cron scheduler: `POST /sessions/:id/restart` re-arms the
   // `prompt-session` jobs that targeted the restarted session (the restart
   // continues the conversation under a NEW id). Absent ⇒ no re-arm.
-  cronScheduler?: import("./automation/cron-scheduler.js").CronScheduler,
+  cronScheduler?: import("../automation/cron-scheduler.js").CronScheduler,
   // The caller identity resolver `/mcp` uses (`?callerSessionId=` query,
   // else the trusted `x-agentproto-caller-session-id` header). Absent ⇒
   // the query only.
@@ -9143,7 +9143,7 @@ function identityRouteClass(path: string): string {
   return path
 }
 
-import { handleNativeInbound, handleProviderInbound, journaledInbound } from "./messaging/http-inbound.js"
+import { handleNativeInbound, handleProviderInbound, journaledInbound } from "../messaging/http-inbound.js"
 
 import { APP_ICON_RE, APP_MANIFEST_RE, APP_UI_ASSET_RE, INSTALLED_STORE_APP_ID, handleAppExternalBlob, handleAppIcon, handleAppManifest, handleAppUiAsset, handleAppUiPage, iframeEmbedOriginAllowed, isAppUiShellRequest, normalizeStoreRedirectUrl, requestEmbedToken, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 export { INSTALLED_STORE_APP_ID, normalizeStoreRedirectUrl, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
@@ -9173,27 +9173,27 @@ function isJsonContentType(req: IncomingMessage): boolean {
 }
 
 import { readBoundedJson, readJsonBody } from "./http-request-body.js"
-import { handleSandboxes } from "./http/routes/sandboxes.js"
-import { handlePresets } from "./http/routes/presets.js"
-import { handleTunnels } from "./http/routes/tunnels.js"
-import { handleSentinels } from "./http/routes/sentinels.js"
-import { handleFollows } from "./http/routes/follows.js"
-import { handleLlmEndpoint } from "./http/routes/llm-endpoint.js"
-import { handleDeviceInference } from "./http/routes/device-inference.js"
-import { handleDeviceSpawn } from "./http/routes/device-spawn.js"
-import { handleDevicePrompt } from "./http/routes/device-prompt.js"
-import { handleRemoteControl } from "./http/routes/remote-control.js"
-import { handleRoutinesListing, handleRoutineDefs } from "./http/routes/routines.js"
-import { handleReactionsHealth } from "./http/routes/reactions-health.js"
-import { handleWorkflows } from "./http/routes/workflows.js"
-import { handlePolicies } from "./http/routes/policies.js"
-import { handleTasks } from "./http/routes/tasks.js"
-import { handlePermissions, resolveDelegationGateMode, resolveProfileGateMode, resolveStdioMountGateMode } from "./http/routes/permissions.js"
-import { handlePairings } from "./http/routes/pairings.js"
-import { handleDevices } from "./http/routes/devices.js"
-import { handleCron } from "./http/routes/cron.js"
-import { handleAppUiToolCall, handleAppLinkAuth, handleApps } from "./http/routes/apps.js"
-import {  } from "./http/routes/shared.js"
-export { HOST_SCOPE_HEADER } from "./http/routes/shared.js"
-export type { SentinelHttpDeps } from "./http/routes/shared.js"
-import { handleExternalSessionRoutes } from "./http/external-session-routes.js"
+import { handleSandboxes } from "./routes/sandboxes.js"
+import { handlePresets } from "./routes/presets.js"
+import { handleTunnels } from "./routes/tunnels.js"
+import { handleSentinels } from "./routes/sentinels.js"
+import { handleFollows } from "./routes/follows.js"
+import { handleLlmEndpoint } from "./routes/llm-endpoint.js"
+import { handleDeviceInference } from "./routes/device-inference.js"
+import { handleDeviceSpawn } from "./routes/device-spawn.js"
+import { handleDevicePrompt } from "./routes/device-prompt.js"
+import { handleRemoteControl } from "./routes/remote-control.js"
+import { handleRoutinesListing, handleRoutineDefs } from "./routes/routines.js"
+import { handleReactionsHealth } from "./routes/reactions-health.js"
+import { handleWorkflows } from "./routes/workflows.js"
+import { handlePolicies } from "./routes/policies.js"
+import { handleTasks } from "./routes/tasks.js"
+import { handlePermissions, resolveDelegationGateMode, resolveProfileGateMode, resolveStdioMountGateMode } from "./routes/permissions.js"
+import { handlePairings } from "./routes/pairings.js"
+import { handleDevices } from "./routes/devices.js"
+import { handleCron } from "./routes/cron.js"
+import { handleAppUiToolCall, handleAppLinkAuth, handleApps } from "./routes/apps.js"
+import {  } from "./routes/shared.js"
+export { HOST_SCOPE_HEADER } from "./routes/shared.js"
+export type { SentinelHttpDeps } from "./routes/shared.js"
+import { handleExternalSessionRoutes } from "./external-session-routes.js"

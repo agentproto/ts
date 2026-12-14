@@ -6,15 +6,15 @@
 import { describe, it, expect } from "vitest"
 import type { Duplex } from "node:stream"
 
-import * as server from "../http-server.js"
+import * as server from "../http/http-server.js"
 import {
   PTY_WS_BACKPRESSURE_BYTES,
   clampPositiveInt,
   ptyClientAnswersQueries,
   rejectUpgrade,
   shouldDropPtyFrame,
-} from "../http-pty-websocket.js"
-import { clampInt, deliverRecordsExactlyOnce } from "../http-session-streams.js"
+} from "../http/http-pty-websocket.js"
+import { clampInt, deliverRecordsExactlyOnce } from "../http/http-session-streams.js"
 
 describe("http-server re-exports", () => {
   it("re-exports the moved public names unchanged", () => {

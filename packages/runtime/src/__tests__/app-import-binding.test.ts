@@ -208,7 +208,7 @@ describe("a caller can never set appId", () => {
   })
 
   it("POST /mcps/imports ignores an appId in the body", async () => {
-    const { startHttpServer } = await import("../http-server.js")
+    const { startHttpServer } = await import("../http/http-server.js")
     const { createRuntimeEvents } = await import("../events.js")
     const { createMcpServer } = await import("@agentproto/mcp-server")
     discovered.list = [{ id: "manual:docs", source: "workspace", scope: "global", name: "docs", type: "http", url: "http://127.0.0.1:1/mcp" }]

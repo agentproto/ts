@@ -18,7 +18,7 @@ import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } 
 import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
 import { restartAgentSession } from "../session-restart-core.js"
 import { cdContractLine } from "../agents-md.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { WorktreeProvisionOutcome } from "../git/isolation.js"
 import { findConfigKey, validateConfig, validateConfigKeyValue } from "../config/config-schema.js"
 import { registerConfigTools } from "../config/config-tools.js"

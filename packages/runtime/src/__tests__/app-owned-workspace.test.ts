@@ -21,7 +21,7 @@ import { createAppRegistry } from "../apps/registry.js"
 import { boundaryFromMeta } from "../apps/boundary.js"
 import { initDataRoot } from "../apps/data-markers.js"
 import { createSessionsRegistry } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import { appWorkspaceSlug } from "../apps/workspace.js"
 import {
   addWorkspace,

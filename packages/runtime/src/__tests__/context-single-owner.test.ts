@@ -19,7 +19,7 @@ import {
   CONTEXT_CONTINUITY_DEFAULTS,
   type ResolvedContextContinuityPolicy,
 } from "../context-continuity.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { SessionObserver } from "../session-observer.js"
 import {
   createSessionsRegistry,

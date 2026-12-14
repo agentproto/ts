@@ -14,7 +14,7 @@ import { describe, it, expect } from "vitest"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { SessionsRegistryAgentHost } from "../sessions-registry-agent-host.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 /** Yields a turn-end with no text and no tool call — the empty (no-op) case. */
 function silentAgentSession(): AgentSessionLike {

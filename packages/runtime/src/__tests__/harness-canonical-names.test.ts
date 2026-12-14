@@ -24,12 +24,12 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerAgentTools } from "../agent-tools.js"
 import { createSessionsRegistry, stampHarness, type AgentSessionLike } from "../sessions.js"
-import { startHttpServer } from "../http-server.js"
+import { startHttpServer } from "../http/http-server.js"
 import type {
   AdapterInstallResult,
   AdapterListEntry,
   AgentAdapterResolver,
-} from "../http-server.js"
+} from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"

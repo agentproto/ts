@@ -18,7 +18,7 @@ import type { DeliveryApplyConfig } from "@agentproto/delivery"
 
 import { registerMessageTools } from "../messaging/message-tools.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
-import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
+import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { DEFAULT_MESSAGING_DEFAULTS } from "../config/messaging-defaults.js"
 import type { ConversationStore } from "../conversations/conversations.js"

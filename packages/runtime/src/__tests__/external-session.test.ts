@@ -34,7 +34,7 @@ import {
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createSessionMessage } from "../messaging/session-message.js"
 import { createWorkflowRunner } from "../orchestration/workflow-runner.js"
-import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
+import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { isNoiseSession } from "../session-list-filters.js"
 import type { ConversationStore } from "../conversations/conversations.js"

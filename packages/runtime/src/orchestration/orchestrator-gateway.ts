@@ -51,7 +51,7 @@ import type {
   AgentAdapterResolver,
   AgentAdapterLister,
   AdapterCapabilitiesLister,
-} from "../http-adapter-types.js"
+} from "../http/http-adapter-types.js"
 import type { WebhookNotifier } from "../webhook-notifier.js"
 import type { SandboxProviderResolver } from "../sandbox/adapters.js"
 import type { AllowlistEntry } from "../command-allowlist.js"

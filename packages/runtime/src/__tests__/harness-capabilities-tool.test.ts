@@ -16,7 +16,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerAgentTools } from "../agent-tools.js"
 import { createSessionsRegistry } from "../sessions.js"
-import type { AdapterCapabilitiesLister } from "../http-server.js"
+import type { AdapterCapabilitiesLister } from "../http/http-server.js"
 import type { HarnessCapabilities } from "@agentproto/provider-kit"
 
 async function harness(listHarnessCapabilities?: AdapterCapabilitiesLister) {

@@ -15,7 +15,7 @@ import { createMemoryJournal, runRounds, runTurns, createFakeParticipant, type C
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createEventRing } from "../event-ring.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import { createSeatHost } from "../conversations/conversation-seat-host.js"
 import { createConversationRunner, createFloorRule, defaultConversationStateDir, type ConversationRun, type ConversationRunner } from "../conversations/conversation-runner.js"
 import { registerConversationTools } from "../conversations/conversation-tools.js"

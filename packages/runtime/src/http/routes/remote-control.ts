@@ -1,6 +1,6 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
 import type { RemoteController, EnableInput } from "../../remote-controller.js"
-import { readJsonBody } from "../../http-request-body.js"
+import { readJsonBody } from "../http-request-body.js"
 
 /**
  * REST twin of the MCP `remote_enable` / `remote_disable` / `remote_status`

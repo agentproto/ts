@@ -8,7 +8,7 @@ import { createServer } from "node:http"
 import { AddressInfo } from "node:net"
 
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
-import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
+import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"

@@ -13,7 +13,7 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.js"
+import { startHttpServer, type RuntimeHttpServerOptions } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"

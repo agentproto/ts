@@ -18,7 +18,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { registerAgentTools } from "../agent-tools.js"
 import { registerSessionTools } from "../session-tools.js"
 import { terminalLogPath } from "../transcripts/terminal-transcript-writer.js"
-import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
+import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,

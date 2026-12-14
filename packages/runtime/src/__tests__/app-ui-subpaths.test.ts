@@ -14,7 +14,7 @@ import type { AddressInfo } from "node:net"
 import { createMcpServer } from "@agentproto/mcp-server"
 import { workBoardApp } from "@agentproto/apps"
 
-import { startHttpServer } from "../http-server.js"
+import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { createAppRegistry } from "../apps/registry.js"
 import { appUiBridgeTarget, parseAppUiPagePath } from "../apps/ui-page-path.js"

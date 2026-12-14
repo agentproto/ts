@@ -35,7 +35,7 @@ import {
   type SpawnAgentSessionInput,
   type SpawnAgentSessionResult,
 } from "./session-spawn.js"
-import type { AgentAdapterResolver, AgentAdapterLister } from "./http-adapter-types.js"
+import type { AgentAdapterResolver, AgentAdapterLister } from "./http/http-adapter-types.js"
 import { APP_AGENT_META_KEY, APP_DATA_DIR_META_KEY, CALLER_SESSION_ID_HEADER, carrySessionPin, type SessionDescriptor, type SessionsRegistry } from "./sessions/contract.js"
 import { carryNativeMcp, type NativeMcpReader } from "./handoff/native-mcp.js"
 import { replayableSpawnFields } from "./handoff/spawn-request.js"

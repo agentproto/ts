@@ -16,7 +16,7 @@ import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { WebhookNotifier } from "../webhook-notifier.js"
 
 let acpCounter = 0

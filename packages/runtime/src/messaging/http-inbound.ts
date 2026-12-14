@@ -10,8 +10,8 @@ import type { InboundMessage, InboundRouteMode } from "./inbound-router.js"
 import { normalizeInbound, verifyInboundSignature } from "./inbound-adapters.js"
 import type { InboundEndpointStore } from "./inbound-endpoints.js"
 import { deliveryIdFromHeaders, originForStatus, type InboundJournal } from "./inbound-journal.js"
-import { readJsonBody, readRawBody } from "../http-request-body.js"
-import type { RuntimeHttpServerOptions } from "../http-server-options.js"
+import { readJsonBody, readRawBody } from "../http/http-request-body.js"
+import type { RuntimeHttpServerOptions } from "../http/http-server-options.js"
 
 export interface InboundTrace {
   deliveryId?: string

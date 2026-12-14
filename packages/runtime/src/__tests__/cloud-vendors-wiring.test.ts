@@ -23,7 +23,7 @@ import {
 import { registerAgentTools } from "../agent-tools.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 import { restartAgentSession } from "../session-restart-core.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import { agentStartInputSchema } from "../agent-start-schema.js"
 
 // ── agent_start schema ─────────────────────────────────────────────────────

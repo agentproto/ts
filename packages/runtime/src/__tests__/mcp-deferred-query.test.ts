@@ -14,7 +14,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { startHttpServer } from "../http-server.js"
+import { startHttpServer } from "../http/http-server.js"
 import { withToolExclusion } from "../tools/tool-subset.js"
 import { withDeferredTools } from "../tools/deferred-tools.js"
 import { createRuntimeEvents } from "../events.js"

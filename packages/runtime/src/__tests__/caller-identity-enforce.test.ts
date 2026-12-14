@@ -25,7 +25,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionsRegistry } from "../sessions.js"
 import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
-import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
+import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
 import {
   recordSpawnProof,
   resetSpawnProofObservations,

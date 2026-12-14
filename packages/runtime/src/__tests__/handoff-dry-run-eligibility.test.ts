@@ -29,7 +29,7 @@ vi.mock("@agentproto/auth", async importOriginal => {
 
 import { validateHandoffSpawnEligibility } from "../session-continue-fresh.js"
 import type { SessionDescriptor } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 const MISTRAL_DESCRIPTOR = { provider: "mistral" }
 

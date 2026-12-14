@@ -5,7 +5,7 @@
  * `LLM_ENDPOINT_DAEMON_TOKEN`, injected by
  * `packages/runtime/src/llm-endpoint-registry.ts`). The fake "daemon" below
  * stands in for the real `POST /devices/:id/exec-stream/<subpath>` route
- * (`packages/runtime/src/http-server.ts`'s `handleDevices`) — these tests
+ * (`packages/runtime/src/http/http-server.ts`'s `handleDevices`) — these tests
  * only exercise llm-endpoint's OWN request-building, not that route itself
  * (covered separately in `packages/runtime/src/__tests__`).
  */

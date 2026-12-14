@@ -30,7 +30,7 @@ import {
   type AgentStreamEvent,
 } from "../sessions.js"
 import { cdContractLine } from "../agents-md.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type {
   WorktreeIsolationMode,
   WorktreeProvisioner,

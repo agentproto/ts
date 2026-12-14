@@ -24,7 +24,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerAgentTools } from "../agent-tools.js"
-import { startHttpServer } from "../http-server.js"
+import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionDescriptor, type SessionsRegistry } from "../sessions.js"
 import type { ConversationStore } from "../conversations/conversations.js"

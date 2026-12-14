@@ -15,7 +15,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { registerAgentTools } from "../agent-tools.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 import { cloudRelayEnv, restartAgentSession, SessionRestartError } from "../session-restart-core.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import {
   CLOUD_REPO_BRANCH_ENV,
   CLOUD_REPO_DIR_ENV,

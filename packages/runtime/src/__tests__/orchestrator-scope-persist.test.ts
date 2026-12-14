@@ -32,7 +32,7 @@ import {
   adoptLegacyOrchestratorScopes,
   pruneOrchestratorScopesOnBoot,
 } from "../orchestration/orchestrator-gateway.js"
-import { startHttpServer } from "../http-server.js"
+import { startHttpServer } from "../http/http-server.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createEventRing } from "../event-ring.js"

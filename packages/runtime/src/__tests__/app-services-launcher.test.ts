@@ -27,7 +27,7 @@ import { initDataRoot } from "../apps/data-markers.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { readProcessStartTicks } from "../apps/service-process.js"
 import { createAppServiceStore, type AppServiceOwner, type SpawnServiceOwner } from "../apps/services.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { AppServiceExposer, AppServiceExposure } from "../apps/service-expose.js"
 
 const APP_ID = "@test/service-app"

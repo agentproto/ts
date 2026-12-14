@@ -11,7 +11,7 @@ import type { AddressInfo } from "node:net"
 import { describe, expect, it } from "vitest"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { startHttpServer } from "../http-server.js"
+import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createApprovalsEngine } from "../approvals/engine.js"

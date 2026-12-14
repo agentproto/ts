@@ -23,7 +23,7 @@ import {
   type SandboxServeHost,
   type ToolTextResult,
 } from "../sandbox/app-serve.js"
-import { buildSpawnSessionHttpArgs } from "../http-server.js"
+import { buildSpawnSessionHttpArgs } from "../http/http-server.js"
 
 /** The `sh -c` script of a recorded command_execute call ("" for anything else). */
 function launchScript(call: { args: Record<string, string | number | string[]> }): string {

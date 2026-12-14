@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect } from "vitest"
-import { buildSpawnSessionHttpArgs } from "../http-server.js"
+import { buildSpawnSessionHttpArgs } from "../http/http-server.js"
 
 describe("buildSpawnSessionHttpArgs — maxCostUsd / costBudget forwarding", () => {
   it("forwards a numeric maxCostUsd", () => {

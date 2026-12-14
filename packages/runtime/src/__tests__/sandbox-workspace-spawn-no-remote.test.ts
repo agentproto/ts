@@ -22,7 +22,7 @@ import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, t
 import { sessionTranscriptDir, setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 import { readTarTarget, tarArchivePath } from "../sandbox/tar-checkpoint.js"
 import { setMcpCredentialDeps } from "../mcp/credential-deps.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import { sandboxSpecWithReuseSchema } from "../sandbox/spec-schema.js"
 

@@ -18,7 +18,7 @@ import type { AddressInfo } from "node:net"
 import { createMcpServer } from "@agentproto/mcp-server"
 import { SandboxBoxGoneError, type SandboxProvider } from "@agentproto/sandbox"
 
-import { startHttpServer } from "../http-server.js"
+import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
@@ -26,7 +26,7 @@ import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.
 import { createSessionsRegistry } from "../sessions.js"
 import { recordSandboxBoot, recordSandboxState, readSandboxLedger } from "../sandbox/ledger.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 
 function fakeHandle(provider: SandboxProvider): SandboxProviderHandle {

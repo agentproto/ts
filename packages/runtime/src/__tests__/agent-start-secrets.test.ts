@@ -117,7 +117,7 @@ describe("agent_start secrets", () => {
 
 describe("agent_start secrets over HTTP and on provider failure", () => {
   it("maps the field on the HTTP twin and refuses a malformed one", async () => {
-    const { buildSpawnSessionHttpArgs, invalidSpawnHttpField } = await import("../http-spawn-args.js")
+    const { buildSpawnSessionHttpArgs, invalidSpawnHttpField } = await import("../http/http-spawn-args.js")
     expect(invalidSpawnHttpField({ secrets: { mode: "blind", allow: ["a"] } })).toBeUndefined()
     expect(invalidSpawnHttpField({ secrets: { mode: "reveal", allow: ["a"] } })?.error).toBe("secrets_invalid")
     const args = buildSpawnSessionHttpArgs({ secrets: { mode: "blind", allow: ["a"] } }, "mock")

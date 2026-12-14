@@ -15,7 +15,7 @@ import {
   PTY_WS_BACKPRESSURE_BYTES,
   shouldDropPtyFrame,
   startHttpServer,
-} from "../http-server.js"
+} from "../http/http-server.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { PtyFactory, PtyProcess, SessionsRegistry } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"

@@ -2,7 +2,7 @@
  * `agentproto policy <attach | status | wait | ack | ls | cancel>`
  *
  * A pure HTTP client over the daemon's `/policies` routes
- * (`packages/runtime/src/http-server.ts`) — the same
+ * (`packages/runtime/src/http/http-server.ts`) — the same
  * `CompletionPolicySupervisor` the MCP `policy_attach` / `policy_status` /
  * `policy_cancel` / `policy_ack` / `policy_list` tools drive
  * (`packages/runtime/src/orchestration/orchestration-tools.ts`). Zero daemon change: this

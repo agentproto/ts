@@ -24,7 +24,7 @@ import type { SandboxProvider, SandboxSpec } from "@agentproto/sandbox"
 import { createGateway, type GatewayHandle } from "../index.js"
 import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
 import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import { npmPackageName, sandboxAdapterBootPackages } from "../sandbox/adapters.js"
 

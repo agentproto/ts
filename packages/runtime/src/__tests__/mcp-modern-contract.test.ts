@@ -15,7 +15,7 @@ import { AddressInfo } from "node:net"
 import { readFileSync } from "node:fs"
 import { createMcpServer, registerEventsMethods } from "@agentproto/mcp-server"
 
-import { startHttpServer } from "../http-server.js"
+import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"

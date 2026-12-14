@@ -19,7 +19,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
-import { startHttpServer, type RuntimeHttpServerHandle } from "../http-server.js"
+import { startHttpServer, type RuntimeHttpServerHandle } from "../http/http-server.js"
 import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"

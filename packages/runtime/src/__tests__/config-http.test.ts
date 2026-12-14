@@ -14,7 +14,7 @@ import { createServer } from "node:http"
 import { AddressInfo } from "node:net"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { startHttpServer } from "../http-server.js"
+import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { loadConfig, saveConfig, type AgentprotoConfig } from "../config/config.js"
 import type { ConfigToolsDeps } from "../config/config-tools.js"

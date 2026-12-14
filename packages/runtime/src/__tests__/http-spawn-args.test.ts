@@ -5,14 +5,14 @@
  */
 
 import { describe, expect, it } from "vitest"
-import { isJsonRecord, isStringRecord } from "../http-json-guards.js"
+import { isJsonRecord, isStringRecord } from "../http/http-json-guards.js"
 import {
   httpHarnessOf,
   invalidSpawnHttpField,
   parseSkillsField,
   spawnFailureStatus,
   withHttpCaller,
-} from "../http-spawn-args.js"
+} from "../http/http-spawn-args.js"
 
 describe("httpHarnessOf", () => {
   it("prefers harness, then adapter, then the preset's harness/adapter", () => {

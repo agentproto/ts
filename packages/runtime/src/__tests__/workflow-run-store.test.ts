@@ -40,7 +40,7 @@ import {
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createAppRegistry } from "../apps/registry.js"
 import type { SessionsRegistry } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 // Optional gate so a test can hold the app-ledger drain open and prove that
 // the run's terminal write (and lease removal) no longer waits behind it.

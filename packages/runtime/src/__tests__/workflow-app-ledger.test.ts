@@ -19,7 +19,7 @@ import { createSessionEventBus } from "../session-event-bus.js"
 import { createAppRegistry } from "../apps/registry.js"
 import { appStateEventsPath, readAppStateEvents, appStateSnapshot } from "../apps/state.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { AppStateEvent } from "../apps/state.js"
 import type { SessionEventBus } from "../session-event-bus.js"
 

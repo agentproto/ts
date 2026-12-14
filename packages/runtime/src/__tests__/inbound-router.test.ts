@@ -4,7 +4,7 @@ import type { InboundMessage, InboundRouterDeps } from "../messaging/inbound-rou
 import type { TransmitterBinding, TransmitterBindingStore } from "../messaging/transmitter-bindings.js"
 import { makeRestartForRouting } from "../index.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentSessionResumer } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 // ── Helpers ───────────────────────────────────────────────────────────
 

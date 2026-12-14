@@ -84,7 +84,7 @@ import {
   deviceContractLine,
   type SpawnAgentSessionDeps,
 } from "../session-spawn.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
 import { isDeviceSandboxTarget } from "../sandbox/providers/device.js"
 import { cdContractLine, resolveAgentsMd } from "../agents-md.js"

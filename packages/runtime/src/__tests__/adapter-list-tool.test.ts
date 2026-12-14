@@ -16,7 +16,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerAgentTools } from "../agent-tools.js"
 import { createSessionsRegistry } from "../sessions.js"
-import type { AdapterListEntry, AdapterModelRow, AgentAdapterLister } from "../http-server.js"
+import type { AdapterListEntry, AdapterModelRow, AgentAdapterLister } from "../http/http-server.js"
 
 async function harness(listAgentAdapters?: AgentAdapterLister) {
   const registry = createSessionsRegistry({ persist: false })

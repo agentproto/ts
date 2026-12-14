@@ -21,7 +21,7 @@ import {
   normalizeStoreRedirectUrl,
   resolveStoreRedirectUrl,
   type RuntimeHttpServerOptions,
-} from "../http-server.js"
+} from "../http/http-server.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 import { STORE_PANEL_APP_ID, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
 import { createRuntimeEvents } from "../events.js"

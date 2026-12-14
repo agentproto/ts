@@ -10,7 +10,7 @@
  * scrub, and the non-secret `accessProfile` echo for the descriptor.
  */
 
-import type { AgentAdapterResolver } from "./http-adapter-types.js"
+import type { AgentAdapterResolver } from "./http/http-adapter-types.js"
 import { conversationTerminalSlugFor } from "./conversations/conversation-store.js"
 import type { resolveAccessProfileAuth } from "./session-spawn.js"
 import type { SessionAccessProfileEcho } from "./sessions/types.js"

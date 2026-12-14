@@ -17,7 +17,7 @@ import { compileWorkflow } from "@agentproto/workflow-runtime"
 import { createWorkflowRunner, type WorkflowRun } from "../orchestration/workflow-runner.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import type { SessionsRegistry } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 const liveRunners: Array<ReturnType<typeof createWorkflowRunner>> = []
 

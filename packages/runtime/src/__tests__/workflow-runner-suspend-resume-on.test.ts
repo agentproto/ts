@@ -6,7 +6,7 @@ import { compileWorkflow } from "@agentproto/workflow-runtime"
 import { createWorkflowRunner } from "../orchestration/workflow-runner.js"
 import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
 import type { SessionsRegistry } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 // AIP-15 `kind: suspend`: the run resumes on an event matching `resume.on`,
 // and `timeout_ms` / `on_timeout` bound the wait.
