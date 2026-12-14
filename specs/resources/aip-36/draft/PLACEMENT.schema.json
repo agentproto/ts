@@ -60,7 +60,7 @@
           "description": "Preflight probe ids run on the booted box before the agent starts, in order, stopping at the first `ko` (AIP-36 v1.4 §2). An id no probe is registered under fails the spawn with `sandbox_preflight_invalid`, which ends the walk."
         },
         "turnRetry": {
-          "description": "Mid-run turn-retry policy for a session placed on this rung. Replaces, never merges with, the spawn's top-level `turnRetry`. `null` opts out. Mirrors `turnRetryInputSchema` (packages/runtime/src/lifecycle/turn-retry-policy.ts:199-230).",
+          "description": "Mid-run turn-retry policy for a session placed on this rung. Replaces, never merges with, the spawn's top-level `turnRetry`. `null` opts out. Mirrors `turnRetryInputSchema` (packages/runtime/src/turn-retry-policy.ts:199-230).",
           "oneOf": [
             { "type": "null" },
             { "$ref": "#/$defs/turnRetry" }
