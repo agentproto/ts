@@ -1,5 +1,14 @@
 # @agentproto/workflow-mastra
 
+## 0.2.24
+
+### Patch Changes
+
+- caebad8: Add a cross-adapter integration test that drives one shared reference workflow (tool, agent, approval, suspend, gate, pipeline) through each projection with deterministic fakes, and document the exact cases each adapter refuses with its named `WorkflowProjectionError`. Add a user guide explaining when to use the default `workflow-runtime` engine, the Mastra projection, or the AI SDK projection. No production path changes; the default engine stays `workflow-runtime`.
+- Updated dependencies [878e09b]
+  - @agentproto/driver@0.4.9
+  - @agentproto/workflow-runtime@0.23.1
+
 ## 0.2.23
 
 ### Patch Changes

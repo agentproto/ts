@@ -1,5 +1,22 @@
 # @agentproto/apps
 
+## 0.30.1
+
+### Patch Changes
+
+- 5617083: Group the runtime's review and git modules into `review/` and `git/` folders. Pure move: no behaviour change, no shim at the old paths; the review panel and the internal scripts follow the new import paths.
+- 49be9ee: Internal reorganisation: the app modules of the runtime source move into an `apps/` folder and the deep imports that pointed at them are updated. No behaviour or public export change.
+- 8990513: Internal reorganisation: the configuration modules of the runtime (config loading, schema and tools, per-domain config readers, spawn and routing defaults) now live in `src/config/`. No behaviour change.
+- a11aa6f: Internal reorganisation: the orchestration and automation modules of the runtime source move into `orchestration/` and `automation/` folders, the deep imports that pointed at them are updated, and the package docs that cite those paths follow. No behaviour or public export change.
+- Updated dependencies [878e09b]
+- Updated dependencies [49be9ee]
+- Updated dependencies [a11aa6f]
+- Updated dependencies [954ec48]
+- Updated dependencies [9ee5ef9]
+  - @agentproto/app@2.10.3
+  - @agentproto/app-client@0.7.3
+  - @agentproto/workflow@0.8.4
+
 ## 0.30.0
 
 ### Minor Changes

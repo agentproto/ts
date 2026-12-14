@@ -1,5 +1,11 @@
 # @agentproto/transcript-fixtures
 
+## 0.5.3
+
+### Patch Changes
+
+- 6e928da: Move the runtime transcript and conversation modules into `transcripts/` and `conversations/` folders; imports updated, no behaviour change.
+
 ## 0.5.2
 
 ### Patch Changes

@@ -1,5 +1,15 @@
 # @agentproto/adapter-claude-code
 
+## 2.9.14
+
+### Patch Changes
+
+- 5291832: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- 954ec48: Group the runtime's tool framework into `tools/` and its authorization model into `permissions/`. Pure move: no behaviour change, no shim at the old paths; the internal import paths in the CLI, the Claude Code adapter and two reference docs follow the new locations.
+- Updated dependencies [47e0e0f]
+- Updated dependencies [f14cc9f]
+  - @agentproto/model-catalog@0.19.0
+
 ## 2.9.13
 
 ### Patch Changes

@@ -1,5 +1,18 @@
 # @agentproto/sandbox
 
+## 1.0.14
+
+### Patch Changes
+
+- Updated dependencies [40456cc]
+- Updated dependencies [a11aa6f]
+- Updated dependencies [c2bcc0c]
+- Updated dependencies [954ec48]
+- Updated dependencies [97e295f]
+- Updated dependencies [e3f1d04]
+  - @agentproto/worktree@0.27.0
+  - @agentproto/workflow-runtime@0.23.1
+
 ## 1.0.13
 
 ### Patch Changes

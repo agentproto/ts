@@ -1,5 +1,12 @@
 # @agentproto/adapter-codex
 
+## 2.2.7
+
+### Patch Changes
+
+- 5291832: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- 0a91f28: Expose `gpt-6.3-astra` in the codex adapter's model menu.
+
 ## 2.2.6
 
 ### Patch Changes

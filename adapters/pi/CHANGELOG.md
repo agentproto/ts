@@ -1,5 +1,15 @@
 # @agentproto/adapter-pi
 
+## 0.8.15
+
+### Patch Changes
+
+- 5291832: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- c2bcc0c: Move the runtime session cluster into `sessions/`, `spawn/` and `lifecycle/` folders; imports updated, no behaviour change.
+- Updated dependencies [47e0e0f]
+- Updated dependencies [f14cc9f]
+  - @agentproto/model-catalog@0.19.0
+
 ## 0.8.14
 
 ### Patch Changes

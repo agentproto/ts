@@ -1,5 +1,12 @@
 # @agentproto/governance-engine
 
+## 1.0.9
+
+### Patch Changes
+
+- Updated dependencies [878e09b]
+  - @agentproto/driver@0.4.9
+
 ## 1.0.8
 
 ### Patch Changes

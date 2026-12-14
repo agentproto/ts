@@ -1,5 +1,13 @@
 # @agentproto/workflow
 
+## 0.8.4
+
+### Patch Changes
+
+- a11aa6f: Internal reorganisation: the orchestration and automation modules of the runtime source move into `orchestration/` and `automation/` folders, the deep imports that pointed at them are updated, and the package docs that cite those paths follow. No behaviour or public export change.
+- 954ec48: Group the runtime's tool framework into `tools/` and its authorization model into `permissions/`. Pure move: no behaviour change, no shim at the old paths; the internal import paths in the CLI, the Claude Code adapter and two reference docs follow the new locations.
+- 9ee5ef9: A WORKFLOW.md is orchestration only. `entry`, `runtime` and `requires` on the manifest are now deprecated aliases: still accepted, with a warning. `code`, `run`, `runner`, `secrets` and `network` on the manifest are rejected with a message naming the DRIVER field to use. Migration for authors: move runner, secrets and egress settings from the manifest to the DRIVER of each tool step (`driver.runner`, `driver.auth.ref`, `driver.network.egress`), and declare the step graph in the manifest instead of `entry`. `app validate` also rejects a manifest that mixes the legacy form with manifest-level `secrets`, `network`, `run` or `code`. `reconcileEntry` now names a step present on only one side.
+
 ## 0.8.3
 
 ### Patch Changes

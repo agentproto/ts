@@ -1,5 +1,15 @@
 # @agentproto/workflow-loader
 
+## 0.2.14
+
+### Patch Changes
+
+- 9ee5ef9: A WORKFLOW.md is orchestration only. `entry`, `runtime` and `requires` on the manifest are now deprecated aliases: still accepted, with a warning. `code`, `run`, `runner`, `secrets` and `network` on the manifest are rejected with a message naming the DRIVER field to use. Migration for authors: move runner, secrets and egress settings from the manifest to the DRIVER of each tool step (`driver.runner`, `driver.auth.ref`, `driver.network.egress`), and declare the step graph in the manifest instead of `entry`. `app validate` also rejects a manifest that mixes the legacy form with manifest-level `secrets`, `network`, `run` or `code`. `reconcileEntry` now names a step present on only one side.
+- Updated dependencies [a11aa6f]
+- Updated dependencies [954ec48]
+- Updated dependencies [9ee5ef9]
+  - @agentproto/workflow@0.8.4
+
 ## 0.2.13
 
 ### Patch Changes

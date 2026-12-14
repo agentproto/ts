@@ -1,5 +1,11 @@
 # @agentproto/adapter-copilot-cli
 
+## 0.5.10
+
+### Patch Changes
+
+- 5291832: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+
 ## 0.5.9
 
 ### Patch Changes

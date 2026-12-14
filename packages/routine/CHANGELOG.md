@@ -1,5 +1,13 @@
 # @agentproto/routine
 
+## 1.0.5
+
+### Patch Changes
+
+- a11aa6f: Internal reorganisation: the orchestration and automation modules of the runtime source move into `orchestration/` and `automation/` folders, the deep imports that pointed at them are updated, and the package docs that cite those paths follow. No behaviour or public export change.
+- c2bcc0c: Move the runtime session cluster into `sessions/`, `spawn/` and `lifecycle/` folders; imports updated, no behaviour change.
+- 3decd41: Relocate the runtime package's single-domain test files from `src/__tests__/` into each domain folder's own `__tests__/` (no behaviour change, tests only), refresh the paths in comments and the `gen:daemon-tool-names` script that the move invalidated, and correct one stale test-path mention in the routine README.
+
 ## 1.0.4
 
 ### Patch Changes

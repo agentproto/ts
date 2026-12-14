@@ -1,5 +1,20 @@
 # @agentproto/llm-endpoint
 
+## 1.0.17
+
+### Patch Changes
+
+- c4c2842: Move the runtime HTTP transport modules into an `http/` folder; imports updated, no behaviour change.
+- 2389830: Add native text batch drivers for OpenAI, Gemini, and Mistral with job polling, cancellation, and per-item results. Support OpenAI output-file retention, Gemini and Mistral inline or file input, and configurable Mistral job timeouts.
+
+  Document which routes the inference endpoint serves through its local queue and where to find the native drivers.
+
+- f14cc9f: Expose batch capabilities, versioned references, normalized status, and per-item structured output errors. Add native batch metadata and usage pricing to the model catalog. Store inference endpoint batch records in the shared batch registry with fallback reads for existing records.
+- Updated dependencies [2389830]
+- Updated dependencies [f14cc9f]
+  - @agentproto/batch@0.3.0
+  - @agentproto/providers-store@0.4.18
+
 ## 1.0.16
 
 ### Patch Changes

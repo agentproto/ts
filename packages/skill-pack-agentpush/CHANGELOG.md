@@ -1,5 +1,11 @@
 # @agentproto/skill-pack-agentpush
 
+## 0.2.5
+
+### Patch Changes
+
+- 544d12d: Group the runtime messaging modules (A2A task protocol, inbound ingestion, inter-session message envelope and tools, outbound transmit, delivery supervision and the Telegram channel) into a `messaging/` folder. Pure move, no behaviour change. The agentpush skill mentions the moved transmitter-bindings path.
+
 ## 0.2.4
 
 ### Patch Changes

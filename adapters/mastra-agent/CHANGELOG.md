@@ -1,5 +1,60 @@
 # @agentproto/adapter-mastra-agent
 
+## 0.8.17
+
+### Patch Changes
+
+- 5291832: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- c4c2842: Move the runtime HTTP transport modules into an `http/` folder; imports updated, no behaviour change.
+- a11aa6f: Internal reorganisation: the orchestration and automation modules of the runtime source move into `orchestration/` and `automation/` folders, the deep imports that pointed at them are updated, and the package docs that cite those paths follow. No behaviour or public export change.
+- c2bcc0c: Move the runtime session cluster into `sessions/`, `spawn/` and `lifecycle/` folders; imports updated, no behaviour change.
+- 6e928da: Move the runtime transcript and conversation modules into `transcripts/` and `conversations/` folders; imports updated, no behaviour change.
+- Updated dependencies [de1279c]
+- Updated dependencies [4866f30]
+- Updated dependencies [878e09b]
+- Updated dependencies [8a9a5d2]
+- Updated dependencies [1ab4d2b]
+- Updated dependencies [e2f623e]
+- Updated dependencies [f51ac94]
+- Updated dependencies [688654b]
+- Updated dependencies [c086bb4]
+- Updated dependencies [3cc9667]
+- Updated dependencies [8fce9f2]
+- Updated dependencies [a71f4e2]
+- Updated dependencies [933d63a]
+- Updated dependencies [5e2270c]
+- Updated dependencies [3bc6aa4]
+- Updated dependencies [f4d20c1]
+- Updated dependencies [cae884d]
+- Updated dependencies [0ae0622]
+- Updated dependencies [919bf55]
+- Updated dependencies [c4c2842]
+- Updated dependencies [43c058a]
+- Updated dependencies [47e0e0f]
+- Updated dependencies [6a37e73]
+- Updated dependencies [cd6e0fd]
+- Updated dependencies [40456cc]
+- Updated dependencies [5617083]
+- Updated dependencies [49be9ee]
+- Updated dependencies [4fc8050]
+- Updated dependencies [544d12d]
+- Updated dependencies [8990513]
+- Updated dependencies [a11aa6f]
+- Updated dependencies [c2bcc0c]
+- Updated dependencies [cf6d601]
+- Updated dependencies [33b8ca2]
+- Updated dependencies [1a87efe]
+- Updated dependencies [1b85f05]
+- Updated dependencies [3decd41]
+- Updated dependencies [954ec48]
+- Updated dependencies [6e928da]
+- Updated dependencies [15e6c5f]
+- Updated dependencies [c51b9e0]
+- Updated dependencies [97e295f]
+- Updated dependencies [e3f1d04]
+  - @agentproto/runtime@6.17.0
+  - @agentproto/bridge@0.3.9
+
 ## 0.8.16
 
 ### Patch Changes

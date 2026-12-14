@@ -1,5 +1,77 @@
 # @agentproto/cli
 
+## 1.46.0
+
+### Minor Changes
+
+- de1279c: One rule for app share links: a paired device's permanent `/d/<route>/apps/<app>/ui/…` route wins, a tunnel is only the fallback (`app_link_mint`, `resolveAppShareLink`); `app_tunnel` refuses a silent ephemeral `*.trycloudflare.com` URL and flags an explicitly chosen quick tunnel as unstable; `[[app: Label | appId | path]]` markers parse into chat buttons; new `agentproto tunnel access-health` probe with a relogin hook for an expired Cloudflare Access login; the pair page attempts QR-less recovery before ever declaring a phone unpaired.
+- 4866f30: App tool calls run under a user-set execution mode, resolved per call from the daemon config's `tools.modes` record: `auto` runs without a prompt while the action gate still decides, `approve` asks through the approval engine, `bypass` runs without a prompt and ignores the action gate's ask verdict (an explicit deny still applies). A TOOL.md can declare the action it performs (`metadata["agentproto.action"]`), which registers the action in the action gate's registry; a user pin then applies per tool (`app:<appId>/<toolId>`) or per action (`action:<action>`). A settings line may add `approver` (`human` by default, `agent` or `any`), which only rides on `approve` and is written onto the approval request; nothing reads it yet, so it changes no behavior. `human` remains accepted as a deprecated alias of `approve`: reads normalize it to `approve` with approver `human`, and both write surfaces store `approve`. New MCP tools (`tool_modes_get`, `tool_modes_set`) and a new `agentproto tool-modes` command (`set` takes `--approver` on `approve`) manage the pins.
+- f51ac94: The REACH router now delivers approvals through `approvals.routing`: a line announces on its channels, in line order, until one acknowledges, and the legacy single-channel walk (`telegramApprovalCards` card posting, the whole-route fallback) only applies when no line fixes the channels. Every field of a line resolves on its own: the first line on the ladder (exact tool line, the declared action's line, the longest matching prefix, the app default, the owner's global `default`) that writes a field fixes it, so a line may pin only the mode, or only the channel. An explicit `channels: []` pins the session chat surface only; when no line fixes any channel, the delivery falls back to the whole `reach.routes.owner` route. A channel that never acknowledges emits `reach:undelivered` and the request stays `pending`, and an `onUndelivered: "deny"` line refuses it once no channel has acknowledged past the delivery floor (60 s, decision channel `undelivered`; a delegate session of an `approver: "any"` request that already received the ask counts as an acknowledgement). `approval_routing_explain` and the CLI report, per resolved field, the level that fixed it.
+
+  The request's `approver` now steers the delivery: `human` announces on the line's channels; `agent` never announces over a channel — the ask is delivered, as a daemon message in the inbox, to the live sessions whose launch operator holds an `approval:decide` grant over the request's target (the same check `decideByDelegate` applies, re-read per delivery); `any` does both, the first decision wins and an announced card closes on it. Nothing falls back to a more permissive mode: an `agent` approval with no reachable delegate stays pending until it expires. `approvals.permissionTelegramTools` (harness permissions) is untouched.
+
+- 688654b: Add the operator path for `approvals.routing` (U-4b). Over HTTP, the daemon now serves `GET /approvals/routing`, `GET /approvals/routing/explain/<target>` and `POST /approvals/routing/<target>` (set or unset one line): the write route is gated by the daemon's per-boot bearer token, re-validates the whole table with the load-time validator (channels refused on a `bypass` target, an absent channel warned and dropped), applies hot, and appends one hash-chained audit event (`approval.routing_set` / `approval.routing_unset`) naming the principal, the target and the previous and next line.
+
+  Over MCP, a read-only `approval_routing_explain` tool answers, for one target, the line that answers, the priority level that gave it, the resolved channels and hints, and the table's warnings. There is no MCP tool that writes the table: `config_set` still refuses the key, and the operator writes through the new CLI, `agentproto approvals routing ls|get|set|unset|explain <target>` (`--principal` rides on every sub-verb, `owner` by default).
+
+- cae884d: **Default change:** `POST /sessions/:id/handoff` now stops the source session unless `keepSource: true`.
+
+  `sessions handoff` (CLI and `POST /sessions/:id/handoff`) now goes through `performSessionHandoff`: the source session is stopped once the new one runs (`--keep-source` to keep it), crons are re-pointed and orchestrator scopes transferred. The original spawn request (skills, secrets, model policy, tool filters, budgets, restart policy, orchestrator) is stored on the session and replayed on the successor, MCP servers from the source harness's own config are carried when the target harness accepts them (otherwise listed as warnings), and sandbox, browser and cloud sessions are refused with a pointer to `sessions migrate`.
+
+- cd6e0fd: External sessions (a Claude Desktop chat or a plain `claude` CLI running the `agentproto hook pr-stamp` hook) now get the PR sentinel auto-link: the hook records the PR they opened on the daemon through a new `POST /sessions/:id/opened-prs` route, which arms the same `sentinel.autoWatchPrs` watch a daemon-spawned session gets. The touch and opened-prs route handlers moved to `packages/runtime/src/http/external-session-routes.ts`, keeping `http-server.ts` under its freeze baseline.
+- c51b9e0: Modes table for `policy:` tool approval classes. A `tools.modes` pin on a new `policy:<name>` target applies to every app tool whose `approval` field references that policy, and the pinned mode wins over the approval policy's own answer: an `approve` (or deprecated `human`) pin asks through the approval engine even when the policy allows, a `bypass` pin runs without a verdict even when the policy would ask (an explicit `deny` verdict from the action gate still applies), and an `auto` pin runs without a prompt before the policy is consulted at all — a policy that would `deny` is not evaluated, only the action gate's deny applies. Pins are operator-only, so this is the operator's own decision.
+
+  With no pin, the policy's answer governs as before — provided a policy is supplied. Visible change: a `policy:<name>` tool no longer fails with `approval policy ... is not configured` when none is supplied. The daemon now supplies `defaultToolApprovalPolicy` (it answers `approve`, the daemon ships no policy engine yet) at every approval site, so the same call previously refused outright now asks for a human approval and never runs without one. A caller passing no policy at all still gets the fail-closed refusal. `tool_modes_get`/`tool_modes_set` and `agentproto tool-modes` accept the `policy:` target.
+
+- e3f1d04: Allow host-configured worktrees to start a session once sources are ready while dependencies and TypeScript outputs prepare in the background. Expose preparation status in session views and add `agentproto worktree wait` for dependent commands.
+
+### Patch Changes
+
+- 8fce9f2: Cron one-shots no longer jump a year, declared routines whose job vanished are re-registered and reported, and orphans get a safe operator-only stop path.
+
+  - A persisted ONE-SHOT job whose `nextRunAt` already passed is no longer "advanced" to the next cron occurrence — for a yearly date (`0 10 24 12 *`) that meant the same date a year later, so the reminder silently never fired. `planMissedFire` keeps a recent miss due (it fires once on the first tick) and retires an old or opted-out one as `missed one-shot scheduled for …`, never re-arming it.
+  - The routine reconcile records the ids that had a live cron job in `~/.agentproto/routine-jobs.json`; when a declared routine's job is missing on the next pass (a lost job file, a manual delete, a restart that dropped it) it is re-registered and reported in `reRegistered`, the daemon emits a `heartbeat-error` alert, and a periodic (5 min) reconcile keeps it from staying offline. Previously only boot reconciled, silently.
+  - `agentproto host reap-orphans` (and `POST /host/orphans/reap`) is the operator-only, whitelist-based way to stop agentproto-owned orphans (ppid 1, a gone session's adapter-config dir / worktree in argv or an `AGENTPROTO_SESSION_ID` marker in env) that `host stop-process` refuses as `not-in-session`. A dry run lists the plan; `--apply` requires a reason and the exact root pids, which are re-checked against a FRESH attribution before any signal (a process since claimed by a live session is refused). SIGTERM then SIGKILL after the grace, every attempt logged.
+
+- c4c2842: Move the runtime HTTP transport modules into an `http/` folder; imports updated, no behaviour change.
+- 47e0e0f: Add a Mistral quota reader: `quota status` now reports the monthly coding-agent and API budgets (`vibe-month`, `api-month`) of Mistral API-key profiles from the billing budget endpoint, with the amount used, the cap, the currency and the reset date. Refresh the Mistral model list and prices: add the models now served (including `mistral-large-4-0`, `zai-glm-5-4`, `zai-glm-5-3-flash`, `deepseek-v4-1-flash-1017` and the Voxtral transcribe and text-to-speech 3 models) and drop the ids Mistral no longer lists. Mistral prices now come from the public La Plateforme price list (OpenRouter only for ids it does not carry), every alias is priced as the model it bills as, and the models served under the Vibe budget carry `subscriptionIncluded: ["mistral-vibe"]`. The retired Devstral placeholder rows are gone. The `mistral-vibe` harness now declares the models Vibe's own catalog offers (read by catalog-sync from `/v1/model-catalog?surface=vibe-code`, with their list price and cost relative to Mistral Large 4) instead of a hand-written list. A bare model id the catalog does not know yet is now accepted by a profile's allow-list when the requested route is the profile's own endpoint, so a model newer than the running build no longer needs a vendor prefix.
+- 49be9ee: Internal reorganisation: the app modules of the runtime source move into an `apps/` folder and the deep imports that pointed at them are updated. No behaviour or public export change.
+- a11aa6f: Internal reorganisation: the orchestration and automation modules of the runtime source move into `orchestration/` and `automation/` folders, the deep imports that pointed at them are updated, and the package docs that cite those paths follow. No behaviour or public export change.
+- c2bcc0c: Move the runtime session cluster into `sessions/`, `spawn/` and `lifecycle/` folders; imports updated, no behaviour change.
+- 954ec48: Group the runtime's tool framework into `tools/` and its authorization model into `permissions/`. Pure move: no behaviour change, no shim at the old paths; the internal import paths in the CLI, the Claude Code adapter and two reference docs follow the new locations.
+- 9ee5ef9: A WORKFLOW.md is orchestration only. `entry`, `runtime` and `requires` on the manifest are now deprecated aliases: still accepted, with a warning. `code`, `run`, `runner`, `secrets` and `network` on the manifest are rejected with a message naming the DRIVER field to use. Migration for authors: move runner, secrets and egress settings from the manifest to the DRIVER of each tool step (`driver.runner`, `driver.auth.ref`, `driver.network.egress`), and declare the step graph in the manifest instead of `entry`. `app validate` also rejects a manifest that mixes the legacy form with manifest-level `secrets`, `network`, `run` or `code`. `reconcileEntry` now names a step present on only one side.
+- 97e295f: Sessions that start from prepared sources are reclaimed on exit again, once their background preparation has stopped. An opted-in `sourcesFirst` that cannot apply (dependency or clone settings, committed setup hooks) now says so in the setup output. The agent tool doc mentions `worktreePreparation` and `agentproto worktree wait`.
+- Updated dependencies [878e09b]
+- Updated dependencies [a71f4e2]
+- Updated dependencies [e32bf25]
+- Updated dependencies [c4c2842]
+- Updated dependencies [47e0e0f]
+- Updated dependencies [2389830]
+- Updated dependencies [f14cc9f]
+- Updated dependencies [40456cc]
+- Updated dependencies [5617083]
+- Updated dependencies [49be9ee]
+- Updated dependencies [8990513]
+- Updated dependencies [a11aa6f]
+- Updated dependencies [c2bcc0c]
+- Updated dependencies [954ec48]
+- Updated dependencies [9ee5ef9]
+- Updated dependencies [97e295f]
+- Updated dependencies [e3f1d04]
+  - @agentproto/app@2.10.3
+  - @agentproto/driver@0.4.9
+  - @agentproto/sentinel@0.9.3
+  - @agentproto/sandbox-e2b@0.12.6
+  - @agentproto/inference-endpoint@1.0.17
+  - @agentproto/model-catalog@0.19.0
+  - @agentproto/worktree@0.27.0
+  - @agentproto/apps@0.30.1
+  - @agentproto/app-client@0.7.3
+  - @agentproto/workflow-loader@0.2.14
+  - @agentproto/sandbox-box@0.2.55
+  - @agentproto/sandbox-computer@0.9.5
+  - @agentproto/sandbox-instabox@0.2.22
+
 ## 1.45.0
 
 ### Minor Changes
