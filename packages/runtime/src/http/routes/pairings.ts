@@ -1,6 +1,6 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
 import type { PairingRegistry } from "../../devices/pairing-registry.js"
-import { readJsonBody } from "../../http-request-body.js"
+import { readJsonBody } from "../http-request-body.js"
 
 /**
  * /pairings routes — E2E daemon pairing (design: DESIGN §6):

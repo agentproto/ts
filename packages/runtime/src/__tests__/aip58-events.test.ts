@@ -38,7 +38,7 @@ import { createWorkflowRunner, type WorkflowRun } from "../orchestration/workflo
 import { compactWorkflowRunStatus, COMPACT_ERROR_MAX_CHARS } from "../orchestration/orchestration-tools.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const VECTORS_DIR = join(__dirname, "../../../../specs/resources/aip-58/draft/vectors")

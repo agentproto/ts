@@ -12,7 +12,7 @@ import type { AddressInfo } from "node:net"
 import { fileURLToPath } from "node:url"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { startHttpServer, HOST_SCOPE_HEADER } from "../http-server.js"
+import { startHttpServer, HOST_SCOPE_HEADER } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"

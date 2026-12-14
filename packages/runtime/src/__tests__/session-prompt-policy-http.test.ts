@@ -12,7 +12,7 @@ import { createServer } from "node:http"
 import { AddressInfo } from "node:net"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { startHttpServer, type RuntimeHttpServerHandle } from "../http-server.js"
+import { startHttpServer, type RuntimeHttpServerHandle } from "../http/http-server.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"

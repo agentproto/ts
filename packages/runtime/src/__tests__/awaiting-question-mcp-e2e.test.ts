@@ -23,7 +23,7 @@ import { registerOrchestrationTools } from "../orchestration/orchestration-tools
 import { createCompletionPolicySupervisor } from "../orchestration/supervisor.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createEventRing } from "../event-ring.js"
-import { startHttpServer } from "../http-server.js"
+import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"

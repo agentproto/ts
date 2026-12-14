@@ -6,7 +6,7 @@ import { makeSandboxCredsStore, makeSandboxResolver } from "../../sandbox/adapte
 import { readSandboxLedger, recordSandboxLiveness } from "../../sandbox/ledger.js"
 import { probeEgressSlots, readEgressHealth, sandboxEgressProbeInputSchema } from "../../egress-health-report.js"
 import { execSandboxCommand, sandboxExecChoicesFromInput, sandboxExecInputSchema } from "../../sandbox/exec.js"
-import { readJsonBody } from "../../http-request-body.js"
+import { readJsonBody } from "../http-request-body.js"
 
 /**
  * Sandbox ledger routes. `GET /sandboxes/:id/alive` — probe the box's

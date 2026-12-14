@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 
-import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.js"
+import { startHttpServer, type RuntimeHttpServerOptions } from "../http/http-server.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { createRuntimeEvents } from "../events.js"

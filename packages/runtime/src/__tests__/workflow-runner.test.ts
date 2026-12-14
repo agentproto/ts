@@ -12,7 +12,7 @@ import { runStoreDir, runFilePath, readRunFull } from "@agentproto/run"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { createAppRegistry } from "../apps/registry.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 // Optional gate so a test can hold a runner's async persist open and prove
 // `dispose()` drains it before teardown deletes the persist directory.

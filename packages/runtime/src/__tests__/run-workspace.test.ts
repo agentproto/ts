@@ -25,7 +25,7 @@ import { createWorkflowRunner, type WorkflowRun } from "../orchestration/workflo
 import { compactWorkflowRunStatus } from "../orchestration/orchestration-tools.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 function makeMockRegistry(): SessionsRegistry {
   const descriptors = new Map<string, SessionDescriptor>()

@@ -21,7 +21,7 @@ vi.mock("../remote-providers/quick.js", async importOriginal => ({
 }))
 
 import { RemoteController } from "../remote-controller.js"
-import { bearerTokenMatches } from "../http-server.js"
+import { bearerTokenMatches } from "../http/http-server.js"
 
 describe("RemoteController.restore()", () => {
   let dir: string

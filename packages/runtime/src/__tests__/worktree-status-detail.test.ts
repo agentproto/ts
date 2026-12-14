@@ -20,7 +20,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
-import { startHttpServer } from "../http-server.js"
+import { startHttpServer } from "../http/http-server.js"
 import { registerSessionTools } from "../session-tools.js"
 import { resolveEffectiveCommandSandbox } from "../session-spawn.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"

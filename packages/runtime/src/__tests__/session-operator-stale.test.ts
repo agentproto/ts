@@ -13,7 +13,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 const fakeSession = (): AgentSessionLike => ({
   sessionId: "acp_operator_stale",

@@ -33,7 +33,7 @@ import {
   reapOrphanedDescendants,
   type OrchestratorScope,
 } from "../orchestration/orchestrator-gateway.js"
-import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
+import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { resetStdioMountObservations, stdioMountReport } from "../permissions/stdio-mount-gate.js"

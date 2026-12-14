@@ -13,10 +13,10 @@ import {
   isExternalRootGranted,
   realpathExternalRoot,
   resolveExternalPath,
-} from "./apps/external.js"
-import type { AppRegistry } from "./apps/registry.js"
-import { injectStandaloneAppBridge } from "./apps/ui-apps.js"
-import { resolveAppUiBuildState } from "./apps/ui-build.js"
+} from "../apps/external.js"
+import type { AppRegistry } from "../apps/registry.js"
+import { injectStandaloneAppBridge } from "../apps/ui-apps.js"
+import { resolveAppUiBuildState } from "../apps/ui-build.js"
 import {
   IMMUTABLE_CACHE_CONTROL,
   appUiContentType,
@@ -27,7 +27,7 @@ import {
   sendRepresentation,
   strongEtag,
   type EncodedRepresentation,
-} from "./apps/ui-delivery.js"
+} from "../apps/ui-delivery.js"
 import {
   appBasePath,
   appleIconIndex,
@@ -36,13 +36,13 @@ import {
   installHeadTags,
   readInstallIcon,
   servedInstallIcons,
-} from "./apps/ui-install.js"
-import { appUiBridgeTarget, parseAppUiPagePath } from "./apps/ui-page-path.js"
-import { renderAppUiBuildingHtml, renderAppUiErrorHtml } from "./apps/ui-placeholder.js"
-import { STORE_PANEL_APP_ID, resolveBuiltinPanelUi } from "./apps/builtin-apps.js"
-import { isValidAppEmbedToken } from "./embed-tokens.js"
-import { mimeTypeFor } from "./messaging/outbound-adapters.js"
-import { resolveRequestHttpBaseUrl } from "./public-origins.js"
+} from "../apps/ui-install.js"
+import { appUiBridgeTarget, parseAppUiPagePath } from "../apps/ui-page-path.js"
+import { renderAppUiBuildingHtml, renderAppUiErrorHtml } from "../apps/ui-placeholder.js"
+import { STORE_PANEL_APP_ID, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
+import { isValidAppEmbedToken } from "../embed-tokens.js"
+import { mimeTypeFor } from "../messaging/outbound-adapters.js"
+import { resolveRequestHttpBaseUrl } from "../public-origins.js"
 
 /** The daemon's own HTTP origin as seen by THIS request — used to re-bake
  *  live-session's `window.__APP_INIT__.httpBaseUrl` for `GET

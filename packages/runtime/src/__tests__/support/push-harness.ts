@@ -106,7 +106,7 @@ import {
   type WebhookGhRunner,
 } from "@agentproto/sentinel"
 
-import { startHttpServer } from "../../http-server.js"
+import { startHttpServer } from "../../http/http-server.js"
 import { wireDeliverySupervision, type DeliverySupervisionWiring } from "../../messaging/delivery-supervision-wiring.js"
 import { createRuntimeEvents } from "../../events.js"
 import type { ConversationStore } from "../../conversations/conversations.js"

@@ -7,9 +7,9 @@ import { performAppToolCall, performBuiltinPanelToolCall, type AppToolCallDeps }
 import { authorizeAppLink } from "../../apps/link-auth.js"
 import type { TelegramBotCredsStore } from "../../messaging/telegram-bot-creds.js"
 import { resolveBuiltinPanelUi } from "../../apps/builtin-apps.js"
-import type { AgentAdapterResolver } from "../../http-adapter-types.js"
-import { requestHttpBaseUrl } from "../../http-app-ui.js"
-import { readJsonBody } from "../../http-request-body.js"
+import type { AgentAdapterResolver } from "../http-adapter-types.js"
+import { requestHttpBaseUrl } from "../http-app-ui.js"
+import { readJsonBody } from "../http-request-body.js"
 
 /** `POST /apps/:appId/tool-call` `{ tool, args? }` — the REST twin of the
  *  MCP `app_tool_call` gateway. When `appId` resolves to an installed app,

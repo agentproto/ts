@@ -15,7 +15,7 @@ import { join } from "node:path"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { createSessionScreencastReader } from "../browser/session-screencast.js"
-import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.js"
+import { startHttpServer, type RuntimeHttpServerOptions } from "../http/http-server.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"

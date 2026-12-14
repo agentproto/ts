@@ -28,7 +28,7 @@ import type {
   PtyFactory,
   PtyProcess,
 } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import { resolveSessionRef } from "../session-ref.js"
 import { agentStartInputShape } from "../agent-start-schema.js"
 

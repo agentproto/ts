@@ -13,7 +13,7 @@ import { AddressInfo } from "node:net"
 import { createMcpServer } from "@agentproto/mcp-server"
 import type { AcpMcpServer } from "@agentproto/acp"
 
-import { startHttpServer, buildSpawnSessionHttpArgs, type AgentAdapterResolver } from "../http-server.js"
+import { startHttpServer, buildSpawnSessionHttpArgs, type AgentAdapterResolver } from "../http/http-server.js"
 import type { SpawnAgentSessionInput } from "../session-spawn.js"
 import { ROLE_ALIAS_DEPRECATION } from "../agent-ref.js"
 import { createSessionsRegistry } from "../sessions.js"

@@ -10,7 +10,7 @@ import { explainSentinelRoute, listSentinelRoutes, SENTINEL_ROUTE_SITES, shadowS
 import { parsePrUrl } from "../../review/pr.js"
 import { decodeWhsecSecret, encodeWhsecSecret } from "../../webhook-egress/signing.js"
 import { createSentinelWatch, cancelSentinelWatch, sentinelView, sentinelViewWithDelivery, type SentinelWatchInput } from "@agentproto/sentinel"
-import { readJsonBody } from "../../http-request-body.js"
+import { readJsonBody } from "../http-request-body.js"
 import type { SentinelHttpDeps } from "./shared.js"
 
 /**

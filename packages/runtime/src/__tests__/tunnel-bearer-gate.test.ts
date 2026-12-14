@@ -34,7 +34,7 @@ import { join } from "node:path"
 import WebSocket from "ws"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.js"
+import { startHttpServer, type RuntimeHttpServerOptions } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { PtyFactory, PtyProcess, SessionDescriptor } from "../sessions.js"

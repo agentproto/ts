@@ -28,7 +28,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentSessionResumer, type AgentStreamEvent } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 vi.mock("node:os", async importOriginal => {
   const orig = await importOriginal<typeof import("node:os")>()

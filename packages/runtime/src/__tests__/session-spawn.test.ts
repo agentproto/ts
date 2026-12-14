@@ -154,7 +154,7 @@ import {
 import { cdContractLine } from "../agents-md.js"
 import { SessionsRegistryAgentHost } from "../sessions-registry-agent-host.js"
 import { createSessionEventBus } from "../session-event-bus.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
 import { CALLER_SESSION_ID_HEADER, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
 import type {
@@ -9040,7 +9040,7 @@ describe("spawnAgentSession - spawn proof gate", () => {
   })
 
   it("(m4) a request body cannot set callerCredentialSessionId", async () => {
-    const { buildSpawnSessionHttpArgs } = await import("../http-server.js")
+    const { buildSpawnSessionHttpArgs } = await import("../http/http-server.js")
     const args = buildSpawnSessionHttpArgs(
       { adapter: "mock", cwd: "/tmp", callerCredentialSessionId: "sess_evil" },
       "mock",

@@ -10,7 +10,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 
 import { registerAgentTools } from "../agent-tools.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import { resolveMessagingDefaults } from "../config/messaging-defaults.js"
 import { registerMessageTools, resolveLiveLabelAddress } from "../messaging/message-tools.js"
 

@@ -20,7 +20,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.js"
+import { startHttpServer, type RuntimeHttpServerOptions } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createAppRegistry } from "../apps/registry.js"

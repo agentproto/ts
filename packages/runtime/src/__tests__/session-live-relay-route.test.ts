@@ -16,7 +16,7 @@ import { join } from "node:path"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { createSessionLiveRelay, type SessionLiveRelay } from "../session-live-relay.js"
-import { startHttpServer, type RuntimeHttpServerOptions } from "../http-server.js"
+import { startHttpServer, type RuntimeHttpServerOptions } from "../http/http-server.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"

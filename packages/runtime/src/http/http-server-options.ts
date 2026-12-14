@@ -4,54 +4,54 @@
  * Moved verbatim out of `http-server.ts`, which re-exports it.
  */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import type { A2aTaskHttpConfig } from "./messaging/a2a-task-http.js"
-import type { ActivityProjector } from "./orchestration/activities.js"
-import type { AppRegistry } from "./apps/registry.js"
-import type { AppToolCallDeps } from "./apps/tools.js"
-import type { BranchGcOperatorApprover, BranchGcRunner, BranchGcVerdictRecorder } from "./git/branch-gc.js"
-import type { BrowserAdapterLister, BrowserAdapterResolver } from "./browser/tools.js"
-import type { AllowlistEntry } from "./command-allowlist.js"
-import type { ConfigToolsDeps } from "./config/config-tools.js"
-import type { ConversationStore } from "./conversations/conversations.js"
-import type { DelegationGateMode } from "./permissions/delegation-gate.js"
-import type { EventRing } from "./event-ring.js"
-import type { RuntimeEvents } from "./events.js"
-import type { HeartbeatRunner } from "./automation/heartbeat.js"
-import type { HostRegistry } from "./host-registry.js"
-import type { SessionTokenMode } from "./config/identity-defaults.js"
-import type { InboundEndpointStore } from "./messaging/inbound-endpoints.js"
-import type { InboundJournal } from "./messaging/inbound-journal.js"
-import type { InboundMessage, InboundRouteMode } from "./messaging/inbound-router.js"
-import type { ProbeResponder } from "./ingress-guard.js"
-import type { JoinTokenRegistry } from "./join-token-registry.js"
-import type { LlmEndpointRegistry } from "./llm-endpoint-registry.js"
-import type { McpAppSandboxOptions } from "./sandbox/mcp-app.js"
-import type { CacheHints, EventsStreamHandler, HumanGate, TaskProjector } from "./mcp-modern/index.js"
-import type { McpProxyRegistry } from "./mcp/proxy.js"
-import type { McpObservationStore } from "./mcp/session-observer.js"
-import type { ResolvedMessagingDefaults } from "./config/messaging-defaults.js"
-import type { ModelCooldownEntry } from "./model-cooldowns.js"
-import type { OrchestratorMcpServerFactory, OrchestratorScope } from "./orchestration/orchestrator-gateway.js"
-import type { PairingRegistry } from "./devices/pairing-registry.js"
-import type { ProfileGateMode } from "./accounts/profile-gate.js"
-import type { RequireProofAction } from "./permissions/proof-gate.js"
-import type { RemoteController } from "./remote-controller.js"
-import type { SessionEventBus } from "./session-event-bus.js"
-import type { SessionFollowDeps } from "./orchestration/session-follow-tools.js"
-import type { SessionLiveRelay } from "./session-live-relay.js"
-import type { SessionScreencastReader } from "./browser/session-screencast.js"
-import type { BuildOrchestratorMcp, SpawnAgentSessionDeps } from "./session-spawn.js"
-import type { SandboxSessionStats, SessionsRegistry } from "./sessions/types.js"
-import type { StdioMountGateMode } from "./permissions/stdio-mount-gate.js"
-import type { CompletionPolicySupervisor } from "./orchestration/supervisor.js"
-import type { TaskLedger } from "./orchestration/task-ledger.js"
-import type { TelegramBotCredsStore } from "./messaging/telegram-bot-creds.js"
-import type { TunnelRegistry } from "./tunnels/registry.js"
-import type { WorkflowRunner } from "./orchestration/workflow-runner.js"
-import type { WorkspaceBrains } from "./memory/workspace-brains.js"
-import type { WorktreeGcRunner } from "./git/gc.js"
-import type { WorktreeProvisioner } from "./git/isolation.js"
-import type { WorktreeStatusLister } from "./git/status.js"
+import type { A2aTaskHttpConfig } from "../messaging/a2a-task-http.js"
+import type { ActivityProjector } from "../orchestration/activities.js"
+import type { AppRegistry } from "../apps/registry.js"
+import type { AppToolCallDeps } from "../apps/tools.js"
+import type { BranchGcOperatorApprover, BranchGcRunner, BranchGcVerdictRecorder } from "../git/branch-gc.js"
+import type { BrowserAdapterLister, BrowserAdapterResolver } from "../browser/tools.js"
+import type { AllowlistEntry } from "../command-allowlist.js"
+import type { ConfigToolsDeps } from "../config/config-tools.js"
+import type { ConversationStore } from "../conversations/conversations.js"
+import type { DelegationGateMode } from "../permissions/delegation-gate.js"
+import type { EventRing } from "../event-ring.js"
+import type { RuntimeEvents } from "../events.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
+import type { HostRegistry } from "../host-registry.js"
+import type { SessionTokenMode } from "../config/identity-defaults.js"
+import type { InboundEndpointStore } from "../messaging/inbound-endpoints.js"
+import type { InboundJournal } from "../messaging/inbound-journal.js"
+import type { InboundMessage, InboundRouteMode } from "../messaging/inbound-router.js"
+import type { ProbeResponder } from "../ingress-guard.js"
+import type { JoinTokenRegistry } from "../join-token-registry.js"
+import type { LlmEndpointRegistry } from "../llm-endpoint-registry.js"
+import type { McpAppSandboxOptions } from "../sandbox/mcp-app.js"
+import type { CacheHints, EventsStreamHandler, HumanGate, TaskProjector } from "../mcp-modern/index.js"
+import type { McpProxyRegistry } from "../mcp/proxy.js"
+import type { McpObservationStore } from "../mcp/session-observer.js"
+import type { ResolvedMessagingDefaults } from "../config/messaging-defaults.js"
+import type { ModelCooldownEntry } from "../model-cooldowns.js"
+import type { OrchestratorMcpServerFactory, OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
+import type { PairingRegistry } from "../devices/pairing-registry.js"
+import type { ProfileGateMode } from "../accounts/profile-gate.js"
+import type { RequireProofAction } from "../permissions/proof-gate.js"
+import type { RemoteController } from "../remote-controller.js"
+import type { SessionEventBus } from "../session-event-bus.js"
+import type { SessionFollowDeps } from "../orchestration/session-follow-tools.js"
+import type { SessionLiveRelay } from "../session-live-relay.js"
+import type { SessionScreencastReader } from "../browser/session-screencast.js"
+import type { BuildOrchestratorMcp, SpawnAgentSessionDeps } from "../session-spawn.js"
+import type { SandboxSessionStats, SessionsRegistry } from "../sessions/types.js"
+import type { StdioMountGateMode } from "../permissions/stdio-mount-gate.js"
+import type { CompletionPolicySupervisor } from "../orchestration/supervisor.js"
+import type { TaskLedger } from "../orchestration/task-ledger.js"
+import type { TelegramBotCredsStore } from "../messaging/telegram-bot-creds.js"
+import type { TunnelRegistry } from "../tunnels/registry.js"
+import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
+import type { WorkspaceBrains } from "../memory/workspace-brains.js"
+import type { WorktreeGcRunner } from "../git/gc.js"
+import type { WorktreeProvisioner } from "../git/isolation.js"
+import type { WorktreeStatusLister } from "../git/status.js"
 import type {
   AdapterCapabilitiesLister,
   AgentAdapterInstaller,
@@ -78,8 +78,8 @@ export interface RuntimeHttpServerOptions {
    * `POST /debug/heap-snapshot`. Absent ⇒ both routes 404.
    */
   heapDiagnostics?: {
-    report(): import("./heap-diagnostics.js").HeapReport
-    snapshot(): import("./heap-diagnostics.js").HeapSnapshotResult
+    report(): import("../heap-diagnostics.js").HeapReport
+    snapshot(): import("../heap-diagnostics.js").HeapSnapshotResult
   }
   /**
    * Per-request McpServer factory.
@@ -532,7 +532,7 @@ export interface RuntimeHttpServerOptions {
    *  shared secret in `approvalsAdapterSurfaces`). HTTP callers are OPERATOR
    *  context, same as `/tasks` and `/policies`. Without it the routes
    *  404. */
-  approvals?: import("./approvals/engine.js").ApprovalsEngine
+  approvals?: import("../approvals/engine.js").ApprovalsEngine
   /** Where `/.well-known/assetlinks.json` is read from (default `~/.agentproto/assetlinks.json`). */
   assetLinksPath?: string
   /** Origins allowed to decide through the `web_click` channel
@@ -545,7 +545,7 @@ export interface RuntimeHttpServerOptions {
    *  `approvals.telegramBotSecret` in config). A channel with no entry has
    *  no route; one whose surface carries no secret always 403s. Only read
    *  when `approvals` is wired. */
-  approvalsAdapterSurfaces?: readonly import("./approvals/http.js").AdapterDecisionSurface[]
+  approvalsAdapterSurfaces?: readonly import("../approvals/http.js").AdapterDecisionSurface[]
   /** Verified user ids allowed to read and decide one approval through an
    *  approval link (`approvals.humanTelegramIds` in config, digits only).
    *  Empty/absent ⇒ approval links are off: `GET /approvals/:id` and the
@@ -559,11 +559,11 @@ export interface RuntimeHttpServerOptions {
   /** The folder an approval's files are relative to, for
    *  `GET /approvals/:id/attachments[/:name]` (same resolver as the Telegram bridge). */
   approvalsAttachmentDir?: (
-    record: import("./approvals/types.js").ApprovalRecord,
+    record: import("../approvals/types.js").ApprovalRecord,
   ) => string | undefined | Promise<string | undefined>
   /** Optional — when wired, exposes /cron routes for creating and
    *  managing durable cron jobs. Without it the routes 404. */
-  cronScheduler?: import("./automation/cron-scheduler.js").CronScheduler
+  cronScheduler?: import("../automation/cron-scheduler.js").CronScheduler
   /** Optional — when wired, exposes `POST /routine-defs/:id/trigger` — fires
    *  an AIP-41 `.routines/<id>/ROUTINE.md` routine's target immediately,
    *  bypassing its schedule (mirrors `POST /cron/:id/run`) — and
@@ -573,12 +573,12 @@ export interface RuntimeHttpServerOptions {
    *  after boot schedules without a daemon restart). Also backs
    *  `GET /routines` (routine DEFINITIONS). Without it `/routine-defs/*`
    *  404s and `GET /routines` 404s. */
-  routineRegistrar?: import("./automation/routine-registrar.js").RoutineRegistrar
+  routineRegistrar?: import("../automation/routine-registrar.js").RoutineRegistrar
   /** Optional — when wired, exposes `GET /reactions` with the reaction
    *  runner's health read model and the wiring's current live/refused set.
    *  Without it the route 404s. */
   reactions?: {
-    health(): import("./action-hooks/reaction-runner.js").ReactionHealth
+    health(): import("../action-hooks/reaction-runner.js").ReactionHealth
     wiring?(): { active: string[]; refused: Array<{ bindingId: string; error: string }> }
   }
   /** Optional - when wired, every `/mcp` request and every route that reads
@@ -764,8 +764,8 @@ export interface RuntimeHttpServerOptions {
      *  `daemon_health` MCP tool's `appRegistryRepairs`. */
     appRegistryRepairs?: () => readonly { kind: string; appId: string; from: string; to: string; at: string }[]
     /** Push-feed delivery supervision; kept in sync with `daemon_health`'s `ingress`. */
-    ingressHealth?: () => import("./messaging/delivery-supervision-wiring.js").DeliverySupervisionHealth
+    ingressHealth?: () => import("../messaging/delivery-supervision-wiring.js").DeliverySupervisionHealth
     /** AIP-53 app-data backup freshness; kept in sync with `daemon_health`'s `appBackup`. */
-    appBackup?: () => import("./apps/backup.js").AppBackupStatus
+    appBackup?: () => import("../apps/backup.js").AppBackupStatus
   }
 }

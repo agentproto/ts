@@ -28,7 +28,7 @@ import { createSessionEventBus } from "../session-event-bus.js"
 import { createEventRing } from "../event-ring.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
 import type { SessionEventBus } from "../session-event-bus.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 // ── Mock registry: spawn returns fresh ids; sendPrompt fires turn-end ──
 // synchronously (reproduces the production fast-session path).

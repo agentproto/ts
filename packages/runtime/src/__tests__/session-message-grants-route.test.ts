@@ -16,7 +16,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import type { Grant } from "@agentproto/policy"
 
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
-import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
+import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { DEFAULT_MESSAGING_DEFAULTS, type ResolvedMessagingDefaults } from "../config/messaging-defaults.js"
 import type { ConversationStore } from "../conversations/conversations.js"

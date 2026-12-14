@@ -210,7 +210,7 @@ export interface DaemonClientOptions {
 }
 
 /**
- * Thin HTTP client over the daemon's REST surface (`packages/runtime/src/http-server.ts`,
+ * Thin HTTP client over the daemon's REST surface (`packages/runtime/src/http/http-server.ts`,
  * read-only reference — this package never imports it). Discovers the daemon
  * endpoint lazily on first call and caches it; a connection failure triggers
  * one re-discovery attempt (covers a daemon restart on the same well-known

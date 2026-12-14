@@ -19,7 +19,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import type { SessionMode } from "@agentproto/acp/client"
 
-import { startHttpServer } from "../http-server.js"
+import { startHttpServer } from "../http/http-server.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
 import { registerAgentTools } from "../agent-tools.js"

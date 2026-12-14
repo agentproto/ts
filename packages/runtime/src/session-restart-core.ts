@@ -67,7 +67,7 @@ import {
   encodeCloudSessionMeta,
   resolveCloudResumeId,
 } from "@agentproto/cloud-agent"
-import type { AgentAdapterResolver, CatalogModelsLister } from "./http-adapter-types.js"
+import type { AgentAdapterResolver, CatalogModelsLister } from "./http/http-adapter-types.js"
 import {
   decideRestartStrategy,
   augmentWithFsResume,

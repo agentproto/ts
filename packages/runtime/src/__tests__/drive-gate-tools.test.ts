@@ -22,7 +22,7 @@ vi.mock("../session-continue-fresh.js", async importOriginal => {
 
 import { registerAgentTools } from "../agent-tools.js"
 import { registerSessionTools } from "../session-tools.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 
 function instantAgentSession(): AgentSessionLike {

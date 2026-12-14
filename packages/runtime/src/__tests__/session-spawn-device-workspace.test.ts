@@ -57,7 +57,7 @@ vi.mock("@agentproto/sandbox", async importOriginal => {
 import { spawnAgentSession, type SpawnAgentSessionDeps, type SpawnAgentSessionInput } from "../session-spawn.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionsRegistry } from "../sessions.js"
 import { gatewayAsAdapterHint } from "../adapter-slug-hint.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 function fakeAgentSession(): AgentSessionLike {
   return {
@@ -321,7 +321,7 @@ describe("local spawn semantics unchanged (issue #1647 back-compat)", () => {
   })
 
   it("a caller-supplied deviceBridge on an HTTP-style body is NOT accepted (drops at the mapper)", async () => {
-    const { buildSpawnSessionHttpArgs } = await import("../http-server.js")
+    const { buildSpawnSessionHttpArgs } = await import("../http/http-server.js")
     const args = buildSpawnSessionHttpArgs(
       { adapter: "mock", cwd: "/tmp", deviceBridge: true } as Record<string, unknown>,
       "mock",

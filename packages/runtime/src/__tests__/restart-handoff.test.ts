@@ -39,7 +39,7 @@ import {
   type SessionDescriptor,
 } from "../sessions.js"
 import { restartAgentSession } from "../session-restart-core.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import type { SandboxDeliveryTarget } from "../sandbox/delivery.js"
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"

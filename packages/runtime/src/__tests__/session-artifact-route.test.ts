@@ -12,7 +12,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { startHttpServer } from "../http-server.js"
+import { startHttpServer } from "../http/http-server.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { PtyFactory, PtyProcess } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"

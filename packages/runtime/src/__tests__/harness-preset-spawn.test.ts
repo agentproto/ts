@@ -51,7 +51,7 @@ vi.mock("@agentproto/auth", async importOriginal => {
 
 import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
 import { getDefaultHarnessPreset } from "../harness-preset-store.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,

@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it } from "vitest"
-import { buildSpawnSessionHttpArgs } from "../http-server.js"
+import { buildSpawnSessionHttpArgs } from "../http/http-server.js"
 
 const map = (b: Record<string, unknown>) => buildSpawnSessionHttpArgs(b, "x")
 

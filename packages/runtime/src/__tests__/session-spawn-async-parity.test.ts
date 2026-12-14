@@ -17,7 +17,7 @@ import { spawnAgentSession, type SpawnAgentSessionDeps, type SpawnAgentSessionIn
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionsRegistry } from "../sessions.js"
 import { restartAgentSession } from "../session-restart-core.js"
 import { buildAppBoundary } from "../apps/boundary.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { WorktreeIsolationMode } from "../git/isolation.js"
 
 let root: string

@@ -991,7 +991,7 @@ export function buildBridgeScript(route: string): string {
 
 /**
  * Permissive CORS for this local serve host — mirrors the shape of the
- * daemon's own `applyCors` (`packages/runtime/src/http-server.ts`) minus its
+ * daemon's own `applyCors` (`packages/runtime/src/http/http-server.ts`) minus its
  * origin allowlist/credentials branch, which exists there to protect
  * session state this host doesn't carry.
  */

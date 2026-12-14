@@ -6,7 +6,7 @@ import { createCompletionPolicySupervisor } from "../orchestration/supervisor.js
 import { createSessionEventBus } from "../session-event-bus.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
 import type { SessionEventBus } from "../session-event-bus.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 // WP-D: mocked so the wallet-passthrough tests below control the profile
 // resolution outcome directly, without touching real keychain/auth-profile
 // I/O — `resolveAccessProfileAuth` itself is exercised end-to-end by

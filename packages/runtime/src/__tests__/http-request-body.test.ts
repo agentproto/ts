@@ -6,7 +6,7 @@ import { describe, it, expect } from "vitest"
 import { Readable } from "node:stream"
 import type { IncomingMessage } from "node:http"
 
-import { readBoundedJson, readJsonBody, readRawBody } from "../http-request-body.js"
+import { readBoundedJson, readJsonBody, readRawBody } from "../http/http-request-body.js"
 
 function fakeReq(chunks: Array<string | Buffer>, headers: Record<string, string> = {}): IncomingMessage {
   const stream = Readable.from(chunks) as unknown as IncomingMessage

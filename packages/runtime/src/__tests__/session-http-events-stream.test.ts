@@ -24,7 +24,7 @@ import {
   startHttpServer,
   deliverRecordsExactlyOnce,
   type AgentAdapterResolver,
-} from "../http-server.js"
+} from "../http/http-server.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 import type { SessionDescriptor } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"

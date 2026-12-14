@@ -8,11 +8,11 @@ import type { AcpMcpServer } from "@agentproto/acp"
 import type { SandboxMode } from "@agentproto/command-sandbox"
 import type { AgentCliHandle } from "@agentproto/harness"
 import type { HarnessCapabilities, HookCapabilityView } from "@agentproto/provider-kit"
-import type { CatalogModelsQuery, CatalogModelsResponse } from "./catalog-models.js"
-import type { ContextProfile, Posture } from "./config/session-config.js"
-import type { AgentSessionLike } from "./sessions/types.js"
-import type { ResolvedSessionSkill } from "./skill-imports.js"
-import type { AdapterAuthDescriptor, DeclaredAdapterOption, ResolvedAuthSpec } from "./config/spawn-defaults.js"
+import type { CatalogModelsQuery, CatalogModelsResponse } from "../catalog-models.js"
+import type { ContextProfile, Posture } from "../config/session-config.js"
+import type { AgentSessionLike } from "../sessions/types.js"
+import type { ResolvedSessionSkill } from "../skill-imports.js"
+import type { AdapterAuthDescriptor, DeclaredAdapterOption, ResolvedAuthSpec } from "../config/spawn-defaults.js"
 
 /**
  * Pluggable adapter resolver — keeps the runtime package free of any
@@ -246,8 +246,8 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
    *  cwd + isolated config dir for readers that locate their store by them. */
   readUsage?: (
     adapterSessionId: string,
-    ctx?: import("./accounts/usage.js").UsageReadContext,
-  ) => Promise<import("./accounts/usage.js").UsageReadResult | null>
+    ctx?: import("../accounts/usage.js").UsageReadContext,
+  ) => Promise<import("../accounts/usage.js").UsageReadResult | null>
   /** AIP-45 `options[]` this adapter's manifest declares (id + type only —
    *  no spawn internals). Lets `session-spawn.ts` fold a config-level
    *  `defaults.skills` list into `options.skills` using the shape the

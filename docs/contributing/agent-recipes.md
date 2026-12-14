@@ -5,7 +5,7 @@ Moved out of `AGENTS.md` (the definition of done). Nothing here is a rule; it is
 These are already possible through the supervisor's completion-policy engine
 (`policy_attach` MCP verb / `POST /policies` REST route,
 `packages/runtime/src/orchestration/orchestration-tools.ts#policy_attach`,
-`packages/runtime/src/http-server.ts#/policies/:id/wait`) — they just aren't written
+`packages/runtime/src/http/http-server.ts#/policies/:id/wait`) — they just aren't written
 down anywhere else. These use today's verb names (`policy_*`, `policy_attach`,
 `policy_status`, `policy_ack`, `policy_cancel`, `policy_list`) — that's the
 real surface, not a placeholder for something else.
@@ -52,7 +52,7 @@ real surface, not a placeholder for something else.
   makes a gate fan-in and run once only after every listed session finishes
   its turn; a gate can be a judge agent instead of a shell command
   (`JudgeGateSpec`, `packages/runtime/src/orchestration/supervisor.ts#JudgeGateSpec`); and
-  `GET /policies/:id/wait` (`packages/runtime/src/http-server.ts#/policies/:id/wait`) is a blocking
+  `GET /policies/:id/wait` (`packages/runtime/src/http/http-server.ts#/policies/:id/wait`) is a blocking
   long-poll if you'd rather not spin a gate loop yourself.
 
 - **Supervising other sessions without a self-timer.** If you spawn a child

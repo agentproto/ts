@@ -1,7 +1,7 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
 import type { TunnelRegistry } from "../../tunnels/registry.js"
 import { setupTunnelProvider, tunnelLogin, tunnelLoginState } from "../../tunnels/adapters.js"
-import { readJsonBody } from "../../http-request-body.js"
+import { readJsonBody } from "../http-request-body.js"
 
 /**
  * /tunnels routes — create, list, get, and stop public tunnels.

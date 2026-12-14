@@ -28,7 +28,7 @@ import {
   readProcessStartTicks,
   stopAppServiceSupervisor,
 } from "../apps/service-process.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 const APP_ID = "@test/boot-store-app"
 const SERVICE_NAME = "web"

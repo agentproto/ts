@@ -5,8 +5,8 @@
 import { describe, it, expect } from "vitest"
 import { createHash } from "node:crypto"
 
-import * as server from "../http-server.js"
-import { bearerFromHeader, bearerTokenMatches } from "../http-auth.js"
+import * as server from "../http/http-server.js"
+import { bearerFromHeader, bearerTokenMatches } from "../http/http-auth.js"
 
 describe("http-server re-exports", () => {
   it("re-exports the moved helpers unchanged", () => {

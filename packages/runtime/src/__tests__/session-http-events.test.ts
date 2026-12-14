@@ -19,7 +19,7 @@ import { createServer, request as httpRequest } from "node:http"
 import { brotliDecompressSync, gunzipSync } from "node:zlib"
 import { AddressInfo } from "node:net"
 
-import { startHttpServer, type AgentAdapterResolver } from "../http-server.js"
+import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
 import { createTranscriptWriter } from "../transcripts/transcript-writer.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { SessionDescriptor } from "../sessions.js"

@@ -23,13 +23,13 @@ import { compileWorkflow, runWorkflow, type AgentRefResolution } from "@agentpro
 import type { WorkflowHandle } from "@agentproto/workflow"
 import type { AcpMcpServer } from "@agentproto/acp"
 
-import { startHttpServer } from "../http-server.js"
+import { startHttpServer } from "../http/http-server.js"
 import { withToolSubset } from "../tools/tool-subset.js"
 import { createRuntimeEvents } from "../events.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { SessionsRegistryAgentHost, agentStepMcpServers, withAllowlistToolSearchOff } from "../sessions-registry-agent-host.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 

@@ -14,7 +14,7 @@ import { describe, expect, it, vi } from "vitest"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 
-import { startHttpServer, HOST_SCOPE_HEADER, type AgentAdapterResolver } from "../http-server.js"
+import { startHttpServer, HOST_SCOPE_HEADER, type AgentAdapterResolver } from "../http/http-server.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"

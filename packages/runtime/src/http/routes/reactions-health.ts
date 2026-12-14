@@ -1,5 +1,5 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
-import type { RuntimeHttpServerOptions } from "../../http-server-options.js"
+import type { RuntimeHttpServerOptions } from "../http-server-options.js"
 
 /**
  * GET /reactions → the reaction runner health read model, plus `wiring` when

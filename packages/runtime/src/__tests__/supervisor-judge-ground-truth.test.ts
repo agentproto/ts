@@ -6,7 +6,7 @@ import { createCompletionPolicySupervisor } from "../orchestration/supervisor.js
 import { createSessionEventBus } from "../session-event-bus.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
 import type { SessionEventBus } from "../session-event-bus.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { ExecuteResult } from "../command-tools.js"
 
 /**

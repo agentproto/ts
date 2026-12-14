@@ -22,7 +22,7 @@ import {
 } from "../review/decision-escalation.js"
 import { resolveExecProfile, type DecisionExecProfile, type ResolvedTarget } from "../review/decision-profile.js"
 import { createEventRing } from "../event-ring.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import { createSessionEventBus } from "../session-event-bus.js"
 import { FREE_MODEL } from "./helpers/catalog-models.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"

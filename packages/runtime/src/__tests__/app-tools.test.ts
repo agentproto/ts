@@ -41,7 +41,7 @@ import { resolveCommandSandbox } from "@agentproto/command-sandbox"
 import { createSessionsRegistry } from "../sessions.js"
 import { appDataDir } from "../apps/data.js"
 import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import { registerMcpApps } from "../mcp/apps-adapter.js"
 import { makeInstalledAppUiApps, createUiHtmlCache } from "../apps/ui-apps.js"
 

@@ -32,7 +32,7 @@ import {
   type SessionDescriptor,
 } from "../sessions.js"
 import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 let counter = 0
 function fakeAgentSession(): AgentSessionLike {

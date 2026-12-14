@@ -31,7 +31,7 @@ import {
   type AgentStreamEvent,
   type SessionsRegistry,
 } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import { createAutoSandboxProviderHandle } from "../sandbox/providers/auto.js"
 import { resolveSandboxProvider } from "../sandbox/providers/registry.js"

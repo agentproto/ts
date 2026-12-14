@@ -11,10 +11,10 @@ import { promisify } from "node:util"
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib"
 import type { UIMessageChunk } from "ai"
 import type { AgentprotoRawTranscriptRecord } from "@agentproto/transcript-fixtures"
-import { negotiateContentEncoding } from "./apps/ui-delivery.js"
-import { writeSseHead } from "./sse-headers.js"
-import { sessionEventsPath } from "./transcripts/transcript-writer.js"
-import { openEventRecords } from "./transcripts/events-jsonl-reader.js"
+import { negotiateContentEncoding } from "../apps/ui-delivery.js"
+import { writeSseHead } from "../sse-headers.js"
+import { sessionEventsPath } from "../transcripts/transcript-writer.js"
+import { openEventRecords } from "../transcripts/events-jsonl-reader.js"
 
 const gzipAsync = promisify(gzip)
 const brotliCompressAsync = promisify(brotliCompress)

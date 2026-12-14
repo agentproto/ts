@@ -3,7 +3,7 @@ import { AddressInfo } from "node:net"
 import { describe, expect, it } from "vitest"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { startHttpServer } from "../http-server.js"
+import { startHttpServer } from "../http/http-server.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"

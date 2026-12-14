@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { FilesMemoryStore, type MemoryDocument } from "@agentproto/memory"
 import { restartAgentSession } from "../session-restart-core.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import { respawnMemoryProjection } from "../memory/digest.js"
 import { memoryCommitAllowed, resolveMemoryCaller } from "../memory/tools.js"
 

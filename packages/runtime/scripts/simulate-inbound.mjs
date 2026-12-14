@@ -30,7 +30,7 @@
 import { createServer } from "node:http"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { startHttpServer } from "../src/http-server.js"
+import { startHttpServer } from "../src/http/http-server.js"
 import { createRuntimeEvents } from "../src/events.js"
 import { createSessionsRegistry } from "../src/sessions.js"
 import { createTransmitterBindingStore } from "../src/messaging/transmitter-bindings.js"

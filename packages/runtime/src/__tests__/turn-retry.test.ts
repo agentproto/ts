@@ -813,7 +813,7 @@ describe("turn-end event fields the controller relies on", () => {
 
 describe("turnRetry plumbing", () => {
   it("POST /sessions/agent forwards a resolved policy and drops an invalid one", async () => {
-    const { buildSpawnSessionHttpArgs } = await import("../http-server.js")
+    const { buildSpawnSessionHttpArgs } = await import("../http/http-server.js")
     expect(buildSpawnSessionHttpArgs({ turnRetry: "rate-limit" }, "x").turnRetry).toEqual(
       resolveTurnRetryPolicy({ on: ["rate-limit"] }),
     )

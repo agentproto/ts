@@ -8,7 +8,7 @@ import { delegationReport, type DelegationGateMode, DEFAULT_DELEGATION_GATE_MODE
 import { profileReport, type ProfileGateMode, DEFAULT_PROFILE_GATE_MODE } from "../../accounts/profile-gate.js"
 import { stdioMountReport, type StdioMountGateMode, DEFAULT_STDIO_MOUNT_GATE_MODE } from "../../permissions/stdio-mount-gate.js"
 import type { SpawnDefaultsConfig } from "../../config/spawn-defaults.js"
-import { readJsonBody } from "../../http-request-body.js"
+import { readJsonBody } from "../http-request-body.js"
 
 /** `defaults.spawn.delegationGate`, read per call; a missing or malformed config gives observe. */
 export async function resolveDelegationGateMode(

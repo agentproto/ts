@@ -40,7 +40,7 @@ import { createSessionEventBus } from "../session-event-bus.js"
 import { createSessionFollowStore } from "../orchestration/session-follow-store.js"
 import { createSentinelStore } from "@agentproto/sentinel"
 import { wireRetirementCleanup, sweepWiringLifecycle } from "../automation/retirement-cleanup.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 type Row = Partial<SessionDescriptor> & { id: string }
 

@@ -205,7 +205,7 @@ export function parseDeviceProvider(provider: string): { endpointId: string; dev
 /**
  * Resolve a `<endpointId>@<device>` provider to the LOCAL agentproto
  * daemon's own device-inference forward route (DEVICES-PLAN item 2) —
- * `packages/runtime/src/http-server.ts`'s `POST
+ * `packages/runtime/src/http/http-server.ts`'s `POST
  * /devices/:id/exec-stream/<subpath>`, which relays through the daemon's
  * `HostRegistry` to the OTHER daemon's `/device-inference/*` (gated there to
  * a host-scoped pairing only). `LLM_ENDPOINT_DAEMON_URL` /

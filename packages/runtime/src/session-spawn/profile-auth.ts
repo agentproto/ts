@@ -1,7 +1,7 @@
 /** Per-profile auth resolution for a spawn (extracted from session-spawn.ts, behaviour unchanged). */
 
 import type { AcpMcpServer } from "@agentproto/acp"
-import type { AgentAdapterLister } from "../http-adapter-types.js"
+import type { AgentAdapterLister } from "../http/http-adapter-types.js"
 import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
 import { resolveAuthSpec, AuthResolutionError, resolveSubscriptionCredential, SubscriptionSourceError, modelIdPrefixProvider, subscriptionSurfaceFor, type ResolvedAuthSpec, type AuthEcho, type AdapterAuthDescriptor, type CredentialSource } from "../config/spawn-defaults.js"
 import { eligibleProfilesForRoute, spawnEligibilityManifest } from "../eligibility-manifest.js"

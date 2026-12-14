@@ -1,0 +1,7 @@
+{
+  "$comment": "Lot D12: the HTTP transport cluster of packages/runtime/src moves into http/, beside the routes/ folder and external-session-routes.ts already there. The daemon's node:http front (server, options, app-ui static serving, adapter types, bearer auth, inbound webhook HTTP, JSON guards, PTY websocket, raw request body, session streams, spawn-args). Regenerate from a fresh main with the script in the PR body.",
+  "package": "packages/runtime",
+  "moves": [
+    { "glob": "http-*.ts", "to": "http/" }
+  ]
+}

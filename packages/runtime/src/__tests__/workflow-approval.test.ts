@@ -26,7 +26,7 @@ import { createSessionEventBus } from "../session-event-bus.js"
 import { createAppRegistry } from "../apps/registry.js"
 import { readAppStateEvents } from "../apps/state.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { WorkflowRun } from "../orchestration/workflow-runner.js"
 import type { SessionEventBus, SessionEvent } from "../session-event-bus.js"
 

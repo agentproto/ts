@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest"
 import type { IncomingMessage } from "node:http"
 
-import * as server from "../http-server.js"
+import * as server from "../http/http-server.js"
 import {
   APP_ICON_RE,
   APP_MANIFEST_RE,
@@ -17,7 +17,7 @@ import {
   requestEmbedToken,
   requestHttpBaseUrl,
   resolveStoreRedirectUrl,
-} from "../http-app-ui.js"
+} from "../http/http-app-ui.js"
 
 function req(headers: Record<string, string>, url = "/apps/x/ui"): IncomingMessage {
   return { headers, url } as unknown as IncomingMessage

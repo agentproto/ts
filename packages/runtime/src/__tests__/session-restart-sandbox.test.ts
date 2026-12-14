@@ -24,7 +24,7 @@ import { SandboxBoxGoneError, type SandboxExecOpts, type SandboxProvider, type S
 import { createGateway, type GatewayHandle } from "../index.js"
 import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
 import { restartAgentSession, SessionRestartError, type SessionRestartErrorCode } from "../session-restart-core.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import type { SandboxDeliveryTarget } from "../sandbox/delivery.js"
 import { sessionTranscriptDir, setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"

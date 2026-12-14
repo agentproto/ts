@@ -12,7 +12,7 @@ import { createServer } from "node:http"
 import { AddressInfo } from "node:net"
 import WebSocket from "ws"
 
-import { startHttpServer } from "../http-server.js"
+import { startHttpServer } from "../http/http-server.js"
 import { createSessionsRegistry } from "../sessions.js"
 import type { PtyFactory, PtyProcess, SessionsRegistry } from "../sessions.js"
 import { createRuntimeEvents } from "../events.js"

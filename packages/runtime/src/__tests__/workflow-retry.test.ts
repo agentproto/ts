@@ -36,7 +36,7 @@ import { createWorkflowRunner as createUntrackedRunner, type WorkflowRun } from 
 import { runStoreDir, runFilePath, readRunFull } from "@agentproto/run"
 import { createSessionEventBus } from "../session-event-bus.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
-import type { AgentAdapterResolver } from "../http-server.js"
+import type { AgentAdapterResolver } from "../http/http-server.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const VECTORS_DIR = join(__dirname, "../../../../specs/resources/aip-58/draft/vectors")
