@@ -2,7 +2,7 @@
  * Approval delivery routing (`approvals.routing`): the priority ladder, the
  * fail-closed default, the load-time validation (channels refused on an
  * auto/bypass line), the absent-channel fallback, and the conversion of the
- * legacy telegram settings.
+ * legacy telegram settings into route entry ids.
  */
 
 import { describe, expect, it } from "vitest"
@@ -15,7 +15,7 @@ import {
   loadApprovalRouting,
   resolveApprovalRouting,
   type ApprovalRoutingConfig,
-} from "../routing.js"
+} from "../approval-routing.js"
 
 const config = (value: Record<string, unknown>): AgentprotoConfig => value as unknown as AgentprotoConfig
 
@@ -103,7 +103,7 @@ describe("resolveApprovalRouting: priority ladder", () => {
     })
   })
 
-  it("only the owner's block is read", () => {
+  it("resolves the owner block by default and another principal only when named", () => {
     const otherPrincipal: ApprovalRoutingConfig = { accountant: { "app:crm/send_mail": { channels: ["x"] } } }
     expect(resolveApprovalRouting(otherPrincipal, { target: "app:crm/send_mail" }).source).toBe("none")
     expect(resolveApprovalRouting(otherPrincipal, { target: "app:crm/send_mail", principal: "accountant" }).source).toBe("user-tool")
@@ -135,6 +135,15 @@ describe("loadApprovalRouting: validation", () => {
     expect(loadApprovalRouting(cfg).routing.owner?.["app:crm/send_mail"]).toEqual({ channels: ["tg"] })
   })
 
+  it("refuses a line key that is not a target id, an action, a prefix or default", () => {
+    expect(() => loadApprovalRouting(config({ approvals: { routing: { owner: { "app:crm": { channels: [] } } } } }))).toThrow(/not a target id/)
+    expect(loadApprovalRouting(config({ approvals: { routing: { owner: { default: {}, "app:crm/*": {}, "action:mail:send": {} } } } })).routing.owner).toEqual({
+      default: {},
+      "app:crm/*": {},
+      "action:mail:send": {},
+    })
+  })
+
   it("refuses a malformed table (bad urgency, ttlMs, onUndelivered)", () => {
     expect(() => loadApprovalRouting(config({ approvals: { routing: { owner: { "app:crm/x": { urgency: "now" } } } } }))).toThrow(ApprovalRoutingError)
     expect(() => loadApprovalRouting(config({ approvals: { routing: { owner: { "app:crm/x": { ttlMs: 0 } } } } }))).toThrow(ApprovalRoutingError)
@@ -164,23 +173,41 @@ describe("loadApprovalRouting: validation", () => {
 })
 
 describe("loadApprovalRouting: legacy conversion", () => {
-  it("converts approvals.telegramApprovalCards into the global default line", () => {
-    const loaded = loadApprovalRouting(
-      config({ approvals: { telegramApprovalCards: true } }),
-      { route: [{ id: "owner-tg", kind: "telegram" }] },
-    )
-    expect(loaded.routing.owner?.[APPROVAL_ROUTING_DEFAULT_KEY]).toEqual({ channels: ["owner-tg"] })
+  it("uses the id of the telegram route entry, not a channel kind", () => {
+    const loaded = loadApprovalRouting(config({ approvals: { telegramApprovalCards: true } }), {
+      route: [{ id: "tg-main", kind: "telegram" }],
+    })
+    expect(loaded.routing.owner?.[APPROVAL_ROUTING_DEFAULT_KEY]).toEqual({ channels: ["tg-main"] })
     expect(loaded.warnings.join("\n")).toMatch(/telegramApprovalCards -> default/)
   })
 
-  it("converts approvals.permissionTelegramTools into per-tool lines", () => {
+  it("converts approvals.permissionTelegramTools into per-tool lines on the telegram entry id", () => {
     const loaded = loadApprovalRouting(
       config({ approvals: { permissionTelegramTools: ["send_message", "send_spend"] } }),
-      { route: [{ id: "owner-tg", kind: "telegram" }] },
+      { route: [{ id: "tg-main", kind: "telegram" }] },
     )
-    expect(loaded.routing.owner?.["agentproto/send_message"]).toEqual({ channels: ["owner-tg"] })
-    expect(loaded.routing.owner?.["agentproto/send_spend"]).toEqual({ channels: ["owner-tg"] })
+    expect(loaded.routing.owner?.["agentproto/send_message"]).toEqual({ channels: ["tg-main"] })
+    expect(loaded.routing.owner?.["agentproto/send_spend"]).toEqual({ channels: ["tg-main"] })
     expect(loaded.warnings.join("\n")).toMatch(/permissionTelegramTools \(send_message\) -> agentproto\/send_message/)
+  })
+
+  it("falls back to the session chat surface when the route has no telegram entry", () => {
+    const loaded = loadApprovalRouting(config({ approvals: { telegramApprovalCards: true } }), {
+      route: [{ id: "owner-webhook", kind: "webhook" }],
+    })
+    expect(loaded.routing.owner?.[APPROVAL_ROUTING_DEFAULT_KEY]).toEqual({ channels: [] })
+    expect(loaded.warnings.join("\n")).toMatch(/no telegram entry/)
+    expect(loaded.warnings.join("\n")).toMatch(/session chat surface only/)
+  })
+
+  it("drops the channel of a legacy line whose target is pinned auto, instead of failing the load", () => {
+    const cfg = config({
+      approvals: { permissionTelegramTools: ["send_message"] },
+      tools: { modes: { "agentproto/send_message": { mode: "auto" } } },
+    })
+    const loaded = loadApprovalRouting(cfg, { route: [{ id: "tg-main", kind: "telegram" }] })
+    expect(loaded.routing.owner?.["agentproto/send_message"]).toEqual({ channels: [] })
+    expect(loaded.warnings.join("\n")).toMatch(/legacy line owner\.agentproto\/send_message targets a call pinned auto/)
   })
 
   it("does not overwrite an explicit routing line", () => {
@@ -191,17 +218,9 @@ describe("loadApprovalRouting: legacy conversion", () => {
           routing: { owner: { [APPROVAL_ROUTING_DEFAULT_KEY]: { channels: ["explicit"] } } },
         },
       }),
-      { route: [{ id: "owner-tg", kind: "telegram" }, { id: "explicit", kind: "webhook" }] },
+      { route: [{ id: "tg-main", kind: "telegram" }, { id: "explicit", kind: "webhook" }] },
     )
     expect(loaded.routing.owner?.[APPROVAL_ROUTING_DEFAULT_KEY]).toEqual({ channels: ["explicit"] })
-  })
-
-  it("warns and falls back to the session chat surface when the route has no telegram entry", () => {
-    const loaded = loadApprovalRouting(config({ approvals: { telegramApprovalCards: true } }), {
-      route: [{ id: "owner-webhook", kind: "webhook" }],
-    })
-    expect(loaded.routing.owner?.[APPROVAL_ROUTING_DEFAULT_KEY]).toEqual({ channels: [] })
-    expect(loaded.warnings.join("\n")).toMatch(/session chat surface only/)
   })
 })
 

@@ -1,26 +1,27 @@
 /**
  * `approvals.routing`: where the daemon sends an approval for the owner.
  *
- * This is the delivery half of a target's setting. The execution half lives
- * in `tools.modes` (`tool-mode/index.ts`): which mode a call runs under
- * (`auto`, `approve`, `bypass`) and who may answer it. The two are resolved
- * separately, over the same target keys, because a routing change must never
- * rewrite a mode pin and vice versa. The `tools.modes` line was made an object
- * on purpose so this per-principal section could sit next to it without a
- * format break (`tool-mode/index.ts`).
+ * This is the delivery half of a target's setting and lives with REACH. The
+ * execution half lives in `tools.modes` (`tool-mode/index.ts`): which mode a
+ * call runs under (`auto`, `approve`, `bypass`) and who may answer it. The two
+ * are resolved separately, over the same target keys, because a routing change
+ * must never rewrite a mode pin and vice versa. The `tools.modes` line was
+ * made an object on purpose so this per-principal section could sit next to it
+ * without a format break (`tool-mode/index.ts`).
  *
  * Shape (`approvals.routing` in `~/.agentproto/config.json`):
  *
  *   {
  *     "owner": {
- *       "app:crm/send_mail": { "channels": ["owner-telegram"], "urgency": "high", "ttlMs": 900000, "onUndelivered": "deny" },
- *       "action:mail:send":  { "channels": ["owner-telegram"] },
+ *       "app:crm/send_mail": { "channels": ["owner-tg"], "urgency": "high", "ttlMs": 900000, "onUndelivered": "deny" },
+ *       "action:mail:send":  { "channels": ["owner-tg"] },
  *       "app:crm/*":         { "urgency": "low" },
- *       "default":           { "channels": ["owner-telegram"] }
+ *       "default":           { "channels": ["owner-tg"] }
  *     }
  *   }
  *
- * One block per principal; only `owner` is read today. A line is keyed by a
+ * One block per principal; the daemon reads `owner` today, and the resolver
+ * takes a principal so a later caller can name another. A line is keyed by a
  * target id (the grammar of `permissions/target-id.ts`, so a trailing `*` is
  * a prefix), the reserved key `default` for the owner's global fallback, or an
  * `action:<id>` for a declared action. Fields:
@@ -49,13 +50,19 @@
  * `auto` or `bypass` (such a call asks no decision), warns for a channel that
  * is not in the route and falls that line back to the session chat surface,
  * and converts the legacy `approvals.permissionTelegramTools` /
- * `approvals.telegramApprovalCards` settings into equivalent lines.
+ * `approvals.telegramApprovalCards` settings into equivalent lines. The
+ * legacy conversion uses the ids of the route's Telegram entries; with no
+ * such entry the converted lines keep an empty channel list, the session chat
+ * surface only, with a warning.
+ *
+ * The resolver is read-only: delivery still follows the prior path until a
+ * later step reads it.
  */
 
 import { z } from "zod"
 
 import { getConfigKey, type AgentprotoConfig } from "../config/config.js"
-import { actionTarget, nativeTarget, targetMatches } from "../permissions/target-id.js"
+import { actionTarget, isTargetId, nativeTarget, targetMatches } from "../permissions/target-id.js"
 
 /** The config path the routing table lives under. */
 export const APPROVAL_ROUTING_CONFIG_KEY = "approvals.routing"
@@ -223,50 +230,93 @@ export function loadApprovalRouting(
       parsed.error.issues.map(issue => `${issue.path.join(".") || "<root>"}: ${issue.message}`),
     )
   }
-  const routing = structuredClone(parsed.data) as unknown as ApprovalRoutingConfig
+  const routing: ApprovalRoutingConfig = {}
+  const badKeys: string[] = []
+  for (const [principal, block] of Object.entries(parsed.data)) {
+    const cloned: ApprovalRoutingBlock = {}
+    for (const [key, line] of Object.entries(block)) {
+      if (!isApprovalRoutingKey(key)) badKeys.push(`${principal}.${key}`)
+      cloned[key] = {
+        ...(line.channels !== undefined ? { channels: [...line.channels] } : {}),
+        ...(line.urgency !== undefined ? { urgency: line.urgency } : {}),
+        ...(line.ttlMs !== undefined ? { ttlMs: line.ttlMs } : {}),
+        ...(line.onUndelivered !== undefined ? { onUndelivered: line.onUndelivered } : {}),
+      }
+    }
+    routing[principal] = cloned
+  }
+  if (badKeys.length > 0) {
+    throw new ApprovalRoutingError(
+      badKeys.map(key => `${key}: not a target id, an action:<id>, a trailing-* prefix or "default"`),
+    )
+  }
   const warnings: string[] = []
   const route = opts.route
-  const telegramId = route?.find(entry => entry.kind === "telegram")?.id
-  convertLegacy(config, routing, telegramId, warnings)
-  refuseChannelsOnAutoOrBypass(config, routing)
+  // A legacy telegram setting targets these route entries, by id, never by kind.
+  const telegramIds = route?.filter(entry => entry.kind === "telegram").map(entry => entry.id) ?? []
+  const derived = convertLegacy(config, routing, telegramIds, warnings)
+  refuseChannelsOnAutoOrBypass(config, routing, derived, warnings)
   if (route !== undefined) dropAbsentChannels(routing, new Set(route.map(entry => entry.id)), warnings)
   return { routing, warnings }
 }
 
-/** The legacy telegram settings, turned into equivalent routing lines. */
+/** True for a routing key: a target id (prefix included) or the global `default`. */
+function isApprovalRoutingKey(key: string): boolean {
+  return key === APPROVAL_ROUTING_DEFAULT_KEY || isTargetId(key)
+}
+
+/** The legacy telegram settings, turned into equivalent routing lines. Returns the keys it added. */
 function convertLegacy(
   config: AgentprotoConfig,
   routing: ApprovalRoutingConfig,
-  telegramId: string | undefined,
+  telegramIds: readonly string[],
   warnings: string[],
-): void {
+): Set<string> {
   const tools = getConfigKey(config, "approvals.permissionTelegramTools")
   const cards = getConfigKey(config, "approvals.telegramApprovalCards")
-  const channel = telegramId ?? "telegram"
-  const owner = (routing.owner ??= {})
+  const owner: ApprovalRoutingBlock = routing.owner ?? {}
+  routing.owner = owner
   const converted: string[] = []
-  if (cards === true && owner[APPROVAL_ROUTING_DEFAULT_KEY] === undefined) {
-    owner[APPROVAL_ROUTING_DEFAULT_KEY] = { channels: [channel] }
-    converted.push(`approvals.telegramApprovalCards -> ${APPROVAL_ROUTING_DEFAULT_KEY}`)
+  const derived = new Set<string>()
+  const addLine = (key: string, label: string): void => {
+    if (owner[key] !== undefined) return
+    owner[key] = { channels: [...telegramIds] }
+    derived.add(key)
+    converted.push(`${label} -> ${key}`)
   }
+  if (cards === true) addLine(APPROVAL_ROUTING_DEFAULT_KEY, "approvals.telegramApprovalCards")
   if (Array.isArray(tools)) {
     for (const tool of tools) {
       if (typeof tool !== "string" || tool.trim() === "") continue
-      const key = nativeTarget(tool)
-      if (owner[key] !== undefined) continue
-      owner[key] = { channels: [channel] }
-      converted.push(`approvals.permissionTelegramTools (${tool}) -> ${key}`)
+      addLine(nativeTarget(tool), `approvals.permissionTelegramTools (${tool})`)
     }
   }
-  if (converted.length > 0) {
+  if (converted.length === 0) return derived
+  if (telegramIds.length === 0) {
     warnings.push(
-      `approvals.routing: converted legacy settings into routing lines on the telegram channel: ${converted.join(", ")}. Prefer approvals.routing.`,
+      `approvals.routing: converted legacy settings (${converted.join(", ")}) but reach.routes.owner has no telegram entry; those lines fall back to the session chat surface only. Prefer approvals.routing.`,
     )
+    return derived
   }
+  warnings.push(
+    `approvals.routing: converted legacy settings into routing lines on ${telegramIds.map(id => `"${id}"`).join(", ")}: ${converted.join(", ")}. Prefer approvals.routing.`,
+  )
+  return derived
 }
 
-/** Refuse `channels` on a target whose mode line is `auto` or `bypass`. */
-function refuseChannelsOnAutoOrBypass(config: AgentprotoConfig, routing: ApprovalRoutingConfig): void {
+/**
+ * Refuse `channels` on a target whose mode line is `auto` or `bypass`.
+ *
+ * A line the owner wrote is refused: the config must move its channels to an
+ * `approve` line. A line derived from a legacy setting only warns and drops
+ * its channels, so a config that loaded before this table existed still loads.
+ */
+function refuseChannelsOnAutoOrBypass(
+  config: AgentprotoConfig,
+  routing: ApprovalRoutingConfig,
+  legacyDerived: ReadonlySet<string>,
+  warnings: string[],
+): void {
   const modes = getConfigKey(config, "tools.modes")
   if (modes === null || typeof modes !== "object" || Array.isArray(modes)) return
   const issues: string[] = []
@@ -274,11 +324,17 @@ function refuseChannelsOnAutoOrBypass(config: AgentprotoConfig, routing: Approva
     for (const [key, line] of Object.entries(block)) {
       if (line.channels === undefined || line.channels.length === 0) continue
       const mode = modeOf((modes as Record<string, unknown>)[key])
-      if (mode === "auto" || mode === "bypass") {
-        issues.push(
-          `${principal}.${key}: channels are refused on a ${mode} line (an ${mode} call asks no decision); move the channels to an approve line`,
+      if (mode !== "auto" && mode !== "bypass") continue
+      if (legacyDerived.has(key)) {
+        line.channels = []
+        warnings.push(
+          `approvals.routing: the legacy line ${principal}.${key} targets a call pinned ${mode}; its channel is dropped, falling back to the session chat surface only.`,
         )
+        continue
       }
+      issues.push(
+        `${principal}.${key}: channels are refused on a ${mode} line; such a call asks no decision, so move the channels to an approve line`,
+      )
     }
   }
   if (issues.length > 0) throw new ApprovalRoutingError(issues)

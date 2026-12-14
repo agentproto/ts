@@ -120,10 +120,10 @@ in the `approvals.routing` block of `~/.agentproto/config.json`:
 }
 ```
 
-One block per principal; only `owner` is read. A line is keyed by a target id
-from the grammar above (a trailing `*` is a prefix, an exact id wins over a
-prefix), by the reserved key `default` for the owner's global fallback, or by
-an `action:<id>` for a declared action. Each line carries `channels` (ids of
+One block per principal; the daemon reads `owner` today. A line is keyed by a
+target id from the grammar above (a trailing `*` is a prefix, an exact id wins
+over a prefix), by the reserved key `default` for the owner's global fallback,
+or by an `action:<id>` for a declared action. Each line carries `channels` (ids of
 entries in `reach.routes.owner[]`, never a kind), `urgency` (`low`, `normal`,
 `high`), `ttlMs`, and `onUndelivered` (`wait`, the default, keeps the approval
 open; `deny` fails it).
@@ -139,13 +139,16 @@ Loading validates the table. `channels` on a line whose target is pinned
 not ignored. A channel listed but absent from the route is dropped with a
 warning and that line falls back to the session chat surface. The legacy
 `approvals.permissionTelegramTools` and `approvals.telegramApprovalCards`
-settings are converted into equivalent lines at load, with a warning.
+settings are converted at load into equivalent lines on the ids of the route's
+Telegram entries; with no such entry those lines keep an empty channel list,
+the session chat surface, with a warning.
 
 The key is read from the config file; it is not a `config_set`-writable key
 (an unknown key is refused), so the owner edits `config.json`. Resolution is
-pure and applies on the next call. This is the delivery half of a target's
-setting; the execution mode and approver live in `tools.modes`
-(`docs/cli/verbs/tool-modes.md`).
+pure and applies on the next call. The resolver is read-only for now; delivery
+still follows the prior path until the delivery step reads it. This is the
+delivery half of a target's setting; the execution mode and approver live in
+`tools.modes` (`docs/cli/verbs/tool-modes.md`).
 
 ## Expiry and operator cancel
 
