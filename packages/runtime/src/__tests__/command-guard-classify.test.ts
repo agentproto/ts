@@ -4,7 +4,7 @@
  * end-to-end runs).
  */
 
-import { describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import * as fs from "node:fs"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -91,6 +91,127 @@ describe("commandGuardClassifier", () => {
   it("references nothing outside its own body (the shim embeds its source)", () => {
     const standalone = new Function(`return (${commandGuardClassifier.toString()})`)() as typeof commandGuardClassifier
     expect(standalone(fs, path).classify("tsc", ["-p", "."], NO_REPO).kind).toBe("tsc")
+  })
+})
+
+describe("broad (workspace-wide) commands", () => {
+  let ws: string
+  let pkg: string
+  const at = (cwd: string, name: string, ...argv: string[]) => c.classify(name, argv, cwd)
+
+  beforeAll(() => {
+    ws = mkdtempSync(join(tmpdir(), "cg-ws-"))
+    writeFileSync(join(ws, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n")
+    writeFileSync(join(ws, "turbo.json"), "{}")
+    pkg = join(ws, "packages", "a")
+    mkdirSync(pkg, { recursive: true })
+    // A package-level turbo config extends the root: it does not make a root.
+    writeFileSync(join(pkg, "turbo.json"), '{ "extends": ["//"], "tasks": {} }')
+  })
+  afterAll(() => rmSync(ws, { recursive: true, force: true }))
+
+  it.each([
+    ["pnpm", ["build"]],
+    ["pnpm", ["run", "test"]],
+    ["pnpm", ["check-types"]],
+    ["pnpm", ["turbo", "run", "build"]],
+    ["turbo", ["run", "build", "test"]],
+    ["npm", ["run", "build"]],
+  ])("%s %j at the workspace root is broad", (name, argv) => {
+    const r = at(ws, name, ...argv)
+    expect(c.isHeavy(r)).toBe(true)
+    expect(r.broad).toBe(true)
+  })
+
+  it("-C / --dir / --prefix move the cwd the command is judged from", () => {
+    // A subdirectory that is not a workspace root is not broad.
+    expect(at(ws, "pnpm", "-C", "packages/a", "build").broad).toBeFalsy()
+    expect(at(ws, "npm", "--prefix", "packages/a", "run", "build").broad).toBeFalsy()
+    expect(at(ws, "pnpm", "--dir", "packages/a", "test").broad).toBeFalsy()
+    // Paths that resolve to the workspace root are broad, however they are written.
+    expect(at(ws, "pnpm", "-C", ".", "build").broad).toBe(true)
+    expect(at(pkg, "pnpm", "-C", "..", "build").broad).toBeFalsy() // packages/, not the root
+    expect(at(pkg, "pnpm", "-C", "../..", "build").broad).toBe(true)
+    expect(at(ws, "pnpm", "-C", "packages/..", "build").broad).toBe(true)
+    expect(at(pkg, "pnpm", "--prefix", ws, "run", "build").broad).toBe(true)
+  })
+
+  it("the --flag=<path> forms move the cwd too", () => {
+    expect(at(pkg, "pnpm", "--dir=" + ws, "build").broad).toBe(true)
+    expect(at(pkg, "pnpm", "--dir=../..", "build").broad).toBe(true)
+    expect(at(pkg, "npm", "--prefix=" + ws, "run", "build").broad).toBe(true)
+    expect(at(ws, "pnpm", "--prefix=packages/..", "build").broad).toBe(true)
+    expect(at(pkg, "pnpm", "--cwd=../..", "build").broad).toBe(true)
+    expect(at(pkg, "pnpm", "-C=../..", "build").broad).toBe(true)
+    expect(at(ws, "pnpm", "--dir=packages/a", "build").broad).toBeFalsy()
+    // The last flag wins, each resolved against the starting cwd.
+    expect(at(ws, "pnpm", "--dir=packages/a", "--dir=.", "build").broad).toBe(true)
+    expect(at(ws, "pnpm", "-C", ".", "--dir=packages/a", "build").broad).toBeFalsy()
+  })
+
+  it("a package.json workspaces root is broad too", () => {
+    const npmWs = mkdtempSync(join(tmpdir(), "cg-npmws-"))
+    try {
+      writeFileSync(join(npmWs, "package.json"), '{ "workspaces": ["packages/*"] }')
+      expect(at(npmWs, "npm", "run", "build").broad).toBe(true)
+    } finally {
+      rmSync(npmWs, { recursive: true, force: true })
+    }
+  })
+
+  it("a JSONC root turbo.json (comments, BOM) still marks the root", () => {
+    const jsonc = mkdtempSync(join(tmpdir(), "cg-jsonc-"))
+    try {
+      writeFileSync(join(jsonc, "turbo.json"), '\uFEFF// root\n{ "tasks": { "build": {}, }, }\n')
+      expect(at(jsonc, "turbo", "run", "build").broad).toBe(true)
+    } finally {
+      rmSync(jsonc, { recursive: true, force: true })
+    }
+  })
+
+  it("-r is broad from anywhere", () => {
+    expect(at(pkg, "pnpm", "-r", "build").broad).toBe(true)
+  })
+
+  it.each([
+    ["pnpm", ["build"], "build"],
+    ["pnpm", ["install"], "install"],
+    ["tsc", ["-p", "."], "tsc"],
+  ])("%s %j in a package dir is heavy, not broad", (name, argv, kind) => {
+    const r = at(pkg, name, ...argv)
+    expect(r.kind).toBe(kind)
+    expect(r.broad).toBeUndefined()
+  })
+
+  it("turbo in a package with its own extending turbo.json stays targeted", () => {
+    expect(at(pkg, "turbo", "run", "build").kind).toBe("targeted")
+  })
+
+  it("install at the root is heavy, never broad", () => {
+    const r = at(ws, "pnpm", "install")
+    expect(r.kind).toBe("install")
+    expect(r.broad).toBeUndefined()
+  })
+
+  it.each([
+    ["turbo", ["run", "build", "--filter=@acme/cli^..."]],
+    ["turbo", ["run", "build", "--filter", "@acme/cli..."]],
+    ["pnpm", ["turbo", "run", "build", "--filter=...@acme/cli"]],
+    ["pnpm", ["--filter", "@acme/cli...", "build"]],
+  ])("%s %j (graph filter) is heavy, not broad, from a package dir too", (name, argv) => {
+    for (const cwd of [ws, pkg]) {
+      const r = at(cwd, name, ...argv)
+      expect(c.isHeavy(r)).toBe(true)
+      expect(r.broad).toBeUndefined()
+    }
+  })
+
+  it.each([
+    ["pnpm", ["--filter", "@acme/a", "build"]],
+    ["pnpm", ["test", "src/a.test.ts"]],
+    ["turbo", ["run", "build", "--filter=@acme/a"]],
+  ])("%s %j at the root stays targeted", (name, argv) => {
+    expect(at(ws, name, ...argv).kind).toBe("targeted")
   })
 })
 

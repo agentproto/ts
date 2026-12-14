@@ -138,8 +138,10 @@ Before blaming a failure in a package your diff doesn't touch, re-run it on
 
 `agentproto worktree new` does both for you: `worktree.setup` in
 `agentproto.json` runs the install *and* the build, so a worktree it
-provisions arrives gate-ready. A worktree made by bare `git worktree add`
-still needs both by hand.
+provisions arrives gate-ready. The setup hook's workspace-wide build runs
+under the command guard with the broad policy set to `queue`: even in `active`
+mode it waits for a slot like any heavy command and is never refused. A
+worktree made by bare `git worktree add` still needs both by hand.
 
 ## The build cache is shared across provisioned worktrees
 
