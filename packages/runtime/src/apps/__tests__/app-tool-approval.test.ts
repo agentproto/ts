@@ -116,7 +116,14 @@ describe("bundled tool approval", () => {
       expect(gate.bypassed).not.toHaveBeenCalled()
     })
 
-    it("the daemon's default policy answers approve, so an unset policy: tool asks instead of erroring", async () => {
+    it("a policy tool with no supplied policy is refused outright; the daemon's supplied default asks a human, never runs directly", async () => {
+      // The refusal a caller sees when it passes no policy (fail closed).
+      await expect(
+        authorizeAppTool(tool("policy:example"), "@test/app", {}, { approvals: approvals() }),
+      ).rejects.toThrow(/not configured/)
+      // The daemon passes `defaultToolApprovalPolicy` at every approval site;
+      // that wiring is what turns the refusal into a human approval.
+      expect(defaultToolApprovalPolicy("example", tool("policy:example"), {}, "@test/app")).toBe("approve")
       const request = vi.fn(() => ({ id: "a", status: "pending" }))
       const wait = vi.fn(async () => ({ id: "a", status: "approved" }))
       const consume = vi.fn()
@@ -124,6 +131,7 @@ describe("bundled tool approval", () => {
         authorizeAppTool(tool("policy:example"), "@test/app", {}, { approvals: { request, wait, consume } as unknown as AppToolApprovals, policy: defaultToolApprovalPolicy, mode: modes({}) }),
       ).resolves.toBeUndefined()
       expect(request).toHaveBeenCalledOnce()
+      expect(consume).toHaveBeenCalledOnce()
     })
   })
 })

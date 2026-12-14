@@ -1,4 +1,14 @@
-/** Approval gate for an app-bundled tool. Unknown policy references fail closed. */
+/**
+ * Approval gate for an app-bundled tool.
+ *
+ * A `policy:<name>` tool consults the supplied approval policy; a caller that
+ * passes none still refuses the call (fail closed). The daemon supplies
+ * `defaultToolApprovalPolicy` at every approval site: it answers `approve`,
+ * so a `policy:<name>` tool that nothing pins asks for a human approval and
+ * never runs without one (before the default was supplied, the same call was
+ * refused outright). A `tools.modes` pin on the tool, its action or the
+ * policy itself overrides the policy's answer.
+ */
 import type { ToolHandle } from "@agentproto/tool"
 import type { ApprovalOrigin, ApprovalRequester, ApprovalStatus } from "../approvals/types.js"
 import { requestHumanApproval } from "../approvals/human-approval.js"
