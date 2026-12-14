@@ -27,7 +27,7 @@ import { mkdtempSync, rmSync, readFileSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createSessionsRegistry, USAGE_REFRESH_INTERVAL_MS, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
+import { createSessionsRegistry, USAGE_REFRESH_INTERVAL_MS, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 
 const POLL_MS = 20

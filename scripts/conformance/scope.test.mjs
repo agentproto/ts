@@ -14,10 +14,10 @@ test("integration code runs every lane", () => {
     "packages/acp/src/client/index.ts",
     "packages/sandbox-e2b/src/provider.ts",
     "packages/sandbox-computer/src/provider.ts",
-    "packages/runtime/src/sessions.ts",
-    "packages/runtime/src/session-restart-core.ts",
+    "packages/runtime/src/sessions/sessions.ts",
+    "packages/runtime/src/lifecycle/restart-core.ts",
     "packages/runtime/src/sandbox/agent-session-proxy.ts",
-    "packages/runtime/src/turn-retry.ts",
+    "packages/runtime/src/lifecycle/turn-retry.ts",
     "scripts/conformance/run.mjs",
     ".github/workflows/harness-conformance.yml",
   ]) {

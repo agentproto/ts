@@ -28,15 +28,15 @@ import {
   createOrchestratorInjector,
   DEFAULT_ORCHESTRATOR_TOOLS,
 } from "../orchestration/orchestrator-gateway.js"
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import {
   createSessionEventBus,
   type SessionEventBus,
-} from "../session-event-bus.js"
+} from "../sessions/event-bus.js"
 import type {
   AgentSessionLike,
   AgentStreamEvent,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
 const PORT = 18790

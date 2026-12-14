@@ -17,7 +17,7 @@ import { createApprovalTelegramBridge } from "@agentproto/reach-telegram"
 import { createApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import { createTelegramReachAdapter, createReachTeller, registerReachTools, REACH_TELL_DAILY_LIMIT } from "../reach/index.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 let dir: string
 beforeEach(() => {

@@ -22,9 +22,9 @@ import {
   spawnAgentSession,
   type SandboxSpecInput,
   type SpawnAgentSessionDeps,
-} from "../session-spawn.js"
+} from "../spawn/session-spawn.js"
 import { readSandboxLedger } from "../sandbox/ledger.js"
-import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
+import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 import { setMcpCredentialDeps } from "../mcp/credential-deps.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"

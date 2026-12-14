@@ -2,20 +2,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createCheckpointSources } from "../checkpoint-extract.js"
-import { CONTEXT_CONTINUITY_DEFAULTS } from "../context-continuity.js"
-import { continueAgentSessionFresh } from "../session-continue-fresh.js"
-import { createSessionEventBus } from "../session-event-bus.js"
-import type { SpawnAgentSessionDeps } from "../session-spawn.js"
-import { createSessionsRegistry, type SessionDescriptor } from "../sessions.js"
+import { createCheckpointSources } from "../lifecycle/checkpoint-extract.js"
+import { CONTEXT_CONTINUITY_DEFAULTS } from "../lifecycle/context-continuity.js"
+import { continueAgentSessionFresh } from "../lifecycle/continue-fresh.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import type { SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
+import { createSessionsRegistry, type SessionDescriptor } from "../sessions/sessions.js"
 import { createCompletionPolicySupervisor, policyWatchesSession, type PolicyRunState } from "../orchestration/supervisor.js"
 
-vi.mock("../session-spawn.js", async importOriginal => {
-  const mod = await importOriginal<typeof import("../session-spawn.js")>()
+vi.mock("../spawn/session-spawn.js", async importOriginal => {
+  const mod = await importOriginal<typeof import("../spawn/session-spawn.js")>()
   return { ...mod, spawnAgentSession: vi.fn() }
 })
 
-import { spawnAgentSession } from "../session-spawn.js"
+import { spawnAgentSession } from "../spawn/session-spawn.js"
 
 /**
  * Regression: `session_continue_fresh` failed with

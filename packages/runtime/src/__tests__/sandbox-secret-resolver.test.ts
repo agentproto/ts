@@ -14,7 +14,7 @@ import {
   autoCredentialRefOf,
   buildSandboxSecretResolver,
 } from "../sandbox/secret-resolver.js"
-import { withSandboxAuthAutoPassthrough } from "../session-spawn.js"
+import { withSandboxAuthAutoPassthrough } from "../spawn/session-spawn.js"
 import type { ResolvedAuthSpec } from "../config/spawn-defaults.js"
 import { sandboxSpecWithReuseSchema } from "../sandbox/spec-schema.js"
 

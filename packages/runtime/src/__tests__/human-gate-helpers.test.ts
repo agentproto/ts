@@ -19,7 +19,7 @@ import {
   validateFlatFormSchema,
   type ElicitRequestedSchema,
 } from "../mcp-modern/human-gate.js"
-import type { PendingPermission, SessionsRegistry } from "../sessions.js"
+import type { PendingPermission, SessionsRegistry } from "../sessions/sessions.js"
 
 describe("clientSupportsElicitation", () => {
   it("is false without capabilities or a non-object elicitation", () => {

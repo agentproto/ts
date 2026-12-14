@@ -7,9 +7,9 @@ import {
   checkpointTaskState,
   persistCheckpoint,
   renderCheckpointPrompt,
-} from "../context-checkpoint.js"
-import { extractGoal } from "../checkpoint-extract.js"
-import type { SessionDescriptor } from "../sessions.js"
+} from "../lifecycle/context-checkpoint.js"
+import { extractGoal } from "../lifecycle/checkpoint-extract.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
 
 vi.mock("../transcripts/transcript-export.js", () => ({
   exportDaemonEventsSession: vi.fn(),

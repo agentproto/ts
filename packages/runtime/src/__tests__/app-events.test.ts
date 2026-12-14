@@ -20,11 +20,11 @@ vi.mock("../mcp/client-pool.js", async importOriginal => {
 import { createAppEventRouter, APP_EVENT_MAX_ID_BYTES } from "../apps/events.js"
 import { createAppRegistry } from "../apps/registry.js"
 import { performInstall } from "../apps/tools.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
 import { mkdtemp, rm } from "node:fs/promises"
-import type { AppEvent } from "../session-event-bus.js"
+import type { AppEvent } from "../sessions/event-bus.js"
 import { McpProxyRegistry } from "../mcp/proxy.js"
 import { addImportWithSecrets, saveImportedMcps, type ImportedMcpEntry } from "../mcp/imports.js"
 

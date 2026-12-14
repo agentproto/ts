@@ -20,15 +20,15 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import {
   buildDaemonSelfMountEntry,
   spawnAgentSession,
   stampDaemonCallerSessionId,
   type SpawnAgentSessionDeps,
-} from "../session-spawn.js"
-import { restartAgentSession } from "../session-restart-core.js"
-import { continueAgentSessionFresh } from "../session-continue-fresh.js"
+} from "../spawn/session-spawn.js"
+import { restartAgentSession } from "../lifecycle/restart-core.js"
+import { continueAgentSessionFresh } from "../lifecycle/continue-fresh.js"
 import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { cdContractLine } from "../agents-md.js"
@@ -53,7 +53,7 @@ type CredentialsModule = {
 
 async function credentials(): Promise<CredentialsModule> {
   // A variable specifier keeps the type checker out of the module's absence.
-  const spec = "../session-credentials.js"
+  const spec = "../sessions/credentials.js"
   return (await import(/* @vite-ignore */ spec)) as CredentialsModule
 }
 

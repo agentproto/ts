@@ -23,8 +23,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerAgentTools } from "../agent-tools.js"
-import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
-import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
+import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions/sessions.js"
 import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
 
 function fakeAgentSession(): AgentSessionLike {

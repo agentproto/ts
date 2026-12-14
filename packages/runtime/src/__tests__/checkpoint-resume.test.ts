@@ -28,10 +28,10 @@ import {
   planCheckpointResumeRestore,
   resolveResumeSource,
   type SessionCheckpointRef,
-} from "../checkpoint-resume.js"
+} from "../lifecycle/checkpoint-resume.js"
 import { planSandboxWorkspace } from "../sandbox/workspace-remote.js"
-import { createSessionsRegistry } from "../sessions.js"
-import type { AgentSessionLike } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import type { AgentSessionLike } from "../sessions/sessions.js"
 import {
   buildSnapshotCommand,
   type SandboxDeliveryRecord,
@@ -428,7 +428,7 @@ describe("checkpoint resume", () => {
       registry: ReturnType<typeof createSessionsRegistry>,
       resumeFrom: { sessionId?: string; label?: string; taskId?: string },
     ) {
-      const { spawnAgentSession } = await import("../session-spawn.js")
+      const { spawnAgentSession } = await import("../spawn/session-spawn.js")
       return spawnAgentSession(
         {
           registry,

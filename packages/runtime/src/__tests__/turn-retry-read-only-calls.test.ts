@@ -12,9 +12,9 @@
  */
 
 import { describe, it, expect } from "vitest"
-import type { SessionDescriptor } from "../sessions.js"
-import { decideTurnRetry, isReadOnlyToolName } from "../turn-retry.js"
-import { resolveTurnRetryPolicy } from "../turn-retry-policy.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
+import { decideTurnRetry, isReadOnlyToolName } from "../lifecycle/turn-retry.js"
+import { resolveTurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 
 describe("isReadOnlyToolName: read-only calls", () => {
   it.each([

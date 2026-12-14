@@ -12,10 +12,10 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { readRecentTurnsSync, readRecentToolCallRecordsSync, summarizeToolCalls } from "../session-evidence.js"
+import { readRecentTurnsSync, readRecentToolCallRecordsSync, summarizeToolCalls } from "../sessions/evidence.js"
 import { registerSessionTools } from "../session-tools.js"
-import { createSessionsRegistry } from "../sessions.js"
-import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import type { AgentSessionLike, AgentStreamEvent } from "../sessions/sessions.js"
 import type { WorktreeStatusLister } from "../git/status.js"
 
 function writeEvents(records: unknown[]): string {

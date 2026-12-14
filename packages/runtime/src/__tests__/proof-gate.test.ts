@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { SessionDescriptor } from "../sessions.js"
-import { clearSessionCredentials, mintSessionToken } from "../session-credentials.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
+import { clearSessionCredentials, mintSessionToken } from "../sessions/credentials.js"
 import {
   claimClassOf,
   decideSpawnProof,

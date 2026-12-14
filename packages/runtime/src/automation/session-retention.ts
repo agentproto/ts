@@ -41,8 +41,8 @@
 
 import { readFile, readdir, rm, stat } from "node:fs/promises"
 import { join } from "node:path"
-import { resetColdSessionCache } from "../session-cold-list.js"
-import type { SessionIndexEntry } from "../session-index.js"
+import { resetColdSessionCache } from "../sessions/cold-list.js"
+import type { SessionIndexEntry } from "../sessions/index-store.js"
 import type { SessionDescriptor } from "../sessions/types.js"
 
 /** Default age (days) after which a terminal review-lane session dir is deleted. */

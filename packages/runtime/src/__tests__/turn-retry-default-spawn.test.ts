@@ -16,11 +16,11 @@ import { createServer } from "node:net"
 import type { AddressInfo } from "node:net"
 import type { SandboxProvider } from "@agentproto/sandbox"
 
-import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
+import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
 import { inModelList } from "@agentproto/model-catalog/lists"
 import { DEFAULT_ROTATION_LIST_ID, SEED_MODEL_LISTS, saveModelList, seedModelListSource, ZERO_COST_LIST_ID } from "../model-list-store.js"
 import { createGateway, type GatewayHandle } from "../index.js"
-import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry, type AgentStreamEvent } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry, type AgentStreamEvent } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 
@@ -260,7 +260,7 @@ describe("agent_start turnRetry default for sandbox agents", () => {
 
 describe("default rotation is a list, filtered by the session policy", () => {
   it("defaultTurnRetryForSpawn for a free opencode model is the default-rotation list minus the current model", async () => {
-    const { defaultTurnRetryForSpawn, validateTurnRetryRotate } = await import("../turn-retry-policy.js")
+    const { defaultTurnRetryForSpawn, validateTurnRetryRotate } = await import("../lifecycle/turn-retry-policy.js")
     const input = defaultTurnRetryForSpawn(ROTATION_MEMBER)
     expect(input.rotate?.map(t => t.model)).toEqual(
       FREE_ROTATE_IDS.filter(m => m !== ROTATION_MEMBER),
@@ -270,14 +270,14 @@ describe("default rotation is a list, filtered by the session policy", () => {
   })
 
   it("a model outside default-rotation gets no default rotate list", async () => {
-    const { defaultTurnRetryForSpawn } = await import("../turn-retry-policy.js")
+    const { defaultTurnRetryForSpawn } = await import("../lifecycle/turn-retry-policy.js")
     expect(defaultTurnRetryForSpawn("claude-sonnet-4-5").rotate).toBeUndefined()
     expect(defaultTurnRetryForSpawn("acme/unlisted-model").rotate).toBeUndefined()
     expect(defaultTurnRetryForSpawn(undefined).rotate).toBeUndefined()
   })
 
   it("resolveTurnRetryPolicy leaves the default's rotate list intact", async () => {
-    const { defaultTurnRetryForSpawn, resolveTurnRetryPolicy } = await import("../turn-retry-policy.js")
+    const { defaultTurnRetryForSpawn, resolveTurnRetryPolicy } = await import("../lifecycle/turn-retry-policy.js")
     const policy = resolveTurnRetryPolicy(defaultTurnRetryForSpawn(ROTATION_MEMBER))
     expect(policy.rotate?.map(t => t.model)).toEqual(
       FREE_ROTATE_IDS.filter(m => m !== ROTATION_MEMBER),
@@ -285,7 +285,7 @@ describe("default rotation is a list, filtered by the session policy", () => {
   })
 
   it("editing default-rotation changes the default rotate list", async () => {
-    const { defaultTurnRetryForSpawn } = await import("../turn-retry-policy.js")
+    const { defaultTurnRetryForSpawn } = await import("../lifecycle/turn-retry-policy.js")
     await saveModelList({
       id: DEFAULT_ROTATION_LIST_ID,
       label: "Default rotation targets",
@@ -299,7 +299,7 @@ describe("default rotation is a list, filtered by the session policy", () => {
   })
 
   it("the session policy filters the default rotate list", async () => {
-    const { defaultTurnRetryForSpawn } = await import("../turn-retry-policy.js")
+    const { defaultTurnRetryForSpawn } = await import("../lifecycle/turn-retry-policy.js")
     await saveModelList({
       id: DEFAULT_ROTATION_LIST_ID,
       label: "Default rotation targets",

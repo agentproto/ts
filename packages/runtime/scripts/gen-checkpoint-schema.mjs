@@ -8,7 +8,7 @@
 import { writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { buildCheckpointJsonSchema } from "../src/checkpoint-schema.ts"
+import { buildCheckpointJsonSchema } from "../src/lifecycle/checkpoint-schema.ts"
 
 const out = join(dirname(fileURLToPath(import.meta.url)), "..", "schemas", "checkpoint.v1.json")
 writeFileSync(out, `${JSON.stringify(buildCheckpointJsonSchema(), null, 2)}\n`)

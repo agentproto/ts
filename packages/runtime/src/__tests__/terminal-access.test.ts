@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 
 import { resolveTerminalAccess } from "../terminal-access.js"
-import type { resolveAccessProfileAuth } from "../session-spawn.js"
+import type { resolveAccessProfileAuth } from "../spawn/session-spawn.js"
 
 const adapter = { authDescriptor: { kind: "stub" }, defaultModel: "claude-sonnet-5-5" } as never
 

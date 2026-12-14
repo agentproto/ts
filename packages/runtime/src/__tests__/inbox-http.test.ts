@@ -13,7 +13,7 @@ import { join } from "node:path"
 
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 import { createSessionMessage } from "../messaging/session-message.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"

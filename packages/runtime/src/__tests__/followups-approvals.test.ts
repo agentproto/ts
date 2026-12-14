@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
-import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
 import {
   createFollowupLedger,
   createFollowupScheduler,

@@ -19,9 +19,9 @@ import { describe, it, expect } from "vitest"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
-} from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
-import type { SessionTurnEndEvent } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import type { SessionTurnEndEvent } from "../sessions/event-bus.js"
 import { compactSessionItem } from "../session-tools.js"
 
 /** Mirrors the real incident's events.jsonl tail: text-delta, then an

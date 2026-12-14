@@ -20,16 +20,16 @@ import { join } from "node:path"
 import { createServer } from "node:net"
 import type { AddressInfo } from "node:net"
 
-vi.mock("../session-migrate.js", async importOriginal => {
-  const mod = await importOriginal<typeof import("../session-migrate.js")>()
+vi.mock("../lifecycle/migrate.js", async importOriginal => {
+  const mod = await importOriginal<typeof import("../lifecycle/migrate.js")>()
   return { ...mod, migrateSandboxSession: vi.fn() }
 })
 
 import { createGateway, type GatewayHandle } from "../index.js"
-import { migrateSandboxSession } from "../session-migrate.js"
-import { resolveTurnRetryPolicy } from "../turn-retry-policy.js"
-import type { AgentSessionLike, SessionDescriptor } from "../sessions.js"
-import type { MigrateSandboxSessionResult } from "../session-migrate.js"
+import { migrateSandboxSession } from "../lifecycle/migrate.js"
+import { resolveTurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
+import type { AgentSessionLike, SessionDescriptor } from "../sessions/sessions.js"
+import type { MigrateSandboxSessionResult } from "../lifecycle/migrate.js"
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

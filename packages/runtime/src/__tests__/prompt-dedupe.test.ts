@@ -16,7 +16,7 @@ import {
   type AgentSessionLike,
   type SessionDescriptor,
   type SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 
 function countingAgent(sessionId = "dedupe-session"): {
   agent: AgentSessionLike

@@ -50,7 +50,7 @@ export const WATCHED_EVENT_KINDS = [
 ] as const
 
 /** Daemon `SessionStatus` values that mean the session is gone
- *  (`packages/runtime/src/sessions.ts`'s `SessionStatus`, read as reference). */
+ *  (`packages/runtime/src/sessions/sessions.ts`'s `SessionStatus`, read as reference). */
 export const EXIT_STATUSES = new Set(["exited", "killed", "error"])
 
 /** Upper bound on distinct warn-once messages kept for dedupe — a leaked-set

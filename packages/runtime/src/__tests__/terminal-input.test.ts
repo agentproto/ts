@@ -18,12 +18,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerSessionTools } from "../session-tools.js"
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import type {
   PtyFactory,
   PtyProcess,
   SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 
 /** Fake PTY that records every `write` payload so tests can assert on the
  *  exact bytes the tool layer forwards to stdin. */

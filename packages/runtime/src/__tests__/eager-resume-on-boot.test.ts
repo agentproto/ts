@@ -8,9 +8,9 @@ import {
   type AgentSessionLike,
   type AgentSessionResumer,
   type SessionDescriptor,
-} from "../sessions.js"
-import { runEagerResumePass } from "../eager-resume.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { runEagerResumePass } from "../lifecycle/eager-resume.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createCompletionPolicySupervisor } from "../orchestration/supervisor.js"
 import { cloudMetaOf, encodeCloudSessionMeta } from "@agentproto/cloud-agent"
 

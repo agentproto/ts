@@ -31,7 +31,7 @@ import {
 import {
   CONTEXT_CONTINUITY_DEFAULTS,
   type ResolvedContextContinuityPolicy,
-} from "../context-continuity.js"
+} from "../lifecycle/context-continuity.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import { createRuntimeEvents } from "../events.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
@@ -40,14 +40,14 @@ import {
   createSessionEventBus,
   type SessionContextCompactedEvent,
   type SessionEventBus,
-} from "../session-event-bus.js"
+} from "../sessions/event-bus.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
   type AgentStreamEvent,
   type SessionDescriptor,
   type SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import { registerSessionTools } from "../session-tools.js"
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 
@@ -122,7 +122,7 @@ function captureCompactions(bus: SessionEventBus): SessionContextCompactedEvent[
 }
 
 describe("D1: detectNativeCompaction", () => {
-  const load = () => import("../native-compaction.js")
+  const load = () => import("../lifecycle/native-compaction.js")
 
   it("detects a real drop with the right numbers", async () => {
     const { detectNativeCompaction } = await load()

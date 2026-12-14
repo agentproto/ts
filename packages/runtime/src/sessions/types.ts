@@ -11,8 +11,8 @@ import type {
   AgentPromptAnswers,
   AgentPromptQuestion,
 } from "@agentproto/acp"
-import type { AgentManifestRefError } from "../spawn-agent-manifest.js"
-import type { AgentStreamEvent } from "../session-stream-event.js"
+import type { AgentManifestRefError } from "../spawn/agent-manifest.js"
+import type { AgentStreamEvent } from "./stream-event.js"
 import type { AuthMethod, ContextProfile, EffortLevel, Posture, RouteSpec } from "../config/session-config.js"
 import type { ChildProcess } from "node:child_process"
 import type { ClerkHookConfig } from "@agentproto/clerk"
@@ -21,26 +21,26 @@ import type { Grant } from "@agentproto/policy"
 import type { HookCapabilityView } from "@agentproto/provider-kit"
 import type { MessageDeliveryVia } from "../messaging/session-message.js"
 import type { ModelPolicy } from "../model-policy.js"
-import type { OutcomeDetail, StopOutcome } from "../session-outcome.js"
+import type { OutcomeDetail, StopOutcome } from "../lifecycle/outcome.js"
 import type { PostureEnforcement } from "../canonical-posture.js"
-import type { ResolvedContextContinuityPolicy } from "../context-continuity.js"
+import type { ResolvedContextContinuityPolicy } from "../lifecycle/context-continuity.js"
 import type { ResolvedSessionSkill } from "../skill-imports.js"
-import type { RestartPolicy } from "../session-resume.js"
+import type { RestartPolicy } from "../lifecycle/resume.js"
 import type { SandboxCheckpointConfig, SandboxDeliveryTarget } from "../sandbox/delivery.js"
 import type { SandboxProviderChoice } from "@agentproto/sandbox"
 import type { SessionAppServeInfo } from "../sandbox/app-serve.js"
 import type { SessionConfigOption, SessionMode } from "@agentproto/acp/client"
-import type { SessionDescriptor } from "../session-descriptor.js"
-import type { SessionKind, SessionStatus } from "../session-errors.js"
-import type { TurnRetryPolicy } from "../turn-retry-policy.js"
+import type { SessionDescriptor } from "./descriptor.js"
+import type { SessionKind, SessionStatus } from "./errors.js"
+import type { TurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 import type { UsageReadResult } from "../accounts/usage.js"
 import type { WorktreeProvisionPhase } from "../git/isolation.js"
 
 // The registry interface and the session types declared next to their logic,
 // re-exported so the whole type contract has one import path.
 export type { SessionsRegistry } from "./registry-interface.js"
-export type { AgentStreamEvent } from "../session-stream-event.js"
-export type { SessionCurrentPhase, SessionKind, SessionStatus } from "../session-errors.js"
+export type { AgentStreamEvent } from "./stream-event.js"
+export type { SessionCurrentPhase, SessionKind, SessionStatus } from "./errors.js"
 export type {
   DigestEntry,
   EnqueuePromptResult,
@@ -54,10 +54,10 @@ export type {
   QueuedPromptView,
   SendMessageResult,
   WaitForMessagesResult,
-} from "../session-prompt-queue.js"
-export type { SessionDescriptor } from "../session-descriptor.js"
-export type { SessionSummary } from "../session-summary.js"
-export type { BracketedPasteMode, BracketedPasteScanState } from "../session-terminal-output.js"
+} from "./prompt-queue.js"
+export type { SessionDescriptor } from "./descriptor.js"
+export type { SessionSummary } from "./summary.js"
+export type { BracketedPasteMode, BracketedPasteScanState } from "./terminal-output.js"
 export type {
   EagerResumeFailReason,
   EagerResumeOutcome,
@@ -66,7 +66,7 @@ export type {
   SessionCrashReason,
   SessionRetiredCause,
   SessionRetiredEvent,
-} from "../session-resume.js"
+} from "../lifecycle/resume.js"
 
 /**
  * Minimal shape we need from a driver-agent-cli session — kept as a

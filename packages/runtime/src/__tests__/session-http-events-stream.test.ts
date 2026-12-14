@@ -25,8 +25,8 @@ import {
   deliverRecordsExactlyOnce,
   type AgentAdapterResolver,
 } from "../http/http-server.js"
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
-import type { SessionDescriptor } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"

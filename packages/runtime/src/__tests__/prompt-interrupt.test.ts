@@ -24,7 +24,7 @@ import {
   INTERRUPT_SETTLE_TIMEOUT_MS,
   interruptDeliveryNotice,
   type AgentSessionLike,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 
 /** `runAgentTurn` auto-wraps a raw string prompt into a single ACP
  *  text content block before handing it to `agentSession.send()` — the

@@ -26,8 +26,8 @@ import { dirname, join } from "node:path"
 
 import { SESSION_CACHE_MANIFEST } from "@agentproto/harness"
 import { runAdapterCacheRetentionPass } from "../automation/adapter-config-retention.js"
-import { createSessionsRegistry } from "../sessions.js"
-import type { SessionDescriptor } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
 
 const DAY = 86_400_000
 const NOW = Date.parse("2026-10-27T12:00:00.000Z")

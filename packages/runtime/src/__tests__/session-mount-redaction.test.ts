@@ -15,7 +15,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerSessionTools } from "../session-tools.js"
 import { buildAgentStartResponseBody } from "../agent-tools.js"
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"

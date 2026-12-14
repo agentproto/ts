@@ -17,7 +17,7 @@ import {
   type AgentSessionLike,
   type PtyFactory,
   type PtyProcess,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 
 const fakeAgent = (sessionId: string): AgentSessionLike => ({
   sessionId,

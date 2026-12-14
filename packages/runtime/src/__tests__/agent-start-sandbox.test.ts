@@ -18,13 +18,13 @@ import type { AddressInfo } from "node:net"
 import type { SandboxProvider, SandboxSpec } from "@agentproto/sandbox"
 
 import { createGateway, type GatewayHandle } from "../index.js"
-import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
-import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
+import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
+import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
 import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
-import { restartAgentSession } from "../session-restart-core.js"
+import { restartAgentSession } from "../lifecycle/restart-core.js"
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

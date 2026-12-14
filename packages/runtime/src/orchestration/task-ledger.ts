@@ -87,7 +87,7 @@
 
 import { agentprotoHome } from "../agentproto-home.js"
 import { isLiveSession } from "./lineage-handover.js"
-import { isDeclaredSuccessor } from "../session-owner.js"
+import { isDeclaredSuccessor } from "../sessions/owner.js"
 import { randomUUID } from "node:crypto"
 import { basename, dirname, join } from "node:path"
 import {
@@ -103,7 +103,7 @@ import type {
   ApprovalDecidedEvent,
   SessionEventBus,
   TaskChangedEvent,
-} from "../session-event-bus.js"
+} from "../sessions/event-bus.js"
 import type { GateSpec, JudgeGateSpec, CostGateSpec } from "./supervisor.js"
 import { runCommand as defaultRunCommand } from "../command-tools.js"
 import type { RunCommandInput, ExecuteResult } from "../command-tools.js"

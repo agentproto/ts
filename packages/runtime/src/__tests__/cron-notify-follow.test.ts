@@ -15,8 +15,8 @@ import {
   type AgentSessionLike,
   type SessionDescriptor,
   type SessionsRegistry,
-} from "../sessions.js"
-import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
 import { createSessionFollowStore } from "../orchestration/session-follow-store.js"
 import { wireSessionFollow, type SessionFollowHandle } from "../orchestration/session-follow.js"
 

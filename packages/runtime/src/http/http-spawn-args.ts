@@ -22,7 +22,7 @@ import { MAX_PLACEMENT_RUNGS, placementInputSchema } from "../placement-ladder.j
 import { secretsInputSchema } from "../secret-session.js"
 import { DEFAULT_APP_SERVE_PORT, parseJsonRecordText, type SandboxAppServeSpec } from "../sandbox/app-serve.js"
 import { sandboxSpecWithReuseSchema } from "../sandbox/spec-schema.js"
-import type { SandboxSpecInput, SpawnAgentSessionInput } from "../session-spawn.js"
+import type { SandboxSpecInput, SpawnAgentSessionInput } from "../spawn/session-spawn.js"
 import type { RestartPolicy } from "../sessions/types.js"
 import type { DefaultsAdapterAuthConfig } from "../config/spawn-defaults.js"
 import { unknownAuthKeys } from "../accounts/spawn-auth-intent.js"
@@ -30,8 +30,8 @@ import {
   attachFieldSchema,
   commandSandboxSchema,
   contextContinuityInputSchema,
-} from "../spawn-field-schemas.js"
-import { parseTurnRetryPolicy } from "../turn-retry-policy.js"
+} from "../spawn/field-schemas.js"
+import { parseTurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 import type { UserPreset } from "../user-presets.js"
 import { decodeWhsecSecret } from "../webhook-egress/signing.js"
 import type { WorktreeField } from "../git/isolation.js"

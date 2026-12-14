@@ -3,20 +3,20 @@ import { type DesktopRowInfo } from "../desktop-row-info.js"
 import type { ReviewRunner } from "../review/runner.js"
 import { z } from "zod"
 import type { QueuedPromptView, SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
-import { launchedByOf, launchedByText } from "../launched-by.js"
+import { launchedByOf, launchedByText } from "../sessions/launched-by.js"
 import type { DiscoveredMcp } from "../mcp/discovery.js"
 import { MIN_CALL_TIMEOUT_MS, MAX_CALL_TIMEOUT_MS, type ImportedMcpEntry } from "../mcp/imports.js"
 import { type ImportedSkillEntry } from "../skill-imports.js"
 import type { ProxyToolDescriptor } from "../mcp/proxy.js"
-import { compactOutcome, sanitizeOutcomeDetail, type OutcomeBy, type OutcomeDetail, type SessionOutcomeCompact } from "../session-outcome.js"
-import { isReviewOrWorkflowSession } from "../session-list-filters.js"
-import { type SessionWrapupClass, type SessionWrapupEntry } from "../session-wrapup.js"
+import { compactOutcome, sanitizeOutcomeDetail, type OutcomeBy, type OutcomeDetail, type SessionOutcomeCompact } from "../lifecycle/outcome.js"
+import { isReviewOrWorkflowSession } from "../sessions/list-filters.js"
+import { type SessionWrapupClass, type SessionWrapupEntry } from "../lifecycle/wrapup.js"
 import { type WorktreeStatusView } from "../git/status.js"
 import { createBackgroundJobRegistry, type BackgroundJob } from "../automation/background-jobs.js"
 import { sliceBranchGcResult, summarizeBranchGcApply, type BranchGcResultSliceInput, type BranchGcResult } from "../git/branch-gc.js"
 import { summarizeSandboxCheckpointGcApply, type SandboxCheckpointGcResult } from "../sandbox/checkpoint-gc.js"
 import { basename, join } from "node:path"
-import { archivedInclusiveRegistry, resolveSessionRef } from "../session-ref.js"
+import { archivedInclusiveRegistry, resolveSessionRef } from "../sessions/ref.js"
 
 
 /** `callTimeoutMs` of `mcp_import`: same bounds as the REST route, out of range is rejected (not clamped). */
@@ -96,7 +96,7 @@ export interface SessionTreeNode {
   id: string
   label?: string
   status: string
-  currentPhase?: import("../sessions.js").SessionCurrentPhase
+  currentPhase?: import("../sessions/sessions.js").SessionCurrentPhase
   secondsSinceLastActivity?: number
   toolCallsThisTurn?: number
   depth: number
@@ -372,11 +372,11 @@ export function attachReviewBadges(
  * Exported for testing.
  */
 export function buildSessionTree(
-  sessions: readonly import("../sessions.js").SessionDescriptor[],
+  sessions: readonly import("../sessions/sessions.js").SessionDescriptor[],
 ): SessionTreeNode[] {
   const idSet = new Set(sessions.map(s => s.id))
   // Build parent→children index.
-  const childrenOf = new Map<string, import("../sessions.js").SessionDescriptor[]>()
+  const childrenOf = new Map<string, import("../sessions/sessions.js").SessionDescriptor[]>()
   for (const s of sessions) {
     if (s.parentSessionId && idSet.has(s.parentSessionId)) {
       const arr = childrenOf.get(s.parentSessionId)
@@ -387,7 +387,7 @@ export function buildSessionTree(
   // Identify nodes that spawned at least one child (isOrchestrator).
   const orchestratorIds = new Set(childrenOf.keys())
 
-  const toNode = (s: import("../sessions.js").SessionDescriptor): SessionTreeNode => ({
+  const toNode = (s: import("../sessions/sessions.js").SessionDescriptor): SessionTreeNode => ({
     id: s.id,
     ...(s.label ? { label: s.label } : {}),
     status: s.status,

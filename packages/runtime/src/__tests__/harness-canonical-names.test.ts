@@ -23,7 +23,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerAgentTools } from "../agent-tools.js"
-import { createSessionsRegistry, stampHarness, type AgentSessionLike } from "../sessions.js"
+import { createSessionsRegistry, stampHarness, type AgentSessionLike } from "../sessions/sessions.js"
 import { startHttpServer } from "../http/http-server.js"
 import type {
   AdapterInstallResult,

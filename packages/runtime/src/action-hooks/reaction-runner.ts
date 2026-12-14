@@ -13,7 +13,7 @@
  * reconciliation resolves even when a trigger check throws.
  */
 
-import type { AppEvent, SessionEvent, SessionEventBus, SessionEventType } from "../session-event-bus.js"
+import type { AppEvent, SessionEvent, SessionEventBus, SessionEventType } from "../sessions/event-bus.js"
 import type { ReactionReceipt, ReactionReceiptStore } from "./receipt-store.js"
 import {
   ReceiptTransitionError,

@@ -12,10 +12,10 @@ import { createServer } from "node:http"
 import { AddressInfo } from "node:net"
 
 import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
-import { createSessionsRegistry } from "../sessions.js"
-import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import type { AgentSessionLike, AgentStreamEvent } from "../sessions/sessions.js"
 import { createRuntimeEvents } from "../events.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 

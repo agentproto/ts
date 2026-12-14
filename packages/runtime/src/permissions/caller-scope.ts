@@ -27,7 +27,7 @@ import {
   type TreeNode,
 } from "@agentproto/workspace"
 import { canonicalizeGround, loadNodeTree } from "@agentproto/workspace/checker"
-import { canonicalOperatorRef } from "../session-operator.js"
+import { canonicalOperatorRef } from "../sessions/operator.js"
 
 /** Per-call headers an imported http/sse MCP server receives (see `callerHeaders`). */
 export const CALLER_SESSION_HEADER = "x-agentproto-caller-session"

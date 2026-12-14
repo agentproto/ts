@@ -10,9 +10,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { runWorkflow, type RuntimeWorkflow } from "@agentproto/workflow-runtime"
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionDescriptor } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
-import { SessionsRegistryAgentHost } from "../sessions-registry-agent-host.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionDescriptor } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import { SessionsRegistryAgentHost } from "../sessions/registry-agent-host.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import { runIdleReapPass } from "../automation/idle-reaper.js"
 import {
@@ -21,7 +21,7 @@ import {
   readLastAssistantTextSync,
   shouldReplaceOutcome,
   OUTCOME_SUMMARY_MAX,
-} from "../session-outcome.js"
+} from "../lifecycle/outcome.js"
 
 /** An agent session whose turn streams `events`, then parks until `release`
  *  is called — so a test can kill it mid-turn. */

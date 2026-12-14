@@ -28,7 +28,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import { registerAgentTools } from "../agent-tools.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
@@ -39,7 +39,7 @@ import {
   isKnownSessionEndReason,
   isGenericTurnError,
   providerLimitFromTurnText,
-} from "../session-end-reason.js"
+} from "../lifecycle/end-reason.js"
 
 // ── isProviderLimitError / isKnownSessionEndReason (pure) ──────────────────
 
@@ -1030,13 +1030,13 @@ describe("provider-limit classification", () => {
 
 describe("usage-limit wallet naming", () => {
   it("classifies opencode's `Go usage limit exceeded` as a provider limit", async () => {
-    const { isProviderLimitError } = await import("../session-end-reason.js")
+    const { isProviderLimitError } = await import("../lifecycle/end-reason.js")
     expect(isProviderLimitError("AI_APICallError: Go usage limit exceeded")).toBe(true)
     expect(isProviderLimitError("rate limit reached for tool")).toBe(false)
   })
 
   it("tags a usage-limit error with the profile (and label) that was billed, once", async () => {
-    const { tagLimitErrorWithWallet } = await import("../session-end-reason.js")
+    const { tagLimitErrorWithWallet } = await import("../lifecycle/end-reason.js")
     const tagged = tagLimitErrorWithWallet("Go usage limit exceeded", {
       profileRef: "example-ws01",
       label: "opencode console: Ws01",
@@ -1048,7 +1048,7 @@ describe("usage-limit wallet naming", () => {
   })
 
   it("names the pinned sub-account (display name preferred, else id)", async () => {
-    const { tagLimitErrorWithWallet } = await import("../session-end-reason.js")
+    const { tagLimitErrorWithWallet } = await import("../lifecycle/end-reason.js")
     expect(
       tagLimitErrorWithWallet("usage limit exceeded", {
         profileRef: "p",
@@ -1065,7 +1065,7 @@ describe("usage-limit wallet naming", () => {
   })
 
   it("leaves other errors and profile-less sessions untouched", async () => {
-    const { tagLimitErrorWithWallet } = await import("../session-end-reason.js")
+    const { tagLimitErrorWithWallet } = await import("../lifecycle/end-reason.js")
     expect(tagLimitErrorWithWallet("boom", { profileRef: "p" })).toBe("boom")
     expect(tagLimitErrorWithWallet("Go usage limit exceeded", undefined)).toBe("Go usage limit exceeded")
   })

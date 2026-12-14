@@ -22,7 +22,7 @@ vi.mock("../workspace-binding.js", async importOriginal => {
 
 import { checkDrive } from "../permissions/drive-gate.js"
 import { registerAgentTools } from "../agent-tools.js"
-import { createSessionsRegistry, type AgentSessionLike, type SessionDescriptor } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike, type SessionDescriptor } from "../sessions/sessions.js"
 
 function idleAgentSession(): AgentSessionLike {
   return {

@@ -24,8 +24,8 @@ import {
   DEFAULT_PENDING_PROMPT_STALE_MS,
   type AgentSessionLike,
   type SessionsRegistry,
-} from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 type SteerOutcome = "steered" | "promptRequired" | "unsupported"
 type SteerFn = (content: unknown) => Promise<SteerOutcome>

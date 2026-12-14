@@ -20,7 +20,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { loadTerminalGateMode, TERMINAL_GATE_ENV } from "../command-allowlist.js"
 import { registerSessionTools } from "../session-tools.js"
-import { createSessionsRegistry, type PtyFactory, type PtyProcess } from "../sessions.js"
+import { createSessionsRegistry, type PtyFactory, type PtyProcess } from "../sessions/sessions.js"
 
 function fakePtyFactory(): PtyFactory {
   return (): PtyProcess => ({

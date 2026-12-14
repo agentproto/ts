@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { buildSessionReport, type SessionReportInput } from "../session-report.js"
+import { buildSessionReport, type SessionReportInput } from "../sessions/report.js"
 
 // A fixed injected clock — no Date.now anywhere. All timestamps are
 // expressed relative to this instant.

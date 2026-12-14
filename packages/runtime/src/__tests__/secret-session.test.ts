@@ -7,7 +7,7 @@ import {
   secretSessionProviderFromBroker,
   type BrokerSessionClient,
 } from "../secret-session.js"
-import { agentStartInputSchema } from "../agent-start-schema.js"
+import { agentStartInputSchema } from "../spawn/agent-start-schema.js"
 import { LocalBroker } from "@agentproto/secrets-broker-local"
 
 const FAKE = "sk_test_FAKEFAKEFAKEFAKEFAKE"

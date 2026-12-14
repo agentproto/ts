@@ -6,7 +6,7 @@
  */
 
 import type { HookCapabilityView } from "@agentproto/provider-kit"
-import type { SessionArm } from "../session-capabilities.js"
+import type { SessionArm } from "../sessions/capabilities.js"
 import type { ActionInterception } from "./types.js"
 
 /**

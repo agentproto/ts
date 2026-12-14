@@ -32,7 +32,7 @@ import { addHarnessPreset, getHarnessPreset, HarnessPresetValidationError } from
 import { registerLlmEndpointTools } from "../llm-endpoint-tools.js"
 import type { LlmEndpointRegistry } from "../llm-endpoint-registry.js"
 import { resolveAndValidateTarget, resolveExecProfile } from "../review/decision-profile.js"
-import type { SessionDescriptor } from "../sessions.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
 
 let prevHome: string | undefined
 let home: string

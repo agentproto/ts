@@ -32,7 +32,7 @@ import {
   loadAgentManifestDefaults,
   type AgentManifestSpawnDefaults,
   type AgentManifestRefError,
-} from "../spawn-agent-manifest.js"
+} from "../spawn/agent-manifest.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 
 export interface AgentRoleFingerprint {

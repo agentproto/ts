@@ -5,7 +5,7 @@
  */
 
 import type { AdapterCapabilitiesLister } from "../http/http-adapter-types.js"
-import type { HandoffSuggestionReason } from "../session-event-bus.js"
+import type { HandoffSuggestionReason } from "../sessions/event-bus.js"
 
 /** Prefix of the `awaitingQuestion` option that answers "hand off to <harness>". */
 export const HANDOFF_OPTION_PREFIX = "handoff:"

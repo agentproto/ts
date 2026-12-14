@@ -10,17 +10,17 @@
  */
 
 import { describe, expect, it } from "vitest"
-import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions.js"
-import { createSessionsRegistry } from "../sessions.js"
-import { createSessionEventBus, type SessionFallbackEvent, type SessionTurnRetryEvent } from "../session-event-bus.js"
+import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions/sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionFallbackEvent, type SessionTurnRetryEvent } from "../sessions/event-bus.js"
 import { createModelCooldowns } from "../model-cooldowns.js"
-import { classifyTurnError, createTurnRetryController, decideTurnRetry } from "../turn-retry.js"
+import { classifyTurnError, createTurnRetryController, decideTurnRetry } from "../lifecycle/turn-retry.js"
 import {
   parseTurnRetryPolicy,
   resolveTurnRetryPolicy,
   turnRetryInputSchema,
   TURN_RETRY_DEFAULT_ON,
-} from "../turn-retry-policy.js"
+} from "../lifecycle/turn-retry-policy.js"
 import { FREE_MODEL, OTHER_FREE_MODEL, THIRD_FREE_MODEL } from "./helpers/catalog-models.js"
 
 const FAST = { baseDelayMs: 5, factor: 1, maxDelayMs: 5 }

@@ -19,7 +19,7 @@ vi.mock("../config/workspaces-config.js", async (importOriginal) => {
 import {
   spawnAgentSession,
   type SpawnAgentSessionDeps,
-} from "../session-spawn.js"
+} from "../spawn/session-spawn.js"
 import {
   resetSpawnAdmissionCounters,
   spawnAdmissionReport,
@@ -28,7 +28,7 @@ import {
   createSessionsRegistry,
   type AgentSessionLike,
   type AgentStreamEvent,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import { cdContractLine } from "../agents-md.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type {

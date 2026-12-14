@@ -7,14 +7,14 @@
  */
 
 import { describe, expect, it } from "vitest"
-import type { SessionDescriptor } from "../sessions.js"
-import { decideTurnRetry } from "../turn-retry.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
+import { decideTurnRetry } from "../lifecycle/turn-retry.js"
 import {
   canonicalTurnRetryClass,
   parseTurnRetryPolicy,
   resolveTurnRetryPolicy,
   turnRetryInputSchema,
-} from "../turn-retry-policy.js"
+} from "../lifecycle/turn-retry-policy.js"
 
 const GO_EMPTY = "AI_APICallError: Insufficient balance. Top up at https://opencode.ai/console/org_X/billing?credits=1."
 

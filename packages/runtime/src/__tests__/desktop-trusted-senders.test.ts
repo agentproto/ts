@@ -3,8 +3,8 @@ import { validateConfig, validateConfigKeyValue } from "../config/config-schema.
 import {
   isTrustedSender, normalizeTrustedSenders, resolveTrustedSenders, type TrustedSenderSession,
 } from "../desktop-trusted-senders.js"
-import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
+import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import { cdContractLine } from "../agents-md.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 

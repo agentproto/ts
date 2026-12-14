@@ -26,8 +26,8 @@ import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
 
 import { createGateway, type GatewayHandle } from "../index.js"
-import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
-import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
+import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
+import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 

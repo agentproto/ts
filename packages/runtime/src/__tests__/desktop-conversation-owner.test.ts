@@ -13,7 +13,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { registerDesktopConversationCreateTool } from "../conversations/desktop-conversations.js"
 import { registerMessageTools } from "../messaging/message-tools.js"
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 
 const TID = "01a1eb95-2b47-75c1-b260-86f148899358"
 let root: string

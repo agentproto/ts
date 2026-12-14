@@ -27,9 +27,9 @@ import {
   wireMcpDegradedWarnings,
   type McpSessionObservation,
 } from "../mcp/session-observer.js"
-import { buildSessionCapabilities } from "../session-capabilities.js"
-import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
+import { buildSessionCapabilities } from "../sessions/capabilities.js"
+import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import { withDeferredTools } from "../tools/deferred-tools.js"
 
 function freePort(): Promise<number> {

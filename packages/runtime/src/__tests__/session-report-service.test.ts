@@ -9,9 +9,9 @@
  * side of the merge always resolves to `[]` — only the live registry is exercised.
  */
 import { describe, expect, it, beforeEach } from "vitest"
-import type { SessionDescriptor, SessionsRegistry } from "../sessions.js"
-import { resetColdSessionCache } from "../session-cold-list.js"
-import { collectSessionReportInputs, buildSessionReportFromRegistry } from "../session-report-service.js"
+import type { SessionDescriptor, SessionsRegistry } from "../sessions/sessions.js"
+import { resetColdSessionCache } from "../sessions/cold-list.js"
+import { collectSessionReportInputs, buildSessionReportFromRegistry } from "../sessions/report-service.js"
 
 const NO_COLD_DIR = "/nonexistent-dir-for-session-report-service-test"
 

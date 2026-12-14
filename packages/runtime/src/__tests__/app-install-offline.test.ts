@@ -16,7 +16,7 @@ import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
 import { registerAppTools } from "../apps/tools.js"
 import { createAppRegistry } from "../apps/registry.js"
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import { installAppDirOffline } from "../apps/install-offline.js"
 
 let root: string

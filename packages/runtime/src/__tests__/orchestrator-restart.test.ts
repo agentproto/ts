@@ -24,14 +24,14 @@ import {
   type ScopeTokenRegistry,
 } from "../orchestration/orchestrator-gateway.js"
 import { collectSubtree } from "../agent-tools.js"
-import { restartAgentSession, tryRestartInPlace } from "../session-restart-core.js"
+import { restartAgentSession, tryRestartInPlace } from "../lifecycle/restart-core.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
   type AgentStreamEvent,
   type SessionDescriptor,
-} from "../sessions.js"
-import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
 let counter = 0

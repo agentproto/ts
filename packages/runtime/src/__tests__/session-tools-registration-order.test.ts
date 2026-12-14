@@ -15,7 +15,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerSessionTools } from "../session-tools.js"
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 
 const EXPECTED_COUNT = 116
 const EXPECTED_SHA256 = "3d81f3687b92ca6886196ac9c8b0ce8eed1277e6e313558276c90dc4eaa6dc07"

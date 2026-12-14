@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { importFiltersSkipReason, importMountsForToolFilters, mountImports, narrowImportMountRef } from "../session-spawn.js"
+import { importFiltersSkipReason, importMountsForToolFilters, mountImports, narrowImportMountRef } from "../spawn/session-spawn.js"
 import type { ImportedMcpsConfig } from "../mcp/imports.js"
 
 const imported = (entries: Array<[string, string]>): ImportedMcpsConfig => ({

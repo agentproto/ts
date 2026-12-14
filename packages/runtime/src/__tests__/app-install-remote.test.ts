@@ -23,7 +23,7 @@ import { defineWorkflow } from "@agentproto/workflow"
 
 import { registerAppTools } from "../apps/tools.js"
 import { createAppRegistry } from "../apps/registry.js"
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 
 function parse(result: unknown): any {
   const text = (result as { content?: { type: string; text?: string }[] }).content?.find(c => c.type === "text")?.text

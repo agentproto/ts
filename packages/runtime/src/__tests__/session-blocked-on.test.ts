@@ -21,7 +21,7 @@ import {
   createSessionsRegistry,
   type AgentSessionLike,
   type AgentStreamEvent,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { readFileSync } from "node:fs"
 

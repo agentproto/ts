@@ -63,8 +63,8 @@ import {
   spawnAgentSession,
   isDeviceTransportError,
   type SpawnAgentSessionDeps,
-} from "../session-spawn.js"
-import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
+} from "../spawn/session-spawn.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 
 describe("isDeviceTransportError", () => {
   it("matches the transport-class shapes and nothing else", () => {

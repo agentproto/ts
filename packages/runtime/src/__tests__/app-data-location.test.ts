@@ -33,8 +33,8 @@ import { registerAppTools, resolveInstallDataDir } from "../apps/tools.js"
 import { registerAppDataTools } from "../apps/data.js"
 import { HOST_CALLER } from "../permissions/caller-scope.js"
 import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
-import { createSessionsRegistry } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 function parseToolJson(result: unknown): any {
   const content = (result as { content?: Array<{ type: string; text?: string }> }).content

@@ -20,8 +20,8 @@ import {
   sessionRestartErrorPayload,
   type SessionRestartAction,
   type SessionRestartErrorCode,
-} from "../session-restart-core.js"
-import { SessionRetiredError } from "../sessions.js"
+} from "../lifecycle/restart-core.js"
+import { SessionRetiredError } from "../sessions/sessions.js"
 
 /** Every code the restart vocabulary promises — the "at least" list. */
 const ALL_CODES: SessionRestartErrorCode[] = [

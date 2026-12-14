@@ -15,8 +15,8 @@ import { join } from "node:path"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import { approvalDedupeKey, applyReachAnswer, permissionDedupeKey, type ReachAnswerJudges } from "../reach/index.js"
-import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
-import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
 
 const payload = { requestId: "req_1" }
 const requester = { operator: true } as const

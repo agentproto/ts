@@ -13,10 +13,10 @@ import {
   createOrchestratorMcpServerFactory,
   type OrchestratorScope,
 } from "../orchestration/orchestrator-gateway.js"
-import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createEventRing } from "../event-ring.js"
-import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions.js"
+import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions/sessions.js"
 
 function idle(): AgentSessionLike {
   return {

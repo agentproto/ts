@@ -56,8 +56,8 @@ vi.mock("@agentproto/sandbox", async importOriginal => {
   }
 })
 
-import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
-import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
+import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 
 describe("box spawn returns as soon as the session exists", () => {
   let registry: SessionsRegistry

@@ -7,7 +7,7 @@
 
 import { describe, expect, it, vi } from "vitest"
 
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import {
   createSubsessionMinter,
   wireSubsessionLifecycle,

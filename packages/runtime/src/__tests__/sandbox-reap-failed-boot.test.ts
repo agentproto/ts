@@ -15,8 +15,8 @@ import { join } from "node:path"
 import { createServer, type AddressInfo } from "node:net"
 import type { BootedSandbox, SandboxProvider } from "@agentproto/sandbox"
 
-import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
-import { createSessionsRegistry } from "../sessions.js"
+import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import { readSandboxLedger } from "../sandbox/ledger.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 

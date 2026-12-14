@@ -16,7 +16,7 @@ import type { ReachAdapter, ReachCloseOutcome, ReachMessage } from "@agentproto/
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { applyReachAnswer, approvalDedupeKey, createReachRouter, type ReachAnswerJudges, type ReachRouter } from "../reach/index.js"
-import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
 import {
   createFollowupLedger,
   createRepresentation,

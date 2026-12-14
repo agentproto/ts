@@ -48,7 +48,7 @@ import type { ToolHandle } from "@agentproto/tool"
 import { normalizeToolId, runTool } from "@agentproto/driver"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
 import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"
-import { spawnAgentSession } from "../session-spawn.js"
+import { spawnAgentSession } from "../spawn/session-spawn.js"
 import {
   killServiceProcess,
   startAppServiceProcess,

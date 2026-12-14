@@ -53,13 +53,13 @@ import {
 } from "@agentproto/delivery"
 
 import type { ActivityRecord } from "./activity-projection.js"
-import { readTranscriptTail } from "../session-index.js"
+import { readTranscriptTail } from "../sessions/index-store.js"
 import { createSessionMessage, type SessionMessage } from "../messaging/session-message.js"
-import type { SessionEvent, SessionEventBus } from "../session-event-bus.js"
+import type { SessionEvent, SessionEventBus } from "../sessions/event-bus.js"
 import type { FollowEvent, FollowUrgency, SessionFollow, SessionFollowStore } from "./session-follow-store.js"
 import { SessionNotAliveError, type DigestEntry, type QueuedDigest, type QueuedPrompt, type SessionDescriptor } from "../sessions/contract.js"
 import { isExternalInboxOpen, isRetired, resolveSuccessor } from "../automation/session-retirement.js"
-import { DELIBERATE_END_REASONS } from "../session-end-reason.js"
+import { DELIBERATE_END_REASONS } from "../lifecycle/end-reason.js"
 import {
   createSessionLifecycleClassifier,
   evaluateFollowEvent,

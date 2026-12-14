@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createSessionsRegistry, type AgentSessionLike, type SessionDescriptor } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike, type SessionDescriptor } from "../sessions/sessions.js"
 
 async function until(pred: () => boolean, what: string, ms = 5_000): Promise<void> {
   const deadline = Date.now() + ms

@@ -16,9 +16,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { registerSessionTools } from "../session-tools.js"
-import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
-import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
+import type { AgentSessionLike, AgentStreamEvent, SessionDescriptor } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import {
   createScopeTokenRegistry,
   type OrchestratorScope,

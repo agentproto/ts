@@ -11,8 +11,8 @@
 import { describe, it, expect, vi } from "vitest"
 import type { AuthProfile } from "@agentproto/auth"
 
-import { restartAgentSession, RestartOverrideError, type AccessProfileResolver } from "../session-restart-core.js"
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
+import { restartAgentSession, RestartOverrideError, type AccessProfileResolver } from "../lifecycle/restart-core.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 

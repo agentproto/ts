@@ -109,7 +109,7 @@ describe("agentproto run — --model / --effort", () => {
     // an array containing a plain string, which claude-agent-acp rejects
     // with "Invalid params" (issue: `agentproto run claude-code --prompt
     // "kikoo"` failing outright). `sessions start` / `agent_start` already
-    // wrap correctly (packages/runtime/src/sessions.ts); this pins `run`
+    // wrap correctly (packages/runtime/src/sessions/sessions.ts); this pins `run`
     // doing the same.
     const sent: unknown[] = []
     startSpy.mockResolvedValue(recordingSession(sent))

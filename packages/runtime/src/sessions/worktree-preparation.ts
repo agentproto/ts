@@ -1,4 +1,4 @@
-import type { SessionDescriptor } from "../session-descriptor.js"
+import type { SessionDescriptor } from "./descriptor.js"
 
 /** The provisioning and background-preparation fields of a session, copied for a read view. */
 export const provisioningView = (s: Pick<SessionDescriptor, "provisioning" | "worktreePreparation">) => ({

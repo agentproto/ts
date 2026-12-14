@@ -8,7 +8,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { createSentinelStore } from "@agentproto/sentinel"
 
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import { createSessionFollowStore } from "../orchestration/session-follow-store.js"
 import { upsertSessionFollow } from "../orchestration/session-follow-tools.js"
 import { wireRetirementCleanup, sweepWiringLifecycle } from "../automation/retirement-cleanup.js"

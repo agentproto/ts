@@ -48,7 +48,7 @@ vi.mock("../sandbox/agent-session-proxy.js", async importOriginal => {
 import {
   bootSandboxAgentSession,
   narrowSandboxOrchestratorForward,
-} from "../session-spawn.js"
+} from "../spawn/session-spawn.js"
 import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
 

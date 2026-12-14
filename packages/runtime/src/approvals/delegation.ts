@@ -31,7 +31,7 @@
 import { createHash } from "node:crypto"
 import { evaluateGrants, PolicyGrantError, type Grant } from "@agentproto/policy"
 
-import { canonicalOperatorRef } from "../session-operator.js"
+import { canonicalOperatorRef } from "../sessions/operator.js"
 import type { DelegationGrant } from "./engine.js"
 
 export const APPROVAL_DECIDE_ACTION = "approval:decide"

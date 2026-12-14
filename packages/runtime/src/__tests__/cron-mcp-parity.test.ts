@@ -15,10 +15,10 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerOrchestrationTools } from "../orchestration/orchestration-tools.js"
 import { createCronScheduler, type CronJob, type CronScheduler } from "../automation/cron-scheduler.js"
-import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createEventRing } from "../event-ring.js"
-import { agentStartInputShape } from "../agent-start-schema.js"
+import { agentStartInputShape } from "../spawn/agent-start-schema.js"
 
 type DispatchTool = (name: string, inputs: Record<string, unknown>) => Promise<unknown>
 

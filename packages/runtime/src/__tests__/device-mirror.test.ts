@@ -24,7 +24,7 @@ import type {
   HostRegistry,
   HostRecord,
 } from "../host-registry.js"
-import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike } from "../sessions.js"
+import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 
 function jsonRes(status: number, body: unknown): ForwardHttpResponse {
@@ -70,7 +70,7 @@ function fakeAgentSession(reply: string): AgentSessionLike {
   let count = 0
   return {
     sessionId: "acp_fake",
-    async *send(): AsyncIterable<import("../sessions.js").AgentStreamEvent> {
+    async *send(): AsyncIterable<import("../sessions/sessions.js").AgentStreamEvent> {
       count++
       yield { kind: "text-delta", text: `${reply} ${count}` }
       yield { kind: "turn-end", reason: "completed" }

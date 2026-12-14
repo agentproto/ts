@@ -10,8 +10,8 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
-import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
 
 const fakeAgent: AgentSessionLike = {
   sessionId: "acp-rename-test",

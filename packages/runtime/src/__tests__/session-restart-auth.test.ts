@@ -23,9 +23,9 @@ vi.mock("../accounts/providers-store.js", async (importOriginal) => {
   return { ...actual, getProviderKey: vi.fn(async (p: string) => storeKeys.value[p]) }
 })
 
-import { restartAgentSession } from "../session-restart-core.js"
-import { createSessionsRegistry } from "../sessions.js"
-import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
+import { restartAgentSession } from "../lifecycle/restart-core.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import type { AgentSessionLike, AgentStreamEvent } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 

@@ -9,15 +9,15 @@ import {
   type AgentSessionLike,
   type AgentSessionResumer,
   type SessionDescriptor,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import {
   runIdleReapPass,
   type IdleReaperRegistry,
 } from "../automation/idle-reaper.js"
 import { createTaskWake } from "../tasks/idle-wake.js"
 import type { TaskRecord } from "../orchestration/task-ledger.js"
-import { runEagerResumePass } from "../eager-resume.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { runEagerResumePass } from "../lifecycle/eager-resume.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 /**
  * Idle agent-session reaper (PR-6).

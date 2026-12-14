@@ -13,8 +13,8 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createSessionsRegistry, isResumable, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
-import { isKnownSessionEndReason } from "../session-end-reason.js"
+import { createSessionsRegistry, isResumable, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
+import { isKnownSessionEndReason } from "../lifecycle/end-reason.js"
 
 function liveAgentSession(sessionId: string, closed: { value: boolean }): AgentSessionLike {
   return {

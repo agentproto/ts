@@ -16,7 +16,7 @@ import {
   parseSpawnAttachMode,
   SPAWN_ATTACH_ENV,
   type AttachField,
-} from "../spawn-attach.js"
+} from "../spawn/attach.js"
 
 describe("normalizeAttachField", () => {
   it("treats absent as no explicit request", () => {

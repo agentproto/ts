@@ -12,7 +12,7 @@ import {
   userPresetsPath,
   UserPresetValidationError,
 } from "../user-presets.js"
-import type { SessionDescriptor } from "../sessions.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
 
 let previousHome: string | undefined
 let home: string

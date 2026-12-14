@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 import { mkdirSync, mkdtempSync, appendFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { buildContextCheckpoint, renderCheckpointPrompt } from "../context-checkpoint.js"
+import { buildContextCheckpoint, renderCheckpointPrompt } from "../lifecycle/context-checkpoint.js"
 import {
   HandoffUnavailableError,
   createCheckpointSources,
@@ -10,9 +10,9 @@ import {
   parseHandoffReply,
   type CheckpointSources,
   type HandoffRegistry,
-} from "../checkpoint-extract.js"
+} from "../lifecycle/checkpoint-extract.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
-import type { SessionDescriptor } from "../sessions.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
 import type { ExportedMessage } from "../transcripts/transcript-export.js"
 
 vi.mock("../transcripts/transcript-export.js", () => ({

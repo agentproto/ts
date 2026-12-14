@@ -20,7 +20,7 @@ import {
   registerConversationExportTool,
 } from "../conversations/conversation-export.js"
 import { exportClaudeCodeSession, type ExportedSession, type ExportedMessage } from "../transcripts/transcript-export.js"
-import type { SessionDescriptor, SessionsRegistry } from "../sessions.js"
+import type { SessionDescriptor, SessionsRegistry } from "../sessions/sessions.js"
 
 // ── fixtures ──────────────────────────────────────────────────────────
 

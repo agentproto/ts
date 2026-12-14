@@ -23,14 +23,14 @@ import {
   presenceFor,
   presenceOf,
   sectionOf,
-} from "../session-status.js"
+} from "../sessions/status.js"
 import type {
   SessionFineStatus,
   SessionPresence,
   SessionSection,
   SessionStatusInput,
   SessionTreeRow,
-} from "../session-status.js"
+} from "../sessions/status.js"
 
 const NOW = 1_000_000_000_000
 /** A timestamp `sec` seconds before NOW. */
@@ -329,7 +329,7 @@ describe("countSessions", () => {
 describe("purity of the built bundle", () => {
   const here = dirname(fileURLToPath(import.meta.url))
   const built = join(here, "..", "..", "dist", "session-status.mjs")
-  const source = join(here, "..", "session-status.ts")
+  const source = join(here, "..", "sessions", "status.ts")
 
   /** Every module specifier the file imports, statically or dynamically. */
   function specifiers(code: string): string[] {

@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { agentprotoHome, expandHomePath } from "../agentproto-home.js"
 import { configuredWorktreesRoot, resolveMaintainRepos } from "../git/maintain-repos.js"
-import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
+import type { AgentSessionLike, AgentStreamEvent } from "../sessions/sessions.js"
 import { traceFs, type FsTouch, type FsTrace } from "./helpers/fs-trace.js"
 
 vi.setConfig({ testTimeout: 30_000 })

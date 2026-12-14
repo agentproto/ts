@@ -122,7 +122,7 @@ import {
 } from "../../ingress-guard.js"
 import type { TunnelConnector } from "../../remote-providers/types.js"
 import type { SessionMessage } from "../../messaging/session-message.js"
-import type { SendMessageResult } from "../../sessions.js"
+import type { SendMessageResult } from "../../sessions/sessions.js"
 
 // ── Driven clock ───────────────────────────────────────────────────────────
 

@@ -21,7 +21,7 @@
 
 import { parseAgentLaneReport, type AgentLaneReport, type LaneRecoveryOutcome } from "@agentproto/review"
 import { z } from "zod"
-import { cleanAgentLines } from "../session-spawn.js"
+import { cleanAgentLines } from "../spawn/session-spawn.js"
 
 /** Characters of reviewer output handed to the recovery model (the tail). */
 export const RECOVERY_EVIDENCE_MAX_CHARS = 24_000

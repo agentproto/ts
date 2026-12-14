@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createSessionsRegistry, type AgentSessionLike, type AgentSessionResumer } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentSessionResumer } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 /**
  * Fix C of the resume-honesty spec: the LAZY resume-on-prompt path

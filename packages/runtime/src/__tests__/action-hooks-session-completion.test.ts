@@ -14,13 +14,13 @@ import {
   wireSessionCompletion,
   type SessionCompletionFacts,
 } from "../action-hooks/index.js"
-import { createSessionEventBus } from "../session-event-bus.js"
-import type { SessionCompletedEvent, SessionExitedEvent } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import type { SessionCompletedEvent, SessionExitedEvent } from "../sessions/event-bus.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
   type AgentStreamEvent,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 
 const ENDED_AT = "2026-10-24T01:02:03.000Z"
 

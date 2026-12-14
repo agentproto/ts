@@ -40,7 +40,7 @@ vi.mock("@agentproto/command-sandbox", async importOriginal => {
 
 import { registerCommandTools, runCommand, withSanePath } from "../command-tools.js"
 import { COMMAND_SANDBOX_MODE_ENV } from "@agentproto/command-sandbox"
-import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions/sessions.js"
 
 const fakeAgent = (): AgentSessionLike => ({
   sessionId: "acp-session-id",

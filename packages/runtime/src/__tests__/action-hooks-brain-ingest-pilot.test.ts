@@ -16,7 +16,7 @@ import {
   type ExportedSessionLike,
 } from "@agentproto/workspace-brain"
 
-import { createSessionEventBus, type SessionCompletedEvent } from "../session-event-bus.js"
+import { createSessionEventBus, type SessionCompletedEvent } from "../sessions/event-bus.js"
 import { createBrainIngestReaction } from "../action-hooks/brain-ingest-reaction.js"
 import { createReactionReceiptStore } from "../action-hooks/receipt-store.js"
 import { createReactionRunner } from "../action-hooks/reaction-runner.js"

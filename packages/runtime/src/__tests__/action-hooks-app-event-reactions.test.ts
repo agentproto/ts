@@ -12,7 +12,7 @@ import { tmpdir } from "node:os"
 import { createRoutineRegistrar } from "../automation/routine-registrar.js"
 import type { CronScheduler } from "../automation/cron-scheduler.js"
 import { createAppEventRouter } from "../apps/events.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import {
   createActionRegistry,
   createAgentOnScanner,

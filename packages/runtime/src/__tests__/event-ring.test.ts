@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest"
 import { createEventRing } from "../event-ring.js"
-import { createSessionEventBus } from "../session-event-bus.js"
-import type { SessionEvent } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import type { SessionEvent } from "../sessions/event-bus.js"
 
 function makeEvent(sessionId: string): SessionEvent {
   return { type: "session:turn-end", sessionId, awaitingInput: false, ts: "t" }

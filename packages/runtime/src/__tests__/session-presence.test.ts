@@ -13,8 +13,8 @@ import {
   inAttentionGrace,
   presenceFor,
   resolveAttentionDelaySec,
-} from "../session-presence.js"
-import type { SessionStatusInput } from "../session-presence.js"
+} from "../sessions/presence.js"
+import type { SessionStatusInput } from "../sessions/presence.js"
 
 /** A bare live session descriptor helper — everything off unless set. */
 function session(over: Partial<SessionStatusInput> = {}): SessionStatusInput {

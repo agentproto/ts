@@ -36,7 +36,7 @@ import type {
   AccessProfileAuthError,
   AccessProfileAuthResult,
   resolveAccessProfileAuth,
-} from "../session-spawn.js"
+} from "../spawn/session-spawn.js"
 import type { RouteSpec } from "../config/session-config.js"
 import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 import {

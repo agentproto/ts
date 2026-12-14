@@ -18,10 +18,10 @@ import type { AddressInfo } from "node:net"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { startHttpServer } from "../http/http-server.js"
-import { createSessionsRegistry, type AgentSessionLike, type PtyFactory } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry, type AgentSessionLike, type PtyFactory } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createRuntimeEvents } from "../events.js"
-import { SESSION_RESTART_REASONS } from "../session-restart-core.js"
+import { SESSION_RESTART_REASONS } from "../lifecycle/restart-core.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 

@@ -5,7 +5,7 @@
 
 import { describe, expect, it, vi } from "vitest"
 
-import { createSessionEventBus, type SessionCompletedEvent, type SessionEvent } from "../session-event-bus.js"
+import { createSessionEventBus, type SessionCompletedEvent, type SessionEvent } from "../sessions/event-bus.js"
 import {
   createReactionReceiptStore,
   createReactionRunner,

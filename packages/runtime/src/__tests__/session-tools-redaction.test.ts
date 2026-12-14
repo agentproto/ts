@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerSessionTools } from "../session-tools.js"
-import { createSessionsRegistry, type PtyFactory } from "../sessions.js"
+import { createSessionsRegistry, type PtyFactory } from "../sessions/sessions.js"
 
 const fakePtyFactory: PtyFactory = () => ({
   pid: 4242,

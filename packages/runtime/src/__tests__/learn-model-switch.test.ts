@@ -13,8 +13,8 @@
  */
 
 import { describe, it, expect } from "vitest"
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
-import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
 
 /** Replies the way hermes does to a `/model <id>` control turn. */
 function ackingAgentSession(): AgentSessionLike {

@@ -7,7 +7,7 @@ import {
   createSessionsRegistry,
   type AgentSessionLike,
   type AgentStreamEvent,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 
 /**
  * `SessionsRegistry.readBackgroundTaskTail` — the registry method behind

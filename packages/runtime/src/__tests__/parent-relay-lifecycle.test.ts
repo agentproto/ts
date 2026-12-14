@@ -21,9 +21,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerAgentTools } from "../agent-tools.js"
-import { detachedAgentStartSchema } from "../agent-start-schema.js"
-import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
-import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
+import { detachedAgentStartSchema } from "../spawn/agent-start-schema.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
+import type { AgentSessionLike, AgentStreamEvent } from "../sessions/sessions.js"
 import {
   attachParentRelayStore,
   clearParentRelayGrants,

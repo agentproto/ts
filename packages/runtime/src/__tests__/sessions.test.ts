@@ -9,14 +9,14 @@ import {
   type AgentSessionLike,
   type PtyFactory,
   type PtyProcess,
-} from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { buildSessionTree } from "../session-tools.js"
 import { sessionTranscriptDir } from "../transcripts/transcript-writer.js"
 import {
   CONTEXT_CONTINUITY_DEFAULTS,
   type ResolvedContextContinuityPolicy,
-} from "../context-continuity.js"
+} from "../lifecycle/context-continuity.js"
 
 /**
  * Tests covering the registry behaviours that have historically

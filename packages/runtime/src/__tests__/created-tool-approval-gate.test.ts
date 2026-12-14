@@ -17,7 +17,7 @@ import { registerCreateToolTools } from "../tools/create-tool-tool.js"
 import { registerApprovalTools } from "../approvals/tools.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 let workspace: string
 let approvalsHome: string

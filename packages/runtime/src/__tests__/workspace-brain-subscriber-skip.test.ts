@@ -6,7 +6,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createWorkspaceBrainSubscriber } from "../memory/workspace-brain-subscriber.js"
 
 function fakes() {

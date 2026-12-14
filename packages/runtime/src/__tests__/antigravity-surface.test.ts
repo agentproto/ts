@@ -9,7 +9,7 @@ import {
   ANTIGRAVITY_PROFILE,
   antigravitySurfaceProfile,
 } from "../antigravity-surface.js"
-import { buildDaemonSelfMountEntry } from "../session-spawn.js"
+import { buildDaemonSelfMountEntry } from "../spawn/session-spawn.js"
 
 describe("antigravitySurfaceProfile", () => {
   it("selects the antigravity profile only for a local antigravity spawn", () => {

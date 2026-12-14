@@ -12,7 +12,7 @@
 
 import { z } from "zod"
 import { sandboxSpecWithReuseSchema } from "./sandbox/spec-schema.js"
-import { turnRetryInputSchema, type TurnRetryInput } from "./turn-retry-policy.js"
+import { turnRetryInputSchema, type TurnRetryInput } from "./lifecycle/turn-retry-policy.js"
 
 export const MAX_PLACEMENT_RUNGS = 8
 

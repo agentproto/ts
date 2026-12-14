@@ -15,7 +15,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { readConversation, registerConversationReadTool } from "../conversations/conversation-read.js"
 import { CONVERSATION_STORES } from "../conversations/conversation-store.js"
-import type { SessionDescriptor, SessionsRegistry } from "../sessions.js"
+import type { SessionDescriptor, SessionsRegistry } from "../sessions/sessions.js"
 
 // ── fixtures ──────────────────────────────────────────────────────────
 

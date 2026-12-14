@@ -31,7 +31,7 @@ vi.mock("@agentproto/auth", async importOriginal => {
   }
 })
 
-import { resolveAccessProfileFromStore, RestartOverrideError } from "../session-restart-core.js"
+import { resolveAccessProfileFromStore, RestartOverrideError } from "../lifecycle/restart-core.js"
 
 describe("resolveAccessProfileFromStore", () => {
   it("returns undefined for an unknown profile id", async () => {

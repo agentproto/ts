@@ -9,7 +9,7 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { resolveClerkHookConfig } from "@agentproto/clerk"
-import { resolveAgentManifestPath, loadAgentManifestDefaults } from "../spawn-agent-manifest.js"
+import { resolveAgentManifestPath, loadAgentManifestDefaults } from "../spawn/agent-manifest.js"
 
 const tmpRoots: string[] = []
 async function mktmp(): Promise<string> {

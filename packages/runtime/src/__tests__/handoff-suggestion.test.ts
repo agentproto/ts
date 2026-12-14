@@ -6,18 +6,18 @@ import {
   listHandoffHarnesses,
   parseHandoffOption,
 } from "../orchestration/handoff-suggestion.js"
-import { CONTEXT_CONTINUITY_DEFAULTS, type ResolvedContextContinuityPolicy } from "../context-continuity.js"
+import { CONTEXT_CONTINUITY_DEFAULTS, type ResolvedContextContinuityPolicy } from "../lifecycle/context-continuity.js"
 import type { AdapterCapabilitiesLister } from "../http/http-server.js"
 import type { RemainingQuotaReader } from "../accounts/remaining-quota.js"
-import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
+import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 
-vi.mock("../session-continue-fresh.js", async importOriginal => {
-  const mod = await importOriginal<typeof import("../session-continue-fresh.js")>()
+vi.mock("../lifecycle/continue-fresh.js", async importOriginal => {
+  const mod = await importOriginal<typeof import("../lifecycle/continue-fresh.js")>()
   return { ...mod, continueAgentSessionFresh: vi.fn() }
 })
 
-import { continueAgentSessionFresh } from "../session-continue-fresh.js"
+import { continueAgentSessionFresh } from "../lifecycle/continue-fresh.js"
 
 const cap = (adapter: string, present: boolean | "no-providers") => ({
   adapter,

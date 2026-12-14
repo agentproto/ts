@@ -10,7 +10,7 @@
  * the OTHER kind of silence - a `running` + `busy` session whose turn
  * stream went dead. Neither one answers "the session never started in the
  * first place": `agent_spawn`'s background provisioning path
- * (`packages/runtime/src/session-spawn.ts`) has no time-based ceiling - if
+ * (`packages/runtime/src/spawn/session-spawn.ts`) has no time-based ceiling - if
  * `git worktree add`, a setup hook, or the driver's own startup hangs
  * (network stall, lock contention, a hung child), the row sits in
  * `starting` forever with nothing to flip it to `running` or `error`.

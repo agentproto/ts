@@ -8,8 +8,8 @@ import { join } from "node:path"
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 
-import { createSessionEventBus, type SessionCompletedEvent } from "../session-event-bus.js"
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
+import { createSessionEventBus, type SessionCompletedEvent } from "../sessions/event-bus.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 import { createRoutineRegistrar } from "../automation/routine-registrar.js"
 import type { CronScheduler, CronJob } from "../automation/cron-scheduler.js"
 import {

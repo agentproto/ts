@@ -19,8 +19,8 @@ import { defineAgent } from "@agentproto/agent"
 import { applyAppImportBinding, appImportAliases, bindAppImports, releaseAppImports, type ImportStore } from "../apps/import-binding.js"
 import { registerAppTools } from "../apps/tools.js"
 import { createAppRegistry } from "../apps/registry.js"
-import { createSessionsRegistry } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { loadImportedMcps, saveImportedMcps, withImportsLock, type ImportedMcpEntry, type ImportedMcpsConfig } from "../mcp/imports.js"
 
 const discovered = vi.hoisted(() => ({ list: [] as unknown[] }))

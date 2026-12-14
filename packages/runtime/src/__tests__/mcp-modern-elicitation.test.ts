@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import type { PendingPermission } from "../sessions.js"
+import type { PendingPermission } from "../sessions/sessions.js"
 import {
   buildPermissionElicitation,
   canonicalArgsHash,

@@ -21,7 +21,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { startHttpServer, type RuntimeHttpServerHandle } from "../http/http-server.js"
 import { registerSessionTools } from "../session-tools.js"
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
@@ -38,7 +38,7 @@ import type {
   BranchGcRestorer,
   BranchGcRestoreInput,
 } from "../git/branch-gc.js"
-import { mintSessionToken, revokeSessionTokens, SESSION_TOKEN_HEADER } from "../session-credentials.js"
+import { mintSessionToken, revokeSessionTokens, SESSION_TOKEN_HEADER } from "../sessions/credentials.js"
 import { compactBranchGcEntry, summarizeBranchGcApply, withBranchGcApplySummary, type BranchGcPlanEntryView } from "../git/branch-gc.js"
 import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
 

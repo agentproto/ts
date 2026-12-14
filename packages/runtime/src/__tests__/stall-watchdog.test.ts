@@ -7,12 +7,12 @@ import {
   createSessionsRegistry,
   type AgentSessionLike,
   type SessionDescriptor,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import {
   runStallWatchdogPass,
   type StallWatchdogRegistry,
 } from "../automation/stall-watchdog.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 /**
  * Turn-liveness watchdog (turn-liveness-watchdog chantier).

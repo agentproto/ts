@@ -29,9 +29,9 @@ import {
   createSessionsRegistry,
   type AgentSessionLike,
   type SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
-import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
+import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
 import { createEventRing } from "../event-ring.js"
 import { registerOrchestrationTools } from "../orchestration/orchestration-tools.js"
 import { startHttpServer } from "../http/http-server.js"

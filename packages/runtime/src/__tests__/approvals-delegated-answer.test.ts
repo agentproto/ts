@@ -20,10 +20,10 @@ import { answerAuthority, answerWho, ledgerActorOf } from "../approvals/delegate
 import { resolveApprovalsGovernanceConfig } from "../approvals/governance.js"
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL, resetApprovalsRegistryForTests } from "../approvals/registry.js"
 import { registerOrchestrationTools } from "../orchestration/orchestration-tools.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createEventRing } from "../event-ring.js"
 import { ANTIGRAVITY_PROFILE_TOOLS, PROFILE_TOOLS } from "../tools/tool-profiles.js"
-import type { SessionsRegistry } from "../sessions.js"
+import type { SessionsRegistry } from "../sessions/sessions.js"
 import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
 
 let home: string

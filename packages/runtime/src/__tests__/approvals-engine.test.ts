@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { verifyChain } from "@agentproto/governance/hash-chain"
 
-import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
+import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { ApprovalError, ApprovalNotPendingError, CardTicketError, CARD_TICKET_TTL_MS } from "../approvals/types.js"
 import {

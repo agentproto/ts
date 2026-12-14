@@ -22,7 +22,7 @@
 
 import { monitorSessionWait } from "../orchestration/orchestration-tools.js"
 import type { EventRing } from "../event-ring.js"
-import type { SessionEventBus } from "../session-event-bus.js"
+import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { SessionsRegistry } from "../sessions/types.js"
 import type { CronTurnObservation, CronTurnObserver } from "./cron-scheduler.js"
 

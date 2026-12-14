@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { decide, type PermissionContext } from "../permissions/permissions.js"
 import { registerPermissionsTools } from "../permissions/permissions-tools.js"
 import type { MessageTreeNode } from "../messaging/session-message.js"
-import type { SessionsRegistry } from "../sessions.js"
+import type { SessionsRegistry } from "../sessions/sessions.js"
 import { resetPeerUnverifiedWarnings, warnPeerUnverified } from "../workspace-binding.js"
 
 const X: MessageTreeNode = { id: "X", workspaceSlug: "default", cwd: "/tmp/x" }

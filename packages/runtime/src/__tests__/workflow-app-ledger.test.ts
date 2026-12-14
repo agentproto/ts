@@ -15,13 +15,13 @@ import { tmpdir } from "node:os"
 import { fileURLToPath } from "node:url"
 import { compileWorkflow } from "@agentproto/workflow-runtime"
 import { createWorkflowRunner } from "../orchestration/workflow-runner.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createAppRegistry } from "../apps/registry.js"
 import { appStateEventsPath, readAppStateEvents, appStateSnapshot } from "../apps/state.js"
-import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
+import type { SessionsRegistry, SessionDescriptor } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { AppStateEvent } from "../apps/state.js"
-import type { SessionEventBus } from "../session-event-bus.js"
+import type { SessionEventBus } from "../sessions/event-bus.js"
 
 let bus: SessionEventBus
 

@@ -14,9 +14,9 @@ import { describe, it, expect } from "vitest"
 
 import type { SessionConfigOption } from "@agentproto/acp/client"
 
-import { createSessionsRegistry } from "../sessions.js"
-import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import type { AgentSessionLike, AgentStreamEvent } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 let n = 0
 

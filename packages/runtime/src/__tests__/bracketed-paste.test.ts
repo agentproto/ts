@@ -25,13 +25,13 @@ import {
   scanBracketedPaste,
   shouldWrapBracketedPaste,
   wrapBracketedPaste,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import type {
   BracketedPasteScanState,
   PtyFactory,
   PtyProcess,
   SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 
 const ON = "\x1b[?2004h"
 const OFF = "\x1b[?2004l"

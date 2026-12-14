@@ -8,7 +8,7 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { createMcpServer } from "@agentproto/mcp-server"
 import { startHttpServer } from "../http/http-server.js"
-import { CALLER_SESSION_ID_HEADER, createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
+import { CALLER_SESSION_ID_HEADER, createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import type { HeapReport, HeapSnapshotResult } from "../heap-diagnostics.js"
 

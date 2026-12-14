@@ -3,9 +3,9 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { createCompletionPolicySupervisor } from "../orchestration/supervisor.js"
-import { createSessionEventBus } from "../session-event-bus.js"
-import type { SessionEventBus, PolicyFailedEvent, PolicyPassedEvent } from "../session-event-bus.js"
-import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import type { SessionEventBus, PolicyFailedEvent, PolicyPassedEvent } from "../sessions/event-bus.js"
+import type { SessionsRegistry, SessionDescriptor } from "../sessions/sessions.js"
 import type { UsageSnapshotRecord } from "../accounts/usage-rollup.js"
 
 // A registry seeded with per-session usage snapshots so the cost gate can roll

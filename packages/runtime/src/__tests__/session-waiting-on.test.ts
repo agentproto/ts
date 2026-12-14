@@ -7,8 +7,8 @@ import {
   rowWaitRefs,
   WAITING_ON_CAP,
   type SessionWaitRef,
-} from "../session-waiting-on.js"
-import { cronScheduleSources, sentinelWatchSources, watchSubjectTarget } from "../session-waiting-on-sources.js"
+} from "../sessions/waiting-on.js"
+import { cronScheduleSources, sentinelWatchSources, watchSubjectTarget } from "../sessions/waiting-on-sources.js"
 import type { CronJob } from "../automation/cron-scheduler.js"
 import type { Sentinel } from "@agentproto/sentinel"
 

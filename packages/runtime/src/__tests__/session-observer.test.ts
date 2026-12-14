@@ -3,8 +3,8 @@ import {
   composeSessionObservers,
   filterSessionObserver,
   type SessionObserver,
-} from "../session-observer.js"
-import type { AgentStreamEvent } from "../sessions.js"
+} from "../sessions/observer.js"
+import type { AgentStreamEvent } from "../sessions/sessions.js"
 import type { SessionUsage } from "../accounts/usage.js"
 
 /** A recording fake observer that logs every call in order. */

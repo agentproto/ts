@@ -9,9 +9,9 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createSessionsRegistry } from "../sessions.js"
-import type { AgentSessionLike, AgentStreamEvent, SessionsRegistry } from "../sessions.js"
-import { fineStatusFor } from "../session-status.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import type { AgentSessionLike, AgentStreamEvent, SessionsRegistry } from "../sessions/sessions.js"
+import { fineStatusFor } from "../sessions/status.js"
 import {
   buildWaitingOnIndex,
   type WaitingOnApprovalSource,
@@ -19,7 +19,7 @@ import {
   type WaitingOnScheduleSource,
   type WaitingOnSources,
   type WaitingOnWatchSource,
-} from "../session-waiting-on.js"
+} from "../sessions/waiting-on.js"
 
 let acpCounter = 0
 function fakeAgentSession(prefix: string): AgentSessionLike {

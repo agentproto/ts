@@ -13,7 +13,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { createSessionEventBus, type SessionEvent, type SessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus, type SessionEvent, type SessionEventBus } from "../sessions/event-bus.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import { createApprovalTelegramBridge } from "@agentproto/reach-telegram"

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import type { SessionDescriptor } from "../sessions.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
 import {
   SessionListFilterError,
   applySessionListFilters,
@@ -11,7 +11,7 @@ import {
   parseTimeBound,
   pickSessionListFilters,
   sortNewestActivityFirst,
-} from "../session-list-filters.js"
+} from "../sessions/list-filters.js"
 
 const NOW = Date.parse("2026-10-09T12:00:00.000Z")
 const ago = (ms: number): string => new Date(NOW - ms).toISOString()

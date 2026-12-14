@@ -8,7 +8,7 @@ import {
   createSessionsRegistry,
   type AgentSessionLike,
   type AgentStreamEvent,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void

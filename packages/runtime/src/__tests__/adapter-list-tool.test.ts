@@ -15,7 +15,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerAgentTools } from "../agent-tools.js"
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import type { AdapterListEntry, AdapterModelRow, AgentAdapterLister } from "../http/http-server.js"
 
 async function harness(listAgentAdapters?: AgentAdapterLister) {

@@ -37,9 +37,9 @@ import {
   applyOutputCeilings,
   writeLeaseFile,
 } from "@agentproto/run"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createAppRegistry } from "../apps/registry.js"
-import type { SessionsRegistry } from "../sessions.js"
+import type { SessionsRegistry } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
 // Optional gate so a test can hold the app-ledger drain open and prove that

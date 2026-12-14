@@ -31,7 +31,7 @@ import { ADAPTER_FIELD_DEPRECATION } from "./harness-alias.js"
 import {
   resolveSessionConfig,
   type HarnessPresetOverlay,
-} from "./session-preset-resolver.js"
+} from "./sessions/preset-resolver.js"
 
 function text(value: object): { content: Array<{ type: "text"; text: string }> } {
   return { content: [{ type: "text", text: JSON.stringify(value) }] }

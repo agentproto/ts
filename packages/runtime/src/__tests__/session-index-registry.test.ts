@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
-import { readSessionIndex, sessionIndexPath } from "../session-index.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
+import { readSessionIndex, sessionIndexPath } from "../sessions/index-store.js"
 
 /**
  * Registry wiring for the index sidecar: written on spawn, rename and

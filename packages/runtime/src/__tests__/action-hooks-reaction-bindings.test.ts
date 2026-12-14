@@ -27,7 +27,7 @@ import {
   createSessionEventBus,
   type SessionCompletedEvent,
   type SessionTurnEndEvent,
-} from "../session-event-bus.js"
+} from "../sessions/event-bus.js"
 import type { HookEventRef } from "@agentproto/lifecycle"
 import type { ResolvedEventBinding } from "../action-hooks/event-bindings.js"
 

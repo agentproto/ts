@@ -187,7 +187,7 @@ export async function handlePermissions(
 /** Enrich a raw PendingPermission with the owning session's adapter/title/age
  *  so a REST/MCP list entry is self-contained. */
 export function enrichPermission(
-  p: import("../../sessions.js").PendingPermission,
+  p: import("../../sessions/sessions.js").PendingPermission,
   registry: SessionsRegistry,
 ): Record<string, unknown> {
   const desc = registry.get(p.sessionId)

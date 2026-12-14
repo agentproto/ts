@@ -28,15 +28,15 @@ vi.mock("../accounts/providers-store.js", async importOriginal => {
   return { ...actual, getProviderKey: vi.fn(async (p: string) => storeKeys.value[p]) }
 })
 
-import { resolveResumeAuth, RestartOverrideError } from "../session-restart-core.js"
+import { resolveResumeAuth, RestartOverrideError } from "../lifecycle/restart-core.js"
 import { buildRouteAwareLaunchConfig } from "../config/launch-config.js"
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import type {
   AgentSessionLike,
   AgentStreamEvent,
   AgentSessionResumer,
   SessionDescriptor,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import type { AdapterAuthDescriptor, DeclaredAdapterOption } from "../config/spawn-defaults.js"
 import { SubscriptionSourceError } from "../config/spawn-defaults.js"
 import type { AuthProfile } from "@agentproto/auth"

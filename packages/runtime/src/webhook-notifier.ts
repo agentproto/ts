@@ -32,7 +32,7 @@ import { agentprotoHome } from "./agentproto-home.js"
 import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import type { SessionEvent, SessionAwaitingQuestion } from "./session-event-bus.js"
+import type { SessionEvent, SessionAwaitingQuestion } from "./sessions/event-bus.js"
 import { decodeWhsecSecret, signWebhook } from "./webhook-egress/signing.js"
 
 export interface WebhookNotifier {

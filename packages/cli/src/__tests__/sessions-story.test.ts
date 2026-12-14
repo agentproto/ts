@@ -4,7 +4,7 @@
  * Mirrors sessions-export.test.ts's conventions: intercept `discoverDaemon`
  * and `httpGetJson` before they hit the network / filesystem, since `story`
  * reuses the same `/sessions/:id/export?format=json` route and folds the
- * result through `buildStory` (packages/runtime/src/session-story.ts).
+ * result through `buildStory` (packages/runtime/src/sessions/story.ts).
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"

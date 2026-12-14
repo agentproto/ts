@@ -39,7 +39,7 @@
 
 import type { SessionDescriptor } from "../sessions/types.js"
 import { createSessionMessage, type SessionMessage } from "../messaging/session-message.js"
-import type { SessionEventBus, SessionExitedEvent } from "../session-event-bus.js"
+import type { SessionEventBus, SessionExitedEvent } from "../sessions/event-bus.js"
 
 /** The slice of the sessions registry this subscriber needs. Structural so
  *  the wiring is a pure, unit-testable function decoupled from the full

@@ -23,8 +23,8 @@ import { forgetLiveBrowserInstance, setLiveBrowserInstance } from "../browser/to
 
 import { startHttpServer, type RuntimeHttpServerOptions } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
-import { createSessionsRegistry } from "../sessions.js"
-import type { PtyFactory, PtyProcess } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import type { PtyFactory, PtyProcess } from "../sessions/sessions.js"
 import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"

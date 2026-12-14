@@ -4,8 +4,8 @@
  */
 import { describe, it, expect } from "vitest"
 
-import * as sessions from "../sessions.js"
-import type { SessionDescriptor } from "../sessions.js"
+import * as sessions from "../sessions/sessions.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
 import {
   INBOX_CAP,
   INBOX_HARD_CAP,
@@ -23,7 +23,7 @@ import {
   recordPromptDedupe,
   textOfContentBlock,
   type QueuedPrompt,
-} from "../session-prompt-queue.js"
+} from "../sessions/prompt-queue.js"
 
 describe("sessions.ts re-exports", () => {
   it("re-exports the moved public names unchanged", () => {

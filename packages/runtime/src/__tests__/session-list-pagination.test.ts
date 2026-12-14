@@ -19,13 +19,13 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerSessionTools } from "../session-tools.js"
-import { createSessionsRegistry, type PtyFactory } from "../sessions.js"
+import { createSessionsRegistry, type PtyFactory } from "../sessions/sessions.js"
 import type {
   AgentSessionLike,
   AgentStreamEvent,
   SessionDescriptor,
   SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 
 const fakePtyFactory: PtyFactory = () => ({
   pid: 4242,

@@ -1,7 +1,7 @@
 import { z } from "zod"
 import type { QueuedPromptView, SessionDescriptor } from "../sessions/types.js"
 import { collectSubtree } from "../agent-tools.js"
-import { sessionRefSchema } from "../session-ref.js"
+import { sessionRefSchema } from "../sessions/ref.js"
 import type { SessionToolsContext } from "./context.js"
 import { attachReviewBadges, buildSessionTree, compactQueuedPromptView, groupNoiseRoots, groupRootsByOrigin, resolveReviewBadges, resolveSessionDesc, sessionRefQuery, type SessionTreeNode } from "./helpers.js"
 

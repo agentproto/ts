@@ -26,7 +26,7 @@ import {
   type AgentSessionLike,
   type PtyFactory,
   type SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import { McpProxyRegistry, type ProxyToolDescriptor } from "../mcp/proxy.js"
 import { saveImportedMcps } from "../mcp/imports.js"
 import type { DiscoveredMcp } from "../mcp/discovery.js"

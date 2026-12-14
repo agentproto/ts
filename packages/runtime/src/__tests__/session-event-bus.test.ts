@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 describe("SessionEventBus", () => {
   it("on() receives only the subscribed type", () => {

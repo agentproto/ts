@@ -18,7 +18,7 @@ import { createApprovalTelegramBridge } from "@agentproto/reach-telegram"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import { buildApprovalUrl } from "../mcp-modern/human-gate.js"
-import { createSessionEventBus, type SessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
 
 const CHAT = "4242"
 const JEREMY = "1001"

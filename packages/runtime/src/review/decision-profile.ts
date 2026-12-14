@@ -36,7 +36,7 @@ import {
 import { getDefaultHarnessPreset } from "../harness-preset-store.js"
 import { AccountSlotError, isSlotRef, resolveProfileRef, type AccountSlots } from "../accounts/slots.js"
 import type { UserPreset } from "../user-presets.js"
-import type { SpawnAgentSessionInput } from "../session-spawn.js"
+import type { SpawnAgentSessionInput } from "../spawn/session-spawn.js"
 import type { AuthProfile } from "@agentproto/auth"
 
 export type DecisionEntitlement = "free-only" | "subscription"

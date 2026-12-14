@@ -11,18 +11,18 @@ import {
   restoreSnapshotFor,
   summarizeMigration,
   type SessionMigrateDeps,
-} from "../session-migrate.js"
+} from "../lifecycle/migrate.js"
 import type { SandboxDeliveryRecord } from "../sandbox/delivery.js"
-import type { SessionDescriptor } from "../sessions.js"
-import { resolveTurnRetryPolicy } from "../turn-retry-policy.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
+import { resolveTurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 import type { WorkspacesConfig } from "../config/workspaces-config.js"
 
-vi.mock("../session-spawn.js", async importOriginal => {
-  const mod = await importOriginal<typeof import("../session-spawn.js")>()
+vi.mock("../spawn/session-spawn.js", async importOriginal => {
+  const mod = await importOriginal<typeof import("../spawn/session-spawn.js")>()
   return { ...mod, spawnAgentSession: vi.fn() }
 })
 
-import { spawnAgentSession } from "../session-spawn.js"
+import { spawnAgentSession } from "../spawn/session-spawn.js"
 
 const SHA = "a".repeat(40)
 

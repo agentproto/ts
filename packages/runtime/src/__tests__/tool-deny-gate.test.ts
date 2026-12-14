@@ -24,7 +24,7 @@ import { toolDenyGrants } from "@agentproto/operator"
 import type { GatewayHandle } from "../index.js"
 import { createImportedCallGuard } from "../permissions/imported-call-gate.js"
 import { McpProxyRegistry } from "../mcp/proxy.js"
-import type { AgentSessionLike, SessionDescriptor } from "../sessions.js"
+import type { AgentSessionLike, SessionDescriptor } from "../sessions/sessions.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

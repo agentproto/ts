@@ -1797,7 +1797,7 @@ export interface CapabilityBundle {
   dangling: string[]
 }
 
-/** `session_capabilities` / `GET /sessions/:id/capabilities` (packages/runtime/src/session-capabilities.ts). */
+/** `session_capabilities` / `GET /sessions/:id/capabilities` (packages/runtime/src/sessions/capabilities.ts). */
 export interface SessionCapabilitiesView {
   sessionId: string
   adapter: string

@@ -32,7 +32,7 @@ import type { AgentAdapterLister, AdapterListEntry } from "./http/http-adapter-t
 import type { McpProxyRegistry } from "./mcp/proxy.js"
 import { loadImportedMcps as loadImportedMcpsReal, secretRefKeys, type ImportedMcpsConfig } from "./mcp/imports.js"
 import { discoverMcps as discoverMcpsReal, type DiscoveredMcp } from "./mcp/discovery.js"
-import { shouldInjectDaemonSelfMount, slugifyMcpImportName } from "./session-spawn.js"
+import { shouldInjectDaemonSelfMount, slugifyMcpImportName } from "./spawn/session-spawn.js"
 import { sameNativeUpstream } from "./mcp/import-resolve.js"
 import { loadConfig as loadConfigReal, type AgentprotoConfig } from "./config/config.js"
 import { loadBundles as loadBundlesReal, type BundlesFile } from "./bundles.js"

@@ -14,7 +14,7 @@ import { mkdir, rename, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 import { fingerprintAgentRole } from "../orchestration/agent-role-refresh.js"
 
 const fakeAgent: AgentSessionLike = {

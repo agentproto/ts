@@ -19,7 +19,7 @@ import { AddressInfo } from "node:net"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { createMcpServer } from "@agentproto/mcp-server"
-import type { AgentSessionLike, AgentStreamEvent } from "../sessions.js"
+import type { AgentSessionLike, AgentStreamEvent } from "../sessions/sessions.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
@@ -33,8 +33,8 @@ import {
   pruneOrchestratorScopesOnBoot,
 } from "../orchestration/orchestrator-gateway.js"
 import { startHttpServer } from "../http/http-server.js"
-import { createSessionsRegistry } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createEventRing } from "../event-ring.js"
 import { createRuntimeEvents } from "../events.js"
 

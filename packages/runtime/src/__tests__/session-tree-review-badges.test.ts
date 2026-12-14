@@ -21,8 +21,8 @@ import {
   type AgentSessionLike,
   type AgentStreamEvent,
   type SessionDescriptor,
-} from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import type { ReviewRunner, ReviewRun } from "../review/runner.js"
 import type { LedgerEntry, ReviewLedgerFilter, LedgerAnnotations } from "../review/ledger.js"
 

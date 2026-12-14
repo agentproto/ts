@@ -12,7 +12,7 @@
  * writing a second copy of the committed output.
  */
 
-import type { SessionCompletedEvent, SessionEvent } from "../session-event-bus.js"
+import type { SessionCompletedEvent, SessionEvent } from "../sessions/event-bus.js"
 import { loadConfig } from "../config/config.js"
 import type { WorkspaceBrains } from "../memory/workspace-brains.js"
 import type { ReactionBinding, ReactionTargetOutcome } from "./reaction-runner.js"

@@ -7,8 +7,8 @@
 import { describe, expect, it, vi } from "vitest"
 
 import type { ClerkHookConfig } from "@agentproto/clerk"
-import type { SessionClerkDueEvent, SessionEvent } from "../session-event-bus.js"
-import type { SessionDescriptor } from "../sessions.js"
+import type { SessionClerkDueEvent, SessionEvent } from "../sessions/event-bus.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
 import type { ReactionReceipt } from "../action-hooks/receipt-store.js"
 import { createActionRegistry } from "../action-hooks/reaction-bindings.js"
 import {

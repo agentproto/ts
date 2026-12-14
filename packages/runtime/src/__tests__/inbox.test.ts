@@ -15,8 +15,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerAgentTools } from "../agent-tools.js"
-import { createSessionsRegistry, INBOX_CAP, INBOX_HARD_CAP, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionsRegistry, INBOX_CAP, INBOX_HARD_CAP, type AgentSessionLike, type SessionsRegistry } from "../sessions/sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createSessionMessage, messageFrom } from "../messaging/session-message.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 

@@ -67,8 +67,8 @@ vi.mock("@agentproto/sandbox", async importOriginal => {
   }
 })
 
-import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
-import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
+import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 
 const CONTROLLER_CWD = "/Volumes/Work/acme/demo-app/projects/agentproto/ts"
 

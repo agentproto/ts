@@ -23,8 +23,8 @@ import { compileWorkflow } from "@agentproto/workflow-runtime"
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import { createAppRegistry } from "../apps/registry.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
-import { createSessionEventBus } from "../session-event-bus.js"
-import type { SessionDescriptor, SessionsRegistry } from "../sessions.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import type { SessionDescriptor, SessionsRegistry } from "../sessions/sessions.js"
 import { createWorkflowRunner } from "../orchestration/workflow-runner.js"
 
 /** The gate: every ledger append parks here until the test releases it. */

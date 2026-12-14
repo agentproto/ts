@@ -65,14 +65,14 @@ explicitly through `session_adopt`.
 - `packages/runtime/src/orchestration/lineage-handover.ts` - the mechanism (pure
   helpers + `handoverLineage` + the two authority checks).
 - `packages/runtime/src/orchestration/lineage-tools.ts` - the `session_adopt` MCP verb.
-- `packages/runtime/src/sessions.ts` - `SessionDescriptor.succeeds` /
+- `packages/runtime/src/sessions/sessions.ts` - `SessionDescriptor.succeeds` /
   `succeededBy`, `registry.reassignParent`, `registry.setLineageSuccessor`,
   `registry.emitLineageHandover`.
-- `packages/runtime/src/session-event-bus.ts` - the
+- `packages/runtime/src/sessions/event-bus.ts` - the
   `session:lineage-handover` event.
-- `packages/runtime/src/agent-start-schema.ts` / `agent-tools.ts` - the
+- `packages/runtime/src/spawn/agent-start-schema.ts` / `agent-tools.ts` - the
   `succeeds` field and its handling.
-- `packages/runtime/src/session-continue-fresh.ts` - the automatic handover.
+- `packages/runtime/src/lifecycle/continue-fresh.ts` - the automatic handover.
 - `packages/runtime/src/__tests__/lineage-handover.test.ts` - the tests.
 
 ## Known gap - sessions running INSIDE a box (E2B / computer)

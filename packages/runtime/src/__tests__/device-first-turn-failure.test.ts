@@ -63,8 +63,8 @@ vi.mock("@agentproto/sandbox", async importOriginal => {
   }
 })
 
-import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
-import { createSessionsRegistry, type SessionsRegistry } from "../sessions.js"
+import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
+import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 
 /** Minimal SSE `Response` for `GET /sessions/:id/events/stream`. */
 function emptyTurnSse(): Response {

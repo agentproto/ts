@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from "vitest"
 import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
+import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
 import {
   createPrProvenanceReconciler,
   type OpenPrResolver,

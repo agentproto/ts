@@ -36,7 +36,7 @@ import {
   type RedactorSpec,
 } from "@agentproto/processor"
 
-import type { SessionObserver } from "./session-observer.js"
+import type { SessionObserver } from "./sessions/observer.js"
 import type { AgentStreamEvent } from "./sessions/types.js"
 import type { SessionUsage } from "./accounts/usage.js"
 

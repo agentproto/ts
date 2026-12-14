@@ -12,7 +12,7 @@
 
 import type { AgentAdapterResolver } from "./http/http-adapter-types.js"
 import { conversationTerminalSlugFor } from "./conversations/conversation-store.js"
-import type { resolveAccessProfileAuth } from "./session-spawn.js"
+import type { resolveAccessProfileAuth } from "./spawn/session-spawn.js"
 import type { SessionAccessProfileEcho } from "./sessions/types.js"
 
 export interface TerminalAccessResolved {
@@ -71,7 +71,7 @@ export async function resolveTerminalAccess(input: {
   // init order enough to break unrelated spawn paths (cwd resolution).
   const model = input.model ?? modelFromArgv(input.argv)
   const resolveProfile =
-    input.resolveProfile ?? (await import("./session-spawn.js")).resolveAccessProfileAuth
+    input.resolveProfile ?? (await import("./spawn/session-spawn.js")).resolveAccessProfileAuth
   const result = await resolveProfile({
     adapter,
     profileRef: input.profileRef,

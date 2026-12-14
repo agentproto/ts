@@ -33,7 +33,7 @@ import {
   createSessionsRegistry,
   SessionNotAliveError,
   type AgentSessionLike,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"

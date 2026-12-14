@@ -8,8 +8,8 @@
 
 import { describe, it, expect } from "vitest"
 
-import { createSessionsRegistry } from "../sessions.js"
-import type { PtyFactory, PtyProcess } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import type { PtyFactory, PtyProcess } from "../sessions/sessions.js"
 import { stripTerminalQueries } from "../terminal-query-filter.js"
 
 const ESC = "\x1b"

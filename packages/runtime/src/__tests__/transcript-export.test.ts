@@ -17,7 +17,7 @@ import {
   crossValidateHermesExport,
   type ExportedSession,
 } from "../transcripts/transcript-export.js"
-import type { SessionsRegistry } from "../sessions.js"
+import type { SessionsRegistry } from "../sessions/sessions.js"
 
 // Replace node:os.homedir with a vi.fn() so individual tests can
 // inject their own tmp dir. The rest of the module is unchanged.

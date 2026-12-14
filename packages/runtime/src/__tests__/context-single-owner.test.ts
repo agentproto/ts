@@ -18,15 +18,15 @@ import { join } from "node:path"
 import {
   CONTEXT_CONTINUITY_DEFAULTS,
   type ResolvedContextContinuityPolicy,
-} from "../context-continuity.js"
+} from "../lifecycle/context-continuity.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
-import type { SessionObserver } from "../session-observer.js"
+import type { SessionObserver } from "../sessions/observer.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
   type AgentStreamEvent,
   type SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import { sessionTranscriptDir } from "../transcripts/transcript-writer.js"
 
 interface Harness extends AgentSessionLike {

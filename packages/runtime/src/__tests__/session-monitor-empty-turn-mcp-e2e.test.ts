@@ -14,9 +14,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerOrchestrationTools } from "../orchestration/orchestration-tools.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createEventRing } from "../event-ring.js"
-import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
+import type { SessionsRegistry, SessionDescriptor } from "../sessions/sessions.js"
 
 function makeRegistry(descs: Record<string, SessionDescriptor>): SessionsRegistry {
   return {

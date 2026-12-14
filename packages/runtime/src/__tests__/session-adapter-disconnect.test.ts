@@ -7,9 +7,9 @@ import {
   createSessionsRegistry,
   isResumable,
   type AgentSessionLike,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import { runCrashDetectPass } from "../automation/crash-reaper.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 
 /**
  * Regression: a dead ACP connection must not be reported as a live session.

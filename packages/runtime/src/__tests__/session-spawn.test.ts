@@ -119,7 +119,7 @@ import {
   type SpawnAgentSessionDeps,
   type SpawnAgentSessionResult,
   type SpawnClaim,
-} from "../session-spawn.js"
+} from "../spawn/session-spawn.js"
 import { buildCatalogModels, type CatalogAdapterInput } from "../catalog-models.js"
 import {
   AuthReauthRequiredError,
@@ -138,7 +138,7 @@ import {
   resetSpawnProofObservations,
   spawnProofReport,
 } from "../permissions/proof-gate.js"
-import { clearSessionCredentials, mintSessionToken } from "../session-credentials.js"
+import { clearSessionCredentials, mintSessionToken } from "../sessions/credentials.js"
 import { getMcpCredentialDeps, setMcpCredentialDeps } from "../mcp/credential-deps.js"
 import {
   createSessionsRegistry,
@@ -150,13 +150,13 @@ import {
   APP_DATA_DIR_ENV,
   APP_DATA_DIR_META_KEY,
   type SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import { cdContractLine } from "../agents-md.js"
-import { SessionsRegistryAgentHost } from "../sessions-registry-agent-host.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { SessionsRegistryAgentHost } from "../sessions/registry-agent-host.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
-import { CALLER_SESSION_ID_HEADER, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
+import { CALLER_SESSION_ID_HEADER, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import type {
   WorktreeIsolationMode,
   WorktreeProvisioner,

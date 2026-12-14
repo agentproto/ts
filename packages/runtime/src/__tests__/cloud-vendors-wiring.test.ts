@@ -21,10 +21,10 @@ import {
   encodeCloudSessionMeta,
 } from "@agentproto/cloud-agent"
 import { registerAgentTools } from "../agent-tools.js"
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
-import { restartAgentSession } from "../session-restart-core.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
+import { restartAgentSession } from "../lifecycle/restart-core.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
-import { agentStartInputSchema } from "../agent-start-schema.js"
+import { agentStartInputSchema } from "../spawn/agent-start-schema.js"
 
 // ── agent_start schema ─────────────────────────────────────────────────────
 

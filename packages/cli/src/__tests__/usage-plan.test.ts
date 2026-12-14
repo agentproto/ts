@@ -121,7 +121,7 @@ describe("agentproto usage plan", () => {
 
 describe("usage plan spawn shape", () => {
   it("every usage emits an input the current agent_start schema accepts without stripping a key", async () => {
-    const { agentStartInputSchema } = await import("../../../runtime/src/agent-start-schema.js")
+    const { agentStartInputSchema } = await import("../../../runtime/src/spawn/agent-start-schema.js")
     const { listUsageSlugs, resolveUsagePlan } = await import("@agentproto/usage-presets")
     for (const slug of listUsageSlugs()) {
       for (const freeLocalInUse of [0, 5]) {

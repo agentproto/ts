@@ -31,12 +31,12 @@ import {
   type SessionDescriptor,
   type SessionRetiredEvent,
   type SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import { isAutomatedPromptSource, resolveSuccessor, retireSession } from "../automation/session-retirement.js"
-import { restartPreferInPlace } from "../session-restart-core.js"
+import { restartPreferInPlace } from "../lifecycle/restart-core.js"
 import { makeRestartForRouting } from "../index.js"
 import { createCronScheduler } from "../automation/cron-scheduler.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createSessionFollowStore } from "../orchestration/session-follow-store.js"
 import { createSentinelStore } from "@agentproto/sentinel"
 import { wireRetirementCleanup, sweepWiringLifecycle } from "../automation/retirement-cleanup.js"

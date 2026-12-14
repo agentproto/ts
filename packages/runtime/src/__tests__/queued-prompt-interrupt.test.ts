@@ -27,7 +27,7 @@ import {
   createSessionsRegistry,
   interruptDeliveryNotice,
   type AgentSessionLike,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 
 function wrapped(text: string): string {
   return JSON.stringify({ type: "text", text })

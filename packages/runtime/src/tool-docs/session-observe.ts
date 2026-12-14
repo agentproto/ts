@@ -2,7 +2,7 @@ import { defineToolFamilyDoc } from "./types.js"
 
 /**
  * Sources: `session-tools.ts` (every tool), `summarize-session-tool.ts`,
- * `session-report-service.ts`, `session-labels.ts`, `session-evidence.ts`,
+ * `sessions/report-service.ts`, `sessions/labels.ts`, `sessions/evidence.ts`,
  * `docs/cli/verbs/sessions.md` (CLI).
  */
 export const sessionObserveToolDoc = defineToolFamilyDoc({

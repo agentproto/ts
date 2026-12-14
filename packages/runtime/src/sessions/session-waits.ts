@@ -7,7 +7,7 @@ import type { SessionDescriptor } from "./contract.js"
 import { isAutomatedPromptSource } from "../automation/session-retirement.js"
 import { hasSessionWait } from "../automation/idle-reaper.js"
 
-declare module "../session-descriptor.js" {
+declare module "./descriptor.js" {
   interface SessionDescriptor {
     /** Bounded idle exemption requested by the last assistant turn. */
     humanValidationUntil?: number

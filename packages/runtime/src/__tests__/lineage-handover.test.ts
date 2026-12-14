@@ -35,8 +35,8 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerAgentTools } from "../agent-tools.js"
 import { registerLineageTools } from "../orchestration/lineage-tools.js"
-import { continueAgentSessionFresh } from "../session-continue-fresh.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { continueAgentSessionFresh } from "../lifecycle/continue-fresh.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import {
   checkAdoptAuthority,
   checkSuccessorDeclaration,
@@ -48,7 +48,7 @@ import {
   type AgentStreamEvent,
   type SessionDescriptor,
   type SessionsRegistry,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
 function fakeAgentSession(): AgentSessionLike {

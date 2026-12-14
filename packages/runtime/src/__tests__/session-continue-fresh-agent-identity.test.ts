@@ -13,11 +13,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { continueAgentSessionFresh, resetContinueFreshMemoForTests } from "../session-continue-fresh.js"
-import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
+import { continueAgentSessionFresh, resetContinueFreshMemoForTests } from "../lifecycle/continue-fresh.js"
+import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import { cdContractLine } from "../agents-md.js"
-import { spawningCallerContext, type SpawningCallerContext } from "../spawning-caller-context.js"
+import { spawningCallerContext, type SpawningCallerContext } from "../spawn/caller-context.js"
 
 const fakeSession = (): AgentSessionLike => ({
   sessionId: "acp_continue_fresh_identity",

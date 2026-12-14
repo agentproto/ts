@@ -40,8 +40,8 @@ import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 
 import { recordAuditEvent, signArtifact } from "@agentproto/governance-engine"
 
-import type { SessionEventBus } from "../session-event-bus.js"
-import { canonicalOperatorRef } from "../session-operator.js"
+import type { SessionEventBus } from "../sessions/event-bus.js"
+import { canonicalOperatorRef } from "../sessions/operator.js"
 import { delegateSigner } from "./delegation.js"
 import { targetOfKind } from "../permissions/target-id.js"
 import { canonicalPayloadFor, payloadSha256, sha256Hex } from "./canonical.js"

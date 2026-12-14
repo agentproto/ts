@@ -7,8 +7,8 @@ import {
   createSessionsRegistry,
   type AgentSessionLike,
   type AgentStreamEvent,
-} from "../sessions.js"
-import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
 import { buildBackgroundTaskWakePrompt } from "../automation/background-task-wake.js"
 
 /**

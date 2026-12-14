@@ -33,7 +33,7 @@ export * from "./tasks.js"
 export { forwardParams } from "./bridge.js"
 export { decodeHeaderValue, isJsonContentType, normalizeHeaders, type ParsedRequest } from "./validate.js"
 import type { HumanGate } from "./human-gate.js"
-import { runWithTurnTaskReservation } from "../turn-task-context.js"
+import { runWithTurnTaskReservation } from "../lifecycle/turn-task-context.js"
 import { TASKS_EXTENSION, clientDeclaresTasks, handleTaskRequest, type TaskProjector } from "./tasks.js"
 
 export function extractClientCapabilities(req: ParsedRequest): Record<string, unknown> | undefined {

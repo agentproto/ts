@@ -33,7 +33,7 @@ import {
   buildDaemonSelfMountEntry,
   stampDaemonCallerSessionId,
   stripSessionTokenHeaders,
-} from "../session-spawn.js"
+} from "../spawn/session-spawn.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 

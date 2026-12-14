@@ -20,17 +20,17 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { restartAgentSession } from "../session-restart-core.js"
-import { createSessionsRegistry } from "../sessions.js"
+import { restartAgentSession } from "../lifecycle/restart-core.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import type {
   AgentSessionLike,
   AgentStreamEvent,
   PtyFactory,
   PtyProcess,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
-import { resolveSessionRef } from "../session-ref.js"
-import { agentStartInputShape } from "../agent-start-schema.js"
+import { resolveSessionRef } from "../sessions/ref.js"
+import { agentStartInputShape } from "../spawn/agent-start-schema.js"
 
 let seq = 0
 const fakeSession = (): AgentSessionLike => ({

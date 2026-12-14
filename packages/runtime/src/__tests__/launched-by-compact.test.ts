@@ -6,7 +6,7 @@
 
 import { describe, it, expect } from "vitest"
 import { compactSessionItem } from "../session-tools.js"
-import type { SessionDescriptor } from "../sessions.js"
+import type { SessionDescriptor } from "../sessions/sessions.js"
 
 const base: SessionDescriptor = {
   id: "sess_child",

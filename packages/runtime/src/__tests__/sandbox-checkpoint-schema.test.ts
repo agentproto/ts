@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { agentStartInputSchema } from "../agent-start-schema.js"
+import { agentStartInputSchema } from "../spawn/agent-start-schema.js"
 import { agentprotoConfigSchema, findConfigKey } from "../config/config-schema.js"
 
 const parseSpawn = (sandboxCheckpoint: unknown) =>

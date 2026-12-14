@@ -150,7 +150,7 @@ only the final `agent_end{willRetry:false}` emits `turn-end`.
   which pinned `contextPct` at 100% on every turn and tripped the
   context-continuity hard stop immediately — fixed alongside a
   `contextSize === contextUsed` guard in the runtime's
-  `computeContextPct` (`packages/runtime/src/context-continuity.ts`). A
+  `computeContextPct` (`packages/runtime/src/lifecycle/context-continuity.ts`). A
   further improvement could issue `get_session_stats` (which carries
   `contextUsage`) for a live `used` figure straight from pi, at the cost of
   an extra round-trip.

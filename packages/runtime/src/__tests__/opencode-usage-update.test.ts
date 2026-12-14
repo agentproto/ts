@@ -17,7 +17,7 @@ import { mkdtempSync, rmSync, readFileSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 
 /** An opencode-shaped agent session: streams the live ACP `usage_update`

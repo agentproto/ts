@@ -18,8 +18,8 @@ import {
   createSessionsRegistry,
   type AgentSessionLike,
   type SessionDescriptor,
-} from "../sessions.js"
-import { createSessionEventBus, type SessionEvent } from "../session-event-bus.js"
+} from "../sessions/sessions.js"
+import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
 
 const fakeAgent: AgentSessionLike = {
   sessionId: "acp-pinned-order-test",

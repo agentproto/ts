@@ -59,7 +59,7 @@ import {
   type MessageRelation,
   type MessageTreeNode,
 } from "../messaging/session-message.js"
-import { checkSessionOwnerGate } from "../session-owner.js"
+import { checkSessionOwnerGate } from "../sessions/owner.js"
 
 // ── Action vocabulary (v1) ─────────────────────────────────────────────
 

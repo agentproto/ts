@@ -2,12 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { restartInPlaceEligible } from "../session-restart-core.js"
+import { restartInPlaceEligible } from "../lifecycle/restart-core.js"
 import {
   createSessionsRegistry,
   type AgentSessionResumer,
   type SessionDescriptor,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 
 /**
  * Regression: a provider-box session's `cwd` is a path INSIDE the box

@@ -3,9 +3,9 @@ import { mkdtemp, writeFile, mkdir, rm, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { createCompletionPolicySupervisor, runShellGate } from "../orchestration/supervisor.js"
-import { createSessionEventBus } from "../session-event-bus.js"
-import type { SessionsRegistry, SessionDescriptor } from "../sessions.js"
-import type { SessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import type { SessionsRegistry, SessionDescriptor } from "../sessions/sessions.js"
+import type { SessionEventBus } from "../sessions/event-bus.js"
 
 // ── Helpers ───────────────────────────────────────────────────────────
 

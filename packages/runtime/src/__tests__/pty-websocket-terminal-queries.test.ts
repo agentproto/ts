@@ -16,8 +16,8 @@ import {
   shouldDropPtyFrame,
   startHttpServer,
 } from "../http/http-server.js"
-import { createSessionsRegistry } from "../sessions.js"
-import type { PtyFactory, PtyProcess, SessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import type { PtyFactory, PtyProcess, SessionsRegistry } from "../sessions/sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"

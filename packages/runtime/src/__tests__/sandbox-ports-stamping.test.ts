@@ -17,8 +17,8 @@ import type { AddressInfo } from "node:net"
 import type { SandboxProvider } from "@agentproto/sandbox"
 
 import { createGateway } from "../index.js"
-import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
+import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 

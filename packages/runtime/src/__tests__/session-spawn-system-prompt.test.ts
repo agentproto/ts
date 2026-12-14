@@ -18,8 +18,8 @@ vi.mock("../config/workspaces-config.js", async (importOriginal) => {
   return { ...actual, loadWorkspacesConfig: vi.fn(async () => wsConfigState.value) }
 })
 
-import { spawnAgentSession } from "../session-spawn.js"
-import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions.js"
+import { spawnAgentSession } from "../spawn/session-spawn.js"
+import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
 const TEXT = "You are a trip scout.\n\nHard rules — these MUST be followed:\n- Never invent a sourceUrl"

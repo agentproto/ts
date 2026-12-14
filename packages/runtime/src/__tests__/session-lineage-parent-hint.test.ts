@@ -28,18 +28,18 @@ vi.mock("../config/workspaces-config.js", async (importOriginal) => {
   return { ...actual, loadWorkspacesConfig: vi.fn(async () => wsConfigState.value) }
 })
 
-import { spawnAgentSession, type SpawnAgentSessionDeps } from "../session-spawn.js"
+import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
 import {
   createSessionsRegistry,
   type SessionsRegistry,
   type AgentSessionLike,
   type AgentStreamEvent,
-} from "../sessions.js"
+} from "../sessions/sessions.js"
 import {
   createSessionEventBus,
   type SessionEvent,
   type SessionSpawnedEvent,
-} from "../session-event-bus.js"
+} from "../sessions/event-bus.js"
 import { createScopeTokenRegistry } from "../orchestration/orchestrator-gateway.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 

@@ -10,10 +10,10 @@ import { registerAgentTools } from "../agent-tools.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
-import { createSessionEventBus } from "../session-event-bus.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createEventRing } from "../event-ring.js"
 import { registerOrchestrationTools } from "../orchestration/orchestration-tools.js"
-import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions/sessions.js"
 import {
   MODERN_PROTOCOL_VERSION,
   TASKS_EXTENSION,

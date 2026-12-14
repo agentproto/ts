@@ -4,7 +4,7 @@ import { AddressInfo } from "node:net"
 
 import { createMcpServer } from "@agentproto/mcp-server"
 
-import { createSessionsRegistry } from "../sessions.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
