@@ -13,6 +13,7 @@ import { prepareSourcesFirst } from "../../sources-first.js"
 import { cloneEntries } from "../../clone.js"
 import { runSetup, HookError } from "../../lifecycle.js"
 import { nonInteractiveEnv } from "../../env.js"
+import { ensureSessionEnvFile } from "../../session-env.js"
 import { removeWorktreeFast } from "../../fast-remove.js"
 import {
   ProvisionCancelledError,
@@ -307,12 +308,20 @@ export const provisionWorktreeBuiltin = implementTool(
         watchdog?.phase(phase, true)
         report({ kind: "phase", phase })
         try {
+          // Per-worktree session env file (`session-env.ts`): created (dir +
+          // empty file) BEFORE the hooks run, and its path handed to every
+          // hook in AGENTPROTO_SESSION_ENV_FILE (see `hookEnv`'s ctx), so a
+          // hook can append vars every later command in this worktree will
+          // inherit. Best-effort: a file-ensure failure must not fail the
+          // provisioning; the hooks then run without the var, as before.
+          const sessionEnvFile = await ensureSessionEnvFile(cwd).catch(() => undefined)
           await runSetup(
             config,
             {
               sourceCheckoutPath: input.repoRoot,
               worktreePath: cwd,
               branchName: branch,
+              ...(sessionEnvFile ? { sessionEnvFile } : {}),
             },
             {
               ...(input.setupLogPath ? { logPath: input.setupLogPath } : {}),

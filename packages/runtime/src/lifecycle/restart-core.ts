@@ -57,6 +57,7 @@ import { boundaryFromMeta, boundaryMeta, boundaryRestartOptions } from "../apps/
 import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, carrySessionPin, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, SessionRetiredError, type AgentSessionLike, type SessionDescriptor, type SessionsRegistry, type SessionAuthEcho, type SessionAccessProfileEcho } from "../sessions/contract.js"
 import { liveRestart, reserveRestart, tryRestartInPlace } from "../sessions/restart-in-place.js"
 import { isRetired } from "../automation/session-retirement.js"
+import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import {
   CloudSpawnError,
   CLOUD_SESSION_META_FILE_ENV,
@@ -1706,6 +1707,10 @@ async function restartAgentSessionOnce(
         ? { disableNativeMemory: true }
         : {}),
       env: await withCommandGuardEnv({
+        // The worktree's session env file, same layering as
+        // `session-spawn.ts`'s `localSpawnEnv`: above the ambient
+        // environment, below the identity vars (and the cloud/app vars).
+        ...loadWorktreeSessionEnv(cwd),
         ...cloudRestartEnv,
         [SESSION_ID_ENV]: restartedSessionId,
         [WORKSPACE_SLUG_ENV]: prev.workspaceSlug,

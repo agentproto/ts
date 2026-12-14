@@ -126,6 +126,12 @@ export {
 } from "./env.js"
 export { runSetup, runTeardown, HookError, type HookRun } from "./lifecycle.js"
 export {
+  SESSION_ENV_RELATIVE_PATH,
+  parseSessionEnvFile,
+  sessionEnvFilePath,
+  ensureSessionEnvFile,
+} from "./session-env.js"
+export {
   ServiceSupervisor,
   ProxyTable,
   stripPort,

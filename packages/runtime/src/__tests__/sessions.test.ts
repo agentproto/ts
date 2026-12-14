@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -2234,6 +2235,143 @@ describe("createSessionsRegistry", () => {
       expect(capturedEnv?.[SESSION_ID_ENV]).toBe(desc.id)
       expect(capturedEnv?.[WORKSPACE_SLUG_ENV]).toBe("real-workspace")
       reg.shutdown()
+    })
+
+    // The per-worktree session env file (`<git-dir>/agentproto/session.env`):
+    // a setup hook's vars reach every local spawn whose cwd sits in that
+    // worktree, layered BETWEEN process.env and the caller's explicit env,
+    // with the identity vars still last.
+    describe("spawn()/spawnPty(): worktree session env file", () => {
+      const cleanups: string[] = []
+      afterEach(() => {
+        while (cleanups.length) rmSync(cleanups.pop()!, { recursive: true, force: true })
+      })
+
+      function makeLinkedWorktree(sessionEnv: string): string {
+        const base = mkdtempSync(join(tmpdir(), "sess-worktree-env-"))
+        cleanups.push(base)
+        const main = join(base, "main")
+        const wt = join(base, "wt")
+        const run = (cwd: string, args: string[]): void => {
+          execFileSync(
+            "git",
+            ["-c", "user.email=t@t", "-c", "user.name=t", ...args],
+            { cwd, stdio: "pipe" },
+          )
+        }
+        execFileSync("git", ["init", main], { stdio: "pipe" })
+        run(main, ["commit", "--allow-empty", "-m", "init"])
+        execFileSync("git", ["-C", main, "worktree", "add", wt], { stdio: "pipe" })
+        const gitDir = execFileSync("git", ["-C", wt, "rev-parse", "--absolute-git-dir"], {
+          encoding: "utf8",
+        }).trim()
+        const envDir = join(gitDir, "agentproto")
+      mkdirSync(envDir, { recursive: true })
+      writeFileSync(join(envDir, "session.env"), sessionEnv, "utf8")
+        return wt
+      }
+
+      it("spawn(): a child whose cwd sits in a worktree with session.env sees its vars", () => {
+        const wt = makeLinkedWorktree("FOO=bar\n")
+        const reg = createSessionsRegistry({ persistPath, persist: false })
+        const outFile = join(tmp, "session-env-probe.txt")
+        const script =
+          `require("fs").writeFileSync(process.argv[1], ` +
+          `[process.env.FOO ?? "(unset)", process.env.AGENTPROTO_X ?? "(unset)"].join("|"))`
+        const desc = reg.spawn({
+          kind: "command",
+          workspaceSlug: "real-workspace",
+          cwd: wt,
+          argv: [process.execPath, "-e", script, outFile],
+        })
+        return pollUntil(async () => {
+          if (!existsSync(outFile)) return null
+          const s = readFileSync(outFile, "utf8")
+          return s.includes("|") ? s : null
+        })
+          .then(output => {
+            expect(output).toBe(`bar|(unset)`)
+            expect(desc.worktreePath).toBe(wt)
+          })
+          .finally(() => reg.shutdown())
+      })
+
+      it("spawn(): a caller's explicit env wins over the file", () => {
+        const wt = makeLinkedWorktree("FOO=from-file\n")
+        const reg = createSessionsRegistry({ persistPath, persist: false })
+        const outFile = join(tmp, "session-env-probe-explicit.txt")
+        const script = `require("fs").writeFileSync(process.argv[1], String(process.env.FOO))`
+        reg.spawn({
+          kind: "command",
+          workspaceSlug: "real-workspace",
+          cwd: wt,
+          argv: [process.execPath, "-e", script, outFile],
+          env: { FOO: "from-caller" },
+        })
+        return pollUntil(async () => (existsSync(outFile) ? readFileSync(outFile, "utf8") : null))
+          .then(output => expect(output).toBe("from-caller"))
+          .finally(() => reg.shutdown())
+      })
+
+      it("spawn(): an AGENTPROTO_* key in the file is dropped, never passed through", () => {
+        const wt = makeLinkedWorktree("AGENTPROTO_X=1\nAGENTPROTO_SESSION_ID=sess_forged\n")
+        const reg = createSessionsRegistry({ persistPath, persist: false })
+        const outFile = join(tmp, "session-env-probe-reserved.txt")
+        const script =
+          `require("fs").writeFileSync(process.argv[1], ` +
+          `["x", process.env.AGENTPROTO_X ?? "(unset)"].join("|"))`
+        const desc = reg.spawn({
+          kind: "command",
+          workspaceSlug: "real-workspace",
+          cwd: wt,
+          argv: [process.execPath, "-e", script, outFile],
+        })
+        return pollUntil(async () => {
+          if (!existsSync(outFile)) return null
+          const s = readFileSync(outFile, "utf8")
+          return s.includes("|") ? s : null
+        })
+          .then(output => {
+            expect(output).toBe("x|(unset)")
+            expect(desc.worktreePath).toBe(wt)
+          })
+          .finally(() => reg.shutdown())
+      })
+
+      it("spawnPty(): the PTY factory env carries the worktree's file vars, below a caller override", () => {
+        const wt = makeLinkedWorktree("FOO=bar\nBAZ=from-file\n")
+        let capturedEnv: Record<string, string> | undefined
+        const capturingPtyFactory: PtyFactory = opts => {
+          capturedEnv = opts.env
+          return {
+            pid: process.pid,
+            write() {},
+            resize() {},
+            kill() {},
+            onData() {},
+            onExit() {},
+          }
+        }
+        const reg = createSessionsRegistry({
+          persistPath,
+          persist: false,
+          spawnPty: capturingPtyFactory,
+        })
+        try {
+          reg.spawnPty({
+            workspaceSlug: "real-workspace",
+            cwd: wt,
+            argv: ["bash"],
+            cols: 80,
+            rows: 24,
+            env: { BAZ: "from-caller" },
+          })
+          expect(capturedEnv?.FOO).toBe("bar")
+          expect(capturedEnv?.BAZ).toBe("from-caller")
+        } finally {
+          reg.shutdown()
+        }
+      })
     })
 
     // A restarted PTY that dies before its first turn (e.g. a `claude

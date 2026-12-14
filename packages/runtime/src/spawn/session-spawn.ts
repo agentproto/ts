@@ -78,6 +78,7 @@ import { evaluateSpawnAdmission, type SpawnAdmissionCheck, type SpawnDedupeSourc
 import type { AdmissionDecision } from "../action-hooks/types.js"
 import { loadProvenanceWrapGh, ensureGhShimDir, buildGhShimEnv, resolveGhCount, defaultGhCountLogPath } from "../git/provenance-shim.js"
 import { commandGuardHookEnv, withCommandGuardEnv } from "../command-guard-shim.js"
+import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "../git/provenance-skip.js"
 import { type ClerkHookConfig } from "@agentproto/clerk"
 import { revokeSessionTokens } from "../sessions/credentials.js"
@@ -1094,7 +1095,12 @@ async function spawnAgentSessionOnce(
       )
       return secretEnvOpening
     }
-    const localSpawnEnv = async (configDir: string): Promise<Record<string, string>> => {
+    const localSpawnEnv = async (
+      configDir: string,
+      // The cwd the driver child runs in (the provisioned worktree on the
+      // async-worktree branch) — where the session env file is looked up.
+      spawnCwd: string | undefined,
+    ): Promise<Record<string, string>> => {
       const secretEnv = await openSecretEnv()
       // Opt-in `gh` provenance shim (provenance.wrapGh): when enabled, prepend
       // a shim dir to this session's PATH so any `gh pr create` it — or an
@@ -1136,6 +1142,11 @@ async function spawnAgentSessionOnce(
       // exec's. `agent_start` has no caller-facing `env` passthrough to
       // collide with, so this is the entire env for this spawn.
       return withCommandGuardEnv({
+        // The worktree's session env file (`<git-dir>/agentproto/session.env`,
+        // `git/session-env-file.ts`) FIRST, so worktree-level settings sit
+        // above the ambient environment but below everything explicit here.
+        // The loader drops every reserved key itself.
+        ...loadWorktreeSessionEnv(spawnCwd),
         // Blind-secrets env (fakes, proxy, CA) before everything else so no
         // broker-supplied name can shadow an identity var below.
         ...secretEnv,
@@ -1220,7 +1231,7 @@ async function spawnAgentSessionOnce(
         ...(preCompactCommand ? { preCompactCommand } : {}),
         // Per-label permission grants (`defaults.permissionGrants`).
         ...(permissionAllow ? { permissionAllow } : {}),
-        env: await localSpawnEnv(startConfigDir),
+        env: await localSpawnEnv(startConfigDir, startCwd),
         // Exact-file AGENTS.md read grant — the driver derives the
         // AGENTPROTO_ADDITIONAL_READ_PATHS env var (and the confinement
         // extra read paths) from this option itself, so the option is the

@@ -22,6 +22,14 @@ export const ENV_VARS = {
   port: "AGENTPROTO_PORT",
   /** A service's own reverse-proxy URL. */
   url: "AGENTPROTO_URL",
+  /**
+   * Absolute path of the worktree's session env file
+   * (`<git-dir>/agentproto/session.env`, see `session-env.ts`). A setup hook
+   * appends `KEY=VALUE` lines to it (GitHub Actions' `$GITHUB_ENV`, scoped to
+   * one worktree); every local session spawned in that worktree gets the
+   * parsed vars. Created (empty) by the provisioner before the hooks run.
+   */
+  sessionEnvFile: "AGENTPROTO_SESSION_ENV_FILE",
 } as const
 
 /** The shared context every worktree lifecycle command runs against. */
@@ -32,6 +40,11 @@ export interface WorktreeEnvContext {
   worktreePath: string
   /** The worktree's branch name. */
   branchName: string
+  /** Absolute path of the worktree's session env file, when the caller
+   *  provisioned one (see `ENV_VARS.sessionEnvFile`). Optional: `hookEnv`
+   *  carries the var only when the file was ensured, so hooks of a plain
+   *  checkout (no provisioner) don't see a dangling path. */
+  sessionEnvFile?: string
 }
 
 /**
@@ -44,6 +57,9 @@ export function hookEnv(ctx: WorktreeEnvContext): Record<string, string> {
     [ENV_VARS.sourceCheckoutPath]: ctx.sourceCheckoutPath,
     [ENV_VARS.worktreePath]: ctx.worktreePath,
     [ENV_VARS.branchName]: ctx.branchName,
+    ...(ctx.sessionEnvFile === undefined
+      ? {}
+      : { [ENV_VARS.sessionEnvFile]: ctx.sessionEnvFile }),
   }
 }
 

@@ -210,6 +210,85 @@ function baseDeps(overrides: Partial<SpawnAgentSessionDeps> = {}): {
 }
 
 describe("spawnAgentSession", () => {
+  // The per-worktree session env file (`<git-dir>/agentproto/session.env`):
+  // a local agent spawn whose cwd sits in a worktree carrying one gets its
+  // vars merged into startSession's env (above the ambient environment,
+  // below the identity vars). This path is `session-spawn.ts`'s
+  // `localSpawnEnv` — the seam every agent-CLI harness start goes through.
+  describe("worktree session env file", () => {
+    const cleanups: string[] = []
+    afterEach(() => {
+      while (cleanups.length) rmSync(cleanups.pop()!, { recursive: true, force: true })
+    })
+
+    function makeLinkedWorktree(sessionEnv: string): string {
+      const base = mkdtempSync(join(tmpdir(), "agp-worktree-session-env-"))
+      cleanups.push(base)
+      const main = join(base, "main")
+      const wt = join(base, "wt")
+      const run = (cwd: string, args: string[]): void => {
+        execFileSync(
+          "git",
+          ["-c", "user.email=t@t", "-c", "user.name=t", ...args],
+          { cwd, stdio: "pipe" },
+        )
+      }
+      execFileSync("git", ["init", main], { stdio: "pipe" })
+      run(main, ["commit", "--allow-empty", "-m", "init"])
+      execFileSync("git", ["-C", main, "worktree", "add", wt], { stdio: "pipe" })
+      const gitDir = execFileSync("git", ["-C", wt, "rev-parse", "--absolute-git-dir"], {
+        encoding: "utf8",
+      }).trim()
+      const envDir = join(gitDir, "agentproto")
+      mkdirSync(envDir, { recursive: true })
+      writeFileSync(join(envDir, "session.env"), sessionEnv, "utf8")
+      return wt
+    }
+
+    it("a spawn whose cwd sits in a worktree with session.env sees its vars beside the identity vars", async () => {
+      const startSession = vi.fn(async (_opts: { env?: Record<string, string> }) =>
+        fakeAgentSession(),
+      )
+      const { deps } = baseDeps({ resolveAgentAdapter: makeResolver(startSession) })
+      const wt = makeLinkedWorktree("FOO=bar\n")
+
+      const result = await spawnAgentSession(deps, {
+        adapter: "mock",
+        cwd: wt,
+        workspaceSlug: "real-workspace",
+      })
+      expect(result.ok).toBe(true)
+      if (!result.ok) throw new Error("expected spawn")
+
+      const env = startSession.mock.calls[0]?.[0]?.env
+      expect(env?.FOO).toBe("bar")
+      // Reserved keys dropped.
+      expect(env?.AGENTPROTO_X).toBeUndefined()
+      // Identity vars still last, still the session's own.
+      expect(env?.[SESSION_ID_ENV]).toBe(result.descriptor.id)
+    })
+
+    it("a worktree file's AGENTPROTO_* key never reaches the child env (reserved keys)", async () => {
+      const startSession = vi.fn(async (_opts: { env?: Record<string, string> }) =>
+        fakeAgentSession(),
+      )
+      const { deps } = baseDeps({ resolveAgentAdapter: makeResolver(startSession) })
+      const wt = makeLinkedWorktree("AGENTPROTO_X=1\nAGENTPROTO_SESSION_ID=sess_forged\n")
+
+      const result = await spawnAgentSession(deps, {
+        adapter: "mock",
+        cwd: wt,
+        workspaceSlug: "real-workspace",
+      })
+      expect(result.ok).toBe(true)
+      if (!result.ok) throw new Error("expected spawn")
+
+      const env = startSession.mock.calls[0]?.[0]?.env
+      expect(env?.AGENTPROTO_X).toBeUndefined()
+      expect(env?.[SESSION_ID_ENV]).toBe(result.descriptor.id)
+    })
+  })
+
   it("injects AGENTPROTO_SESSION_ID/AGENTPROTO_WORKSPACE_SLUG into startSession's env, matching the minted descriptor id — each spawn gets its OWN id, never a shared/prior one", async () => {
     const startSession = vi.fn(async (_opts: { env?: Record<string, string> }) =>
       fakeAgentSession(),

@@ -29,6 +29,36 @@ and cleaning up a git worktree — the primitive a `@agentproto/workflow-runtime
 The gate/provision/cleanup trio is agnostic: no hardcoded package manager, env
 layout, or gate command — everything is an input.
 
+## Session env file
+
+Every worktree gets one env file OUTSIDE its working tree, in the worktree's
+own git dir: `<git-dir>/agentproto/session.env` (`git rev-parse
+--absolute-git-dir`; for a linked worktree that is `<main>/.git/worktrees/<name>`).
+It is never committed, and dies with `git worktree remove`/`prune`.
+
+`worktree.provision` creates the file empty before the setup hooks run and
+hands every hook its path in `AGENTPROTO_SESSION_ENV_FILE`. A hook appends
+lines to it, like GitHub Actions' `$GITHUB_ENV`. Every local session the
+daemon then spawns with a cwd inside that worktree (any harness: claude-code,
+codex, opencode, ...) gets the parsed vars merged into its child env.
+
+Format: one var per line, `KEY=VALUE` or `export KEY=VALUE`; blank lines and
+`#` comments ignored; VALUE keeps everything after the first `=` with ONE pair
+of matching surrounding quotes stripped; later lines win. Reserved keys are
+dropped: any `AGENTPROTO_*`, plus `PATH`, `HOME`, `NODE_OPTIONS`.
+
+Precedence in a spawned session's env, lowest first: the ambient
+`process.env`, then this file, then the caller's explicit `env`, then the
+daemon's identity vars (`AGENTPROTO_SESSION_ID`, `AGENTPROTO_WORKSPACE_SLUG`),
+which always win.
+
+The motivating case, two lines:
+
+```sh
+echo 'pnpm_config_enable_global_virtual_store=true' >> "$AGENTPROTO_SESSION_ENV_FILE"
+echo 'pnpm_config_virtual_store_dir=/path/to/store/links' >> "$AGENTPROTO_SESSION_ENV_FILE"
+```
+
 ## `agentproto.json` — per-repo worktree lifecycle
 
 Drop an `agentproto.json` at the repo root to declare how a fresh worktree is
