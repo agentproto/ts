@@ -14,7 +14,6 @@
  * `url` and `stop()` — the rest of the surface lives on the HTTP
  * server.
  */
-
 import { agentprotoHome } from "./agentproto-home.js"
 import { withCommandGuardEnv } from "./command-guard-shim.js"
 import { createLivenessTickGuard } from "./automation/liveness-tick-guard.js"
@@ -345,6 +344,7 @@ import { createEventRing } from "./event-ring.js"
 import { createWebhookNotifier } from "./webhook-notifier.js"
 import { createActionGate, createFileActionJournal, installActionGate } from "./permissions/action-gate.js"
 export { TOOL_APPROVERS, TOOL_EXECUTION_MODES, TOOL_MODES_CONFIG_KEY, isToolApprover, isToolExecutionMode, isToolModeTarget, toolModesFromConfig, type ToolApprover, type ToolExecutionMode, type ToolModeSetting } from "./tool-mode/index.js"
+export * from "./permissions/index.js"
 import { createImportedCallGuard } from "./permissions/imported-call-gate.js"
 import { getMcpCredentialDeps } from "./mcp/credential-deps.js"
 import { IMPORTED_MCPS_PATH, loadImportedMcps, saveImportedMcps, withImportsLock } from "./mcp/imports.js"

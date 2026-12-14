@@ -87,6 +87,10 @@ export interface ApprovalDecisionRecord {
 export interface ApprovalRecord {
   id: string
   kind: string
+  /** Canonical target id the approval is about (`permissions/target-id.ts`),
+   *  written by the newer producers next to `kind`. When absent (every older
+   *  record), `targetOfKind(kind)` derives it. */
+  target?: string
   title: string
   /** JSON-ready preview for a UI to render, supplied verbatim by the
    *  requester. Opaque to the engine. */
