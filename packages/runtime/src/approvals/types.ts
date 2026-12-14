@@ -191,6 +191,12 @@ export class ApprovalNotPendingError extends Error {
 /** Channel id recorded on a decision made by a delegated agent. */
 export const DELEGATE_CHANNEL = "delegate"
 
+/** Channel id of a refusal the delivery routing itself applied
+ *  (`onUndelivered: "deny"`): no channel acknowledged past the delivery
+ *  floor, so the routing line the operator declared refuses the request.
+ *  Never a signature: the audit event carries it. */
+export const UNDELIVERED_CHANNEL = "undelivered"
+
 /** Stable refusal codes of `decideByDelegate`. */
 export type ApprovalDelegateErrorCode = "not_delegated" | "human_only" | "not_pending"
 

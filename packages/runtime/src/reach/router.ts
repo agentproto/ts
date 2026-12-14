@@ -2,15 +2,23 @@
  * The REACH router: one way to reach the owner for each approval, with
  * receipts and a floor.
  *
- * On `approval:requested` it builds one message (`message.ts`) and hands it to
- * the adapters of the owner's route, in order, until one acknowledges
- * (`delivered`, `deferred` or `deduped`). A `deferred` whose `until` is later
- * than the message's `expiresAt` counts as `undelivered(deferred-past-expiry)`
- * and the route goes on, and so does a `deferred` whose `until` is already
- * past (`undelivered(deferred-past-due)`): neither can stand for a real
- * hold. Every attempt is appended to `<id>/reach.json`.
- * When no adapter acknowledges, it emits `reach:undelivered` on the session
- * bus and logs `reach: undelivered <approvalId>`.
+ * On `approval:requested` it resolves the approval's delivery
+ * (`approval-delivery.ts`, over `approvals.routing`): an `approver: "agent"`
+ * approval is never announced over a channel — the ask goes, as a daemon
+ * message in the inbox, to the delegate sessions the host picked, and the
+ * receipt is kept under the `delegate` adapter id. A `human` or `any`
+ * approval is announced on the delivery's channels, in line order, until one
+ * acknowledges (`delivered`, `deferred` or `deduped`); a `line` that named no
+ * channel is the session chat surface only, a designed delivery, not a
+ * failure; no line at all walks the whole owner route, the pre-routing
+ * behaviour. `any` additionally delivers to the delegate sessions. A
+ * `deferred` whose `until` is later than the message's `expiresAt` counts as
+ * `undelivered(deferred-past-expiry)` and the route goes on, and so does a
+ * `deferred` whose `until` is already past (`undelivered(deferred-past-due)`):
+ * neither can stand for a real hold. Every attempt is appended to
+ * `<id>/reach.json`. When no adapter acknowledges, it emits `reach:undelivered`
+ * on the session bus and logs `reach: undelivered <approvalId>`, and an
+ * `onUndelivered: "deny"` line then refuses the approval past the floor.
  *
  * Before sending it reads `reach.json`: an acknowledging receipt for the same
  * `dedupeKey` means it was already handed over, so nothing is sent again (a
@@ -18,10 +26,13 @@
  *
  * The watchdog (every 30 s): a pending approval older than 60 s with no
  * acknowledging receipt is logged `reach: MISSING <approvalId>` and sent
- * through the floor, the last `telegram` adapter of the route, else
- * `reach:undelivered` is emitted. Once per approval per daemon run, and not at
- * all when `reach.json` already holds a watchdog receipt `undelivered` with a
- * terminal reason (`channel-not-listed`, `not-found`, `not-pending`).
+ * through the floor, the last `telegram` adapter of the delivery's route,
+ * else `reach:undelivered` is emitted (and an `onUndelivered: "deny"` line
+ * refuses the approval). Once per approval per daemon run, and not at all
+ * when `reach.json` already holds a watchdog receipt `undelivered` with a
+ * terminal reason (`channel-not-listed`, `not-found`, `not-pending`). An
+ * `approver: "agent"` approval is never sent through a channel: it waits for
+ * a delegate, then expires.
  *
  * On `approval:decided`, `approval:expired` and `approval:cancelled` it calls `close` on the
  * adapter that acknowledged, if that adapter has one.
@@ -38,9 +49,10 @@
 import { isAcknowledged, type ReachAdapter, type ReachCloseOutcome, type ReachMessage, type ReachReceipt } from "@agentproto/reach"
 
 import type { ApprovalsEngine } from "../approvals/engine.js"
-import type { ReachReceiptEntry } from "../approvals/types.js"
+import type { ApprovalRecord, ReachReceiptEntry } from "../approvals/types.js"
 import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { PendingPermission } from "../sessions/types.js"
+import { FULL_ROUTE_DELIVERY, type ResolvedApprovalDelivery } from "./approval-delivery.js"
 import {
   approvalDedupeKey,
   buildApprovalReachMessage,
@@ -110,6 +122,18 @@ export interface ReachRouterOptions {
     /** Tool names that get an ask (the host's allow-list). */
     tools: readonly string[]
   }
+  /** The `approvals.routing` delivery for one record (`approval-delivery.ts`).
+   *  Absent: today's pre-routing behaviour — the whole owner route, wait on
+   *  an undelivered one. */
+  delivery?: (record: ApprovalRecord) => Promise<ResolvedApprovalDelivery>
+  /** Deliver an `approver: "agent" | "any"` approval into the delegate
+   *  sessions the host picked (a daemon message in each inbox). Absent: no
+   *  delegate delivery. Returns the session ids reached. */
+  deliverToDelegates?: (record: ApprovalRecord) => Promise<string[]>
+  /** The `onUndelivered: "deny"` policy: refuse a pending approval no
+   *  channel acknowledged past the delivery floor. Absent: the router never
+   *  denies. */
+  deny?: (approvalId: string, reason: string) => Promise<unknown>
   /** One line per event worth an operator's eye. Default `console.warn`. */
   log?: (line: string) => void
   watchdogIntervalMs?: number
@@ -139,11 +163,16 @@ export interface ReachRouter {
 
 type Attempt = { adapterId: string; status: string; reason?: string }
 
+/** Receipts under the `delegate` adapter id are the delegate delivery's own:
+ *  they never stand for a channel acknowledgement. */
+const DELEGATE_ADAPTER_ID = "delegate"
+
+const isDelegateReceipt = (r: ReachReceiptEntry): boolean => r.adapterId === DELEGATE_ADAPTER_ID
+
 export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
   const log = opts.log ?? (line => console.warn(line))
   const intervalMs = opts.watchdogIntervalMs ?? REACH_WATCHDOG_INTERVAL_MS
   const missingAfterMs = opts.missingAfterMs ?? REACH_MISSING_AFTER_MS
-  const floor = [...opts.route].reverse().find(a => a.kind === "telegram")
 
   const inflight = new Map<string, Promise<void>>()
   const missingReported = new Set<string>()
@@ -152,8 +181,16 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
   let timer: ReturnType<typeof setInterval> | undefined
 
   /** The latest acknowledging receipt for the key; with `ordinal`, only for
-   *  that presentation (a receipt without one is the first). */
-  function acknowledged(approvalId: string, dedupeKey: string, ordinal?: number): ReachReceiptEntry | undefined {
+   *  that presentation (a receipt without one is the first). `keep` selects
+   *  which receipts count: the channel contexts exclude the delegate
+   *  delivery's own receipts, so a delegate copy never stands for a channel
+   *  acknowledgement. */
+  function acknowledged(
+    approvalId: string,
+    dedupeKey: string,
+    ordinal?: number,
+    keep: (r: ReachReceiptEntry) => boolean = () => true,
+  ): ReachReceiptEntry | undefined {
     let receipts: ReachReceiptEntry[] = []
     try {
       receipts = opts.engine.listReachReceipts(approvalId)
@@ -162,7 +199,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     }
     return [...receipts]
       .reverse()
-      .find(r => r.dedupeKey === dedupeKey && isAcknowledged(r) && (ordinal === undefined || (r.ordinal ?? 1) === ordinal))
+      .find(r => r.dedupeKey === dedupeKey && isAcknowledged(r) && keep(r) && (ordinal === undefined || (r.ordinal ?? 1) === ordinal))
   }
 
   /** A persisted watchdog receipt `undelivered` with a terminal reason means an
@@ -232,14 +269,97 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     return p
   }
 
+  /** The delivery for one record. A resolver failure falls back to the
+   *  pre-routing behaviour: never widen, never deny on the router's own
+   *  error. */
+  async function resolveDelivery(record: ApprovalRecord): Promise<ResolvedApprovalDelivery> {
+    if (!opts.delivery) return FULL_ROUTE_DELIVERY
+    try {
+      return await opts.delivery(record)
+    } catch (err) {
+      log(`reach: could not resolve the delivery for ${record.id}: ${err instanceof Error ? err.message : String(err)}`)
+      return FULL_ROUTE_DELIVERY
+    }
+  }
+
+  /** The route one delivery walks: the line's channels in line order, or the
+   *  whole owner route when no line answered. A channel id no adapter carries
+   *  is dropped here (the loader already warns and drops it at load). */
+  function routeFor(delivery: ResolvedApprovalDelivery): ReachAdapter[] {
+    if (!delivery.fromLine) return [...opts.route]
+    return delivery.channels
+      .map(id => opts.route.find(a => a.id === id))
+      .filter((a): a is ReachAdapter => a !== undefined)
+  }
+
+  /** A delegate delivery already happened for this key. */
+  function delegateDelivered(approvalId: string, dedupeKey: string): boolean {
+    return acknowledged(approvalId, dedupeKey, undefined, isDelegateReceipt) !== undefined
+  }
+
+  /** Deliver to the delegate sessions the host picked, and keep one receipt
+   *  for the attempt under the `delegate` adapter id. A message no delegate
+   *  received is `undelivered(no-delegate)` — never a channel fallback. */
+  async function deliverToDelegates(record: ApprovalRecord, dedupeKey: string, trigger: ReachReceiptEntry["trigger"]): Promise<void> {
+    if (delegateDelivered(record.id, dedupeKey)) return
+    let reached: string[] = []
+    if (opts.deliverToDelegates) {
+      try {
+        reached = await opts.deliverToDelegates(record)
+      } catch (err) {
+        log(`reach: delegate delivery failed for ${record.id}: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    } else {
+      log(`reach: no delegate delivery for ${record.id}`)
+    }
+    const entry: ReachReceiptEntry = {
+      dedupeKey,
+      adapterId: DELEGATE_ADAPTER_ID,
+      kind: DELEGATE_ADAPTER_ID,
+      status: reached.length > 0 ? "delivered" : "undelivered",
+      ...(reached.length === 0 ? { reason: "no-delegate" } : {}),
+      at: new Date().toISOString(),
+      trigger,
+    }
+    try {
+      opts.engine.appendReachReceipt(record.id, entry)
+    } catch (err) {
+      log(`reach: could not write a receipt for ${record.id}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    if (reached.length === 0) log(`reach: no delegate session received ${record.id}`)
+  }
+
+  /** The `onUndelivered: "deny"` policy. */
+  async function deny(approvalId: string): Promise<void> {
+    if (!opts.deny) return
+    try {
+      await opts.deny(approvalId, "no channel acknowledged past the delivery floor")
+    } catch (err) {
+      log(`reach: deny failed for ${approvalId}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
   function routeApproval(approvalId: string): Promise<void> {
     return exclusive(approvalId, async () => {
       const record = opts.engine.get(approvalId)
       if (!record || record.status !== "pending" || record.reach === false) return
+      const delivery = await resolveDelivery(record)
       const message = buildApprovalReachMessage(record)
-      if (acknowledged(approvalId, message.dedupeKey, 1)) return
+      if (delivery.approver === "agent") {
+        // The delegates it may reach are the only delivery: never a channel send.
+        await deliverToDelegates(record, message.dedupeKey, "route")
+        return
+      }
+      if (delivery.approver === "any") {
+        // Both deliveries go out; the engine's synchronous transition makes
+        // the first decision win.
+        await deliverToDelegates(record, message.dedupeKey, "route")
+      }
+      if (acknowledged(approvalId, message.dedupeKey, 1, r => !isDelegateReceipt(r))) return
+      const route = routeFor(delivery)
+      if (delivery.fromLine && route.length === 0) return
       const attempts: Attempt[] = []
-      for (const adapter of opts.route) {
+      for (const adapter of route) {
         const receipt = await attempt(approvalId, adapter, message, "route")
         attempts.push(summarize(receipt))
         if (isAcknowledged(receipt)) return
@@ -254,7 +374,15 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     for (const record of opts.engine.list({ status: "pending" })) {
       if (record.reach === false || missingReported.has(record.id) || inflight.has(record.id)) continue
       if (nowMs - Date.parse(record.requestedAt) <= missingAfterMs) continue
-      if (acknowledged(record.id, approvalDedupeKey(record.id), 1)) continue
+      const delivery = await resolveDelivery(record)
+      // A delegate copy the delegate sessions received counts: the delivery
+      // happened, the humans it still owes are the channels' concern below.
+      if (delivery.approver === "agent") {
+        if (delegateDelivered(record.id, approvalDedupeKey(record.id))) continue
+        // Never a channel send: it waits for a delegate, then expires.
+        continue
+      }
+      if (acknowledged(record.id, approvalDedupeKey(record.id), 1, r => !isDelegateReceipt(r))) continue
       if (reportedByWatchdog(record.id)) continue
       missingReported.add(record.id)
       log(`reach: MISSING ${record.id}`)
@@ -264,12 +392,16 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
           if (!current || current.status !== "pending") return
           const message = buildApprovalReachMessage(current)
           const attempts: Attempt[] = []
+          const route = routeFor(delivery)
+          if (delivery.fromLine && route.length === 0) return
+          const floor = [...route].reverse().find(a => a.kind === "telegram")
           if (floor) {
             const receipt = await attempt(record.id, floor, message, "watchdog")
             attempts.push(summarize(receipt))
             if (isAcknowledged(receipt)) return
           }
           undelivered(record.id, message.dedupeKey, "watchdog", attempts)
+          if (delivery.onUndelivered === "deny") await deny(record.id)
         }),
       )
     }
@@ -280,7 +412,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     if (closed.has(approvalId)) return
     closed.add(approvalId)
     const dedupeKey = approvalDedupeKey(approvalId)
-    const ack = acknowledged(approvalId, dedupeKey)
+    const ack = acknowledged(approvalId, dedupeKey, undefined, r => !isDelegateReceipt(r))
     const adapter = ack ? opts.route.find(a => a.id === ack.adapterId) : undefined
     if (!adapter?.close) return
     try {
@@ -295,14 +427,19 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     return exclusive(approvalId, async () => {
       const record = opts.engine.get(approvalId)
       if (!record || record.status !== "pending" || record.reach === false) return
+      const delivery = await resolveDelivery(record)
+      if (delivery.approver === "agent") {
+        // A reminder is a re-announcement; an agent approver is never announced over a channel.
+        return
+      }
       const message = buildApprovalReachMessage(record, representation)
-      if (acknowledged(approvalId, message.dedupeKey, representation.ordinal)) {
+      if (acknowledged(approvalId, message.dedupeKey, representation.ordinal, r => !isDelegateReceipt(r))) {
         // Already handed over (a restart in between): never announced twice.
         result = "sent"
         return
       }
       // One live presentation per subject: retire the previous one first.
-      const previous = acknowledged(approvalId, message.dedupeKey)
+      const previous = acknowledged(approvalId, message.dedupeKey, undefined, r => !isDelegateReceipt(r))
       const prevAdapter = previous ? opts.route.find(a => a.id === previous.adapterId) : undefined
       if (prevAdapter?.close) {
         try {
@@ -311,8 +448,10 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
           log(`reach: close (superseded) failed for ${approvalId} on ${prevAdapter.id}: ${err instanceof Error ? err.message : String(err)}`)
         }
       }
+      const route = routeFor(delivery)
+      if (delivery.fromLine && route.length === 0) return
       const attempts: Attempt[] = []
-      for (const adapter of opts.route) {
+      for (const adapter of route) {
         const receipt = await attempt(approvalId, adapter, message, "route")
         attempts.push(summarize(receipt))
         if (isAcknowledged(receipt)) {
