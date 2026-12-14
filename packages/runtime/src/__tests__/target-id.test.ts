@@ -13,6 +13,7 @@ import {
   isTargetId,
   nativeTarget,
   parseTargetId,
+  policyTarget,
   targetMatches,
   targetOfKind,
   workflowTarget,
@@ -24,6 +25,7 @@ describe("parseTargetId", () => {
     expect(parseTargetId("agentproto/file_write")).toEqual({ target: "agentproto/file_write", space: "native", id: "agentproto/file_write", scope: "agentproto", name: "file_write" })
     expect(parseTargetId("app:crm/send_mail")).toEqual({ target: "app:crm/send_mail", space: "app", id: "crm/send_mail", scope: "crm", name: "send_mail" })
     expect(parseTargetId("action:mail:send")).toEqual({ target: "action:mail:send", space: "action", id: "mail:send" })
+    expect(parseTargetId("policy:books-publish")).toEqual({ target: "policy:books-publish", space: "policy", id: "books-publish" })
     expect(parseTargetId("mail/send")).toEqual({ target: "mail/send", space: "imported", id: "mail/send", scope: "mail", name: "send" })
     expect(parseTargetId("harness:claude-code/Bash")).toEqual({ target: "harness:claude-code/Bash", space: "harness", id: "claude-code/Bash", scope: "claude-code", name: "Bash" })
     expect(parseTargetId("workflow:review/publish")).toEqual({ target: "workflow:review/publish", space: "workflow", id: "review/publish", scope: "review", name: "publish" })
@@ -61,6 +63,7 @@ describe("target constructors", () => {
     expect(nativeTarget("file_write")).toBe("agentproto/file_write")
     expect(appTarget("crm", "send_mail")).toBe("app:crm/send_mail")
     expect(actionTarget("mail:send")).toBe("action:mail:send")
+    expect(policyTarget("books-publish")).toBe("policy:books-publish")
     expect(importedTarget("mail", "send")).toBe("mail/send")
     expect(harnessTarget("claude-code", "Bash")).toBe("harness:claude-code/Bash")
     expect(workflowTarget("review", "publish")).toBe("workflow:review/publish")

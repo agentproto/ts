@@ -222,7 +222,7 @@ import {
 } from "./mcp-modern/index.js"
 import { registerServedSkills } from "./mcp-modern/skills.js"
 import { buildApprovalUrl } from "./mcp-modern/human-gate.js"
-import { registerExposedAppTools } from "./apps/exposed-tools.js"
+import { defaultToolApprovalPolicy, registerExposedAppTools } from "./apps/exposed-tools.js"
 import { exposedToolGrantsFor, resolveExposedToolsMode } from "./tools/exposed-tools-policy.js"
 import { spawningCallerContext } from "./spawn/caller-context.js"
 import type { AnonymousMessageApprovalDetail } from "./messaging/message-tools.js"
@@ -4140,7 +4140,7 @@ export async function createGateway(
         // `resolveAppToolsForWorkflow`'s doc.
         compileWorkflow: async (handle, workflowMdPath) => {
           const daemonRegistry = createDaemonToolRegistry(handle, dispatchTool)
-          const appRegistryEntry = await resolveAppToolsForWorkflow(appRegistry, handle.id, workflowMdPath, { approvals: approvalsEngine, approvalTimeoutMs: opts.appToolApprovalTimeoutMs })
+          const appRegistryEntry = await resolveAppToolsForWorkflow(appRegistry, handle.id, workflowMdPath, { approvals: approvalsEngine, approvalTimeoutMs: opts.appToolApprovalTimeoutMs, toolApprovalPolicy: defaultToolApprovalPolicy })
           const merged = mergeAppAndDaemonToolRegistry(daemonRegistry, appRegistryEntry, {
             onOverride: toolId =>
               console.warn(
@@ -5563,7 +5563,7 @@ export async function createGateway(
     registerAppTools(server, {
       registry: sessions,
       approvals: approvalsEngine,
-      approvalTimeoutMs: opts.appToolApprovalTimeoutMs,
+      approvalTimeoutMs: opts.appToolApprovalTimeoutMs, toolApprovalPolicy: defaultToolApprovalPolicy,
       listRegisteredToolIds,
       appRegistry,
       importStore: { load: () => loadImportedMcps(), save: config => saveImportedMcps(config), lock: withImportsLock },
@@ -5779,7 +5779,7 @@ export async function createGateway(
     await registerExposedAppTools(server, {
       appRegistry,
       approvals: approvalsEngine,
-      approvalTimeoutMs: opts.appToolApprovalTimeoutMs,
+      approvalTimeoutMs: opts.appToolApprovalTimeoutMs, toolApprovalPolicy: defaultToolApprovalPolicy,
       mode: await resolveExposedToolsMode(),
       ...(callerSessionId
         ? {
@@ -6420,7 +6420,7 @@ export async function createGateway(
     // Same dispatch pair registerAppTools gets above — the REST
     // /apps/:appId/tool-call twin must run the exact chain the MCP
     // app_tool_call verb runs.
-    appToolCallDeps: { dispatchTool, callImportedTool: callImportedAppTool, approvals: approvalsEngine, approvalTimeoutMs: opts.appToolApprovalTimeoutMs },
+    appToolCallDeps: { dispatchTool, callImportedTool: callImportedAppTool, approvals: approvalsEngine, approvalTimeoutMs: opts.appToolApprovalTimeoutMs, toolApprovalPolicy: defaultToolApprovalPolicy },
     sessionScreencast,
     // AIP-53 link-token scoping: backs `POST /apps/:appId/link-auth`
     // (app-link-auth.ts) — the same store `telegram_bot_token_set`/

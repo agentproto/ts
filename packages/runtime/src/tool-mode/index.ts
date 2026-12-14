@@ -17,6 +17,8 @@
  *
  *   `app:<appId>/<toolId>`  one app-bundled tool
  *   `action:<action>`       every tool declared as performing that action
+ *   `policy:<name>`         every tool whose approval class references that
+ *                           policy (`approval: "policy:<name>"`)
  *
  * The target grammar is shared with the rest of the daemon
  * (`permissions/target-id.ts`), so `harness:` and `workflow:` ids are known
@@ -31,7 +33,7 @@
 
 import { loadConfig } from "../config/config.js"
 import type { ApprovalApprover } from "../approvals/types.js"
-import { actionTarget, appTarget, parseTargetId } from "../permissions/target-id.js"
+import { actionTarget, appTarget, parseTargetId, policyTarget } from "../permissions/target-id.js"
 
 /** The modes a target can be pinned to. */
 export type ToolExecutionMode = "auto" | "approve" | "bypass"
@@ -61,8 +63,8 @@ export interface ToolModeSetting {
   onUndelivered?: "drop" | "hold"
 }
 
-/** How the applied mode was chosen: a per-tool pin, an action pin, or the tool's own declaration. */
-export type ToolModeSource = "user-tool" | "user-action" | "app-default"
+/** How the applied mode was chosen: a per-tool pin, an action pin, a policy pin, or the tool's own declaration. */
+export type ToolModeSource = "user-tool" | "user-action" | "user-policy" | "app-default"
 
 export interface ResolvedToolMode {
   mode: ToolExecutionMode
@@ -89,6 +91,8 @@ export interface ToolModeResolverInput {
   toolId: string
   /** The action the TOOL.md declares, when it does. */
   action?: string
+  /** The policy name the tool's `approval: "policy:<name>"` class references, when it does. */
+  policy?: string
   /** The caller's principal: `"owner"` (the daemon's owner, the only one today) or a session id. */
   principal?: string
   /** The tool's own default, from its declared `approval` class. */
@@ -115,7 +119,7 @@ export type StoredToolModeSetting = Omit<ToolModeSetting, "mode"> & { mode: Tool
 /**
  * The mode that applies to one call, or `undefined` when nothing pins it.
  * A user setting on the tool wins over one on the action, which wins over
- * the tool's own declaration (`appDefault`).
+ * one on the policy, which wins over the tool's own declaration (`appDefault`).
  */
 export function resolveMode(
   settings: Readonly<Record<string, StoredToolModeSetting>> | undefined,
@@ -129,7 +133,11 @@ export function resolveMode(
   if (line.mode === "bypass" && principal !== "owner") return undefined
   // The deprecated alias resolves as its canonical mode, with approver `human`.
   const mode = line.mode === "human" ? "approve" : line.mode
-  return { mode, source: target.startsWith("action:") ? "user-action" : "user-tool", ...(mode === "approve" ? { approver: line.approver ?? "human" } : {}) }
+  return {
+    mode,
+    source: target.startsWith("policy:") ? "user-policy" : target.startsWith("action:") ? "user-action" : "user-tool",
+    ...(mode === "approve" ? { approver: line.approver ?? "human" } : {}),
+  }
 }
 
 /** The qualified target id one call is keyed by. */
@@ -152,7 +160,7 @@ export function toolModeForApprovalClass(approval: string | undefined): ToolExec
 /**
  * The mode that applies to one call, or `undefined` when nothing pins it.
  * A user setting on the tool wins over one on the action, which wins over
- * the tool's own declaration (`appDefault`).
+ * one on the policy, which wins over the tool's own declaration (`appDefault`).
  */
 export function resolveToolExecutionMode(
   modes: Readonly<Record<string, StoredToolModeSetting>> | undefined,
@@ -164,6 +172,13 @@ export function resolveToolExecutionMode(
     // The action pin is stored under its prefixed target id (`action:<name>`).
     const byAction = resolveMode(modes, actionTarget(input.action), input.principal)
     if (byAction !== undefined) return byAction
+  }
+  if (input.policy !== undefined) {
+    // The policy pin is stored under `policy:<name>`: it applies to every tool
+    // whose approval class references that policy, after the more specific
+    // tool and action pins.
+    const byPolicy = resolveMode(modes, policyTarget(input.policy), input.principal)
+    if (byPolicy !== undefined) return byPolicy
   }
   if (input.appDefault !== undefined) return { mode: input.appDefault, source: "app-default" }
   return undefined
@@ -184,15 +199,15 @@ export function toolModesFromConfig(config: unknown): Record<string, ToolModeSet
 }
 
 /**
- * True when `value` is a target id this surface accepts: an `app:<appId>/<toolId>`
- * or `action:<id>` id from the shared grammar (`permissions/target-id.ts`).
+ * True when `value` is a target id this surface accepts: an `app:<appId>/<toolId>`,
+ * `action:<id>` or `policy:<id>` id from the shared grammar (`permissions/target-id.ts`).
  * The grammar also knows `harness:` and `workflow:` and the unprefixed
  * native / imported shapes, but no call site produces those yet, so a pin on
  * one is refused rather than stored and never read.
  */
 export function isToolModeTarget(value: string): boolean {
   const parsed = parseTargetId(value)
-  return parsed !== undefined && (parsed.space === "app" || parsed.space === "action")
+  return parsed !== undefined && (parsed.space === "app" || parsed.space === "action" || parsed.space === "policy")
 }
 
 /** True when `value` is one of the three writable modes. */
@@ -239,8 +254,9 @@ export function installedToolModes(): ToolModeResolver | undefined {
  * Resolve the mode for one call through the caller's resolver, else the
  * daemon's installed one, else the config's `tools.modes` record, and journal
  * the applied mode and its source. Every executed call is logged once here; a
- * call nothing resolves for (a `policy:` tool with no user setting) fails
- * closed further down and its error is the record.
+ * call nothing resolves for falls back to the tool's own class or the
+ * approval policy's answer further down, and a call nothing permits is
+ * refused there, its error the record.
  */
 export async function authorizeToolMode(
   opts: { mode?: ToolModeResolver; log?: (line: string) => void } | undefined,

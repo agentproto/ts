@@ -1,4 +1,14 @@
-/** Approval gate for an app-bundled tool. Unknown policy references fail closed. */
+/**
+ * Approval gate for an app-bundled tool.
+ *
+ * A `policy:<name>` tool consults the supplied approval policy; a caller that
+ * passes none still refuses the call (fail closed). The daemon supplies
+ * `defaultToolApprovalPolicy` at every approval site: it answers `approve`,
+ * so a `policy:<name>` tool that nothing pins asks for a human approval and
+ * never runs without one (before the default was supplied, the same call was
+ * refused outright). A `tools.modes` pin on the tool, its action or the
+ * policy itself overrides the policy's answer.
+ */
 import type { ToolHandle } from "@agentproto/tool"
 import type { ApprovalOrigin, ApprovalRequester, ApprovalStatus } from "../approvals/types.js"
 import { requestHumanApproval } from "../approvals/human-approval.js"
@@ -10,6 +20,17 @@ import { appToolModeTarget, authorizeToolMode, declaredToolAction, toolModeForAp
 
 export type ToolPolicyDecision = "allow" | "deny" | "approve"
 export type ToolApprovalPolicy = (policy: string, tool: ToolHandle, args: Record<string, unknown>, appId: string) => Promise<ToolPolicyDecision> | ToolPolicyDecision
+
+/**
+ * The daemon's default policy: it ships no policy engine yet, so every
+ * `policy:<name>` reference answers `approve` — the call routes through the
+ * approval engine, where a human decides. A `tools.modes` line on the tool,
+ * its action or the policy itself (`policy:<name>` target) overrides this
+ * answer: `approve` asks through the approval engine anyway, `bypass` runs
+ * without a verdict (an explicit deny verdict from the action gate still
+ * applies), `auto` runs without a prompt.
+ */
+export const defaultToolApprovalPolicy: ToolApprovalPolicy = () => "approve"
 type GateRecord = { id: string; status: ApprovalStatus }
 export interface AppToolApprovals {
   request(input: { kind: string; target?: string; title: string; appId: string; preview: unknown; payload: unknown; expiresAt: string }, requester: ApprovalRequester): GateRecord
@@ -73,6 +94,9 @@ export async function authorizeAppTool(
     appId,
     toolId: tool.id,
     action: declaredToolAction(tool.metadata),
+    // A `policy:<name>` tool resolves a pin on the policy's own target
+    // (`policy:<name>`) too, after the tool and action pins.
+    ...(tool.approval.startsWith("policy:") ? { policy: tool.approval.slice("policy:".length) } : {}),
     // The owner's bypass applies to the owner only: a session caller names
     // itself, an in-process caller is the owner. A harness, workflow or cron
     // call resolves to the root of its lineage, so a deep step can never

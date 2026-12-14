@@ -5,6 +5,8 @@
  *   agentproto/<name>                a native tool
  *   app:<appId>/<toolId>             an app-bundled tool
  *   action:<id>                      a declared action
+ *   policy:<name>                    every tool whose approval class references
+ *                                    that policy (`approval: "policy:<name>"`)
  *   <alias>/<tool>                   an imported MCP tool
  *   harness:<harness>/<tool>         a harness tool call
  *   workflow:<workflowId>/<stepId>   a workflow step
@@ -19,7 +21,7 @@
  * record written before the `target` field existed still resolves one.
  */
 
-export type TargetSpace = "native" | "app" | "action" | "imported" | "harness" | "workflow"
+export type TargetSpace = "native" | "app" | "action" | "policy" | "imported" | "harness" | "workflow"
 
 export interface ParsedTargetId {
   /** The canonical target id, exactly as written. */
@@ -39,6 +41,7 @@ export interface ParsedTargetId {
 const PREFIXED: Readonly<Record<string, TargetSpace>> = {
   app: "app",
   action: "action",
+  policy: "policy",
   harness: "harness",
   workflow: "workflow",
 }
@@ -49,7 +52,8 @@ const NATIVE_PREFIX = "agentproto/"
  * Parse a target id, or `undefined` when it is malformed.
  *
  * The space is decided by the leading `<space>:` (only `app`, `action`,
- * `harness` and `workflow` are prefixed) or, with no colon, by the native
+ * `policy`, `harness` and `workflow` are prefixed) or, with no colon, by the
+ * native
  * `agentproto/` prefix or the bare imported `<alias>/<tool>` shape. A colon
  * naming an unknown space is refused. App, harness, workflow and imported
  * ids keep everything before the last `/` as their scope, so an appId such as
@@ -63,7 +67,7 @@ export function parseTargetId(value: string): ParsedTargetId | undefined {
     if (space === undefined) return undefined
     const id = value.slice(colon + 1)
     if (id === "") return undefined
-    if (space === "action") return { target: value, space, id }
+    if (space === "action" || space === "policy") return { target: value, space, id }
     const slash = id.lastIndexOf("/")
     if (slash <= 0 || slash === id.length - 1) return undefined
     return { target: value, space, id, scope: id.slice(0, slash), name: id.slice(slash + 1) }
@@ -108,6 +112,11 @@ export function appTarget(appId: string, toolId: string): string {
 /** The canonical target id of a declared action. */
 export function actionTarget(action: string): string {
   return `action:${action}`
+}
+
+/** The canonical target id of a named tool approval policy. */
+export function policyTarget(name: string): string {
+  return `policy:${name}`
 }
 
 /** The canonical target id of an imported MCP tool (the bare `<alias>/<tool>`). */

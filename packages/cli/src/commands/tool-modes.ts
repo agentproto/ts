@@ -7,9 +7,9 @@
  * the next call without reloading or restarting anything.
  *
  *   list                [--json]      every pinned target and its mode
- *   set <target> <mode>               pin one target (`app:<appId>/<toolId>`
- *                                     or `action:<action>`) to
- *                                     `auto` | `approve` | `bypass`; the
+ *   set <target> <mode>               pin one target (`app:<appId>/<toolId>`,
+ *                                     `action:<action>` or `policy:<name>`)
+ *                                     to `auto` | `approve` | `bypass`; the
  *                                     deprecated `human` spelling is accepted
  *                                     and stored as `approve`. `--approver`
  *                                     (`human` | `agent` | `any`) only rides
@@ -50,6 +50,9 @@ Usage:
 Targets and modes:
   target  "app:<appId>/<toolId>"  one app-bundled tool
           "action:<action>"       every tool declared as performing that action
+          "policy:<name>"         every tool whose approval class references
+                                  that policy; a pin there wins over the
+                                  policy's own answer
   mode    "auto"                  runs without a prompt; the action gate still decides
           "approve"               the approval engine decides; --approver may name
                                   who answers (default human)
@@ -127,7 +130,8 @@ async function runSet(args: readonly string[]): Promise<number> {
   if (!isToolModeTarget(target)) {
     process.stderr.write(
       `agentproto tool-modes: "${target}" is not a target id. Expected "app:<appId>/<toolId>" ` +
-        `for one app tool or "action:<action>" for every tool declared as performing that action.\n`,
+        `for one app tool, "action:<action>" for every tool declared as performing that action, ` +
+        `or "policy:<name>" for every tool whose approval class references that policy.\n`,
     )
     return 2
   }
