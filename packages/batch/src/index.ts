@@ -67,3 +67,7 @@ export {
   type LocalQueueDriverOptions,
   type LocalQueueRetryOptions,
 } from "./drivers/local-queue.js"
+
+export { openaiBatchDriver, type OpenAIBatchDriverOptions } from "./drivers/openai.js"
+export { geminiBatchDriver, type GeminiBatchDriverOptions } from "./drivers/gemini.js"
+export { mistralBatchDriver, type MistralBatchDriverOptions } from "./drivers/mistral.js"
