@@ -133,4 +133,11 @@ describe("voice_transcribe", () => {
     expect(body.provider).toBe("groq")
     expect(stt.transcribed).toHaveLength(1)
   })
+
+  it("refuses raw PCM, which would need a sample rate the tool does not take", async () => {
+    const call = await setup({ GROQ_API_KEY: "k" })
+    const res = await call({ audioBase64: audio, mimeType: "audio/pcm" })
+    expect(res.isError).toBe(true)
+    expect(JSON.parse(res.content[0]!.text).error).toMatch(/pcm/)
+  })
 })
