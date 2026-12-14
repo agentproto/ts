@@ -8,7 +8,7 @@ import {
   loadWorktreeSessionEnv,
   SESSION_ENV_RELATIVE_PATH,
 } from "../git/session-env-file.js"
-import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "../session-env.js"
+import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "../sessions/env.js"
 
 const cleanups: string[] = []
 

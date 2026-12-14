@@ -18,7 +18,7 @@
 
 import { readFileSync, statSync, type Stats } from "node:fs"
 import { dirname, isAbsolute, join, resolve } from "node:path"
-import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "../session-env.js"
+import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "../sessions/env.js"
 
 /** The file's path relative to the checkout's git dir. Mirrors
  *  `@agentproto/worktree`'s `SESSION_ENV_RELATIVE_PATH`. */
