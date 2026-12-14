@@ -176,6 +176,26 @@ describe("e2bSandboxProvider.connect", () => {
     expect(resumed.lifetimeMs).toBe(30 * 60_000)
   })
 
+  it("re-arms a resumed box with config.connectTimeoutMs, leaving a fresh boot's lifetime alone", async () => {
+    const sandbox = fakeSandbox()
+    sandboxCreateMock.mockResolvedValue(sandbox)
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    fetchMock.mockResolvedValue({ ok: true })
+
+    const { e2bSandboxProvider } = await import("../provider.js")
+    const shortReconnect: SandboxSpec = { provider: "e2b", config: { connectTimeoutMs: 10 * 60_000 } }
+
+    // A fresh boot keeps the default 45-minute lifetime and does not re-arm.
+    const booted = await e2bSandboxProvider.boot(shortReconnect, { env: {} })
+    expect(booted.lifetimeMs).toBe(45 * 60_000)
+    expect(sandbox.setTimeout).not.toHaveBeenCalled()
+
+    // The reconnect re-arms the box for the shorter window and reports it.
+    const resumed = await e2bSandboxProvider.connect!("sbx_abc", shortReconnect, { env: {} })
+    expect(sandbox.setTimeout).toHaveBeenCalledWith(10 * 60_000)
+    expect(resumed.lifetimeMs).toBe(10 * 60_000)
+  })
+
   it("never leaks the box when a reconnect's daemon never becomes healthy (kills, then rethrows)", async () => {
     const sandbox = fakeSandbox()
     sandboxConnectMock.mockResolvedValue(sandbox)
