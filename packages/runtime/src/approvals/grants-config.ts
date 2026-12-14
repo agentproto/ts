@@ -23,7 +23,8 @@ export const approvalGrantsSchema = z.array(
       granted_at: z.string().optional(),
       revoked: z.boolean().optional(),
     })
-    .strict(),
+    // Other AIP-38 fields (conditions, granted_by) pass through to the evaluation.
+    .passthrough(),
 )
 
 export const APPROVAL_GRANTS_CONFIG_KEYS: readonly ConfigKeyEntry[] = [

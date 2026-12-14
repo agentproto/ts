@@ -106,9 +106,7 @@ export type AppStateEventKind = (typeof APP_STATE_KINDS)[number]
 
 /** `delegated`: an orchestrator answered on its own authority; never a human decision. */
 export const APP_STATE_ACTORS = ["runner", "human", "policy", "system", "delegated"] as const
-/** A delegated agent's decision: `delegated:<operator ref>` (AIP-7), never a human one. */
-const delegatedByAgentSchema = z.string().regex(/^delegated:operator:\S+$/)
-export type AppStateEventActor = (typeof APP_STATE_ACTORS)[number] | `delegated:operator:${string}`
+export type AppStateEventActor = (typeof APP_STATE_ACTORS)[number]
 
 /** Per-kind payload requirements (loose — extra keys pass through, since
  *  the payload is otherwise an open `Record<string, unknown>`). */
@@ -140,7 +138,7 @@ export const appStateEventSchema = z.object({
   stage: z.string().min(1),
   item: z.string().min(1).optional(),
   kind: z.enum(APP_STATE_KINDS),
-  by: z.union([z.enum(APP_STATE_ACTORS), delegatedByAgentSchema]),
+  by: z.enum(APP_STATE_ACTORS),
   payload: z.record(z.string(), z.unknown()),
 })
 export type AppStateEvent = z.infer<typeof appStateEventSchema>

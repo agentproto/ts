@@ -88,6 +88,7 @@ describe("MCP surface profile budgets", () => {
       antigravity: ANTIGRAVITY_PROFILE_TOOLS,
       apps: APPS_PROFILE_TOOLS,
       admin: ADMIN_PROFILE_TOOLS,
+      delegate: PROFILE_TOOLS.delegate,
       fullOnly: FULL_ONLY_TOOLS,
     })) {
       expect(new Set(names).size, `${label} repeats a tool name`).toBe(names.length)
@@ -101,6 +102,8 @@ describe("MCP surface profile budgets", () => {
     expectAllGenerated(APPS_PROFILE_TOOLS, "apps")
     expectAllGenerated(ADMIN_PROFILE_TOOLS, "admin")
     expectAllGenerated(FULL_ONLY_TOOLS, "full-only")
+    // `approval_decide_delegated` is registered only under ?profile=delegate, so it is not generated.
+    expectAllGenerated(PROFILE_TOOLS.delegate.filter(n => n !== "approval_decide_delegated"), "delegate")
   })
 
   it("classifies every generated daemon tool exactly once across profiles + full-only", () => {

@@ -176,6 +176,7 @@ session grants (`permissions/permissions.ts`), from the daemon config key
   changes it (`session-spawn.ts` records it; only a restart copies it).
 - The scope is a target id or a bounded prefix (`app:crm/send`, `app:crm/*`),
   matched against the request's `target` (else `targetOfKind(kind)`).
+- Caveat: the caller is identified by the session claim of the connection; on a plain loopback socket that claim is not verified unless `defaults.identity.sessionTokens` is `enforce`, the same local-trust boundary every session-scoped tool has.
 - Only an identity the daemon attests holds the delegation: the `operator` of a
   session the daemon spawned. The shared, unverified `claude-desktop` identity,
   an `external` row (a `cc:<id>` the caller only declares, or one a bridge
