@@ -5973,7 +5973,7 @@ export async function createGateway(
     if (!internalToolServerPromise) internalToolServerPromise = mcpServerFactory()
     const internalServer = await internalToolServerPromise
     // `_registeredTools` is undeclared on `McpServer`'s public type — same
-    // reach-in `__tests__/tool-subset.test.ts` already uses to read tool
+    // reach-in `tools/__tests__/tool-subset.test.ts` already uses to read tool
     // names back out; here it's used to CALL a handler in-process,
     // bypassing the wire entirely (no transport, no client).
     const internal = internalServer as unknown as {

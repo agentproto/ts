@@ -44,7 +44,7 @@ from source before writing any code:
   reference survives across cron ticks. Its registered tools live on the
   underscore-prefixed, undeclared `_registeredTools` map — reaching into it
   is already precedented in-tree, not invented here:
-  `packages/runtime/src/__tests__/tool-subset.test.ts:20-26` casts
+  `packages/runtime/src/tools/__tests__/tool-subset.test.ts:20-26` casts
   `server as unknown as { _registeredTools?: ... }` to read tool names back
   out for a unit test. The bridge reuses the exact same cast to *call* a
   handler, not just list one.

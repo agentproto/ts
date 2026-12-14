@@ -1,0 +1,1022 @@
+{
+  "$comment": "Lot D13: the tests of packages/runtime/src/__tests__ whose imports all resolve inside one domain folder move into that folder's __tests__/. Multi-domain tests and tests of top-level flat files stay in __tests__ (counts in the PR body). Regenerate from a fresh main with the script in the PR body.",
+  "package": "packages/runtime",
+  "moves": [
+    {
+      "from": "__tests__/a2a-push.test.ts",
+      "to": "messaging/__tests__/a2a-push.test.ts"
+    },
+    {
+      "from": "__tests__/a2a-tasks-helpers.test.ts",
+      "to": "messaging/__tests__/a2a-tasks-helpers.test.ts"
+    },
+    {
+      "from": "__tests__/account-credits.test.ts",
+      "to": "accounts/__tests__/account-credits.test.ts"
+    },
+    {
+      "from": "__tests__/account-health.test.ts",
+      "to": "accounts/__tests__/account-health.test.ts"
+    },
+    {
+      "from": "__tests__/action-hooks-agent-on-scanner.test.ts",
+      "to": "action-hooks/__tests__/action-hooks-agent-on-scanner.test.ts"
+    },
+    {
+      "from": "__tests__/action-hooks-contract.test.ts",
+      "to": "action-hooks/__tests__/action-hooks-contract.test.ts"
+    },
+    {
+      "from": "__tests__/action-hooks-reaction-context.test.ts",
+      "to": "action-hooks/__tests__/action-hooks-reaction-context.test.ts"
+    },
+    {
+      "from": "__tests__/action-hooks-reaction-wiring-current.test.ts",
+      "to": "action-hooks/__tests__/action-hooks-reaction-wiring-current.test.ts"
+    },
+    {
+      "from": "__tests__/action-hooks-receipt-store.test.ts",
+      "to": "action-hooks/__tests__/action-hooks-receipt-store.test.ts"
+    },
+    {
+      "from": "__tests__/action-hooks-spawn-admission-counters.test.ts",
+      "to": "action-hooks/__tests__/action-hooks-spawn-admission-counters.test.ts"
+    },
+    {
+      "from": "__tests__/action-hooks-spawn-admission.test.ts",
+      "to": "action-hooks/__tests__/action-hooks-spawn-admission.test.ts"
+    },
+    {
+      "from": "__tests__/activity-projection.test.ts",
+      "to": "orchestration/__tests__/activity-projection.test.ts"
+    },
+    {
+      "from": "__tests__/agent-role-refresh.test.ts",
+      "to": "orchestration/__tests__/agent-role-refresh.test.ts"
+    },
+    {
+      "from": "__tests__/app-backup.test.ts",
+      "to": "apps/__tests__/app-backup.test.ts"
+    },
+    {
+      "from": "__tests__/app-boundary-host-config.test.ts",
+      "to": "apps/__tests__/app-boundary-host-config.test.ts"
+    },
+    {
+      "from": "__tests__/app-data-plan.test.ts",
+      "to": "apps/__tests__/app-data-plan.test.ts"
+    },
+    {
+      "from": "__tests__/app-install-confirm.test.ts",
+      "to": "apps/__tests__/app-install-confirm.test.ts"
+    },
+    {
+      "from": "__tests__/app-install-openai-ui.test.ts",
+      "to": "apps/__tests__/app-install-openai-ui.test.ts"
+    },
+    {
+      "from": "__tests__/app-link-gate-browser-session.test.ts",
+      "to": "apps/__tests__/app-link-gate-browser-session.test.ts"
+    },
+    {
+      "from": "__tests__/app-link-gate-renamed.test.ts",
+      "to": "apps/__tests__/app-link-gate-renamed.test.ts"
+    },
+    {
+      "from": "__tests__/app-link-scope.test.ts",
+      "to": "apps/__tests__/app-link-scope.test.ts"
+    },
+    {
+      "from": "__tests__/app-link-token.test.ts",
+      "to": "apps/__tests__/app-link-token.test.ts"
+    },
+    {
+      "from": "__tests__/app-links.test.ts",
+      "to": "tunnels/__tests__/app-links.test.ts"
+    },
+    {
+      "from": "__tests__/app-mcp-server.test.ts",
+      "to": "apps/__tests__/app-mcp-server.test.ts"
+    },
+    {
+      "from": "__tests__/app-pull-tools.test.ts",
+      "to": "apps/__tests__/app-pull-tools.test.ts"
+    },
+    {
+      "from": "__tests__/app-registry-partial.test.ts",
+      "to": "apps/__tests__/app-registry-partial.test.ts"
+    },
+    {
+      "from": "__tests__/app-registry-persistence.test.ts",
+      "to": "apps/__tests__/app-registry-persistence.test.ts"
+    },
+    {
+      "from": "__tests__/app-run-liveness.test.ts",
+      "to": "apps/__tests__/app-run-liveness.test.ts"
+    },
+    {
+      "from": "__tests__/app-secret-resolution.test.ts",
+      "to": "apps/__tests__/app-secret-resolution.test.ts"
+    },
+    {
+      "from": "__tests__/app-serve-github-sync.test.ts",
+      "to": "sandbox/__tests__/app-serve-github-sync.test.ts"
+    },
+    {
+      "from": "__tests__/app-services.test.ts",
+      "to": "apps/__tests__/app-services.test.ts"
+    },
+    {
+      "from": "__tests__/app-tool-approval.test.ts",
+      "to": "apps/__tests__/app-tool-approval.test.ts"
+    },
+    {
+      "from": "__tests__/app-ui-apps.test.ts",
+      "to": "apps/__tests__/app-ui-apps.test.ts"
+    },
+    {
+      "from": "__tests__/app-ui-build.test.ts",
+      "to": "apps/__tests__/app-ui-build.test.ts"
+    },
+    {
+      "from": "__tests__/app-ui-delivery.test.ts",
+      "to": "apps/__tests__/app-ui-delivery.test.ts"
+    },
+    {
+      "from": "__tests__/app-ui-placeholder.test.ts",
+      "to": "apps/__tests__/app-ui-placeholder.test.ts"
+    },
+    {
+      "from": "__tests__/approval-session-hold.test.ts",
+      "to": "approvals/__tests__/approval-session-hold.test.ts"
+    },
+    {
+      "from": "__tests__/approvals-origin.test.ts",
+      "to": "approvals/__tests__/approvals-origin.test.ts"
+    },
+    {
+      "from": "__tests__/attach-policy-gate-schema.test.ts",
+      "to": "orchestration/__tests__/attach-policy-gate-schema.test.ts"
+    },
+    {
+      "from": "__tests__/auth-profile-codex-tools.test.ts",
+      "to": "accounts/__tests__/auth-profile-codex-tools.test.ts"
+    },
+    {
+      "from": "__tests__/auth-profile-model-allowlist.test.ts",
+      "to": "accounts/__tests__/auth-profile-model-allowlist.test.ts"
+    },
+    {
+      "from": "__tests__/auth-profile-tools.test.ts",
+      "to": "accounts/__tests__/auth-profile-tools.test.ts"
+    },
+    {
+      "from": "__tests__/auth-profile-update-tool.test.ts",
+      "to": "accounts/__tests__/auth-profile-update-tool.test.ts"
+    },
+    {
+      "from": "__tests__/auto-provider-rails.test.ts",
+      "to": "sandbox/__tests__/auto-provider-rails.test.ts"
+    },
+    {
+      "from": "__tests__/box-login-bridge.test.ts",
+      "to": "accounts/__tests__/box-login-bridge.test.ts"
+    },
+    {
+      "from": "__tests__/browser-mount.test.ts",
+      "to": "browser/__tests__/browser-mount.test.ts"
+    },
+    {
+      "from": "__tests__/browser-observers.test.ts",
+      "to": "browser/__tests__/browser-observers.test.ts"
+    },
+    {
+      "from": "__tests__/browser-screencast.test.ts",
+      "to": "browser/__tests__/browser-screencast.test.ts"
+    },
+    {
+      "from": "__tests__/claude-conversation-import.test.ts",
+      "to": "conversations/__tests__/claude-conversation-import.test.ts"
+    },
+    {
+      "from": "__tests__/cloudflare-managed.live.test.ts",
+      "to": "remote-providers/__tests__/cloudflare-managed.live.test.ts"
+    },
+    {
+      "from": "__tests__/cloudflare-provisioned.test.ts",
+      "to": "remote-providers/__tests__/cloudflare-provisioned.test.ts"
+    },
+    {
+      "from": "__tests__/cloudflared-runner.test.ts",
+      "to": "remote-providers/__tests__/cloudflared-runner.test.ts"
+    },
+    {
+      "from": "__tests__/cloudflared-spawn.test.ts",
+      "to": "remote-providers/__tests__/cloudflared-spawn.test.ts"
+    },
+    {
+      "from": "__tests__/config-load-warn.test.ts",
+      "to": "config/__tests__/config-load-warn.test.ts"
+    },
+    {
+      "from": "__tests__/conversation-import.test.ts",
+      "to": "conversations/__tests__/conversation-import.test.ts"
+    },
+    {
+      "from": "__tests__/conversation-locate-tool.test.ts",
+      "to": "conversations/__tests__/conversation-locate-tool.test.ts"
+    },
+    {
+      "from": "__tests__/conversation-store-hermes.test.ts",
+      "to": "conversations/__tests__/conversation-store-hermes.test.ts"
+    },
+    {
+      "from": "__tests__/conversation-store-universal.test.ts",
+      "to": "conversations/__tests__/conversation-store-universal.test.ts"
+    },
+    {
+      "from": "__tests__/conversation-store.test.ts",
+      "to": "conversations/__tests__/conversation-store.test.ts"
+    },
+    {
+      "from": "__tests__/cost-budget.test.ts",
+      "to": "accounts/__tests__/cost-budget.test.ts"
+    },
+    {
+      "from": "__tests__/create-tool.test.ts",
+      "to": "tools/__tests__/create-tool.test.ts"
+    },
+    {
+      "from": "__tests__/credential-discovery.test.ts",
+      "to": "accounts/__tests__/credential-discovery.test.ts"
+    },
+    {
+      "from": "__tests__/daemon-tool-names-type.test.ts",
+      "to": "tools/__tests__/daemon-tool-names-type.test.ts"
+    },
+    {
+      "from": "__tests__/daemon-tool-names.test.ts",
+      "to": "tools/__tests__/daemon-tool-names.test.ts"
+    },
+    {
+      "from": "__tests__/decision-validate-verdict.test.ts",
+      "to": "review/__tests__/decision-validate-verdict.test.ts"
+    },
+    {
+      "from": "__tests__/deferred-tools.test.ts",
+      "to": "tools/__tests__/deferred-tools.test.ts"
+    },
+    {
+      "from": "__tests__/delegation-gate.test.ts",
+      "to": "permissions/__tests__/delegation-gate.test.ts"
+    },
+    {
+      "from": "__tests__/desktop-conversation-create.test.ts",
+      "to": "conversations/__tests__/desktop-conversation-create.test.ts"
+    },
+    {
+      "from": "__tests__/desktop-conversations-sqlite-unavailable.test.ts",
+      "to": "conversations/__tests__/desktop-conversations-sqlite-unavailable.test.ts"
+    },
+    {
+      "from": "__tests__/device-access.test.ts",
+      "to": "devices/__tests__/device-access.test.ts"
+    },
+    {
+      "from": "__tests__/dns-resolver-pinned.test.ts",
+      "to": "remote-providers/__tests__/dns-resolver-pinned.test.ts"
+    },
+    {
+      "from": "__tests__/dns-resolver.test.ts",
+      "to": "remote-providers/__tests__/dns-resolver.test.ts"
+    },
+    {
+      "from": "__tests__/events-jsonl-reader.test.ts",
+      "to": "transcripts/__tests__/events-jsonl-reader.test.ts"
+    },
+    {
+      "from": "__tests__/fetch-page-tool.test.ts",
+      "to": "browser/__tests__/fetch-page-tool.test.ts"
+    },
+    {
+      "from": "__tests__/followups-ledger.test.ts",
+      "to": "followups/__tests__/followups-ledger.test.ts"
+    },
+    {
+      "from": "__tests__/followups-tools.test.ts",
+      "to": "followups/__tests__/followups-tools.test.ts"
+    },
+    {
+      "from": "__tests__/gh-count-shim.test.ts",
+      "to": "git/__tests__/gh-count-shim.test.ts"
+    },
+    {
+      "from": "__tests__/hooks-config.test.ts",
+      "to": "config/__tests__/hooks-config.test.ts"
+    },
+    {
+      "from": "__tests__/host-load.test.ts",
+      "to": "host/__tests__/host-load.test.ts"
+    },
+    {
+      "from": "__tests__/http-app-ui-helpers.test.ts",
+      "to": "http/__tests__/http-app-ui-helpers.test.ts"
+    },
+    {
+      "from": "__tests__/http-auth.test.ts",
+      "to": "http/__tests__/http-auth.test.ts"
+    },
+    {
+      "from": "__tests__/http-pty-session-streams-modules.test.ts",
+      "to": "http/__tests__/http-pty-session-streams-modules.test.ts"
+    },
+    {
+      "from": "__tests__/http-request-body.test.ts",
+      "to": "http/__tests__/http-request-body.test.ts"
+    },
+    {
+      "from": "__tests__/http-spawn-args-fields.test.ts",
+      "to": "http/__tests__/http-spawn-args-fields.test.ts"
+    },
+    {
+      "from": "__tests__/http-spawn-args.test.ts",
+      "to": "http/__tests__/http-spawn-args.test.ts"
+    },
+    {
+      "from": "__tests__/human-approval.test.ts",
+      "to": "approvals/__tests__/human-approval.test.ts"
+    },
+    {
+      "from": "__tests__/inbound-adapters.test.ts",
+      "to": "messaging/__tests__/inbound-adapters.test.ts"
+    },
+    {
+      "from": "__tests__/inbound-endpoints.test.ts",
+      "to": "messaging/__tests__/inbound-endpoints.test.ts"
+    },
+    {
+      "from": "__tests__/launch-config.test.ts",
+      "to": "config/__tests__/launch-config.test.ts"
+    },
+    {
+      "from": "__tests__/liveness-tick-guard.test.ts",
+      "to": "automation/__tests__/liveness-tick-guard.test.ts"
+    },
+    {
+      "from": "__tests__/maintain-repos.test.ts",
+      "to": "git/__tests__/maintain-repos.test.ts"
+    },
+    {
+      "from": "__tests__/mcp-app-resolve.test.ts",
+      "to": "mcp/__tests__/mcp-app-resolve.test.ts"
+    },
+    {
+      "from": "__tests__/mcp-app-sandbox.test.ts",
+      "to": "sandbox/__tests__/mcp-app-sandbox.test.ts"
+    },
+    {
+      "from": "__tests__/mcp-apps-adapter-openai.test.ts",
+      "to": "mcp/__tests__/mcp-apps-adapter-openai.test.ts"
+    },
+    {
+      "from": "__tests__/mcp-apps-host.test.ts",
+      "to": "mcp/__tests__/mcp-apps-host.test.ts"
+    },
+    {
+      "from": "__tests__/mcp-events/adapter-refresh.test.ts",
+      "to": "mcp-events/__tests__/mcp-events/adapter-refresh.test.ts"
+    },
+    {
+      "from": "__tests__/mcp-events/events-registry.test.ts",
+      "to": "mcp-events/__tests__/mcp-events/events-registry.test.ts"
+    },
+    {
+      "from": "__tests__/mcp-events/subscription-id.test.ts",
+      "to": "mcp-events/__tests__/mcp-events/subscription-id.test.ts"
+    },
+    {
+      "from": "__tests__/mcp-events-headers.test.ts",
+      "to": "mcp-modern/__tests__/mcp-events-headers.test.ts"
+    },
+    {
+      "from": "__tests__/mcp-import-hardening.test.ts",
+      "to": "mcp/__tests__/mcp-import-hardening.test.ts"
+    },
+    {
+      "from": "__tests__/mcp-oauth.test.ts",
+      "to": "mcp/__tests__/mcp-oauth.test.ts"
+    },
+    {
+      "from": "__tests__/mcp-proxy-source-allowtools.test.ts",
+      "to": "mcp/__tests__/mcp-proxy-source-allowtools.test.ts"
+    },
+    {
+      "from": "__tests__/mcp-stale-tools.test.ts",
+      "to": "mcp/__tests__/mcp-stale-tools.test.ts"
+    },
+    {
+      "from": "__tests__/mcp-tool-schema.test.ts",
+      "to": "mcp/__tests__/mcp-tool-schema.test.ts"
+    },
+    {
+      "from": "__tests__/memory-harness-auto.test.ts",
+      "to": "memory/__tests__/memory-harness-auto.test.ts"
+    },
+    {
+      "from": "__tests__/memory-node-scope.test.ts",
+      "to": "memory/__tests__/memory-node-scope.test.ts"
+    },
+    {
+      "from": "__tests__/messaging-defaults.test.ts",
+      "to": "config/__tests__/messaging-defaults.test.ts"
+    },
+    {
+      "from": "__tests__/model-catalog-watch-workflow.test.ts",
+      "to": "tools/__tests__/model-catalog-watch-workflow.test.ts"
+    },
+    {
+      "from": "__tests__/pairing-browser-interop.test.ts",
+      "to": "devices/__tests__/pairing-browser-interop.test.ts"
+    },
+    {
+      "from": "__tests__/pairing-rendezvous-default.test.ts",
+      "to": "devices/__tests__/pairing-rendezvous-default.test.ts"
+    },
+    {
+      "from": "__tests__/persist-before-turn.test.ts",
+      "to": "sessions/__tests__/persist-before-turn.test.ts"
+    },
+    {
+      "from": "__tests__/pr-provenance-owner-orgs.test.ts",
+      "to": "git/__tests__/pr-provenance-owner-orgs.test.ts"
+    },
+    {
+      "from": "__tests__/pr-provenance-stamp.test.ts",
+      "to": "git/__tests__/pr-provenance-stamp.test.ts"
+    },
+    {
+      "from": "__tests__/process-guard.test.ts",
+      "to": "host/__tests__/process-guard.test.ts"
+    },
+    {
+      "from": "__tests__/process-memory.test.ts",
+      "to": "host/__tests__/process-memory.test.ts"
+    },
+    {
+      "from": "__tests__/process-stats.test.ts",
+      "to": "host/__tests__/process-stats.test.ts"
+    },
+    {
+      "from": "__tests__/quick-tunnel-provider.test.ts",
+      "to": "remote-providers/__tests__/quick-tunnel-provider.test.ts"
+    },
+    {
+      "from": "__tests__/quota-status-tool.test.ts",
+      "to": "accounts/__tests__/quota-status-tool.test.ts"
+    },
+    {
+      "from": "__tests__/reach-route-plan.test.ts",
+      "to": "reach/__tests__/reach-route-plan.test.ts"
+    },
+    {
+      "from": "__tests__/reach-signal-config-only.test.ts",
+      "to": "reach/__tests__/reach-signal-config-only.test.ts"
+    },
+    {
+      "from": "__tests__/reap-orphans.test.ts",
+      "to": "host/__tests__/reap-orphans.test.ts"
+    },
+    {
+      "from": "__tests__/remaining-quota-store.test.ts",
+      "to": "accounts/__tests__/remaining-quota-store.test.ts"
+    },
+    {
+      "from": "__tests__/remaining-quota.test.ts",
+      "to": "accounts/__tests__/remaining-quota.test.ts"
+    },
+    {
+      "from": "__tests__/review-compose.test.ts",
+      "to": "review/__tests__/review-compose.test.ts"
+    },
+    {
+      "from": "__tests__/review-execution-share.test.ts",
+      "to": "review/__tests__/review-execution-share.test.ts"
+    },
+    {
+      "from": "__tests__/review-ledger-view.test.ts",
+      "to": "review/__tests__/review-ledger-view.test.ts"
+    },
+    {
+      "from": "__tests__/review-ledger.test.ts",
+      "to": "review/__tests__/review-ledger.test.ts"
+    },
+    {
+      "from": "__tests__/review-pr.test.ts",
+      "to": "review/__tests__/review-pr.test.ts"
+    },
+    {
+      "from": "__tests__/review-runner-packs.test.ts",
+      "to": "review/__tests__/review-runner-packs.test.ts"
+    },
+    {
+      "from": "__tests__/review-runner.test.ts",
+      "to": "review/__tests__/review-runner.test.ts"
+    },
+    {
+      "from": "__tests__/review-signing.test.ts",
+      "to": "review/__tests__/review-signing.test.ts"
+    },
+    {
+      "from": "__tests__/review-verdict-recovery.test.ts",
+      "to": "review/__tests__/review-verdict-recovery.test.ts"
+    },
+    {
+      "from": "__tests__/review-worktree.test.ts",
+      "to": "review/__tests__/review-worktree.test.ts"
+    },
+    {
+      "from": "__tests__/role-pack.test.ts",
+      "to": "orchestration/__tests__/role-pack.test.ts"
+    },
+    {
+      "from": "__tests__/role-registry.test.ts",
+      "to": "orchestration/__tests__/role-registry.test.ts"
+    },
+    {
+      "from": "__tests__/role.test.ts",
+      "to": "orchestration/__tests__/role.test.ts"
+    },
+    {
+      "from": "__tests__/routine-registrar-async-reconciled.test.ts",
+      "to": "automation/__tests__/routine-registrar-async-reconciled.test.ts"
+    },
+    {
+      "from": "__tests__/routine-registrar-reactions.test.ts",
+      "to": "automation/__tests__/routine-registrar-reactions.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-adapter-store.test.ts",
+      "to": "sandbox/__tests__/sandbox-adapter-store.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-adapters.test.ts",
+      "to": "sandbox/__tests__/sandbox-adapters.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-attach.test.ts",
+      "to": "sandbox/__tests__/sandbox-attach.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-checkpoint-git.test.ts",
+      "to": "sandbox/__tests__/sandbox-checkpoint-git.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-exec.test.ts",
+      "to": "sandbox/__tests__/sandbox-exec.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-gc-reap.test.ts",
+      "to": "sandbox/__tests__/sandbox-gc-reap.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-gc-shared-box.test.ts",
+      "to": "sandbox/__tests__/sandbox-gc-shared-box.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-instabox-credentials.test.ts",
+      "to": "sandbox/__tests__/sandbox-instabox-credentials.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-ledger.test.ts",
+      "to": "sandbox/__tests__/sandbox-ledger.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-orphan-gc.test.ts",
+      "to": "sandbox/__tests__/sandbox-orphan-gc.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-proxy-disk-guard.test.ts",
+      "to": "sandbox/__tests__/sandbox-proxy-disk-guard.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-proxy-keepalive.test.ts",
+      "to": "sandbox/__tests__/sandbox-proxy-keepalive.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-proxy-no-lost-work.test.ts",
+      "to": "sandbox/__tests__/sandbox-proxy-no-lost-work.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-proxy-periodic-checkpoint.test.ts",
+      "to": "sandbox/__tests__/sandbox-proxy-periodic-checkpoint.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-reconcile.test.ts",
+      "to": "sandbox/__tests__/sandbox-reconcile.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-registry-computer.test.ts",
+      "to": "sandbox/__tests__/sandbox-registry-computer.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-shared-box.test.ts",
+      "to": "sandbox/__tests__/sandbox-shared-box.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-shared-worktree.test.ts",
+      "to": "sandbox/__tests__/sandbox-shared-worktree.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-tar-checkpoint.test.ts",
+      "to": "sandbox/__tests__/sandbox-tar-checkpoint.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-usage.test.ts",
+      "to": "sandbox/__tests__/sandbox-usage.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-workspace-derive-remote.test.ts",
+      "to": "sandbox/__tests__/sandbox-workspace-derive-remote.test.ts"
+    },
+    {
+      "from": "__tests__/sandbox-workspace-remote.test.ts",
+      "to": "sandbox/__tests__/sandbox-workspace-remote.test.ts"
+    },
+    {
+      "from": "__tests__/session-config.test.ts",
+      "to": "config/__tests__/session-config.test.ts"
+    },
+    {
+      "from": "__tests__/session-follow-store.test.ts",
+      "to": "orchestration/__tests__/session-follow-store.test.ts"
+    },
+    {
+      "from": "__tests__/session-message.test.ts",
+      "to": "messaging/__tests__/session-message.test.ts"
+    },
+    {
+      "from": "__tests__/session-story-panel-mcp.test.ts",
+      "to": "mcp/__tests__/session-story-panel-mcp.test.ts"
+    },
+    {
+      "from": "__tests__/sessions-panel-mcp.test.ts",
+      "to": "mcp/__tests__/sessions-panel-mcp.test.ts"
+    },
+    {
+      "from": "__tests__/spawn-defaults.test.ts",
+      "to": "config/__tests__/spawn-defaults.test.ts"
+    },
+    {
+      "from": "__tests__/spawn-http-cost-fields.test.ts",
+      "to": "http/__tests__/spawn-http-cost-fields.test.ts"
+    },
+    {
+      "from": "__tests__/task-tools.test.ts",
+      "to": "orchestration/__tests__/task-tools.test.ts"
+    },
+    {
+      "from": "__tests__/telegram-bot-creds.test.ts",
+      "to": "messaging/__tests__/telegram-bot-creds.test.ts"
+    },
+    {
+      "from": "__tests__/telegram-proxy.test.ts",
+      "to": "messaging/__tests__/telegram-proxy.test.ts"
+    },
+    {
+      "from": "__tests__/terminal-transcript-writer.test.ts",
+      "to": "transcripts/__tests__/terminal-transcript-writer.test.ts"
+    },
+    {
+      "from": "__tests__/terminal-usage.test.ts",
+      "to": "accounts/__tests__/terminal-usage.test.ts"
+    },
+    {
+      "from": "__tests__/tool-call-record.test.ts",
+      "to": "tools/__tests__/tool-call-record.test.ts"
+    },
+    {
+      "from": "__tests__/tool-envelope.test.ts",
+      "to": "tools/__tests__/tool-envelope.test.ts"
+    },
+    {
+      "from": "__tests__/tool-help-bundled.test.ts",
+      "to": "tools/__tests__/tool-help-bundled.test.ts"
+    },
+    {
+      "from": "__tests__/tool-mode.test.ts",
+      "to": "tool-mode/__tests__/tool-mode.test.ts"
+    },
+    {
+      "from": "__tests__/tool-name-pattern.test.ts",
+      "to": "tools/__tests__/tool-name-pattern.test.ts"
+    },
+    {
+      "from": "__tests__/tool-presenter.test.ts",
+      "to": "tools/__tests__/tool-presenter.test.ts"
+    },
+    {
+      "from": "__tests__/tool-profiles.test.ts",
+      "to": "tools/__tests__/tool-profiles.test.ts"
+    },
+    {
+      "from": "__tests__/tool-subset.test.ts",
+      "to": "tools/__tests__/tool-subset.test.ts"
+    },
+    {
+      "from": "__tests__/tool-surface.test.ts",
+      "to": "tools/__tests__/tool-surface.test.ts"
+    },
+    {
+      "from": "__tests__/transcript-export-seq.test.ts",
+      "to": "transcripts/__tests__/transcript-export-seq.test.ts"
+    },
+    {
+      "from": "__tests__/transcript-search.test.ts",
+      "to": "transcripts/__tests__/transcript-search.test.ts"
+    },
+    {
+      "from": "__tests__/transcript-writer.test.ts",
+      "to": "transcripts/__tests__/transcript-writer.test.ts"
+    },
+    {
+      "from": "__tests__/transmitter-bindings.test.ts",
+      "to": "messaging/__tests__/transmitter-bindings.test.ts"
+    },
+    {
+      "from": "__tests__/tunnel-links.test.ts",
+      "to": "tunnels/__tests__/tunnel-links.test.ts"
+    },
+    {
+      "from": "__tests__/tunnel-provider-registry.test.ts",
+      "to": "remote-providers/__tests__/tunnel-provider-registry.test.ts"
+    },
+    {
+      "from": "__tests__/usage-rollup.test.ts",
+      "to": "accounts/__tests__/usage-rollup.test.ts"
+    },
+    {
+      "from": "__tests__/usage-snapshot-log-read-error.test.ts",
+      "to": "accounts/__tests__/usage-snapshot-log-read-error.test.ts"
+    },
+    {
+      "from": "__tests__/usage.test.ts",
+      "to": "accounts/__tests__/usage.test.ts"
+    },
+    {
+      "from": "__tests__/web-search-tools.test.ts",
+      "to": "tools/__tests__/web-search-tools.test.ts"
+    },
+    {
+      "from": "__tests__/workflow-status-compact.test.ts",
+      "to": "orchestration/__tests__/workflow-status-compact.test.ts"
+    },
+    {
+      "from": "__tests__/workflow-tool-registry.test.ts",
+      "to": "tools/__tests__/workflow-tool-registry.test.ts"
+    },
+    {
+      "from": "__tests__/workspaces-config-remote.test.ts",
+      "to": "config/__tests__/workspaces-config-remote.test.ts"
+    },
+    {
+      "from": "__tests__/worktree-gc-notify-workflow.test.ts",
+      "to": "tools/__tests__/worktree-gc-notify-workflow.test.ts"
+    },
+    {
+      "from": "__tests__/worktree-identity.test.ts",
+      "to": "git/__tests__/worktree-identity.test.ts"
+    },
+    {
+      "from": "__tests__/worktree-isolation.test.ts",
+      "to": "git/__tests__/worktree-isolation.test.ts"
+    },
+    {
+      "from": "__tests__/worktree-status-view.test.ts",
+      "to": "git/__tests__/worktree-status-view.test.ts"
+    },
+    {
+      "from": "__tests__/webhook-egress/",
+      "to": "webhook-egress/__tests__/"
+    },
+    {
+      "from": "__tests__/bg-task-parked.test.ts",
+      "to": "sessions/__tests__/bg-task-parked.test.ts"
+    },
+    {
+      "from": "__tests__/bg-task-tail.test.ts",
+      "to": "sessions/__tests__/bg-task-tail.test.ts"
+    },
+    {
+      "from": "__tests__/context-continuity.test.ts",
+      "to": "lifecycle/__tests__/context-continuity.test.ts"
+    },
+    {
+      "from": "__tests__/empty-turn.test.ts",
+      "to": "sessions/__tests__/empty-turn.test.ts"
+    },
+    {
+      "from": "__tests__/interrupted-turn-contract.test.ts",
+      "to": "sessions/__tests__/interrupted-turn-contract.test.ts"
+    },
+    {
+      "from": "__tests__/is-resumable.test.ts",
+      "to": "sessions/__tests__/is-resumable.test.ts"
+    },
+    {
+      "from": "__tests__/launched-by.test.ts",
+      "to": "sessions/__tests__/launched-by.test.ts"
+    },
+    {
+      "from": "__tests__/learn-model-switch.test.ts",
+      "to": "sessions/__tests__/learn-model-switch.test.ts"
+    },
+    {
+      "from": "__tests__/prompt-dedupe.test.ts",
+      "to": "sessions/__tests__/prompt-dedupe.test.ts"
+    },
+    {
+      "from": "__tests__/queue-persist-before-turn.test.ts",
+      "to": "sessions/__tests__/queue-persist-before-turn.test.ts"
+    },
+    {
+      "from": "__tests__/queued-prompt-interrupt.test.ts",
+      "to": "sessions/__tests__/queued-prompt-interrupt.test.ts"
+    },
+    {
+      "from": "__tests__/resume-attempt-cap.test.ts",
+      "to": "sessions/__tests__/resume-attempt-cap.test.ts"
+    },
+    {
+      "from": "__tests__/resume-context-digest.test.ts",
+      "to": "lifecycle/__tests__/resume-context-digest.test.ts"
+    },
+    {
+      "from": "__tests__/resume-honesty.test.ts",
+      "to": "sessions/__tests__/resume-honesty.test.ts"
+    },
+    {
+      "from": "__tests__/resume-strategies.test.ts",
+      "to": "lifecycle/__tests__/resume-strategies.test.ts"
+    },
+    {
+      "from": "__tests__/session-activity.test.ts",
+      "to": "sessions/__tests__/session-activity.test.ts"
+    },
+    {
+      "from": "__tests__/session-archive.test.ts",
+      "to": "sessions/__tests__/session-archive.test.ts"
+    },
+    {
+      "from": "__tests__/session-artifacts.test.ts",
+      "to": "sessions/__tests__/session-artifacts.test.ts"
+    },
+    {
+      "from": "__tests__/session-cold-list.test.ts",
+      "to": "sessions/__tests__/session-cold-list.test.ts"
+    },
+    {
+      "from": "__tests__/session-config-descriptor-roundtrip.test.ts",
+      "to": "sessions/__tests__/session-config-descriptor-roundtrip.test.ts"
+    },
+    {
+      "from": "__tests__/session-current-phase.test.ts",
+      "to": "sessions/__tests__/session-current-phase.test.ts"
+    },
+    {
+      "from": "__tests__/session-display-name.test.ts",
+      "to": "sessions/__tests__/session-display-name.test.ts"
+    },
+    {
+      "from": "__tests__/session-env-errors.test.ts",
+      "to": "sessions/__tests__/session-env-errors.test.ts"
+    },
+    {
+      "from": "__tests__/session-event-bus.test.ts",
+      "to": "sessions/__tests__/session-event-bus.test.ts"
+    },
+    {
+      "from": "__tests__/session-flag-status.test.ts",
+      "to": "sessions/__tests__/session-flag-status.test.ts"
+    },
+    {
+      "from": "__tests__/session-index-registry.test.ts",
+      "to": "sessions/__tests__/session-index-registry.test.ts"
+    },
+    {
+      "from": "__tests__/session-index.test.ts",
+      "to": "sessions/__tests__/session-index.test.ts"
+    },
+    {
+      "from": "__tests__/session-keepalive.test.ts",
+      "to": "sessions/__tests__/session-keepalive.test.ts"
+    },
+    {
+      "from": "__tests__/session-list-filters.test.ts",
+      "to": "sessions/__tests__/session-list-filters.test.ts"
+    },
+    {
+      "from": "__tests__/session-live-config-options.test.ts",
+      "to": "sessions/__tests__/session-live-config-options.test.ts"
+    },
+    {
+      "from": "__tests__/session-pinned-order.test.ts",
+      "to": "sessions/__tests__/session-pinned-order.test.ts"
+    },
+    {
+      "from": "__tests__/session-pinned.test.ts",
+      "to": "sessions/__tests__/session-pinned.test.ts"
+    },
+    {
+      "from": "__tests__/session-presence.test.ts",
+      "to": "sessions/__tests__/session-presence.test.ts"
+    },
+    {
+      "from": "__tests__/session-prompt-queue.test.ts",
+      "to": "sessions/__tests__/session-prompt-queue.test.ts"
+    },
+    {
+      "from": "__tests__/session-ref.test.ts",
+      "to": "sessions/__tests__/session-ref.test.ts"
+    },
+    {
+      "from": "__tests__/session-rename.test.ts",
+      "to": "sessions/__tests__/session-rename.test.ts"
+    },
+    {
+      "from": "__tests__/session-report-service.test.ts",
+      "to": "sessions/__tests__/session-report-service.test.ts"
+    },
+    {
+      "from": "__tests__/session-report.test.ts",
+      "to": "sessions/__tests__/session-report.test.ts"
+    },
+    {
+      "from": "__tests__/session-restart-access-profile-resolver.test.ts",
+      "to": "lifecycle/__tests__/session-restart-access-profile-resolver.test.ts"
+    },
+    {
+      "from": "__tests__/session-self-command.test.ts",
+      "to": "sessions/__tests__/session-self-command.test.ts"
+    },
+    {
+      "from": "__tests__/session-slug.test.ts",
+      "to": "sessions/__tests__/session-slug.test.ts"
+    },
+    {
+      "from": "__tests__/session-status.test.ts",
+      "to": "sessions/__tests__/session-status.test.ts"
+    },
+    {
+      "from": "__tests__/session-stream-event.test.ts",
+      "to": "sessions/__tests__/session-stream-event.test.ts"
+    },
+    {
+      "from": "__tests__/session-summary.test.ts",
+      "to": "sessions/__tests__/session-summary.test.ts"
+    },
+    {
+      "from": "__tests__/session-terminal-output.test.ts",
+      "to": "sessions/__tests__/session-terminal-output.test.ts"
+    },
+    {
+      "from": "__tests__/session-title-turn.test.ts",
+      "to": "sessions/__tests__/session-title-turn.test.ts"
+    },
+    {
+      "from": "__tests__/session-title.test.ts",
+      "to": "sessions/__tests__/session-title.test.ts"
+    },
+    {
+      "from": "__tests__/session-titler.test.ts",
+      "to": "sessions/__tests__/session-titler.test.ts"
+    },
+    {
+      "from": "__tests__/session-waiting-on-registry.test.ts",
+      "to": "sessions/__tests__/session-waiting-on-registry.test.ts"
+    },
+    {
+      "from": "__tests__/session-watchers.test.ts",
+      "to": "sessions/__tests__/session-watchers.test.ts"
+    },
+    {
+      "from": "__tests__/spawn-agent-manifest.test.ts",
+      "to": "spawn/__tests__/spawn-agent-manifest.test.ts"
+    },
+    {
+      "from": "__tests__/spawn-attach.test.ts",
+      "to": "spawn/__tests__/spawn-attach.test.ts"
+    },
+    {
+      "from": "__tests__/spawn-dedupe.test.ts",
+      "to": "spawn/__tests__/spawn-dedupe.test.ts"
+    },
+    {
+      "from": "__tests__/stall-no-output-turn-error.test.ts",
+      "to": "sessions/__tests__/stall-no-output-turn-error.test.ts"
+    },
+    {
+      "from": "__tests__/strip-continued-suffix.test.ts",
+      "to": "lifecycle/__tests__/strip-continued-suffix.test.ts"
+    }
+  ]
+}
