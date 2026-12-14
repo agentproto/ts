@@ -4,20 +4,15 @@
  * tap buttons; a tap routes `allow_once` / `reject_once` back to the pending
  * permission. Everything outside the configured tools, chat and users is
  * ignored, and an unconfigured bridge does not exist.
- *
- * The last block drives the whole chain with the real registry: gated
- * `send_message` -> pending permission -> Telegram message -> tap -> upstream.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
-import { McpProxyRegistry } from "../mcp/proxy.js"
-import { createImportedCallGuard } from "../permissions/imported-call-gate.js"
 import { createPermissionTelegramBridge } from "@agentproto/reach-telegram"
 
 const CHAT = "4242"
@@ -264,75 +259,5 @@ describe("createPermissionTelegramBridge", () => {
 
   it("refuses to exist without an allowlist of user ids", () => {
     expect(() => makeBridge({ allowedUserIds: [] })).toThrow(/allowedUserIds/)
-  })
-})
-
-describe("send_message -> Telegram tap -> upstream (end to end)", () => {
-  let tmp: string
-  beforeEach(() => {
-    tmp = mkdtempSync(join(tmpdir(), "perm-e2e-"))
-  })
-  afterEach(() => {
-    rmSync(tmp, { recursive: true, force: true })
-  })
-
-  async function setup() {
-    const workspace = join(tmp, "ws")
-    mkdirSync(join(workspace, ".agentproto"), { recursive: true })
-    writeFileSync(
-      join(workspace, ".agentproto", "hooks.json"),
-      JSON.stringify({ version: 1, rules: [{ id: "hold-send", plane: "semantic", match: { tool: "send_message" }, action: "hold" }] }),
-    )
-    const bus = createSessionEventBus()
-    const registry = createSessionsRegistry({ persist: false, transcriptDir: join(tmp, "s"), sessionEvents: bus })
-    const upstream = vi.fn(async () => ({ content: [{ type: "text", text: "sent" }] }))
-    const proxy = new McpProxyRegistry()
-    vi.spyOn(proxy as never, "connectIfNeeded" as never).mockImplementation((async () => ({
-      entry: {},
-      client: { callTool: upstream },
-      tools: [],
-      lastError: null,
-    })) as never)
-    proxy.setCallGuard(createImportedCallGuard({ registry, workspace, timeoutMs: 5_000 }))
-    const tg = fakeTelegram()
-    const bridge = createPermissionTelegramBridge({
-      events: bus,
-      registry,
-      telegramCreds: creds,
-      alias: "default",
-      chatId: CHAT,
-      allowedUserIds: [JEREMY],
-      fetchImpl: tg.fetchImpl,
-    })
-    bridge.start()
-    return { registry, proxy, upstream, tg, bridge }
-  }
-
-  it("sends only after the Allow tap", async () => {
-    const { registry, proxy, upstream, tg, bridge } = await setup()
-    const call = proxy.callTool("agentpush", "send_message", { to: "marie", text: "Bonjour" })
-    await until(() => tg.calls.length > 0)
-    expect(upstream).not.toHaveBeenCalled()
-
-    const buttons = (tg.calls[0]!.body.reply_markup as { inline_keyboard: Array<Array<{ callback_data: string }>> }).inline_keyboard.flat()
-    await bridge.handleUpdate(tap(buttons[0]!.callback_data))
-    await expect(call).resolves.toMatchObject({ ok: true })
-    expect(upstream).toHaveBeenCalledTimes(1)
-    expect(upstream).toHaveBeenCalledWith({ name: "send_message", arguments: { to: "marie", text: "Bonjour" } })
-    bridge.stop()
-    registry.shutdown()
-  })
-
-  it("never sends after the Reject tap", async () => {
-    const { registry, proxy, upstream, tg, bridge } = await setup()
-    const call = proxy.callTool("agentpush", "send_message", { to: "marie", text: "Bonjour" })
-    await until(() => tg.calls.length > 0)
-    const buttons = (tg.calls[0]!.body.reply_markup as { inline_keyboard: Array<Array<{ callback_data: string }>> }).inline_keyboard.flat()
-    await bridge.handleUpdate(tap(buttons[1]!.callback_data))
-    const out = await call
-    expect(out.ok).toBe(false)
-    expect(upstream).not.toHaveBeenCalled()
-    bridge.stop()
-    registry.shutdown()
   })
 })

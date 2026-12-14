@@ -28,15 +28,32 @@
  * refused before anything is dispatched, hooks or not; a call that names no
  * session is a host call and is dispatched with no headers.
  *
- * `action:"approve"`: the call is held behind a pinned approval (the approvals
- * engine) instead of a plain allow/reject prompt. The request kind is
- * `imported-tool:<alias>/<tool>` and its payload is `{alias, toolName, args}`.
- * The guard never decides for the human: it waits for a decision, consumes the
- * approval against the payload recomputed from the arguments about to be sent,
- * and only then allows the call. A refusal, an expiry, a timeout, an engine
- * error, or a consume that fails (already used, different arguments, wrong
- * requester) refuses the call and nothing is sent. Without an engine, an
- * `approve` rule refuses the call.
+ * Every non-allow hooks rule (`hold`, `gate`, `deny` and `approve`) routes
+ *  through the same pinned approval from the approvals engine: the request kind
+ *  is `imported-tool:<alias>/<tool>` and its payload is `{alias, toolName,
+ *  args}`. This seam no longer opens a plain pending permission: no rule here
+ *  reaches `registry.requestToolPermission`. A `deny` hooks rule stays a human
+ *  decision (a request), never a silent refusal: the only hard refusals at
+ *  this seam are the deny grants (`tool-deny-gate.ts`) and the action gate's
+ *  `deny` verdict. The guard never decides for the human: it waits for a
+ *  decision, consumes the approval against the payload recomputed from the
+ *  arguments about to be sent, and only then allows the call. A refusal, an
+ *  expiry, a timeout, an engine error, or a consume that fails (already used,
+ *  different arguments, wrong requester) refuses the call and nothing is sent.
+ *  Without an engine, a matching rule refuses the call.
+ *
+ * `tools.modes` pin (the daemon config's per-target table): a line on the
+ *  imported target `<alias>/<tool>` wins over the hooks rule, exactly as it
+ *  does for an app tool. `auto` runs the call with nothing opened, `approve`
+ *  asks through the engine (the line's `approver` rides on the request, so
+ *  REACH can route it), `bypass` runs the call without a prompt and without a
+ *  verdict (journalled on the action gate; an explicit `deny` verdict from
+ *  it still applies). `bypass` binds to the daemon's owner only: a session
+ *  caller never receives it.
+ *
+ * The action gate's `ask` verdict (a classified effectful call, or the gate
+ *  in `enforce`) forces a human decision in every mode but `bypass`, even
+ *  when no hooks rule matches.
  *
  * Deny grants (T3b): a caller whose descriptor carries `toolDenyGrants` (from
  * its AGENT manifest's `tools` deny items) is refused a `<alias>/<tool>` they
@@ -49,15 +66,17 @@ import type { ApprovalsEngine } from "../approvals/engine.js"
 import { requestHumanApproval } from "../approvals/human-approval.js"
 import { ApprovalError, type ApprovalRequester } from "../approvals/types.js"
 import { callerHeaders, callerScopes, type CallerScopes } from "./caller-scope.js"
-import { decideRule, loadHooksConfig, type HookRule } from "../config/hooks-config.js"
+import { decideRule, loadHooksConfig } from "../config/hooks-config.js"
+import { loadConfig } from "../config/config.js"
 import type { ProxyCallGuard } from "../mcp/proxy.js"
 import type { SessionsRegistry } from "../sessions/types.js"
 import type { createSubsessionMinter } from "../subsession-minter.js"
+import { resolveMode, toolModesFromConfig, type StoredToolModeSetting, type ToolApprover } from "../tool-mode/index.js"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
 import { importedTarget } from "./target-id.js"
 
 export interface ImportedCallGuardOptions {
-  registry: Pick<SessionsRegistry, "requestToolPermission" | "get">
+  registry: Pick<SessionsRegistry, "get">
   /** Workspace whose hooks.json applies when the caller session is unknown. */
   workspace: string
   /** Fail-closed ceiling on waiting for a human. Default 10 minutes. */
@@ -67,13 +86,22 @@ export interface ImportedCallGuardOptions {
   /** AIP-59 section 8: an import that speaks it gets a minted sub-session
    *  token instead of the spoofable caller header. Unset = today's behaviour. */
   subsessions?: ReturnType<typeof createSubsessionMinter>
-  /** Approvals engine serving `action:"approve"` rules. Unset: such a rule
-   *  refuses the call. */
+  /** Approvals engine serving every non-allow hooks rule and the `ask`
+   *  verdict. Unset: a matching rule (or an `ask` verdict) refuses the call. */
   approvals?: Pick<ApprovalsEngine, "request" | "wait" | "consume">
   /** Action decision (`action-gate.ts`). Unset: no action decision. */
   actionGate?: ActionGate
   /** The tool's cached MCP `readOnlyHint` (unknown before the import's tool list is cached). */
   readOnlyHint?: (alias: string, toolName: string) => boolean | undefined
+  /** The `tools.modes` record backing the per-target mode table. Unset: read
+   *  from the daemon config. Tests inject a record directly. */
+  toolModes?: Readonly<Record<string, StoredToolModeSetting>>
+}
+
+/** The config-backed `tools.modes` record, the same one `tool_modes_set` writes. */
+async function configuredToolModes(): Promise<Record<string, StoredToolModeSetting> | undefined> {
+  const cfg = await loadConfig().catch(() => undefined)
+  return cfg === undefined ? undefined : toolModesFromConfig(cfg)
 }
 
 /** Default lifetime of an approval request and ceiling on waiting for it. */
@@ -104,16 +132,15 @@ type ApproveOutcome = { allow: true } | { allow: false; reason: string }
 
 async function requireApproval(
   engine: NonNullable<ImportedCallGuardOptions["approvals"]>,
-  rule: HookRule,
   call: { alias: string; toolName: string; args: unknown },
   requester: ApprovalRequester,
-  totalTimeoutMs: number | undefined,
+  opts: { totalTimeoutMs: number | undefined; ttlMs: number; approver?: ToolApprover },
 ): Promise<ApproveOutcome> {
   const { alias, toolName, args } = call
   const label = `${toolName} on ${alias}`
   // The request never outlives the guard's own wait: when the guard gives up,
   // the approval is already expired and cannot be decided afterwards.
-  const ttlMs = Math.min(rule.approve?.expiresInMs ?? DEFAULT_APPROVAL_TTL_MS, totalTimeoutMs ?? Infinity)
+  const ttlMs = Math.min(opts.ttlMs, opts.totalTimeoutMs ?? Infinity)
   const deadline = Date.now() + ttlMs + 1_000
   try {
     // The wait loop is the shared one (`approvals/human-approval.ts`): this
@@ -121,6 +148,7 @@ async function requireApproval(
     const outcome = await requestHumanApproval(engine, {
       kind: `imported-tool:${alias}/${toolName}`,
       target: importedTarget(alias, toolName),
+      ...(opts.approver !== undefined ? { approver: opts.approver } : {}),
       title: `Approve ${label}`,
       preview: { alias, toolName, args: previewValue(args) },
       payload: { alias, toolName, args },
@@ -195,47 +223,67 @@ export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCa
       }
     }
     const proceed = { allow: true as const, ...(headers ? { headers } : {}) }
-    const rules = loadHooksConfig(caller?.cwd ?? opts.workspace)
-    if (rules.length === 0) return proceed
-
-    const matched = [toolName, `imported:${alias}/${toolName}`]
-      .map(name => decideRule(rules, { tool: name }, "allow"))
-      .filter(d => d.decision !== "allow")
-    if (matched.length === 0) return proceed
-
-    // A pinned approval wins over any other matching non-allow rule: at this
-    // seam hold, deny and gate all degrade to the same plain human prompt, and
-    // the pinned, single-use approval is strictly stronger than that prompt.
-    const approveRule = matched.find(d => d.decision === "approve")?.rule
-    if (approveRule) {
-      if (!opts.approvals) {
-        return {
-          allow: false,
-          reason: `${toolName} on ${alias} requires an approval (rule "${approveRule.id}") but this daemon has no approvals engine; nothing was sent.`,
-        }
-      }
-      const requester: ApprovalRequester = callerSessionId ? { sessionId: callerSessionId } : { operator: true }
-      const approved = await requireApproval(opts.approvals, approveRule, { alias, toolName, args }, requester, opts.timeoutMs)
-      return approved.allow ? proceed : approved
+    const target = importedTarget(alias, toolName)
+    // The per-target mode table (`tools.modes`) is consulted before the hooks
+    // rules, and a line on the imported target wins over them, exactly as it
+    // does for an app tool.
+    const settings = opts.toolModes ?? (await configuredToolModes())
+    const resolved = resolveMode(settings, target, callerSessionId ?? "owner")
+    if (resolved?.mode === "bypass") {
+      // No verdict consulted, no prompt: the journal line is the audit trail.
+      opts.actionGate?.bypassed?.({ site: "imported", tool: target, callerSessionId })
+      return proceed
+    }
+    const auto = resolved?.mode === "auto"
+    if (auto && action?.verdict !== "ask") {
+      // The table's own answer: the call runs with nothing opened, whatever
+      // the hooks rules on it would otherwise ask. Only the action gate's
+      // `ask` verdict still reaches the engine under `auto`.
+      return proceed
     }
 
-    const outcome = await opts.registry.requestToolPermission({
-      ...(callerSessionId ? { sessionId: callerSessionId } : {}),
-      toolName,
-      text: `Allow "${toolName}" on ${alias}?`,
-      rawInput: { alias, toolName, args },
-      ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
-    })
-    if (outcome.decision === "approve") return proceed
-    if (outcome.decision === "deny") {
-      return { allow: false, reason: `${toolName} on ${alias} was rejected by the operator; nothing was sent.` }
-    }
-    return {
+    // Who the approval request is for: the calling session, or the operator
+    // for a host call.
+    const requester: ApprovalRequester = callerSessionId ? { sessionId: callerSessionId } : { operator: true }
+    const noEngine = (why: string): { allow: false; reason: string } => ({
       allow: false,
-      reason:
-        outcome.reason === "timeout"
-          ? `${toolName} on ${alias} timed out waiting for operator approval; nothing was sent.`
-          : `${toolName} on ${alias} was cancelled (${outcome.reason}) before approval; nothing was sent.`,
+      reason: `${toolName} on ${alias} ${why} but this daemon has no approvals engine; nothing was sent.`,
+    })
+
+    let ttlMs = DEFAULT_APPROVAL_TTL_MS
+    let approver: ToolApprover | undefined
+    let why: string | undefined
+    if (resolved?.mode === "approve") {
+      // The table asked: the hooks rules on the same call are overridden.
+      ttlMs = DEFAULT_APPROVAL_TTL_MS
+      approver = resolved.approver
+      why = `is pinned to "approve" on ${target}`
+    } else {
+      const rules = loadHooksConfig(caller?.cwd ?? opts.workspace)
+      const matched = (auto ? [] : [toolName, `imported:${alias}/${toolName}`])
+        .map(name => decideRule(rules, { tool: name }, "allow"))
+        .filter(d => d.decision !== "allow")
+      if (matched.length > 0) {
+        // Every non-allow rule (`hold`, `gate`, `deny`, `approve`) opens the
+        // same engine approval; a `deny` rule is a human decision here, never
+        // a silent refusal. The first matching rule names the request.
+        const rule = matched[0]!.rule
+        ttlMs = rule?.approve?.expiresInMs ?? DEFAULT_APPROVAL_TTL_MS
+        why = `requires an approval (rule "${rule?.id}")`
+      } else if (action?.verdict === "ask") {
+        // The action gate asked for a decision on a classified effectful
+        // call (or the gate runs in `enforce`): the hooks rules stay silent.
+        why = `was classified as needing a decision by the action gate (${action.reason ?? "no reason given"})`
+      } else {
+        return proceed
+      }
     }
+    if (!opts.approvals) return noEngine(why ?? "requires an approval")
+    const approved = await requireApproval(opts.approvals, { alias, toolName, args }, requester, {
+      totalTimeoutMs: opts.timeoutMs,
+      ttlMs,
+      ...(approver !== undefined ? { approver } : {}),
+    })
+    return approved.allow ? proceed : approved
   }
 }

@@ -101,9 +101,18 @@ describe("tool_modes_set", () => {
     expect(JSON.parse(await readFile(configPath, "utf8")).tools.modes).toEqual({ "app:example-books/post-entry": { mode: "approve", approver: "agent" } })
   })
 
+  it("pins an imported MCP tool target `<alias>/<tool>` too", async () => {
+    const client = await setupClient(makeDeps())
+    expect(parse(await client.callTool({ name: "tool_modes_set", arguments: { target: "payments/create_transfer", mode: "approve", approver: "human" } }))).toMatchObject({ ok: true, mode: "approve" })
+    expect(JSON.parse(await readFile(configPath, "utf8")).tools.modes).toEqual({ "payments/create_transfer": { mode: "approve", approver: "human" } })
+    const one = parse(await client.callTool({ name: "tool_modes_get", arguments: { target: "payments/create_transfer" } }))
+    expect(one.modes).toEqual({ "payments/create_transfer": { mode: "approve", approver: "human" } })
+    await client.close()
+  })
+
   it("refuses an unknown target shape, an unknown mode, and a call with both mode and unset", async () => {
     const deps = makeDeps()
-    const badTarget = await toolModesSet({ target: "example-books/post-entry", mode: "approve" }, deps)
+    const badTarget = await toolModesSet({ target: "workflow:review/publish", mode: "approve" }, deps)
     expect(badTarget).toMatchObject({ ok: false, error: "invalid_target" })
     const badMode = await toolModesSet({ target: "app:example-books/post-entry", mode: "always" as ToolExecutionMode }, deps)
     expect(badMode).toMatchObject({ ok: false, error: "invalid_mode" })

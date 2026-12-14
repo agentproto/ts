@@ -102,8 +102,8 @@ export async function toolModesSet(
       error: "invalid_target",
       message:
         `tool_modes_set: "${input.target}" is not a target id. Expected "app:<appId>/<toolId>" for one app tool, ` +
-        `"action:<action>" for every tool declared as performing that action, or "policy:<name>" for every tool ` +
-        `whose approval class references that policy.`,
+        `"action:<action>" for every tool declared as performing that action, "policy:<name>" for every tool ` +
+        `whose approval class references that policy, or "<alias>/<tool>" for one imported MCP tool.`,
     }
   }
   // `human` normalizes to its `approve` alias on write; it is never stored.

@@ -48,6 +48,7 @@ describe("approve rules at the imported-call guard", () => {
   let proxy: McpProxyRegistry
   let engine: ApprovalsEngine
   let upstream: ReturnType<typeof vi.fn>
+  let oldHome: string | undefined
 
   const install = (approvals: Parameters<typeof createImportedCallGuard>[0]["approvals"], timeoutMs = 5_000) => {
     proxy.setCallGuard(createImportedCallGuard({ registry, workspace, timeoutMs, ...(approvals ? { approvals } : {}) }))
@@ -55,6 +56,8 @@ describe("approve rules at the imported-call guard", () => {
 
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), "imported-approve-"))
+    oldHome = process.env.AGENTPROTO_HOME
+    process.env.AGENTPROTO_HOME = join(tmp, "home")
     workspace = join(tmp, "ws")
     mkdirSync(workspace, { recursive: true })
     const bus = createSessionEventBus()
@@ -76,6 +79,8 @@ describe("approve rules at the imported-call guard", () => {
     writeHooks(workspace, [APPROVE_TRANSFER])
   })
   afterEach(() => {
+    if (oldHome === undefined) delete process.env.AGENTPROTO_HOME
+    else process.env.AGENTPROTO_HOME = oldHome
     engine.dispose()
     registry.shutdown()
     rmSync(tmp, { recursive: true, force: true })
@@ -213,14 +218,17 @@ describe("approve rules at the imported-call guard", () => {
     expect(engine.list()).toHaveLength(0)
   })
 
-  it("keeps hold rules on the plain permission prompt, no approval record", async () => {
+  it("a hold rule opens the same engine approval: pinned, consumed, no permission record", async () => {
     writeHooks(workspace, [{ ...APPROVE_TRANSFER, id: "hold-transfer", action: "hold" }])
-    install(engine, 30)
-    const out = await proxy.callTool("payments", "create_transfer", {})
-    expect(out.ok).toBe(false)
-    expect(out.ok === false && out.error).toMatch(/timed out/)
-    expect(engine.list()).toHaveLength(0)
-    expect(upstream).not.toHaveBeenCalled()
+    install(engine, 5_000)
+    const call = proxy.callTool("payments", "create_transfer", { to: "acct-1" })
+    const pending = await waitForPendingApproval(engine)
+    expect(pending.kind).toBe("imported-tool:payments/create_transfer")
+    expect(registry.listPendingPermissions()).toHaveLength(0)
+    await engine.decideByChannel(pending.id, "approve", WEB_CLICK_CHANNEL, EVIDENCE)
+    await expect(call).resolves.toMatchObject({ ok: true })
+    expect(upstream).toHaveBeenCalledTimes(1)
+    expect(engine.get(pending.id)?.status).toBe("consumed")
   })
 
   it("a guard timeout shorter than the rule expiry also expires the approval", async () => {
