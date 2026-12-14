@@ -714,7 +714,7 @@ export function createCronScheduler(opts: {
    * In-process caller for ANY registered daemon MCP tool by name — powers
    * `kind:"tool"` actions. See `dispatchTool` in `index.ts` (reaches into
    * an internal `McpServer`'s `_registeredTools` map; same cast as
-   * `__tests__/tool-subset.test.ts`). Omitted → `kind:"tool"` jobs fail
+   * `tools/__tests__/tool-subset.test.ts`). Omitted → `kind:"tool"` jobs fail
    * clearly at fire time rather than silently no-op'ing.
    */
   dispatchTool?: (name: string, inputs: Record<string, unknown>) => Promise<unknown>

@@ -8,7 +8,7 @@
  * user already has, instead of making them paste it again.
  *
  * It is a scanner, not a resolver. Two invariants make it money-safe, and the
- * suite in `__tests__/credential-discovery.test.ts` is written against both:
+ * suite in `accounts/__tests__/credential-discovery.test.ts` is written against both:
  *
  *  1. NEVER return (or log) a discovered secret's VALUE. Every probe answers a
  *     BOOLEAN "is a non-empty credential present here?" via {@link jsonFieldPresent}

@@ -263,7 +263,7 @@
     "clean": "rm -rf dist",
     "check-types": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
-    "gen:daemon-tool-names": "UPDATE_DAEMON_TOOL_NAMES=1 vitest run src/__tests__/daemon-tool-names.test.ts",
+    "gen:daemon-tool-names": "UPDATE_DAEMON_TOOL_NAMES=1 vitest run src/tools/__tests__/daemon-tool-names.test.ts",
     "test:watch": "vitest",
     "gen:checkpoint-schema": "vite-node scripts/gen-checkpoint-schema.mjs",
     "sim:inbound": "vite-node scripts/simulate-inbound.mjs",
