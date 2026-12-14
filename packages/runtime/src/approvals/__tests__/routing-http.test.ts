@@ -96,9 +96,15 @@ async function readAuditChain(): Promise<Array<Record<string, unknown>>> {
 
 const ROUTE = [{ id: "owner-tg", kind: "telegram" }]
 
+/** The routing table as the file stores it, nested under `approvals`. */
+async function storedRouting(): Promise<Record<string, Record<string, Record<string, unknown>>>> {
+  const cfg = (await readConfig()).approvals as Record<string, unknown> | undefined
+  return (cfg?.routing ?? {}) as Record<string, Record<string, Record<string, unknown>>>
+}
+
 describe("POST /approvals/routing/<target>", () => {
   it("refuses a write without the daemon's bearer token, before anything changes", async () => {
-    await writeConfig({ [APPROVAL_ROUTING_CONFIG_KEY]: {} })
+    await writeConfig({ approvals: { routing: {} } })
     const before = await readConfig()
     const { handled, res } = await call("POST", "/approvals/routing/app%3Acrm%2Fsend_mail", { channels: ["owner-tg"] })
     expect(handled).toBe(true)
@@ -108,12 +114,11 @@ describe("POST /approvals/routing/<target>", () => {
   })
 
   it("a valid write persists the line and appends one audit event in the chain", async () => {
-    await writeConfig({ [APPROVAL_ROUTING_CONFIG_KEY]: {}, reach: { routes: { owner: ROUTE } } })
+    await writeConfig({ approvals: { routing: {} }, reach: { routes: { owner: ROUTE } } })
     const { res } = await call("POST", "/approvals/routing/app%3Acrm%2Fsend_mail", { channels: ["owner-tg"], urgency: "high", ttlMs: 60_000, onUndelivered: "deny" })
     expect(res.status).toBe(200)
     expect(res.body?.ok).toBe(true)
-    const stored = await readConfig()
-    expect(stored[APPROVAL_ROUTING_CONFIG_KEY]).toEqual({
+    expect(await storedRouting()).toEqual({
       owner: { "app:crm/send_mail": { channels: ["owner-tg"], urgency: "high", ttlMs: 60_000, onUndelivered: "deny" } },
     })
     const chain = await readAuditChain()
@@ -136,7 +141,7 @@ describe("POST /approvals/routing/<target>", () => {
 
   it("a write refused by the validator (channels on a bypass line) changes nothing and audits nothing", async () => {
     await writeConfig({
-      [APPROVAL_ROUTING_CONFIG_KEY]: {},
+      approvals: { routing: {} },
       tools: { modes: { "app:crm/send_mail": { mode: "bypass" } } },
       reach: { routes: { owner: ROUTE } },
     })
@@ -144,30 +149,28 @@ describe("POST /approvals/routing/<target>", () => {
     expect(res.status).toBe(400)
     expect(res.body?.error).toBe("invalid_routing")
     expect(String(res.body?.message)).toMatch(/channels are refused on a bypass line/)
-    const stored = await readConfig()
-    expect(stored[APPROVAL_ROUTING_CONFIG_KEY]).toEqual({})
+    expect(await storedRouting()).toEqual({})
     await expect(readFile(join(dir, "approvals", "audit", "audit-log.jsonl"))).rejects.toThrow()
   })
 
   it("a channel absent from the principal's route is a warning and the saved line drops it", async () => {
-    await writeConfig({ [APPROVAL_ROUTING_CONFIG_KEY]: {}, reach: { routes: { owner: ROUTE } } })
+    await writeConfig({ approvals: { routing: {} }, reach: { routes: { owner: ROUTE } } })
     const { res } = await call("POST", "/approvals/routing/app%3Acrm%2Fsend_mail", { channels: ["gone", "owner-tg"] })
     expect(res.status).toBe(200)
     expect(String(res.body?.warnings ?? "")).toMatch(/"gone" not present/)
-    const stored = await readConfig()
-    expect((stored[APPROVAL_ROUTING_CONFIG_KEY] as Record<string, unknown>).owner).toEqual({
+    expect((await storedRouting()).owner).toEqual({
       "app:crm/send_mail": { channels: ["owner-tg"] },
     })
   })
 
   it("unset removes the line and audits the removal", async () => {
     await writeConfig({
-      [APPROVAL_ROUTING_CONFIG_KEY]: { owner: { "app:crm/send_mail": { channels: ["owner-tg"] } } },
+      approvals: { routing: { owner: { "app:crm/send_mail": { channels: ["owner-tg"] } } } },
       reach: { routes: { owner: ROUTE } },
     })
     const { res } = await call("POST", "/approvals/routing/app%3Acrm%2Fsend_mail", { unset: true })
     expect(res.status).toBe(200)
-    expect(((await readConfig())[APPROVAL_ROUTING_CONFIG_KEY] as Record<string, unknown>).owner).toEqual({})
+    expect((await storedRouting()).owner).toEqual({})
     const chain = await readAuditChain()
     expect(chain.some(e => e.action === "approval.routing.unset")).toBe(true)
   })
@@ -176,11 +179,13 @@ describe("POST /approvals/routing/<target>", () => {
 describe("GET /approvals/routing/explain/<target>", () => {
   it("answers with the priority level that gave the line", async () => {
     await writeConfig({
-      [APPROVAL_ROUTING_CONFIG_KEY]: {
-        owner: {
-          "app:crm/send_mail": { channels: ["owner-tg"], urgency: "high" },
-          "app:crm/*": { channels: ["prefix-tg"] },
-          default: { channels: ["default-tg"] },
+      approvals: {
+        routing: {
+          owner: {
+            "app:crm/send_mail": { channels: ["owner-tg"], urgency: "high" },
+            "app:crm/*": { channels: ["prefix-tg"] },
+            default: { channels: ["default-tg"] },
+          },
         },
       },
       reach: { routes: { owner: ROUTE } },

@@ -14,7 +14,6 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerApprovalRoutingTools } from "../routing-tools.js"
 import { loadConfig, saveConfig, CONFIG_FILE_PATH } from "../../config/config.js"
-import { APPROVAL_ROUTING_CONFIG_KEY } from "../../reach/approval-routing.js"
 
 let dir: string
 let configPath: string
@@ -51,10 +50,12 @@ describe("approval_routing_explain", () => {
     await writeFile(
       configPath,
       JSON.stringify({
-        [APPROVAL_ROUTING_CONFIG_KEY]: {
-          owner: {
-            "app:example-books/post-entry": { channels: ["owner-tg"], urgency: "high" },
-            "app:example-books/*": { urgency: "low" },
+        approvals: {
+          routing: {
+            owner: {
+              "app:example-books/post-entry": { channels: ["owner-tg"], urgency: "high" },
+              "app:example-books/*": { urgency: "low" },
+            },
           },
         },
       }),
