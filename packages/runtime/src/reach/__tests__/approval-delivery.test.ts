@@ -59,7 +59,8 @@ interface HookCall {
 function fakeWebhook(answer: () => Response) {
   const calls: HookCall[] = []
   const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
-    calls.push({ url: String(url), body: JSON.parse(String(init?.body ?? "{}")) })
+    const text = new TextDecoder().decode(init?.body as Uint8Array)
+    calls.push({ url: String(url), body: JSON.parse(text) })
     return answer()
   }) as typeof fetch
   return { fetchImpl, calls }
@@ -184,7 +185,12 @@ describe("REACH router over approvals.routing", () => {
   })
 
   const routeEntries = [
-    { id: "orchestrator", kind: "webhook" },
+    {
+      id: "orchestrator",
+      kind: "webhook",
+      url: `https://receiver.invalid/api/reach`,
+      secret: "whsec_" + Buffer.alloc(32, 3).toString("base64"),
+    },
     { id: "tg", kind: "telegram" },
   ]
 
@@ -331,6 +337,8 @@ describe("REACH router over approvals.routing", () => {
     await until(() => engine.get(record.id)!.status === "denied")
     const final = engine.get(record.id)!
     expect(final.decision).toMatchObject({ decision: "denied", channel: "undelivered" })
+    // The decided event comes after the audit event, like every decide path.
+    await until(() => events.some(e => e.type === "approval:decided"))
     expect(events.some(e => e.type === "approval:decided")).toBe(true)
   })
 
@@ -453,7 +461,7 @@ describe("createApprovalDeliveryHost: delegate delivery", () => {
   it("reads the live grants per call, so a revoked one stops the next delivery", async () => {
     const inbox: Array<{ to: string }> = []
     const sessions: ApprovalDeliverySessions = {
-      list: () => [{ id: "sess_d", kind: "agent-cli", status: "running", alive: true, operator: "accountant" }],
+      list: () => [{ id: "sess_d", kind: "agent-cli", status: "running", alive: true, operator: "operator:accountant" }],
       sendMessage: async message => {
         inbox.push({ to: message.to })
         return {}
@@ -489,7 +497,7 @@ describe("createApprovalDeliveryHost: delegate delivery", () => {
 
   it("a request whose approver is human is never delivered to a delegate", async () => {
     const sessions: ApprovalDeliverySessions = {
-      list: () => [{ id: "sess_d", kind: "agent-cli", status: "running", alive: true, operator: "accountant" }],
+      list: () => [{ id: "sess_d", kind: "agent-cli", status: "running", alive: true, operator: "operator:accountant" }],
       sendMessage: async () => {
         throw new Error("must not be called")
       },
