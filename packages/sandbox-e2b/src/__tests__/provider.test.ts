@@ -114,17 +114,17 @@ describe("e2bSandboxProvider.boot", () => {
       return sandboxCreateMock.mock.calls[0]?.[1] as Record<string, unknown>
     }
 
-    it("pauses on timeout when the spec declares pause_after_idle (a forgotten box parks instead of being wiped)", async () => {
+    it("pauses on timeout by default, so a forgotten box keeps its state", async () => {
+      const opts = await bootWith({ provider: "e2b", config: {} })
+      expect(opts.lifecycle).toEqual({ onTimeout: "pause" })
+    })
+
+    it("still pauses on timeout when the spec declares pause_after_idle", async () => {
       const opts = await bootWith({ provider: "e2b", config: {}, lifecycle: { pause_after_idle: "idle-120" } })
       expect(opts.lifecycle).toEqual({ onTimeout: "pause" })
     })
 
-    it("leaves e2b's default untouched when the spec declares no idle pause", async () => {
-      const opts = await bootWith({ provider: "e2b", config: {} })
-      expect(opts).not.toHaveProperty("lifecycle")
-    })
-
-    it("lets an explicit config.onTimeout win over the derived default", async () => {
+    it("lets an explicit config.onTimeout win over the default", async () => {
       const opts = await bootWith({
         provider: "e2b",
         config: { onTimeout: "kill" },
@@ -133,9 +133,9 @@ describe("e2bSandboxProvider.boot", () => {
       expect(opts.lifecycle).toEqual({ onTimeout: "kill" })
     })
 
-    it("ignores an invalid config.onTimeout", async () => {
+    it("ignores an invalid config.onTimeout and keeps the pause default", async () => {
       const opts = await bootWith({ provider: "e2b", config: { onTimeout: "explode" } })
-      expect(opts).not.toHaveProperty("lifecycle")
+      expect(opts.lifecycle).toEqual({ onTimeout: "pause" })
     })
   })
 

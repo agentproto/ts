@@ -41,7 +41,7 @@ import type {
   SandboxSpec,
   SandboxUsageWindow,
 } from "@agentproto/sandbox"
-import { resolveLifecyclePolicy, SandboxBoxGoneError, scrubCommandFromMessage } from "@agentproto/sandbox"
+import { SandboxBoxGoneError, scrubCommandFromMessage } from "@agentproto/sandbox"
 import {
   DEFAULT_SIZE,
   DEFAULT_TEMPLATE,
@@ -129,12 +129,17 @@ interface E2bSandboxConfig {
   workspace?: string
   /** Sandbox lifetime cap, forwarded to `Sandbox.create`. */
   timeoutMs?: number
-  /** What e2b does when `timeoutMs` runs out: `"pause"` snapshots the box
-   *  (disk + memory, reconnectable, not billed while paused), `"kill"`
-   *  destroys it. Default: `"pause"` when the spec declares
-   *  `lifecycle.pause_after_idle` (the box is meant to outlive idleness, so
-   *  the provider-side expiry must not wipe it), otherwise unset — e2b's own
-   *  default, currently `kill`. See {@link resolveOnTimeout}. */
+  /** Lifetime re-armed when a RESUMED box is reconnected: `connect()` calls
+   *  `sandbox.setTimeout` with it. Defaults to `timeoutMs`, then
+   *  {@link DEFAULT_SANDBOX_TIMEOUT_MS}, so a reconnect gets the same runway
+   *  a fresh boot does. A caller can give reconnects a SHORTER runway without
+   *  shortening a fresh boot's lifetime. */
+  connectTimeoutMs?: number
+  /** What e2b does when the box's lifetime runs out: `"pause"` snapshots the
+   *  box (disk + memory, reconnectable, not billed while paused), `"kill"`
+   *  destroys it. Defaults to `"pause"`, so a forgotten box keeps its state
+   *  instead of being wiped; an explicit value overrides it. See
+   *  {@link resolveOnTimeout}. */
   onTimeout?: "pause" | "kill"
   /** How long to wait for the health probe before assuming the daemon isn't autostarted. */
   healthProbeTimeoutMs?: number
@@ -277,6 +282,7 @@ function readE2bConfig(spec: SandboxSpec): E2bSandboxConfig {
     port: typeof config.port === "number" ? config.port : undefined,
     workspace: typeof config.workspace === "string" ? config.workspace : undefined,
     timeoutMs: typeof config.timeoutMs === "number" ? config.timeoutMs : undefined,
+    connectTimeoutMs: typeof config.connectTimeoutMs === "number" ? config.connectTimeoutMs : undefined,
     onTimeout: config.onTimeout === "pause" || config.onTimeout === "kill" ? config.onTimeout : undefined,
     healthProbeTimeoutMs:
       typeof config.healthProbeTimeoutMs === "number" ? config.healthProbeTimeoutMs : undefined,
@@ -851,18 +857,19 @@ function toBootedSandbox(
 }
 
 /**
- * The e2b `lifecycle.onTimeout` for a fresh boot. An explicit
- * `config.onTimeout` wins; otherwise a spec that declares
- * `lifecycle.pause_after_idle` gets `"pause"`, because e2b's own default
- * (`kill`, measured 2026-10-15) would destroy a box whose whole point is to
- * survive going idle — a forgotten box would lose its state instead of
- * parking it, and pausing costs nothing (a paused box is not billed and
- * holds no concurrency slot). `undefined` leaves the field out of the create
- * request, so every other spec keeps e2b's default untouched.
+ * The e2b `lifecycle.onTimeout` for a fresh boot. Defaults to `"pause"`, so a
+ * forgotten box keeps its state instead of being wiped (e2b's own default is
+ * `kill`, measured 2026-10-15; a paused box is not billed and holds no
+ * concurrency slot). An explicit `config.onTimeout` overrides it.
  */
-function resolveOnTimeout(spec: SandboxSpec, config: E2bSandboxConfig): "pause" | "kill" | undefined {
-  if (config.onTimeout) return config.onTimeout
-  return resolveLifecyclePolicy(spec, false).pauseAfterIdleMs !== undefined ? "pause" : undefined
+function resolveOnTimeout(config: E2bSandboxConfig): "pause" | "kill" {
+  return config.onTimeout ?? "pause"
+}
+
+/** The lifetime `connect()` re-arms on a resumed box: `connectTimeoutMs`,
+ *  else the boot `timeoutMs`, else {@link DEFAULT_SANDBOX_TIMEOUT_MS}. */
+function resolveConnectTimeoutMs(config: E2bSandboxConfig): number {
+  return config.connectTimeoutMs ?? config.timeoutMs ?? DEFAULT_SANDBOX_TIMEOUT_MS
 }
 
 /** `files.read` defaults to a 60s request timeout, too short for the largest
@@ -1018,13 +1025,13 @@ export const e2bSandboxProvider: SandboxProvider = {
     const port = config.port ?? DEFAULT_PORT
     const workspace = config.workspace ?? DEFAULT_WORKSPACE
 
-    const onTimeout = resolveOnTimeout(spec, config)
+    const onTimeout = resolveOnTimeout(config)
     const metadata = buildSandboxMetadata(config)
     const sandbox = await Sandbox.create(template, {
       apiKey: process.env.E2B_API_KEY,
       envs: opts.env,
       timeoutMs: config.timeoutMs ?? DEFAULT_SANDBOX_TIMEOUT_MS,
-      ...(onTimeout ? { lifecycle: { onTimeout } } : {}),
+      lifecycle: { onTimeout },
       ...(metadata ? { metadata } : {}),
     })
 
@@ -1081,9 +1088,10 @@ export const e2bSandboxProvider: SandboxProvider = {
       throw err
     }
     // A resumed box keeps its ORIGINAL lifetime deadline — re-arm it so the
-    // reconnected session gets the same runway a fresh boot gets (same
-    // 5-minute-default trap as `boot`, see DEFAULT_SANDBOX_TIMEOUT_MS).
-    await sandbox.setTimeout(config.timeoutMs ?? DEFAULT_SANDBOX_TIMEOUT_MS)
+    // reconnected session isn't reaped mid-turn (same 5-minute-default trap as
+    // `boot`, see DEFAULT_SANDBOX_TIMEOUT_MS). `config.connectTimeoutMs` can
+    // give reconnects a shorter runway; it falls back to the boot lifetime.
+    await sandbox.setTimeout(resolveConnectTimeoutMs(config))
 
     // Same never-leak contract as `boot`: a reconnect whose daemon won't come
     // back healthy must reclaim the box rather than leave it running orphaned.
@@ -1249,7 +1257,7 @@ function finishConnect(
     host,
     token,
     spec.extraPorts,
-    readE2bConfig(spec).timeoutMs ?? DEFAULT_SANDBOX_TIMEOUT_MS,
+    resolveConnectTimeoutMs(readE2bConfig(spec)),
   )
 }
 
