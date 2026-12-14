@@ -208,7 +208,7 @@ describe("the trace tells an agent from a human", () => {
     const signature = JSON.parse(readFileSync(join(home, sigPath!), "utf8"))
     const signer = delegateSigner(OPERATOR)
     expect(signature).toMatchObject({ signer, signerKind: "agent", method: "agent_confirm" })
-    expect(signature.evidence).toMatchObject({ kind: "agent_confirm", modelId: "model-x", authorizedByPolicy: "defaults.messaging.grants:grants[0]" })
+    expect(signature.evidence).toMatchObject({ kind: "agent_confirm", modelId: "model-x", authorizedByPolicy: "approvals.grants:grants[0]" })
     const line = auditLines().find(l => l["action"] === "signature.created")
     expect(line).toMatchObject({ actorKind: "agent", actorId: signer.slice("agent:".length) })
   })

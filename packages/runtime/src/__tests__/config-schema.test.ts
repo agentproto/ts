@@ -697,7 +697,7 @@ describe("defaults.messaging.grants key", () => {
     ])
     expect(got.ok).toBe(false)
     expect(got.error).toContain(
-      "only session:message, session:prompt, session:control and approval:decide grants with a string principal are honored here",
+      "only session:message, session:prompt and session:control grants with a string principal are honored here",
     )
     expect(
       validateConfigKeyValue("defaults.messaging.grants", [
@@ -709,7 +709,7 @@ describe("defaults.messaging.grants key", () => {
     ])
     expect(conditions.ok).toBe(false)
     expect(conditions.error).toContain(
-      "only session:message, session:prompt, session:control and approval:decide grants with a string principal are honored here",
+      "only session:message, session:prompt and session:control grants with a string principal are honored here",
     )
   })
 })

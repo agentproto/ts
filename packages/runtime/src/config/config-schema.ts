@@ -23,6 +23,7 @@ import { sentinelRoutesSchema, sentinelRoutingModeSchema } from "@agentproto/sen
 import { adapterDeprecation } from "../harness-alias.js"
 import { FOLLOWUPS_CONFIG_KEYS, followupsConfigSchema, followupsLauncherSchema } from "../followups/config-schema.js"
 export { followupsLauncherSchema }
+import { APPROVAL_GRANTS_CONFIG_KEYS } from "../approvals/grants-config.js"
 import { ACCOUNT_SLOT_NAME_RE, SLOT_REF_PREFIX } from "../accounts/slot-ref.js"
 // The browser entry: the same pure URL helpers, without pulling node:crypto in.
 import { resolvePairPageUrl, DEFAULT_PAIR_PAGE } from "@agentproto/secrets/pairing/browser"
@@ -211,14 +212,14 @@ const mcpDefaultsConfigSchema: z.ZodType<McpDefaultsConfig> = z
  * `defaults.messaging.grants` - explicit AIP-38 grants the messaging ACL and
  * the drive gate honor. The accepted shape is a strict subset of an AIP-38
  * `Grant`: a string principal, at least one `session:message`,
- * `session:prompt`, `session:control` or `approval:decide` action (with an optional scope),
+ * `session:prompt` or `session:control` action (with an optional scope),
  * `ttl_seconds`, `granted_at` and `revoked`. Other actions, an object-form
  * principal and conditions are rejected here. This is the one list of
  * session-to-session grants: it keeps its `defaults.messaging` name.
  */
 const unsupportedSessionGrantMessage =
-  "only session:message, session:prompt, session:control and approval:decide grants with a string principal are honored here"
-const sessionGrantActions = ["session:message", "session:prompt", "session:control", "approval:decide"] as const
+  "only session:message, session:prompt and session:control grants with a string principal are honored here"
+const sessionGrantActions = ["session:message", "session:prompt", "session:control"] as const
 /** `defaults.permissionGrants`: session label -> Claude Code allow rules
  *  (`permission-grants.ts`). */
 const permissionGrantsSchema = z.record(
@@ -867,18 +868,15 @@ export const agentprotoConfigSchema = z
 // here: every nested object schema is `.passthrough()`'d (by requirement —
 // unknown keys must survive), and a `.passthrough()` schema's inferred
 // output always carries an implicit `[x: string]: unknown` catchall. That
-// catchall structurally satisfies ANY interface shape (every property type
-// is assignable to `unknown`), so `AgentprotoConfig[K] extends
-// ConfigSchemaOutput[K]` is both vacuous — it can never actually catch "the
-// interface grew a field the schema forgot" — AND empirically fails to
-// compile even for the most trivial single-field case, for reasons internal
-// to how TypeScript resolves a passthrough object's catchall against a
-// plain (non-indexed) interface. Since it can't do the job it would be
-// there for, it's dropped rather than kept as a check that always passes
-// (or always breaks) for reasons unrelated to real drift. The
-// `findUnclassifiedConfigPaths` drift TEST (`__tests__/config-schema.test.ts`)
-// covers the complementary direction at runtime: every leaf the schema
-// itself declares must be classified in `CONFIG_KEYS`.
+// catchall structurally satisfies ANY interface shape (every property type is assignable to
+// `unknown`), so `AgentprotoConfig[K] extends ConfigSchemaOutput[K]` is both vacuous (it can never
+// catch "the interface grew a field the schema forgot") AND empirically fails to compile even for
+// the most trivial single-field case, for reasons internal to how TypeScript resolves a
+// passthrough object's catchall against a plain (non-indexed) interface. Since it can't do the
+// job it would be there for, it's dropped rather than kept as a check that always passes (or
+// always breaks) for reasons unrelated to real drift. The `findUnclassifiedConfigPaths` drift
+// TEST (`__tests__/config-schema.test.ts`) covers the complementary direction at runtime: every
+// leaf the schema itself declares must be classified in `CONFIG_KEYS`.
 type ConfigSchemaOutput = z.infer<typeof agentprotoConfigSchema>
 type Extends<A, B> = [A] extends [B] ? true : false
 type AssertTrue<_T extends true> = void
@@ -1445,6 +1443,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     help: "Base URL of the authenticated human approval page (an external console). A pending approval is projected to MCP clients as a url elicitation to <uiBaseUrl>?approval=<id>, never with a credential in the link. The Telegram approval card also links it: a card that announces the page (a cut, more sections or links) or that needs it (preview presentation \"webview\", or files the chat does not receive) carries a Voir button to it. Without it, such a request is not left without a path: the full text is sent in successive Telegram messages, closed by the native Approve / Refuse. Unset (default): no approval elicitation is produced. Owner-only: an agent must not point humans at another page.",
   },
   ...FOLLOWUPS_CONFIG_KEYS,
+  ...APPROVAL_GRANTS_CONFIG_KEYS,
   {
     path: "approvals.defaultTtlMs",
     schema: z.number().int().min(0),
@@ -2574,7 +2573,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     writable: true,
     section: "defaults",
     label: "MCP surface profile",
-    help: "Default /mcp tool surface: core, orchestrator, antigravity, apps, admin, full, or a comma-composed list. Absent ⇒ full. A ?profile= query wins.",
+    help: "Default /mcp tool surface: core, orchestrator, antigravity, apps, admin, delegate, full, or a comma-composed list. Absent ⇒ full. A ?profile= query wins.",
     default: "full",
   },
   {
@@ -2727,7 +2726,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     writable: true,
     section: "defaults",
     label: "Explicit message grants",
-    help: "The one list of session-to-session AIP-38 grants. A matching session:message grant may admit a message pair the tree and the messaging switches refuse (relation \"granted\"); a matching session:prompt grant may admit agent_prompt, and a matching session:control grant may admit agent_interrupt / agent_kill / session_restart / session_continue_fresh, when the legacy owner gate refuses. An approval:decide grant delegates approvals to an agent: principal operator://<operator ref of the agent session>, scope a target id or bounded prefix (app:crm/*), ttl_seconds and granted_at required (a grant without expiry or with a lone * scope is refused). Each accepted grant has a string principal, at least one { action: \"session:message\" | \"session:prompt\" | \"session:control\", scope? } and optional effect/ttl_seconds/granted_at/revoked. Scope forms that work match the TARGET: <sessionId>, label:<target operator label>, workspace:<target verified workspace slug>. A matching deny wins. Empty (the default) changes nothing. Takes effect on the next call.",
+    help: "The one list of session-to-session AIP-38 grants. A matching session:message grant may admit a message pair the tree and the messaging switches refuse (relation \"granted\"); a matching session:prompt grant may admit agent_prompt, and a matching session:control grant may admit agent_interrupt / agent_kill / session_restart / session_continue_fresh, when the legacy owner gate refuses. Each accepted grant has a string principal, at least one { action: \"session:message\" | \"session:prompt\" | \"session:control\", scope? } and optional effect/ttl_seconds/granted_at/revoked. Scope forms that work match the TARGET: <sessionId>, label:<target operator label>, workspace:<target verified workspace slug>. A matching deny wins. Empty (the default) changes nothing. Takes effect on the next call.",
     default: [],
   },
   {

@@ -157,7 +157,7 @@ orchestrator on a harness permission is unchanged.
 
 **The delegation is an AIP-38 grant**, read by the same grant evaluation as the
 session grants (`permissions/permissions.ts`), from the daemon config key
-`defaults.messaging.grants`:
+`approvals.grants` (owner-only, `writable: false`, accepts only the `approval:decide` action):
 
 ```json
 {
@@ -188,14 +188,15 @@ session grants (`permissions/permissions.ts`), from the daemon config key
   gets `not_delegated`. A matching deny, a revoked grant and an expired grant
   are honoured.
 
-Who writes the grant: the operator, with `agentproto config set
-defaults.messaging.grants <json>` or by editing `~/.agentproto/config.json`.
-The key sits under `defaults.messaging`, which a session cannot write through
-`config_set` (`config/config-tools.ts`, `OPERATOR_ONLY_KEYS`); no other tool the
-model can call writes it. Issuing such a grant through an AIP-82 mandate (human
+Who writes the grant: the operator, by editing `~/.agentproto/config.json`
+(`config_set` refuses the key: `writable: false`, and a session caller is also
+refused as operator-only, `config/config-tools.ts` `OPERATOR_ONLY_KEYS`); no
+other tool the model can call writes it. Issuing such a grant through an AIP-82 mandate (human
 approved text, expiry, caps, revocation, usage register) is not implemented yet.
 
-`approval_decide_delegated` calls `decideByDelegate(id, caller, verdict,
+`approval_decide_delegated` is turned on per connection with `?profile=delegate`
+on `/mcp` (or `defaults.mcp.profile`, composable: `core,delegate`); the default
+and `full` surfaces never register it. It calls `decideByDelegate(id, caller, verdict,
 reason?)` and nothing else; it exists only on a connection that asks for the
 `delegate` profile. Refusals: `not_pending`, `human_only`, `not_delegated`. An
 approve is signed `agent:<operator slug>-<hash>` (`signerKind: "agent"`, method

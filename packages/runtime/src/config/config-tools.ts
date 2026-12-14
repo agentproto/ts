@@ -265,6 +265,7 @@ const OPERATOR_ONLY_KEYS = [
   "defaults.identity",
   "defaults.tasks.operatorDelegates",
   "defaults.permissionGrants",
+  "approvals.grants",
 ] as const
 
 export function isOperatorOnlyConfigKey(key: string): boolean {

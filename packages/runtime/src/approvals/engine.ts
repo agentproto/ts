@@ -698,7 +698,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
           modelId: caller.modelId ?? "unknown",
           promptContextHash: record.payloadHash,
           ...(reason ? { reasoningSummary: reason } : {}),
-          authorizedByPolicy: `defaults.messaging.grants:${grant.id}`,
+          authorizedByPolicy: `approvals.grants:${grant.id}`,
         },
         metadata: { agentproto: { operator, approverId: grant.id, ...(caller.sessionId ? { sessionId: caller.sessionId } : {}) } },
       })

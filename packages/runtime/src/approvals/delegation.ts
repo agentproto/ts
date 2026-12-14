@@ -25,7 +25,7 @@
  * other than `approval:decide` itself, a principal other than `operator://`.
  * An explicit deny, a revoked grant and an expired grant are honoured by the
  * evaluation. Issuing a grant by an AIP-82 mandate is a later step; today the
- * operator writes it (see `docs/reference/approvals-aip7.md`).
+ * operator writes it (see `docs/reference/approvals-aip7.md`). The grants live under `approvals.grants`.
  */
 
 import { createHash } from "node:crypto"
@@ -37,7 +37,16 @@ import type { DelegationGrant } from "./engine.js"
 export const APPROVAL_DECIDE_ACTION = "approval:decide"
 const OPERATOR_PRINCIPAL_PREFIX = "operator://"
 
-/** The grant principal of an operator ref: `operator:crm@o/w` -> `operator://crm@o/w`. */
+/**
+ * The grant principal of an operator ref. Rule: take the canonical compact ref
+ * (`operator:<slug>[@<owner>/<workspace>]`, see `canonicalOperatorRef`, which
+ * also rewrites `ws://operators/<slug>`) and replace its `operator:` scheme by
+ * the AIP-23 form `operator://`, keeping the rest: `operator:accountant` gives
+ * `operator://accountant`, `operator:crm@acme/main` gives
+ * `operator://crm@acme/main`. The scheme is never doubled
+ * (`operator://operator:accountant` is wrong). A ref that does not canonicalize
+ * has no principal.
+ */
 export function operatorPrincipal(operator: string): string | undefined {
   const canonical = canonicalOperatorRef(operator)
   return canonical === undefined ? undefined : `${OPERATOR_PRINCIPAL_PREFIX}${canonical.slice("operator:".length)}`

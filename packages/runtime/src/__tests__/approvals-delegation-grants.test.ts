@@ -11,7 +11,8 @@ import type { Grant } from "@agentproto/policy"
 import { delegateCallerOfSession } from "../approvals/delegate-tool.js"
 import { evaluateDelegation, isBoundedScope, operatorPrincipal } from "../approvals/delegation.js"
 import { configDelegationResolver } from "../approvals/delegation-config.js"
-import { validateConfigKeyValue } from "../config/config-schema.js"
+import { validateConfigKeyType, validateConfigKeyValue } from "../config/config-schema.js"
+import { configSet } from "../config/config-tools.js"
 
 const OPERATOR = "operator:accountant"
 const TARGET = "app:crm/send"
@@ -124,9 +125,9 @@ describe("a delegation must expire and be bounded", () => {
 })
 
 describe("where the grants are read", () => {
-  it("the daemon resolver reads defaults.messaging.grants fresh on every call", async () => {
+  it("the daemon resolver reads approvals.grants fresh on every call", async () => {
     let grants: Grant[] = [grant({ granted_at: new Date().toISOString() })]
-    const resolve = configDelegationResolver(async () => ({ defaults: { messaging: { grants } } }) as never)
+    const resolve = configDelegationResolver(async () => ({ approvals: { grants } }) as never)
     expect(await resolve(OPERATOR, TARGET)).toEqual({ id: "grants[0]" })
     grants = [grant({ granted_at: new Date().toISOString(), revoked: true })]
     expect(await resolve(OPERATOR, TARGET)).toBeUndefined()
@@ -134,8 +135,12 @@ describe("where the grants are read", () => {
     expect(await none(OPERATOR, TARGET)).toBeUndefined()
   })
 
-  it("the config accepts an approval:decide grant on the existing key", () => {
-    expect(validateConfigKeyValue("defaults.messaging.grants", [grant()]).ok).toBe(true)
+  it("approvals.grants accepts only approval:decide grants, and the evaluator sees nothing under defaults.messaging.grants", async () => {
+    expect(validateConfigKeyValue("approvals.grants", [grant()]).ok).toBe(false) // not writable: the CLI path validates type only
+    expect(validateConfigKeyType("approvals.grants", [grant()]).ok).toBe(true)
+    expect(validateConfigKeyType("approvals.grants", [{ ...grant(), actions: [{ action: "session:message" }] }]).ok).toBe(false)
+    const elsewhere = configDelegationResolver(async () => ({ defaults: { messaging: { grants: [grant()] } } }) as never)
+    expect(await elsewhere(OPERATOR, TARGET)).toBeUndefined()
   })
 })
 
@@ -158,5 +163,19 @@ describe("only an identity the daemon attests holds the delegation", () => {
   it("a host-spawned session with no operator, or an unknown session, carries none", () => {
     expect(delegateCallerOfSession("sess_2", { kind: "agent" })?.operator).toBeUndefined()
     expect(delegateCallerOfSession("sess_ghost", undefined)).toBeUndefined()
+  })
+})
+
+describe("the key is the operator's, not a model's", () => {
+  const deps = { bootConfig: {}, loadCfg: async () => ({}) as never, saveCfg: async () => undefined, configPath: () => "/tmp/agentproto-test-config.json" }
+
+  it("config_set refuses the key for the operator: not writable", async () => {
+    expect(await configSet({ key: "approvals.grants", value: [grant()] }, deps as never)).toMatchObject({ ok: false, error: "not_writable" })
+  })
+
+  it("config_set refuses it for a session caller too, as operator-only, before anything else", async () => {
+    const session = { credentialSessionId: "sess_agent", isHostSpawned: () => true }
+    expect(await configSet({ key: "approvals.grants", value: [grant()] }, deps as never, session)).toMatchObject({ ok: false, error: "operator_only" })
+    expect(await configSet({ key: "approvals.grants", unset: true }, deps as never, session)).toMatchObject({ ok: false, error: "operator_only" })
   })
 })
