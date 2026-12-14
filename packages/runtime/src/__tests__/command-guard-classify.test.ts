@@ -123,11 +123,17 @@ describe("broad (workspace-wide) commands", () => {
     expect(r.broad).toBe(true)
   })
 
-  it("a -C / --dir / --prefix subdirectory is a scope, not broad", () => {
+  it("-C / --dir / --prefix move the cwd the command is judged from", () => {
+    // A subdirectory that is not a workspace root is not broad.
     expect(at(ws, "pnpm", "-C", "packages/a", "build").broad).toBeFalsy()
     expect(at(ws, "npm", "--prefix", "packages/a", "run", "build").broad).toBeFalsy()
     expect(at(ws, "pnpm", "--dir", "packages/a", "test").broad).toBeFalsy()
+    // Paths that resolve to the workspace root are broad, however they are written.
     expect(at(ws, "pnpm", "-C", ".", "build").broad).toBe(true)
+    expect(at(pkg, "pnpm", "-C", "..", "build").broad).toBeFalsy() // packages/, not the root
+    expect(at(pkg, "pnpm", "-C", "../..", "build").broad).toBe(true)
+    expect(at(ws, "pnpm", "-C", "packages/..", "build").broad).toBe(true)
+    expect(at(pkg, "pnpm", "--prefix", ws, "run", "build").broad).toBe(true)
   })
 
   it("a package.json workspaces root is broad too", () => {

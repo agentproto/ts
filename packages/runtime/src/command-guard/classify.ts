@@ -96,12 +96,6 @@ export function commandGuardClassifier(
       if (a.startsWith("-")) {
         if (a.startsWith("--filter=")) filters.push(a.slice("--filter=".length))
         else if (a === "--filter" || a === "-F") filters.push(argv[i + 1] ?? "")
-        else if (a === "-C" || a === "--dir" || a === "--prefix" || a === "--cwd") {
-          // The target directory is the effective cwd: a subdirectory is a
-          // scope, the workspace root itself (`.`) is not.
-          const dir = argv[i + 1] ?? ""
-          if (dir !== "" && dir !== "." && dir !== "./") filters.push(dir)
-        }
         if (valueFlags.indexOf(a) >= 0) i++
         continue
       }
@@ -300,8 +294,27 @@ export function commandGuardClassifier(
     return none(verb)
   }
 
-  function classify(name: string, argv: readonly string[], cwd: string, opts?: { watchDefault?: boolean }): CommandGuardClass {
+  /**
+   * `-C` / `--dir` / `--prefix` / `--cwd` change the directory the command runs
+   * in: judge it from there, whether that is `.`, `..`, a subdirectory or an
+   * absolute path (the last flag wins).
+   */
+  function effectiveCwd(argv: readonly string[], cwd: string): string {
+    let eff = path.resolve(cwd)
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i]!
+      if (a === "--") break
+      if ((a === "-C" || a === "--dir" || a === "--prefix" || a === "--cwd") && argv[i + 1] !== undefined) {
+        eff = path.resolve(eff, argv[i + 1]!)
+        i++
+      }
+    }
+    return eff
+  }
+
+  function classify(name: string, argv: readonly string[], cwd0: string, opts?: { watchDefault?: boolean }): CommandGuardClass {
     watchDefault = Boolean(opts && opts.watchDefault)
+    const cwd = effectiveCwd(argv, cwd0)
     if (name === "pnpm" || name === "npm" || name === "yarn") return classifyPm(name, argv, cwd)
     if (name === "npx") return classifyNpx(argv, cwd)
     return classifyTool(name, argv, cwd)
