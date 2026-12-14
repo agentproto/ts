@@ -52,11 +52,12 @@ function modelIdentity(
   const product = parsed ? stripModelContextHint(parsed.product) : id
   const vendorProduct = vendor ? `${vendor}/${product}` : undefined
   const effectiveRoute = route ?? parsed?.route
-  // A caller that already has the catalog's row (`row.ref`, `row.route`)
-  // passes its OWN directness so this stays byte-for-byte the read-side rule;
-  // spawn / live set_model derive it from the effective route.
+  // Catalog rows carry their own route classification. For a bare id at
+  // spawn, the adapter's route classification takes precedence over the
+  // global default provider. Qualified ids still use their explicit vendor.
+  const knownDirect = route === undefined || parsed === undefined ? directOverride : undefined
   const direct =
-    directOverride ??
+    knownDirect ??
     (vendor !== undefined
       ? effectiveRoute !== undefined
         ? effectiveRoute === vendor
@@ -100,13 +101,14 @@ export function profileAllowsModelId(
   )
   const ids = curation.ids.map(stripModelContextHint)
   if (ids.some(id => candidates.has(id))) return true
-  // An id the catalog has no vendor for (a model newer than this build) on the
-  // profile's own endpoint is unambiguous: the endpoint is the vendor.
+  // With no explicit route classification or catalog vendor, fall back to
+  // the profile's own endpoint for a bare id newer than the catalog.
   const ownEndpoint =
+    opts?.direct === undefined &&
     identity.vendorProduct === undefined &&
     opts?.route !== undefined &&
     opts.route === profile.endpoint &&
-    !identity.id.includes("/")
+    !/[/@]/.test(identity.id)
   return (identity.direct || ownEndpoint) && ids.includes(identity.product)
 }
 

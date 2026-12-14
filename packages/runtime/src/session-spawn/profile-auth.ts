@@ -371,7 +371,10 @@ export async function pickEligibleAccessProfile(
     if (projected && routeEligible) {
       if (
         requestedModel &&
-        !profileAllowsModelId(profile, requestedModel, { route: projected.routeId })
+        !profileAllowsModelId(profile, requestedModel, {
+          route: projected.routeId,
+          direct: projected.direct,
+        })
       ) {
         modelRefusal ??= { profileId: profile.id, ids: profile.models?.ids ?? [] }
         continue
@@ -396,7 +399,13 @@ export async function pickEligibleAccessProfile(
         ) {
           continue
         }
-        if (requestedModel && !profileAllowsModelId(stored, requestedModel, { route: hintRouteId })) {
+        if (
+          requestedModel &&
+          !profileAllowsModelId(stored, requestedModel, {
+            route: hintRouteId,
+            direct: firstProjected.direct,
+          })
+        ) {
           continue
         }
         eligibleAlternatives.push(stored.id)
