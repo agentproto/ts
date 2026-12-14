@@ -417,13 +417,14 @@ translation are all reused, not reimplemented.
 A batch whose items resolve to several providers is split into per-provider
 sub-batches and re-aggregated by `custom_id`:
 
-- **`anthropic`** and **`openrouter`** run on that provider's own async Batch
-  API — **50% of token price**, up to a 24h window.
-- **Everything else** (`moonshot`, `requesty`, `zai`, `groq`, `xai`, `openai`)
-  has no batch API of its own, so items run through a local-queue emulation:
-  the proxy submits each item to its **own** `/v1/messages` over loopback, so
-  tool caps, thinking-strip, and empty-turn retry all still apply. **Full
-  price** — there is no provider-side discount to draw from.
+- **`anthropic`** and **`openrouter`** use their native batch APIs.
+  Anthropic charges half its standard token rates. OpenRouter rates vary by model.
+- **Other routes** use local-queue emulation at standard token rates. The
+  proxy sends each item through its own `/v1/messages` route, including tool
+  caps, thinking stripping, and empty-turn retries. This includes
+  [OpenAI](https://developers.openai.com/api/docs/guides/batch) and
+  [Gemini](https://ai.google.dev/gemini-api/docs/batch-api), whose native APIs
+  require their own drivers.
 
 ### Credentials
 
@@ -443,6 +444,9 @@ attempts to send a subscription token to it.
 Batch records outlive the process — on restart, a native sub-batch simply
 re-polls the provider by its stored id, and an unfinished local-queue
 sub-batch resumes only the items still missing a result.
+The `@agentproto/batch` registry writes new and updated records under
+`batches/<id>.json` in the same state directory. Existing records under
+`proxy-batches/` are still readable.
 
 ---
 

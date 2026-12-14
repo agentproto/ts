@@ -10,8 +10,12 @@
  */
 
 import type { CatalogProvider } from "../schema/base.js"
+import type { LlmBatchFacet } from "../schema/llm.js"
+import { getProviderBatchFacet, isDiscountedXaiBatchModel } from "./batch.js"
 
 export interface LLMPricing {
+  /** Optional batch capability override for this route. */
+  batch?: LlmBatchFacet
   /** Provider cost: $ per 1M input tokens */
   inputPer1M: number
   /** Provider cost: $ per 1M output tokens */
@@ -723,16 +727,68 @@ export interface ModelRoute {
   vendor?: string
   /** Billing pricing entry. */
   pricing: LLMPricing
+  batch?: LlmBatchFacet
 }
 
 export function resolveModelRoute(modelId: string): ModelRoute | undefined {
   const pricing = resolvePricing(modelId)
   if (!pricing) return undefined
+  const batch = resolveBatchFacet(modelId)
   return {
     canonicalId: resolveAlias(modelId),
     provider: pricing.provider,
     vendor: pricing.vendor,
     pricing,
+    ...(batch === undefined ? {} : { batch }),
+  }
+}
+
+/** Resolve native batch support for a catalog model or exact alias. */
+export function resolveBatchFacet(modelId: string): LlmBatchFacet | undefined {
+  const exact = resolvePricingExact(modelId)
+  if (exact?.batch !== undefined) return exact.batch
+  if (exact?.provider === undefined) return undefined
+  const canonicalId = resolveAlias(modelId)
+  if (exact.provider === "xai" && !isDiscountedXaiBatchModel(canonicalId)) return undefined
+  if (exact.provider === "openai") {
+    const hasBatchRow = canonicalId.endsWith(":batch") ||
+      resolvePricingExact(`${canonicalId}:batch`)?.provider === "openai"
+    // Older GPT-5 models document batch support but lack generated batch prices.
+    const documented = ["gpt-5", "gpt-5-mini", "gpt-5-nano"].includes(canonicalId)
+    if (!hasBatchRow && !documented) return undefined
+  }
+  return getProviderBatchFacet(exact.provider)
+}
+
+/** A published batch rate takes precedence over a derived catalog estimate. */
+export function resolveBatchPricing(modelId: string): LLMPricing | undefined {
+  const base = resolvePricingExact(modelId)
+  if (base === undefined) return undefined
+  const facet = resolveBatchFacet(modelId)
+  if (!facet?.supported) return undefined
+
+  const canonicalId = resolveAlias(modelId)
+  if (canonicalId.endsWith(":batch")) return base
+  const published = resolvePricingExact(`${canonicalId}:batch`)
+  if (published !== undefined && published.provider === base.provider) return published
+
+  const { multiplier } = facet
+  if (multiplier === undefined) return undefined
+  // Gemini 2.5 batch uses the standard cached-input rate.
+  const cacheMultiplier = base.provider === "google" && canonicalId.startsWith("gemini-2.5")
+    ? 1 / multiplier
+    : 1
+  const scale = <T extends LLMPricing | LLMPricingTier>(rates: T): T => ({
+    ...rates,
+    inputPer1M: rates.inputPer1M * multiplier,
+    outputPer1M: rates.outputPer1M * multiplier,
+    ...(rates.cacheReadMultiplier === undefined
+      ? {}
+      : { cacheReadMultiplier: rates.cacheReadMultiplier * cacheMultiplier }),
+  })
+  return {
+    ...scale(base),
+    tiers: base.tiers?.map(tier => scale(tier)),
   }
 }
 
@@ -806,6 +862,8 @@ export interface LLMUsageBreakdown {
 }
 
 export interface CalculateLLMCreditCostOptions {
+  /** Use native batch rates. Local queue usage is priced as standard delivery. */
+  billing?: "standard" | "batch"
   /**
    * App invoking the LLM. Routes per-app markup overrides registered
    * via `pricingRegistry.registerApp(appId, ...)`. When omitted, core
@@ -937,7 +995,10 @@ export function calculateLLMCreditCost(
       ? outputTokensOrOpts
       : {}
 
-  const resolved = resolvePricing(modelId)
+  const resolved = opts.billing === "batch" ? resolveBatchPricing(modelId) : resolvePricing(modelId)
+  if (opts.billing === "batch" && !resolved) {
+    throw new Error(`No native batch pricing for "${modelId}"`)
+  }
   const isFallback = !resolved
   if (isFallback) {
     // `isFallback` is returned on `LLMCreditCostResult`/`CostResult` but

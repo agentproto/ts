@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vitest"
+import { z } from "zod"
 import {
   BatchValidationError,
   assertUniqueCustomIds,
+  batchHandleSchema,
+  batchReferenceSchema,
+  batchResultSchema,
   expiredCustomIds,
+  normalizeBatchStatus,
+  parseBatchOutput,
+  toBatchReference,
   validateBatchRequests,
   validateForBatch,
   type BatchRequest,
   type BatchResult,
+  type BatchState,
   type MessagesBody,
 } from "../types.js"
 
@@ -57,6 +65,56 @@ describe("validateForBatch", () => {
 
   it("allows tool_choice auto", () => {
     expect(() => validateForBatch(request({ tool_choice: { type: "auto" } }))).not.toThrow()
+  })
+})
+
+describe("batch lifecycle compatibility", () => {
+  it("makes a versioned reference from a handle persisted before versioning", () => {
+    const handle = batchHandleSchema.parse({
+      id: "b_saved",
+      driver: "anthropic",
+      provider: { batchIds: ["upstream"] },
+      createdAt: "2026-01-01T00:00:00.000Z",
+      requestCount: 1,
+      models: ["claude-sonnet-5"],
+    })
+    expect(batchReferenceSchema.parse(JSON.parse(JSON.stringify(toBatchReference(handle)))))
+      .toEqual({ version: 1, id: "b_saved", provider: "anthropic" })
+  })
+
+  it.each([
+    ["queued", "pending"],
+    ["in_progress", "pending"],
+    ["canceling", "pending"],
+    ["ended", "completed"],
+    ["failed", "failed"],
+  ] as const)("normalizes %s to %s while preserving item outcomes", (state: BatchState, expected) => {
+    const counts = { processing: 0, succeeded: 2, errored: 1, canceled: 1, expired: 3 }
+    expect(normalizeBatchStatus({ state, counts })).toEqual({
+      state,
+      counts,
+      status: expected,
+      requestCounts: { total: 7, pending: 0, completed: 2, failed: 1, canceled: 1, expired: 3 },
+    })
+  })
+
+  it("parses structured output per item without changing transport outcomes", () => {
+    const schema = z.object({ answer: z.number() })
+    const item = (text: string): BatchResult => ({
+      customId: "r1",
+      outcome: "succeeded",
+      message: { content: [{ type: "text", text }], model: "test", usage: { input_tokens: 1, output_tokens: 1 } },
+    })
+    expect(parseBatchOutput(item('{"answer":42}'), schema).output).toEqual({ answer: 42 })
+    for (const text of ['{"answer":"42"}', "invalid JSON"]) {
+      const result = batchResultSchema.parse(parseBatchOutput(item(text), schema))
+      expect(result.outcome).toBe("succeeded")
+      expect(result.message?.content[0]?.text).toBe(text)
+      expect(result.output).toBeUndefined()
+      expect(result.outputError?.type).toBe("invalid_structured_output")
+    }
+    const expired: BatchResult = { customId: "r2", outcome: "expired" }
+    expect(parseBatchOutput(expired, schema)).toBe(expired)
   })
 })
 

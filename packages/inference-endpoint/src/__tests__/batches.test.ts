@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
 import { request } from 'http';
-import { mkdtempSync, rmSync, readFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { BatchUnsupportedError, localQueueDriver } from '@agentproto/batch';
@@ -412,7 +412,7 @@ describe('POST /v1/messages/batches/:id/cancel', () => {
       expect(anthropic.cancelCalls).toHaveLength(1);
       expect(openrouter.cancelCalls).toHaveLength(1);
 
-      const persisted = JSON.parse(readFileSync(path.join(STATE_DIR, 'proxy-batches', `${id}.json`), 'utf8'));
+      const persisted = JSON.parse(readFileSync(path.join(STATE_DIR, 'batches', `${id}.json`), 'utf8'));
       const openrouterSub = persisted.subBatches.find((s: any) => s.provider === 'openrouter');
       expect(openrouterSub.cancelError).toContain('openrouter');
       const anthropicSub = persisted.subBatches.find((s: any) => s.provider === 'anthropic');
@@ -518,6 +518,37 @@ describe('local-queue transport', () => {
 });
 
 describe('restart durability', () => {
+  it('reads legacy proxy records, writes updates to the registry and removes both copies', async () => {
+    const id = 'msgbatch_legacy';
+    const legacyDir = path.join(STATE_DIR, 'proxy-batches');
+    const legacyFile = path.join(legacyDir, `${id}.json`);
+    const createdAt = new Date();
+    mkdirSync(legacyDir, { recursive: true });
+    writeFileSync(legacyFile, JSON.stringify({
+      id,
+      createdAt: createdAt.toISOString(),
+      expiresAt: new Date(createdAt.getTime() + 86_400_000).toISOString(),
+      cancelInitiatedAt: null,
+      endedAt: null,
+      subBatches: [],
+      cachedResults: [{ customId: 'legacy-item', result: { type: 'expired' } }],
+    }));
+
+    const { close, port } = listen();
+    try {
+      const results = await httpRequest(port, `/v1/messages/batches/${id}/results`);
+      expect(results.status).toBe(200);
+      expect(JSON.parse(results.raw)).toEqual({ custom_id: 'legacy-item', result: { type: 'expired' } });
+      const persisted = JSON.parse(readFileSync(path.join(STATE_DIR, 'batches', `${id}.json`), 'utf8'));
+      expect(persisted.endedAt).toEqual(expect.any(String));
+
+      expect((await httpRequest(port, `/v1/messages/batches/${id}`, { method: 'DELETE' })).status).toBe(200);
+      expect((await httpRequest(port, `/v1/messages/batches/${id}`)).status).toBe(404);
+    } finally {
+      close();
+    }
+  });
+
   it('a batch created before resetBatchState() still GETs correctly after', async () => {
     const anthropic = makeFakeDriver('anthropic');
     configureBatchDrivers({ anthropic: () => anthropic, localQueue: stallingLocalQueue });

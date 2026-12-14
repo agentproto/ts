@@ -4,9 +4,12 @@ export {
   batchRequestSchema,
   batchSubmitOptionsSchema,
   batchHandleSchema,
+  batchReferenceSchema,
   batchStateSchema,
   batchCountsSchema,
   batchStatusSchema,
+  normalizedBatchStateSchema,
+  batchRequestCountsSchema,
   batchOutcomeSchema,
   batchResultSchema,
   BatchUnsupportedError,
@@ -15,15 +18,24 @@ export {
   assertUniqueCustomIds,
   validateBatchRequests,
   expiredCustomIds,
+  toBatchReference,
+  normalizeBatchStatus,
+  parseBatchOutput,
   type MessagesBody,
   type AnthropicMessage,
   type BatchResultError,
   type BatchRequest,
   type BatchSubmitOptions,
   type BatchHandle,
+  type BatchReference,
+  type BatchCapabilities,
+  type BatchJob,
+  type CompletionSink,
   type BatchState,
   type BatchCounts,
   type BatchStatus,
+  type NormalizedBatchState,
+  type BatchRequestCounts,
   type BatchOutcome,
   type BatchResult,
   type BatchDriver,
@@ -31,7 +43,13 @@ export {
 
 export { ulid, newBatchId } from "./id.js"
 
-export { BatchStore, type BatchRecord, type BatchStoreOptions } from "./store.js"
+export {
+  BatchStore,
+  type BatchRecord,
+  type BatchRegistry,
+  type BatchRegistryOptions,
+  type BatchStoreOptions,
+} from "./store.js"
 
 export { pollUntilEnded, collectResults, type PollUntilEndedOptions } from "./poll.js"
 

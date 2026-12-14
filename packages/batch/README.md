@@ -54,6 +54,16 @@ const results = await collectResults(driver, handle)
 const toResubmit = expiredCustomIds(results.values())
 ```
 
+Persist `toBatchReference(handle)` when you only need a versioned identity
+for a stored handle. `normalizeBatchStatus(status)` exposes
+`pending`, `completed`, and `failed` and keeps expired and canceled items
+separate in `requestCounts`. The built-in drivers report these fields
+alongside the original status fields. Check `driver.capabilities` for
+optional operations such as listing and submitting with `webhookUrl`.
+When all items share an output schema, pass each successful result to
+`parseBatchOutput(result, schema)` to read `output` or `outputError` without
+losing the original response.
+
 ## Pre-submit validation
 
 `validateForBatch(request)` rejects fields a batch envelope can't carry —
@@ -74,6 +84,10 @@ option; this package never defaults to a real home directory.
 import { BatchStore } from "@agentproto/batch"
 const store = new BatchStore({ stateDir: "/path/to/workspace/.batch" })
 ```
+
+`store.registry(schema)` persists job metadata as
+`<stateDir>/batches/<id>.json` alongside the item stores. It supports
+reading an optional legacy directory and pruning records by age.
 
 ## Drivers
 
@@ -100,14 +114,13 @@ attribute partial progress to a specific still-running group.
 
 ### `localQueueDriver({ complete, concurrency?, store, retry? })`
 
-Emulation for providers with no batch API of their own (Requesty, Moonshot,
-Groq, xAI, a local llm-endpoint…). Runs every request through the injected
+Emulation for routes without a native driver. Runs every request through the injected
 `complete(body)` with bounded concurrency, retrying a thrown
 `RetryableCompletionError` (the signal a `complete` implementation uses for
 a 429/5xx from its underlying provider) with backoff up to `retry.max`
 attempts before recording a permanent `errored` result. Every result is
-appended to `store` as it lands. **Full price — there is no provider-side
-batch to get the 50% discount from.**
+appended to `store` as it lands. The provider bills these requests at
+standard token rates.
 
 `submit()` runs every pending item to completion before resolving (there's
 no external service to poll). If the process crashes mid-run, a fresh
@@ -126,8 +139,8 @@ result.
 
 ## What this package deliberately doesn't do
 
-No OpenAI/Gemini/Mistral native batch drivers, no daemon MCP/CLI tools, no
-cron polling, no model-catalog batch-pricing fields. `MessagesBody` covers
+Native OpenAI, Gemini, and Mistral drivers, daemon MCP/CLI tools, and
+scheduled polling are outside the current package scope. `MessagesBody` covers
 the Anthropic Messages request shape only — the batch envelope, not a
 provider-agnostic request format.
 

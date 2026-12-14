@@ -1,6 +1,6 @@
 /**
- * Local-queue emulation for providers without a batch API (Requesty, Moonshot,
- * Groq, xAI, a local llm-endpoint…). Runs items through an injected `complete`
+ * Local-queue emulation for routes without a native driver. Runs items
+ * through an injected `complete`
  * function with bounded concurrency and 429/5xx backoff, persisting each
  * result to the store as it lands. Full price, no discount — there is no
  * provider-side batch to get the 50% rate from.
@@ -16,6 +16,7 @@ import { newBatchId } from "../id.js"
 import type { BatchStore } from "../store.js"
 import {
   validateBatchRequests,
+  normalizeBatchStatus,
   BatchUnsupportedError,
   type AnthropicMessage,
   type BatchDriver,
@@ -119,13 +120,24 @@ export function localQueueDriver(opts: LocalQueueDriverOptions): LocalQueueDrive
 
   return {
     id: "local-queue",
+    capabilities: {
+      native: false,
+      discountMultiplier: 1,
+      modelPerBatch: false,
+      cancellation: "supported",
+      list: true,
+      webhook: false,
+      structuredOutput: false,
+    },
 
     async submit(
       requests: readonly BatchRequest[],
       submitOpts?: BatchSubmitOptions,
     ): Promise<BatchHandle> {
       validateBatchRequests(requests)
+      if (submitOpts?.webhookUrl !== undefined) throw new BatchUnsupportedError("webhook", "local-queue")
       const handle: BatchHandle = {
+        version: 1,
         id: newBatchId(),
         driver: "local-queue",
         provider: { batchIds: [] },
@@ -146,10 +158,14 @@ export function localQueueDriver(opts: LocalQueueDriverOptions): LocalQueueDrive
       const canceled = results.filter(r => r.outcome === "canceled").length
       const expired = results.filter(r => r.outcome === "expired").length
       const processing = Math.max(0, handle.requestCount - results.length)
-      return {
+      return normalizeBatchStatus({
         state: processing > 0 ? ("in_progress" as const) : ("ended" as const),
         counts: { processing, succeeded, errored, canceled, expired },
-      }
+      })
+    },
+
+    async list(): Promise<BatchHandle[]> {
+      return (await store.list()).filter(handle => handle.driver === "local-queue")
     },
 
     async *results(handle: BatchHandle): AsyncIterable<BatchResult> {

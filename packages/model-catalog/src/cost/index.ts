@@ -107,6 +107,8 @@ export class CostUsageKindMismatchError extends Error {
 }
 
 export interface CalculateCostOptions {
+  /** Use native batch rates for LLM usage. */
+  billing?: "standard" | "batch"
   /**
    * App that's invoking the model. Routes per-app markup overrides
    * registered via `pricingRegistry.registerApp(appId, ...)`. When
@@ -139,12 +141,8 @@ export function calculateCost(
   // ids (preserves the orchestrator's existing tolerance). Other kinds
   // throw for unknowns.
   if (usage.kind === "llm") {
-    const llmResult: LLMCreditCostResult = calculateLLMCreditCost(modelId, {
-      inputTokens: usage.inputTokens,
-      outputTokens: usage.outputTokens,
-      cacheReadInputTokens: usage.cacheReadInputTokens,
-      cacheCreationInputTokens: usage.cacheCreationInputTokens,
-      cacheCreation1hInputTokens: usage.cacheCreation1hInputTokens,
+    const llmResult: LLMCreditCostResult = calculateLLMCreditCost(modelId, usage, {
+      billing: opts.billing,
     })
     const resolved = getModel(modelId)
     const canonicalId =
