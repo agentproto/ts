@@ -345,6 +345,20 @@ import { createEventRing } from "./event-ring.js"
 import { createWebhookNotifier } from "./webhook-notifier.js"
 import { createActionGate, createFileActionJournal, installActionGate } from "./permissions/action-gate.js"
 export { TOOL_APPROVERS, TOOL_EXECUTION_MODES, TOOL_MODES_CONFIG_KEY, isToolApprover, isToolExecutionMode, isToolModeTarget, toolModesFromConfig, type ToolApprover, type ToolExecutionMode, type ToolModeSetting } from "./tool-mode/index.js"
+export {
+  actionTarget,
+  appTarget,
+  harnessTarget,
+  importedTarget,
+  isTargetId,
+  nativeTarget,
+  parseTargetId,
+  targetMatches,
+  targetOfKind,
+  workflowTarget,
+  type ParsedTargetId,
+  type TargetSpace,
+} from "./permissions/target-id.js"
 import { createImportedCallGuard } from "./permissions/imported-call-gate.js"
 import { getMcpCredentialDeps } from "./mcp/credential-deps.js"
 import { IMPORTED_MCPS_PATH, loadImportedMcps, saveImportedMcps, withImportsLock } from "./mcp/imports.js"
@@ -399,6 +413,7 @@ import type { ApprovalSurfaceRegistration } from "./approvals/registry.js"
 import { resolveApprovalSurfaces } from "./approvals/surfaces.js"
 import { telegramApprovalFacts, telegramApprovalSurfaces } from "./reach/telegram-approval-surfaces.js"
 export type { ApprovalDecisionAdapter } from "./approvals/surfaces.js"
+export { principalOfOrigin, resolveApprovalOrigin, type OriginSessionView } from "./approvals/origin.js"
 import { createBureauApprovalBridge } from "./approvals/bureau-bridge.js"
 import { approvalAttachmentDir } from "@agentproto/reach"
 import type { ApprovalRecord } from "./approvals/types.js"
@@ -6420,7 +6435,7 @@ export async function createGateway(
     // Same dispatch pair registerAppTools gets above — the REST
     // /apps/:appId/tool-call twin must run the exact chain the MCP
     // app_tool_call verb runs.
-    appToolCallDeps: { dispatchTool, callImportedTool: callImportedAppTool, approvals: approvalsEngine, approvalTimeoutMs: opts.appToolApprovalTimeoutMs },
+    appToolCallDeps: { dispatchTool, callImportedTool: callImportedAppTool, approvals: approvalsEngine, approvalTimeoutMs: opts.appToolApprovalTimeoutMs, resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)) },
     sessionScreencast,
     // AIP-53 link-token scoping: backs `POST /apps/:appId/link-auth`
     // (app-link-auth.ts) — the same store `telegram_bot_token_set`/

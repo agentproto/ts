@@ -18,8 +18,10 @@
  *   `app:<appId>/<toolId>`  one app-bundled tool
  *   `action:<action>`       every tool declared as performing that action
  *
- * Other target shapes (`native:`, `imported:`, `workflow:`) are reserved for
- * future call sites and are not produced by this module.
+ * The target grammar is shared with the rest of the daemon
+ * (`permissions/target-id.ts`), so `harness:` and `workflow:` ids are known
+ * to it; this surface still accepts only `app:` and `action:` ids, because no
+ * call site produces the rest yet.
  *
  * `bypass` binds to the daemon's owner only (one owner today): a session or
  * an orchestrator never receives it, delegated or otherwise. The line shape
@@ -29,6 +31,7 @@
 
 import { loadConfig } from "../config/config.js"
 import type { ApprovalApprover } from "../approvals/types.js"
+import { actionTarget, appTarget, parseTargetId } from "../permissions/target-id.js"
 
 /** The modes a target can be pinned to. */
 export type ToolExecutionMode = "auto" | "approve" | "bypass"
@@ -131,7 +134,7 @@ export function resolveMode(
 
 /** The qualified target id one call is keyed by. */
 export function appToolModeTarget(appId: string, toolId: string): string {
-  return `app:${appId}/${toolId}`
+  return appTarget(appId, toolId)
 }
 export function toolModeForApprovalClass(approval: string | undefined): ToolExecutionMode | undefined {
   switch (approval) {
@@ -159,7 +162,7 @@ export function resolveToolExecutionMode(
   if (tool !== undefined) return tool
   if (input.action !== undefined) {
     // The action pin is stored under its prefixed target id (`action:<name>`).
-    const byAction = resolveMode(modes, `action:${input.action}`, input.principal)
+    const byAction = resolveMode(modes, actionTarget(input.action), input.principal)
     if (byAction !== undefined) return byAction
   }
   if (input.appDefault !== undefined) return { mode: input.appDefault, source: "app-default" }
@@ -181,24 +184,15 @@ export function toolModesFromConfig(config: unknown): Record<string, ToolModeSet
 }
 
 /**
- * True when `value` is a target shape a setting can be stored under: a
- * `<type>:<id>` pair with no whitespace. `app` targets must name a tool after
- * the last `/` (an appId may itself contain a slash, `@scope/name`).
+ * True when `value` is a target id this surface accepts: an `app:<appId>/<toolId>`
+ * or `action:<id>` id from the shared grammar (`permissions/target-id.ts`).
+ * The grammar also knows `harness:` and `workflow:` and the unprefixed
+ * native / imported shapes, but no call site produces those yet, so a pin on
+ * one is refused rather than stored and never read.
  */
 export function isToolModeTarget(value: string): boolean {
-  if (/\s/.test(value)) return false
-  const colon = value.indexOf(":")
-  if (colon <= 0) return false
-  const type = value.slice(0, colon)
-  const id = value.slice(colon + 1)
-  if (id === "") return false
-  if (type === "app") {
-    const slash = id.lastIndexOf("/")
-    return slash > 0 && slash < id.length - 1
-  }
-  if (type === "action") return true
-  // Unknown prefixes are refused until a call site produces them.
-  return false
+  const parsed = parseTargetId(value)
+  return parsed !== undefined && (parsed.space === "app" || parsed.space === "action")
 }
 
 /** True when `value` is one of the three writable modes. */

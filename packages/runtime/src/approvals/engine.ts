@@ -90,6 +90,9 @@ import {
 
 export interface ApprovalRequestInput {
   kind: string
+  /** Canonical target id (`permissions/target-id.ts`), written next to `kind`
+   *  by the newer producers. `kind` stays for the records that predate it. */
+  target?: string
   title: string
   preview: unknown
   payload: unknown
@@ -407,6 +410,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     const record: ApprovalRecord = {
       id,
       kind: input.kind,
+      ...(input.target !== undefined ? { target: input.target } : {}),
       title: input.title,
       preview: input.preview,
       payloadHash,

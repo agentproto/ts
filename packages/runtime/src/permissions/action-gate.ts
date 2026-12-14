@@ -35,6 +35,7 @@ import { dirname, join } from "node:path"
 
 import { agentprotoHome } from "../agentproto-home.js"
 import { READ_ONLY_NATIVE_TOOLS } from "./default-action-declarations.js"
+import { targetMatches } from "./target-id.js"
 
 export type ActionEffect = "none" | "effect" | "always-ask"
 export type ActionGateMode = "observe" | "enforce"
@@ -70,7 +71,7 @@ export class ActionRegistry {
     if (hit) return hit
     let best: ActionDeclaration | undefined
     for (const p of this.prefixes) {
-      if (tool.startsWith(p.tool.slice(0, -1)) && (!best || p.tool.length > best.tool.length)) best = p
+      if (targetMatches(p.tool, tool) && (!best || p.tool.length > best.tool.length)) best = p
     }
     return best
   }

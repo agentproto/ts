@@ -1,16 +1,18 @@
 /** Approval gate for an app-bundled tool. Unknown policy references fail closed. */
 import type { ToolHandle } from "@agentproto/tool"
-import type { ApprovalRequester, ApprovalStatus } from "../approvals/types.js"
+import type { ApprovalOrigin, ApprovalRequester, ApprovalStatus } from "../approvals/types.js"
 import { requestHumanApproval } from "../approvals/human-approval.js"
+import { principalOfOrigin } from "../approvals/origin.js"
 import { installedActionGate, type ActionGate } from "../permissions/action-gate.js"
 import { payloadSha256 } from "../approvals/canonical.js"
+import { appTarget } from "../permissions/target-id.js"
 import { appToolModeTarget, authorizeToolMode, declaredToolAction, toolModeForApprovalClass, type ToolModeResolver } from "../tool-mode/index.js"
 
 export type ToolPolicyDecision = "allow" | "deny" | "approve"
 export type ToolApprovalPolicy = (policy: string, tool: ToolHandle, args: Record<string, unknown>, appId: string) => Promise<ToolPolicyDecision> | ToolPolicyDecision
 type GateRecord = { id: string; status: ApprovalStatus }
 export interface AppToolApprovals {
-  request(input: { kind: string; title: string; appId: string; preview: unknown; payload: unknown; expiresAt: string }, requester: ApprovalRequester): GateRecord
+  request(input: { kind: string; target?: string; title: string; appId: string; preview: unknown; payload: unknown; expiresAt: string }, requester: ApprovalRequester): GateRecord
   wait(id: string, timeoutMs: number): Promise<GateRecord | undefined>
   consume(id: string, requester: ApprovalRequester, payload: unknown): unknown
 }
@@ -51,7 +53,7 @@ export async function authorizeAppTool(
   tool: ToolHandle,
   appId: string,
   args: Record<string, unknown>,
-  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; signal?: AbortSignal; timeoutMs?: number; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void },
+  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void },
 ): Promise<void> {
   if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
   // A TOOL.md may declare the action it performs; register it (idempotent) so
@@ -72,8 +74,10 @@ export async function authorizeAppTool(
     toolId: tool.id,
     action: declaredToolAction(tool.metadata),
     // The owner's bypass applies to the owner only: a session caller names
-    // itself, an in-process caller is the owner.
-    principal: opts.callerSessionId ?? "owner",
+    // itself, an in-process caller is the owner. A harness, workflow or cron
+    // call resolves to the root of its lineage, so a deep step can never
+    // receive a bypass its lineage does not have.
+    principal: principalOfOrigin(opts.origin, opts.callerSessionId ?? "owner"),
     appDefault:
       tool.approval === "on-mutate"
         ? tool.mutates.length === 0 ? "auto" : "approve"
@@ -115,6 +119,7 @@ export async function authorizeAppTool(
   // words its own exits and consumes the approval on its own terms.
   const outcome = await requestHumanApproval(opts.approvals, {
     kind: `app-tool:${appId}/${tool.id}`,
+    target: appTarget(appId, tool.id),
     title: `Approve ${tool.name}`,
     appId,
     ...(resolved?.approver !== undefined ? { approver: resolved.approver } : {}),

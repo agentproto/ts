@@ -29,13 +29,23 @@ every tool, `auto`, `always` and `on-mutate` alike.
 
 ## Targets
 
-A target names what the mode applies to. Other target shapes may arrive later
-(`native:`, `imported:`, `workflow:`); today two exist:
+A target names what the mode applies to. The daemon has one target grammar
+(`permissions/target-id.ts`), shared by the modes, the action gate and the
+approval engine:
 
 | Target | Applies to |
 |--------|------------|
 | `app:<appId>/<toolId>` | One app-bundled tool. |
 | `action:<action>` | Every tool whose `TOOL.md` declares it performs that action. |
+| `agentproto/<name>` | A native daemon tool. |
+| `<alias>/<tool>` | An imported MCP tool. |
+| `harness:<harness>/<tool>` | A harness tool call. Known to the grammar, not yet a mode target. |
+| `workflow:<workflowId>/<stepId>` | A workflow step. Known to the grammar, not yet a mode target. |
+
+Every space matches a trailing `*` as a prefix (`app:crm/*`); an exact id wins
+over a prefix. `tool-modes` accepts only the `app:` and `action:` targets
+today: no call site produces the other spaces yet, so a pin on one is refused
+rather than stored and never read.
 
 A `TOOL.md` declares the action it performs under a namespaced metadata key:
 

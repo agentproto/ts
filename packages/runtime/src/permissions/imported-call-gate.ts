@@ -54,6 +54,7 @@ import type { ProxyCallGuard } from "../mcp/proxy.js"
 import type { SessionsRegistry } from "../sessions/types.js"
 import type { createSubsessionMinter } from "../subsession-minter.js"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
+import { importedTarget } from "./target-id.js"
 
 export interface ImportedCallGuardOptions {
   registry: Pick<SessionsRegistry, "requestToolPermission" | "get">
@@ -119,6 +120,7 @@ async function requireApproval(
     // site words its own exits and consumes the approval on its own terms.
     const outcome = await requestHumanApproval(engine, {
       kind: `imported-tool:${alias}/${toolName}`,
+      target: importedTarget(alias, toolName),
       title: `Approve ${label}`,
       preview: { alias, toolName, args: previewValue(args) },
       payload: { alias, toolName, args },

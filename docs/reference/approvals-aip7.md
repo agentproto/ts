@@ -81,6 +81,25 @@ bundled TOOL.md CLI driver receives `AGENTPROTO_CALLER_SESSION_ID` when it
 lists that name in `sandbox.env.pass`
 (`docs/design/app-bundled-tool-data-dir.md`).
 
+## Target and principal
+
+A newer producer writes an optional `target` next to `kind`, a canonical
+target id from the daemon's one grammar (`permissions/target-id.ts`):
+`app:<appId>/<toolId>`, `action:<id>`, `agentproto/<name>`, `<alias>/<tool>`,
+`harness:<harness>/<tool>` or `workflow:<workflowId>/<stepId>`. When a record
+carries `target`, that is the canonical id. A record written before the field
+existed has none, and `targetOfKind(kind)` derives one for the tool kinds that
+predate it (`app-tool:` gives `app:`, `imported-tool:` gives the bare
+`<alias>/<tool>`, `harness-tool:` gives `harness:`). No record is migrated.
+`kind` is still written, so every existing reader keeps working.
+
+The principal a per-target setting applies to comes from the origin chain
+above: for a harness, workflow or cron call it is the root of the lineage
+(`origin.rootSessionId`), so a deep step resolves against its lineage's owner
+rather than itself. With no root it is the caller session, and with no session
+at all the daemon owner. The rule is pure (`principalOfOrigin`), reading only
+the origin the engine already froze.
+
 ## Expiry and operator cancel
 
 A request that names no `expiresAt` gets one: its request time plus

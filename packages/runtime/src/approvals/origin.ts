@@ -90,3 +90,21 @@ export function resolveApprovalOrigin(
   }
   return Object.keys(origin).length > 0 ? origin : undefined
 }
+
+/**
+ * The principal a permission or approval line applies to. A harness, workflow
+ * or cron call belongs to the root of its lineage: this returns that root's
+ * session id, so the line is resolved against the lineage's owner rather than
+ * one step deep. `fallback` is used when the origin has no root (a root
+ * session, or no session at all): the caller session when there is one, the
+ * daemon owner otherwise.
+ *
+ * Pure: it reads only the frozen origin the engine already resolved, never the
+ * registry.
+ */
+export function principalOfOrigin(
+  origin: Pick<ApprovalOrigin, "rootSessionId"> | undefined,
+  fallback = "owner",
+): string {
+  return origin?.rootSessionId ?? fallback
+}
