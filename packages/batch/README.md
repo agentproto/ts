@@ -6,13 +6,10 @@ without caring which provider runs them. No SDK deps: raw `fetch` + zod.
 
 ## Why
 
-Anthropic and OpenRouter both expose an async Batch API at 50% of token
-price: submit up to 100k requests, get a batch id back, poll it, collect
-results within a 24h window. Batch is **not a model** — it's a delivery mode
-wrapped around the same Messages body (`model`, `system`, `messages`,
-`max_tokens`, `tools`…). This package gives callers (distillation, eval
-judging, dataset generation, proxy fan-out) one `BatchDriver` contract so
-they don't have to special-case each provider's envelope.
+Batch APIs accept groups of requests for asynchronous processing, often
+with dedicated throughput limits and token rates. The `BatchDriver`
+contract gives callers one way to submit requests, follow a job, and
+retrieve results across providers.
 
 ## The contract
 
@@ -31,11 +28,9 @@ interface BatchDriver {
 - `BatchHandle.id` is ours (`b_<ulid>`), stable across process restarts;
   `provider.batchIds` is whatever the underlying API assigned (a driver may
   fan out to several — see OpenRouter below).
-- Results are keyed by `customId`, **never by position** — batch APIs return
-  them in arbitrary order.
-- `expired` is not a failure. It means the item never ran inside the 24h
-  window and should be resubmitted; use `expiredCustomIds(results)` to find
-  which ones.
+- Read results by `customId`. Providers may return results in arbitrary order.
+- `expired` identifies an item that missed the provider's completion window.
+  Use `expiredCustomIds(results)` to find the items eligible for resubmission.
 
 ```ts
 import {
@@ -115,6 +110,36 @@ the driver instance that submitted is still resident (its per-group
 cache, `status()` still sums to the handle's total request count but can't
 attribute partial progress to a specific still-running group.
 
+### `openaiBatchDriver({ apiKey, baseUrl?, fetch?, outputExpiresAfterSeconds? })`
+
+Uploads JSONL to the OpenAI Batch API for `/v1/chat/completions`. The driver
+streams the output and error files and supports cancellation. Use
+`outputExpiresAfterSeconds` to set retention from 3,600 to 2,592,000
+seconds from output file creation.
+
+### `geminiBatchDriver({ apiKey, baseUrl?, fetch?, inputMode? })`
+
+Submits one model per `batchGenerateContent` job. `inputMode` defaults to
+`auto`, which uses inline requests below 20 MB and uploads a JSONL file
+otherwise. Use `inline` or `file` to choose a transport explicitly. The
+driver supports cancellation and collects results from the inline response
+or the output file.
+
+### `mistralBatchDriver({ apiKey, baseUrl?, fetch?, inputMode?, timeoutHours? })`
+
+Submits one model per `/v1/chat/completions` batch job. The default `auto`
+mode uses inline submission for fewer than 10,000 requests and at most
+2.5 MiB. Larger jobs use a JSONL file. `timeoutHours` defaults to 24 and
+accepts whole hours from 1 to 168. Timed-out items without a result are
+reported as `expired`.
+
+All three drivers accept the text subset of Messages, including system
+text, user and assistant messages, output limits, and optional
+`output_config.format` with `{ type: "json_schema", schema }`. They reject
+tools and non-text input blocks before submitting. Pass a Zod schema to
+`parseBatchOutput` to validate the returned JSON per item. These driver
+options expect provider API keys.
+
 ### `localQueueDriver({ complete, concurrency?, store, retry? })`
 
 Emulation for routes without a native driver. Runs every request through the injected
@@ -135,17 +160,15 @@ result.
 ## Helpers
 
 - `pollUntilEnded(driver, handle, { intervalMs?, timeoutMs?, onTick? })` —
-  polls `status()` until `ended`/`failed` (default 24h timeout, matching
-  every provider's batch window).
+  polls `status()` until `ended`/`failed`. Its default timeout is 24 hours.
+  Set `timeoutMs` when waiting for a provider with a longer window.
 - `collectResults(driver, handle)` — drains `results()` into a
   `Map<customId, BatchResult>`.
 
 ## What this package deliberately doesn't do
 
-Native OpenAI, Gemini, and Mistral drivers, daemon MCP/CLI tools, and
-scheduled polling are outside the current package scope. `MessagesBody` covers
-the Anthropic Messages request shape only — the batch envelope, not a
-provider-agnostic request format.
+Daemon MCP/CLI tools and scheduled polling live outside this package.
+`MessagesBody` uses the Anthropic Messages request shape.
 
 ## License
 

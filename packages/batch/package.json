@@ -1,7 +1,7 @@
 {
   "name": "@agentproto/batch",
   "version": "0.2.5",
-  "description": "One batch-inference contract over provider Batch APIs (Anthropic Message Batches, OpenRouter Batch) plus a local-queue emulation for providers without one — submit N Messages-shaped requests, poll, and collect results keyed by custom_id, all driver-agnostic. No SDK deps: raw fetch + zod.",
+  "description": "Submit Messages-shaped batch requests, poll jobs, and collect results across Anthropic, OpenRouter, OpenAI, Gemini, Mistral, and a local queue. No provider SDK dependencies.",
   "keywords": [
     "agentproto",
     "batch",

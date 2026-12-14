@@ -423,8 +423,9 @@ sub-batches and re-aggregated by `custom_id`:
   proxy sends each item through its own `/v1/messages` route, including tool
   caps, thinking stripping, and empty-turn retries. This includes
   [OpenAI](https://developers.openai.com/api/docs/guides/batch) and
-  [Gemini](https://ai.google.dev/gemini-api/docs/batch-api), whose native APIs
-  require their own drivers.
+  [Gemini](https://ai.google.dev/gemini-api/docs/batch-api), and Mistral.
+  Their native text batch drivers are available to callers of
+  `@agentproto/batch`.
 
 ### Credentials
 

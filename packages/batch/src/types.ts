@@ -127,6 +127,8 @@ export const batchHandleSchema = z.object({
   createdAt: z.string(),
   expiresAt: z.string().optional(),
   requestCount: z.number().int().nonnegative(),
+  /** Item identities for drivers that need to recover missing terminal results. */
+  customIds: z.array(z.string()).optional(),
   models: z.array(z.string()),
 })
 
