@@ -533,6 +533,7 @@ export const FULL_ONLY_TOOLS: readonly string[] = [
   "terminal_kill",
   "terminal_sessions_list",
   "tool_calls_list",
+  "approval_routing_explain",
   "tool_modes_get",
   "tool_modes_set",
   "transcript_read",

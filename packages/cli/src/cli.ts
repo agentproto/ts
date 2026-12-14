@@ -67,6 +67,7 @@ import { runMaintain } from "./commands/maintain.js"
 import { runSteward } from "./commands/steward.js"
 import { runTask } from "./commands/task.js"
 import { runPermissions } from "./commands/permissions.js"
+import { runApprovals } from "./commands/approvals.js"
 import { runAcp } from "./commands/acp.js"
 import { runPair } from "./commands/pair.js"
 import { runDevices } from "./commands/devices.js"
@@ -88,6 +89,8 @@ Usage:
   agentproto config    <show|path|get|set|unset|edit> [args]
   agentproto tool-modes <list|set|unset> [args]
                                            how an app tool call runs (auto/human/bypass)
+  agentproto approvals  routing <ls|get|set|unset|explain> [args]
+                                           where the daemon delivers an approval
   agentproto daemon    <install|uninstall|start|stop|status|logs> [args]
   agentproto doctor    [--json] [--fix] [--only <step>...] [--skip <step>...]
                                            read-only check of this install
@@ -339,6 +342,7 @@ const VERBS = new Set([
   "steward",
   "task",
   "permissions",
+  "approvals",
   "app",
   "agent",
   "catalog",
@@ -498,6 +502,8 @@ async function main(argv: readonly string[]): Promise<number> {
       return runTask(rest)
     case "permissions":
       return runPermissions(rest)
+    case "approvals":
+      return runApprovals(rest)
     case "acp":
       return runAcp(rest)
     case "pair":

@@ -22,7 +22,13 @@ export const approvalsToolDoc = defineToolFamilyDoc({
     "On `approved`, call `approval_consume` with the same `id` and a byte-identical `payload`; run the action only if it succeeds.",
     "To replace a pending request, raise the new one, then call `approval_cancel` on the old `id` with `supersedeBy` set to the new `id`.",
   ],
-  cliCommands: [],
+  cliCommands: [
+    {
+      verb: "approvals",
+      command: "agentproto approvals routing explain app:example-books/post-entry",
+      note: "Routing writes are operator-only over the CLI: `approvals routing set|unset <target>`. There is no write from this tool.",
+    },
+  ],
   seeAlso: ["ap-approvals", "permissions"],
   tools: {
     approval_request: {
@@ -157,6 +163,24 @@ export const approvalsToolDoc = defineToolFamilyDoc({
         "Only a `pending` request can be cancelled; an approved, denied, expired or consumed one is refused as `approval_not_pending` and never altered.",
         "From this tool only the requester may cancel (the local operator can also withdraw any pending request over `POST /approvals/:id/cancel`). Cancelling is not a decision and signs nothing; a cancelled request can never be decided or consumed.",
         "`supersedeBy` is recorded as given and not checked against an existing request.",
+      ],
+      aip: [7],
+    },
+    approval_routing_explain: {
+      effect: "read",
+      examples: [
+        {
+          label: "Explain how one target's approval would be delivered",
+          args: { target: "app:example-books/post-entry" },
+          outcome:
+            "The line that answers, the priority level that gave it (`user-tool`, `user-action`, `user-prefix`, `app-default`, `user-default` or `none`), the resolved `channels` (empty means the session chat surface only), the `urgency`, `ttlMs` and `onUndelivered` hints, and the table's load-time warnings.",
+        },
+      ],
+      returns:
+        "`principal` (the owner unless named), `target`, `matchedKey` (the key that answered, when one did), `source` (the priority level), `resolved` (`channels`, `urgency`, `ttlMs`, `onUndelivered`), and `warnings` (the same load-time warnings a boot reports, e.g. a channel not present in `reach.routes.owner`).",
+      pitfalls: [
+        "Read-only, and deliberately the only routing surface reachable from a session: there is no tool that writes the routing table. The operator writes it with `agentproto approvals routing set|unset <target>` (an operator HTTP route under the daemon's bearer token), and `config_set` refuses the key on purpose.",
+        "The resolved channels are route entry ids of `reach.routes.<principal>`; `none` (no line anywhere) resolves to the session chat surface only, never to no control.",
       ],
       aip: [7],
     },
