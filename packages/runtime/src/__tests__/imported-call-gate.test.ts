@@ -7,12 +7,20 @@
  *     lives in the SAME pending-permissions inbox as an ACP
  *     `session/request_permission` (permissions_list / permissions_respond,
  *     `session:permission-request` on the bus), but has no driver RPC behind
- *     it: resolving it resumes the daemon-side caller.
+ *     it: resolving it resumes the daemon-side caller. The registry keeps the
+ *     seam; the imported-call guard no longer opens one.
  *   - `createImportedCallGuard` + `McpProxyRegistry.setCallGuard` - the seam
  *     every imported-MCP call goes through (mcp_imported_call, the
  *     /mcp/imported/<id> passthrough, transmit_message, app_tool_call).
  *
- * The default (no hooks.json, or a rule that does not match) must be a
+ * At the guard, every non-allow hooks rule (`hold`, `gate`, `deny`, `approve`)
+ * opens a pinned approval from the approvals engine - never a pending
+ * permission - and the `tools.modes` table on the imported target
+ * `<alias>/<tool>` wins over the hooks rule (`auto` opens nothing, `bypass`
+ * passes with a journal line, `approve` asks with the line's `approver`).
+ * The action gate's `ask` verdict forces the same engine approval.
+ *
+ * The default (no hooks.json, no table line, no `ask` verdict) must be a
  * byte-for-byte no-op: the call reaches the upstream with no pending entry.
  */
 
@@ -25,11 +33,16 @@ import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } 
 import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
 import { McpProxyRegistry } from "../mcp/proxy.js"
 import { createImportedCallGuard } from "../permissions/imported-call-gate.js"
+import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
+import { createActionGate, createDefaultActionRegistry, type ActionGate } from "../permissions/action-gate.js"
 
 function writeHooks(workspace: string, rules: unknown[]): void {
   mkdirSync(join(workspace, ".agentproto"), { recursive: true })
   writeFileSync(join(workspace, ".agentproto", "hooks.json"), JSON.stringify({ version: 1, rules }))
 }
+
+const EVIDENCE = { ipAddress: "127.0.0.1", userAgent: "test" }
 
 const HOLD_SEND_MESSAGE = {
   id: "hold-send-message",
@@ -172,13 +185,34 @@ describe("createImportedCallGuard on McpProxyRegistry", () => {
   let workspace: string
   let registry: SessionsRegistry
   let proxy: McpProxyRegistry
+  let engine: ApprovalsEngine
   let upstream: ReturnType<typeof vi.fn>
+  let oldHome: string | undefined
+
+  const install = (overrides: Partial<Parameters<typeof createImportedCallGuard>[0]> = {}, timeoutMs = 2_000) => {
+    proxy.setCallGuard(
+      createImportedCallGuard({
+        registry,
+        workspace,
+        timeoutMs,
+        approvals: engine,
+        ...overrides,
+      }),
+    )
+  }
 
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), "imported-gate-"))
     workspace = join(tmp, "ws")
     mkdirSync(workspace, { recursive: true })
+    oldHome = process.env.AGENTPROTO_HOME
+    process.env.AGENTPROTO_HOME = join(tmp, "home")
+    mkdirSync(join(tmp, "home"), { recursive: true })
     registry = createSessionsRegistry({ persist: false, transcriptDir: join(tmp, "s") })
+    engine = createApprovalsEngine({
+      homeDir: join(tmp, "approvals"),
+      channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL],
+    })
     proxy = new McpProxyRegistry()
     upstream = vi.fn(async () => ({ content: [{ type: "text", text: "sent" }] }))
     vi.spyOn(proxy as never, "connectIfNeeded" as never).mockImplementation((async () => ({
@@ -187,105 +221,87 @@ describe("createImportedCallGuard on McpProxyRegistry", () => {
       tools: [],
       lastError: null,
     })) as never)
-    proxy.setCallGuard(createImportedCallGuard({ registry, workspace, timeoutMs: 2_000 }))
+    install()
   })
   afterEach(() => {
+    if (oldHome === undefined) delete process.env.AGENTPROTO_HOME
+    else process.env.AGENTPROTO_HOME = oldHome
+    engine.dispose()
     registry.shutdown()
     rmSync(tmp, { recursive: true, force: true })
   })
 
-  it("is a no-op without a hooks.json: the call reaches the upstream, nothing is parked", async () => {
+  async function waitForPendingApproval(): Promise<ReturnType<ApprovalsEngine["list"]>[number]> {
+    for (let i = 0; i < 200; i++) {
+      const [first] = engine.list({ status: "pending" })
+      if (first) return first
+      await new Promise(r => setTimeout(r, 5))
+    }
+    throw new Error("no pending approval appeared")
+  }
+
+  it("is a no-op without a hooks.json: the call reaches the upstream, nothing is opened", async () => {
     const out = await proxy.callTool("agentpush", "send_message", { text: "hi" })
     expect(out).toMatchObject({ ok: true })
     expect(upstream).toHaveBeenCalledTimes(1)
+    expect(engine.list()).toHaveLength(0)
     expect(registry.listPendingPermissions()).toHaveLength(0)
   })
 
-  it("holds a matching send_message until a human approves, then forwards the original args", async () => {
+  it("a hold rule opens an engine approval, never a pending permission, and forwards on approval", async () => {
     writeHooks(workspace, [HOLD_SEND_MESSAGE])
-    const call = proxy.callTool("agentpush", "send_message", { to: "jeremy", text: "hello" })
-    await waitForPending(registry)
+    const args = { to: "jeremy", text: "hello" }
+    const call = proxy.callTool("agentpush", "send_message", args)
+    const pending = await waitForPendingApproval()
 
     expect(upstream).not.toHaveBeenCalled()
-    const [pending] = registry.listPendingPermissions()
-    expect(pending).toMatchObject({ toolName: "send_message" })
-    expect(pending!.rawInput).toMatchObject({ alias: "agentpush", toolName: "send_message", args: { to: "jeremy", text: "hello" } })
+    expect(pending.kind).toBe("imported-tool:agentpush/send_message")
+    expect(pending.target).toBe("agentpush/send_message")
+    expect(engine.getPayload(pending.id)).toEqual({ alias: "agentpush", toolName: "send_message", args })
+    // The old path parked a permission here; the engine approval replaces it.
+    expect(registry.listPendingPermissions()).toHaveLength(0)
 
-    await registry.respondPermission(pending!.id, { decision: "approve" })
+    await engine.decideByChannel(pending.id, "approve", WEB_CLICK_CHANNEL, EVIDENCE)
     await expect(call).resolves.toMatchObject({ ok: true })
     expect(upstream).toHaveBeenCalledTimes(1)
-    expect(upstream).toHaveBeenCalledWith({ name: "send_message", arguments: { to: "jeremy", text: "hello" } })
+    expect(upstream).toHaveBeenCalledWith({ name: "send_message", arguments: args })
+    expect(engine.get(pending.id)?.status).toBe("consumed")
   })
 
-  it("never calls the upstream when the human rejects", async () => {
+  it("sends nothing when the human rejects the hold approval", async () => {
     writeHooks(workspace, [HOLD_SEND_MESSAGE])
     const call = proxy.callTool("agentpush", "send_message", { text: "hello" })
-    await waitForPending(registry)
-    const [pending] = registry.listPendingPermissions()
-    await registry.respondPermission(pending!.id, { decision: "deny" })
-
+    const pending = await waitForPendingApproval()
+    await engine.decideByChannel(pending.id, "deny", WEB_CLICK_CHANNEL, EVIDENCE)
     const out = await call
     expect(out.ok).toBe(false)
     expect(out.ok === false && out.error).toMatch(/rejected/i)
     expect(upstream).not.toHaveBeenCalled()
   })
 
-  it("never calls the upstream when the approval times out", async () => {
+  it("sends nothing when the approval times out", async () => {
     writeHooks(workspace, [HOLD_SEND_MESSAGE])
-    proxy.setCallGuard(createImportedCallGuard({ registry, workspace, timeoutMs: 30 }))
+    install({}, 30)
     const out = await proxy.callTool("agentpush", "send_message", { text: "hello" })
     expect(out.ok).toBe(false)
     expect(out.ok === false && out.error).toMatch(/timed out/i)
     expect(upstream).not.toHaveBeenCalled()
   })
 
-  it("leaves every other imported tool untouched while the send_message rule is active", async () => {
-    writeHooks(workspace, [HOLD_SEND_MESSAGE])
-    for (const tool of ["poll_inbound", "upload_media", "list_contacts", "send_message_draft"]) {
-      const out = await proxy.callTool("agentpush", tool, {})
-      expect(out).toMatchObject({ ok: true })
-    }
-    expect(upstream).toHaveBeenCalledTimes(4)
-    expect(registry.listPendingPermissions()).toHaveLength(0)
-  })
-
-  it("scopes by alias when the rule uses the imported:<alias>/<tool> form", async () => {
-    writeHooks(workspace, [
-      { id: "hold-agentpush-send", plane: "semantic", match: { tool: "imported:agentpush/send_message" }, action: "hold" },
-    ])
-    const other = await proxy.callTool("slack-ish", "send_message", { text: "x" })
-    expect(other).toMatchObject({ ok: true })
-    expect(registry.listPendingPermissions()).toHaveLength(0)
-
-    const held = proxy.callTool("agentpush", "send_message", { text: "x" })
-    await waitForPending(registry)
-    const [pending] = registry.listPendingPermissions()
-    await registry.respondPermission(pending!.id, { decision: "approve" })
-    await expect(held).resolves.toMatchObject({ ok: true })
-  })
-
-  it("ignores log-only rules (they never change a decision)", async () => {
-    writeHooks(workspace, [{ ...HOLD_SEND_MESSAGE, action: "log" }])
-    const out = await proxy.callTool("agentpush", "send_message", { text: "hi" })
-    expect(out).toMatchObject({ ok: true })
-    expect(registry.listPendingPermissions()).toHaveLength(0)
-  })
-
-  it("treats a deny rule as a human hold at this seam: parked, never auto-denied, never sent unless approved", async () => {
+  it("a matching deny rule is a human decision through the engine, never a silent refusal", async () => {
     writeHooks(workspace, [{ ...HOLD_SEND_MESSAGE, id: "deny-send-message", action: "deny" }])
     const call = proxy.callTool("agentpush", "send_message", { text: "hello" })
-    await waitForPending(registry)
-    expect(upstream).not.toHaveBeenCalled()
-    const [pending] = registry.listPendingPermissions()
-    expect(pending!.options.map(o => o.optionId)).toEqual(["allow_once", "reject_once"])
+    const pending = await waitForPendingApproval()
 
-    await registry.respondPermission(pending!.id, { decision: "deny" })
+    expect(upstream).not.toHaveBeenCalled()
+    expect(registry.listPendingPermissions()).toHaveLength(0)
+    await engine.decideByChannel(pending.id, "deny", WEB_CLICK_CHANNEL, EVIDENCE)
     const out = await call
     expect(out.ok).toBe(false)
     expect(upstream).not.toHaveBeenCalled()
   })
 
-  it("treats a gate rule as a human hold at this seam: the gate command is never run", async () => {
+  it("a gate rule opens the engine approval; the gate command is never run", async () => {
     const marker = join(tmp, "gate-ran")
     writeHooks(workspace, [
       {
@@ -296,16 +312,61 @@ describe("createImportedCallGuard on McpProxyRegistry", () => {
       },
     ])
     const call = proxy.callTool("agentpush", "send_message", { text: "hello" })
-    await waitForPending(registry)
+    const pending = await waitForPendingApproval()
+
     expect(upstream).not.toHaveBeenCalled()
-    const [pending] = registry.listPendingPermissions()
-    await registry.respondPermission(pending!.id, { decision: "approve" })
+    expect(registry.listPendingPermissions()).toHaveLength(0)
+    await engine.decideByChannel(pending.id, "approve", WEB_CLICK_CHANNEL, EVIDENCE)
     await expect(call).resolves.toMatchObject({ ok: true })
     expect(upstream).toHaveBeenCalledTimes(1)
     expect(existsSync(marker)).toBe(false)
   })
 
-  it("reads the rule from the calling session's cwd, attributing the permission to that session", async () => {
+  it("a hold rule without an approvals engine refuses closed, with the rule named", async () => {
+    install({ approvals: undefined })
+    writeHooks(workspace, [HOLD_SEND_MESSAGE])
+    const out = await proxy.callTool("agentpush", "send_message", { text: "hello" })
+    expect(out.ok).toBe(false)
+    expect(out.ok === false && out.error).toMatch(/no approvals engine/)
+    expect(out.ok === false && out.error).toContain("hold-send-message")
+    expect(upstream).not.toHaveBeenCalled()
+    expect(registry.listPendingPermissions()).toHaveLength(0)
+  })
+
+  it("leaves every other imported tool untouched while the send_message rule is active", async () => {
+    writeHooks(workspace, [HOLD_SEND_MESSAGE])
+    for (const tool of ["poll_inbound", "upload_media", "list_contacts", "send_message_draft"]) {
+      const out = await proxy.callTool("agentpush", tool, {})
+      expect(out).toMatchObject({ ok: true })
+    }
+    expect(upstream).toHaveBeenCalledTimes(4)
+    expect(engine.list()).toHaveLength(0)
+    expect(registry.listPendingPermissions()).toHaveLength(0)
+  })
+
+  it("scopes by alias when the rule uses the imported:<alias>/<tool> form", async () => {
+    writeHooks(workspace, [
+      { id: "hold-agentpush-send", plane: "semantic", match: { tool: "imported:agentpush/send_message" }, action: "hold" },
+    ])
+    const other = await proxy.callTool("slack-ish", "send_message", { text: "x" })
+    expect(other).toMatchObject({ ok: true })
+    expect(engine.list()).toHaveLength(0)
+
+    const held = proxy.callTool("agentpush", "send_message", { text: "x" })
+    const pending = await waitForPendingApproval()
+    await engine.decideByChannel(pending.id, "approve", WEB_CLICK_CHANNEL, EVIDENCE)
+    await expect(held).resolves.toMatchObject({ ok: true })
+  })
+
+  it("ignores log-only rules (they never change a decision)", async () => {
+    writeHooks(workspace, [{ ...HOLD_SEND_MESSAGE, action: "log" }])
+    const out = await proxy.callTool("agentpush", "send_message", { text: "hi" })
+    expect(out).toMatchObject({ ok: true })
+    expect(engine.list()).toHaveLength(0)
+    expect(registry.listPendingPermissions()).toHaveLength(0)
+  })
+
+  it("reads the rule from the calling session's cwd, attributing the approval to that session", async () => {
     const sessionWs = join(tmp, "session-ws")
     mkdirSync(sessionWs, { recursive: true })
     writeHooks(sessionWs, [HOLD_SEND_MESSAGE])
@@ -321,10 +382,115 @@ describe("createImportedCallGuard on McpProxyRegistry", () => {
     const desc = registry.spawnAgent({ workspaceSlug: "default", cwd: sessionWs, agentSession: fake, adapterSlug: "claude-code" })
 
     const call = proxy.callTool("agentpush", "send_message", { text: "hi" }, { callerSessionId: desc.id })
-    await waitForPending(registry)
-    expect(registry.listPendingPermissions({ sessionId: desc.id })).toHaveLength(1)
-    const [pending] = registry.listPendingPermissions()
-    await registry.respondPermission(pending!.id, { decision: "approve" })
+    const pending = await waitForPendingApproval()
+    expect(pending.requestedBy).toEqual({ sessionId: desc.id })
+    await engine.decideByChannel(pending.id, "approve", WEB_CLICK_CHANNEL, EVIDENCE)
     await expect(call).resolves.toMatchObject({ ok: true })
+  })
+
+  it("a tools.modes bypass line wins over a matching deny rule: the call passes, journalled, nothing opened", async () => {
+    writeHooks(workspace, [{ ...HOLD_SEND_MESSAGE, id: "deny-send-message", action: "deny" }])
+    const bypassed = vi.fn()
+    const gate = { mode: "observe", registry: { lookup: () => undefined }, decide: () => ({ verdict: "allow", mode: "observe", wouldDeny: false }), bypassed } as unknown as ActionGate
+    install({ toolModes: { "agentpush/send_message": { mode: "bypass" } }, actionGate: gate })
+    const out = await proxy.callTool("agentpush", "send_message", { text: "hello" })
+    expect(out).toMatchObject({ ok: true })
+    expect(upstream).toHaveBeenCalledTimes(1)
+    expect(engine.list()).toHaveLength(0)
+    expect(registry.listPendingPermissions()).toHaveLength(0)
+    expect(bypassed).toHaveBeenCalledWith({ site: "imported", tool: "agentpush/send_message", callerSessionId: undefined })
+  })
+
+  it("a tools.modes auto line wins over a matching hold rule: the call passes with nothing opened", async () => {
+    writeHooks(workspace, [HOLD_SEND_MESSAGE])
+    install({ toolModes: { "agentpush/send_message": { mode: "auto" } } })
+    const out = await proxy.callTool("agentpush", "send_message", { text: "hello" })
+    expect(out).toMatchObject({ ok: true })
+    expect(upstream).toHaveBeenCalledTimes(1)
+    expect(engine.list()).toHaveLength(0)
+  })
+
+  it("a tools.modes approve line asks through the engine with the line's approver, over the hooks rules", async () => {
+    writeHooks(workspace, [{ ...HOLD_SEND_MESSAGE, id: "hold-send-message" }])
+    install({ toolModes: { "agentpush/send_message": { mode: "approve", approver: "agent" } } })
+    const call = proxy.callTool("agentpush", "send_message", { text: "hello" })
+    const pending = await waitForPendingApproval()
+    expect(pending.approver).toBe("agent")
+    expect(pending.target).toBe("agentpush/send_message")
+    await engine.decideByChannel(pending.id, "approve", UI_CARD_CHANNEL, EVIDENCE)
+    await expect(call).resolves.toMatchObject({ ok: true })
+    expect(upstream).toHaveBeenCalledTimes(1)
+  })
+
+  it("a tools.modes line for a session caller never receives bypass: the hooks rule still asks", async () => {
+    writeHooks(workspace, [HOLD_SEND_MESSAGE])
+    install({ toolModes: { "agentpush/send_message": { mode: "bypass" } } })
+    const fake: AgentSessionLike = {
+      sessionId: "acp-z",
+      pid: 3,
+      async *send() {
+        yield { kind: "turn-end", reason: "completed" }
+      },
+      async cancel() {},
+      async close() {},
+    }
+    const desc = registry.spawnAgent({ workspaceSlug: "default", cwd: workspace, agentSession: fake, adapterSlug: "claude-code" })
+    const call = proxy.callTool("agentpush", "send_message", { text: "hello" }, { callerSessionId: desc.id })
+    const pending = await waitForPendingApproval()
+    expect(engine.list()).toHaveLength(1)
+    await engine.decideByChannel(pending.id, "deny", WEB_CLICK_CHANNEL, EVIDENCE)
+    const out = await call
+    expect(out.ok).toBe(false)
+    expect(upstream).not.toHaveBeenCalled()
+  })
+
+  describe("the action gate's ask verdict", () => {
+    const gateFor = (mode: "observe" | "enforce", effect: "effect" | undefined) => {
+      const registry = createDefaultActionRegistry()
+      if (effect) registry.declare({ tool: "agentpush/send_message", action: "mail:send", effect })
+      return createActionGate({ mode, registry })
+    }
+
+    it("in enforce, a classified effectful call asks through the engine without any hooks rule", async () => {
+      install({ actionGate: gateFor("enforce", "effect") })
+      const call = proxy.callTool("agentpush", "send_message", { text: "hello" })
+      const pending = await waitForPendingApproval()
+      expect(registry.listPendingPermissions()).toHaveLength(0)
+      await engine.decideByChannel(pending.id, "approve", WEB_CLICK_CHANNEL, EVIDENCE)
+      await expect(call).resolves.toMatchObject({ ok: true })
+      expect(upstream).toHaveBeenCalledTimes(1)
+    })
+
+    it("without enforce and with no declaration, nothing changes: the call passes with nothing opened", async () => {
+      install({ actionGate: gateFor("observe", undefined) })
+      const out = await proxy.callTool("agentpush", "send_message", { text: "hello" })
+      expect(out).toMatchObject({ ok: true })
+      expect(upstream).toHaveBeenCalledTimes(1)
+      expect(engine.list()).toHaveLength(0)
+    })
+
+    it("in enforce, an undeclared call is still refused (unchanged)", async () => {
+      install({ actionGate: gateFor("enforce", undefined) })
+      const out = await proxy.callTool("agentpush", "send_message", { text: "hello" })
+      expect(out.ok).toBe(false)
+      expect(out.ok === false && out.error).toMatch(/unclassified/)
+      expect(upstream).not.toHaveBeenCalled()
+    })
+
+    it("a bypass line also skips the ask verdict, and the skip is journalled", async () => {
+      const bypassed = vi.fn()
+      const gate = {
+        mode: "observe",
+        registry: { lookup: () => undefined },
+        decide: () => ({ verdict: "ask", mode: "observe", wouldDeny: false }),
+        bypassed,
+      } as unknown as ActionGate
+      install({ actionGate: gate, toolModes: { "agentpush/send_message": { mode: "bypass" } } })
+      const out = await proxy.callTool("agentpush", "send_message", { text: "hello" })
+      expect(out).toMatchObject({ ok: true })
+      expect(upstream).toHaveBeenCalledTimes(1)
+      expect(engine.list()).toHaveLength(0)
+      expect(bypassed).toHaveBeenCalledOnce()
+    })
   })
 })

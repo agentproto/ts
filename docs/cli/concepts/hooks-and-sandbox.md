@@ -116,10 +116,17 @@ changes the decision — it only tags a match for `tool_calls_list`). A
 permission from its exit code, with `git push` as the canonical first rule —
 is in flight as PR 5 (#630, open at the time of writing).
 
-#### `approve`: a pinned, single-use approval for an imported tool
+#### A pinned, single-use approval for an imported tool
 
-`action:"approve"` holds an imported-MCP tool call behind the daemon's approvals
-engine instead of the plain Allow/Reject prompt:
+`action:"approve"` is the historical shape of the seam, but today every
+non-allow rule on an imported-MCP tool (`hold`, `deny`, `gate` and `approve`)
+opens the same approval behind the daemon's approvals engine instead of the
+plain Allow/Reject prompt. A `deny` rule at this seam is a human decision,
+not a silent refusal: only the deny grants and the action gate's `deny`
+verdict refuse hard. The rules also stay beneath a `tools.modes` line on the
+imported target `<alias>/<tool>`: `auto` runs with nothing opened, `approve`
+asks through the engine with the line's `approver`, `bypass` runs without a
+prompt (owner only, journalled).
 
 ```json
 {
@@ -145,16 +152,17 @@ engine instead of the plain Allow/Reject prompt:
   reused for a second call.
 - The pinned payload is stored with the approval record, so it holds the real
   arguments; only the preview is masked.
-- Without an approvals engine an `approve` rule refuses the call. At the ACP
-  permission seam an `approve` rule is parked like a `hold`.
+- Without an approvals engine, a matching non-allow rule refuses the call.
 - Like the other non-allow actions, `approve` with `intent:"security"` on the
   semantic plane is refused at load.
 
-A `hold` (or `deny`/`gate`) rule also applies to imported-MCP tool calls
-through the per-call guard. Every path that reaches an imported tool now
+A `hold` (or `deny`/`gate`/`approve`) rule also applies to imported-MCP tool calls
+through the per-call guard, as the same engine approval: it appears in
+`GET /approvals` and is delivered through `approvals.routing`/REACH like any
+other engine approval. Every path that reaches an imported tool now
 carries the calling session (`/mcp/imported/<id>`, `POST /mcps/proxy/call`,
 `transmit_message`, plus the existing `mcp_imported_call` and the `/mcp`
-`app_tool_call`), so a hold shows under that session, the rule is read from
+`app_tool_call`), so the request is bound to that session, the rule is read from
 that session's own `.agentproto/hooks.json`, and a session the daemon does
 not know is refused. A call with no caller stays a host call: the rule comes
 from the daemon's workspace and the approval is attributed to `"daemon"`.
