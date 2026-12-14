@@ -4506,13 +4506,13 @@ export async function createGateway(
   const daemonActionGate = createActionGate({ journal: createFileActionJournal() })
   installActionGate(daemonActionGate)
   mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, approvals: approvalsEngine, actionGate: daemonActionGate, readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) }))
-  // Bureau recipe writes gated at `approve` (CONTRACT.md W3): the imported
-  // result becomes a daemon approval, and the human's decision is relayed
-  // back to Bureau's W2 route. Passes every other result through untouched.
+  // Bureau's W3 result opens an approval. Its decision is relayed to W2.
+  // The sessions registry attests the origin operator for designated approvals.
   const bureauApprovals = createBureauApprovalBridge({
     engine: approvalsEngine,
     sessionEvents,
     resolveImport: resolveAip59Target,
+    operatorOfSession: id => sessions.get(id)?.operator,
   })
   mcpProxy.setResultHook(call => bureauApprovals.handleToolResult(call))
   // An installed app may set a call timeout on a tool of an import it exposes; when

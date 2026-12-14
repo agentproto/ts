@@ -131,6 +131,8 @@ export interface ApprovalRecord {
   appId?: string
   /** Who may answer, as requested. Absent reads as `human`; decided on by a later step. */
   approver?: ApprovalApprover
+  /** Attested launch operator allowed to decide a request for a specific delegate. */
+  approverOperator?: string
   /** Human channels allowed to decide this approval. */
   channels: readonly ApprovalChannel[]
   requestedAt: string
@@ -297,3 +299,5 @@ export interface ReachReceiptEntry {
   at: string
   trigger: "route" | "watchdog"
 }
+/** Approval of one protected browser login fill through the Bureau bridge. */
+export const PROTECTED_BROWSER_APPROVAL_KIND = "bureau.protected-login"

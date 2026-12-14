@@ -617,7 +617,8 @@ describe("Bureau approval bridge robustness", () => {
     const engine = createApprovalsEngine({
       homeDir: home,
       sessionEvents: bus,
-      channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL],
+      channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL, "telegram"],
+      resolveDelegation: () => ({ id: "grants[0]" }),
     })
     cleanups.push(() => engine.dispose())
     return { engine, bus }
@@ -668,6 +669,44 @@ describe("Bureau approval bridge robustness", () => {
 
   const decide = (engine: ReturnType<typeof createApprovalsEngine>, id: string, d: "approve" | "deny" = "approve") =>
     engine.decideByChannel(id, d, WEB_CLICK_CHANNEL, { ipAddress: "127.0.0.1", userAgent: "vitest" })
+
+  it("routes protected fills to Telegram or the designated operator and relays either decision through W2", async () => {
+    const { engine, bus } = newEngine(tmpHome())
+    const wire = scriptedFetch([json(200, {})])
+    const bridge = createBureauApprovalBridge({ engine, sessionEvents: bus, fetch: wire.fetch,
+      resolveImport: async alias => ({ baseUrl: "http://127.0.0.1:8123", headers: {}, key: alias }),
+      operatorOfSession: id => id === "requester" ? "ws://operators/requester" : undefined,
+    })
+    cleanups.push(bridge.dispose)
+    const open = async (requestId: string, approver: string, alias = "bureau-protected") => {
+      const result = await bridge.handleToolResult({ alias, toolName: "browser_protected_fill",
+        result: bureauError(requestId, { recipe: "protected-login", version: "1", tool: "browser_protected_fill", approver }),
+        context: { callerSessionId: "requester" },
+      }) as ReturnType<typeof bureauError>
+      return JSON.parse(result.content[0]!.text) as { approvalId?: string; waitWith?: string }
+    }
+    expect(await open("req_wrongimport0", "human", "bureau")).not.toHaveProperty("approvalId")
+    expect(await open("req_selfapproval", "agent:requester")).not.toHaveProperty("approvalId")
+    expect(await open("req_invalidagent", "agent:")).not.toHaveProperty("approvalId")
+    const human = await open("req_humanfill000", "human")
+    expect(human.waitWith).toBe("approval_wait")
+    expect(engine.get(human.approvalId!)?.channels).toEqual(["telegram"])
+    await expect(decide(engine, human.approvalId!)).rejects.toThrow("is not allowed")
+    await engine.decideByChannel(human.approvalId!, "approve", "telegram", { ipAddress: "127.0.0.1", userAgent: "vitest" })
+
+    const agent = await open("req_agentfill000", "agent:reviewer")
+    expect(agent.waitWith).toBe("approval_wait")
+    expect(engine.get(agent.approvalId!)).toMatchObject({
+      approver: "agent", approverOperator: "operator:reviewer", channels: [],
+      target: "bureau-protected/browser_protected_fill",
+    })
+    await expect(engine.decideByDelegate(agent.approvalId!, { operator: "operator:other", sessionId: "other" }, "deny"))
+      .rejects.toMatchObject({ code: "not_delegated" })
+    await expect(engine.decideByDelegate(agent.approvalId!, { operator: "operator:reviewer", sessionId: "requester" }, "deny"))
+      .rejects.toMatchObject({ code: "not_delegated" })
+    await engine.decideByDelegate(agent.approvalId!, { operator: "operator:reviewer", sessionId: "reviewer" }, "deny")
+    await vi.waitFor(() => expect(wire.calls.map(call => call.decision)).toEqual(["approved", "denied"]))
+  })
 
   it("adds the summary but no section when Bureau sends an empty preview string", async () => {
     const home = tmpHome()

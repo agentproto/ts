@@ -168,6 +168,8 @@ export function createApprovalDeliveryHost(opts: CreateApprovalDeliveryHostOptio
         if (desc.alive !== true) continue
         const caller = delegateCallerOfSession(desc.id, desc)
         if (caller?.operator === undefined) continue
+        if (record.approverOperator !== undefined &&
+          (caller.operator !== record.approverOperator || desc.id === record.originSessionId)) continue
         let grant: DelegationGrant | undefined
         try {
           grant = await opts.resolveDelegation(caller.operator, target)

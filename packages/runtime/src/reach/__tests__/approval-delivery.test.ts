@@ -461,7 +461,11 @@ describe("createApprovalDeliveryHost: delegate delivery", () => {
   it("reads the live grants per call, so a revoked one stops the next delivery", async () => {
     const inbox: Array<{ to: string }> = []
     const sessions: ApprovalDeliverySessions = {
-      list: () => [{ id: "sess_d", kind: "agent-cli", status: "running", alive: true, operator: "operator:accountant" }],
+      list: () => [
+        { id: "sess_d", kind: "agent-cli", status: "running", alive: true, operator: "operator:accountant" },
+        { id: "sess_origin", kind: "agent-cli", status: "running", alive: true, operator: "operator:accountant" },
+        { id: "sess_other", kind: "agent-cli", status: "running", alive: true, operator: "operator:other" },
+      ],
       sendMessage: async message => {
         inbox.push({ to: message.to })
         return {}
@@ -488,6 +492,8 @@ describe("createApprovalDeliveryHost: delegate delivery", () => {
       approver: "agent",
       target: "app:crm/send_mail",
     } as ApprovalRecord
+    record.approverOperator = "operator:accountant"
+    record.originSessionId = "sess_origin"
     expect(await host.deliverToDelegates(record)).toEqual(["sess_d"])
     grants = []
     ;(configObj.approvals as { grants: unknown[] }).grants = grants
