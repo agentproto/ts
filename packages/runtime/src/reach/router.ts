@@ -52,6 +52,7 @@ import type { ApprovalsEngine } from "../approvals/engine.js"
 import { PROTECTED_BROWSER_APPROVAL_KIND, type ApprovalRecord, type ReachReceiptEntry } from "../approvals/types.js"
 import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { PendingPermission } from "../sessions/types.js"
+import { PROTECTED_HUMAN_CHANNEL } from "./protected-approval-channel.js"
 import { FULL_ROUTE_DELIVERY, type ResolvedApprovalDelivery } from "./approval-delivery.js"
 import {
   approvalDedupeKey,
@@ -282,7 +283,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     if (record.kind !== PROTECTED_BROWSER_APPROVAL_KIND) return delivery
     if (record.approver === "agent") return { ...delivery, approver: "agent" }
     return { ...delivery, approver: "human", channels: opts.route
-      .filter(adapter => adapter.kind === "telegram").map(adapter => adapter.id) }
+      .filter(adapter => adapter.kind === PROTECTED_HUMAN_CHANNEL).map(adapter => adapter.id) }
   }
 
   /** The route one delivery walks: the line's channels in line order, or the

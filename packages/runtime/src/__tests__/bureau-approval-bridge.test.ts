@@ -675,7 +675,6 @@ describe("Bureau approval bridge robustness", () => {
     const wire = scriptedFetch([json(200, {})])
     const bridge = createBureauApprovalBridge({ engine, sessionEvents: bus, fetch: wire.fetch,
       resolveImport: async alias => ({ baseUrl: "http://127.0.0.1:8123", headers: {}, key: alias }),
-      protectedHumanChannel: "telegram",
       operatorOfSession: id => id === "requester" ? "ws://operators/requester" : undefined,
     })
     cleanups.push(bridge.dispose)

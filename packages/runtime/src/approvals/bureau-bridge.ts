@@ -36,6 +36,7 @@ import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { SubsessionTarget } from "../subsession-minter.js"
 import { importedTarget } from "../permissions/target-id.js"
 import { canonicalOperatorRef } from "../sessions/operator.js"
+import { PROTECTED_HUMAN_CHANNEL } from "../reach/protected-approval-channel.js"
 import type { ApprovalsEngine } from "./engine.js"
 import { PROTECTED_BROWSER_APPROVAL_KIND, type ApprovalRecord, type RelayOutboxEntry } from "./types.js"
 import { approvalCardResourceUri } from "./card.js"
@@ -82,7 +83,6 @@ export interface BureauApprovalBridgeOptions {
   >
   sessionEvents: SessionEventBus
   resolveImport: BureauImportResolver
-  protectedHumanChannel?: ApprovalRecord["channels"][number]
   operatorOfSession?: (id: string) => string | undefined
   /** Test seam; defaults to the global fetch. */
   fetch?: typeof fetch
@@ -460,7 +460,7 @@ export function createBureauApprovalBridge(opts: BureauApprovalBridgeOptions): B
             call.toolName !== PROTECTED_FILL || details.tool !== PROTECTED_FILL || details.recipe !== "protected-login" ||
             details.version !== "1" || !/^req_[A-Za-z0-9_-]{12}$/.test(details.requestId) ||
             !/^[a-f0-9]{64}$/.test(details.inputSha256) || !sessionId || expiry.fallback ||
-            (details.approver === "human" ? !opts.protectedHumanChannel : !designatedOperator) ||
+            (details.approver !== "human" && !designatedOperator) ||
             (designatedOperator && (!requesterOperator || requesterOperator === designatedOperator))) return call.result
         }
         if (expiry.fallback) {
@@ -484,7 +484,7 @@ export function createBureauApprovalBridge(opts: BureauApprovalBridgeOptions): B
               ...(protectedFill ? {
                 target: importedTarget(PROTECTED_ALIAS, PROTECTED_FILL),
                 ...(designatedOperator ? { approver: "agent", approverOperator: designatedOperator }
-                  : { approver: "human", channels: [opts.protectedHumanChannel!] }),
+                  : { approver: "human", channels: [PROTECTED_HUMAN_CHANNEL] }),
               } : {}),
               title: `${details.recipe} · ${details.tool}`,
               preview: {
