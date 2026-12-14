@@ -21,8 +21,8 @@ export function chatBody(request: BatchRequest, tokenField: "max_tokens" | "max_
 
 const rowSchema = z.object({
   custom_id: z.string(),
-  response: z.object({ status_code: z.number(), body: z.unknown() }).nullish(),
-  error: z.unknown(),
+  response: z.object({ status_code: z.number(), body: z.unknown().optional() }).nullish(),
+  error: z.unknown().optional(),
 })
 
 const chatErrorSchema = z.object({

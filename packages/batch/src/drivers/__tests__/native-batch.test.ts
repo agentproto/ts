@@ -180,6 +180,21 @@ describe("Mistral batch driver", () => {
     expect((await collectResults(driver, handle)).get("b")?.outcome).toBe("expired")
   })
 
+  it("retrieves inline item errors from a terminal failed job", async () => {
+    const { fetch } = fakeFetch(url => {
+      if (url.endsWith("/v1/batch/jobs")) return { body: { id: "job", status: "QUEUED" } }
+      if (url.endsWith("?inline=true")) return { body: {
+        id: "job", status: "FAILED", outputs: [{
+          custom_id: "a", response: { status_code: 422 }, error: { code: "invalid_request", message: "Invalid input" },
+        }],
+      } }
+      return { body: { id: "job", status: "FAILED", total_requests: 1, failed_requests: 1 } }
+    })
+    const driver = mistralBatchDriver({ apiKey: API_KEY, fetch })
+    const results = await collectResults(driver, await driver.submit([item("a")]))
+    expect(results.get("a")).toMatchObject({ outcome: "errored", error: { type: "invalid_request" } })
+  })
+
   it("rejects mixed models before any provider I/O", async () => {
     const { fetch, calls } = fakeFetch(() => ({ status: 500 }))
     await expect(mistralBatchDriver({ apiKey: API_KEY, fetch }).submit([item("a", "m1"), item("b", "m2")]))

@@ -51,7 +51,7 @@ const metadataSchema = z.object({
 const operationSchema = z.object({
   name: z.string(),
   done: z.boolean().optional(),
-  error: z.unknown(),
+  error: z.unknown().optional(),
   metadata: metadataSchema.optional(),
   response: outputSchema.optional(),
 }).extend(metadataSchema.shape)
@@ -59,7 +59,7 @@ const operationSchema = z.object({
 const rowSchema = z.object({
   key: z.string().optional(),
   metadata: z.object({ key: z.string().optional() }).optional(),
-  response: z.unknown(),
+  response: z.unknown().optional(),
   error: z.object({ code: z.union([z.number(), z.string()]).optional(), message: z.string().optional() }).nullish(),
   status: z.object({ code: z.union([z.number(), z.string()]).optional(), message: z.string().optional() }).nullish(),
 })

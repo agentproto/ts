@@ -136,7 +136,7 @@ export function mistralBatchDriver(opts: MistralBatchDriverOptions): BatchDriver
       let batch = await get(handle)
       const state = STATES[batch.status]
       if (state !== "ended" && state !== "failed") return
-      if (batch.outputs == null && !batch.output_file && !batch.error_file && batch.status === "SUCCESS") {
+      if (batch.outputs == null && !batch.output_file && !batch.error_file) {
         batch = await get(handle, true)
       }
       yield* completeResults(handle, rows(batch), missingOutcome(batch.status))
