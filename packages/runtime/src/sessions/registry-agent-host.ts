@@ -12,6 +12,7 @@ import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, SessionNotAliveErro
 import { withCommandGuardEnv } from "../command-guard-shim.js"
 import type { SessionEventBus } from "./event-bus.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
+import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import { AgentSessionLostError } from "@agentproto/workflow-runtime"
 import type {
   AgentHarness,
@@ -619,6 +620,10 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       ...(isolateHostContext ? { isolateHostContext: true } : {}),
       configDir: adapterConfigDirFor(stepSessionId),
       env: await withCommandGuardEnv({
+        // The worktree's session env file, same layering as
+        // `session-spawn.ts`'s `localSpawnEnv`: above the ambient
+        // environment, below the identity vars.
+        ...loadWorktreeSessionEnv(cwd),
         [SESSION_ID_ENV]: stepSessionId,
         [WORKSPACE_SLUG_ENV]: workspaceSlug,
         // The owning app's resolved data dir (AIP-53 data plan): a step

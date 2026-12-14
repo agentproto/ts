@@ -190,7 +190,7 @@ import {
   NATIVE_COMPACTION_GUARD_WINDOW_MS,
   type UsageSample,
 } from "../lifecycle/native-compaction.js"
-import { resolveWorktreeIdentity } from "../git/identity.js"
+import { resolveWorktreeIdentity } from "../git/identity.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import {
   attachParentRelayStore,
   forgetRelayToken,
@@ -7651,13 +7651,13 @@ export function createSessionsRegistry(opts?: {
       if (sessions.has(id)) {
         throw new Error(`sessions.spawn: id "${id}" already in use`)
       }
-      const env = { ...process.env, ...(input.env ?? {}) }
+      // Layering, lowest first: process.env < the worktree's session env file (<git-dir>/agentproto/session.env,
+      // git/session-env-file.ts, read at spawn time) < caller env < identity vars.
+      const env = { ...process.env, ...loadWorktreeSessionEnv(input.cwd), ...(input.env ?? {}) }
       // Filter out Node bookkeeping that confuses subprocesses.
       delete env.NODE_OPTIONS
-      // Session identity — assigned AFTER the caller-env merge above, per
-      // the rule at SESSION_ID_ENV's doc: `POST /sessions` forwards a
-      // caller-supplied `env`, so this must be last or a caller could spoof
-      // its own id (or hand a child its parent's).
+      // Session identity — assigned LAST (SESSION_ID_ENV's doc): `POST /sessions`
+      // forwards a caller env, so this must be last or a caller could spoof its id.
       env[SESSION_ID_ENV] = id
       env[WORKSPACE_SLUG_ENV] = input.workspaceSlug
       const [bin, ...args] = input.argv
@@ -8428,9 +8428,9 @@ export function createSessionsRegistry(opts?: {
         throw new Error("sessions.spawnPty: argv must include a binary")
       }
       // node-pty forces its own minimal env unless we forward — pass
-      // process.env merged with caller overrides. The factory layer
-      // also forces TERM=xterm-256color so alt-screen apps render.
-      const env = { ...(process.env as Record<string, string>), ...(input.env ?? {}) }
+      // process.env + the worktree's session env file (same layering as
+      // spawn() above) + caller overrides; the factory layer forces TERM.
+      const env = { ...(process.env as Record<string, string>), ...loadWorktreeSessionEnv(input.cwd), ...(input.env ?? {}) }
       delete env.NODE_OPTIONS
       // Scrub AFTER the override merge so an explicit `input.env` key always
       // wins over a same-named scrub entry — see `unsetEnv`'s doc.

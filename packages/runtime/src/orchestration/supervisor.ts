@@ -121,7 +121,7 @@ import {
 } from "node:fs"
 import { adapterConfigDirFor, isResumable, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, type SessionsRegistry } from "../sessions/contract.js"
 import { withCommandGuardEnv } from "../command-guard-shim.js"
-import type { SessionEventBus, JudgeVerdict, VerdictSeverity } from "../sessions/event-bus.js"
+import type { SessionEventBus, JudgeVerdict, VerdictSeverity } from "../sessions/event-bus.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import type { CostBudget } from "@agentproto/auth"
 import { collectSessionSnapshots } from "../accounts/usage-rollup-service.js"
@@ -1258,7 +1258,6 @@ export function createCompletionPolicySupervisor(opts: {
         : ""
       const fullPrompt = `${spec.prompt}${context}${groundTruth}${JUDGE_VERDICT_INSTRUCTION}`
 
-      // Spawn the judge agent.
       let judgeId: string
       try {
         // Minted BEFORE the spawn so it can be injected as
@@ -1270,6 +1269,7 @@ export function createCompletionPolicySupervisor(opts: {
           configDir: adapterConfigDirFor(judgeSessionId),
           ...(spec.model ? { model: spec.model } : {}),
           env: await withCommandGuardEnv({
+            ...loadWorktreeSessionEnv(cwd), // the worktree's session env file, same layering as session-spawn.ts's localSpawnEnv
             [SESSION_ID_ENV]: judgeSessionId,
             [WORKSPACE_SLUG_ENV]: "default",
           }),
