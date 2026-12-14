@@ -304,10 +304,13 @@ export function commandGuardClassifier(
     for (let i = 0; i < argv.length; i++) {
       const a = argv[i]!
       if (a === "--") break
-      if ((a === "-C" || a === "--dir" || a === "--prefix" || a === "--cwd") && argv[i + 1] !== undefined) {
-        eff = path.resolve(eff, argv[i + 1]!)
+      if (a === "-C" || a === "--dir" || a === "--prefix" || a === "--cwd") {
+        if (argv[i + 1] !== undefined) eff = path.resolve(cwd, argv[i + 1]!)
         i++
+        continue
       }
+      const m = /^(--dir|--prefix|--cwd|-C)=(.*)$/.exec(a)
+      if (m) eff = path.resolve(cwd, m[2]!)
     }
     return eff
   }

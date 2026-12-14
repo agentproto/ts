@@ -136,6 +136,19 @@ describe("broad (workspace-wide) commands", () => {
     expect(at(pkg, "pnpm", "--prefix", ws, "run", "build").broad).toBe(true)
   })
 
+  it("the --flag=<path> forms move the cwd too", () => {
+    expect(at(pkg, "pnpm", "--dir=" + ws, "build").broad).toBe(true)
+    expect(at(pkg, "pnpm", "--dir=../..", "build").broad).toBe(true)
+    expect(at(pkg, "npm", "--prefix=" + ws, "run", "build").broad).toBe(true)
+    expect(at(ws, "pnpm", "--prefix=packages/..", "build").broad).toBe(true)
+    expect(at(pkg, "pnpm", "--cwd=../..", "build").broad).toBe(true)
+    expect(at(pkg, "pnpm", "-C=../..", "build").broad).toBe(true)
+    expect(at(ws, "pnpm", "--dir=packages/a", "build").broad).toBeFalsy()
+    // The last flag wins, each resolved against the starting cwd.
+    expect(at(ws, "pnpm", "--dir=packages/a", "--dir=.", "build").broad).toBe(true)
+    expect(at(ws, "pnpm", "-C", ".", "--dir=packages/a", "build").broad).toBeFalsy()
+  })
+
   it("a package.json workspaces root is broad too", () => {
     const npmWs = mkdtempSync(join(tmpdir(), "cg-npmws-"))
     try {
