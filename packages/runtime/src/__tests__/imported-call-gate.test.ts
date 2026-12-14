@@ -211,6 +211,7 @@ describe("createImportedCallGuard on McpProxyRegistry", () => {
     registry = createSessionsRegistry({ persist: false, transcriptDir: join(tmp, "s") })
     engine = createApprovalsEngine({
       homeDir: join(tmp, "approvals"),
+      sessionEvents: createSessionEventBus(),
       channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL],
     })
     proxy = new McpProxyRegistry()
