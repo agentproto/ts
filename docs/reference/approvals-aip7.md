@@ -123,16 +123,22 @@ in the `approvals.routing` block of `~/.agentproto/config.json`:
 One block per principal; the daemon reads `owner` today. A line is keyed by a
 target id from the grammar above (a trailing `*` is a prefix, an exact id wins
 over a prefix), by the reserved key `default` for the owner's global fallback,
-or by an `action:<id>` for a declared action. Each line carries `channels` (ids of
-entries in `reach.routes.owner[]`, never a kind), `urgency` (`low`, `normal`,
-`high`), `ttlMs`, and `onUndelivered` (`wait`, the default, keeps the approval
-open; `deny` fails it).
+or by an `action:<id>` for a declared action. Every field is optional: a line
+may pin only the mode (in `tools.modes`), or only the channel. Each line
+carries `channels` (ids of entries in `reach.routes.owner[]`, never a kind),
+`urgency` (`low`, `normal`, `high`), `ttlMs`, and `onUndelivered` (`wait`, the
+default, keeps the approval open; `deny` fails it).
 
 The channel a call resolves to is picked, independently of its mode, over the
 same ladder: the tool's exact line, then the declared action's line, then the
 longest matching prefix, then the app's own default, then the owner's global
-`default`, then nothing. "Nothing" is the fail-closed default: the approval
-stays on the app's own session chat surface only, never without a control.
+`default`. Every field of a line resolves on its own: the first line on that
+ladder that writes a field fixes it, so a line may pin only the mode, or only
+the channel. A line without a `channels` field fixes no channel and the
+channel walk goes on. An explicit `channels: []` fixes the session chat
+surface only. When nothing on the ladder fixes any channel, the delivery
+falls back to the whole `reach.routes.owner` route: the approval stays on the
+app's own session chat surface and the route, never without a control.
 
 Loading validates the table. `channels` on a line whose target is pinned
 `bypass` in `tools.modes` is refused, not ignored: a bypass call asks no
@@ -163,8 +169,34 @@ and the previous and next line. The read side also has an MCP twin,
 `approval_routing_explain`: for one target, the line that answers, the
 priority level that gave it, the resolved channels and the table's
 load-time warnings. Resolution is
-pure and applies on the next call. The resolver is read-only for now; delivery
-still follows the prior path until the delivery step reads it. This is the
+pure and applies on the next call. The REACH router reads the resolver on
+every `approval:requested`: a line announces on its channels, in line order,
+until one acknowledges. A line may pin only the mode, or only the channel:
+a line without a `channels` field fixes no channel, so the channel walk
+descends the same ladder (the declared action's line, the longest matching
+prefix, the app's default, the owner's global `default`); an explicit
+`channels: []` fixes the session chat surface only, over anything below it.
+When no line on the ladder fixes any channel, the delivery falls back to the
+prior behaviour — the whole `reach.routes.owner` route, in order; the
+approval stays visible in the session chat and the approvals list either
+way, and the router treats a designed no-channel delivery as such, not a
+failure. A channel that is down (the adapter never acknowledges) emits
+`reach:undelivered` and the request stays `pending`; it never makes the
+delivery more permissive. `onUndelivered: "deny"` refuses the request
+(`denied`, decision channel `undelivered`, no signature) once no channel has
+acknowledged past the delivery floor (60 s). The `approver` field rides on
+the request (copied from `tools.modes` or given by the producer): `human`
+announces on the line's channels; `agent` never announces over a channel —
+the ask is delivered, as a daemon message in the inbox, to the live sessions
+whose daemon-attested launch operator holds an `approval:decide` grant
+covering the request's target (the same check `decideByDelegate` applies,
+read per delivery, so a revocation applies on the next one), and it stays
+visible in the session chat and the approvals list; `any` announces to the
+humans AND delivers to the delegates, and the first decision wins (the
+engine's decision is one synchronous step, and an announced card closes on
+`approval:decided`). Nothing falls back to a more permissive mode: an
+`agent` approval with no reachable delegate stays pending until it expires.
+This is the
 delivery half of a target's setting; the execution mode and approver live in
 `tools.modes` (`docs/cli/verbs/tool-modes.md`).
 

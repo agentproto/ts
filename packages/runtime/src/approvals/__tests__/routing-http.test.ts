@@ -108,7 +108,7 @@ async function storedRouting(): Promise<Record<string, Record<string, Record<str
 }
 
 describe("POST /approvals/routing/<target>", () => {
-  it("refuses a write without the daemon's bearer token, before anything changes", async () => {
+  it("refuses a write with a mismatched bearer token, before anything changes", async () => {
     await writeConfig({ approvals: { routing: {} } })
     const before = await readConfig()
     const { handled, res } = await call("POST", "/approvals/routing/app%3Acrm%2Fsend_mail", { channels: ["owner-tg"] }, "wrong-token")

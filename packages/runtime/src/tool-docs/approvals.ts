@@ -173,14 +173,14 @@ export const approvalsToolDoc = defineToolFamilyDoc({
           label: "Explain how one target's approval would be delivered",
           args: { target: "app:example-books/post-entry" },
           outcome:
-            "The line that answers, the priority level that gave it (`user-tool`, `user-action`, `user-prefix`, `app-default`, `user-default` or `none`), the resolved `channels` (empty means the session chat surface only), the `urgency`, `ttlMs` and `onUndelivered` hints, and the table's load-time warnings.",
+            "The line that answers, the priority level that gave it (`user-tool`, `user-action`, `user-prefix`, `app-default`, `user-default` or `none`), the resolved `channels` (empty with `channelsFixed` means the session chat surface only; without it, the whole owner route), the `urgency`, `ttlMs` and `onUndelivered` hints, the level that fixed each field, and the table's load-time warnings.",
         },
       ],
       returns:
-        "`principal` (the owner unless named), `target`, `matchedKey` (the key that answered, when one did), `source` (the priority level), `resolved` (`channels`, `urgency`, `ttlMs`, `onUndelivered`), and `warnings` (the same load-time warnings a boot reports, e.g. a channel not present in `reach.routes.owner`).",
+        "`principal` (the owner unless named), `target`, `matchedKey` (the key that answered, when one did), `source` (the priority level), `resolved` (`channels`, `channelsFixed`, `urgency`, `ttlMs`, `onUndelivered`), `fields` (per resolved field, the level and key that fixed it), and `warnings` (the same load-time warnings a boot reports, e.g. a channel not present in `reach.routes.owner`).",
       pitfalls: [
         "Read-only, and deliberately the only routing surface reachable from a session: there is no tool that writes the routing table. The operator writes it with `agentproto approvals routing set|unset <target>` (an operator HTTP route under the daemon's bearer token), and `config_set` refuses the key on purpose.",
-        "The resolved channels are route entry ids of `reach.routes.<principal>`; `none` (no line anywhere) resolves to the session chat surface only, never to no control.",
+        "Each field resolves on its own: the first line on the ladder that writes it wins, so a line may pin only the mode, or only the channel. When no line fixes the channels (`channelsFixed` absent), the router falls back to the whole `reach.routes.owner` route; an explicit `channels: []` pins the session chat surface only, never to no control.",
       ],
       aip: [7],
     },

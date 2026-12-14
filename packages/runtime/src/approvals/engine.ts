@@ -76,6 +76,7 @@ import {
   ApprovalNotPendingError,
   ApprovalDelegateError,
   DELEGATE_CHANNEL,
+  UNDELIVERED_CHANNEL,
   CardTicketError,
   type DelegateCaller,
   type AdapterStateEntry,
@@ -288,6 +289,18 @@ export interface ApprovalsEngine {
    *  approve is signed `agent:<operator>` (`agent_confirm`); both outcomes
    *  are audited with `actorKind: "agent"`. */
   decideByDelegate(id: string, caller: DelegateCaller, verdict: ApprovalDecision, reason?: string): Promise<ApprovalRecord>
+  /** The delivery-routing policy `onUndelivered: "deny"`, applied by the REACH
+   *  router: a pending approval whose channels never acknowledged past the
+   *  delivery floor is refused. Not a human decision and never a signature:
+   *  the record gets a `denied` decision on the `undelivered` channel, one
+   *  `approval.denied` audit event, and `approval:decided` is emitted (so an
+   *  announced card is closed). Same order as every other decide path — the
+   *  synchronous `pending` check and write first, the audit event after —
+   *  so the append-only chain never holds a refusal that did not happen:
+   *  from the write on, the deny is committed, and a decide racing the
+   *  audit await reads the request as already decided. Returns the record,
+   *  or `undefined` when it is not pending. */
+  denyUndelivered(id: string, reason?: string): Promise<ApprovalRecord | undefined>
   /** Mint the one-time ticket the card surface's proof rests on (only the
    *  hash is ever persisted). Refuses anything not pending. */
   mintCardTicket(id: string): { ticket: string; expiresAt: string }
@@ -733,6 +746,47 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     return final
   }
 
+  const denyUndelivered = async (id: string, reason?: string): Promise<ApprovalRecord | undefined> => {
+    const existing = liveGet(id)
+    if (!existing || existing.status !== "pending") return undefined
+    const cleanReason = reason?.trim().slice(0, APPROVAL_CANCEL_REASON_MAX) || undefined
+    const record: ApprovalRecord = {
+      ...existing,
+      status: "denied",
+      decision: {
+        decision: "denied",
+        channel: UNDELIVERED_CHANNEL,
+        decidedAt: new Date().toISOString(),
+        ...(cleanReason ? { reason: cleanReason } : {}),
+      },
+    }
+    // From the check to the write: no await, exactly like `decideCore` — a
+    // human or a delegate decide in flight can never be clobbered, and a
+    // racing decide reads the request as already decided. The audit event
+    // is appended after the persisted transition, like `finishDecide`, so
+    // it never names a refusal that did not happen: from here on the deny
+    // is committed, whatever the audit does.
+    approvals.set(id, record)
+    writeApprovalRecord(homeDir, record)
+    // The routing line the operator declared is the actor: same actorKind as
+    // an operator cancel, same bare audit event a human deny appends.
+    await recordAuditEvent(resolveApprovalsGovernanceConfig(homeDir), {
+      actorKind: "operator",
+      actorId: "local",
+      entityType: "approval",
+      entityId: payloadRelativePath(record.id),
+      action: "approval.denied",
+      payload: {
+        approvalId: record.id,
+        channel: UNDELIVERED_CHANNEL,
+        ...(cleanReason ? { reason: cleanReason } : {}),
+      },
+    })
+    emit("approval:decided", record)
+    notifyWaiters(record)
+    return record
+  }
+
   const mintCardTicket = (id: string): { ticket: string; expiresAt: string } => {
     const existing = liveGet(id)
     if (!existing) throw new ApprovalError("approval_not_found", `no approval ${id}`)
@@ -909,6 +963,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     wait,
     decideByChannel,
     decideByDelegate,
+    denyUndelivered,
     mintCardTicket,
     consume,
     cancel,

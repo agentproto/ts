@@ -413,7 +413,7 @@ import {
   loadChatSdkReachFactory,
   planReachRoute,
   registerReachTools,
-  routeNamesChatSdk,
+  routeNamesChatSdk, createApprovalRouterDelivery,
   type ReachTeller,
 } from "./reach/index.js"
 import { agentIdentityOf } from "./agent-identity.js"
@@ -6175,10 +6175,8 @@ export async function createGateway(
     ? createReachRouter({
         events: sessionEvents,
         engine: approvalsEngine,
-        route: reachPlan.adapters,
-        ...(permissionTelegram
-          ? { permissions: { listPendingPermissions: () => sessions.listPendingPermissions(), tools: permissionTelegramTools } }
-          : {}),
+        route: reachPlan.adapters, ...createApprovalRouterDelivery({ engine: approvalsEngine, sessions, route: reachOwnerEntries as Parameters<typeof createApprovalRouterDelivery>[0]["route"], resolveDelegation: configDelegationResolver(), onError: err => console.warn(String(err)) }),
+        ...(permissionTelegram ? { permissions: { listPendingPermissions: () => sessions.listPendingPermissions(), tools: permissionTelegramTools } } : {}),
       })
     : undefined
   reachRouter?.start()

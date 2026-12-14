@@ -1,5 +1,17 @@
 export { createReachRouter, REACH_MISSING_AFTER_MS, REACH_WATCHDOG_INTERVAL_MS, type ReachRouter, type ReachRouterOptions } from "./router.js"
 export {
+  createApprovalDeliveryHost,
+  createApprovalRouterDelivery,
+  resolveApprovalDelivery,
+  FULL_ROUTE_DELIVERY,
+  type ApprovalDeliveryHost,
+  type ApprovalDeliverySession,
+  type ApprovalDeliverySessions,
+  type CreateApprovalDeliveryHostOptions,
+  type CreateApprovalRouterDeliveryOptions,
+  type ResolvedApprovalDelivery,
+} from "./approval-delivery.js"
+export {
   createReachRoute,
   planReachRoute,
   REACH_ADAPTER_KINDS,

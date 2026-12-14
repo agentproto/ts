@@ -32,17 +32,29 @@
  *   onUndelivered `wait` (default) keeps the approval open, `deny` fails it.
  *
  * Resolution is pure and per call. Mode and channel walk the same priority
- * ladder independently; the channel side is the one implemented here:
+ * ladder independently; the channel side is the one implemented here. Every
+ * field of a line is resolved on its own: a line fixes only what it writes,
+ * and each of `channels`, `urgency`, `ttlMs` and `onUndelivered` takes the
+ * value of the FIRST line on the ladder that fixes THAT field
+ * (`onUndelivered` defaults to `wait`, the others stay absent):
  *
  *   1. the tool's exact line (`app:crm/send_mail`)
  *   2. the declared action's line (`action:mail:send`)
  *   3. the longest matching prefix (`app:crm/*`)
  *   4. the app's own default line
  *   5. the owner's global default (`default`)
- *   6. nothing: the session chat surface only
  *
- * "Session chat only" is the fail-closed default: no external channel, but
- * the decision is still on the app's own surface, never "no control".
+ * A line without a `channels` field fixes no channel (a line may pin only
+ * the mode, or only the channel); an explicit `channels: []` fixes the
+ * session chat surface only. When no line on the ladder fixes any,
+ * `channelsFixed` is absent: the caller falls back to the whole route, the
+ * pre-routing behaviour. The `source` stays the level of the line that
+ * answers (the first line present at all); `approval_routing_explain`
+ * reports, per field, the level that fixed it.
+ *
+ * The fail-closed floor is unchanged: a resolution that fixes no channel
+ * keeps the decision on the app's own surface (session chat), never "no
+ * control".
  *
  * The key is read from the config file and is not a `config_set`-writable
  * key: an unknown key is refused, so the owner edits `config.json`. It is not
@@ -124,17 +136,35 @@ export class ApprovalRoutingError extends Error {
 /** Where one resolved channel line came from. */
 export type ApprovalRoutingSource = "user-tool" | "user-action" | "user-prefix" | "app-default" | "user-default" | "none"
 
+/** One ladder level a field was fixed at: the level and, when it holds one,
+ *  the key that fixed it. */
+export interface ApprovalRoutingFieldFix {
+  source: ApprovalRoutingSource
+  /** The target itself on an exact line, the `action:<id>` on an action
+   *  line, the matching prefix, or `default`. Absent on an app default. */
+  matchedKey?: string
+}
+
 /** The channel a call resolves to, plus its delivery hints. */
 export interface ResolvedApprovalRouting {
-  /** Route entry ids; empty means the session chat surface only. */
+  /** The fixed channel ids, when a line fixes them; empty means the session
+   *  chat surface only. When no line fixes any, empty and
+   *  `channelsFixed` absent: the caller falls back to the whole route. */
   channels: string[]
+  /** Present (true) only when a line on the ladder carries `channels`, an
+   *  explicit empty list included. Absent: no line fixes the channels. */
+  channelsFixed?: true
   urgency?: ApprovalRoutingUrgency
   ttlMs?: number
   onUndelivered: ApprovalUndelivered
+  /** The level of the line that answers: the first one present at all,
+   *  whatever it fixes. */
   source: ApprovalRoutingSource
 }
 
-/** The fail-closed default: session chat only, wait on an undelivered one. */
+/** The fail-closed default: nothing answers, no channel is fixed (the caller
+ *  falls back to the whole route; the decision stays on the app's own
+ *  surface). */
 function noRouting(): ResolvedApprovalRouting {
   return { channels: [], onUndelivered: "wait", source: "none" }
 }
@@ -151,16 +181,6 @@ export interface ApprovalRoutingLookup {
   principal?: string
 }
 
-function toResolved(line: ApprovalRoutingLine, source: ApprovalRoutingSource): ResolvedApprovalRouting {
-  return {
-    channels: [...(line.channels ?? [])],
-    ...(line.urgency !== undefined ? { urgency: line.urgency } : {}),
-    ...(line.ttlMs !== undefined ? { ttlMs: line.ttlMs } : {}),
-    onUndelivered: line.onUndelivered ?? "wait",
-    source,
-  }
-}
-
 /** The longest trailing-`*` key in the block that matches `target`. */
 function longestPrefixKey(block: ApprovalRoutingBlock, target: string): string | undefined {
   let best: string | undefined
@@ -172,10 +192,45 @@ function longestPrefixKey(block: ApprovalRoutingBlock, target: string): string |
   return best
 }
 
+/** One hit of the ladder walk: the line found, its level and its key. */
+interface LadderHit {
+  line: ApprovalRoutingLine
+  source: ApprovalRoutingSource
+  key?: string
+}
+
+/** The first level on the ladder whose line satisfies `pick`. */
+function findFixing(
+  block: ApprovalRoutingBlock,
+  lookup: ApprovalRoutingLookup,
+  pick: (line: ApprovalRoutingLine) => boolean,
+): LadderHit | undefined {
+  const exact = block[lookup.target]
+  if (exact !== undefined && pick(exact)) return { line: exact, source: "user-tool", key: lookup.target }
+  if (lookup.action !== undefined) {
+    const key = actionTarget(lookup.action)
+    const line = block[key]
+    if (line !== undefined && pick(line)) return { line, source: "user-action", key }
+  }
+  const prefix = longestPrefixKey(block, lookup.target)
+  const prefixLine = prefix !== undefined ? block[prefix] : undefined
+  if (prefixLine !== undefined && pick(prefixLine)) return { line: prefixLine, source: "user-prefix", key: prefix }
+  if (lookup.appDefault !== undefined && pick(lookup.appDefault)) {
+    return { line: lookup.appDefault, source: "app-default" }
+  }
+  const global = block[APPROVAL_ROUTING_DEFAULT_KEY]
+  if (global !== undefined && pick(global)) return { line: global, source: "user-default", key: APPROVAL_ROUTING_DEFAULT_KEY }
+  return undefined
+}
+
 /**
- * Resolve the channel for one call, over the priority ladder. Pure: reads only
- * the given table and lookup, so a settings change applies on the next call
- * with nothing to reload.
+ * Resolve the channel and the hints for one call, over the priority ladder.
+ * Pure: reads only the given table and lookup, so a settings change applies
+ * on the next call with nothing to reload.
+ *
+ * Every field is resolved on its own: the first line on the ladder that
+ * fixes that field wins (see the module doc). `source` stays the level of
+ * the line that answers, the first one present at all.
  */
 export function resolveApprovalRouting(
   routing: ApprovalRoutingConfig | undefined,
@@ -183,18 +238,20 @@ export function resolveApprovalRouting(
 ): ResolvedApprovalRouting {
   const block = routing?.[lookup.principal ?? "owner"]
   if (block === undefined) return noRouting()
-  const exact = block[lookup.target]
-  if (exact !== undefined) return toResolved(exact, "user-tool")
-  if (lookup.action !== undefined) {
-    const byAction = block[actionTarget(lookup.action)]
-    if (byAction !== undefined) return toResolved(byAction, "user-action")
+  const answered = findFixing(block, lookup, () => true)
+  if (!answered) return noRouting()
+  const channels = findFixing(block, lookup, line => line.channels !== undefined)
+  const urgency = findFixing(block, lookup, line => line.urgency !== undefined)
+  const ttl = findFixing(block, lookup, line => line.ttlMs !== undefined)
+  const undelivered = findFixing(block, lookup, line => line.onUndelivered !== undefined)
+  return {
+    channels: [...(channels?.line.channels ?? [])],
+    ...(channels !== undefined ? { channelsFixed: true as const } : {}),
+    ...(urgency !== undefined ? { urgency: urgency.line.urgency } : {}),
+    ...(ttl !== undefined ? { ttlMs: ttl.line.ttlMs } : {}),
+    onUndelivered: undelivered?.line.onUndelivered ?? "wait",
+    source: answered.source,
   }
-  const prefix = longestPrefixKey(block, lookup.target)
-  if (prefix !== undefined) return toResolved(block[prefix]!, "user-prefix")
-  if (lookup.appDefault !== undefined) return toResolved(lookup.appDefault, "app-default")
-  const global = block[APPROVAL_ROUTING_DEFAULT_KEY]
-  if (global !== undefined) return toResolved(global, "user-default")
-  return noRouting()
 }
 
 /** One `reach.routes.<principal>[]` entry, only the bits routing needs. */
@@ -408,6 +465,16 @@ export interface ApprovalRoutingExplain {
   source: ApprovalRoutingSource
   /** The routing the target resolves to. */
   resolved: ResolvedApprovalRouting
+  /** Which ladder level fixed each resolved field, per the same walk the
+   *  resolver applies. A field the resolution left at its default is
+   *  absent (an unfixed `onUndelivered` reads `wait`, an unfixed `urgency`
+   *  or `ttlMs` reads absent). */
+  fields: {
+    channels?: ApprovalRoutingFieldFix
+    urgency?: ApprovalRoutingFieldFix
+    ttlMs?: ApprovalRoutingFieldFix
+    onUndelivered?: ApprovalRoutingFieldFix
+  }
   /** The load-time warnings the table produced (the same ones a daemon
    *  boot reports). */
   warnings: readonly string[]
@@ -445,6 +512,31 @@ export function explainApprovalRouting(
     principal,
   })
   const matchedKey = matchedKeyOf(routing[principal] ?? {}, opts, resolved)
+  const block = routing[principal] ?? {}
+  const lookup: ApprovalRoutingLookup = {
+    target: opts.target,
+    ...(opts.action !== undefined ? { action: opts.action } : {}),
+    principal,
+  }
+  const fix = (pick: (line: ApprovalRoutingLine) => boolean): ApprovalRoutingFieldFix | undefined => {
+    const hit = findFixing(block, lookup, pick)
+    return hit && { source: hit.source, ...(hit.key !== undefined ? { matchedKey: hit.key } : {}) }
+  }
+  const fields: ApprovalRoutingExplain["fields"] = {}
+  if (resolved.channelsFixed === true) {
+    const f = fix(line => line.channels !== undefined)
+    if (f) fields.channels = f
+  }
+  if (resolved.urgency !== undefined) {
+    const f = fix(line => line.urgency !== undefined)
+    if (f) fields.urgency = f
+  }
+  if (resolved.ttlMs !== undefined) {
+    const f = fix(line => line.ttlMs !== undefined)
+    if (f) fields.ttlMs = f
+  }
+  const undeliveredFix = fix(line => line.onUndelivered !== undefined)
+  if (undeliveredFix) fields.onUndelivered = undeliveredFix
   return {
     principal,
     target: opts.target,
@@ -452,6 +544,7 @@ export function explainApprovalRouting(
     ...(matchedKey !== undefined ? { matchedKey } : {}),
     source: resolved.source,
     resolved,
+    fields,
     warnings,
   }
 }

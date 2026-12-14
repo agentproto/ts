@@ -84,9 +84,14 @@ agentproto approvals routing explain app:crm/other --action mail:send
 How the daemon resolves the target: the line that answers, the priority
 level that gave it (exact tool line, the declared action's line, the longest
 matching prefix, the app's default, the principal's global `default`, or
-nothing), the resolved channels and hints, and the table's warnings.
-"Nothing" means the session chat surface only, never without a control.
-`--action` resolves the way a tool declaring that action would.
+nothing), the resolved channels and hints, the level that fixed each field
+(`fixed by: channels<-(...) urgency<-(...) ...`), and the table's warnings.
+Empty channels read two ways: an explicit `channels: []` pins the session
+chat surface only; no line fixing any channel (the resolver reports it with
+`channelsFixed` absent) falls back to the whole `reach.routes.owner` route.
+The approval always keeps the session chat surface and the approvals list,
+never without a control. `--action` resolves the way a tool declaring that
+action would.
 
 ## Principals
 
