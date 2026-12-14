@@ -142,11 +142,19 @@ export function commandGuardClassifier(
 
   /** `dir` holds the root `turbo.json`; a package-level one `extends` the root. */
   function rootTurboJson(dir: string): boolean {
+    let text: string
     try {
-      const cfg = JSON.parse(fs.readFileSync(path.join(dir, "turbo.json"), "utf8")) as { extends?: unknown } | null
-      return !(cfg && typeof cfg === "object" && "extends" in cfg)
+      text = fs.readFileSync(path.join(dir, "turbo.json"), "utf8").replace(/^\uFEFF/, "")
     } catch {
       return false
+    }
+    try {
+      const cfg = JSON.parse(text) as { extends?: unknown } | null
+      return !(cfg && typeof cfg === "object" && "extends" in cfg)
+    } catch {
+      // turbo accepts JSONC (comments, trailing commas): the file exists, so
+      // fall back to a text check for the `extends` key rather than miss the root.
+      return !/"extends"\s*:/.test(text)
     }
   }
 

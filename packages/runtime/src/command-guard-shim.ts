@@ -722,6 +722,10 @@ export async function commandGuardHookEnv(
   // A bootstrap `pnpm install && pnpm build` at the worktree root is workspace
   // wide by nature: it queues like any heavy command instead of being refused
   // (a refusal ends the provisioning attempt).
-  const base: Record<string, string> = { [COMMAND_GUARD_BROAD_ENV]: "queue", ...(sessionId ? { [SESSION_ID_ENV]: sessionId } : {}) }
+  const guarded = commandGuardInstalled(opts.processEnv ?? process.env)
+  const base: Record<string, string> = {
+    ...(guarded ? { [COMMAND_GUARD_BROAD_ENV]: "queue" } : {}),
+    ...(sessionId ? { [SESSION_ID_ENV]: sessionId } : {}),
+  }
   return withCommandGuardEnv(base, opts)
 }

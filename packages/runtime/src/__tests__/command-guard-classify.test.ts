@@ -140,6 +140,16 @@ describe("broad (workspace-wide) commands", () => {
     }
   })
 
+  it("a JSONC root turbo.json (comments, BOM) still marks the root", () => {
+    const jsonc = mkdtempSync(join(tmpdir(), "cg-jsonc-"))
+    try {
+      writeFileSync(join(jsonc, "turbo.json"), '\uFEFF// root\n{ "tasks": { "build": {}, }, }\n')
+      expect(at(jsonc, "turbo", "run", "build").broad).toBe(true)
+    } finally {
+      rmSync(jsonc, { recursive: true, force: true })
+    }
+  })
+
   it("-r is broad from anywhere", () => {
     expect(at(pkg, "pnpm", "-r", "build").broad).toBe(true)
   })

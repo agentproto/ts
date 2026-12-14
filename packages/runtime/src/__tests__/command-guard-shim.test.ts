@@ -655,7 +655,7 @@ describe("broad (workspace-wide) commands", () => {
     expect(last.broad).toBeUndefined()
   })
 
-  it("AGENTPROTO_COMMAND_GUARD_ALLOW lets one through, journaled with the reason", () => {
+  it("AGENTPROTO_COMMAND_GUARD_ALLOW lets one through", () => {
     const r = run("pnpm", ["build"], { ...ACTIVE, ...CALM, AGENTPROTO_COMMAND_GUARD_ALLOW: "release dry run" }, ws)
     expect(r.status).toBe(0)
     expect(r.ran).toBe(true)
@@ -753,8 +753,7 @@ describe("commandGuardHookEnv (worktree setup hooks)", () => {
   })
   it("carries only the session id when the guard is off", async () => {
     const env = await commandGuardHookEnv("sess_1", { shimDir: "/shims", processEnv: { AGENTPROTO_COMMAND_GUARD: "off" } })
-    expect(env).toMatchObject({ AGENTPROTO_SESSION_ID: "sess_1" })
-    expect(env.PATH).toBeUndefined()
+    expect(env).toEqual({ AGENTPROTO_SESSION_ID: "sess_1" })
   })
 })
 
