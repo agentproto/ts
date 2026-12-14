@@ -13,6 +13,8 @@ import type { AddressInfo } from "node:net"
 import type { SandboxProvider, SandboxSpec } from "@agentproto/sandbox"
 
 import { createGateway, type GatewayHandle } from "../index.js"
+import type { HostRegistry, HostRecord } from "../host-registry.js"
+import { createDeviceSandboxProvider } from "../sandbox/providers/device.js"
 import {
   spawnAgentSession as spawnRaw,
   type SpawnAgentSessionDeps,
@@ -345,6 +347,75 @@ describe("agent_start placement ladder", () => {
     expect(res.ok).toBe(true)
     if (!res.ok) return
     expect(res.descriptor.placement?.attempts[0]).toMatchObject({ provider: "nowhere", errorClass: "sandbox_provider_not_found" })
+  })
+
+  it("a device: rung whose liveness probe fails falls to the sandbox rung", async () => {
+    // The real device provider, wired the way the gateway wires it
+    // (index.ts's `device:<name>` resolver arm), against a host registry
+    // whose only host is not known online and does not answer /health.
+    const offlineHosts = {
+      list: vi.fn(async () =>
+        [
+          { fingerprint: "dev_1", name: "work-mac", lastSeen: "2026-01-01T00:00:00.000Z" },
+        ] as HostRecord[],
+      ),
+      isOnline: vi.fn(() => false),
+      forwardHttp: vi.fn(async () => {
+        throw new Error("ECONNREFUSED")
+      }),
+    } as unknown as HostRegistry
+    const deps = makeDeps()
+    deps.resolveSandboxProvider = async (slug: string) => {
+      if (slug === "device:work-mac") {
+        return {
+          provider: createDeviceSandboxProvider("work-mac", offlineHosts),
+          slug,
+          name: "work-mac",
+          version: "builtin",
+          description: "the runtime's device provider against an offline host registry",
+          requiresSetup: false,
+          capabilities: {
+            networkEgress: true,
+            mounts: false,
+            lifecyclePause: false,
+            readOnly: false,
+            sharedSessions: false,
+          },
+          async check() {
+            return true
+          },
+        }
+      }
+      if (slug === "beta") return handleFor("beta", beta)
+      return null
+    }
+    const res = await spawnAgentSession(deps, {
+      adapter: "fake-cli",
+      placement: { ladder: [{ sandbox: "device:work-mac" }, { sandbox: "beta" }] },
+    })
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    // The device rung was probed (one live /health dial) and skipped, and the
+    // session landed on the sandbox rung.
+    expect(offlineHosts.forwardHttp).toHaveBeenCalledWith(
+      "dev_1",
+      expect.objectContaining({ method: "GET", path: "/health" }),
+    )
+    expect(res.descriptor.sandboxProvider).toBe("beta")
+    expect(res.descriptor.placement?.rung).toBe(1)
+    expect(res.descriptor.placement?.attempts).toHaveLength(2)
+    expect(res.descriptor.placement?.attempts[0]).toMatchObject({
+      rung: 0,
+      provider: "device:work-mac",
+      outcome: "failed",
+      errorClass: "device_offline",
+    })
+    expect(res.descriptor.placement?.attempts[1]).toMatchObject({
+      rung: 1,
+      provider: "beta",
+      outcome: "ok",
+    })
+    expect(registry.get(res.descriptor.id)?.placement?.rung).toBe(1)
   })
 
   it("a labelled spawn with dedupe on still falls to rung 2: a failed boot settles its claim", async () => {
