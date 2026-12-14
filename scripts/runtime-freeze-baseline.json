@@ -16,7 +16,7 @@
     "packages/runtime/src/session-event-bus.ts": 1503,
     "packages/runtime/src/orchestration/session-follow.ts": 1552,
     "packages/runtime/src/session-restart-core.ts": 3031,
-    "packages/runtime/src/session-spawn.ts": 9519,
+    "packages/runtime/src/session-spawn.ts": 6147,
     "packages/runtime/src/sessions.ts": 12240,
     "packages/runtime/src/orchestration/supervisor.ts": 1827,
     "packages/runtime/src/transcripts/transcript-export.ts": 2319,
