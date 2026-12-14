@@ -55,8 +55,9 @@ export interface ImportedMcpOrigin {
  *  only a fallback); `snapshot` = the stored copy is authoritative. */
 export type ImportedMcpResolve = "live" | "snapshot"
 
-/** Opaque secret refs (resolved via `resolveMcpSecret`), keyed by the header
- *  / env key they fill. Values are refs, NEVER secret material. */
+/** Opaque refs keyed by the header or env key they fill. Values never hold
+ * secret material. Operator-provisioned `host-file:<alias>` references may
+ * bind Authorization to a single snapshot-pinned loopback AIP-59 import. */
 export interface ImportedMcpSecretRefs {
   headers?: Record<string, string>
   env?: Record<string, string>

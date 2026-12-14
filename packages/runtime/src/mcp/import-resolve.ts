@@ -30,6 +30,7 @@ import {
   type ImportedMcpOrigin,
 } from "./imports.js"
 import { loadWorkspacesConfig } from "../config/workspaces-config.js"
+import { LOCAL_CREDENTIAL_PREFIX, resolveLocalCredentialFile } from "./local-credential-file.js"
 
 export interface ResolvedImportConnection {
   config: McpConnectionConfig
@@ -250,8 +251,11 @@ export async function resolveImportConnection(
     stale = { reason: "upstream-changed" }
   } else if (refs) {
     const unresolved: string[] = []
-    const resolveOne = async (ref: string): Promise<string | undefined> => {
+    const resolveOne = async (ref: string, header?: string): Promise<string | undefined> => {
       try {
+        if (ref.startsWith(LOCAL_CREDENTIAL_PREFIX)) {
+          return header ? await resolveLocalCredentialFile(ref, header, entry) : undefined
+        }
         return deps?.resolveMcpSecret ? await deps.resolveMcpSecret(ref) : undefined
       } catch {
         return undefined
@@ -260,7 +264,7 @@ export async function resolveImportConnection(
     if (refs.headers) {
       const headers: Record<string, string> = { ...(config.headers ?? {}) }
       for (const [key, ref] of Object.entries(refs.headers)) {
-        const value = await resolveOne(ref)
+        const value = await resolveOne(ref, key)
         for (const k of Object.keys(headers)) {
           if (k.toLowerCase() === key.toLowerCase()) delete headers[k]
         }
@@ -268,7 +272,7 @@ export async function resolveImportConnection(
         else {
           // Fall back to the live/snapshot value unless it is the marker.
           const fallback = (base.headers ?? {})[key]
-          if (fallback !== undefined && fallback !== SECRET_REF_MARKER) headers[key] = fallback
+          if (!ref.startsWith(LOCAL_CREDENTIAL_PREFIX) && fallback !== undefined && fallback !== SECRET_REF_MARKER) headers[key] = fallback
           else unresolved.push(`headers.${key}`)
         }
       }
