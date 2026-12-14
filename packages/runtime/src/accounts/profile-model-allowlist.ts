@@ -46,9 +46,16 @@ function modelIdentity(
   directOverride: boolean | undefined,
 ): ModelIdentity {
   const normalized = normalizeRouterPrefixedId(model.trim())
-  const parsed = tryParseModelRef(normalized)
-  const id = stripModelContextHint(normalized)
-  const vendor = parsed?.vendor ?? getModelProvider(stripModelContextHint(normalized))
+  // The catalog's read side shelves an id it cannot vendor under the literal
+  // `unknown/` prefix (`resolveModelId`'s fallback in catalog-models.ts). That
+  // shelf is not identity — no real vendor ships the slug `unknown` — so it is
+  // treated as an ABSENCE of vendor: the id is judged by its product form and
+  // the bare-product branches below (direct route / own endpoint) apply,
+  // exactly as they would for the bare id the profile list actually stores.
+  const unshelved = normalized.startsWith("unknown/") ? normalized.slice("unknown/".length) : normalized
+  const parsed = tryParseModelRef(unshelved)
+  const id = stripModelContextHint(unshelved)
+  const vendor = parsed?.vendor ?? getModelProvider(stripModelContextHint(unshelved))
   const product = parsed ? stripModelContextHint(parsed.product) : id
   const vendorProduct = vendor ? `${vendor}/${product}` : undefined
   const effectiveRoute = route ?? parsed?.route

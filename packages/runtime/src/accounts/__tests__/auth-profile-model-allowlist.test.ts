@@ -70,6 +70,17 @@ describe("profileAllowsModelId — identity matrix", () => {
     expect(profileAllowsModelId(own, "brand-new-model-8", { route: "mistral" })).toBe(false)
   })
 
+  it("accepts the catalog's unknown-vendor ref on the profile's own endpoint", () => {
+    const own = { ...profile(["zai-glm-5-3-flash"]), endpoint: "mistral" }
+    // The catalog's read side shelves an id it cannot vendor as
+    // `unknown/<id>`; that shelf prefix is not identity.
+    expect(profileAllowsModelId(own, "unknown/zai-glm-5-3-flash", { route: "mistral" })).toBe(true)
+    expect(profileAllowsModelId(own, "zai-glm-5-3-flash", { route: "mistral" })).toBe(true)
+    // A gateway route, or an id outside the list, stay refused.
+    expect(profileAllowsModelId(own, "unknown/zai-glm-5-3-flash", { route: "openrouter" })).toBe(false)
+    expect(profileAllowsModelId(own, "unknown/other-model", { route: "mistral" })).toBe(false)
+  })
+
   it("names the profile, model and allowed ids in the refusal", () => {
     expect(profileModelAllowlistMessage("p1", "m1", ["a", "b"])).toContain(
       'auth profile "p1" does not allow model "m1" (models.mode: "allow", allowed ids: a, b).',
