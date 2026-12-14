@@ -100,7 +100,7 @@ describe("a delegation must expire and be bounded", () => {
   })
 
   it("an absent scope is refused", () => {
-    expect(decide([grant({}, undefined)])).toBeUndefined()
+    expect(decide([grant({ actions: [{ action: "approval:decide" }] })])).toBeUndefined()
   })
 
   it("an empty prefix such as app:* is refused", () => {

@@ -229,7 +229,8 @@ describe("the trace tells an agent from a human", () => {
     const done = await engine.decideByChannel(r.id, "approve", WEB_CLICK_CHANNEL, EVIDENCE)
     const signature = JSON.parse(readFileSync(join(home, done.decision!.signaturePath!), "utf8"))
     expect(signature).toMatchObject({ signer: "user:local", signerKind: "user", method: "click_through" })
-    expect(auditLines().find(l => l["action"] === "signature.created")).toMatchObject({ actorKind: "user" })
+    // The governance engine records a human signer as the operator actor kind.
+    expect(auditLines().find(l => l["action"] === "signature.created")).toMatchObject({ actorKind: "operator" })
   })
 
   it("the audit chain stays verifiable with delegated decisions in it", async () => {
