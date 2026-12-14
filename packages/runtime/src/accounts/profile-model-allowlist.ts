@@ -48,7 +48,7 @@ function modelIdentity(
   const normalized = normalizeRouterPrefixedId(model.trim())
   // The catalog's read side shelves an id it cannot vendor under the literal
   // `unknown/` prefix (`resolveModelId`'s fallback in catalog-models.ts). That
-  // shelf is not identity — no real vendor ships the slug `unknown` — so it is
+  // shelf is not identity (no real vendor ships the slug `unknown`), so it is
   // treated as an ABSENCE of vendor: the id is judged by its product form and
   // the bare-product branches below (direct route / own endpoint) apply,
   // exactly as they would for the bare id the profile list actually stores.
