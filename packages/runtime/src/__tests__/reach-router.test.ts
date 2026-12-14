@@ -108,7 +108,7 @@ describe("REACH router", () => {
   const webhookEntry = (over: Record<string, unknown> = {}) => ({ id: "orchestrator", kind: "webhook", url: RECEIVER, secret: SECRET, ...over })
   const floorEntry = { id: "floor", kind: "telegram" }
 
-  function startReach(opts: { route?: unknown[]; answer?: (call: HookCall) => HookAnswer; tgRefuse?: (c: TgCall) => string | undefined } = {}) {
+  function startReach(opts: { route?: unknown[]; answer?: (call: HookCall) => HookAnswer; tgRefuse?: (c: TgCall) => string | undefined; webhookOnly?: boolean; deliverToDelegates?: (record: ApprovalRecord) => Promise<string[]> } = {}) {
     tg = fakeTelegram(opts.tgRefuse)
     hook = fakeReceiver(opts.answer ?? (() => receipt({ status: "delivered" })))
     bridge = createApprovalTelegramBridge({
@@ -128,7 +128,9 @@ describe("REACH router", () => {
       fetchImpl: hook.fetchImpl,
     })
     expect(skipped).toEqual([])
-    router = createReachRouter({ events: bus, engine, route: adapters, log: line => logs.push(line) })
+    router = createReachRouter({ events: bus, engine, route: adapters, log: line => logs.push(line),
+      delivery: opts.webhookOnly ? async () => ({ approver: "human", channels: ["orchestrator"], onUndelivered: "wait" }) : undefined,
+      deliverToDelegates: opts.deliverToDelegates })
     router.start()
     return router
   }
@@ -169,14 +171,26 @@ describe("REACH router", () => {
     rmSync(home, { recursive: true, force: true })
   })
 
-  it("delivers a protected human approval only on Telegram, even with no routing resolver", async () => {
-    const r = startReach()
+  it("delivers a protected human approval only on Telegram, despite webhook-only routing", async () => {
+    const r = startReach({ webhookOnly: true })
     const record = engine.request({ kind: PROTECTED_BROWSER_APPROVAL_KIND, title: "Fill protected login",
       preview: {}, payload: {}, approver: "human", channels: ["telegram"],
     }, { sessionId: "sess_browser" })
     await r.route(record.id)
     expect(hook.calls).toHaveLength(0)
     expect(tg.calls.filter(call => call.method === "sendMessage")).toHaveLength(1)
+  })
+
+  it("routes a protected agent approval only to delegates despite human routing", async () => {
+    const deliverToDelegates = vi.fn(async () => ["sess_reviewer"])
+    const r = startReach({ webhookOnly: true, deliverToDelegates })
+    const record = engine.request({ kind: PROTECTED_BROWSER_APPROVAL_KIND, title: "Fill protected login",
+      preview: {}, payload: {}, approver: "agent", approverOperator: "operator:reviewer",
+    }, { sessionId: "sess_browser" })
+    await r.route(record.id)
+    expect(deliverToDelegates).toHaveBeenCalledWith(expect.objectContaining({ id: record.id }))
+    expect(hook.calls).toHaveLength(0)
+    expect(tg.calls.filter(call => call.method === "sendMessage")).toHaveLength(0)
   })
 
   it("a receiver answering delivered gets one signed message and the bridge posts no card", async () => {

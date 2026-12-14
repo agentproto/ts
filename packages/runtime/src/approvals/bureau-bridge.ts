@@ -82,6 +82,7 @@ export interface BureauApprovalBridgeOptions {
   >
   sessionEvents: SessionEventBus
   resolveImport: BureauImportResolver
+  protectedHumanChannel?: ApprovalRecord["channels"][number]
   operatorOfSession?: (id: string) => string | undefined
   /** Test seam; defaults to the global fetch. */
   fetch?: typeof fetch
@@ -451,14 +452,16 @@ export function createBureauApprovalBridge(opts: BureauApprovalBridgeOptions): B
         const sessionId = call.context?.callerSessionId
         const designatedOperator = details.approver?.startsWith("agent:")
           ? canonicalOperatorRef(`operator:${details.approver.slice("agent:".length)}`) : undefined
+        const requesterOperator = designatedOperator && sessionId
+          ? canonicalOperatorRef(opts.operatorOfSession?.(sessionId) ?? "") : undefined
         if (protectedFill) {
           const host = new URL(target.baseUrl).hostname
           if (importAlias !== PROTECTED_ALIAS || !["127.0.0.1", "[::1]"].includes(host) ||
             call.toolName !== PROTECTED_FILL || details.tool !== PROTECTED_FILL || details.recipe !== "protected-login" ||
             details.version !== "1" || !/^req_[A-Za-z0-9_-]{12}$/.test(details.requestId) ||
             !/^[a-f0-9]{64}$/.test(details.inputSha256) || !sessionId || expiry.fallback ||
-            (details.approver !== "human" && !designatedOperator) ||
-            (designatedOperator && opts.operatorOfSession?.(sessionId) === designatedOperator)) return call.result
+            (details.approver === "human" ? !opts.protectedHumanChannel : !designatedOperator) ||
+            (designatedOperator && (!requesterOperator || requesterOperator === designatedOperator))) return call.result
         }
         if (expiry.fallback) {
           log(
@@ -481,7 +484,7 @@ export function createBureauApprovalBridge(opts: BureauApprovalBridgeOptions): B
               ...(protectedFill ? {
                 target: importedTarget(PROTECTED_ALIAS, PROTECTED_FILL),
                 ...(designatedOperator ? { approver: "agent", approverOperator: designatedOperator }
-                  : { approver: "human", channels: ["telegram"] }),
+                  : { approver: "human", channels: [opts.protectedHumanChannel!] }),
               } : {}),
               title: `${details.recipe} · ${details.tool}`,
               preview: {

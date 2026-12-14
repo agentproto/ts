@@ -281,7 +281,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     }
     if (record.kind !== PROTECTED_BROWSER_APPROVAL_KIND) return delivery
     if (record.approver === "agent") return { ...delivery, approver: "agent" }
-    return { ...delivery, approver: "human", channels: routeFor(delivery)
+    return { ...delivery, approver: "human", channels: opts.route
       .filter(adapter => adapter.kind === "telegram").map(adapter => adapter.id) }
   }
 
@@ -361,7 +361,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
       }
       if (acknowledged(approvalId, message.dedupeKey, 1, r => !isDelegateReceipt(r))) return
       const route = routeFor(delivery)
-      if (delivery.channels !== undefined && route.length === 0) return
+      if (record.kind !== PROTECTED_BROWSER_APPROVAL_KIND && delivery.channels !== undefined && route.length === 0) return
       const attempts: Attempt[] = []
       for (const adapter of route) {
         const receipt = await attempt(approvalId, adapter, message, "route")
@@ -397,7 +397,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
           const message = buildApprovalReachMessage(current)
           const attempts: Attempt[] = []
           const route = routeFor(delivery)
-          if (delivery.channels !== undefined && route.length === 0) return
+          if (record.kind !== PROTECTED_BROWSER_APPROVAL_KIND && delivery.channels !== undefined && route.length === 0) return
           const floor = [...route].reverse().find(a => a.kind === "telegram")
           if (floor) {
             const receipt = await attempt(record.id, floor, message, "watchdog")
@@ -459,7 +459,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
         }
       }
       const route = routeFor(delivery)
-      if (delivery.channels !== undefined && route.length === 0) return
+      if (record.kind !== PROTECTED_BROWSER_APPROVAL_KIND && delivery.channels !== undefined && route.length === 0) return
       const attempts: Attempt[] = []
       for (const adapter of route) {
         const receipt = await attempt(approvalId, adapter, message, "route")

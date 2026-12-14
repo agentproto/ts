@@ -4512,6 +4512,7 @@ export async function createGateway(
     engine: approvalsEngine,
     sessionEvents,
     resolveImport: resolveAip59Target,
+    protectedHumanChannel: "telegram",
     operatorOfSession: id => sessions.get(id)?.operator,
   })
   mcpProxy.setResultHook(call => bureauApprovals.handleToolResult(call))
