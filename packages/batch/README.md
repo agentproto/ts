@@ -88,6 +88,9 @@ const store = new BatchStore({ stateDir: "/path/to/workspace/.batch" })
 `store.registry(schema)` persists job metadata as
 `<stateDir>/batches/<id>.json` alongside the item stores. It supports
 reading an optional legacy directory and pruning records by age.
+`BatchJob` and `CompletionSink` describe the job metadata and completion
+destination an orchestrator can record. Executing a sink is the
+orchestrator's responsibility.
 
 ## Drivers
 

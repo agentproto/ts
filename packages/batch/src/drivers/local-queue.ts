@@ -15,6 +15,7 @@
 import { newBatchId } from "../id.js"
 import type { BatchStore } from "../store.js"
 import {
+  batchSubmitOptionsSchema,
   validateBatchRequests,
   normalizeBatchStatus,
   BatchUnsupportedError,
@@ -135,7 +136,8 @@ export function localQueueDriver(opts: LocalQueueDriverOptions): LocalQueueDrive
       submitOpts?: BatchSubmitOptions,
     ): Promise<BatchHandle> {
       validateBatchRequests(requests)
-      if (submitOpts?.webhookUrl !== undefined) throw new BatchUnsupportedError("webhook", "local-queue")
+      const parsed = submitOpts === undefined ? undefined : batchSubmitOptionsSchema.parse(submitOpts)
+      if (parsed?.webhookUrl !== undefined) throw new BatchUnsupportedError("webhook", "local-queue")
       const handle: BatchHandle = {
         version: 1,
         id: newBatchId(),
@@ -145,7 +147,7 @@ export function localQueueDriver(opts: LocalQueueDriverOptions): LocalQueueDrive
         requestCount: requests.length,
         models: Array.from(new Set(requests.map(request => request.body.model))),
       }
-      await store.create(handle, requests, submitOpts)
+      await store.create(handle, requests, parsed)
       await runPending(handle, requests)
       return handle
     },

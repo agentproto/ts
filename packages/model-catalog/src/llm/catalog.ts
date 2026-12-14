@@ -775,19 +775,16 @@ export function resolveBatchPricing(modelId: string): LLMPricing | undefined {
   const { multiplier } = facet
   if (multiplier === undefined) return undefined
   // Gemini 2.5 batch uses the standard cached-input rate.
-  const cacheMultiplier = base.provider === "google" && canonicalId.startsWith("gemini-2.5")
-    ? 1 / multiplier
-    : 1
-  const scale = <T extends LLMPricing | LLMPricingTier>(rates: T): T => ({
+  const standardCacheRate = base.provider === "google" && canonicalId.startsWith("gemini-2.5")
+  const cacheMultiplier = standardCacheRate ? 1 / multiplier : 1
+  const scale = <T extends LLMPricing | LLMPricingTier>(rates: T, cacheRead = rates.cacheReadMultiplier): T => ({
     ...rates,
     inputPer1M: rates.inputPer1M * multiplier,
     outputPer1M: rates.outputPer1M * multiplier,
-    ...(rates.cacheReadMultiplier === undefined
-      ? {}
-      : { cacheReadMultiplier: rates.cacheReadMultiplier * cacheMultiplier }),
+    ...(cacheRead === undefined ? {} : { cacheReadMultiplier: cacheRead * cacheMultiplier }),
   })
   return {
-    ...scale(base),
+    ...scale(base, standardCacheRate ? base.cacheReadMultiplier ?? 1 : base.cacheReadMultiplier),
     tiers: base.tiers?.map(tier => scale(tier)),
   }
 }

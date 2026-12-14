@@ -16,6 +16,7 @@ import { newBatchId } from "../id.js"
 import {
   anthropicMessageSchema,
   batchOutcomeSchema,
+  batchSubmitOptionsSchema,
   BatchUnsupportedError,
   normalizeBatchStatus,
   validateBatchRequests,
@@ -114,7 +115,8 @@ export function anthropicBatchDriver(opts: AnthropicBatchDriverOptions): BatchDr
       submitOpts?: BatchSubmitOptions,
     ): Promise<BatchHandle> {
       validateBatchRequests(requests)
-      if (submitOpts?.webhookUrl !== undefined) throw new BatchUnsupportedError("webhook", "anthropic")
+      const { webhookUrl } = batchSubmitOptionsSchema.parse(submitOpts ?? {})
+      if (webhookUrl !== undefined) throw new BatchUnsupportedError("webhook", "anthropic")
       if (requests.length > MAX_REQUESTS_PER_BATCH) {
         throw new Error(
           `anthropic batch: ${requests.length} requests exceeds the ${MAX_REQUESTS_PER_BATCH} limit`,

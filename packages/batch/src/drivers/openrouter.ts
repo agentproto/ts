@@ -182,7 +182,7 @@ export function openrouterBatchDriver(opts: OpenrouterBatchDriverOptions): Batch
       submitOpts?: BatchSubmitOptions,
     ): Promise<BatchHandle> {
       validateBatchRequests(requests)
-      const webhookUrl = batchSubmitOptionsSchema.parse(submitOpts ?? {}).webhookUrl
+      const { webhookUrl } = batchSubmitOptionsSchema.parse(submitOpts ?? {})
       const grouped = groupByModel(requests)
       const groups: OpenrouterGroup[] = []
 
