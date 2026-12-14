@@ -66,11 +66,12 @@ export function registerApprovalRoutingTools(server: McpServer, deps: ApprovalRo
       "`approvals.routing` table (`~/.agentproto/config.json`): the routing line " +
       "that answers, the priority level that gave it (exact tool line, the declared " +
       "action's line, the longest matching prefix, the app's default, the owner's " +
-      "global `default`, or nothing, which is the session chat surface), the resolved " +
-      "`channels` (route entry ids; empty means the session chat surface only), the " +
-      "`urgency`, `ttlMs` and `onUndelivered` hints, and the load-time warnings the " +
-      "table produces (a channel not present in the principal's `reach.routes`, a " +
-      "converted legacy setting). Read-only: nothing is written anywhere, and there is " +
+      "global `default`, or nothing), the resolved `channels` (route entry ids; empty " +
+      "with `channelsFixed` means the session chat surface only, without it the whole " +
+      "owner route), the `urgency`, `ttlMs` and `onUndelivered` hints, the level that " +
+      "fixed each field, and the load-time warnings the table produces (a channel not " +
+      "present in the principal's `reach.routes`, a converted legacy setting). Read-only: " +
+      "nothing is written anywhere, and there is " +
       "no tool that writes the routing table; the operator writes it through the CLI " +
       "(`agentproto approvals routing set/unset`) over the daemon's token-gated HTTP route.",
     {

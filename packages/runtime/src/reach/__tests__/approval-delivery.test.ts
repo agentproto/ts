@@ -122,7 +122,7 @@ describe("resolveApprovalDelivery", () => {
     })
   })
 
-  it("a line that fixes no channels descends: the prefix's channels carry the delivery", () => {
+  it("each field is fixed by the first line that writes it: the exact urgency, the prefix's deny", () => {
     const routing: ApprovalRoutingConfig = {
       owner: {
         "app:crm/send_mail": { urgency: "high" },
@@ -132,7 +132,7 @@ describe("resolveApprovalDelivery", () => {
     expect(resolveApprovalDelivery(routing, record())).toEqual({
       channels: ["prefix-tg"],
       approver: "human",
-      onUndelivered: "wait",
+      onUndelivered: "deny",
     })
   })
 
@@ -249,7 +249,12 @@ describe("REACH router over approvals.routing", () => {
     logs = []
     inbox = []
     bus.onAny(e => events.push(e))
-    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, channels: [UI_CARD_CHANNEL, "telegram"] })
+    engine = createApprovalsEngine({
+      homeDir: home,
+      sessionEvents: bus,
+      channels: [UI_CARD_CHANNEL, "telegram"],
+      resolveDelegation: configDelegationResolver(() => Promise.resolve(configObj as unknown as AgentprotoConfig)),
+    })
     configObj = {}
     router = undefined
   })
@@ -339,6 +344,30 @@ describe("REACH router over approvals.routing", () => {
     await r.route(record.id)
     await until(() => events.some(e => e.type === "reach:undelivered" && e.trigger === "watchdog"))
     expect(engine.get(record.id)!.status).toBe("pending")
+  })
+
+  it("approver any with a delegate already reached is not denied by the deny line: the first decision wins", async () => {
+    configObj = {
+      approvals: {
+        routing: { owner: { "app:crm/send_mail": { channels: ["tg"], onUndelivered: "deny" } } },
+        grants: [grantFor("accountant", "app:crm/send_mail")],
+      },
+    }
+    const r = startReach({
+      tgRefuse: c => (c.method === "sendMessage" ? "Bad Request: chat not found" : undefined),
+      missingAfterMs: 30,
+    })
+    const record = request("any")
+    await r.route(record.id)
+    expect(inbox.map(m => m.to)).toEqual(["sess_delegate"])
+
+    await until(() => events.some(e => e.type === "reach:undelivered" && e.trigger === "watchdog"))
+    // A delegate received the ask: either may answer, so the deny waits.
+    expect(engine.get(record.id)!.status).toBe("pending")
+
+    // The delegate still decides, and its decision wins.
+    const decided = await engine.decideByDelegate(record.id, { operator: "operator:accountant" }, "approve")
+    expect(decided.status).toBe("approved")
   })
 
   it("approver agent sends nothing over a channel and delivers to the qualifying delegate session only", async () => {

@@ -6175,7 +6175,7 @@ export async function createGateway(
     ? createReachRouter({
         events: sessionEvents,
         engine: approvalsEngine,
-        route: reachPlan.adapters, ...createApprovalRouterDelivery({ engine: approvalsEngine, sessions, route: reachOwnerEntries as Parameters<typeof createApprovalRouterDelivery>[0]["route"], resolveDelegation: configDelegationResolver(), onError: err => console.warn(`reach: ${err instanceof Error ? err.message : String(err)}`) }),
+        route: reachPlan.adapters, ...createApprovalRouterDelivery({ engine: approvalsEngine, sessions, route: reachOwnerEntries as Parameters<typeof createApprovalRouterDelivery>[0]["route"], resolveDelegation: configDelegationResolver(), onError: err => console.warn(String(err)) }),
         ...(permissionTelegram ? { permissions: { listPendingPermissions: () => sessions.listPendingPermissions(), tools: permissionTelegramTools } } : {}),
       })
     : undefined

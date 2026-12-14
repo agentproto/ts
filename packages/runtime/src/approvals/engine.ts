@@ -746,8 +746,28 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     const existing = liveGet(id)
     if (!existing || existing.status !== "pending") return undefined
     const cleanReason = reason?.trim().slice(0, APPROVAL_CANCEL_REASON_MAX) || undefined
+    // The routing line the operator declared is the actor: same actorKind as
+    // an operator cancel, same bare audit event a human deny appends.
+    await recordAuditEvent(resolveApprovalsGovernanceConfig(homeDir), {
+      actorKind: "operator",
+      actorId: "local",
+      entityType: "approval",
+      entityId: payloadRelativePath(existing.id),
+      action: "approval.denied",
+      payload: {
+        approvalId: existing.id,
+        channel: UNDELIVERED_CHANNEL,
+        ...(cleanReason ? { reason: cleanReason } : {}),
+      },
+    })
+    // A human or a delegate may have decided while the audit event was
+    // appended: never clobber a decision. Re-checked and abandoned here;
+    // from this re-check to the write there is no await, like every other
+    // decide path, so a decision in flight can never be overwritten.
+    const current = liveGet(id)
+    if (!current || current.status !== "pending") return undefined
     const record: ApprovalRecord = {
-      ...existing,
+      ...current,
       status: "denied",
       decision: {
         decision: "denied",
@@ -756,20 +776,6 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
         ...(cleanReason ? { reason: cleanReason } : {}),
       },
     }
-    // The routing line the operator declared is the actor: same actorKind as
-    // an operator cancel, same bare audit event a human deny appends.
-    await recordAuditEvent(resolveApprovalsGovernanceConfig(homeDir), {
-      actorKind: "operator",
-      actorId: "local",
-      entityType: "approval",
-      entityId: payloadRelativePath(record.id),
-      action: "approval.denied",
-      payload: {
-        approvalId: record.id,
-        channel: UNDELIVERED_CHANNEL,
-        ...(cleanReason ? { reason: cleanReason } : {}),
-      },
-    })
     approvals.set(id, record)
     writeApprovalRecord(homeDir, record)
     emit("approval:decided", record)

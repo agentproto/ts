@@ -12,6 +12,7 @@ import {
   APPROVAL_ROUTING_DEFAULT_KEY,
   APPROVAL_ROUTING_CONFIG_KEY,
   ApprovalRoutingError,
+  explainApprovalRouting,
   loadApprovalRouting,
   resolveApprovalRouting,
   type ApprovalRoutingConfig,
@@ -94,10 +95,10 @@ describe("resolveApprovalRouting: priority ladder", () => {
     })
   })
 
-  it("a line that fixes no channels descends: the prefix that does fixes them", () => {
+  it("a line that fixes no channels descends, and each field is fixed by the first line that writes it", () => {
     const table: ApprovalRoutingConfig = {
       owner: {
-        "app:crm/send_mail": { urgency: "high", ttlMs: 60_000 },
+        "app:crm/send_mail": { urgency: "high" },
         "app:crm/*": { channels: ["prefix-tg"], onUndelivered: "deny" },
       },
     }
@@ -105,8 +106,7 @@ describe("resolveApprovalRouting: priority ladder", () => {
       channels: ["prefix-tg"],
       channelsFixed: true,
       urgency: "high",
-      ttlMs: 60_000,
-      onUndelivered: "wait",
+      onUndelivered: "deny",
       source: "user-tool",
     })
   })
@@ -283,5 +283,35 @@ describe("approvals.routing config key", () => {
   it("is read from the documented config path", () => {
     expect(APPROVAL_ROUTING_CONFIG_KEY).toBe("approvals.routing")
     expect(APPROVAL_ROUTING_DEFAULT_KEY).toBe("default")
+  })
+})
+
+describe("explainApprovalRouting: per-field provenance", () => {
+  it("reports, for each resolved field, the level that fixed it", () => {
+    const cfg = config({
+      approvals: {
+        routing: {
+          owner: {
+            "app:crm/send_mail": { urgency: "high" },
+            "app:crm/*": { channels: ["prefix-tg"], onUndelivered: "deny" },
+          },
+        },
+      },
+    })
+    const explained = explainApprovalRouting(cfg, { target: "app:crm/send_mail" })
+    expect(explained.source).toBe("user-tool")
+    expect(explained.fields).toEqual({
+      channels: { source: "user-prefix", matchedKey: "app:crm/*" },
+      urgency: { source: "user-tool", matchedKey: "app:crm/send_mail" },
+      onUndelivered: { source: "user-prefix", matchedKey: "app:crm/*" },
+    })
+  })
+
+  it("a field left at its default reports no fixer", () => {
+    const explained = explainApprovalRouting(config({ approvals: { routing: { owner: { default: { channels: ["d"] } } } } }), {
+      target: "app:other/tool",
+    })
+    expect(explained.fields).toEqual({ channels: { source: "user-default", matchedKey: "default" } })
+    expect(explained.resolved).toEqual({ channels: ["d"], channelsFixed: true, onUndelivered: "wait", source: "user-default" })
   })
 })

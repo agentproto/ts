@@ -132,14 +132,13 @@ default, keeps the approval open; `deny` fails it).
 The channel a call resolves to is picked, independently of its mode, over the
 same ladder: the tool's exact line, then the declared action's line, then the
 longest matching prefix, then the app's own default, then the owner's global
-`default`. The first line on that ladder that carries `channels` fixes them;
-a line without a `channels` field fixes no channel and the walk goes on. An
-explicit `channels: []` fixes the session chat surface only. When nothing on
-the ladder fixes any channel, the delivery falls back to the whole
-`reach.routes.owner` route: the approval stays on the app's own session chat
-surface and the route, never without a control. The line that answers (the
-first one on the ladder, whatever it fixes) gives the resolution its urgency,
-`ttlMs` and `onUndelivered`.
+`default`. Every field of a line resolves on its own: the first line on that
+ladder that writes a field fixes it, so a line may pin only the mode, or only
+the channel. A line without a `channels` field fixes no channel and the
+channel walk goes on. An explicit `channels: []` fixes the session chat
+surface only. When nothing on the ladder fixes any channel, the delivery
+falls back to the whole `reach.routes.owner` route: the approval stays on the
+app's own session chat surface and the route, never without a control.
 
 Loading validates the table. `channels` on a line whose target is pinned
 `bypass` in `tools.modes` is refused, not ignored: a bypass call asks no

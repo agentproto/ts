@@ -402,7 +402,13 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
             if (isAcknowledged(receipt)) return
           }
           undelivered(record.id, message.dedupeKey, "watchdog", attempts)
-          if (delivery.onUndelivered === "deny") await deny(record.id)
+          if (delivery.onUndelivered === "deny") {
+            // `any` means either may answer: a delegate session that already
+            // received the ask is not an unacknowledged delivery, so the deny
+            // waits for the first decision (or the expiry).
+            if (delivery.approver === "any" && delegateDelivered(record.id, message.dedupeKey)) return
+            await deny(record.id)
+          }
         }),
       )
     }

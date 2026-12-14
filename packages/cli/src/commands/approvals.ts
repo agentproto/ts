@@ -82,7 +82,19 @@ interface ExplainResult {
   target: string
   matchedKey?: string
   source: string
-  resolved: { channels: string[]; urgency?: string; ttlMs?: number; onUndelivered: string }
+  resolved: {
+    channels: string[]
+    channelsFixed?: true
+    urgency?: string
+    ttlMs?: number
+    onUndelivered: string
+  }
+  fields?: {
+    channels?: { source: string; matchedKey?: string }
+    urgency?: { source: string; matchedKey?: string }
+    ttlMs?: { source: string; matchedKey?: string }
+    onUndelivered?: { source: string; matchedKey?: string }
+  }
   warnings?: readonly string[]
 }
 
@@ -300,12 +312,32 @@ async function runWriteOrRead(
   }
   process.stdout.write(`${target} -> ${result.source}${result.matchedKey ? ` (${result.matchedKey})` : ""}\n`)
   const r = result.resolved
+  // Empty channels read two ways: an explicit [] pins the session chat
+  // surface only, while no line fixing any channel (`channelsFixed`
+  // absent) falls back to the whole owner route.
+  const channelsLabel =
+    r.channelsFixed === true
+      ? r.channels.length > 0
+        ? r.channels.join(",")
+        : "(session chat surface only)"
+      : "(whole owner route fallback)"
   process.stdout.write(
-    `  channels=${r.channels.length > 0 ? r.channels.join(",") : "(session chat surface only)"}` +
+    `  channels=${channelsLabel}` +
       `${r.urgency !== undefined ? ` urgency=${r.urgency}` : ""}` +
       `${r.ttlMs !== undefined ? ` ttlMs=${r.ttlMs}` : ""}` +
       ` onUndelivered=${r.onUndelivered}\n`,
   )
+  const f = result.fields
+  if (f) {
+    const fixers = (["channels", "urgency", "ttlMs", "onUndelivered"] as const)
+      .map(field => {
+        const by = f[field]
+        return by === undefined ? undefined : `${field}<-${by.source}${by.matchedKey ? `(${by.matchedKey})` : ""}`
+      })
+      .filter(x => x !== undefined)
+      .join(" ")
+    if (fixers.length > 0) process.stdout.write(`  fixed by: ${fixers}\n`)
+  }
   printWarnings(result.warnings)
   return 0
 }
@@ -319,7 +351,7 @@ function readPrincipal(rest: readonly string[]): string | undefined {
 function printRoutingTable(routing: Record<string, Record<string, StoredLine>>): void {
   const principals = Object.keys(routing).sort()
   if (principals.length === 0) {
-    process.stdout.write("no routing line; every approval resolves to the session chat surface only\n")
+    process.stdout.write("no routing line; every approval falls back to the whole owner route\n")
     return
   }
   for (const principal of principals) {
