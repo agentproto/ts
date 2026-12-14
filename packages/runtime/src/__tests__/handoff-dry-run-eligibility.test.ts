@@ -12,6 +12,12 @@
  */
 
 import { describe, expect, it, vi } from "vitest"
+import { getModelProvider } from "@agentproto/model-catalog/llm"
+
+vi.mock("@agentproto/model-catalog/llm", async importOriginal => {
+  const actual = await importOriginal<typeof import("@agentproto/model-catalog/llm")>()
+  return { ...actual, getModelProvider: vi.fn(actual.getModelProvider) }
+})
 
 const authProfileState: { profiles: Record<string, any> } = { profiles: {} }
 
@@ -118,6 +124,33 @@ describe("validateHandoffSpawnEligibility (handoff --dry-run gate)", () => {
       { harness: "mistral-vibe", model: "mistral-large-4-0", access: { profileRef: "mistral-vibe-pro" } },
     )
     expect(refusal).toBeUndefined()
+  })
+
+  it("honors a bare Flash id on Vibe's direct route when global catalog routing differs", async () => {
+    const model = "zai-glm-5-3-flash"
+    authProfileState.profiles = {
+      "mistral-vibe-pro": {
+        id: "mistral-vibe-pro",
+        endpoint: "mistral",
+        method: "api-key",
+        credentialRef: "agentproto.auth.mistral.mistral-vibe-pro",
+        models: { mode: "allow", ids: [model] },
+      },
+    }
+    const catalog = await vi.importActual<typeof import("@agentproto/model-catalog/llm")>(
+      "@agentproto/model-catalog/llm",
+    )
+    await vi.mocked(getModelProvider).withImplementation(
+      id => (id === model ? "openrouter" : catalog.getModelProvider(id)),
+      async () => {
+        const refusal = await validateHandoffSpawnEligibility(
+          { resolveAgentAdapter: resolverBySlug({ "mistral-vibe": { authDescriptor: MISTRAL_DESCRIPTOR } }) },
+          makePrev(),
+          { harness: "mistral-vibe", model, access: { profileRef: "mistral-vibe-pro" } },
+        )
+        expect(refusal).toBeUndefined()
+      },
+    )
   })
 
   it("a named profile that does not exist is a hard error (fail closed)", async () => {
