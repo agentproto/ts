@@ -42,6 +42,12 @@ export const providersToolDoc = defineToolFamilyDoc({
       returns: "`slug` and `status` per provider.",
       pitfalls: ["Credentials are never returned. Voice providers read `<SLUG>_API_KEY` from the host environment."],
     },
+    voice_transcribe: {
+      effect: "read",
+      examples: [{ label: "Transcribe a dictated clip", args: { audioBase64: "<base64>", mimeType: "audio/webm", language: "fr" }, outcome: "Returns `{ ok: true, provider, text }`, or `{ ok: false, error }` with `isError`." }],
+      returns: "`ok`, the `provider` that ran and the transcribed `text`.",
+      pitfalls: ["Needs a file-STT provider key on the daemon host (`GROQ_API_KEY`, `OPENAI_API_KEY`, ...); without one it answers an error naming the variable.", "Clips are capped at about 25 MB."],
+    },
     setup_voice_provider: {
       effect: "write",
       examples: [
