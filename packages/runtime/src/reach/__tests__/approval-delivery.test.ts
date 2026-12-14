@@ -25,8 +25,8 @@ import {
   createApprovalDeliveryHost,
   resolveApprovalDelivery,
   type ApprovalDeliverySessions,
-  type ApprovalRoutingConfig,
 } from "../approval-delivery.js"
+import type { ApprovalRoutingConfig } from "../approval-routing.js"
 import { createReachRoute, createReachRouter, type ReachRouter } from "../index.js"
 import { createSessionEventBus, type SessionEvent, type SessionEventBus } from "../../sessions/event-bus.js"
 

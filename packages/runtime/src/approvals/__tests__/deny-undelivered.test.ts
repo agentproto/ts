@@ -1,10 +1,10 @@
 /**
  * `denyUndelivered`: the delivery routing's `onUndelivered: "deny"` policy.
- * The one rule that makes it safe to run from the watchdog while a human or
- * a delegate may decide at any moment: the deny never clobbers a decision.
- * The audit event is appended first, the record is re-checked afterwards,
- * and from that re-check to the write there is no await — a human decide
- * that lands during the audit await wins, and the resumed deny abandons.
+ * Same order as every other decide path: the `pending` check and the write
+ * are one synchronous step, the audit event and the emit come after. So the
+ * append-only audit chain never holds a refusal that did not happen, and a
+ * human or delegate decide racing the audit await reads the request as
+ * already decided instead of being clobbered.
  */
 
 import { mkdtempSync, rmSync } from "node:fs"
@@ -14,8 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createApprovalsEngine, type ApprovalsEngine } from "../engine.js"
 import { WEB_CLICK_CHANNEL, resetApprovalsRegistryForTests } from "../registry.js"
-import { UNDELIVERED_CHANNEL } from "../types.js"
-import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
+import { ApprovalNotPendingError, UNDELIVERED_CHANNEL } from "../types.js"
+import { createSessionEventBus, type SessionEvent } from "../../sessions/event-bus.js"
 
 /** The audit event is the deny's one await: gated, so a human decide can
  *  land in the middle of it, exactly like the 60 s floor racing a card tap.
@@ -40,7 +40,7 @@ vi.mock("@agentproto/governance-engine", async importOriginal => {
   }
 })
 
-describe("denyUndelivered: never clobbers a decision", () => {
+describe("denyUndelivered: state first, audit after, never a phantom refusal", () => {
   let home: string
   let engine: ApprovalsEngine
   let events: SessionEvent[]
@@ -61,7 +61,7 @@ describe("denyUndelivered: never clobbers a decision", () => {
     resetApprovalsRegistryForTests()
   })
 
-  it("a human decide during the audit await wins, and the resumed deny abandons", async () => {
+  it("a human decide during the audit await reads the request as already decided, and writes no phantom refusal", async () => {
     const record = engine.request(
       { kind: "app-tool:@test/app/entry", title: "t", preview: {}, payload: { n: 1 } },
       { operator: true },
@@ -69,22 +69,19 @@ describe("denyUndelivered: never clobbers a decision", () => {
     const denyPromise = engine.denyUndelivered(record.id, "no channel acknowledged")
     for (let i = 0; i < 200 && auditCalls === 0; i++) await new Promise(r => setTimeout(r, 5))
     expect(auditCalls).toBe(1)
-
-    // A human denies while the routing deny is still awaiting its audit
-    // event: the decide's synchronous write lands first.
-    const humanDecide = engine.decideByChannel(record.id, "deny", WEB_CLICK_CHANNEL, { ipAddress: "t", userAgent: "t" })
-    for (let i = 0; i < 200 && engine.get(record.id)!.status !== "denied"; i++) await new Promise(r => setTimeout(r, 5))
-    expect(engine.get(record.id)!.decision?.channel).toBe(WEB_CLICK_CHANNEL)
-    expect(auditCalls).toBe(2)
+    // The deny is already committed before its audit event: the racing
+    // human decide is refused, not overwritten.
+    await expect(
+      engine.decideByChannel(record.id, "deny", WEB_CLICK_CHANNEL, { ipAddress: "t", userAgent: "t" }),
+    ).rejects.toBeInstanceOf(ApprovalNotPendingError)
+    expect(engine.get(record.id)!.decision?.channel).toBe(UNDELIVERED_CHANNEL)
+    // The refused decide appended no audit event of its own: the chain holds
+    // exactly one refusal, the one that happened.
+    expect(auditCalls).toBe(1)
 
     releaseAudits()
-    expect(await denyPromise).toBeUndefined()
-    await humanDecide
-
-    // The human decision stands, un-clobbered; exactly one decided event.
-    const final = engine.get(record.id)!
-    expect(final.status).toBe("denied")
-    expect(final.decision?.channel).toBe(WEB_CLICK_CHANNEL)
+    const denied = await denyPromise
+    expect(denied?.decision?.channel).toBe(UNDELIVERED_CHANNEL)
     expect(events.filter(e => e.type === "approval:decided")).toHaveLength(1)
   })
 

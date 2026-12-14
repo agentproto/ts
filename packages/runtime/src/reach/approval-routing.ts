@@ -237,7 +237,8 @@ export function resolveApprovalRouting(
   lookup: ApprovalRoutingLookup,
 ): ResolvedApprovalRouting {
   const block = routing?.[lookup.principal ?? "owner"]
-  const answered = block === undefined ? undefined : findFixing(block, lookup, () => true)
+  if (block === undefined) return noRouting()
+  const answered = findFixing(block, lookup, () => true)
   if (!answered) return noRouting()
   const channels = findFixing(block, lookup, line => line.channels !== undefined)
   const urgency = findFixing(block, lookup, line => line.urgency !== undefined)
