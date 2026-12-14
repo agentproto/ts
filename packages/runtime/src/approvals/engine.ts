@@ -108,6 +108,8 @@ export interface ApprovalRequestInput {
   /** Who may answer. Stored on the record as given; absent reads as `human`.
    *  Written by the tool-mode sites today, decided on by a later step. */
   approver?: ApprovalApprover
+  /** Pin an agent-only request to one attested launch operator. */
+  approverOperator?: string
   /** Restrict to a subset of the enabled channels. Omit for "every
    *  channel this daemon has enabled" (see {@link ApprovalsEngineOptions.channels}). */
   channels?: readonly ApprovalChannel[]
@@ -426,6 +428,10 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
   }
 
   const request = (input: ApprovalRequestInput, requester: ApprovalRequester): ApprovalRecord => {
+    const approverOperator = input.approverOperator === undefined ? undefined : canonicalOperatorRef(input.approverOperator)
+    if (input.approverOperator !== undefined && (!approverOperator || input.approver !== "agent")) {
+      throw new Error("a designated approval operator must be a canonical agent approver")
+    }
     // The agent identity is the daemon's attestation of the requesting
     // session, never a caller-supplied value.
     const agentId = "sessionId" in requester ? normalizeAgent(opts.agentIdOfSession?.(requester.sessionId)) : undefined
@@ -435,7 +441,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if ("sessionId" in requester) requester = agentId ? { sessionId: requester.sessionId, agentId } : { sessionId: requester.sessionId }
     const id = `apr_${randomUUID().replace(/-/g, "").slice(0, 20)}`
     const requestedChannels =
-      input.channels && input.channels.length > 0
+      approverOperator !== undefined ? [] : input.channels && input.channels.length > 0
         ? input.channels.filter(c => enabledChannels.includes(c))
         : enabledChannels.filter(c => !(opts.explicitOnlyChannels ?? []).includes(c))
     const canonicalJson = canonicalPayloadFor(input.payload)
@@ -479,6 +485,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       ...(expiresAt ? { expiresAt } : {}),
       ...(input.reach !== undefined ? { reach: input.reach } : {}),
       ...(input.approver !== undefined ? { approver: input.approver } : {}),
+      ...(approverOperator !== undefined ? { approverOperator } : {}),
     }
     writePayload(homeDir, id, canonicalJson)
     writeApprovalRecord(homeDir, record)
@@ -674,7 +681,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if (existing.approver !== "agent" && existing.approver !== "any") {
       throw new ApprovalDelegateError("human_only", `approval ${id} is for a human to decide`)
     }
-    if (operator === undefined || grant === undefined) {
+    if (operator === undefined || grant === undefined || (existing.approverOperator !== undefined &&
+      (operator !== existing.approverOperator || !caller.sessionId || caller.sessionId === existing.originSessionId))) {
       throw new ApprovalDelegateError("not_delegated", `this caller holds no delegation to decide approval ${id}`)
     }
     const cleanReason = reason?.trim().slice(0, APPROVAL_CANCEL_REASON_MAX) || undefined

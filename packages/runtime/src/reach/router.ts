@@ -49,7 +49,7 @@
 import { isAcknowledged, type ReachAdapter, type ReachCloseOutcome, type ReachMessage, type ReachReceipt } from "@agentproto/reach"
 
 import type { ApprovalsEngine } from "../approvals/engine.js"
-import type { ApprovalRecord, ReachReceiptEntry } from "../approvals/types.js"
+import { PROTECTED_BROWSER_APPROVAL_KIND, type ApprovalRecord, type ReachReceiptEntry } from "../approvals/types.js"
 import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { PendingPermission } from "../sessions/types.js"
 import { FULL_ROUTE_DELIVERY, type ResolvedApprovalDelivery } from "./approval-delivery.js"
@@ -273,13 +273,16 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
    *  pre-routing behaviour: never widen, never deny on the router's own
    *  error. */
   async function resolveDelivery(record: ApprovalRecord): Promise<ResolvedApprovalDelivery> {
-    if (!opts.delivery) return FULL_ROUTE_DELIVERY
+    let delivery = FULL_ROUTE_DELIVERY
     try {
-      return await opts.delivery(record)
+      if (opts.delivery) delivery = await opts.delivery(record)
     } catch (err) {
       log(`reach: could not resolve the delivery for ${record.id}: ${err instanceof Error ? err.message : String(err)}`)
-      return FULL_ROUTE_DELIVERY
     }
+    if (record.kind !== PROTECTED_BROWSER_APPROVAL_KIND) return delivery
+    if (record.approver === "agent") return { ...delivery, approver: "agent" }
+    return { ...delivery, approver: "human", channels: routeFor(delivery)
+      .filter(adapter => adapter.kind === "telegram").map(adapter => adapter.id) }
   }
 
   /** The route one delivery walks: the line's channels in line order, or the

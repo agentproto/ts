@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL } from "../approvals/registry.js"
 import { createApprovalTelegramBridge, type ApprovalTelegramBridge } from "@agentproto/reach-telegram"
-import type { ApprovalReachOption, ApprovalRecord } from "../approvals/types.js"
+import { PROTECTED_BROWSER_APPROVAL_KIND, type ApprovalReachOption, type ApprovalRecord } from "../approvals/types.js"
 import { createReachRoute, createReachRouter, type ReachRouter } from "../reach/index.js"
 import { createSessionEventBus, type SessionEvent, type SessionEventBus } from "../sessions/event-bus.js"
 
@@ -167,6 +167,16 @@ describe("REACH router", () => {
     bridge?.stop()
     engine.dispose()
     rmSync(home, { recursive: true, force: true })
+  })
+
+  it("delivers a protected human approval only on Telegram, even with no routing resolver", async () => {
+    const r = startReach()
+    const record = engine.request({ kind: PROTECTED_BROWSER_APPROVAL_KIND, title: "Fill protected login",
+      preview: {}, payload: {}, approver: "human", channels: ["telegram"],
+    }, { sessionId: "sess_browser" })
+    await r.route(record.id)
+    expect(hook.calls).toHaveLength(0)
+    expect(tg.calls.filter(call => call.method === "sendMessage")).toHaveLength(1)
   })
 
   it("a receiver answering delivered gets one signed message and the bridge posts no card", async () => {

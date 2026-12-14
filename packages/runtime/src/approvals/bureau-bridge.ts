@@ -29,17 +29,23 @@
  * request: the daemon may have died after the engine saved the decision but
  * before the outbox write. Bureau answers a duplicate with `already_decided`.
  *
- * Nothing here can decide an approval. Only the engine's human channels can.
+ * Nothing here can decide an approval. The engine verifies the deciding principal.
  */
 
 import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { SubsessionTarget } from "../subsession-minter.js"
+import { importedTarget } from "../permissions/target-id.js"
+import { canonicalOperatorRef } from "../sessions/operator.js"
 import type { ApprovalsEngine } from "./engine.js"
-import type { ApprovalRecord, RelayOutboxEntry } from "./types.js"
+import { PROTECTED_BROWSER_APPROVAL_KIND, type ApprovalRecord, type RelayOutboxEntry } from "./types.js"
 import { approvalCardResourceUri } from "./card.js"
 
 /** The approval kind this bridge owns. Contract W3 fixes the spelling. */
 export const BUREAU_APPROVAL_KIND = "bureau.recipe-write"
+const PROTECTED_ALIAS = "bureau-protected"
+const PROTECTED_FILL = "browser_protected_fill"
+
+const isBureauApproval = (kind: string) => kind === BUREAU_APPROVAL_KIND || kind === PROTECTED_BROWSER_APPROVAL_KIND
 
 /** The fields W1 puts on the `browser:approval_required` error details. */
 interface BureauApprovalDetails {
@@ -50,6 +56,7 @@ interface BureauApprovalDetails {
   inputSha256: string
   preview: string
   expiresAt: string
+  approver?: string
 }
 
 /** Reuse the AIP-59 resolver `createSubsessionMinter` uses: alias or import
@@ -75,6 +82,7 @@ export interface BureauApprovalBridgeOptions {
   >
   sessionEvents: SessionEventBus
   resolveImport: BureauImportResolver
+  operatorOfSession?: (id: string) => string | undefined
   /** Test seam; defaults to the global fetch. */
   fetch?: typeof fetch
   /** Test seam; defaults to `console.warn`. Never receives a secret. */
@@ -140,7 +148,7 @@ function textOfContent(result: Record<string, unknown>): { text: string; index: 
 function parseDetailsBody(body: unknown): BureauApprovalDetails | undefined {
   if (!isRecord(body)) return undefined
   if (body.code !== "browser:approval_required" || body.deviceDecision !== true) return undefined
-  const { requestId, recipe, version, tool, inputSha256, preview, expiresAt } = body
+  const { requestId, recipe, version, tool, inputSha256, preview, expiresAt, approver } = body
   if (
     typeof requestId !== "string" ||
     typeof recipe !== "string" ||
@@ -152,7 +160,8 @@ function parseDetailsBody(body: unknown): BureauApprovalDetails | undefined {
   ) {
     return undefined
   }
-  return { requestId, recipe, version, tool, inputSha256, preview, expiresAt }
+  return { requestId, recipe, version, tool, inputSha256, preview, expiresAt,
+    ...(typeof approver === "string" ? { approver } : {}) }
 }
 
 /** Read the W1 details out of a Bureau error result. Bureau puts the error
@@ -228,9 +237,9 @@ export function createBureauApprovalBridge(opts: BureauApprovalBridgeOptions): B
   const relayTargetOf = (
     record: { kind: string } | undefined,
     payload: unknown,
-  ): { importAlias: string; requestId: string; inputSha256: string } | undefined => {
-    if (!record || record.kind !== BUREAU_APPROVAL_KIND || !isRecord(payload)) return undefined
-    const { importAlias, requestId, inputSha256 } = payload
+  ): { importAlias: string; requestId: string; inputSha256: string; baseUrl?: string } | undefined => {
+    if (!record || !isBureauApproval(record.kind) || !isRecord(payload)) return undefined
+    const { importAlias, requestId, inputSha256, baseUrl } = payload
     if (
       typeof importAlias !== "string" ||
       typeof requestId !== "string" ||
@@ -240,6 +249,10 @@ export function createBureauApprovalBridge(opts: BureauApprovalBridgeOptions): B
       inputSha256 === ""
     ) {
       return undefined
+    }
+    if (record.kind === PROTECTED_BROWSER_APPROVAL_KIND) {
+      if (typeof baseUrl !== "string") return undefined
+      return { importAlias, requestId, inputSha256, baseUrl }
     }
     return { importAlias, requestId, inputSha256 }
   }
@@ -264,7 +277,7 @@ export function createBureauApprovalBridge(opts: BureauApprovalBridgeOptions): B
       )
       return "retry"
     }
-    if (!resolved) {
+    if (!resolved || (target.baseUrl !== undefined && resolved.baseUrl !== target.baseUrl)) {
       log(
         `[bureau-approval-bridge] import "${target.importAlias}" is no longer a Bureau import; ${entry.approvalId} not relayed`,
       )
@@ -398,7 +411,7 @@ export function createBureauApprovalBridge(opts: BureauApprovalBridgeOptions): B
       const now = Date.now()
       for (const record of opts.engine.list()) {
         if (disposed) return
-        if (record.kind !== BUREAU_APPROVAL_KIND) continue
+        if (!isBureauApproval(record.kind)) continue
         const decision = record.decision?.decision
         if ((record.status !== "approved" && record.status !== "denied") || !decision) continue
         if (queued.has(record.id) || opts.engine.isRelayed(record.id)) continue
@@ -433,18 +446,43 @@ export function createBureauApprovalBridge(opts: BureauApprovalBridgeOptions): B
         if (!target) return call.result
         const { details } = found
         const expiry = usableExpiry(details.expiresAt, Date.now())
+        const importAlias = target.key ?? call.alias
+        const protectedFill = details.recipe === "protected-login" || details.tool === PROTECTED_FILL || call.toolName === PROTECTED_FILL
+        const sessionId = call.context?.callerSessionId
+        const designatedOperator = details.approver?.startsWith("agent:")
+          ? canonicalOperatorRef(`operator:${details.approver.slice("agent:".length)}`) : undefined
+        if (protectedFill) {
+          const host = new URL(target.baseUrl).hostname
+          if (importAlias !== PROTECTED_ALIAS || !["127.0.0.1", "[::1]"].includes(host) ||
+            call.toolName !== PROTECTED_FILL || details.tool !== PROTECTED_FILL || details.recipe !== "protected-login" ||
+            details.version !== "1" || !/^req_[A-Za-z0-9_-]{12}$/.test(details.requestId) ||
+            !/^[a-f0-9]{64}$/.test(details.inputSha256) || !sessionId || expiry.fallback ||
+            (details.approver !== "human" && !designatedOperator) ||
+            (designatedOperator && opts.operatorOfSession?.(sessionId) === designatedOperator)) return call.result
+        }
         if (expiry.fallback) {
           log(
             `[bureau-approval-bridge] Bureau expiresAt for "${details.requestId}" is invalid or already past; ` +
               `using now + 15 min`,
           )
         }
-        const importAlias = target.key ?? call.alias
+        const existing = findPending(importAlias, details.requestId)
+        if (protectedFill && existing) {
+          const pinned = relayTargetOf(existing, opts.engine.getPayload(existing.id))
+          if (existing.kind !== PROTECTED_BROWSER_APPROVAL_KIND || existing.originSessionId !== sessionId ||
+            existing.approverOperator !== designatedOperator || pinned?.inputSha256 !== details.inputSha256 ||
+            pinned.baseUrl !== target.baseUrl) return call.result
+        }
         const record =
-          findPending(importAlias, details.requestId) ??
+          existing ??
           opts.engine.request(
             {
-              kind: BUREAU_APPROVAL_KIND,
+              kind: protectedFill ? PROTECTED_BROWSER_APPROVAL_KIND : BUREAU_APPROVAL_KIND,
+              ...(protectedFill ? {
+                target: importedTarget(PROTECTED_ALIAS, PROTECTED_FILL),
+                ...(designatedOperator ? { approver: "agent", approverOperator: designatedOperator }
+                  : { approver: "human", channels: ["telegram"] }),
+              } : {}),
               title: `${details.recipe} · ${details.tool}`,
               preview: {
                 summary: `Write recipe ${details.recipe} v${details.version} through ${details.tool}`,
@@ -461,11 +499,12 @@ export function createBureauApprovalBridge(opts: BureauApprovalBridgeOptions): B
                 importAlias,
                 requestId: details.requestId,
                 inputSha256: details.inputSha256,
+                ...(protectedFill ? { baseUrl: target.baseUrl } : {}),
               },
               expiresAt: expiry.value,
             },
-            call.context?.callerSessionId
-              ? { sessionId: call.context.callerSessionId }
+            sessionId
+              ? { sessionId }
               : { operator: true },
           )
         const augmented = withApprovalState(call.result as Record<string, unknown>, found.textIndex, record.id)
