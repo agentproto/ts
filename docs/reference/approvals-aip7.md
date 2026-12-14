@@ -100,6 +100,53 @@ rather than itself. With no root it is the caller session, and with no session
 at all the daemon owner. The rule is pure (`principalOfOrigin`), reading only
 the origin the engine already froze.
 
+## Delivery routing (`approvals.routing`)
+
+Where the daemon sends an approval for the owner is a per-target setting, held
+in the `approvals.routing` block of `~/.agentproto/config.json`:
+
+```json
+{
+  "approvals": {
+    "routing": {
+      "owner": {
+        "app:crm/send_mail": { "channels": ["owner-telegram"], "urgency": "high", "ttlMs": 900000, "onUndelivered": "deny" },
+        "action:mail:send": { "channels": ["owner-telegram"] },
+        "app:crm/*": { "urgency": "low" },
+        "default": { "channels": ["owner-telegram"] }
+      }
+    }
+  }
+}
+```
+
+One block per principal; only `owner` is read. A line is keyed by a target id
+from the grammar above (a trailing `*` is a prefix, an exact id wins over a
+prefix), by the reserved key `default` for the owner's global fallback, or by
+an `action:<id>` for a declared action. Each line carries `channels` (ids of
+entries in `reach.routes.owner[]`, never a kind), `urgency` (`low`, `normal`,
+`high`), `ttlMs`, and `onUndelivered` (`wait`, the default, keeps the approval
+open; `deny` fails it).
+
+The channel a call resolves to is picked, independently of its mode, over the
+same ladder: the tool's exact line, then the declared action's line, then the
+longest matching prefix, then the app's own default, then the owner's global
+`default`, then nothing. "Nothing" is the fail-closed default: the approval
+stays on the app's own session chat surface only, never without a control.
+
+Loading validates the table. `channels` on a line whose target is pinned
+`auto` or `bypass` in `tools.modes` is refused (such a call asks no decision),
+not ignored. A channel listed but absent from the route is dropped with a
+warning and that line falls back to the session chat surface. The legacy
+`approvals.permissionTelegramTools` and `approvals.telegramApprovalCards`
+settings are converted into equivalent lines at load, with a warning.
+
+The key is read from the config file; it is not a `config_set`-writable key
+(an unknown key is refused), so the owner edits `config.json`. Resolution is
+pure and applies on the next call. This is the delivery half of a target's
+setting; the execution mode and approver live in `tools.modes`
+(`docs/cli/verbs/tool-modes.md`).
+
 ## Expiry and operator cancel
 
 A request that names no `expiresAt` gets one: its request time plus

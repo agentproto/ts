@@ -1,0 +1,213 @@
+/**
+ * Approval delivery routing (`approvals.routing`): the priority ladder, the
+ * fail-closed default, the load-time validation (channels refused on an
+ * auto/bypass line), the absent-channel fallback, and the conversion of the
+ * legacy telegram settings.
+ */
+
+import { describe, expect, it } from "vitest"
+
+import type { AgentprotoConfig } from "../../config/config.js"
+import {
+  APPROVAL_ROUTING_DEFAULT_KEY,
+  APPROVAL_ROUTING_CONFIG_KEY,
+  ApprovalRoutingError,
+  loadApprovalRouting,
+  resolveApprovalRouting,
+  type ApprovalRoutingConfig,
+} from "../routing.js"
+
+const config = (value: Record<string, unknown>): AgentprotoConfig => value as unknown as AgentprotoConfig
+
+describe("resolveApprovalRouting: priority ladder", () => {
+  const table: ApprovalRoutingConfig = {
+    owner: {
+      "app:crm/send_mail": { channels: ["owner-tg"], urgency: "high", ttlMs: 60_000, onUndelivered: "deny" },
+      "action:mail:send": { channels: ["action-tg"] },
+      "app:crm/*": { channels: ["prefix-tg"] },
+      "app:crm/send*": { channels: ["long-prefix-tg"] },
+      default: { channels: ["default-tg"] },
+    },
+  }
+
+  it("1) an exact tool line wins", () => {
+    expect(resolveApprovalRouting(table, { target: "app:crm/send_mail" })).toEqual({
+      channels: ["owner-tg"],
+      urgency: "high",
+      ttlMs: 60_000,
+      onUndelivered: "deny",
+      source: "user-tool",
+    })
+  })
+
+  it("2) the declared action's line answers when the tool has none", () => {
+    expect(resolveApprovalRouting(table, { target: "app:crm/other", action: "mail:send" })).toEqual({
+      channels: ["action-tg"],
+      onUndelivered: "wait",
+      source: "user-action",
+    })
+  })
+
+  it("3) the longest matching prefix wins", () => {
+    expect(resolveApprovalRouting(table, { target: "app:crm/send_mail_2" })).toMatchObject({
+      channels: ["long-prefix-tg"],
+      source: "user-prefix",
+    })
+    expect(resolveApprovalRouting(table, { target: "app:crm/list" })).toMatchObject({
+      channels: ["prefix-tg"],
+      source: "user-prefix",
+    })
+  })
+
+  it("an exact line beats the action and the prefixes", () => {
+    const exactBeats: ApprovalRoutingConfig = {
+      owner: {
+        "app:crm/send_mail": { channels: ["exact-tg"] },
+        "action:mail:send": { channels: ["action-tg"] },
+        "app:crm/*": { channels: ["prefix-tg"] },
+      },
+    }
+    expect(resolveApprovalRouting(exactBeats, { target: "app:crm/send_mail", action: "mail:send" })).toMatchObject({
+      channels: ["exact-tg"],
+      source: "user-tool",
+    })
+  })
+
+  it("4) the app default answers when no line matches", () => {
+    expect(resolveApprovalRouting(table, { target: "app:other/tool", appDefault: { channels: ["app-tg"], urgency: "low" } })).toEqual({
+      channels: ["app-tg"],
+      urgency: "low",
+      onUndelivered: "wait",
+      source: "app-default",
+    })
+  })
+
+  it("5) the owner's global default answers last", () => {
+    expect(resolveApprovalRouting(table, { target: "agentproto/file_write" })).toEqual({
+      channels: ["default-tg"],
+      onUndelivered: "wait",
+      source: "user-default",
+    })
+  })
+
+  it("6) nothing resolves to the session chat surface, never to no control", () => {
+    expect(resolveApprovalRouting(undefined, { target: "app:crm/send_mail" })).toEqual({
+      channels: [],
+      onUndelivered: "wait",
+      source: "none",
+    })
+    expect(resolveApprovalRouting({ owner: {} }, { target: "app:crm/send_mail" })).toEqual({
+      channels: [],
+      onUndelivered: "wait",
+      source: "none",
+    })
+  })
+
+  it("only the owner's block is read", () => {
+    const otherPrincipal: ApprovalRoutingConfig = { accountant: { "app:crm/send_mail": { channels: ["x"] } } }
+    expect(resolveApprovalRouting(otherPrincipal, { target: "app:crm/send_mail" }).source).toBe("none")
+    expect(resolveApprovalRouting(otherPrincipal, { target: "app:crm/send_mail", principal: "accountant" }).source).toBe("user-tool")
+  })
+})
+
+describe("loadApprovalRouting: validation", () => {
+  it("refuses channels on an auto line", () => {
+    const cfg = config({
+      approvals: { routing: { owner: { "app:crm/send_mail": { channels: ["tg"] } } } },
+      tools: { modes: { "app:crm/send_mail": { mode: "auto" } } },
+    })
+    expect(() => loadApprovalRouting(cfg)).toThrow(ApprovalRoutingError)
+  })
+
+  it("refuses channels on a bypass line", () => {
+    const cfg = config({
+      approvals: { routing: { owner: { "app:crm/send_mail": { channels: ["tg"] } } } },
+      tools: { modes: { "app:crm/send_mail": { mode: "bypass" } } },
+    })
+    expect(() => loadApprovalRouting(cfg)).toThrow(/channels are refused on a bypass line/)
+  })
+
+  it("allows channels on an approve line", () => {
+    const cfg = config({
+      approvals: { routing: { owner: { "app:crm/send_mail": { channels: ["tg"] } } } },
+      tools: { modes: { "app:crm/send_mail": { mode: "approve" } } },
+    })
+    expect(loadApprovalRouting(cfg).routing.owner?.["app:crm/send_mail"]).toEqual({ channels: ["tg"] })
+  })
+
+  it("refuses a malformed table (bad urgency, ttlMs, onUndelivered)", () => {
+    expect(() => loadApprovalRouting(config({ approvals: { routing: { owner: { "app:crm/x": { urgency: "now" } } } } }))).toThrow(ApprovalRoutingError)
+    expect(() => loadApprovalRouting(config({ approvals: { routing: { owner: { "app:crm/x": { ttlMs: 0 } } } } }))).toThrow(ApprovalRoutingError)
+    expect(() => loadApprovalRouting(config({ approvals: { routing: { owner: { "app:crm/x": { onUndelivered: "drop" } } } } }))).toThrow(ApprovalRoutingError)
+  })
+
+  it("warns for a channel absent from the route and falls back to the session chat surface", () => {
+    const cfg = config({
+      approvals: { routing: { owner: { "app:crm/send_mail": { channels: ["gone", "owner-tg"] } } } },
+    })
+    const loaded = loadApprovalRouting(cfg, { route: [{ id: "owner-tg", kind: "telegram" }] })
+    expect(loaded.routing.owner?.["app:crm/send_mail"]).toEqual({ channels: ["owner-tg"] })
+    expect(loaded.warnings.join("\n")).toMatch(/lists "gone" not present in reach\.routes\.owner/)
+
+    const noneLeft = loadApprovalRouting(
+      config({ approvals: { routing: { owner: { "app:crm/send_mail": { channels: ["gone"] } } } } }),
+      { route: [{ id: "owner-tg", kind: "telegram" }] },
+    )
+    expect(noneLeft.routing.owner?.["app:crm/send_mail"]).toEqual({ channels: [] })
+    expect(noneLeft.warnings.join("\n")).toMatch(/session chat surface only/)
+  })
+
+  it("does not check channels when no route is given", () => {
+    const loaded = loadApprovalRouting(config({ approvals: { routing: { owner: { "app:crm/x": { channels: ["gone"] } } } } }))
+    expect(loaded.warnings).toEqual([])
+  })
+})
+
+describe("loadApprovalRouting: legacy conversion", () => {
+  it("converts approvals.telegramApprovalCards into the global default line", () => {
+    const loaded = loadApprovalRouting(
+      config({ approvals: { telegramApprovalCards: true } }),
+      { route: [{ id: "owner-tg", kind: "telegram" }] },
+    )
+    expect(loaded.routing.owner?.[APPROVAL_ROUTING_DEFAULT_KEY]).toEqual({ channels: ["owner-tg"] })
+    expect(loaded.warnings.join("\n")).toMatch(/telegramApprovalCards -> default/)
+  })
+
+  it("converts approvals.permissionTelegramTools into per-tool lines", () => {
+    const loaded = loadApprovalRouting(
+      config({ approvals: { permissionTelegramTools: ["send_message", "send_spend"] } }),
+      { route: [{ id: "owner-tg", kind: "telegram" }] },
+    )
+    expect(loaded.routing.owner?.["agentproto/send_message"]).toEqual({ channels: ["owner-tg"] })
+    expect(loaded.routing.owner?.["agentproto/send_spend"]).toEqual({ channels: ["owner-tg"] })
+    expect(loaded.warnings.join("\n")).toMatch(/permissionTelegramTools \(send_message\) -> agentproto\/send_message/)
+  })
+
+  it("does not overwrite an explicit routing line", () => {
+    const loaded = loadApprovalRouting(
+      config({
+        approvals: {
+          telegramApprovalCards: true,
+          routing: { owner: { [APPROVAL_ROUTING_DEFAULT_KEY]: { channels: ["explicit"] } } },
+        },
+      }),
+      { route: [{ id: "owner-tg", kind: "telegram" }, { id: "explicit", kind: "webhook" }] },
+    )
+    expect(loaded.routing.owner?.[APPROVAL_ROUTING_DEFAULT_KEY]).toEqual({ channels: ["explicit"] })
+  })
+
+  it("warns and falls back to the session chat surface when the route has no telegram entry", () => {
+    const loaded = loadApprovalRouting(config({ approvals: { telegramApprovalCards: true } }), {
+      route: [{ id: "owner-webhook", kind: "webhook" }],
+    })
+    expect(loaded.routing.owner?.[APPROVAL_ROUTING_DEFAULT_KEY]).toEqual({ channels: [] })
+    expect(loaded.warnings.join("\n")).toMatch(/session chat surface only/)
+  })
+})
+
+describe("approvals.routing config key", () => {
+  it("is read from the documented config path", () => {
+    expect(APPROVAL_ROUTING_CONFIG_KEY).toBe("approvals.routing")
+    expect(APPROVAL_ROUTING_DEFAULT_KEY).toBe("default")
+  })
+})
