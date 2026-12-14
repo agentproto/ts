@@ -283,10 +283,11 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
   }
 
   /** The route one delivery walks: the line's channels in line order, or the
-   *  whole owner route when no line answered. A channel id no adapter carries
-   *  is dropped here (the loader already warns and drops it at load). */
+   *  whole owner route when no line fixed any. A channel id no adapter
+   *  carries is dropped here (the loader already warns and drops it at
+   *  load). */
   function routeFor(delivery: ResolvedApprovalDelivery): ReachAdapter[] {
-    if (!delivery.fromLine) return [...opts.route]
+    if (delivery.channels === undefined) return [...opts.route]
     return delivery.channels
       .map(id => opts.route.find(a => a.id === id))
       .filter((a): a is ReachAdapter => a !== undefined)
@@ -357,7 +358,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
       }
       if (acknowledged(approvalId, message.dedupeKey, 1, r => !isDelegateReceipt(r))) return
       const route = routeFor(delivery)
-      if (delivery.fromLine && route.length === 0) return
+      if (delivery.channels !== undefined && route.length === 0) return
       const attempts: Attempt[] = []
       for (const adapter of route) {
         const receipt = await attempt(approvalId, adapter, message, "route")
@@ -393,7 +394,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
           const message = buildApprovalReachMessage(current)
           const attempts: Attempt[] = []
           const route = routeFor(delivery)
-          if (delivery.fromLine && route.length === 0) return
+          if (delivery.channels !== undefined && route.length === 0) return
           const floor = [...route].reverse().find(a => a.kind === "telegram")
           if (floor) {
             const receipt = await attempt(record.id, floor, message, "watchdog")
@@ -449,7 +450,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
         }
       }
       const route = routeFor(delivery)
-      if (delivery.fromLine && route.length === 0) return
+      if (delivery.channels !== undefined && route.length === 0) return
       const attempts: Attempt[] = []
       for (const adapter of route) {
         const receipt = await attempt(approvalId, adapter, message, "route")

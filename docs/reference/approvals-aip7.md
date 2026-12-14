@@ -123,16 +123,23 @@ in the `approvals.routing` block of `~/.agentproto/config.json`:
 One block per principal; the daemon reads `owner` today. A line is keyed by a
 target id from the grammar above (a trailing `*` is a prefix, an exact id wins
 over a prefix), by the reserved key `default` for the owner's global fallback,
-or by an `action:<id>` for a declared action. Each line carries `channels` (ids of
-entries in `reach.routes.owner[]`, never a kind), `urgency` (`low`, `normal`,
-`high`), `ttlMs`, and `onUndelivered` (`wait`, the default, keeps the approval
-open; `deny` fails it).
+or by an `action:<id>` for a declared action. Every field is optional: a line
+may pin only the mode (in `tools.modes`), or only the channel. Each line
+carries `channels` (ids of entries in `reach.routes.owner[]`, never a kind),
+`urgency` (`low`, `normal`, `high`), `ttlMs`, and `onUndelivered` (`wait`, the
+default, keeps the approval open; `deny` fails it).
 
 The channel a call resolves to is picked, independently of its mode, over the
 same ladder: the tool's exact line, then the declared action's line, then the
 longest matching prefix, then the app's own default, then the owner's global
-`default`, then nothing. "Nothing" is the fail-closed default: the approval
-stays on the app's own session chat surface only, never without a control.
+`default`. The first line on that ladder that carries `channels` fixes them;
+a line without a `channels` field fixes no channel and the walk goes on. An
+explicit `channels: []` fixes the session chat surface only. When nothing on
+the ladder fixes any channel, the delivery falls back to the whole
+`reach.routes.owner` route: the approval stays on the app's own session chat
+surface and the route, never without a control. The line that answers (the
+first one on the ladder, whatever it fixes) gives the resolution its urgency,
+`ttlMs` and `onUndelivered`.
 
 Loading validates the table. `channels` on a line whose target is pinned
 `bypass` in `tools.modes` is refused, not ignored: a bypass call asks no
@@ -165,11 +172,16 @@ priority level that gave it, the resolved channels and the table's
 load-time warnings. Resolution is
 pure and applies on the next call. The REACH router reads the resolver on
 every `approval:requested`: a line announces on its channels, in line order,
-until one acknowledges; a line that resolved to no channel is the session
-chat surface only (the approval stays visible there and in the approvals
-list, and the router treats that as a designed delivery, not a failure); no
-line at all keeps the prior behaviour — the whole `reach.routes.owner` route,
-in order. A channel that is down (the adapter never acknowledges) emits
+until one acknowledges. A line may pin only the mode, or only the channel:
+a line without a `channels` field fixes no channel, so the channel walk
+descends the same ladder (the declared action's line, the longest matching
+prefix, the app's default, the owner's global `default`); an explicit
+`channels: []` fixes the session chat surface only, over anything below it.
+When no line on the ladder fixes any channel, the delivery falls back to the
+prior behaviour — the whole `reach.routes.owner` route, in order; the
+approval stays visible in the session chat and the approvals list either
+way, and the router treats a designed no-channel delivery as such, not a
+failure. A channel that is down (the adapter never acknowledges) emits
 `reach:undelivered` and the request stays `pending`; it never makes the
 delivery more permissive. `onUndelivered: "deny"` refuses the request
 (`denied`, decision channel `undelivered`, no signature) once no channel has

@@ -33,6 +33,7 @@ describe("resolveApprovalRouting: priority ladder", () => {
   it("1) an exact tool line wins", () => {
     expect(resolveApprovalRouting(table, { target: "app:crm/send_mail" })).toEqual({
       channels: ["owner-tg"],
+      channelsFixed: true,
       urgency: "high",
       ttlMs: 60_000,
       onUndelivered: "deny",
@@ -43,6 +44,7 @@ describe("resolveApprovalRouting: priority ladder", () => {
   it("2) the declared action's line answers when the tool has none", () => {
     expect(resolveApprovalRouting(table, { target: "app:crm/other", action: "mail:send" })).toEqual({
       channels: ["action-tg"],
+      channelsFixed: true,
       onUndelivered: "wait",
       source: "user-action",
     })
@@ -76,6 +78,7 @@ describe("resolveApprovalRouting: priority ladder", () => {
   it("4) the app default answers when no line matches", () => {
     expect(resolveApprovalRouting(table, { target: "app:other/tool", appDefault: { channels: ["app-tg"], urgency: "low" } })).toEqual({
       channels: ["app-tg"],
+      channelsFixed: true,
       urgency: "low",
       onUndelivered: "wait",
       source: "app-default",
@@ -85,8 +88,62 @@ describe("resolveApprovalRouting: priority ladder", () => {
   it("5) the owner's global default answers last", () => {
     expect(resolveApprovalRouting(table, { target: "agentproto/file_write" })).toEqual({
       channels: ["default-tg"],
+      channelsFixed: true,
       onUndelivered: "wait",
       source: "user-default",
+    })
+  })
+
+  it("a line that fixes no channels descends: the prefix that does fixes them", () => {
+    const table: ApprovalRoutingConfig = {
+      owner: {
+        "app:crm/send_mail": { urgency: "high", ttlMs: 60_000 },
+        "app:crm/*": { channels: ["prefix-tg"], onUndelivered: "deny" },
+      },
+    }
+    expect(resolveApprovalRouting(table, { target: "app:crm/send_mail" })).toEqual({
+      channels: ["prefix-tg"],
+      channelsFixed: true,
+      urgency: "high",
+      ttlMs: 60_000,
+      onUndelivered: "wait",
+      source: "user-tool",
+    })
+  })
+
+  it("an explicit channels [] pins the session chat surface only, over a prefix that fixes channels", () => {
+    const table: ApprovalRoutingConfig = {
+      owner: {
+        "app:crm/send_mail": { channels: [] },
+        "app:crm/*": { channels: ["prefix-tg"] },
+      },
+    }
+    expect(resolveApprovalRouting(table, { target: "app:crm/send_mail" })).toEqual({
+      channels: [],
+      channelsFixed: true,
+      onUndelivered: "wait",
+      source: "user-tool",
+    })
+  })
+
+  it("a line that fixes no channels and nothing below it: no channel is fixed", () => {
+    const table: ApprovalRoutingConfig = { owner: { "app:crm/send_mail": { urgency: "high" } } }
+    expect(resolveApprovalRouting(table, { target: "app:crm/send_mail" })).toEqual({
+      channels: [],
+      urgency: "high",
+      onUndelivered: "wait",
+      source: "user-tool",
+    })
+  })
+
+  it("a default line without channels and an app default with them: the app default fixes them", () => {
+    const table: ApprovalRoutingConfig = { owner: { default: { urgency: "low" } } }
+    expect(resolveApprovalRouting(table, { target: "app:other/tool", appDefault: { channels: ["app-tg"] } })).toEqual({
+      channels: ["app-tg"],
+      channelsFixed: true,
+      urgency: "low",
+      onUndelivered: "wait",
+      source: "app-default",
     })
   })
 

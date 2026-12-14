@@ -32,17 +32,25 @@
  *   onUndelivered `wait` (default) keeps the approval open, `deny` fails it.
  *
  * Resolution is pure and per call. Mode and channel walk the same priority
- * ladder independently; the channel side is the one implemented here:
+ * ladder independently; the channel side is the one implemented here. Two
+ * walks, over the same ladder:
  *
- *   1. the tool's exact line (`app:crm/send_mail`)
- *   2. the declared action's line (`action:mail:send`)
- *   3. the longest matching prefix (`app:crm/*`)
- *   4. the app's own default line
- *   5. the owner's global default (`default`)
- *   6. nothing: the session chat surface only
+ *   - the line that ANSWERS gives the resolution its level and its hints
+ *     (`urgency`, `ttlMs`, `onUndelivered`): the tool's exact line, then the
+ *     declared action's line, then the longest matching prefix, then the
+ *     app's own default line, then the owner's global default (`default`),
+ *     then nothing;
+ *   - the CHANNELS are fixed by the first line on the same ladder that
+ *     carries `channels`. A line without a `channels` field fixes no channel
+ *     (a line may pin only the mode, or only the channel): the walk goes on
+ *     to the next level. An explicit `channels: []` fixes the session chat
+ *     surface only. When no line on the ladder fixes any, `channelsFixed` is
+ *     absent: the caller falls back to the whole route, the pre-routing
+ *     behaviour.
  *
- * "Session chat only" is the fail-closed default: no external channel, but
- * the decision is still on the app's own surface, never "no control".
+ * The fail-closed floor is unchanged: a resolution that answers with no
+ * fixed channel keeps the decision on the app's own surface (session chat),
+ * never "no control".
  *
  * The key is read from the config file and is not a `config_set`-writable
  * key: an unknown key is refused, so the owner edits `config.json`. It is not
@@ -126,15 +134,22 @@ export type ApprovalRoutingSource = "user-tool" | "user-action" | "user-prefix" 
 
 /** The channel a call resolves to, plus its delivery hints. */
 export interface ResolvedApprovalRouting {
-  /** Route entry ids; empty means the session chat surface only. */
+  /** The fixed channel ids, when a line fixes them; empty means the session
+   *  chat surface only. When no line fixes any, empty and
+   *  `channelsFixed` absent: the caller falls back to the whole route. */
   channels: string[]
+  /** Present (true) only when a line on the ladder carries `channels`, an
+   *  explicit empty list included. Absent: no line fixes the channels. */
+  channelsFixed?: true
   urgency?: ApprovalRoutingUrgency
   ttlMs?: number
   onUndelivered: ApprovalUndelivered
   source: ApprovalRoutingSource
 }
 
-/** The fail-closed default: session chat only, wait on an undelivered one. */
+/** The fail-closed default: nothing answers, no channel is fixed (the caller
+ *  falls back to the whole route; the decision stays on the app's own
+ *  surface). */
 function noRouting(): ResolvedApprovalRouting {
   return { channels: [], onUndelivered: "wait", source: "none" }
 }
@@ -151,16 +166,6 @@ export interface ApprovalRoutingLookup {
   principal?: string
 }
 
-function toResolved(line: ApprovalRoutingLine, source: ApprovalRoutingSource): ResolvedApprovalRouting {
-  return {
-    channels: [...(line.channels ?? [])],
-    ...(line.urgency !== undefined ? { urgency: line.urgency } : {}),
-    ...(line.ttlMs !== undefined ? { ttlMs: line.ttlMs } : {}),
-    onUndelivered: line.onUndelivered ?? "wait",
-    source,
-  }
-}
-
 /** The longest trailing-`*` key in the block that matches `target`. */
 function longestPrefixKey(block: ApprovalRoutingBlock, target: string): string | undefined {
   let best: string | undefined
@@ -172,29 +177,71 @@ function longestPrefixKey(block: ApprovalRoutingBlock, target: string): string |
   return best
 }
 
+/** The line that answers one lookup over the ladder: the first level that
+ *  holds a line for it, whatever that line fixes. */
+function answeredLine(
+  block: ApprovalRoutingBlock,
+  lookup: ApprovalRoutingLookup,
+): { line: ApprovalRoutingLine; source: ApprovalRoutingSource } | undefined {
+  const exact = block[lookup.target]
+  if (exact !== undefined) return { line: exact, source: "user-tool" }
+  if (lookup.action !== undefined) {
+    const byAction = block[actionTarget(lookup.action)]
+    if (byAction !== undefined) return { line: byAction, source: "user-action" }
+  }
+  const prefix = longestPrefixKey(block, lookup.target)
+  if (prefix !== undefined) return { line: block[prefix]!, source: "user-prefix" }
+  if (lookup.appDefault !== undefined) return { line: lookup.appDefault, source: "app-default" }
+  const global = block[APPROVAL_ROUTING_DEFAULT_KEY]
+  if (global !== undefined) return { line: global, source: "user-default" }
+  return undefined
+}
+
+/** The channels the ladder fixes for one lookup: the first line that
+ *  carries `channels`, an explicit empty list included. A line without a
+ *  `channels` field fixes no channel: the walk goes on. */
+function fixedChannels(block: ApprovalRoutingBlock, lookup: ApprovalRoutingLookup): string[] | undefined {
+  const exact = block[lookup.target]
+  if (exact?.channels !== undefined) return exact.channels
+  if (lookup.action !== undefined) {
+    const byAction = block[actionTarget(lookup.action)]
+    if (byAction?.channels !== undefined) return byAction.channels
+  }
+  const prefix = longestPrefixKey(block, lookup.target)
+  const prefixLine = prefix !== undefined ? block[prefix] : undefined
+  if (prefixLine?.channels !== undefined) return prefixLine.channels
+  if (lookup.appDefault?.channels !== undefined) return lookup.appDefault.channels
+  const global = block[APPROVAL_ROUTING_DEFAULT_KEY]
+  if (global?.channels !== undefined) return global.channels
+  return undefined
+}
+
 /**
  * Resolve the channel for one call, over the priority ladder. Pure: reads only
  * the given table and lookup, so a settings change applies on the next call
  * with nothing to reload.
+ *
+ * The line that answers gives the resolution its level and hints; the
+ * channels are fixed by the first line on the same ladder that carries them
+ * (see the module doc). The two walk the ladder independently: a line that
+ * pins only the urgency, or only the channels, contributes exactly that.
  */
 export function resolveApprovalRouting(
   routing: ApprovalRoutingConfig | undefined,
   lookup: ApprovalRoutingLookup,
 ): ResolvedApprovalRouting {
   const block = routing?.[lookup.principal ?? "owner"]
-  if (block === undefined) return noRouting()
-  const exact = block[lookup.target]
-  if (exact !== undefined) return toResolved(exact, "user-tool")
-  if (lookup.action !== undefined) {
-    const byAction = block[actionTarget(lookup.action)]
-    if (byAction !== undefined) return toResolved(byAction, "user-action")
+  const answered = block === undefined ? undefined : answeredLine(block, lookup)
+  if (!answered) return noRouting()
+  const channels = fixedChannels(block, lookup)
+  return {
+    channels: [...(channels ?? [])],
+    ...(channels !== undefined ? { channelsFixed: true as const } : {}),
+    ...(answered.line.urgency !== undefined ? { urgency: answered.line.urgency } : {}),
+    ...(answered.line.ttlMs !== undefined ? { ttlMs: answered.line.ttlMs } : {}),
+    onUndelivered: answered.line.onUndelivered ?? "wait",
+    source: answered.source,
   }
-  const prefix = longestPrefixKey(block, lookup.target)
-  if (prefix !== undefined) return toResolved(block[prefix]!, "user-prefix")
-  if (lookup.appDefault !== undefined) return toResolved(lookup.appDefault, "app-default")
-  const global = block[APPROVAL_ROUTING_DEFAULT_KEY]
-  if (global !== undefined) return toResolved(global, "user-default")
-  return noRouting()
 }
 
 /** One `reach.routes.<principal>[]` entry, only the bits routing needs. */

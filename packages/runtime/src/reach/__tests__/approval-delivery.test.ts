@@ -96,7 +96,6 @@ describe("resolveApprovalDelivery", () => {
     }
     expect(resolveApprovalDelivery(routing, record())).toEqual({
       channels: ["owner-tg"],
-      fromLine: true,
       approver: "human",
       onUndelivered: "deny",
     })
@@ -106,7 +105,6 @@ describe("resolveApprovalDelivery", () => {
     const routing: ApprovalRoutingConfig = { owner: { "app:crm/*": { channels: ["owner-tg"] } } }
     expect(resolveApprovalDelivery(routing, record({ target: "app:crm/other", approver: "any" }))).toEqual({
       channels: ["owner-tg"],
-      fromLine: true,
       approver: "any",
       onUndelivered: "wait",
     })
@@ -115,12 +113,41 @@ describe("resolveApprovalDelivery", () => {
   it("no line falls back to the whole owner route; no derivable target too", () => {
     const routing: ApprovalRoutingConfig = { owner: { "app:other/*": { channels: ["tg"] } } }
     expect(resolveApprovalDelivery(routing, record())).toEqual({
-      channels: [],
-      fromLine: false,
       approver: "human",
       onUndelivered: "wait",
     })
-    expect(resolveApprovalDelivery(undefined, record({ kind: "unknown-kind" }))).toMatchObject({ fromLine: false })
+    expect(resolveApprovalDelivery(undefined, record({ kind: "unknown-kind" }))).toEqual({
+      approver: "human",
+      onUndelivered: "wait",
+    })
+  })
+
+  it("a line that fixes no channels descends: the prefix's channels carry the delivery", () => {
+    const routing: ApprovalRoutingConfig = {
+      owner: {
+        "app:crm/send_mail": { urgency: "high" },
+        "app:crm/*": { channels: ["prefix-tg"], onUndelivered: "deny" },
+      },
+    }
+    expect(resolveApprovalDelivery(routing, record())).toEqual({
+      channels: ["prefix-tg"],
+      approver: "human",
+      onUndelivered: "wait",
+    })
+  })
+
+  it("an explicit channels [] is the session chat surface only, over a prefix that has channels", () => {
+    const routing: ApprovalRoutingConfig = {
+      owner: {
+        "app:crm/send_mail": { channels: [] },
+        "app:crm/*": { channels: ["prefix-tg"] },
+      },
+    }
+    expect(resolveApprovalDelivery(routing, record())).toEqual({
+      channels: [],
+      approver: "human",
+      onUndelivered: "wait",
+    })
   })
 })
 
@@ -185,7 +212,7 @@ describe("REACH router over approvals.routing", () => {
       sessions,
       route: routeEntries,
       loadConfig: async () => configObj as unknown as AgentprotoConfig,
-      onError: err => logs.push(`reach: ${err instanceof Error ? err.message : String(err)}`),
+      onError: err => logs.push(`reach: ${String(err)}`),
     })
     router = createReachRouter({
       events: bus,

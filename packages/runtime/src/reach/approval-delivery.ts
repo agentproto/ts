@@ -32,9 +32,8 @@
 
 import type { DelegationGrant, ApprovalsEngine } from "../approvals/engine.js"
 import { delegateCallerOfSession, configDelegationResolver } from "../approvals/delegate-tool.js"
-import { APPROVAL_GRANTS_CONFIG_KEY } from "../approvals/grants-config.js"
 import type { ApprovalApprover, ApprovalRecord } from "../approvals/types.js"
-import { getConfigKey, loadConfig, type AgentprotoConfig } from "../config/config.js"
+import { loadConfig, type AgentprotoConfig } from "../config/config.js"
 import { targetOfKind } from "../permissions/target-id.js"
 import { createSessionMessage, type SessionMessage } from "../messaging/session-message.js"
 import {
@@ -49,12 +48,10 @@ import type { ReachRouterOptions } from "./router.js"
 
 /** What the router delivers for one approval. */
 export interface ResolvedApprovalDelivery {
-  /** The route adapter ids to announce on, in line order. Empty means the
-   *  session chat surface only. */
-  channels: string[]
-  /** True when an `approvals.routing` line answered. False: no line — the
-   *  router falls back to the whole owner route. */
-  fromLine: boolean
+  /** The route adapter ids to announce on, in line order, when a line fixes
+   *  the channels. An empty list is the session chat surface only. Absent:
+   *  no line fixed any — the router falls back to the whole owner route. */
+  channels?: string[]
   /** Who may answer: `human`, `agent` or `any` (`human` when the request
    *  carried none). */
   approver: ApprovalApprover
@@ -65,8 +62,6 @@ export interface ResolvedApprovalDelivery {
 
 /** The whole-owner-route fallback: the pre-routing behaviour. */
 export const FULL_ROUTE_DELIVERY: ResolvedApprovalDelivery = {
-  channels: [],
-  fromLine: false,
   approver: "human",
   onUndelivered: "wait",
 }
@@ -85,8 +80,8 @@ export function resolveApprovalDelivery(
   const target = record.target ?? targetOfKind(record.kind)
   if (target === undefined) return { ...FULL_ROUTE_DELIVERY, approver }
   const resolved = resolveApprovalRouting(routing, { target, principal: "owner" })
-  if (resolved.source === "none") return { ...FULL_ROUTE_DELIVERY, approver }
-  return { channels: resolved.channels, fromLine: true, approver, onUndelivered: resolved.onUndelivered }
+  if (resolved.channelsFixed !== true) return { approver, onUndelivered: resolved.onUndelivered }
+  return { channels: resolved.channels, approver, onUndelivered: resolved.onUndelivered }
 }
 
 /** The slice of a session descriptor the delegate delivery needs. */
@@ -119,7 +114,7 @@ export interface CreateApprovalDeliveryHostOptions {
   resolveDelegation?: (operator: string, target: string) => Promise<DelegationGrant | undefined>
   sessions: ApprovalDeliverySessions
   /** One line per problem worth the operator's eye. */
-  onError?: (line: string) => void
+  onError?: (err: unknown) => void
 }
 
 export interface ApprovalDeliveryHost {
