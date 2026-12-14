@@ -135,13 +135,15 @@ longest matching prefix, then the app's own default, then the owner's global
 stays on the app's own session chat surface only, never without a control.
 
 Loading validates the table. `channels` on a line whose target is pinned
-`auto` or `bypass` in `tools.modes` is refused (such a call asks no decision),
-not ignored. A channel listed but absent from the route is dropped with a
-warning and that line falls back to the session chat surface. The legacy
-`approvals.permissionTelegramTools` and `approvals.telegramApprovalCards`
-settings are converted at load into equivalent lines on the ids of the route's
-Telegram entries; with no such entry those lines keep an empty channel list,
-the session chat surface, with a warning.
+`bypass` in `tools.modes` is refused, not ignored: a bypass call asks no
+decision. An `auto` line keeps its channels, because an `auto` call still asks
+when the action gate returns `ask`. A channel listed but absent from the route
+is dropped with a warning and that line falls back to the session chat
+surface. The legacy `approvals.telegramApprovalCards` setting is converted at
+load into an equivalent line on the ids of the route's Telegram entries; with
+no such entry that line keeps an empty channel list, the session chat surface,
+with a warning. `approvals.permissionTelegramTools` is a harness-permissions
+setting and is not converted here.
 
 The key is read from the config file; it is not a `config_set`-writable key
 (an unknown key is refused), so the owner edits `config.json`. Resolution is

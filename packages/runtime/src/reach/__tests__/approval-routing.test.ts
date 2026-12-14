@@ -1,7 +1,7 @@
 /**
  * Approval delivery routing (`approvals.routing`): the priority ladder, the
- * fail-closed default, the load-time validation (channels refused on an
- * auto/bypass line), the absent-channel fallback, and the conversion of the
+ * fail-closed default, the load-time validation (channels refused on a
+ * bypass line), the absent-channel fallback, and the conversion of the
  * legacy telegram settings into route entry ids.
  */
 
@@ -111,12 +111,12 @@ describe("resolveApprovalRouting: priority ladder", () => {
 })
 
 describe("loadApprovalRouting: validation", () => {
-  it("refuses channels on an auto line", () => {
+  it("allows channels on an auto line (an auto call can still ask through the action gate)", () => {
     const cfg = config({
       approvals: { routing: { owner: { "app:crm/send_mail": { channels: ["tg"] } } } },
       tools: { modes: { "app:crm/send_mail": { mode: "auto" } } },
     })
-    expect(() => loadApprovalRouting(cfg)).toThrow(ApprovalRoutingError)
+    expect(loadApprovalRouting(cfg).routing.owner?.["app:crm/send_mail"]).toEqual({ channels: ["tg"] })
   })
 
   it("refuses channels on a bypass line", () => {
@@ -181,14 +181,12 @@ describe("loadApprovalRouting: legacy conversion", () => {
     expect(loaded.warnings.join("\n")).toMatch(/telegramApprovalCards -> default/)
   })
 
-  it("converts approvals.permissionTelegramTools into per-tool lines on the telegram entry id", () => {
-    const loaded = loadApprovalRouting(
-      config({ approvals: { permissionTelegramTools: ["send_message", "send_spend"] } }),
-      { route: [{ id: "tg-main", kind: "telegram" }] },
-    )
-    expect(loaded.routing.owner?.["agentproto/send_message"]).toEqual({ channels: ["tg-main"] })
-    expect(loaded.routing.owner?.["agentproto/send_spend"]).toEqual({ channels: ["tg-main"] })
-    expect(loaded.warnings.join("\n")).toMatch(/permissionTelegramTools \(send_message\) -> agentproto\/send_message/)
+  it("does not convert approvals.permissionTelegramTools (harness permissions path)", () => {
+    const loaded = loadApprovalRouting(config({ approvals: { permissionTelegramTools: ["send_message"] } }), {
+      route: [{ id: "tg-main", kind: "telegram" }],
+    })
+    expect(loaded.routing.owner?.["agentproto/send_message"]).toBeUndefined()
+    expect(loaded.warnings).toEqual([])
   })
 
   it("falls back to the session chat surface when the route has no telegram entry", () => {
@@ -200,14 +198,14 @@ describe("loadApprovalRouting: legacy conversion", () => {
     expect(loaded.warnings.join("\n")).toMatch(/session chat surface only/)
   })
 
-  it("drops the channel of a legacy line whose target is pinned auto, instead of failing the load", () => {
+  it("drops the channel of a legacy line whose target is pinned bypass, instead of failing the load", () => {
     const cfg = config({
-      approvals: { permissionTelegramTools: ["send_message"] },
-      tools: { modes: { "agentproto/send_message": { mode: "auto" } } },
+      approvals: { telegramApprovalCards: true },
+      tools: { modes: { default: { mode: "bypass" } } },
     })
     const loaded = loadApprovalRouting(cfg, { route: [{ id: "tg-main", kind: "telegram" }] })
-    expect(loaded.routing.owner?.["agentproto/send_message"]).toEqual({ channels: [] })
-    expect(loaded.warnings.join("\n")).toMatch(/legacy line owner\.agentproto\/send_message targets a call pinned auto/)
+    expect(loaded.routing.owner?.[APPROVAL_ROUTING_DEFAULT_KEY]).toEqual({ channels: [] })
+    expect(loaded.warnings.join("\n")).toMatch(/legacy line owner\.default targets a call pinned bypass/)
   })
 
   it("does not overwrite an explicit routing line", () => {

@@ -50,12 +50,13 @@
  * importing this module there would close a `config` <-> `reach` cycle; the
  * schema below is its source of truth. Loading
  * validates the shape, refuses `channels` on a line whose target is pinned
- * `auto` or `bypass` (such a call asks no decision), warns for a channel that
+ * `bypass` (an `auto` call can still ask through the action gate, so a route
+ * there is meaningful), warns for a channel that
  * is not in the route and falls that line back to the session chat surface,
- * and converts the legacy `approvals.permissionTelegramTools` /
- * `approvals.telegramApprovalCards` settings into equivalent lines. The
+ * and converts the legacy `approvals.telegramApprovalCards` setting into
+ * equivalent lines. The
  * legacy conversion uses the ids of the route's Telegram entries; with no
- * such entry the converted lines keep an empty channel list, the session chat
+ * such entry the converted line keeps an empty channel list, the session chat
  * surface only, with a warning.
  *
  * The resolver is read-only: delivery still follows the prior path until a
@@ -65,7 +66,7 @@
 import { z } from "zod"
 
 import { getConfigKey, type AgentprotoConfig } from "../config/config.js"
-import { actionTarget, isTargetId, nativeTarget, targetMatches } from "../permissions/target-id.js"
+import { actionTarget, isTargetId, targetMatches } from "../permissions/target-id.js"
 
 /** The config path the routing table lives under. */
 export const APPROVAL_ROUTING_CONFIG_KEY = "approvals.routing"
@@ -217,7 +218,7 @@ export interface LoadedApprovalRouting {
  * Read, validate and normalize `approvals.routing` from a loaded config.
  *
  * Throws {@link ApprovalRoutingError} on a malformed table, or when a line
- * lists `channels` for a target pinned `auto` or `bypass` in `tools.modes`.
+ * lists `channels` for a target pinned `bypass` in `tools.modes`.
  * Non-fatal problems (a converted legacy key, a channel missing from the
  * route) are returned as warnings; a line whose channels all miss the route
  * keeps an empty channel list, the session chat surface only.
@@ -258,7 +259,7 @@ export function loadApprovalRouting(
   // A legacy telegram setting targets these route entries, by id, never by kind.
   const telegramIds = route?.filter(entry => entry.kind === "telegram").map(entry => entry.id) ?? []
   const derived = convertLegacy(config, routing, telegramIds, warnings)
-  refuseChannelsOnAutoOrBypass(config, routing, derived, warnings)
+  refuseChannelsOnBypass(config, routing, derived, warnings)
   if (route !== undefined) dropAbsentChannels(routing, new Set(route.map(entry => entry.id)), warnings)
   return { routing, warnings }
 }
@@ -275,7 +276,6 @@ function convertLegacy(
   telegramIds: readonly string[],
   warnings: string[],
 ): Set<string> {
-  const tools = getConfigKey(config, "approvals.permissionTelegramTools")
   const cards = getConfigKey(config, "approvals.telegramApprovalCards")
   const owner: ApprovalRoutingBlock = routing.owner ?? {}
   routing.owner = owner
@@ -288,12 +288,6 @@ function convertLegacy(
     converted.push(`${label} -> ${key}`)
   }
   if (cards === true) addLine(APPROVAL_ROUTING_DEFAULT_KEY, "approvals.telegramApprovalCards")
-  if (Array.isArray(tools)) {
-    for (const tool of tools) {
-      if (typeof tool !== "string" || tool.trim() === "") continue
-      addLine(nativeTarget(tool), `approvals.permissionTelegramTools (${tool})`)
-    }
-  }
   if (converted.length === 0) return derived
   if (telegramIds.length === 0) {
     warnings.push(
@@ -308,13 +302,15 @@ function convertLegacy(
 }
 
 /**
- * Refuse `channels` on a target whose mode line is `auto` or `bypass`.
+ * Refuse `channels` on a target whose mode line is `bypass`.
  *
- * A line the owner wrote is refused: the config must move its channels to an
- * `approve` line. A line derived from a legacy setting only warns and drops
- * its channels, so a config that loaded before this table existed still loads.
+ * An `auto` line may still ask through the action gate, so its channels are
+ * allowed. A `bypass` line asks no decision, so its channels are refused: the
+ * config must move them to an `approve` line. A line derived from a legacy
+ * setting only warns and drops its channels, so a config that loaded before
+ * this table existed still loads.
  */
-function refuseChannelsOnAutoOrBypass(
+function refuseChannelsOnBypass(
   config: AgentprotoConfig,
   routing: ApprovalRoutingConfig,
   legacyDerived: ReadonlySet<string>,
@@ -327,7 +323,7 @@ function refuseChannelsOnAutoOrBypass(
     for (const [key, line] of Object.entries(block)) {
       if (line.channels === undefined || line.channels.length === 0) continue
       const mode = modeOf((modes as Record<string, unknown>)[key])
-      if (mode !== "auto" && mode !== "bypass") continue
+      if (mode !== "bypass") continue
       if (legacyDerived.has(`${principal}.${key}`)) {
         line.channels = []
         warnings.push(
@@ -336,7 +332,7 @@ function refuseChannelsOnAutoOrBypass(
         continue
       }
       issues.push(
-        `${principal}.${key}: channels are refused on a ${mode} line; such a call asks no decision, so move the channels to an approve line`,
+        `${principal}.${key}: channels are refused on a bypass line; such a call asks no decision, so move the channels to an approve line`,
       )
     }
   }
