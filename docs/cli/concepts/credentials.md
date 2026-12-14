@@ -120,3 +120,24 @@ through the daemon's `CredentialBroker` at spawn time, and the resulting
 header is merged on top of any static `headers` already on that entry.
 Full command reference:
 [`verbs/auth.md#cred`](../verbs/auth.md#cred--broker-credentials-for-child-mcp-auth-050).
+
+## App tool secrets (`requires.secrets`)
+
+An installed app names the secrets its bundled tools need under
+`requires.secrets` in its `APP.md`. When `app_tool_call`, an exposed app tool,
+or a workflow `tool` step runs, the daemon resolves each name the driver asks
+for (through `auth.state.env`) from the stored credential source — the
+credential store / OS keychain — **before** falling back to the daemon
+environment. A caller-supplied secret wins per name.
+
+- A declared name with no stored value fails the call with an error naming the
+  app and the slug; an unavailable store reads as empty.
+- Reading `process.env` stays on by default for compatibility, declared or not.
+  Those reads are audited as `source: env` and warn once per app and name.
+  `AGENTPROTO_APP_SECRETS_ENV_FALLBACK=0` turns every environment read off
+  (including a driver wrapper's own).
+- Every resolution appends an audit line — app, slug, source and a truncated
+  value hash, never the value — to `logs/app-secrets-audit.jsonl`.
+
+An installed app can name any daemon environment variable, which is why those
+reads are audited and can be switched off.

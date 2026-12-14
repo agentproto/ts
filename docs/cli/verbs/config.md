@@ -135,7 +135,10 @@ box that has been idle this long is reaped, and its box goes with it.
   after that window rather than the knob's, while the sandbox knob is on. On
   e2b, a box is created with `lifecycle.onTimeout: "pause"` by default, so a
   box that outlives its provider timeout is parked rather than destroyed
-  (override with the provider's `config.onTimeout`).
+  (override with the provider's `config.onTimeout`). A resumed box's re-armed
+  lifetime on `connect()` is tunable with `config.connectTimeoutMs` (default:
+  `config.timeoutMs`, then 45 min), so reconnects can get a shorter runway
+  without shortening a fresh boot.
 - **Never reaped** while busy, awaiting input or a permission decision, blocked
   on a command or sub-agent, running a background task, parent of a live child
   session, archived, or `keepAlive`.

@@ -75,6 +75,21 @@ runs it through the same engine as `workflow_start`. Poll the returned
 | `input` | Optional invocation input, bound to `$input` in the compiled workflow. |
 | `cwd` / `workspaceSlug` | Passed to spawned sessions. |
 | `cacheKey` | Enables journal caching for the run. |
+| `concurrencyGroup` | Cap how many runs of this group execute at once (with `concurrencyLimit`). |
+| `concurrencyLimit` | Most runs of `concurrencyGroup` executing at once. Default `1`. Ignored without `concurrencyGroup`. |
+
+A run over a group's cap is created at once with status `queued` (its `runId`
+is returned) and starts, oldest first, as a running run of the group ends.
+`workflow_cancel` drops a queued run; a daemon restart fails it. Every
+`maintain` run shares the `maintain` group at `maintain.concurrency` (default
+`2`), so `maintain_run { all: true }` no longer starts every repo at once.
+
+A `WORKFLOW.md` can set **`resumeOnRestart: true`** (a top-level field) so a run
+that a daemon restart interrupted is retried at the next boot: completed steps
+replay from the journal and the interrupted step onward runs again. Only use it
+for workflows whose steps are safe to run twice (dry-run plans, apply steps that
+re-check every entry before touching it). The built-in `maintain` workflow opts
+in.
 
 ## Which primitive?
 

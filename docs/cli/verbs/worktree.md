@@ -10,6 +10,7 @@ agentproto worktree archive <path> [--repo <dir>] [--base <ref>] [--keep-branch]
 agentproto worktree gc      [--repo <dir>] [--apply] [--salvage-dirty]
                                    [--include-detached] [--noise <path,...>]
                                    [--active-minutes <n>] [--json]
+agentproto worktree wait    --for deps|typescript [--timeout-ms <ms>]
 ```
 
 Create, inspect, and tear down git worktrees. A pure local shell over
@@ -57,7 +58,7 @@ creation-provenance marker into its private gitdir.
 | `--base <ref>` | `origin/main` | Ref the branch is cut from. |
 | `--branch <name>` | `wt/<slug>` | Branch to create. |
 | `--root <dir>` | *(see above)* | Override `worktrees.root` for this run. |
-| `--no-setup` | `false` | Skip the repo's declarative lifecycle entirely — `agentproto.json`'s setup hooks and `worktree.depsCmd`/`worktree.linkPaths` defaults, and the local, gitignored `<repo>/.agentproto/worktree.json`'s `depsCmd`/`linkPaths`/`copyGlobs`/`cloneGlobs`/`writeFiles` defaults. |
+| `--no-setup` | `false` | Skip the repo's declarative lifecycle entirely — `agentproto.json`'s setup hooks and `worktree.depsCmd`/`worktree.linkPaths` defaults, and the local, gitignored `<repo>/.agentproto/worktree.json`'s `sourcesFirst`/`depsCmd`/`linkPaths`/`copyGlobs`/`cloneGlobs`/`writeFiles` defaults. |
 | `--json` | `false` | Emit the provisioned descriptor as JSON. |
 
 ### `rm <path>`
@@ -123,6 +124,28 @@ nothing is touched without `--apply`.**
 Between plan and apply, each entry is re-checked: one that reclassified,
 became recently active, or vanished is aborted rather than acted on stale.
 
+### `wait`
+
+Blocks until a worktree's phased, background preparation
+([`sourcesFirst`](#phased-provisioning-from-sources-sourcesfirst)) reaches a
+capability, for a script that needs that capability before it runs. Run it
+**inside** the worktree: it reads the preparation record in that worktree's own
+git dir. It needs no daemon.
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--for deps\|typescript` | *(required)* | Capability to wait for. |
+| `--timeout-ms <ms>` | `1800000` (30 min) | Give up after this long. |
+
+Exit `0` once the capability is `ready`; `1` when preparation `failed` or was
+`cancelled`, when it was interrupted (its owner process is gone), when no
+preparation is recorded for the worktree, or on timeout; `2` on a usage error.
+
+```bash
+cd ~/.agentproto/worktrees/myrepo/my-feature
+agentproto worktree wait --for deps && pnpm test
+```
+
 ## Examples
 
 ```bash
@@ -144,6 +167,38 @@ agentproto worktree archive ~/.agentproto/worktrees/myrepo/my-feature
 agentproto worktree gc
 agentproto worktree gc --apply --salvage-dirty
 ```
+
+## Phased provisioning from sources (`sourcesFirst`)
+
+A host can let a worktree's session start as soon as the **source checkout** is
+in place, while dependencies and TypeScript outputs prepare in the background.
+It is declared in the same local, gitignored `<repo>/.agentproto/worktree.json`
+as the other worktree lifecycle defaults:
+
+```json
+{
+  "sourcesFirst": {
+    "adapters": ["claude-code", "codex"],
+    "sourcesCmd": "pnpm install --frozen-lockfile --ignore-scripts",
+    "depsCmd": "pnpm install --frozen-lockfile",
+    "typescriptCmd": "pnpm -r build"
+  }
+}
+```
+
+- `adapters` (required, at least one) lists the adapters whose sessions opt in;
+  a spawn from any other adapter provisions the regular way.
+- `sourcesCmd` runs before the session starts; once it succeeds the session is
+  `running` while `depsCmd` and then `typescriptCmd` run in order in the
+  background.
+- `replaceSetup: true` runs these phases instead of the repo's committed
+  `worktree.setup` hooks. Without it a repo that commits setup hooks keeps the
+  regular path, and sources-first is likewise ignored (with a notice in the
+  setup output) when `depsCmd` or `cloneGlobs` are also configured.
+- The session descriptor carries `worktreePreparation` with `sources`, `deps`
+  and `typescript` as `queued` / `running` / `ready` / `failed` / `cancelled`
+  (`sources` is `ready` once the session exists); `agentproto worktree wait`
+  blocks a dependent command until one is ready.
 
 ## Spawning an agent straight into a worktree
 
