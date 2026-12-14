@@ -3,7 +3,9 @@
 Two read-only verbs: [`host load`](#agentproto-host-load), the human report on why a
 machine is slow, and [`host health`](#agentproto-host-health), a verdict on whether
 it can take more agents. A third, [`host stop-process`](#agentproto-host-stop-process),
-stops one runaway process that belongs to a daemon session.
+stops one runaway process that belongs to a daemon session. A fourth,
+[`host reap-orphans`](#agentproto-host-reap-orphans), stops operator-whitelisted
+agentproto-owned orphans that no live session owns.
 
 ## `agentproto host load`
 
@@ -234,6 +236,44 @@ per pid, naming the owning session and this command. The built-in
 `defaults.permissionGrants` entry lets the `host-guard-escalation` session run
 `Bash(agentproto host stop-process:*)` without a prompt and nothing else (`{}`
 removes every grant).
+
+## `agentproto host reap-orphans`
+
+```text
+agentproto host reap-orphans [--json]
+agentproto host reap-orphans --apply --pid <pid> [--pid <pid>...] --reason <text> [--grace <ms>]
+```
+
+Stops **agentproto-owned orphans** — processes a dead session left behind (its
+adapter-config dir or worktree in their command line, or an
+`AGENTPROTO_SESSION_ID` marker in their environment) that now hang off pid 1
+and belong to no live session. `host stop-process` refuses these by design, so
+this is the operator path for them.
+
+It never kills blind:
+
+1. The default is a **dry run**: it lists the plan the daemon's own attribution
+   reports — root pid, pids, command, age, CPU and why it is an orphan.
+2. `--apply` requires `--reason` and one `--pid` per root you read in that plan
+   (the whitelist). The daemon re-checks each root against a **fresh**
+   attribution right before signalling, so a process claimed by a live session
+   meanwhile is refused, not killed.
+3. It sends SIGTERM to the group, then SIGKILL after `--grace` for survivors.
+   Every attempt is logged to `~/.agentproto/host-reap-orphans.log`.
+
+Operator-only: the daemon refuses the route for a caller session, so an agent
+cannot run it.
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--apply` | off | Stop the whitelisted roots instead of listing them. |
+| `--pid <pid>` | — | A root pid from the dry-run plan; repeat per root (required with `--apply`). |
+| `--reason <text>` | required with `--apply` | Why, at most 500 characters. |
+| `--grace <ms>` | `5000` | Delay before SIGKILL, 0 to 60000. |
+| `--json` | off | Print the daemon's answer as JSON. |
+
+Exit codes: `0` done or nothing to do, `3` refused, `2` daemon unavailable, `64`
+bad usage.
 
 ## Running `host guard` from cron
 

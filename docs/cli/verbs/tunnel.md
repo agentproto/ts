@@ -14,6 +14,8 @@ agentproto tunnel add-hostname    <id-or-name> <fqdn> [--json]
 agentproto tunnel remove-hostname <id-or-name> <fqdn> [--json]
 agentproto tunnel revoke <id-or-name> [--json]
 agentproto tunnel status <id-or-name> [--json]
+agentproto tunnel access-health --host <ssh-alias> [--relogin "<cmd>"] [--timeout <sec>]
+                                [--json]
 ```
 
 Manage public tunnels via the daemon's `/tunnels` HTTP routes. Tunnels
@@ -273,6 +275,27 @@ Prints a detailed descriptor for one tunnel via `GET /tunnels/:id`.
 |------|---------|-------------|
 | `--json` | `false` | Emit the full descriptor as JSON. |
 
+### `access-health --host <ssh-alias>`
+
+Probes SSH over Cloudflare Access so a silent expiry doesn't go unnoticed:
+runs `ssh -o BatchMode=yes <alias> true` and classifies the result as `ok`
+(the login is valid and the host answers), `auth_expired` (an expired/denied
+Access login — a relogin may fix it), or `unreachable` (timeout, DNS, refused;
+a relogin will not help). It does not need the daemon.
+
+With `--relogin "<cmd>"`, an `auth_expired` verdict runs that shell command
+(e.g. `cloudflared access login …`) and, if it succeeds, probes once more.
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--host <ssh-alias>` | *(required)* | SSH host or `~/.ssh/config` alias to probe. |
+| `--relogin "<cmd>"` | — | Shell command to run on an `auth_expired` verdict; then re-probe. |
+| `--timeout <sec>` | `15` | Per-probe connect timeout, in seconds. |
+| `--json` | `false` | Emit `{ host, verdict, ok, reloginRecommended?, relogin?, stderr? }`. |
+
+Exit `0` when the final verdict is `ok`, `1` when it is still failing, `2` on a
+usage error.
+
 ## Examples
 
 ```bash
@@ -316,6 +339,10 @@ agentproto tunnel revoke prod-preview
 
 # Intentionally public content (no access guard)
 agentproto tunnel create --port 8080 --public
+
+# Probe SSH over Cloudflare Access, re-logging in if the login expired
+agentproto tunnel access-health --host prod-bastion \
+  --relogin "cloudflared access login https://ssh.example.com"
 
 # Tear down
 agentproto tunnel stop prod-preview

@@ -597,16 +597,22 @@ is created by the daemon's `app_tunnel` tool, which owns the provider
 credentials and the tunnel registry. Requires the daemon to be up and the
 app to declare `ui.port` in its APP.md (error otherwise).
 
+A link handed to a person must survive a restart, so a **stable `--hostname`
+is required**: without it the daemon's `app_tunnel` refuses rather than minting
+a silent ephemeral `*.trycloudflare.com` URL (this verb exposes no
+`cloudflare-quick` escape hatch — use `agentproto tunnel create` for an
+ephemeral tunnel). The reference is [`app-links.md`](../../reference/app-links.md).
+
 Private by default: the printed URL is a signed link with a TTL, not the
 bare host.
 
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--session <id>` | unset | Also print the miniapp deep link `<url>/s/<sessionId>` for that session. |
-| `--hostname <fqdn>` | unset | Create a STABLE-hostname tunnel (`cloudflare-named`) using the named-tunnel creds already registered with the daemon (`setup_tunnel_provider cloudflare-named`); no secret is passed on the CLI. |
+| `--hostname <fqdn>` | *(required)* | Stable public hostname for the tunnel, served by `cloudflare-named` using the named-tunnel creds already registered with the daemon (`setup_tunnel_provider cloudflare-named`); no secret is passed on the CLI. |
 | `--name <name>` | unset | Friendly tunnel name slug. |
 | `--public` | `false` | Opt out of the access guard — the URL is no longer a signed, expiring link (only for content that is genuinely public). Mirrors the `app_tunnel` MCP tool's `public` argument. |
-| `--json` | `false` | Print `{ tunnelId, url, provider, targetPort, [name], [hostname], [sessionLink] }` instead of a human summary. |
+| `--json` | `false` | Print `{ tunnelId, url, provider, targetPort, [name], [hostname], [sessionLink], stable, [warning] }` instead of a human summary. |
 
 ## Optional `ui/` source project
 

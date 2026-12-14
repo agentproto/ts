@@ -58,9 +58,11 @@ What happens:
    harness. If Codex can't reach the carried-over model, or the profile isn't
    eligible for it, the spawn is rejected (nothing is silently billed to the
    wrong wallet) — pass `--model` / `--profile` explicitly.
-3. The source session keeps running, untouched, with `continuedTo` pointing at
-   `ses_def34`. The new session records `continuedFrom`, the checkpoint id and
-   `handoff: { fromHarness: "claude-code", toHarness: "codex", at }`.
+3. Once `ses_def34` runs, the source session is **stopped** (its crons are
+   re-pointed at the successor and its orchestrator scopes transferred), and
+   `continuedTo` points at `ses_def34`. Pass `--keep-source` to leave the source
+   session running. The new session records `continuedFrom`, the checkpoint id
+   and `handoff: { fromHarness: "claude-code", toHarness: "codex", at }`.
 
 `session_continue_fresh` also keeps the source's agent binding. The successor
 records the source's role and, when the source was bound to a manifest agent,
@@ -74,9 +76,9 @@ Attach to the new session as usual:
 agentproto sessions --attach ses_def34
 ```
 
-You will usually want to stop the source session once you're satisfied
-(`agentproto sessions stop ses_abc12`) so two agents don't edit the same
-tree. agentproto doesn't do that for you.
+The source session is stopped for you, so two agents don't edit the same tree.
+Pass `--keep-source` when you want it to keep running (it stays linked via
+`continuedTo`; you can stop it later with `agentproto sessions stop ses_abc12`).
 
 ## Reading the checkpoint
 

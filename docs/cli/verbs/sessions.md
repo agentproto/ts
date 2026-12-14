@@ -73,7 +73,7 @@ agentproto sessions message  <id-or-name> "<text>" [--kind <kind>]
 agentproto sessions checkpoint <id-or-name> [--note "<text>"] [--json]
 agentproto sessions handoff  <id-or-name> --to <harness> [--model <id>]
                                            [--profile <ref>] [--note "<text>"]
-                                           [--dry-run] [--json]
+                                           [--keep-source] [--dry-run] [--json]
 agentproto sessions migrate  <id-or-name> [--sandbox <provider>] [--model <id>]
                                            [--profile <ref>] [--json]
 agentproto sessions report   [--since 12h] [--topN 5] [--json]
@@ -224,7 +224,11 @@ what it is doing: `starting queued #2` while it waits for a provisioning slot
 (see [`worktree`](./worktree.md#provisioning-concurrency)), or `starting deps`
 / `starting setup` etc. once it holds one. `sessions show <id>` prints a
 `provision:` line, and `--json` carries the full
-`provisioning: { state, position, phase, startedAt }` object.
+`provisioning: { state, position, phase, startedAt }` object. A session that
+booted from `sourcesFirst` instead carries `worktreePreparation: { sources,
+deps, typescript, message? }`, each capability `queued` / `running` / `ready` /
+`failed` / `cancelled`; run [`worktree wait`](./worktree.md#wait) before a
+command that needs them.
 
 ### `board`
 
@@ -1204,9 +1208,10 @@ agentproto sessions handoff ses_abc12 --to opencode --model anthropic/claude-son
 
 Hands a session's work to **another harness**: writes a checkpoint (as above),
 then starts a NEW session on `--to` whose first prompt is that checkpoint. The
-source session is left untouched except for a `continuedTo` link; the new
-session carries `continuedFrom`, the `checkpointId`, and
-`handoff: { fromHarness, toHarness, at }`.
+source session is **stopped** once the new one runs (crons re-pointed and
+orchestrator scopes transferred) unless `--keep-source` is passed; either way
+it is linked with `continuedTo`, and the new session carries `continuedFrom`,
+the `checkpointId`, and `handoff: { fromHarness, toHarness, at }`.
 
 | Flag | Meaning |
 |------|---------|
@@ -1214,6 +1219,7 @@ session carries `continuedFrom`, the `checkpointId`, and
 | `--model <id>` | Model for the new session. Default: carried from the source. |
 | `--profile <ref>` | Auth profile (billing wallet) for the new session. Rejected `400` if it isn't eligible for the resolved harness × route. |
 | `--note "<text>"` | Operator notes carried in the checkpoint and the resume prompt. |
+| `--keep-source` | Leave the source session running (default: stop it once the new one runs). |
 | `--dry-run` | Print the checkpoint prompt that **would** be handed over. Nothing is written, nothing is spawned, the source session is not modified. |
 | `--json` | Print the daemon's full response. |
 
