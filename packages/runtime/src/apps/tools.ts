@@ -47,8 +47,6 @@ import { APP_UI_DISCOVERY_TOOLS } from "@agentproto/app-client/runner-select"
 import type { ToolHandle } from "@agentproto/tool"
 import { normalizeToolId, runTool } from "@agentproto/driver"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
-import type { ApprovalOrigin } from "../approvals/types.js"
-import { resolveApprovalOrigin } from "../approvals/origin.js"
 import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"
 import { spawnAgentSession } from "../session-spawn.js"
 import {
@@ -497,7 +495,7 @@ export async function resolveAppToolsForWorkflow(
   appRegistry: AppRegistry,
   workflowId: string,
   workflowMdPath?: string,
-  approvalDeps: Pick<AppToolCallDeps, "approvals" | "toolApprovalPolicy" | "caller" | "approvalTimeoutMs" | "appSecrets" | "resolveOrigin"> = {},
+  approvalDeps: Pick<AppToolCallDeps, "approvals" | "toolApprovalPolicy" | "caller" | "approvalTimeoutMs" | "appSecrets"> = {},
 ): Promise<AppToolRegistry | undefined> {
   const dir =
     workflowMdPath !== undefined
@@ -514,13 +512,11 @@ export async function resolveAppToolsForWorkflow(
     execute: Object.fromEntries(Object.entries(driver.execute).map(([id, execute]) => {
       const tool = toolsById[normalizeToolId(id)]
       if (!tool) return [id, execute]
-      const callerSessionId = approvalDeps.caller?.sessionId
       return [id, async (args: Parameters<typeof execute>[0]) => {
         await authorizeAppTool(tool, appId, (args.input ?? {}) as Record<string, unknown>, {
           approvals: approvalDeps.approvals,
           policy: approvalDeps.toolApprovalPolicy,
-          callerSessionId,
-          origin: callerSessionId !== undefined ? approvalDeps.resolveOrigin?.(callerSessionId) : undefined,
+          callerSessionId: approvalDeps.caller?.sessionId,
           signal: args.signal,
           timeoutMs: approvalDeps.approvalTimeoutMs,
         })
@@ -625,11 +621,6 @@ export interface AppToolCallDeps {
   approvalTimeoutMs?: number
   approvals?: AppToolApprovals
   toolApprovalPolicy?: ToolApprovalPolicy
-  /** Resolve a calling session's approval origin (its lineage, workflow,
-   *  cron), the same lookup the approvals engine freezes on a record. Used to
-   *  pick the mode principal: the root of the lineage, not the immediate
-   *  caller. Absent leaves the caller session id as the principal. */
-  resolveOrigin?: (sessionId: string) => ApprovalOrigin | undefined
   dispatchTool?: (name: string, args: Record<string, unknown>) => Promise<unknown>
   /** `callerSessionId` is the calling session, forwarded to the imported MCP
    *  server (Bureau binds tab ownership to it). */
@@ -928,13 +919,12 @@ async function runBundledAppTool(
   appDataDir?: string,
   secrets?: Record<string, string>,
   callerSessionId?: string,
-  approvalContext?: { appId: string; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource; resolveOrigin?: (sessionId: string) => ApprovalOrigin | undefined },
+  approvalContext?: { appId: string; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource },
 ): Promise<{ found: false } | { found: true; output: unknown }> {
   const bundled = await loadAppBundledTools(appDir)
   const bundledTool = bundled.tools.find(t => t.id === toolId)
   if (!bundledTool) return { found: false }
-  const origin = callerSessionId !== undefined ? approvalContext?.resolveOrigin?.(callerSessionId) : undefined
-  await authorizeAppTool(bundledTool, approvalContext?.appId ?? "", args, { approvals: approvalContext?.approvals, policy: approvalContext?.policy, callerSessionId, origin, signal: approvalContext?.signal, timeoutMs: approvalContext?.timeoutMs })
+  await authorizeAppTool(bundledTool, approvalContext?.appId ?? "", args, { approvals: approvalContext?.approvals, policy: approvalContext?.policy, callerSessionId, signal: approvalContext?.signal, timeoutMs: approvalContext?.timeoutMs })
   const mergedSecrets = await mergeDeclaredSecrets({ source: approvalContext?.appSecrets, appId: approvalContext?.appId, appDir, toolId, requested: driverRequestedSecrets(bundled.drivers, toolId), supplied: secrets })
   const hostEnv: Record<string, string> = {
     ...(appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: appDataDir } : {}),
@@ -1079,7 +1069,7 @@ async function dispatchAllowlistedAppTool(
         appDataDir,
         resolvedSecrets,
         deps.caller?.sessionId,
-        { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}), ...(deps.resolveOrigin ? { resolveOrigin: deps.resolveOrigin } : {}) },
+        { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
       )
       if (bundled.found) return textResult(bundled.output)
     }
@@ -1202,7 +1192,7 @@ function exposedCallRefusal(
 export async function performExposedToolCall(
   appRegistry: AppRegistry,
   input: { appId: string; id: string; args?: Record<string, unknown> },
-  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets" | "approvals" | "toolApprovalPolicy" | "signal" | "approvalTimeoutMs" | "appSecrets" | "resolveOrigin">,
+  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets" | "approvals" | "toolApprovalPolicy" | "signal" | "approvalTimeoutMs" | "appSecrets">,
 ): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult> | CallToolResult> {
   const out = await dispatchExposedEntry(appRegistry, input, deps)
   if (!("imported" in out)) return out.result
@@ -1233,7 +1223,7 @@ function argsDeclaredBy(
 async function dispatchExposedEntry(
   appRegistry: AppRegistry,
   input: { appId: string; id: string; args?: Record<string, unknown> },
-  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets" | "approvals" | "toolApprovalPolicy" | "signal" | "approvalTimeoutMs" | "appSecrets" | "resolveOrigin">,
+  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets" | "approvals" | "toolApprovalPolicy" | "signal" | "approvalTimeoutMs" | "appSecrets">,
 ): Promise<{ result: ReturnType<typeof textResult> | ReturnType<typeof errorResult> } | { imported: unknown }> {
   const installed = appRegistry.getApp(input.appId)
   const entry = installed?.exposes?.tools?.find(t => t.id === input.id)
@@ -1263,7 +1253,7 @@ async function dispatchExposedEntry(
       installed.dataDir,
       resolvedSecrets,
       deps.caller?.sessionId,
-      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}), ...(deps.resolveOrigin ? { resolveOrigin: deps.resolveOrigin } : {}) },
+      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
     )
     if (!bundled.found) return { result: errorResult(`app "${input.appId}" bundles no TOOL.md "${entry.id}" any more.`) }
     return { result: textResult(bundled.output) }
@@ -4295,7 +4285,6 @@ export function registerAppTools(
         ...(opts.callerSessionId ? { caller: { sessionId: opts.callerSessionId } } : {}),
         ...(opts.approvals ? { approvals: opts.approvals } : {}),
         ...(opts.toolApprovalPolicy ? { toolApprovalPolicy: opts.toolApprovalPolicy } : {}),
-        resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => registry.get(id)),
       }),
   )
 
