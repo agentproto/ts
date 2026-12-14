@@ -341,7 +341,7 @@ async function handleRoutingWrite(
         actorId: "local",
         entityType: "approval_routing",
         entityId: `${principal}.${target}`,
-        action: wantsUnset ? "approval.routing.unset" : "approval.routing.set",
+        action: wantsUnset ? "approval.routing_unset" : "approval.routing_set",
         payload: {
           principal,
           target,

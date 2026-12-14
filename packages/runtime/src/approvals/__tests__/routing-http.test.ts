@@ -111,7 +111,7 @@ describe("POST /approvals/routing/<target>", () => {
   it("refuses a write without the daemon's bearer token, before anything changes", async () => {
     await writeConfig({ approvals: { routing: {} } })
     const before = await readConfig()
-    const { handled, res } = await call("POST", "/approvals/routing/app%3Acrm%2Fsend_mail", { channels: ["owner-tg"] }, undefined)
+    const { handled, res } = await call("POST", "/approvals/routing/app%3Acrm%2Fsend_mail", { channels: ["owner-tg"] }, "wrong-token")
     expect(handled).toBe(true)
     expect(res.status).toBe(401)
     expect(res.body?.error).toBe("unauthorized")
@@ -127,13 +127,13 @@ describe("POST /approvals/routing/<target>", () => {
       owner: { "app:crm/send_mail": { channels: ["owner-tg"], urgency: "high", ttlMs: 60_000, onUndelivered: "deny" } },
     })
     const chain = await readAuditChain()
-    const routingEvents = chain.filter(e => typeof e.action === "string" && String(e.action).startsWith("approval.routing."))
+    const routingEvents = chain.filter(e => typeof e.action === "string" && String(e.action).startsWith("approval.routing_"))
     expect(routingEvents).toHaveLength(1)
     expect(routingEvents[0]).toMatchObject({
       actorKind: "operator",
       entityType: "approval_routing",
       entityId: "owner.app:crm/send_mail",
-      action: "approval.routing.set",
+      action: "approval.routing_set",
     })
     expect((routingEvents[0]!.payload as Record<string, unknown>).previous).toBeUndefined()
     expect((routingEvents[0]!.payload as Record<string, unknown>).next).toEqual({
@@ -189,7 +189,7 @@ describe("POST /approvals/routing/<target>", () => {
     expect(res.status).toBe(200)
     expect((await storedRouting()).owner).toEqual({})
     const chain = await readAuditChain()
-    expect(chain.some(e => e.action === "approval.routing.unset")).toBe(true)
+    expect(chain.some(e => e.action === "approval.routing_unset")).toBe(true)
   })
 })
 
