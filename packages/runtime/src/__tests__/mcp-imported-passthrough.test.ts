@@ -559,7 +559,7 @@ describe("/mcp/imported/<id> - caller attribution", () => {
         const approvals = engine.list()
         expect(approvals).toHaveLength(1)
         expect(approvals[0]).toMatchObject({
-          kind: "imported-tool:fake-mcp/ping",
+          kind: "imported-tool:fake:mcp/ping",
           requestedBy: { sessionId: "sess_x" },
         })
         expect(upstream).not.toHaveBeenCalled()
