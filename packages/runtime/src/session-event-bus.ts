@@ -141,7 +141,7 @@ export interface SessionAwaitingQuestion {
    * prompt that is not a permission, or the heuristic guess from the
    * transcript tail). Absent = unclassified: a descriptor persisted before
    * this field existed, or an operator override (`session_flag_status`).
-   * Nothing reads it yet; clients must treat absent as "unknown". */
+   * Context reconciliation uses this kind to retire obsolete context waits. */
   kind?: "permission" | "context" | "harness"
   /**
    * Pending-permission id of the harness question behind this wait, when it
