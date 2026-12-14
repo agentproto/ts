@@ -1,5 +1,13 @@
 # @agentproto/adapter-opencode
 
+## 1.12.6
+
+### Patch Changes
+
+- Updated dependencies [47e0e0f]
+- Updated dependencies [f14cc9f]
+  - @agentproto/model-catalog@0.19.0
+
 ## 1.12.5
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @agentproto/mastra
 
+## 0.3.9
+
+### Patch Changes
+
+- @agentproto/corpus@1.0.8
+
 ## 0.3.8
 
 ### Patch Changes

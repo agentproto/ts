@@ -1,5 +1,16 @@
 # @agentproto/metric-source
 
+## 0.2.5
+
+### Patch Changes
+
+- Updated dependencies [878e09b]
+- Updated dependencies [a11aa6f]
+- Updated dependencies [c2bcc0c]
+- Updated dependencies [3decd41]
+  - @agentproto/driver@0.4.9
+  - @agentproto/routine@1.0.5
+
 ## 0.2.4
 
 ### Patch Changes

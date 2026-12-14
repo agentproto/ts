@@ -1,5 +1,14 @@
 # @agentproto/adapter-mastracode-inprocess
 
+## 0.6.15
+
+### Patch Changes
+
+- 5291832: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- Updated dependencies [47e0e0f]
+- Updated dependencies [f14cc9f]
+  - @agentproto/model-catalog@0.19.0
+
 ## 0.6.14
 
 ### Patch Changes

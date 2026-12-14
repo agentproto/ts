@@ -1,5 +1,15 @@
 # @agentproto/batch
 
+## 0.3.0
+
+### Minor Changes
+
+- 2389830: Add native text batch drivers for OpenAI, Gemini, and Mistral with job polling, cancellation, and per-item results. Support OpenAI output-file retention, Gemini and Mistral inline or file input, and configurable Mistral job timeouts.
+
+  Document which routes the inference endpoint serves through its local queue and where to find the native drivers.
+
+- f14cc9f: Expose batch capabilities, versioned references, normalized status, and per-item structured output errors. Add native batch metadata and usage pricing to the model catalog. Store inference endpoint batch records in the shared batch registry with fallback reads for existing records.
+
 ## 0.2.5
 
 ### Patch Changes

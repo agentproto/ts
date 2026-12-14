@@ -1,5 +1,12 @@
 # @agentproto/driver-cli
 
+## 0.3.9
+
+### Patch Changes
+
+- Updated dependencies [878e09b]
+  - @agentproto/driver@0.4.9
+
 ## 0.3.8
 
 ### Patch Changes

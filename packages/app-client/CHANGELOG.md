@@ -1,5 +1,11 @@
 # @agentproto/app-client
 
+## 0.7.3
+
+### Patch Changes
+
+- 49be9ee: Internal reorganisation: the app modules of the runtime source move into an `apps/` folder and the deep imports that pointed at them are updated. No behaviour or public export change.
+
 ## 0.7.2
 
 ### Patch Changes

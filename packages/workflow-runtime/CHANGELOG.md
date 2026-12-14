@@ -1,5 +1,17 @@
 # @agentproto/workflow-runtime
 
+## 0.23.1
+
+### Patch Changes
+
+- Updated dependencies [878e09b]
+- Updated dependencies [a11aa6f]
+- Updated dependencies [954ec48]
+- Updated dependencies [9ee5ef9]
+  - @agentproto/driver@0.4.9
+  - @agentproto/workflow@0.8.4
+  - @agentproto/corpus@1.0.8
+
 ## 0.23.0
 
 ### Minor Changes

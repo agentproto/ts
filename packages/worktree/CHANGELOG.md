@@ -1,5 +1,22 @@
 # @agentproto/worktree
 
+## 0.27.0
+
+### Minor Changes
+
+- e3f1d04: Allow host-configured worktrees to start a session once sources are ready while dependencies and TypeScript outputs prepare in the background. Expose preparation status in session views and add `agentproto worktree wait` for dependent commands.
+
+### Patch Changes
+
+- 40456cc: Serialize guarded package installations across daemons, record queue and execution times, and make command admission refusals terminal for worktree setup. Emit a single slow-provisioning event after five minutes, including scheduler wait.
+- a11aa6f: Internal reorganisation: the orchestration and automation modules of the runtime source move into `orchestration/` and `automation/` folders, the deep imports that pointed at them are updated, and the package docs that cite those paths follow. No behaviour or public export change.
+- c2bcc0c: Move the runtime session cluster into `sessions/`, `spawn/` and `lifecycle/` folders; imports updated, no behaviour change.
+- 954ec48: Group the runtime's tool framework into `tools/` and its authorization model into `permissions/`. Pure move: no behaviour change, no shim at the old paths; the internal import paths in the CLI, the Claude Code adapter and two reference docs follow the new locations.
+- 97e295f: Sessions that start from prepared sources are reclaimed on exit again, once their background preparation has stopped. An opted-in `sourcesFirst` that cannot apply (dependency or clone settings, committed setup hooks) now says so in the setup output. The agent tool doc mentions `worktreePreparation` and `agentproto worktree wait`.
+- Updated dependencies [878e09b]
+  - @agentproto/driver@0.4.9
+  - @agentproto/workflow-runtime@0.23.1
+
 ## 0.26.0
 
 ### Minor Changes

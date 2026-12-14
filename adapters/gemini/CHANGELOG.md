@@ -1,5 +1,11 @@
 # @agentproto/adapter-gemini
 
+## 0.3.15
+
+### Patch Changes
+
+- 5291832: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+
 ## 0.3.14
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # @agentproto/model-intel
 
+## 0.4.6
+
+### Patch Changes
+
+- Updated dependencies [47e0e0f]
+  - @agentproto/quota@0.6.0
+
 ## 0.4.5
 
 ### Patch Changes
