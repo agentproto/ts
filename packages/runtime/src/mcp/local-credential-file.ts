@@ -14,11 +14,18 @@ export async function resolveLocalCredentialFile(
   entry: ImportedMcpEntry
 ): Promise<string | undefined> {
   const name = ref.slice(LOCAL_CREDENTIAL_PREFIX.length)
-  const target = URL.parse(entry.snapshot.url ?? "")
-  if (!target || entry.resolve !== "snapshot" || entry.subsession !== "aip-59" ||
-    entry.snapshot.type !== "http" || !["http:", "https:"].includes(target.protocol) ||
-    !["127.0.0.1", "[::1]"].includes(target.hostname) || target.username || target.password ||
-    key.toLowerCase() !== "authorization" || name !== entry.alias || !/^[a-z0-9][a-z0-9_-]{0,80}$/.test(name)) {
+  if (!entry.snapshot.url || entry.resolve === "live" || entry.subsession !== "aip-59" ||
+    entry.snapshot.type !== "http" || key.toLowerCase() !== "authorization" ||
+    name !== entry.alias || !/^[a-z0-9][a-z0-9_-]{0,80}$/.test(name)) return undefined
+
+  let target: URL
+  try {
+    target = new URL(entry.snapshot.url)
+  } catch {
+    return undefined
+  }
+  if (!["http:", "https:"].includes(target.protocol) ||
+    !["127.0.0.1", "[::1]"].includes(target.hostname) || target.username || target.password) {
     return undefined
   }
   const uid = process.geteuid?.()

@@ -285,7 +285,7 @@ export async function resolveImportConnection(
         if (value !== undefined) env[key] = value
         else {
           const fallback = (base.env ?? {})[key]
-          if (fallback !== undefined && fallback !== SECRET_REF_MARKER) env[key] = fallback
+          if (!ref.startsWith(LOCAL_CREDENTIAL_PREFIX) && fallback !== undefined && fallback !== SECRET_REF_MARKER) env[key] = fallback
           else {
             delete env[key]
             unresolved.push(`env.${key}`)

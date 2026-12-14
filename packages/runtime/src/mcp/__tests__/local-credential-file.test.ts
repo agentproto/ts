@@ -38,6 +38,25 @@ describe.skipIf(process.geteuid === undefined)("operator-provisioned loopback im
     expect(JSON.stringify(fixture)).not.toContain(authorization)
   })
 
+  it("supports IPv6 loopback and legacy imports with implicit snapshot resolution", async () => {
+    const ipv6Url = "http://[::1]:8123/mcp"
+    await writeFile(path, JSON.stringify({ url: ipv6Url, value: authorization }))
+    const { config } = await resolveImportConnection({
+      ...fixture, resolve: undefined, snapshot: { ...fixture.snapshot, url: ipv6Url },
+    })
+    expect(config.headers).toEqual({ Authorization: authorization })
+  })
+
+  it("rejects host-file references in environment variables without a snapshot fallback", async () => {
+    const { config, stale } = await resolveImportConnection({
+      ...fixture,
+      snapshot: { ...fixture.snapshot, env: { TOKEN: "fake-snapshot-fallback" } },
+      secretRefs: { env: { TOKEN: "host-file:test" } },
+    })
+    expect(config.env?.TOKEN).toBeUndefined()
+    expect(stale?.reason).toContain("secret-unresolved: env.TOKEN")
+  })
+
   it("refuses a different URL, live resolution, and a different alias", async () => {
     for (const entry of [
       { ...fixture, snapshot: { ...fixture.snapshot, url: "http://127.0.0.1:8124/mcp" } },
