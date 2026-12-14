@@ -285,7 +285,7 @@ describe("createImportedCallGuard on McpProxyRegistry", () => {
     install({}, 30)
     const out = await proxy.callTool("agentpush", "send_message", { text: "hello" })
     expect(out.ok).toBe(false)
-    expect(out.ok === false && out.error).toMatch(/timed out/i)
+    expect(out.ok === false && out.error).toMatch(/timed out|expired/i)
     expect(upstream).not.toHaveBeenCalled()
   })
 
@@ -457,6 +457,15 @@ describe("createImportedCallGuard on McpProxyRegistry", () => {
       const call = proxy.callTool("agentpush", "send_message", { text: "hello" })
       const pending = await waitForPendingApproval()
       expect(registry.listPendingPermissions()).toHaveLength(0)
+      await engine.decideByChannel(pending.id, "approve", WEB_CLICK_CHANNEL, EVIDENCE)
+      await expect(call).resolves.toMatchObject({ ok: true })
+      expect(upstream).toHaveBeenCalledTimes(1)
+    })
+
+    it("an auto line does not skip the ask verdict: the call still opens an engine approval", async () => {
+      install({ actionGate: gateFor("enforce", "effect"), toolModes: { "agentpush/send_message": { mode: "auto" } } })
+      const call = proxy.callTool("agentpush", "send_message", { text: "hello" })
+      const pending = await waitForPendingApproval()
       await engine.decideByChannel(pending.id, "approve", WEB_CLICK_CHANNEL, EVIDENCE)
       await expect(call).resolves.toMatchObject({ ok: true })
       expect(upstream).toHaveBeenCalledTimes(1)

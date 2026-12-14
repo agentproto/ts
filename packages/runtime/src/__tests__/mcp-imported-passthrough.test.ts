@@ -8,7 +8,7 @@
  * session already on the daemon's own `/mcp`.
  */
 
-import { describe, it, expect, vi } from "vitest"
+import { afterEach, describe, it, expect, vi } from "vitest"
 import { createServer } from "node:http"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -21,6 +21,9 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import { createImportedCallGuard } from "../permissions/imported-call-gate.js"
+import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
+import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { McpProxyRegistry } from "../mcp/proxy.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
@@ -488,13 +491,25 @@ describe("/mcp/imported/<id> - caller attribution", () => {
       )
     }
 
+    const engines: ApprovalsEngine[] = []
+    afterEach(() => {
+      for (const e of engines.splice(0)) e.dispose()
+    })
+
     function guardProxy(workspace: string): {
       proxy: McpProxyRegistry
       upstream: ReturnType<typeof vi.fn>
-      permission: ReturnType<typeof vi.fn>
+      engine: ApprovalsEngine
     } {
       const upstream = vi.fn(async () => ({ content: [{ type: "text", text: "pong" }] }))
-      const permission = vi.fn(async () => ({ decision: "deny", optionId: "reject_once" }))
+      // A real engine: a held call opens an engine approval that nobody
+      // decides, so the call expires and is refused.
+      const engine = createApprovalsEngine({
+        homeDir: join(workspace, "approvals"),
+        sessionEvents: createSessionEventBus(),
+        channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL],
+      })
+      engines.push(engine)
       const proxy = new McpProxyRegistry()
       vi.spyOn(proxy as never, "listAliases" as never).mockResolvedValue([
         {
@@ -520,20 +535,20 @@ describe("/mcp/imported/<id> - caller attribution", () => {
         createImportedCallGuard({
           registry: {
             get: (id: string) => (id === "sess_x" ? { id, cwd: workspace } : undefined),
-            requestToolPermission: permission,
           } as never,
+          approvals: engine,
           workspace,
           timeoutMs: 500,
         }),
       )
-      return { proxy, upstream, permission }
+      return { proxy, upstream, engine }
     }
 
     it("attributes a held call to the caller session named by the query", async () => {
       const workspace = mkdtempSync(join(tmpdir(), "imported-attribution-"))
       try {
         writeHooks(workspace)
-        const { proxy, upstream, permission } = guardProxy(workspace)
+        const { proxy, upstream, engine } = guardProxy(workspace)
         await withServer(proxy, async port => {
           const result = await callPing(
             port,
@@ -541,10 +556,11 @@ describe("/mcp/imported/<id> - caller attribution", () => {
           )
           expect(result.isError).toBe(true)
         })
-        expect(permission).toHaveBeenCalledTimes(1)
-        expect(permission.mock.calls[0]?.[0]).toMatchObject({
-          sessionId: "sess_x",
-          toolName: "ping",
+        const approvals = engine.list()
+        expect(approvals).toHaveLength(1)
+        expect(approvals[0]).toMatchObject({
+          kind: "imported-tool:fake-mcp/ping",
+          requestedBy: { sessionId: "sess_x" },
         })
         expect(upstream).not.toHaveBeenCalled()
       } finally {
@@ -556,13 +572,14 @@ describe("/mcp/imported/<id> - caller attribution", () => {
       const workspace = mkdtempSync(join(tmpdir(), "imported-attribution-"))
       try {
         writeHooks(workspace)
-        const { proxy, upstream, permission } = guardProxy(workspace)
+        const { proxy, upstream, engine } = guardProxy(workspace)
         await withServer(proxy, async port => {
           const result = await callPing(port, `http://127.0.0.1:${port}/mcp/imported/fake:mcp`)
           expect(result.isError).toBe(true)
         })
-        expect(permission).toHaveBeenCalledTimes(1)
-        expect(permission.mock.calls[0]?.[0]?.sessionId).toBeUndefined()
+        const approvals = engine.list()
+        expect(approvals).toHaveLength(1)
+        expect(approvals[0]?.requestedBy).toEqual({ operator: true })
         expect(upstream).not.toHaveBeenCalled()
       } finally {
         rmSync(workspace, { recursive: true, force: true })
@@ -573,7 +590,7 @@ describe("/mcp/imported/<id> - caller attribution", () => {
       const workspace = mkdtempSync(join(tmpdir(), "imported-attribution-"))
       try {
         writeHooks(workspace)
-        const { proxy, upstream, permission } = guardProxy(workspace)
+        const { proxy, upstream, engine } = guardProxy(workspace)
         await withServer(proxy, async port => {
           const result = await callPing(
             port,
@@ -582,7 +599,7 @@ describe("/mcp/imported/<id> - caller attribution", () => {
           expect(result.isError).toBe(true)
           expect(JSON.stringify(result.content)).toContain("not known")
         })
-        expect(permission).not.toHaveBeenCalled()
+        expect(engine.list()).toHaveLength(0)
         expect(upstream).not.toHaveBeenCalled()
       } finally {
         rmSync(workspace, { recursive: true, force: true })

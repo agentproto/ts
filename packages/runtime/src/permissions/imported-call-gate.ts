@@ -234,9 +234,11 @@ export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCa
       opts.actionGate?.bypassed?.({ site: "imported", tool: target, callerSessionId })
       return proceed
     }
-    if (resolved?.mode === "auto") {
+    const auto = resolved?.mode === "auto"
+    if (auto && action?.verdict !== "ask") {
       // The table's own answer: the call runs with nothing opened, whatever
-      // the hooks rules on it would otherwise ask.
+      // the hooks rules on it would otherwise ask. Only the action gate's
+      // `ask` verdict still reaches the engine under `auto`.
       return proceed
     }
 
@@ -258,7 +260,7 @@ export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCa
       why = `is pinned to "approve" on ${target}`
     } else {
       const rules = loadHooksConfig(caller?.cwd ?? opts.workspace)
-      const matched = [toolName, `imported:${alias}/${toolName}`]
+      const matched = (auto ? [] : [toolName, `imported:${alias}/${toolName}`])
         .map(name => decideRule(rules, { tool: name }, "allow"))
         .filter(d => d.decision !== "allow")
       if (matched.length > 0) {
