@@ -21,7 +21,8 @@ import { jsonTolerant } from "../json-tolerant.js"
 import { ApprovalError } from "./types.js"
 import { approvalCardResourceUri } from "./card.js"
 import type { ApprovalsEngine } from "./engine.js"
-import type { ApprovalRecord, ApprovalRequester } from "./types.js"
+import { registerDelegatedDecideTool } from "./delegate-tool.js"
+import type { ApprovalRecord, ApprovalRequester, DelegateCaller } from "./types.js"
 
 export interface RegisterApprovalToolsOptions {
   /** Absent → the tools register but answer a structured "approvals engine
@@ -37,6 +38,9 @@ export interface RegisterApprovalToolsOptions {
    *  its title and preview are generated from the tool's files there, never
    *  taken from the caller. Absent ⇒ that kind is refused. */
   workspace?: string
+  /** Present only on a surface whose profile asks for `approval_decide_delegated`:
+   *  resolves a session's recorded identity (operator ref, model). */
+  delegate?: (sessionId: string) => DelegateCaller | undefined
 }
 
 type McpTextResult = { content: Array<{ type: "text"; text: string }> }
@@ -231,4 +235,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       }
     },
   )
+  if (opts.delegate) {
+    registerDelegatedDecideTool(server, { ...(engine ? { engine } : {}), ...(callerSessionId ? { callerSessionId } : {}), callerOf: opts.delegate })
+  }
 }

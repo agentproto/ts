@@ -41,6 +41,9 @@ import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { recordAuditEvent, signArtifact } from "@agentproto/governance-engine"
 
 import type { SessionEventBus } from "../session-event-bus.js"
+import { canonicalOperatorRef } from "../session-operator.js"
+import { delegateSigner } from "./delegation.js"
+import { targetOfKind } from "../permissions/target-id.js"
 import { canonicalPayloadFor, payloadSha256, sha256Hex } from "./canonical.js"
 import { resolveApprovalsGovernanceConfig } from "./governance.js"
 import {
@@ -71,7 +74,10 @@ import {
   DEFAULT_APPROVAL_TTL_MS,
   ApprovalError,
   ApprovalNotPendingError,
+  ApprovalDelegateError,
+  DELEGATE_CHANNEL,
   CardTicketError,
+  type DelegateCaller,
   type AdapterStateEntry,
   type ApprovalChannel,
   type ApprovalDecision,
@@ -152,6 +158,16 @@ export interface ApprovalsEngineOptions {
    *  registry, never from a caller. Absent ⇒ no request can be
    *  `consumableByAgent`. */
   agentIdOfSession?: (sessionId: string) => string | undefined
+  /** Who is delegated what: resolves the delegation that lets `operator`
+   *  decide a request about `target`, or `undefined`. Absent ⇒ nobody is
+   *  delegated and every `decideByDelegate` is refused `not_delegated`. The
+   *  host wires it to the AIP-38 grant evaluation (`delegation.ts`). */
+  resolveDelegation?: (operator: string, target: string) => DelegationGrant | undefined | Promise<DelegationGrant | undefined>
+}
+
+/** A delegation that covers one request: `id` names it in the audit trail. */
+export interface DelegationGrant {
+  id: string
 }
 
 export interface ApprovalCancelOptions {
@@ -249,6 +265,24 @@ export interface ApprovalsEngine {
     evidence: ApprovalDecideEvidence,
     proof?: { ticket: string },
   ): Promise<ApprovalRecord>
+  /** `approver` is a constraint on the TYPE of principal that may decide a
+   *  request: `human` admits `user://` identities only (the authenticated human
+   *  channels of `decideByChannel`), `agent` admits `operator://` only (this
+   *  verb), `any` both. That is why the two entries are separate and why a human
+   *  channel is never refused on a request marked `agent`.
+   *
+   *  The delegated decide entry: an agent decides a request under its own
+   *  identity (AIP-7: only what is declared approvable by an agent, by a
+   *  delegation the operator declared). Accepted only when the request is
+   *  `pending`, its `approver` is `agent` or `any` (absent = `human`), and
+   *  `resolveDelegation` finds a delegation for `caller.operator` over the
+   *  request's target (`target`, else `targetOfKind(kind)`). Refusals throw `ApprovalDelegateError` with a stable
+   *  code: `not_pending`, `human_only`, `not_delegated`. The check and the
+   *  transition are one synchronous step, so with `approver: "any"` the first
+   *  decision (an agent's or a human's) wins and the other is refused. An
+   *  approve is signed `agent:<operator>` (`agent_confirm`); both outcomes
+   *  are audited with `actorKind: "agent"`. */
+  decideByDelegate(id: string, caller: DelegateCaller, verdict: ApprovalDecision, reason?: string): Promise<ApprovalRecord>
   /** Mint the one-time ticket the card surface's proof rests on (only the
    *  hash is ever persisted). Refuses anything not pending. */
   mintCardTicket(id: string): { ticket: string; expiresAt: string }
@@ -599,6 +633,101 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     return before!.ticketHash
   }
 
+  const decideByDelegate = async (
+    id: string,
+    caller: DelegateCaller,
+    verdict: ApprovalDecision,
+    reason?: string,
+  ): Promise<ApprovalRecord> => {
+    const first = liveGet(id)
+    if (!first) throw new ApprovalError("approval_not_found", `no approval ${id}`)
+    const operator = caller.operator === undefined ? undefined : canonicalOperatorRef(caller.operator)
+    const target = first.target ?? targetOfKind(first.kind)
+    const grant =
+      operator === undefined || target === undefined || opts.resolveDelegation === undefined
+        ? undefined
+        : await opts.resolveDelegation(operator, target)
+    // From here to the write: no await, so two deciders can never both pass.
+    const existing = liveGet(id)
+    if (!existing) throw new ApprovalError("approval_not_found", `no approval ${id}`)
+    if (existing.status !== "pending") {
+      throw new ApprovalDelegateError("not_pending", `approval ${id} is "${existing.status}", not pending`)
+    }
+    if (existing.approver !== "agent" && existing.approver !== "any") {
+      throw new ApprovalDelegateError("human_only", `approval ${id} is for a human to decide`)
+    }
+    if (operator === undefined || grant === undefined) {
+      throw new ApprovalDelegateError("not_delegated", `this caller holds no delegation to decide approval ${id}`)
+    }
+    const cleanReason = reason?.trim().slice(0, APPROVAL_CANCEL_REASON_MAX) || undefined
+    const record: ApprovalRecord = {
+      ...existing,
+      status: verdict === "approve" ? "approved" : "denied",
+      decision: {
+        decision: verdict === "approve" ? "approved" : "denied",
+        channel: DELEGATE_CHANNEL,
+        decidedAt: new Date().toISOString(),
+        by: `delegated:${operator}`,
+        ...(cleanReason ? { reason: cleanReason } : {}),
+      },
+    }
+    approvals.set(id, record)
+    writeApprovalRecord(homeDir, record)
+    return finishDelegateDecide(record, operator, grant, caller, cleanReason)
+  }
+
+  /** After the synchronous transition: sign (approve) or audit (deny) as the agent, then announce. */
+  const finishDelegateDecide = async (
+    record: ApprovalRecord,
+    operator: string,
+    grant: DelegationGrant,
+    caller: DelegateCaller,
+    reason: string | undefined,
+  ): Promise<ApprovalRecord> => {
+    const config = resolveApprovalsGovernanceConfig(homeDir)
+    const signer = delegateSigner(operator)
+    let final = record
+    if (record.decision?.decision === "approved") {
+      const result = await signArtifact(config, {
+        artifactPath: payloadRelativePath(record.id),
+        signer,
+        signerKind: "agent",
+        method: "agent_confirm",
+        evidence: {
+          kind: "agent_confirm",
+          modelId: caller.modelId ?? "unknown",
+          promptContextHash: record.payloadHash,
+          ...(reason ? { reasoningSummary: reason } : {}),
+          authorizedByPolicy: `defaults.messaging.grants:${grant.id}`,
+        },
+        metadata: { agentproto: { operator, approverId: grant.id, ...(caller.sessionId ? { sessionId: caller.sessionId } : {}) } },
+      })
+      final = { ...record, decision: { ...record.decision, signaturePath: result.signaturePath } }
+    } else {
+      await recordAuditEvent(config, {
+        actorKind: "agent",
+        actorId: signer.slice("agent:".length),
+        entityType: "approval",
+        entityId: payloadRelativePath(record.id),
+        action: "approval.denied",
+        payload: {
+          approvalId: record.id,
+          channel: DELEGATE_CHANNEL,
+          signer,
+          operator,
+          approverId: grant.id,
+          ...(caller.sessionId ? { sessionId: caller.sessionId } : {}),
+          ...(reason ? { reason } : {}),
+        },
+      })
+    }
+    approvals.set(final.id, final)
+    writeApprovalRecord(homeDir, final)
+    emit("approval:decided", final)
+    notifyWaiters(final)
+    return final
+  }
+
   const mintCardTicket = (id: string): { ticket: string; expiresAt: string } => {
     const existing = liveGet(id)
     if (!existing) throw new ApprovalError("approval_not_found", `no approval ${id}`)
@@ -773,6 +902,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     appendReachReceipt: (id, entry) => appendReachReceipt(homeDir, id, entry),
     wait,
     decideByChannel,
+    decideByDelegate,
     mintCardTicket,
     consume,
     cancel,

@@ -418,6 +418,7 @@ import {
 } from "./reach/index.js"
 import { agentIdentityOf } from "./agent-identity.js"
 import { registerApprovalTools } from "./approvals/tools.js"
+import { configDelegationResolver, delegateCallerOfSession } from "./approvals/delegate-tool.js"
 import { buildApprovalCardsServer } from "./approvals/card-surface.js"
 import { wireSupervisorNotify } from "./orchestration/supervisor-notify.js"
 import { wireApprovalWake } from "./approvals/wake.js"
@@ -4324,6 +4325,7 @@ export async function createGateway(
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
     resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)),
     agentIdOfSession: id => agentIdentityOf(sessions.get(id)),
+    ...(persist ? { resolveDelegation: configDelegationResolver() } : {}),
     ...(typeof permissionTelegramCfg?.defaultTtlMs === "number" ? { defaultTtlMs: permissionTelegramCfg.defaultTtlMs } : {}),
   })
   // An approval a session requested and a human has not decided yet:
@@ -5216,15 +5218,13 @@ export async function createGateway(
         ? { checkpointRefPrefix: configDefaults.sandbox.checkpoint.refPrefix }
         : {}),
     })
-    // Approvals (E1a) — model-visible request/get/wait/consume are safe
-    // everywhere (they can request and consume, never decide) and register
-    // on every surface. `callerSessionId` mirrors `registerCommandTools`
-    // just above: a daemon-spawned session's self-ref connection carries
-    // one, so its requests are attributed to that session instead of
-    // falling back to the operator.
+    // Approvals: request/get/wait/consume register on every surface (they
+    // never decide); `approval_decide_delegated` only on `?profile=delegate`.
+    // `callerSessionId` attributes a spawned session's requests to it.
     registerApprovalTools(server, {
       engine: approvalsEngine,
       workspace,
+      ...(activeProfiles?.includes("delegate") ? { delegate: (id: string) => delegateCallerOfSession(id, sessions.get(id)) } : {}),
       ...(callerSessionId ? { callerSessionId } : {}),
     })
     // Follow-ups: an agent may open, read, close with evidence and re-date

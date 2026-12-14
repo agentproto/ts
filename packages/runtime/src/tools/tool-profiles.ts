@@ -27,6 +27,7 @@ export const TOOL_PROFILE_NAMES = [
   "antigravity",
   "apps",
   "admin",
+  "delegate",
   "full",
 ] as const
 
@@ -313,6 +314,19 @@ export const ADMIN_PROFILE_TOOLS: readonly string[] = [
   "worktree_gc_status",
 ]
 
+/**
+ * The opt-in surface of a session that decides approvals by delegation.
+ * `approval_decide_delegated` is registered ONLY when a request names this
+ * profile (`?profile=delegate`): no other profile, `full` included, exposes
+ * it, so it is deliberately in neither `CLASSIFIED_TOOL_NAMES` nor the
+ * generated daemon tool list.
+ */
+export const DELEGATE_PROFILE_TOOLS: readonly string[] = [
+  "approval_get",
+  "approval_wait",
+  "approval_decide_delegated",
+]
+
 /** Named profile members. `full` is handled separately (everything). */
 export const PROFILE_TOOLS: Record<Exclude<ToolProfileName, "full">, readonly string[]> = {
   core: CORE_PROFILE_TOOLS,
@@ -320,6 +334,7 @@ export const PROFILE_TOOLS: Record<Exclude<ToolProfileName, "full">, readonly st
   antigravity: ANTIGRAVITY_PROFILE_TOOLS,
   apps: [...APPS_PROFILE_TOOLS, APP_UI_TOOL_WILDCARD],
   admin: ADMIN_PROFILE_TOOLS,
+  delegate: DELEGATE_PROFILE_TOOLS,
 }
 
 /**
@@ -620,7 +635,7 @@ export function profilesExposingTool(name: string): ToolProfileName[] {
   const profiles: ToolProfileName[] = []
   if (name.startsWith(APP_UI_TOOL_PREFIX)) profiles.push("apps")
   const alwaysOn = ALWAYS_ON_TOOLS.includes(name)
-  for (const profile of ["core", "orchestrator", "antigravity", "apps", "admin"] as const) {
+  for (const profile of ["core", "orchestrator", "antigravity", "apps", "admin", "delegate"] as const) {
     if ((alwaysOn || PROFILE_TOOLS[profile].includes(name)) && !profiles.includes(profile)) {
       profiles.push(profile)
     }

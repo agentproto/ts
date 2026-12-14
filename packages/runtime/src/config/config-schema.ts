@@ -211,14 +211,14 @@ const mcpDefaultsConfigSchema: z.ZodType<McpDefaultsConfig> = z
  * `defaults.messaging.grants` - explicit AIP-38 grants the messaging ACL and
  * the drive gate honor. The accepted shape is a strict subset of an AIP-38
  * `Grant`: a string principal, at least one `session:message`,
- * `session:prompt` or `session:control` action (with an optional scope),
+ * `session:prompt`, `session:control` or `approval:decide` action (with an optional scope),
  * `ttl_seconds`, `granted_at` and `revoked`. Other actions, an object-form
  * principal and conditions are rejected here. This is the one list of
  * session-to-session grants: it keeps its `defaults.messaging` name.
  */
 const unsupportedSessionGrantMessage =
-  "only session:message, session:prompt and session:control grants with a string principal are honored here"
-const sessionGrantActions = ["session:message", "session:prompt", "session:control"] as const
+  "only session:message, session:prompt, session:control and approval:decide grants with a string principal are honored here"
+const sessionGrantActions = ["session:message", "session:prompt", "session:control", "approval:decide"] as const
 /** `defaults.permissionGrants`: session label -> Claude Code allow rules
  *  (`permission-grants.ts`). */
 const permissionGrantsSchema = z.record(
@@ -2727,7 +2727,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     writable: true,
     section: "defaults",
     label: "Explicit message grants",
-    help: "The one list of session-to-session AIP-38 grants. A matching session:message grant may admit a message pair the tree and the messaging switches refuse (relation \"granted\"); a matching session:prompt grant may admit agent_prompt, and a matching session:control grant may admit agent_interrupt / agent_kill / session_restart / session_continue_fresh, when the legacy owner gate refuses. Each accepted grant has a string principal, at least one { action: \"session:message\" | \"session:prompt\" | \"session:control\", scope? } and optional effect/ttl_seconds/granted_at/revoked. Scope forms that work match the TARGET: <sessionId>, label:<target operator label>, workspace:<target verified workspace slug>. A matching deny wins. Empty (the default) changes nothing. Takes effect on the next call.",
+    help: "The one list of session-to-session AIP-38 grants. A matching session:message grant may admit a message pair the tree and the messaging switches refuse (relation \"granted\"); a matching session:prompt grant may admit agent_prompt, and a matching session:control grant may admit agent_interrupt / agent_kill / session_restart / session_continue_fresh, when the legacy owner gate refuses. An approval:decide grant delegates approvals to an agent: principal operator://<operator ref of the agent session>, scope a target id or bounded prefix (app:crm/*), ttl_seconds and granted_at required (a grant without expiry or with a lone * scope is refused). Each accepted grant has a string principal, at least one { action: \"session:message\" | \"session:prompt\" | \"session:control\", scope? } and optional effect/ttl_seconds/granted_at/revoked. Scope forms that work match the TARGET: <sessionId>, label:<target operator label>, workspace:<target verified workspace slug>. A matching deny wins. Empty (the default) changes nothing. Takes effect on the next call.",
     default: [],
   },
   {
