@@ -4,9 +4,10 @@
  *
  * The settings live in the daemon configuration's `tools.modes` record, keyed
  * by target id (`app:<appId>/<toolId>` for one app tool, `action:<action>` for
- * every tool declared as performing that action). Reads and writes go straight
- * to `~/.agentproto/config.json` and are picked up on the next call, without
- * reloading or restarting anything.
+ * every tool declared as performing that action, `policy:<name>` for every
+ * tool whose approval class references that policy). Reads and writes go
+ * straight to `~/.agentproto/config.json` and are picked up on the next call,
+ * without reloading or restarting anything.
  *
  * Every write is operator-only: a session caller is refused (`operator_only`).
  * This is the one hard line of the `bypass` mode: only the daemon's owner may
@@ -100,8 +101,9 @@ export async function toolModesSet(
       ok: false,
       error: "invalid_target",
       message:
-        `tool_modes_set: "${input.target}" is not a target id. Expected "app:<appId>/<toolId>" for one app tool ` +
-        `or "action:<action>" for every tool declared as performing that action.`,
+        `tool_modes_set: "${input.target}" is not a target id. Expected "app:<appId>/<toolId>" for one app tool, ` +
+        `"action:<action>" for every tool declared as performing that action, or "policy:<name>" for every tool ` +
+        `whose approval class references that policy.`,
     }
   }
   // `human` normalizes to its `approve` alias on write; it is never stored.
@@ -167,7 +169,8 @@ export function registerToolModeTools(server: McpServer, deps: ToolModeToolsDeps
     "Read the per-target execution modes pinned over app tool calls " +
       "(`tools.modes` in `~/.agentproto/config.json`). Each key is a target id: " +
       "`app:<appId>/<toolId>` for one app tool, `action:<action>` for every tool " +
-      "declared as performing that action. Each value is that target's settings line: " +
+      "declared as performing that action, or `policy:<name>` for every tool whose " +
+      "approval class references that policy. Each value is that target's settings line: " +
       "its `mode`: `auto` (runs without a prompt; the action gate still decides), `approve` " +
       "(the approval engine decides; a stored `human` mode reads as this mode's deprecated " +
       "alias with approver `human`), or `bypass` (runs without a prompt and ignores " +
@@ -186,14 +189,16 @@ export function registerToolModeTools(server: McpServer, deps: ToolModeToolsDeps
   server.tool(
     "tool_modes_set",
     "Pin ONE target's execution mode over app tool calls: give `target` " +
-      "(`app:<appId>/<toolId>` or `action:<action>`) and exactly one of `mode` " +
+      "(`app:<appId>/<toolId>`, `action:<action>` or `policy:<name>`) and exactly one of `mode` " +
       "(`auto` | `approve` | `bypass`) or `unset: true`. Written to the daemon " +
       "configuration's `tools.modes` record and picked up on the next tool call, " +
       "without a restart. `auto` runs the call without a prompt while the action " +
       "gate still decides; `approve` always asks through the approval engine " +
       "(`approver`: `human` by default, `agent` or `any`, read by a later step); " +
       "`bypass` runs the call without a prompt and ignores the action gate's ask " +
-      "verdict (a deny verdict is still applied). A stored `human` mode reads as " +
+      "verdict (a deny verdict is still applied). On a `policy:<name>` target the " +
+      "pinned mode wins over the approval policy's own answer: `approve` asks even " +
+      "when the policy allows, `bypass` runs even when the policy would ask. A stored `human` mode reads as " +
       "the deprecated alias of `approve`. Operator-only: a session caller is refused.",
     {
       target: z.string().describe("Target id, e.g. \"app:example-books/post-entry\" or \"action:example-books:create\"."),

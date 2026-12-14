@@ -14,6 +14,7 @@ import {
   isToolModeSetting,
   isToolModeTarget,
   resolveMode,
+  resolveToolExecutionMode,
   toolModeForApprovalClass,
   toolModesFromConfig,
 } from "../index.js"
@@ -49,6 +50,39 @@ describe("resolveMode", () => {
   it("a non-bypass pin applies to any principal", () => {
     expect(resolveMode({ "app:@test/app/entry": { mode: "approve" } }, "app:@test/app/entry", "sess_1")).toEqual({ mode: "approve", approver: "human", source: "user-tool" })
   })
+  it("a pin on the policy target answers with the user-policy source", () => {
+    expect(resolveMode({ "policy:example-books-publish": { mode: "approve" } }, "policy:example-books-publish")).toEqual({ mode: "approve", approver: "human", source: "user-policy" })
+    expect(resolveMode({ "policy:example-books-publish": { mode: "bypass" } }, "policy:example-books-publish", "owner")).toEqual({ mode: "bypass", source: "user-policy" })
+  })
+})
+
+describe("resolveToolExecutionMode", () => {
+  const input = { appId: "@test/app", toolId: "entry" }
+  it("a pin on the policy target applies when neither the tool nor the action is pinned", () => {
+    expect(resolveToolExecutionMode({ "policy:books-publish": { mode: "approve" } }, { ...input, policy: "books-publish" })).toEqual({ mode: "approve", approver: "human", source: "user-policy" })
+  })
+  it("a pin on the tool target wins over one on the policy target", () => {
+    expect(
+      resolveToolExecutionMode(
+        { "app:@test/app/entry": { mode: "bypass" }, "policy:books-publish": { mode: "approve" } },
+        { ...input, principal: "owner", policy: "books-publish" },
+      ),
+    ).toEqual({ mode: "bypass", source: "user-tool" })
+  })
+  it("a pin on the action target wins over one on the policy target", () => {
+    expect(
+      resolveToolExecutionMode(
+        { "action:books:create": { mode: "auto" }, "policy:books-publish": { mode: "approve" } },
+        { ...input, action: "books:create", policy: "books-publish" },
+      ),
+    ).toEqual({ mode: "auto", source: "user-action" })
+  })
+  it("with no line of its own, the policy pin never applies to a tool of another policy", () => {
+    expect(resolveToolExecutionMode({ "policy:other": { mode: "approve" } }, { ...input, policy: "books-publish" })).toBeUndefined()
+  })
+  it("the tool's own declared default still applies last", () => {
+    expect(resolveToolExecutionMode(undefined, { ...input, appDefault: "auto" })).toEqual({ mode: "auto", source: "app-default" })
+  })
 })
 
 describe("toolModeForApprovalClass", () => {
@@ -73,6 +107,7 @@ describe("isToolModeTarget", () => {
     expect(isToolModeTarget(appToolModeTarget("@test/app", "entry"))).toBe(true)
     expect(isToolModeTarget("app:@scope/nested/entry")).toBe(true)
     expect(isToolModeTarget("action:books:create")).toBe(true)
+    expect(isToolModeTarget("policy:books-publish")).toBe(true)
   })
   it("refuses anything else", () => {
     expect(isToolModeTarget("app:entry")).toBe(false)

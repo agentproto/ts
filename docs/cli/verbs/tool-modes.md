@@ -25,7 +25,12 @@ restart. Stored as the `tools.modes` record of `~/.agentproto/config.json`.
 
 A target with no pin falls back to the tool's own declared approval class
 (the `approval` field of its `TOOL.md`). A user pin overrides that class on
-every tool, `auto`, `always` and `on-mutate` alike.
+every tool, `auto`, `always` and `on-mutate` alike. A pin on a
+`policy:<name>` target wins over the approval policy's own answer too: an
+`approve` pin asks even when the policy allows, a `bypass` pin runs even when
+the policy would ask (an explicit `deny` verdict from the action gate still
+applies). With no pin, a `policy:<name>` tool consults the daemon's policy,
+which today answers `approve` — the call asks through the approval engine.
 
 ## Targets
 
@@ -37,15 +42,16 @@ approval engine:
 |--------|------------|
 | `app:<appId>/<toolId>` | One app-bundled tool. |
 | `action:<action>` | Every tool whose `TOOL.md` declares it performs that action. |
+| `policy:<name>` | Every tool whose `approval` field references that policy. |
 | `agentproto/<name>` | A native daemon tool. |
 | `<alias>/<tool>` | An imported MCP tool. |
 | `harness:<harness>/<tool>` | A harness tool call. Known to the grammar, not yet a mode target. |
 | `workflow:<workflowId>/<stepId>` | A workflow step. Known to the grammar, not yet a mode target. |
 
 Every space matches a trailing `*` as a prefix (`app:crm/*`); an exact id wins
-over a prefix. `tool-modes` accepts only the `app:` and `action:` targets
-today: no call site produces the other spaces yet, so a pin on one is refused
-rather than stored and never read.
+over a prefix. `tool-modes` accepts the `app:`, `action:` and `policy:`
+targets today: no call site produces the other spaces yet, so a pin on one is
+refused rather than stored and never read.
 
 A `TOOL.md` declares the action it performs under a namespaced metadata key:
 

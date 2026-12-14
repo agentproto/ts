@@ -5,11 +5,22 @@ import { requestHumanApproval } from "../approvals/human-approval.js"
 import { principalOfOrigin } from "../approvals/origin.js"
 import { installedActionGate, type ActionGate } from "../permissions/action-gate.js"
 import { payloadSha256 } from "../approvals/canonical.js"
-import { appTarget } from "../permissions/target-id.js"
+import { appTarget, policyTarget } from "../permissions/target-id.js"
 import { appToolModeTarget, authorizeToolMode, declaredToolAction, toolModeForApprovalClass, type ToolModeResolver } from "../tool-mode/index.js"
 
 export type ToolPolicyDecision = "allow" | "deny" | "approve"
 export type ToolApprovalPolicy = (policy: string, tool: ToolHandle, args: Record<string, unknown>, appId: string) => Promise<ToolPolicyDecision> | ToolPolicyDecision
+
+/**
+ * The daemon's default policy: it ships no policy engine yet, so every
+ * `policy:<name>` reference answers `approve` — the call routes through the
+ * approval engine, where a human decides. A `tools.modes` line on the tool,
+ * its action or the policy itself (`policy:<name>` target) overrides this
+ * answer: `approve` asks through the approval engine anyway, `bypass` runs
+ * without a verdict (an explicit deny verdict from the action gate still
+ * applies), `auto` runs without a prompt.
+ */
+export const defaultToolApprovalPolicy: ToolApprovalPolicy = () => "approve"
 type GateRecord = { id: string; status: ApprovalStatus }
 export interface AppToolApprovals {
   request(input: { kind: string; target?: string; title: string; appId: string; preview: unknown; payload: unknown; expiresAt: string }, requester: ApprovalRequester): GateRecord
@@ -73,6 +84,9 @@ export async function authorizeAppTool(
     appId,
     toolId: tool.id,
     action: declaredToolAction(tool.metadata),
+    // A `policy:<name>` tool resolves a pin on the policy's own target
+    // (`policy:<name>`) too, after the tool and action pins.
+    ...(tool.approval.startsWith("policy:") ? { policy: tool.approval.slice("policy:".length) } : {}),
     // The owner's bypass applies to the owner only: a session caller names
     // itself, an in-process caller is the owner. A harness, workflow or cron
     // call resolves to the root of its lineage, so a deep step can never

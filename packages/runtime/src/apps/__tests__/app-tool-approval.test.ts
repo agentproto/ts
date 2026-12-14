@@ -1,8 +1,19 @@
 import { describe, expect, it, vi } from "vitest"
 import type { ToolHandle } from "@agentproto/tool"
-import { authorizeAppTool, type AppToolApprovals } from "../tool-approval.js"
+import { authorizeAppTool, defaultToolApprovalPolicy, type AppToolApprovals, type ToolApprovalPolicy } from "../tool-approval.js"
+import { resolveToolExecutionMode, type ToolModeResolver, type ToolModeResolverInput } from "../../tool-mode/index.js"
+import type { ActionGate } from "../../permissions/action-gate.js"
 
 const tool = (approval: ToolHandle["approval"], mutates: string[] = []) => ({ id: "sample.tool", name: "Sample", version: "1.0.0", approval, mutates }) as unknown as ToolHandle
+
+/** A mode resolver backed by a settings record, the same shape `tools.modes` holds. */
+const modes = (record: Record<string, { mode: string }>): ToolModeResolver => (input: ToolModeResolverInput) => resolveToolExecutionMode(record as never, input)
+
+const idleGate = (bypassed: () => void = () => {}) =>
+  ({ mode: "observe", registry: { lookup: () => undefined }, decide: () => ({ verdict: "allow", mode: "observe", wouldDeny: false }), bypassed }) as unknown as ActionGate
+
+const allow = (): ToolApprovalPolicy => () => "allow"
+const ask = (): ToolApprovalPolicy => () => "approve"
 
 describe("bundled tool approval", () => {
   it("does not ask for approval for auto and non-mutating on-mutate", async () => {
@@ -41,5 +52,78 @@ describe("bundled tool approval", () => {
     await expect(authorizeAppTool(tool("policy:example"), "@test/app", args, { approvals, callerSessionId: "s1", policy: () => "approve" })).rejects.toThrow(/payload changed/)
     expect(JSON.stringify(request.mock.calls)).not.toContain("sensitive-value")
     expect(consume.mock.calls[0]?.[1]).toEqual({ sessionId: "s1" })
+  })
+
+  describe("a tools.modes line on the policy target wins over the policy's answer", () => {
+    const approaches = { request: vi.fn(() => ({ id: "a", status: "pending" })), wait: vi.fn(async () => ({ id: "a", status: "approved" })), consume: vi.fn() }
+    const approvals = () => approaches as unknown as AppToolApprovals
+
+    it("an approve line asks a human even when the policy allows", async () => {
+      const request = vi.fn(() => ({ id: "a", status: "pending" }))
+      const wait = vi.fn(async () => ({ id: "a", status: "approved" }))
+      const consume = vi.fn()
+      const app = { request, wait, consume } as unknown as AppToolApprovals
+      await expect(
+        authorizeAppTool(tool("policy:example"), "@test/app", {}, { approvals: app, policy: allow(), mode: modes({ "policy:example": { mode: "approve" } }) }),
+      ).resolves.toBeUndefined()
+      expect(request).toHaveBeenCalledOnce()
+      expect(consume).toHaveBeenCalledOnce()
+    })
+
+    it("a bypass line runs the call even when the policy would ask, and the bypass is journalled", async () => {
+      const bypassed = vi.fn()
+      const request = vi.fn()
+      await expect(
+        authorizeAppTool(tool("policy:example"), "@test/app", {}, {
+          approvals: approvals(),
+          policy: ask(),
+          actionGate: idleGate(bypassed),
+          mode: modes({ "policy:example": { mode: "bypass" } }),
+        }),
+      ).resolves.toBeUndefined()
+      expect(request).not.toHaveBeenCalled()
+      expect(bypassed).toHaveBeenCalledOnce()
+    })
+
+    it("without a line the policy's answer stays the default: allow runs the call", async () => {
+      await expect(
+        authorizeAppTool(tool("policy:example"), "@test/app", {}, { approvals: approvals(), policy: allow(), mode: modes({}) }),
+      ).resolves.toBeUndefined()
+      expect(approaches.request).not.toHaveBeenCalled()
+    })
+
+    it("without a line the policy's answer stays the default: approve asks", async () => {
+      const request = vi.fn(() => ({ id: "a", status: "pending" }))
+      const wait = vi.fn(async () => ({ id: "a", status: "approved" }))
+      const consume = vi.fn()
+      await expect(
+        authorizeAppTool(tool("policy:example"), "@test/app", {}, { approvals: { request, wait, consume } as unknown as AppToolApprovals, policy: ask(), mode: modes({}) }),
+      ).resolves.toBeUndefined()
+      expect(request).toHaveBeenCalledOnce()
+      expect(consume).toHaveBeenCalledOnce()
+    })
+
+    it("a bypass line still applies an explicit deny verdict from the action gate", async () => {
+      const gate = {
+        mode: "observe",
+        registry: { lookup: () => undefined },
+        decide: () => ({ verdict: "deny", reason: "denied by grant", mode: "observe", wouldDeny: false }),
+        bypassed: vi.fn(),
+      } as unknown as ActionGate
+      await expect(
+        authorizeAppTool(tool("policy:example"), "@test/app", {}, { approvals: approvals(), policy: ask(), actionGate: gate, mode: modes({ "policy:example": { mode: "bypass" } }) }),
+      ).rejects.toThrow(/denied by grant/)
+      expect(gate.bypassed).not.toHaveBeenCalled()
+    })
+
+    it("the daemon's default policy answers approve, so an unset policy: tool asks instead of erroring", async () => {
+      const request = vi.fn(() => ({ id: "a", status: "pending" }))
+      const wait = vi.fn(async () => ({ id: "a", status: "approved" }))
+      const consume = vi.fn()
+      await expect(
+        authorizeAppTool(tool("policy:example"), "@test/app", {}, { approvals: { request, wait, consume } as unknown as AppToolApprovals, policy: defaultToolApprovalPolicy, mode: modes({}) }),
+      ).resolves.toBeUndefined()
+      expect(request).toHaveBeenCalledOnce()
+    })
   })
 })

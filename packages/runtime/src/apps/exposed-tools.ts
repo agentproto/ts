@@ -19,6 +19,11 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { ReadResourceResult } from "@modelcontextprotocol/sdk/types.js"
 import type { AppRegistry } from "./registry.js"
 import { performExposedToolCall, type AppToolCallDeps } from "./tools.js"
+
+// Re-exported so the daemon's flat entry point can wire the approval policy
+// without a new import (the file is frozen at its line count).
+export { defaultToolApprovalPolicy } from "./tool-approval.js"
+
 import {
   exposedToolVisible,
   planExposedTools,

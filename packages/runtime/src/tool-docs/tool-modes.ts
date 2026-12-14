@@ -43,7 +43,7 @@ export const toolModesToolDoc = defineToolFamilyDoc({
       ],
       returns: "One `modes` entry per pinned target: the mode the target's calls run under.",
       pitfalls: [
-        "A target with no pin falls back to the tool's own declared approval class; it is absent from the answer.",
+        "A target with no pin falls back to the tool's own declared approval class (or, for a `policy:<name>` tool with a line on the policy target, that line); it is absent from the answer.",
       ],
     },
     tool_modes_set: {
@@ -60,6 +60,11 @@ export const toolModesToolDoc = defineToolFamilyDoc({
           outcome: "The next call asks through the approval engine, with `approver: \"agent\"` stored on the request.",
         },
         {
+          label: "Pin every tool of one policy",
+          args: { target: "policy:example-books-publish", mode: "approve" },
+          outcome: "Every tool whose approval class references that policy asks through the approval engine, even when the policy's own answer would let it run.",
+        },
+        {
           label: "Drop a pin",
           args: { target: "app:example-books/post-entry", unset: true },
           outcome: "The target falls back to its own declared approval class.",
@@ -70,6 +75,7 @@ export const toolModesToolDoc = defineToolFamilyDoc({
         "Operator-only: a session caller is refused. The bypass mode especially is a decision for the daemon's owner, never for a session.",
         "Give exactly one of `mode` or `unset: true`. Failures are error results with a code: `invalid_target`, `invalid_mode`, `operator_only`.",
         "`approver` (`human` by default, `agent` or `any`) only rides on `approve`; a stored `human` mode is read as its `approve` alias with approver `human`.",
+        "A pin on `policy:<name>` applies after the tool and action pins and before the tool's own declared approval class; it wins over the approval policy's answer.",
         "It is available on the root MCP endpoint only: a scoped child orchestrator does not have it.",
       ],
     },
