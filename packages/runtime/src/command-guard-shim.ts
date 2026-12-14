@@ -36,6 +36,12 @@
  *     shim marks its child env with {@link COMMAND_GUARD_ADMITTED_ENV}, and
  *     when that marker was stripped (turbo `envMode: "strict"` without a
  *     passThroughEnv entry) it still sees a slot holder among its ancestors.
+ *   - a broad command (workspace-wide build / test / check-types, see
+ *     `command-guard/classify.ts`) is refused at once in active mode, with no
+ *     wait: that work belongs on CI. The message names what stays allowed
+ *     (one package, one test file, a dependency-graph build).
+ *     {@link COMMAND_GUARD_ALLOW_ENV} still lets one through, journaled.
+ *     Observe mode journals it as `would-deny`.
  *   - every heavy decision is appended to `<home>/command-guard/journal.jsonl`
  *     (rotated): command, session, class, verdict, load, memory, slot, wait
  *     seconds, decision.
@@ -50,6 +56,9 @@
  *   - slots: `AGENTPROTO_COMMAND_GUARD_SLOTS` / `slots` / {@link COMMAND_GUARD_DEFAULT_SLOTS}
  *   - max wait, seconds: `AGENTPROTO_COMMAND_GUARD_MAX_WAIT` / `max-wait` /
  *     {@link COMMAND_GUARD_DEFAULT_MAX_WAIT_SEC} (0 = refuse at once)
+ *   - broad commands: `AGENTPROTO_COMMAND_GUARD_BROAD` / `broad` /
+ *     {@link COMMAND_GUARD_DEFAULT_BROAD} (`deny` refuses at once, `queue`
+ *     treats them like any other heavy command)
  *
  * Limits (by design): an absolute path, `corepack`, an alias, or a tool that a
  * package script resolves from `node_modules/.bin` is not seen by the shim;
@@ -98,6 +107,11 @@ export const COMMAND_GUARD_MEMORY_ENV = "AGENTPROTO_COMMAND_GUARD_MEMORY"
 export const COMMAND_GUARD_SLOTS_ENV = "AGENTPROTO_COMMAND_GUARD_SLOTS"
 /** Max seconds a heavy command waits before it is refused (env; file `max-wait`). */
 export const COMMAND_GUARD_MAX_WAIT_ENV = "AGENTPROTO_COMMAND_GUARD_MAX_WAIT"
+/** Policy for broad (workspace-wide) heavy commands: `deny` or `queue` (env; file `broad`). */
+export const COMMAND_GUARD_BROAD_ENV = "AGENTPROTO_COMMAND_GUARD_BROAD"
+export type CommandGuardBroadPolicy = "deny" | "queue"
+/** Workspace-wide builds and suites run on CI: refused at once by default. */
+export const COMMAND_GUARD_DEFAULT_BROAD: CommandGuardBroadPolicy = "deny"
 /** Poll interval in ms while waiting (tests, tuning). */
 export const COMMAND_GUARD_POLL_MS_ENV = "AGENTPROTO_COMMAND_GUARD_POLL_MS"
 /** Journal size (bytes) past which the shim rotates to `<file>.1`. */
@@ -165,6 +179,8 @@ const MEMORY_ENV = ${JSON.stringify(COMMAND_GUARD_MEMORY_ENV)}
 const SLOTS_ENV = ${JSON.stringify(COMMAND_GUARD_SLOTS_ENV)}
 const MAX_WAIT_ENV = ${JSON.stringify(COMMAND_GUARD_MAX_WAIT_ENV)}
 const POLL_MS_ENV = ${JSON.stringify(COMMAND_GUARD_POLL_MS_ENV)}
+const BROAD_ENV = ${JSON.stringify(COMMAND_GUARD_BROAD_ENV)}
+const DEFAULT_BROAD = ${JSON.stringify(COMMAND_GUARD_DEFAULT_BROAD)}
 const MAX_BYTES_ENV = ${JSON.stringify(COMMAND_GUARD_MAX_BYTES_ENV)}
 const DEFAULT_MAX_BYTES = ${COMMAND_GUARD_DEFAULT_MAX_BYTES}
 const LOAD_PER_CORE = ${COMMAND_GUARD_LOAD_PER_CORE}
@@ -336,6 +352,14 @@ function intSetting(envName, file, def, min) {
   return def
 }
 
+function broadPolicy() {
+  for (const raw of [process.env[BROAD_ENV], readSetting("broad")]) {
+    const v = String(raw == null ? "" : raw).trim().toLowerCase()
+    if (v === "deny" || v === "queue") return v
+  }
+  return DEFAULT_BROAD
+}
+
 function hostVerdict(now) {
   try {
     const st = JSON.parse(readFileSync(path.join(home, "host-guard", "state.json"), "utf8"))
@@ -495,6 +519,14 @@ async function admitAndRun() {
         }
       }
 
+      // Workspace-wide work belongs on CI: refused at once, no slot, no wait.
+      let broadDenied = false
+      if (decision === null && c.broad && !reason && broadPolicy() === "deny") {
+        reasonCode = "broad"
+        if (mode === "active") { decision = "deny"; broadDenied = true }
+        else decision = "would-deny"
+      }
+
       let lastNotice = -1
       let slept = false
       while (decision === null) {
@@ -568,7 +600,18 @@ async function admitAndRun() {
         decision: decision,
       }
       if (reason && decision === "bypass") rec.reason = String(reason).slice(0, 200)
+      if (c.broad) rec.broad = true
       journal(rec)
+      if (broadDenied) {
+        process.stderr.write(
+          "agentproto command guard: refusé : " + command + " construit ou teste tout le workspace. " +
+          "Ce travail tourne sur la CI : pousse ta branche et lis la CI. " +
+          "Restent permis : un paquet (--filter <paquet> build, test ou check-types), un fichier de test, " +
+          "et les dépendances d'un paquet (turbo run build --filter <paquet>^...). " +
+          "Exception justifiée : " + ALLOW_ENV + "=<raison>.\n"
+        )
+        deny(reasonCode)
+      }
       if (decision === "deny") {
         process.stderr.write(
           "agentproto command guard: refusé après " + Math.round(maxWaitMs / 1000) + " s d'attente : " + command + " (" + waitReason + "). " +

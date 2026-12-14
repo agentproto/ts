@@ -174,7 +174,7 @@ describe("active mode", () => {
   const ACTIVE = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" }
 
   it("refuses heavy commands under load, without running the real binary", () => {
-    for (const args of [["install"], ["i"], ["add", "left-pad"], ["build"], ["tsc"], ["check-types"], ["gate"], ["test"], ["run", "build"], ["-r", "test"]]) {
+    for (const args of [["install"], ["i"], ["add", "left-pad"], ["build"], ["tsc"], ["check-types"], ["gate"], ["test"], ["run", "build"]]) {
       const r = run("pnpm", args, { ...ACTIVE, ...BUSY })
       expect(r.status, args.join(" ")).toBe(1)
       expect(r.ran, args.join(" ")).toBe(false)
@@ -209,7 +209,6 @@ describe("active mode", () => {
     for (const args of [
       ["--filter", "@acme/x", "test"],
       ["--filter=@acme/x", "check-types"],
-      ["-F", "x...", "build"],
       ["test", "src/foo.test.ts"],
       ["test", "--", "src/foo.test.ts"],
       ["exec", "vitest", "run", "a.test.ts"],
@@ -221,6 +220,13 @@ describe("active mode", () => {
       expect(r.status, args.join(" ")).toBe(0)
       expect(r.ran, args.join(" ")).toBe(true)
     }
+  })
+
+  it("holds a dependency-graph filter: it builds a set of packages, not one", () => {
+    const r = run("pnpm", ["-F", "x...", "build"], { ...ACTIVE, ...BUSY })
+    expect(r.status).toBe(1)
+    expect(r.ran).toBe(false)
+    expect(r.stderr).toContain("machine saturée")
   })
 
   it("still refuses an install even when filtered", () => {
@@ -596,6 +602,82 @@ describe("heavy-gate coexistence", () => {
     expect(r.status).toBe(0)
     expect(readFileSync(calls, "utf8")).toContain("lint-staged")
     expect(readFileSync(loops, "utf8").trim().split("\n").length).toBeLessThanOrEqual(2)
+  })
+})
+
+describe("broad (workspace-wide) commands", () => {
+  const ACTIVE = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "30" }
+  let ws: string
+  let pkg: string
+
+  beforeEach(() => {
+    ws = join(root, "ws")
+    pkg = join(ws, "packages", "a")
+    mkdirSync(pkg, { recursive: true })
+    writeFileSync(join(ws, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n")
+    writeFileSync(join(ws, "turbo.json"), "{}")
+  })
+
+  it.each([
+    ["pnpm", ["build"]],
+    ["pnpm", ["test"]],
+    ["pnpm", ["check-types"]],
+    ["turbo", ["run", "build"]],
+    ["pnpm", ["-r", "build"]],
+  ])("active: %s %j at the root is refused at once, pointing at CI", (name, argv) => {
+    const t0 = Date.now()
+    // Calm host, every slot free: only the broad rule can refuse it.
+    const r = run(name, argv, { ...ACTIVE, ...CALM }, ws)
+    expect(r.status).toBe(1)
+    expect(r.ran).toBe(false)
+    expect(r.stderr).toContain("tout le workspace")
+    expect(r.stderr).toContain("CI")
+    expect(Date.now() - t0).toBeLessThan(10_000)
+    const last = journal().at(-1)!
+    expect(last).toMatchObject({ decision: "deny", reasonCode: "broad", broad: true, waitSec: 0 })
+  })
+
+  it.each([
+    ["pnpm", ["--filter", "@acme/a", "build"], "root"],
+    ["pnpm", ["test", "src/a.test.ts"], "root"],
+    ["pnpm", ["build"], "package"],
+    ["turbo", ["run", "build", "--filter=@acme/a^..."], "root"],
+  ] as const)("active: %s %j from the %s dir still runs", (name, argv, where) => {
+    const r = run(name, [...argv], { ...ACTIVE, ...CALM }, where === "root" ? ws : pkg)
+    expect(r.status).toBe(0)
+    expect(r.ran).toBe(true)
+  })
+
+  it("a dependency-graph turbo build takes one slot and is journaled, not broad", () => {
+    run("turbo", ["run", "build", "--filter=@acme/a^..."], { ...ACTIVE, ...CALM }, ws)
+    const last = journal().at(-1)!
+    expect(last).toMatchObject({ class: "turbo", decision: "allow" })
+    expect(last.broad).toBeUndefined()
+  })
+
+  it("AGENTPROTO_COMMAND_GUARD_ALLOW lets one through, journaled with the reason", () => {
+    const r = run("pnpm", ["build"], { ...ACTIVE, ...CALM, AGENTPROTO_COMMAND_GUARD_ALLOW: "release dry run" }, ws)
+    expect(r.status).toBe(0)
+    expect(r.ran).toBe(true)
+  })
+
+  it("policy queue (env or file) treats broad like any heavy command", () => {
+    expect(run("pnpm", ["build"], { ...ACTIVE, ...CALM, AGENTPROTO_COMMAND_GUARD_BROAD: "queue" }, ws).ran).toBe(true)
+    mkdirSync(join(home, "command-guard"), { recursive: true })
+    writeFileSync(join(home, "command-guard", "broad"), "queue\n")
+    expect(run("pnpm", ["build"], { ...ACTIVE, ...CALM }, ws).ran).toBe(true)
+  })
+
+  it("a broad command nested under an admitted one is not refused", () => {
+    const r = run("pnpm", ["build"], { ...ACTIVE, ...CALM, AGENTPROTO_COMMAND_GUARD_ADMITTED: "1" }, ws)
+    expect(r.status).toBe(0)
+    expect(r.ran).toBe(true)
+  })
+
+  it("observe mode runs it and journals would-deny", () => {
+    const r = run("pnpm", ["build"], { AGENTPROTO_COMMAND_GUARD: "observe", ...CALM }, ws)
+    expect(r.ran).toBe(true)
+    expect(journal().at(-1)).toMatchObject({ decision: "would-deny", reasonCode: "broad" })
   })
 })
 

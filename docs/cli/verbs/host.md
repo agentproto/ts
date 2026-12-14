@@ -310,7 +310,19 @@ Each call is classified; only a **heavy** one is ever held:
 | `vitest run` with no file; bare `vitest` outside an interactive terminal | a file filter, `related`, `--project`, watch mode (bare `vitest` in a terminal) |
 
 `npx <tool>`, `pnpm exec`, `pnpm dlx` and an implicit bin (`pnpm tsc`) are
-judged by the tool's own row. A filter containing `*` is not a scope.
+judged by the tool's own row. A filter containing `*` is not a scope, and
+neither is a dependency-graph selector (`<pkg>^...`, `<pkg>...`, `...<pkg>`):
+it builds a set of packages, so it is heavy and takes one slot for the run.
+
+**Broad commands.** A heavy command that spans the whole workspace is
+**broad**: unscoped `turbo run build|check-types|typecheck|test` from the repo
+root, anything with `-r`, and an unscoped `build` / `test` / `check-types` run
+from a workspace root (the directory holding `pnpm-workspace.yaml`, or the root
+`turbo.json`; a package-level `turbo.json` that `extends` the root does not
+count). That work belongs on CI. In `active` mode the shim refuses a broad
+command at once, with no wait and no slot, and says what stays allowed: one
+package (`--filter <pkg>`), one test file, a dependency build
+(`turbo run build --filter <pkg>^...`). Installs are never broad: they queue.
 
 **Saturated host.** Any of: an unexpired `WARN`/`CRIT` host guard marker
 (`~/.agentproto/host-guard/state.json`); a 1-minute load above 1.5 per core; or
@@ -344,6 +356,7 @@ running sessions:
 | mode (`off`, `observe`, `active`) | `AGENTPROTO_COMMAND_GUARD` | `mode` | `observe` |
 | slots | `AGENTPROTO_COMMAND_GUARD_SLOTS` | `slots` | `2` |
 | max wait, seconds (`0` refuses at once) | `AGENTPROTO_COMMAND_GUARD_MAX_WAIT` | `max-wait` | `480` |
+| broad commands (`deny` refuses at once, `queue` holds them like any heavy one) | `AGENTPROTO_COMMAND_GUARD_BROAD` | `broad` | `deny` |
 
 ```sh
 echo active > ~/.agentproto/command-guard/mode     # switch every session to active

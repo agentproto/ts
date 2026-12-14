@@ -25,6 +25,14 @@
  *     filters, `related`, `--project` are targeted; watch/dev/list are not,
  *     nor is a bare `vitest` in an interactive terminal (watch by default).
  *   - `typecheck` / `type-check` scripts count like `check-types`.
+ *   - a dependency-graph filter (`--filter=<pkg>^...`, `<pkg>...`, `...<pkg>`)
+ *     does not scope: it builds a set of packages, so it is heavy (one slot
+ *     for the whole run), but not broad.
+ *   - `broad`: the heavy command spans the whole workspace (unscoped turbo,
+ *     `-r`, or an unscoped build / test / check-types run from a workspace
+ *     root, i.e. a directory holding `pnpm-workspace.yaml` or a root
+ *     `turbo.json`, one without `extends`).
+ *     That work belongs on CI; the shim refuses it at once in active mode.
  *
  * Watch modes are never heavy: a long-lived dev loop must not hold a slot.
  */
@@ -34,6 +42,8 @@ export interface CommandGuardClass {
   kind: "none" | "targeted" | "install" | "gate" | "build" | "test" | "check-types" | "typecheck" | "type-check" | "tsc" | "turbo"
   /** Short label for the journal and messages, e.g. `run build`, `turbo run build`. */
   verb: string
+  /** Heavy AND workspace-wide (see the rules above); never set on `none` / `targeted`. */
+  broad?: boolean
 }
 
 export interface CommandGuardClassifier {
@@ -46,7 +56,7 @@ export interface CommandGuardClassifier {
 }
 
 export function commandGuardClassifier(
-  fs: { statSync(p: string): unknown },
+  fs: { statSync(p: string): unknown; readFileSync(p: string, enc: "utf8"): string },
   path: { join(...p: string[]): string; dirname(p: string): string; resolve(...p: string[]): string },
 ): CommandGuardClassifier {
   const TOOLS = ["turbo", "tsup", "tsc", "vitest"]
@@ -94,19 +104,40 @@ export function commandGuardClassifier(
     return { words, filters, afterDashes }
   }
 
-  /** A scope is at least one filter, and none is a glob. */
-  const scopedBy = (filters: string[]): boolean => filters.length > 0 && filters.every(f => f !== "" && f.indexOf("*") < 0)
+  /** A dependency-graph selector (`x...`, `...x`, `x^...`) selects many packages. */
+  const graphFilter = (filters: string[]): boolean => filters.some(f => f.indexOf("...") >= 0)
+  /** A scope is at least one filter, and none is a glob or a graph selector. */
+  const scopedBy = (filters: string[]): boolean =>
+    filters.length > 0 && filters.every(f => f !== "" && f.indexOf("*") < 0 && f.indexOf("...") < 0)
 
-  /** Directory of the nearest `turbo.json` at or above `cwd`, or null. */
+  /**
+   * `cwd` itself is a workspace root: it holds `pnpm-workspace.yaml`, or a
+   * root `turbo.json` (a package-level one `extends` the root and does not count).
+   */
+  function workspaceRoot(cwd: string): boolean {
+    const dir = path.resolve(cwd)
+    try {
+      fs.statSync(path.join(dir, "pnpm-workspace.yaml"))
+      return true
+    } catch {
+      return rootTurboJson(dir)
+    }
+  }
+
+  /** `dir` holds the root `turbo.json`; a package-level one `extends` the root. */
+  function rootTurboJson(dir: string): boolean {
+    try {
+      return !/"extends"\s*:/.test(fs.readFileSync(path.join(dir, "turbo.json"), "utf8"))
+    } catch {
+      return false
+    }
+  }
+
+  /** Directory of the nearest root `turbo.json` at or above `cwd`, or null. */
   function turboRoot(cwd: string): string | null {
     let dir = path.resolve(cwd)
     for (let i = 0; i < 64; i++) {
-      try {
-        fs.statSync(path.join(dir, "turbo.json"))
-        return dir
-      } catch {
-        /* keep walking */
-      }
+      if (rootTurboJson(dir)) return dir
       const up = path.dirname(dir)
       if (up === dir) return null
       dir = up
@@ -121,11 +152,12 @@ export function commandGuardClassifier(
     const label = "turbo " + p.words.join(" ")
     if (tasks.length === 0 || !tasks.some(t => TURBO_HEAVY_TASKS.indexOf(t) >= 0)) return none(label)
     if (argv.some(a => a === "--watch") || p.words[0] === "watch") return none(label)
+    if (graphFilter(p.filters)) return { kind: "turbo", verb: label }
     if (scopedBy(p.filters)) return { kind: "targeted", verb: label }
     // Run from a package directory, turbo infers `--filter=<that package>`.
     const root = turboRoot(cwd)
     if (root !== null && path.resolve(cwd) !== root) return { kind: "targeted", verb: label }
-    return { kind: "turbo", verb: label }
+    return { kind: "turbo", verb: label, broad: true }
   }
 
   function classifyTsc(argv: readonly string[]): CommandGuardClass {
@@ -235,7 +267,10 @@ export function commandGuardClassifier(
     }
     if (SCOPED_OK.indexOf(verb) >= 0) {
       const fileArg = verb === "test" && (rest.length > 0 || p.afterDashes.length > 0)
-      return scoped || fileArg ? { kind: "targeted", verb } : { kind: verb as CommandGuardClass["kind"], verb }
+      if (scoped || fileArg) return { kind: "targeted", verb }
+      const heavy: CommandGuardClass = { kind: verb as CommandGuardClass["kind"], verb }
+      if (!graphFilter(p.filters) && (recursive || workspaceRoot(cwd))) heavy.broad = true
+      return heavy
     }
     return none(verb)
   }
