@@ -78,8 +78,7 @@ import { evaluateSpawnAdmission, type SpawnAdmissionCheck, type SpawnDedupeSourc
 import type { AdmissionDecision } from "../action-hooks/types.js"
 import { loadProvenanceWrapGh, ensureGhShimDir, buildGhShimEnv, resolveGhCount, defaultGhCountLogPath } from "../git/provenance-shim.js"
 import { commandGuardHookEnv, withCommandGuardEnv } from "../command-guard-shim.js"
-import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
-import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "../git/provenance-skip.js"
+import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "../git/provenance-skip.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import { type ClerkHookConfig } from "@agentproto/clerk"
 import { revokeSessionTokens } from "../sessions/credentials.js"
 import { holdSecretSession, releaseSecretSession, SecretSessionOpenError, type SecretSessionProvider } from "../secret-session.js"
@@ -1095,12 +1094,10 @@ async function spawnAgentSessionOnce(
       )
       return secretEnvOpening
     }
-    const localSpawnEnv = async (
-      configDir: string,
-      // The cwd the driver child runs in (the provisioned worktree on the
-      // async-worktree branch) — where the session env file is looked up.
-      spawnCwd: string | undefined,
-    ): Promise<Record<string, string>> => {
+    // `spawnCwd` is the cwd the driver child runs in (the provisioned
+    // worktree on the async-worktree branch) — where the session env file
+    // is looked up.
+    const localSpawnEnv = async (configDir: string, spawnCwd: string | undefined): Promise<Record<string, string>> => {
       const secretEnv = await openSecretEnv()
       // Opt-in `gh` provenance shim (provenance.wrapGh): when enabled, prepend
       // a shim dir to this session's PATH so any `gh pr create` it — or an
@@ -1136,23 +1133,15 @@ async function spawnAgentSessionOnce(
         // spawn. Fall through with no PATH shim (unchanged behaviour).
         ghProvenanceEnv = {}
       }
-      // Session identity (SESSION_ID_ENV's doc, sessions.ts) — minted
-      // above as `mintedSessionId` (not left to `spawnAgent`'s own
-      // default) specifically so it's known here, before the child ever
-      // exec's. `agent_start` has no caller-facing `env` passthrough to
-      // collide with, so this is the entire env for this spawn.
+      // Session identity (SESSION_ID_ENV's doc, sessions.ts) — minted above as `mintedSessionId`, before the child
+      // ever exec's. `agent_start` has no caller-facing `env` passthrough, so this is the entire env for this spawn.
       return withCommandGuardEnv({
-        // The worktree's session env file (`<git-dir>/agentproto/session.env`,
-        // `git/session-env-file.ts`) FIRST, so worktree-level settings sit
-        // above the ambient environment but below everything explicit here.
-        // The loader drops every reserved key itself.
-        ...loadWorktreeSessionEnv(spawnCwd),
-        // Blind-secrets env (fakes, proxy, CA) before everything else so no
-        // broker-supplied name can shadow an identity var below.
+        ...loadWorktreeSessionEnv(spawnCwd), // the worktree's session env file first, below everything explicit here
+        // Blind-secrets env (fakes, proxy, CA) before everything else so no broker-supplied name can shadow an
+        // identity var below.
         ...secretEnv,
-        // Provenance shim env FIRST (PATH + adapter/model) so the identity
-        // vars below always win — they must never be forgeable or shadowed,
-        // and `ghProvenanceEnv` never carries an identity var anyway.
+        // Provenance shim env FIRST (PATH + adapter/model) so the identity vars below always win — they must never be
+        // forgeable or shadowed, and `ghProvenanceEnv` never carries an identity var anyway.
         ...ghProvenanceEnv,
         [SESSION_ID_ENV]: mintedSessionId,
         [WORKSPACE_SLUG_ENV]: resolvedSlug,
