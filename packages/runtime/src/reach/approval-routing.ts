@@ -45,7 +45,10 @@
  * the decision is still on the app's own surface, never "no control".
  *
  * The key is read from the config file and is not a `config_set`-writable
- * key: an unknown key is refused, so the owner edits `config.json`. Loading
+ * key: an unknown key is refused, so the owner edits `config.json`. It is not
+ * typed on `ApprovalsConfig` because `config.ts` is a frozen file and
+ * importing this module there would close a `config` <-> `reach` cycle; the
+ * schema below is its source of truth. Loading
  * validates the shape, refuses `channels` on a line whose target is pinned
  * `auto` or `bypass` (such a call asks no decision), warns for a channel that
  * is not in the route and falls that line back to the session chat surface,
@@ -265,7 +268,7 @@ function isApprovalRoutingKey(key: string): boolean {
   return key === APPROVAL_ROUTING_DEFAULT_KEY || isTargetId(key)
 }
 
-/** The legacy telegram settings, turned into equivalent routing lines. Returns the keys it added. */
+/** The legacy telegram settings, turned into equivalent routing lines. Returns the `principal.key` it added. */
 function convertLegacy(
   config: AgentprotoConfig,
   routing: ApprovalRoutingConfig,
@@ -281,7 +284,7 @@ function convertLegacy(
   const addLine = (key: string, label: string): void => {
     if (owner[key] !== undefined) return
     owner[key] = { channels: [...telegramIds] }
-    derived.add(key)
+    derived.add(`owner.${key}`)
     converted.push(`${label} -> ${key}`)
   }
   if (cards === true) addLine(APPROVAL_ROUTING_DEFAULT_KEY, "approvals.telegramApprovalCards")
@@ -325,7 +328,7 @@ function refuseChannelsOnAutoOrBypass(
       if (line.channels === undefined || line.channels.length === 0) continue
       const mode = modeOf((modes as Record<string, unknown>)[key])
       if (mode !== "auto" && mode !== "bypass") continue
-      if (legacyDerived.has(key)) {
+      if (legacyDerived.has(`${principal}.${key}`)) {
         line.channels = []
         warnings.push(
           `approvals.routing: the legacy line ${principal}.${key} targets a call pinned ${mode}; its channel is dropped, falling back to the session chat surface only.`,
