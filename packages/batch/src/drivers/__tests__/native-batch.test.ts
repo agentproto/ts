@@ -188,7 +188,7 @@ describe("Mistral batch driver", () => {
           custom_id: "a", response: { status_code: 422 }, error: { code: "invalid_request", message: "Invalid input" },
         }],
       } }
-      return { body: { id: "job", status: "FAILED", total_requests: 1, failed_requests: 1 } }
+      return { body: { id: "job", status: "FAILED", total_requests: 1, failed_requests: 1, outputs: [] } }
     })
     const driver = mistralBatchDriver({ apiKey: API_KEY, fetch })
     const results = await collectResults(driver, await driver.submit([item("a")]))
