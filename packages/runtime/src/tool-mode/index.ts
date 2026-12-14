@@ -199,8 +199,8 @@ export function toolModesFromConfig(config: unknown): Record<string, ToolModeSet
 }
 
 /**
- * True when `value` is a target id this surface accepts: an `app:<appId>/<toolId>`
- * or `action:<id>` id from the shared grammar (`permissions/target-id.ts`).
+ * True when `value` is a target id this surface accepts: an `app:<appId>/<toolId>`,
+ * `action:<id>` or `policy:<id>` id from the shared grammar (`permissions/target-id.ts`).
  * The grammar also knows `harness:` and `workflow:` and the unprefixed
  * native / imported shapes, but no call site produces those yet, so a pin on
  * one is refused rather than stored and never read.

@@ -15,7 +15,7 @@ import { requestHumanApproval } from "../approvals/human-approval.js"
 import { principalOfOrigin } from "../approvals/origin.js"
 import { installedActionGate, type ActionGate } from "../permissions/action-gate.js"
 import { payloadSha256 } from "../approvals/canonical.js"
-import { appTarget, policyTarget } from "../permissions/target-id.js"
+import { appTarget } from "../permissions/target-id.js"
 import { appToolModeTarget, authorizeToolMode, declaredToolAction, toolModeForApprovalClass, type ToolModeResolver } from "../tool-mode/index.js"
 
 export type ToolPolicyDecision = "allow" | "deny" | "approve"

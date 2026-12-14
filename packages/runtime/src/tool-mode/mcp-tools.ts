@@ -181,7 +181,7 @@ export function registerToolModeTools(server: McpServer, deps: ToolModeToolsDeps
       target: z
         .string()
         .optional()
-        .describe("One target id to read (e.g. \"app:example-books/post-entry\"). Omit for every entry."),
+        .describe("One target id to read (e.g. \"app:example-books/post-entry\" or \"policy:example-books-publish\"). Omit for every entry."),
     },
     async ({ target }) => text(await toolModesGet({ target }, deps)),
   )
@@ -201,7 +201,7 @@ export function registerToolModeTools(server: McpServer, deps: ToolModeToolsDeps
       "when the policy allows, `bypass` runs even when the policy would ask. A stored `human` mode reads as " +
       "the deprecated alias of `approve`. Operator-only: a session caller is refused.",
     {
-      target: z.string().describe("Target id, e.g. \"app:example-books/post-entry\" or \"action:example-books:create\"."),
+      target: z.string().describe("Target id, e.g. \"app:example-books/post-entry\", \"action:example-books:create\" or \"policy:example-books-publish\"."),
       mode: z
         .enum([...TOOL_EXECUTION_MODES, "human"] as const)
         .optional()

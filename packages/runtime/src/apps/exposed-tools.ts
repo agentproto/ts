@@ -20,8 +20,9 @@ import type { ReadResourceResult } from "@modelcontextprotocol/sdk/types.js"
 import type { AppRegistry } from "./registry.js"
 import { performExposedToolCall, type AppToolCallDeps } from "./tools.js"
 
-// Re-exported so the daemon's flat entry point can wire the approval policy
-// without a new import (the file is frozen at its line count).
+// Re-exported from `apps/tool-approval.ts` so the daemon's flat entry point
+// (frozen at its line count, it cannot take a new import) can wire the
+// approval policy through this module, which it already imports from.
 export { defaultToolApprovalPolicy } from "./tool-approval.js"
 
 import {

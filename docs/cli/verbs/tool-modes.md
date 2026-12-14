@@ -29,8 +29,12 @@ every tool, `auto`, `always` and `on-mutate` alike. A pin on a
 `policy:<name>` target wins over the approval policy's own answer too: an
 `approve` pin asks even when the policy allows, a `bypass` pin runs even when
 the policy would ask (an explicit `deny` verdict from the action gate still
-applies). With no pin, a `policy:<name>` tool consults the daemon's policy,
-which today answers `approve` — the call asks through the approval engine.
+applies), and an `auto` pin runs without a prompt before the policy is
+consulted at all — a policy that would `deny` is not evaluated, only the
+action gate's deny applies. Pins are operator-only, so this is the
+operator's own decision. With no pin, a `policy:<name>` tool consults the
+daemon's policy, which today answers `approve` — the call asks through the
+approval engine.
 
 ## Targets
 
