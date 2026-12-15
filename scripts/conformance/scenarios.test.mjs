@@ -2,10 +2,10 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { closure } from "./bundle.mjs"
 import { laneModels, loadModelLists, zeroCostClause } from "./models.mjs"
-import { catalogZeroCostModels, mapLimit, mastracodeAppDataDir, mastracodeLane } from "./run.mjs"
+import { buildLane, catalogZeroCostModels, mapLimit, mastracodeAppDataDir, mastracodeLane } from "./run.mjs"
 import { capOpenRouterOutput } from "./mastracode-openrouter-cap.mjs"
 import { firstErrorLine } from "./contract.mjs"
-import { COUNT_TO, HANDSHAKE_SCRIPT, providerOf, refusalForOtherProvider, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, sameModel, steeringVerdict, summarizeTurn, turnFailure } from "./scenarios.mjs"
+import { c12Model, COUNT_TO, HANDSHAKE_SCRIPT, providerOf, refusalForOtherProvider, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, sameModel, steeringVerdict, summarizeTurn, turnFailure } from "./scenarios.mjs"
 
 const count = (n = COUNT_TO) => Array.from({ length: n }, (_, i) => i + 1).join(" ")
 
@@ -208,6 +208,24 @@ test("the handshake script is valid JavaScript", async () => {
   const file = join(mkdtempSync(join(tmpdir(), "hs-")), "h.mjs")
   writeFileSync(file, HANDSHAKE_SCRIPT)
   execFileSync(process.execPath, ["--check", file])
+})
+
+test("C12 verifies the explicit Zen model without starting a model-less session", async () => {
+  const lane = await buildLane("opencode", { OPENCODE_API_KEY: "test-zen" })
+  assert.deepEqual(lane.auth, { mode: "api-key", apiKey: "test-zen" })
+  assert.equal(lane.skipDefaultModelCheck, true)
+  const openrouter = await buildLane("opencode", {
+    CONFORMANCE_MODEL_OPENCODE: "openrouter/qwen/qwen3.7-flash",
+    OPENROUTER_API_KEY: "test-router",
+  })
+  assert.equal(openrouter.skipDefaultModelCheck, false)
+  const turn = { reportedModel: lane.model, models: [lane.model], turnEnds: ["completed"] }
+  const ctx = { lane, shared: { mainTurn: turn } }
+  const result = await c12Model(ctx)
+  assert.equal(result.status, "pass")
+  assert.match(result.evidence.defaultCheck, /outside the configured Zen route/)
+  const wrong = await c12Model({ ...ctx, shared: { mainTurn: { ...turn, reportedModel: lane.altModel } } })
+  assert.equal(wrong.status, "fail")
 })
 
 test("C12: a model-less refusal about another provider is the silent vendor default, a refusal about the declared one is fine", () => {

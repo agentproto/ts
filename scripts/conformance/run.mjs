@@ -251,7 +251,7 @@ async function opencodeZeroCostLane(env) {
 }
 
 /** Lane = how this adapter is driven in this run, or why it cannot run. */
-async function buildLane(slug, env, opts = {}) {
+export async function buildLane(slug, env, opts = {}) {
   const oauth = env.CLAUDE_CODE_OAUTH_TOKEN
   switch (slug) {
     case "opencode": {
