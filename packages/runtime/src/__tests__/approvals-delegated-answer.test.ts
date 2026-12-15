@@ -304,7 +304,7 @@ describe("delegated suspend and escalate forms", () => {
       listPendingPermissions: () => [],
       respondPermission: vi.fn(),
     } as unknown as SessionsRegistry
-    const resolve = vi.fn(() => ({ ok: true as const }))
+    const resolve = vi.fn()
     const resumeSuspend = vi.fn(() => ({ ok: true as const }))
     const workflowRunner = {
       resolveApproval: vi.fn(() => ({ ok: true as const })),

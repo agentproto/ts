@@ -309,13 +309,7 @@ export function registerWorkflowEscalationResolveTool(
           isError: true,
         }
       }
-      const result = workflowRunner.resolve(input.runId, input.stageIndex, input.stepIndex, input.response)
-      if (!result.ok) {
-        return {
-          content: [{ type: "text", text: JSON.stringify({ error: result.error, message: result.message }) }],
-          isError: true,
-        }
-      }
+      workflowRunner.resolve(input.runId, input.stageIndex, input.stepIndex, input.response)
       const audit = await noteDelegatedAnswer(
         delegatedAnswers,
         authority,

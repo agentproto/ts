@@ -101,7 +101,7 @@ export function requestHttpBaseUrl(req: IncomingMessage): string {
  *  for a top-level tab, and the tool-call route the embedded page POSTs to
  *  keeps its own gating, so embedding widens who can *display* the UI, not
  *  what it can do. */
-export function handleAppUiPage(
+export async function handleAppUiPage(
   req: IncomingMessage,
   res: ServerResponse,
   appId: string,
@@ -315,7 +315,7 @@ export const APP_UI_ASSET_RE = /^\/apps\/(.+?)\/ui\/assets\/([^/]*)$/
 export const APP_MANIFEST_RE = /^\/apps\/(.+?)\/manifest\.webmanifest$/
 export const APP_ICON_RE = /^\/apps\/(.+?)\/icons\/(\d{1,2})$/
 
-export function handleAppManifest(
+export async function handleAppManifest(
   res: ServerResponse,
   appId: string,
   appRegistry: AppRegistry,
@@ -336,7 +336,7 @@ export function handleAppManifest(
   res.end(JSON.stringify(manifest))
 }
 
-export function handleAppIcon(
+export async function handleAppIcon(
   res: ServerResponse,
   appId: string,
   index: number,
@@ -400,7 +400,7 @@ function appUiPageRepresentation(
  *  pass `isValidAppUiAssetName` and the resolved real path must stay inside
  *  the assets dir (symlink escape); anything else is a 404. Builtin panels
  *  ship single-file html, so they have no assets. */
-export function handleAppUiAsset(
+export async function handleAppUiAsset(
   req: IncomingMessage,
   res: ServerResponse,
   appId: string,
@@ -566,7 +566,7 @@ function outboundKindForExt(ext: string): "photo" | "document" | "video" | "audi
  *  `app_external_list`/`app_external_read` use, not a re-derived one. GET
  *  only, read-only: this route never writes/deletes, and there is no size
  *  cap — PDFs/images are meant to flow through here unlike the text tool. */
-export function handleAppExternalBlob(
+export async function handleAppExternalBlob(
   req: IncomingMessage,
   res: ServerResponse,
   appId: string,
