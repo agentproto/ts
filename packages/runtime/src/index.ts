@@ -127,9 +127,7 @@ import {
   findWorkspaceByPath,
   getActiveWorkspace,
 } from "./config/workspaces-config.js"
-import {
-  type WorktreeStatusLister,
-} from "./git/status.js"
+import type { WorktreeStatusLister } from "./git/status.js"
 import type { WorktreeGcRunner } from "./git/gc.js"
 import type {
   BranchGcRunner,
@@ -419,6 +417,7 @@ import {
 import { agentIdentityOf } from "./agent-identity.js"
 import { registerApprovalTools } from "./approvals/tools.js"
 import { createSudoService, registerSudoTools } from "./sudo/index.js"
+export { serveSudoAuthority } from "./sudo/authority.js"
 import { configDelegationResolver, delegateCallerOfSession } from "./approvals/delegate-tool.js"
 import { buildApprovalCardsServer } from "./approvals/card-surface.js"
 import { wireSupervisorNotify } from "./orchestration/supervisor-notify.js"
@@ -546,11 +545,11 @@ export type {
   SkillPackInventoryEntry,
   SkillsByHarnessEntry,
 } from "./capabilities-inventory.js"
-export type {
-  WorktreeStatusLister,
-  WorktreeStatusView,
+export {
+  toWorktreeStatusView,
+  type WorktreeStatusLister,
+  type WorktreeStatusView,
 } from "./git/status.js"
-export { toWorktreeStatusView } from "./git/status.js"
 export { APP_INSTALL_WORKTREE_REPOINT_REFUSED } from "./apps/tools.js"
 export type {
   WorktreeGcRunner,

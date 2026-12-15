@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { callSudoAuthority } from "./authority-client.js"
 import type { HostRegistry } from "../host-registry.js"
 import {
   sudoPolicySchema, sudoRequestSchema, sudoResultSchema, sudoStatusSchema,
@@ -69,6 +70,9 @@ export function createSudoService(rawPolicy: unknown, hosts?: Pick<HostRegistry,
       if (request.expiresAt <= now) requests.delete(id)
     }
     if (!request) {
+      if (config.authority) {
+        return callSudoAuthority(config.authority, "status", { id: body.id, target: config.machine }, requester)
+      }
       const registered = requests.get(body.id)
       return registered?.requester === requester ? registered.receipt : fail("request_not_found")
     }
@@ -76,6 +80,9 @@ export function createSudoService(rawPolicy: unknown, hosts?: Pick<HostRegistry,
       entry.operation === request.operation && entry.id === request.id &&
       entry.source === request.source && entry.version === request.version
     )) return fail("package_not_allowed")
+    if (config.authority) {
+      return callSudoAuthority(config.authority, "request", { ...request, target: config.machine }, requester)
+    }
     if (requests.size >= MAX_REQUESTS) return fail("request_capacity")
     const { target: _target, ...operation } = request
     const receipt: Receipt = {
