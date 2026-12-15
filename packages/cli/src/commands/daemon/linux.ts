@@ -263,6 +263,11 @@ export interface LinuxDeps {
   isAlive?: (pid: number) => boolean
   /** Node-version guard; defaults to the installed unit's binary. */
   guardNode?: NodeGuardFn
+  /** Fresh-PATH probe for the pidfile fallback's spawn env (the login shell's
+   *  PATH); defaults to `computeFreshDaemonPath`. Tests stub it so no real
+   *  shell is spawned.
+   */
+  freshPath?: () => Promise<string | null>
 }
 
 /** What `status` shows for the `/health` probe. */
@@ -481,7 +486,7 @@ async function startPidfileDaemon(
   await fs.mkdir(dirname(p.log), { recursive: true })
   // Best-effort fresh PATH (the login shell's), so a CLI installed after
   // `install` is visible to the spawned daemon too — never blocks the spawn.
-  const freshPath = await computeFreshDaemonPath().catch(() => null)
+  const freshPath = await (deps.freshPath ?? computeFreshDaemonPath)().catch(() => null)
   const pid = await spawnServe({
     fullArgv: [...p.argv, ...buildServeArgv(cfg)],
     cwd: cfg.daemon?.workspace ?? home,

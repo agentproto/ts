@@ -718,6 +718,14 @@ export const EXTRA_PATH_DIRS: readonly string[] = [
   "~/.cargo/bin",
 ]
 
+/** The extra dirs that make sense on a given platform: Windows keeps only the
+ *  home-relative ones (`/opt/homebrew/bin`, `/usr/local/bin` are POSIX
+ *  absolute paths that mean nothing in a `;`-joined Windows PATH). */
+export function extraPathDirsFor(platform: NodeJS.Platform): readonly string[] {
+  if (platform !== "win32") return EXTRA_PATH_DIRS
+  return EXTRA_PATH_DIRS.filter(dir => dir.startsWith("~/"))
+}
+
 function expandTilde(p: string): string {
   return p === "~" || p.startsWith("~/") ? join(homedir(), p.slice(1)) : p
 }
@@ -726,8 +734,8 @@ function expandTilde(p: string): string {
  * Dedup a PATH-list (order-preserving, first occurrence wins), then append
  * any of `extraDirs` not already present. Pure — no I/O — this is the
  * unit-testable core of the self-heal. `separator` is `:` on POSIX and `;` on
- * Windows (`path.delimiter` of the target platform); the extra dirs keep
- * their POSIX spelling, which is what the probe users have.
+ * Windows (`path.delimiter` of the target platform); callers pick the extra
+ * dirs per platform (`extraPathDirsFor`).
  */
 export function computeDaemonPath(
   basePath: string,
@@ -781,9 +789,13 @@ export function probeLoginShellPath(
   timeoutMs = 3000,
   platform: NodeJS.Platform = process.platform,
 ): Promise<string | null> {
+  // Windows: `set PATH` (no `%PATH%` echo) so cmd never re-parses the value —
+  // a PATH entry with cmd metacharacters (`C:\R&D\bin`) is printed verbatim
+  // instead of being expanded into the command line. `set PATH` prints
+  // `PATH=<value>`; the parser below strips the prefix.
   const [cmd, args] =
     platform === "win32"
-      ? [process.env.ComSpec || "cmd.exe", ["/d", "/c", "echo %PATH%"]]
+      ? [process.env.ComSpec || "cmd.exe", ["/d", "/c", "set PATH"]]
       : [
           process.env.SHELL && process.env.SHELL.trim() !== ""
             ? process.env.SHELL
@@ -816,7 +828,8 @@ export function probeLoginShellPath(
     child.on("error", () => finish(null))
     child.on("exit", code => {
       const trimmed = stdout.trim()
-      finish(code === 0 && trimmed ? trimmed : null)
+      const value = platform === "win32" ? trimmed.replace(/^PATH=/i, "") : trimmed
+      finish(code === 0 && value ? value : null)
     })
   })
 }
@@ -827,14 +840,14 @@ export function probeLoginShellPath(
  *  `;`-separated PATH entries intact.
  */
 export async function computeFreshDaemonPath(
-  probe: ShellProbeFn = probeLoginShellPath,
+  probe: ShellProbeFn = () => probeLoginShellPath(3000, platform),
   platform: NodeJS.Platform = process.platform,
 ): Promise<string> {
   const separator = platform === "win32" ? ";" : ":"
   const fallback =
     process.env.PATH ?? (platform === "win32" ? "" : "/usr/local/bin:/usr/bin:/bin")
   const base = (await probe()) ?? fallback
-  return computeDaemonPath(base, EXTRA_PATH_DIRS, separator)
+  return computeDaemonPath(base, extraPathDirsFor(platform), separator)
 }
 
 function xmlUnescape(s: string): string {

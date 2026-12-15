@@ -529,6 +529,7 @@ describe("runLinuxStart / restart / stop (pidfile fallback)", () => {
             return 777
           },
           health: async () => null,
+          freshPath: async () => "/injected:/bin",
         },
         1,
       )
@@ -536,8 +537,9 @@ describe("runLinuxStart / restart / stop (pidfile fallback)", () => {
       expect(code).toBe(0)
       expect(spawned).not.toBeNull()
       expect(spawned!.fullArgv).toContain("serve")
-      // The pidfile fallback self-heals PATH into the spawn env (issue #2063).
-      expect(spawned!.path).toBeTruthy()
+      // The pidfile fallback self-heals PATH into the spawn env (issue #2063),
+      // from the injected probe (no real shell spawned in tests).
+      expect(spawned!.path).toBe("/injected:/bin")
       const { readFileSync } = await import("node:fs")
       expect(readFileSync(linuxPidfilePath(home), "utf8").trim()).toBe("777")
       expect(out.chunks.join("")).toContain("started")

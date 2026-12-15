@@ -28,7 +28,6 @@ import {
   computeDaemonPath,
   computeFreshDaemonPath,
   pathNeedsRefresh,
-  probeLoginShellPath,
   refreshPlistPathIfNeeded,
   renderPlist,
   EXTRA_PATH_DIRS,
@@ -94,7 +93,7 @@ describe("computeDaemonPath", () => {
   })
 })
 
-describe("computeFreshDaemonPath / probeLoginShellPath", () => {
+describe("computeFreshDaemonPath", () => {
   it("joins with `;` on win32 and `:` elsewhere", async () => {
     const win = await computeFreshDaemonPath(async () => "C:\\a;C:\\b", "win32")
     const posix = await computeFreshDaemonPath(async () => "/a:/b", "linux")
@@ -107,11 +106,12 @@ describe("computeFreshDaemonPath / probeLoginShellPath", () => {
     expect(out).toBe(computeDaemonPath(process.env.PATH ?? "", EXTRA_PATH_DIRS, ":"))
   })
 
-  it("probes a login shell on POSIX and resolves its PATH (or null)", async () => {
-    const result = await probeLoginShellPath(3000, "linux")
-    // A real shell is spawned here: either it answers with a non-empty PATH,
-    // or the probe times out/fails and honestly reports null.
-    if (result !== null) expect(result.length).toBeGreaterThan(0)
+  it("on Windows keeps only the home-relative extra dirs (no POSIX absolutes)", async () => {
+    const out = await computeFreshDaemonPath(async () => "C:\\Windows", "win32")
+    const parts = out.split(";")
+    expect(parts).not.toContain("/opt/homebrew/bin")
+    expect(parts).not.toContain("/usr/local/bin")
+    expect(parts.some(p => p.endsWith(".cargo\\bin") || p.endsWith("bin"))).toBe(true)
   })
 })
 

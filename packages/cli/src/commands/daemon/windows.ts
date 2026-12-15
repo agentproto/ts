@@ -142,9 +142,11 @@ export async function refreshWinLauncherPathIfNeeded(opts: {
   if (currentPath !== null && !pathNeedsRefresh(currentPath, opts.freshPath)) return false
   // Replace (or insert) exactly the PATH line, keeping argv/cd/chcp intact.
   const pathLine = `set "PATH=${opts.freshPath.replace(/"/g, '""')}"`
+  // Replacer FUNCTIONS, not strings: a PATH entry containing `$&`, `$$`,
+  // `$'` … would otherwise be read as a replacement directive and corrupted.
   const next = currentPath === null
-    ? current.replace(/^(chcp[^\n]*\n)/m, `$1${pathLine}\n`)
-    : current.replace(/^set "PATH=[^\n]*"$/m, pathLine)
+    ? current.replace(/^(chcp[^\n]*\n)/m, m => `${m}${pathLine}\n`)
+    : current.replace(/^set "PATH=[^\n]*"$/m, () => pathLine)
   if (next === current) return false
   const writeFile = opts.writeFile ?? ((path, data) => fs.writeFile(path, data, "utf8"))
   await writeFile(scriptPath, next)
@@ -371,10 +373,15 @@ async function startDetachedWinDaemon(
   }
 
   await fs.mkdir(dirname(p.log), { recursive: true })
+  // The startup-fallback launcher can't be re-rendered through schtasks, so
+  // the self-heal for this mode is the spawn env itself: the detached serve
+  // gets the login session's PATH, not this CLI's ambient one.
+  const freshPath = await computeFreshDaemonPath(undefined, "win32").catch(() => null)
   const pid = await spawnServe({
     fullArgv: [...p.argv, ...buildServeArgv(cfg)],
     cwd: cfg.daemon?.workspace ?? home,
     logPath: p.log,
+    ...(freshPath ? { path: freshPath } : {}),
   })
   if (pid === null) {
     process.stderr.write(
@@ -452,6 +459,10 @@ export async function runWinInstall(
   const cfg = await loadConfig()
   const p = paths(home)
   const scriptPath = schtasksTaskScriptPath(home)
+  // Bake the login session's PATH in at install time (best-effort, `null`
+  // when it can't be probed ⇒ no set line, the task inherits the logon PATH).
+  // start/restart refresh it later via refreshWinLauncherPathIfNeeded.
+  const installPath = await computeFreshDaemonPath(undefined, "win32").catch(() => null)
   const script = renderWinDaemonScript(
     [...p.argv, ...buildServeArgv(cfg)],
     p.log,
@@ -459,6 +470,7 @@ export async function runWinInstall(
     // System32 default breaks runtime.json). Explicit workspace wins;
     // otherwise %USERPROFILE% expanded at run time by cmd.
     cfg.daemon?.workspace,
+    installPath ?? undefined,
   )
   const create = [
     "/Create", "/TN", SCHTASKS_TASK_NAME,

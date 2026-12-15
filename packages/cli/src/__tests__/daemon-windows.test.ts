@@ -417,6 +417,31 @@ describe("runWinUninstall / start / restart / stop", () => {
     expect(out.chunks.join("")).toContain("started")
   })
 
+  it("start and restart run the PATH sync in schtasks mode, before /Run", async () => {
+    const calls: string[][] = []
+    const fake: SchtasksFn = async args => {
+      calls.push(args)
+      return { code: 0, stdout: "", stderr: "" }
+    }
+    const synced: string[] = []
+    const syncPath = async (home: string) => {
+      synced.push(home)
+      return true
+    }
+    let out = captureStdout()
+    await runWinStart(fake, async () => null, 1, async () => null, {}, syncPath)
+    out.restore()
+    expect(synced).toHaveLength(1)
+    expect(calls).toEqual([["/Run", "/TN", SCHTASKS_TASK_NAME]])
+
+    calls.length = 0
+    out = captureStdout()
+    await runWinRestart(fake, async () => null, 1, async () => null, {}, syncPath)
+    out.restore()
+    expect(synced).toHaveLength(2)
+    expect(calls.map(c => c[0])).toEqual(["/End", "/Run"])
+  })
+
   it("restart = End + Run", async () => {
     const calls: string[][] = []
     const fake: SchtasksFn = async args => {
