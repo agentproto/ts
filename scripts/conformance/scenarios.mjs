@@ -572,10 +572,24 @@ export async function c12Model(ctx) {
   // clearly (e.g. no credential for the default's provider on this lane).
   // What the HARNESS reports as having run decides, not the daemon's own
   // descriptor (which merely echoes the default it assumes).
-  const bare = await startSession(ctx, { label: "default-model", withoutModel: true })
+  const defaultModel = ctx.caps.defaultModel
+  evidence.defaultDeclared = defaultModel
+  let bare
+  try {
+    bare = await startSession(ctx, { label: "default-model", withoutModel: true })
+  } catch (error) {
+    const message = error.message
+    // The model guard can refuse before the first turn when the lane cannot
+    // access the declared model (e.g. anonymous OpenCode Zen with an Anthropic default).
+    if (defaultModel && message.includes(
+      `refusing to start on the default model — the requested model ${JSON.stringify(defaultModel)} was not applied (Invalid params: model not found: ${defaultModel})`,
+    )) {
+      return pass({ ...evidence, defaultRefusal: firstErrorLine(message) })
+    }
+    return fail(message, evidence)
+  }
   const t = await promptTurn(ctx, bare.id, "Reply with only the word OK.", { timeoutMs: 90_000 })
   await ctx.daemon.call("agent_kill", { sessionId: bare.id }).catch(() => {})
-  evidence.defaultDeclared = ctx.caps.defaultModel
   evidence.defaultRan = t.reportedModel
   evidence.defaultTurn = t.turnEnds
   if (t.turnEnds.includes("completed")) {
