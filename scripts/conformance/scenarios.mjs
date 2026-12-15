@@ -185,6 +185,18 @@ export async function promptTurn(ctx, sessionId, prompt, { timeoutMs = 240_000, 
   const turn = await waitTurns(ctx, sessionId, before, { timeoutMs, settleTurns, onFirstDelta: fire })
   if (live) turn.liveFrames = await live.stop()
   if (callbackError) turn.callbackError = firstErrorLine(String(callbackError?.message ?? callbackError))
+  if (turn.timedOut) {
+    // A turn that never ended keeps its session busy: every later scenario
+    // queued on that same session would wait behind it and time out too (a
+    // stalled C10 turned C20 and C24 into "0 text deltas" failures). Stop the
+    // session so one stalled turn fails one scenario, not the rest of the
+    // lane, and drop it from the shared state so the next scenario starts a
+    // fresh one instead of reusing a wedged session. The already-computed
+    // turn stays cached: C11/C12/C13 still report the same timeout.
+    await ctx.daemon.call("agent_kill", { sessionId }).catch(() => {})
+    turn.sessionKilledAfterTimeout = true
+    if (ctx.shared.main?.id === sessionId) ctx.shared.main = undefined
+  }
   return turn
 }
 
