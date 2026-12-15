@@ -305,6 +305,9 @@ export function gateCell(scenario, caps) {
 export const TRANSIENT_ERRORS = Object.freeze([
   /OpenCode service failure/i,
   /\b-32603\b.*service/i,
+  // OpenRouter distinguishes a temporary upstream limit from an exhausted
+  // key budget or the account's free quota.
+  /:free is temporarily rate-limited upstream\. Please retry shortly\b/i,
   // opencode's RPC dispatcher catches a thrown handler and replies
   // `{code:-32603,message:'Internal error'}` after logging a multi-line
   // `Error handling request <request> <error>` stderr dump. Match BOTH the

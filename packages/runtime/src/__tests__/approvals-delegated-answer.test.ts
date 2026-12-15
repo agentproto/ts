@@ -296,6 +296,82 @@ describe("who is recorded for a workflow approval answer", () => {
   })
 })
 
+describe("delegated suspend and escalate forms", () => {
+  async function setupForms(caller: Caller, runOwner: string | null = "kid") {
+    const registry = {
+      get: () => undefined,
+      list: () => tree,
+      listPendingPermissions: () => [],
+      respondPermission: vi.fn(),
+    } as unknown as SessionsRegistry
+    const resolve = vi.fn()
+    const resumeSuspend = vi.fn(() => ({ ok: true as const }))
+    const workflowRunner = {
+      resolveApproval: vi.fn(() => ({ ok: true as const })),
+      resumeSuspend,
+      resolve,
+      status: vi.fn(() => ({ status: "awaiting-input", awaitingSuspend: { stepId: "s" }, ...(runOwner ? { callerSessionId: runOwner } : {}) })),
+    } as unknown as WorkflowRunner
+    const server = new McpServer({ name: "delegated-answer", version: "0.0.0" })
+    registerOrchestrationTools(server, {
+      registry,
+      sessionEvents: createSessionEventBus(),
+      eventRing: createEventRing(),
+      workflowRunner,
+      delegatedAnswers: { approvals: engine, linkedApprovalIds: () => [] },
+      ...caller,
+    })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await server.connect(serverTransport)
+    const client = new Client({ name: "delegated-answer-client", version: "0.0.0" })
+    await client.connect(clientTransport)
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const result = await client.callTool({ name, arguments: args })
+      const text = (result.content as Array<{ text?: string }>)[0]?.text ?? "{}"
+      return { isError: result.isError === true, body: JSON.parse(text) as Record<string, any> }
+    }
+    return { call, resolve, resumeSuspend }
+  }
+
+  it("refuses suspend and escalate when caller is not delegated", async () => {
+    const { call, resumeSuspend, resolve } = await setupForms({ callerSessionId: "kid" })
+    const s = await call("workflow_escalation_resolve", { runId: "wf_1", payload: { x: 1 } })
+    expect(s.isError).toBe(true)
+    expect(s.body["error"]).toBe("not_delegated")
+    const e = await call("workflow_escalation_resolve", { runId: "wf_1", stageIndex: 0, stepIndex: 0, response: "ok" })
+    expect(e.isError).toBe(true)
+    expect(e.body["error"]).toBe("not_delegated")
+    expect(resumeSuspend).not.toHaveBeenCalled()
+    expect(resolve).not.toHaveBeenCalled()
+  })
+
+  it("refuses suspend and escalate outside delegate subtree (no state leak)", async () => {
+    const { call, resumeSuspend, resolve } = await setupForms({ callerScope: { ownerSessionId: "orch" }, callerSessionId: "orch" }, "other")
+    const s = await call("workflow_escalation_resolve", { runId: "wf_1", payload: { x: 1 } })
+    expect(s.isError).toBe(true)
+    expect(s.body["error"]).toBe("run_not_found")
+    const e = await call("workflow_escalation_resolve", { runId: "wf_1", stageIndex: 0, stepIndex: 0, response: "ok" })
+    expect(e.isError).toBe(true)
+    expect(e.body["error"]).toBe("run_not_found")
+    expect(resumeSuspend).not.toHaveBeenCalled()
+    expect(resolve).not.toHaveBeenCalled()
+  })
+
+  it("allows delegated suspend/escalate in subtree and records delegated audit", async () => {
+    const { call, resumeSuspend, resolve } = await setupForms({ callerScope: { ownerSessionId: "orch" }, callerSessionId: "orch" }, "kid")
+    const s = await call("workflow_escalation_resolve", { runId: "wf_1", payload: { x: 1 } })
+    expect(s.isError).toBe(false)
+    expect(resumeSuspend).toHaveBeenCalledWith("wf_1", { payload: { x: 1 } })
+    const e = await call("workflow_escalation_resolve", { runId: "wf_1", stageIndex: 0, stepIndex: 0, response: "ok" })
+    expect(e.isError).toBe(false)
+    expect(resolve).toHaveBeenCalledWith("wf_1", 0, 0, "ok")
+    const delegated = auditLines().filter(l => l["action"] === "approval.delegated")
+    expect(delegated.length).toBeGreaterThanOrEqual(2)
+    expect(delegated.some(l => l?.["payload"]?.["subject"]?.["kind"] === "workflow-suspend")).toBe(true)
+    expect(delegated.some(l => l?.["payload"]?.["subject"]?.["kind"] === "workflow-escalation")).toBe(true)
+  })
+})
+
 describe("every delegated or operator answer leaves an audit line", () => {
   const lines = () => auditLines().filter(l => l["action"] === "approval.delegated")
 

@@ -295,4 +295,43 @@ describe("driverSpec — snake↔camel round-trip fidelity", () => {
       rmSync(workspace, { recursive: true, force: true })
     }
   })
+
+  it("preserves auth object fields when loading a manifest", async () => {
+    const workspace = tmpWorkspace()
+    try {
+      const dir = join(workspace, "auth-driver")
+      const { mkdirSync, writeFileSync } = await import("node:fs")
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(
+        join(dir, "DRIVER.md"),
+        `---
+schema: agentproto/driver/v1
+id: auth-driver
+name: Auth Driver
+description: Auth mapping.
+kind: http
+implements:
+  - tool: noop
+    version: "^1.0.0"
+auth:
+  state: required
+  ref: my-api-key
+  login:
+    kind: oauth
+  expiry: 3600
+---
+`,
+        "utf8",
+      )
+      const { handle } = await driverVerbs.load(join(dir, "DRIVER.md"))
+      expect(handle.auth).toEqual({
+        state: "required",
+        ref: "my-api-key",
+        login: { kind: "oauth" },
+        expiry: 3600,
+      })
+    } finally {
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
 })

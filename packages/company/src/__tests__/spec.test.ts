@@ -173,3 +173,14 @@ Synthetic body.
     expect(matter(created.rendered).data.structure).toEqual({ objectives: ["grow"] })
   })
 })
+
+describe("golden bytes", () => {
+  it("renderCompanyMd output is byte-stable across serializer refactors", () => {
+    expect(
+      renderCompanyMd({
+        company: { schema: "company/v1", doctype: "company", id: "x-co", name: "X", warnings: ["w"], structure: {} } as never,
+        body: " c ",
+      }),
+    ).toBe("---\nschema: company/v1\ndoctype: company\nid: x-co\nname: X\n---\n\nc\n")
+  })
+})

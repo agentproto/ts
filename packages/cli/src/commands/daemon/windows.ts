@@ -15,10 +15,12 @@ import { loadConfig, CONFIG_FILE_PATH } from "@agentproto/runtime/config"
 import { renderServiceTarget } from "../../registry/install-source.js"
 import {
   buildServeArgv,
+  computeFreshDaemonPath,
   fetchHealth,
   humaniseUptime,
   indent,
   paths,
+  pathNeedsRefresh,
   printLifecycleInfo,
   renderBuild,
   renderReleaseStatus,
@@ -109,6 +111,63 @@ export async function detectWinDaemonMode(
  *  section above. */
 export type SchtasksFn = (args: string[]) => Promise<LaunchctlResult>
 
+/** The Windows twin of {@link PathSyncFn}: rewrite the launcher's baked
+ *  `set "PATH=..."` line when the login PATH changed. Injectable so tests
+ *  never spawn a shell or touch a real launcher. */
+export type WinPathSyncFn = (home: string) => Promise<boolean>
+
+/** Rewrite `agentproto-daemon.cmd` with a fresh PATH before `schtasks /Run`
+ *  when it changed. Best-effort: a missing launcher (never installed) is a
+ *  no-op, and any failure is swallowed so `start`/`restart` never block on
+ *  it. Reads the rest of the launcher back so only the PATH line changes. */
+export async function refreshWinLauncherPathIfNeeded(opts: {
+  home: string
+  freshPath: string | null
+  writeFile?: (path: string, data: string) => Promise<void>
+  readFile?: (path: string) => Promise<string>
+}): Promise<boolean> {
+  const scriptPath = schtasksTaskScriptPath(opts.home)
+  const read = opts.readFile ?? ((path: string) => fs.readFile(path, "utf8"))
+  let current: string
+  try {
+    current = await read(scriptPath)
+  } catch {
+    return false
+  }
+  if (opts.freshPath === null) return false
+  const currentPath = extractWinLauncherPath(current)
+  // Unlike the plist/unit (where no PATH line means "nothing installed"),
+  // a launcher with no PATH line is exactly the stale case: install never
+  // bakes one, so the first start/restart is what adds it.
+  if (currentPath !== null && !pathNeedsRefresh(currentPath, opts.freshPath)) return false
+  // Replace (or insert) exactly the PATH line, keeping argv/cd/chcp intact.
+  const pathLine = `set "PATH=${opts.freshPath.replace(/"/g, '""')}"`
+  // Replacer FUNCTIONS, not strings: a PATH entry containing `$&`, `$$`,
+  // `$'` … would otherwise be read as a replacement directive and corrupted.
+  const next = currentPath === null
+    ? current.replace(/^(chcp[^\n]*\n)/m, m => `${m}${pathLine}\n`)
+    : current.replace(/^set "PATH=[^\n]*"$/m, () => pathLine)
+  if (next === current) return false
+  const writeFile = opts.writeFile ?? ((path, data) => fs.writeFile(path, data, "utf8"))
+  await writeFile(scriptPath, next)
+  return true
+}
+
+/** Pull the `set "PATH=..."` value out of a rendered launcher, or `null`
+ *  when it has none (an install that inherited the logon PATH). */
+export function extractWinLauncherPath(script: string): string | null {
+  const m = script.match(/^set "PATH=([^\n]*)"$/m)
+  return m && m[1] !== undefined ? m[1] : null
+}
+
+/** Real wiring for {@link refreshWinLauncherPathIfNeeded}: probe the logon
+ *  session's PATH (cmd.exe) and rewrite the launcher if it changed. Never
+ *  throws. */
+async function defaultWinPathSync(home: string): Promise<boolean> {
+  const freshPath = await computeFreshDaemonPath(undefined, "win32").catch(() => null)
+  return refreshWinLauncherPathIfNeeded({ home, freshPath })
+}
+
 /** The /TR payload for a task whose payload is a single launcher path —
  *  double-quoted (Task Scheduler stores it verbatim; the outer quoting is
  *  what keeps paths with spaces intact). Pure — unit-tested without real
@@ -140,13 +199,19 @@ export function renderWinDaemonScript(
   argv: readonly string[],
   logPath: string,
   cwd?: string,
+  /** Fresh PATH to bake in (`set "PATH=..."`), the Windows twin of the
+   *  plist's EnvironmentVariables.PATH / the unit's Environment=PATH. Omitted
+   *  ⇒ the task inherits the logon session's PATH, so a tool installed after
+   *  logon is invisible until the next logon. */
+  path?: string,
 ): string {
   const q = (a: string): string =>
     a.includes(" ") || a.includes('"') ? `"${a.replace(/"/g, '""')}"` : a
   const cdLine = cwd
     ? `cd /d "${cwd.replace(/"/g, '""')}"`
     : `cd /d "%USERPROFILE%"`
-  return `@echo off\nchcp 65001 > nul\n${cdLine}\n${argv.map(q).join(" ")} >> "${logPath}" 2>&1\n`
+  const pathLine = path ? `set "PATH=${path.replace(/"/g, '""')}"\n` : ""
+  return `@echo off\nchcp 65001 > nul\n${cdLine}\n${pathLine}${argv.map(q).join(" ")} >> "${logPath}" 2>&1\n`
 }
 
 /** True when an effective PowerShell execution policy refuses script shims.
@@ -308,10 +373,15 @@ async function startDetachedWinDaemon(
   }
 
   await fs.mkdir(dirname(p.log), { recursive: true })
+  // The startup-fallback launcher can't be re-rendered through schtasks, so
+  // the self-heal for this mode is the spawn env itself: the detached serve
+  // gets the login session's PATH, not this CLI's ambient one.
+  const freshPath = await computeFreshDaemonPath(undefined, "win32").catch(() => null)
   const pid = await spawnServe({
     fullArgv: [...p.argv, ...buildServeArgv(cfg)],
     cwd: cfg.daemon?.workspace ?? home,
     logPath: p.log,
+    ...(freshPath ? { path: freshPath } : {}),
   })
   if (pid === null) {
     process.stderr.write(
@@ -389,6 +459,13 @@ export async function runWinInstall(
   const cfg = await loadConfig()
   const p = paths(home)
   const scriptPath = schtasksTaskScriptPath(home)
+  // Bake the login session's PATH in at install time (best-effort, `null`
+  // when it can't be probed ⇒ no set line, the task inherits the logon PATH).
+  // start/restart refresh it later via refreshWinLauncherPathIfNeeded. Skipped
+  // on --dry-run (which only prints the script) so it never probes a shell.
+  const installPath = values["dry-run"]
+    ? null
+    : await computeFreshDaemonPath(undefined, "win32").catch(() => null)
   const script = renderWinDaemonScript(
     [...p.argv, ...buildServeArgv(cfg)],
     p.log,
@@ -396,6 +473,7 @@ export async function runWinInstall(
     // System32 default breaks runtime.json). Explicit workspace wins;
     // otherwise %USERPROFILE% expanded at run time by cmd.
     cfg.daemon?.workspace,
+    installPath ?? undefined,
   )
   const create = [
     "/Create", "/TN", SCHTASKS_TASK_NAME,
@@ -581,8 +659,12 @@ export async function runWinStart(
   probeAttempts = 20,
   readPolicy: () => Promise<string | null> = readWinExecutionPolicy,
   deps: WinDeps = {},
+  syncPath: WinPathSyncFn = defaultWinPathSync,
 ): Promise<number> {
   const home = deps.home ?? homedir()
+  // Sync first in BOTH modes: the launcher the logon task/shim runs is what
+  // carries the PATH, so refresh it before the daemon is (re)started.
+  await syncPath(home).catch(() => false)
   if ((await detectWinDaemonMode(home, deps.appData)) === "startup-fallback") {
     return startDetachedWinDaemon(
       { ...deps, home },
@@ -613,8 +695,10 @@ export async function runWinRestart(
   probeAttempts = 20,
   readPolicy: () => Promise<string | null> = readWinExecutionPolicy,
   deps: WinDeps = {},
+  syncPath: WinPathSyncFn = defaultWinPathSync,
 ): Promise<number> {
   const home = deps.home ?? homedir()
+  await syncPath(home).catch(() => false)
   if ((await detectWinDaemonMode(home, deps.appData)) === "startup-fallback") {
     const stopCode = await stopDetachedWinDaemon({ ...deps, home, health: deps.health ?? health })
     if (stopCode !== 0) return stopCode
