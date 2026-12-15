@@ -174,7 +174,7 @@ export async function serveSudoAuthority(directory: string, signal: AbortSignal)
     const receipt = { ok: true as const, id, machine: target, package: packageOperation }
     if (record.status === "denied" || record.status === "cancelled") return { ...receipt, status: "denied" }
     const now = Math.floor(Date.now() / 1000)
-    const decided = record.decision && Math.floor(Date.parse(record.decision.decidedAt) / 1000)
+    const decided = record.decision ? Math.floor(Date.parse(record.decision.decidedAt) / 1000) : undefined
     const [allowed, duplicate] = admit({ ...packageOperation, target })
     if (!allowed || duplicate || intent.keyId !== keyId || intent.audience !== allowed.audience ||
         intent.agentSid !== allowed.agentSid || intent.architecture !== allowed.architecture ||
@@ -182,7 +182,7 @@ export async function serveSudoAuthority(directory: string, signal: AbortSignal)
       return { ...receipt, status: "expired" }
     }
     if (record.status === "pending") return { ...receipt, status: "pending" }
-    if (decided === undefined || now >= decided + SUDO_TICKET_MAX_AGE_SECONDS) {
+    if (decided === undefined || !Number.isFinite(decided) || now >= decided + SUDO_TICKET_MAX_AGE_SECONDS) {
       return { ...receipt, status: "expired" }
     }
     if (!record.decision?.signaturePath) return { ...receipt, status: "pending" }

@@ -41,8 +41,9 @@ export async function callSudoAuthority(
         return fail
       }
       const envelope = receipt.status === "ticket_issued" ? receipt.ticket : undefined
+      if (receipt.status === "ticket_issued" && !envelope) return fail
       if (projectStatus) return projectStatus(receipt, envelope)
-      return envelope ? receipt : { ...receipt, ticket: undefined }
+      return receipt
     }
     return result.data
   } catch {
