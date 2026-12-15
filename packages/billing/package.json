@@ -80,7 +80,7 @@
   },
   "devDependencies": {
     "@agentproto/tooling": "workspace:*",
-    "@types/node": "^25.9.12",
+    "@types/node": "^25.9.13",
     "@types/pg": "^8.23.1",
     "ajv": "^8.20.0",
     "pg": "^8.23.1",

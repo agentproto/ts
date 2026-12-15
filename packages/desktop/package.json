@@ -21,8 +21,8 @@
   },
   "devDependencies": {
     "@agentproto/tooling": "workspace:*",
-    "@tauri-apps/cli": "^2.13.0",
-    "@types/react": "^19.3.3",
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^4.7.0",
     "typescript": "~5.8.3",

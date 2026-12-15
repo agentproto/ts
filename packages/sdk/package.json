@@ -114,7 +114,7 @@
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "gray-matter": "^4.0.3",
-    "ws": "^8.23.1",
+    "ws": "^8.23.2",
     "yaml": "^2.9.1"
   },
   "peerDependencies": {
@@ -154,7 +154,7 @@
     "@agentproto/tooling": "workspace:*",
     "@agentproto/workflow": "workspace:*",
     "@agentproto/workflow-runtime": "workspace:*",
-    "@types/node": "^25.9.12",
+    "@types/node": "^25.9.13",
     "rollup": "4.69.1",
     "rollup-plugin-dts": "^6.5.1",
     "tsup": "^8.5.1",

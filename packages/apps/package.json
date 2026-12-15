@@ -211,7 +211,7 @@
     "@agentproto/bridge": "workspace:*",
     "@agentproto/tooling": "workspace:*",
     "@mastra/core": "1.86.0",
-    "@types/node": "^25.9.12",
+    "@types/node": "^25.9.13",
     "jsdom": "^29.1.1",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",

@@ -65,7 +65,7 @@
     "@agentproto/app-client": "workspace:*",
     "@agentproto/apps": "workspace:*",
     "@agentproto/tooling": "workspace:*",
-    "@types/node": "^25.9.12",
+    "@types/node": "^25.9.13",
     "jsdom": "^29.1.1",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",

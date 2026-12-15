@@ -62,7 +62,7 @@
   },
   "devDependencies": {
     "@agentproto/tooling": "workspace:*",
-    "@types/node": "^25.9.12",
+    "@types/node": "^25.9.13",
     "stripe": "^23.3.0",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",

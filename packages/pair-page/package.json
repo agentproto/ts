@@ -18,10 +18,10 @@
   },
   "devDependencies": {
     "@agentproto/tooling": "workspace:*",
-    "@types/node": "^25.9.12",
+    "@types/node": "^25.9.13",
     "esbuild": "^0.28.2",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7",
-    "wrangler": "^4.172.1"
+    "wrangler": "^4.173.1"
   }
 }
