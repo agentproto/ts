@@ -7,7 +7,7 @@ import { requestRelayedCredential, withBoxProfileHint } from "../../accounts/cre
 import { checkModelPolicy } from "../../model-policy.js"
 import { getModelListSource } from "../../model-list-store.js"
 import { createPreparationLink } from "../../git/preparation-link.js"
-import { resolveSpawnDefaults, resolveAuthSpec, AuthResolutionError, resolveSubscriptionCredential, SubscriptionSourceError, modelIdPrefixProvider, subscriptionSurfaceFor, resolveDefaultContextProfile, harnessDefaultsFor, type AuthEcho, type CredentialSource, forwardedSubaccountAuthInputs } from "../../config/spawn-defaults.js"
+import { resolveSpawnDefaults, resolveAuthSpec, AuthResolutionError, resolveSubscriptionCredential, SubscriptionSourceError, modelIdPrefixProvider, subscriptionSurfaceFor, resolveDefaultContextProfile, harnessDefaultsFor, inferAnthropicCompatibleGatewayProvider, type AuthEcho, type CredentialSource, forwardedSubaccountAuthInputs } from "../../config/spawn-defaults.js"
 import { loadImportedSkills, resolveSessionSkills, type ResolvedSessionSkill } from "../../skill-imports.js"
 import { buildRouteAwareLaunchConfig, type RouteAwareLaunchConfig } from "../../config/launch-config.js"
 import { resolveClaudeCodeOauthToken, verifyLocalLoginPresent } from "../../accounts/claude-code-oauth-source.js"
@@ -45,9 +45,14 @@ export async function resolveSpawnBrowserSkillsAndMemory(ctx: SpawnContext): Pro
   // parent opts in, so a delegating supervisor hears about a silent death
   // without having to remember the flag. Resolved once here (role is final)
   // and recorded on the descriptor, so a restart inherits the same answer.
-  const notifyParentOnCrash =
-    ctx.input.notifyParentOnCrash ??
-    (parentSessionId !== undefined && ctx.role.name === "executor")
+  const notifyParent = resolveNotifyParent({
+    explicit: ctx.input.notifyParent,
+    onCrash: ctx.input.notifyParentOnCrash,
+    hasParent: parentSessionId !== undefined,
+    defaultOn: ctx.role.name === "executor",
+  })
+  const notifyParentOnCrash = notifyParent.includes("exited")
+  ctx.notifyParent = notifyParent
   ctx.notifyParentOnCrash = notifyParentOnCrash
   // Context-intake default (config `defaults.adapters.<slug>.contextProfile`,
   // else the built-in executor default) — role is final here.
@@ -623,11 +628,26 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
     if (resolved.authDescriptor.provider === undefined && resolvedProvider !== undefined) {
       resolvedRouteGateway = resolvedProvider
     }
-    // When an explicit gateway route is set, the provider-store key is looked
-    // up under the gateway id (e.g. "moonshot") rather than the model-derived
-    // vendor, because the gateway preset/custom route defines the credential
-    // env var and the billing endpoint.
-    const apiKeyStoreProvider = ctx.input.route?.gateway ?? resolvedProvider
+    // Effective gateway/provider for this spawn: explicit route wins, else a
+    // model-derived Anthropic-compatible gateway (issue #326) computed with the
+    // SAME precedence as resolveAuthSpec. This must drive credential-store
+    // lookup, wallet/adapter guards, and persisted descriptor.route — not the
+    // pre-inference fixed provider, which would read/inject the wrong key and
+    // reject a legitimate inferred gateway.
+    const inferredGatewayForAuth = inferAnthropicCompatibleGatewayProvider({
+      ...(ctx.input.route?.gateway ? { routeGateway: ctx.input.route.gateway } : {}),
+      ...(authModel ? { model: authModel } : {}),
+      descriptor: resolved.authDescriptor,
+      ...(pinnedProvider ? { requestedProvider: pinnedProvider } : {}),
+      ...(spawnDefaults.auth.requestedMode
+        ? { requestedMode: spawnDefaults.auth.requestedMode }
+        : {}),
+    })
+    const effectiveGatewayProvider = ctx.input.route?.gateway ?? inferredGatewayForAuth
+    // When a gateway route is in effect, the provider-store key is looked up
+    // under the gateway id (e.g. "moonshot") rather than the fixed vendor,
+    // because the gateway preset defines the credential env var and endpoint.
+    const apiKeyStoreProvider = effectiveGatewayProvider ?? resolvedProvider
     // Consult providers.json (the EXPLICIT store — never ambient env) ONLY
     // when the operator explicitly opted into auth for this spawn (`explicit`)
     // AND no explicit config key was already supplied. Gating on `explicit` is
@@ -716,7 +736,7 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
       const result = resolveAuthSpec({
         descriptor: resolved.authDescriptor,
         ...(authModel ? { model: authModel } : {}),
-        ...(ctx.input.route?.gateway ? { routeGateway: ctx.input.route.gateway } : {}),
+        ...(effectiveGatewayProvider ? { routeGateway: effectiveGatewayProvider } : {}),
         ...(pinnedProvider ? { requestedProvider: pinnedProvider } : {}),
         ...(spawnDefaults.auth.requestedMode
           ? { requestedMode: spawnDefaults.auth.requestedMode }
@@ -768,13 +788,14 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
     // the model bills a route that provider can't service; NEVER auto-switch to
     // an eligible wallet the operator didn't name. Reusing the catalog's own
     // route-resolution keeps this from re-deriving a parallel per-model table.
+    const effectiveWalletProvider = effectiveGatewayProvider ?? resolvedProvider
     if (
       ctx.input.route?.gateway === undefined &&
       authModel !== undefined &&
-      resolvedProvider !== undefined &&
+      effectiveWalletProvider !== undefined &&
       !resolved.authDescriptor?.modelDerivedApiKey
     ) {
-      const verdict = checkModelWalletEligibility(authModel, resolvedProvider)
+      const verdict = checkModelWalletEligibility(authModel, effectiveWalletProvider)
       if (!verdict.ok) {
         return {
           ok: false,
@@ -783,14 +804,14 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
             prefix: "agent_start",
             adapter: ctx.input.adapter,
             model: authModel,
-            walletRoute: resolvedProvider,
+            walletRoute: effectiveWalletProvider,
             ...(ctx.authSpec?.mode ? { walletMode: ctx.authSpec.mode } : {}),
             suggestedRoutes: verdict.suggestedRoutes,
           }),
           details: {
             adapter: ctx.input.adapter,
             model: authModel,
-            walletRoute: resolvedProvider,
+            walletRoute: effectiveWalletProvider,
             suggestedRoutes: verdict.suggestedRoutes,
           },
         }
@@ -817,7 +838,7 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
     if (
       ctx.input.route?.gateway === undefined &&
       authModel !== undefined &&
-      resolvedProvider !== undefined &&
+      effectiveWalletProvider !== undefined &&
       !resolved.authDescriptor?.modelDerivedApiKey &&
       listCatalogModels
     ) {
@@ -826,7 +847,7 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
         catalog,
         ctx.input.adapter,
         authModel,
-        resolvedProvider,
+        effectiveWalletProvider,
       )
       if (!verdict.ok) {
         return {
@@ -836,13 +857,13 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
             prefix: "agent_start",
             adapter: ctx.input.adapter,
             model: authModel,
-            route: resolvedProvider,
+            route: effectiveWalletProvider,
             compatibleAdapters: verdict.compatibleAdapters,
           }),
           details: {
             adapter: ctx.input.adapter,
             model: authModel,
-            route: resolvedProvider,
+            route: effectiveWalletProvider,
             compatibleAdapters: verdict.compatibleAdapters,
           },
         }
@@ -871,8 +892,27 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
   // The descriptor's `route` — the caller's explicit override, falling back
   // to the by-model router echo above so a live gateway resolution is never
   // silently dropped on the floor (see `resolvedRouteGateway`'s docblock).
-  const descriptorRoute: RouteSpec | undefined =
+  // Issue #326: persist an inferred Anthropic-compatible gateway on the
+  // descriptor (same precedence as resolveAuthSpec) so restart can re-resolve
+  // base URL + credential from durable config instead of inherited env.
+  let descriptorRoute: RouteSpec | undefined =
     ctx.input.route ?? (resolvedRouteGateway ? { gateway: resolvedRouteGateway } : undefined)
+  const effectiveGatewayProvider = ((): string | undefined => {
+    if (ctx.input.route?.gateway) return ctx.input.route.gateway
+    const modelForRoute = ctx.input.model ?? resolved?.defaultModel
+    if (!modelForRoute || !resolved?.authDescriptor) return undefined
+    return inferAnthropicCompatibleGatewayProvider({
+      model: modelForRoute,
+      descriptor: resolved.authDescriptor,
+      ...(spawnDefaults.auth.provider ? { requestedProvider: spawnDefaults.auth.provider } : {}),
+      ...(spawnDefaults.auth.requestedMode
+        ? { requestedMode: spawnDefaults.auth.requestedMode }
+        : {}),
+    })
+  })()
+  if (!descriptorRoute && effectiveGatewayProvider) {
+    descriptorRoute = { gateway: effectiveGatewayProvider }
+  }
   ctx.descriptorRoute = descriptorRoute
   // Self-heal a spawn billing through the local llm-endpoint proxy: nothing
   // else starts that sidecar lazily (see `ensureLlmEndpointRunning`'s
@@ -927,12 +967,12 @@ export async function composeSpawnPrompt(ctx: SpawnContext): Promise<SpawnAgentS
       // resolved gateway — so a profile-resolved gateway spawn builds the
       // SAME launch config an explicit `route: {gateway}` spawn would
       // (base_url injection eligibility, wire-model normalization).
-      route: ctx.input.route ?? profileResolvedRoute,
+      route: ctx.descriptorRoute ?? profileResolvedRoute,
       authSpec: ctx.authSpec,
       options: spawnDefaults.options,
       declaredOptions: resolved?.declaredOptions,
       routeSelection: resolved?.routeSelection,
-      adapterProvider: effectiveAdapterProvider(ctx.input.adapter, resolved?.authDescriptor?.provider, (ctx.input.route ?? profileResolvedRoute)?.gateway),
+      adapterProvider: effectiveAdapterProvider(ctx.input.adapter, resolved?.authDescriptor?.provider, (ctx.input.route ?? ctx.descriptorRoute ?? profileResolvedRoute)?.gateway),
       modelDerivedApiKey: resolved?.authDescriptor?.modelDerivedApiKey,
       skills: spawnDefaults.skills,
       prefix: "agent_start",
@@ -1271,4 +1311,24 @@ export async function claimSpawnIdempotency(ctx: SpawnContext): Promise<SpawnAge
   // Clears the context a local spawn stages for the gateway while its
   // driver starts; a no-op for the other placements.
   ctx.unstageSpawningCaller = (): void => {}
+}
+
+/** Resolve the effective `notifyParent` event set.
+ *
+ *  Precedence: an explicit `notifyParent` wins; a non-empty list always
+ *  implies `exited` ("crash stays implied"), while `[]` turns notifications
+ *  off. Otherwise the legacy `notifyParentOnCrash` boolean decides, and when
+ *  it is absent an executor with a parent defaults to crash-only. */
+export function resolveNotifyParent(input: {
+  explicit?: import("../../sessions/notify-parent.js").NotifyParentEvent[] | undefined
+  onCrash?: boolean | undefined
+  hasParent: boolean
+  defaultOn: boolean
+}): import("../../sessions/notify-parent.js").NotifyParentEvent[] {
+  if (input.explicit !== undefined) {
+    if (input.explicit.length === 0) return []
+    return [...new Set([...input.explicit, "exited" as const])]
+  }
+  if (input.onCrash !== undefined) return input.onCrash ? ["exited"] : []
+  return input.hasParent && input.defaultOn ? ["exited"] : []
 }

@@ -155,6 +155,24 @@ describe("wireSupervisorNotify", () => {
     reg.shutdown()
   })
 
+  it("turn-end notice quotes lastMessage and qualifies error/empty/silent turns", () => {
+    const bus = createSessionEventBus()
+    const reg = createSessionsRegistry({ persist: false, transcriptDir: tmp, sessionEvents: bus })
+    wireSupervisorNotify({ registry: reg, sessionEvents: bus })
+    const parent = reg.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: liveAgentSession("acp-parent"), adapterSlug: "claude-code" })
+    const child = reg.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: liveAgentSession("acp-child"), adapterSlug: "claude-code", label: "child-1", parentSessionId: parent.id, notifyParent: ["turn-end", "exited"] })
+    const enqueueSpy = vi.spyOn(reg, "enqueuePrompt").mockResolvedValue({ queued: false })
+
+    bus.emit({ type: "session:turn-end", sessionId: child.id, awaitingInput: false, label: "child-1", ts: new Date().toISOString(), reason: "completed", lastMessage: "done, fixed it" })
+    expect(enqueueSpy).toHaveBeenCalledTimes(1)
+    expect(enqueueSpy.mock.calls[0]![1]).toContain("[child-done] child-1: completed — done, fixed it")
+
+    bus.emit({ type: "session:turn-end", sessionId: child.id, awaitingInput: false, label: "child-1", ts: new Date().toISOString(), reason: "error", error: "boom", empty: true, silent: true })
+    const msg = enqueueSpy.mock.calls[1]![1] as string
+    expect(msg).toContain("[child-done] child-1: error (error, empty turn, silent no-op)")
+    reg.shutdown()
+  })
+
   it("busy parent: NOT interrupted; the notice is queued and drains as its OWN turn at turn-end", async () => {
     const bus = createSessionEventBus()
     const reg = createSessionsRegistry({ persist: false, transcriptDir: tmp, sessionEvents: bus })
@@ -313,4 +331,116 @@ describe("wireSupervisorNotify", () => {
     expect(enqueueSpy).not.toHaveBeenCalled()
     reg.shutdown()
   })
+  it("delivers a [child-done] notice on turn-end when notifyParent opts in", () => {
+    const bus = createSessionEventBus()
+    const reg = createSessionsRegistry({ persist: false, transcriptDir: tmp, sessionEvents: bus })
+    wireSupervisorNotify({ registry: reg, sessionEvents: bus })
+    const enqueueSpy = vi.spyOn(reg, "enqueuePrompt").mockResolvedValue({ queued: false })
+
+    const parent = reg.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: liveAgentSession("acp-parent"),
+      adapterSlug: "claude-code",
+    })
+    const child = reg.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: liveAgentSession("acp-child"),
+      adapterSlug: "claude-code",
+      label: "worker",
+      parentSessionId: parent.id,
+      notifyParent: ["turn-end"],
+    })
+
+    bus.emit({
+      type: "session:turn-end",
+      sessionId: child.id,
+      awaitingInput: false,
+      ts: new Date().toISOString(),
+    })
+
+    expect(enqueueSpy).toHaveBeenCalledTimes(1)
+    const [calledId, calledMessage, calledOpts] = enqueueSpy.mock.calls[0]!
+    expect(calledId).toBe(parent.id)
+    expect(calledMessage).toBe("[child-done] worker: turn-end")
+    expect(calledOpts).toEqual(
+      expect.objectContaining({
+        queue: true,
+        envelope: expect.objectContaining({ kind: "report", urgency: "next-turn" }),
+      }),
+    )
+    reg.shutdown()
+  })
+
+  it("delivers a [child-blocked] notice carrying the question on awaiting-input", () => {
+    const bus = createSessionEventBus()
+    const reg = createSessionsRegistry({ persist: false, transcriptDir: tmp, sessionEvents: bus })
+    wireSupervisorNotify({ registry: reg, sessionEvents: bus })
+    const enqueueSpy = vi.spyOn(reg, "enqueuePrompt").mockResolvedValue({ queued: false })
+
+    const parent = reg.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: liveAgentSession("acp-parent"),
+      adapterSlug: "claude-code",
+    })
+    const child = reg.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: liveAgentSession("acp-child"),
+      adapterSlug: "claude-code",
+      label: "worker",
+      parentSessionId: parent.id,
+      notifyParent: ["awaiting-input"],
+    })
+
+    bus.emit({
+      type: "session:awaiting-input",
+      sessionId: child.id,
+      ts: new Date().toISOString(),
+      question: { text: "Which branch?", source: "heuristic" },
+    })
+
+    expect(enqueueSpy).toHaveBeenCalledTimes(1)
+    const [, calledMessage, calledOpts] = enqueueSpy.mock.calls[0]!
+    expect(calledMessage).toBe('[child-blocked] worker: awaiting-input — "Which branch?"')
+    expect(calledOpts).toEqual(
+      expect.objectContaining({ envelope: expect.objectContaining({ kind: "blocker" }) }),
+    )
+    reg.shutdown()
+  })
+
+  it("does not send a turn-end notice when the turn ended awaiting input", () => {
+    const bus = createSessionEventBus()
+    const reg = createSessionsRegistry({ persist: false, transcriptDir: tmp, sessionEvents: bus })
+    wireSupervisorNotify({ registry: reg, sessionEvents: bus })
+    const enqueueSpy = vi.spyOn(reg, "enqueuePrompt").mockResolvedValue({ queued: false })
+
+    const parent = reg.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: liveAgentSession("acp-parent"),
+      adapterSlug: "claude-code",
+    })
+    const child = reg.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: liveAgentSession("acp-child"),
+      adapterSlug: "claude-code",
+      parentSessionId: parent.id,
+      notifyParent: ["turn-end"],
+    })
+
+    bus.emit({
+      type: "session:turn-end",
+      sessionId: child.id,
+      awaitingInput: true,
+      ts: new Date().toISOString(),
+    })
+
+    expect(enqueueSpy).not.toHaveBeenCalled()
+    reg.shutdown()
+  })
+
 })

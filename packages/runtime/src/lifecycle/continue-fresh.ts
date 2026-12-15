@@ -552,6 +552,7 @@ async function continueAgentSessionFreshOnce(
     // Carry forward useful lifecycle flags.
     keepAlive: prev.keepAlive,
     notifyParentOnCrash: prev.notifyParentOnCrash,
+    notifyParent: prev.notifyParent,
     permissionHold: prev.permissionHold,
     // The lineage's AGENT.md system-prompt text — `spawnAgentSession`
     // re-decides the delivery path for whatever adapter this fresh session

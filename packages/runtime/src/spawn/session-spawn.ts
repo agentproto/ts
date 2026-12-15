@@ -81,6 +81,7 @@ import { commandGuardHookEnv, withCommandGuardEnv } from "../command-guard-shim.
 import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "../git/provenance-skip.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import { type ClerkHookConfig } from "@agentproto/clerk"
 import { revokeSessionTokens } from "../sessions/credentials.js"
+import type { NotifyParentEvent } from "../sessions/notify-parent.js"
 import { holdSecretSession, releaseSecretSession, SecretSessionOpenError, type SecretSessionProvider } from "../secret-session.js"
 import { sessionTokenModeOf } from "../config/identity-defaults.js"
 import { preCompactCommandFor } from "../config/native-hooks-defaults.js"
@@ -742,13 +743,12 @@ export interface SpawnAgentSessionInput {
    *  crashes (`markCrashed`), the supervisor-notify subscriber
    *  (`supervisor-notify.ts`) delivers a `[child-crashed] …` notice into its
    *  `parentSessionId`, if any — enqueued immediately when the parent is
-   *  alive and idle, queued for its next turn when busy (never
-   *  interrupted). Recorded verbatim onto {@link SessionDescriptor
-   *  .notifyParentOnCrash}; see that field's doc. Default true for an
-   *  `executor` that has a declared or attached parent, false otherwise;
-   *  an explicit `false` always opts out. The free external webhook path
-   *  (`notifyUrl`) fires regardless of this flag. */
+   *  alive and idle, queued for its next turn when busy (never interrupted). Recorded verbatim onto {@link SessionDescriptor.notifyParentOnCrash};
+   *  see that field's doc. Default true for an `executor` that has a declared or attached parent, false otherwise;
+   *  an explicit `false` always opts out. The free external webhook path (`notifyUrl`) fires regardless of this flag. */
   notifyParentOnCrash?: boolean
+  /** Which child events notify the parent (generalizes `notifyParentOnCrash`). */
+  notifyParent?: NotifyParentEvent[]
   /** A REMOTE parent (host relay) forwarded by the host into a BOX daemon's
    *  `agent_start`: the parent session lives in the HOST daemon's registry,
    *  so the box row records it as `remoteParent` instead of
@@ -1044,7 +1044,7 @@ async function spawnAgentSessionOnce(
   if (composeSpawnPromptEarly !== undefined) return composeSpawnPromptEarly
   const claimSpawnIdempotencyEarly = await claimSpawnIdempotency(ctx)
   if (claimSpawnIdempotencyEarly !== undefined) return claimSpawnIdempotencyEarly
-  const { accessProfileEcho, accessSlotByProfile, additionalReadPaths, agentsMdResolution, appBoundary, appendSystemPromptChannel, attachDecision, authEcho, bindOrchestratorLifecycle, boundaryFsZones, boundaryIsolateContext, boundaryWarnings, boxCwdRequest, bundleIds, callerAgentId, callerAgentManifestPath, callerAgentRoleHash, callerAgentToolsHash, callerExposedToolOptIn, callerToolDenyGrants, clerkHook, cloudRepoEnv, cloudResolved, configDefaults, daemonMcpUrl, descriptorRoute, explicitCwd, explicitWorkspaceSlug, finish, initialTitle, launchConfig, memoryMeta, memoryProjection, mintedSessionId, notifyParentOnCrash, notifySpawnAdmission, parentSessionId, preparationLink, provisionWorktree, reactionStamp, recordedDepth, recordedOperator, recordedOperatorDigest, registry, resolveFooterOwnerOrgs, resolveFooterSkipRepos, resolveProvenanceWrapGh, resolveSandboxProvider, resolved, resolvedContextContinuity, resolvedSlug, resumeBranch, resumeCheckpoint, resumeLabel, resumeSource, resumeTarget, resumeTaskId, sandboxOrchestratorForward, sandboxTarWorkspace, sandboxWorkspace, secretSessionProvider, sessionSkills, spawnDefaults, spawnWarnings, turnRetryInput, webhookNotifier, workspaceRulesResolution, worktreeAutoProvisioned, worktreeRequest } = ctx
+  const { accessProfileEcho, accessSlotByProfile, additionalReadPaths, agentsMdResolution, appBoundary, appendSystemPromptChannel, attachDecision, authEcho, bindOrchestratorLifecycle, boundaryFsZones, boundaryIsolateContext, boundaryWarnings, boxCwdRequest, bundleIds, callerAgentId, callerAgentManifestPath, callerAgentRoleHash, callerAgentToolsHash, callerExposedToolOptIn, callerToolDenyGrants, clerkHook, cloudRepoEnv, cloudResolved, configDefaults, daemonMcpUrl, descriptorRoute, explicitCwd, explicitWorkspaceSlug, finish, initialTitle, launchConfig, memoryMeta, memoryProjection, mintedSessionId, notifyParent, notifyParentOnCrash, notifySpawnAdmission, parentSessionId, preparationLink, provisionWorktree, reactionStamp, recordedDepth, recordedOperator, recordedOperatorDigest, registry, resolveFooterOwnerOrgs, resolveFooterSkipRepos, resolveProvenanceWrapGh, resolveSandboxProvider, resolved, resolvedContextContinuity, resolvedSlug, resumeBranch, resumeCheckpoint, resumeLabel, resumeSource, resumeTarget, resumeTaskId, sandboxOrchestratorForward, sandboxTarWorkspace, sandboxWorkspace, secretSessionProvider, sessionSkills, spawnDefaults, spawnWarnings, turnRetryInput, webhookNotifier, workspaceRulesResolution, worktreeAutoProvisioned, worktreeRequest } = ctx
 
   try {
     // Independent of cwd/the worktree — safe to resolve before either the
@@ -1400,7 +1400,7 @@ async function spawnAgentSessionOnce(
         ...(attachDecision.detached || ctx.input.detached ? { detached: true } : {}),
         ...(ctx.input.remoteParent ? { remoteParent: ctx.input.remoteParent } : {}),
         ...(ctx.input.credentialRelay ? { credentialRelay: ctx.input.credentialRelay } : {}),
-        ...(notifyParentOnCrash ? { notifyParentOnCrash: true } : {}),
+        ...(notifyParentOnCrash ? { notifyParentOnCrash: true } : {}), ...(notifyParent && notifyParent.length > 0 ? { notifyParent } : {}),
         ...(ctx.input.sentinel === false ? { sentinelAutoWatch: false } : {}),
         meta: spawnDescriptorMeta(),
         ...(reactionStamp ? { origin: reactionStamp.origin } : ctx.input.origin ? { origin: ctx.input.origin } : {}),
@@ -2132,7 +2132,7 @@ async function spawnAgentSessionOnce(
       ...(attachDecision.detached || ctx.input.detached ? { detached: true } : {}),
       ...(ctx.input.remoteParent ? { remoteParent: ctx.input.remoteParent } : {}),
       ...(ctx.input.credentialRelay ? { credentialRelay: ctx.input.credentialRelay } : {}),
-      ...(notifyParentOnCrash ? { notifyParentOnCrash: true } : {}),
+      ...(notifyParentOnCrash ? { notifyParentOnCrash: true } : {}), ...(notifyParent && notifyParent.length > 0 ? { notifyParent } : {}),
       meta: spawnDescriptorMeta(),
       ...(reactionStamp ? { origin: reactionStamp.origin } : ctx.input.origin ? { origin: ctx.input.origin } : {}),
       depth: recordedDepth,

@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 import { PassThrough } from "node:stream"
 import { EventEmitter } from "node:events"
 import { spawn } from "node:child_process"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import type { AgentCliClient, AgentCliConnectOptions, AgentCliDefinition } from "../types.js"
 
 // ---------------------------------------------------------------------------
@@ -151,14 +154,20 @@ describe("createAgentCliRuntime(...).start() — pid + onActivity threading", ()
     // $HOME. The isolated adapter-config dir lives under $HOME, so without an
     // explicit write grant the harness dies on EPERM before the ACP handshake
     // and the session ends with no output.
-    const configDir = "/home/user/.agentproto/adapter-config/sess_3164"
+    const root = mkdtempSync(join(tmpdir(), "agentproto-adapter-config-"))
+    const configDir = join(root, "sess_3164")
     const runtime = createAgentCliRuntime(minimalDef)
-    await runtime.start({
-      cwd: "/repo/apps/child",
-      configDir,
-      fsZones: { readOnly: ["/repo/apps/child"], writable: [], hidden: [] },
-    })
-    expect(capturedSandboxOpts?.extraWritePaths).toEqual([configDir])
+    try {
+      await runtime.start({
+        cwd: "/repo/apps/child",
+        configDir,
+        fsZones: { readOnly: ["/repo/apps/child"], writable: [], hidden: [] },
+      })
+      expect(capturedSandboxOpts?.extraWritePaths).toEqual([configDir])
+      expect(existsSync(configDir)).toBe(true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it("adds the adapter's declared confined-read paths alongside exact-file grants", async () => {
