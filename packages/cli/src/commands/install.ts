@@ -44,6 +44,8 @@ import {
   isMissingAdapterPackageError,
   spawnNpmInherit,
 } from "../registry/adapter-bootstrap.js"
+import { CLAUDE_CODE_OAUTH_SOURCE, claudeCodeReauth } from "../reauth/claude-code.js"
+import { runConfig } from "./config.js"
 import { runSetup } from "./setup.js"
 import { runInstallProfile } from "./install-profile.js"
 import { runInstallSkill } from "./install-skill.js"
@@ -124,35 +126,71 @@ export function unknownAdapterSlugMessage(slug: string): string {
   )
 }
 
-/**
- * What to do after `agentproto install <slug>` succeeds: start the daemon,
- * give the agent a credential, check the install. `missing` is the harness
- * CLI the adapter drives when it is not on PATH (same table and fix command
- * as `agentproto doctor`). Exported for tests.
- */
-export function installNextSteps(
-  slug: string,
-  missing?: { bin: string; install: string },
-): string {
+const CLAUDE_CODE_INSTALL_ARGS = ["install", "-g", "--allow-scripts=@anthropic-ai/claude-code", "@anthropic-ai/claude-code"]
+
+const HARNESS_LOGIN_COMMANDS: Readonly<Record<string, string>> = {
+  "claude-code": "claude auth login",
+  opencode: "opencode auth login",
+}
+
+/** Print the follow-up commands for this harness. */
+export function installNextSteps(slug: string, missing?: { bin: string; install: string }): string {
+  const cmd = process.platform === "win32" ? "agentproto.cmd" : "agentproto"
+  const login = HARNESS_LOGIN_COMMANDS[slug]
+  const loginHint = login
+    ? `  ${process.platform === "win32" ? `cmd /c ${login}` : login}   sign in to a provider\n` +
+      (slug === "claude-code" ? `  ${cmd} config set defaults.harnesses.claude-code.auth.source ${CLAUDE_CODE_OAUTH_SOURCE}   use the Claude subscription\n` : "")
+    : ""
   const warn = missing
     ? `agentproto: ⚠ \`${missing.bin}\` is not on PATH. The '${slug}' adapter needs it. Install it: ${missing.install}\n`
     : ""
-  return (
-    warn +
-    "Next:\n" +
-    "  agentproto setup         configure the daemon and agent harnesses\n" +
-    "  agentproto auth --help   give the agent a credential (API key or subscription)\n" +
-    "  agentproto doctor        check what works and what is missing\n"
-  )
+  return warn + "Next:\n" + loginHint +
+    `  ${cmd} setup         configure the daemon and agent harnesses\n` +
+    `  ${cmd} auth --help   give the agent a credential (API key or subscription)\n` +
+    `  ${cmd} doctor        check what works and what is missing\n`
 }
 
-/** The harness CLI `slug` drives, when it is NOT on PATH; else undefined. */
-async function missingCompanionCli(
-  slug: string,
-): Promise<{ bin: string; install: string } | undefined> {
+async function runHarnessLogin(command: string): Promise<number> {
+  const [shell, args] = installShellArgv(command)
+  return spawnInherit(shell, args).catch(() => 127)
+}
+
+/** Reuse a valid login, or open Claude's sign-in and verify the stored credential. */
+export async function loginClaudeSubscription(): Promise<number> {
+  async function hasLogin(): Promise<boolean> {
+    const login = await claudeCodeReauth.inspect()
+    return login.loggedIn && (login.expiresAtMs === undefined || login.expiresAtMs > Date.now())
+  }
+  if (!await hasLogin()) {
+    const code = await runHarnessLogin(HARNESS_LOGIN_COMMANDS["claude-code"]!)
+    if (code !== 0 || !await hasLogin()) return 1
+  }
+  return runConfig(["set", "defaults.harnesses.claude-code.auth.source", CLAUDE_CODE_OAUTH_SOURCE])
+}
+
+async function finishHarnessInstall(slug: string, dryRun: boolean, showNext: boolean, offerLogin: boolean): Promise<number> {
   const companion = COMPANION_CLIS[slug]
-  if (!companion) return undefined
-  return (await binOnPath(companion.bin)) ? undefined : companion
+  let missing = companion && !await binOnPath(companion.bin) ? companion : undefined
+  if (slug === "claude-code" && missing) {
+    process.stdout.write(`agentproto install: ${dryRun ? "would run" : "running"} npm ${CLAUDE_CODE_INSTALL_ARGS.join(" ")}\n`)
+    if (dryRun) return 0
+    const code = await spawnNpmInherit(CLAUDE_CODE_INSTALL_ARGS)
+    if (code !== 0) return code
+    if (await binOnPath(missing.bin)) missing = undefined
+  }
+
+  if (showNext && !dryRun) {
+    process.stdout.write(installNextSteps(slug, missing))
+    const login = HARNESS_LOGIN_COMMANDS[slug]
+    if (offerLogin && login && !missing && process.stdin.isTTY && process.stdout.isTTY) {
+      const { confirm } = await import("@clack/prompts")
+      if (await confirm({ message: `Sign in to ${slug} now?`, initialValue: false }) === true) {
+        const code = slug === "claude-code" ? await loginClaudeSubscription() : await runHarnessLogin(login)
+        if (code !== 0) process.stderr.write(`agentproto install: sign-in failed for ${slug}; the CLI is installed. Retry using the commands above.\n`)
+      }
+    }
+  }
+  return 0
 }
 
 export async function runInstall(
@@ -257,7 +295,7 @@ export async function runInstall(
         `agentproto install: [bootstrap] would run: npm i -g ${catalogEntry.packageName}\n` +
           `  (then read ${catalogEntry.packageName}'s manifest and run its install[] steps)\n`
       )
-      return 0
+      return finishHarnessInstall(slug, true, false, false)
     }
     const code = await bootstrapAdapterPackage(slug)
     if (code !== 0) return code
@@ -284,10 +322,7 @@ export async function runInstall(
     process.stderr.write(
       `agentproto install: adapter '${slug}' declares no install steps.\n`
     )
-    if (showNext && !values["dry-run"]) {
-      process.stdout.write(installNextSteps(slug, await missingCompanionCli(slug)))
-    }
-    return 0
+    return finishHarnessInstall(slug, values["dry-run"] === true, showNext, !values["skip-setup"])
   }
 
   let alreadyInstalled = false
@@ -372,10 +407,7 @@ export async function runInstall(
     if (setupCode !== 0) return setupCode
   }
 
-  if (showNext && !values["dry-run"]) {
-    process.stdout.write(installNextSteps(slug, await missingCompanionCli(slug)))
-  }
-  return 0
+  return finishHarnessInstall(slug, values["dry-run"] === true, showNext, !values["skip-setup"])
 }
 
 /**
@@ -480,6 +512,7 @@ async function runStep(
       }
       const argv = ["install"]
       if (step.global) argv.push("-g")
+      if (/^opencode-ai(?:@|$)/.test(step.package)) argv.push("--allow-scripts=opencode-ai")
       argv.push(step.package)
       // npm is a `.cmd` shim on Windows — spawn through cmd.exe there (see
       // adapter-bootstrap.ts's spawnNpmInherit; a shell-less npm spawn is
@@ -803,6 +836,12 @@ function spawnInherit(cmd: string, argv: string[]): Promise<number> {
   })
 }
 
+function installShellArgv(command: string): [string, string[]] {
+  return process.platform === "win32"
+    ? [process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", command]]
+    : ["bash", ["-lc", command]]
+}
+
 async function runVersionCheck(
   check: Awaited<
     ReturnType<typeof resolveAdapter>
@@ -810,9 +849,7 @@ async function runVersionCheck(
 ): Promise<{ ok: boolean; message: string }> {
   if (!check) return { ok: false, message: "no version_check declared" }
   return new Promise((resolve) => {
-    const [shell, args] = process.platform === "win32"
-      ? [process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", check.cmd]] as const
-      : ["bash", ["-lc", check.cmd]] as const
+    const [shell, args] = installShellArgv(check.cmd)
     const child = spawn(shell, args, {
       stdio: ["ignore", "pipe", "ignore"],
     })

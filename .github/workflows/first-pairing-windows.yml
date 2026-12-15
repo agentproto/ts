@@ -6,6 +6,8 @@ on:
     paths:
       - "packages/cli/src/onboarding/**"
       - "packages/cli/src/commands/pair.ts"
+      - "packages/cli/src/commands/install.ts"
+      - "packages/cli/src/__tests__/install.test.ts"
       - "packages/cli/src/util/**/*pair*.ts"
       - ".github/workflows/first-pairing-windows.yml"
 
@@ -32,3 +34,4 @@ jobs:
         env:
           npm_config_script_shell: C:/Program Files/Git/bin/bash.exe
       - run: pnpm --filter @agentproto/cli test windows-first-pairing.test.ts pair-transport.test.ts
+      - run: pnpm --filter @agentproto/cli test install.test.ts -t "installs the missing"

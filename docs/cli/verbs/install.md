@@ -23,6 +23,11 @@ Three argument shapes routed through the same verb:
 All three are idempotent and re-runnable; `--force` re-runs even when
 already-installed checks pass.
 
+`agentproto install claude-code` installs the Claude Code CLI when `claude`
+is missing. `agentproto install opencode` installs the OpenCode CLI version
+pinned by its adapter. After installing either harness, the CLI offers sign-in
+when run interactively and prints the commands for signing in later.
+
 ## Adapter install
 
 ```bash

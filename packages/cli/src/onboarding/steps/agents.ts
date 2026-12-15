@@ -301,8 +301,6 @@ export const agentsStep: OnboardingStep = {
               continue
             }
             if (!windows || slug !== "claude-code") continue
-            const installed = await io.verbs.installClaudeCompanion()
-            if (installed !== 0) failed.push("Claude Code CLI")
             if (daemonRunning && await io.verbs.daemon(["restart"]) !== 0) failed.push("daemon restart")
           }
           return failed.length === 0

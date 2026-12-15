@@ -157,7 +157,6 @@ export interface SetupVerbs {
   /** `install-mcp`'s start-or-spawn-`serve` fallback; the port or `null`. */
   ensureDaemon(): Promise<number | null>
   install(args: readonly string[]): Promise<number>
-  installClaudeCompanion(): Promise<number>
   loginClaudeSubscription(): Promise<number>
   auth(args: readonly string[]): Promise<number>
   installMcp(args: readonly string[]): Promise<number>

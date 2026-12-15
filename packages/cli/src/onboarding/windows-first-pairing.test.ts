@@ -17,7 +17,7 @@ it("offers the complete Claude Code setup even if the adapter cannot yet load", 
   expect(action?.choices?.[0]).toMatchObject({ value: "claude-code", default: true })
   expect(await action?.apply(setup.io, ["claude-code"])).toMatchObject({ ok: true })
   expect(setup.calls).toEqual([
-    "install claude-code", "install Claude Code CLI", "daemon restart",
+    "install claude-code", "daemon restart",
   ])
 })
 
