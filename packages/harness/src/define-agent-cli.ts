@@ -1009,6 +1009,7 @@ export function createAgentCliRuntime(
           cwd,
           env,
           stdio: ["pipe", "pipe", "pipe"],
+          windowsHide: true,
           signal: opts?.signal,
           // Win32: a `.cmd`/`.bat` bin that `resolveWindowsBatchSpawn`
           // couldn't rewrite to its node entry needs the shell — Node

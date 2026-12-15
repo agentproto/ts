@@ -121,6 +121,12 @@ describe("createAgentCliRuntime(...).start() — pid + onActivity threading", ()
     expect(session.pid).toBe(FAKE_PID)
   })
 
+  it("hides the Windows console for ACP agents", async () => {
+    const runtime = createAgentCliRuntime({ ...minimalDef, bin: process.execPath })
+    await runtime.start({ cwd: tmpdir() })
+    expect(vi.mocked(spawn).mock.calls.at(-1)?.[2]).toMatchObject({ windowsHide: true })
+  })
+
   it("forwards start()'s onActivity through to protocolArm.connect()", async () => {
     const runtime = createAgentCliRuntime(minimalDef)
     const onActivity = vi.fn()
