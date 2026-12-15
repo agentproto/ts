@@ -7168,6 +7168,13 @@ export function createSessionsRegistry(opts?: {
         })
       }
       if (draining) rt.dispatching = false
+      // A turn just ended: ignore straggler out-of-turn work events for a
+      // short window so a late adapter emission can't reopen a phantom
+      // "autonomous" turn (busy=true, no blockedOn) after we already emitted
+      // turn-end/awaiting-input. Mirrors the interrupt reopen hold.
+      if (turnCompleted) {
+        autonomousReopenHoldUntil.set(rt.desc.id, Date.now() + AUTONOMOUS_REOPEN_HOLD_MS)
+      }
       if (!interruptedBy) dispatchQueuedPrompt(rt)
       else if (interruptedBy.deliverQueueId) {
         dispatchQueuedPrompt(rt, interruptedBy.deliverQueueId)
@@ -7452,6 +7459,7 @@ export function createSessionsRegistry(opts?: {
     if (
       AUTONOMOUS_WORK_KINDS.has(evt.kind) &&
       !rt.busy &&
+      !rt.desc.awaitingInput &&
       (autonomousReopenHoldUntil.get(rt.desc.id) ?? 0) <= Date.now()
     ) {
       beginAutonomousTurn(rt)
