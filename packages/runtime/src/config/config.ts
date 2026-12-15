@@ -55,6 +55,12 @@ export interface DaemonConfig {
   }
   /** Absolute path to the workspace the daemon binds to at boot. */
   workspace?: string
+  /** Extra environment variables baked into the macOS launchd plist
+   *  (`EnvironmentVariables`) by `agentproto daemon install --env KEY=VALUE`.
+   *  Persisted here so `daemon restart` re-renders the same environment.
+   *  `PATH` and `HOME` are managed separately (PATH self-heals from a login
+   *  shell probe; HOME follows the installing user) and are refused here. */
+  env?: Record<string, string>
   /** HTTP port. Default 18790. */
   port?: number
   /** Bind addr. Default 127.0.0.1. */

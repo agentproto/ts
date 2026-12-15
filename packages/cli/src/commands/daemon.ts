@@ -64,6 +64,7 @@ import {
 } from "@agentproto/runtime/release-check"
 import {
   loadConfig,
+  saveConfig,
   CONFIG_FILE_PATH,
   type AgentprotoConfig,
 } from "@agentproto/runtime/config"
@@ -82,7 +83,11 @@ export const LAUNCHD_LABEL = LABEL
 const USAGE = `agentproto daemon — run agentproto serve as a background service
 
 Usage:
-  agentproto daemon install [--dry-run]   register service + start it (macOS launchd, Linux systemd --user, Windows Task Scheduler)
+  agentproto daemon install [--dry-run] [--env KEY=VALUE ...]
+                                          register service + start it (macOS launchd, Linux systemd --user, Windows Task Scheduler)
+                                          --env persists into daemon.env and is rendered into the plist's
+                                          EnvironmentVariables; repeat the flag for several variables.
+                                          PATH and HOME are managed by the daemon and refused.
   agentproto daemon uninstall             stop + deregister service
   agentproto daemon start                 start the service (idempotent; never kills a healthy daemon)
   agentproto daemon restart               kill + relaunch (replaces \`pnpm killport 18790\`)
@@ -348,11 +353,27 @@ async function runInstall(args: readonly string[]): Promise<number> {
     args: [...args],
     allowPositionals: false,
     strict: true,
-    options: { "dry-run": { type: "boolean" } },
+    options: {
+      "dry-run": { type: "boolean" },
+      env: { type: "string", multiple: true },
+    },
   })
   const nodeRefusal = guardDaemonNode({ platform: "darwin" })
   if (nodeRefusal !== null) return nodeRefusal
   const cfg = await loadConfig()
+
+  // `--env` both persists (so `restart` can re-render the plist from config)
+  // and is applied to this install. Merge over any previously persisted map.
+  if (values.env !== undefined) {
+    const parsed = parseEnvAssignments(values.env)
+    if (typeof parsed === "string") {
+      process.stderr.write(`agentproto daemon install: --env ${parsed}\n`)
+      return 2
+    }
+    cfg.daemon = { ...cfg.daemon, env: { ...cfg.daemon?.env, ...parsed } }
+    if (!values["dry-run"]) await saveConfig(cfg)
+  }
+
   const p = paths()
   const argv = buildServeArgv(cfg)
 
@@ -366,6 +387,8 @@ async function runInstall(args: readonly string[]): Promise<number> {
     // `start`/`restart` self-heal a fresher PATH on every kickstart instead
     // of relying on this ever being re-run; see `refreshPlistPathIfNeeded`.
     path: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+    workingDir: cfg.daemon?.workspace,
+    env: cfg.daemon?.env,
   })
 
   if (values["dry-run"]) {
@@ -828,6 +851,10 @@ interface RefreshPlistPathOpts {
   fullArgv: string[]
   logPath: string
   freshPath: string
+  /** Working directory and extra env carried over so a PATH-only rewrite does
+   *  not drop the values `install --env` / `daemon.workspace` put there. */
+  workingDir?: string
+  env?: Record<string, string>
   run: LaunchctlFn
   writeFile?: (path: string, data: string) => Promise<void>
   /** Sink for the one-line Node mismatch notice; defaults to stdout. */
@@ -868,6 +895,8 @@ export async function refreshPlistPathIfNeeded(opts: RefreshPlistPathOpts): Prom
     fullArgv,
     logPath: opts.logPath,
     path: opts.freshPath,
+    workingDir: opts.workingDir,
+    env: opts.env,
   })
   const writeFile = opts.writeFile ?? (async (path, data) => fs.writeFile(path, data, "utf8"))
   await writeFile(opts.plistPath, plist)
@@ -902,6 +931,8 @@ async function selfHealDaemonPath(run: LaunchctlFn): Promise<boolean> {
       fullArgv: [...p.argv, ...buildServeArgv(cfg)],
       logPath: p.log,
       freshPath,
+      workingDir: cfg.daemon?.workspace,
+      env: cfg.daemon?.env,
       run,
     })
   } catch {
@@ -1200,11 +1231,53 @@ interface PlistOpts {
    *  `start`/`restart` self-heal recomputes it fresh each time (see
    *  `computeFreshDaemonPath`). */
   path: string
+  /** Working directory the service starts in. Defaults to `$HOME` — NOT `/`
+   *  (launchd's implicit cwd for a job with no `WorkingDirectory`), which
+   *  would put the daemon's default workspace at the filesystem root. */
+  workingDir?: string
+  /** Extra `EnvironmentVariables` entries (from `daemon install --env`).
+   *  `PATH` and `HOME` are rendered separately and are ignored here. */
+  env?: Record<string, string>
+}
+
+const RESERVED_ENV_KEYS = new Set(["PATH", "HOME"])
+
+/** `KEY=VALUE` pairs from repeated `--env` flags. Returns the parsed map, or
+ *  an error message for the first bad pair (caller prints it and exits 2).
+ *  `PATH`/`HOME` are refused: both are managed by the daemon itself (PATH
+ *  self-heals from a login-shell probe; HOME follows the installing user). */
+export function parseEnvAssignments(
+  pairs: readonly string[],
+): Record<string, string> | string {
+  const out: Record<string, string> = {}
+  for (const raw of pairs) {
+    const eq = raw.indexOf("=")
+    if (eq <= 0) {
+      return `expected KEY=VALUE, got "${raw}"`
+    }
+    const key = raw.slice(0, eq)
+    const value = raw.slice(eq + 1)
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+      return `invalid variable name "${key}" (letters, digits and _ only, not starting with a digit)`
+    }
+    if (RESERVED_ENV_KEYS.has(key)) {
+      return `${key} is managed by the daemon and cannot be set with --env`
+    }
+    out[key] = value
+  }
+  return out
 }
 
 export function renderPlist(opts: PlistOpts): string {
   const argEls = opts.fullArgv
     .map(a => `    <string>${xmlEscape(a)}</string>`)
+    .join("\n")
+  const envEls = Object.entries(opts.env ?? {})
+    .filter(([key]) => !RESERVED_ENV_KEYS.has(key))
+    .map(
+      ([key, value]) =>
+        `    <key>${xmlEscape(key)}</key><string>${xmlEscape(value)}</string>`,
+    )
     .join("\n")
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -1226,12 +1299,17 @@ ${argEls}
     <key>SuccessfulExit</key><false/>
   </dict>
   <key>ProcessType</key><string>Interactive</string>
+  <!-- launchd's implicit cwd is "/", which would silently make the daemon's
+       default workspace the filesystem root (and its \`.agentproto\` state
+       dir \`/.agentproto\`, which a non-root daemon cannot create). Pin it to
+       the configured workspace, else the user's home. -->
+  <key>WorkingDirectory</key><string>${xmlEscape(opts.workingDir ?? homedir())}</string>
   <key>StandardOutPath</key><string>${xmlEscape(opts.logPath)}</string>
   <key>StandardErrorPath</key><string>${xmlEscape(opts.logPath)}</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>${xmlEscape(opts.path)}</string>
-    <key>HOME</key><string>${xmlEscape(process.env.HOME ?? homedir())}</string>
+    <key>HOME</key><string>${xmlEscape(process.env.HOME ?? homedir())}</string>${envEls ? `\n${envEls}` : ""}
   </dict>
 </dict>
 </plist>

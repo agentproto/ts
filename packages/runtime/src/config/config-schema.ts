@@ -461,6 +461,7 @@ const mcpConfigSchema: z.ZodType<McpConfig> = z
 const daemonConfigSchema: z.ZodType<DaemonConfig> = z
   .object({
     workspace: z.string().optional(),
+    env: z.record(z.string(), z.string()).optional(),
     port: z.number().optional(),
     bind: z.string().optional(),
     allowedOrigins: z.array(z.string()).optional(),
@@ -1279,7 +1280,16 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     writable: true,
     section: "daemon",
     label: "Workspace",
-    help: "Absolute path the daemon binds to at boot.",
+    help: "Absolute path the daemon binds to at boot. Also the service's WorkingDirectory (macOS launchd); defaults to $HOME when unset.",
+  },
+  {
+    path: "daemon.env",
+    schema: z.record(z.string(), z.string()),
+    apply: "restart",
+    writable: false,
+    section: "daemon",
+    label: "Service environment",
+    help: "Extra environment variables baked into the macOS launchd plist by `agentproto daemon install --env KEY=VALUE` (persisted so `daemon restart` re-renders them). PATH and HOME are managed separately and refused. Hand-edit only.",
   },
   {
     path: "daemon.port",
