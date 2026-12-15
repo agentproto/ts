@@ -201,7 +201,7 @@ rate limiting, single-use tokens, constant-time token compare. Self-hostable via
     pairing it deletes the tombstone), and `pair purge --revoked [<fp|name>]`
     drops one or every tombstone. Either way the open rendezvous connections
     the tombstone kept close immediately.
-- `pair exec <name> -- <verb>` routes any verb over the pairing (the P2 client
+- `pair exec <name> -- <verb>` routes `sessions list` and `sessions start` over the pairing (the P2 client
   routing seam — a loopback bridge that a child `agentproto <verb>` drives via
   `AGENTPROTO_DAEMON_URL`).
 

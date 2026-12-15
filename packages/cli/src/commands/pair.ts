@@ -19,7 +19,7 @@
  *   confirm <code|fingerprint>                             daemon side.
  *   decline <code|fingerprint>                             daemon side.
  *   revoke <fingerprint|name>                             daemon side.
- *   exec   <fingerprint|name> -- <verb> [args…]           route any verb over the
+ *   exec   <fingerprint|name> -- <verb> [args…]           route session commands over the
  *          pairing's E2E channel (client routing).
  *
  * offer/ls/revoke round-trip the local daemon's `/pairings/*` REST routes (the
@@ -91,8 +91,8 @@ Usage:
           and deletes the tombstone of an already revoked pairing.
   purge   Daemon side, with --revoked: delete tombstones now, every one or the
           one named, closing their rendezvous connections.
-  exec    Client side: run any agentproto verb against the paired daemon over the
-          E2E channel (e.g. \`agentproto pair exec my-laptop -- sessions ls\`).
+  exec    Client side: run sessions list or sessions start over the
+          E2E channel (e.g. \`agentproto pair exec my-laptop -- sessions list\`).
 `
 
 export async function runPair(args: readonly string[]): Promise<number> {
@@ -274,9 +274,7 @@ async function runOffer(args: readonly string[]): Promise<number> {
     process.stdout.write(
       `This offer grants HOST CONTROL — the accepting machine will register you\n` +
         `as a driveable device (\`agentproto devices add\`), not just a remote-\n` +
-        `control client. That accepting machine will then be able to run any\n` +
-        `agentproto verb against this daemon, exactly like \`agentproto pair exec\`\n` +
-        `already permits today.\n\n`,
+        `control client.\n\n`,
     )
   }
   if (webUrl) {
@@ -338,7 +336,7 @@ async function runAccept(args: readonly string[]): Promise<number> {
       `  rendezvous: ${result.rendezvousUrl}\n\n` +
       `Confirm this fingerprint matches what the daemon showed at \`pair offer\`.\n` +
       `Run a verb over the pairing with:\n` +
-      `  agentproto pair exec ${result.name} -- sessions ls\n`,
+      `  agentproto pair exec ${result.name} -- sessions list\n`,
   )
   return 0
 }
@@ -676,13 +674,22 @@ async function runExec(args: readonly string[]): Promise<number> {
     )
     return 2
   }
-  if (dashDash === -1 || dashDash + 1 >= args.length) {
+  if (dashDash !== 1 || dashDash + 1 >= args.length) {
     process.stderr.write(
       `agentproto pair exec: expected \`-- <verb> [args…]\` after the pairing name.\n`,
     )
     return 2
   }
   const childArgs = args.slice(dashDash + 1)
+
+  const [verb, subcommand] = childArgs
+  const list = subcommand === "list" && (childArgs[2] === undefined || childArgs[2].startsWith("-"))
+  if (verb !== "sessions" || (!list && subcommand !== "start")) {
+    process.stderr.write(
+      "agentproto pair exec: unsupported remote command. Use `sessions list` or `sessions start`.\n",
+    )
+    return 2
+  }
 
   const pairing = await findClientPairing(target)
   if (!pairing) {
@@ -729,12 +736,13 @@ function runChild(childArgs: readonly string[], daemonUrl: string): Promise<numb
       env: {
         ...process.env,
         AGENTPROTO_DAEMON_URL: daemonUrl,
+        AGENTPROTO_PAIR_EXEC: "1",
         // The bridge injects the daemon's own bearer on the far side, so the
         // child needs no token; clear any inherited one to avoid confusion.
         AGENTPROTO_DAEMON_TOKEN: "",
       },
     })
-    child.once("exit", code => resolve(code ?? 0))
+    child.once("exit", code => resolve(code ?? 1))
     child.once("error", () => resolve(1))
   })
 }

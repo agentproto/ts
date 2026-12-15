@@ -47,6 +47,16 @@ describe("agentproto pair pending / confirm / decline", () => {
     vi.clearAllMocks()
   })
 
+  it.each([
+    ["adapters", "list"],
+    ["workspace", "list"],
+    ["install", "claude-code"],
+    ["sessions", "list", "terminal"],
+  ])("rejects unsupported remote commands (%s %s)", async (...command) => {
+    expect(await runPair(["exec", "test-peer", "--", ...command])).toBe(2)
+    expect(stderrChunks.join("")).toContain("unsupported remote command")
+  })
+
   it("lists pending pairings with their short code", async () => {
     httpGetJson.mockResolvedValue({
       pending: [
