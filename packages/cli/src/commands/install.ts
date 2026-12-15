@@ -151,7 +151,9 @@ export function installNextSteps(slug: string, missing?: { bin: string; install:
 }
 
 async function runHarnessLogin(command: string): Promise<number> {
-  const [shell, args] = installShellArgv(command)
+  const [shell, args]: [string, string[]] = process.platform === "win32"
+    ? installShellArgv(command)
+    : [process.env.SHELL?.trim() || "/bin/sh", ["-lc", command]]
   return spawnInherit(shell, args).catch(() => 127)
 }
 
