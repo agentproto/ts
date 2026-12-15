@@ -212,7 +212,8 @@ jobs:
     needs: [plan, conformance]
     # The matrix and the single conformance-result artifact the jobs used to
     # write as one. Informational: `gate` carries the verdict.
-    if: always() && needs.plan.outputs.in_scope == 'true' && needs.conformance.result != 'skipped'
+    # !cancelled(): a run cancelled by the concurrency group has no matrix to merge.
+    if: ${{ !cancelled() && needs.plan.outputs.in_scope == 'true' && needs.conformance.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
