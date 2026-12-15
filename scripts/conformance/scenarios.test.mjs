@@ -5,7 +5,7 @@ import { laneModels, loadModelLists, zeroCostClause } from "./models.mjs"
 import { catalogZeroCostModels, mapLimit, mastracodeAppDataDir, mastracodeLane } from "./run.mjs"
 import { capOpenRouterOutput } from "./mastracode-openrouter-cap.mjs"
 import { firstErrorLine } from "./contract.mjs"
-import { COUNT_TO, HANDSHAKE_SCRIPT, providerOf, refusalForOtherProvider, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, sameModel, steeringVerdict, summarizeTurn, turnFailure } from "./scenarios.mjs"
+import { COUNT_TO, HANDSHAKE_SCRIPT, c12Model, providerOf, refusalForOtherProvider, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, sameModel, steeringVerdict, summarizeTurn, turnFailure } from "./scenarios.mjs"
 
 const count = (n = COUNT_TO) => Array.from({ length: n }, (_, i) => i + 1).join(" ")
 
@@ -216,6 +216,29 @@ test("C12: a model-less refusal about another provider is the silent vendor defa
   const mastracodeBefore = "Could not find API key process.env.OPENAI_API_KEY for model id openai/gpt-5.6-sol"
   assert.equal(refusalForOtherProvider(mastracodeBefore, "anthropic/claude-sonnet-5-5"), "openai")
   assert.equal(refusalForOtherProvider("Could not find API key ANTHROPIC_API_KEY for anthropic/claude-sonnet-5-5", "anthropic/claude-sonnet-5-5"), null)
+})
+
+test("C12: a missing declared model can be refused before a session starts", async () => {
+  const model = "opencode/big-pickle"
+  const defaultModel = "anthropic/claude-sonnet-5-5"
+  const refusal = (id) => `agent_start: refusing to start on the default model — the requested model "${id}" was not applied (Invalid params: model not found: ${id}).`
+  const run = (message) => c12Model({
+    lane: { adapter: "opencode", model },
+    caps: { defaultModel },
+    shared: { mainTurn: { turnEnds: ["completed"], reportedModel: model, models: [model] } },
+    placementArgs: () => ({}),
+    daemon: { async call(tool, args) {
+      assert.equal(tool, "agent_start")
+      assert.equal(Object.hasOwn(args, "model"), false)
+      throw new Error(message)
+    } },
+  })
+
+  const result = await run(refusal(defaultModel))
+  assert.equal(result.status, "pass")
+  assert.equal(result.evidence.defaultRefusal, refusal(defaultModel))
+  assert.equal((await run(refusal("anthropic/another-model"))).status, "fail")
+  assert.equal((await run("agent_start: transport closed")).status, "fail")
 })
 
 test("posture evidence lists tool calls, permission requests and the session mode, capped", () => {

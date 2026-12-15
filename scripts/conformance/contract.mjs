@@ -123,7 +123,7 @@ export const SCENARIOS = Object.freeze([
   {
     id: "C12",
     tier: "T1",
-    title: "model: the requested model is the one that ran; a model-less spawn runs the adapter's declared default, never a silent vendor default",
+    title: "model: the requested model is the one that ran; a model-less spawn runs the declared default or refuses it explicitly",
     gate: (caps) => declared(caps.models, "no models declared (models.default / models.allowed / a model option)"),
     gateSource: "manifest: models, options[model]",
     step: 1,
