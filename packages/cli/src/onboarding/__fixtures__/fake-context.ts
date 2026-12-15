@@ -91,7 +91,7 @@ export function healthySources(): StepSources {
     }),
     latestCliVersion: async () => "1.0.0",
     loginShellPath: async () => "/usr/bin:/bin",
-    secretBackend: async () => ({ id: "linux-libsecret", label: "libsecret (Secret Service)", osEncrypted: true }),
+    secretBackend: async () => ({ id: "macos-keychain", label: "macOS Keychain (security)", osEncrypted: true }),
     resolveAdapterHandle: async (slug) => ({
       bin: slug,
       version_check: { cmd: `probe-${slug}`, parse: "v(\\S+)", range: "*" },

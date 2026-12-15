@@ -74,7 +74,13 @@ function runSecretTool(args: string[], input?: string, deps?: LinuxTokenDeps): P
       }
       resolve({ stdout, stderr })
     })
-    if (input !== undefined) child.stdin?.end(input)
+    if (input !== undefined) {
+      // A secret-tool that exits before consuming stdin closes the pipe on
+      // us: swallow the EPIPE here (the exec callback still surfaces the real
+      // failure) so it never becomes an unhandled error.
+      child.stdin?.on("error", () => {})
+      child.stdin?.end(input)
+    }
   })
 }
 
@@ -139,12 +145,16 @@ async function writeLibsecret(service: string, account: string, token: string, d
 }
 
 async function deleteLibsecret(service: string, account: string, deps?: LinuxTokenDeps): Promise<boolean> {
+  // `secret-tool clear` exits 0 even when nothing matched, but the contract
+  // here (like the macOS/Windows backends) is "true only when an entry
+  // existed" — so look it up first.
+  const existed = (await readLibsecret(service, account, deps)) !== undefined
   try {
     await runSecretTool(["clear", "service", service, "account", account], undefined, deps)
-    return true
   } catch {
     return false
   }
+  return existed
 }
 
 /** Read one file-store slot; `undefined` on a miss. */

@@ -68,7 +68,7 @@ export {
   writeLinuxToken,
   deleteLinuxToken,
 } from "./linux-token-store.js"
-export type { LinuxSecretBackend, LinuxTokenDeps } from "./linux-token-store.js"
+export type { LinuxSecretBackend, LinuxTokenDeps, SecretToolResult } from "./linux-token-store.js"
 export { activeSecretBackend } from "./secret-backend.js"
 export type { SecretBackendInfo } from "./secret-backend.js"
 export { MemoryStore } from "./store/memory-store.js"

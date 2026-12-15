@@ -148,8 +148,11 @@ encryption, zero npm dependencies, and nothing beyond stock Windows
 `secret-tool` (the Secret Service over D-Bus) when a keyring is reachable,
 and otherwise falls back to a 0600 JSON file under
 `~/.agentproto/keychain-file/` (headless servers, containers, CI) with a
-one-time notice that the secrets are not OS-encrypted at rest;
-`activeSecretBackend()` names the resolved backend for `agentproto doctor`.
+one-time notice that the secrets are not OS-encrypted at rest — note that
+OAuth bearer tokens therefore land in plaintext (0600) on a headless Linux
+host by default; `FileStore` with `AGENTPROTO_STORE_KEY` remains the
+encrypted option. `activeSecretBackend()` names the resolved backend for
+`agentproto doctor`.
 `resolveAccount(account, server)` expands the `{server}` template in a
 `tokenStore.account` spec.
 

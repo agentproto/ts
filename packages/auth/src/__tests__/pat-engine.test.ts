@@ -110,14 +110,20 @@ describe("patFlowEngine", () => {
   })
 
   it("defaults to a KeychainStore when opts.store is omitted", async () => {
-    // Only a platform with NO credential backend fails loudly here (the
-    // default wiring reaching KeychainStore without a real keyring in CI):
-    // macOS (Keychain), Windows (DPAPI) and Linux (libsecret / file fallback)
-    // all have one, so they proceed past the store.
-    if (["darwin", "win32", "linux"].includes(process.platform)) return
-    await expect(
-      patFlowEngine.run(provider, null, { server: "https://api.example" }),
-    ).rejects.toThrow(/only supports macOS/)
+    // A platform with NO credential backend fails loudly here — the default
+    // wiring reaching KeychainStore without a real keyring in CI. macOS
+    // (Keychain), Windows (DPAPI) and Linux (libsecret / file fallback) all
+    // have one now, so pin an unsupported platform to keep the assertion
+    // meaningful on every CI runner.
+    const real = Object.getOwnPropertyDescriptor(process, "platform")
+    Object.defineProperty(process, "platform", { value: "freebsd", configurable: true })
+    try {
+      await expect(
+        patFlowEngine.run(provider, null, { server: "https://api.example" }),
+      ).rejects.toThrow(/no Keychain backend/)
+    } finally {
+      if (real) Object.defineProperty(process, "platform", real)
+    }
   })
 })
 

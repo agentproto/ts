@@ -100,6 +100,9 @@ describe("libsecret backend (fake keyring)", () => {
     await expect(readLinuxToken("svc", "acct", deps)).resolves.toBe("tok-1")
     await expect(deleteLinuxToken("svc", "acct", deps)).resolves.toBe(true)
     await expect(readLinuxToken("svc", "acct", deps)).resolves.toBeUndefined()
+    // `secret-tool clear` exits 0 even on a miss; the contract is still
+    // "true only when an entry existed".
+    await expect(deleteLinuxToken("svc", "acct", deps)).resolves.toBe(false)
   })
 })
 
