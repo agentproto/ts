@@ -875,6 +875,18 @@ export function createAgentCliRuntime(
       if (credentialDataDir) extraWritePaths.push(credentialDataDir)
       if (sessionSkillsTargetDir) extraWritePaths.push(sessionSkillsTargetDir)
       if (nativeMemoryWritePath) extraWritePaths.push(nativeMemoryWritePath)
+      // #3164: an app-boundary spawn denies all of $HOME, but every real
+      // spawn hands the adapter an isolated configDir under
+      // `~/.agentproto/adapter-config/<sessionId>` (its native conversation
+      // store, settings, skill links). For adapters that are not claude-code
+      // it was never granted, so the confined harness died on EPERM before
+      // the ACP handshake and the session ended with no output. Grant that
+      // dir as writable — and only that dir, never the whole home — on a
+      // confined spawn. Dedupe against a claudeConfigDir that names the same
+      // path so we never emit a duplicate bind.
+      if (opts?.configDir && !extraWritePaths.includes(opts.configDir)) {
+        extraWritePaths.push(opts.configDir)
+      }
       // A confined spawn denies `$HOME`, but some CLIs still READ their own
       // global config at startup (opencode: ~/.config/opencode, even with
       // OPENCODE_CONFIG_CONTENT set). Those are adapter-declared, READ-only

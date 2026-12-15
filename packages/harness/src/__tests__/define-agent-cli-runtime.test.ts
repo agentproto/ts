@@ -143,6 +143,21 @@ describe("createAgentCliRuntime(...).start() — pid + onActivity threading", ()
     expect(capturedSandboxOpts?.extraWritePaths).toBeUndefined()
   })
 
+  it("grants the session configDir as writable when confined (app_run boundary, #3164)", async () => {
+    // An app_run harness start is confined by the app's fsZones and denies
+    // $HOME. The isolated adapter-config dir lives under $HOME, so without an
+    // explicit write grant the harness dies on EPERM before the ACP handshake
+    // and the session ends with no output.
+    const configDir = "/home/user/.agentproto/adapter-config/sess_3164"
+    const runtime = createAgentCliRuntime(minimalDef)
+    await runtime.start({
+      cwd: "/repo/apps/child",
+      configDir,
+      fsZones: { readOnly: ["/repo/apps/child"], writable: [], hidden: [] },
+    })
+    expect(capturedSandboxOpts?.extraWritePaths).toEqual([configDir])
+  })
+
   it("adds the adapter's declared confined-read paths alongside exact-file grants", async () => {
     // An agent step on opencode under an app boundary: the sandbox denies
     // $HOME, so the manifest's global config dir must ride the same read
