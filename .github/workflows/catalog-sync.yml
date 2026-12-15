@@ -231,14 +231,26 @@ jobs:
       # ~7 modified *.generated.ts files (anthropic/google/xai/minimax/moonshot
       # showed one comment line each) and opened a PR for nothing. Restore any
       # generated file whose ONLY difference is that timestamp.
+      #
+      # The candidate list is materialised before the loop, and the read-only
+      # diffs run with GIT_OPTIONAL_LOCKS=0. `git diff` refreshes the index and
+      # takes `.git/index.lock` to write it back, so piping its output straight
+      # into a loop that runs `git checkout` (which needs that same lock) races
+      # itself: on the runner the very first restore died with
+      # `fatal: Unable to create '.git/index.lock': File exists` (exit 128),
+      # failing the job and skipping drift detection + the PR. Neither change
+      # is cosmetic — the temp file removes the overlap, the env var removes
+      # the write.
       - name: Drop timestamp-only churn
         run: |
-          git diff --name-only -- '*.generated.ts' | while read -r f; do
-            if git diff -I'synced [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z' --quiet -- "$f"; then
+          list="$RUNNER_TEMP/timestamp-only-candidates.txt"
+          GIT_OPTIONAL_LOCKS=0 git diff --name-only -- '*.generated.ts' > "$list"
+          while read -r f; do
+            if GIT_OPTIONAL_LOCKS=0 git diff -I'synced [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z' --quiet -- "$f"; then
               echo "timestamp-only change, restoring: $f"
               git checkout -- "$f"
             fi
-          done
+          done < "$list"
 
       - name: Detect drift
         id: drift
