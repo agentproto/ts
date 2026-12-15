@@ -1,0 +1,71 @@
+name: Harness conformance (live Claude Code Cloud)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: harness-conformance-live-cloud
+  cancel-in-progress: false
+
+jobs:
+  cloud:
+    if: github.ref == 'refs/heads/main'
+    # Restrict this runner group to this workflow at refs/heads/main. The
+    # macOS runner account has a dedicated Claude login in its keychain.
+    runs-on:
+      group: claude-cloud-conformance
+      labels: macOS
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Check runner and prepare the fixture
+        env:
+          CLOUD_FIXTURE_URL: ${{ vars.CONFORMANCE_CLAUDE_CLOUD_FIXTURE_URL }}
+        run: |
+          if [[ ! "$CLOUD_FIXTURE_URL" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo 'Set CONFORMANCE_CLAUDE_CLOUD_FIXTURE_URL to the HTTPS URL of a disposable public GitHub repository.'
+            exit 1
+          fi
+          test -s "$HOME/.claude.json"
+          claude auth status >/dev/null
+          fixture=$(mktemp -d "$RUNNER_TEMP/claude-cloud-fixture.XXXXXX")
+          echo "CLOUD_FIXTURE=$fixture" >> "$GITHUB_ENV"
+          GIT_TERMINAL_PROMPT=0 git clone --depth 1 -- "$CLOUD_FIXTURE_URL" "$fixture"
+
+      - name: Install dependencies and build the CLI and relay
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec turbo run build --filter=@agentproto/cli... --filter=@agentproto/adapter-claude-code-cloud...
+
+      - name: Run T0, T1 and T2 against Claude Code Cloud
+        env:
+          CONFORMANCE_WORK_DIR: ${{ runner.temp }}
+        run: |
+          node scripts/conformance/run.mjs --placement local --adapters claude-code-cloud \
+            --scenarios C02,C11,C20 --cloud-checkout "$CLOUD_FIXTURE" --out conformance-result.json
+
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-result
+          path: conformance-result.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Remove the fixture checkout
+        if: always() && env.CLOUD_FIXTURE != ''
+        run: rm -rf -- "$CLOUD_FIXTURE"

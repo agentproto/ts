@@ -21,7 +21,8 @@
  *                or openrouter/ use OPENCODE_GO_API_KEY or OPENROUTER_API_KEY.
  *   claude-code and claude-sdk  CLAUDE_CODE_OAUTH_TOKEN.
  *   mastracode and mastra-agent  OPENROUTER_API_KEY, with non-Claude models.
- *   claude-code-cloud  relay handshake on the runner; live vendor scenarios skip.
+ *   claude-code-cloud  relay handshake by default; live turns opt in on a
+ *                      dedicated macOS runner with its own Claude login.
  * The CLI defaults to the original three external harness lanes. The workflow
  * selects the first-party adapters and their scenarios through matrix.mjs.
  * `--zero-cost` swaps the opencode lane for whichever zero-priced models the
@@ -33,6 +34,7 @@
  *     [--adapters opencode,claude-code,mastracode] [--scenarios C10,C11 | --tiers T0,T1,T2]
  *     [--bumped opencode] [--zero-cost] [--base-ref origin/main] [--out conformance-result.json]
  *     [--max-cost-usd 0.25] [--lane-concurrency 3] [--bundle <dir>] [--keep-home]
+ *     [--cloud-checkout <clean checkout of a disposable remote>]
  *
  * `--lane-concurrency` (env CONFORMANCE_LANE_CONCURRENCY, default 3) caps how
  * many adapter lanes run at once. Each lane owns its box, HOME-scoped cwd and
@@ -41,7 +43,7 @@
 
 import { LANES } from "./scope.mjs"
 import { execFile, execFileSync } from "node:child_process"
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -140,11 +142,21 @@ function parseArgs(argv) {
   const list = (v) => (v ? v.split(",").map((s) => s.trim()).filter(Boolean) : [])
   const placement = flag("--placement", "local")
   if (!["local", "e2b"].includes(placement)) throw new Error(`--placement must be local or e2b, got ${placement}`)
+  const adapters = list(flag("--adapters", "opencode,claude-code,mastracode"))
+  const cloudCheckout = flag("--cloud-checkout")
+  if (argv.includes("--cloud-checkout")) {
+    if (!cloudCheckout || cloudCheckout.startsWith("--")) throw new Error("--cloud-checkout requires a path")
+    if (placement !== "local" || adapters.length !== 1 || adapters[0] !== "claude-code-cloud") {
+      throw new Error("--cloud-checkout requires --placement local --adapters claude-code-cloud")
+    }
+    if (process.platform !== "darwin") throw new Error("live Claude Code Cloud conformance requires the macOS login keychain")
+  }
   const tiers = list(flag("--tiers", "T0,T1,T2"))
   const scenarios = list(flag("--scenarios")) .length > 0 ? list(flag("--scenarios")) : SCENARIOS.filter((s) => tiers.includes(s.tier)).map((s) => s.id)
   return {
     placement,
-    adapters: list(flag("--adapters", "opencode,claude-code,mastracode")),
+    adapters,
+    cloudCheckout: cloudCheckout ? resolve(cloudCheckout) : null,
     scenarios,
     bumped: list(flag("--bumped")),
     baseRef: flag("--base-ref"),
@@ -274,6 +286,7 @@ export async function buildLane(slug, env, opts = {}) {
       }
     }
     case "claude-code-cloud":
+      if (opts.cloudCheckout) return { adapter: slug, cloudCheckout: opts.cloudCheckout }
       return {
         adapter: slug,
         relayHandshake: true,
@@ -345,7 +358,7 @@ async function runLane({ args, daemon, lane, env, localEnv, bundle, runId }) {
   const handle = await loadHandle(lane.adapter)
   let caps = manifestCapabilities(handle)
   record.capabilities = caps
-  const laneCwd = mkdtempSync(join(localEnv.HOME, `cwd-${lane.adapter}-`))
+  const laneCwd = lane.cloudCheckout ?? mkdtempSync(join(localEnv.HOME, `cwd-${lane.adapter}-`))
   const ctx = {
     daemon,
     lane,
@@ -361,6 +374,7 @@ async function runLane({ args, daemon, lane, env, localEnv, bundle, runId }) {
     anchor: null,
     baseVersion: args.baseRef && caps.npmPin ? basePinVersion(args.baseRef, lane.adapter, caps.npmPin.package) : null,
     placementArgs: () => {
+      if (lane.cloudCheckout) return { cwd: laneCwd, cloud: "anthropic" }
       if (args.placement === "local") return { cwd: laneCwd }
       if (ctx.box) return { cwd: laneCwd, sandbox: { provider: "e2b", reuse: ctx.box.sandboxId, config: {}, env: { passthrough: lane.passthrough } } }
       return {
@@ -523,7 +537,12 @@ async function main() {
   }
   const prefix = join(home, ".npm-global")
   const localEnv = { ...baseEnv, HOME: home, npm_config_prefix: prefix, PATH: `${join(prefix, "bin")}:${baseEnv.PATH}` }
-  mkdirSync(home, { recursive: true })
+  mkdirSync(home, { recursive: true, mode: 0o700 })
+  if (args.cloudCheckout) {
+    // The full OAuth login stays in the runner account's macOS keychain.
+    // Claude and the relay look up account metadata in the isolated HOME.
+    copyFileSync(join(process.env.HOME, ".claude.json"), join(home, ".claude.json"))
+  }
 
   let bundle = null
   const daemonEnv = { ...(args.placement === "local" ? localEnv : baseEnv) }
@@ -558,7 +577,7 @@ async function main() {
       ...Object.fromEntries(Object.entries(process.env).filter(([key]) => /^CONFORMANCE_(ALT_)?MODEL_/.test(key))),
     }
     const lanes = await mapLimit(args.adapters, args.laneConcurrency, (slug) =>
-      buildLane(slug, laneEnv, { zeroCost: args.zeroCost }).catch((error) => ({ adapter: slug, skip: `lane setup failed: ${firstErrorLine(error.message)}` })),
+      buildLane(slug, laneEnv, { zeroCost: args.zeroCost, cloudCheckout: args.cloudCheckout }).catch((error) => ({ adapter: slug, skip: `lane setup failed: ${firstErrorLine(error.message)}` })),
     )
     if (args.placement === "local") {
       for (const lane of lanes) {
