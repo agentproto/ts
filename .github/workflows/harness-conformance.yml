@@ -73,6 +73,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+          package-manager-cache: false
       - name: Install E2B SDK
         run: npm install --prefix "$RUNNER_TEMP/mastracode-probe-sdk" --no-audit --no-fund e2b@2.67.1
       - name: Run both probes in order
