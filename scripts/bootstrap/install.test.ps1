@@ -17,6 +17,7 @@ New-Item -ItemType Directory -Path $Sandbox | Out-Null
 $Log = Join-Path $Sandbox "calls.log"
 $Marker = Join-Path $Sandbox "ps1-shim-ran"
 $env:FAKE_LOG = $Log
+$env:FAKE_PREFIX = $Sandbox
 $env:FAKE_MARKER = $Marker
 $env:PATH = "$Sandbox;$env:PATH"
 
@@ -25,14 +26,17 @@ $env:PATH = "$Sandbox;$env:PATH"
 Set-Content -Path (Join-Path $Sandbox "npm.cmd") -Encoding ASCII -Value @'
 @echo off
 >>"%FAKE_LOG%" echo npm %*
+if "%1"=="prefix" echo %FAKE_PREFIX%
 exit /b 0
 '@
-Set-Content -Path (Join-Path $Sandbox "agentproto.cmd") -Encoding ASCII -Value @'
-@echo off
->>"%FAKE_LOG%" echo agentproto %*
-if "%1"=="--version" echo 0.0.0-fake
-if "%1"=="doctor" echo ok
-exit /b 0
+$dist = Join-Path $Sandbox "node_modules\@agentproto\cli\dist"
+New-Item -ItemType Directory -Path $dist -Force | Out-Null
+Set-Content -Path (Join-Path $dist "cli.mjs") -Encoding ASCII -Value @'
+import { appendFileSync } from 'node:fs'
+const args = process.argv.slice(2)
+appendFileSync(process.env.FAKE_LOG, 'agentproto ' + args.join(' ') + '\n')
+if (args[0] === '--version') console.log('0.0.0-fake')
+if (args[0] === 'daemon') console.log('registered a Startup-folder launcher')
 '@
 foreach ($name in "npm", "agentproto") {
   Set-Content -Path (Join-Path $Sandbox "$name.ps1") -Encoding ASCII -Value 'Set-Content -Path $env:FAKE_MARKER -Value ran'
@@ -41,7 +45,7 @@ foreach ($name in "npm", "agentproto") {
 function Run-Installer($policy) {
   Remove-Item $Log, $Marker -ErrorAction SilentlyContinue
   $cmd = "Get-Content -Raw -LiteralPath '$Installer' | Invoke-Expression"
-  $out = & powershell.exe -NoProfile -ExecutionPolicy $policy -Command $cmd 2>&1 | Out-String
+  $out = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy $policy -Command $cmd 2>&1 | Out-String
   return @{ Out = $out; Code = $LASTEXITCODE }
 }
 
@@ -65,13 +69,23 @@ try {
   Check ($calls -match "(?m)^agentproto --version") "Restricted: agentproto invoked via agentproto.cmd" $calls
   Check (-not (Test-Path $Marker)) "Restricted: no .ps1 shim was executed" $r.Out
   Check ($r.Out -match "ExecutionPolicy is Restricted") "Restricted: warns about the effective policy" $r.Out
-  Check ($r.Out -match "agentproto\.cmd onboard") "Restricted: next step uses agentproto.cmd" $r.Out
-  Check ($r.Out -match "Set-ExecutionPolicy -Scope CurrentUser RemoteSigned") "Restricted: suggests the RemoteSigned fix" $r.Out
+  Check ($r.Out -match "agentproto\.cmd setup") "Restricted: next step uses agentproto.cmd" $r.Out
+  Check ($r.Out.IndexOf("ExecutionPolicy is Restricted") -ge 0 -and
+    $r.Out.IndexOf("ExecutionPolicy is Restricted") -lt $r.Out.IndexOf("Installing @agentproto/cli")) "Restricted: warns before installing" $r.Out
+  Check ($r.Out -match "registered a Startup-folder launcher" -and $r.Out -notmatch "installed as a scheduled task") "Reports Startup registration accurately" $r.Out
+
+  $oldPath = $env:Path
+  try {
+    $env:Path = "$env:SystemRoot\System32"
+    $version = & (Join-Path $Sandbox "agentproto.cmd") --version
+    Check ($LASTEXITCODE -eq 0 -and $version -eq "0.0.0-fake") "The installed shim runs without Node on PATH" $version
+  }
+  finally { $env:Path = $oldPath }
 
   $r = Run-Installer "Bypass"
   Check ($r.Code -eq 0) "Bypass: installer exits 0" $r.Out
   Check ($r.Out -notmatch "ExecutionPolicy is") "Bypass: no policy warning" $r.Out
-  Check ($r.Out -match "agentproto onboard" -and $r.Out -notmatch "agentproto\.cmd onboard") "Bypass: next step is plain agentproto onboard" $r.Out
+  Check ($r.Out -match "agentproto setup" -and $r.Out -notmatch "agentproto\.cmd setup") "Bypass: next step is plain agentproto setup" $r.Out
 }
 finally {
   Remove-Item -Recurse -Force $Sandbox -ErrorAction SilentlyContinue

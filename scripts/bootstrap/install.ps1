@@ -10,7 +10,6 @@ $ErrorActionPreference = "Stop"
 
 $MinNodeMajor = 20
 $MinNodeMinor = 9
-$LtsMajor = 22
 
 # npm and agentproto are ALWAYS invoked through their .cmd shims (never the
 # bare name): on Windows PowerShell a bare `npm` / `agentproto` resolves to the
@@ -33,26 +32,17 @@ function Die($why, $fix) {
   exit 1
 }
 
-# --- 0. ExecutionPolicy (CurrentUser only) ------------------------------------
-# Stock Windows ships ExecutionPolicy Restricted, which makes PowerShell
-# refuse npm.ps1 and every other script shim this setup (and the later
-# onboarding commands the user runs) invokes. Recap point 2. ONLY the
-# CurrentUser scope is touched - Machine/policy scopes need admin and are
-# never modified here; the exact command is printed so the user can undo it.
-try {
-  $PolicyBefore = Get-ExecutionPolicy -Scope CurrentUser
-} catch {
-  $PolicyBefore = $null
+# --- 0. ExecutionPolicy ------------------------------------------------------
+$EffectivePolicy = Get-ExecutionPolicy
+$PolicyBlocksScripts = $EffectivePolicy -in "Restricted", "AllSigned"
+if ($PolicyBlocksScripts) {
+  Warn "PowerShell ExecutionPolicy is ${EffectivePolicy}. Use agentproto.cmd <command>."
 }
-if ("$PolicyBefore" -eq "Restricted") {
-  Info "Running: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned -Force"
-  try {
-    Set-ExecutionPolicy -Scope CurrentUser RemoteSigned -Force
-    Write-Host "    (CurrentUser policy was Restricted; to undo later: Set-ExecutionPolicy -Scope CurrentUser Restricted -Force)"
-  }
-  catch {
-    Warn "Could not set ExecutionPolicy (likely a group policy). Continuing: npm and agentproto are invoked via their .cmd shims, which need no script policy."
-  }
+
+function Refresh-SessionPath {
+  $paths = [Environment]::GetEnvironmentVariable("Path", "Machine"),
+    [Environment]::GetEnvironmentVariable("Path", "User"), $env:Path
+  $env:Path = (($paths -join ";" -split ";") | Where-Object { $_ } | Select-Object -Unique) -join ";"
 }
 
 # --- 1. Windows 10/11 check ---------------------------------------------------
@@ -80,7 +70,7 @@ function NodeVersionOk {
 function InstallLtsNode {
   $winget = Get-Command winget -ErrorAction SilentlyContinue
   if ($winget) {
-    Info "Installing Node $LtsMajor LTS via winget"
+    Info "Installing the Node.js LTS package via winget"
     winget install --id OpenJS.NodeJS.LTS --accept-package-agreements --accept-source-agreements --silent
     if ($LASTEXITCODE -ne 0) {
       Die "winget failed to install OpenJS.NodeJS.LTS (exit $LASTEXITCODE)." "Download Node 22 LTS from https://nodejs.org/, install it, open a NEW PowerShell window, then re-run this script."
@@ -89,10 +79,7 @@ function InstallLtsNode {
   else {
     Die "Node >= $MinNodeMajor.$MinNodeMinor is required but not installed, and winget is not available." "Download Node 22 LTS from https://nodejs.org/, install it, open a NEW PowerShell window, then re-run this script."
   }
-  # winget installs machine-wide; the current session's PATH may not have it yet
-  if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-    $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
-  }
+  Refresh-SessionPath
   if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
     Die "Node.js install did not put node on PATH." "Open a NEW PowerShell window (PATH refresh), then re-run this script."
   }
@@ -103,14 +90,17 @@ if (NodeVersionOk) {
   Info "Node $(NodeVersion) already installed - keeping it (nothing to do)"
 }
 elseif (NodeVersion) {
-  Info "Node $(NodeVersion) is too old (need >= $MinNodeMajor.$MinNodeMinor) - installing Node $LtsMajor LTS"
+  Info "Node $(NodeVersion) is too old (need >= $MinNodeMajor.$MinNodeMinor) - installing the Node.js LTS package"
   InstallLtsNode
 }
 else {
-  Info "Node not found - installing Node $LtsMajor LTS"
+  Info "Node not found - installing the Node.js LTS package"
   InstallLtsNode
 }
 
+if (-not (NodeVersionOk)) {
+  Die "Node $(NodeVersion) does not meet the minimum version." "Install a supported Node.js LTS release and open a new PowerShell window."
+}
 Info "Node $(NodeVersion) ready"
 
 # --- 3. CLI -------------------------------------------------------------------
@@ -124,6 +114,20 @@ Info "Installing @agentproto/cli globally"
 if ($LASTEXITCODE -ne 0) {
   Die "npm i -g @agentproto/cli failed (exit $LASTEXITCODE)." "Run it by hand to see the full npm error: npm.cmd i -g @agentproto/cli"
 }
+Refresh-SessionPath
+$prefix = (& $NpmCmd prefix -g | Out-String).Trim()
+if ($LASTEXITCODE -ne 0 -or -not $prefix) {
+  Die "Could not locate the npm global prefix." "Run npm.cmd prefix -g to check your npm configuration."
+}
+$env:Path = "$prefix;$env:Path"
+$nodePath = (Get-Command node.exe -CommandType Application).Source.Replace("%", "%%")
+$shimPath = Join-Path $prefix $CliCmd
+$entry = Join-Path $prefix "node_modules\@agentproto\cli\dist\cli.mjs"
+if (-not (Test-Path -LiteralPath $entry -PathType Leaf)) {
+  Die "The installed CLI entry point is missing." "Reinstall with npm.cmd i -g @agentproto/cli."
+}
+$shim = '@echo off', ('"{0}" "%~dp0node_modules\@agentproto\cli\dist\cli.mjs" %*' -f $nodePath)
+[IO.File]::WriteAllLines($shimPath, $shim, [Console]::OutputEncoding)
 if (-not (Get-Command $CliCmd -ErrorAction SilentlyContinue)) {
   Die "The agentproto binary is not on PATH after install." "Open a NEW PowerShell window, or check your npm global bin dir (npm config get prefix), then re-run this script."
 }
@@ -138,7 +142,6 @@ Info "Note: if you later develop in the agentproto monorepo itself, the first pn
 # --- 5. Adapters --------------------------------------------------------------
 Info "Available agent harnesses/adapters - none are auto-installed; pick your own:"
 try {
-  $null = (& $CliCmd adapters list 2>&1 | Out-String)
   & $CliCmd adapters list
 }
 catch {
@@ -168,10 +171,10 @@ if ($daemonOk) {
   Info "Daemon already healthy"
 }
 else {
-  Info "Registering the daemon as a scheduled task (agentproto daemon install)"
+  Info "Registering the daemon to start at sign-in (agentproto daemon install)"
   & $CliCmd daemon install
   if ($LASTEXITCODE -eq 0) {
-    Info "Daemon installed as a scheduled task (runs at logon; survives closing windows)"
+    Info "Daemon configured to start at sign-in"
   }
   else {
     Warn "daemon install failed (exit $LASTEXITCODE) - older CLI or ALREADY a daemon running? Falling back to a detached serve window."
@@ -191,22 +194,11 @@ Write-Host "Doctor summary" -ForegroundColor White
 }
 
 # --- 8. Next step -------------------------------------------------------------
-# Get-ExecutionPolicy with no -Scope is the EFFECTIVE policy (GPO scopes
-# included), i.e. what actually decides whether `agentproto` (the .ps1 shim)
-# runs when the user types it in a new window.
-try { $EffectivePolicy = "$(Get-ExecutionPolicy)" } catch { $EffectivePolicy = "" }
-$PolicyBlocksScripts = ($EffectivePolicy -eq "Restricted") -or ($EffectivePolicy -eq "AllSigned")
-
 Write-Host ""
 Write-Host "Done. Next step:" -ForegroundColor White
 if ($PolicyBlocksScripts) {
-  Write-Host "  agentproto.cmd onboard" -ForegroundColor White
-  Write-Host ""
-  Warn "PowerShell ExecutionPolicy is ${EffectivePolicy}: typing 'agentproto' will fail with 'running scripts is disabled on this system' (it resolves to agentproto.ps1)."
-  Write-Host "  Either use the .cmd shim, which needs no policy:  agentproto.cmd <command>" -ForegroundColor Yellow
-  Write-Host "  or allow local scripts for your user (may be blocked by group policy on a work PC):" -ForegroundColor Yellow
-  Write-Host "    Set-ExecutionPolicy -Scope CurrentUser RemoteSigned" -ForegroundColor Yellow
+  Write-Host "  agentproto.cmd setup" -ForegroundColor White
 }
 else {
-  Write-Host "  agentproto onboard" -ForegroundColor White
+  Write-Host "  agentproto setup" -ForegroundColor White
 }

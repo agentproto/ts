@@ -23,6 +23,7 @@ import {
   pathNeedsRefresh,
   systemdUnitPath,
   winDaemonShimCommand,
+  winStartupScriptPath,
   winExecutionPolicyBlocksScripts,
   WIN_EXECUTION_POLICY_PROBE,
   type DaemonHealthInfo,
@@ -30,6 +31,7 @@ import {
 } from "../../commands/daemon.js"
 import { catalogByType } from "../../registry/catalog.js"
 import { constants as fsConstants } from "node:fs"
+import { join } from "node:path"
 import type { OnboardingStep, SetupAction, StepCheck, StepContext } from "../types.js"
 import { readText, tildify } from "./_util.js"
 
@@ -248,6 +250,16 @@ async function checkTask(
   ctx: StepContext,
   taskName: string,
 ): Promise<StepCheck> {
+  const startup = winStartupScriptPath(ctx.homedir, ctx.env.APPDATA ?? join(ctx.homedir, "AppData", "Roaming"))
+  if (await readText(ctx, startup) !== null) {
+    return {
+      id: "daemon.service",
+      title: "Startup launcher",
+      status: "ok",
+      detail: "registered to start at sign-in",
+      data: { startup, installed: true },
+    }
+  }
   const out = await ctx.exec("schtasks", ["/Query", "/TN", taskName], { timeoutMs: 3_000 })
   if (out.code !== 0) {
     return {
@@ -467,7 +479,7 @@ export const daemonStep: OnboardingStep = {
       if (service?.status === "warn" && service.fix?.endsWith("daemon install")) {
         actions.push({
           id: "daemon.install",
-          title: "Install the daemon as a scheduled task at logon and start it",
+          title: "Configure the daemon to start at sign-in and start it",
           default: true,
           async apply(io) {
             const installed = await io.verbs.daemon(["install"])
