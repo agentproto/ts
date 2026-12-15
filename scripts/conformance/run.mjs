@@ -270,7 +270,7 @@ async function buildLane(slug, env, opts = {}) {
         passthrough: keyVar === "OPENROUTER_API_KEY" ? ["OPENROUTER_API_KEY"] : [],
         // The daemon injects the explicit credential for both Zen and Go
         // through the adapter's model-derived OPENCODE_API_KEY mapping.
-        freeZen: provider === "opencode" && (models.model === "opencode/big-pickle" || models.model.endsWith("-free")),
+        skipDefaultModelCheck: provider === "opencode",
         badAuth: { auth: { mode: "api-key", apiKey: keyVar === "OPENROUTER_API_KEY" ? "sk-or-v1-" + "0".repeat(64) : "sk-conformance-invalid-opencode-key" } },
       }
     }
