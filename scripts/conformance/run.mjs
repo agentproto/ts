@@ -17,7 +17,8 @@
  * variable CONFORMANCE_MODEL_<LANE> / CONFORMANCE_ALT_MODEL_<LANE> overrides
  * it). Lanes run concurrently (one e2b box each); scenarios within a lane stay
  * serial because they share sessions and order (see RUN_ORDER).
- *   opencode     OPENROUTER_API_KEY (the model's provider prefix picks the key).
+ *   opencode     anonymous OpenCode Zen by default. Overrides on opencode-go/
+ *                or openrouter/ use OPENCODE_GO_API_KEY or OPENROUTER_API_KEY.
  *   claude-code and claude-sdk  CLAUDE_CODE_OAUTH_TOKEN.
  *   mastracode and mastra-agent  OPENROUTER_API_KEY, with non-Claude models.
  *   claude-code-cloud  relay handshake on the runner; live vendor scenarios skip.
@@ -25,7 +26,7 @@
  * selects the first-party adapters and their scenarios through matrix.mjs.
  * `--zero-cost` swaps the opencode lane for whichever zero-priced models the
  * pinned opencode lists at that moment (selector conformance-zero-cost; on demand only, informative, unstable).
- * A lane without its credential is reported `skipped`, never run on another key.
+ * A lane missing a credential it requires is reported `skipped`.
  *
  * Usage:
  *   node scripts/conformance/run.mjs --placement e2b|local
@@ -211,8 +212,6 @@ export function mastracodeLane(env = {}, models = laneModels("mastracode", env))
   }
   return {
     adapter: "mastracode",
-    // OpenRouter reserves max output x output price per request (mastracode
-    // sends no max_tokens), so a cheap model keeps the reserve far below the balance.
     model: models.model,
     altModel: models.altModel,
     auth: { mode: "api-key", apiKey: env.OPENROUTER_API_KEY },
@@ -261,7 +260,7 @@ export async function buildLane(slug, env, opts = {}) {
     case "opencode": {
       if (opts.zeroCost) return opencodeZeroCostLane(env)
       const models = laneModels(slug, env)
-      // The model's provider prefix says which key funds it.
+      // Zen free models run anonymously. These provider overrides require a key.
       const keyVar = { "opencode-go": "OPENCODE_GO_API_KEY", openrouter: "OPENROUTER_API_KEY" }[models.model.split("/")[0]]
       const key = keyVar ? env[keyVar] : null
       if (keyVar && !key) return { adapter: slug, skip: `no credential: ${keyVar} is not set for the opencode lane` }

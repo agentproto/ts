@@ -226,7 +226,7 @@ export interface SessionTurnEndEvent {
    * Read by the turn-retry controller to refuse re-running a turn that
    * already did something with possible side effects.
    */
-  toolCalls?: string[]
+  toolCalls?: string[]; lastMessage?: string
 }
 
 export interface SessionAwaitingInputEvent {

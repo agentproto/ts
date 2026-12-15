@@ -203,13 +203,20 @@ describe("serviceAuthFlowEngine", () => {
   })
 
   it("defaults to a KeychainStore when opts.store is omitted", async () => {
-    // Off macOS the Keychain backend fails loudly rather than silently — this
-    // asserts the default wiring reaches KeychainStore without needing a real
-    // Keychain in CI.
-    if (process.platform === "darwin") return
-    await expect(
-      serviceAuthFlowEngine.run(provider, discovered, { server: API }),
-    ).rejects.toThrow(/only supports macOS/)
+    // A platform with NO credential backend fails loudly here — the default
+    // wiring reaching KeychainStore without a real keyring in CI. macOS
+    // (Keychain), Windows (DPAPI) and Linux (libsecret / file fallback) all
+    // have one now, so pin an unsupported platform to keep the assertion
+    // meaningful on every CI runner.
+    const real = Object.getOwnPropertyDescriptor(process, "platform")
+    Object.defineProperty(process, "platform", { value: "freebsd", configurable: true })
+    try {
+      await expect(
+        serviceAuthFlowEngine.run(provider, discovered, { server: API }),
+      ).rejects.toThrow(/no Keychain backend/)
+    } finally {
+      if (real) Object.defineProperty(process, "platform", real)
+    }
   })
 
   it("opens the browser by default during the ceremony", async () => {

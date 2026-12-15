@@ -373,9 +373,23 @@ describe("llm:opencode-* generators — real committed snapshots (offline)", () 
     const list = src.slice(src.indexOf("OPENCODE_ZEN_ANTHROPIC_MODELS"))
     const anthropicIds = [...list.matchAll(/^ {2}"([^"]+)",$/gm)].map(m => m[1])
     expect(anthropicIds.length).toBeGreaterThan(15)
-    for (const id of ["claude-opus-5", "claude-sonnet-5", "claude-sonnet-4-6", "claude-fable-5-1"]) {
-      expect(anthropicIds).toContain(id)
+    // Cross-checked against the snapshot's own `provider.npm`, not a named
+    // roster: the Anthropic subset is whatever the source marks
+    // `@ai-sdk/anthropic` and doesn't mark deprecated, so pinning ids here
+    // reddens a sync PR the day OpenCode retires one — the trap #1309, #1531
+    // and #3484 all hit.
+    const zenSnapshot = JSON.parse(
+      await readFile(join(SNAPSHOTS_DIR, "llm-opencode-zen.json"), "utf8")
+    ) as {
+      opencode?: { models: Record<string, { status?: string; provider?: { npm?: string } }> }
     }
+    const expectedAnthropicIds = Object.entries(zenSnapshot.opencode?.models ?? {})
+      .filter(([, model]) => model.status !== "deprecated")
+      .filter(([, model]) => model.provider?.npm === "@ai-sdk/anthropic")
+      .map(([id]) => id)
+      .sort()
+    expect(expectedAnthropicIds.length).toBeGreaterThan(0)
+    expect(anthropicIds).toEqual(expectedAnthropicIds)
   })
 
   it("the committed snapshots are the PRUNED slices, not the 4.6 MB payload", async () => {

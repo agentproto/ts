@@ -306,6 +306,32 @@ describe("spawnAgentSession — money-safety guard at the spawn boundary", () =>
     expect(startSession).not.toHaveBeenCalled()
   })
 
+  it("spawns a model-derived gateway model (kimi) on the inferred moonshot wallet and persists its route", async () => {
+    // Issue #326 end-to-end: claude-code is a FIXED anthropic adapter, but
+    // kimi-k2.7-code bills moonshot, so with no explicit route the spawn
+    // infers the moonshot gateway preset: the moonshot store key is the one
+    // read, the wallet guard accepts it (rather than model_wallet_ineligible
+    // on the anthropic wallet), and descriptor.route carries the gateway so a
+    // restart re-resolves base URL + credential from durable config.
+    storeKeys.value = { moonshot: "ms-key", anthropic: "sk-ant-ambient" }
+    const { resolver, startSession } = makeResolver({
+      ...CLAUDE_CODE_DESC,
+      gatewayAuth: { setEnv: "ANTHROPIC_AUTH_TOKEN" },
+    })
+    const result = await spawnAgentSession(deps(resolver), {
+      adapter: "claude-code",
+      cwd: "/tmp",
+      model: "kimi-k2.7-code",
+      auth: { mode: "api-key" },
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(`expected spawn: ${result.code} ${result.message}`)
+    expect(startSession).toHaveBeenCalledTimes(1)
+    expect(result.descriptor.route?.gateway).toBe("moonshot")
+    // The gateway's own bearer door, not the native anthropic key env.
+    expect(result.descriptor.auth?.setEnv).toBe("ANTHROPIC_AUTH_TOKEN")
+  })
+
   it("ACCEPTS a native model on the subscription wallet", async () => {
     const { resolver, startSession } = makeResolver(CLAUDE_CODE_DESC)
     const result = await spawnAgentSession(deps(resolver), {

@@ -29,6 +29,30 @@ function offlineCtx(): GeneratorContext {
 
 const OUTPUT_PATH = "packages/model-catalog/src/llm/context-windows.generated.ts"
 
+/** A committed snapshot's `data` array, typed only as far as these tests read it. */
+async function snapshotData(id: string): Promise<Array<Record<string, unknown>>> {
+  const raw = await readFile(join(SNAPSHOTS_DIR, `${id}.json`), "utf8")
+  return (JSON.parse(raw) as { data: Array<Record<string, unknown>> }).data
+}
+
+/**
+ * Isolate one model's serialized block so field assertions can't leak across
+ * entries. Returns "" when the id wasn't emitted, which makes `toContain`
+ * assertions on it fail without a bespoke not-found path.
+ */
+function entryBlock(src: string, id: string): string {
+  const marker = `  ${JSON.stringify(id)}: {`
+  const start = src.indexOf(marker)
+  if (start === -1) return ""
+  const nextTop = src.indexOf('\n  "', start + marker.length)
+  return nextTop === -1 ? src.slice(start) : src.slice(start, nextTop)
+}
+
+/** Every entry id the generated file emits, in file order. */
+function emittedIds(src: string): string[] {
+  return [...src.matchAll(/^ {2}"([^"]+)": \{/gm)].map(m => m[1]!)
+}
+
 describe("llm:context-windows generator", () => {
   it("emits exactly one drop-in file at the model-catalog path", async () => {
     const files = await llmContextWindowsGenerator.generate(offlineCtx())
@@ -69,23 +93,96 @@ describe("llm:context-windows generator", () => {
       expect(anthropicIds).toContain(id.replace(/-\d{8}$/, ""))
     }
 
-    // Spot-check one real entry per provider.
-    expect(src).toContain('"claude-opus-4-8": { contextWindow: 1000000, maxOutput: 128000')
-    expect(src).toContain('provider: "anthropic"')
-    expect(src).toContain('"llama-3.3-70b-versatile": { contextWindow: 131072, maxOutput: 32768, provider: "groq" }')
-    expect(src).toContain('"grok-4.5": { contextWindow: 500000, provider: "xai" }')
-    expect(src).toContain('"kimi-k2.6": { contextWindow: 262144, provider: "moonshot" }')
-    expect(src).toContain('"codestral-2508": { contextWindow: 256000, provider: "mistral" }')
+    // Spot-check one real entry per provider, computed from the provider's own
+    // committed snapshot instead of naming ids here. A named id reddens every
+    // sync that retires a model, and nothing in the sync PR can fix it: that
+    // is how "llama-3.3-70b-versatile" (Groq) broke the 2026-12-15 refresh
+    // (PR #3484) — the snapshot moved, the test demanded the retired id.
+    // These checks still pin what the test actually guards, provider by
+    // provider: WHICH snapshot field feeds contextWindow / maxOutput.
+    const spotChecks: Array<{
+      source: string
+      provider: string
+      /** The entry this provider's snapshot row must produce, or undefined if it maps to none. */
+      expected: (model: Record<string, unknown>) => Record<string, unknown> | undefined
+    }> = [
+      {
+        source: "llm-anthropic",
+        provider: "anthropic",
+        expected: m =>
+          m.max_input_tokens && m.max_tokens
+            ? { contextWindow: m.max_input_tokens, maxOutput: m.max_tokens }
+            : undefined,
+      },
+      {
+        source: "llm-groq",
+        provider: "groq",
+        expected: m =>
+          m.context_window
+            ? {
+                contextWindow: m.context_window,
+                ...(m.max_completion_tokens ? { maxOutput: m.max_completion_tokens } : {}),
+              }
+            : undefined,
+      },
+      {
+        source: "llm-xai",
+        provider: "xai",
+        expected: m => (m.context_length ? { contextWindow: m.context_length } : undefined),
+      },
+      {
+        source: "llm-moonshot",
+        provider: "moonshot",
+        expected: m => (m.context_length ? { contextWindow: m.context_length } : undefined),
+      },
+      {
+        source: "llm-mistral",
+        provider: "mistral",
+        expected: m => (m.max_context_length ? { contextWindow: m.max_context_length } : undefined),
+      },
+    ]
+
+    for (const check of spotChecks) {
+      const mapped = (await snapshotData(check.source)).flatMap(model => {
+        const entry = check.expected(model)
+        return entry && typeof model.id === "string" ? [{ id: model.id, entry }] : []
+      })
+      expect(mapped.length, `${check.source} lists at least one mappable model`).toBeGreaterThan(0)
+
+      // At least one emitted entry must carry this provider's values verbatim.
+      // "At least one", not "all": an id can legitimately be claimed by a
+      // later source in the same run, and that is not this test's subject.
+      const agreeing = mapped.filter(({ id, entry }) => {
+        const block = entryBlock(src, id)
+        if (!block.includes(`contextWindow: ${entry.contextWindow}`)) return false
+        if (!block.includes(`provider: "${check.provider}"`)) return false
+        if (entry.maxOutput !== undefined && !block.includes(`maxOutput: ${entry.maxOutput}`)) return false
+        return true
+      })
+      expect(
+        agreeing.length,
+        `${check.provider}: an emitted entry carries its ${check.source} snapshot values`
+      ).toBeGreaterThan(0)
+    }
     // Google — sourced from OpenRouter, remapped to bare native ids. Which
     // ids are confirmed is data (GOOGLE_NATIVE_MODEL_IDS, extended on every
     // Google release), so no id is named here: see the allow-list test below.
 
     // xAI's null-context models (video) are excluded, not emitted as 0/null.
-    expect(src).not.toContain("grok-imagine-video")
+    // Derived from the snapshot, so a retired video model can't fail this.
+    const emitted = new Set(emittedIds(src))
+    const xai = await snapshotData("llm-xai")
+    const nullContextXai = xai.filter(m => !m.context_length).map(m => String(m.id))
+    expect(nullContextXai.length).toBeGreaterThan(0)
+    for (const id of nullContextXai) expect(emitted.has(id), id).toBe(false)
 
     // Mistral's `name` field is an alias pointer, not a display name — never
-    // surfaced as `displayName` for mistral entries.
-    expect(src).not.toContain('"mistral-code-latest": { contextWindow: 256000, displayName:')
+    // surfaced as `displayName` for mistral entries (any of them, not just the
+    // one alias this assertion used to name).
+    for (const m of await snapshotData("llm-mistral")) {
+      const block = entryBlock(src, String(m.id))
+      if (block) expect(block, String(m.id)).not.toContain("displayName")
+    }
 
   })
 

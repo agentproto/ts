@@ -26,6 +26,7 @@ import { closePeriod, reopenPeriod } from "./periods.js"
 import type { BillingDeps, CauseEvent } from "./ports.js"
 import { canonicalAssetRef, normalizeCurrency } from "./model.js"
 import type { DisputeFact, RefundFact, RefundReversedFact } from "./settlement.js"
+import { planCompensation } from "./overdraft.js"
 
 export interface Minted {
   accountId: string
@@ -228,7 +229,9 @@ export async function applyRefundReversal(
       const out = giveBack(events, fact.movement, fact.paymentMovement, ORIGIN_REFUND_REVERSED, "reversed", now)
       const restored = out.reduce((s, e) => s + e.amount, 0)
       out.push(marker(fiat, `${fact.movement}:reversed`, fact.movement, fact.paymentMovement, ORIGIN_REFUND_REVERSED, now))
-      await deps.storage.commit(target.accountId, out)
+      // O3: credits a reversal gives back extinguish a standing debt in the same commit.
+      const toWrite = [...out, ...planCompensation(events, out, fact.movement, target.accountId, now)]
+      await deps.storage.commit(target.accountId, toWrite)
       if (takenBackMinor([...events, ...out], fact.paymentMovement) < fiat.amount) await reopenPeriod(deps, fact.paymentMovement)
       return { status: "applied", restored } as const
     }),
@@ -330,7 +333,9 @@ export async function applyDispute(
         const out = giveBack(events, dp, fact.paymentMovement, ORIGIN_DISPUTE_REINSTATED, "reinstated", now)
         const restored = out.reduce((s, e) => s + e.amount, 0)
         out.push(marker(fiat, `${dp}:reinstated`, dp, fact.paymentMovement, ORIGIN_DISPUTE_REINSTATED, now))
-        await deps.storage.commit(acct, out)
+        // O3: credits a dispute-win reinstatement gives back extinguish a standing debt in the same commit.
+        const toWrite = [...out, ...planCompensation(events, out, dp, acct, now)]
+        await deps.storage.commit(acct, toWrite)
         if (takenBackMinor([...events, ...out], fact.paymentMovement) < paid) await reopenPeriod(deps, fact.paymentMovement)
         return { status: "applied", restored } as const
       }

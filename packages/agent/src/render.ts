@@ -5,7 +5,7 @@
  * to the same bytes whichever path wrote it.
  */
 
-import matter from "gray-matter"
+import { canonicalFrontmatter, stringifyManifest } from "@agentproto/doctype"
 import type { AgentHandle } from "./types.js"
 
 /**
@@ -24,10 +24,10 @@ export interface AgentEntry {
  * disk gives the same bytes (an update does not grow blank lines).
  */
 export function renderAgentMd(entry: AgentEntry): string {
-  const { schema: _schema, ...fields } = entry.agent
-  // JSON round-trip drops undefined and any non-JSON value, so the frontmatter stays plain YAML.
-  const data: Record<string, unknown> = JSON.parse(
-    JSON.stringify({ schema: "agent/v1", ...fields }),
-  )
-  return matter.stringify(`\n${(entry.body ?? "").trim()}\n`, data)
+  return stringifyManifest({
+    data: canonicalFrontmatter(entry.agent, {
+      schema: "agent/v1",
+    }),
+    body: entry.body,
+  })
 }

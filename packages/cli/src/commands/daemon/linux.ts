@@ -263,6 +263,11 @@ export interface LinuxDeps {
   isAlive?: (pid: number) => boolean
   /** Node-version guard; defaults to the installed unit's binary. */
   guardNode?: NodeGuardFn
+  /** Fresh-PATH probe for the pidfile fallback's spawn env (the login shell's
+   *  PATH); defaults to `computeFreshDaemonPath`. Tests stub it so no real
+   *  shell is spawned.
+   */
+  freshPath?: () => Promise<string | null>
 }
 
 /** What `status` shows for the `/health` probe. */
@@ -331,9 +336,13 @@ export type ServeSpawnFn = (opts: {
   fullArgv: string[]
   cwd: string
   logPath: string
+  /** Fresh PATH for the spawned daemon, the pidfile fallback's twin of the
+   *  unit's `Environment=PATH=`. Omitted ⇒ the child inherits this CLI's
+   *  PATH. */
+  path?: string
 }) => Promise<number | null>
 
-export function spawnDetachedServe(opts: { fullArgv: string[]; cwd: string; logPath: string }): Promise<number | null> {
+export function spawnDetachedServe(opts: { fullArgv: string[]; cwd: string; logPath: string; path?: string }): Promise<number | null> {
   return new Promise(resolve => {
     const [cmd, ...rest] = opts.fullArgv
     if (!cmd) {
@@ -352,6 +361,9 @@ export function spawnDetachedServe(opts: { fullArgv: string[]; cwd: string; logP
         cwd: opts.cwd,
         detached: true,
         stdio: ["ignore", fd ?? "ignore", fd ?? "ignore"],
+        // The self-heal for the fallback: the daemon sees the login shell's
+        // PATH, not the minimal one this CLI may have been started with.
+        env: opts.path ? { ...process.env, PATH: opts.path } : process.env,
       })
     } catch {
       resolve(null)
@@ -472,10 +484,14 @@ async function startPidfileDaemon(
 
   await fs.mkdir(dirname(pidPath), { recursive: true })
   await fs.mkdir(dirname(p.log), { recursive: true })
+  // Best-effort fresh PATH (the login shell's), so a CLI installed after
+  // `install` is visible to the spawned daemon too — never blocks the spawn.
+  const freshPath = await (deps.freshPath ?? computeFreshDaemonPath)().catch(() => null)
   const pid = await spawnServe({
     fullArgv: [...p.argv, ...buildServeArgv(cfg)],
     cwd: cfg.daemon?.workspace ?? home,
     logPath: p.log,
+    ...(freshPath ? { path: freshPath } : {}),
   })
   if (pid === null) {
     process.stderr.write(

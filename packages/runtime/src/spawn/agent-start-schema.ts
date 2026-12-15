@@ -43,6 +43,30 @@ export const mcpPositiveNumber = z.preprocess(
   z.number().positive(),
 )
 
+/** Child lifecycle events `notifyParent` accepts. */
+export const NOTIFY_PARENT_EVENTS = ["turn-end", "awaiting-input", "exited"] as const
+
+/** `notifyParent` tolerates the three shapes clients actually send: a real
+ *  array, a JSON-stringified array, or a comma-separated string. */
+export function coerceNotifyParent(v: unknown): unknown {
+  if (typeof v !== "string") return v
+  const trimmed = v.trim()
+  if (trimmed === "") return []
+  if (trimmed.startsWith("[")) {
+    try {
+      return JSON.parse(trimmed)
+    } catch {
+      // fall through to comma splitting so the inner schema reports it
+    }
+  }
+  return trimmed.split(",").map(part => part.trim()).filter(Boolean)
+}
+
+export const notifyParentSchema = z.preprocess(
+  coerceNotifyParent,
+  z.array(z.enum(NOTIFY_PARENT_EVENTS)).optional(),
+)
+
 /** `Details: tool_help {name:"agent_start", topic:"<field>"}` — shared
  *  suffix so every field's pointer stays byte-identical. */
 const help = (field: string) => `Details: tool_help {name:"agent_start", topic:"${field}"}`
@@ -195,6 +219,8 @@ export const agentStartInputShape = {
   notifyParentOnCrash: mcpBool
     .optional()
     .describe(help("notifyParentOnCrash")),
+  notifyParent: notifyParentSchema
+    .describe(help("notifyParent")),
   sentinel: mcpBool
     .optional()
     .describe(help("sentinel")),

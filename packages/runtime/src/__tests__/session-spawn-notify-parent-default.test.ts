@@ -76,3 +76,22 @@ describe("agent_start notifyParentOnCrash default", () => {
     expect(row?.notifyParentOnCrash).toBeUndefined()
   })
 })
+
+describe("agent_start notifyParent", () => {
+  it("records the explicit event list with exited implied", async () => {
+    const row = await spawn({ role: "executor", parentSessionId: "ses_parent", notifyParent: ["turn-end"] })
+    expect(row?.notifyParent).toEqual(["turn-end", "exited"])
+    expect(row?.notifyParentOnCrash).toBe(true)
+  })
+
+  it("an empty list turns notifications off", async () => {
+    const row = await spawn({ role: "executor", parentSessionId: "ses_parent", notifyParent: [] })
+    expect(row?.notifyParent).toBeUndefined()
+    expect(row?.notifyParentOnCrash).toBeUndefined()
+  })
+
+  it("the legacy crash flag maps to the exited event", async () => {
+    const row = await spawn({ role: "supervisor", parentSessionId: "ses_parent", notifyParentOnCrash: true })
+    expect(row?.notifyParent).toEqual(["exited"])
+  })
+})

@@ -172,6 +172,25 @@ describe.skipIf(URL === "")("cap admission on Postgres, two connections", () => 
     }
   })
 
+  it("applyMigrations is replayable under default_transaction_isolation=serializable with two concurrent migrators", async () => {
+    const dev = `${schema}_mig`
+    await pool.query(`DROP SCHEMA IF EXISTS ${dev} CASCADE`)
+    try {
+      const strict = [0, 1].map(() => new Pool({ connectionString: URL, max: 4, options: `-c default_transaction_isolation=serializable` }))
+      try {
+        const results = await Promise.all(strict.map(p => applyMigrations(p, { schema: dev })))
+        // The advisory lock serializes the two migrators: one applies the chain, the other replays nothing.
+        expect(results.flat().sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7])
+        const versions = await pool.query(`SELECT version FROM ${dev}.schema_version ORDER BY version`)
+        expect(versions.rows.map(r => r.version)).toEqual([1, 2, 3, 4, 5, 6, 7])
+      } finally {
+        await Promise.all(strict.map(p => p.end()))
+      }
+    } finally {
+      await pool.query(`DROP SCHEMA IF EXISTS ${dev} CASCADE`)
+    }
+  })
+
   it("refuses a request hash that does not cover the fields, on Postgres too", async () => {
     const s = new PostgresCapStore(pool, { schema })
     await expect(s.admit({ ...(await adm("bad")), requestHash: "f".repeat(64) })).rejects.toThrow(RangeError)

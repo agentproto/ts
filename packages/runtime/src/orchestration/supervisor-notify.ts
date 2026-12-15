@@ -1,5 +1,5 @@
 /**
- * Supervisor crash-notification (PR-4 of the crash-detect chantier).
+ * Supervisor notification (crash-detect PR-4, generalized by `notifyParent`).
  *
  * A crashed agent-cli session already gets discovered and marked by the
  * crash-detect sweep (`crash-reaper.ts`, PR-1) — `markCrashed` flips the row
@@ -8,38 +8,36 @@
  * the parent's own transcript never mentions the death, and it has no
  * reason to poll for it.
  *
- * This module hangs a small subscriber off the once-guarded `session:exited`
- * emission (`emitExited`'s `exitedEmitted` guard — the bus itself does NOT
- * dedup, see sessions.ts) and, for the unexpected-death set only
- * (`status:"error"` or `reason:"crashed"`), delivers a `[child-crashed] …`
- * notice to the crashed child's parent — but ONLY when the child opted in
- * (`notifyParentOnCrash`, resolved at spawn: on by default for an executor with a parent, `false` opts out) and a parent is actually resolvable.
+ * This module hangs a small subscriber off the session event bus and, for the
+ * events a child opted into via `notifyParent` (`turn-end`, `awaiting-input`,
+ * `exited`; `exited` is the unexpected-death set and stays implied whenever
+ * the list is non-empty), delivers a compact in-band notice to the child's
+ * parent. `notifyParentOnCrash` remains the legacy crash-only spelling.
  *
  * The delivery itself never interrupts a busy parent: `enqueuePrompt`/
  * `sendPrompt` reject a busy session unless `interrupt:true`, and
- * `interrupt` cancels the parent's in-flight turn — an automatic crash
- * notice earns neither. So:
- *   The notice travels as a daemon-attested typed message
- *   (`relation:"system"`, `kind:"blocker"`, `urgency:"next-turn"`) through
- *   `registry.sendMessage`:
+ * `interrupt` cancels the parent's in-flight turn — an automatic notice earns
+ * neither. So the notice travels as a daemon-attested typed message
+ * (`relation:"system"`, `urgency:"next-turn"`) through
+ * `registry.sendMessage`:
  *   - parent alive (`running`/`starting`) AND idle (`!busy`) → delivered as
  *     its own turn now (no `interrupt`).
  *   - parent alive AND busy → the notice is parked as its own item in the
  *     parent's prompt queue (`enqueuePrompt({queue:true})`) and drained as a
- *     SEPARATE turn when the current one ends — never concatenated onto the
- *     parent's next prompt, and never stranded until one arrives.
- *   Either way the parent's transcript records a `session-message` from
- *   `system`, never a user prompt.
+ *     SEPARATE turn when the current one ends.
  *   - parent missing/dead, no `parentSessionId`, or the child didn't opt in
- *     → no-op. The free external webhook path (`webhookNotifier`, gated on
- *     `notifyUrl` alone) already covers external notification regardless of
- *     any of this — this module is the OPTIONAL direct in-band signal on
- *     top of it.
+ *     → no-op. The external webhook path (`notifyUrl`) is independent.
  */
 
 import type { SessionDescriptor } from "../sessions/types.js"
+import type { NotifyParentEvent } from "../sessions/notify-parent.js"
 import { createSessionMessage, type SessionMessage } from "../messaging/session-message.js"
-import type { SessionEventBus, SessionExitedEvent } from "../sessions/event-bus.js"
+import type {
+  SessionAwaitingInputEvent,
+  SessionEventBus,
+  SessionExitedEvent,
+  SessionTurnEndEvent,
+} from "../sessions/event-bus.js"
 
 /** The slice of the sessions registry this subscriber needs. Structural so
  *  the wiring is a pure, unit-testable function decoupled from the full
@@ -55,10 +53,25 @@ export interface SupervisorNotifyRegistry {
   ): Promise<unknown>
 }
 
+/** The events this child opted into. `notifyParentOnCrash` is the legacy
+ *  crash-only spelling; `notifyParent` is authoritative when present. */
+function subscribedEvents(child: SessionDescriptor): ReadonlySet<NotifyParentEvent> {
+  if (child.notifyParent) return new Set(child.notifyParent)
+  return new Set<NotifyParentEvent>(child.notifyParentOnCrash ? ["exited"] : [])
+}
+
 /** True iff this exit is the unexpected-death set this module reacts to —
  *  a genuine crash, not an operator kill / natural exit / idle-reap. */
 function isUnexpectedDeath(ev: SessionExitedEvent): boolean {
   return ev.status === "error" || ev.reason === "crashed"
+}
+
+/** First non-empty line of a message, capped so a notice stays a notice. */
+function firstLine(text: string | undefined, max = 240): string | undefined {
+  if (!text) return undefined
+  const line = text.split("\n").map(l => l.trim()).find(l => l.length > 0)
+  if (!line) return undefined
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line
 }
 
 /** Plain-words account of what the child was doing when it died, from the
@@ -75,10 +88,7 @@ function describeLastStatus(child: SessionDescriptor): string {
 }
 
 /** Compose the `[child-crashed] <label/id>: <reason> — <lastError>` notice
- *  text delivered to the parent, followed by one sentence naming the session
- *  that died (label and id) and its last status in plain words. `lastError`
- *  (stamped by `markCrashed`) is appended when present; the reason alone is
- *  still informative without it. */
+ *  text delivered to the parent. */
 function formatCrashNotice(child: SessionDescriptor, ev: SessionExitedEvent): string {
   const who = child.label ?? child.id
   const reason = ev.reason ?? "crashed"
@@ -91,6 +101,66 @@ function formatCrashNotice(child: SessionDescriptor, ev: SessionExitedEvent): st
   )
 }
 
+function formatTurnEndNotice(child: SessionDescriptor, ev: SessionTurnEndEvent): string {
+  const who = child.label ?? child.id
+  const reason = ev.reason ?? "turn-end"
+  const said = firstLine(ev.lastMessage) ?? firstLine(child.activitySummary?.text)
+  const flags = [
+    ev.error ? "error" : undefined,
+    ev.empty ? "empty turn" : undefined,
+    ev.silent ? "silent no-op" : undefined,
+  ].filter((x): x is string => Boolean(x))
+  const suffix = flags.length > 0 ? ` (${flags.join(", ")})` : ""
+  return `[child-done] ${who}: ${reason}${suffix}${said ? ` — ${said}` : ""}`
+}
+
+function formatBlockedNotice(child: SessionDescriptor, ev: SessionAwaitingInputEvent): string {
+  const who = child.label ?? child.id
+  const question = firstLine(ev.question?.text)
+  return `[child-blocked] ${who}: awaiting-input${question ? ` — "${question}"` : ""}`
+}
+
+/** Resolve the parent a notice goes to, or undefined when there is none /
+ *  it is not alive. Guards self-parenting defensively. */
+function liveParent(
+  registry: SupervisorNotifyRegistry,
+  child: SessionDescriptor,
+): SessionDescriptor | undefined {
+  const parentId = child.parentSessionId
+  if (!parentId || parentId === child.id) return undefined
+  const parent = registry.get(parentId)
+  if (!parent) return undefined
+  if (parent.status !== "running" && parent.status !== "starting") return undefined
+  return parent
+}
+
+/** Deliver one notice without ever interrupting the parent. Idempotent
+ *  across duplicate events: the exact notice already queued or in the inbox
+ *  is never sent twice. */
+function deliver(
+  registry: SupervisorNotifyRegistry,
+  parent: SessionDescriptor,
+  child: SessionDescriptor,
+  notice: string,
+  kind: "report" | "blocker",
+): void {
+  if (parent.promptQueue?.some(p => p.message === notice)) return
+  if (parent.inbox?.some(m => m.text === notice)) return
+  const provenance = `child:${child.id}`
+  void registry
+    .sendMessage(
+      createSessionMessage({
+        to: parent.id,
+        from: { relation: "system" },
+        text: notice,
+        kind,
+        urgency: "next-turn",
+      }),
+      { source: provenance, origin: provenance },
+    )
+    .catch(() => {})
+}
+
 /** Wire the subscriber onto `sessionEvents`. Returns the unsubscribe fn
  *  (same contract as `SessionEventBus.on`), for symmetry with the gateway's
  *  other bus subscriptions even though nothing tears it down today. */
@@ -99,44 +169,34 @@ export function wireSupervisorNotify(opts: {
   sessionEvents: SessionEventBus
 }): () => void {
   const { registry, sessionEvents } = opts
-  return sessionEvents.on("session:exited", ev => {
+  const offTurnEnd = sessionEvents.on("session:turn-end", ev => {
+    // A turn that ends awaiting input is covered by the awaiting-input
+    // notice that follows; don't send two notices for one stop.
+    if (ev.awaitingInput) return
+    const child = registry.get(ev.sessionId)
+    if (!child || !subscribedEvents(child).has("turn-end")) return
+    const parent = liveParent(registry, child)
+    if (!parent) return
+    deliver(registry, parent, child, formatTurnEndNotice(child, ev), "report")
+  })
+  const offAwaiting = sessionEvents.on("session:awaiting-input", ev => {
+    const child = registry.get(ev.sessionId)
+    if (!child || !subscribedEvents(child).has("awaiting-input")) return
+    const parent = liveParent(registry, child)
+    if (!parent) return
+    deliver(registry, parent, child, formatBlockedNotice(child, ev), "blocker")
+  })
+  const offExited = sessionEvents.on("session:exited", ev => {
     if (!isUnexpectedDeath(ev)) return
     const child = registry.get(ev.sessionId)
-    if (!child) return
-    if (!child.notifyParentOnCrash) return
-    const parentId = child.parentSessionId
-    // Guard against self/loops: a session can't be its own parent, but stay
-    // defensive rather than trust that invariant blindly here.
-    if (!parentId || parentId === child.id) return
-    const parent = registry.get(parentId)
+    if (!child || !subscribedEvents(child).has("exited")) return
+    const parent = liveParent(registry, child)
     if (!parent) return
-    const parentAlive = parent.status === "running" || parent.status === "starting"
-    if (!parentAlive) return
-    const notice = formatCrashNotice(child, ev)
-    // Idempotent across a duplicate event for the same crash: the exact
-    // notice already waiting (queued, or parked in the inbox) is never sent
-    // twice.
-    if (parent.promptQueue?.some(p => p.message === notice)) return
-    if (parent.inbox?.some(m => m.text === notice)) return
-    const provenance = `child:${child.id}`
-    // A daemon-attested `system` message (the child is dead — it isn't the
-    // sender): kind `blocker`, urgency `next-turn` — delivered as its own
-    // turn now on an idle parent, or after the busy parent's current turn.
-    // Never `interrupt`/`steer`: a crash notice never cuts into a turn.
-    // Fire-and-forget, same as every other automatic bus-driven delivery —
-    // an error here would only mean the parent died in the race since the
-    // alive check above; nothing left to report it to.
-    void registry
-      .sendMessage(
-        createSessionMessage({
-          to: parentId,
-          from: { relation: "system" },
-          text: notice,
-          kind: "blocker",
-          urgency: "next-turn",
-        }),
-        { source: provenance, origin: provenance },
-      )
-      .catch(() => {})
+    deliver(registry, parent, child, formatCrashNotice(child, ev), "blocker")
   })
+  return () => {
+    offTurnEnd()
+    offAwaiting()
+    offExited()
+  }
 }

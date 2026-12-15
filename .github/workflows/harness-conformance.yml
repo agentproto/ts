@@ -7,9 +7,10 @@ name: Harness conformance
 # CLI, and the matrix says which commit and harness version the box ran).
 #
 # Scope (step 1): T0 boot, T1 one turn, T2 session, for claude-code (Haiku,
-# CLAUDE_CODE_OAUTH_TOKEN), opencode and mastracode (the key follows the model prefix, else
-# skipped). The model of each lane is set in scripts/conformance/model-lists.json. It replaces the one-turn PONG smoke
-# that adapter-pin-smoke.yml used to run: there is one suite.
+# CLAUDE_CODE_OAUTH_TOKEN), opencode (anonymous OpenCode Zen free models by
+# default) and mastracode (OPENROUTER_API_KEY). Lane models are defined in
+# scripts/conformance/model-lists.json. The first-party ACP lanes
+# (claude-code-cloud, claude-sdk, mastra-agent) cover C02, C11 and C20 by default.
 #
 # Each adapter is a lane (one job, one e2b box; the long C25 gets a second job and box,
 # see scripts/conformance/matrix.mjs) with its own e2b box and isolated cwd/sessions; the
@@ -39,11 +40,11 @@ on:
   workflow_dispatch:
     inputs:
       adapters:
-        description: "Comma separated adapters (claude-code, opencode, mastracode)"
+        description: "Comma-separated adapters (opencode, claude-code, mastracode, claude-code-cloud, claude-sdk, mastra-agent)"
         required: true
-        default: "opencode,claude-code,mastracode"
+        default: "opencode,claude-code,mastracode,claude-code-cloud,claude-sdk,mastra-agent"
       scenarios:
-        description: "Comma separated scenario ids (empty = T0, T1, T2)"
+        description: "Comma-separated scenario IDs (empty = lane defaults)"
         required: false
         default: ""
       zero_cost_models:
@@ -137,9 +138,8 @@ jobs:
     # One job per adapter lane, plus a second box for scenarios that share
     # nothing with the rest of their lane (scripts/conformance/matrix.mjs).
     # fail-fast stays off: a red lane must not cancel the others, the matrix
-    # wants every cell. All jobs may run at once: each has its own box, and the
-    # jobs of one provider differ by a handful of requests (OpenRouter limits
-    # by credit, not by a low request cap).
+    # wants every cell. Each job has its own box. Zen free usage is rate limited
+    # per source IP.
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -176,9 +176,8 @@ jobs:
           SCENARIOS: ${{ matrix.scenarios }}
           E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # The secret that funds a lane's model follows the model's provider
-          # prefix (opencode-go: the Go key, openrouter: the OpenRouter key).
-          # No key: the lane is skipped.
+          # OpenCode Zen needs no key for the pinned free models. A credentialed
+          # override uses the Go or OpenRouter secret matching its provider.
           OPENCODE_GO_API_KEY: ${{ (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY) }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           # Models come from scripts/conformance/model-lists.json; a repo variable

@@ -333,8 +333,8 @@ export interface ApprovalsEngine {
 export interface DelegatedAnswerInput {
   /** The orchestrator session that answered; absent for the local operator's own call. */
   delegateSessionId?: string
-  /** The request it answered: a held harness permission or a parked workflow approval. */
-  subject: { kind: "harness-permission" | "workflow-approval"; id: string; sessionId?: string }
+  /** The request it answered: a held harness permission, a parked workflow approval, a suspended step, or an escalated input. */
+  subject: { kind: "harness-permission" | "workflow-approval" | "workflow-suspend" | "workflow-escalation"; id: string; sessionId?: string }
   /** The outcome it chose, as the tool reported it. */
   outcome: string
   /** Engine approvals linked to the subject; the pending ones are cancelled. */

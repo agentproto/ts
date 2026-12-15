@@ -6,13 +6,19 @@
  * - Windows → a DPAPI-protected file per slot (`win-token-store.ts`, .NET
  *   `ProtectedData` at `CurrentUser` scope via PowerShell; per-user
  *   encryption, no PowerShell `Get-StoredCredential` module needed).
- * - Anything else (Linux) → still unsupported; libsecret would be the
- *   equivalent to bring next.
+ * - Linux → libsecret via `secret-tool` when a Secret Service is reachable,
+ *   else a 0600 file under `~/.agentproto/keychain-file/`
+ *   (`linux-token-store.ts`).
  */
 
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 
+import {
+  deleteLinuxToken,
+  readLinuxToken,
+  writeLinuxToken,
+} from "./linux-token-store.js"
 import {
   deleteDpapiToken,
   readDpapiToken,
@@ -22,18 +28,17 @@ import {
 const exec = promisify(execFile)
 
 /**
- * Guard the macOS-only backend. Without this, `readKeychainToken` would swallow
- * the missing-`security` error and return undefined on Linux/Windows — making a
- * stored credential look absent and re-prompting on every run — while
- * `writeKeychainToken` would throw an opaque ENOENT. Fail loudly and clearly
- * instead, until a libsecret / Credential Manager backend exists.
+ * Guard the macOS backend. Without this, `readKeychainToken` would swallow
+ * the missing-`security` error and return undefined on an unsupported platform
+ * — making a stored credential look absent and re-prompting on every run —
+ * while `writeKeychainToken` would throw an opaque ENOENT. Fail loudly and
+ * clearly instead. Reached only on a platform the switch above doesn't cover.
  */
 function assertKeychainSupported(): void {
   if (process.platform !== "darwin") {
     throw new Error(
-      `@agentproto/auth token-store: the Keychain backend only supports macOS and Windows ` +
-        `(got platform "${process.platform}"). Provide a libsecret (Linux) implementation ` +
-        `to run here.`,
+      `@agentproto/auth token-store: no Keychain backend on this platform ` +
+        `("${process.platform}"). Supported: macOS (security), Windows (DPAPI), Linux (libsecret / file).`,
     )
   }
 }
@@ -53,6 +58,7 @@ export async function readKeychainToken(
   account: string,
 ): Promise<string | undefined> {
   if (process.platform === "win32") return readDpapiToken(service, account)
+  if (process.platform === "linux") return readLinuxToken(service, account)
   assertKeychainSupported()
   try {
     const { stdout } = await exec("security", [
@@ -77,6 +83,7 @@ export async function writeKeychainToken(
   token: string,
 ): Promise<void> {
   if (process.platform === "win32") return writeDpapiToken(service, account, token)
+  if (process.platform === "linux") return writeLinuxToken(service, account, token)
   assertKeychainSupported()
   await exec("security", [
     "add-generic-password",
@@ -100,6 +107,7 @@ export async function deleteKeychainToken(
   account: string,
 ): Promise<boolean> {
   if (process.platform === "win32") return deleteDpapiToken(service, account)
+  if (process.platform === "linux") return deleteLinuxToken(service, account)
   assertKeychainSupported()
   try {
     await exec("security", [

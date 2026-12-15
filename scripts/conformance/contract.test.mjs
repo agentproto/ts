@@ -137,6 +137,10 @@ test("validateResult and the JSON schema agree on the required shape; the matrix
 test("one retry only for known transient harness errors; a quota hit is a skip; flaky is a retried pass", () => {
   assert.equal(isTransient("Internal error: OpenCode service failure"), true)
   assert.equal(isTransient("Invalid API key"), false)
+  const upstreamLimit = "after session_restart: [Meta] meta/muse-ember-1.1:free is temporarily rate-limited upstream. Please retry shortly"
+  assert.equal(isTransient(upstreamLimit), true)
+  assert.equal(isQuota(upstreamLimit), false)
+  assert.equal(isTransient("Key limit exceeded (total limit)."), false)
   // opencode's request-handler dump: only the exact -32603 + "Internal error"
   // pair retries; the bare opening line or another code/refusal must not.
   const opencodeDump = [

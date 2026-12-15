@@ -18,7 +18,7 @@ describe("price: one rate, derived from the anchor", () => {
   })
   it("moving the one field (creditsPerUnit) moves every category", () => {
     const half = createPricer({
-      manifest: (loadBillingManifestForTest as (n: string, e?: (s: string) => string) => typeof manifest)("demo", s => s.replace("creditsPerUnit: 100", "creditsPerUnit: 50")),
+      manifest: (loadBillingManifestForTest as (n: string, e?: (s: string) => string) => typeof manifest)("demo", s => s.replace('creditsPerUnit: "100"', 'creditsPerUnit: "50"')),
       usage: { categories: [{ id: "llm", cost: { source: "measured" }, margin: 2 }] },
     })
     expect(half.price(ev({ providerCost: { amount: 1, currency: "USD" } })).minor).toBe(10_000)
