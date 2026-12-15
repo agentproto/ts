@@ -234,7 +234,7 @@ test("posture evidence lists tool calls, permission requests and the session mod
   assert.equal(e.session.postureEnforcement, "spawn-config")
 })
 
-test("lane models are AIP-43 selector pins, a repo variable overrides one lane, and no id says whether it is free", () => {
+test("lane models are AIP-43 selector pins and a repo variable overrides one lane", () => {
   const doc = { lists: [{ id: "conformance-opencode", family: "model", ids: ["a/b", "a/c"] }, { id: "conformance-claude-code", family: "model", ids: ["x"] }] }
   assert.deepEqual(laneModels("opencode", {}, doc), { model: "a/b", altModel: "a/c" })
   assert.deepEqual(laneModels("claude-code", {}, doc), { model: "x", altModel: null })
@@ -245,7 +245,10 @@ test("lane models are AIP-43 selector pins, a repo variable overrides one lane, 
   for (const lane of ["opencode", "claude-code", "mastracode"]) {
     const m = laneModels(lane, {}, real)
     assert.ok(m.model && m.model !== m.altModel, lane)
-    assert.ok(!/free/i.test(`${m.model} ${m.altModel}`), `${lane}: a model id must not say whether it is free`)
+  }
+  const { model, altModel } = laneModels("opencode", {}, real)
+  for (const id of [model, altModel]) {
+    assert.match(id, /^opencode\/(?:big-pickle|[\w.-]+-free)$/)
   }
   assert.deepEqual(zeroCostClause(real), { kind: "tag", value: "price:zero" })
 })
