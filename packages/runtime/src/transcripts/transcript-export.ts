@@ -39,8 +39,18 @@ import {
   TranscriptTooLargeError,
   type TranscriptTooLargeReason,
 } from "./transcript-text-budget.js"
+import {
+  importNodeSqlite,
+  openReadonlySqlite,
+  withRetryOnBusy,
+  type SqliteDb,
+} from "./sqlite-read.js"
 
 export { TranscriptTooLargeError, type TranscriptTooLargeReason } from "./transcript-text-budget.js"
+// The opencode native store lives in its own module (freeze cap); re-export
+// so existing dynamic imports of this file keep working.
+import { exportOpenCodeSession, discoverOpenCodeSessions } from "./opencode-export.js"
+export { exportOpenCodeSession, discoverOpenCodeSessions }
 
 // ── Common model ──────────────────────────────────────────────────────
 
@@ -427,16 +437,8 @@ export async function exportClaudeCodeSession(
 
 // ── hermes exporter (SQLite) ──────────────────────────────────────────
 // node:sqlite is experimental in Node 22.x but functional.
-// Isolated here so a future stable import replaces only this function.
-
-// esbuild (via tsup) strips the `node:` prefix from builtin imports. Most
-// builtins work without it, but `node:sqlite` has NO unprefixed name —
-// `import('sqlite')` fails at runtime. A computed specifier dodges the
-// static analysis so the prefix survives bundling.
-const NODE_SQLITE = "node:" + "sqlite"
-async function importNodeSqlite(): Promise<typeof import("node:sqlite")> {
-  return import(/* @vite-ignore */ NODE_SQLITE)
-}
+// The node:sqlite import guard lives in ./sqlite-read.ts (shared with the
+// opencode + mastracode stores).
 
 interface HermesSessionRow {
   id: string
@@ -471,11 +473,10 @@ interface HermesMessageRow {
 }
 
 // Shared by exportHermesSession AND discoverHermesSessions (below) — the
-// open + SQLITE_BUSY-retry handling lives in exactly one place so the two
-// callers can never drift.
-type HermesDb = InstanceType<(typeof import("node:sqlite"))["DatabaseSync"]>
+// open + SQLITE_BUSY-retry handling lives in exactly one place (./sqlite-read.ts)
+// so the callers can never drift.
 
-async function openHermesDb(dbPath: string): Promise<HermesDb> {
+async function openHermesDb(dbPath: string): Promise<SqliteDb> {
   let DatabaseSync: (typeof import("node:sqlite"))["DatabaseSync"]
   try {
     const sqlite = await importNodeSqlite()
@@ -502,55 +503,6 @@ async function openHermesDb(dbPath: string): Promise<HermesDb> {
         `hermes: database is locked (SQLITE_BUSY). ` +
           `Hermes may be writing. Try again in a moment.`,
       )
-    }
-    throw err
-  }
-}
-
-function withRetryOnBusy<T>(fn: () => T): T {
-  try {
-    return fn()
-  } catch (err) {
-    const msg = String(err)
-    if (msg.includes("SQLITE_BUSY") || msg.includes("database is locked")) {
-      // One brief retry — the lock is usually transient
-      try {
-        return fn()
-      } catch {
-        throw new Error(
-          `hermes: database is locked. Hermes may be actively writing. Try again.`,
-        )
-      }
-    }
-    throw err
-  }
-}
-
-/** Generic read-only sqlite open, sharing hermes's node:sqlite plumbing so
- *  the opencode + mastracode-inprocess stores don't each reinvent the
- *  experimental-module guard and the ENOENT/BUSY error mapping. `label` is
- *  the provider name used in the error strings. Returns the same handle
- *  type `withRetryOnBusy` operates on. */
-async function openReadonlySqlite(dbPath: string, label: string): Promise<HermesDb> {
-  let DatabaseSync: (typeof import("node:sqlite"))["DatabaseSync"]
-  try {
-    const sqlite = await importNodeSqlite()
-    DatabaseSync = sqlite.DatabaseSync
-  } catch {
-    throw new Error(`${label}: node:sqlite unavailable. Requires Node.js ≥22.5.0.`)
-  }
-  try {
-    return new DatabaseSync(dbPath, { readOnly: true })
-  } catch (err) {
-    const msg = String(err)
-    if (
-      (err as NodeJS.ErrnoException).code === "ENOENT" ||
-      msg.includes("unable to open database file")
-    ) {
-      throw new Error(`${label}: database not found at ${dbPath}. Has ${label} been run at least once?`)
-    }
-    if (msg.includes("SQLITE_BUSY") || msg.includes("database is locked")) {
-      throw new Error(`${label}: database is locked (SQLITE_BUSY). It may be writing. Try again in a moment.`)
     }
     throw err
   }
@@ -713,7 +665,7 @@ export async function discoverHermesSessions(
 ): Promise<ConversationCandidate[]> {
   const dbPath = join(homedir(), ".hermes", "state.db")
 
-  let db: HermesDb
+  let db: SqliteDb
   try {
     db = await openHermesDb(dbPath)
   } catch (err) {
@@ -1544,241 +1496,6 @@ export async function discoverCodexSessions(
   return scored.map(s => s.candidate)
 }
 
-// ── opencode exporter (opencode.db SQLite) ────────────────────────────
-//
-// Native store: ${XDG_DATA_HOME:-~/.local/share}/opencode/opencode.db — a
-// drizzle-managed sqlite with `session` (keyed by the `ses_…` id opencode
-// returns over ACP, which agentproto records verbatim as adapterSessionId
-// — verified empirically), `message` (JSON `data` per row), and `part`
-// (JSON `data`, one row per text/reasoning/tool block). The `session`
-// table's `directory` column is the conversation's cwd, enabling
-// cwd-scoped discovery.
-
-interface OpenCodeSessionRow {
-  id: string
-  directory?: string
-  title?: string
-  model?: string
-  cost?: number
-  tokens_input?: number
-  tokens_output?: number
-  tokens_reasoning?: number
-  tokens_cache_read?: number
-  tokens_cache_write?: number
-  time_created?: number
-  time_updated?: number
-}
-interface OpenCodeMessageRow {
-  id: string
-  data: string
-  time_created: number
-}
-interface OpenCodePartRow {
-  message_id: string
-  data: string
-  time_created: number
-}
-
-/** The session's isolated opencode data dir (`credentialDataHome`) when it
- *  exists, else the operator's global one. */
-function openCodeDbPath(configDir?: string): string {
-  if (configDir) {
-    const isolated = join(configDir, "auth-data", "opencode", "opencode.db")
-    if (existsSync(isolated)) return isolated
-  }
-  const dataHome = process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share")
-  return join(dataHome, "opencode", "opencode.db")
-}
-
-/** `{"id":"gpt-5-mini","providerID":"openai",…}` → `openai/gpt-5-mini`. */
-function openCodeModelLabel(raw: string | undefined): string | undefined {
-  if (!raw) return undefined
-  try {
-    const m = JSON.parse(raw) as { id?: string; modelID?: string; providerID?: string }
-    const id = m.modelID ?? m.id
-    if (!id) return undefined
-    return m.providerID ? `${m.providerID}/${id}` : id
-  } catch {
-    return undefined
-  }
-}
-
-export async function exportOpenCodeSession(
-  conversationId: string,
-  configDir?: string,
-): Promise<ExportedSession> {
-  const dbPath = openCodeDbPath(configDir)
-  const db = await openReadonlySqlite(dbPath, "opencode")
-  try {
-    const session = withRetryOnBusy(
-      () => db.prepare("SELECT * FROM session WHERE id = ?").get(conversationId) as unknown as
-        | OpenCodeSessionRow
-        | undefined,
-    )
-    if (!session) {
-      throw new Error(
-        `opencode: session "${conversationId}" not found in ${dbPath}. ` +
-          `Sessions are keyed by the ACP session id (ses_…) recorded as adapterSessionId.`,
-      )
-    }
-    const msgRows = withRetryOnBusy(
-      () =>
-        db
-          .prepare("SELECT id, data, time_created FROM message WHERE session_id = ? ORDER BY time_created ASC, id ASC")
-          .all(conversationId) as unknown as OpenCodeMessageRow[],
-    )
-    const partRows = withRetryOnBusy(
-      () =>
-        db
-          .prepare("SELECT message_id, data, time_created FROM part WHERE session_id = ? ORDER BY time_created ASC, id ASC")
-          .all(conversationId) as unknown as OpenCodePartRow[],
-    )
-
-    const partsByMsg = new Map<string, OpenCodePartRow[]>()
-    for (const r of partRows) {
-      const list = partsByMsg.get(r.message_id) ?? []
-      list.push(r)
-      partsByMsg.set(r.message_id, list)
-    }
-
-    const messages: ExportedMessage[] = []
-    let toolCallCount = 0
-    for (const m of msgRows) {
-      let mdata: { role?: string }
-      try {
-        mdata = JSON.parse(m.data) as { role?: string }
-      } catch {
-        continue
-      }
-      const role: ExportedMessage["role"] = mdata.role === "assistant" ? "assistant" : "user"
-      let text = ""
-      let reasoning = ""
-      const toolCalls: { name: string; args: string }[] = []
-      const toolResults: { name?: string; text: string }[] = []
-      for (const pr of partsByMsg.get(m.id) ?? []) {
-        let part: {
-          type?: string
-          text?: string
-          tool?: string
-          state?: { input?: unknown; output?: unknown }
-        }
-        try {
-          part = JSON.parse(pr.data) as typeof part
-        } catch {
-          continue
-        }
-        switch (part.type) {
-          case "text":
-            if (part.text) text += part.text
-            break
-          case "reasoning":
-            if (part.text) reasoning += part.text
-            break
-          case "tool": {
-            const name = part.tool ?? "tool"
-            toolCalls.push({ name, args: JSON.stringify(part.state?.input ?? {}) })
-            toolCallCount += 1
-            const output = part.state?.output
-            if (output !== undefined && output !== null && output !== "") {
-              toolResults.push({ name, text: typeof output === "string" ? output : JSON.stringify(output) })
-            }
-            break
-          }
-          // step-start / step-finish / patch / snapshot / file — skip.
-        }
-      }
-      if (text.trim() || reasoning.trim() || toolCalls.length) {
-        const em: ExportedMessage = { role }
-        if (text.trim()) em.text = text.trim()
-        if (reasoning.trim()) em.reasoning = reasoning.trim()
-        if (toolCalls.length) em.toolCalls = toolCalls
-        em.ts = m.time_created
-        messages.push(em)
-      }
-      for (const tr of toolResults) {
-        messages.push({ role: "tool", text: tr.text, ...(tr.name ? { toolName: tr.name } : {}) })
-      }
-    }
-
-    const meta: ExportedSessionMeta = { source: "opencode" }
-    if (session.title) meta.title = session.title
-    const model = openCodeModelLabel(session.model)
-    if (model) meta.model = model
-    if (session.time_created) meta.startedAt = new Date(session.time_created).toISOString()
-    if (session.time_updated) meta.endedAt = new Date(session.time_updated).toISOString()
-    meta.messageCount = messages.length
-    meta.toolCallCount = toolCallCount
-    if (session.cost != null) meta.costUsd = Number(session.cost)
-    const tk = {
-      ...(session.tokens_input != null ? { input: session.tokens_input } : {}),
-      ...(session.tokens_output != null ? { output: session.tokens_output } : {}),
-      ...(session.tokens_cache_read != null ? { cacheRead: session.tokens_cache_read } : {}),
-      ...(session.tokens_cache_write != null ? { cacheWrite: session.tokens_cache_write } : {}),
-      ...(session.tokens_reasoning != null ? { reasoning: session.tokens_reasoning } : {}),
-    }
-    if (Object.keys(tk).length) meta.tokens = tk
-    return { meta, messages }
-  } finally {
-    db.close()
-  }
-}
-
-export async function discoverOpenCodeSessions(
-  cwd: string,
-  since?: string,
-  expectedId?: string,
-  configDir?: string,
-): Promise<ConversationCandidate[]> {
-  const dbPath = openCodeDbPath(configDir)
-  let db: HermesDb
-  try {
-    db = await openReadonlySqlite(dbPath, "opencode")
-  } catch (err) {
-    // A missing db == opencode never ran here — a normal empty store, not a
-    // discovery error (mirrors discoverHermesSessions).
-    const msg = err instanceof Error ? err.message : String(err)
-    if (msg.includes("database not found")) return []
-    throw err
-  }
-  try {
-    if (expectedId) {
-      const row = withRetryOnBusy(
-        () => db.prepare("SELECT * FROM session WHERE id = ?").get(expectedId) as unknown as
-          | OpenCodeSessionRow
-          | undefined,
-      )
-      return row ? [openCodeRowToCandidate(row)] : []
-    }
-    const rows = withRetryOnBusy(
-      () => db.prepare("SELECT * FROM session WHERE directory = ?").all(cwd) as unknown as OpenCodeSessionRow[],
-    )
-    const sinceMs = since ? Date.parse(since) : NaN
-    return rows
-      .filter(r => {
-        if (!Number.isFinite(sinceMs)) return true
-        // Key off the conversation's START (time_created), never
-        // time_updated — an OLD conversation whose time_updated moves at/
-        // after the window boundary must not pass on that alone (#mis-bind).
-        // A row with no time_created at all has an unprovable start and is
-        // excluded rather than assumed to be in-window.
-        if (r.time_created === undefined) return false
-        return r.time_created >= sinceMs - 1000
-      })
-      .map(openCodeRowToCandidate)
-  } finally {
-    db.close()
-  }
-}
-
-function openCodeRowToCandidate(row: OpenCodeSessionRow): ConversationCandidate {
-  return {
-    conversationId: row.id,
-    ...(row.time_created ? { startedAt: new Date(row.time_created).toISOString() } : {}),
-    ...(row.time_updated ? { lastActivityAt: new Date(row.time_updated).toISOString() } : {}),
-    ...(row.title ? { preview: row.title } : {}),
-  }
-}
-
 // ── mastracode-inprocess exporter (Mastra libsql) ─────────────────────
 //
 // Native store: ${AGENTPROTO_HOME:-~/.agentproto}/mastracode-inprocess/
@@ -1920,7 +1637,7 @@ export async function discoverMastracodeInprocessSessions(
   expectedId?: string,
 ): Promise<ConversationCandidate[]> {
   const dbPath = mastracodeInprocessDbPath()
-  let db: HermesDb
+  let db: SqliteDb
   try {
     db = await openReadonlySqlite(dbPath, "mastracode-inprocess")
   } catch (err) {

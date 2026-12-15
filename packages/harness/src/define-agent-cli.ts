@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { delimiter, dirname, join } from "node:path"
+import { delimiter, dirname, isAbsolute, join } from "node:path"
 import { createDoctype } from "@agentproto/doctype"
 import { agentCliFrontmatterSchema } from "./schema.js"
 import {
@@ -236,7 +236,15 @@ export function createAgentCliRuntime(
     definition,
     async start(opts?: AgentCliStartOptions): Promise<AgentCliRuntimeSession> {
       const cwd = opts?.cwd ?? process.cwd()
-      const resolvedBin = resolveSpawnBin(definition.bin)
+      // Read the override from the host, before applying per-session env.
+      // Only replace the npm launcher; retain the harness's ACP flags.
+      const opencodeBin = definition.id === "opencode" && definition.bin === "npx" && definition.bin_args?.[0] === "-y"
+        ? process.env.AGENTPROTO_OPENCODE_BIN?.trim()
+        : undefined
+      if (opencodeBin && (!isAbsolute(opencodeBin) || (process.platform === "win32" && !/\.exe$/i.test(opencodeBin)))) {
+        throw new Error("AGENTPROTO_OPENCODE_BIN must be an absolute path to the OpenCode executable (.exe on Windows)")
+      }
+      const resolvedBin = resolveSpawnBin(opencodeBin || definition.bin)
       // Compose final argv + env from the manifest + per-call config.
       // Mode patches and option patches land BEFORE the host-provided
       // env so an operator-set option can be observed by the CLI even
@@ -257,7 +265,10 @@ export function createAgentCliRuntime(
         opts?.config?.mode || !contextMode
           ? opts?.config
           : { ...opts?.config, mode: contextMode.id }
-      const composed = composeSpawn(definition, config)
+      const composed = composeSpawn(
+        opencodeBin ? { ...definition, bin_args: definition.bin_args!.slice(2) } : definition,
+        config,
+      )
       const env: Record<string, string> = {
         ...filterStringEnv(process.env),
         ...composed.env,
@@ -1060,7 +1071,9 @@ export function createAgentCliRuntime(
             ? ""
             : cwdMissing
               ? `\ncwd '${cwd}' does not exist — Node reports a missing working directory with this same ENOENT. Recreate the directory, or pass a valid cwd/workspace (is the workspace path stale, or its worktree removed?).`
-              : `\n'${execBin}' was not found on the daemon's PATH. If it works in your own terminal, the daemon's environment may be stale — restart the daemon from a shell where \`which ${definition.bin}\` resolves (\`agentproto daemon restart\`).`
+              : opencodeBin
+                ? "\nThe OpenCode executable set by AGENTPROTO_OPENCODE_BIN was not found."
+                : `\n'${execBin}' was not found on the daemon's PATH. If it works in your own terminal, the daemon's environment may be stale — restart the daemon from a shell where \`which ${definition.bin}\` resolves (\`agentproto daemon restart\`).`
           throw new Error(
             `agent-cli '${definition.id}': failed to spawn '${execBin} ${execArgs.join(" ")}': ${spawnFailure.message}${enoentHint}`,
           )

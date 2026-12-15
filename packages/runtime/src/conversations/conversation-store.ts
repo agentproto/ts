@@ -488,7 +488,7 @@ export const CONVERSATION_STORES: Record<string, ConversationStore> = {
     storeAs: "openCodeResumeId",
     // Match the adapter's portable npx installation: a direct `opencode`
     // binary is not guaranteed to be on the daemon's PATH on every host.
-    attachArgv: (conversationId: string) => ["npx", "-y", "opencode-ai", "-s", conversationId],
+    attachArgv: (conversationId: string) => [...NATIVE_LAUNCH_ARGV.opencode!, "-s", conversationId],
     discover: discoverOpenCode,
     read: readOpenCode,
   },
@@ -524,7 +524,7 @@ export const NATIVE_LAUNCH_ARGV: Record<string, string[]> = {
   "claude-code": ["claude"],
   hermes: ["hermes", "--tui"],
   // Bare arm of the same npx package the adapter spawns IS the TUI.
-  opencode: ["npx", "-y", "opencode-ai"],
+  opencode: ["npx", "-y", "@opencode/cli"],
   mastracode: ["npx", "-y", "mastracode"],
   // The adapter bundles the codex-acp wrapper (ACP-only); the interactive
   // Codex TUI lives in @openai/codex, fetched by npx on first use.
@@ -622,6 +622,8 @@ export function conversationTerminalSlugFor(
   const argv = subject.argv
   if (!argv || argv.length === 0 || !argv[0]) return undefined
   const bin = argvBasename(argv[0])
+  // Sessions started before the OpenCode 2 migration still carry the v1 argv.
+  if (bin === "npx" && argv[1] === "-y" && argv[2] === "opencode-ai") return "opencode"
   for (const [slug, bins] of Object.entries(BARE_LAUNCH_BINS)) {
     if (bins.some(b => argvBasename(b) === bin)) return slug
   }

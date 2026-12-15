@@ -246,6 +246,7 @@ export const agentToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "`auto` prefers the harness's native store and falls back to the daemon's own `events.jsonl`; `native` or `daemon` force one and report its error instead of falling back.",
         "For a claude-code session missing from the registry, `cwd` is required to locate the transcript file.",
+        "OpenCode native exports use the current OpenCode 2 history when the database also retains OpenCode 1 rows.",
       ],
     },
     agent_set_model: {

@@ -14,7 +14,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { CONVERSATION_STORES } from "../conversation-store.js"
+import { CONVERSATION_STORES, conversationTerminalSlugFor } from "../conversation-store.js"
 
 // ── env sandbox helper ────────────────────────────────────────────────
 
@@ -128,7 +128,9 @@ describe("opencode store", () => {
   const SID = "ses_08d70fae8ffewkfZY75uEJn005"
 
   it("resumes a native TUI by its exact OpenCode session id", () => {
-    expect(CONVERSATION_STORES["opencode"]!.attachArgv?.(SID)).toEqual(["npx", "-y", "opencode-ai", "-s", SID])
+    expect(CONVERSATION_STORES["opencode"]!.attachArgv?.(SID)).toEqual(["npx", "-y", "@opencode/cli", "-s", SID])
+    expect(conversationTerminalSlugFor({ argv: ["npx", "-y", "@opencode/cli"] })).toBe("opencode")
+    expect(conversationTerminalSlugFor({ argv: ["npx", "-y", "opencode-ai"] })).toBe("opencode")
   })
 
   function buildDb(sessionId: string, directory: string): void {
@@ -229,6 +231,36 @@ describe("opencode store", () => {
     expect(assistant.reasoning).toBe("thinking")
     expect(assistant.toolCalls?.[0]).toEqual({ name: "read", args: JSON.stringify({ filePath: "/x" }) })
     expect(session.messages[2]).toMatchObject({ role: "tool", toolName: "read", text: "the contents" })
+  })
+
+  it("uses the current OpenCode 2 history when the legacy rows still exist", async () => {
+    buildDb(SID, CWD)
+    const db = new DatabaseSync(join(process.env.XDG_DATA_HOME!, "opencode", "opencode.db"))
+    db.exec(`
+      CREATE TABLE session_v2 AS SELECT * FROM session;
+      UPDATE session_v2 SET title = 'Migrated chat', tokens_output = 30;
+      CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INT, time_created INT, data TEXT);
+      CREATE TABLE session_part (message_id TEXT, session_id TEXT, type TEXT, ordinal INT, data TEXT);
+    `)
+    const message = db.prepare("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)")
+    message.run("msg_question", SID, "user", 1, 1000, JSON.stringify({ text: "What changed?" }))
+    message.run("msg_reply", SID, "assistant", 2, 1001, "{}")
+    const part = db.prepare("INSERT INTO session_part VALUES (?, ?, ?, ?, ?)")
+    part.run("msg_reply", SID, "text", 0, JSON.stringify({ text: "The store changed." }))
+    part.run("msg_reply", SID, "tool", 1, JSON.stringify({
+      name: "read",
+      state: { input: { filePath: "/x" }, content: [{ type: "text", text: "Updated file" }] },
+    }))
+    db.close()
+    const store = CONVERSATION_STORES.opencode!
+    await expect(store.discover({ cwd: CWD })).resolves.toMatchObject([{ conversationId: SID, preview: "Migrated chat" }])
+    const session = await store.read(SID)
+    expect(session.meta.tokens?.output).toBe(30)
+    expect(session.messages).toMatchObject([
+      { role: "user", text: "What changed?" },
+      { role: "assistant", text: "The store changed.", toolCalls: [{ name: "read" }] },
+      { role: "tool", toolName: "read", text: "Updated file" },
+    ])
   })
 })
 

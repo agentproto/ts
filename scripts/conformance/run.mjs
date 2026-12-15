@@ -396,7 +396,11 @@ async function runLane({ args, daemon, lane, env, localEnv, bundle, runId }) {
               `sudo mkdir -p '${laneCwd}' && sudo chown -R "$(id -u):$(id -g)" '${laneCwd}'`,
               ...installCommands(),
               ...(caps.npmPin ? [
-                `set -e; sudo npm i -g --no-audit --no-fund ${caps.npmPin.package}@${caps.npmPin.version} > /tmp/harness-install.log 2>&1 || { tail -20 /tmp/harness-install.log; exit 1; }`,
+                // --force: the workstation template bakes its own runtime CLIs
+                // (e.g. opencode-ai owns /usr/bin/opencode). A pin under a
+                // DIFFERENT package name (@opencode/cli for OpenCode 2) hits
+                // npm EEXIST on that bin; the box is ephemeral, so overwrite.
+                `set -e; sudo npm i -g --no-audit --no-fund --force ${caps.npmPin.package}@${caps.npmPin.version} > /tmp/harness-install.log 2>&1 || { tail -20 /tmp/harness-install.log; exit 1; }`,
               ] : []),
             ],
           },

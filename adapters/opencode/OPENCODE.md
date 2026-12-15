@@ -1,20 +1,20 @@
 ---
 name: opencode
 id: opencode
-description: sst/opencode — open-source coding agent with first-party ACP mode. Spawned as `npx -y opencode-ai acp`, drives the agent over stdio JSON-RPC. Multi-provider (Anthropic, OpenAI, Groq, OpenRouter, OpenCode-hosted, …) — operator picks the underlying model via env-keyed provider auth.
+description: anomalyco/opencode — open-source coding agent with first-party ACP mode. Spawned as `npx -y @opencode/cli acp`, drives the agent over stdio JSON-RPC. Multi-provider (Anthropic, OpenAI, Groq, OpenRouter, OpenCode-hosted, …) — operator picks the underlying model via env-keyed provider auth.
 version: 0.1.0
 bin: npx
-bin_args: ["-y", "opencode-ai@1.19.6", "acp", "--print-logs", "--log-level", "ERROR"]
+bin_args: ["-y", "@opencode/cli@2.5.1", "--print-logs", "--log-level", "error", "acp"]
 install:
   - method: npm
-    package: "opencode-ai@1.19.6"
+    package: "@opencode/cli@2.5.1"
     global: true
   - method: curl
-    url: https://opencode.ai/install
+    url: https://opencode.ai/v2/install
 version_check:
   cmd: opencode --version
   parse: "(\\d+\\.\\d+\\.\\d+)"
-  range: "=1.19.6"
+  range: "=2.5.1"
   timeout_ms: 15000
 auth:
   ref: ./SECRETS.md
@@ -58,9 +58,9 @@ tags: ["opencode", "sst", "acp", "agent-runtime", "coding"]
 
 # OpenCode adapter
 
-`@agentproto/adapter-opencode` wraps **sst/opencode** as an AIP-45 agent
+`@agentproto/adapter-opencode` wraps **anomalyco/opencode** as an AIP-45 agent
 CLI. OpenCode ships its own ACP server — no third-party wrapper is
-needed; the adapter spawns `npx -y opencode-ai acp` and drives the
+needed; the adapter spawns `npx -y @opencode/cli acp` and drives the
 agent over stdio JSON-RPC.
 
 ## Why OpenCode
@@ -73,14 +73,29 @@ agent over stdio JSON-RPC.
 
 ```bash
 # npm (global)
-npm install -g opencode-ai
+npm install -g @opencode/cli
 
 # or curl bootstrap
-curl -fsSL https://opencode.ai/install | bash
+curl -fsSL https://opencode.ai/v2/install | bash
 ```
 
-The npx form `npx -y opencode-ai acp` works without a global install
+The npx form `npx -y @opencode/cli acp` works without a global install
 — the adapter prefers this for ephemeral / sandboxed spawns.
+
+OpenCode 2 uses the same default `opencode.db` location as OpenCode 1 and
+migrates an existing database when it opens it. ACP can resume migrated
+sessions by their existing IDs. Keep a copy of the OpenCode 1 data directory
+if you need to use OpenCode 1 again. For a global install, remove the
+package-managed OpenCode 1 CLI before installing OpenCode 2. See the upstream
+[migration guide](https://opencode.ai/docs/migrate-v1/).
+
+Set `AGENTPROTO_OPENCODE_BIN` in the daemon host's environment to use an
+installed OpenCode 2 executable for ACP. The value is an absolute path. On
+Windows, this can point to `opencode-cli.exe` inside the desktop app.
+
+```powershell
+$env:AGENTPROTO_OPENCODE_BIN = 'C:\Program Files\OpenCode\opencode-cli.exe'
+```
 
 ## First-request size
 
