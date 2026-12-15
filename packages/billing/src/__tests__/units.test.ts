@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { addDuration, addMonthsUtc, bonusPercent, convertMinor, entryRatio, grantKey, periodKey } from "../index.js"
+import { addDuration, addMonthsUtc, bonusPercent, convertMinor, entryRatio, fiatDeclaration, grantKey, offerToProduct, periodKey } from "../index.js"
 import type { Grant } from "../types.js"
 
 describe("rule 9 and 26: rates and rounding", () => {
@@ -58,5 +58,22 @@ describe("grant periods and keys (rule 15)", () => {
     const base = { trigger: { kind: "manual" }, amount: { fixedMinor: 1 }, partition: "A:b", key: "{account}:once" } as unknown as Grant
     expect(grantKey({ ...base, id: "g1" }, "acc")).toBe("grant:g1:acc:once")
     expect(grantKey({ ...base, id: "g2" }, "acc")).toBe("grant:g2:acc:once")
+  })
+})
+
+describe("offerToProduct", () => {
+  it("maps a one-time offer to a pricing product with a lowercase ISO-4217 currency", () => {
+    const offer = { id: "starter", price: { model: "one-time", amountMinor: 1000, currency: "EUR" } } as unknown as import("../types.js").Offer
+    const p = offerToProduct(offer, "aip://55/starter")
+    expect(p).toMatchObject({ id: "starter", kind: "pricing", schema: "product/v1", on: { aip: 55, id: "starter" } })
+    expect(p.price).toEqual({ model: "one-time", amountMinor: 1000, currency: "eur" })
+  })
+})
+
+describe("fiatDeclaration", () => {
+  it("normalizes a fiat asset ref stored in lower case or with an aip://49/ prefix", () => {
+    expect(fiatDeclaration("eur")).toMatchObject({ ref: "EUR", symbol: "EUR", name: "EUR", decimals: 2, standard: "iso4217" })
+    expect(fiatDeclaration("aip://49/eur")).toMatchObject({ ref: "EUR", decimals: 2 })
+    expect(fiatDeclaration("aip://49/USD")).toMatchObject({ ref: "USD", decimals: 2 })
   })
 })

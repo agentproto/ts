@@ -417,3 +417,16 @@ describe("O3: the payment that lands credits extinguishes the debt in the same c
     expect((await w.lots("u1")).find(l => l.id === lot)?.remaining).toBe(-70)
   })
 })
+
+/** debtLotId and resolveLimit name the asset by its canonical ref: a lowercase or prefixed spelling is the same asset. */
+describe("debtLotId and resolveLimit use the canonical asset ref", () => {
+  it("a lowercase and a prefixed spelling are the same asset", () => {
+    const m = demo(withOverdraft("overdraft:\n  limits: { DEMO_CREDITS: 500 }"))
+    expect(debtLotId("u1", "demo_credits")).toBe(debtLotId("u1", "DEMO_CREDITS"))
+    expect(debtLotId("u1", "aip://49/demo_credits")).toBe(debtLotId("u1", "DEMO_CREDITS"))
+    expect(debtLotId("u1", "demo_credits")).not.toBe(debtLotId("u1", "OTHER_CREDITS"))
+    expect(resolveLimit(m, "demo_credits")).toBe(500)
+    expect(resolveLimit(m, "aip://49/demo_credits")).toBe(500)
+    expect(resolveLimit(m, "DEMO_CREDITS")).toBe(500)
+  })
+})

@@ -50,7 +50,7 @@ export const fiatDecimals = (currency: string): number => {
 
 /** The AIP-49 declaration of a fiat asset referenced by `{ ref: aip://49/EUR }`. */
 export function fiatDeclaration(ref: string): AssetDeclaration {
-  const code = normalizeRef(ref)
+  const code = canonicalAssetRef(ref) ?? normalizeRef(ref)
   return {
     ref: code,
     name: code,
