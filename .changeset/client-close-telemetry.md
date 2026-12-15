@@ -1,7 +1,7 @@
 ---
-"@agentproto/pairing": patch
+"@agentproto/pairing": minor
 "@agentproto/pairing-host": patch
-"@agentproto/secrets": patch
+"@agentproto/secrets": minor
 "@agentproto/acp": patch
 ---
 

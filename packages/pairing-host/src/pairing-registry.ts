@@ -1125,7 +1125,8 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
           // Why this client's earlier channels ended, as the client noted it
           // (sanitized and bounded when the hello is parsed). JSON quoting
           // keeps a hostile value on its own line.
-          for (const r of handshakeSession.closeReports ?? []) {
+          // Gated like the line above: a flapping client re-sends them on each retry.
+          for (const r of out ? (handshakeSession.closeReports ?? []) : []) {
             log(
               `[pairing] client-close-reason ${codeForFingerprint(ctx.fingerprint)} at=${r.at}` +
                 `${r.ms !== undefined ? ` after=${r.ms}ms` : ""} source=${r.source}` +

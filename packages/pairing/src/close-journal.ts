@@ -114,24 +114,27 @@ interface EventTargetLike {
 
 const LIFECYCLE_EVENTS = ["pagehide", "pageshow", "freeze", "resume", "online", "offline", "beforeunload"] as const
 
+/** An optional browser global, read untyped (absent in a worker or Node). */
+function readGlobal<T>(key: string): T | undefined {
+  return Reflect.get(globalThis, key)
+}
+
 /**
  * Watch the page lifecycle while a channel is up. In a service worker there is
  * nothing to observe beyond the context itself. `onEvent` lets the caller
  * persist a hint right away (a page may die before its WebSocket reports).
  */
 export function observeLifecycle(now: () => number, onEvent?: (context: string) => void): LifecycleObserver {
-  type PageGlobal = Partial<EventTargetLike> & {
-    document?: Partial<EventTargetLike> & { visibilityState?: string }
-    performance?: { getEntriesByType?: (t: string) => Array<{ type?: string }> }
-  }
-  const g: PageGlobal = globalThis
-  const worker = typeof g.document === "undefined"
+  const win = readGlobal<Partial<EventTargetLike>>("window") ?? {}
+  const doc = readGlobal<Partial<EventTargetLike> & { visibilityState?: string }>("document")
+  const perf = readGlobal<{ getEntriesByType?: (t: string) => ArrayLike<{ type?: string }> }>("performance")
+  const worker = doc === undefined
   const startedAt = now()
   const events: string[] = []
   const cleanups: Array<() => void> = []
   let nav = ""
   try {
-    const type = g.performance?.getEntriesByType?.("navigation")?.[0]?.type
+    const type = perf?.getEntriesByType?.("navigation")?.[0]?.type
     if (type && type !== "navigate") nav = `nav:${type}`
   } catch {
     /* ignore */
@@ -145,12 +148,12 @@ export function observeLifecycle(now: () => number, onEvent?: (context: string) 
   if (!worker) {
     for (const name of LIFECYCLE_EVENTS) {
       const handler = (): void => note(name)
-      g.addEventListener?.(name, handler)
-      cleanups.push(() => g.removeEventListener?.(name, handler))
+      win.addEventListener?.(name, handler)
+      cleanups.push(() => win.removeEventListener?.(name, handler))
     }
-    const visibility = (): void => note(`visibility:${g.document?.visibilityState ?? "?"}`)
-    g.document?.addEventListener?.("visibilitychange", visibility)
-    cleanups.push(() => g.document?.removeEventListener?.("visibilitychange", visibility))
+    const visibility = (): void => note(`visibility:${doc?.visibilityState ?? "?"}`)
+    doc?.addEventListener?.("visibilitychange", visibility)
+    cleanups.push(() => doc?.removeEventListener?.("visibilitychange", visibility))
   }
   return { context, stop: () => cleanups.forEach(c => c()) }
 }

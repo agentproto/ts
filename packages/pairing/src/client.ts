@@ -381,7 +381,10 @@ export function connect(credential: PairCredential, opts: ConnectOptions = {}): 
           pongTimer = setTimeout(() => l.sink.close("keepalive timeout"), pongTimeoutMs)
         }, keepAliveMs)
       }
-      l.sink.onClose(reason => {
+      let ended = false
+      const onEnded = (reason?: string): void => {
+        if (ended) return
+        ended = true
         lifecycle?.stop()
         if (journal && lifecycle) {
           const endedAt = now()
@@ -389,7 +392,7 @@ export function connect(credential: PairCredential, opts: ConnectOptions = {}): 
           const code = /code=(\d{1,5})/.exec(text)?.[1]
           const report: ClientCloseReport = {
             at: iso(endedAt),
-            ms: Math.max(0, endedAt - upAt),
+            ms: Math.min(86_400_000, Math.max(0, endedAt - upAt)),
             source: closeSource(reason),
             reason: text.slice(0, 160),
             ...(code ? { code: Number(code) } : {}),
@@ -411,11 +414,12 @@ export function connect(credential: PairCredential, opts: ConnectOptions = {}): 
               : new TunnelClientError("disconnected", `lost the connection to ${credential.name}`)),
         )
         resolve(revoked)
-      })
+      }
+      l.sink.onClose(onEnded)
       if (!l.sink.isOpen) {
-        // Closed between the greeting and now: onClose already fired.
-        failPending(l, new TunnelClientError("disconnected", `lost the connection to ${credential.name}`))
-        resolve(revoked)
+        // Closed between the greeting and now: onClose already fired (and was
+        // dropped), so run the same cleanup and journal the close here.
+        onEnded("closed before the channel was served")
       }
     })
   }
