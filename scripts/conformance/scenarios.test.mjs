@@ -155,11 +155,11 @@ test("MastraCode caps only OpenRouter chat POSTs and preserves smaller limits", 
   })
 })
 
-test("mastracode lane: skipped without the OpenRouter key, a cheap Qwen model through OpenRouter with it", () => {
+test("mastracode lane requires an OpenRouter key for its free defaults", () => {
   assert.match(mastracodeLane().skip, /^no credential:/)
   const lane = mastracodeLane({ OPENROUTER_API_KEY: "k2" })
-  assert.equal(lane.model, "openrouter/qwen/qwen3.7-flash")
-  assert.equal(lane.altModel, "openrouter/qwen/qwen3-coder-30b-a3b-instruct")
+  assert.match(lane.model, /^openrouter\/.+:free$/)
+  assert.match(lane.altModel, /^openrouter\/.+:free$/)
   assert.notEqual(lane.altModel, lane.model)
   assert.ok(!/anthropic|claude|haiku|opencode/i.test(JSON.stringify(lane)))
   assert.ok(lane.maxCostUsd > 0.25, "the lane needs more than the suite-wide per-session cap")
@@ -234,7 +234,7 @@ test("posture evidence lists tool calls, permission requests and the session mod
   assert.equal(e.session.postureEnforcement, "spawn-config")
 })
 
-test("lane models are AIP-43 selector pins, a repo variable overrides one lane, and no id says whether it is free", () => {
+test("lane models are AIP-43 selector pins and a repo variable overrides one lane", () => {
   const doc = { lists: [{ id: "conformance-opencode", family: "model", ids: ["a/b", "a/c"] }, { id: "conformance-claude-code", family: "model", ids: ["x"] }] }
   assert.deepEqual(laneModels("opencode", {}, doc), { model: "a/b", altModel: "a/c" })
   assert.deepEqual(laneModels("claude-code", {}, doc), { model: "x", altModel: null })
@@ -245,7 +245,12 @@ test("lane models are AIP-43 selector pins, a repo variable overrides one lane, 
   for (const lane of ["opencode", "claude-code", "mastracode"]) {
     const m = laneModels(lane, {}, real)
     assert.ok(m.model && m.model !== m.altModel, lane)
-    assert.ok(!/free/i.test(`${m.model} ${m.altModel}`), `${lane}: a model id must not say whether it is free`)
   }
+  const { model, altModel } = laneModels("opencode", {}, real)
+  for (const id of [model, altModel]) {
+    assert.match(id, /^opencode\/(?:big-pickle|[\w.-]+-free)$/)
+  }
+  const overrides = { CONFORMANCE_MODEL_OPENCODE: "opencode-go/primary", CONFORMANCE_ALT_MODEL_OPENCODE: "opencode-go/alternate" }
+  assert.deepEqual(laneModels("opencode", overrides, real), { model: "opencode-go/primary", altModel: "opencode-go/alternate" })
   assert.deepEqual(zeroCostClause(real), { kind: "tag", value: "price:zero" })
 })
