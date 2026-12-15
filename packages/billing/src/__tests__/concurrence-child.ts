@@ -28,6 +28,7 @@ import { assertCommitGuard, fold, type Lot, type WalletEvent } from "@agentproto
 import type { StoragePort } from "@agentproto/wallet/ports"
 import { createDebit } from "../spend/index.js"
 import { ManualClock } from "../testing/index.js"
+import { debtLotId, planCompensation } from "../overdraft.js"
 
 const NOW = Date.UTC(2026, 10, 20, 12, 0, 0)
 
@@ -47,6 +48,7 @@ const DB_PATH = need("DB")
 const TMP = need("TMP")
 const INDEX = need("INDEX")
 const PEER = env("PEER")
+const SCENARIO = env("SCENARIO")
 const BARRIER_TIMEOUT_MS = 5_000
 const WAIT_TIMEOUT_MS = 60_000
 
@@ -165,6 +167,34 @@ class SqliteStorage implements StoragePort {
 }
 
 const ACCOUNT = "acct"
+const ASSET = need("ASSET")
+
+/** STORE-COMP-COMMIT on the SQLite store: a repayment lands whole under the repay guard, an over-repay is refused. */
+async function runRepay(storage: SqliteStorage): Promise<{ debt: number; bought: number; overRefused: boolean }> {
+  const debt = debtLotId(ACCOUNT, ASSET)
+  // Seed the debt lot: a mint of 0 with a null floor, then a burn of 300.
+  await storage.commit(ACCOUNT, [
+    { id: "s0", accountId: ACCOUNT, kind: "mint", asset: ASSET, partitionId: `${ASSET}:debt`, restriction: [], amount: 0, lotId: debt, occurredAt: NOW, cause: "seed", origin: "seed", floor: null },
+    { id: "s1", accountId: ACCOUNT, kind: "burn", asset: ASSET, partitionId: `${ASSET}:debt`, restriction: [], amount: 300, lotId: debt, occurredAt: NOW, cause: "seed", origin: "seed" },
+  ])
+  const journal = await storage.loadEvents(ACCOUNT)
+  const landed = [{ id: "c2", accountId: ACCOUNT, kind: "mint", asset: ASSET, partitionId: `${ASSET}:purchased`, restriction: [], amount: 1000, lotId: "BOUGHT", occurredAt: NOW, cause: "pay-1", origin: "pay-1" }] as WalletEvent[]
+  const comp = planCompensation(journal, landed, "pay-1", ACCOUNT, NOW)
+  await storage.commit(ACCOUNT, [...landed, ...comp])
+  const lots = await storage.loadLots(ACCOUNT)
+  const debtLot = lots.find(l => l.id === debt)
+  const bought = lots.find(l => l.id === "BOUGHT")
+  if (debtLot === undefined) throw new Error("the debt lot vanished")
+  if (bought === undefined) throw new Error("the bought lot vanished")
+  // A repay past the (now zero) debt must be refused as a whole, the credits included.
+  let overRefused = false
+  try {
+    await storage.commit(ACCOUNT, [{ id: "s9", accountId: ACCOUNT, kind: "repay", asset: ASSET, partitionId: `${ASSET}:debt`, restriction: [], amount: 500, lotId: debt, occurredAt: NOW, cause: "pay-1", origin: "pay-1" }])
+  } catch {
+    overRefused = true
+  }
+  return { debt: debtLot.remaining, bought: bought.remaining, overRefused }
+}
 
 async function main(): Promise<void> {
   mkdirSync(TMP, { recursive: true })
@@ -173,8 +203,18 @@ async function main(): Promise<void> {
 
   const db = new DatabaseSync(DB_PATH)
   db.exec("PRAGMA busy_timeout = 30000")
-  const barrier = PEER === undefined ? undefined : { index: INDEX, peer: PEER }
+  const barrier = SCENARIO === "repay" ? undefined : PEER === undefined ? undefined : { index: INDEX, peer: PEER }
   const storage = new SqliteStorage(db, barrier)
+  if (SCENARIO === "repay") {
+    // The repayment is a single-process guard test: only index 0 runs it, index 1 is a silent peer.
+    if (INDEX !== "0") {
+      writeFileSync(marker(`result-${INDEX}.json`), JSON.stringify({ exit: 0, result: { skipped: true } }))
+      return
+    }
+    const out = await runRepay(storage)
+    writeFileSync(marker(`result-${INDEX}.json`), JSON.stringify({ exit: 0, result: { ok: true, ...out } }))
+    return
+  }
   const engine = createDebit({ storage, clock: new ManualClock(NOW) }, { asset: need("ASSET") })
   const result = await engine.debit({
     accountId: ACCOUNT,
