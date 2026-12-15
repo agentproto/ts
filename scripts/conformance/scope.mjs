@@ -25,7 +25,8 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-export const LANES = ["claude-code", "opencode", "mastracode"]
+export const FIRST_PARTY_ACP_LANES = ["claude-code-cloud", "claude-sdk", "mastra-agent"]
+export const LANES = ["claude-code", "opencode", "mastracode", ...FIRST_PARTY_ACP_LANES]
 export const SCOPE_LABEL = "conformance"
 
 /** Files that never put a PR in scope on their own. */

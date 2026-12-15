@@ -10,6 +10,7 @@
  * throws only on runner bugs. `ctx` is built by run.mjs (see `Lane`).
  */
 
+import { adapterPackage, BOX_PREFIX, REPO_ROOT } from "./bundle.mjs"
 import { execFile } from "node:child_process"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
@@ -316,9 +317,16 @@ export function handshakeCommand(handle, { versionOverride, scriptPath = "/tmp/c
 
 async function runHandshake(ctx, opts = {}) {
   if (ctx.box) {
+    const source = join(REPO_ROOT, "adapters", ctx.lane.adapter) + "/"
+    const installed = join(BOX_PREFIX, "node_modules", adapterPackage(ctx.lane.adapter))
+    const handle = {
+      ...ctx.handle,
+      bin_args: ctx.handle.bin_args?.map((arg) =>
+        arg.startsWith(source) ? join(installed, arg.slice(source.length)) : arg),
+    }
     const r = await ctx.daemon.call(
       "sandbox_exec",
-      { provider: ctx.box.provider, sandboxId: ctx.box.sandboxId, command: handshakeCommand(ctx.handle, opts), files: [{ path: "/tmp/conformance-handshake.mjs", content: HANDSHAKE_SCRIPT }], timeoutMs: 150_000 },
+      { provider: ctx.box.provider, sandboxId: ctx.box.sandboxId, command: handshakeCommand(handle, opts), files: [{ path: "/tmp/conformance-handshake.mjs", content: HANDSHAKE_SCRIPT }], timeoutMs: 150_000 },
       { timeoutMs: 210_000 },
     )
     return { stdout: r.stdout ?? "", stderr: r.stderr ?? "", exitCode: r.exitCode ?? 0 }

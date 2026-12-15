@@ -17,6 +17,7 @@
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { SCENARIOS } from "./contract.mjs"
+import { FIRST_PARTY_ACP_LANES } from "./scope.mjs"
 
 /**
  * Scenarios that run in their own box per adapter. Only worth it where the
@@ -40,7 +41,12 @@ export function planMatrix({ adapters, scenarios = [], bumped = [] }) {
   const include = []
   for (const adapter of adapters) {
     const own = (OWN_JOB[adapter] ?? []).filter((id) => all.includes(id))
-    const core = all.filter((id) => !own.includes(id))
+    // These lanes cover the ACP server lifecycle. External harness installation
+    // and broader harness behavior have separate conformance lanes.
+    const selected = !scenarios.length && FIRST_PARTY_ACP_LANES.includes(adapter)
+      ? ["C02", "C11", "C20"]
+      : all
+    const core = selected.filter((id) => !own.includes(id))
     const groups = [core, own].filter((g) => g.length > 0)
     // Run order inside a job stays the runner's (it sorts by RUN_ORDER itself).
     groups.forEach((ids, i) => {
