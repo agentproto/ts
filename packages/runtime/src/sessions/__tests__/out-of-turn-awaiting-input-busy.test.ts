@@ -6,7 +6,7 @@
  * callers see awaiting-input and `agent_prompt` rejects "mid-turn".
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -17,6 +17,7 @@ import {
   type AgentStreamEvent,
 } from "../sessions.js"
 import { createSessionEventBus, type SessionEvent } from "../event-bus.js"
+import { AUTONOMOUS_REOPEN_HOLD_MS } from "../autonomous-reopen-hold.js"
 
 interface FakeAgent extends AgentSessionLike {
   emit(evt: AgentStreamEvent): void
@@ -96,8 +97,14 @@ describe("out-of-turn event after awaiting-input turn end (#601)", () => {
       expect(afterTurn?.awaitingInput).toBe(true)
       expect(events.some(e => e.type === "session:awaiting-input")).toBe(true)
 
-      // Late out-of-turn work arrives after the turn ended.
-      agent.emit({ kind: "text-delta", text: "late stray output" })
+      // Exercise awaiting-input after the temporary hold has expired.
+      const afterHold = Date.now() + AUTONOMOUS_REOPEN_HOLD_MS + 1
+      const clock = vi.spyOn(Date, "now").mockReturnValue(afterHold)
+      try {
+        agent.emit({ kind: "text-delta", text: "late stray output" })
+      } finally {
+        clock.mockRestore()
+      }
       await sleep(20)
 
       const afterLate = reg.get(desc.id)

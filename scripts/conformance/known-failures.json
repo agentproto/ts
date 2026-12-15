@@ -1,13 +1,6 @@
 [
   {
     "adapter": "opencode",
-    "scenario": "C12",
-    "match": "model-less spawn (never ended its turn|completed a turn without reporting its model)",
-    "issue": "https://github.com/agentproto/ts/issues/3063",
-    "note": "A model-less opencode spawn runs opencode's own default model instead of the declared default: it either loops without a turn-end or completes without reporting the model."
-  },
-  {
-    "adapter": "opencode",
     "scenario": "C24",
     "match": "was not applied",
     "issue": "https://github.com/agentproto/ts/issues/3083",

@@ -7044,19 +7044,13 @@ export function createSessionsRegistry(opts?: {
           }
 
           const ts = new Date().toISOString()
+          const lastMessage = ((rt.turnAssistantText as string | undefined) ?? "").trim() || undefined
           sessionEvents.emit({
-            type: "session:turn-end",
-            sessionId: rt.desc.id,
-            awaitingInput: rt.desc.awaitingInput ?? false,
-            label: rt.desc.label,
-            ts,
-            ...(rt.desc.awaitingQuestion ? { question: rt.desc.awaitingQuestion } : {}),
-            ...(turnEndReason ? { reason: turnEndReason } : {}),
-            ...(emptyTurn ? { empty: true } : {}),
-            ...(silentTurn ? { silent: true } : {}),
-            ...(turnErrorMessage !== undefined ? { error: turnErrorMessage } : {}),
-            ...(interruptedBy ? { interrupted: true } : {}),
-            ...(turnToolNames.size > 0 ? { toolCalls: [...turnToolNames.values()] } : {}),
+            type: "session:turn-end", sessionId: rt.desc.id, awaitingInput: rt.desc.awaitingInput ?? false, label: rt.desc.label, ts,
+            ...(rt.desc.awaitingQuestion ? { question: rt.desc.awaitingQuestion } : {}), ...(turnEndReason ? { reason: turnEndReason } : {}),
+            ...(emptyTurn ? { empty: true } : {}), ...(silentTurn ? { silent: true } : {}), ...(turnErrorMessage !== undefined ? { error: turnErrorMessage } : {}),
+            ...(interruptedBy ? { interrupted: true } : {}), ...(turnToolNames.size > 0 ? { toolCalls: [...turnToolNames.values()] } : {}),
+            ...(lastMessage ? { lastMessage } : {}),
           })
           if (rt.desc.awaitingInput) {
             sessionEvents.emit({
@@ -7133,6 +7127,7 @@ export function createSessionsRegistry(opts?: {
           schedulePersist()
         }
         if (sessionEvents) {
+          const lastMessage = ((rt.turnAssistantText as string | undefined) ?? "").trim() || undefined
           sessionEvents.emit({
             type: "session:turn-end",
             sessionId: rt.desc.id,
@@ -7143,6 +7138,7 @@ export function createSessionsRegistry(opts?: {
             ...(turnErrorMessage !== undefined ? { error: turnErrorMessage } : {}),
             ...(interruptedBy ? { interrupted: true } : {}),
             ...(turnToolNames.size > 0 ? { toolCalls: [...turnToolNames.values()] } : {}),
+            ...(lastMessage ? { lastMessage } : {}),
           })
         }
       }
@@ -7886,7 +7882,7 @@ export function createSessionsRegistry(opts?: {
         // descriptor (and therefore the persisted row) carries only the
         // parent session id and the relay URL.
         ...remoteParentFields(input.remoteParent, id, input.credentialRelay),
-        ...(input.notifyParentOnCrash ? { notifyParentOnCrash: true } : {}),
+        ...(input.notifyParent ? { notifyParent: input.notifyParent } : {}), ...(input.notifyParentOnCrash ? { notifyParentOnCrash: true } : {}),
         ...(input.sentinelAutoWatch === false ? { sentinelAutoWatch: false } : {}),
         ...(input.origin ? { origin: input.origin } : {}),
         depth: input.depth ?? 0,
@@ -8145,7 +8141,7 @@ export function createSessionsRegistry(opts?: {
         // descriptor (and therefore the persisted row) carries only the
         // parent session id and the relay URL.
         ...remoteParentFields(input.remoteParent, id, input.credentialRelay),
-        ...(input.notifyParentOnCrash ? { notifyParentOnCrash: true } : {}),
+        ...(input.notifyParent ? { notifyParent: input.notifyParent } : {}), ...(input.notifyParentOnCrash ? { notifyParentOnCrash: true } : {}),
         ...(input.sentinelAutoWatch === false ? { sentinelAutoWatch: false } : {}),
         ...(input.origin ? { origin: input.origin } : {}),
         depth: input.depth ?? 0,
