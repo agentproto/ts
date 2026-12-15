@@ -117,12 +117,23 @@ const fail = (error, evidence = {}) => {
 
 /** Event records of a session (the transcript a user's UI renders). */
 export async function sessionRecords(ctx, sessionId) {
-  const res = await fetch(`http://127.0.0.1:${ctx.daemon.port}/sessions/${encodeURIComponent(sessionId)}/events`, {
-    headers: { Authorization: `Bearer ${ctx.daemon.token}` },
-  })
-  if (res.status === 404) return []
-  if (!res.ok) throw new Error(`GET /sessions/${sessionId}/events -> ${res.status}`)
-  return (await res.json()).events ?? []
+  const url = new URL(`http://127.0.0.1:${ctx.daemon.port}/sessions/${encodeURIComponent(sessionId)}/events`)
+  const headers = { Authorization: `Bearer ${ctx.daemon.token}` }
+  const records = []
+  let since = 0
+  for (;;) {
+    url.searchParams.set("since", String(since))
+    const res = await fetch(url, { headers })
+    if (res.status === 404) return records
+    if (!res.ok) throw new Error(`GET /sessions/${sessionId}/events -> ${res.status}`)
+    const { events, complete, nextSeq } = await res.json()
+    records.push(...(events ?? []))
+    if (complete !== false) return records
+    if (!Number.isSafeInteger(nextSeq) || nextSeq <= since) {
+      throw new Error(`GET /sessions/${sessionId}/events returned a non-advancing cursor`)
+    }
+    since = nextSeq
+  }
 }
 
 /** Start a session for this lane. Returns { id, descriptor }. */
@@ -552,7 +563,10 @@ export async function c10Streaming(ctx) {
 
 export async function c11TurnEnd(ctx) {
   const turn = await mainTurn(ctx)
-  const evidence = { turnEnds: turn.turnEnds }
+  const evidence = {
+    turnEnds: turn.turnEnds,
+    turnEndSequences: turn.records.filter((record) => record.kind === "turn-end").map((record) => record.seq),
+  }
   if (turn.timedOut) return fail("no turn-end within the timeout", evidence)
   if (turn.turnEnds.length !== 1) return fail(`${turn.turnEnds.length} turn-end records for one prompt (${turn.turnEnds.join(",")})`, evidence)
   if (turn.turnEnds[0] !== "completed") return fail(turn.errors || `turn ended "${turn.turnEnds[0]}"`, evidence)
@@ -685,7 +699,11 @@ export async function c20Memory(ctx) {
   if (turnFailure(t1)) return fail(turnFailure(t1))
   const t2 = await promptTurn(ctx, s.id, "What was the reference tag? Reply with only the tag.")
   if (turnFailure(t2)) return fail(turnFailure(t2))
-  const evidence = { secret, reply: t2.text.trim().slice(0, 120) }
+  const evidence = {
+    secret,
+    reply: t2.text.trim().slice(0, 120),
+    turnEndSequences: [...t1.records, ...t2.records].filter((record) => record.kind === "turn-end").map((record) => record.seq),
+  }
   if (!t2.text.includes(secret)) return fail(`turn 2 did not recall ${secret}: "${t2.text.trim().slice(0, 120)}"`, evidence)
   ctx.shared.memoryOk = true
   return pass(evidence)

@@ -5,7 +5,7 @@ import { laneModels, loadModelLists, zeroCostClause } from "./models.mjs"
 import { buildLane, catalogZeroCostModels, mapLimit, mastracodeAppDataDir, mastracodeLane } from "./run.mjs"
 import { capOpenRouterOutput } from "./mastracode-openrouter-cap.mjs"
 import { firstErrorLine } from "./contract.mjs"
-import { COUNT_TO, HANDSHAKE_SCRIPT, boxHandshakeHandle, c12Model, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, providerOf, refusalForOtherProvider, sameModel, steeringVerdict, summarizeTurn, turnFailure } from "./scenarios.mjs"
+import { COUNT_TO, HANDSHAKE_SCRIPT, boxHandshakeHandle, c12Model, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, providerOf, refusalForOtherProvider, sameModel, sessionRecords, steeringVerdict, summarizeTurn, turnFailure } from "./scenarios.mjs"
 
 const count = (n = COUNT_TO) => Array.from({ length: n }, (_, i) => i + 1).join(" ")
 
@@ -43,6 +43,24 @@ test("a turn summary reads the transcript records a user sees", () => {
   assert.equal(turnFailure({ ...s, timedOut: false }), null)
   const errored = summarizeTurn([{ kind: "error", error: { message: "Internal error: OpenCode service failure" } }, { kind: "turn-end", reason: "error" }])
   assert.equal(turnFailure({ ...errored, timedOut: false }), "Internal error: OpenCode service failure")
+})
+
+test("the transcript reader reaches turn-end records beyond the first page", async (t) => {
+  const firstPage = Array.from({ length: 500 }, (_, index) => ({ kind: "text-delta", text: "x", seq: index * 2 + 1 }))
+  const turnEnd = { kind: "turn-end", reason: "completed", seq: 1001 }
+  const cursors = []
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const since = Number(new URL(url).searchParams.get("since"))
+    cursors.push(since)
+    return Response.json(since === 0
+      ? { events: firstPage, complete: false, nextSeq: 999 }
+      : { events: [turnEnd], complete: true, nextSeq: 1001 })
+  })
+
+  const records = await sessionRecords({ daemon: { port: 18790, token: "test" } }, "sess_test")
+  assert.deepEqual(cursors, [0, 999])
+  assert.deepEqual(records, [...firstPage, turnEnd])
+  assert.deepEqual(summarizeTurn(records).turnEnds, ["completed"])
 })
 
 test("C22: an answered follow-up passes even if an earlier turn in the window errored", () => {
