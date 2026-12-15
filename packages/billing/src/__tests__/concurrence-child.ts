@@ -174,11 +174,11 @@ async function runRepay(storage: SqliteStorage): Promise<{ debt: number; bought:
   const debt = debtLotId(ACCOUNT, ASSET)
   // Seed the debt lot: a mint of 0 with a null floor, then a burn of 300.
   await storage.commit(ACCOUNT, [
-    { id: "s0", accountId: ACCOUNT, kind: "mint", asset: ASSET, partitionId: `${ASSET}:debt`, restriction: [], amount: 0, lotId: debt, occurredAt: NOW, cause: "seed", origin: "seed", floor: null },
-    { id: "s1", accountId: ACCOUNT, kind: "burn", asset: ASSET, partitionId: `${ASSET}:debt`, restriction: [], amount: 300, lotId: debt, occurredAt: NOW, cause: "seed", origin: "seed" },
+    { id: "s0", accountId: ACCOUNT, kind: "mint", asset: ASSET, partitionId: `${ASSET}:debt`, restriction: [], amount: 0, lotId: debt, occurredAt: NOW, floor: null },
+    { id: "s1", accountId: ACCOUNT, kind: "burn", asset: ASSET, partitionId: `${ASSET}:debt`, restriction: [], amount: 300, lotId: debt, occurredAt: NOW },
   ])
   const journal = await storage.loadEvents(ACCOUNT)
-  const landed = [{ id: "c2", accountId: ACCOUNT, kind: "mint", asset: ASSET, partitionId: `${ASSET}:purchased`, restriction: [], amount: 1000, lotId: "BOUGHT", occurredAt: NOW, cause: "pay-1", origin: "pay-1" }] as WalletEvent[]
+  const landed = [{ id: "c2", accountId: ACCOUNT, kind: "mint", asset: ASSET, partitionId: `${ASSET}:purchased`, restriction: [], amount: 1000, lotId: "BOUGHT", occurredAt: NOW }] as WalletEvent[]
   const comp = planCompensation(journal, landed, "pay-1", ACCOUNT, NOW)
   await storage.commit(ACCOUNT, [...landed, ...comp])
   const lots = await storage.loadLots(ACCOUNT)
@@ -189,7 +189,7 @@ async function runRepay(storage: SqliteStorage): Promise<{ debt: number; bought:
   // A repay past the (now zero) debt must be refused as a whole, the credits included.
   let overRefused = false
   try {
-    await storage.commit(ACCOUNT, [{ id: "s9", accountId: ACCOUNT, kind: "repay", asset: ASSET, partitionId: `${ASSET}:debt`, restriction: [], amount: 500, lotId: debt, occurredAt: NOW, cause: "pay-1", origin: "pay-1" }])
+    await storage.commit(ACCOUNT, [{ id: "s9", accountId: ACCOUNT, kind: "repay", asset: ASSET, partitionId: `${ASSET}:debt`, restriction: [], amount: 500, lotId: debt, occurredAt: NOW }])
   } catch {
     overRefused = true
   }
