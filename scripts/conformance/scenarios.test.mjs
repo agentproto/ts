@@ -5,7 +5,7 @@ import { laneModels, loadModelLists, zeroCostClause } from "./models.mjs"
 import { buildLane, catalogZeroCostModels, mapLimit, mastracodeAppDataDir, mastracodeLane } from "./run.mjs"
 import { capOpenRouterOutput } from "./mastracode-openrouter-cap.mjs"
 import { firstErrorLine } from "./contract.mjs"
-import { COUNT_TO, HANDSHAKE_SCRIPT, boxHandshakeHandle, c12Model, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, providerOf, refusalForOtherProvider, sameModel, sessionRecords, steeringVerdict, summarizeTurn, turnFailure } from "./scenarios.mjs"
+import { COUNT_TO, HANDSHAKE_SCRIPT, boxHandshakeHandle, c12Model, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, promptTurn, providerOf, refusalForOtherProvider, sameModel, sessionRecords, steeringVerdict, summarizeTurn, turnFailure } from "./scenarios.mjs"
 
 const count = (n = COUNT_TO) => Array.from({ length: n }, (_, i) => i + 1).join(" ")
 
@@ -61,6 +61,49 @@ test("the transcript reader reaches turn-end records beyond the first page", asy
   assert.deepEqual(cursors, [0, 999])
   assert.deepEqual(records, [...firstPage, turnEnd])
   assert.deepEqual(summarizeTurn(records).turnEnds, ["completed"])
+})
+
+test("a stalled turn is stopped and dropped from the shared session", async (t) => {
+  // No records ever arrive, so the turn times out. Left alone the session
+  // stays busy and the next scenarios on it queue behind the stall.
+  t.mock.method(globalThis, "fetch", async () => Response.json({ events: [], complete: true, nextSeq: 0 }))
+  const calls = []
+  const ctx = {
+    daemon: { port: 18790, token: "test", call: async (name, args) => (calls.push([name, args]), {}) },
+    lane: {},
+    shared: { main: { id: "sess_main" }, mainTurn: { cached: true } },
+  }
+
+  const turn = await promptTurn(ctx, "sess_main", "hi", { timeoutMs: 0 })
+
+  assert.equal(turn.timedOut, true)
+  assert.equal(turn.sessionKilledAfterTimeout, true)
+  assert.ok(calls.some(([name, args]) => name === "agent_kill" && args.sessionId === "sess_main"))
+  assert.equal(ctx.shared.main, undefined)
+  // The failed turn stays cached so C11/C12/C13 report the same timeout.
+  assert.deepEqual(ctx.shared.mainTurn, { cached: true })
+})
+
+test("a settled turn is left running", async (t) => {
+  // The first read is promptTurn's pre-prompt snapshot; the turn-end appears
+  // only after the prompt is sent.
+  let reads = 0
+  t.mock.method(globalThis, "fetch", async () => Response.json(reads++
+    ? { events: [{ kind: "turn-end", reason: "completed", seq: 1 }], complete: true, nextSeq: 1 }
+    : { events: [], complete: true, nextSeq: 0 }))
+  const calls = []
+  const ctx = {
+    daemon: { port: 18790, token: "test", call: async (name, args) => (calls.push([name, args]), {}) },
+    lane: {},
+    shared: { main: { id: "sess_main" } },
+  }
+
+  const turn = await promptTurn(ctx, "sess_main", "hi", { timeoutMs: 0 })
+
+  assert.equal(turn.timedOut, false)
+  assert.equal(turn.sessionKilledAfterTimeout, undefined)
+  assert.ok(!calls.some(([name]) => name === "agent_kill"))
+  assert.deepEqual(ctx.shared.main, { id: "sess_main" })
 })
 
 test("C22: an answered follow-up passes even if an earlier turn in the window errored", () => {
