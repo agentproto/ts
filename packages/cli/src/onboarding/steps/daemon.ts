@@ -123,8 +123,6 @@ async function checkHealth(ctx: StepContext, serviceInstalled: boolean): Promise
   }
 }
 
-/** Message-delivery warnings the daemon raised (one per receiver): a Claude Code
- *  session in bypassPermissions was messaged while it would hold the wake. */
 async function effectiveDaemonWorkspace(ctx: StepContext, info?: DaemonHealthInfo | null): Promise<string> {
   if (info?.workspace && info.workspace.trim().length > 0) return info.workspace
   const config = await ctx.sources.loadConfig().catch(() => ({}) as { daemon?: { workspace?: string } })
@@ -158,6 +156,8 @@ async function checkDaemonWorkspaceWritable(ctx: StepContext, info?: DaemonHealt
   }
 }
 
+/** Message-delivery warnings the daemon raised (one per receiver): a Claude Code
+ *  session in bypassPermissions was messaged while it would hold the wake. */
 function pushWakeWarnings(checks: StepCheck[], info: DaemonHealthInfo): void {
   const held = (info.warnings ?? []).filter((w) => w.kind === "held-by-receiver-bypass")
   if (held.length === 0) return

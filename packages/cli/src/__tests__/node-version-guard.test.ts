@@ -220,9 +220,8 @@ describe("PATH self-heal mismatch notice", () => {
       write: text => lines.push(text),
       writeFile: async () => undefined,
     })
-    expect(lines).toHaveLength(1)
-    expect(lines[0]).toContain("/old/node")
-    expect(lines[0]).toContain("agentproto daemon install")
+    expect(lines.some((l) => l.includes("/old/node") && l.includes("agentproto daemon install"))).toBe(true)
+    expect(lines.some((l) => l.includes("service definition updated"))).toBe(true)
   })
 })
 

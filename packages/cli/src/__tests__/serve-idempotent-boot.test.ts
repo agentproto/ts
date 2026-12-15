@@ -107,6 +107,7 @@ describe("runServe workspace guard (#2062)", () => {
   })
 
   it("refuses a non-writable workspace", async () => {
+    if (process.getuid?.() === 0) return
     const dir = await mkdtemp(join(tmpdir(), "agentproto-serve-ro-"))
     const err = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
     try {

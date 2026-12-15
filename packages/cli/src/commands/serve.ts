@@ -351,14 +351,20 @@ export async function runServe(args: readonly string[]): Promise<number> {
     )
     return 2
   }
-  try {
-    await fs.access(workspace, (fs.constants as { W_OK?: number }).W_OK ?? 2)
-  } catch {
-    process.stderr.write(
-      `agentproto serve: workspace "${workspace}" is not writable; agentproto needs <workspace>/.agentproto for state/logs.\n` +
-        `  Configure a writable workspace: agentproto config set daemon.workspace "$HOME"\n`,
-    )
-    return 2
+  const wOk = (fs.constants as { W_OK?: number }).W_OK ?? 2
+  const targets = [workspace, workspace.replace(/\/+$/, "") + "/.agentproto"]
+  for (const target of targets) {
+    try {
+      await fs.access(target, wOk)
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code
+      if (target !== workspace && code === "ENOENT") continue
+      process.stderr.write(
+        `agentproto serve: workspace "${workspace}" is not writable; agentproto needs <workspace>/.agentproto for state/logs.\n` +
+          `  Configure a writable workspace: agentproto config set daemon.workspace "$HOME"\n`,
+      )
+      return 2
+    }
   }
 
   const port = values.port

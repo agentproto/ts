@@ -370,7 +370,7 @@ async function runInstall(args: readonly string[]): Promise<number> {
     // install never inherits launchd's default cwd (/) and then fails writing
     // `<workspace>/.agentproto`.
     workingDirectory: cfg.daemon?.workspace ?? (process.env.HOME ?? homedir()),
-    env: (cfg.daemon as { env?: Record<string, string> } | undefined)?.env,
+    env: undefined,
   })
 
   if (values["dry-run"]) {
@@ -888,7 +888,7 @@ export async function refreshPlistPathIfNeeded(opts: RefreshPlistPathOpts): Prom
   const target = `gui/${process.getuid?.() ?? 0}/${LABEL}`
   await opts.run(["bootout", target])
   await opts.run(["bootstrap", `gui/${process.getuid?.() ?? 0}`, opts.plistPath])
-  process.stdout.write(`agentproto daemon: reloaded launchd job (config changed)\n`)
+  ;(opts.write ?? ((t: string) => process.stdout.write(t)))(`agentproto daemon: reloaded launchd job (service definition updated)\n`)
   return true
 }
 
@@ -915,7 +915,7 @@ async function selfHealDaemonPath(run: LaunchctlFn): Promise<boolean> {
       freshPath,
       run,
       workingDirectory: cfg.daemon?.workspace ?? (process.env.HOME ?? homedir()),
-      env: (cfg.daemon as { env?: Record<string, string> } | undefined)?.env,
+      env: undefined,
     })
   } catch {
     return false
