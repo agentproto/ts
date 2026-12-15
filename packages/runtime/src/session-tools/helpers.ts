@@ -17,6 +17,60 @@ import { sliceBranchGcResult, summarizeBranchGcApply, type BranchGcResultSliceIn
 import { summarizeSandboxCheckpointGcApply, type SandboxCheckpointGcResult } from "../sandbox/checkpoint-gc.js"
 import { basename, join } from "node:path"
 import { archivedInclusiveRegistry, resolveSessionRef } from "../sessions/ref.js"
+import { provisioningView } from "../sessions/worktree-preparation.js"
+export { provisioningView }
+
+// Slim projection for agent_sessions_list (compact view). Kept here so
+// agent-tools.ts stays under the runtime-freeze line cap.
+export const compactAgentSessionItem = (s: SessionDescriptor) => ({
+  id: s.id,
+  kind: s.kind,
+  name: s.name,
+  label: s.label,
+  status: s.status,
+  ...(s.archived ? { archived: true as const } : {}),
+  ...provisioningView(s),
+  pty: s.pty,
+  command: s.command,
+  cwd: s.cwd,
+  adapterSlug: s.adapterSlug,
+  harness: s.harness ?? s.adapterSlug,
+  model: s.model,
+  busy: s.busy,
+  ...(s.archived ? { archived: true as const } : {}),
+  ...(s.remote !== undefined ? { remote: s.remote } : {}),
+  ...(s.sandboxId ? { sandboxId: s.sandboxId } : {}),
+  ...(s.sandboxProvider ? { sandboxProvider: s.sandboxProvider } : {}),
+  ...(s.adapterSessionId ? { adapterSessionId: s.adapterSessionId } : {}),
+  awaitingInput: s.awaitingInput,
+  blockedOn: s.blockedOn,
+  ...(s.capabilities?.steering ? { steering: true } : {}),
+  lastActivityAt: s.lastActivityAt,
+  startedAt: s.startedAt,
+  exitCode: s.exitCode,
+  depth: s.depth,
+  parentSessionId: s.parentSessionId,
+  usageSource: s.usageSource,
+  billing: s.billing,
+  paidCostUsd: s.paidCostUsd,
+  costUsd: s.costUsd,
+  tokensIn: s.tokensIn,
+  tokensOut: s.tokensOut,
+  contextSize: s.contextSize,
+  contextSizeSource: s.contextSizeSource,
+  contextUsed: s.contextUsed,
+  ...(s.remote !== undefined ? { remote: s.remote } : {}),
+  ...(s.sandboxId ? { sandboxId: s.sandboxId } : {}),
+  ...(s.sandboxProvider ? { sandboxProvider: s.sandboxProvider } : {}),
+  ...(s.adapterSessionId ? { adapterSessionId: s.adapterSessionId } : {}),
+  ...(s.lastTurnErroredAt !== undefined ? { lastTurnErroredAt: s.lastTurnErroredAt } : {}),
+  ...(s.lastTurnErrorMessage !== undefined ? { lastTurnErrorMessage: s.lastTurnErrorMessage } : {}),
+  ...(s.lastTurnReason !== undefined ? { lastTurnReason: s.lastTurnReason } : {}),
+  ...(s.lastTurnEmpty !== undefined ? { lastTurnEmpty: s.lastTurnEmpty } : {}),
+  ...(s.firstTurnFailed ? { firstTurnFailed: true as const } : {}),
+  ...(s.stats !== undefined ? { stats: s.stats } : {}),
+})
+
 
 
 /** `callTimeoutMs` of `mcp_import`: same bounds as the REST route, out of range is rejected (not clamped). */
@@ -478,6 +532,16 @@ export interface SessionListCompactItem {
   harness?: string
   model?: string
   busy?: boolean
+  /** True when the row is archived (hidden from the default list). */
+  archived?: boolean
+  /** True when the session runs on a remote sandbox host. */
+  remote?: boolean
+  /** The daemon host executing the session (box id / E2B sandbox id). */
+  sandboxId?: string
+  /** Sandbox provider slug that owns `sandboxId`. */
+  sandboxProvider?: string
+  /** The harness's own resume id (Claude `--resume` id), when known. */
+  adapterSessionId?: string
   awaitingInput?: boolean
   blockedOn?: SessionDescriptor["blockedOn"]
   /** True when the agent accepts steering (`SessionDescriptor.capabilities`)
