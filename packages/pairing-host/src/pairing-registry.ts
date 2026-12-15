@@ -1141,6 +1141,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
             : `[pairing] channel up (${ctx.mode}) for ${ctx.fingerprint} via ${spec.key}`
         if (upLine) log(upLine)
 
+        const upAt = now()
         const closeReason = await waitClosed(wrapped, signal)
         channels.delete(handle)
         await handle.close().catch(() => {})
@@ -1153,7 +1154,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
         // remote told us why, "remote closed without a reason" otherwise.
         const closeMsg = `[pairing] channel closed (${ctx.mode}) for ${ctx.fingerprint}${
           closeReason !== undefined ? `: ${closeReason}` : " (remote closed without a reason)"
-        }`
+        } after ${Math.max(0, now() - upAt)} ms`
         const closeLine =
           ctx.mode === "reconnect" ? channelFlapGate.onFailure(`${spec.key}:closed`, closeMsg) : closeMsg
         if (closeLine) log(closeLine)

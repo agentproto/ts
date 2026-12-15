@@ -116,6 +116,8 @@ const NULL_BODY_STATUS = new Set([101, 103, 204, 205, 304])
 /** Response headers that describe the daemon↔upstream hop, not this body. */
 const DROP_RESPONSE_HEADERS = new Set(["connection", "transfer-encoding", "content-encoding", "content-length", "keep-alive"])
 const BASE = "http://tunnel.invalid"
+/** A channel must stay up this long before the reconnect backoff resets. */
+const STABLE_CHANNEL_MS = 10_000
 
 interface Pending {
   /** Before the head: settle the `fetch` promise. */
@@ -338,7 +340,7 @@ export function connect(credential: PairCredential, opts: ConnectOptions = {}): 
         ch.sink.close("client closed")
         return
       }
-      attempt = 0
+      const openedAt = now()
       const closed = serve(ch)
       setState("open")
       if (opts.store) {
@@ -350,9 +352,13 @@ export function connect(credential: PairCredential, opts: ConnectOptions = {}): 
         setState("revoked", revoked)
         return
       }
-      // Let the daemon re-park on the token before we come back.
+      // Let the daemon re-park on the token before we come back. Only a
+      // channel that stayed up resets the backoff: one that dies right after
+      // the greeting (another client displacing it, a flapping network) must
+      // keep widening the wait instead of redialing every 250-500 ms forever.
+      attempt = now() - openedAt >= STABLE_CHANNEL_MS ? 0 : attempt + 1
       setState("offline", new TunnelClientError("disconnected", `lost the connection to ${credential.name}`))
-      await sleep(backoff(attempt++))
+      await sleep(backoff(attempt))
     }
   }
 
