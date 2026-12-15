@@ -178,6 +178,14 @@ export const OPENCODE_ZEN_ROUTES: Record<string, LLMPricing> = {
     vendor: "deepseek",
     provider: "opencode",
   },
+  "opencode/deepseek-v4.1-flash-fast": {
+    inputPer1M: 0.6,
+    outputPer1M: 2.4,
+    cacheReadMultiplier: 0.02,
+    addedAt: "2026-12-15",
+    vendor: "deepseek",
+    provider: "opencode",
+  },
   "opencode/deepseek-v4.1-flash-free": {
     inputPer1M: 0,
     outputPer1M: 0,
