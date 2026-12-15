@@ -883,7 +883,7 @@ describe("connect-machines", () => {
   it("the pilotable direction prints the offer commands with the CONTROLLER side explicit", async () => {
     const checks = await connectMachinesStep.detect(nonePaired)
     const [action] = (await connectMachinesStep.plan?.(checks, nonePaired, new Map())) ?? []
-    expect(action?.title).toContain("pilot")
+    expect(action?.title).toContain("Where should the agent run?")
     const { io, logs } = printed()
     const result = await (action as unknown as { apply: (io: unknown, selected?: string[]) => Promise<{ detail: string }> }).apply(io, [DIRECTIONS.pilotable])
     expect(result.detail).toBe("commands printed above")

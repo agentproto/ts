@@ -71,25 +71,25 @@ export const connectMachinesStep: OnboardingStep = {
     return [
       {
         id: "connect-machines.direction",
-        title: "Should this machine pilot other machines, or be piloted?",
+        title: "Where should the agent run? For example, to start an agent here from your laptop, choose “On this computer”.",
         default: true,
         singleChoice: true,
         choices: [
           {
             value: DIRECTIONS.pilot,
-            label: "Pilot other machines (agents run remotely)",
+            label: "On another computer, started from here",
             hint: "Run pair offer on the machine you want to pilot",
             default: false,
           },
           {
             value: DIRECTIONS.pilotable,
-            label: "Be piloted (this machine's sessions are driven remotely)",
+            label: "On this computer, started from another computer",
             hint: "Run pair offer here and pair accept on the controller",
             default: false,
           },
           {
             value: DIRECTIONS.skip,
-            label: "Skip — connect later or never",
+            label: "Skip pairing",
             default: true,
           },
         ],
