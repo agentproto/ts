@@ -1,8 +1,8 @@
+import type { AcpClient } from "../acp-host.js"
 import type {
-  AgentSideConnection,
   RequestPermissionRequest,
   RequestPermissionResponse,
-} from "@agentclientprotocol/sdk"
+} from "@agentclientprotocol/sdk/unstable"
 import type { AgentControllerEvent } from "@mastra/core/agent-controller"
 import { describe, expect, it } from "vitest"
 import {
@@ -30,7 +30,7 @@ function fakeConn(
       params: RequestPermissionRequest,
     ) => Promise<RequestPermissionResponse>
   } = {},
-): AgentSideConnection {
+): AcpClient {
   return {
     sessionUpdate: async (p: { update: unknown }) => {
       sink.push(p.update)
@@ -40,7 +40,7 @@ function fakeConn(
       if (!opts.respondPermission) throw new Error("no permission handler scripted")
       return opts.respondPermission(params)
     },
-  } as unknown as AgentSideConnection
+  } as unknown as AcpClient
 }
 
 /** A minimal assistant message for scripted `message_start` events. */

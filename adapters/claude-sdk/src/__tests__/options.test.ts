@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { McpServer } from "@agentclientprotocol/sdk"
+import type { McpServer } from "@agentclientprotocol/sdk/unstable"
 import {
   buildQueryOptions,
   DEFAULT_MODEL,

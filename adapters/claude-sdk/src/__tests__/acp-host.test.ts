@@ -1,15 +1,15 @@
-import type { AgentSideConnection } from "@agentclientprotocol/sdk"
+import type { AcpClient } from "../acp-host.js"
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 import { describe, expect, it } from "vitest"
 import { ClaudeSdkAcpAgent, type QueryFn } from "../acp-host.js"
 
 /** Capture the `update` payloads the host pushes via sessionUpdate. */
-function fakeConn(sink: unknown[]): AgentSideConnection {
+function fakeConn(sink: unknown[]): AcpClient {
   return {
     sessionUpdate: async (p: { update: unknown }) => {
       sink.push(p.update)
     },
-  } as unknown as AgentSideConnection
+  } as unknown as AcpClient
 }
 
 /** An async-generator `query` fake: yields a fixed SDK message stream and

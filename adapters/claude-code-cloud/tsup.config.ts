@@ -20,7 +20,7 @@ export default createTsupConfig({
   external: [
     "@agentproto/harness",
     "@agentproto/adapter-claude-sdk",
-    "@agentclientprotocol/sdk",
+    "@agentclientprotocol/sdk/unstable",
     "@agentproto/provider-presets",
     "node-pty",
   ],

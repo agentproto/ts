@@ -5,21 +5,31 @@
  */
 
 import { Readable, Writable } from "node:stream"
-import { AgentSideConnection, ndJsonStream } from "@agentclientprotocol/sdk"
+import { agent, methods, ndJsonStream, type AgentConnection } from "@agentclientprotocol/sdk/unstable"
 import { ClaudeSdkAcpAgent } from "./acp-host.js"
 import type { ClaudeSdkConfig } from "./options.js"
 
 export function runAcpOverStdio(
   config: ClaudeSdkConfig = {},
-): AgentSideConnection {
+): AgentConnection {
   // ndJsonStream(writable, readable): outgoing bytes -> stdout, incoming <- stdin.
   const toClient = Writable.toWeb(process.stdout) as WritableStream<Uint8Array>
   const fromClient = Readable.toWeb(
     process.stdin,
   ) as unknown as ReadableStream<Uint8Array>
   const stream = ndJsonStream(toClient, fromClient)
-  return new AgentSideConnection(
-    (conn) => new ClaudeSdkAcpAgent(conn, config),
-    stream,
-  )
+  const { session } = methods.agent
+  const connection: AgentConnection = agent()
+    .onRequest(methods.agent.initialize, ({ params }) => host.initialize(params))
+    .onRequest(methods.agent.authenticate, ({ params }) => host.authenticate(params))
+    .onRequest(session.new, ({ params }) => host.newSession(params))
+    .onRequest(session.prompt, ({ params }) => host.prompt(params))
+    .onNotification(session.cancel, ({ params }) => host.cancel(params))
+    .onRequest(session.setConfigOption, ({ params }) => host.setSessionConfigOption(params))
+    .onRequest(session.setMode, ({ params }) => host.setSessionMode(params))
+    .connect(stream)
+  const host: ClaudeSdkAcpAgent = new ClaudeSdkAcpAgent({
+    sessionUpdate: params => connection.client.notify(methods.client.session.update, params),
+  }, config)
+  return connection
 }

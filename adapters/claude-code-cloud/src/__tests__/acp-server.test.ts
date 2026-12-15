@@ -1,15 +1,15 @@
+import type { AcpClient } from "../acp-server.js"
 import { describe, expect, it, vi } from "vitest"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type {
-  AgentSideConnection,
   LoadSessionRequest,
   NewSessionRequest,
   PromptRequest,
   PromptResponse,
   SessionNotification,
-} from "@agentclientprotocol/sdk"
+} from "@agentclientprotocol/sdk/unstable"
 import {
   ClaudeCloudAcpAgent,
   MAX_LIST_EVENTS_FAILURES,
@@ -244,7 +244,7 @@ function harness(opts: {
     startCloudSession: start as unknown as CloudCliDeps["startCloudSession"],
     sendPrompt: send as unknown as CloudCliDeps["sendPrompt"],
   }
-  const agent = new ClaudeCloudAcpAgent(conn as unknown as AgentSideConnection, {
+  const agent = new ClaudeCloudAcpAgent(conn as unknown as AcpClient, {
     api: opts.api,
     cli,
     validateRepo: validateRepo as unknown as (cwd: string) => Promise<void>,

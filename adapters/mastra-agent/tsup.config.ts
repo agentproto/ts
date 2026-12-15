@@ -19,7 +19,7 @@ export default createTsupConfig({
     "@agentproto/agent",
     "@agentproto/harness",
     "@agentproto/bridge",
-    "@agentclientprotocol/sdk",
+    "@agentclientprotocol/sdk/unstable",
     "@ai-sdk/anthropic",
     "@ai-sdk/provider",
     "@mastra/core",

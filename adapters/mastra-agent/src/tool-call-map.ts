@@ -32,7 +32,7 @@
  * update carrying the error text.
  */
 
-import type { SessionUpdate, ToolKind } from "@agentclientprotocol/sdk"
+import type { SessionUpdate, ToolKind } from "@agentclientprotocol/sdk/unstable"
 import type { AgentControllerEvent } from "@mastra/core/agent-controller"
 
 /** Map a workspace tool id to the ACP {@link ToolKind} that drives client

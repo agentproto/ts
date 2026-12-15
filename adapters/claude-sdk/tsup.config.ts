@@ -17,7 +17,7 @@ export default createTsupConfig({
   // keep it external so it resolves from the host's node_modules at runtime.
   external: [
     "@agentproto/harness",
-    "@agentclientprotocol/sdk",
+    "@agentclientprotocol/sdk/unstable",
     "@anthropic-ai/claude-agent-sdk",
   ],
   noExternal: [],

@@ -30,10 +30,11 @@
 
 import { Readable, Writable } from "node:stream"
 import {
-  AgentSideConnection,
+  agent,
+  methods,
   ndJsonStream,
+  type AgentConnection,
   PROTOCOL_VERSION,
-  type Agent,
   type CancelNotification,
   type InitializeRequest,
   type InitializeResponse,
@@ -50,7 +51,7 @@ import {
   type SessionNotification,
   type SessionUpdate,
   type StopReason,
-} from "@agentclientprotocol/sdk"
+} from "@agentclientprotocol/sdk/unstable"
 import { promptText, sdkMessageToUpdates } from "@agentproto/adapter-claude-sdk"
 import {
   createRefreshLogin,
@@ -272,8 +273,12 @@ function errorResultText(payload: unknown): string | null {
   return null
 }
 
-export class ClaudeCloudAcpAgent implements Agent {
-  readonly #conn: AgentSideConnection
+export interface AcpClient {
+  sessionUpdate(params: SessionNotification): Promise<void>
+}
+
+export class ClaudeCloudAcpAgent {
+  readonly #conn: AcpClient
   readonly #api: CloudEventsClient
   readonly #cli: CloudCliDeps
   readonly #validateRepo: (cwd: string) => Promise<void>
@@ -284,7 +289,7 @@ export class ClaudeCloudAcpAgent implements Agent {
   readonly #pollMaxMs: number
   readonly #sessions = new Map<string, CloudSessionState>()
 
-  constructor(conn: AgentSideConnection, deps: ClaudeCloudAcpDeps = {}) {
+  constructor(conn: AcpClient, deps: ClaudeCloudAcpDeps = {}) {
     // Defaults are lazy: the real SessionsApi/keychain/runner only touch
     // the system when a turn actually runs — safe to construct always.
     const defaults = defaultDeps()
@@ -312,9 +317,10 @@ export class ClaudeCloudAcpAgent implements Agent {
     }
   }
 
-  async authenticate(): Promise<void> {
+  async authenticate(): Promise<Record<string, never>> {
     // Auth is the user's claude.ai login, owned by the claude CLI —
     // preflighted per turn (see cli.ts). No ACP handshake.
+    return {}
   }
 
   async newSession(params: NewSessionRequest): Promise<NewSessionResponse> {
@@ -662,16 +668,27 @@ export class ClaudeCloudAcpAgent implements Agent {
 }
 
 /** Boot the ACP server over stdio — what bin/claude-code-cloud-acp.mjs runs. */
-export function runAcpOverStdio(deps: ClaudeCloudAcpDeps = {}): AgentSideConnection {
+export function runAcpOverStdio(deps: ClaudeCloudAcpDeps = {}): AgentConnection {
   const toClient = Writable.toWeb(process.stdout) as WritableStream<Uint8Array>
   const fromClient = Readable.toWeb(
     process.stdin,
   ) as unknown as ReadableStream<Uint8Array>
   const stream = ndJsonStream(toClient, fromClient)
-  return new AgentSideConnection(
-    conn => new ClaudeCloudAcpAgent(conn, deps),
-    stream,
-  )
+  const { session } = methods.agent
+  const connection: AgentConnection = agent()
+    .onRequest(methods.agent.initialize, ({ params }) => host.initialize(params))
+    .onRequest(methods.agent.authenticate, () => host.authenticate())
+    .onRequest(session.new, ({ params }) => host.newSession(params))
+    .onRequest(session.load, ({ params }) => host.loadSession(params))
+    .onRequest(session.prompt, ({ params }) => host.prompt(params))
+    .onNotification(session.cancel, ({ params }) => host.cancel(params))
+    .onRequest(session.setConfigOption, ({ params }) => host.setSessionConfigOption(params))
+    .onRequest(session.setMode, ({ params }) => host.setSessionMode(params))
+    .connect(stream)
+  const host: ClaudeCloudAcpAgent = new ClaudeCloudAcpAgent({
+    sessionUpdate: params => connection.client.notify(methods.client.session.update, params),
+  }, deps)
+  return connection
 }
 
 /** Entry point for bin/claude-code-cloud-acp.mjs. */

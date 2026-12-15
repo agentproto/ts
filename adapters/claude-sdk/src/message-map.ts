@@ -35,7 +35,7 @@ import type {
   SDKSystemMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk"
-import type { SessionUpdate, ToolKind, UsageUpdate } from "@agentclientprotocol/sdk"
+import type { SessionUpdate, ToolKind, UsageUpdate } from "@agentclientprotocol/sdk/unstable"
 
 /**
  * A `usage_update` session update. ACP's `UsageUpdate` models `size`/`used`/
