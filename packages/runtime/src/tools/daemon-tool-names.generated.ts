@@ -336,6 +336,8 @@ const DAEMON_TOOL_NAME_LIST = [
   "skill_imported_list",
   "skill_imported_remove",
   "skill_resync",
+  "sudo_request",
+  "sudo_status",
   "summarize_session",
   "task_claim",
   "task_create",
