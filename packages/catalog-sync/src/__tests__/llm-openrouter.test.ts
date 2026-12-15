@@ -46,12 +46,17 @@ async function snapshotRoutes(): Promise<SnapshotRoute[]> {
   return (JSON.parse(raw) as { data: SnapshotRoute[] }).data
 }
 
-// Mirrors the generator's own conversions, so an expectation is computed the
-// same way the emitted number is.
-const round6 = (n: number): number => Math.round(n * 1_000_000) / 1_000_000
-const per1m = (tokenPrice: string): number => round6(Number(tokenPrice) * 1_000_000)
-const cacheRatio = (cacheTokenPrice: string, promptTokenPrice: string): number =>
-  round6(per1m(cacheTokenPrice) / per1m(promptTokenPrice))
+// No local copy of the generator's `round6` / `per1m`: a mirror of its
+// arithmetic would keep agreeing with a generator that changed its rounding.
+// The multipliers are compared as ratios, to the generator's own 6 decimals.
+/** The numeric value of a `name: <number>` field inside one entry block. */
+function multiplier(block: string, name: string): number | undefined {
+  const found = new RegExp(`${name}: (-?[0-9][0-9.eE+-]*)`).exec(block)
+  return found ? Number(found[1]) : undefined
+}
+
+/** A per-token USD price string as a plain number, for ratio comparisons. */
+const tokenPrice = (price: string): number => Number(price)
 
 /** Isolate one route's serialized block, or "" when the route wasn't emitted. */
 function entryBlock(src: string, id: string): string {
@@ -96,26 +101,29 @@ describe("llm:openrouter generator", () => {
       r => Number(r.pricing?.prompt) > 0 && Number(r.pricing?.completion) > 0
     )
 
-    // Anthropic prompt caching: input_cache_read / input_cache_write are read
-    // as ratios against that route's own prompt price.
+    // Anthropic prompt caching: each cache field is emitted as a ratio against
+    // that same route's prompt price.
     const cacheReadRoute = priced.find(r => Number(r.pricing?.input_cache_read) > 0)
     expect(cacheReadRoute, "a snapshot route priced with input_cache_read").toBeDefined()
-    expect(entryBlock(src, cacheReadRoute!.id)).toContain(
-      `cacheReadMultiplier: ${cacheRatio(cacheReadRoute!.pricing!.input_cache_read!, cacheReadRoute!.pricing!.prompt!)}`
-    )
+    expect(
+      multiplier(entryBlock(src, cacheReadRoute!.id), "cacheReadMultiplier"),
+      cacheReadRoute!.id
+    ).toBeCloseTo(tokenPrice(cacheReadRoute!.pricing!.input_cache_read!) / tokenPrice(cacheReadRoute!.pricing!.prompt!), 6)
 
     const cacheWriteRoute = priced.find(r => Number(r.pricing?.input_cache_write) > 0)
     expect(cacheWriteRoute, "a snapshot route priced with input_cache_write").toBeDefined()
-    expect(entryBlock(src, cacheWriteRoute!.id)).toContain(
-      `cacheWriteMultiplier: ${cacheRatio(cacheWriteRoute!.pricing!.input_cache_write!, cacheWriteRoute!.pricing!.prompt!)}`
-    )
+    expect(
+      multiplier(entryBlock(src, cacheWriteRoute!.id), "cacheWriteMultiplier"),
+      cacheWriteRoute!.id
+    ).toBeCloseTo(tokenPrice(cacheWriteRoute!.pricing!.input_cache_write!) / tokenPrice(cacheWriteRoute!.pricing!.prompt!), 6)
 
     // The 1-hour write rate (input_cache_write_1h) is emitted next to it.
     const cacheWrite1hRoute = priced.find(r => Number(r.pricing?.input_cache_write_1h) > 0)
     expect(cacheWrite1hRoute, "a snapshot route priced with input_cache_write_1h").toBeDefined()
-    expect(entryBlock(src, cacheWrite1hRoute!.id)).toContain(
-      `cacheWrite1hMultiplier: ${cacheRatio(cacheWrite1hRoute!.pricing!.input_cache_write_1h!, cacheWrite1hRoute!.pricing!.prompt!)}`
-    )
+    expect(
+      multiplier(entryBlock(src, cacheWrite1hRoute!.id), "cacheWrite1hMultiplier"),
+      cacheWrite1hRoute!.id
+    ).toBeCloseTo(tokenPrice(cacheWrite1hRoute!.pricing!.input_cache_write_1h!) / tokenPrice(cacheWrite1hRoute!.pricing!.prompt!), 6)
 
     // And a route the source prices WITHOUT cache fields carries none.
     const noCacheRoute = priced.find(
