@@ -1,24 +1,3 @@
-/**
- * connect-machines — the pairing-direction wizard (recap E9).
- *
- * `agentproto pair offer --host` sent from A and accepted on B registers B
- * as a CLIENT of A, and "no host matched" is what the operator sees when the
- * roles end up inverted. Its direction is genuinely counter-intuitive: this
- * step asks WHICH direction the operator wants and prints the EXACT commands
- * for the two roles, rather than leaving the meaning of the flags to be
- * discovered across three failed pairing attempts.
- *
- * `agentproto pair offer`            (CLIENT offer) pairs the OTHER machine
- *   as a remote-control client of THIS daemon.
- * `agentproto pair offer --host`     (HOST offer, minted HERE when this
- *   machine should be PILOTED) — the offer URL must be accepted/added ON the
- *   CONTROLLER machine (`agentproto pair accept` there, or
- *   `agentproto devices add <url>` to register it as a driveable host).
- *
- * Always optional (required: false), and it is `skipped` once at least one
- * device is paired: the wizard then never prompts again.
- */
-
 import type { DeviceSnapshot, OnboardingStep, SetupAction, StepCheck, StepContext } from "../types.js"
 
 export const CHECK_ID = "connect-machines.direction"
@@ -28,16 +7,20 @@ export function directionCommands(direction: "pilot" | "pilotable" | "skip", hom
     case "pilot":
       return (
         `Pilot other machines from ${homeMachineLabel}:\n` +
-        `1. On the OTHER machine: agentproto pair offer\n` +
-        `2. Back here: agentproto pair accept <offer-url>\n` +
-        `The other machine becomes a remote-control client of this daemon.`
+        `1. On the machine you want to pilot: agentproto pair offer\n` +
+        `2. Back here: agentproto pair accept <offer-url> --name <machine-name>\n` +
+        `3. On the machine running the daemon, compare the code with pair pending and run pair confirm <code> if prompted.\n` +
+        `4. Back here: agentproto pair exec <machine-name> -- sessions start claude-code\n` +
+        `This machine is the client. Agents run on the other machine.`
       )
     case "pilotable":
       return (
         `Let another machine drive ${homeMachineLabel}:\n` +
-        `1. On THIS machine: agentproto pair offer --host\n` +
-        `2. On the CONTROLLER machine: agentproto devices add <offer-url>\n` +
-        `The offer must be accepted/added on the CONTROLLER, not here — host-scoped offers are never meant for this side's accept.`
+        `1. On THIS machine: agentproto pair offer\n` +
+        `2. On the CONTROLLER machine: agentproto pair accept <offer-url> --name <machine-name>\n` +
+        `3. On THIS machine, compare the code with pair pending and run pair confirm <code> if prompted.\n` +
+        `4. On the CONTROLLER: agentproto pair exec <machine-name> -- sessions start claude-code\n` +
+        `Agents run on this machine. The controller is the client.`
       )
     case "skip":
       return `Skip — no machines connected.`
@@ -82,30 +65,31 @@ export const connectMachinesStep: OnboardingStep = {
       },
     ]
   },
-  async plan(checks): Promise<SetupAction[]> {
+  async plan(checks, ctx): Promise<SetupAction[]> {
     const main = checks.find((c) => c.id === CHECK_ID)
     if (!main || main.status !== "warn") return []
     return [
       {
         id: "connect-machines.direction",
-        title: "Should this machine pilot other machines, or be piloted?",
+        title: "Where should the agent run? For example, to start an agent here from your laptop, choose “On this computer”.",
         default: true,
+        singleChoice: true,
         choices: [
           {
             value: DIRECTIONS.pilot,
-            label: "Pilot other machines (run agents here, billed here)",
-            hint: "pair offer (client offer) on one side, pair accept on this side",
+            label: "On another computer, started from here",
+            hint: "Create the offer on the computer that will run the agent",
             default: false,
           },
           {
             value: DIRECTIONS.pilotable,
-            label: "Be piloted (this machine's sessions are driven remotely)",
-            hint: "this side runs `agentproto pair offer --host`; the offer URL is accepted/added on the CONTROLLER",
+            label: "On this computer, started from another computer",
+            hint: "Create the offer here and accept it on the other computer",
             default: false,
           },
           {
             value: DIRECTIONS.skip,
-            label: "Skip — connect later or never",
+            label: "Skip pairing",
             default: true,
           },
         ],
@@ -121,6 +105,7 @@ export const connectMachinesStep: OnboardingStep = {
             // The wizard prints the exact commands where the operator is
             // reading them; it never runs `pair offer/accept` itself.
             io.log.message(text)
+            if (ctx.platform === "win32") io.log.info("In Windows PowerShell, use agentproto.cmd for these commands if script execution is blocked.")
           }
           return {
             ok: true,

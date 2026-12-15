@@ -13,7 +13,7 @@ import { dirname } from "node:path"
 import { Writable } from "node:stream"
 import * as clack from "@clack/prompts"
 import { runWorkspace } from "../commands/workspace.js"
-import { runInstall } from "../commands/install.js"
+import { loginClaudeSubscription, runInstall } from "../commands/install.js"
 import { runAuth } from "../commands/auth.js"
 import { ensureDaemon, runInstallMcp } from "../commands/install-mcp.js"
 import { runInstallSkill } from "../commands/install-skill.js"
@@ -86,7 +86,7 @@ function clackPrompts(output: Writable): SetupPrompts {
           output,
         }),
       ),
-    select: async (message, choices) => orNull<string>(await clack.select<string>({ message, options: options(choices), output })),
+    select: async (message, choices) => orNull<string>(await clack.select<string>({ message, options: options(choices), initialValue: choices.find(c => c.default)?.value, output })),
     text: async (message, initial) =>
       orNull<string>(await clack.text({ message, initialValue: initial, defaultValue: initial, output })),
     password: async (message) => orNull<string>(await clack.password({ message, output })),
@@ -148,6 +148,7 @@ function realVerbs(cwd: string): SetupVerbs {
     },
     ensureDaemon: () => ensureDaemon(true),
     install: (args) => runInstall(args, { nextSteps: false }),
+    loginClaudeSubscription,
     auth: (args) => runAuth(args),
     installMcp: (args) => runInstallMcp(args),
     installSkill: (slug, args) => runInstallSkill(slug, args),

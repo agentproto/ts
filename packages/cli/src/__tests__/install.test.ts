@@ -142,7 +142,7 @@ beforeEach(() => {
   runSetupMock.mockReset()
   runSetupMock.mockResolvedValue(0)
   binOnPathMock.mockReset()
-  binOnPathMock.mockResolvedValue(false)
+  binOnPathMock.mockImplementation(async (bin: string) => bin === "claude")
   commandOnPathMock.mockReset()
   commandOnPathMock.mockReturnValue(true)
 })
@@ -583,7 +583,7 @@ describe("agentproto install — enables the adapter (install == adapters instal
 })
 
 describe("agentproto install — next steps after a successful install", () => {
-  it("prints Next: serve, auth, doctor", async () => {
+  it("prints Next: setup, auth, doctor", async () => {
     resolveAdapterMock.mockResolvedValue(fakeHandle("claude-code"))
     binOnPathMock.mockResolvedValue(true)
     const io = captureStdio()
@@ -594,25 +594,51 @@ describe("agentproto install — next steps after a successful install", () => {
     expect(code).toBe(0)
     const stdout = io.out.join("")
     expect(stdout).toContain("Next:\n")
-    expect(stdout).toContain("  agentproto serve ")
+    expect(stdout).toContain("  agentproto setup ")
     expect(stdout).toContain("  agentproto auth --help ")
     expect(stdout).toContain("  agentproto doctor ")
     expect(stdout).not.toContain("is not on PATH")
   })
 
-  it("claude-code without `claude` on PATH: warns with doctor's fix command", async () => {
+  it("installs the missing Claude Code CLI with its npm scripts allowed", async () => {
     resolveAdapterMock.mockResolvedValue(fakeHandle("claude-code"))
-    binOnPathMock.mockResolvedValue(false)
+    binOnPathMock.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    spawnExits(0)
     const io = captureStdio()
 
     const code = await runInstall(["claude-code"])
     io.restore()
 
     expect(code).toBe(0)
-    expect(binOnPathMock).toHaveBeenCalledWith("claude")
-    expect(io.out.join("")).toContain(
-      "`claude` is not on PATH. The 'claude-code' adapter needs it. Install it: npm i -g @anthropic-ai/claude-code",
+    expect(spawnMock).toHaveBeenCalledTimes(1)
+    expect(spawnMock.mock.calls[0]?.[1].join(" ")).toContain(
+      "install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code",
     )
+    expect(io.out.join("")).toContain("claude auth login")
+    expect(io.out.join("")).toContain("auth.source claude-code-oauth")
+  })
+
+  it("installs the missing OpenCode CLI at the adapter's pinned version", async () => {
+    const adapter = fakeHandle("opencode")
+    resolveAdapterMock.mockResolvedValue({
+      ...adapter,
+      handle: {
+        ...adapter.handle,
+        install: [{ method: "npm", package: "opencode-ai@1.19.6", global: true }],
+      },
+    })
+    spawnExits(0)
+    const io = captureStdio()
+
+    const code = await runInstall(["opencode"])
+    io.restore()
+
+    expect(code).toBe(0)
+    expect(spawnMock).toHaveBeenCalledTimes(1)
+    expect(spawnMock.mock.calls[0]?.[1].join(" ")).toContain(
+      "install -g --allow-scripts=opencode-ai opencode-ai@1.19.6",
+    )
+    expect(io.out.join("")).toContain("opencode auth login")
   })
 
   it("no Next lines on --dry-run, nor when the caller asks for none (setup wizard)", async () => {
@@ -627,7 +653,7 @@ describe("agentproto install — next steps after a successful install", () => {
   })
 
   it("installNextSteps: no warning line for an adapter with no companion CLI", () => {
-    const text = installNextSteps("opencode")
+    const text = installNextSteps("pi")
     expect(text.startsWith("Next:\n")).toBe(true)
     expect(text.trim().split("\n")).toHaveLength(4)
   })

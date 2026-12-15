@@ -22,6 +22,8 @@
  */
 
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http"
+import { identityFingerprint } from "@agentproto/secrets/identity"
+import { pairingCode } from "@agentproto/pairing-host"
 import WebSocket from "ws"
 import { resolveProxyDialOptions } from "./proxy-dial.js"
 import {
@@ -89,6 +91,7 @@ function rvUrl(base: string, side: "client", route: string): string {
 }
 
 export interface AcceptResult {
+  code: string
   fingerprint: string
   name: string
   rendezvousUrl: string
@@ -136,7 +139,9 @@ export async function acceptOffer(offerUrl: string, name?: string): Promise<Acce
   }
 
   const nowIso = new Date().toISOString()
+  const code = pairingCode(await identityFingerprint(started.hello.ePub))
   const pairing: ClientPairing = {
+    code,
     fingerprint: offer.fingerprint,
     name: name ?? offer.fingerprint,
     daemonX25519Pub: offer.daemonX25519Pub,
@@ -151,7 +156,7 @@ export async function acceptOffer(offerUrl: string, name?: string): Promise<Acce
   // The accept ceremony is one-shot — close the channel; reconnect happens later
   // via `openPairChannel`.
   wrapped.close("accept complete")
-  return { fingerprint: pairing.fingerprint, name: pairing.name, rendezvousUrl: pairing.rendezvousUrl }
+  return { code, fingerprint: pairing.fingerprint, name: pairing.name, rendezvousUrl: pairing.rendezvousUrl }
 }
 
 export interface PairChannel {

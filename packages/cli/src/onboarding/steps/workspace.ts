@@ -90,7 +90,7 @@ export const workspaceStep: OnboardingStep = {
         streamsOutput: true,
         async apply(io) {
           const chosen = io.interactive ? await io.prompts.text("Workspace slug", slug) : slug
-          if (chosen === null) return { ok: false, detail: "cancelled" }
+          if (chosen === null) return { ok: true, skipped: true, detail: "workspace registration skipped" }
           const final = sanitizeSlug(chosen || slug)
           const code = await io.verbs.workspace(["add", ctx.cwd, "--slug", final])
           return code === 0 ? { ok: true, detail: `registered "${final}"` } : { ok: false, detail: `workspace add exited ${code}` }

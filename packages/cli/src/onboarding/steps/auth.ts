@@ -5,6 +5,7 @@
  */
 
 import { PROVIDER_ENV_VARS } from "@agentproto/runtime/providers-store"
+import { CLAUDE_CODE_OAUTH_SOURCE } from "../../reauth/claude-code.js"
 import type { OnboardingStep, SetupAction, StepCheck } from "../types.js"
 import { errorMessage } from "./_util.js"
 
@@ -41,6 +42,23 @@ export const authStep: OnboardingStep = {
             data: { count: profiles.length, enabled: enabled.map((p) => p.id) },
           },
     )
+
+    if (ctx.platform === "win32") {
+      const config = await ctx.sources.loadConfig().catch(() => null)
+      const auth = config?.defaults?.harnesses?.["claude-code"]?.auth
+      if (config && auth?.mode !== "api-key" && !auth?.source) {
+        const claude = await ctx.exec("cmd.exe", ["/d", "/s", "/c", "where claude"], { timeoutMs: 3_000 })
+        if (claude.code === 0) {
+          checks.push({
+            id: "auth.claude-subscription",
+            title: "Claude Code subscription",
+            status: "warn",
+            detail: "subscription auth is not configured",
+            fix: `agentproto.cmd config set defaults.harnesses.claude-code.auth.source ${CLAUDE_CODE_OAUTH_SOURCE}`,
+          })
+        }
+      }
+    }
 
     let discovered
     try {
@@ -94,6 +112,21 @@ export const authStep: OnboardingStep = {
         : []
     })
     const actions: SetupAction[] = []
+    if (checks.some(c => c.id === "auth.claude-subscription")) {
+      actions.push({
+        id: "auth.claude-subscription",
+        title: "Use a Claude subscription for Claude Code (sign in if needed)",
+        default: true,
+        needsSecret: true,
+        streamsOutput: true,
+        async apply(io) {
+          const code = await io.verbs.loginClaudeSubscription()
+          return code === 0
+            ? { ok: true, detail: "configured Claude subscription auth" }
+            : { ok: false, detail: "Claude sign-in could not be verified. Run setup again to retry." }
+        },
+      })
+    }
     if (pending.length > 0) {
       actions.push({
         id: "auth.import",
@@ -129,9 +162,9 @@ export const authStep: OnboardingStep = {
           "Provider",
           Object.keys(PROVIDER_ENV_VARS).map((p) => ({ value: p, label: p, hint: PROVIDER_ENV_VARS[p] })),
         )
-        if (provider === null) return { ok: false, detail: "cancelled" }
+        if (provider === null) return { ok: true, skipped: true, detail: "API key entry skipped" }
         const key = await io.prompts.password(`${provider} API key`)
-        if (key === null || key.trim() === "") return { ok: false, detail: "cancelled" }
+        if (key === null || key.trim() === "") return { ok: true, skipped: true, detail: "API key entry skipped" }
         const code = await io.verbs.auth(["provider", "set", provider, key.trim()])
         return code === 0 ? { ok: true, detail: `stored the ${provider} key` } : { ok: false, detail: `auth provider set exited ${code}` }
       },

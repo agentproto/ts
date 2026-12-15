@@ -44,6 +44,7 @@ export function createFakeSetup(ctx: StepContext, opts: FakeSetupOptions = {}): 
     daemon: async (a) => code(`daemon ${a.join(" ")}`),
     ensureDaemon: async () => (code("ensureDaemon") === 0 ? 18790 : null),
     install: async (a) => code(`install ${a.join(" ")}`),
+    loginClaudeSubscription: async () => code("login Claude subscription"),
     auth: async (a) => code(`auth ${a.join(" ")}`),
     installMcp: async (a) => code(`install-mcp ${a.join(" ")}`),
     installSkill: async (slug, a) => code(`install ${slug} ${a.join(" ")}`.trim()),
