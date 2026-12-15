@@ -18,7 +18,7 @@ export function runAcpOverStdio(
   ) as unknown as ReadableStream<Uint8Array>
   const stream = ndJsonStream(toClient, fromClient)
   const { session } = methods.agent
-  const connection = agent()
+  const connection: AgentConnection = agent()
     .onRequest(methods.agent.initialize, ({ params }) => host.initialize(params))
     .onRequest(methods.agent.authenticate, ({ params }) => host.authenticate(params))
     .onRequest(session.new, ({ params }) => host.newSession(params))
@@ -28,7 +28,7 @@ export function runAcpOverStdio(
     .onRequest(session.setConfigOption, ({ params }) => host.setSessionConfigOption(params))
     .onRequest(session.setMode, ({ params }) => host.setSessionMode(params))
     .connect(stream)
-  const host = new MastraAcpAgent({
+  const host: MastraAcpAgent = new MastraAcpAgent({
     sessionUpdate: params => connection.client.notify(methods.client.session.update, params),
     requestPermission: params => connection.client.request(methods.client.session.requestPermission, params),
   }, buildController)

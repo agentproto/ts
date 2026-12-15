@@ -675,7 +675,7 @@ export function runAcpOverStdio(deps: ClaudeCloudAcpDeps = {}): AgentConnection 
   ) as unknown as ReadableStream<Uint8Array>
   const stream = ndJsonStream(toClient, fromClient)
   const { session } = methods.agent
-  const connection = agent()
+  const connection: AgentConnection = agent()
     .onRequest(methods.agent.initialize, ({ params }) => host.initialize(params))
     .onRequest(methods.agent.authenticate, () => host.authenticate())
     .onRequest(session.new, ({ params }) => host.newSession(params))
@@ -685,7 +685,7 @@ export function runAcpOverStdio(deps: ClaudeCloudAcpDeps = {}): AgentConnection 
     .onRequest(session.setConfigOption, ({ params }) => host.setSessionConfigOption(params))
     .onRequest(session.setMode, ({ params }) => host.setSessionMode(params))
     .connect(stream)
-  const host = new ClaudeCloudAcpAgent({
+  const host: ClaudeCloudAcpAgent = new ClaudeCloudAcpAgent({
     sessionUpdate: params => connection.client.notify(methods.client.session.update, params),
   }, deps)
   return connection
