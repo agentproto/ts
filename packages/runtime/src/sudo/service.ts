@@ -22,7 +22,7 @@ export function createSudoService(rawPolicy: unknown, hosts?: Pick<HostRegistry,
     fromPeer = false,
   ): Promise<SudoResult> {
     if (!policy.success) return fail("sudo_disabled")
-    const body = (action === "request" ? sudoRequestSchema : sudoStatusSchema).safeParse(input)
+    const body = action === "request" ? sudoRequestSchema.safeParse(input) : sudoStatusSchema.safeParse(input)
     if (!body.success) return fail("invalid_input")
     const { target } = body.data
     const config = policy.data
