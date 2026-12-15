@@ -46,6 +46,43 @@ describe("convert — inter-asset edge", () => {
     expect(delta.inAmount).toBe(20000) // 200.00 credits in centicredits
     expect(delta.inRestriction).toEqual(["from-points", "loyalty"])
   })
+
+  it("enforces a windowed cap when declared on the edge", () => {
+    const edge: ConvertEdge = {
+      to: "ACME_CREDITS",
+      rate: { kind: "fixed", ratio: 1 },
+      addsRestriction: ["from-points"],
+      cap: { amount: 500, windowSec: 3600 },
+    }
+    const base = {
+      fromAsset: POINTS,
+      toAsset: CREDIT,
+      edge,
+      sourceRestriction: canonical([]),
+      majorRate: 1,
+    }
+    expect(planConvert({ ...base, amount: 200, consumedInWindow: 300 }).inAmount).toBe(20000)
+    expect(() => planConvert({ ...base, amount: 201, consumedInWindow: 300 })).toThrow(/convert cap exceeded/)
+    expect(() => planConvert({ ...base, amount: 1, consumedInWindow: 500 })).toThrow(/convert cap exceeded/)
+  })
+
+  it("requires consumedInWindow when the edge declares a cap", () => {
+    const edge: ConvertEdge = {
+      to: "ACME_CREDITS",
+      rate: { kind: "fixed", ratio: 1 },
+      cap: { amount: 500, windowSec: 3600 },
+    }
+    expect(() =>
+      planConvert({
+        fromAsset: POINTS,
+        toAsset: CREDIT,
+        edge,
+        amount: 1,
+        sourceRestriction: canonical([]),
+        majorRate: 1,
+      }),
+    ).toThrow(/convert cap requires consumedInWindow/)
+  })
 })
 
 describe("verifyNoArbitrage", () => {
