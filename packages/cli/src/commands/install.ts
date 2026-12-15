@@ -810,7 +810,10 @@ async function runVersionCheck(
 ): Promise<{ ok: boolean; message: string }> {
   if (!check) return { ok: false, message: "no version_check declared" }
   return new Promise((resolve) => {
-    const child = spawn("bash", ["-lc", check.cmd], {
+    const [shell, args] = process.platform === "win32"
+      ? [process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", check.cmd]] as const
+      : ["bash", ["-lc", check.cmd]] as const
+    const child = spawn(shell, args, {
       stdio: ["ignore", "pipe", "ignore"],
     })
     let buf = ""
@@ -826,7 +829,7 @@ async function runVersionCheck(
 
 /** Verdict for one `version_check` run: exit code + captured stdout →
  *  presence. Shared with the read-only `agentproto doctor` probe, which
- *  runs the same `bash -lc <cmd>` through its own injectable exec. */
+ *  runs the same command through its own injectable exec. */
 export function interpretVersionCheck(
   check: Pick<AgentCliHandle["version_check"], "parse">,
   code: number | null,

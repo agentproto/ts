@@ -15,6 +15,7 @@ import * as clack from "@clack/prompts"
 import { runWorkspace } from "../commands/workspace.js"
 import { spawnNpmInherit } from "../registry/adapter-bootstrap.js"
 import { binOnPath } from "../registry/acp-generic.js"
+import { CLAUDE_CODE_OAUTH_SOURCE, claudeCodeReauth } from "../reauth/claude-code.js"
 import { runConfig } from "../commands/config.js"
 import { runInstall } from "../commands/install.js"
 import { runAuth } from "../commands/auth.js"
@@ -156,13 +157,19 @@ function realVerbs(cwd: string): SetupVerbs {
       return spawnNpmInherit(["install", "-g", "--allow-scripts=@anthropic-ai/claude-code", "@anthropic-ai/claude-code"])
     },
     loginClaudeSubscription: async () => {
-      const code = await new Promise<number>((resolve) => {
-        const child = spawn(...userShellArgv("claude auth login"), { stdio: "inherit" })
-        child.once("error", () => resolve(1))
-        child.once("exit", (status) => resolve(status ?? 1))
-      })
-      if (code !== 0) return code
-      return runConfig(["set", "defaults.harnesses.claude-code.auth.source", "claude-code-oauth"])
+      const hasLogin = async () => {
+        const login = await claudeCodeReauth.inspect()
+        return login.loggedIn && (login.expiresAtMs === undefined || login.expiresAtMs > Date.now())
+      }
+      if (!await hasLogin()) {
+        const code = await new Promise<number>((resolve) => {
+          const child = spawn(...userShellArgv("claude auth login"), { stdio: "inherit" })
+          child.once("error", () => resolve(1))
+          child.once("exit", (status) => resolve(status ?? 1))
+        })
+        if (code !== 0 || !await hasLogin()) return 1
+      }
+      return runConfig(["set", "defaults.harnesses.claude-code.auth.source", CLAUDE_CODE_OAUTH_SOURCE])
     },
     auth: (args) => runAuth(args),
     installMcp: (args) => runInstallMcp(args),

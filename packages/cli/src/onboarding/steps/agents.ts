@@ -302,13 +302,7 @@ export const agentsStep: OnboardingStep = {
             }
             if (!windows || slug !== "claude-code") continue
             const installed = await io.verbs.installClaudeCompanion()
-            if (installed !== 0) {
-              failed.push("Claude Code CLI")
-            } else {
-              const login = io.interactive && await io.prompts.confirm("Sign in to a Claude subscription?", true)
-              if (login && await io.verbs.loginClaudeSubscription() !== 0) failed.push("Claude subscription sign-in")
-              if (!login) io.log.info("For a Claude subscription, run claude.cmd auth login and configure claude-code-oauth, or add an Anthropic API key below.")
-            }
+            if (installed !== 0) failed.push("Claude Code CLI")
             if (daemonRunning && await io.verbs.daemon(["restart"]) !== 0) failed.push("daemon restart")
           }
           return failed.length === 0
