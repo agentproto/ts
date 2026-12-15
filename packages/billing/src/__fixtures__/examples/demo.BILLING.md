@@ -38,8 +38,8 @@ assets:
 primaryAsset: DEMO_CREDITS
 
 # DECIDED 2026-11-20 (~22:36Z): 100 credits = 1 USD, one adjustable field; EUR by a fixed cross rate.
-anchor: { currency: USD, creditsPerUnit: 100 }
-fx: { EUR: 1.18 }                                   # 1 EUR = 118 credits (rule 26)
+anchor: { currency: USD, creditsPerUnit: "100" }
+fx: { EUR: "1.18" }                                   # 1 EUR = 118 credits (rule 26)
 taxBasis: gross
 
 features:

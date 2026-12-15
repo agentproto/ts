@@ -131,10 +131,10 @@ describe("deleteKeychainToken", () => {
 describe("platform guard", () => {
   afterEach(restorePlatform)
 
-  it("throws a clear error on a non-macOS platform (read)", async () => {
-    pinPlatform("linux")
+  it("throws a clear error on a platform with no backend (read)", async () => {
+    pinPlatform("freebsd")
     await expect(readKeychainToken("svc", "acct")).rejects.toThrow(
-      /only supports macOS and Windows/,
+      /no Keychain backend on this platform/,
     )
   })
 

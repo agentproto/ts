@@ -16,6 +16,7 @@ export const SPEC_VERSION = "1.0.0-alpha" as const
 export { defineRoutine } from "./define-routine.js"
 export type { RoutineDefinition, RoutineHandle } from "./types.js"
 export { routineSpec, routineVerbs } from "./spec.js"
+export { renderRoutineMd, type RoutineEntry } from "./render.js"
 export {
   parseRoutineManifest,
   routineFromManifest,

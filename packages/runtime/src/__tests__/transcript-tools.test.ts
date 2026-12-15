@@ -103,8 +103,7 @@ describe("transcript_search / transcript_read", () => {
   it("finds a predecessor's transcript after a restart and dates the hits", async () => {
     const oldId = spawn()
     await reg.sendPrompt(oldId, "the mission is to ship the parser")
-    // The transcript write this prompt queued must land before the read below.
-    await reg.settlePendingWrites()
+    await onDisk(oldId, "ship the parser")
     const newId = spawn(oldId)
 
     const res = await call("transcript_search", { sessionId: newId, query: "parser" })
@@ -121,8 +120,7 @@ describe("transcript_search / transcript_read", () => {
   it("never returns a whole transcript, the excerpt is bounded", async () => {
     const oldId = spawn()
     await reg.sendPrompt(oldId, "x".repeat(5000) + " needle " + "y".repeat(5000))
-    // The transcript write this prompt queued must land before the read below.
-    await reg.settlePendingWrites()
+    await onDisk(oldId, "needle")
     const newId = spawn(oldId)
 
     const res = await call("transcript_search", {
@@ -131,6 +129,7 @@ describe("transcript_search / transcript_read", () => {
       excerptChars: 200,
     })
     const body = payload(res)
+    expect(body.hits.length).toBeGreaterThan(0)
     const hit = body.hits[0]
     expect(hit.excerpt.length).toBeLessThanOrEqual(202)
     expect(hit.textLength).toBeGreaterThan(hit.excerpt.length)
@@ -139,12 +138,10 @@ describe("transcript_search / transcript_read", () => {
   it("reads dated excerpts along the chain", async () => {
     const oldId = spawn()
     await reg.sendPrompt(oldId, "the mission is to ship the parser")
-    // The transcript write this prompt queued must land before the read below.
-    await reg.settlePendingWrites()
+    await onDisk(oldId, "ship the parser")
     const newId = spawn(oldId)
     await reg.sendPrompt(newId, "back at it")
-    // The transcript write this prompt queued must land before the read below.
-    await reg.settlePendingWrites()
+    await onDisk(newId, "back at it")
 
     const res = await call("transcript_read", { sessionId: newId })
     const body = payload(res)
@@ -156,12 +153,10 @@ describe("transcript_search / transcript_read", () => {
   it("filters a read by query", async () => {
     const oldId = spawn()
     await reg.sendPrompt(oldId, "alpha")
-    // The transcript write this prompt queued must land before the read below.
-    await reg.settlePendingWrites()
+    await onDisk(oldId, "alpha")
     const newId = spawn(oldId)
     await reg.sendPrompt(newId, "beta")
-    // The transcript write this prompt queued must land before the read below.
-    await reg.settlePendingWrites()
+    await onDisk(newId, "beta")
 
     const res = await call("transcript_read", { sessionId: newId, query: "alpha" })
     const body = payload(res)

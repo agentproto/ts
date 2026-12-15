@@ -22,8 +22,8 @@ assets:
       - { id: "SHOPBOT_CREDITS:bonus",        asset: SHOPBOT_CREDITS, restriction: [unearned] }
 primaryAsset: SHOPBOT_CREDITS
 
-anchor: { currency: USD, creditsPerUnit: 100 }
-fx: { EUR: 1.18 }
+anchor: { currency: USD, creditsPerUnit: "100" }
+fx: { EUR: "1.18" }
 taxBasis: net
 
 

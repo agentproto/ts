@@ -16,7 +16,7 @@ import { fetchLatestCliVersion } from "@agentproto/runtime/release-check"
 import { discoverCredentials } from "@agentproto/runtime/credential-discovery"
 import { quietKeychainLookup } from "../util/quiet-keychain.js"
 import { readPairingsSnapshot, readHostsSnapshot } from "@agentproto/runtime"
-import { listAuthProfiles } from "@agentproto/auth"
+import { activeSecretBackend, listAuthProfiles } from "@agentproto/auth"
 import { globalNodeModulesDir, probeLoginShellPath } from "../commands/daemon.js"
 import { cliInstallSource, resolveCliEntry } from "../registry/install-source.js"
 import { loadNodePtyFactory } from "../util/pty-factory.js"
@@ -135,6 +135,7 @@ export function createStepContext(cliVersion: string): StepContext {
       loadWorkspaces: () => loadWorkspacesConfig(),
       latestCliVersion: () => fetchLatestCliVersion({ timeoutMs: NETWORK_TIMEOUT_MS }),
       loginShellPath: () => probeLoginShellPath(),
+      secretBackend: () => activeSecretBackend(),
       resolveAdapterHandle: async (slug) => (await resolveAdapter(slug)).handle,
       nodeExecPath: () => process.execPath,
       ptyAvailable: async () => (await loadNodePtyFactory(() => {})) !== null,

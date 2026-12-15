@@ -9,10 +9,10 @@ describe("rule 9 and 26: rates and rounding", () => {
     expect(convertMinor(1, 1000, 2, 0)).toBe(10)
   })
   it("absorbs binary floating point only: 100 x 1.18 is 118", () => {
-    expect(convertMinor(200, entryRatio({ anchor: { currency: "USD", creditsPerUnit: 100 }, fx: { EUR: 1.18 } }, "EUR")!, 2, 2)).toBe(23_600)
+    expect(convertMinor(200, entryRatio({ anchor: { currency: "USD", creditsPerUnit: "100" }, fx: { EUR: "1.18" } }, "EUR")!, 2, 2)).toBe(23_600)
   })
   it("derives the entry rate from the anchor and fx, null for a currency outside both", () => {
-    const d = { anchor: { currency: "USD", creditsPerUnit: 100 }, fx: { EUR: 1.18 } }
+    const d = { anchor: { currency: "USD", creditsPerUnit: "100" }, fx: { EUR: "1.18" } }
     expect(entryRatio(d, "usd")).toBe(100)
     expect(entryRatio(d, "aip://49/EUR")).toBe(118)
     expect(entryRatio(d, "GBP")).toBeNull()
