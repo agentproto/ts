@@ -1036,7 +1036,36 @@ export function resolveAuthSpec(
     input.routeGateway && !gatewayPreset
       ? resolveCustomRoute(input.routeGateway)
       : undefined
-  const gatewayRoute = gatewayPreset ?? customRoute
+  let gatewayRoute = gatewayPreset ?? customRoute
+  // Issue #326: a model-derived provider (e.g. moonshot for kimi-k2.7-code)
+  // can name an Anthropic-compatible gateway preset even when the caller did
+  // not pass route.gateway explicitly. Resolve that preset durably from config
+  // (providers-store / explicit auth config) so a fresh daemon process does not
+  // depend on inherited ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN env.
+  let inferredGatewayPreset: typeof gatewayPreset
+  if (!gatewayRoute && !input.routeGateway) {
+    const inferredProvider =
+      input.requestedProvider ??
+      (input.model ? input.descriptor.modelProviders?.[input.model] : undefined) ??
+      (input.model && input.descriptor.modelDerivedApiKey
+        ? modelIdPrefixProvider(input.model)
+        : undefined) ??
+      (input.model ? getModelProvider(input.model) : undefined)
+    const candidate = inferredProvider
+      ? findAnthropicGatewayPreset(inferredProvider)
+      : undefined
+    // Only infer for Anthropic-compatible fixed-provider adapters (claude-sdk/claude-code)
+    // where the model's billing provider names a gateway preset. This keeps native
+    // Anthropic models on the native path and avoids guessing for router adapters.
+    if (
+      candidate &&
+      inferredProvider !== input.descriptor.provider &&
+      (input.descriptor.provider === "anthropic" || !input.descriptor.provider)
+    ) {
+      inferredGatewayPreset = candidate
+      gatewayRoute = candidate
+    }
+  }
 
   // A gateway preset whose id is the adapter's own fixed native provider is a
   // native match (e.g. codex with `provider: "openai"` and `route.gateway:
@@ -1060,15 +1089,16 @@ export function resolveAuthSpec(
   let apiKeyEnv: string
   let gatewayScrub: string[] = []
   if (gatewayRoute) {
-    provider = input.routeGateway
+    const preset = gatewayPreset ?? inferredGatewayPreset
+    provider = input.routeGateway ?? (preset ? preset.id : undefined)
     baseUrl = isNativeGatewayPreset
       ? undefined
-      : gatewayPreset?.baseUrl ?? customRoute?.baseUrl
+      : preset?.baseUrl ?? customRoute?.baseUrl
     apiKeyEnv =
-      gatewayPreset?.keyEnv ??
+      preset?.keyEnv ??
       customRoute?.authEnv ??
       (provider ? providerEnvVar(provider) : "")
-    gatewayScrub = gatewayPreset ? [...gatewayPreset.scrubEnv] : []
+    gatewayScrub = preset ? [...preset.scrubEnv] : []
   } else {
     // Same precedence as `spawnEligibilityManifest` (session-spawn.ts) —
     // deliberately kept in lockstep. A model-derived-api-key adapter has no
