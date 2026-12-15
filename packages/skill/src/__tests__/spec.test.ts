@@ -90,3 +90,14 @@ describe("renderSkillMd", () => {
     expect(data.metadata.aip3.schema).toBe("skill/v1")
   })
 })
+
+describe("golden bytes", () => {
+  it("renderSkillMd output is byte-stable across serializer refactors", () => {
+    expect(
+      renderSkillMd({
+        skill: { name: "x-skill", description: "d", metadata: { aip3: { schema: "skills/v1" } } } as never,
+        body: "body",
+      }),
+    ).toBe("---\nname: x-skill\ndescription: d\nmetadata:\n  aip3:\n    schema: skill/v1\n---\n\nbody\n")
+  })
+})

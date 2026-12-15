@@ -1,4 +1,4 @@
-import matter from "gray-matter"
+import { stringifyManifest } from "@agentproto/doctype"
 import type { OperatorHandle } from "./types.js"
 
 /** An operator handle paired with its OPERATOR.md body. */
@@ -88,7 +88,7 @@ export function renderOperatorMd(input: OperatorRenderInput): string {
   const role = data.role as Record<string, unknown> | undefined
   if (role && Object.keys(role).length === 1) data.role = role.ref
 
-  return matter.stringify(`\n${(input.body ?? "").trim()}\n`, data)
+  return stringifyManifest({ data, body: input.body })
 }
 
 function isEmptyObject(value: unknown): boolean {
