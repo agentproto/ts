@@ -250,5 +250,7 @@ test("lane models are AIP-43 selector pins and a repo variable overrides one lan
   for (const id of [model, altModel]) {
     assert.match(id, /^opencode\/(?:big-pickle|[\w.-]+-free)$/)
   }
+  const overrides = { CONFORMANCE_MODEL_OPENCODE: "opencode-go/primary", CONFORMANCE_ALT_MODEL_OPENCODE: "opencode-go/alternate" }
+  assert.deepEqual(laneModels("opencode", overrides, real), { model: "opencode-go/primary", altModel: "opencode-go/alternate" })
   assert.deepEqual(zeroCostClause(real), { kind: "tag", value: "price:zero" })
 })

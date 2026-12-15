@@ -17,12 +17,13 @@
  * variable CONFORMANCE_MODEL_<LANE> / CONFORMANCE_ALT_MODEL_<LANE> overrides
  * it). Lanes run concurrently (one e2b box each); scenarios within a lane stay
  * serial because they share sessions and order (see RUN_ORDER).
- *   opencode     OPENROUTER_API_KEY (the model's provider prefix picks the key).
+ *   opencode     anonymous OpenCode Zen by default. Overrides on opencode-go/
+ *                or openrouter/ use OPENCODE_GO_API_KEY or OPENROUTER_API_KEY.
  *   claude-code  CLAUDE_CODE_OAUTH_TOKEN.
  *   mastracode   OPENROUTER_API_KEY; the print adapter, Claude models never.
  * `--zero-cost` swaps the opencode lane for whichever zero-priced models the
  * pinned opencode lists at that moment (selector conformance-zero-cost; on demand only, informative, unstable).
- * A lane without its credential is reported `skipped`, never run on another key.
+ * A lane missing a credential it requires is reported `skipped`.
  *
  * Usage:
  *   node scripts/conformance/run.mjs --placement e2b|local
@@ -257,7 +258,7 @@ async function buildLane(slug, env, opts = {}) {
     case "opencode": {
       if (opts.zeroCost) return opencodeZeroCostLane(env)
       const models = laneModels(slug, env)
-      // The model's provider prefix says which key funds it.
+      // Zen free models run anonymously. These provider overrides require a key.
       const keyVar = { "opencode-go": "OPENCODE_GO_API_KEY", openrouter: "OPENROUTER_API_KEY" }[models.model.split("/")[0]]
       const key = keyVar ? env[keyVar] : null
       if (keyVar && !key) return { adapter: slug, skip: `no credential: ${keyVar} is not set for the opencode lane` }
