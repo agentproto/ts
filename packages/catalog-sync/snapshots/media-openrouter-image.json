@@ -64,15 +64,15 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1367,
-            "win_rate": 60.8,
+            "elo": 1371,
+            "win_rate": 60.5,
             "rank": 4
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1366,
-            "win_rate": 66.6,
+            "elo": 1370,
+            "win_rate": 67,
             "rank": 1
           }
         ]
@@ -232,7 +232,7 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1378,
+            "elo": 1377,
             "win_rate": 56.7,
             "rank": 3
           },
@@ -306,7 +306,7 @@
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1344,
+            "elo": 1345,
             "win_rate": 63.5,
             "rank": 2
           }
@@ -1610,7 +1610,7 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1365,
+            "elo": 1364,
             "win_rate": 58.1,
             "rank": 5
           },
@@ -2795,7 +2795,7 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1404,
+            "elo": 1403,
             "win_rate": 67.9,
             "rank": 1
           },
@@ -3565,7 +3565,7 @@
       },
       "supported_voices": null,
       "knowledge_cutoff": null,
-      "expiration_date": null,
+      "expiration_date": "2026-12-28",
       "links": {
         "details": "/api/v1/models/google/gemini-3.1-flash-image-preview-20260226/endpoints"
       },
@@ -3786,7 +3786,7 @@
             "arena": "models",
             "category": "imageediting",
             "elo": 1083,
-            "win_rate": 38.1,
+            "win_rate": 38,
             "rank": 11
           }
         ]
@@ -4113,7 +4113,7 @@
       },
       "supported_voices": null,
       "knowledge_cutoff": null,
-      "expiration_date": null,
+      "expiration_date": "2026-12-28",
       "links": {
         "details": "/api/v1/models/google/gemini-3-pro-image-preview-20251120/endpoints"
       },
@@ -4216,7 +4216,7 @@
       },
       "supported_voices": null,
       "knowledge_cutoff": "2025-01-31",
-      "expiration_date": null,
+      "expiration_date": "2027-03-15",
       "links": {
         "details": "/api/v1/models/google/gemini-2.5-flash-image/endpoints"
       },
@@ -4239,7 +4239,7 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1228,
+            "elo": 1229,
             "win_rate": 55.6,
             "rank": 13
           },

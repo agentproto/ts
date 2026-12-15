@@ -393,13 +393,24 @@
       },
       "deepseek-v4.1-flash": {
         "id": "deepseek-v4.1-flash",
-        "name": "DeepSeek V4.1 Flash 1017",
+        "name": "DeepSeek V4.1 Flash",
         "family": "deepseek-flash",
         "release_date": "2026-10-17",
         "cost": {
           "input": 0.12,
           "output": 0.48,
           "cache_read": 0.0024
+        }
+      },
+      "deepseek-v4.1-flash-fast": {
+        "id": "deepseek-v4.1-flash-fast",
+        "name": "DeepSeek V4.1 Flash Fast",
+        "family": "deepseek-flash",
+        "release_date": "2026-12-15",
+        "cost": {
+          "input": 0.6,
+          "output": 2.4,
+          "cache_read": 0.012
         }
       },
       "deepseek-v4.1-flash-free": {
