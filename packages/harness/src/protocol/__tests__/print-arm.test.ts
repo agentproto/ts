@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { EventEmitter } from "node:events"
 import { PassThrough } from "node:stream"
+import { tmpdir } from "node:os"
+import type { SpawnOptions } from "node:child_process"
 import type { AgentCliPrintConfig, StreamEvent } from "../../types.js"
 
 // ---------------------------------------------------------------------------
 // Mock node:child_process so createPrintSession spawns a fake child instead
-// of exec'ing a real binary. Each spawn() call is captured (bin + argv) and
+// of exec'ing a real binary. Each spawn() call is captured and
 // a fresh fake child is handed back so a test can push JSONL lines onto its
 // stdout and control its exit.
 // ---------------------------------------------------------------------------
@@ -16,7 +18,7 @@ interface FakeChild extends EventEmitter {
   kill: ReturnType<typeof vi.fn>
 }
 
-const spawnCalls: Array<{ bin: string; args: string[] }> = []
+const spawnCalls: Array<{ bin: string; args: string[]; options: SpawnOptions }> = []
 let lastChild: FakeChild | undefined
 
 function makeFakeChild(): FakeChild {
@@ -32,8 +34,8 @@ function makeFakeChild(): FakeChild {
 }
 
 vi.mock("node:child_process", () => ({
-  spawn: vi.fn((bin: string, args: string[]) => {
-    spawnCalls.push({ bin, args })
+  spawn: vi.fn((bin: string, args: string[], options: SpawnOptions) => {
+    spawnCalls.push({ bin, args, options })
     lastChild = makeFakeChild()
     return lastChild
   }),
@@ -86,6 +88,21 @@ async function waitForDrain(stream: PassThrough, maxTurns = 200) {
 beforeEach(() => {
   spawnCalls.length = 0
   lastChild = undefined
+})
+
+it("hides the Windows console for print agents", async () => {
+  const session = createPrintSession({
+    bin: process.execPath,
+    baseArgs: [],
+    cwd: tmpdir(),
+    env: {},
+    printConfig: MASTRACODE_PRINT_CONFIG,
+  })
+  const pending = collect(session.send("hello"))
+  await vi.waitFor(() => expect(lastChild).toBeDefined())
+  finish(lastChild!)
+  await pending
+  expect(spawnCalls[0]?.options.windowsHide).toBe(true)
 })
 
 describe("createPrintSession — mastracode print config", () => {
