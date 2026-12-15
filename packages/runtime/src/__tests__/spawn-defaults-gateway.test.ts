@@ -5,10 +5,8 @@ describe("resolveAuthSpec gateway inference (issue #326)", () => {
   const descriptor: AdapterAuthDescriptor = {
     provider: "anthropic",
     authEnforce: "always",
-    apiKey: { setEnv: "ANTHROPIC_API_KEY", unsetEnv: ["ANTHROPIC_API_KEY"] },
     gatewayAuth: {
       setEnv: "ANTHROPIC_AUTH_TOKEN",
-      baseUrlEnv: "ANTHROPIC_BASE_URL",
     },
   }
 
@@ -47,7 +45,6 @@ describe("resolveAuthSpec gateway inference (issue #326)", () => {
       authEnforce: "when-configured",
       modelDerivedApiKey: true,
       modelProviders: { "moonshotai/kimi-k2.7-code": "moonshot" },
-      apiKey: { setEnv: "ANTHROPIC_API_KEY", unsetEnv: ["ANTHROPIC_API_KEY"] },
     }
     expect(
       inferAnthropicCompatibleGatewayProvider({
@@ -61,7 +58,6 @@ describe("resolveAuthSpec gateway inference (issue #326)", () => {
     const router: AdapterAuthDescriptor = {
       authEnforce: "when-configured",
       modelDerivedApiKey: true,
-      apiKey: { setEnv: "OPENROUTER_API_KEY", unsetEnv: ["OPENROUTER_API_KEY"] },
     }
     expect(
       inferAnthropicCompatibleGatewayProvider({
