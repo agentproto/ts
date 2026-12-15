@@ -175,4 +175,3 @@ describe("resolveAuthSpec with sub-account inputs", () => {
     expect(spec.isolateDataHome).toBeUndefined()
   })
 })
-
