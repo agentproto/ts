@@ -7043,7 +7043,7 @@ export function createSessionsRegistry(opts?: {
           }
 
           const ts = new Date().toISOString()
-          const lastMessage = rt.turnAssistantText?.trim() || undefined
+          const lastMessage = typeof rt.turnAssistantText === "string" ? rt.turnAssistantText.trim() || undefined : undefined
           sessionEvents.emit({
             type: "session:turn-end", sessionId: rt.desc.id, awaitingInput: rt.desc.awaitingInput ?? false, label: rt.desc.label, ts,
             ...(rt.desc.awaitingQuestion ? { question: rt.desc.awaitingQuestion } : {}), ...(turnEndReason ? { reason: turnEndReason } : {}),
@@ -7126,7 +7126,7 @@ export function createSessionsRegistry(opts?: {
           schedulePersist()
         }
         if (sessionEvents) {
-          const lastMessage = rt.turnAssistantText?.trim() || undefined
+          const lastMessage = typeof rt.turnAssistantText === "string" ? rt.turnAssistantText.trim() || undefined : undefined
           sessionEvents.emit({
             type: "session:turn-end",
             sessionId: rt.desc.id,
