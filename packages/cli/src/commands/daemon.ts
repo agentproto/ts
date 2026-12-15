@@ -366,6 +366,11 @@ async function runInstall(args: readonly string[]): Promise<number> {
     // `start`/`restart` self-heal a fresher PATH on every kickstart instead
     // of relying on this ever being re-run; see `refreshPlistPathIfNeeded`.
     path: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+    // Match the workspace the daemon will serve; fall back to $HOME so a fresh
+    // install never inherits launchd's default cwd (/) and then fails writing
+    // `<workspace>/.agentproto`.
+    workingDirectory: cfg.daemon?.workspace ?? (process.env.HOME ?? homedir()),
+    env: undefined,
   })
 
   if (values["dry-run"]) {
@@ -832,13 +837,17 @@ interface RefreshPlistPathOpts {
   writeFile?: (path: string, data: string) => Promise<void>
   /** Sink for the one-line Node mismatch notice; defaults to stdout. */
   write?: (text: string) => void
+  /** WorkingDirectory to render. */
+  workingDirectory: string
+  /** Extra env vars to render (daemon.env). */
+  env?: Record<string, string>
 }
 
 /**
- * Core gating + action for the PATH self-heal, factored out so it's
- * testable without touching real files or spawning real `launchctl`/shells:
- * given the plist's current XML and a freshly-computed PATH, rewrite (via
- * {@link renderPlist}) and re-bootstrap ONLY if the PATH actually changed.
+ * Core gating + action for the service-definition self-heal: given the
+ * plist's current XML and a freshly-computed PATH + current config, rewrite
+ * (via {@link renderPlist}) and re-bootstrap when the rendered plist differs
+ * from the one on disk. This reloads both PATH changes and config/env changes.
  * Returns whether it rewrote.
  */
 export async function refreshPlistPathIfNeeded(opts: RefreshPlistPathOpts): Promise<boolean> {
@@ -856,8 +865,6 @@ export async function refreshPlistPathIfNeeded(opts: RefreshPlistPathOpts): Prom
     )
   }
 
-  const currentPath = extractPlistPathValue(opts.currentXml)
-  if (!pathNeedsRefresh(currentPath, opts.freshPath)) return false
   const fullArgv =
     installedNode && installedNode !== opts.fullArgv[0]
       ? [installedNode, ...opts.fullArgv.slice(1)]
@@ -868,7 +875,10 @@ export async function refreshPlistPathIfNeeded(opts: RefreshPlistPathOpts): Prom
     fullArgv,
     logPath: opts.logPath,
     path: opts.freshPath,
+    workingDirectory: opts.workingDirectory,
+    env: opts.env,
   })
+  if (plist === opts.currentXml) return false
   const writeFile = opts.writeFile ?? (async (path, data) => fs.writeFile(path, data, "utf8"))
   await writeFile(opts.plistPath, plist)
 
@@ -878,6 +888,7 @@ export async function refreshPlistPathIfNeeded(opts: RefreshPlistPathOpts): Prom
   const target = `gui/${process.getuid?.() ?? 0}/${LABEL}`
   await opts.run(["bootout", target])
   await opts.run(["bootstrap", `gui/${process.getuid?.() ?? 0}`, opts.plistPath])
+  ;(opts.write ?? ((t: string) => process.stdout.write(t)))(`agentproto daemon: reloaded launchd job (service definition updated)\n`)
   return true
 }
 
@@ -903,6 +914,8 @@ async function selfHealDaemonPath(run: LaunchctlFn): Promise<boolean> {
       logPath: p.log,
       freshPath,
       run,
+      workingDirectory: cfg.daemon?.workspace ?? (process.env.HOME ?? homedir()),
+      env: undefined,
     })
   } catch {
     return false
@@ -1181,13 +1194,62 @@ async function runLogs(args: readonly string[]): Promise<number> {
     const lines = buf.split("\n")
     process.stdout.write(lines.slice(-n - 1).join("\n"))
     if (!buf.endsWith("\n")) process.stdout.write("\n")
-    return 0
   } catch (err) {
     process.stderr.write(
       `agentproto daemon logs: ${err instanceof Error ? err.message : String(err)}\n`,
     )
     return 1
   }
+
+  // #2062: surface local LLM sidecar start/runtime errors too. The sidecar
+  // writes its own log (<workspace>/.agentproto/llm-endpoint-<port>.log) and
+  // the daemon log may only contain a short spawn-error line.
+  try {
+    const cfg = await loadConfig().catch(() => ({} as AgentprotoConfig))
+    const health = await fetchHealth({ config: cfg }).catch(() => null)
+    const dirs = new Set<string>()
+    const pushDir = (workspace: string | null | undefined) => {
+      if (!workspace) return
+      dirs.add(join(workspace, ".agentproto"))
+    }
+    pushDir(health?.workspace)
+    pushDir(cfg.daemon?.workspace ?? null)
+    pushDir(process.env.AGENTPROTO_WORKSPACE ?? null)
+    pushDir(homedir())
+    const candidates: Array<{ file: string; mtimeMs: number }> = []
+    for (const dir of dirs) {
+      let entries: string[] = []
+      try {
+        entries = await fs.readdir(dir)
+      } catch {
+        continue
+      }
+      for (const name of entries) {
+        if (!/^llm-endpoint-.*\.log$/.test(name)) continue
+        const file = join(dir, name)
+        try {
+          const st = await fs.stat(file)
+          if (st.isFile()) candidates.push({ file, mtimeMs: st.mtimeMs })
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)
+    const latest = candidates[0]
+    if (latest) {
+      const sidecar = await fs.readFile(latest.file, "utf8").catch(() => "")
+      const tail = sidecar.split("\n").slice(-n - 1).join("\n").trimEnd()
+      if (tail) {
+        process.stdout.write(`\n--- llm sidecar logs (${tilde(latest.file)}) ---\n`)
+        process.stdout.write(tail)
+        if (!tail.endsWith("\n")) process.stdout.write("\n")
+      }
+    }
+  } catch {
+    /* best-effort: daemon log was already shown */
+  }
+  return 0
 }
 
 interface PlistOpts {
@@ -1200,12 +1262,24 @@ interface PlistOpts {
    *  `start`/`restart` self-heal recomputes it fresh each time (see
    *  `computeFreshDaemonPath`). */
   path: string
+  /** launchd working directory. Defaults to $HOME at the call site when no
+   *  workspace is configured, so a fresh install never resolves the workspace
+   *  to `/` (launchd's default cwd) and then fails writing `<workspace>/.agentproto`. */
+  workingDirectory: string
+  /** Extra environment variables rendered into the plist (e.g. proxy vars).
+   *  `PATH` and `HOME` are always added by the renderer and must not be passed here. */
+  env?: Record<string, string>
 }
 
 export function renderPlist(opts: PlistOpts): string {
   const argEls = opts.fullArgv
     .map(a => `    <string>${xmlEscape(a)}</string>`)
     .join("\n")
+  const envEls = Object.entries(opts.env ?? {})
+    .filter(([k]) => k !== "PATH" && k !== "HOME")
+    .map(([k, v]) => `    <key>${xmlEscape(k)}</key><string>${xmlEscape(v)}</string>`)
+    .join("\n")
+  const envBlock = envEls ? envEls + "\n" : ""
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -1226,11 +1300,12 @@ ${argEls}
     <key>SuccessfulExit</key><false/>
   </dict>
   <key>ProcessType</key><string>Interactive</string>
+  <key>WorkingDirectory</key><string>${xmlEscape(opts.workingDirectory)}</string>
   <key>StandardOutPath</key><string>${xmlEscape(opts.logPath)}</string>
   <key>StandardErrorPath</key><string>${xmlEscape(opts.logPath)}</string>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>PATH</key><string>${xmlEscape(opts.path)}</string>
+${envBlock}    <key>PATH</key><string>${xmlEscape(opts.path)}</string>
     <key>HOME</key><string>${xmlEscape(process.env.HOME ?? homedir())}</string>
   </dict>
 </dict>
