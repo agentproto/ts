@@ -23,6 +23,8 @@ import {
   pathNeedsRefresh,
   systemdUnitPath,
   winDaemonShimCommand,
+  winStartupScriptPath,
+  winLegacyStartupScriptPath,
   winExecutionPolicyBlocksScripts,
   WIN_EXECUTION_POLICY_PROBE,
   type DaemonHealthInfo,
@@ -30,6 +32,7 @@ import {
 } from "../../commands/daemon.js"
 import { catalogByType } from "../../registry/catalog.js"
 import { constants as fsConstants } from "node:fs"
+import { join } from "node:path"
 import type { OnboardingStep, SetupAction, StepCheck, StepContext } from "../types.js"
 import { readText, tildify } from "./_util.js"
 
@@ -248,6 +251,28 @@ async function checkTask(
   ctx: StepContext,
   taskName: string,
 ): Promise<StepCheck> {
+  const appData = ctx.env.APPDATA ?? join(ctx.homedir, "AppData", "Roaming")
+  const startup = winStartupScriptPath(ctx.homedir, appData)
+  if (await ctx.fs.access(startup, fsConstants.F_OK).then(() => true, () => false)) {
+    return {
+      id: "daemon.service",
+      title: "Startup launcher",
+      status: "ok",
+      detail: "registered to start at sign-in",
+      data: { startup, installed: true },
+    }
+  }
+  const legacy = winLegacyStartupScriptPath(ctx.homedir, appData)
+  if (await ctx.fs.access(legacy, fsConstants.F_OK).then(() => true, () => false)) {
+    return {
+      id: "daemon.service",
+      title: "Startup launcher",
+      status: "warn",
+      detail: "registered to start at sign-in with a visible console",
+      fix: "agentproto daemon install",
+      data: { startup: legacy, installed: true },
+    }
+  }
   const out = await ctx.exec("schtasks", ["/Query", "/TN", taskName], { timeoutMs: 3_000 })
   if (out.code !== 0) {
     return {
@@ -405,7 +430,7 @@ export const daemonStep: OnboardingStep = {
   async detect(ctx) {
     if (ctx.platform === "win32") {
       const task = await checkTask(ctx, SCHTASKS_TASK_NAME)
-      const installed = task.status === "ok"
+      const installed = task.data?.installed === true
       const health = await checkHealth(ctx, installed)
       const checks = [health.check, task]
       if (health.info) {
@@ -467,7 +492,7 @@ export const daemonStep: OnboardingStep = {
       if (service?.status === "warn" && service.fix?.endsWith("daemon install")) {
         actions.push({
           id: "daemon.install",
-          title: "Install the daemon as a scheduled task at logon and start it",
+          title: "Configure the daemon to start at sign-in and start it",
           default: true,
           async apply(io) {
             const installed = await io.verbs.daemon(["install"])
