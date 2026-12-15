@@ -68,7 +68,7 @@ export async function resolveAppBindings(input: {
         const root = await realpath(input.dataDir)
         const path = await realpath(resolve(root, placement.path))
         const location = relative(root, path)
-        if (isAbsolute(location) || location === ".." || location.startsWith(`..${sep}`)) {
+        if (location === "" || isAbsolute(location) || location === ".." || location.startsWith(`..${sep}`)) {
           throw new Error()
         }
         const info = await stat(path)

@@ -34,6 +34,15 @@ describe("app storage bindings", () => {
     }
   })
 
+  it("never binds the whole data directory", async () => {
+    for (const path of ["", "."]) {
+      await expect(resolveAppBindings({
+        appId: "ledger", dataDir: scratch, declarations: [{ name: "docs", kind: "files" }],
+        policy: { bindings: { docs: { kind: "files", path } } },
+      })).rejects.toThrow("BIND_INCOMPATIBLE")
+    }
+  })
+
   it("refuses missing, incompatible and implicitly replaced placements", async () => {
     const declarations = [{ name: "docs", kind: "files" }] as const
     const input = { appId: "ledger", dataDir: scratch, declarations }
