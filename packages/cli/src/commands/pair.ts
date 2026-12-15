@@ -683,7 +683,8 @@ async function runExec(args: readonly string[]): Promise<number> {
   const childArgs = args.slice(dashDash + 1)
 
   const [verb, subcommand] = childArgs
-  const list = subcommand === "list" && (childArgs[2] === undefined || childArgs[2].startsWith("-"))
+  const list = (subcommand === "list" || subcommand === "ls") &&
+    (childArgs[2] === undefined || childArgs[2].startsWith("-"))
   if (verb !== "sessions" || (!list && subcommand !== "start")) {
     process.stderr.write(
       "agentproto pair exec: unsupported remote command. Use `sessions list` or `sessions start`.\n",
@@ -711,7 +712,8 @@ async function runExec(args: readonly string[]): Promise<number> {
 
   const bridge = await createLoopbackBridge(channel.client)
   try {
-    const code = await runChild(childArgs, bridge.url)
+    const routedArgs = list ? ["sessions", "list", ...childArgs.slice(2)] : childArgs
+    const code = await runChild(routedArgs, bridge.url)
     return code
   } finally {
     await bridge.close().catch(() => {})

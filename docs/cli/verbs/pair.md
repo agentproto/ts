@@ -106,8 +106,8 @@ short code, compare it with the code on the client's screen, then run
     Every daemon paired through it shares one origin.
 - `--host` mints a **HOST-scoped** offer: the accepting side may register
   this daemon as a driveable device with
-  [`agentproto devices add`](./devices.md#add), not just remote-control it
-  with `pair accept` + `pair exec`. The underlying wire capability is
+  [`agentproto devices add`](./devices.md#add). Either offer scope supports
+  remote session listing and startup with `pair accept` and `pair exec`. The underlying wire capability is
   identical either way — `--host` is a consent/registration gate, not a new
   technical restriction. See
   [concepts/pairing.md](../concepts/pairing.md#offer-scope-reverse-pairing)
