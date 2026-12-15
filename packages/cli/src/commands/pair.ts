@@ -91,7 +91,7 @@ Usage:
           and deletes the tombstone of an already revoked pairing.
   purge   Daemon side, with --revoked: delete tombstones now, every one or the
           one named, closing their rendezvous connections.
-  exec    Client side: run any agentproto verb against the paired daemon over the
+  exec    Client side: run sessions list or sessions start over the
           E2E channel (e.g. \`agentproto pair exec my-laptop -- sessions list\`).
 `
 
