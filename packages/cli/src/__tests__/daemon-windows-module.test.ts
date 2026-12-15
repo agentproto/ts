@@ -53,15 +53,17 @@ describe("commands/daemon/windows.ts", () => {
   })
 
   it("renders the Startup shim and the /TR payload", () => {
-    expect(windows.renderWinStartupShim("C:\\u\\launcher.cmd")).toBe('@echo off\ncall "C:\\u\\launcher.cmd"\n')
-    expect(windows.renderWinStartupShim('a"b')).toBe('@echo off\ncall "a""b"\n')
+    expect(windows.renderWinStartupShim("C:\\u\\launcher.cmd")).toContain(
+      'shell.Run Chr(34) & "C:\\u\\launcher.cmd" & Chr(34), 0, False',
+    )
+    expect(windows.renderWinStartupShim('a"b')).toContain('"a""b"')
     expect(windows.renderSchtasksTr('a"b')).toBe('"a\\"b"')
   })
 
   it("derives the launcher and Startup paths", () => {
     expect(windows.schtasksTaskScriptPath("/h")).toMatch(/[\\/]\.agentproto[\\/]agentproto-daemon\.cmd$/)
     expect(windows.winStartupScriptPath("/h", "/roam")).toMatch(
-      /^[\\/]roam[\\/]Microsoft[\\/]Windows[\\/]Start Menu[\\/]Programs[\\/]Startup[\\/]agentproto-daemon\.cmd$/,
+      /^[\\/]roam[\\/]Microsoft[\\/]Windows[\\/]Start Menu[\\/]Programs[\\/]Startup[\\/]agentproto-daemon\.vbs$/,
     )
   })
 

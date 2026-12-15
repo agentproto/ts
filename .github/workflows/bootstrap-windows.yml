@@ -53,4 +53,4 @@ jobs:
       - run: pnpm --filter "@agentproto/cli^..." -r build
         env:
           npm_config_script_shell: C:/Program Files/Git/bin/bash.exe
-      - run: pnpm --filter @agentproto/cli test windows-startup.test.ts
+      - run: pnpm --filter @agentproto/cli test windows-startup.test.ts daemon-windows-module.test.ts

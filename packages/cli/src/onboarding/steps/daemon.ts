@@ -24,6 +24,7 @@ import {
   systemdUnitPath,
   winDaemonShimCommand,
   winStartupScriptPath,
+  winLegacyStartupScriptPath,
   winExecutionPolicyBlocksScripts,
   WIN_EXECUTION_POLICY_PROBE,
   type DaemonHealthInfo,
@@ -250,14 +251,26 @@ async function checkTask(
   ctx: StepContext,
   taskName: string,
 ): Promise<StepCheck> {
-  const startup = winStartupScriptPath(ctx.homedir, ctx.env.APPDATA ?? join(ctx.homedir, "AppData", "Roaming"))
-  if (await readText(ctx, startup) !== null) {
+  const appData = ctx.env.APPDATA ?? join(ctx.homedir, "AppData", "Roaming")
+  const startup = winStartupScriptPath(ctx.homedir, appData)
+  if (await ctx.fs.access(startup, fsConstants.F_OK).then(() => true, () => false)) {
     return {
       id: "daemon.service",
       title: "Startup launcher",
       status: "ok",
       detail: "registered to start at sign-in",
       data: { startup, installed: true },
+    }
+  }
+  const legacy = winLegacyStartupScriptPath(ctx.homedir, appData)
+  if (await ctx.fs.access(legacy, fsConstants.F_OK).then(() => true, () => false)) {
+    return {
+      id: "daemon.service",
+      title: "Startup launcher",
+      status: "warn",
+      detail: "registered to start at sign-in with a visible console",
+      fix: "agentproto daemon install",
+      data: { startup: legacy, installed: true },
     }
   }
   const out = await ctx.exec("schtasks", ["/Query", "/TN", taskName], { timeoutMs: 3_000 })
@@ -417,7 +430,7 @@ export const daemonStep: OnboardingStep = {
   async detect(ctx) {
     if (ctx.platform === "win32") {
       const task = await checkTask(ctx, SCHTASKS_TASK_NAME)
-      const installed = task.status === "ok"
+      const installed = task.data?.installed === true
       const health = await checkHealth(ctx, installed)
       const checks = [health.check, task]
       if (health.info) {

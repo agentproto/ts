@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { expect, it } from "vitest"
@@ -15,7 +15,7 @@ it("recognizes the Startup launcher and offers to start an installed daemon", as
     const checks = await daemonStep.detect(createFakeContext({
       platform: "win32",
       env: { APPDATA: appData },
-      fs: { ...createFakeFs(), readFile: path => readFile(path, "utf8") },
+      fs: { ...createFakeFs(), access },
       health: null,
       exec: () => ({ code: 1, stdout: "", stderr: "" }),
     }))
