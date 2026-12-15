@@ -24,6 +24,7 @@ import { adapterDeprecation } from "../harness-alias.js"
 import { FOLLOWUPS_CONFIG_KEYS, followupsConfigSchema, followupsLauncherSchema } from "../followups/config-schema.js"
 export { followupsLauncherSchema }
 import { APPROVAL_GRANTS_CONFIG_KEYS } from "../approvals/grants-config.js"
+import { APP_DATA_BINDS_CONFIG_KEYS, appDataBindsSchema } from "../apps/data-bindings-config.js"
 import { ACCOUNT_SLOT_NAME_RE, SLOT_REF_PREFIX } from "../accounts/slot-ref.js"
 // The browser entry: the same pure URL helpers, without pulling node:crypto in.
 import { resolvePairPageUrl, DEFAULT_PAIR_PAGE } from "@agentproto/secrets/pairing/browser"
@@ -776,6 +777,7 @@ const appsConfigSchema = z
     dataRoot: z.string().optional(),
     stateRoot: z.string().optional(),
     dataDirs: z.record(z.string(), z.string()).optional(),
+    dataBinds: appDataBindsSchema.optional(),
     backup: z
       .object({
         command: z.string().min(1),
@@ -1442,7 +1444,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     label: "Approval page base URL",
     help: "Base URL of the authenticated human approval page (an external console). A pending approval is projected to MCP clients as a url elicitation to <uiBaseUrl>?approval=<id>, never with a credential in the link. The Telegram approval card also links it: a card that announces the page (a cut, more sections or links) or that needs it (preview presentation \"webview\", or files the chat does not receive) carries a Voir button to it. Without it, such a request is not left without a path: the full text is sent in successive Telegram messages, closed by the native Approve / Refuse. Unset (default): no approval elicitation is produced. Owner-only: an agent must not point humans at another page.",
   },
-  ...FOLLOWUPS_CONFIG_KEYS,
+  ...FOLLOWUPS_CONFIG_KEYS, ...APP_DATA_BINDS_CONFIG_KEYS,
   ...APPROVAL_GRANTS_CONFIG_KEYS,
   {
     path: "approvals.defaultTtlMs",
@@ -3140,7 +3142,6 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
       "issue at every config load, and an install that resolves its data dir from it is refused.",
     default: "",
   },
-
   {
     path: "apps.stateRoot",
     schema: str,
@@ -3155,7 +3156,6 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
       "issue at every config load, and an install that resolves its state dir from it is refused.",
     default: "",
   },
-
   {
     path: "apps.dataDirs.*",
     schema: str,

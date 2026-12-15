@@ -289,6 +289,8 @@ if (def.artifact !== undefined && (typeof def.artifact.path !== "string" || def.
     ? (Object.freeze({
         ...def.data,
         ...(def.data.config ? { config: Object.freeze({ ...def.data.config }) } : {}),
+        ...(def.data.types ? { types: Object.freeze(def.data.types.map(type => Object.freeze({ ...type }))) } : {}),
+        ...(def.data.binds ? { binds: Object.freeze(def.data.binds.map(bind => Object.freeze({ ...bind }))) } : {}),
       }) as typeof def.data)
     : undefined
   if (def.boundaries !== undefined) {

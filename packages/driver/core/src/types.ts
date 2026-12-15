@@ -125,11 +125,18 @@ export interface ExecuteArgs {
   signal: AbortSignal
 }
 
+/** Host-granted AIP-53 bindings available to a trusted tool handler. */
+export type AppToolDataBindings = Readonly<Record<string,
+  | { readonly kind: "files" | "sqlite"; readonly path: string }
+  | { readonly kind: "postgres"; readonly secret: string }
+>>
+
 export interface DriverContext {
   /** Resolved secrets keyed by env-var name. Hosts MUST NOT log values. */
   secrets: Record<string, string>
   /** Non-secret host environment (see `runTool`'s `hostEnv`). Optional: only set when the host provides one. */
   hostEnv?: Record<string, string>
+  appDataBindings?: AppToolDataBindings
   /** The provider's auth state at dispatch time. */
   authState: "unknown" | "unauthed" | "authed" | "expired"
   /** Free-form, namespaced (CLI runtimes stash sandbox handle, HTTP runtimes stash baseUrl, …). */

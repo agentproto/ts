@@ -172,3 +172,5 @@ export type {
   ToMastraAgentOptions,
   EmittedApp,
 } from "./types.js"
+
+export type { AppDataBind, AppDeclaredType } from "./data-bindings.js"

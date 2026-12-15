@@ -113,7 +113,9 @@ import {
   swapInStaged,
   type StagedApp,
 } from "./remote-install.js"
+import { APP_DATA_BINDINGS_ENV, checkInstallBindings, resolveServiceBindings, resolveToolBindings, serviceBindingEnvironment, withToolBindings, type AppBindContext } from "./data-bindings.js"
 import { appDataDir } from "./data.js"
+import { findAppRootFromFile, isInside } from "./path-helpers.js"
 import { appDataPlaneDir, assertAppDataAvailable, auditAppDataAvailability } from "./data.js"
 import { AppDataAvailabilityError } from "./data-markers.js"
 import { reconcileAppRunStatus } from "./run-liveness.js"
@@ -446,26 +448,6 @@ export async function resolveAgentRefsForWorkflow(
 }
 
 /**
- * Walk up from `startDir` looking for an app root — a directory whose own
- * `.agentproto/APP.md` exists — stopping at the filesystem root. Mirrors how
- * `git`/`tsconfig` resolve upward from a file to its owning project: an
- * AIP-53 app's `workflows[].path` (APP.md frontmatter) is an arbitrary
- * relative path under the app dir, so there's no fixed depth to strip off a
- * WORKFLOW.md's own path — the marker file is the only reliable anchor.
- * Returns undefined when no ancestor carries one (a bare WORKFLOW.md with no
- * owning app bundle at all).
- */
-function findAppRootFromFile(startDir: string): string | undefined {
-  let dir = startDir
-  for (;;) {
-    if (existsSync(join(dir, ".agentproto", "APP.md"))) return dir
-    const parent = dirname(dir)
-    if (parent === dir) return undefined
-    dir = parent
-  }
-}
-
-/**
  * Load the AIP-14/AIP-30 tool/driver bundles (BRIEF-D) that a `kind:"tool"`
  * step's driver scripts resolve against.
  *
@@ -506,7 +488,8 @@ export async function resolveAppToolsForWorkflow(
   if (tools.length === 0 && drivers.length === 0) return undefined
   const toolsById: Record<string, ToolHandle> = {}
   for (const tool of tools) toolsById[tool.id] = tool
-  const appId = appRegistry.listApps().find(a => resolve(a.dir) === resolve(dir))?.appId ?? `workflow:${workflowId}`
+  const installed = appRegistry.listApps().find(a => resolve(a.dir) === resolve(dir))
+  const appId = installed?.appId ?? `workflow:${workflowId}`
   const gatedDrivers = drivers.map(driver => ({
     ...driver,
     execute: Object.fromEntries(Object.entries(driver.execute).map(([id, execute]) => {
@@ -521,7 +504,8 @@ export async function resolveAppToolsForWorkflow(
           timeoutMs: approvalDeps.approvalTimeoutMs,
         })
         if (args.signal.aborted) throw new Error("workflow cancelled; tool was not executed")
-        return executeWithSecrets(execute, args, { source: approvalDeps.appSecrets, appId, appDir: dir, toolId: tool.id, requested: driver.auth?.state?.env ?? [] })
+        const granted = installed && await resolveToolBindings(installed, tool.id)
+        return executeWithSecrets(execute, withToolBindings(args, granted), { source: approvalDeps.appSecrets, appId, appDir: dir, toolId: tool.id, requested: driver.auth?.state?.env ?? [] })
       }]
     })),
   }))
@@ -919,14 +903,16 @@ async function runBundledAppTool(
   appDataDir?: string,
   secrets?: Record<string, string>,
   callerSessionId?: string,
-  approvalContext?: { appId: string; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource },
+  approvalContext?: { appId: string; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource; installed?: InstalledApp },
 ): Promise<{ found: false } | { found: true; output: unknown }> {
   const bundled = await loadAppBundledTools(appDir)
   const bundledTool = bundled.tools.find(t => t.id === toolId)
   if (!bundledTool) return { found: false }
   await authorizeAppTool(bundledTool, approvalContext?.appId ?? "", args, { approvals: approvalContext?.approvals, policy: approvalContext?.policy, callerSessionId, signal: approvalContext?.signal, timeoutMs: approvalContext?.timeoutMs })
   const mergedSecrets = await mergeDeclaredSecrets({ source: approvalContext?.appSecrets, appId: approvalContext?.appId, appDir, toolId, requested: driverRequestedSecrets(bundled.drivers, toolId), supplied: secrets })
+  const bindings = approvalContext?.installed && await resolveToolBindings(approvalContext.installed, toolId)
   const hostEnv: Record<string, string> = {
+    ...(bindings ? { [APP_DATA_BINDINGS_ENV]: JSON.stringify(bindings) } : {}),
     ...(appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: appDataDir } : {}),
     ...(callerSessionId !== undefined ? { [APP_CALLER_SESSION_ENV]: callerSessionId } : {}),
   }
@@ -936,6 +922,7 @@ async function runBundledAppTool(
     input: args,
     ...(approvalContext?.signal ? { signal: approvalContext.signal } : {}),
     ...(mergedSecrets !== undefined ? { secrets: mergedSecrets } : {}),
+    ...(bindings ? { appDataBindings: bindings } : {}),
     ...(Object.keys(hostEnv).length > 0 ? { hostEnv } : {}),
   })
   return { found: true, output }
@@ -948,6 +935,7 @@ async function dispatchAllowlistedAppTool(
   appDir?: string,
   linkScope?: AppLinkScope,
   appDataDir?: string,
+  installed?: InstalledApp,
 ): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult>> {
   // `app_link_mint` is privileged (mints a scoped token — app-link-token.ts)
   // and must NEVER be reachable through this gateway at all, scoped or not:
@@ -1069,7 +1057,7 @@ async function dispatchAllowlistedAppTool(
         appDataDir,
         resolvedSecrets,
         deps.caller?.sessionId,
-        { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
+        { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
       )
       if (bundled.found) return textResult(bundled.output)
     }
@@ -1138,7 +1126,7 @@ export async function performAppToolCall(
   const linkScope: AppLinkScope | undefined = linkClaims
     ? { toolScope: installed.ui.toolScope ?? {}, claims: linkClaims }
     : undefined
-  return dispatchAllowlistedAppTool(installed.ui.tools ?? [], input, deps, installed.dir, linkScope, installed.dataDir)
+  return dispatchAllowlistedAppTool(installed.ui.tools ?? [], input, deps, installed.dir, linkScope, installed.dataDir, installed)
 }
 
 /**
@@ -1253,7 +1241,7 @@ async function dispatchExposedEntry(
       installed.dataDir,
       resolvedSecrets,
       deps.caller?.sessionId,
-      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
+      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
     )
     if (!bundled.found) return { result: errorResult(`app "${input.appId}" bundles no TOOL.md "${entry.id}" any more.`) }
     return { result: textResult(bundled.output) }
@@ -2154,10 +2142,14 @@ export async function performInstall(
   })
   if (!dataDirResult.ok) return { ok: false, error: `app_install: ${dataDirResult.error}` }
 
+  const bound = await checkInstallBindings(appRegistry.getApp(handle.id), handle.id, dataDirResult.dataDir, handle.data?.binds)
+  if ("error" in bound) return { ok: false, error: `app_install: ${bound.error}` }
+
   const record = appRegistry.upsertApp({
     appId: handle.id,
     dir,
     dataDir: dataDirResult.dataDir,
+    ...bound.record,
     ...(dataConfig !== undefined ? { dataConfig } : {}),
     ...(handle.version ? { version: handle.version } : {}),
     ...(handle.name ? { name: handle.name } : {}),
@@ -2390,12 +2382,6 @@ export async function repairIncompleteApps(
   return repaired
 }
 
-/** `path` is strictly below `root`. */
-function isInside(path: string, root: string): boolean {
-  const rel = relative(root, path)
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)
-}
-
 /**
  * Self-heal ANY `dir-missing` record (local installs included, not only one
  * a removed linked worktree left) whose app reappears under a known main
@@ -2592,6 +2578,7 @@ export function buildAppServiceEnsurer(
     env?: Record<string, string>
     appDataDir?: string
     stateDir: string
+    bindings: AppBindContext
   }): Promise<SpawnServiceOwnerResult> => {
     // Upgrade path: reap a service child orphaned by the previous
     // (owner-session) model before spawning its replacement.
@@ -2620,6 +2607,7 @@ export function buildAppServiceEnsurer(
         startedAt: new Date().toISOString(),
       })
     }
+    const prepareBindingEnv = () => serviceBindingEnvironment(input.bindings, input.appId, input.service.name)
     // `activation: on-demand`: the host takes the declared port and starts
     // the process on the first request (see app-service-on-demand.ts). Nothing
     // is spawned here.
@@ -2633,6 +2621,7 @@ export function buildAppServiceEnsurer(
         ...(input.workspaceSlug !== undefined ? { workspaceSlug: input.workspaceSlug } : {}),
         ...(input.env !== undefined ? { env: input.env } : {}),
         ...(input.appDataDir !== undefined ? { appDataDir: input.appDataDir } : {}),
+        ...(Object.keys(input.bindings).length ? { prepareBindingEnv } : {}),
         logFile: appServiceLogPath(input.stateDir, input.service.name),
         onProcessChange: info => {
           if (info !== undefined) lastSessionId = info.sessionId
@@ -2642,13 +2631,17 @@ export function buildAppServiceEnsurer(
       if (!hosted.ok) return { ok: false, error: hosted.error }
       return { ok: true, sessionId: hosted.handle.sessionId }
     }
+    const bindingEnv = await prepareBindingEnv()
     const result = startAppServiceProcess({
       registry: deps.registry,
       appId: input.appId,
       dir: input.dir,
       service: input.service,
       ...(input.workspaceSlug !== undefined ? { workspaceSlug: input.workspaceSlug } : {}),
-      ...(input.env !== undefined ? { env: input.env } : {}),
+      ...(input.env !== undefined || Object.keys(bindingEnv.env).length
+        ? { env: { ...input.env, ...bindingEnv.env } }
+        : {}),
+      ...(bindingEnv.containsCredentials ? { suppressOutput: true } : {}),
       ...(input.appDataDir !== undefined ? { appDataDir: input.appDataDir } : {}),
       logFile: appServiceLogPath(input.stateDir, input.service.name),
       onRespawn: (_attempt, info) => recordOwner(info),
@@ -2679,12 +2672,13 @@ export function buildAppServiceEnsurer(
       ...(deps.workspacesConfigPath !== undefined ? { configPath: deps.workspacesConfigPath } : {}),
     })
     const stateDir = app.stateDir ?? app.dataDir ?? dir
-    const spawnOwner: SpawnServiceOwner =
-      deps.spawnServiceOwner ?? (input => defaultSpawnServiceOwner({ ...input, stateDir }))
     // The app's RESOLVED data dir (AIP-53 data plan): every service process
     // the ensurer spawns gets it as AGENTPROTO_APP_DATA_DIR - the same path
     // the `app_data_*` plane resolves against, never a hard-coded `<dir>/data`.
     const dataDir = appDataDir(app)
+    const bindings = await resolveServiceBindings(app)
+    const spawnOwner: SpawnServiceOwner =
+      deps.spawnServiceOwner ?? (input => defaultSpawnServiceOwner({ ...input, stateDir, bindings }))
     const spawn = (service: AppService, extra?: { env?: Record<string, string> }): Promise<SpawnServiceOwnerResult> =>
       spawnOwner({
         appId: app.appId,

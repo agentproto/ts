@@ -267,7 +267,7 @@ export const DEFAULT_APP_SERVICE_RESTART_POLICY: AppServiceRestartPolicy = {
  *  `detached: true` (own process group, killable as `-pid`). */
 export type SpawnServiceChild = (
   spec: ServiceCommandSpec,
-  opts: { id: string; env: Record<string, string> },
+  opts: { id: string; env: Record<string, string>; suppressOutput?: boolean },
 ) => ChildProcess
 
 /** Timer seam for the restart backoff — default `setTimeout`. Returns a
@@ -294,6 +294,8 @@ export interface StartAppServiceProcessDeps {
    *  a service never falls back to a hard-coded `<appDir>/data` (AIP-53 data
    *  plan; the availability guard has already run before the spawn). */
   appDataDir?: string
+  /** Keep subprocess output out of host logs when the child receives credentials. */
+  suppressOutput?: boolean
   /** Append the child's stdout/stderr to this file in addition to the
    *  registry ring buffer (durable service log). Omitted = ring buffer only. */
   logFile?: string
@@ -492,6 +494,7 @@ export function startAppServiceProcess(
     try {
       child = spawnChild(spec, {
         id,
+        ...(deps.suppressOutput ? { suppressOutput: true } : {}),
         env: {
           ...baseEnv(),
           [SESSION_ID_ENV]: id,
@@ -507,7 +510,7 @@ export function startAppServiceProcess(
       return
     }
     let logStream: WriteStream | undefined
-    if (deps.logFile !== undefined) {
+    if (deps.logFile !== undefined && !deps.suppressOutput) {
       try {
         // Best-effort parent dir creation — the state dir may not exist yet.
         mkdirSync(dirname(deps.logFile), { recursive: true })
@@ -714,7 +717,7 @@ export function assessRecordedServicePid(
  *  pgid `killServiceProcess` signals), stdin closed, stdout/stderr piped. */
 function spawnDetachedChild(
   spec: ServiceCommandSpec,
-  opts: { id: string; env: Record<string, string> },
+  opts: { id: string; env: Record<string, string>; suppressOutput?: boolean },
 ): ChildProcess {
   const [bin, ...args] = spec.argv
   if (!bin) throw new Error("empty service argv")
@@ -722,7 +725,7 @@ function spawnDetachedChild(
     cwd: spec.cwd,
     env: opts.env,
     detached: true,
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: opts.suppressOutput ? "ignore" : ["ignore", "pipe", "pipe"],
   })
 }
 

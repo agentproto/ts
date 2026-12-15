@@ -23,6 +23,9 @@
  * CLI, the daemon's remote install) map failures without parsing messages.
  */
 
+import { validateDataBundle } from "./data-bundle.js"
+import { dataDefinitionError } from "./data-definition.js"
+import type { AppDataDefinition } from "./types.js"
 import { copyFile, cp, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { createHash } from "node:crypto"
 import { basename, dirname, isAbsolute, join, posix, resolve } from "node:path"
@@ -74,6 +77,7 @@ export type AgentAppPackErrorCode =
   | "missing-ui"
   | "forbidden-content"
   | "invalid-deny-rules"
+  | "invalid-data"
 
 export class AgentAppPackError extends Error {
   readonly code: AgentAppPackErrorCode
@@ -604,6 +608,16 @@ export async function packApp(input: {
       return !matchesAny(p, excludeRes)
     })
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+
+  if (front.data !== null && typeof front.data === "object" &&
+    ("types" in front.data || "binds" in front.data)) {
+    const error = dataDefinitionError(front.data)
+    if (error !== undefined) throw new AgentAppPackError("invalid-data", error)
+    await validateDataBundle(appDirAbs, front.data as AppDataDefinition, new Set(selected.map(file => toPosix(file.path))))
+      .catch((cause: unknown) => {
+        throw new AgentAppPackError("invalid-data", cause instanceof Error ? cause.message : String(cause))
+      })
+  }
 
   if (release && uiRel !== undefined && !selected.some((f) => toPosix(f.path) === uiRel)) {
     throw new AgentAppPackError(

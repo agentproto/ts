@@ -27,6 +27,7 @@
  * {@link resetAppDataPlan} or point it at a temp dir via the env var.
  */
 
+import type { AppBindPolicy } from "./data-bindings.js"
 import { homedir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
 import { APP_DATA_ROOT_SUBDIR, APP_STATE_ROOT_SUBDIR } from "./registry.js"
@@ -65,8 +66,10 @@ export interface AppDataPlanApps {
   dataRoot?: unknown
   stateRoot?: unknown
   dataDirs?: unknown
+  dataBinds?: unknown
 }
 
+let configuredDataBinds: Readonly<Record<string, AppBindPolicy>> | undefined
 let configuredDataRoot: string | undefined
 let configuredStateRoot: string | undefined
 let configuredDataDirs: Record<string, string> | undefined
@@ -75,6 +78,7 @@ let configuredDataDirs: Record<string, string> | undefined
  *  daemon boot (index.ts) and by the offline CLI install path; `undefined`
  *  restores the env-var/default resolution. Non-string values are ignored. */
 export function setAppDataPlan(apps: AppDataPlanApps | undefined): void {
+  configuredDataBinds = apps?.dataBinds as typeof configuredDataBinds // shape checked by the config schema
   configuredDataRoot =
     typeof apps?.dataRoot === "string" && apps.dataRoot.trim() !== ""
       ? expandAppDataPlanPath(apps.dataRoot)
@@ -97,6 +101,7 @@ export function setAppDataPlan(apps: AppDataPlanApps | undefined): void {
 
 /** Test seam: forget everything `setAppDataPlan` captured. */
 export function resetAppDataPlan(): void {
+  configuredDataBinds = undefined
   configuredDataRoot = undefined
   configuredStateRoot = undefined
   configuredDataDirs = undefined
@@ -171,4 +176,8 @@ export function configuredAppDataDirs(): Record<string, string> {
  *  `<daemon dir>/app-state` next to `apps.json`. */
 export function configuredAppStateRoot(): string | undefined {
   return configuredStateRoot
+}
+
+export function configuredAppBinds(appId: string): AppBindPolicy | undefined {
+  return configuredDataBinds && Object.hasOwn(configuredDataBinds, appId) ? configuredDataBinds[appId] : undefined
 }
