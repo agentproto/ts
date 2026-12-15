@@ -19,14 +19,17 @@ export function createSudoService(rawPolicy: unknown, hosts?: Pick<HostRegistry,
     action: SudoAction,
     input: unknown,
     requester: string,
-    fromPeer = false,
+    fromPeer?: string,
   ): Promise<SudoResult> {
     if (!policy.success) return fail("sudo_disabled")
-    const body = action === "request" ? sudoRequestSchema.safeParse(input) : sudoStatusSchema.safeParse(input)
-    if (!body.success) return fail("invalid_input")
-    const { target } = body.data
+    const request = action === "request" ? sudoRequestSchema.safeParse(input).data : undefined
+    const status = action === "status" ? sudoStatusSchema.safeParse(input).data : undefined
+    const body = request ?? status
+    if (!body) return fail("invalid_input")
+    const { target } = body
     const config = policy.data
-    if (fromPeer) {
+    if (fromPeer !== undefined) {
+      if (!config.incomingPeers.includes(fromPeer)) return fail("peer_not_authorized")
       if (target !== config.machine) return fail("wrong_machine")
     } else if (target !== "local") {
       const peers = config.peers.filter(peer => peer.machine === target)
@@ -37,7 +40,7 @@ export function createSudoService(rawPolicy: unknown, hosts?: Pick<HostRegistry,
           method: "POST",
           path: `${SUDO_PATH}/peer/${action}`,
           headers: { "content-type": "application/json" },
-          body: Buffer.from(JSON.stringify(body.data)),
+          body: Buffer.from(JSON.stringify(body)),
         })
         if (response.status === 404 || response.status === 501) return fail("unsupported_peer_capability")
         if (response.status !== 200 || response.body.byteLength > 4096) return fail("peer_unavailable")
@@ -45,14 +48,13 @@ export function createSudoService(rawPolicy: unknown, hosts?: Pick<HostRegistry,
         if (!result.success || (result.data.ok && result.data.machine !== target)) return fail("peer_unavailable")
         if (!result.data.ok && result.data.error === "sudo_disabled") return fail("unsupported_peer_capability")
         if (result.data.ok) {
-          if ("operation" in body.data) {
-            const { target: _target, ...requested } = body.data
+          if (request) {
             const received = result.data.package
-            if (received.operation !== requested.operation || received.id !== requested.id ||
-                received.source !== requested.source || received.version !== requested.version) {
+            if (received.operation !== request.operation || received.id !== request.id ||
+                received.source !== request.source || received.version !== request.version) {
               return fail("peer_unavailable")
             }
-          } else if (result.data.id !== body.data.id) {
+          } else if (result.data.id !== body.id) {
             return fail("peer_unavailable")
           }
         }
@@ -66,17 +68,16 @@ export function createSudoService(rawPolicy: unknown, hosts?: Pick<HostRegistry,
     for (const [id, request] of requests) {
       if (request.expiresAt <= now) requests.delete(id)
     }
-    const value = body.data
-    if (!("operation" in value)) {
-      const request = requests.get(value.id)
-      return request?.requester === requester ? request.receipt : fail("request_not_found")
+    if (!request) {
+      const registered = requests.get(body.id)
+      return registered?.requester === requester ? registered.receipt : fail("request_not_found")
     }
     if (!config.packages.some(entry =>
-      entry.operation === value.operation && entry.id === value.id &&
-      entry.source === value.source && entry.version === value.version
+      entry.operation === request.operation && entry.id === request.id &&
+      entry.source === request.source && entry.version === request.version
     )) return fail("package_not_allowed")
     if (requests.size >= MAX_REQUESTS) return fail("request_capacity")
-    const { target: _target, ...operation } = value
+    const { target: _target, ...operation } = request
     const receipt: Receipt = {
       ok: true,
       id: randomUUID(),

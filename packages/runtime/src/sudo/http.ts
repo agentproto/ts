@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { readBoundedJson } from "../http/http-request-body.js"
-import { HOST_SCOPE_HEADER } from "../http/routes/shared.js"
+import { HOST_SCOPE_HEADER, PAIRING_FINGERPRINT_HEADER } from "../http/routes/shared.js"
 import { SUDO_PATH, type SudoService } from "./service.js"
 
 export async function handleSudoHttp(
@@ -14,8 +14,9 @@ export async function handleSudoHttp(
   }
   const peer = match[1] !== undefined
   const scope = req.headers[HOST_SCOPE_HEADER]
+  const fingerprint = req.headers[PAIRING_FINGERPRINT_HEADER]
   if (!token || req.headers.authorization !== `Bearer ${token}` ||
-      (peer ? scope !== "1" : scope !== undefined) || req.headers.origin !== undefined) {
+      (peer ? scope !== "1" || typeof fingerprint !== "string" || !/^[a-f0-9]{32}$/.test(fingerprint) : scope !== undefined || fingerprint !== undefined) || req.headers.origin !== undefined) {
     send(403, { ok: false, error: "sudo_unauthorized" })
     return true
   }
@@ -27,6 +28,7 @@ export async function handleSudoHttp(
     return true
   }
   const action = match[2] === "status" ? "status" : "request"
-  send(200, await service.call(action, body, peer ? "peer" : "operator", peer))
+  const peerId = peer && typeof fingerprint === "string" ? fingerprint : undefined
+  send(200, await service.call(action, body, peerId ? "peer:" + peerId : "operator", peerId))
   return true
 }

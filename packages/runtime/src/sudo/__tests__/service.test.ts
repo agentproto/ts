@@ -29,19 +29,19 @@ describe("sudo requests", () => {
   it("refuses an older peer without registering the request locally", async () => {
     const forwardHttp = vi.fn(async () => ({ status: 404, headers: {}, body: new Uint8Array() }))
     const service = createSudoService({
-      machine: "desk", packages: [pkg], peers: [{ machine: "pc", fingerprint }],
+      machine: "desk", packages: [pkg], incomingPeers: [fingerprint], peers: [{ machine: "pc", fingerprint }],
     }, { forwardHttp })
     expect(await service.call("request", { ...pkg, target: "pc" }, "alice"))
       .toEqual({ ok: false, error: "unsupported_peer_capability" })
     expect(forwardHttp).toHaveBeenCalledOnce()
     expect(forwardHttp).toHaveBeenCalledWith(fingerprint, expect.objectContaining({ path: "/sudo/v1/peer/request" }))
-    expect(await service.call("request", { ...pkg, target: "local" }, "peer", true))
+    expect(await service.call("request", { ...pkg, target: "local" }, "peer:" + fingerprint, fingerprint))
       .toEqual({ ok: false, error: "wrong_machine" })
   })
 
   it("maps a configured channel to the named machine and checks the returned operation", async () => {
-    const target = createSudoService({ machine: "pc", packages: [pkg] })
-    const reply = await target.call("request", { ...pkg, target: "pc" }, "peer", true)
+    const target = createSudoService({ machine: "pc", packages: [pkg], incomingPeers: [fingerprint] })
+    const reply = await target.call("request", { ...pkg, target: "pc" }, "peer:" + fingerprint, fingerprint)
     const forwardHttp = vi.fn(async () => ({ status: 200, headers: {}, body: Buffer.from(JSON.stringify(reply)) }))
     const service = createSudoService({ machine: "desk", peers: [{ machine: "pc", fingerprint }] }, { forwardHttp })
     expect(await service.call("request", { ...pkg, target: "pc" }, "alice")).toEqual(reply)

@@ -18,6 +18,7 @@ export const sudoPolicySchema = z.object({
   machine: machine.refine(name => name.toLowerCase() !== "local"),
   packages: z.array(packageOperation).max(500).default([]),
   agents: z.array(z.string().min(1).max(128)).max(500).default([]),
+  incomingPeers: z.array(z.string().regex(/^[a-f0-9]{32}$/)).max(100).default([]),
   peers: z.array(z.object({
     machine: machine.refine(name => name.toLowerCase() !== "local"),
     fingerprint: z.string().regex(/^[a-f0-9]{32}$/),
@@ -41,7 +42,7 @@ export const sudoResultSchema = z.discriminatedUnion("ok", [
     ok: z.literal(false),
     error: z.enum([
       "sudo_disabled", "invalid_input", "wrong_machine", "package_not_allowed",
-      "peer_not_configured", "unsupported_peer_capability", "peer_unavailable",
+      "peer_not_configured", "peer_not_authorized", "unsupported_peer_capability", "peer_unavailable",
       "request_not_found", "request_capacity",
     ]),
   }),

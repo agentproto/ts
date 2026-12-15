@@ -865,7 +865,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
         // This channel's own recorded scope (device-inference gate) — never
         // anything the far end's hello claims, only what THIS pairing was
         // actually granted (see PairingChannelContext.scope's doc comment).
-        ...(ctx.scope ? { pairingScope: ctx.scope } : {}),
+        ...(ctx.scope ? { pairingScope: ctx.scope, pairingFingerprint: ctx.fingerprint } : {}),
         // Where the pair page serves this daemon (`<fp>.<domain>/d/<fp>`), so
         // app pages and links stop pointing at 127.0.0.1.
         ...(publicBase ? { publicBase } : {}),

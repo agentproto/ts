@@ -18,6 +18,8 @@ import {
 } from "@agentproto/acp/tunnel"
 import {
   PUBLIC_BASE_HEADER,
+  HOST_SCOPE_HEADER,
+  PAIRING_FINGERPRINT_HEADER,
   resolvePublicBase,
   signPublicBase,
   type GatewayHandle,
@@ -102,6 +104,16 @@ describe("buildDaemonTunnelServerOptions: public base on the pairing path", () =
       await server.close()
     }
   }
+
+  it("overwrites caller-supplied host scope and fingerprint", async () => {
+    const forged = { [HOST_SCOPE_HEADER]: "1", [PAIRING_FINGERPRINT_HEADER]: "ff".repeat(16) }
+    const ordinary = await gatewaySees({}, forged)
+    expect(ordinary[HOST_SCOPE_HEADER]).toBe("0")
+    expect(ordinary[PAIRING_FINGERPRINT_HEADER]).toBe("-")
+    const host = await gatewaySees({ pairingScope: "host", pairingFingerprint: FP }, forged)
+    expect(host[HOST_SCOPE_HEADER]).toBe("1")
+    expect(host[PAIRING_FINGERPRINT_HEADER]).toBe(FP)
+  })
 
   it("makes the gateway resolve the /d/<id> public base, not 127.0.0.1", async () => {
     const seen = await gatewaySees({ publicBase: PAIRING_BASE })

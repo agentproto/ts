@@ -28,8 +28,8 @@ export interface SentinelHttpDeps {
   publicUrl?: () => SentinelPublicUrl | undefined
 }
 /**
- * Set by the tunnel server (never a caller) on every `http_request` it
- * forwards from a HOST-scoped pairing (DEVICES-PLAN item 1) —
+ * Set by the tunnel server on every forwarded `http_request`. It is "1"
+ * for a host-scoped pairing and "0" for other channels. See
  * `buildDaemonTunnelServerOptions`'s `pairingScope` in
  * `packages/cli/src/util/tunnel-serve.ts`. `httpInjectHeaders` overrides any
  * same-named header the ORIGINAL caller's frame carried, so this can never be
@@ -43,3 +43,7 @@ export interface SentinelHttpDeps {
  * cannot distinguish them. `handleDeviceInference` checks this header alone.
  */
 export const HOST_SCOPE_HEADER = "x-agentproto-host-scope"
+
+/** Authenticated fingerprint of the installed pairing channel. The tunnel
+ * overwrites any caller value, including on channels without a fingerprint. */
+export const PAIRING_FINGERPRINT_HEADER = "x-agentproto-pairing-fingerprint"

@@ -19,7 +19,7 @@ import {
   type TunnelServerOptions,
 } from "@agentproto/acp/tunnel"
 import { loadImportedMcps } from "@agentproto/runtime/mcp-imports"
-import { HOST_SCOPE_HEADER, PUBLIC_BASE_HEADER, signPublicBase, type GatewayHandle } from "@agentproto/runtime"
+import { HOST_SCOPE_HEADER, PAIRING_FINGERPRINT_HEADER, PUBLIC_BASE_HEADER, signPublicBase, type GatewayHandle } from "@agentproto/runtime"
 import { resolvePairPageUrl } from "@agentproto/secrets/pairing"
 import type { PtyFactory } from "./pty-factory.js"
 
@@ -57,10 +57,10 @@ export interface BuildTunnelServerOptionsInput {
    * OWN scope decision at serve time ever sets it. Gates the device-inference
    * routes (`/device-inference/*` in http-server.ts) so an ordinary
    * remote-control pairing can never reach them, only a host-scoped one.
-   * Omitted (or the connect-only call site, which passes nothing) ⇒ no
-   * header, those routes 403 unless the request is loopback-local.
+   * Other tunnels carry the scope header with value "0".
    */
   pairingScope?: "host"
+  pairingFingerprint?: string
   /**
    * The public base (origin plus path prefix, e.g.
    * `https://<fp>.agentproto.cloud/d/<fp>`) the far end reaches this gateway at.
@@ -90,11 +90,12 @@ export function pairingPublicBase(pairPage: string, daemonFingerprint: string): 
 export function buildDaemonTunnelServerOptions(
   input: BuildTunnelServerOptionsInput,
 ): CommonTunnelServerOptions {
-  const { gateway, label, spawnPty, announcedTools, injectAuthToken, pairingScope, publicBase } = input
+  const { gateway, label, spawnPty, announcedTools, injectAuthToken, pairingScope, pairingFingerprint, publicBase } = input
   const childLabelPrefix = input.childLabelPrefix ?? "pair"
   const injectHeaders: Record<string, string> = {
     ...(injectAuthToken ? { authorization: `Bearer ${injectAuthToken}` } : {}),
     [HOST_SCOPE_HEADER]: pairingScope === "host" ? "1" : "0",
+    [PAIRING_FINGERPRINT_HEADER]: pairingScope === "host" ? pairingFingerprint ?? "-" : "-",
     ...(publicBase ? { [PUBLIC_BASE_HEADER]: signPublicBase(publicBase) } : {}),
   }
 

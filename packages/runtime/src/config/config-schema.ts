@@ -900,6 +900,7 @@ type ConfigTopLevelKey =
   | "provenance"
   | "followups"
   | "approvals"
+  | "sudo"
   | "agentsMd"
   | "memory"
   | "sentinel"
@@ -3248,6 +3249,10 @@ export interface ConfigKeyNotExposedEntry {
 }
 
 export const CONFIG_KEYS_NOT_EXPOSED: readonly ConfigKeyNotExposedEntry[] = [
+  {
+    path: "sudo",
+    reason: "Privileged request policy. Configure this block in the daemon's operator-controlled config file.",
+  },
   {
     path: "version",
     reason:

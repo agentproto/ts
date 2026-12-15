@@ -1,7 +1,7 @@
 /**
  * Named MCP surface profiles.
  *
- * A root `/mcp` connection normally sees every daemon tool. That is the
+ * A root `/mcp` connection normally sees the default daemon tools. That is the
  * right default for an operator, but it is a large context tax for clients
  * that mount `/mcp` by hand (Claude Desktop, IDEs) and cannot use the
  * spawn-side knobs. A profile narrows that surface to a named allowlist,
@@ -9,7 +9,8 @@
  * in `~/.agentproto/config.json`.
  *
  * `full` is the default when neither source names a profile, so existing
- * callers keep exactly the surface they had before. Profiles only ever
+ * callers keep exactly the surface they had before. Sudo tools require an
+ * explicit sudo profile selection and a daemon-authorized session. Profiles only ever
  * REMOVE tools from `tools/list` / registration; `tool_help` still reads
  * docs for tools outside the active profile (see `profilesExposingTool`).
  *
@@ -328,7 +329,7 @@ export const DELEGATE_PROFILE_TOOLS: readonly string[] = [
   "approval_decide_delegated",
 ]
 
-/** Named profile members. `full` is handled separately (everything). */
+/** Named profile members. The unrestricted filter for full is handled separately. */
 export const PROFILE_TOOLS: Record<Exclude<ToolProfileName, "full">, readonly string[]> = {
   core: CORE_PROFILE_TOOLS,
   orchestrator: DEFAULT_ORCHESTRATOR_TOOLS,
@@ -610,7 +611,7 @@ export function resolveToolProfileSelection(input: {
 /** Tools exposed under every named profile, whatever its list says. */
 export const ALWAYS_ON_TOOLS: readonly string[] = ["tool_help"]
 
-/** A name belongs to `full` if it is any daemon tool or a dynamic app UI. */
+/** Full includes the default daemon tools and dynamic app UIs. Sudo is opt-in. */
 function isExposedByFull(name: string): boolean {
   return !PROFILE_TOOLS.sudo.includes(name) &&
     (name.startsWith(APP_UI_TOOL_PREFIX) || (DAEMON_TOOL_NAMES as readonly string[]).includes(name))
@@ -619,6 +620,7 @@ function isExposedByFull(name: string): boolean {
 /**
  * The allow set to pass to `withToolSubset`, or `undefined` when the
  * surface should stay unrestricted (`full`, or no profile named at all).
+ * Registration still applies independent tool-specific gates, including sudo.
  */
 export function resolveToolProfileAllowSet(
   profiles: readonly ToolProfileName[] | undefined,
@@ -634,7 +636,7 @@ export function resolveToolProfileAllowSet(
 
 /**
  * Which profiles expose a tool, for `tool_help` when the tool is outside the
- * active profile. `full` is included for every real daemon tool; dynamic
+ * active profile. `full` covers the default daemon tools; dynamic
  * `app_ui_<slug>` panels are exposed by `apps` and `full`.
  */
 export function profilesExposingTool(name: string): ToolProfileName[] {

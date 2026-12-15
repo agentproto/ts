@@ -519,6 +519,7 @@ export type {
 // `buildDaemonTunnelServerOptions` (which sets it) and http-server.ts's own
 // `handleDeviceInference` (which checks it) share one literal, not two.
 export { HOST_SCOPE_HEADER } from "./http/http-server.js"
+export { PAIRING_FINGERPRINT_HEADER } from "./http/routes/shared.js"
 // Public-base resolver + the daemon-signed header carrying it on the pairing
 // path / link-guard (packages/cli sets it, http-server.ts reads it).
 export {
