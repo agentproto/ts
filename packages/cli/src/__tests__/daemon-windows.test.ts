@@ -30,6 +30,7 @@ import {
   winDaemonShimCommand,
   winExecutionPolicyBlocksScripts,
   winStartupScriptPath,
+  winLegacyStartupScriptPath,
   type SchtasksFn,
 } from "../commands/daemon.js"
 
@@ -639,6 +640,10 @@ describe("Windows Startup-folder fallback (schtasks refused)", () => {
     const home = tempHome()
     try {
       const appData = join(home, "AppData", "Roaming")
+      const legacy = winLegacyStartupScriptPath(home, appData)
+      mkdirSync(dirname(legacy), { recursive: true })
+      writeFileSync(legacy, "@echo off")
+      expect(await detectWinDaemonMode(home, appData)).toBe("startup-fallback")
       const calls: string[][] = []
       const fake: SchtasksFn = async args => {
         calls.push(args)
@@ -669,8 +674,9 @@ describe("Windows Startup-folder fallback (schtasks refused)", () => {
       expect(existsSync(schtasksTaskScriptPath(home))).toBe(true)
       const startupPath = winStartupScriptPath(home, appData)
       expect(existsSync(startupPath)).toBe(true)
-      expect(readFileSync(startupPath, "utf8")).toBe(
-        renderWinStartupShim(schtasksTaskScriptPath(home)),
+      expect(existsSync(legacy)).toBe(false)
+      expect(readFileSync(startupPath, "utf16le")).toBe(
+        "\ufeff" + renderWinStartupShim(schtasksTaskScriptPath(home)),
       )
 
       // install leaves a daemon running NOW, not only at the next logon.

@@ -77,34 +77,36 @@ export function winStartupDir(
   return join(roaming, "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
 }
 
-/** The `.cmd` the fallback drops in the Startup folder. It simply calls the
- *  same launcher `schtasks /TR` would have pointed at, so argv + output
- *  redirection still live in one place. */
+/** The hidden launcher the fallback drops in the user's Startup folder. */
 export function winStartupScriptPath(
   home: string = homedir(),
   appData: string | undefined = process.env.APPDATA,
 ): string {
+  return join(winStartupDir(home, appData), `${SCHTASKS_TASK_NAME}.vbs`)
+}
+
+export function winLegacyStartupScriptPath(home?: string, appData?: string): string {
   return join(winStartupDir(home, appData), `${SCHTASKS_TASK_NAME}.cmd`)
 }
 
-/** Body of the Startup-folder shim. Pure; unit-tested without cmd. */
+/** Run the existing daemon launcher with its window hidden. */
 export function renderWinStartupShim(launcherPath: string): string {
-  return `@echo off\ncall "${launcherPath.replace(/"/g, '""')}"\n`
+  const script = launcherPath.replace(/"/g, '""')
+  return `Set shell = CreateObject("WScript.Shell")\r\nshell.Run Chr(34) & "${script}" & Chr(34), 0, False\r\n`
 }
 
-/** Does the fallback shim exist? A present shim is the authoritative marker
- *  for `startup-fallback`; install removes it again on a successful
- *  schtasks registration, so the two modes never normally coexist. */
+async function findWinStartupScript(home: string, appData?: string): Promise<string | undefined> {
+  for (const path of [winStartupScriptPath(home, appData), winLegacyStartupScriptPath(home, appData)]) {
+    if (await fs.access(path).then(() => true, () => false)) return path
+  }
+  return undefined
+}
+
 export async function detectWinDaemonMode(
   home: string = homedir(),
   appData?: string,
 ): Promise<WinDaemonMode> {
-  try {
-    await fs.access(winStartupScriptPath(home, appData))
-    return "startup-fallback"
-  } catch {
-    return "schtasks"
-  }
+  return await findWinStartupScript(home, appData) ? "startup-fallback" : "schtasks"
 }
 
 /** Injectable sync step ahead of `kickstart` — see the PATH self-heal
@@ -331,7 +333,7 @@ export interface WinDeps {
   probeHealth?: WinHealthProbeFn
 }
 
-/** Write the Startup-folder shim that calls the existing `.cmd` launcher.
+/** Write the hidden Startup-folder shim that calls the existing `.cmd` launcher.
  *  Returns its path. */
 async function writeWinStartupFallback(opts: {
   home: string
@@ -340,13 +342,26 @@ async function writeWinStartupFallback(opts: {
 }): Promise<string> {
   const startupPath = winStartupScriptPath(opts.home, opts.appData)
   await fs.mkdir(dirname(startupPath), { recursive: true })
-  await fs.writeFile(startupPath, renderWinStartupShim(opts.launcherPath), "utf8")
+  await fs.writeFile(startupPath, "\ufeff" + renderWinStartupShim(opts.launcherPath), "utf16le")
+  try {
+    await unlinkStartupScript(winLegacyStartupScriptPath(opts.home, opts.appData))
+  } catch (error) {
+    await unlinkStartupScript(startupPath).catch(() => undefined)
+    throw error
+  }
   return startupPath
 }
 
-/** Best-effort removal of the Startup shim (idempotent). */
+async function unlinkStartupScript(path: string): Promise<void> {
+  await fs.unlink(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+  })
+}
+
+/** Best-effort removal of both Startup launcher formats. */
 async function removeWinStartupFallback(home: string, appData?: string): Promise<void> {
-  await fs.unlink(winStartupScriptPath(home, appData)).catch(() => undefined)
+  await Promise.all([winStartupScriptPath(home, appData), winLegacyStartupScriptPath(home, appData)]
+    .map(path => unlinkStartupScript(path).catch(() => undefined)))
 }
 
 /** Fallback `start`/`restart`: spawn a detached `serve` through the same
@@ -602,20 +617,17 @@ export async function runWinUninstall(
 ): Promise<number> {
   const home = deps.home ?? homedir()
   if ((await detectWinDaemonMode(home, deps.appData)) === "startup-fallback") {
-    const startupPath = winStartupScriptPath(home, deps.appData)
     const stopCode = await stopDetachedWinDaemon(deps)
     try {
-      await fs.unlink(startupPath)
-      process.stdout.write(`agentproto daemon: removed ${startupPath}\n`)
+      await unlinkStartupScript(winStartupScriptPath(home, deps.appData))
+      await unlinkStartupScript(winLegacyStartupScriptPath(home, deps.appData))
+      process.stdout.write("agentproto daemon: removed the Startup launcher\n")
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-        process.stderr.write(
-          `agentproto daemon uninstall: failed to remove the Startup shim: ` +
-            `${err instanceof Error ? err.message : String(err)}\n`,
-        )
-        return 1
-      }
-      process.stdout.write(`agentproto daemon: ${startupPath} already absent\n`)
+      process.stderr.write(
+        `agentproto daemon uninstall: failed to remove the Startup launcher: ` +
+          `${err instanceof Error ? err.message : String(err)}\n`,
+      )
+      return 1
     }
     return stopCode
   }
@@ -866,18 +878,13 @@ export async function runWinStatus(
   let head: string
   let ok: boolean
   if (mode === "startup-fallback") {
-    const startupPath = winStartupScriptPath(home, deps.appData)
-    let installed = true
-    try {
-      await fs.access(startupPath)
-    } catch {
-      installed = false
-    }
+    const startupPath = await findWinStartupScript(home, deps.appData)
+    const installed = startupPath !== undefined
     const running = summary.pid !== null || summary.health.startsWith("ok")
     head =
       `agentproto daemon status\n` +
       `  mode:      startup fallback (auto-start at logon via the Startup folder, not a scheduled task)\n` +
-      `  startup:   ${installed ? "present" : "absent"} (${startupPath})\n` +
+      `  startup:   ${installed ? `present (${startupPath})` : "absent"}\n` +
       `  process:   ${running ? `running${summary.pid !== null ? ` (pid ${summary.pid})` : ""}` : "not running"}\n`
     ok = installed && running
   } else {

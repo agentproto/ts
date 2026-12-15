@@ -17,6 +17,13 @@ vi.mock("../commands/_daemon-helpers.js", async importOriginal => {
   }
 })
 
+vi.mock("../util/client-pairings.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../util/client-pairings.js")>(),
+  findClientPairing: vi.fn().mockResolvedValue(null),
+}))
+
+const { findClientPairing } = await import("../util/client-pairings.js")
+
 const helpers = await import("../commands/_daemon-helpers.js")
 const discoverDaemon = vi.mocked(helpers.discoverDaemon)
 const httpGetJson = vi.mocked(helpers.httpGetJson)
@@ -45,6 +52,27 @@ describe("agentproto pair pending / confirm / decline", () => {
     stdoutSpy.mockRestore()
     stderrSpy.mockRestore()
     vi.clearAllMocks()
+  })
+
+  it.each([
+    ["adapters", "list"],
+    ["workspace", "list"],
+    ["install", "claude-code"],
+    ["sessions", "list", "terminal"],
+  ])("rejects unsupported remote commands (%s %s)", async (...command) => {
+    expect(await runPair(["exec", "test-peer", "--", ...command])).toBe(2)
+    expect(stderrChunks.join("")).toContain("unsupported remote command")
+    expect(findClientPairing).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["sessions", "list"],
+    ["sessions", "ls"],
+    ["sessions", "start", "claude-code", "--cwd", "C:\\Work"],
+  ])("looks up the remote peer for supported commands (%s %s)", async (...command) => {
+    expect(await runPair(["exec", "test-peer", "--", ...command])).toBe(2)
+    expect(findClientPairing).toHaveBeenCalledWith("test-peer")
+    expect(stderrChunks.join("")).toContain("no client-side pairing")
   })
 
   it("lists pending pairings with their short code", async () => {

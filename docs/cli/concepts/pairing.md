@@ -201,7 +201,7 @@ rate limiting, single-use tokens, constant-time token compare. Self-hostable via
     pairing it deletes the tombstone), and `pair purge --revoked [<fp|name>]`
     drops one or every tombstone. Either way the open rendezvous connections
     the tombstone kept close immediately.
-- `pair exec <name> -- <verb>` routes any verb over the pairing (the P2 client
+- `pair exec <name> -- <verb>` routes `sessions list` and `sessions start` over the pairing (the P2 client
   routing seam — a loopback bridge that a child `agentproto <verb>` drives via
   `AGENTPROTO_DAEMON_URL`).
 
@@ -366,9 +366,8 @@ offer` then requires an explicit `--rendezvous`.
 the pair/v2 wire handshake — `scope` is plaintext metadata in the offer URL's
 query string, never inside the sealed hello — and it changes nothing about
 actual technical capability: a plain offer and a host-scoped offer are
-cryptographically identical in what they grant. `pair accept` + `pair exec`
-already give the accepting side full CLI-verb-equivalent control of the
-offering daemon, today, with no `--host` involved.
+cryptographically identical in what they grant. Once paired, the accepting
+CLI can use `pair exec` to list or start sessions on the offering daemon.
 
 What `scope` actually gates is **registration**:
 [`agentproto devices add`](../verbs/devices.md#add) refuses to register a
@@ -378,8 +377,7 @@ host registration on the accepting side. There is no override flag.
 
 Because `scope` is unauthenticated, a relay could flip it in transit — that
 can only mislead the *accepting* side's own bookkeeping about what it thinks
-it registered; it cannot grant it anything it couldn't already reach via
-`pair accept` + `pair exec`. The offering daemon's own record of what it
+it registered. The authenticated channel exposes the same daemon API for either offer scope. The offering daemon's own record of what it
 granted (its `OfferEntry`, then the persisted `PairingRecord.scope`) is set
 from what *it* asked for when it minted the offer, never from anything a
 client's hello claims — the hello has no scope field at all.
