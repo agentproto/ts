@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { createHash } from "node:crypto"
-import { loadBillingManifest } from "../manifest/index.js"
+import { loadBillingManifest, parseBillingManifest } from "../manifest/index.js"
+import { defineBillingManifest } from "../define-billing-manifest.js"
 import { convertMinor } from "../model.js"
 import { entryRatio } from "../rate.js"
 import { handleRailFact, webhookStatus } from "../webhook.js"
@@ -117,6 +118,21 @@ const minted = (out: Awaited<ReturnType<typeof handleRailFact>>) =>
   out.type === "payment" && out.outcome.status === "applied" ? out.outcome.events.find(e => e.id.endsWith(":cin"))?.amount : undefined
 const AT_CURRENT = 236_000 // 20 EUR x 118 credits, 2 decimals
 const AT_QUOTE = 300_000 // 20 EUR x 150 credits
+
+describe("billing decimal peg (E4)", () => {
+  it("a non-terminating reciprocal is rounded half-up, not truncated", () => {
+    const src = REFERENCE_MANIFEST.replace("creditsPerUnit: 100", 'creditsPerUnit: "3"')
+    const handle = loadBillingManifest(src)
+    const m = handle.derived.assets.get("REF_CREDITS")!
+    expect(m.peg).toEqual({ vs: "USD", source: "fixed:0.333333333333333333" })
+  })
+
+  it("deriveManifest rejects an invalid creditsPerUnit cleanly (no crash)", () => {
+    const doc = parseBillingManifest(REFERENCE_MANIFEST).frontmatter as any
+    doc.anchor.creditsPerUnit = "nope"
+    expect(() => defineBillingManifest(doc)).toThrow(/creditsPerUnit/)
+  })
+})
 
 describe("BILL-RATES-QUOTE (E5)", () => {
   const run = async (q: FrozenQuote | null | undefined, f = fact(), version = "1.0.0") => {

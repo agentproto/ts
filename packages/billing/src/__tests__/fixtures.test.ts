@@ -43,7 +43,9 @@ describe("the zod schema and BILLING.schema.json give the same verdict (no silen
   ajv.addSchema(JSON.parse(readFileSync(here("../../../../specs/resources/aip-49/draft/ASSET.schema.json"), "utf8")))
   ajv.addSchema(JSON.parse(readFileSync(here("../../../../specs/resources/aip-41/draft/ROUTINE.schema.json"), "utf8")))
   const validate = ajv.compile(JSON.parse(read("../__fixtures__/BILLING.schema.json")))
-  const base = (name: string) => matter(read(`../__fixtures__/examples/${name}.BILLING.md`)).data as Record<string, any>
+  // Parse via the manifest parser so rates stay as decimal-text scalars (E4),
+  // matching what the zod/schema accept; matter() alone would coerce them to numbers.
+  const base = (name: string) => clone(parseBillingManifest(read(`../__fixtures__/examples/${name}.BILLING.md`)).frontmatter) as Record<string, any>
   const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
 
   const mutations: Record<string, (d: any) => void> = {

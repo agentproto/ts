@@ -86,21 +86,54 @@ export interface DefineBillingManifestOptions {
 
 const hasOwn = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k)
 
-/** Reciprocal of a positive decimal, as canonical text: `1 / (int / 10^scale) = 10^scale / int`. Exact when it terminates (no float is involved). */
+/** Reciprocal of a positive decimal, as canonical text: `1 / (int / 10^scale) = 10^scale / int`. Exact when it terminates; non-terminating values are rounded half-up at 18 fractional digits. */
 function reciprocalText(cpu: Decimal): string {
   const num = 10n ** BigInt(cpu.scale)
   const den = cpu.int
+  if (den === 0n) throw new Error("reciprocal of zero")
   let intPart = num / den
   let rem = num % den
   if (rem === 0n) return intPart.toString()
-  const digits: string[] = []
+  const places = 18
+  const digits: number[] = []
   let r = rem
-  for (let i = 0; i < 12 && r !== 0n; i++) {
+  let exact = false
+  for (let i = 0; i < places + 1; i++) {
     r *= 10n
-    digits.push(String(r / den))
+    digits.push(Number(r / den))
     r = r % den
+    if (r === 0n && i < places) {
+      exact = true
+      // keep digits produced so far; no rounding needed
+      while (digits.length > 1 && digits[digits.length - 1] === 0) digits.pop()
+      return `${intPart.toString()}.${digits.join("")}`
+    }
   }
-  return `${intPart}.${digits.join("")}`
+  if (!exact && r === 0n) {
+    // terminated exactly at places+1 boundary (rare) - last digit is exact
+    digits.pop()
+    while (digits.length > 1 && digits[digits.length - 1] === 0) digits.pop()
+    return `${intPart.toString()}.${digits.join("")}`
+  }
+  // round half-up
+  const guard = digits.pop()!
+  if (guard >= 5) {
+    let i = digits.length - 1
+    while (i >= 0) {
+      if (digits[i]! < 9) {
+        digits[i] = digits[i]! + 1
+        while (digits.length > 1 && digits[digits.length - 1] === 0) digits.pop()
+        return `${intPart.toString()}.${digits.join("")}`
+      }
+      digits[i] = 0
+      i--
+    }
+    // carried into integer part (e.g. 0.999... rounded)
+    intPart += 1n
+    return intPart.toString()
+  }
+  while (digits.length > 1 && digits[digits.length - 1] === 0) digits.pop()
+  return `${intPart.toString()}.${digits.join("")}`
 }
 
 /**
@@ -420,9 +453,11 @@ export function deriveManifest(def: BillingDefinition, opts: DefineBillingManife
   }
 
   const credits = def.primaryAsset
+  const cpu = parseDecimalString(def.anchor.creditsPerUnit)
+  if (cpu === null || cpu.int <= 0n) throw new Error("anchor.creditsPerUnit is not a finite positive decimal")
   for (const [ref, decl] of raw) {
     const edges = edgesBySource.get(ref) ?? []
-    const pegRate = ref === credits ? reciprocalText(parseDecimalString(def.anchor.creditsPerUnit)!) : undefined
+    const pegRate = ref === credits ? reciprocalText(cpu) : undefined
     const withPeg = ref === credits ? { peg: { vs: def.anchor.currency, source: `fixed:${pegRate}` } } : {}
     // defineAsset enforces the AIP-49 structural guards and freezes the result.
     assets.set(
