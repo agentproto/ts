@@ -67,8 +67,8 @@ const opencodeLike = (): AgentCliDefinition => ({
   description: "test double",
   version: "0.1.0",
   bin: "npx",
-  bin_args: ["-y", "opencode-ai", "acp"],
-  install: [{ method: "npm", package: "opencode-ai" }],
+  bin_args: ["-y", "@opencode/cli@2.5.1", "--print-logs", "--log-level", "error", "acp"],
+  install: [{ method: "npm", package: "@opencode/cli@2.5.1" }],
   version_check: { cmd: "opencode --version", parse: "(\\d+)", range: ">=0.0.0" },
   sandbox: "./SANDBOX.md",
   protocol: "acp",
@@ -167,6 +167,7 @@ describe("opencode spawn: posture → OPENCODE_CONFIG_CONTENT permission", () =>
   let baseDir: string
   beforeEach(() => {
     spawnCalls.length = 0
+    vi.stubEnv("AGENTPROTO_OPENCODE_BIN", undefined)
     // The child env spreads process.env — neutralise ambient values so the
     // assertions read the override, not the runner's shell.
     prevInline = process.env.OPENCODE_CONFIG_CONTENT
@@ -176,6 +177,7 @@ describe("opencode spawn: posture → OPENCODE_CONFIG_CONTENT permission", () =>
     baseDir = mkdtempSync(join(tmpdir(), "agentproto-opencode-posture-test-"))
   })
   afterEach(() => {
+    vi.unstubAllEnvs()
     if (prevInline === undefined) delete process.env.OPENCODE_CONFIG_CONTENT
     else process.env.OPENCODE_CONFIG_CONTENT = prevInline
     if (prevClaudeConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
@@ -188,6 +190,24 @@ describe("opencode spawn: posture → OPENCODE_CONFIG_CONTENT permission", () =>
     await runtime.start({ cwd: "/scratch", posture: "bypass" })
 
     expect(inlineConfig().permission).toEqual(opencodePermissionForPosture("bypass"))
+  })
+
+  it("passes the installed OpenCode binary path as one executable and keeps the ACP flags", async () => {
+    const installed = join(baseDir, "OpenCode Install", "opencode-cli.exe")
+    vi.stubEnv("AGENTPROTO_OPENCODE_BIN", installed)
+    const runtime = createAgentCliRuntime(defineHarness(opencodeLike()))
+    await runtime.start({ cwd: baseDir })
+    expect(spawnCalls[0]).toMatchObject({
+      bin: installed,
+      args: ["--print-logs", "--log-level", "error", "acp"],
+    })
+  })
+
+  it("fails before spawn when the host config supplies a relative executable path", async () => {
+    vi.stubEnv("AGENTPROTO_OPENCODE_BIN", "opencode-cli.exe")
+    const runtime = createAgentCliRuntime(defineHarness(opencodeLike()))
+    await expect(runtime.start({ cwd: baseDir })).rejects.toThrow("AGENTPROTO_OPENCODE_BIN must be an absolute path")
+    expect(spawnCalls).toHaveLength(0)
   })
 
   it("layers over the lean context profile and the system-prompt instructions without clobbering either", async () => {

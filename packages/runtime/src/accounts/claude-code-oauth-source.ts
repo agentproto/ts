@@ -19,6 +19,7 @@ import {
 } from "@agentproto/secrets/provision/recipe"
 import { reauthCommand, type ReauthHint } from "@agentproto/auth"
 import { FILE_BASED_AUTH_SOURCES, SubscriptionSourceError } from "../config/spawn-defaults.js"
+import { readOpenCodeV2Login } from "./opencode-login.js"
 
 /**
  * Resolve a provision recipe's default method to a plaintext credential. `id`
@@ -83,7 +84,8 @@ export async function verifyLocalLoginPresent(
   let token: string
   try {
     const { method } = resolveRecipeMethod(recipeId, methodId)
-    token = (await resolveSourceSpec(method.source)).trim()
+    const v2 = recipeId === "opencode" ? await readOpenCodeV2Login(method.id) : undefined
+    token = (v2?.access ?? await resolveSourceSpec(method.source)).trim()
   } catch (err) {
     throw new SubscriptionSourceError(
       "auth_source_unresolved",

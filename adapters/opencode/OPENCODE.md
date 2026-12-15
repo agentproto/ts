@@ -89,6 +89,14 @@ if you need to use OpenCode 1 again. For a global install, remove the
 package-managed OpenCode 1 CLI before installing OpenCode 2. See the upstream
 [migration guide](https://opencode.ai/docs/migrate-v1/).
 
+Set `AGENTPROTO_OPENCODE_BIN` in the daemon host's environment to use an
+installed OpenCode 2 executable for ACP. The value is an absolute path. On
+Windows, this can point to `opencode-cli.exe` inside the desktop app.
+
+```powershell
+$env:AGENTPROTO_OPENCODE_BIN = 'C:\Program Files\OpenCode\opencode-cli.exe'
+```
+
 ## First-request size
 
 A bare `opencode` start is not small. Measured on opencode 1.18.32 with a

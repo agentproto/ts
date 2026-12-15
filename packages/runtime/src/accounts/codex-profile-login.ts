@@ -20,6 +20,7 @@ import {
   type CodexLoginInfo,
 } from "@agentproto/auth"
 import { SubscriptionSourceError } from "../config/spawn-defaults.js"
+import { readOpenCodeV2Login } from "./opencode-login.js"
 
 export type CodexProfileLogin =
   /** The profile declares nothing: the caller keeps its default login check. */
@@ -72,11 +73,14 @@ export async function resolveCodexProfileLogin(
  * The host's raw login JSON for the box-login bridge: the recipe's default
  * file, or `<hostLoginHome>/auth.json` for a profile with its own home.
  */
-export function readHostLoginJson(
+export async function readHostLoginJson(
   decl: { recipe: string; methodId?: string },
   hostLoginHome?: string,
 ): Promise<string> {
-  return hostLoginHome !== undefined
-    ? readFile(codexAuthFilePath(hostLoginHome), "utf8")
-    : readRecipeLoginJson(decl.recipe, decl.methodId)
+  if (hostLoginHome !== undefined) return readFile(codexAuthFilePath(hostLoginHome), "utf8")
+  if (decl.recipe === "opencode") {
+    const v2 = await readOpenCodeV2Login(decl.methodId)
+    if (v2) return v2.document
+  }
+  return readRecipeLoginJson(decl.recipe, decl.methodId)
 }

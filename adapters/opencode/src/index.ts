@@ -304,7 +304,7 @@ export const opencode: AgentCliHandle = defineHarness({
       boxLogin: {
         recipe: "opencode",
         methodId: "anthropic-oauth",
-        keep: ["anthropic.type", "anthropic.access", "anthropic.expires", "anthropic.refresh"],
+        keep: ["anthropic.type", "anthropic.access", "anthropic.expires", "anthropic.refresh", "anthropic.enterpriseUrl"],
         expiresPath: "anthropic.expires",
       },
     },
@@ -314,7 +314,7 @@ export const opencode: AgentCliHandle = defineHarness({
       boxLogin: {
         recipe: "opencode",
         methodId: "openai-oauth",
-        keep: ["openai.type", "openai.access", "openai.expires", "openai.refresh"],
+        keep: ["openai.type", "openai.access", "openai.expires", "openai.refresh", "openai.accountId"],
         expiresPath: "openai.expires",
       },
     },
