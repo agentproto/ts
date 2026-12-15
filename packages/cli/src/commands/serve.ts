@@ -324,10 +324,10 @@ export async function runServe(args: readonly string[]): Promise<number> {
   const cfgFeatures = { ...(cfg.features ?? {}), ...(profile?.features ?? {}) }
 
   // Workspace defaults: --workspace > config.json > cwd. Validated
-  // below — must exist + be a directory.
-  const workspace = resolvePath(
-    values.workspace ?? cfgDaemon.workspace ?? process.cwd(),
-  )
+  // below — must exist + be a directory + be writable (the daemon writes
+  // `<workspace>/.agentproto/*`; launchd's default cwd is `/`).
+  const configuredWorkspace = values.workspace ?? cfgDaemon.workspace
+  const workspace = resolvePath(configuredWorkspace ?? process.cwd())
   try {
     const stat = await fs.stat(workspace)
     if (!stat.isDirectory()) {
@@ -340,6 +340,23 @@ export async function runServe(args: readonly string[]): Promise<number> {
     process.stderr.write(
       `agentproto serve: --workspace "${workspace}" does not exist.\n` +
         `  Create it first: mkdir -p "${workspace}"\n`
+    )
+    return 2
+  }
+  if (workspace === resolvePath("/")) {
+    process.stderr.write(
+      `agentproto serve: refusing to use workspace "/" (not writable for .agentproto state).\n` +
+        `  Configure one: agentproto config set daemon.workspace "$HOME"\n` +
+        `  Or pass --workspace <dir>.\n`,
+    )
+    return 2
+  }
+  try {
+    await fs.access(workspace, (fs.constants as { W_OK?: number }).W_OK ?? 2)
+  } catch {
+    process.stderr.write(
+      `agentproto serve: workspace "${workspace}" is not writable; agentproto needs <workspace>/.agentproto for state/logs.\n` +
+        `  Configure a writable workspace: agentproto config set daemon.workspace "$HOME"\n`,
     )
     return 2
   }

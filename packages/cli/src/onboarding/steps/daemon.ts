@@ -29,6 +29,7 @@ import {
   type LinuxDaemonMode,
 } from "../../commands/daemon.js"
 import { catalogByType } from "../../registry/catalog.js"
+import { constants as fsConstants } from "node:fs"
 import type { OnboardingStep, SetupAction, StepCheck, StepContext } from "../types.js"
 import { readText, tildify } from "./_util.js"
 
@@ -124,6 +125,39 @@ async function checkHealth(ctx: StepContext, serviceInstalled: boolean): Promise
 
 /** Message-delivery warnings the daemon raised (one per receiver): a Claude Code
  *  session in bypassPermissions was messaged while it would hold the wake. */
+async function effectiveDaemonWorkspace(ctx: StepContext, info?: DaemonHealthInfo | null): Promise<string> {
+  if (info?.workspace && info.workspace.trim().length > 0) return info.workspace
+  const config = await ctx.sources.loadConfig().catch(() => ({}) as { daemon?: { workspace?: string } })
+  return config.daemon?.workspace ?? ctx.homedir
+}
+
+async function checkDaemonWorkspaceWritable(ctx: StepContext, info?: DaemonHealthInfo | null): Promise<StepCheck | null> {
+  const workspace = await effectiveDaemonWorkspace(ctx, info)
+  if (workspace === "/") {
+    return {
+      id: "daemon.workspace",
+      title: "Daemon workspace",
+      status: "warn",
+      detail: "effective daemon workspace is `/`; local sidecar state cannot be created there",
+      fix: 'agentproto config set daemon.workspace "$HOME" && agentproto daemon install && agentproto daemon restart',
+      data: { workspace },
+    }
+  }
+  try {
+    await ctx.fs.access(workspace, fsConstants.W_OK)
+    return null
+  } catch {
+    return {
+      id: "daemon.workspace",
+      title: "Daemon workspace",
+      status: "warn",
+      detail: `effective daemon workspace is not writable: ${workspace}`,
+      fix: "agentproto config set daemon.workspace <writable-path> && agentproto daemon install && agentproto daemon restart",
+      data: { workspace },
+    }
+  }
+}
+
 function pushWakeWarnings(checks: StepCheck[], info: DaemonHealthInfo): void {
   const held = (info.warnings ?? []).filter((w) => w.kind === "held-by-receiver-bypass")
   if (held.length === 0) return
@@ -330,6 +364,8 @@ async function detectLinux(ctx: StepContext): Promise<StepCheck[]> {
     const mismatch = await checkNodeAdapterMismatch(ctx, health.info)
     if (mismatch) checks.push(mismatch)
   }
+  const workspace = await checkDaemonWorkspaceWritable(ctx, health.info)
+  if (workspace) checks.push(workspace)
   return checks
 }
 
@@ -377,6 +413,8 @@ export const daemonStep: OnboardingStep = {
         const mismatch = await checkNodeAdapterMismatch(ctx, health.info)
         if (mismatch) checks.push(mismatch)
       }
+      const workspace = await checkDaemonWorkspaceWritable(ctx, health.info)
+      if (workspace) checks.push(workspace)
       await applyWinScriptPolicyHints(ctx, checks)
       return checks
     }
@@ -400,6 +438,8 @@ export const daemonStep: OnboardingStep = {
         const mismatch = await checkNodeAdapterMismatch(ctx, health.info)
         if (mismatch) checks.push(mismatch)
       }
+      const workspace = await checkDaemonWorkspaceWritable(ctx, health.info)
+      if (workspace) checks.push(workspace)
       return checks
     }
     const plistPath = launchdPlistPath(ctx.homedir)
@@ -412,6 +452,8 @@ export const daemonStep: OnboardingStep = {
       const mismatch = await checkNodeAdapterMismatch(ctx, health.info)
       if (mismatch) checks.push(mismatch)
     }
+    const workspace = await checkDaemonWorkspaceWritable(ctx, health.info)
+    if (workspace) checks.push(workspace)
     return checks
   },
   async plan(checks, ctx) {

@@ -97,12 +97,13 @@ describe("pathNeedsRefresh", () => {
   })
 })
 
-describe("refreshPlistPathIfNeeded — only rewrite/re-bootstrap when PATH actually changed", () => {
+describe("refreshPlistPathIfNeeded — reload when rendered plist differs", () => {
   const fullArgv = ["/usr/bin/node", "/path/cli.mjs", "serve"]
   const logPath = "/home/u/.agentproto/daemon.log"
+  const workingDirectory = "/home/u"
 
   function xmlWithPath(path: string): string {
-    return renderPlist({ label: "sh.agentproto", fullArgv, logPath, path })
+    return renderPlist({ label: "sh.agentproto", fullArgv, logPath, path, workingDirectory })
   }
 
   it("no-ops when there's no currently-installed plist (currentXml null)", async () => {
@@ -114,6 +115,7 @@ describe("refreshPlistPathIfNeeded — only rewrite/re-bootstrap when PATH actua
       fullArgv,
       logPath,
       freshPath: "/usr/bin:/bin",
+      workingDirectory,
       run,
       writeFile: async () => {
         writeCalls++
@@ -123,7 +125,7 @@ describe("refreshPlistPathIfNeeded — only rewrite/re-bootstrap when PATH actua
     expect(writeCalls).toBe(0)
   })
 
-  it("no-ops (no write, no bootout/bootstrap) when the PATH is unchanged", async () => {
+  it("no-ops (no write, no bootout/bootstrap) when the rendered plist is unchanged", async () => {
     const runCalls: string[][] = []
     const run = async (args: string[]) => {
       runCalls.push(args)
@@ -137,6 +139,7 @@ describe("refreshPlistPathIfNeeded — only rewrite/re-bootstrap when PATH actua
       fullArgv,
       logPath,
       freshPath,
+      workingDirectory,
       run,
       writeFile: async () => {
         writeCalls++
@@ -162,6 +165,7 @@ describe("refreshPlistPathIfNeeded — only rewrite/re-bootstrap when PATH actua
       fullArgv,
       logPath,
       freshPath,
+      workingDirectory,
       run,
       writeFile: async (path, data) => {
         writes.push({ path, data })
@@ -182,7 +186,35 @@ describe("refreshPlistPathIfNeeded — only rewrite/re-bootstrap when PATH actua
     expect(runCalls[1]?.[2]).toBe(plistPath)
   })
 
-  it("preserves the rest of the plist (argv, log path, KeepAlive) across a PATH-only rewrite", async () => {
+  it("reloads when workspace/env changed even if PATH is unchanged", async () => {
+    const runCalls: string[][] = []
+    const run = async (args: string[]) => {
+      runCalls.push(args)
+      return { code: 0, stdout: "", stderr: "" }
+    }
+    const writes: Array<{ path: string; data: string }> = []
+    const freshPath = "/usr/bin:/bin"
+    const plistPath = "/home/u/Library/LaunchAgents/sh.agentproto.plist"
+    const changed = await refreshPlistPathIfNeeded({
+      plistPath,
+      currentXml: xmlWithPath(freshPath),
+      fullArgv,
+      logPath,
+      freshPath,
+      workingDirectory: "/work/ws",
+      env: { FOO: "bar" },
+      run,
+      writeFile: async (path, data) => {
+        writes.push({ path, data })
+      },
+    })
+    expect(changed).toBe(true)
+    expect(writes[0]?.data).toContain("<key>WorkingDirectory</key><string>/work/ws</string>")
+    expect(writes[0]?.data).toContain("<key>FOO</key><string>bar</string>")
+    expect(runCalls.map((c) => c[0])).toEqual(["bootout", "bootstrap"])
+  })
+
+  it("preserves the rest of the plist (argv, log path, KeepAlive) across a rewrite", async () => {
     const run = async () => ({ code: 0, stdout: "", stderr: "" })
     const writes: Array<{ path: string; data: string }> = []
     await refreshPlistPathIfNeeded({
@@ -191,6 +223,7 @@ describe("refreshPlistPathIfNeeded — only rewrite/re-bootstrap when PATH actua
       fullArgv,
       logPath,
       freshPath: "/usr/bin:/opt/homebrew/bin",
+      workingDirectory,
       run,
       writeFile: async (path, data) => {
         writes.push({ path, data })

@@ -91,7 +91,7 @@ describe("installed service definitions", () => {
   const argv = ["/usr/bin/node", "/path/cli.mjs", "serve"]
 
   it("extracts the Node binary from a plist and a unit", () => {
-    const plist = renderPlist({ label: "sh.agentproto", fullArgv: argv, logPath: "/tmp/log", path: "/usr/bin" })
+    const plist = renderPlist({ label: "sh.agentproto", fullArgv: argv, logPath: "/tmp/log", path: "/usr/bin", workingDirectory: "/home/u" })
     expect(extractPlistNodeBinary(plist)).toBe("/usr/bin/node")
     const unit = renderSystemdUnit({ fullArgv: argv, logPath: "/tmp/log", path: "/usr/bin", home: "/home/u" })
     expect(extractUnitExecBinary(unit)).toBe("/usr/bin/node")
@@ -103,6 +103,7 @@ describe("installed service definitions", () => {
       fullArgv: ["/opt/bad/node", "/path/cli.mjs", "serve"],
       logPath: "/tmp/log",
       path: "/usr/bin",
+      workingDirectory: "/home/u",
     })
     const chunks: string[] = []
     const code = await guardInstalledServiceNode({
@@ -154,10 +155,12 @@ describe("PATH self-heal keeps the installed Node binary", () => {
         fullArgv: ["/old/node", "/path/cli.mjs", "serve"],
         logPath: "/tmp/log",
         path: "/usr/bin",
+        workingDirectory: "/home/u",
       }),
       fullArgv: ["/current/node", "/path/cli.mjs", "serve"],
       logPath: "/tmp/log",
       freshPath: "/usr/bin:/bin",
+      workingDirectory: "/home/u",
       run,
       write: () => undefined,
       writeFile: async (path, data) => {
@@ -207,10 +210,12 @@ describe("PATH self-heal mismatch notice", () => {
         fullArgv: ["/old/node", "/path/cli.mjs", "serve"],
         logPath: "/tmp/log",
         path: "/usr/bin",
+        workingDirectory: "/home/u",
       }),
       fullArgv: ["/current/node", "/path/cli.mjs", "serve"],
       logPath: "/tmp/log",
       freshPath: "/usr/bin:/bin",
+      workingDirectory: "/home/u",
       run,
       write: text => lines.push(text),
       writeFile: async () => undefined,
