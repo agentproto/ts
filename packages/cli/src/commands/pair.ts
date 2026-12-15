@@ -12,7 +12,7 @@
  *          just remote-control it.
  *   accept "<offer-url>" [--name <label>]                 client side: verify +
  *          persist the pairing.
- *   ls     [--json]                                       list pairings (daemon
+ *   ls     [--json] [--client]                                       list pairings (daemon
  *          side via REST; falls back to the client store when no daemon).
  *   pending [--json]                                      daemon side: list
  *          handshakes waiting for the operator's confirmation.
@@ -54,7 +54,7 @@ const USAGE = `agentproto pair — end-to-end daemon pairing over an untrusted r
 Usage:
   agentproto pair offer  [--ttl 10m] [--rendezvous <wss://…>] [--no-qr | --qr | --url [--pair-page <url|template>]] [--json] [--host]
   agentproto pair accept "<offer-url>" [--name <label>]
-  agentproto pair ls     [--json]
+  agentproto pair ls     [--json] [--client]
   agentproto pair pending [--json]
   agentproto pair confirm <code|fingerprint>
   agentproto pair decline <code|fingerprint>
@@ -333,7 +333,9 @@ async function runAccept(args: readonly string[]): Promise<number> {
   process.stdout.write(
     `\n✓ Paired with daemon ${result.fingerprint}\n` +
       `  name:       ${result.name}\n` +
-      `  rendezvous: ${result.rendezvousUrl}\n\n` +
+      `  rendezvous: ${result.rendezvousUrl}\n` +
+      `  confirmation code: ${result.code}\n\n` +
+      `If confirmation is required, compare this code on the daemon with \`pair pending\`.\n` +
       `Confirm this fingerprint matches what the daemon showed at \`pair offer\`.\n` +
       `Run a verb over the pairing with:\n` +
       `  agentproto pair exec ${result.name} -- sessions list\n`,
@@ -456,6 +458,7 @@ async function runPendingDecision(
 // ── ls ───────────────────────────────────────────────────────────
 
 interface PairingRow {
+  code?: string
   name: string
   fingerprint: string
   createdAt: string
@@ -470,13 +473,13 @@ async function runLs(args: readonly string[]): Promise<number> {
     args: [...args],
     allowPositionals: false,
     strict: true,
-    options: { json: { type: "boolean" } },
+    options: { json: { type: "boolean" }, client: { type: "boolean" } },
   })
 
-  const report = await discoverDaemon()
+  const report = values.client ? null : await discoverDaemon()
   let rows: PairingRow[]
   let source: "daemon" | "client"
-  if (report.found) {
+  if (report?.found) {
     try {
       const body = await httpGetJson<{ pairings: PairingRow[] }>(`${report.found.url}/pairings`)
       rows = body.pairings ?? []
@@ -501,12 +504,12 @@ async function runLs(args: readonly string[]): Promise<number> {
     return 0
   }
   process.stdout.write(
-    `${source === "client" ? "(client-side — no daemon reachable)\n" : ""}` +
+    `${source === "client" ? "(client-side)\n" : ""}` +
       `${"NAME".padEnd(20)}  ${"FINGERPRINT".padEnd(32)}  ${"LAST SEEN".padEnd(22)}  RENDEZVOUS\n`,
   )
   for (const p of rows) {
     process.stdout.write(
-      `${(p.name ?? "").slice(0, 20).padEnd(20)}  ${p.fingerprint.padEnd(32)}  ${(p.lastSeen ?? "").padEnd(22)}  ${p.rendezvous ?? ""}${p.legacy ? "  [legacy: re-pair]" : ""}\n`,
+      `${(p.name ?? "").slice(0, 20).padEnd(20)}  ${p.fingerprint.padEnd(32)}  ${(p.lastSeen ?? "").padEnd(22)}  ${p.rendezvous ?? ""}${p.code ? `  [confirmation code: ${p.code}]` : ""}${p.legacy ? "  [legacy: re-pair]" : ""}\n`,
     )
   }
   if (rows.some(p => p.legacy)) {
@@ -524,6 +527,7 @@ async function clientRows(): Promise<PairingRow[]> {
   const file = await loadClientPairings()
   return file.pairings.map(p => ({
     name: p.name,
+    ...(p.code ? { code: p.code } : {}),
     fingerprint: p.fingerprint,
     createdAt: p.createdAt,
     lastSeen: p.lastSeen,

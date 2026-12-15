@@ -90,6 +90,11 @@ async function decide(action: SetupAction, io: SetupIO): Promise<{ selected?: st
     if (action.choices) return defaults.length > 0 ? { selected: defaults } : null
     return {}
   }
+  if (action.choices && action.singleChoice) {
+    const picked = await io.prompts.select(action.title, action.choices)
+    if (picked === null) throw new Cancelled()
+    return { selected: [picked] }
+  }
   if (action.choices) {
     const picked = await io.prompts.multiselect(action.title, action.choices, defaults)
     if (picked === null) throw new Cancelled()
@@ -169,9 +174,10 @@ export async function runSetupWizard(opts: WizardOptions, deps: WizardDeps): Pro
           }))
         let result: ApplyResult
         if (action.streamsOutput) {
-          io.log.step(action.title)
+          if (!io.interactive) io.log.step(action.title)
           result = await deps.runStreaming(run)
-          if (result.ok) io.log.success(result.detail ?? "done")
+          if (result.skipped) io.log.info(result.detail ?? "skipped")
+          else if (result.ok) io.log.success(result.detail ?? "done")
           else io.log.error(result.detail ?? "failed")
         } else {
           const spin = ui.spinner()
@@ -185,15 +191,16 @@ export async function runSetupWizard(opts: WizardOptions, deps: WizardDeps): Pro
             if (tail) io.log.message(tail)
           }
         }
-        changed = true
+        changed ||= !result.skipped
+        const status = result.skipped ? "skipped" : result.ok ? "applied" : "failed"
         notes.push(...(result.notes ?? []))
         applied.push({
           ...base,
-          status: result.ok ? "applied" : "failed",
+          status,
           ...(result.detail ? { detail: result.detail } : {}),
           ...(decision.selected ? { selected: decision.selected } : {}),
         })
-        records.push({ id: action.id, status: result.ok ? "applied" : "failed", ...(result.detail ? { detail: result.detail } : {}) })
+        records.push({ id: action.id, status, ...(result.detail ? { detail: result.detail } : {}) })
       }
     } catch (err) {
       if (!(err instanceof Cancelled)) throw err

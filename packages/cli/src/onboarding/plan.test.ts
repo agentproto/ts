@@ -317,7 +317,7 @@ describe("first-run", () => {
             title: "Claude Code",
             status: "warn" as const,
             detail: "ACP bridge via npx, but `claude` is not on PATH",
-            fix: "npm i -g @anthropic-ai/claude-code",
+            fix: "npm i -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code",
           },
         ],
       ],
@@ -325,7 +325,7 @@ describe("first-run", () => {
     expect(await planOf(firstRunStep, checks, previous)).toEqual([])
     const why = await firstRunStep.noActionReason?.(checks, ctx, previous)
     expect(why).toContain("No test session: no agent harness is ready")
-    expect(why).toContain("Claude Code: ACP bridge via npx, but `claude` is not on PATH → npm i -g @anthropic-ai/claude-code")
+    expect(why).toContain("Claude Code: ACP bridge via npx, but `claude` is not on PATH → npm i -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code")
     expect(why).toContain("agentproto auth --help")
   })
 

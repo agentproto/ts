@@ -513,7 +513,7 @@ describe("agents", () => {
     )
     expect(byId(checks, "agents.claude-code")).toMatchObject({
       status: "warn",
-      fix: "npm i -g @anthropic-ai/claude-code",
+      fix: "npm i -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code",
     })
     expect(byId(checks, "agents.claude-code").detail).toContain("`claude` is not on PATH")
   })
@@ -880,16 +880,16 @@ describe("connect-machines", () => {
     expect(c.detail).toContain("no machines paired")
   })
 
-  it("the pilotable direction prints the host-offer commands with the CONTROLLER side explicit", async () => {
+  it("the pilotable direction prints the offer commands with the CONTROLLER side explicit", async () => {
     const checks = await connectMachinesStep.detect(nonePaired)
     const [action] = (await connectMachinesStep.plan?.(checks, nonePaired, new Map())) ?? []
-    expect(action?.title).toContain("pilot")
+    expect(action?.title).toContain("Where should the agent run?")
     const { io, logs } = printed()
     const result = await (action as unknown as { apply: (io: unknown, selected?: string[]) => Promise<{ detail: string }> }).apply(io, [DIRECTIONS.pilotable])
     expect(result.detail).toBe("commands printed above")
     const text = logs.join("\n")
-    expect(text).toContain("agentproto pair offer --host")
-    expect(text).toContain("agentproto devices add <offer-url>")
+    expect(text).toContain("On THIS machine: agentproto pair offer")
+    expect(text).toContain("agentproto pair accept <offer-url>")
     expect(text).toContain("CONTROLLER")
   })
 

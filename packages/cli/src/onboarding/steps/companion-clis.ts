@@ -6,6 +6,6 @@
  * every onboarding probe.
  */
 export const COMPANION_CLIS: Readonly<Record<string, { bin: string; install: string }>> = {
-  "claude-code": { bin: "claude", install: "npm i -g @anthropic-ai/claude-code" },
+  "claude-code": { bin: "claude", install: "npm i -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code" },
   codex: { bin: "codex", install: "npm i -g @openai/codex" },
 }

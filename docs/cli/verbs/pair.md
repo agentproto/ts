@@ -3,7 +3,7 @@
 ```text
 agentproto pair offer  [--ttl 10m] [--rendezvous <wss://…>] [--no-qr | --qr | --url [--pair-page <url|template>]] [--json] [--host]
 agentproto pair accept "<offer-url>" [--name <label>]
-agentproto pair ls     [--json]
+agentproto pair ls     [--json] [--client]
 agentproto pair pending [--json]
 agentproto pair confirm <code|fingerprint>
 agentproto pair decline <code|fingerprint>
@@ -228,6 +228,9 @@ Pairings made under the retired `pair/v1` protocol are listed with
 `[legacy: re-pair]` (`"legacy": true` in `--json`). They can't connect: re-pair
 with `pair offer` / `pair accept`, then `pair revoke` the legacy entry (see
 [concepts/pairing.md](../concepts/pairing.md#protocol-v2-and-re-pairing)).
+
+Use `pair ls --client` on the accepting machine to show its client pairings
+and their confirmation codes, including when a local daemon is running.
 
 ## `revoke` — daemon side
 
