@@ -549,6 +549,190 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "types": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "version",
+              "schema"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "schema": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^(?!/)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$)).+\\S$"
+              }
+            }
+          }
+        },
+        "binds": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "kind"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+                  },
+                  "kind": {
+                    "const": "files"
+                  },
+                  "scope": {
+                    "enum": [
+                      "process",
+                      "host"
+                    ],
+                    "default": "host"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "kind",
+                  "schema"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+                  },
+                  "kind": {
+                    "const": "sqlite"
+                  },
+                  "scope": {
+                    "enum": [
+                      "process",
+                      "host"
+                    ],
+                    "default": "host"
+                  },
+                  "schema": {
+                    "const": false
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "kind",
+                  "schema",
+                  "migrations"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+                  },
+                  "kind": {
+                    "const": "sqlite"
+                  },
+                  "scope": {
+                    "enum": [
+                      "process",
+                      "host"
+                    ],
+                    "default": "host"
+                  },
+                  "schema": {
+                    "const": true
+                  },
+                  "migrations": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^(?!/)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$)).+\\S$"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "kind",
+                  "schema"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+                  },
+                  "kind": {
+                    "const": "postgres"
+                  },
+                  "scope": {
+                    "enum": [
+                      "process",
+                      "host",
+                      "network"
+                    ],
+                    "default": "host"
+                  },
+                  "schema": {
+                    "const": false
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "kind",
+                  "schema",
+                  "migrations"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+                  },
+                  "kind": {
+                    "const": "postgres"
+                  },
+                  "scope": {
+                    "enum": [
+                      "process",
+                      "host",
+                      "network"
+                    ],
+                    "default": "host"
+                  },
+                  "schema": {
+                    "const": true
+                  },
+                  "migrations": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^(?!/)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$)).+\\S$"
+                  }
+                }
+              }
+            ]
+          }
+        },
         "dir": {
           "type": "string",
           "minLength": 1,

@@ -58,6 +58,7 @@ import { boundariesError } from "./boundaries.js"
 import { AppLoadError } from "./errors.js"
 import { loadAppBundledTools } from "./load-app-tools.js"
 import { normalizeManifestFields } from "./manifest-fields.js"
+import { validateDataBundle } from "./data-bundle.js"
 import { dataDefinitionError } from "./data-definition.js"
 
 export { AppLoadError }
@@ -372,6 +373,12 @@ export async function loadAppHandle(dir: string): Promise<AppHandle> {
 
   const parsed = matter(source)
   const fm = parseAppFrontmatter(parsed.data, appPath)
+  try {
+    await validateDataBundle(dir, fm.data)
+  } catch (error) {
+    throw new AppLoadError(`${appPath}: ${error instanceof Error ? error.message : String(error)}`)
+  }
+
 
   const agents: AgentEntry[] = []
   for (const ref of fm.agents) {

@@ -5,6 +5,7 @@
  * OFF by default so unit tests never touch ~/.agentproto/.
  */
 
+import type { AppDataBind } from "@agentproto/app"
 import { homedir } from "node:os"
 import { randomUUID } from "node:crypto"
 import { join, dirname, resolve } from "node:path"
@@ -50,6 +51,8 @@ export interface InstalledApp {
    *  from `dir` is what lets multi-GB generated output live outside the
    *  app's source tree. */
   readonly dataDir?: string
+  readonly dataBinds?: readonly AppDataBind[]
+  readonly dataBindFingerprints?: Readonly<Record<string, string>>
   /** Config pair declared by APP.md `data.config` (canonical AIP-53 shape):
    *  `example` is the tracked example in the code dir, `file` is the real
    *  config resolved in the data dir and seeded from the example on first

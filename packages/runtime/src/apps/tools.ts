@@ -21,7 +21,7 @@
 
 import { resolveInstalledAppId } from "@agentproto/apps"
 import { agentprotoHome, expandHomePath } from "../agentproto-home.js"
-import { driverRequestedSecrets, executeWithSecrets, mergeDeclaredSecrets, type AppSecretSource } from "./secret-resolution.js"
+import { defaultAppSecretSource, driverRequestedSecrets, executeWithSecrets, mergeDeclaredSecrets, type AppSecretSource } from "./secret-resolution.js"
 import { getDeviceAccessStore } from "../devices/access.js"
 import { registerAppLinkMintTool } from "../tunnels/app-link-mint-tool.js"
 import type { AppShareDefaults } from "../tunnels/app-links.js"
@@ -113,6 +113,8 @@ import {
   swapInStaged,
   type StagedApp,
 } from "./remote-install.js"
+import { configuredAppBinds } from "./data-plan.js"
+import { APP_DATA_BINDINGS_ENV, resolveAppBindings, serviceBindingEnvironment, type AppBindContext } from "./data-bindings.js"
 import { appDataDir } from "./data.js"
 import { appDataPlaneDir, assertAppDataAvailable, auditAppDataAvailability } from "./data.js"
 import { AppDataAvailabilityError } from "./data-markers.js"
@@ -506,7 +508,8 @@ export async function resolveAppToolsForWorkflow(
   if (tools.length === 0 && drivers.length === 0) return undefined
   const toolsById: Record<string, ToolHandle> = {}
   for (const tool of tools) toolsById[tool.id] = tool
-  const appId = appRegistry.listApps().find(a => resolve(a.dir) === resolve(dir))?.appId ?? `workflow:${workflowId}`
+  const installed = appRegistry.listApps().find(a => resolve(a.dir) === resolve(dir))
+  const appId = installed?.appId ?? `workflow:${workflowId}`
   const gatedDrivers = drivers.map(driver => ({
     ...driver,
     execute: Object.fromEntries(Object.entries(driver.execute).map(([id, execute]) => {
@@ -521,7 +524,13 @@ export async function resolveAppToolsForWorkflow(
           timeoutMs: approvalDeps.approvalTimeoutMs,
         })
         if (args.signal.aborted) throw new Error("workflow cancelled; tool was not executed")
-        return executeWithSecrets(execute, args, { source: approvalDeps.appSecrets, appId, appDir: dir, toolId: tool.id, requested: driver.auth?.state?.env ?? [] })
+        const bindings = installed && await resolveToolBindings(installed, tool.id)
+        const driverCtx = bindings === undefined ? args.driverCtx : {
+          ...args.driverCtx,
+          appDataBindings: bindings,
+          hostEnv: { ...args.driverCtx.hostEnv, [APP_DATA_BINDINGS_ENV]: JSON.stringify(bindings) },
+        }
+        return executeWithSecrets(execute, { ...args, driverCtx }, { source: approvalDeps.appSecrets, appId, appDir: dir, toolId: tool.id, requested: driver.auth?.state?.env ?? [] })
       }]
     })),
   }))
@@ -904,6 +913,21 @@ function parseLinkClaimRef(claimRef: string): string | undefined {
   return claimRef.startsWith("$link.") ? claimRef.slice("$link.".length) : undefined
 }
 
+async function resolveToolBindings(installed: InstalledApp, toolId: string): Promise<AppBindContext | undefined> {
+  const policy = configuredAppBinds(installed.appId)
+  const grants = policy?.tools && Object.hasOwn(policy.tools, toolId) ? policy.tools[toolId] : undefined
+  const declarations = installed.dataBinds?.filter(bind => grants?.includes(bind.name))
+  if (!declarations?.length) return undefined
+  const { bindings } = await resolveAppBindings({
+    appId: installed.appId,
+    dataDir: appDataDir(installed),
+    declarations,
+    policy,
+    previous: installed.dataBindFingerprints,
+  })
+  return bindings
+}
+
 /**
  * Run one of the app's OWN bundled TOOL.md contracts through its DRIVER.md
  * implementations (AIP-30 `runTool`). `found: false` when the app bundles no
@@ -919,14 +943,16 @@ async function runBundledAppTool(
   appDataDir?: string,
   secrets?: Record<string, string>,
   callerSessionId?: string,
-  approvalContext?: { appId: string; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource },
+  approvalContext?: { appId: string; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource; installed?: InstalledApp },
 ): Promise<{ found: false } | { found: true; output: unknown }> {
   const bundled = await loadAppBundledTools(appDir)
   const bundledTool = bundled.tools.find(t => t.id === toolId)
   if (!bundledTool) return { found: false }
   await authorizeAppTool(bundledTool, approvalContext?.appId ?? "", args, { approvals: approvalContext?.approvals, policy: approvalContext?.policy, callerSessionId, signal: approvalContext?.signal, timeoutMs: approvalContext?.timeoutMs })
   const mergedSecrets = await mergeDeclaredSecrets({ source: approvalContext?.appSecrets, appId: approvalContext?.appId, appDir, toolId, requested: driverRequestedSecrets(bundled.drivers, toolId), supplied: secrets })
+  const bindings = approvalContext?.installed && await resolveToolBindings(approvalContext.installed, toolId)
   const hostEnv: Record<string, string> = {
+    ...(bindings ? { [APP_DATA_BINDINGS_ENV]: JSON.stringify(bindings) } : {}),
     ...(appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: appDataDir } : {}),
     ...(callerSessionId !== undefined ? { [APP_CALLER_SESSION_ENV]: callerSessionId } : {}),
   }
@@ -936,6 +962,7 @@ async function runBundledAppTool(
     input: args,
     ...(approvalContext?.signal ? { signal: approvalContext.signal } : {}),
     ...(mergedSecrets !== undefined ? { secrets: mergedSecrets } : {}),
+    ...(bindings ? { appDataBindings: bindings } : {}),
     ...(Object.keys(hostEnv).length > 0 ? { hostEnv } : {}),
   })
   return { found: true, output }
@@ -948,6 +975,7 @@ async function dispatchAllowlistedAppTool(
   appDir?: string,
   linkScope?: AppLinkScope,
   appDataDir?: string,
+  installed?: InstalledApp,
 ): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult>> {
   // `app_link_mint` is privileged (mints a scoped token — app-link-token.ts)
   // and must NEVER be reachable through this gateway at all, scoped or not:
@@ -1069,7 +1097,7 @@ async function dispatchAllowlistedAppTool(
         appDataDir,
         resolvedSecrets,
         deps.caller?.sessionId,
-        { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
+        { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
       )
       if (bundled.found) return textResult(bundled.output)
     }
@@ -1138,7 +1166,7 @@ export async function performAppToolCall(
   const linkScope: AppLinkScope | undefined = linkClaims
     ? { toolScope: installed.ui.toolScope ?? {}, claims: linkClaims }
     : undefined
-  return dispatchAllowlistedAppTool(installed.ui.tools ?? [], input, deps, installed.dir, linkScope, installed.dataDir)
+  return dispatchAllowlistedAppTool(installed.ui.tools ?? [], input, deps, installed.dir, linkScope, installed.dataDir, installed)
 }
 
 /**
@@ -1253,7 +1281,7 @@ async function dispatchExposedEntry(
       installed.dataDir,
       resolvedSecrets,
       deps.caller?.sessionId,
-      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
+      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
     )
     if (!bundled.found) return { result: errorResult(`app "${input.appId}" bundles no TOOL.md "${entry.id}" any more.`) }
     return { result: textResult(bundled.output) }
@@ -2154,10 +2182,29 @@ export async function performInstall(
   })
   if (!dataDirResult.ok) return { ok: false, error: `app_install: ${dataDirResult.error}` }
 
+  const previous = appRegistry.getApp(handle.id)
+  if (Object.keys(previous?.dataBindFingerprints ?? {}).length > 0 && previous?.dataDir !== dataDirResult.dataDir) {
+    return { ok: false, error: "app_install: BIND_INCOMPATIBLE: move the existing data directory explicitly." }
+  }
+  let fingerprints: Record<string, string>
+  try {
+    fingerprints = (await resolveAppBindings({
+      appId: handle.id,
+      dataDir: dataDirResult.dataDir,
+      declarations: handle.data?.binds,
+      policy: configuredAppBinds(handle.id),
+      previous: previous?.dataBindFingerprints,
+    })).fingerprints
+  } catch (error) {
+    return { ok: false, error: `app_install: ${error instanceof Error ? error.message : String(error)}` }
+  }
+
   const record = appRegistry.upsertApp({
     appId: handle.id,
     dir,
     dataDir: dataDirResult.dataDir,
+    ...(handle.data?.binds?.length ? { dataBinds: handle.data.binds } : {}),
+    ...(Object.keys(fingerprints).length ? { dataBindFingerprints: fingerprints } : {}),
     ...(dataConfig !== undefined ? { dataConfig } : {}),
     ...(handle.version ? { version: handle.version } : {}),
     ...(handle.name ? { name: handle.name } : {}),
@@ -2592,6 +2639,7 @@ export function buildAppServiceEnsurer(
     env?: Record<string, string>
     appDataDir?: string
     stateDir: string
+    bindings: AppBindContext
   }): Promise<SpawnServiceOwnerResult> => {
     // Upgrade path: reap a service child orphaned by the previous
     // (owner-session) model before spawning its replacement.
@@ -2620,6 +2668,10 @@ export function buildAppServiceEnsurer(
         startedAt: new Date().toISOString(),
       })
     }
+    const prepareBindingEnv = () => serviceBindingEnvironment(
+      input.bindings,
+      name => defaultAppSecretSource().read(input.appId, name),
+    )
     // `activation: on-demand`: the host takes the declared port and starts
     // the process on the first request (see app-service-on-demand.ts). Nothing
     // is spawned here.
@@ -2633,6 +2685,7 @@ export function buildAppServiceEnsurer(
         ...(input.workspaceSlug !== undefined ? { workspaceSlug: input.workspaceSlug } : {}),
         ...(input.env !== undefined ? { env: input.env } : {}),
         ...(input.appDataDir !== undefined ? { appDataDir: input.appDataDir } : {}),
+        ...(Object.keys(input.bindings).length ? { prepareBindingEnv } : {}),
         logFile: appServiceLogPath(input.stateDir, input.service.name),
         onProcessChange: info => {
           if (info !== undefined) lastSessionId = info.sessionId
@@ -2642,13 +2695,17 @@ export function buildAppServiceEnsurer(
       if (!hosted.ok) return { ok: false, error: hosted.error }
       return { ok: true, sessionId: hosted.handle.sessionId }
     }
+    const bindingEnv = await prepareBindingEnv()
     const result = startAppServiceProcess({
       registry: deps.registry,
       appId: input.appId,
       dir: input.dir,
       service: input.service,
       ...(input.workspaceSlug !== undefined ? { workspaceSlug: input.workspaceSlug } : {}),
-      ...(input.env !== undefined ? { env: input.env } : {}),
+      ...(input.env !== undefined || Object.keys(bindingEnv.env).length
+        ? { env: { ...input.env, ...bindingEnv.env } }
+        : {}),
+      ...(bindingEnv.containsCredentials ? { suppressOutput: true } : {}),
       ...(input.appDataDir !== undefined ? { appDataDir: input.appDataDir } : {}),
       logFile: appServiceLogPath(input.stateDir, input.service.name),
       onRespawn: (_attempt, info) => recordOwner(info),
@@ -2679,12 +2736,19 @@ export function buildAppServiceEnsurer(
       ...(deps.workspacesConfigPath !== undefined ? { configPath: deps.workspacesConfigPath } : {}),
     })
     const stateDir = app.stateDir ?? app.dataDir ?? dir
-    const spawnOwner: SpawnServiceOwner =
-      deps.spawnServiceOwner ?? (input => defaultSpawnServiceOwner({ ...input, stateDir }))
     // The app's RESOLVED data dir (AIP-53 data plan): every service process
     // the ensurer spawns gets it as AGENTPROTO_APP_DATA_DIR - the same path
     // the `app_data_*` plane resolves against, never a hard-coded `<dir>/data`.
     const dataDir = appDataDir(app)
+    const { bindings } = await resolveAppBindings({
+      appId: app.appId,
+      dataDir,
+      declarations: app.dataBinds,
+      policy: configuredAppBinds(app.appId),
+      previous: app.dataBindFingerprints,
+    })
+    const spawnOwner: SpawnServiceOwner =
+      deps.spawnServiceOwner ?? (input => defaultSpawnServiceOwner({ ...input, stateDir, bindings }))
     const spawn = (service: AppService, extra?: { env?: Record<string, string> }): Promise<SpawnServiceOwnerResult> =>
       spawnOwner({
         appId: app.appId,

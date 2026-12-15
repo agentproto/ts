@@ -25,6 +25,7 @@
  * here; credentials stay in credentials.json (mode 0600).
  */
 
+import type { AppBindPolicy } from "../apps/data-bindings.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import { promises as fs } from "node:fs"
 import { createHash } from "node:crypto"
@@ -1140,6 +1141,8 @@ export interface AppsConfig {
    *  itself. Hand-edit only, applied on restart; `config_set` never
    *  writes it. */
   dataDirs?: Record<string, string>
+  /** Operator-only storage mappings and bundled tool grants by installed app id. */
+  dataBinds?: Record<string, AppBindPolicy>
   /** AIP-53 backup hook. An operator-provided shell command the daemon runs
    *  on a cadence with the data roots in its environment; `frequency` and
    *  `maxAge` accept a duration (`"30m"`, `"6h"`, `"1d"`) or milliseconds.

@@ -26,6 +26,7 @@ export type {
   ExecuteFn,
   ExecuteArgs,
   DriverContext,
+  AppToolDataBindings,
   AuthConfig,
   AuthLoginConfig,
   AuthRefreshConfig,

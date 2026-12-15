@@ -18,6 +18,7 @@
 
 import type { AgentHandle } from "@agentproto/agent"
 import type { WorkflowHandle } from "@agentproto/workflow"
+import type { AppDataBind, AppDeclaredType } from "./data-bindings.js"
 import type { AppDataEnforcement } from "./data-definition.js"
 import type { WorkspaceHandle, WorkspaceDefinition } from "@agentproto/workspace"
 import type { BuildMastraAgentResult, BuildMastraAgentOptions } from "@agentproto/bridge"
@@ -568,6 +569,8 @@ export type AppSetupStep =
  * that dir, exposed through an `app_data_query` tool.
  */
 export interface AppDataDefinition {
+  readonly types?: readonly AppDeclaredType[]
+  readonly binds?: readonly AppDataBind[]
   /** Legacy data location inside the code dir, relative to the app dir
    *  (typically `data`). Names where a pre-amendment install put its data and
    *  is the source a relocation copies from; it never places data. */

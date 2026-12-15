@@ -776,6 +776,13 @@ const appsConfigSchema = z
     dataRoot: z.string().optional(),
     stateRoot: z.string().optional(),
     dataDirs: z.record(z.string(), z.string()).optional(),
+    dataBinds: z.record(z.string(), z.object({
+      bindings: z.record(z.string(), z.union([
+        z.object({ kind: z.enum(["files", "sqlite"]), path: z.string().min(1) }).strict(),
+        z.object({ kind: z.literal("postgres"), secret: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/) }).strict(),
+      ])),
+      tools: z.record(z.string(), z.array(z.string())).optional(),
+    }).strict()).optional(),
     backup: z
       .object({
         command: z.string().min(1),

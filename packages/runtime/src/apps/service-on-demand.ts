@@ -104,6 +104,8 @@ export interface StartOnDemandServiceDeps {
   /** The app's RESOLVED data dir, stamped as `AGENTPROTO_APP_DATA_DIR` on
    *  every start (see `StartAppServiceProcessDeps.appDataDir`). */
   appDataDir?: string
+  prepareBindingEnv?: () => Promise<{ env: Record<string, string>; containsCredentials: boolean }>
+
   logFile?: string
   /** Backoff of the start circuit breaker (see the module doc). */
   restart?: Partial<AppServiceRestartPolicy>
@@ -312,6 +314,7 @@ export async function startOnDemandService(deps: StartOnDemandServiceDeps): Prom
     let attempt: Attempt | undefined
     try {
       const port = await allocateLoopbackPort()
+      const bindingEnv = await deps.prepareBindingEnv?.()
       if (disposed) throw new ActivationError("host stopped")
       const started = startAppServiceProcess({
         registry: deps.registry,
@@ -320,7 +323,8 @@ export async function startOnDemandService(deps: StartOnDemandServiceDeps): Prom
         service,
         ...(deps.label !== undefined ? { label: deps.label } : {}),
         ...(deps.workspaceSlug !== undefined ? { workspaceSlug: deps.workspaceSlug } : {}),
-        env: { ...(deps.env ?? {}), PORT: String(port) },
+        env: { ...(deps.env ?? {}), ...bindingEnv?.env, PORT: String(port) },
+        ...(bindingEnv?.containsCredentials ? { suppressOutput: true } : {}),
         ...(deps.appDataDir !== undefined ? { appDataDir: deps.appDataDir } : {}),
         ...(deps.logFile !== undefined ? { logFile: deps.logFile } : {}),
         ...(deps.onError !== undefined ? { onError: deps.onError } : {}),

@@ -24,6 +24,7 @@
  * validates.
  */
 
+import { declaredDataError } from "./data-bindings.js"
 import matter from "gray-matter"
 
 /** Default DATA.md path, relative to the app dir. Kept in the code dir so
@@ -84,7 +85,7 @@ export function dataDefinitionError(raw: unknown): string | undefined {
   if (raw === undefined) return undefined
   if (!isRecord(raw)) return "'data' must be an object when present."
   for (const key of Object.keys(raw)) {
-    if (!["dir", "dictionary", "config", "seed", "enforce"].includes(key)) {
+    if (!["dir", "dictionary", "config", "seed", "enforce", "types", "binds"].includes(key)) {
       return `'data.${key}' is not a supported field.`
     }
   }
@@ -116,7 +117,7 @@ export function dataDefinitionError(raw: unknown): string | undefined {
       return "'data.config.file' must be a non-empty app-relative path without '..'."
     }
   }
-  return undefined
+  return declaredDataError(raw)
 }
 
 /** The DATA.md path a `data` block points at, relative to the app dir. */

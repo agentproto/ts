@@ -60,6 +60,7 @@
     "@agentproto/workflow": "workspace:*",
     "@agentproto/workflow-loader": "workspace:*",
     "@agentproto/workspace": "workspace:*",
+    "ajv": "^8.20.0",
     "gray-matter": "^4.0.3"
   },
   "peerDependencies": {

@@ -1,3 +1,4 @@
+import type { AppToolDataBindings } from "./types.js"
 import {
   ToolError,
   validateContext,
@@ -44,6 +45,8 @@ export async function runTool<TInput, TOutput, TContext extends ToolContext>(arg
    * lists the name in `sandbox.env.pass`; it is never a `${secrets.*}` source.
    */
   hostEnv?: Record<string, string>
+  /** Storage bindings granted to this dispatch by host policy. */
+  appDataBindings?: AppToolDataBindings
   /** Caller-set abort signal. Must be honoured. */
   signal?: AbortSignal
 }): Promise<TOutput> {
@@ -87,6 +90,7 @@ export async function runTool<TInput, TOutput, TContext extends ToolContext>(arg
   const driverCtx: DriverContext = {
     secrets: args.secrets ?? {},
     ...(args.hostEnv !== undefined ? { hostEnv: args.hostEnv } : {}),
+    ...(args.appDataBindings !== undefined ? { appDataBindings: args.appDataBindings } : {}),
     authState: "authed",
     providerId: provider.id,
     driverKind: provider.kind,

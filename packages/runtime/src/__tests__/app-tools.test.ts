@@ -203,6 +203,40 @@ describe("app_* verbs", () => {
     expect(record.unvalidatedAgentTools).toEqual([])
   })
 
+  it("app_install validates storage bindings before persisting and refuses an implicit replacement", async () => {
+    await buildFixtureApp(dir, { toolId: "known_tool" })
+    const manifest = join(dir, ".agentproto", "APP.md")
+    // gray-matter caches parsed results by content: never mutate its objects.
+    const parsed = matter(await readFile(manifest, "utf8"))
+    parsed.data = structuredClone(parsed.data)
+    parsed.data.data = { binds: [{ name: "files", kind: "files" }] }
+    await writeFile(manifest, matter.stringify(parsed.content, parsed.data))
+    await writeFile(join(dir, ".agentproto", "DATA.md"), "---\nentries: []\n---\n", "utf8")
+    const { client, appRegistry } = await setup()
+    const appId = "@test/fixture-app"
+    const callInstall = () => client.callTool({ name: "app_install", arguments: { dir } })
+    const dataDir = join(homedir(), ".agentproto", "app-data", encodeURIComponent(appId))
+    const configure = (path: string) => setAppDataPlan({
+      dataBinds: { [appId]: { bindings: { files: { kind: "files", path } } } },
+    })
+    try {
+      expect(JSON.stringify(await callInstall())).toContain("BIND_MISSING")
+      expect(appRegistry.getApp(appId)).toBeUndefined()
+      await mkdir(join(dataDir, "existing"), { recursive: true })
+      await mkdir(join(dataDir, "alternate"))
+      configure("existing")
+      expect(isError(await callInstall())).toBe(false)
+      const installed = appRegistry.getApp(appId)
+      expect(installed?.dataBinds).toEqual(parsed.data.data.binds)
+      configure("alternate")
+      expect(JSON.stringify(await callInstall())).toContain("BIND_INCOMPATIBLE")
+      expect(appRegistry.getApp(appId)).toEqual(installed)
+    } finally {
+      setAppDataPlan(undefined)
+      await rm(dataDir, { recursive: true, force: true })
+    }
+  })
+
   it("app_install: builds a missing ui bundle on demand when ui.build is declared", async () => {
     const uiPath = join(dir, ".agentproto", "ui", "index.html")
     const app = defineApp({
@@ -2705,7 +2739,7 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
 
     /** A bundled tool whose driver prints the data dir variable and the cwd
      *  it sees; `pass` is what the driver declares in sandbox.env.pass. */
-    async function buildDataDirApp(pass: string[]): Promise<void> {
+    async function buildDataDirApp(pass: string[], envName = NAME): Promise<void> {
       await writeBundledManifest(dir, "tools", "where", "TOOL.md", {
         schema: "agentproto/tool/v1",
         id: "where",
@@ -2730,7 +2764,7 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
               cli: {
                 argv: [
                   "-e",
-                  "console.log(JSON.stringify({dataDir: process.env.AGENTPROTO_APP_DATA_DIR ?? null}))",
+                  `console.log(JSON.stringify({dataDir: process.env[${JSON.stringify(envName)}] ?? null}))`,
                 ],
                 outputFormat: "json",
               },
@@ -2741,12 +2775,13 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
       })
     }
 
-    async function callWhere(dataDir: string | undefined): Promise<unknown> {
+    async function callWhere(dataDir: string | undefined, dataBinds?: NonNullable<ReturnType<AppRegistry["getApp"]>>["dataBinds"]): Promise<unknown> {
       const appRegistry = createAppRegistry()
       appRegistry.upsertApp({
         appId: "@test/where-app",
         dir,
         ...(dataDir !== undefined ? { dataDir } : {}),
+        ...(dataBinds !== undefined ? { dataBinds } : {}),
         agents: [],
         workflows: [],
         unvalidatedAgentTools: [],
@@ -2760,6 +2795,26 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
       expect(isError(res)).toBe(false)
       return parseToolJson(res)
     }
+
+    it("delivers only host-granted bind references to bundled drivers", async () => {
+      const variable = "AGENTPROTO_APP_DATA_BINDINGS"
+      await buildDataDirApp([variable], variable)
+      const binds = [{ name: "db", kind: "postgres", schema: false }] as const
+      const dataBinds = { "@test/where-app": {
+        bindings: { db: { kind: "postgres", secret: "LEDGER_DB" } },
+      } } as const
+      try {
+        setAppDataPlan({ dataBinds })
+        expect(await callWhere(dataRoot, binds)).toEqual({ dataDir: null })
+        setAppDataPlan({ dataBinds: {
+          "@test/where-app": { ...dataBinds["@test/where-app"], tools: { where: ["db"] } },
+        } })
+        const result = await callWhere(dataRoot, binds) as { dataDir: string }
+        expect(JSON.parse(result.dataDir)).toEqual({ db: { kind: "postgres", secret: "LEDGER_DB" } })
+      } finally {
+        setAppDataPlan(undefined)
+      }
+    })
 
     it("hands the registered dataDir to a driver that declares AGENTPROTO_APP_DATA_DIR", async () => {
       delete process.env[NAME]

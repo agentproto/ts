@@ -523,3 +523,38 @@ AGENT.md text through that channel as a real system prompt, with no warning. Eve
 other CLI adapter still gets the instructions as prepended first-prompt text plus a
 `session:harness-warning`, and so does a sandbox spawn (the box owns its own adapter
 configuration).
+
+### Published data types and storage bindings
+
+Use `data.types` to name and version published records and point to their
+bundled JSON Schema files. Use `data.binds` to declare the storage the app
+requires. A SQLite or Postgres bind declares whether app-owned migrations
+shape its schema. The app runs those migrations and opens its own clients.
+
+The host operator configures `apps.dataBinds.<appId>`. Each `bindings` entry
+maps a declared name to a kind and a path relative to the installed app's data
+directory, or to a Postgres credential name in the app's host secret store.
+Each optional `tools` entry names a bundled tool and lists the binds it may use.
+
+```json
+{
+  "bindings": {
+    "receipts": { "kind": "files", "path": "receipts" },
+    "journal": { "kind": "sqlite", "path": "journal.sqlite" },
+    "remote": { "kind": "postgres", "secret": "JOURNAL_DATABASE" }
+  },
+  "tools": {
+    "read-journal": ["journal"]
+  }
+}
+```
+
+Local bind targets must already exist. Install refuses incompatible or missing
+placements. To move the whole data directory, use the app data relocation
+workflow and keep the relative placements. Services receive
+`AGENTPROTO_APP_DATA_BINDINGS` as JSON keyed by bind name, with `kind` and
+`path` for local binds or `kind` and `dsn` for Postgres. The host skips child
+stdout and stderr capture when it delivers a DSN. Trusted tool handlers read
+the granted subset from `driverCtx.appDataBindings`. CLI drivers can opt into
+the same subset via `sandbox.env.pass`. Tool contexts carry the Postgres secret
+name, while credential resolution happens in the service startup path.
