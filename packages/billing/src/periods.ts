@@ -11,6 +11,7 @@ import type { BillingHandle } from "./define-billing-manifest.js"
 import type { Offer } from "./types.js"
 import { addDuration, addMonthsUtc } from "./model.js"
 import type { BillingDeps, CauseEvent, PeriodRecord } from "./ports.js"
+import { planCompensation } from "./overdraft.js"
 
 export interface IncludeDrop {
   index: number
@@ -115,9 +116,13 @@ export async function runDueIncludes(deps: BillingDeps, now = deps.clock.nowMs()
     // `given` land together, so a crash cannot give the same drop twice.
     const fresh = await deps.storage.withAccount(p.accountId, async () => {
       const events = drops.flatMap(d => dropEvents(deps.manifest, offer, p, d))
-      const known = new Set((await deps.storage.loadEvents(p.accountId)).map(e => e.id))
+      const journal = (await deps.storage.loadEvents(p.accountId)) as CauseEvent[]
+      const known = new Set(journal.map(e => e.id))
       const fresh = events.filter(e => !known.has(e.id))
-      if (fresh.length > 0) await deps.storage.commit(p.accountId, fresh)
+      if (fresh.length > 0) {
+        const toWrite = [...fresh, ...planCompensation(journal, fresh, p.id, p.accountId, now)]
+        await deps.storage.commit(p.accountId, toWrite)
+      }
       await deps.state.putPeriod({ ...p, given: [...p.given, ...drops.map(d => d.index)] })
       return fresh.length
     })

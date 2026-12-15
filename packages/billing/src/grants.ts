@@ -11,6 +11,7 @@ import { addDuration } from "./model.js"
 import { serial } from "./payment.js"
 import type { BillingDeps, CauseEvent } from "./ports.js"
 import type { Grant } from "./types.js"
+import { planCompensation } from "./overdraft.js"
 
 /** Calendar fields of an instant in an IANA zone (UTC by default). */
 function zoned(at: number, tz = "UTC"): { y: number; m: number; d: number; dow: number } {
@@ -124,7 +125,9 @@ export async function applyGrant(deps: BillingDeps, grantId: string, ctx: GrantC
       const spec = grant.expires
       const expiresAt = spec && "after" in spec ? addDuration(ctx.at, spec.after) : part?.defaultTtlMs !== undefined ? ctx.at + part.defaultTtlMs : undefined
       out.push({ id: `${key}:mint`, accountId: ctx.accountId, kind: "mint", asset: part?.asset ?? deps.manifest.primaryAsset, partitionId: grant.partition, restriction: part?.restriction ?? [], amount, lotId: `${key}:mint`, ...(expiresAt !== undefined ? { expiresAt } : {}), occurredAt: ctx.at, cause: key, origin: "grant" })
-      await deps.storage.commit(ctx.accountId, out)
+      // O3: credits a grant lands (incl. top-up, after its wipe) extinguish a standing debt in the same commit.
+      const toWrite = [...out, ...planCompensation(events, out, key, ctx.accountId, ctx.at)]
+      await deps.storage.commit(ctx.accountId, toWrite)
       return { status: "applied" as const, minted: amount, key }
     }),
   )
