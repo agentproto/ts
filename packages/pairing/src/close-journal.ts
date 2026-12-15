@@ -120,10 +120,11 @@ const LIFECYCLE_EVENTS = ["pagehide", "pageshow", "freeze", "resume", "online", 
  * persist a hint right away (a page may die before its WebSocket reports).
  */
 export function observeLifecycle(now: () => number, onEvent?: (context: string) => void): LifecycleObserver {
-  const g = globalThis as unknown as Partial<EventTargetLike> & {
+  type PageGlobal = Partial<EventTargetLike> & {
     document?: Partial<EventTargetLike> & { visibilityState?: string }
     performance?: { getEntriesByType?: (t: string) => Array<{ type?: string }> }
   }
+  const g: PageGlobal = globalThis
   const worker = typeof g.document === "undefined"
   const startedAt = now()
   const events: string[] = []
