@@ -243,6 +243,9 @@ export interface StepSources {
   latestCliVersion(): Promise<string | null>
   /** Login-shell PATH probe used by the daemon PATH self-heal; `null` on failure. */
   loginShellPath(): Promise<string | null>
+  /** Which credential backend this host resolves to (read-only; never a
+   *  secret) — the doctor's "where do secrets live" line. */
+  secretBackend(): Promise<{ id: string; label: string; osEncrypted: boolean }>
   /** Resolve an adapter's AIP-45 handle (`resolveAdapter`); throws when the
    *  package isn't resolvable. */
   resolveAdapterHandle(slug: string): Promise<Pick<AgentCliHandle, "version_check" | "bin" | "bin_args">>
