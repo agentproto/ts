@@ -208,8 +208,6 @@ export function mastracodeLane(env = {}, models = laneModels("mastracode", env))
   }
   return {
     adapter: "mastracode",
-    // OpenRouter reserves max output x output price per request (mastracode
-    // sends no max_tokens), so a cheap model keeps the reserve far below the balance.
     model: models.model,
     altModel: models.altModel,
     auth: { mode: "api-key", apiKey: env.OPENROUTER_API_KEY },
