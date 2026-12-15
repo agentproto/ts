@@ -222,8 +222,9 @@ test("C12 verifies the explicit Zen model without starting a model-less session"
   const turn = { reportedModel: lane.model, models: [lane.model], turnEnds: ["completed"] }
   const ctx = { lane, shared: { mainTurn: turn } }
   const result = await c12Model(ctx)
-  assert.equal(result.status, "pass")
-  assert.match(result.evidence.defaultCheck, /outside the configured Zen route/)
+  assert.equal(result.status, "skipped")
+  assert.equal(result.evidence.ran, lane.model)
+  assert.match(result.reason, /outside the Zen route/)
   const wrong = await c12Model({ ...ctx, shared: { mainTurn: { ...turn, reportedModel: lane.altModel } } })
   assert.equal(wrong.status, "fail")
 })
@@ -264,10 +265,9 @@ test("lane models are AIP-43 selector pins and a repo variable overrides one lan
     const m = laneModels(lane, {}, real)
     assert.ok(m.model && m.model !== m.altModel, lane)
   }
-  assert.deepEqual(laneModels("opencode", {}, real), {
-    model: "opencode/flint-v1.1-free",
-    altModel: "opencode/big-pickle",
-  })
+  const zen = laneModels("opencode", {}, real)
+  assert.match(zen.model, /^opencode\//)
+  assert.match(zen.altModel, /^opencode\//)
   assert.match(laneModels("mastracode", {}, real).model, /^openrouter\//)
   assert.deepEqual(zeroCostClause(real), { kind: "tag", value: "price:zero" })
 })

@@ -7,8 +7,8 @@
       "family": "model",
       "label": "Conformance lane: opencode",
       "ids": [
-        "opencode/flint-v1.1-free",
-        "opencode/big-pickle"
+        "opencode/big-pickle",
+        "opencode/flint-v1.1-free"
       ],
       "order": "listed",
       "rotation": "priority"
