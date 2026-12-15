@@ -4,6 +4,10 @@ import { createHash } from "node:crypto"
 import { realpath, stat, statfs } from "node:fs/promises"
 import { isAbsolute, relative, resolve, sep } from "node:path"
 import type { AppDataBind } from "@agentproto/app"
+import { configuredAppBinds } from "./data-plan.js"
+import { appDataDir } from "./data.js"
+import type { InstalledApp } from "./registry.js"
+import { defaultAppSecretSource, resolveAppToolSecrets, type AppSecretSource } from "./secret-resolution.js"
 
 export type AppBindPlacement =
   | { readonly kind: "files" | "sqlite"; readonly path: string }
@@ -42,7 +46,7 @@ export async function resolveAppBindings(input: {
   previous?: Readonly<Record<string, string>>
 }): Promise<{ bindings: AppBindContext; fingerprints: Record<string, string> }> {
   const bindings: Record<string, AppBindPlacement> = Object.create(null)
-  const fingerprints = { ...input.previous }
+  const fingerprints: Record<string, string> = {}
   for (const binding of input.declarations ?? []) {
     const label = `app '${input.appId}' bind '${binding.name}'`
     const configured = input.policy?.bindings
@@ -80,8 +84,9 @@ export async function resolveAppBindings(input: {
       }
     }
     const fingerprint = createHash("sha256").update(placement.kind).update("\0").update(identity).digest("hex")
-    if (Object.hasOwn(fingerprints, binding.name) && fingerprints[binding.name] !== fingerprint) {
-      throw new Error(`BIND_INCOMPATIBLE: ${label} requires explicit reassociation before its mapping can change.`)
+    const known = input.previous && Object.hasOwn(input.previous, binding.name) ? input.previous[binding.name] : undefined
+    if (known !== undefined && known !== fingerprint) {
+      throw new Error(`BIND_INCOMPATIBLE: ${label} changed its host mapping; uninstall and install the app again to accept it.`)
     }
     fingerprints[binding.name] = fingerprint
   }
@@ -90,9 +95,72 @@ export async function resolveAppBindings(input: {
 
 export const APP_DATA_BINDINGS_ENV = "AGENTPROTO_APP_DATA_BINDINGS"
 
+/** Bindings the host grants to one bundled tool of an installed app (none unless granted). */
+export async function resolveToolBindings(installed: InstalledApp, toolId: string): Promise<AppBindContext | undefined> {
+  const policy = configuredAppBinds(installed.appId)
+  const grants = policy?.tools && Object.hasOwn(policy.tools, toolId) ? policy.tools[toolId] : undefined
+  const declarations = installed.dataBinds?.filter(bind => grants?.includes(bind.name))
+  if (!declarations?.length) return undefined
+  return (await resolveAppBindings({
+    appId: installed.appId,
+    dataDir: appDataDir(installed),
+    declarations,
+    policy,
+    previous: installed.dataBindFingerprints,
+  })).bindings
+}
+
+/** Every binding of an installed app, for its services. */
+export async function resolveServiceBindings(app: InstalledApp): Promise<AppBindContext> {
+  return (await resolveAppBindings({
+    appId: app.appId,
+    dataDir: appDataDir(app),
+    declarations: app.dataBinds,
+    policy: configuredAppBinds(app.appId),
+    previous: app.dataBindFingerprints,
+  })).bindings
+}
+
+/** Install-time check: the fingerprints to persist, or the refusal. */
+export async function checkInstallBindings(
+  previous: InstalledApp | undefined,
+  appId: string,
+  dataDir: string,
+  declarations: readonly AppDataBind[] | undefined,
+): Promise<{ record: Pick<InstalledApp, "dataBinds" | "dataBindFingerprints"> } | { error: string }> {
+  try {
+    if (Object.keys(previous?.dataBindFingerprints ?? {}).length > 0 && previous?.dataDir !== dataDir) {
+      throw new Error("BIND_INCOMPATIBLE: move the existing data directory explicitly.")
+    }
+    const { fingerprints } = await resolveAppBindings({
+      appId,
+      dataDir,
+      declarations,
+      policy: configuredAppBinds(appId),
+      previous: previous?.dataBindFingerprints,
+    })
+    return { record: {
+      ...(declarations?.length ? { dataBinds: declarations } : {}),
+      ...(Object.keys(fingerprints).length ? { dataBindFingerprints: fingerprints } : {}),
+    } }
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+/** The tool call args, with the granted bindings added to the driver context. */
+export function withToolBindings<A extends { driverCtx: { hostEnv?: Record<string, string> } }>(args: A, bindings: AppBindContext | undefined): A {
+  if (bindings === undefined) return args
+  const hostEnv = { ...args.driverCtx.hostEnv, [APP_DATA_BINDINGS_ENV]: JSON.stringify(bindings) }
+  return { ...args, driverCtx: { ...args.driverCtx, appDataBindings: bindings, hostEnv } }
+}
+
+/** Resolves bindings for a service process; Postgres DSNs come from the audited app secret store. */
 export async function serviceBindingEnvironment(
   bindings: AppBindContext,
-  readSecret: (name: string) => Promise<string | undefined>,
+  appId: string,
+  serviceName: string,
+  source: AppSecretSource = defaultAppSecretSource(),
 ): Promise<{ env: Record<string, string>; containsCredentials: boolean }> {
   const resolved: Record<string, AppBindPlacement | { kind: "postgres"; dsn: string }> = Object.create(null)
   let containsCredentials = false
@@ -101,7 +169,13 @@ export async function serviceBindingEnvironment(
       resolved[name] = bind
       continue
     }
-    const dsn = await readSecret(bind.secret).catch(() => undefined)
+    const dsn = (await resolveAppToolSecrets({
+      source,
+      appId,
+      toolId: `service:${serviceName}`,
+      declared: [bind.secret],
+      requested: [bind.secret],
+    }).catch(() => undefined))?.[bind.secret]
     if (!dsn) throw new Error(`BIND_MISSING: bind '${name}' has no stored credential.`)
     if (!/^postgres(?:ql)?:\/\//.test(dsn)) {
       throw new Error(`BIND_INCOMPATIBLE: bind '${name}' requires a Postgres DSN.`)

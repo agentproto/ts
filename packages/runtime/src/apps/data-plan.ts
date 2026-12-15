@@ -66,7 +66,7 @@ export interface AppDataPlanApps {
   dataRoot?: unknown
   stateRoot?: unknown
   dataDirs?: unknown
-  dataBinds?: Readonly<Record<string, AppBindPolicy>>
+  dataBinds?: unknown
 }
 
 let configuredDataBinds: Readonly<Record<string, AppBindPolicy>> | undefined
@@ -78,7 +78,7 @@ let configuredDataDirs: Record<string, string> | undefined
  *  daemon boot (index.ts) and by the offline CLI install path; `undefined`
  *  restores the env-var/default resolution. Non-string values are ignored. */
 export function setAppDataPlan(apps: AppDataPlanApps | undefined): void {
-  configuredDataBinds = apps?.dataBinds
+  configuredDataBinds = apps?.dataBinds as typeof configuredDataBinds // shape checked by the config schema
   configuredDataRoot =
     typeof apps?.dataRoot === "string" && apps.dataRoot.trim() !== ""
       ? expandAppDataPlanPath(apps.dataRoot)

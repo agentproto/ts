@@ -21,7 +21,7 @@
 
 import { resolveInstalledAppId } from "@agentproto/apps"
 import { agentprotoHome, expandHomePath } from "../agentproto-home.js"
-import { defaultAppSecretSource, driverRequestedSecrets, executeWithSecrets, mergeDeclaredSecrets, type AppSecretSource } from "./secret-resolution.js"
+import { driverRequestedSecrets, executeWithSecrets, mergeDeclaredSecrets, type AppSecretSource } from "./secret-resolution.js"
 import { getDeviceAccessStore } from "../devices/access.js"
 import { registerAppLinkMintTool } from "../tunnels/app-link-mint-tool.js"
 import type { AppShareDefaults } from "../tunnels/app-links.js"
@@ -113,9 +113,9 @@ import {
   swapInStaged,
   type StagedApp,
 } from "./remote-install.js"
-import { configuredAppBinds } from "./data-plan.js"
-import { APP_DATA_BINDINGS_ENV, resolveAppBindings, serviceBindingEnvironment, type AppBindContext } from "./data-bindings.js"
+import { APP_DATA_BINDINGS_ENV, checkInstallBindings, resolveServiceBindings, resolveToolBindings, serviceBindingEnvironment, withToolBindings, type AppBindContext } from "./data-bindings.js"
 import { appDataDir } from "./data.js"
+import { findAppRootFromFile, isInside } from "./path-helpers.js"
 import { appDataPlaneDir, assertAppDataAvailable, auditAppDataAvailability } from "./data.js"
 import { AppDataAvailabilityError } from "./data-markers.js"
 import { reconcileAppRunStatus } from "./run-liveness.js"
@@ -448,26 +448,6 @@ export async function resolveAgentRefsForWorkflow(
 }
 
 /**
- * Walk up from `startDir` looking for an app root — a directory whose own
- * `.agentproto/APP.md` exists — stopping at the filesystem root. Mirrors how
- * `git`/`tsconfig` resolve upward from a file to its owning project: an
- * AIP-53 app's `workflows[].path` (APP.md frontmatter) is an arbitrary
- * relative path under the app dir, so there's no fixed depth to strip off a
- * WORKFLOW.md's own path — the marker file is the only reliable anchor.
- * Returns undefined when no ancestor carries one (a bare WORKFLOW.md with no
- * owning app bundle at all).
- */
-function findAppRootFromFile(startDir: string): string | undefined {
-  let dir = startDir
-  for (;;) {
-    if (existsSync(join(dir, ".agentproto", "APP.md"))) return dir
-    const parent = dirname(dir)
-    if (parent === dir) return undefined
-    dir = parent
-  }
-}
-
-/**
  * Load the AIP-14/AIP-30 tool/driver bundles (BRIEF-D) that a `kind:"tool"`
  * step's driver scripts resolve against.
  *
@@ -524,13 +504,8 @@ export async function resolveAppToolsForWorkflow(
           timeoutMs: approvalDeps.approvalTimeoutMs,
         })
         if (args.signal.aborted) throw new Error("workflow cancelled; tool was not executed")
-        const bindings = installed && await resolveToolBindings(installed, tool.id)
-        const driverCtx = bindings === undefined ? args.driverCtx : {
-          ...args.driverCtx,
-          appDataBindings: bindings,
-          hostEnv: { ...args.driverCtx.hostEnv, [APP_DATA_BINDINGS_ENV]: JSON.stringify(bindings) },
-        }
-        return executeWithSecrets(execute, { ...args, driverCtx }, { source: approvalDeps.appSecrets, appId, appDir: dir, toolId: tool.id, requested: driver.auth?.state?.env ?? [] })
+        const granted = installed && await resolveToolBindings(installed, tool.id)
+        return executeWithSecrets(execute, withToolBindings(args, granted), { source: approvalDeps.appSecrets, appId, appDir: dir, toolId: tool.id, requested: driver.auth?.state?.env ?? [] })
       }]
     })),
   }))
@@ -911,21 +886,6 @@ export const LINK_OWNERSHIP_CHECKED_TOOL_IDS: readonly string[] = Object.freeze(
 
 function parseLinkClaimRef(claimRef: string): string | undefined {
   return claimRef.startsWith("$link.") ? claimRef.slice("$link.".length) : undefined
-}
-
-async function resolveToolBindings(installed: InstalledApp, toolId: string): Promise<AppBindContext | undefined> {
-  const policy = configuredAppBinds(installed.appId)
-  const grants = policy?.tools && Object.hasOwn(policy.tools, toolId) ? policy.tools[toolId] : undefined
-  const declarations = installed.dataBinds?.filter(bind => grants?.includes(bind.name))
-  if (!declarations?.length) return undefined
-  const { bindings } = await resolveAppBindings({
-    appId: installed.appId,
-    dataDir: appDataDir(installed),
-    declarations,
-    policy,
-    previous: installed.dataBindFingerprints,
-  })
-  return bindings
 }
 
 /**
@@ -2182,29 +2142,14 @@ export async function performInstall(
   })
   if (!dataDirResult.ok) return { ok: false, error: `app_install: ${dataDirResult.error}` }
 
-  const previous = appRegistry.getApp(handle.id)
-  if (Object.keys(previous?.dataBindFingerprints ?? {}).length > 0 && previous?.dataDir !== dataDirResult.dataDir) {
-    return { ok: false, error: "app_install: BIND_INCOMPATIBLE: move the existing data directory explicitly." }
-  }
-  let fingerprints: Record<string, string>
-  try {
-    fingerprints = (await resolveAppBindings({
-      appId: handle.id,
-      dataDir: dataDirResult.dataDir,
-      declarations: handle.data?.binds,
-      policy: configuredAppBinds(handle.id),
-      previous: previous?.dataBindFingerprints,
-    })).fingerprints
-  } catch (error) {
-    return { ok: false, error: `app_install: ${error instanceof Error ? error.message : String(error)}` }
-  }
+  const bound = await checkInstallBindings(appRegistry.getApp(handle.id), handle.id, dataDirResult.dataDir, handle.data?.binds)
+  if ("error" in bound) return { ok: false, error: `app_install: ${bound.error}` }
 
   const record = appRegistry.upsertApp({
     appId: handle.id,
     dir,
     dataDir: dataDirResult.dataDir,
-    ...(handle.data?.binds?.length ? { dataBinds: handle.data.binds } : {}),
-    ...(Object.keys(fingerprints).length ? { dataBindFingerprints: fingerprints } : {}),
+    ...bound.record,
     ...(dataConfig !== undefined ? { dataConfig } : {}),
     ...(handle.version ? { version: handle.version } : {}),
     ...(handle.name ? { name: handle.name } : {}),
@@ -2437,12 +2382,6 @@ export async function repairIncompleteApps(
   return repaired
 }
 
-/** `path` is strictly below `root`. */
-function isInside(path: string, root: string): boolean {
-  const rel = relative(root, path)
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)
-}
-
 /**
  * Self-heal ANY `dir-missing` record (local installs included, not only one
  * a removed linked worktree left) whose app reappears under a known main
@@ -2668,10 +2607,7 @@ export function buildAppServiceEnsurer(
         startedAt: new Date().toISOString(),
       })
     }
-    const prepareBindingEnv = () => serviceBindingEnvironment(
-      input.bindings,
-      name => defaultAppSecretSource().read(input.appId, name),
-    )
+    const prepareBindingEnv = () => serviceBindingEnvironment(input.bindings, input.appId, input.service.name)
     // `activation: on-demand`: the host takes the declared port and starts
     // the process on the first request (see app-service-on-demand.ts). Nothing
     // is spawned here.
@@ -2740,13 +2676,7 @@ export function buildAppServiceEnsurer(
     // the ensurer spawns gets it as AGENTPROTO_APP_DATA_DIR - the same path
     // the `app_data_*` plane resolves against, never a hard-coded `<dir>/data`.
     const dataDir = appDataDir(app)
-    const { bindings } = await resolveAppBindings({
-      appId: app.appId,
-      dataDir,
-      declarations: app.dataBinds,
-      policy: configuredAppBinds(app.appId),
-      previous: app.dataBindFingerprints,
-    })
+    const bindings = await resolveServiceBindings(app)
     const spawnOwner: SpawnServiceOwner =
       deps.spawnServiceOwner ?? (input => defaultSpawnServiceOwner({ ...input, stateDir, bindings }))
     const spawn = (service: AppService, extra?: { env?: Record<string, string> }): Promise<SpawnServiceOwnerResult> =>

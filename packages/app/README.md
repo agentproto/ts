@@ -549,8 +549,13 @@ Each optional `tools` entry names a bundled tool and lists the binds it may use.
 }
 ```
 
+Bundled schemas may use JSON Schema draft-07 (the default), 2019-09 or
+2020-12; any other `$schema` is refused at pack and install. A bind's `scope`
+is advisory metadata for operators: the host does not enforce it.
+
 Local bind targets must already exist. Install refuses incompatible or missing
-placements. To move the whole data directory, use the app data relocation
+placements, and a changed mapping of an installed app until it is uninstalled
+and installed again. To move the whole data directory, use the app data relocation
 workflow and keep the relative placements. Services receive
 `AGENTPROTO_APP_DATA_BINDINGS` as JSON keyed by bind name, with `kind` and
 `path` for local binds or `kind` and `dsn` for Postgres. The host skips child

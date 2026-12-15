@@ -44,11 +44,12 @@ describe("app storage bindings", () => {
     await mkdir(join(scratch, "other"))
     await symlink("other", join(scratch, "alias"))
     const first = await resolveAppBindings({ ...input, policy })
+    expect((await resolveAppBindings({ ...input, declarations: [], policy, previous: first.fingerprints })).fingerprints).toEqual({})
     await expect(resolveAppBindings({
       ...input,
       policy: { bindings: { docs: { kind: "files", path: "alias" } } },
       previous: first.fingerprints,
-    })).rejects.toThrow("requires explicit reassociation")
+    })).rejects.toThrow("uninstall and install the app again")
   })
 
   it("reads Postgres credentials only for the service environment", async () => {
@@ -61,11 +62,14 @@ describe("app storage bindings", () => {
     const { bindings, fingerprints } = await resolveAppBindings(input)
     const dsn = "postgres://demo:example@localhost/ledger"
     const read = vi.fn(async () => dsn)
+    const audit = vi.fn()
+    const source = { read, audit, envFallback: () => false }
     expect(bindings.db).toEqual({ kind: "postgres", secret: "LEDGER_DB" })
     expect(JSON.stringify(fingerprints)).not.toContain("LEDGER_DB")
     expect(read).not.toHaveBeenCalled()
-    const result = await serviceBindingEnvironment(bindings, read)
-    expect(read).toHaveBeenCalledExactlyOnceWith("LEDGER_DB")
+    const result = await serviceBindingEnvironment(bindings, "ledger", "api", source)
+    expect(read).toHaveBeenCalledExactlyOnceWith("ledger", "LEDGER_DB")
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ app: "ledger", slug: "LEDGER_DB", tool: "service:api" }))
     expect(result).toEqual({
       env: { [APP_DATA_BINDINGS_ENV]: JSON.stringify({ db: { kind: "postgres", dsn } }) },
       containsCredentials: true,

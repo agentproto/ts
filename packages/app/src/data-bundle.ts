@@ -7,6 +7,8 @@ import type { AppDataDefinition } from "./types.js"
 
 const bundleOrigin = "https://app-bundle.invalid"
 const validatorByDialect = new Map([
+  ["http://json-schema.org/draft-07/schema#", Ajv],
+  ["http://json-schema.org/draft-07/schema", Ajv],
   ["https://json-schema.org/draft/2019-09/schema", Ajv2019],
   ["https://json-schema.org/draft/2020-12/schema", Ajv2020],
 ])
@@ -61,7 +63,9 @@ export async function validateDataBundle(
     try {
       const schema = await loadSchema(url.href)
       const options = { loadSchema, strict: false }
-      const Validator = validatorByDialect.get(String(schema.$schema)) ?? Ajv
+      const dialect = schema.$schema === undefined ? undefined : String(schema.$schema)
+      const Validator = dialect === undefined ? Ajv : validatorByDialect.get(dialect)
+      if (Validator === undefined) throw new Error(`unsupported $schema dialect '${dialect}'`)
       const validator = new Validator(options)
       validator.addSchema(schema, url.href)
       await validator.compileAsync({ $ref: url.href })

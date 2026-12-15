@@ -56,6 +56,13 @@ describe("declared app data", () => {
     await expect(loadAppHandle(dest)).rejects.toThrow(/migrations/)
   })
 
+  it("refuses an unknown $schema dialect instead of validating it as draft-07", async () => {
+    await writeFile(join(root, "entry.json"), '{"$schema":"https://example.test/unknown","type":"object"}')
+    await expect(validateDataBundle(root, { types })).rejects.toThrow(/unsupported \$schema/)
+    await writeFile(join(root, "entry.json"), '{"$schema":"http://json-schema.org/draft-07/schema#","type":"object"}')
+    await expect(validateDataBundle(root, { types })).resolves.toBeUndefined()
+  })
+
   it("compiles bundle references and rejects absent, invalid and excluded schemas", async () => {
     await expect(validateDataBundle(root, { types })).rejects.toThrow(/Invalid schema/)
     await writeFile(join(root, "entry.json"), '{"$ref":"fields.json"}')

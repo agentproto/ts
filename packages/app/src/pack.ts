@@ -77,6 +77,7 @@ export type AgentAppPackErrorCode =
   | "missing-ui"
   | "forbidden-content"
   | "invalid-deny-rules"
+  | "invalid-data"
 
 export class AgentAppPackError extends Error {
   readonly code: AgentAppPackErrorCode
@@ -611,8 +612,11 @@ export async function packApp(input: {
   if (front.data !== null && typeof front.data === "object" &&
     ("types" in front.data || "binds" in front.data)) {
     const error = dataDefinitionError(front.data)
-    if (error !== undefined) throw new Error(error)
+    if (error !== undefined) throw new AgentAppPackError("invalid-data", error)
     await validateDataBundle(appDirAbs, front.data as AppDataDefinition, new Set(selected.map(file => toPosix(file.path))))
+      .catch((cause: unknown) => {
+        throw new AgentAppPackError("invalid-data", cause instanceof Error ? cause.message : String(cause))
+      })
   }
 
   if (release && uiRel !== undefined && !selected.some((f) => toPosix(f.path) === uiRel)) {
