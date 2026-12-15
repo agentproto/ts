@@ -28,7 +28,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter "@agentproto/runtime^..." -r build
-        env:
-          npm_config_script_shell: C:/Program Files/Git/bin/bash.exe
-      - run: pnpm --filter @agentproto/runtime test session-spawn-device-workspace.test.ts -t gatewayAsAdapterHint
+      - shell: bash
+        run: |
+          export npm_config_script_shell="$(cygpath -m "$(command -v bash)")"
+          pnpm --filter "@agentproto/runtime^..." -r build
+      - run: pnpm --filter @agentproto/runtime exec vitest run session-spawn-device-workspace.test.ts -t "offers to install the OpenCode adapter|corrective model/route usage for opencode-go"

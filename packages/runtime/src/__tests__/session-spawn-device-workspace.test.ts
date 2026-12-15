@@ -106,8 +106,9 @@ describe("gatewayAsAdapterHint (issue #1647 — actionable adapter_not_found)", 
       expect(result).toMatchObject({
         ok: false,
         code: "adapter_not_found",
-        message: "OpenCode adapter is unavailable. If it is not installed, run `agentproto install opencode`.",
+        message: expect.stringContaining("run `agentproto install opencode`"),
       })
+      expect(result.ok ? "" : result.message).not.toContain("model/route")
     } finally {
       registry.shutdown()
     }

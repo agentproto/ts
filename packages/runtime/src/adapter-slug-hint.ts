@@ -33,8 +33,8 @@ export async function authProfileAsAdapterHint(
  * know — the same set `agent_start.route.gateway` and a model ref's leading
  * segment (`opencode-go/glm-5.3`, `openai/gpt-4o@openrouter`) address. A cheap
  * STATIC list on purpose (issue #1647's `adapter_not_found` report): no catalog
- * lookup on the error path — every id here is compile-time constant in
- * `ANTHROPIC_GATEWAY_PRESETS`, so the array just has to name them.
+ * lookup on the error path. These ids come from `ANTHROPIC_GATEWAY_PRESETS`.
+ * The shared `opencode` id gets adapter-install guidance when used as a harness.
  */
 const KNOWN_GATEWAY_IDS: ReadonlySet<string> = new Set([
   "moonshot",
