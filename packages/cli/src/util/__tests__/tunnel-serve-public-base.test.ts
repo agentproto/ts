@@ -82,10 +82,14 @@ describe("buildDaemonTunnelServerOptions: public base on the pairing path", () =
 
   /** Forward one GET through the tunnel and return the headers the gateway saw. */
   async function gatewaySees(
+<<<<<<< HEAD
     input: Pick<
       BuildTunnelServerOptionsInput,
       "publicBase" | "pairingScope" | "pairingFingerprint"
     >,
+=======
+    input: Pick<BuildTunnelServerOptionsInput, "publicBase" | "pairingScope" | "pairingFingerprint">,
+>>>>>>> 1c2c7b2d3 (Type the tunnel gateway helper from its tunnel options)
     frameHeaders: Record<string, string> = {},
   ): Promise<IncomingHttpHeaders> {
     const { sink, sent, push } = memorySink()
