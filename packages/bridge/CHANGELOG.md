@@ -1,5 +1,13 @@
 # @agentproto/mastra
 
+## 0.3.10
+
+### Patch Changes
+
+- Updated dependencies [7e75691]
+  - @agentproto/agent@0.7.1
+  - @agentproto/corpus@1.0.9
+
 ## 0.3.9
 
 ### Patch Changes

@@ -1,5 +1,18 @@
 # @agentproto/adapter-claude-code-cloud
 
+## 0.3.21
+
+### Patch Changes
+
+- dceffd6: Migrate the adapter ACP servers to the SDK 2 app API while retaining ACP v1 on the wire.
+- Updated dependencies [44f0b6c]
+- Updated dependencies [dceffd6]
+- Updated dependencies [9eca1a9]
+- Updated dependencies [0a6d9f8]
+- Updated dependencies [3de5698]
+  - @agentproto/harness@4.5.4
+  - @agentproto/adapter-claude-sdk@0.7.51
+
 ## 0.3.20
 
 ### Patch Changes

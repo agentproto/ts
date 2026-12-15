@@ -1,5 +1,15 @@
 # @agentproto/catalog-sync
 
+## 0.11.2
+
+### Patch Changes
+
+- 1f81d2d: Sync generated catalog data from the pinned provider sources.
+- 1de6db6: Pass Anthropic and Mistral credentials to the catalog snapshot refresh, show the failing catalog tests in the sync PR (the excerpt was empty on coloured output), ignore timestamp-only churn in generated files, and stop a test from pinning a Requesty route the vendor retired.
+- Updated dependencies [1f81d2d]
+- Updated dependencies [1de6db6]
+  - @agentproto/model-catalog@0.19.1
+
 ## 0.11.1
 
 ### Patch Changes

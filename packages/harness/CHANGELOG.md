@@ -1,5 +1,22 @@
 # @agentproto/harness
 
+## 4.5.4
+
+### Patch Changes
+
+- 44f0b6c: Grant a confined adapter spawn's isolated config dir as a writable sandbox path so an `app_run` harness can read and write its own adapter config under the app boundary.
+- 0a6d9f8: Use `@opencode/cli@2.5.1` for OpenCode ACP and OpenCode 2 for native terminal launches. Read usage and transcripts from the OpenCode 2 session tables and retain support for OpenCode 1 transcript databases.
+
+  Set `AGENTPROTO_OPENCODE_BIN` on the daemon host to use an existing OpenCode 2 executable for ACP.
+
+- 3de5698: Hide console windows for background ACP and print-mode agent processes on Windows.
+- Updated dependencies [5afa66e]
+- Updated dependencies [7e75691]
+  - @agentproto/acp@0.17.3
+  - @agentproto/doctype@0.3.0
+  - @agentproto/manifest@0.4.1
+  - @agentproto/memory@0.1.5
+
 ## 4.5.3
 
 ### Patch Changes

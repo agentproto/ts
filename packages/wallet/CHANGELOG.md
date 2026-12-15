@@ -1,5 +1,13 @@
 # @agentproto/wallet
 
+## 0.5.1
+
+### Patch Changes
+
+- 9a2ffc6: Enforce `ConvertEdge.cap` in `planConvert` and require caller-provided window usage when a cap is declared.
+- Updated dependencies [7e75691]
+  - @agentproto/doctype@0.3.0
+
 ## 0.5.0
 
 ### Minor Changes

@@ -1,5 +1,20 @@
 # @agentproto/operator
 
+## 1.2.1
+
+### Patch Changes
+
+- 7e75691: Add the shared manifest serializer (`stringifyManifest`) and frontmatter projector (`canonicalFrontmatter`) to `@agentproto/doctype`, rebuild the agent/role/skill renderers on them, and add `renderRoutineMd` so `routine` renders its body through the same normalization as the other doctypes.
+- Updated dependencies [7e75691]
+  - @agentproto/doctype@0.3.0
+  - @agentproto/agent@0.7.1
+  - @agentproto/role@0.3.6
+  - @agentproto/skill@0.4.5
+  - @agentproto/identity@0.3.4
+  - @agentproto/manifest@0.4.1
+  - @agentproto/persona@0.2.4
+  - @agentproto/policy@0.3.5
+
 ## 1.2.0
 
 ### Minor Changes

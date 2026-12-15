@@ -1,5 +1,15 @@
 # @agentproto/apps
 
+## 0.30.2
+
+### Patch Changes
+
+- Updated dependencies [2175136]
+- Updated dependencies [7e75691]
+  - @agentproto/app@2.11.0
+  - @agentproto/agent@0.7.1
+  - @agentproto/workflow@0.8.5
+
 ## 0.30.1
 
 ### Patch Changes

@@ -1,5 +1,14 @@
 # @agentproto/workspace
 
+## 2.0.6
+
+### Patch Changes
+
+- Updated dependencies [7e75691]
+  - @agentproto/doctype@0.3.0
+  - @agentproto/manifest@0.4.1
+  - @agentproto/work@0.3.5
+
 ## 2.0.5
 
 ### Patch Changes

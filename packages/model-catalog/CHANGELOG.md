@@ -1,5 +1,12 @@
 # @agentproto/model-catalog
 
+## 0.19.1
+
+### Patch Changes
+
+- 1f81d2d: Sync generated catalog data from the pinned provider sources.
+- 1de6db6: Refresh all provider snapshots in the catalog-sync workflow, make the sync test report readable on coloured output, drop timestamp-only churn in generated files, and pin the cache-write test to Requesty routes that still exist.
+
 ## 0.19.0
 
 ### Minor Changes

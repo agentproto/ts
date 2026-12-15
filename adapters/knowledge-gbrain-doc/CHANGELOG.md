@@ -1,5 +1,11 @@
 # @agentproto/adapter-knowledge-gbrain-doc
 
+## 0.3.16
+
+### Patch Changes
+
+- @agentproto/knowledge-engine@0.4.10
+
 ## 0.3.15
 
 ### Patch Changes

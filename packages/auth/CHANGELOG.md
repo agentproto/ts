@@ -1,5 +1,16 @@
 # @agentproto/auth
 
+## 2.2.0
+
+### Minor Changes
+
+- 10f3c9c: Add a Linux secret store: libsecret via `secret-tool` when a Secret Service is reachable, with a 0600 file fallback under `~/.agentproto/keychain-file/` for headless hosts (plus a one-time notice). `activeSecretBackend()` reports the resolved backend and `agentproto doctor` surfaces it in preflight.
+
+### Patch Changes
+
+- Updated dependencies [7e75691]
+  - @agentproto/doctype@0.3.0
+
 ## 2.1.4
 
 ### Patch Changes

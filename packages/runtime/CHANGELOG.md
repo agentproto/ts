@@ -1,5 +1,91 @@
 # @agentproto/runtime
 
+## 6.18.0
+
+### Minor Changes
+
+- ec7d86f: Command guard: workspace-wide builds and suites are refused at once in active mode. An unscoped `build` / `test` / `check-types` from a workspace root, `-r`, or an unscoped root `turbo run` no longer waits up to the max wait: the shim exits 1 right away, tells the agent to push and read CI, and lists what stays allowed (one package, one test file, a dependency build). `AGENTPROTO_COMMAND_GUARD_BROAD=queue` (or a `broad` file) restores queueing, and `AGENTPROTO_COMMAND_GUARD_ALLOW` still lets one command through. A dependency-graph filter (`--filter <pkg>^...`) is now heavy and holds one slot for the whole run instead of passing as targeted, and a package-level `turbo.json` that `extends` the root is no longer mistaken for the repo root.
+- bad9011: Every non-allow hooks rule on an imported MCP tool (`hold`, `gate`, `deny` and `approve`) now opens a pinned approval from the approvals engine instead of a plain pending permission (`requestToolPermission` is no longer reached by this seam): the request kind is `imported-tool:<alias>/<tool>`, it carries the target and its `approver`, so it appears in `GET /approvals`, is delivered through `approvals.routing`/REACH, and can be decided from the same surfaces as every other engine approval. A `deny` hooks rule at this seam is a human decision, not a silent refusal (the hard refusals stay the deny grants and the action gate's `deny` verdict). The `tools.modes` per-target table now accepts the imported target `<alias>/<tool>`: a line wins over the hooks rules (`auto` runs with nothing opened, `approve` asks through the engine with the line's `approver`, `bypass` runs without a prompt or a verdict, journalled on the action gate, and binds to the daemon's owner only). The action gate's `ask` verdict on a classified effectful call (or in `enforce`) forces an engine approval in every mode but `bypass`, even when no hooks rule matches.
+- f44ff63: Allow an operator-provisioned private file to supply authorization to a snapshot-pinned loopback AIP-59 import without exposing its value in MCP inventory.
+- 59dc7e1: Generalize `notifyParentOnCrash` into `notifyParent` (`turn-end`, `awaiting-input`, `exited`): the supervisor-notify subscriber now pushes child turn-end and awaiting-input notices (plus crashes, which stay implied) into the parent session, with the same never-interrupt delivery. `notifyParentOnCrash` remains as the crash-only spelling.
+- 3f96fec: Route protected browser fill requests through AIP-7, with Telegram-only human decisions or a designated delegate operator. Relay the decision through the existing paired-device approval route.
+- 2175136: Support AIP-53 published data types and host-managed storage bindings. Validate bundled schemas and migration paths offline, and resolve storage for services and explicitly granted tool handlers.
+- c2c4620: Per-worktree session env file (`<git-dir>/agentproto/session.env`). `worktree.provision` creates it empty before the setup hooks run and hands every hook its path in `AGENTPROTO_SESSION_ENV_FILE`; a hook appends `KEY=VALUE` / `export KEY=VALUE` lines (GitHub Actions' `$GITHUB_ENV`, scoped to one worktree). Every local agent session the daemon spawns with a cwd inside that worktree gets the parsed vars merged into its child env, layered between the ambient `process.env` and the caller's explicit env, with the identity vars still last. Reserved keys (`AGENTPROTO_*`, `PATH`, `HOME`, `NODE_OPTIONS`) are dropped by the parser.
+- af58be8: Fix session listing/archive and continuation safety: `agent_sessions_list` now supports `includeArchived`, compact session projections include sandbox fields when present, and `session_continue_fresh` rejects duplicate continuations when a live successor already exists.
+- 7e82e32: Add an isolated sudo approval authority that creates verified Telegram cards and persists a single short-lived signed ticket per consumed decision.
+- 6fa71eb: Add typed WinGet machine package requests, status lookup, and fail-closed routing to configured paired hosts.
+- 7a9d7cb: New daemon tool `voice_transcribe`: audio in (base64 + MIME type), text out, through the host's own file-STT voice provider (groq, openai, elevenlabs, assemblyai, first ready). Lets a UI dictate without the browser Web Speech API.
+- de407c5: Connect approved sudo requests to the Windows SYSTEM broker and report the verified package operation status.
+
+### Patch Changes
+
+- 44f0b6c: Pass a model-less spawn's declared default model to derived-from-model adapters (opencode, mastracode, jcode) so the harness runs the model the descriptor and billing assume, instead of its own silent vendor default.
+- b89b26b: Prevent a late out-of-turn work event from reopening a phantom busy turn after a session already emitted awaiting-input, which left `agent_prompt` stuck in mid-turn.
+- 5deeb70: Suggest installing the OpenCode adapter when a session requests it and the daemon cannot resolve it. Keep gateway hints for route names such as opencode-go.
+- 0a6d9f8: Use `@opencode/cli@2.5.1` for OpenCode ACP and OpenCode 2 for native terminal launches. Read usage and transcripts from the OpenCode 2 session tables and retain support for OpenCode 1 transcript databases.
+
+  Set `AGENTPROTO_OPENCODE_BIN` on the daemon host to use an existing OpenCode 2 executable for ACP.
+
+- f12fcd5: Persist model-derived gateway config across daemon restarts so gateway base URL and credentials are resolved from durable config instead of inherited environment.
+- 0831b96: Preserve full auth config when loading driver manifests and enforce delegated-answer checks for workflow suspend/escalate resolutions.
+- 1e27f79: The auth-profile model allowlist admits an id the model catalog shelved under its literal `unknown` vendor. The catalog's read side writes an id it cannot vendor as `unknown/<id>`; `profileAllowsModelId` kept that shelf prefix as identity, so the profile's own bare allow-list entry never matched, the own-endpoint branch never applied and a spawn with a valid allow-listed model was refused with "does not allow model". The shelf prefix is now treated as an absence of vendor and stripped before identity resolution: the id is judged by its product form, on the profile's own endpoint only. Gateway routes stay as narrow as before.
+- a5e85ca: Refuse a nested `app_tool_call` meta-call on the app UI tool-call route.
+- Updated dependencies [44f0b6c]
+- Updated dependencies [c57e486]
+- Updated dependencies [f5b9528]
+- Updated dependencies [1f81d2d]
+- Updated dependencies [5afa66e]
+- Updated dependencies [9a2ffc6]
+- Updated dependencies [10f3c9c]
+- Updated dependencies [0a6d9f8]
+- Updated dependencies [cb3b290]
+- Updated dependencies [1de6db6]
+- Updated dependencies [65db99d]
+- Updated dependencies [4df169c]
+- Updated dependencies [0831b96]
+- Updated dependencies [2175136]
+- Updated dependencies [7e75691]
+- Updated dependencies [3de5698]
+  - @agentproto/harness@4.5.4
+  - @agentproto/billing@1.0.0
+  - @agentproto/model-catalog@0.19.1
+  - @agentproto/pairing-host@0.6.5
+  - @agentproto/secrets@2.6.0
+  - @agentproto/acp@0.17.3
+  - @agentproto/auth@2.2.0
+  - @agentproto/driver@0.5.0
+  - @agentproto/app@2.11.0
+  - @agentproto/routine@1.1.0
+  - @agentproto/agent@0.7.1
+  - @agentproto/operator@1.2.1
+  - @agentproto/providers-store@0.4.19
+  - @agentproto/sandbox@1.0.15
+  - @agentproto/secrets-broker-local@0.2.2
+  - @agentproto/inference-endpoint@1.0.18
+  - @agentproto/driver-http@0.3.6
+  - @agentproto/governance-engine@1.0.10
+  - @agentproto/mcp-server@0.9.6
+  - @agentproto/workflow-runtime@0.23.2
+  - @agentproto/apps@0.30.2
+  - @agentproto/driver-browser@0.4.9
+  - @agentproto/governance@1.0.4
+  - @agentproto/manifest@0.4.1
+  - @agentproto/memory@0.1.5
+  - @agentproto/policy@0.3.5
+  - @agentproto/review@1.0.7
+  - @agentproto/tool@0.9.2
+  - @agentproto/workflow@0.8.5
+  - @agentproto/workspace@2.0.6
+  - @agentproto/eval-reporters@0.2.42
+  - @agentproto/telemetry-langfuse@0.2.40
+  - @agentproto/workspace-brain@0.7.11
+  - @agentproto/run@0.4.2
+  - @agentproto/mcp-app-host@0.3.0
+  - @agentproto/adapter-browser@0.9.11
+  - @agentproto/storage-github@0.2.8
+  - @agentproto/workflow-loader@0.2.15
+  - @agentproto/plugin-local-browser@0.3.16
+
 ## 6.17.0
 
 ### Minor Changes

@@ -1,5 +1,16 @@
 # @agentproto/billing-stripe
 
+## 0.1.6
+
+### Patch Changes
+
+- Updated dependencies [c57e486]
+- Updated dependencies [f5b9528]
+- Updated dependencies [9a2ffc6]
+- Updated dependencies [65db99d]
+- Updated dependencies [4df169c]
+  - @agentproto/billing@1.0.0
+
 ## 0.1.5
 
 ### Patch Changes

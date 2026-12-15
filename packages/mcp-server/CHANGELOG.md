@@ -1,5 +1,20 @@
 # @agentproto/mcp-server
 
+## 0.9.6
+
+### Patch Changes
+
+- Updated dependencies [0831b96]
+- Updated dependencies [2175136]
+- Updated dependencies [7e75691]
+  - @agentproto/driver@0.5.0
+  - @agentproto/doctype@0.3.0
+  - @agentproto/routine@1.1.0
+  - @agentproto/agent@0.7.1
+  - @agentproto/extension@0.3.6
+  - @agentproto/manifest@0.4.1
+  - @agentproto/tool@0.9.2
+
 ## 0.9.5
 
 ### Patch Changes

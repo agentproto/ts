@@ -1,5 +1,38 @@
 # @agentproto/adapter-mastra-agent
 
+## 0.8.18
+
+### Patch Changes
+
+- dceffd6: Migrate the adapter ACP servers to the SDK 2 app API while retaining ACP v1 on the wire.
+- Updated dependencies [44f0b6c]
+- Updated dependencies [44f0b6c]
+- Updated dependencies [ec7d86f]
+- Updated dependencies [b89b26b]
+- Updated dependencies [bad9011]
+- Updated dependencies [f44ff63]
+- Updated dependencies [59dc7e1]
+- Updated dependencies [5deeb70]
+- Updated dependencies [0a6d9f8]
+- Updated dependencies [f12fcd5]
+- Updated dependencies [0831b96]
+- Updated dependencies [1e27f79]
+- Updated dependencies [3f96fec]
+- Updated dependencies [2175136]
+- Updated dependencies [a5e85ca]
+- Updated dependencies [c2c4620]
+- Updated dependencies [af58be8]
+- Updated dependencies [7e75691]
+- Updated dependencies [7e82e32]
+- Updated dependencies [6fa71eb]
+- Updated dependencies [7a9d7cb]
+- Updated dependencies [3de5698]
+- Updated dependencies [de407c5]
+  - @agentproto/runtime@6.18.0
+  - @agentproto/harness@4.5.4
+  - @agentproto/agent@0.7.1
+  - @agentproto/bridge@0.3.10
+
 ## 0.8.17
 
 ### Patch Changes

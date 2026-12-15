@@ -1,5 +1,13 @@
 # @agentproto/tool
 
+## 0.9.2
+
+### Patch Changes
+
+- Updated dependencies [7e75691]
+  - @agentproto/doctype@0.3.0
+  - @agentproto/manifest@0.4.1
+
 ## 0.9.1
 
 ### Patch Changes

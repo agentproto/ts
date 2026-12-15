@@ -1,5 +1,56 @@
 # @agentproto/cli
 
+## 1.47.0
+
+### Minor Changes
+
+- bad9011: Every non-allow hooks rule on an imported MCP tool (`hold`, `gate`, `deny` and `approve`) now opens a pinned approval from the approvals engine instead of a plain pending permission (`requestToolPermission` is no longer reached by this seam): the request kind is `imported-tool:<alias>/<tool>`, it carries the target and its `approver`, so it appears in `GET /approvals`, is delivered through `approvals.routing`/REACH, and can be decided from the same surfaces as every other engine approval. A `deny` hooks rule at this seam is a human decision, not a silent refusal (the hard refusals stay the deny grants and the action gate's `deny` verdict). The `tools.modes` per-target table now accepts the imported target `<alias>/<tool>`: a line wins over the hooks rules (`auto` runs with nothing opened, `approve` asks through the engine with the line's `approver`, `bypass` runs without a prompt or a verdict, journalled on the action gate, and binds to the daemon's owner only). The action gate's `ask` verdict on a classified effectful call (or in `enforce`) forces an engine approval in every mode but `bypass`, even when no hooks rule matches.
+- 7043093: Choose apps from the public catalog during setup, with the App Store selected by default and linked from the final Next screen.
+- 7e82e32: Add an isolated sudo approval authority that creates verified Telegram cards and persists a single short-lived signed ticket per consumed decision.
+- 6fa71eb: Add typed WinGet machine package requests, status lookup, and fail-closed routing to configured paired hosts.
+
+### Patch Changes
+
+- cb52ebb: Extend the daemon PATH self-heal beyond macOS: the login-shell probe is platform-aware (`cmd /c echo %PATH%` and `;`-separated entries on Windows, `$SHELL -lc` with a `/bin/sh` fallback on Linux), the Windows launcher gets its `set "PATH=..."` line refreshed on `daemon start`/`restart`, and the Linux pidfile fallback passes the fresh PATH in the detached serve's env.
+- 8031e53: Reject unwritable daemon workspaces and use a safe default working directory for the installed daemon service.
+- 10f3c9c: Add a Linux secret store: libsecret via `secret-tool` when a Secret Service is reachable, with a 0600 file fallback under `~/.agentproto/keychain-file/` for headless hosts (plus a one-time notice). `activeSecretBackend()` reports the resolved backend and `agentproto doctor` surfaces it in preflight.
+- d718a5d: Restrict pair exec to supported remote session commands and preserve working directories for the paired daemon.
+- e4825b0: Guide Windows setup through Claude Code installation and subscription sign-in. Show the client confirmation code and probe the rendezvous with a valid WebSocket route.
+
+  Install the Claude Code and OpenCode CLIs through their harness install commands and offer interactive sign-in.
+
+- 7b0ff7a: Recognize the Windows Startup launcher in doctor and setup when Task Scheduler registration is unavailable.
+  The Startup launcher now runs the daemon without a visible console. Running daemon install or setup can replace an older launcher.
+- Updated dependencies [44f0b6c]
+- Updated dependencies [1f81d2d]
+- Updated dependencies [5afa66e]
+- Updated dependencies [10f3c9c]
+- Updated dependencies [0a6d9f8]
+- Updated dependencies [cb3b290]
+- Updated dependencies [1de6db6]
+- Updated dependencies [0831b96]
+- Updated dependencies [2175136]
+- Updated dependencies [c2c4620]
+- Updated dependencies [3de5698]
+  - @agentproto/harness@4.5.4
+  - @agentproto/model-catalog@0.19.1
+  - @agentproto/pairing-host@0.6.5
+  - @agentproto/secrets@2.6.0
+  - @agentproto/acp@0.17.3
+  - @agentproto/auth@2.2.0
+  - @agentproto/driver@0.5.0
+  - @agentproto/app@2.11.0
+  - @agentproto/worktree@0.28.0
+  - @agentproto/inference-endpoint@1.0.18
+  - @agentproto/apps@0.30.2
+  - @agentproto/workspace@2.0.6
+  - @agentproto/sandbox-box@0.2.56
+  - @agentproto/sandbox-computer@0.9.6
+  - @agentproto/sandbox-e2b@0.12.7
+  - @agentproto/sandbox-instabox@0.2.23
+  - @agentproto/adapter-browser@0.9.11
+  - @agentproto/workflow-loader@0.2.15
+
 ## 1.46.0
 
 ### Minor Changes

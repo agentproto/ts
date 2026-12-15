@@ -1,5 +1,14 @@
 # @agentproto/adapter-browser
 
+## 0.9.11
+
+### Patch Changes
+
+- @agentproto/driver-browser@0.4.9
+- @agentproto/adapter-browser-camofox@0.2.14
+- @agentproto/adapter-browser-chrome@0.8.11
+- @agentproto/adapter-browser-chromium@0.2.14
+
 ## 0.9.10
 
 ### Patch Changes

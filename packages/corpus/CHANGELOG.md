@@ -1,5 +1,17 @@
 # @agentproto/corpus
 
+## 1.0.9
+
+### Patch Changes
+
+- Updated dependencies [7e75691]
+  - @agentproto/routine@1.1.0
+  - @agentproto/operator@1.2.1
+  - @agentproto/collection@0.3.5
+  - @agentproto/knowledge@0.2.4
+  - @agentproto/playbook@0.2.4
+  - @agentproto/workflow@0.8.5
+
 ## 1.0.8
 
 ### Patch Changes

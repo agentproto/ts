@@ -1,5 +1,15 @@
 # @agentproto/pairing-host
 
+## 0.6.5
+
+### Patch Changes
+
+- 5afa66e: Say why a pairing channel ended. The WebSocket adapter now reports the close code and reason (or the local reason, such as a keepalive timeout or a decrypt failure) instead of a bare `transport.closed`. The pairing client keeps a small local journal of how its channels ended (close code and reason, keepalive, decrypt error, page lifecycle events, a channel left open by a page or worker that died) and seals it into its next hello. The daemon writes each entry to its log as `[pairing] client-close-reason …`. Diagnostic only; older clients and daemons ignore it.
+- cb3b290: The pairing client no longer redials every few hundred milliseconds when a channel dies right after the greeting: the reconnect backoff only resets once a channel has stayed up for 10 s. The daemon's "channel closed" log line now also reports how long the channel lived.
+- Updated dependencies [5afa66e]
+  - @agentproto/secrets@2.6.0
+  - @agentproto/acp@0.17.3
+
 ## 0.6.4
 
 ### Patch Changes
