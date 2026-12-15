@@ -67,4 +67,5 @@ describe("sudo requests", () => {
     const brokered = createSudoService({ machine: "pc", broker: "windows", authority })
     expect(await brokered.call("status", { id, target: "local" }, "alice"))
       .toEqual({ ok: false, error: "broker_unavailable" })
->>>>>>> c8edea6a9 (Deliver the signed sudo ticket to the caller and document the authority)
+  })
+})
