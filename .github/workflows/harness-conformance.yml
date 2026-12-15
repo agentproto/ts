@@ -50,6 +50,10 @@ on:
         description: "Also run the on-demand zero-cost lane (the models priced at zero in the pinned opencode catalog right now). The set changes all the time; unstable by nature, never blocking."
         type: boolean
         default: false
+      mastracode_free_probe:
+        description: "Run the isolated MastraCode free-model diagnostics"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -59,8 +63,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  mastracode-free-model-probes:
+    name: MastraCode free model probes in E2B
+    if: github.event_name == 'workflow_dispatch' && inputs.mastracode_free_probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Install E2B SDK
+        run: npm install --prefix "$RUNNER_TEMP/mastracode-probe-sdk" --no-audit --no-fund e2b@2.67.1
+      - name: Run both probes in order
+        env:
+          E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: node .github/diagnostics/mastracode/run.mjs
+
   plan:
     name: Plan (which adapters, which bumped)
+    if: github.event_name != 'workflow_dispatch' || !inputs.mastracode_free_probe
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
