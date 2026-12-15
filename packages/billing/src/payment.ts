@@ -25,7 +25,7 @@ import { fold, meet, type Lot, type Restriction } from "@agentproto/wallet"
 import type { StoragePort } from "@agentproto/wallet/ports"
 import type { BillingHandle } from "./define-billing-manifest.js"
 import type { Offer } from "./types.js"
-import { addDuration, fiatPartition, isFiatRef, normalizeCurrency, normalizeRef } from "./model.js"
+import { addDuration, canonicalAssetRef, fiatPartition, isFiatRef, normalizeCurrency } from "./model.js"
 import type { BillingDeps, CauseEvent, PeriodRecord } from "./ports.js"
 import { convertMinorExact, parseDecimalString, type Decimal } from "./decimal.js"
 import { QuoteUnavailableError, readQuote, usableQuoteRate } from "./quote.js"
@@ -337,7 +337,7 @@ export async function applyPayment(deps: BillingDeps, fact: PaymentFact): Promis
         movement: m,
         // The fiat mint is committed before `putPayment`, so `there` is found for any movement a host recorded;
         // the zero/empty reading only stands for a storage that lost the mint, and is not a real amount.
-        recorded: there ? { amountMinor: there.amount, currency: normalizeRef(there.asset) } : { amountMinor: 0, currency: "" },
+        recorded: there ? { amountMinor: there.amount, currency: canonicalAssetRef(there.asset) ?? there.asset } : { amountMinor: 0, currency: "" },
         received: { amountMinor: fact.amountMinor, currency: normalizeCurrency(fact.currency) },
         recordedAccountId,
         receivedAccountId: accountId,
@@ -347,7 +347,7 @@ export async function applyPayment(deps: BillingDeps, fact: PaymentFact): Promis
       const journal = (await deps.storage.loadEvents(accountId)) as CauseEvent[]
       const fiat = journal.find(e => e.id === `${m}:fiat`)
       if (fiat) {
-        const recorded = { amountMinor: fiat.amount, currency: normalizeRef(fiat.asset) }
+        const recorded = { amountMinor: fiat.amount, currency: canonicalAssetRef(fiat.asset) ?? fiat.asset }
         const received = { amountMinor: fact.amountMinor, currency: normalizeCurrency(fact.currency) }
         if (recorded.amountMinor !== received.amountMinor || recorded.currency !== received.currency) {
           return { status: "conflict", movement: m, recorded, received } as PaymentOutcome

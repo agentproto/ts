@@ -24,7 +24,7 @@ import { fold, type Lot } from "@agentproto/wallet"
 import { serial } from "./payment.js"
 import { closePeriod, reopenPeriod } from "./periods.js"
 import type { BillingDeps, CauseEvent } from "./ports.js"
-import { normalizeCurrency, normalizeRef } from "./model.js"
+import { canonicalAssetRef, normalizeCurrency } from "./model.js"
 import type { DisputeFact, RefundFact, RefundReversedFact } from "./settlement.js"
 
 export interface Minted {
@@ -264,7 +264,7 @@ export async function applyDispute(
       if (!fiat) return { status: "unknown_payment" } as const
       const paid = fiat.amount
       // A disputed amount in another currency than the payment's is taken as the whole payment.
-      const sameCurrency = typeof fact.currency === "string" && normalizeCurrency(fact.currency) === normalizeRef(fiat.asset)
+      const sameCurrency = typeof fact.currency === "string" && normalizeCurrency(fact.currency) === (canonicalAssetRef(fiat.asset) ?? fiat.asset)
       const disputed = sameCurrency && Number.isFinite(fact.amountMinor) ? Math.min(paid, Math.max(0, Math.floor(fact.amountMinor))) : paid
       const ids = new Set(events.map(e => e.id))
       const lostDone = events.some(e => e.id.startsWith(`${dp}:lost:`))

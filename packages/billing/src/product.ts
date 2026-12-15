@@ -5,6 +5,7 @@
  * agentproto/agentproto#172): asking for them throws, naming the gap.
  */
 import { defineProduct, type ProductDefinition, type ProductHandle } from "@agentproto/product"
+import { normalizeCurrency } from "./model.js"
 import type { Offer } from "./types.js"
 
 export function offerToProduct(offer: Offer, on: ProductDefinition["on"], opts?: { billingRail?: ProductDefinition["billingRail"] }): ProductHandle {
@@ -18,7 +19,7 @@ export function offerToProduct(offer: Offer, on: ProductDefinition["on"], opts?:
     id: offer.id,
     kind: "pricing",
     on,
-    price: { model: "one-time", amountMinor: p.amountMinor, currency: p.currency.toLowerCase() },
+    price: { model: "one-time", amountMinor: p.amountMinor, currency: normalizeCurrency(p.currency) },
     ...(opts?.billingRail ? { billingRail: opts.billingRail } : {}),
   } as ProductDefinition)
 }
