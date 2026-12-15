@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { createWindowsSudoBroker } from "./windows-broker.js"
 import { callSudoAuthority } from "./authority-client.js"
 import type { HostRegistry } from "../host-registry.js"
 import {
@@ -13,6 +14,7 @@ type Receipt = Extract<SudoResult, { ok: true }>
 
 export function createSudoService(rawPolicy: unknown, hosts?: Pick<HostRegistry, "forwardHttp">) {
   const policy = sudoPolicySchema.safeParse(rawPolicy)
+  const broker = policy.success && policy.data.broker === "windows" ? createWindowsSudoBroker() : undefined
   const requests = new Map<string, { receipt: Receipt; requester: string; expiresAt: number }>()
   const fail = (error: Extract<SudoResult, { ok: false }>["error"]): SudoResult => ({ ok: false, error })
 
@@ -71,7 +73,20 @@ export function createSudoService(rawPolicy: unknown, hosts?: Pick<HostRegistry,
     }
     if (!request) {
       if (config.authority) {
-        return callSudoAuthority(config.authority, "status", { id: body.id, target: config.machine }, requester)
+        return callSudoAuthority(config.authority, "status", { id: body.id, target: config.machine }, requester,
+          config.broker ? async (receipt, envelope) => {
+            if (!broker) return fail("broker_unavailable")
+            const { ticket: _ticket, ...safe } = receipt
+            const workerStatus = await broker.read(safe)
+            if (workerStatus) return { ...safe, status: workerStatus }
+            if (!envelope) return safe
+            try {
+              return { ...safe, status: await broker.enqueue(safe, envelope) }
+            } catch {
+              return fail("broker_unavailable")
+            }
+          } : undefined,
+        )
       }
       const registered = requests.get(body.id)
       return registered?.requester === requester ? registered.receipt : fail("request_not_found")
@@ -81,6 +96,7 @@ export function createSudoService(rawPolicy: unknown, hosts?: Pick<HostRegistry,
       entry.source === request.source && entry.version === request.version
     )) return fail("package_not_allowed")
     if (config.authority) {
+      if (config.broker && !broker) return fail("broker_unavailable")
       return callSudoAuthority(config.authority, "request", { ...request, target: config.machine }, requester)
     }
     if (requests.size >= MAX_REQUESTS) return fail("request_capacity")

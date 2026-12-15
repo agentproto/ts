@@ -18,7 +18,10 @@ answers with a request ID (or an error such as `package_not_allowed`).
 
 When the daemon is configured with a `sudo.authority`, the request is turned
 into a human approval card (Telegram) and a later `status` call returns a
-short-lived (300 s) RSA-signed ticket once a human approved it.
+short-lived (300 s) RSA-signed ticket once a human approved it. On a Windows
+target configured with `sudo.broker`, that status call hands the ticket to the
+SYSTEM broker, which verifies it before running WinGet and reports the
+execution status back.
 
 ## `request`
 
@@ -53,8 +56,9 @@ Only the requester that registered a request gets its receipt back;
 anyone else gets `request_not_found`. A receipt is kept for an hour.
 
 With an authority configured, poll until the decision arrives. Statuses:
-`pending`, `denied`, `expired` or `ticket_issued` (the signed ticket is in the
-result's `ticket`).
+`pending`, `denied`, `expired`, `ticket_issued` (the signed ticket is in the
+result's `ticket`), then, through a Windows broker, `queued`, `running`,
+`succeeded`, `failed` or `indeterminate`.
 
 ## Policy
 
@@ -69,6 +73,7 @@ The daemon reads an operator-controlled `sudo` block from its config file
       { "operation": "install", "id": "Git.Git", "source": "winget", "version": "2.51.0" }
     ],
     "agents": ["my-agent"],
+    "broker": "windows",
     "authority": { "url": "https://sudo.internal.example/", "tokenEnv": "SUDO_AUTHORITY_TOKEN" },
     "incomingPeers": ["0123456789abcdef0123456789abcdef"],
     "peers": [
@@ -81,6 +86,8 @@ The daemon reads an operator-controlled `sudo` block from its config file
 - `machine` is this daemon's name, never `local`; a peer request must target it.
 - `packages` is the exact allowlist; `agents` names the agents allowed the sudo
   tool profile.
+- `broker` (`windows`) hands approved tickets to the SYSTEM scheduled-task
+  broker instead of returning them to the caller.
 - `authority` is the isolated approval service this daemon submits requests to
   and polls for tickets; `tokenEnv` names the environment variable holding its
   bearer token. It must be an HTTPS origin with no path.

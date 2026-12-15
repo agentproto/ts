@@ -24,6 +24,7 @@ export const sudoPolicySchema = z.object({
    *  controller's `peers[].fingerprint` below. A mismatch answers
    *  `peer_not_authorized`. */
   incomingPeers: z.array(z.string().regex(/^[a-f0-9]{32}$/)).max(100).default([]),
+  broker: z.literal("windows").optional(),
   authority: z.object({
     url: z.string().url(),
     tokenEnv: z.string().regex(/^[A-Z][A-Z0-9_]{0,100}$/),
@@ -46,7 +47,8 @@ export const sudoResultSchema = z.discriminatedUnion("ok", [
     ok: z.literal(true),
     id: sudoStatusSchema.shape.id,
     machine,
-    status: z.enum(["registered", "pending", "denied", "expired", "ticket_issued"]),
+    status: z.enum(["registered", "pending", "denied", "expired", "ticket_issued",
+      "queued", "running", "succeeded", "failed", "indeterminate"]),
     package: sudoPackageOperationSchema,
     /** The signed broker envelope, present only once the authority issued it. */
     ticket: z.string().max(8192).optional(),
@@ -56,7 +58,7 @@ export const sudoResultSchema = z.discriminatedUnion("ok", [
     error: z.enum([
       "sudo_disabled", "invalid_input", "wrong_machine", "package_not_allowed",
       "peer_not_configured", "peer_not_authorized", "unsupported_peer_capability", "peer_unavailable",
-      "request_not_found", "request_capacity", "authority_unavailable",
+      "request_not_found", "request_capacity", "authority_unavailable", "broker_unavailable",
     ]),
   }),
 ])

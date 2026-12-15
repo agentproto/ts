@@ -43,9 +43,10 @@ export const sudoToolDoc = defineToolFamilyDoc({
         args: { target: "pc", id: "95415db1-82cd-4547-9560-00e945c74f99" },
         outcome: "The target returns the registration status for that ID.",
       }],
-      returns: "The request receipt with its decision status. On an authority-backed request the first poll after approval consumes the approval and returns the signed `ticket`; keep it, a later poll reports it expired.",
+      returns: "The request receipt with its decision status. On an authority-backed request the first poll after approval consumes the approval and returns the signed `ticket`; keep it, a later poll reports it expired. On a Windows target the ticket is queued for the broker instead.",
       pitfalls: [
         "Polling an approved authority request is one-shot: the first poll mints and consumes the ticket.",
+        "On a Windows target, a status call queues the verified approval ticket for the broker.",
       ],
     },
   },

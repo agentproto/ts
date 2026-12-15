@@ -64,5 +64,8 @@ describe("sudo requests", () => {
     const service = createSudoService({ machine: "pc", authority })
     expect(await service.call("status", { id, target: "local" }, "alice"))
       .toMatchObject({ ok: true, status: "ticket_issued", ticket: "payload.signature" })
+    const brokered = createSudoService({ machine: "pc", broker: "windows", authority })
+    expect(await brokered.call("status", { id, target: "local" }, "alice"))
+      .toEqual({ ok: false, error: "broker_unavailable" })
   })
 })

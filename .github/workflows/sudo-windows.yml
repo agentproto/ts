@@ -1,0 +1,41 @@
+name: Sudo broker (Windows)
+
+on:
+  pull_request:
+    paths:
+      - "scripts/windows-sudo/**"
+      - "packages/runtime/src/sudo/**"
+      - ".github/workflows/sudo-windows.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sudo-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-broker:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Exercise the broker ticket and package boundaries
+        shell: powershell
+        run: .\scripts\windows-sudo\worker.test.ps1
+
+  verify-sudo-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter "@agentproto/cli^..." -r build
+      - run: pnpm --filter @agentproto/runtime check-types
+      - run: pnpm --filter @agentproto/runtime test src/sudo/__tests__
+      - run: pnpm --filter @agentproto/cli check-types
