@@ -76,11 +76,12 @@ export function createSudoService(rawPolicy: unknown, hosts?: Pick<HostRegistry,
         return callSudoAuthority(config.authority, "status", { id: body.id, target: config.machine }, requester,
           config.broker ? async (receipt, envelope) => {
             if (!broker) return fail("broker_unavailable")
-            const workerStatus = await broker.read(receipt)
-            if (workerStatus) return { ...receipt, status: workerStatus }
-            if (!envelope) return receipt
+            const { ticket: _ticket, ...safe } = receipt
+            const workerStatus = await broker.read(safe)
+            if (workerStatus) return { ...safe, status: workerStatus }
+            if (!envelope) return safe
             try {
-              return { ...receipt, status: await broker.enqueue(receipt, envelope) }
+              return { ...safe, status: await broker.enqueue(safe, envelope) }
             } catch {
               return fail("broker_unavailable")
             }

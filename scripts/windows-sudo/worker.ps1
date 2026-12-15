@@ -178,10 +178,10 @@ function Start-SudoWorker {
         param($ticket)
         Invoke-SudoPackage $ticket {
             param($options)
-            Microsoft.WinGet.Client\Install-WinGetPackage @options -AcceptPackageAgreements
+            Microsoft.WinGet.Client\Install-WinGetPackage @options -AcceptPackageAgreements -AcceptSourceAgreements
         } {
             param($options)
-            Microsoft.WinGet.Client\Update-WinGetPackage @options
+            Microsoft.WinGet.Client\Update-WinGetPackage @options -AcceptPackageAgreements -AcceptSourceAgreements
         } {
             param($id)
             Microsoft.WinGet.Client\Get-WinGetPackage -Id $id -Source winget -MatchOption Equals
