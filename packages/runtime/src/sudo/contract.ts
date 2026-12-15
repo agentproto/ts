@@ -18,9 +18,16 @@ export const sudoPolicySchema = z.object({
   machine: machine.refine(name => name.toLowerCase() !== "local"),
   packages: z.array(packageOperation).max(500).default([]),
   agents: z.array(z.string().min(1).max(128)).max(500).default([]),
+  /** Pairing-record fingerprints this host accepts peer requests from. This is
+   *  the controller's fingerprint as the RECEIVING daemon sees it in its own
+   *  pairings list (derived from the client's first-contact key), not the
+   *  controller's `peers[].fingerprint` below. A mismatch answers
+   *  `peer_not_authorized`. */
   incomingPeers: z.array(z.string().regex(/^[a-f0-9]{32}$/)).max(100).default([]),
   peers: z.array(z.object({
     machine: machine.refine(name => name.toLowerCase() !== "local"),
+    /** The TARGET host's daemon identity fingerprint (what HostRegistry and a
+     *  pairing offer carry), the one this daemon dials for `machine`. */
     fingerprint: z.string().regex(/^[a-f0-9]{32}$/),
   }).strict()).max(100).default([]),
 }).strict()

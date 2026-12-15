@@ -29,6 +29,7 @@ export const sudoToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "Registration does not run WinGet. A remote request fails if the paired target cannot handle it.",
         "Available only in the sudo profile for an authenticated agent listed in sudo.agents.",
+        "A peer request is accepted only when the receiving host lists the controller's pairing fingerprint in sudo.incomingPeers (otherwise peer_not_authorized).",
       ],
     },
     sudo_status: {

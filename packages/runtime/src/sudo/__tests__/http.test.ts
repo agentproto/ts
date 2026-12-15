@@ -26,16 +26,26 @@ describe("sudo HTTP authorization", () => {
           headers: { "content-type": "application/json", ...headers },
           body: JSON.stringify({ ...pkg, target }),
         })
+      const post = (path: string, body: unknown, headers: Record<string, string>) =>
+        fetch("http://127.0.0.1:" + bound.port + "/sudo/v1/" + path, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...headers },
+          body: JSON.stringify(body),
+        })
       const local = { authorization: "Bearer " + token }
       const peer = { ...local, [HOST_SCOPE_HEADER]: "1", [PAIRING_FINGERPRINT_HEADER]: allowed }
       expect((await call("request", "local", {})).status).toBe(403)
+      expect((await call("request", "local", { ...local, [PAIRING_FINGERPRINT_HEADER]: allowed })).status).toBe(403)
       expect((await call("request", "local", peer)).status).toBe(403)
       expect((await call("peer/request", "pc", local)).status).toBe(403)
       expect((await call("peer/request", "pc", { ...peer, [HOST_SCOPE_HEADER]: "0" })).status).toBe(403)
       expect((await call("peer/request", "pc", { ...peer, origin: "https://example.test" })).status).toBe(403)
       expect(await (await call("peer/request", "pc", { ...peer, [PAIRING_FINGERPRINT_HEADER]: "cd".repeat(16) })).json())
         .toEqual({ ok: false, error: "peer_not_authorized" })
-      expect(await (await call("peer/request", "pc", peer)).json()).toMatchObject({ ok: true, machine: "pc" })
+      const receipt = (await (await call("peer/request", "pc", peer)).json()) as { id: string }
+      expect(receipt.id).toMatch(/^[0-9a-f-]{36}$/)
+      expect(await (await post("peer/status", { id: receipt.id, target: "pc" }, peer)).json())
+        .toMatchObject({ ok: true, id: receipt.id })
       expect(await (await call("request", "local", local)).json()).toMatchObject({ ok: true, machine: "pc" })
     } finally {
       listener.closeAllConnections()

@@ -60,6 +60,8 @@ export interface BuildTunnelServerOptionsInput {
    * Other tunnels carry the scope header with value "0".
    */
   pairingScope?: "host"
+  /** The served pairing's fingerprint, injected as `x-agentproto-pairing-fingerprint`
+   *  only when `pairingScope` is `"host"` (otherwise the header is `"-"`). */
   pairingFingerprint?: string
   /**
    * The public base (origin plus path prefix, e.g.
