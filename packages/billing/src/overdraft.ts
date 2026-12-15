@@ -6,13 +6,13 @@
  */
 import { fold, type Lot, type WalletEvent } from "@agentproto/wallet"
 import type { BillingHandle } from "./define-billing-manifest.js"
-import { canonicalAssetRef } from "./model.js"
+import { canonicalAssetRef, normalizeRef } from "./model.js"
 import { periodIsOpen } from "./periods.js"
 import { normalizeLimitAsset, type BillingOverdraftStore, type BillingStateStore, type CauseEvent } from "./ports.js"
 import { OVERDRAFT_UNLIMITED } from "./schema.js"
 
 /** O4: the one debt lot of an account and an asset has a fixed id, so a replay writes the same lot. */
-export const debtLotId = (accountId: string, asset: string): string => `debt:${canonicalAssetRef(asset) ?? asset}:${accountId}`
+export const debtLotId = (accountId: string, asset: string): string => `debt:${canonicalAssetRef(asset) ?? normalizeRef(asset)}:${accountId}`
 
 /** The origin the compensation events carry, so a report counts them neither as a purchase nor as usage (O3). */
 export const COMPENSATION_ORIGIN = "compensation"

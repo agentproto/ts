@@ -19,7 +19,7 @@ export function offerToProduct(offer: Offer, on: ProductDefinition["on"], opts?:
     id: offer.id,
     kind: "pricing",
     on,
-    price: { model: "one-time", amountMinor: p.amountMinor, currency: normalizeCurrency(p.currency) },
+    price: { model: "one-time", amountMinor: p.amountMinor, currency: normalizeCurrency(p.currency).toLowerCase() },
     ...(opts?.billingRail ? { billingRail: opts.billingRail } : {}),
   } as ProductDefinition)
 }
