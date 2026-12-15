@@ -13,7 +13,6 @@ import { buildRouteAwareLaunchConfig, type RouteAwareLaunchConfig } from "../../
 import { resolveClaudeCodeOauthToken, verifyLocalLoginPresent } from "../../accounts/claude-code-oauth-source.js"
 import { getProviderKey } from "../../accounts/providers-store.js"
 import { getModelProvider } from "@agentproto/model-catalog/llm"
-import { findAnthropicGatewayPreset } from "@agentproto/provider-presets"
 import { checkModelAdapterEligibility, checkModelWalletEligibility, modelAdapterIncompatibleMessage, modelWalletIneligibleMessage } from "../../catalog-models.js"
 import { type AuthMethod, type SubaccountPin } from "@agentproto/auth"
 import type { RouteSpec } from "../../config/session-config.js"
@@ -635,6 +634,9 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
       ...(authModel ? { model: authModel } : {}),
       descriptor: resolved.authDescriptor,
       ...(pinnedProvider ? { requestedProvider: pinnedProvider } : {}),
+      ...(spawnDefaults.auth.requestedMode
+        ? { requestedMode: spawnDefaults.auth.requestedMode }
+        : {}),
     })
     const effectiveGatewayProvider = ctx.input.route?.gateway ?? inferredGatewayForAuth
     // When a gateway route is in effect, the provider-store key is looked up
@@ -898,6 +900,9 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
       model: modelForRoute,
       descriptor: resolved.authDescriptor,
       ...(spawnDefaults.auth.provider ? { requestedProvider: spawnDefaults.auth.provider } : {}),
+      ...(spawnDefaults.auth.requestedMode
+        ? { requestedMode: spawnDefaults.auth.requestedMode }
+        : {}),
     })
   })()
   if (!descriptorRoute && effectiveGatewayProvider) {

@@ -958,31 +958,30 @@ export function modelIdPrefixProvider(modelId: string): string | undefined {
 /**
  * Infer an Anthropic-compatible gateway id (preset) for a fixed-provider
  * Anthropic adapter when the model bills through a gateway provider (e.g.
- * kimi-k2.7-code -> moonshot). Shared by resolveAuthSpec and spawn wiring so
- * credential lookup, eligibility guards, and persisted descriptor.route use
- * the same precedence as auth resolution:
- *   requestedProvider > modelProviders[model] > modelDerivedApiKey prefix > catalog.
- *
- * Only fixed `descriptor.provider === "anthropic"` adapters are eligible;
- * router/pass-through adapters (no fixed provider) keep their own model
- * routing and must not be guessed into a gateway preset.
- */
+ * kimi-k2.7-code -> moonshot). Shared by resolveAuthSpec and spawn wiring
+ * (credential lookup, guards, descriptor.route) with the same precedence as
+ * auth resolution: requestedProvider > modelProviders[model] >
+ * modelDerivedApiKey prefix > catalog. Only `provider === "anthropic"`
+ * adapters are eligible; router adapters keep their own routing. A requested
+ * SUBSCRIPTION mode never infers a gateway: its bearer only works on the
+ * adapter's own provider, and the wallet guard reports the mismatch. */
 export function inferAnthropicCompatibleGatewayProvider(input: {
   routeGateway?: string
   model?: string
   descriptor: Pick<AdapterAuthDescriptor, "provider" | "modelProviders" | "modelDerivedApiKey">
   requestedProvider?: string
+  requestedMode?: "subscription" | "api-key"
 }): string | undefined {
   if (input.routeGateway) return input.routeGateway
-  if (!input.model) return undefined
-  if (input.descriptor.provider !== "anthropic") return undefined
-  const inferredProvider =
+  if (input.requestedMode === "subscription") return undefined
+  if (!input.model || input.descriptor.provider !== "anthropic") return undefined
+  const inferred =
     input.requestedProvider ??
     input.descriptor.modelProviders?.[input.model] ??
     (input.descriptor.modelDerivedApiKey ? modelIdPrefixProvider(input.model) : undefined) ??
     getModelProvider(input.model)
-  const preset = inferredProvider ? findAnthropicGatewayPreset(inferredProvider) : undefined
-  if (!preset || !inferredProvider || inferredProvider === input.descriptor.provider) return undefined
+  const preset = inferred ? findAnthropicGatewayPreset(inferred) : undefined
+  if (!preset || !inferred || inferred === input.descriptor.provider) return undefined
   return preset.id
 }
 
@@ -1079,6 +1078,7 @@ export function resolveAuthSpec(
       model: input.model,
       descriptor: input.descriptor,
       ...(input.requestedProvider ? { requestedProvider: input.requestedProvider } : {}),
+      ...(input.requestedMode ? { requestedMode: input.requestedMode } : {}),
     })
     const candidate = inferredProvider ? findAnthropicGatewayPreset(inferredProvider) : undefined
     if (candidate && inferredProvider) {
