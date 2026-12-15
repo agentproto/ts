@@ -96,6 +96,23 @@ describe("gatewayAsAdapterHint (issue #1647 — actionable adapter_not_found)", 
     expect(gatewayAsAdapterHint("totally-made-up-adapter")).toBeUndefined()
   })
 
+  it("offers to install the OpenCode adapter when it cannot be resolved", async () => {
+    const registry = createSessionsRegistry({ persist: false })
+    try {
+      const result = await spawnAgentSession(
+        { registry, resolveAgentAdapter: async () => null },
+        { adapter: "opencode", cwd: tmpdir() },
+      )
+      expect(result).toMatchObject({
+        ok: false,
+        code: "adapter_not_found",
+        message: "OpenCode adapter is unavailable. If it is not installed, run `agentproto install opencode`.",
+      })
+    } finally {
+      registry.shutdown()
+    }
+  })
+
   it("agent_start surfaces the hint on adapter_not_found", async () => {
     const registry = createSessionsRegistry({ persist: false })
     try {

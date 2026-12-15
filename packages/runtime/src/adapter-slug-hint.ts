@@ -41,7 +41,6 @@ const KNOWN_GATEWAY_IDS: ReadonlySet<string> = new Set([
   "openrouter",
   "requesty",
   "opencode-go",
-  "opencode",
   "deepseek",
   "xai-anthropic",
   "llm-endpoint",

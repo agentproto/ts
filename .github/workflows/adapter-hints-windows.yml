@@ -1,0 +1,34 @@
+name: Adapter hints (Windows)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "packages/runtime/src/adapter-slug-hint.ts"
+      - "packages/runtime/src/spawn/session-spawn/profile-auth.ts"
+      - "packages/runtime/src/__tests__/session-spawn-device-workspace.test.ts"
+      - ".github/workflows/adapter-hints-windows.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  adapter-hints-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter "@agentproto/runtime^..." -r build
+        env:
+          npm_config_script_shell: C:/Program Files/Git/bin/bash.exe
+      - run: pnpm --filter @agentproto/runtime test session-spawn-device-workspace.test.ts -t gatewayAsAdapterHint
