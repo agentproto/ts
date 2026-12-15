@@ -321,6 +321,37 @@ describe("parent relay: the host delivers to the right parent", () => {
     expect(sent[0]?.text).toBe("blocked on a flaky test")
   })
 
+  it("a refused delivery (parent inbox full) is a failure, not a success", async () => {
+    const fakeRegistry: ParentRelayRegistry = {
+      get: (id: string) =>
+        id === "sess_parent"
+          ? { id: "sess_parent", status: "running" }
+          : id === "sess_box"
+            ? { id: "sess_box", status: "running", parentSessionId: "sess_parent" }
+            : undefined,
+      sendMessage: async envelope => ({
+        messageId: envelope.id,
+        queued: false,
+        delivered: null,
+        urgencyApplied: envelope.urgency,
+        refused: "inbox-full",
+      }),
+    }
+    const remote = mintParentRelayGrant({
+      parentSessionId: "sess_parent",
+      boxSessionId: "sess_box",
+      url: "https://host.example",
+    })
+    const result = await deliverParentRelayMessage({
+      token: remote.token,
+      payload: { message: "report from the box", kind: "report", urgency: "next-turn" },
+      registry: fakeRegistry,
+    })
+    expect(result.ok).toBe(false)
+    if (result.ok) throw new Error("expected a refusal")
+    expect(result.code).toBe("relay_inbox_full")
+  })
+
   it("writes exactly one ledger line, only after sendMessage resolves", async () => {
     const dir = mkdtempSync(join(tmpdir(), "parent-relay-ledger-"))
     const ledgerPath = join(dir, "delivery-ledger.jsonl")
