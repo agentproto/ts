@@ -1406,6 +1406,7 @@ export {
   winDaemonShimCommand,
   winExecutionPolicyBlocksScripts,
   winSchtasksTaskAbsent,
+  winLegacyStartupScriptPath,
   winStartupDir,
   winStartupScriptPath,
 } from "./daemon/windows.js"

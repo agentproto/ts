@@ -130,6 +130,17 @@ describe("agentproto sessions start — orchestrator / mcpServers flags", () => 
     expect(body.cwd).toBe(resolve("/tmp/foo"))
   })
 
+  it.each([undefined, "C:\\Work\\project"])("preserves the paired daemon cwd (%s)", async cwd => {
+    vi.stubEnv("AGENTPROTO_PAIR_EXEC", "1")
+    try {
+      await runSessions(["start", "claude-code", ...(cwd ? ["--cwd", cwd] : [])])
+      const [, body] = httpPostJson.mock.calls[0] as [string, Record<string, unknown>]
+      expect(body.cwd).toBe(cwd)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it("does not stamp a shell cwd when --workspace is given (daemon resolves it)", async () => {
     await runSessions(["start", "claude-code", "--workspace", "agentproto"])
     const [, body] = httpPostJson.mock.calls[0] as [string, Record<string, unknown>]
@@ -232,7 +243,7 @@ describe("agentproto sessions start — orchestrator / mcpServers flags", () => 
     ])
 
     expect(code).toBe(0)
-    expect(readFileMock).toHaveBeenCalledWith("/tmp/mcp-servers.json", "utf8")
+    expect(readFileMock).toHaveBeenCalledWith(resolve("/tmp/mcp-servers.json"), "utf8")
     const [, body] = httpPostJson.mock.calls[0] as [string, Record<string, unknown>]
     expect(body.mcpServers).toEqual(servers)
   })
@@ -432,7 +443,7 @@ describe("agentproto sessions start — --access-profile / --worktree flags", ()
       "@/tmp/sandbox-spec.json",
     ])
     expect(code).toBe(0)
-    expect(readFileMock).toHaveBeenCalledWith("/tmp/sandbox-spec.json", "utf8")
+    expect(readFileMock).toHaveBeenCalledWith(resolve("/tmp/sandbox-spec.json"), "utf8")
     const [, body] = httpPostJson.mock.calls[0] as [string, Record<string, unknown>]
     expect(body.sandbox).toEqual({ provider: "box" })
   })
