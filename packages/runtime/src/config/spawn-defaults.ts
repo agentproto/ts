@@ -982,7 +982,7 @@ export function inferAnthropicCompatibleGatewayProvider(input: {
     getModelProvider(input.model)
   const preset = inferred ? findAnthropicGatewayPreset(inferred) : undefined
   if (!preset || !inferred || inferred === input.descriptor.provider) return undefined
-  return preset.id
+  return preset.id // the preset table's own lookup key (findAnthropicGatewayPreset round-trips)
 }
 
 /**
@@ -1081,7 +1081,7 @@ export function resolveAuthSpec(
       ...(input.requestedMode ? { requestedMode: input.requestedMode } : {}),
     })
     const candidate = inferredProvider ? findAnthropicGatewayPreset(inferredProvider) : undefined
-    if (candidate && inferredProvider) {
+    if (candidate) {
       inferredGatewayPreset = candidate
       gatewayRoute = candidate
     }
