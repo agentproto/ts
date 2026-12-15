@@ -168,8 +168,6 @@ export interface SetupVerbs {
   firstRun(slug: string, prompt: string, onLine: (line: string) => void): Promise<FirstRunResult>
   /** Is an app with this id installed (`~/.agentproto/apps.json`)? */
   appInstalled(appId: string): boolean
-  /** `agentproto app install <dir>` — register an app id→dir mapping. */
-  appInstall(dir: string): Promise<number>
   /** `agentproto app install <appId>` — resolve the catalog entry and let
    *  the daemon install its pinned source. */
   appInstallFromCatalog(appId: string): Promise<number>
@@ -179,8 +177,6 @@ export interface SetupVerbs {
 export interface StepCatalogEntry {
   appId: string
   name?: string
-  description?: string
-  version?: string
   featured?: boolean
   installed?: boolean
   source?: { kind?: string; url?: string }
@@ -286,10 +282,6 @@ export interface StepSources {
   resolveSkillPackDir(): Promise<string | null>
   /** Latest published skill pack version, `null` when offline/slow. */
   latestSkillPackVersion(): Promise<string | null>
-  /** A built-in app dir resolvable from the CLI package, or `null`. */
-  resolveBuiltinAppDir(appId: string): Promise<string | null>
-  /** Is an app with this id installed (`~/.agentproto/apps.json`)? */
-  appInstalled(appId: string): boolean
   /** The daemon's `app_catalog` rows, or `null` when the daemon is
    *  unreachable (not running, offline) — callers must degrade silently. */
   appCatalog(): Promise<StepCatalogEntry[] | null>

@@ -784,14 +784,14 @@ function parseCatalogBlocks(texts: string[]): { entries: CatalogRow[]; warnings:
  *  `{url, sha256}` for a bundle, `{url, ref?, subdir?, sha}` for git (never
  *  with `allowBuild` unless `--allow-build`), plus `catalogUrl` when the
  *  entry carries one (same as the store panel does). */
-async function installFromCatalog(
+export async function installFromCatalog(
   appId: string,
-  opts: { allowBuild: boolean; dataDirArg?: string },
+  opts: { allowBuild: boolean; dataDirArg?: string; catalogUrl?: string },
 ): Promise<number> {
   const { code, texts } = await callDaemonAppToolRaw("install", "app_catalog", {})
   if (code !== 0) return code
   const { entries, warnings } = parseCatalogBlocks(texts)
-  const entry = entries.find(e => e.appId === appId)
+  const entry = entries.find(e => e.appId === appId && (opts.catalogUrl === undefined || e.catalogUrl === opts.catalogUrl))
   if (!entry) {
     process.stderr.write(
       `agentproto app install: no catalog entry named '${appId}'.\n` +

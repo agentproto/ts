@@ -7,6 +7,7 @@
  * own stdout/stderr is being buffered behind a spinner.
  */
 
+import { DEFAULT_CATALOG_SOURCE_URL } from "@agentproto/runtime/app-catalog"
 import { spawn } from "node:child_process"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
@@ -174,13 +175,9 @@ function realVerbs(cwd: string): SetupVerbs {
     modelsSummary: () => modelsSummary(),
     firstRun: (slug, prompt, onLine) => runFirstSession(slug, prompt, onLine, { cwd }),
     appInstalled: (appId) => findInstalledAppDir(appId) !== undefined,
-    appInstall: async (dir) => {
-      const { runAppInstall } = await import("../commands/app.js")
-      return runAppInstall([dir])
-    },
     appInstallFromCatalog: async (appId) => {
-      const { runAppInstall } = await import("../commands/app.js")
-      return runAppInstall([appId])
+      const { installFromCatalog } = await import("../commands/app.js")
+      return installFromCatalog(appId, { allowBuild: false, catalogUrl: DEFAULT_CATALOG_SOURCE_URL })
     },
   }
 }

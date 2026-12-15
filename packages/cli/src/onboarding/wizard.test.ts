@@ -214,11 +214,12 @@ describe("--only / --skip / --json / Next", () => {
     expect(json.applied).toEqual([{ step: "a", action: "a.go", title: "a.go", status: "applied", detail: "done" }])
   })
 
-  it("Next hints point at the Control Center and `remote enable --qr`", async () => {
+  it("Next links to the Control Center, App Store, and phone setup", async () => {
     const s = setup([])
     await runSetupWizard(YES, s.deps)
     const next = s.logs.find((l) => l.startsWith("note Next:")) ?? ""
     expect(next).toContain("agentproto remote enable --qr")
+    expect(next).toContain("http://127.0.0.1:18790/store")
     expect(next).toContain("http://127.0.0.1:18790/apps/@agentproto/sessions-panel/ui")
   })
 })

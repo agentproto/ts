@@ -1,68 +1,90 @@
-/**
- * The apps step's catalog branch: `featured` entries of the daemon's
- * `app_catalog` that are not installed become opt-in install proposals;
- * an unreachable daemon or an empty catalog changes nothing.
- */
-
+import { DEFAULT_CATALOG_SOURCE_URL } from "@agentproto/runtime/app-catalog"
 import { describe, it, expect } from "vitest"
 import { appsStep } from "./steps/apps.js"
 import type { StepCatalogEntry } from "./types.js"
+import { runSetupWizard } from "./wizard.js"
 import { createFakeContext } from "./__fixtures__/fake-context.js"
 import { createFakeSetup } from "./__fixtures__/fake-setup.js"
 
-const FEATURED: StepCatalogEntry = {
-  appId: "@agentik/session-chat",
-  name: "Session Chat",
-  featured: true,
-  installed: false,
-  source: { kind: "agentapp", url: "https://example.test/session-chat-0.2.0.agentapp" },
+const STORE_ID = "@agentproto/app-store"
+const CHAT_ID = "@agentproto/session-chat"
+const STORE: StepCatalogEntry = {
+  appId: STORE_ID,
+  name: "App Store",
+  catalogUrl: DEFAULT_CATALOG_SOURCE_URL,
+  source: { kind: "agentapp", url: "https://example.test/app-store.agentapp" },
 }
+const CHAT: StepCatalogEntry = { ...STORE, appId: CHAT_ID, name: "Control Center" }
 
 function ctxWith(catalog: StepCatalogEntry[] | null) {
   return createFakeContext({ sources: { appCatalog: async () => catalog } })
 }
 
-describe("apps step: featured catalog entries", () => {
-  it("proposes featured, not-installed, remote entries only", async () => {
+describe("setup app selection", () => {
+  it("offers one picker for the public catalog, with featured apps first after the App Store", async () => {
     const ctx = ctxWith([
-      FEATURED,
-      { ...FEATURED, appId: "@x/installed", installed: true },
-      { ...FEATURED, appId: "@x/not-featured", featured: false },
-      { appId: "@x/local", featured: true, installed: false, source: { kind: "local" } },
+      CHAT,
+      { ...STORE, appId: "@example/featured", name: "Featured", featured: true },
+      STORE,
+      { ...STORE, appId: "@example/installed", installed: true },
+      { ...STORE, appId: "@example/local", source: undefined },
+      { ...STORE, appId: "@example/hosted", source: { kind: "hosted" } },
+      { ...STORE, appId: "@example/other", catalogUrl: "https://example.test/catalog.json" },
     ])
-    const checks = await appsStep.detect(ctx)
-    const featured = checks.filter((c) => c.data?.featured === true)
-    expect(featured.map((c) => c.data?.appId)).toEqual(["@agentik/session-chat"])
-    expect(featured[0]!.status).toBe("warn")
-    expect(featured[0]!.fix).toBe("agentproto app install @agentik/session-chat")
-  })
-
-  it("adds nothing when the daemon is unreachable or the catalog is empty", async () => {
-    const baseline = await appsStep.detect(ctxWith(null))
-    expect(await appsStep.detect(ctxWith([]))).toEqual(baseline)
-    expect(baseline.some((c) => c.data?.featured === true)).toBe(false)
-    const throwing = createFakeContext({ sources: { appCatalog: async () => Promise.reject(new Error("down")) } })
-    expect(await appsStep.detect(throwing)).toEqual(baseline)
-  })
-
-  it("the featured action is opt-in and installs through the catalog when interactive", async () => {
-    const ctx = ctxWith([FEATURED])
-    const checks = await appsStep.detect(ctx)
-    const actions = await appsStep.plan!(checks, ctx, new Map())
-    const action = actions.find((a) => a.id === "apps.install.apps.featured.@agentik/session-chat")
-    expect(action?.default).toBe(false)
-
-    const interactive = createFakeSetup(ctx, { interactive: true })
-    expect(await action!.apply(interactive.io)).toEqual({ ok: true, detail: "installed" })
-    expect(interactive.calls).toEqual(["appInstallFromCatalog @agentik/session-chat"])
-  })
-
-  it("non-interactive: installs nothing, points at the store", async () => {
-    const ctx = ctxWith([FEATURED])
     const actions = await appsStep.plan!(await appsStep.detect(ctx), ctx, new Map())
-    const action = actions.find((a) => a.id.includes("featured"))!
-    const batch = createFakeSetup(ctx, { interactive: false })
-    expect(await action.apply(batch.io)).toEqual({ ok: true, detail: "agentproto app store" })
-    expect(batch.calls).toEqual([])
+
+    expect(actions).toHaveLength(1)
+    expect(actions[0]?.choices).toEqual([
+      { value: STORE_ID, label: "App Store", default: true },
+      { value: "@example/featured", label: "Featured", default: false },
+      { value: CHAT_ID, label: "Control Center", default: false },
+    ])
+  })
+
+  it("installs only the App Store under --yes and skips it when already installed", async () => {
+    for (const installed of [false, true]) {
+      const setup = createFakeSetup(ctxWith([CHAT, { ...STORE, installed }]), { steps: [appsStep] })
+      await runSetupWizard({ yes: true, dryRun: false, json: false }, setup.deps)
+
+      expect(setup.prompts).toEqual([])
+      expect(setup.calls).toEqual(installed ? [] : [`appInstallFromCatalog ${STORE_ID}`])
+    }
+  })
+
+  it("allows the App Store to be deselected interactively", async () => {
+    const setup = createFakeSetup(ctxWith([STORE, CHAT]), {
+      steps: [appsStep],
+      interactive: true,
+      answers: [[CHAT_ID]],
+    })
+    await runSetupWizard({ yes: false, dryRun: false, json: false }, setup.deps)
+
+    expect(setup.prompts).toEqual(["multiselect Choose apps to install"])
+    expect(setup.calls).toEqual([`appInstallFromCatalog ${CHAT_ID}`])
+  })
+
+  it("continues after an install fails and reports each result", async () => {
+    const setup = createFakeSetup(ctxWith([CHAT, STORE]), {
+      steps: [appsStep],
+      interactive: true,
+      answers: [[CHAT_ID, STORE_ID]],
+      codes: { [`appInstallFromCatalog ${STORE_ID}`]: 1 },
+    })
+    const { report } = await runSetupWizard({ yes: false, dryRun: false, json: false }, setup.deps)
+
+    expect(setup.calls).toEqual([`appInstallFromCatalog ${STORE_ID}`, `appInstallFromCatalog ${CHAT_ID}`])
+    expect(report.applied[0]).toMatchObject({
+      status: "failed",
+      detail: "App Store: install failed (exit 1) · Control Center: installed",
+    })
+  })
+
+  it("skips the picker when the catalog is unavailable", async () => {
+    const setup = createFakeSetup(ctxWith(null), { steps: [appsStep], interactive: true })
+    await runSetupWizard({ yes: false, dryRun: false, json: false }, setup.deps)
+
+    expect(setup.prompts).toEqual([])
+    expect(setup.calls).toEqual([])
+    expect(setup.logs).toContain("success Apps  catalog unavailable")
   })
 })

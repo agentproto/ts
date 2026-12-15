@@ -234,6 +234,7 @@ export async function runSetupWizard(opts: WizardOptions, deps: WizardDeps): Pro
   ui.note(
     [
       `Control Center  http://127.0.0.1:${port}/apps/${app}/ui`,
+      `App Store       http://127.0.0.1:${port}/store`,
       "Your phone      agentproto remote enable --qr",
       "Pair a device   agentproto pair offer",
       "Sandboxes       agentproto sandbox list",
