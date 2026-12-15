@@ -43,7 +43,8 @@ export const sudoToolDoc = defineToolFamilyDoc({
         args: { target: "pc", id: "95415db1-82cd-4547-9560-00e945c74f99" },
         outcome: "The target returns the registration status for that ID.",
       }],
-      returns: "The request receipt, including the decision or ticket issuance status on authority-backed requests.",
+      returns: "The request receipt, including the decision and Windows broker status when configured.",
+      pitfalls: ["Poll after the operator approves. On a Windows target, a status call queues the verified approval ticket for the broker."],
     },
   },
 })

@@ -6,7 +6,7 @@ export async function callSudoAuthority(
   action: SudoAction,
   request: SudoRequest | SudoStatus,
   requester: string,
-  onTicket?: (receipt: Extract<SudoResult, { ok: true }>, envelope: string) => Promise<void>,
+  projectStatus?: (receipt: Extract<SudoResult, { ok: true }>, envelope: string | undefined) => Promise<SudoResult>,
 ): Promise<SudoResult> {
   const fail = { ok: false, error: "authority_unavailable" } as const
   try {
@@ -36,9 +36,11 @@ export async function callSudoAuthority(
       } else if (receipt.id !== request.id) {
         return fail
       }
-      if (onTicket && receipt.status === "ticket_issued" && body && typeof body === "object" &&
-          "ticket" in body && typeof body.ticket === "string" && body.ticket.length <= 8192) {
-        await onTicket(receipt, body.ticket)
+      if (projectStatus) {
+        const envelope = receipt.status === "ticket_issued" && body && typeof body === "object" &&
+          "ticket" in body && typeof body.ticket === "string" && body.ticket.length <= 8192
+          ? body.ticket : undefined
+        return projectStatus(receipt, envelope)
       }
     }
     return result.data
