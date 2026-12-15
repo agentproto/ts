@@ -211,8 +211,12 @@ export function buildSpawnSessionHttpArgs(
         ),
       ]
     : []
+  // Preserve an explicit empty array (`[]` = notifications off). Only omit the
+  // field when the client did not provide `notifyParent` or it was unparseable.
   const notifyParentField: Pick<SpawnAgentSessionInput, "notifyParent"> =
-    notifyParentList.length > 0 ? { notifyParent: notifyParentList } : {}
+    b.notifyParent !== undefined && Array.isArray(notifyParentEvents)
+      ? { notifyParent: notifyParentList }
+      : {}
   return {
     adapter,
     // The ONE resolved slug under both keys (`harness ?? adapter ?? preset`),

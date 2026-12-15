@@ -104,8 +104,14 @@ function formatCrashNotice(child: SessionDescriptor, ev: SessionExitedEvent): st
 function formatTurnEndNotice(child: SessionDescriptor, ev: SessionTurnEndEvent): string {
   const who = child.label ?? child.id
   const reason = ev.reason ?? "turn-end"
-  const said = firstLine(child.activitySummary?.text)
-  return `[child-done] ${who}: ${reason}${said ? ` — ${said}` : ""}`
+  const said = firstLine(ev.lastMessage) ?? firstLine(child.activitySummary?.text)
+  const flags = [
+    ev.error ? "error" : undefined,
+    ev.empty ? "empty turn" : undefined,
+    ev.silent ? "silent no-op" : undefined,
+  ].filter((x): x is string => Boolean(x))
+  const suffix = flags.length > 0 ? ` (${flags.join(", ")})` : ""
+  return `[child-done] ${who}: ${reason}${suffix}${said ? ` — ${said}` : ""}`
 }
 
 function formatBlockedNotice(child: SessionDescriptor, ev: SessionAwaitingInputEvent): string {

@@ -1840,7 +1840,8 @@ async function restartAgentSessionOnce(
       // persistent supervisor's restart silently become idle-reapable and
       // lose its crash-detect opt-ins.
       ...(prev.keepAlive ? { keepAlive: true } : {}),
-      ...(prev.notifyParentOnCrash ? { notifyParentOnCrash: true, ...(prev.notifyParent ? { notifyParent: prev.notifyParent } : {}) } : {}),
+      ...(prev.notifyParent ? { notifyParent: prev.notifyParent } : {}),
+      ...(prev.notifyParentOnCrash ? { notifyParentOnCrash: true } : {}),
       ...(prev.sentinelAutoWatch === false ? { sentinelAutoWatch: false } : {}),
       ...(prev.restartPolicy ? { restartPolicy: prev.restartPolicy } : {}),
       ...(prev.turnRetry ? { turnRetry: prev.turnRetry } : {}),
@@ -2696,7 +2697,8 @@ async function restartAgentSessionOnce(
       ...(prev.depth !== undefined ? { depth: prev.depth } : {}),
       ...(prev.detached ? { detached: true } : {}),
       ...(prev.keepAlive ? { keepAlive: true } : {}),
-      ...(prev.notifyParentOnCrash ? { notifyParentOnCrash: true, ...(prev.notifyParent ? { notifyParent: prev.notifyParent } : {}) } : {}),
+      ...(prev.notifyParent ? { notifyParent: prev.notifyParent } : {}),
+      ...(prev.notifyParentOnCrash ? { notifyParentOnCrash: true } : {}),
       ...(prev.sentinelAutoWatch === false ? { sentinelAutoWatch: false } : {}),
       ...(prev.restartPolicy ? { restartPolicy: prev.restartPolicy } : {}),
       ...(box.turnRetry ? { turnRetry: resolveTurnRetryPolicy(box.turnRetry) } : prev.turnRetry ? { turnRetry: prev.turnRetry } : {}),
