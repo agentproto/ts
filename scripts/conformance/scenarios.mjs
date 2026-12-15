@@ -555,6 +555,7 @@ export async function c12Model(ctx) {
   const evidence = { requested, ran, reportedModels: [...new Set(turn.models)] }
   if (!ran) return fail("no model reported for the turn (usage records carry none)", evidence)
   if (!sameModel(ran, requested)) return fail(`requested ${requested} but ${ran} ran`, evidence)
+  if (ctx.lane.freeZen) return pass({ ...evidence, defaultCheck: "skipped: the adapter default is outside the free Zen selection" })
   // A model-less spawn must run the manifest's declared default, or refuse
   // clearly (e.g. no credential for the default's provider on this lane).
   // What the HARNESS reports as having run decides, not the daemon's own

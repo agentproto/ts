@@ -17,7 +17,7 @@
  * variable CONFORMANCE_MODEL_<LANE> / CONFORMANCE_ALT_MODEL_<LANE> overrides
  * it). Lanes run concurrently (one e2b box each); scenarios within a lane stay
  * serial because they share sessions and order (see RUN_ORDER).
- *   opencode     OPENROUTER_API_KEY (the model's provider prefix picks the key).
+ *   opencode     OPENCODE_API_KEY for Zen by default; the provider prefix picks the key.
  *   claude-code  CLAUDE_CODE_OAUTH_TOKEN.
  *   mastracode   OPENROUTER_API_KEY; the print adapter, Claude models never.
  * `--zero-cost` swaps the opencode lane for whichever zero-priced models the
@@ -258,7 +258,8 @@ async function buildLane(slug, env, opts = {}) {
       if (opts.zeroCost) return opencodeZeroCostLane(env)
       const models = laneModels(slug, env)
       // The model's provider prefix says which key funds it.
-      const keyVar = { "opencode-go": "OPENCODE_GO_API_KEY", openrouter: "OPENROUTER_API_KEY" }[models.model.split("/")[0]]
+      const provider = models.model.split("/")[0]
+      const keyVar = { opencode: "OPENCODE_API_KEY", "opencode-go": "OPENCODE_GO_API_KEY", openrouter: "OPENROUTER_API_KEY" }[provider]
       const key = keyVar ? env[keyVar] : null
       if (keyVar && !key) return { adapter: slug, skip: `no credential: ${keyVar} is not set for the opencode lane` }
       return {
@@ -267,6 +268,9 @@ async function buildLane(slug, env, opts = {}) {
         altModel: models.altModel,
         ...(key ? { auth: { mode: "api-key", apiKey: key } } : {}),
         passthrough: keyVar === "OPENROUTER_API_KEY" ? ["OPENROUTER_API_KEY"] : [],
+        // The daemon injects the explicit credential for both Zen and Go
+        // through the adapter's model-derived OPENCODE_API_KEY mapping.
+        freeZen: provider === "opencode" && (models.model === "opencode/big-pickle" || models.model.endsWith("-free")),
         badAuth: { auth: { mode: "api-key", apiKey: keyVar === "OPENROUTER_API_KEY" ? "sk-or-v1-" + "0".repeat(64) : "sk-conformance-invalid-opencode-key" } },
       }
     }
@@ -477,6 +481,7 @@ async function main() {
     MASTRACODE_DISABLE_TITLE_GENERATION: "1",
     NODE_OPTIONS: `--import=data:text/javascript;base64,${readFileSync(new URL("./mastracode-openrouter-cap.mjs", import.meta.url)).toString("base64")}`,
     ...(process.env.CLAUDE_CODE_OAUTH_TOKEN ? { CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN } : {}),
+    ...(process.env.OPENCODE_API_KEY ? { OPENCODE_API_KEY: process.env.OPENCODE_API_KEY } : {}),
     ...(process.env.OPENCODE_GO_API_KEY ? { OPENCODE_GO_API_KEY: process.env.OPENCODE_GO_API_KEY } : {}),
     ...(process.env.OPENROUTER_API_KEY ? { OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY } : {}),
   }

@@ -175,9 +175,8 @@ jobs:
           SCENARIOS: ${{ matrix.scenarios }}
           E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # The secret that funds a lane's model follows the model's provider
-          # prefix (opencode-go: the Go key, openrouter: the OpenRouter key).
-          # No key: the lane is skipped.
+          # The OpenCode model's provider selects its credential. Zen is the default.
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           OPENCODE_GO_API_KEY: ${{ (secrets.OPENCODE_GO_API_KEY_HODL || secrets.OPENCODE_GO_API_KEY_WS01 || secrets.OPENCODE_GO_API_KEY) }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           # Models come from scripts/conformance/model-lists.json; a repo variable
