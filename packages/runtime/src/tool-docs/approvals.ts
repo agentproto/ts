@@ -29,7 +29,7 @@ export const approvalsToolDoc = defineToolFamilyDoc({
       note: "Routing writes are operator-only over the CLI: `approvals routing set|unset <target>`. There is no write from this tool.",
     },
   ],
-  seeAlso: ["ap-approvals", "permissions"],
+  seeAlso: ["sudo", "ap-approvals", "permissions"],
   tools: {
     approval_request: {
       effect: "write",

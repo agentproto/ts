@@ -4,6 +4,7 @@ import { describeDaemonError, discoverDaemon, httpPostJson, printNoDaemonError }
 const USAGE = `Usage:
   agentproto sudo request --target <local|machine> winget <install|upgrade> --id <package> --version <version> [--source winget]
   agentproto sudo status <request-id> [--target <local|machine>]
+  agentproto sudo authority --directory <private-directory>
 `
 
 export async function runSudo(args: readonly string[]): Promise<number> {
@@ -14,6 +15,23 @@ export async function runSudo(args: readonly string[]): Promise<number> {
   }
 
   try {
+    if (action === "authority") {
+      const { values } = parseArgs({ args: rest, options: { directory: { type: "string" } } })
+      if (!values.directory) throw new Error(USAGE)
+      const { serveSudoAuthority } = await import("@agentproto/runtime")
+      const shutdown = new AbortController()
+      const stop = () => shutdown.abort()
+      process.once("SIGINT", stop)
+      process.once("SIGTERM", stop)
+      try {
+        await serveSudoAuthority(values.directory, shutdown.signal)
+      } finally {
+        process.removeListener("SIGINT", stop)
+        process.removeListener("SIGTERM", stop)
+      }
+      return 0
+    }
+
     let payload: object
     if (action === "request") {
       const { values, positionals } = parseArgs({
@@ -57,7 +75,7 @@ export async function runSudo(args: readonly string[]): Promise<number> {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
     return 0
   } catch (error) {
-    process.stderr.write(`agentproto sudo: ${describeDaemonError(String(error instanceof Error ? error.message : error))}\n`)
+    process.stderr.write(`agentproto sudo: ${describeDaemonError(error instanceof Error ? error.message : String(error))}\n`)
     return 2
   }
 }

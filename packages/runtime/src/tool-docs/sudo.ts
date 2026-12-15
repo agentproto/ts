@@ -26,8 +26,12 @@ export const sudoToolDoc = defineToolFamilyDoc({
         outcome: "The configured peer checks its policy and returns a request ID.",
       }],
       returns: "Request ID, resolved machine, exact package operation and registration status.",
+      humanGate: {
+        when: "always for an authority-backed request",
+        action: "The configured operator approves the exact package and machine on the authority’s Telegram card.",
+      },
       pitfalls: [
-        "Registration does not run WinGet. A remote request fails if the paired target cannot handle it.",
+        "An authority-backed request waits for the operator’s Telegram decision. A remote request fails if the paired target cannot handle it.",
         "Available only in the sudo profile for an authenticated agent listed in sudo.agents.",
         "A peer request is accepted only when the receiving host lists the controller's pairing fingerprint in sudo.incomingPeers (otherwise peer_not_authorized).",
       ],
@@ -39,7 +43,7 @@ export const sudoToolDoc = defineToolFamilyDoc({
         args: { target: "pc", id: "95415db1-82cd-4547-9560-00e945c74f99" },
         outcome: "The target returns the registration status for that ID.",
       }],
-      returns: "The request receipt, while it remains available on the target daemon.",
+      returns: "The request receipt, including the decision or ticket issuance status on authority-backed requests.",
     },
   },
 })

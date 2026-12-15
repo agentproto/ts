@@ -141,6 +141,8 @@ export interface ApprovalRecord {
   reach?: ApprovalReachOption
   decision?: ApprovalDecisionRecord
   consumedAt?: string
+  /** Persisted with consumption by the isolated sudo approval engine. */
+  sudoTicket?: { envelope: string; expires: number }
   /** Set when the producer cancelled the request (`pending -> cancelled`):
    *  never a signature, never consumable. Absent on every older record. */
   cancelledAt?: string
