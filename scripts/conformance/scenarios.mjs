@@ -174,14 +174,17 @@ export async function promptTurn(ctx, sessionId, prompt, { timeoutMs = 240_000, 
   const turn = await waitTurns(ctx, sessionId, before, { timeoutMs, settleTurns, onFirstDelta: fire })
   if (live) turn.liveFrames = await live.stop()
   if (turn.timedOut && ctx.box && sessionId === ctx.shared.main?.id) {
-    const hostEvents = await sessionRecords(ctx, sessionId)
+    const visibleEvents = await sessionRecords(ctx, sessionId)
+    const hostUrl = `http://127.0.0.1:${ctx.daemon.port}/sessions/${encodeURIComponent(sessionId)}/events?limit=2000`
+    const hostResponse = await fetch(hostUrl, { headers: { Authorization: `Bearer ${ctx.daemon.token}` } })
+    const { events: hostEvents = [], complete } = hostResponse.ok ? await hostResponse.json() : {}
     const probe = await boxDaemonSessions(ctx).catch(() => [])
     const box = probe.find((row) => row.label === ctx.shared.main.descriptor.label)?.diagnostic
     const hostKinds = Object.groupBy(hostEvents, (record) => record.kind)
     console.error("[turn-probe] " + JSON.stringify({
       lane: ctx.lane.adapter, before, timedOut: turn.timedOut,
       host: {
-        total: hostEvents.length,
+        firstPage: visibleEvents.length, total: hostEvents.length, complete,
         kinds: Object.fromEntries(Object.entries(hostKinds).map(([kind, records]) => [kind, records.length])),
         turnEndSequences: (hostKinds["turn-end"] ?? []).map((record) => record.seq),
       },
