@@ -1,0 +1,103 @@
+# `agentproto sudo`
+
+```text
+agentproto sudo request --target <local|machine> winget <install|upgrade> --id <package> --version <version> [--source winget]
+agentproto sudo status <request-id> [--target <local|machine>]
+```
+
+Typed, machine-wide package requests: register an exact WinGet operation with a
+daemon that enforces its own `sudo` policy, and read the status of a request you
+registered. A pure HTTP client over the daemon's `/sudo/v1` routes (the same
+service the `sudo_request` / `sudo_status` MCP tools call), so a reachable
+daemon is required — [`serve.md`](./serve.md) or [`daemon.md`](./daemon.md).
+
+Registration is not execution: `request` records a receipt, it does not run
+WinGet. The daemon that receives it checks the operation against its policy and
+answers with a request ID (or an error such as `package_not_allowed`).
+
+## `request`
+
+```bash
+agentproto sudo request --target local winget install --id Git.Git --version 2.51.0
+agentproto sudo request --target pc winget upgrade --id Git.Git --version 2.52.0
+```
+
+| Flag | Purpose |
+|------|---------|
+| `--target <local\|machine>` | **Required.** `local` means the daemon this CLI talks to; any other value names a machine configured in that daemon's `sudo.peers`. |
+| `winget <install\|upgrade>` | **Required.** The package manager and operation, as positionals. |
+| `--id <package>` | **Required.** Exact WinGet package id, e.g. `Git.Git`. |
+| `--version <version>` | **Required.** Exact pinned version. |
+| `--source winget` | Package source. Defaults to `winget` (the only accepted value). |
+
+The policy matches the whole operation: a different id, version, source or
+operation than the one allowed is refused.
+
+## `status`
+
+```bash
+agentproto sudo status 95415db1-82cd-4547-9560-00e945c74f99
+agentproto sudo status 95415db1-82cd-4547-9560-00e945c74f99 --target pc
+```
+
+| Flag | Purpose |
+|------|---------|
+| `--target <local\|machine>` | Where the request was registered. Defaults to `local`; use the same target as the original `request`. |
+
+Only the requester that registered a request gets its receipt back;
+anyone else gets `request_not_found`. A receipt is kept for an hour.
+
+## Policy
+
+The daemon reads an operator-controlled `sudo` block from its config file
+(not writable through `agentproto config`):
+
+```json
+{
+  "sudo": {
+    "machine": "pc",
+    "packages": [
+      { "operation": "install", "id": "Git.Git", "source": "winget", "version": "2.51.0" }
+    ],
+    "agents": ["my-agent"],
+    "incomingPeers": ["0123456789abcdef0123456789abcdef"],
+    "peers": [
+      { "machine": "workstation", "fingerprint": "fedcba9876543210fedcba9876543210" }
+    ]
+  }
+}
+```
+
+- `machine` is this daemon's name, never `local`; a peer request must target it.
+- `packages` is the exact allowlist; `agents` names the agents allowed the sudo
+  tool profile.
+- `incomingPeers` are fingerprints allowed to send requests to this daemon.
+- `peers` maps a target machine name to the paired host's fingerprint, so
+  `--target workstation` forwards to that host.
+- With no `sudo` block, every request answers `sudo_disabled`.
+
+A forwarded request can fail with `peer_not_configured`, `peer_not_authorized`,
+`unsupported_peer_capability` or `peer_unavailable` when the paired target is
+missing, not allowed, too old to handle it, or unreachable.
+
+## Output and exit codes
+
+Success prints the daemon's JSON result, for example:
+
+```text
+{
+  "ok": true,
+  "id": "95415db1-82cd-4547-9560-00e945c74f99",
+  "machine": "pc",
+  "status": "registered",
+  "package": { "operation": "install", "id": "Git.Git", "source": "winget", "version": "2.51.0" }
+}
+```
+
+Exit codes: `0` success, `1` the daemon refused the request (`ok: false`, with
+its `error`), `2` no daemon reachable or invalid usage.
+
+## See also
+
+- [`approvals.md`](./approvals.md) — the approval ledger
+- [`devices.md`](./devices.md) — pairing a host that can receive forwarded requests
