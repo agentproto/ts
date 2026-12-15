@@ -248,6 +248,7 @@ export function toSessionSummary(desc: SessionDescriptor): SessionSummary {
     renamedByUser: desc.renamedByUser,
     activitySummary: desc.activitySummary,
     archived: desc.archived,
+    archivedAt: desc.archivedAt,
     keepAlive: desc.keepAlive,
     pinned: desc.pinned,
     pinnedOrder: desc.pinnedOrder,

@@ -84,7 +84,10 @@ export const driverSpec: DoctypeSpec<DriverDefinition, DriverHandle> = {
         ...(entry.metadata && { metadata: entry.metadata }),
       })),
       ...(fm.auth !== undefined && {
-        auth: fm.auth as DriverDefinition["auth"],
+        auth:
+          typeof fm.auth === "object" && fm.auth !== null
+            ? { state: fm.auth.state }
+            : fm.auth,
       }),
       ...(fm.network && { network: fm.network }),
       ...(fm.region?.length && { region: fm.region }),

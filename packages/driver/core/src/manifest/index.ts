@@ -155,7 +155,12 @@ export function driverDefinitionFromManifest(
     timeoutOverrideMs: fm.timeout_override_ms,
     tags: fm.tags,
     metadata: fm.metadata,
-    ...(fm.auth !== undefined && { auth: fm.auth as DriverDefinition["auth"] }),
+    ...(fm.auth !== undefined && {
+      auth:
+        typeof fm.auth === "object" && fm.auth !== null
+          ? { state: fm.auth.state }
+          : fm.auth,
+    }),
   }
 }
 

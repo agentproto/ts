@@ -205,6 +205,15 @@ export function registerWorkflowEscalationResolveTool(
         input.note !== undefined
       const suspendForm = input.payload !== undefined
       if (suspendForm && !approvalForm) {
+        const authority = answerAuthority({ callerScope, callerSessionId })
+        if (authority.kind === "refused") return NOT_DELEGATED_RESULT
+        const owner = workflowRunner.status(input.runId)?.callerSessionId
+        if (authority.kind === "delegate" && !(owner && isSessionInScope(owner))) {
+          return {
+            content: [{ type: "text", text: JSON.stringify({ error: "run_not_found", message: `no workflow run "${input.runId}"` }) }],
+            isError: true,
+          }
+        }
         const result = workflowRunner.resumeSuspend(input.runId, {
           payload: input.payload,
         })
@@ -300,6 +309,15 @@ export function registerWorkflowEscalationResolveTool(
               }),
             },
           ],
+          isError: true,
+        }
+      }
+      const authority = answerAuthority({ callerScope, callerSessionId })
+      if (authority.kind === "refused") return NOT_DELEGATED_RESULT
+      const owner = workflowRunner.status(input.runId)?.callerSessionId
+      if (authority.kind === "delegate" && !(owner && isSessionInScope(owner))) {
+        return {
+          content: [{ type: "text", text: JSON.stringify({ error: "run_not_found", message: `no workflow run "${input.runId}"` }) }],
           isError: true,
         }
       }
