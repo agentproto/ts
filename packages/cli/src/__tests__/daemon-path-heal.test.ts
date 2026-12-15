@@ -26,7 +26,9 @@ import { describe, it, expect } from "vitest"
 import { homedir } from "node:os"
 import {
   computeDaemonPath,
+  computeFreshDaemonPath,
   pathNeedsRefresh,
+  probeLoginShellPath,
   refreshPlistPathIfNeeded,
   renderPlist,
   EXTRA_PATH_DIRS,
@@ -76,10 +78,40 @@ describe("computeDaemonPath", () => {
     ])
   })
 
+  it("splits and joins on a custom separator (Windows `;`)", () => {
+    const out = computeDaemonPath(
+      "C:\\Windows;C:\\Users\\u\\bin;C:\\Windows",
+      ["C:\\extra"],
+      ";",
+    )
+    expect(out).toBe("C:\\Windows;C:\\Users\\u\\bin;C:\\extra")
+  })
+
   it("is idempotent — running it twice on its own output changes nothing", () => {
     const once = computeDaemonPath("/usr/bin:/bin")
     const twice = computeDaemonPath(once)
     expect(twice).toBe(once)
+  })
+})
+
+describe("computeFreshDaemonPath / probeLoginShellPath", () => {
+  it("joins with `;` on win32 and `:` elsewhere", async () => {
+    const win = await computeFreshDaemonPath(async () => "C:\\a;C:\\b", "win32")
+    const posix = await computeFreshDaemonPath(async () => "/a:/b", "linux")
+    expect(win.split(";").slice(0, 2)).toEqual(["C:\\a", "C:\\b"])
+    expect(posix.split(":").slice(0, 2)).toEqual(["/a", "/b"])
+  })
+
+  it("falls back to process.env.PATH when the probe returns null", async () => {
+    const out = await computeFreshDaemonPath(async () => null, "linux")
+    expect(out).toBe(computeDaemonPath(process.env.PATH ?? "", EXTRA_PATH_DIRS, ":"))
+  })
+
+  it("probes a login shell on POSIX and resolves its PATH (or null)", async () => {
+    const result = await probeLoginShellPath(3000, "linux")
+    // A real shell is spawned here: either it answers with a non-empty PATH,
+    // or the probe times out/fails and honestly reports null.
+    if (result !== null) expect(result.length).toBeGreaterThan(0)
   })
 })
 

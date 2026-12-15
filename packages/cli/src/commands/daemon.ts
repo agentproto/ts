@@ -723,13 +723,16 @@ function expandTilde(p: string): string {
 }
 
 /**
- * Dedup a `:`-joined PATH (order-preserving, first occurrence wins), then
- * append any of `extraDirs` not already present. Pure — no I/O — this is the
- * unit-testable core of the self-heal.
+ * Dedup a PATH-list (order-preserving, first occurrence wins), then append
+ * any of `extraDirs` not already present. Pure — no I/O — this is the
+ * unit-testable core of the self-heal. `separator` is `:` on POSIX and `;` on
+ * Windows (`path.delimiter` of the target platform); the extra dirs keep
+ * their POSIX spelling, which is what the probe users have.
  */
 export function computeDaemonPath(
   basePath: string,
   extraDirs: readonly string[] = EXTRA_PATH_DIRS,
+  separator: string = ":",
 ): string {
   const seen = new Set<string>()
   const parts: string[] = []
@@ -739,9 +742,9 @@ export function computeDaemonPath(
       parts.push(dir)
     }
   }
-  for (const raw of basePath.split(":")) push(raw)
+  for (const raw of basePath.split(separator)) push(raw)
   for (const dir of extraDirs) push(expandTilde(dir))
-  return parts.join(":")
+  return parts.join(separator)
 }
 
 /** Only rewrite the plist when the computed PATH actually differs from
@@ -759,17 +762,36 @@ export function pathNeedsRefresh(currentPath: string | null, freshPath: string):
 export type ShellProbeFn = () => Promise<string | null>
 
 /**
- * Spawn a login shell (`$SHELL`, falling back to `/bin/zsh`) and capture
- * `$PATH` the way an interactive terminal would see it — profile-sourced
- * dirs like `~/.local/bin` from `uv tool install` included. `process.env.PATH`
- * of the CLI invocation itself is deliberately NOT used here: a script or
- * non-interactive caller (cron, another tool, launchd itself) can have a
- * minimal PATH, which is exactly today's staleness bug in miniature.
+ * Spawn a login shell and capture `$PATH` the way an interactive terminal
+ * would see it — profile-sourced dirs like `~/.local/bin` from
+ * `uv tool install` included. `process.env.PATH` of the CLI invocation itself
+ * is deliberately NOT used here: a script or non-interactive caller (cron,
+ * another tool, launchd itself) can have a minimal PATH, which is exactly
+ * today's staleness bug in miniature.
+ *
+ * POSIX: `$SHELL` (falling back to `/bin/zsh` on macOS, `/bin/sh` elsewhere)
+ * with `-lc`. Windows has no `-lc`: cmd.exe is asked for
+ * `%PATH%` (`cmd /d /c echo %PATH%`), which carries the user + machine PATH of
+ * the logon session.
+ *
  * Returns `null` on spawn error, non-zero exit, empty output, or timeout so
  * the caller can fall back to `process.env.PATH` instead of crashing.
  */
-export function probeLoginShellPath(timeoutMs = 3000): Promise<string | null> {
-  const shell = process.env.SHELL && process.env.SHELL.trim() !== "" ? process.env.SHELL : "/bin/zsh"
+export function probeLoginShellPath(
+  timeoutMs = 3000,
+  platform: NodeJS.Platform = process.platform,
+): Promise<string | null> {
+  const [cmd, args] =
+    platform === "win32"
+      ? [process.env.ComSpec || "cmd.exe", ["/d", "/c", "echo %PATH%"]]
+      : [
+          process.env.SHELL && process.env.SHELL.trim() !== ""
+            ? process.env.SHELL
+            : platform === "darwin"
+              ? "/bin/zsh"
+              : "/bin/sh",
+          ["-lc", 'echo -n "$PATH"'],
+        ]
   return new Promise(resolve => {
     let settled = false
     const finish = (result: string | null) => {
@@ -780,7 +802,7 @@ export function probeLoginShellPath(timeoutMs = 3000): Promise<string | null> {
     }
     let child: ReturnType<typeof spawn>
     try {
-      child = spawn(shell, ["-lc", 'echo -n "$PATH"'], { stdio: ["ignore", "pipe", "pipe"] })
+      child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] })
     } catch {
       resolve(null)
       return
@@ -800,12 +822,19 @@ export function probeLoginShellPath(timeoutMs = 3000): Promise<string | null> {
 }
 
 /** Probe the login shell for PATH (falling back to `process.env.PATH` on
- *  failure) and run it through {@link computeDaemonPath}. */
+ *  failure) and run it through {@link computeDaemonPath}. The separator and
+ *  the fallback default follow the target platform, so a Windows daemon keeps
+ *  `;`-separated PATH entries intact.
+ */
 export async function computeFreshDaemonPath(
   probe: ShellProbeFn = probeLoginShellPath,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<string> {
-  const base = (await probe()) ?? process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin"
-  return computeDaemonPath(base)
+  const separator = platform === "win32" ? ";" : ":"
+  const fallback =
+    process.env.PATH ?? (platform === "win32" ? "" : "/usr/local/bin:/usr/bin:/bin")
+  const base = (await probe()) ?? fallback
+  return computeDaemonPath(base, EXTRA_PATH_DIRS, separator)
 }
 
 function xmlUnescape(s: string): string {
@@ -1336,7 +1365,9 @@ export {
   SCHTASKS_TASK_NAME,
   WIN_EXECUTION_POLICY_PROBE,
   detectWinDaemonMode,
+  extractWinLauncherPath,
   readWinExecutionPolicy,
+  refreshWinLauncherPathIfNeeded,
   renderSchtasksTr,
   renderWinDaemonScript,
   renderWinStartupShim,
@@ -1357,6 +1388,7 @@ export {
 export type {
   SchtasksFn,
   WinDaemonMode,
+  WinPathSyncFn,
   WinDeps,
   WinHealthProbeFn,
   WinHealthSummary,

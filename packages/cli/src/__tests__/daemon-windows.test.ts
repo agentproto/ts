@@ -12,6 +12,8 @@ import { tmpdir } from "node:os"
 import { describe, it, expect, vi, afterEach } from "vitest"
 import {
   SCHTASKS_TASK_NAME,
+  extractWinLauncherPath,
+  refreshWinLauncherPathIfNeeded,
   detectWinDaemonMode,
   renderSchtasksTr,
   renderWinDaemonScript,
@@ -139,6 +141,101 @@ describe("renderWinDaemonScript", () => {
 
     const quoted = renderWinDaemonScript(["node", "cli.mjs", "serve"], "log", 'C:\\a "b"')
     expect(quoted.split("\n")[2]).toBe('cd /d "C:\\a ""b"""')
+  })
+
+  it("bakes a fresh PATH as a set line when given one (the Windows self-heal)", () => {
+    const body = renderWinDaemonScript(
+      ["node", "cli.mjs", "serve"],
+      "log",
+      undefined,
+      "C:\\Windows\\System32;C:\\Users\\u\\.local\\bin",
+    )
+    const lines = body.split("\n")
+    expect(lines[2]).toBe('cd /d "%USERPROFILE%"')
+    expect(lines[3]).toBe('set "PATH=C:\\Windows\\System32;C:\\Users\\u\\.local\\bin"')
+  })
+
+  it("omits the set line without a PATH (inherits the logon session)", () => {
+    expect(renderWinDaemonScript(["node", "cli.mjs", "serve"], "log")).not.toContain("set \"PATH=")
+  })
+})
+
+describe("refreshWinLauncherPathIfNeeded", () => {
+  const home = "C:\\Users\\u"
+  const launcher = () => schtasksTaskScriptPath(home)
+
+  function scriptWith(path?: string): string {
+    return renderWinDaemonScript(["node", "cli.mjs", "serve"], "log", undefined, path)
+  }
+
+  it("extractWinLauncherPath round-trips the baked PATH, null when absent", () => {
+    expect(extractWinLauncherPath(scriptWith("a;b"))).toBe("a;b")
+    expect(extractWinLauncherPath(scriptWith())).toBeNull()
+  })
+
+  it("rewrites only the PATH line, keeping argv/cd/chcp intact", async () => {
+    const writes: Array<{ path: string; data: string }> = []
+    const changed = await refreshWinLauncherPathIfNeeded({
+      home,
+      freshPath: "C:\\fresh;D:\\bin",
+      readFile: async () => scriptWith("C:\\stale"),
+      writeFile: async (path, data) => {
+        writes.push({ path, data })
+      },
+    })
+    expect(changed).toBe(true)
+    expect(writes).toHaveLength(1)
+    expect(writes[0]?.path).toBe(launcher())
+    const data = writes[0]?.data ?? ""
+    expect(extractWinLauncherPath(data)).toBe("C:\\fresh;D:\\bin")
+    expect(data).toContain('chcp 65001 > nul')
+    expect(data).toContain("node cli.mjs serve")
+  })
+
+  it("inserts the set line after chcp when the launcher had none", async () => {
+    let written = ""
+    const changed = await refreshWinLauncherPathIfNeeded({
+      home,
+      freshPath: "C:\\fresh",
+      readFile: async () => scriptWith(),
+      writeFile: async (_p, data) => {
+        written = data
+      },
+    })
+    expect(changed).toBe(true)
+    expect(written.split("\n")[1]).toBe("chcp 65001 > nul")
+    expect(written.split("\n")[2]).toBe('set "PATH=C:\\fresh"')
+  })
+
+  it("no-ops when unchanged, when the launcher is missing, or when the probe failed", async () => {
+    const writeFile = vi.fn(async () => {})
+    expect(
+      await refreshWinLauncherPathIfNeeded({
+        home,
+        freshPath: "a;b",
+        readFile: async () => scriptWith("a;b"),
+        writeFile,
+      }),
+    ).toBe(false)
+    expect(
+      await refreshWinLauncherPathIfNeeded({
+        home,
+        freshPath: "a;b",
+        readFile: async () => {
+          throw new Error("ENOENT")
+        },
+        writeFile,
+      }),
+    ).toBe(false)
+    expect(
+      await refreshWinLauncherPathIfNeeded({
+        home,
+        freshPath: null,
+        readFile: async () => scriptWith("a"),
+        writeFile,
+      }),
+    ).toBe(false)
+    expect(writeFile).not.toHaveBeenCalled()
   })
 })
 
