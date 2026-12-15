@@ -156,10 +156,7 @@ export function driverDefinitionFromManifest(
     tags: fm.tags,
     metadata: fm.metadata,
     ...(fm.auth !== undefined && {
-      auth:
-        typeof fm.auth === "object" && fm.auth !== null
-          ? { state: fm.auth.state }
-          : fm.auth,
+      auth: fm.auth as DriverDefinition["auth"],
     }),
   }
 }

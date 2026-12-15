@@ -204,16 +204,17 @@ export function registerWorkflowEscalationResolveTool(
         input.approved !== undefined ||
         input.note !== undefined
       const suspendForm = input.payload !== undefined
-      if (suspendForm && !approvalForm) {
-        const authority = answerAuthority({ callerScope, callerSessionId })
-        if (authority.kind === "refused") return NOT_DELEGATED_RESULT
-        const owner = workflowRunner.status(input.runId)?.callerSessionId
-        if (authority.kind === "delegate" && !(owner && isSessionInScope(owner))) {
-          return {
-            content: [{ type: "text", text: JSON.stringify({ error: "run_not_found", message: `no workflow run "${input.runId}"` }) }],
-            isError: true,
-          }
+      const authority = answerAuthority({ callerScope, callerSessionId })
+      if (authority.kind === "refused") return NOT_DELEGATED_RESULT
+      const owner = workflowRunner.status(input.runId)?.callerSessionId
+      if (authority.kind === "delegate" && !(owner && isSessionInScope(owner))) {
+        return {
+          content: [{ type: "text", text: JSON.stringify({ error: "run_not_found", message: `no workflow run "${input.runId}"` }) }],
+          isError: true,
         }
+      }
+
+      if (suspendForm && !approvalForm) {
         const result = workflowRunner.resumeSuspend(input.runId, {
           payload: input.payload,
         })
@@ -223,24 +224,20 @@ export function registerWorkflowEscalationResolveTool(
             isError: true,
           }
         }
+        const audit = await noteDelegatedAnswer(
+          delegatedAnswers,
+          authority,
+          { kind: "workflow-suspend", id: input.runId, ...(owner ? { sessionId: owner } : {}) },
+          "approve",
+        )
         const run = workflowRunner.status(input.runId)
         return {
           content: [
-            { type: "text", text: JSON.stringify({ ok: true, runId: input.runId, status: run?.status }) },
+            { type: "text", text: JSON.stringify({ ok: true, runId: input.runId, status: run?.status, ...audit }) },
           ],
         }
       }
       if (approvalForm) {
-        const authority = answerAuthority({ callerScope, callerSessionId })
-        const owner = workflowRunner.status(input.runId)?.callerSessionId
-        if (authority.kind === "refused") return NOT_DELEGATED_RESULT
-        // A delegate answers only a run its own subtree started; same "not found" as a missing run.
-        if (authority.kind === "delegate" && !(owner && isSessionInScope(owner))) {
-          return {
-            content: [{ type: "text", text: JSON.stringify({ error: "run_not_found", message: `no workflow run "${input.runId}"` }) }],
-            isError: true,
-          }
-        }
         if (input.approved === undefined) {
           return {
             content: [
@@ -312,17 +309,20 @@ export function registerWorkflowEscalationResolveTool(
           isError: true,
         }
       }
-      const authority = answerAuthority({ callerScope, callerSessionId })
-      if (authority.kind === "refused") return NOT_DELEGATED_RESULT
-      const owner = workflowRunner.status(input.runId)?.callerSessionId
-      if (authority.kind === "delegate" && !(owner && isSessionInScope(owner))) {
+      const result = workflowRunner.resolve(input.runId, input.stageIndex, input.stepIndex, input.response)
+      if (!result.ok) {
         return {
-          content: [{ type: "text", text: JSON.stringify({ error: "run_not_found", message: `no workflow run "${input.runId}"` }) }],
+          content: [{ type: "text", text: JSON.stringify({ error: result.error, message: result.message }) }],
           isError: true,
         }
       }
-      workflowRunner.resolve(input.runId, input.stageIndex, input.stepIndex, input.response)
-      return { content: [{ type: "text", text: JSON.stringify({ ok: true }) }] }
+      const audit = await noteDelegatedAnswer(
+        delegatedAnswers,
+        authority,
+        { kind: "workflow-escalation", id: `${input.runId}:${input.stageIndex}:${input.stepIndex}`, ...(owner ? { sessionId: owner } : {}) },
+        "approve",
+      )
+      return { content: [{ type: "text", text: JSON.stringify({ ok: true, ...audit }) }] }
     },
   )
 }

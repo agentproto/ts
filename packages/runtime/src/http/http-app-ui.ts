@@ -101,7 +101,7 @@ export function requestHttpBaseUrl(req: IncomingMessage): string {
  *  for a top-level tab, and the tool-call route the embedded page POSTs to
  *  keeps its own gating, so embedding widens who can *display* the UI, not
  *  what it can do. */
-function handleAppUiPage(
+export function handleAppUiPage(
   req: IncomingMessage,
   res: ServerResponse,
   appId: string,
@@ -308,14 +308,14 @@ export function resolveStoreRedirectUrl(
 }
 /** `GET /apps/:appId/ui/assets/:file` — `:file` is captured raw and
  *  validated by `isValidAppUiAssetName` (a bad name is a 404, never a path). */
-const APP_UI_ASSET_RE = /^\/apps\/(.+?)\/ui\/assets\/([^/]*)$/
+export const APP_UI_ASSET_RE = /^\/apps\/(.+?)\/ui\/assets\/([^/]*)$/
 
 /** `GET /apps/:appId/manifest.webmanifest` and `GET /apps/:appId/icons/:n` —
  *  the installable-UI routes (app-ui-install.ts). */
-const APP_MANIFEST_RE = /^\/apps\/(.+?)\/manifest\.webmanifest$/
-const APP_ICON_RE = /^\/apps\/(.+?)\/icons\/(\d{1,2})$/
+export const APP_MANIFEST_RE = /^\/apps\/(.+?)\/manifest\.webmanifest$/
+export const APP_ICON_RE = /^\/apps\/(.+?)\/icons\/(\d{1,2})$/
 
-function handleAppManifest(
+export function handleAppManifest(
   res: ServerResponse,
   appId: string,
   appRegistry: AppRegistry,
@@ -336,7 +336,7 @@ function handleAppManifest(
   res.end(JSON.stringify(manifest))
 }
 
-function handleAppIcon(
+export function handleAppIcon(
   res: ServerResponse,
   appId: string,
   index: number,
@@ -363,7 +363,7 @@ function handleAppIcon(
  *  name. The ONE predicate the tunnel-auth exemption consults
  *  (`tunnelBearerAllowed`) — everything under it (tool-call, external-blob,
  *  a malformed asset path) stays gated. */
-function isAppUiShellRequest(method: string, path: string): boolean {
+export function isAppUiShellRequest(method: string, path: string): boolean {
   if (method !== "GET") return false
   if (parseAppUiPagePath(path) !== undefined) return true
   if (APP_MANIFEST_RE.test(path) || APP_ICON_RE.test(path)) return true
@@ -400,7 +400,7 @@ function appUiPageRepresentation(
  *  pass `isValidAppUiAssetName` and the resolved real path must stay inside
  *  the assets dir (symlink escape); anything else is a 404. Builtin panels
  *  ship single-file html, so they have no assets. */
-function handleAppUiAsset(
+export function handleAppUiAsset(
   req: IncomingMessage,
   res: ServerResponse,
   appId: string,
@@ -465,7 +465,7 @@ function handleAppUiAsset(
  *
  *  Purely about who may receive a frame-able response: guardBrowserOrigin
  *  and authorize() keep gating the route exactly as before. */
-function iframeEmbedAllowed(
+export function iframeEmbedAllowed(
   req: IncomingMessage,
   app: { ui?: { csp?: { frameDomains?: readonly string[] } } },
 ): boolean {
@@ -503,7 +503,7 @@ function iframeEmbedAllowed(
 }
 
 /** The `et` embed token carried by a request url, or null. */
-function requestEmbedToken(req: IncomingMessage): string | null {
+export function requestEmbedToken(req: IncomingMessage): string | null {
   try {
     return new URL(req.url ?? "/", "http://localhost").searchParams.get("et")
   } catch {
@@ -519,7 +519,7 @@ function requestEmbedToken(req: IncomingMessage): string | null {
  *  explicitly declared as a trusted framer by the app's own bundle. The
  *  daemon's own origin needs no bypass — it already matches the localhost
  *  defaults. Everything else keeps taking the guard's 403. */
-function iframeEmbedOriginAllowed(
+export function iframeEmbedOriginAllowed(
   req: IncomingMessage,
   app: { ui?: { csp?: { frameDomains?: readonly string[] } } },
 ): boolean {
@@ -566,7 +566,7 @@ function outboundKindForExt(ext: string): "photo" | "document" | "video" | "audi
  *  `app_external_list`/`app_external_read` use, not a re-derived one. GET
  *  only, read-only: this route never writes/deletes, and there is no size
  *  cap — PDFs/images are meant to flow through here unlike the text tool. */
-function handleAppExternalBlob(
+export function handleAppExternalBlob(
   req: IncomingMessage,
   res: ServerResponse,
   appId: string,
