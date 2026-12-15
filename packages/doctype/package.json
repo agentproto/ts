@@ -56,5 +56,8 @@
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7"
+  },
+  "dependencies": {
+    "gray-matter": "^4.0.3"
   }
 }

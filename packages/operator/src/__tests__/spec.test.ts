@@ -201,3 +201,14 @@ Body.
     expect(ok.rendered).toContain("schema: operator/v1")
   })
 })
+
+describe("golden bytes", () => {
+  it("renderOperatorMd output is byte-stable across serializer refactors", () => {
+    expect(
+      renderOperatorMd({
+        operator: { schema: "operator/v1", id: "x-op", description: "d", name: "N", warnings: [], legacy: {} } as never,
+        body: " op ",
+      }),
+    ).toBe("---\nschema: operator/v1\nid: x-op\ndescription: d\nname: 'N'\n---\n\nop\n")
+  })
+})

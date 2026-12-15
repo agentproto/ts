@@ -191,3 +191,10 @@ export function filterSerializable(value: unknown): unknown {
   }
   return value
 }
+
+export {
+  canonicalFrontmatter,
+  stringifyManifest,
+  type CanonicalFrontmatterOptions,
+  type ManifestRenderInput,
+} from "./render.js"
