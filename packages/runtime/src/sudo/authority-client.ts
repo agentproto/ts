@@ -1,12 +1,14 @@
 import { createHmac } from "node:crypto"
-import { sudoResultSchema, type SudoAction, type SudoPolicy, type SudoRequest, type SudoResult, type SudoStatus } from "./contract.js"
+import {
+  sudoRequestSchema, sudoResultSchema, type SudoAction, type SudoPolicy, type SudoRequest, type SudoResult, type SudoStatus,
+} from "./contract.js"
 
 export async function callSudoAuthority(
   config: NonNullable<SudoPolicy["authority"]>,
   action: SudoAction,
   request: SudoRequest | SudoStatus,
   requester: string,
-  onTicket?: (receipt: Extract<SudoResult, { ok: true }>, envelope: string) => Promise<void>,
+  projectStatus?: (receipt: Extract<SudoResult, { ok: true }>, envelope: string | undefined) => Promise<SudoResult>,
 ): Promise<SudoResult> {
   const fail = { ok: false, error: "authority_unavailable" } as const
   try {
@@ -29,17 +31,18 @@ export async function callSudoAuthority(
     if (result.data.ok) {
       const receipt = result.data
       if (receipt.machine !== request.target) return fail
-      if ("operation" in request) {
+      if (action === "request") {
+        const requested = sudoRequestSchema.safeParse(request)
+        if (!requested.success) return fail
         const pkg = receipt.package
-        if (pkg.id !== request.id || pkg.version !== request.version ||
-            pkg.operation !== request.operation || pkg.source !== request.source) return fail
+        if (pkg.id !== requested.data.id || pkg.version !== requested.data.version ||
+            pkg.operation !== requested.data.operation || pkg.source !== requested.data.source) return fail
       } else if (receipt.id !== request.id) {
         return fail
       }
-      if (onTicket && receipt.status === "ticket_issued" && body && typeof body === "object" &&
-          "ticket" in body && typeof body.ticket === "string" && body.ticket.length <= 8192) {
-        await onTicket(receipt, body.ticket)
-      }
+      const envelope = receipt.status === "ticket_issued" ? receipt.ticket : undefined
+      if (projectStatus) return projectStatus(receipt, envelope)
+      return envelope ? receipt : { ...receipt, ticket: undefined }
     }
     return result.data
   } catch {

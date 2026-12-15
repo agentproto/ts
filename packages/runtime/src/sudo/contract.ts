@@ -48,6 +48,8 @@ export const sudoResultSchema = z.discriminatedUnion("ok", [
     machine,
     status: z.enum(["registered", "pending", "denied", "expired", "ticket_issued"]),
     package: sudoPackageOperationSchema,
+    /** The signed broker envelope, present only once the authority issued it. */
+    ticket: z.string().max(8192).optional(),
   }),
   z.object({
     ok: z.literal(false),

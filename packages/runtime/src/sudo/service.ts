@@ -71,7 +71,7 @@ export function createSudoService(rawPolicy: unknown, hosts?: Pick<HostRegistry,
     }
     if (!request) {
       if (config.authority) {
-        return callSudoAuthority(config.authority, "status", { ...body, target: config.machine }, requester)
+        return callSudoAuthority(config.authority, "status", { id: body.id, target: config.machine }, requester)
       }
       const registered = requests.get(body.id)
       return registered?.requester === requester ? registered.receipt : fail("request_not_found")

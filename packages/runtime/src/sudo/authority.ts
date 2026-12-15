@@ -31,17 +31,19 @@ const MAX_PENDING = 10
 function privateDirectory(path: string): string {
   const uid = process.getuid?.()
   if (uid === undefined) throw new Error("the sudo authority requires a separate Unix account")
+  if (uid === 0) throw new Error("the sudo authority must not run as root")
   const dir = resolve(path)
   if (realpathSync(dir) !== dir) throw new Error("authority directory must use its canonical path")
   const stat = lstatSync(dir)
   if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o077) !== 0) {
     throw new Error("authority directory must be owned by the service account and private")
   }
-  for (let parent = dirname(dir); parent !== dirname(parent); parent = dirname(parent)) {
+  for (let parent = dirname(dir); ; parent = dirname(parent)) {
     const info = lstatSync(parent)
     if ((info.uid !== 0 && info.uid !== uid) || (info.mode & 0o022) !== 0) {
       throw new Error("authority directory has an untrusted parent")
     }
+    if (parent === dirname(parent)) break
   }
   return dir
 }

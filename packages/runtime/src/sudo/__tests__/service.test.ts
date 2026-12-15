@@ -1,10 +1,15 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { createSudoService } from "../service.js"
 import { profilesExposingTool } from "../../tools/tool-profiles.js"
 
 const pkg = { operation: "install", id: "Git.Git", source: "winget", version: "2.51.0" }
 const fingerprint = "12".repeat(16)
 const input = { ...pkg, target: "local" }
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+})
 
 describe("sudo requests", () => {
   it("opts in explicitly and checks the exact package tuple and caller", async () => {
@@ -47,5 +52,17 @@ describe("sudo requests", () => {
     expect(await service.call("request", { ...pkg, target: "pc" }, "alice")).toEqual(reply)
     expect(await service.call("request", { ...pkg, target: "pc", version: "2.52.0" }, "alice"))
       .toEqual({ ok: false, error: "peer_unavailable" })
+  })
+
+  it("routes status through the authority and surfaces the issued ticket", async () => {
+    vi.stubEnv("SUDO_AUTHORITY_TOKEN", "t".repeat(43))
+    const id = "123e4567-e89b-12d3-a456-426614174000"
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      ok: true, id, machine: "pc", status: "ticket_issued", ticket: "payload.signature", package: pkg,
+    }), { status: 200 })))
+    const authority = { url: "https://authority.test/", tokenEnv: "SUDO_AUTHORITY_TOKEN" }
+    const service = createSudoService({ machine: "pc", authority })
+    expect(await service.call("status", { id, target: "local" }, "alice"))
+      .toMatchObject({ ok: true, status: "ticket_issued", ticket: "payload.signature" })
   })
 })
