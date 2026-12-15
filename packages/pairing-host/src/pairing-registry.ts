@@ -1122,6 +1122,18 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
               ? channelFlapGate.onFailure(`${spec.key}:hs:${persisted}`, okLine)
               : okLine
           if (out) log(out)
+          // Why this client's earlier channels ended, as the client noted it
+          // (sanitized and bounded when the hello is parsed). JSON quoting
+          // keeps a hostile value on its own line.
+          // Gated like the line above: a flapping client re-sends them on each retry.
+          for (const r of out ? (handshakeSession.closeReports ?? []) : []) {
+            log(
+              `[pairing] client-close-reason ${codeForFingerprint(ctx.fingerprint)} at=${r.at}` +
+                `${r.ms !== undefined ? ` after=${r.ms}ms` : ""} source=${r.source}` +
+                `${r.code !== undefined ? ` code=${r.code}` : ""} reason=${JSON.stringify(r.reason)}` +
+                `${r.ctx ? ` ctx=${JSON.stringify(r.ctx)}` : ""}`,
+            )
+          }
         }
 
         serving = true

@@ -37,7 +37,7 @@ import {
   type HelloFrame,
   type TunnelFrame,
 } from "@agentproto/acp/tunnel/browser"
-import { currentEpoch, deriveEpochTokens, PAIR_VERSION } from "@agentproto/secrets/pairing/browser"
+import { currentEpoch, deriveEpochTokens, PAIR_VERSION, type ClientCloseReport } from "@agentproto/secrets/pairing/browser"
 import {
   defaultWebSocket,
   openChannel,
@@ -45,6 +45,7 @@ import {
   type ChannelTimeouts,
   type WebSocketConstructor,
 } from "./channel.js"
+import { observeLifecycle, trimReports, type CloseJournal, type CloseJournalState } from "./close-journal.js"
 import type { CredentialStore, PairCredential } from "./credential.js"
 import { errMsg, outdatedError, revokedError, TunnelClientError } from "./errors.js"
 
@@ -72,6 +73,9 @@ export interface ConnectOptions extends ChannelTimeouts {
    *  Default: `url.pathname + url.search`. A service worker uses this to strip
    *  its scope prefix. */
   mapPath?: (url: URL) => string
+  /** Where to note why channels end (see `createIndexedDbCloseJournal`). The
+   *  notes ride in the next hello so the daemon can log them. Off by default. */
+  closeJournal?: CloseJournal
   /** Clock (ms). Default `Date.now`. */
   now?: () => number
   /** Random source for backoff jitter, in [0, 1). Default `Math.random`. */
@@ -209,9 +213,67 @@ export function connect(credential: PairCredential, opts: ConnectOptions = {}): 
       wake = done
     })
 
+  // ── close journal (diagnostic, best-effort) ──────────────────────
+
+  let journalState: Promise<CloseJournalState> | null = null
+  /** Serialises writes so a late save can't overwrite a newer one. */
+  let journalWrites: Promise<void> = Promise.resolve()
+  const journal = opts.closeJournal
+
+  /** Load once; a channel left marked open by an earlier page or worker that
+   *  died without closing it becomes an "unclean" report. */
+  function loadJournal(): Promise<CloseJournalState> {
+    if (!journal) return Promise.resolve({ entries: [] })
+    journalState ??= journal
+      .load()
+      .catch((): CloseJournalState => ({ entries: [] }))
+      .then(state => {
+        if (state.open) {
+          const up = Date.parse(state.open.alive) - Date.parse(state.open.at)
+          state.entries.push({
+            at: state.open.alive,
+            ...(Number.isFinite(up) && up >= 0 ? { ms: up } : {}),
+            source: "unclean",
+            reason: "no close recorded: the page or worker ended while the channel was up",
+            ...(state.open.ctx ? { ctx: state.open.ctx } : {}),
+          })
+          delete state.open
+        }
+        state.entries = trimReports(state.entries)
+        return state
+      })
+    return journalState
+  }
+
+  function saveJournal(mutate: (state: CloseJournalState) => void): void {
+    if (!journal) return
+    journalWrites = journalWrites
+      .then(async () => {
+        const state = await loadJournal()
+        mutate(state)
+        state.entries = trimReports(state.entries)
+        await journal.save(state)
+      })
+      .catch(() => {})
+  }
+
+  /** How a close reason reads as a coarse class. */
+  function closeSource(reason: string | undefined): string {
+    const r = reason ?? ""
+    if (/^local: keepalive/.test(r)) return "keepalive"
+    if (/^local: client closed/.test(r)) return "client-close"
+    if (/^local: revoked/.test(r)) return "revoked"
+    if (/^local: .*(e2e|decrypt|envelope|counter|frame|tag)/i.test(r)) return "decrypt"
+    if (/^local:/.test(r)) return "local"
+    if (/^transport\.closed/.test(r)) return "websocket"
+    if (/^transport\.error|error/i.test(r)) return "websocket-error"
+    return "other"
+  }
+
   /** One attempt: today's epoch token, then yesterday's. */
   async function establish(): Promise<{ sink: E2eFrameSink; hello: HelloFrame; route: (h: (f: TunnelFrame) => void) => void }> {
     const epoch = currentEpoch(now())
+    const closeReports = journal ? (await loadJournal()).entries.slice() : []
     let lastErr: unknown
     for (const e of [epoch, epoch - 1]) {
       if (stopped) break
@@ -225,6 +287,7 @@ export function connect(credential: PairCredential, opts: ConnectOptions = {}): 
           daemonEd25519Pub: credential.daemonEd25519Pub,
           clientName: credential.clientName,
           WebSocket: WebSocketImpl,
+          ...(closeReports.length ? { closeReports } : {}),
           ...(opts.dialTimeoutMs !== undefined ? { dialTimeoutMs: opts.dialTimeoutMs } : {}),
           ...(opts.handshakeTimeoutMs !== undefined ? { handshakeTimeoutMs: opts.handshakeTimeoutMs } : {}),
           ...(opts.greetingTimeoutMs !== undefined ? { greetingTimeoutMs: opts.greetingTimeoutMs } : {}),
@@ -236,6 +299,12 @@ export function connect(credential: PairCredential, opts: ConnectOptions = {}): 
         if (ch.greeting.kind === "outdated") {
           ch.sink.close("outdated")
           throw outdatedError(`this device's pairing with ${credential.name}`)
+        }
+        // The daemon has the reports now (its greeting came back): drop them.
+        if (closeReports.length) {
+          saveJournal(state => {
+            state.entries = state.entries.filter(e => !closeReports.includes(e))
+          })
         }
         return { sink: ch.sink, hello: ch.greeting.hello, route: ch.route }
       } catch (err) {
@@ -260,6 +329,20 @@ export function connect(credential: PairCredential, opts: ConnectOptions = {}): 
     let pingTimer: ReturnType<typeof setInterval> | null = null
     let pongTimer: ReturnType<typeof setTimeout> | null = null
     let pingSeq = 0
+    const upAt = now()
+    const iso = (t: number): string => new Date(t).toISOString()
+    const lifecycle = journal
+      ? observeLifecycle(now, ctx =>
+          saveJournal(state => {
+            if (state.open) state.open = { ...state.open, alive: iso(now()), ctx }
+          }),
+        )
+      : null
+    if (journal && lifecycle) {
+      saveJournal(state => {
+        state.open = { at: iso(upAt), alive: iso(upAt), ctx: lifecycle.context() }
+      })
+    }
 
     return new Promise(resolve => {
       ch.route(frame => {
@@ -289,11 +372,37 @@ export function connect(credential: PairCredential, opts: ConnectOptions = {}): 
       if (keepAliveMs > 0) {
         pingTimer = setInterval(() => {
           if (pongTimer) return
+          if (journal) {
+            saveJournal(state => {
+              if (state.open) state.open = { ...state.open, alive: iso(now()) }
+            })
+          }
           l.sink.send({ t: "ping", nonce: `ka-${++pingSeq}` })
           pongTimer = setTimeout(() => l.sink.close("keepalive timeout"), pongTimeoutMs)
         }, keepAliveMs)
       }
-      l.sink.onClose(() => {
+      let ended = false
+      const onEnded = (reason?: string): void => {
+        if (ended) return
+        ended = true
+        lifecycle?.stop()
+        if (journal && lifecycle) {
+          const endedAt = now()
+          const text = reason ?? "closed without a reason"
+          const code = /code=(\d{1,5})/.exec(text)?.[1]
+          const report: ClientCloseReport = {
+            at: iso(endedAt),
+            ms: Math.min(86_400_000, Math.max(0, endedAt - upAt)),
+            source: closeSource(reason),
+            reason: text.slice(0, 160),
+            ...(code ? { code: Number(code) } : {}),
+            ctx: lifecycle.context(),
+          }
+          saveJournal(state => {
+            delete state.open
+            state.entries.push(report)
+          })
+        }
         if (pingTimer) clearInterval(pingTimer)
         if (pongTimer) clearTimeout(pongTimer)
         if (live === l) live = null
@@ -305,11 +414,12 @@ export function connect(credential: PairCredential, opts: ConnectOptions = {}): 
               : new TunnelClientError("disconnected", `lost the connection to ${credential.name}`)),
         )
         resolve(revoked)
-      })
+      }
+      l.sink.onClose(onEnded)
       if (!l.sink.isOpen) {
-        // Closed between the greeting and now: onClose already fired.
-        failPending(l, new TunnelClientError("disconnected", `lost the connection to ${credential.name}`))
-        resolve(revoked)
+        // Closed between the greeting and now: onClose already fired (and was
+        // dropped), so run the same cleanup and journal the close here.
+        onEnded("closed before the channel was served")
       }
     })
   }
