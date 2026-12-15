@@ -57,7 +57,6 @@ export function createFakeSetup(ctx: StepContext, opts: FakeSetupOptions = {}): 
       return c === 0 ? { ok: true } : { ok: false, error: "spawn failed" }
     },
     appInstalled: () => false,
-    appInstall: async (dir) => code(`appInstall ${dir}`),
     appInstallFromCatalog: async (appId) => code(`appInstallFromCatalog ${appId}`),
   }
   type Answer = string[] | boolean | string | null
