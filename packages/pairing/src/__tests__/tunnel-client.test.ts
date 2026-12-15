@@ -383,6 +383,30 @@ describe("TunnelClient connection lifecycle", () => {
     expect(states.at(-1)).toBe("open")
   }, 30_000)
 
+  it("a channel that dies right after the greeting does not reset the reconnect backoff", async () => {
+    const d = await startDaemon()
+    daemon = d
+    const { WebSocket, sockets } = countingWebSocket()
+    const pending = await pairFromOffer(await d.offer(), { WebSocket, clientName: "phone@test" })
+    const credential = await pending.confirm()
+    await vi.waitFor(() => expect(d.rendezvous.stats.parked).toBeGreaterThanOrEqual(1))
+    // random() = 1 makes the jittered delay its cap: 100, 200, 400, 800 ms.
+    const client = connect(credential, { WebSocket, ...FAST, reconnectMinMs: 100, reconnectMaxMs: 800, random: () => 1 })
+    clients.push(client)
+    await client.ready()
+    const gaps: number[] = []
+    for (let i = 0; i < 3; i++) {
+      const before = sockets.length
+      const droppedAt = Date.now()
+      sockets.at(-1)!.close()
+      await vi.waitFor(() => expect(sockets.length).toBeGreaterThan(before), { timeout: 5_000 })
+      await vi.waitFor(() => expect(client.state).toBe("open"), { timeout: 5_000 })
+      gaps.push(Date.now() - droppedAt)
+    }
+    // Before the fix every gap was ~100 ms; now the third waits for the 400 ms step.
+    expect(gaps[2]!).toBeGreaterThanOrEqual(350)
+  }, 30_000)
+
   it("revoke → a typed, actionable error, and no retry loop", async () => {
     const { client, d, credential, sockets } = await pairedClient({ label: "studio-mac" })
     const states: StateChange[] = []
