@@ -7168,11 +7168,13 @@ export function createSessionsRegistry(opts?: {
         })
       }
       if (draining) rt.dispatching = false
-      // A turn just ended: ignore straggler out-of-turn work events for a
-      // short window so a late adapter emission can't reopen a phantom
-      // "autonomous" turn (busy=true, no blockedOn) after we already emitted
-      // turn-end/awaiting-input. Mirrors the interrupt reopen hold.
-      if (turnCompleted) {
+      // A turn just ended: when it ended in awaiting-input, ignore straggler
+      // out-of-turn work events for a short window so a late adapter emission
+      // can't reopen a phantom "autonomous" turn (busy=true, no blockedOn)
+      // after we already emitted turn-end/awaiting-input. Do NOT hold after an
+      // ordinary completed turn: the agent may legitimately self-wake (e.g. a
+      // background-task notification cycle) right after a turn ends.
+      if (turnCompleted && rt.desc.awaitingInput) {
         autonomousReopenHoldUntil.set(rt.desc.id, Date.now() + AUTONOMOUS_REOPEN_HOLD_MS)
       }
       if (!interruptedBy) dispatchQueuedPrompt(rt)

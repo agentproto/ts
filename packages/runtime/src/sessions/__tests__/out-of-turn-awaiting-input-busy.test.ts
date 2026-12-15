@@ -84,36 +84,38 @@ describe("out-of-turn event after awaiting-input turn end (#601)", () => {
       initialPrompt: "start",
     })
 
-    // Wait for the initial turn to finish as awaiting-input.
-    for (let i = 0; i < 50; i++) {
-      const d = reg.get(desc.id)
-      if (d && !d.busy && d.awaitingInput) break
-      await sleep(10)
+    try {
+      // Wait for the initial turn to finish as awaiting-input.
+      for (let i = 0; i < 50; i++) {
+        const d = reg.get(desc.id)
+        if (d && !d.busy && d.awaitingInput) break
+        await sleep(10)
+      }
+      const afterTurn = reg.get(desc.id)
+      expect(afterTurn?.busy).toBe(false)
+      expect(afterTurn?.awaitingInput).toBe(true)
+      expect(events.some(e => e.type === "session:awaiting-input")).toBe(true)
+
+      // Late out-of-turn work arrives after the turn ended.
+      agent.emit({ kind: "text-delta", text: "late stray output" })
+      await sleep(20)
+
+      const afterLate = reg.get(desc.id)
+      expect(afterLate?.busy).toBe(false)
+      expect(afterLate?.awaitingInput).toBe(true)
+      expect(afterLate?.blockedOn).toBeUndefined()
+
+      // The session must accept a new prompt (answer) instead of rejecting mid-turn.
+      await expect(reg.sendPrompt(desc.id, "yes")).resolves.toBeUndefined()
+      for (let i = 0; i < 50; i++) {
+        const d = reg.get(desc.id)
+        if ((d?.turnsCompleted ?? 0) >= 2) break
+        await sleep(10)
+      }
+      expect(reg.get(desc.id)?.busy).toBe(false)
+    } finally {
+      reg.kill(desc.id)
+      reg.shutdown()
     }
-    const afterTurn = reg.get(desc.id)
-    expect(afterTurn?.busy).toBe(false)
-    expect(afterTurn?.awaitingInput).toBe(true)
-    expect(events.some(e => e.type === "session:awaiting-input")).toBe(true)
-
-    // Late out-of-turn work arrives after the turn ended.
-    agent.emit({ kind: "text-delta", text: "late stray output" })
-    await sleep(20)
-
-    const afterLate = reg.get(desc.id)
-    expect(afterLate?.busy).toBe(false)
-    expect(afterLate?.awaitingInput).toBe(true)
-    expect(afterLate?.blockedOn).toBeUndefined()
-
-    // The session must accept a new prompt (answer) instead of rejecting mid-turn.
-    await expect(reg.sendPrompt(desc.id, "yes")).resolves.toBeUndefined()
-    for (let i = 0; i < 50; i++) {
-      const d = reg.get(desc.id)
-      if ((d?.turnsCompleted ?? 0) >= 2) break
-      await sleep(10)
-    }
-    expect(reg.get(desc.id)?.busy).toBe(false)
-
-    reg.kill(desc.id)
-    reg.shutdown()
   })
 })
