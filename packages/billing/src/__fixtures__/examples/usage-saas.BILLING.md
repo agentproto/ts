@@ -17,7 +17,7 @@ assets:
       - { id: "USAGE_CREDITS:monthly", asset: USAGE_CREDITS, restriction: [] }   # Autumn feature usage_credits, reset each cycle
       - { id: "USAGE_CREDITS:topup",   asset: USAGE_CREDITS, restriction: [] }   # Autumn feature topup_credits, never expires
 primaryAsset: USAGE_CREDITS
-anchor: { currency: USD, creditsPerUnit: 1000 }
+anchor: { currency: USD, creditsPerUnit: "1000" }
 spendOrder: ["USAGE_CREDITS:monthly", "USAGE_CREDITS:topup"]
 # Metered usage as data (rules 29 to 32, 35). Example values: nothing here is a real price.
 usage:

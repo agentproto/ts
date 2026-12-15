@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { CollectItem, canonicalUrl, createCollector, itemIdFromUrl, memoryStore, readAll, type HttpRequest, type HttpResponse, type ParseInput } from "../index"
-import { shippedConnectors, web, webTask } from "../connectors"
+import { shippedConnectors, web, webTask, extractArticle } from "../connectors"
 import { enc, fakeBrowser, fakeClock, fakeHttp } from "./engine-helpers"
 
 const fixture = (name: string): Uint8Array => new Uint8Array(readFileSync(join(__dirname, "fixtures", "web", name)))
@@ -234,6 +234,29 @@ describe("web in an engine run", () => {
     expect((await readAll(store.items())).records).toHaveLength(1)
   })
 
+  it("reads a large page in bounded chunks through the browser", async () => {
+    const http = fakeHttp()
+    http.respond.set("https://big.example.test/a", () => ({ status: 200, headers: { "content-type": "text/html" }, body: enc("<html><body></body></html>"), url: "https://big.example.test/a" }))
+    const big = "word ".repeat(50_000)
+    const full = `<html><head><title>Big</title></head><body><article><p>${big}</p></article></body></html>`
+    let calls = 0
+    const browser = fakeBrowser()
+    browser.evaluate = async (_p: any, script: string) => {
+      calls++
+      const m = /outerHTML\.slice\((\d+),(\d+)\)/.exec(script)
+      if (!m) return full as any
+      const s = +m[1]!, e = +m[2]!
+      return full.slice(s, e) as any
+    }
+    const { store, report } = await run(["https://big.example.test/a"], http, browser)
+    expect(calls).toBeGreaterThan(1)
+    expect(report.connectors[0]).toMatchObject({ status: "ok", newItems: 1 })
+    const items = (await readAll(store.items())).records
+    expect(items[0]!.textTruncated).toBe(true)
+    expect(items[0]!.text!.startsWith("word ")).toBe(true)
+    expect(items[0]!.wordCount).toBeGreaterThan(100)
+  })
+
   it("a 403 falls back; a 404 is a final http failure", async () => {
     const http = fakeHttp()
     http.respond.set("https://a.example.test/", () => ({ status: 403, headers: {}, body: enc("denied"), url: "https://a.example.test/" }))
@@ -244,5 +267,38 @@ describe("web in an engine run", () => {
   it("a task whose URL is not valid fails visibly", async () => {
     const { report } = await run(["nope"])
     expect(report.connectors[0]).toMatchObject({ status: "failed", failures: { other: 1 } })
+  })
+})
+
+describe("web title (host prefix)", () => {
+  const page = (titleTag: string, og?: string, jsonldHeadline?: string, h1?: string) => `
+<html>
+<head>
+  ${og ? `<meta property="og:title" content="${og}">` : ""}
+  ${jsonldHeadline ? `<script type="application/ld+json">{"@type":"NewsArticle","headline":"${jsonldHeadline}"}</script>` : ""}
+  <title>${titleTag}</title>
+</head>
+<body>${h1 ? `<h1>${h1}</h1>` : ""}<p>Enough words here to count as real article text for the extractor, truly this is a real article with plenty of content.</p></body>
+</html>`
+
+  it("uses og:title over a decorated live <title>", () => {
+    const r = extractArticle(page("Host prefix | Live Title", "OG Title"), "https://x.example.test/a")
+    expect(r.title).toBe("OG Title")
+  })
+  it("uses the JSON-LD headline over a decorated live <title>", () => {
+    const r = extractArticle(page("Host prefix | Live Title", undefined, "JSON-LD Headline"), "https://x.example.test/a")
+    expect(r.title).toBe("JSON-LD Headline")
+  })
+  it("uses the first h1 over a decorated live <title>", () => {
+    const r = extractArticle(page("Host prefix | Live Title", undefined, undefined, "H1 Title"), "https://x.example.test/a")
+    expect(r.title).toBe("H1 Title")
+  })
+  it("falls back to the live <title> only when nothing else names the page", () => {
+    const r = extractArticle(page("Real Article Title"), "https://x.example.test/a")
+    expect(r.title).toBe("Real Article Title")
+  })
+  it("strips a host suffix from the live <title> when it is the last resort", () => {
+    const r = extractArticle(page("Real Article Title | x.example.test"), "https://x.example.test/a")
+    expect(r.title).toBe("Real Article Title")
   })
 })

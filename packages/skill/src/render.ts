@@ -1,4 +1,4 @@
-import matter from "gray-matter"
+import { canonicalFrontmatter, stringifyManifest } from "@agentproto/doctype"
 import type { SkillEntry } from "./entry.js"
 
 /**
@@ -8,10 +8,9 @@ import type { SkillEntry } from "./entry.js"
  * the legacy `skills/v1`.
  */
 export function renderSkillMd(entry: SkillEntry): string {
-  const data = JSON.parse(JSON.stringify(entry.skill)) as {
-    metadata?: { aip3?: { schema?: string } }
-  }
-  const aip3 = data.metadata?.aip3
+  const data = canonicalFrontmatter(entry.skill)
+  const metadata = data.metadata as { aip3?: { schema?: string } } | undefined
+  const aip3 = metadata?.aip3
   if (aip3?.schema === "skills/v1") aip3.schema = "skill/v1"
-  return matter.stringify(`\n${entry.body.trim()}\n`, data)
+  return stringifyManifest({ data, body: entry.body })
 }

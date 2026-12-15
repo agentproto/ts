@@ -549,6 +549,54 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "dir": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The app's LEGACY data location inside its code dir, relative to the app dir (e.g. `data` means `<appDir>/data`). No longer places data: a host resolves the data dir by its data plan (AIP-53 § The data plan); `dir` names the source a relocation copies from."
+        },
+        "dictionary": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$)).+\\S$",
+          "description": "Path of the data dictionary (DATA.md) in the code dir, relative to the app dir. Default `.agentproto/DATA.md`. Kept in the code dir so it stays versioned with the app."
+        },
+        "config": {
+          "type": "object",
+          "required": [
+            "example",
+            "file"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "example": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?!/)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$)).+\\S$",
+              "description": "The config example file, tracked in the code dir (relative to the app dir). What ships."
+            },
+            "file": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?!/)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$)).+\\S$",
+              "description": "The real config file, an app-relative path resolved in the data dir. What the app reads at run time."
+            }
+          },
+          "description": "Config file pair: the example followed in the code dir, the real file living in the data dir."
+        },
+        "seed": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$)).+\\S$",
+          "description": "A folder in the code dir (relative to the app dir) whose content is copied into the data dir at first initialization — a starting corpus the app could not regenerate."
+        },
+        "enforce": {
+          "enum": [
+            "warn",
+            "strict"
+          ],
+          "default": "warn",
+          "description": "How strictly writes are checked against the dictionary's `entries`: `warn` (default) logs a write to an undeclared top-level entry; `strict` refuses it."
+        },
         "types": {
           "type": "array",
           "items": {
@@ -571,7 +619,7 @@
               "schema": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!\\s)(?!.*\\u0000)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$)).+\\S$"
+                "pattern": "^(?![/\\\\\\s])(?![A-Za-z]:)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$))[^\\u0000]*\\S$"
               }
             }
           }
@@ -662,7 +710,7 @@
                   "migrations": {
                     "type": "string",
                     "minLength": 1,
-                    "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!\\s)(?!.*\\u0000)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$)).+\\S$"
+                    "pattern": "^(?![/\\\\\\s])(?![A-Za-z]:)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$))[^\\u0000]*\\S$"
                   }
                 }
               },
@@ -726,60 +774,12 @@
                   "migrations": {
                     "type": "string",
                     "minLength": 1,
-                    "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!\\s)(?!.*\\u0000)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$)).+\\S$"
+                    "pattern": "^(?![/\\\\\\s])(?![A-Za-z]:)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$))[^\\u0000]*\\S$"
                   }
                 }
               }
             ]
           }
-        },
-        "dir": {
-          "type": "string",
-          "minLength": 1,
-          "description": "The app's LEGACY data location inside its code dir, relative to the app dir (e.g. `data` means `<appDir>/data`). No longer places data: a host resolves the data dir by its data plan (AIP-53 § The data plan); `dir` names the source a relocation copies from."
-        },
-        "dictionary": {
-          "type": "string",
-          "minLength": 1,
-          "pattern": "^(?!/)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$)).+\\S$",
-          "description": "Path of the data dictionary (DATA.md) in the code dir, relative to the app dir. Default `.agentproto/DATA.md`. Kept in the code dir so it stays versioned with the app."
-        },
-        "config": {
-          "type": "object",
-          "required": [
-            "example",
-            "file"
-          ],
-          "additionalProperties": false,
-          "properties": {
-            "example": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "^(?!/)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$)).+\\S$",
-              "description": "The config example file, tracked in the code dir (relative to the app dir). What ships."
-            },
-            "file": {
-              "type": "string",
-              "minLength": 1,
-              "pattern": "^(?!/)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$)).+\\S$",
-              "description": "The real config file, an app-relative path resolved in the data dir. What the app reads at run time."
-            }
-          },
-          "description": "Config file pair: the example followed in the code dir, the real file living in the data dir."
-        },
-        "seed": {
-          "type": "string",
-          "minLength": 1,
-          "pattern": "^(?!/)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$)).+\\S$",
-          "description": "A folder in the code dir (relative to the app dir) whose content is copied into the data dir at first initialization — a starting corpus the app could not regenerate."
-        },
-        "enforce": {
-          "enum": [
-            "warn",
-            "strict"
-          ],
-          "default": "warn",
-          "description": "How strictly writes are checked against the dictionary's `entries`: `warn` (default) logs a write to an undeclared top-level entry; `strict` refuses it."
         }
       },
       "description": "What the app's durable data looks like (AppDataDefinition). Never places data: the data dir resolves by the host's data plan. See AIP-53 § The data block and the data dictionary (DATA.md). An APP.md without these keys — or without a `data` block at all — validates unchanged."

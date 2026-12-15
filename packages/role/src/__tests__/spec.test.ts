@@ -79,3 +79,11 @@ describe("renderRoleMd", () => {
     expect(matter(text).content.trim()).toBe("Body.")
   })
 })
+
+describe("golden bytes", () => {
+  it("renderRoleMd output is byte-stable across serializer refactors", () => {
+    expect(
+      renderRoleMd({ role: { schema: "role/v1", id: "x-role", description: "d", level: 3 } as never, body: "Hi" }),
+    ).toBe("---\nschema: role/v1\nid: x-role\ndescription: d\nlevel: 3\n---\n\nHi\n")
+  })
+})

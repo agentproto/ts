@@ -94,6 +94,37 @@ describe("preflight", () => {
     expect(c.detail).toContain("could not check")
   })
 
+  it("reports the active secret backend as ok when it encrypts at rest", async () => {
+    const checks = await preflightStep.detect(
+      createFakeContext({
+        sources: {
+          secretBackend: async () => ({ id: "macos-keychain", label: "macOS Keychain (security)", osEncrypted: true }),
+        },
+      }),
+    )
+    const c = byId(checks, "preflight.secret-backend")
+    expect(c.status).toBe("ok")
+    expect(c.detail).toBe("macOS Keychain (security)")
+  })
+
+  it("warns (with the keyring fix) when Linux falls back to the plaintext file", async () => {
+    const checks = await preflightStep.detect(
+      createFakeContext({
+        sources: {
+          secretBackend: async () => ({
+            id: "linux-file",
+            label: "0600 file under ~/.agentproto/keychain-file (no OS-level encryption)",
+            osEncrypted: false,
+          }),
+        },
+      }),
+    )
+    const c = byId(checks, "preflight.secret-backend")
+    expect(c.status).toBe("warn")
+    expect(c.fix).toContain("Secret Service")
+    expect(c.data).toMatchObject({ backend: "linux-file", osEncrypted: false })
+  })
+
   it("a workspace build warns with the npm install fix, never a local folder", async () => {
     const checks = await preflightStep.detect(
       createFakeContext({

@@ -724,8 +724,12 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
 
   const site = collapse(meta.get("og:site_name") ?? "") || hostKey(safeHost(pageUrl))
 
-  // Title.
+  // Title: prefer og:title, then the JSON-LD headline, then the first h1, and
+  // only fall back to the live <title> (which some browser hosts decorate with
+  // a prefix) as a last resort.
   let title = collapse(meta.get("og:title") ?? "") || undefined
+  if (!title) title = nameOf(article?.headline) || undefined
+  if (!title) title = h1s.find(Boolean) || undefined
   if (!title && titleTag) {
     title = titleTag
     for (const sep of [" | ", " - ", " – ", " — ", " · ", " :: "]) {
@@ -736,7 +740,6 @@ export function extractArticle(html: string, pageUrl: string, options: ExtractOp
       }
     }
   }
-  title ||= h1s.find(Boolean) || undefined
 
   const lang = languageOf(docLang) ?? languageOf(meta.get("og:locale")) ?? languageOf(meta.get("content-language")) ?? languageOf(meta.get("language"))
 

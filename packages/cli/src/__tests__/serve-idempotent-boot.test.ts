@@ -76,6 +76,7 @@ describe("resolveBucketSlug", () => {
 import {
   bootGatewayIdempotent,
   probeHealthyDaemon,
+  runServe,
 } from "../commands/serve.js"
 
 const HEALTH_URL = "http://127.0.0.1:18790"
@@ -89,6 +90,37 @@ function addrInUse(): NodeJS.ErrnoException {
 
 afterEach(() => {
   vi.restoreAllMocks()
+})
+
+describe("runServe workspace guard (#2062)", () => {
+  it("refuses root workspace with an actionable hint", async () => {
+    const err = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
+    const code = await runServe(["--workspace", "/"])
+    expect(code).toBe(2)
+    expect(err.mock.calls.map((c) => String(c[0])).join("")).toContain(
+      'refusing to use workspace "/"',
+    )
+    expect(err.mock.calls.map((c) => String(c[0])).join("")).toContain(
+      "agentproto config set daemon.workspace",
+    )
+    err.mockRestore()
+  })
+
+  it("refuses a non-writable workspace", async () => {
+    if (process.getuid?.() === 0) return
+    const dir = await mkdtemp(join(tmpdir(), "agentproto-serve-ro-"))
+    const err = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
+    try {
+      await (await import("node:fs/promises")).chmod(dir, 0o555)
+      const code = await runServe(["--workspace", dir])
+      expect(code).toBe(2)
+      expect(err.mock.calls.map((c) => String(c[0])).join("")).toContain("not writable")
+    } finally {
+      err.mockRestore()
+      await (await import("node:fs/promises")).chmod(dir, 0o755)
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe("bootGatewayIdempotent", () => {
