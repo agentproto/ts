@@ -29,6 +29,11 @@ export interface ConvertDelta {
  * Plan one convert. `majorRate` is destination-major per source-major units (the
  * decimals-independent rate the RatePort resolves). Pure: the caller emits the
  * correlated `convert_out` + `convert_in` events and commits atomically.
+ *
+ * When `edge.cap` is declared, `consumedInWindow` is required (minor units of
+ * `fromAsset`, already consumed in the current `cap.windowSec` window). The
+ * window state lives outside this pure planner; the caller carries it from the
+ * journal/ledger so enforcement cannot be bypassed by omitting it.
  */
 export function planConvert(params: {
   fromAsset: AssetDeclaration
@@ -39,9 +44,27 @@ export function planConvert(params: {
   sourceRestriction: Restriction
   /** Destination-major per source-major rate (resolved fixed or via RatePort). */
   majorRate: number
+  /**
+   * Amount already converted over this edge within the current cap window, in
+   * minor units of `fromAsset`. Required when the edge declares `cap`.
+   */
+  consumedInWindow?: number
 }): ConvertDelta {
   const { fromAsset, toAsset, edge, amount, sourceRestriction, majorRate } =
     params
+  if (edge.cap) {
+    const consumed = params.consumedInWindow
+    if (consumed === undefined || !Number.isFinite(consumed) || consumed < 0) {
+      throw new Error(
+        `convert cap requires consumedInWindow for ${fromAsset.ref}->${edge.to} (${edge.cap.amount} per ${edge.cap.windowSec}s)`,
+      )
+    }
+    if (consumed + amount > edge.cap.amount) {
+      throw new Error(
+        `convert cap exceeded for ${fromAsset.ref}->${edge.to}: ${consumed}+${amount} > ${edge.cap.amount} per ${edge.cap.windowSec}s`,
+      )
+    }
+  }
   // minor→minor: scale by the decimals delta so units stay honest.
   const scale = 10 ** (toAsset.decimals - fromAsset.decimals)
   const inAmount = Math.floor(amount * majorRate * scale)

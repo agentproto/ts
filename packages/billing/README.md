@@ -120,7 +120,7 @@ Subscription facts are not kept: a `renewal_failed` or `subscription_ended` with
 ## Gaps in `@agentproto/wallet` and `@agentproto/product` (not changed here)
 
 - `WalletEvent` has no `cause` or `origin` (AIP-49 amendment, agentproto/agentproto#171). The payment path writes them on every event; a storage adapter that keeps the typed fields only loses `traceOf`.
-- `ConvertEdge` has no `excludes`, and `cap` is not enforced (ts#1203). The derived edge carries them on `DerivedConversion`; the host applies the cap itself.
+- `ConvertEdge` has no `excludes`. The derived edge carries it on `DerivedConversion`; the host applies it. `cap` is enforced by `planConvert`; when an edge declares `cap`, the caller must pass `consumedInWindow` (window state is owned by the caller/journal, not the pure planner).
 - No `expire` verb: expiry is `expiresAt` on the lot, a `top-up` grant burns the remainder.
 - `@agentproto/product` types `prepaid-pool` as unit price only and has no `subscription` (AIP-55 amendment, agentproto/agentproto#172): `offerToProduct` handles `one-time` and names the gap for the rest.
 - `StoragePort.commitAcross` (amendment A-ATOMIC) is optional: a transfer between two accounts is one operation on a store that implements it, and two ordered commits (idempotent by id, the source first) on a store without it.
