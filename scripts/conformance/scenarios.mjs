@@ -315,15 +315,20 @@ export function handshakeCommand(handle, { versionOverride, scriptPath = "/tmp/c
   return `node ${scriptPath} '${argv}'`
 }
 
+/** Resolve checkout-local adapter entry points against the PR bundle in E2B. */
+export function boxHandshakeHandle(handle, adapter, root = REPO_ROOT) {
+  const source = join(root, "adapters", adapter) + "/"
+  const installed = join(BOX_PREFIX, "node_modules", adapterPackage(adapter))
+  return {
+    ...handle,
+    bin_args: handle.bin_args?.map((arg) =>
+      arg.startsWith(source) ? join(installed, arg.slice(source.length)) : arg),
+  }
+}
+
 async function runHandshake(ctx, opts = {}) {
   if (ctx.box) {
-    const source = join(REPO_ROOT, "adapters", ctx.lane.adapter) + "/"
-    const installed = join(BOX_PREFIX, "node_modules", adapterPackage(ctx.lane.adapter))
-    const handle = {
-      ...ctx.handle,
-      bin_args: ctx.handle.bin_args?.map((arg) =>
-        arg.startsWith(source) ? join(installed, arg.slice(source.length)) : arg),
-    }
+    const handle = boxHandshakeHandle(ctx.handle, ctx.lane.adapter)
     const r = await ctx.daemon.call(
       "sandbox_exec",
       { provider: ctx.box.provider, sandboxId: ctx.box.sandboxId, command: handshakeCommand(handle, opts), files: [{ path: "/tmp/conformance-handshake.mjs", content: HANDSHAKE_SCRIPT }], timeoutMs: 150_000 },

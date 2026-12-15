@@ -2,10 +2,10 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { closure } from "./bundle.mjs"
 import { laneModels, loadModelLists, zeroCostClause } from "./models.mjs"
-import { catalogZeroCostModels, mapLimit, mastracodeAppDataDir, mastracodeLane } from "./run.mjs"
+import { buildLane, catalogZeroCostModels, mapLimit, mastracodeAppDataDir, mastracodeLane } from "./run.mjs"
 import { capOpenRouterOutput } from "./mastracode-openrouter-cap.mjs"
 import { firstErrorLine } from "./contract.mjs"
-import { COUNT_TO, HANDSHAKE_SCRIPT, providerOf, refusalForOtherProvider, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, sameModel, steeringVerdict, summarizeTurn, turnFailure } from "./scenarios.mjs"
+import { COUNT_TO, HANDSHAKE_SCRIPT, providerOf, refusalForOtherProvider, boxHandshakeHandle, diffHandshakes, handshakeArgv, handshakeCommand, judgeCounting, parseHandshake, postureEvidence, sameModel, steeringVerdict, summarizeTurn, turnFailure } from "./scenarios.mjs"
 
 const count = (n = COUNT_TO) => Array.from({ length: n }, (_, i) => i + 1).join(" ")
 
@@ -248,4 +248,32 @@ test("lane models are AIP-43 selector pins, a repo variable overrides one lane, 
     assert.ok(!/free/i.test(`${m.model} ${m.altModel}`), `${lane}: a model id must not say whether it is free`)
   }
   assert.deepEqual(zeroCostClause(real), { kind: "tag", value: "price:zero" })
+})
+
+test("first-party lanes choose the configured credential and vendor cloud only runs the relay handshake", async () => {
+  const env = {
+    CLAUDE_CODE_OAUTH_TOKEN: "test-oauth",
+    OPENROUTER_API_KEY: "test-key",
+    CONFORMANCE_MODEL_MASTRACODE: "openrouter/qwen/qwen3-coder-30b-a3b-instruct",
+  }
+  const sdk = await buildLane("claude-sdk", env)
+  assert.deepEqual(sdk.auth, { mode: "subscription", token: env.CLAUDE_CODE_OAUTH_TOKEN })
+  const mastra = await buildLane("mastra-agent", env)
+  assert.equal(mastra.model, env.CONFORMANCE_MODEL_MASTRACODE)
+  assert.deepEqual(mastra.passthrough, ["OPENROUTER_API_KEY"])
+  for (const model of ["opencode-go/qwen", "openrouter/anthropic/claude"]) {
+    await assert.rejects(buildLane("mastra-agent", { ...env, CONFORMANCE_MODEL_MASTRACODE: model }), /non-Claude OpenRouter/)
+  }
+  const cloud = await buildLane("claude-code-cloud", env)
+  assert.equal(cloud.relayHandshake, true)
+  assert.match(cloud.skip, /interactive claude.ai login/)
+})
+
+test("box handshake uses the installed adapter entry point and preserves external commands", () => {
+  const sdk = { bin: "node", bin_args: ["/checkout/adapters/claude-sdk/dist/cli.mjs", "acp"] }
+  assert.deepEqual(handshakeArgv(boxHandshakeHandle(sdk, "claude-sdk", "/checkout")), [
+    "node", "/opt/agentproto-pr/node_modules/@agentproto/adapter-claude-sdk/dist/cli.mjs", "acp",
+  ])
+  const cli = { bin: "npx", bin_args: ["-y", "@agentclientprotocol/claude-agent-acp@1.2.3"] }
+  assert.deepEqual(boxHandshakeHandle(cli, "claude-code", "/checkout"), cli)
 })

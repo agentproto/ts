@@ -162,8 +162,9 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build the CLI and the adapters under test
-        run: pnpm exec turbo run build --filter=@agentproto/cli... --filter=@agentproto/adapter-claude-code... --filter=@agentproto/adapter-opencode... --filter=@agentproto/adapter-mastracode...
+        run: pnpm exec turbo run build --filter=@agentproto/cli... --filter="@agentproto/adapter-${ADAPTER}..."
         env:
+          ADAPTER: ${{ matrix.adapter }}
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}

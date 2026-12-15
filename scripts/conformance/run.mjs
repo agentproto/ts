@@ -18,8 +18,11 @@
  * it). Lanes run concurrently (one e2b box each); scenarios within a lane stay
  * serial because they share sessions and order (see RUN_ORDER).
  *   opencode     OPENROUTER_API_KEY (the model's provider prefix picks the key).
- *   claude-code  CLAUDE_CODE_OAUTH_TOKEN.
- *   mastracode   OPENROUTER_API_KEY; the print adapter, Claude models never.
+ *   claude-code and claude-sdk  CLAUDE_CODE_OAUTH_TOKEN.
+ *   mastracode and mastra-agent  OPENROUTER_API_KEY, with non-Claude models.
+ *   claude-code-cloud  relay handshake on the runner; live vendor scenarios skip.
+ * The CLI defaults to the original three external harness lanes. The workflow
+ * selects the first-party adapters and their scenarios through matrix.mjs.
  * `--zero-cost` swaps the opencode lane for whichever zero-priced models the
  * pinned opencode lists at that moment (selector conformance-zero-cost; on demand only, informative, unstable).
  * A lane without its credential is reported `skipped`, never run on another key.
@@ -252,7 +255,7 @@ async function opencodeZeroCostLane(env) {
 }
 
 /** Lane = how this adapter is driven in this run, or why it cannot run. */
-async function buildLane(slug, env, opts = {}) {
+export async function buildLane(slug, env, opts = {}) {
   const oauth = env.CLAUDE_CODE_OAUTH_TOKEN
   switch (slug) {
     case "opencode": {
@@ -294,8 +297,8 @@ async function buildLane(slug, env, opts = {}) {
       if (!env.OPENROUTER_API_KEY) return { adapter: slug, skip: "no credential: OPENROUTER_API_KEY is not set for the mastra-agent lane" }
       // Share the cheap OpenRouter route with mastracode, without inheriting its
       // CLI-specific auth state or background model configuration.
-      const { model, altModel } = laneModels("mastracode")
-      if (![model, altModel].every((id) => id?.startsWith("openrouter/") && !id.includes("/anthropic/"))) {
+      const { model, altModel } = laneModels("mastracode", env)
+      if (![model, altModel].filter(Boolean).every((id) => id.startsWith("openrouter/") && !id.includes("/anthropic/"))) {
         throw new Error("Mastra Agent conformance requires non-Claude OpenRouter models")
       }
       return {
@@ -551,8 +554,12 @@ async function main() {
     // its model catalog over the network) and, for local placement, install
     // each pin once into the run's own npm prefix. Installs stay serial so the
     // shared prefix has no concurrent npm writers.
+    const laneEnv = {
+      ...baseEnv,
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => /^CONFORMANCE_(ALT_)?MODEL_/.test(key))),
+    }
     const lanes = await mapLimit(args.adapters, args.laneConcurrency, (slug) =>
-      buildLane(slug, baseEnv, { zeroCost: args.zeroCost }).catch((error) => ({ adapter: slug, skip: `lane setup failed: ${firstErrorLine(error.message)}` })),
+      buildLane(slug, laneEnv, { zeroCost: args.zeroCost }).catch((error) => ({ adapter: slug, skip: `lane setup failed: ${firstErrorLine(error.message)}` })),
     )
     if (args.placement === "local") {
       for (const lane of lanes) {
