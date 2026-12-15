@@ -755,6 +755,44 @@ describe("continueAgentSessionFresh", () => {
   })
 })
 
+describe("continueAgentSessionFresh: duplicate guards", () => {
+  beforeEach(() => {
+    resetContinueFreshMemoForTests()
+    vi.mocked(spawnAgentSession).mockReset()
+    vi.mocked(fakeResolveAdapter).mockReset()
+    fakeRegistry.get = vi.fn()
+    fakeRegistry.setPromptPolicy = vi.fn()
+    fakeRegistry.setOperator = vi.fn()
+    fakeRegistry.setToolDenyGrants = vi.fn()
+    fakeRegistry.setExposedToolOptIn = vi.fn()
+    fakeRegistry.setPinned = vi.fn(() => ({ id: "sess_new" }) as SessionDescriptor)
+    wireMarkRetired()
+  })
+
+  it("rejects when source already has a live continuedTo successor (durable guard)", async () => {
+    const prev = { ...makePrev(), continuedTo: "sess_existing" } as SessionDescriptor
+    fakeRegistry.get = vi.fn((id: string) =>
+      id === "sess_existing" ? ({ id: "sess_existing", status: "running" } as SessionDescriptor) : undefined,
+    )
+    vi.mocked(spawnAgentSession).mockResolvedValue({
+      ok: true,
+      descriptor: { id: "sess_new" } as SessionDescriptor,
+    })
+
+    await expect(
+      continueAgentSessionFresh(
+        { registry: fakeRegistry, resolveAgentAdapter: fakeResolveAdapter },
+        prev,
+        { baseDir: "/tmp/checkpoints" },
+      ),
+    ).rejects.toMatchObject({
+      code: "already_continued",
+      details: { continuedFrom: prev.id, continuedTo: "sess_existing" },
+    })
+    expect(spawnAgentSession).not.toHaveBeenCalled()
+  })
+})
+
 describe("continueAgentSessionFresh: account slots", () => {
   beforeEach(() => {
     resetContinueFreshMemoForTests()

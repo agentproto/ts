@@ -446,6 +446,74 @@ describe("session list pagination (PR-2, additive)", () => {
     }
   })
 
+  it("agent_sessions_list hides archived by default and can include them", async () => {
+    const { client, registry, close } = await buildHarness()
+    const live = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: workspace,
+      agentSession: fakeAgentSession("agent"),
+      adapterSlug: "fake",
+    })
+    const archived = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: workspace,
+      agentSession: fakeAgentSession("agent"),
+      adapterSlug: "fake",
+    })
+    ;(registry.get(archived.id) as { archived?: boolean }).archived = true
+    try {
+      const def = JSON.parse(
+        textOf(await client.callTool({ name: "agent_sessions_list", arguments: {} })),
+      ) as { sessions: Array<{ id: string }> }
+      expect(def.sessions.map(s => s.id)).toContain(live.id)
+      expect(def.sessions.map(s => s.id)).not.toContain(archived.id)
+
+      const withArchived = JSON.parse(
+        textOf(
+          await client.callTool({
+            name: "agent_sessions_list",
+            arguments: { includeArchived: true },
+          }),
+        ),
+      ) as { sessions: Array<{ id: string }> }
+      expect(withArchived.sessions.map(s => s.id)).toContain(archived.id)
+    } finally {
+      await close()
+      registry.shutdown()
+    }
+  })
+
+  it("agent_sessions_list compact projection includes sandbox fields when present", async () => {
+    const { client, registry, close } = await buildHarness()
+    const desc = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: workspace,
+      agentSession: fakeAgentSession("agent"),
+      adapterSlug: "fake",
+    })
+    Object.assign(registry.get(desc.id)!, {
+      remote: true,
+      sandboxId: "sbx_123",
+      sandboxProvider: "boxlite",
+      adapterSessionId: "adapter_sess_1",
+    })
+    try {
+      const page = JSON.parse(
+        textOf(await client.callTool({ name: "agent_sessions_list", arguments: {} })),
+      ) as { sessions: Array<Record<string, unknown>> }
+      const row = page.sessions.find(s => s.id === desc.id)
+      expect(row).toMatchObject({
+        remote: true,
+        sandboxId: "sbx_123",
+        sandboxProvider: "boxlite",
+        adapterSessionId: "adapter_sess_1",
+      })
+    } finally {
+      await close()
+      registry.shutdown()
+    }
+  })
+
   it("compact projection (default) exposes origin so UIs can group roots", async () => {
     const { client, registry, close } = await buildHarness()
     const desc = registry.spawnAgent({

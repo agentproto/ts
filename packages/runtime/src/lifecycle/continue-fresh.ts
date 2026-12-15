@@ -284,6 +284,21 @@ export function continueAgentSessionFresh(
   const requestKey = continuationRequestKey(opts)
   const existing = continuedSources.get(prev.id)
   if (!existing) {
+    // Durable guard: a previous continuation may have completed in an earlier
+    // process (memo lost on restart) or been recorded by another path. Read the
+    // current registry row so a stale `prev` snapshot (missing continuedTo) can't
+    // bypass a continuation already recorded on the live descriptor.
+    const current = deps.registry.get(prev.id)
+    const continuedTo = current?.continuedTo ?? prev.continuedTo
+    if (continuedTo && deps.registry.get(continuedTo)) {
+      return Promise.reject(
+        new ContinueFreshSpawnError(
+          "already_continued",
+          `Session ${prev.id} was already continued fresh as "${continuedTo}"; refusing a second continuation.`,
+          { continuedFrom: prev.id, continuedTo },
+        ),
+      )
+    }
     const rapid = countRapidContinuationChain(deps.registry, prev)
     const max =
       Number.isInteger(opts.maxRapidContinuations) && (opts.maxRapidContinuations as number) >= 1

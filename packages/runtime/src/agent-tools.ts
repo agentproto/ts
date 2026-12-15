@@ -23,7 +23,7 @@ import { z } from "zod"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { catchErrors, pageParamsShape, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
-import { SessionRetiredError, retiredErrorWire, type SessionsRegistry, type SessionDescriptor } from "./sessions/contract.js"; import { provisioningView } from "./sessions/worktree-preparation.js"
+import { SessionRetiredError, retiredErrorWire, type SessionsRegistry, type SessionDescriptor } from "./sessions/contract.js"; import { compactAgentSessionItem, provisioningView } from "./session-tools/helpers.js"
 import {
   exportAgentSession,
   type ExportAgentSessionInput,
@@ -2317,46 +2317,7 @@ export function registerAgentTools(
   // Migrated onto the AIP contract layer (defineTool + implementTool +
   // toMcpTool) with the shared `paginated()` transformer — the same
   // pattern as session_list (#1201). COMPACT BY DEFAULT: each row is a
-  // slim projection mirroring session_list's compact view; `full: true`
-  // (or `compact: false`) returns the complete, unprojected descriptor.
-  const compactAgentSessionItem = (s: SessionDescriptor) => ({
-    id: s.id,
-    kind: s.kind,
-    name: s.name,
-    label: s.label,
-    status: s.status,
-    ...provisioningView(s),
-    pty: s.pty,
-    command: s.command,
-    cwd: s.cwd,
-    adapterSlug: s.adapterSlug,
-    harness: s.harness ?? s.adapterSlug,
-    model: s.model,
-    busy: s.busy,
-    awaitingInput: s.awaitingInput,
-    blockedOn: s.blockedOn,
-    ...(s.capabilities?.steering ? { steering: true } : {}),
-    lastActivityAt: s.lastActivityAt,
-    startedAt: s.startedAt,
-    exitCode: s.exitCode,
-    depth: s.depth,
-    parentSessionId: s.parentSessionId,
-    usageSource: s.usageSource,
-    billing: s.billing,
-    paidCostUsd: s.paidCostUsd,
-    costUsd: s.costUsd,
-    tokensIn: s.tokensIn,
-    tokensOut: s.tokensOut,
-    contextSize: s.contextSize,
-    contextSizeSource: s.contextSizeSource,
-    contextUsed: s.contextUsed,
-    ...(s.lastTurnErroredAt !== undefined ? { lastTurnErroredAt: s.lastTurnErroredAt } : {}),
-    ...(s.lastTurnErrorMessage !== undefined ? { lastTurnErrorMessage: s.lastTurnErrorMessage } : {}),
-    ...(s.lastTurnReason !== undefined ? { lastTurnReason: s.lastTurnReason } : {}),
-    ...(s.lastTurnEmpty !== undefined ? { lastTurnEmpty: s.lastTurnEmpty } : {}),
-    ...(s.firstTurnFailed ? { firstTurnFailed: true as const } : {}),
-    ...(s.stats !== undefined ? { stats: s.stats } : {}),
-  })
+  // compact projection (full: true returns the unprojected descriptor).
   const agentSessionsListSchema = z.object({
     kind: z
       .enum(["terminal", "agent-cli", "command", "all"])
@@ -2372,6 +2333,10 @@ export function registerAgentTools(
       .enum(["starting", "running", "exited", "killed", "error"])
       .optional()
       .describe("Filter by exact status (overrides onlyAlive)."),
+    includeArchived: z
+      .boolean()
+      .optional()
+      .describe("Also include archived sessions. Default false."),
     stats: statsParamSchema.describe(
       "Resource stats per live session (process-tree RSS, %CPU, process count, " +
         "top commands by RSS) under each row's `stats`. `true` = summary; " +
@@ -2390,18 +2355,21 @@ export function registerAgentTools(
       "(id/kind/name/label/status/provisioning/command/cwd/model/busy/awaitingInput/blockedOn/" +
       "lastActivityAt/startedAt/exitCode/depth/parentSessionId/lastTurnErroredAt); " +
       "pass `full: true` " +
-      "(or `compact: false`) for the complete, unprojected per-session record.",
+      "(or `compact: false`) for the complete, unprojected per-session record. " +
+      "Pass `includeArchived: true` to also return archived sessions.",
     inputSchema: agentSessionsListSchema,
     handler: async (input) => {
       // Full list (includeArchived) for subtree correctness — see
-      // session_list's docblock; archived rows are hidden below,
-      // unconditionally (this tool has no includeArchived opt-in).
+      // session_list's docblock; archived rows are hidden below unless
+      // the caller explicitly opts in.
       let rows = registry.list({ includeArchived: true })
       if (callerScope) {
         const subtree = collectSubtree(callerScope.ownerSessionId, rows)
         rows = rows.filter(s => subtree.has(s.id))
       }
-      rows = rows.filter(s => !s.archived)
+      if (!input.includeArchived) {
+        rows = rows.filter(s => !s.archived)
+      }
       const kind = input.kind ?? "agent-cli"
       if (kind !== "all") {
         rows = rows.filter(s => s.kind === kind)
