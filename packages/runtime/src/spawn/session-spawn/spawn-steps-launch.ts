@@ -13,6 +13,7 @@ import { buildRouteAwareLaunchConfig, type RouteAwareLaunchConfig } from "../../
 import { resolveClaudeCodeOauthToken, verifyLocalLoginPresent } from "../../accounts/claude-code-oauth-source.js"
 import { getProviderKey } from "../../accounts/providers-store.js"
 import { getModelProvider } from "@agentproto/model-catalog/llm"
+import { findAnthropicGatewayPreset } from "@agentproto/provider-presets"
 import { checkModelAdapterEligibility, checkModelWalletEligibility, modelAdapterIncompatibleMessage, modelWalletIneligibleMessage } from "../../catalog-models.js"
 import { type AuthMethod, type SubaccountPin } from "@agentproto/auth"
 import type { RouteSpec } from "../../config/session-config.js"
@@ -712,11 +713,19 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
       }
       throw err
     }
+    const inferredGatewayForAuth = (() => {
+      if (ctx.input.route?.gateway) return ctx.input.route.gateway
+      if (!authModel) return undefined
+      const inferredProvider = getModelProvider(authModel) ?? modelIdPrefixProvider(authModel)
+      const p = inferredProvider ? findAnthropicGatewayPreset(inferredProvider) : undefined
+      if (p && inferredProvider !== resolved?.authDescriptor.provider && (resolved?.authDescriptor.provider === "anthropic" || !resolved?.authDescriptor.provider)) return p.id
+      return undefined
+    })()
     try {
       const result = resolveAuthSpec({
         descriptor: resolved.authDescriptor,
         ...(authModel ? { model: authModel } : {}),
-        ...(ctx.input.route?.gateway ? { routeGateway: ctx.input.route.gateway } : {}),
+        ...((ctx.input.route?.gateway ?? inferredGatewayForAuth) ? { routeGateway: ctx.input.route?.gateway ?? inferredGatewayForAuth } : {}),
         ...(pinnedProvider ? { requestedProvider: pinnedProvider } : {}),
         ...(spawnDefaults.auth.requestedMode
           ? { requestedMode: spawnDefaults.auth.requestedMode }
@@ -871,8 +880,23 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
   // The descriptor's `route` — the caller's explicit override, falling back
   // to the by-model router echo above so a live gateway resolution is never
   // silently dropped on the floor (see `resolvedRouteGateway`'s docblock).
-  const descriptorRoute: RouteSpec | undefined =
+  // Issue #326: when no explicit route was given but the model resolves to an
+  // Anthropic-compatible gateway preset (e.g. kimi-k2.7-code -> moonshot),
+  // persist that gateway on the descriptor so a fresh daemon restart can
+  // re-resolve base URL + credential from durable config (no inherited env).
+  let descriptorRoute: RouteSpec | undefined =
     ctx.input.route ?? (resolvedRouteGateway ? { gateway: resolvedRouteGateway } : undefined)
+  if (!descriptorRoute) {
+    const modelForRoute = ctx.input.model ?? resolved?.defaultModel
+    const inferredProvider =
+      (modelForRoute ? getModelProvider(modelForRoute) : undefined) ??
+      (modelForRoute ? modelIdPrefixProvider(modelForRoute) : undefined)
+    const inferredPreset = inferredProvider ? findAnthropicGatewayPreset(inferredProvider) : undefined
+    const fixedProvider = resolved?.authDescriptor?.provider
+    if (inferredPreset && inferredProvider !== fixedProvider && (fixedProvider === "anthropic" || !fixedProvider)) {
+      descriptorRoute = { gateway: inferredPreset.id }
+    }
+  }
   ctx.descriptorRoute = descriptorRoute
   // Self-heal a spawn billing through the local llm-endpoint proxy: nothing
   // else starts that sidecar lazily (see `ensureLlmEndpointRunning`'s
@@ -915,7 +939,7 @@ export async function composeSpawnPrompt(ctx: SpawnContext): Promise<SpawnAgentS
       // resolved gateway — so a profile-resolved gateway spawn builds the
       // SAME launch config an explicit `route: {gateway}` spawn would
       // (base_url injection eligibility, wire-model normalization).
-      route: ctx.input.route ?? profileResolvedRoute,
+      route: ctx.descriptorRoute ?? profileResolvedRoute,
       authSpec: ctx.authSpec,
       options: spawnDefaults.options,
       declaredOptions: resolved?.declaredOptions,
