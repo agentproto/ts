@@ -7886,7 +7886,7 @@ export function createSessionsRegistry(opts?: {
         // descriptor (and therefore the persisted row) carries only the
         // parent session id and the relay URL.
         ...remoteParentFields(input.remoteParent, id, input.credentialRelay),
-        ...(input.notifyParentOnCrash ? { notifyParentOnCrash: true } : {}),
+        ...(input.notifyParentOnCrash ? { notifyParentOnCrash: true } : {}), ...(input.notifyParent ? { notifyParent: input.notifyParent } : {}),
         ...(input.sentinelAutoWatch === false ? { sentinelAutoWatch: false } : {}),
         ...(input.origin ? { origin: input.origin } : {}),
         depth: input.depth ?? 0,
@@ -8145,7 +8145,7 @@ export function createSessionsRegistry(opts?: {
         // descriptor (and therefore the persisted row) carries only the
         // parent session id and the relay URL.
         ...remoteParentFields(input.remoteParent, id, input.credentialRelay),
-        ...(input.notifyParentOnCrash ? { notifyParentOnCrash: true } : {}),
+        ...(input.notifyParentOnCrash ? { notifyParentOnCrash: true } : {}), ...(input.notifyParent ? { notifyParent: input.notifyParent } : {}),
         ...(input.sentinelAutoWatch === false ? { sentinelAutoWatch: false } : {}),
         ...(input.origin ? { origin: input.origin } : {}),
         depth: input.depth ?? 0,

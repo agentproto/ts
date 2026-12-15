@@ -137,7 +137,7 @@ export interface SpawnContext {
   resumeTaskId: string | undefined
   initialTitle: string | undefined
   attachDecision: import("../attach.js").AttachDecision
-  notifyParentOnCrash: boolean
+  notifyParentOnCrash: boolean; notifyParent: import("../../sessions/notify-parent.js").NotifyParentEvent[]
   recordedDepth: number
   resolvedContextContinuity: ResolvedContextContinuityPolicy
   turnRetryInput: TurnRetryPolicyInput | undefined

@@ -1258,14 +1258,14 @@ export interface SessionDescriptor {
    *  `reason:"crashed"`), the supervisor-notify subscriber
    *  (`supervisor-notify.ts`) delivers a `[child-crashed]` notice to its
    *  `parentSessionId`, if any — dispatched now when the parent is alive
-   *  and idle, or parked in its `promptQueue` and drained as its own turn
-   *  when the parent's current turn ends. The free external
-   *  webhook path (`notifyUrl`) already fires regardless of this flag; this
-   *  only gates the additional IN-BAND signal into the parent's own
-   *  session, which a caller that isn't a delegating supervisor doesn't
-   *  want. Threaded like `permissionHold` — set at spawn time, immutable
-   *  thereafter. */
+   *  and idle, or parked in its `promptQueue` and drained as its own turn when the parent's current turn ends.
+   *  The free external webhook path (`notifyUrl`) already fires regardless of this flag; this
+   *  only gates the additional IN-BAND signal into the parent's own session, which a caller that isn't a delegating supervisor doesn't
+   *  want.
+   *  Threaded like `permissionHold` — set at spawn time, immutable thereafter. */
   notifyParentOnCrash?: boolean
+  /** Child lifecycle events that notify the parent (generalizes `notifyParentOnCrash`). */
+  notifyParent?: import("./notify-parent.js").NotifyParentEvent[]
   /** Per-spawn opt-out of sentinel auto-link (AIP-60 §6/step 4,
    *  `agent_start.sentinel: false`). `undefined`/`true` = allowed (subject to
    *  `config.sentinel.autoWatchPrs`); `false` = this session's opened PRs are
