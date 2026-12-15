@@ -80,7 +80,10 @@ export async function applyTransfer(deps: BillingDeps, req: TransferRequest): Pr
         if (missing.length > 0) {
           try {
             // O3: a crash may have left the destination mint uncommitted; compensate on the replay commit too.
-            const toWrite = [...missing, ...planCompensation(dstEvents, missing, req.ref, dst, now)]
+            // Anchor to the landed events' time, not replay time: a lot that expired
+            // in between must not change which lots compensate, nor the timestamps.
+            const landedAt = Math.min(...missing.map(e => e.occurredAt))
+            const toWrite = [...missing, ...planCompensation(dstEvents, missing, req.ref, dst, landedAt)]
             await deps.storage.commit(dst, toWrite)
           } catch {
             return { moved: 0, status: "uncertain" as const, reason: "outcome_unknown" }

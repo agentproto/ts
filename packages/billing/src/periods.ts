@@ -120,7 +120,10 @@ export async function runDueIncludes(deps: BillingDeps, now = deps.clock.nowMs()
       const known = new Set(journal.map(e => e.id))
       const fresh = events.filter(e => !known.has(e.id))
       if (fresh.length > 0) {
-        const toWrite = [...fresh, ...planCompensation(journal, fresh, p.id, p.accountId, now)]
+        // Per-run cause: a yearly period reuses p.id across its 12 drops, so a
+        // period-level cause would collide compensation event ids on a later drop.
+        const cause = `${p.id}:incl:${drops.map(d => d.index).join("-")}`
+        const toWrite = [...fresh, ...planCompensation(journal, fresh, cause, p.accountId, now)]
         await deps.storage.commit(p.accountId, toWrite)
       }
       await deps.state.putPeriod({ ...p, given: [...p.given, ...drops.map(d => d.index)] })

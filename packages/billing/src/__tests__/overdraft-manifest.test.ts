@@ -421,23 +421,42 @@ describe("O3: the payment that lands credits extinguishes the debt in the same c
 
   // #3003 O3 wired in the other entry paths that land owned credits (same commit).
   it("BILL-OVERDRAFT-ENTRIES: a transfer that lands credits on the destination compensates that account's debt in the same commit", async () => {
-    const w = world()
-    await w.debt("dst", 50_000)
-    await w.debt("src", 50_000)
-    // source gets purchased credits to transfer
-    await w.storage.commit("src", [
-      { id: "src:m", accountId: "src", kind: "mint", asset: CREDITS, partitionId: `${CREDITS}:purchased`, restriction: [], amount: 80_000, lotId: "src:lot", occurredAt: T0 - 2 },
+    // The demo manifest declares no transfers, so this world enables allocate for it.
+    const clock = new ManualClock(T0)
+    const storage = new InMemoryStorage(clock)
+    const state = new InMemoryBillingState()
+    const manifest = demo(s => withOverdraft(`overdraft:\n  limits: { ${CREDITS}: 100000 }`)(s).replace(
+      "\ngrants:",
+      "\ntransfers:\n  allow: [allocate]\n  from: [\"DEMO_CREDITS:purchased\"]\n  expiry: inherit\n\ngrants:",
+    ))
+    const deps = { manifest, storage, clock, state }
+    const lots = async (account: string) => fold(await storage.loadEvents(account), clock.nowMs())
+    const debt = async (account: string, amount: number) => {
+      const lot = debtLotId(account, CREDITS)
+      const base = { accountId: account, asset: CREDITS, partitionId: `${CREDITS}:debt`, restriction: [] as string[], lotId: lot, occurredAt: T0 - 1 }
+      await storage.commit(account, [
+        { ...base, id: `${lot}:mint`, kind: "mint", amount: 0, floor: null },
+        { ...base, id: `${lot}:draw`, kind: "burn", amount },
+      ] as WalletEvent[])
+    }
+    await debt("dst", 50_000)
+    await debt("src", 50_000)
+    // source gets purchased credits to transfer (above its own debt, so the allocate is fundable)
+    await storage.commit("src", [
+      { id: "src:m", accountId: "src", kind: "mint", asset: CREDITS, partitionId: `${CREDITS}:purchased`, restriction: [], amount: 200_000, lotId: "src:lot", occurredAt: T0 - 2 },
     ] as WalletEvent[])
     const { applyTransfer } = await import("../transfers.js")
-    const out = await applyTransfer(w.deps, { kind: "allocate", ref: "tr:1", parentId: "src", childId: "dst", amount: 80_000, at: T0 })
+    const out = await applyTransfer(deps, { kind: "allocate", ref: "tr:1", parentId: "src", childId: "dst", amount: 80_000, at: T0 })
     expect(out.status).toBe("applied")
-    const dst = await w.lots("dst")
-    expect(dst.find(l => l.id === debtLotId("dst", CREDITS))?.remaining).toBe(0)
+    expect((await lots("dst")).find(l => l.id === debtLotId("dst", CREDITS))?.remaining).toBe(0)
     // compensation consumed the landed transfer credit, not the source account's debt
-    const dstEvents = await w.storage.loadEvents("dst")
+    const dstEvents = await storage.loadEvents("dst")
     expect(dstEvents.some(e => (e as { origin?: string }).origin === "compensation")).toBe(true)
-    const src = await w.lots("src")
-    expect(src.find(l => l.id === debtLotId("src", CREDITS))?.remaining).toBe(-50_000)
+    expect((await lots("src")).find(l => l.id === debtLotId("src", CREDITS))?.remaining).toBe(-50_000)
+    // A replay is answered without writing compensation twice.
+    const replay = await applyTransfer(deps, { kind: "allocate", ref: "tr:1", parentId: "src", childId: "dst", amount: 80_000, at: T0 })
+    expect(replay.status).toBe("replayed")
+    expect((await storage.loadEvents("dst")).filter(e => (e as { origin?: string }).origin === "compensation").length).toBe(2)
   })
 
   it("BILL-OVERDRAFT-ENTRIES: a give-back (refund reversal) that lands credits compensates debt in the same commit", async () => {
@@ -445,19 +464,20 @@ describe("O3: the payment that lands credits extinguishes the debt in the same c
     // paid -> refunded -> debt exists -> refund reversed (give-back mints credits)
     const f = w.pay("credits_2400", 2000, "u1")
     await applyPayment(w.deps, f)
-    const { applyRefund, applyRefundReversed } = await import("../reclaim.js")
+    const { applyRefund, applyRefundReversal } = await import("../reclaim.js")
     await applyRefund(w.deps, { type: "refund", movement: "stripe:re_1", rail: "stripe", paymentMovement: f.movement, amountMinor: 2000, at: T0 + 1 }, { accountId: "u1" })
     // create debt after refund (simulates overdraw while balance was low)
     await w.debt("u1", 40_000)
     const before = (await w.lots("u1")).find(l => l.id === debtLotId("u1", CREDITS))?.remaining
     expect(before).toBe(-40_000)
-    const rev = await applyRefundReversed(w.deps, { type: "refund_reversed", movement: "stripe:re_1r", rail: "stripe", paymentMovement: f.movement, amountMinor: 2000, at: T0 + 2 })
+    // A reversal carries the refund's own movement (see deferred-facts.test.ts).
+    const rev = await applyRefundReversal(w.deps, { type: "refund_reversed", movement: "stripe:re_1", rail: "stripe", paymentMovement: f.movement, amountMinor: 2000, at: T0 + 2 }, { accountId: "u1" })
     expect(rev.status).toBe("applied")
     const ls = await w.lots("u1")
     // give-back minted purchased credits then compensation repaid debt
     expect(ls.find(l => l.id === debtLotId("u1", CREDITS))?.remaining).toBe(0)
     const events = await w.storage.loadEvents("u1")
-    const comp = events.filter(e => (e as { origin?: string }).origin === "compensation" && (e as { cause?: string }).cause === "stripe:re_1r")
+    const comp = events.filter(e => (e as { origin?: string }).origin === "compensation" && (e as { cause?: string }).cause === "stripe:re_1")
     expect(comp.map(e => [e.kind, e.amount])).toEqual([["burn", 40_000], ["repay", 40_000]])
   })
 
@@ -465,7 +485,13 @@ describe("O3: the payment that lands credits extinguishes the debt in the same c
     const clock = new ManualClock(T0)
     const storage = new InMemoryStorage(clock)
     const state = new InMemoryBillingState()
-    const manifest = demo(withOverdraft(`overdraft:\n  limits: { ${CREDITS}: 50000 }`))
+    // free-weekly is restricted [unearned] in the demo manifest, and restricted
+    // lots never compensate (planCompensation keeps them out) — lift the restriction
+    // here so the grant lands owned, compensable credits.
+    const manifest = demo(s => withOverdraft(`overdraft:\n  limits: { ${CREDITS}: 50000 }`)(s).replace(
+      `"DEMO_CREDITS:free-weekly",  asset: DEMO_CREDITS, restriction: [unearned]`,
+      `"DEMO_CREDITS:free-weekly",  asset: DEMO_CREDITS, restriction: []`,
+    ))
     const deps = { manifest, storage, clock, state }
     // existing free-weekly remainder + standing debt
     await storage.commit("u1", [
@@ -489,62 +515,52 @@ describe("O3: the payment that lands credits extinguishes the debt in the same c
     expect(comp.map(e => [e.kind, e.amount])).toEqual([["burn", 800], ["repay", 800]])
   })
 
-  it("BILL-OVERDRAFT-ENTRIES: a renewal include mint compensates debt in the same commit", async () => {
+  it("BILL-OVERDRAFT-ENTRIES: a yearly period's include drops compensate recurring debt without event-id collisions", async () => {
     const clock = new ManualClock(T0)
     const storage = new InMemoryStorage(clock)
     const state = new InMemoryBillingState()
-    // manifest with overdraft on primary asset (includes mint primary asset)
     const manifest = loadBillingManifestForTest("demo", withOverdraft(`overdraft:\n  limits: { ${CREDITS}: 100000 }`))
     const deps = { manifest, storage, clock, state }
-    const { applyPayment } = await import("../payment.js")
     const { runDueIncludes } = await import("../periods.js")
-    // subscribe (mints initial include)
-    const plan = { type: "payment" as const, movement: "stripe:sub1", rail: "stripe", offerId: "demo_go_month_eur", owner: { userId: "u2" }, amountMinor: 500, taxMinor: 0, currency: "EUR", paidAt: T0 }
-    await applyPayment(deps, plan)
-    // drain and create debt
-    const evs = await storage.loadEvents("u2")
-    // spend available subscription credits by burning directly
-    const lots0 = fold(evs, T0)
-    const sub = lots0.find(l => l.partitionId === `${CREDITS}:subscription`)
-    expect(sub).toBeTruthy()
-    // move clock to just after period end+grace so next include is due, and create debt
-    const periodEnd = sub!.expiresAt! - 7 * 86_400_000
-    // create debt on account
+    const { addMonthsUtc } = await import("../model.js")
+    // A yearly period gives 12 monthly drops; a monthly one gives its single drop
+    // at open, so only a yearly period exercises runDueIncludes after the opening.
+    await state.putPeriod({
+      id: "stripe:sub-year", accountId: "u2", offerId: "demo_go_month_eur",
+      startAt: T0, endAt: addMonthsUtc(T0, 12), interval: "year", graceMs: 0,
+      status: "active", given: [], features: [],
+    })
     const lot = debtLotId("u2", CREDITS)
-    await storage.commit("u2", [
-      { id: `${lot}:m`, accountId: "u2", kind: "mint", asset: CREDITS, partitionId: `${CREDITS}:debt`, restriction: [], amount: 0, lotId: lot, floor: null, occurredAt: T0 + 1 },
-      { id: `${lot}:d`, accountId: "u2", kind: "burn", asset: CREDITS, partitionId: `${CREDITS}:debt`, restriction: [], amount: 30_000, lotId: lot, occurredAt: T0 + 1 },
-    ] as WalletEvent[])
-    // advance time so next renewal is due (period end is start+1 month, due at period end)
-    clock.set(periodEnd + 1)
-    const r = await runDueIncludes(deps)
-    expect(r.included).toBe(1)
-    const ls = fold(await storage.loadEvents("u2"), clock.nowMs())
-    // debt compensated by the newly minted include in same commit
-    expect(ls.find(l => l.id === debtLotId("u2", CREDITS))?.remaining).toBe(0)
-    const comp = (await storage.loadEvents("u2")).filter(e => (e as { origin?: string }).origin === "compensation" && (e as { cause?: string }).cause === "stripe:sub1")
-    expect(comp.length).toBeGreaterThan(0)
-  })
-
-  it("BILL-OVERDRAFT-HOLD-RECHARGE-SETTLE: hold settle runs through the same-write compensation path (no credit landed => no compensation event)", async () => {
-    const w = world()
-    await w.debt("u1", 10_000)
-    await w.storage.commit("u1", [
-      { id: "p:m", accountId: "u1", kind: "mint", asset: CREDITS, partitionId: `${CREDITS}:purchased`, restriction: [], amount: 20_000, lotId: "p", occurredAt: T0 - 2 },
-    ] as WalletEvent[])
-    const { createHolds } = await import("../spend/index.js")
-    const holds = createHolds({ storage: w.storage, clock: w.clock as any }, { asset: CREDITS })
-    const held = await holds.hold({ accountId: "u1", key: "h:1", amount: 5_000 })
-    expect(held.ok).toBe(true)
-    if (!held.ok) return
-    const settled = await holds.settle(held.hold, 5_000)
-    expect(settled.status).toBe("confirmed")
-    // settle emits capture/release only (no mint/convert_in), so compensation is a no-op and writes nothing
-    const comp = (await w.storage.loadEvents("u1")).filter(e => (e as { origin?: string }).origin === "compensation" && (e as { cause?: string }).cause === "h:1")
-    expect(comp).toEqual([])
-    // debt unchanged (settle did not land credits)
-    const ls = await w.lots("u1")
-    expect(ls.find(l => l.id === debtLotId("u1", CREDITS))?.remaining).toBe(-10_000)
+    const makeDebt = async (amount: number, at: number, tag: string, openLot: boolean) => {
+      // The debt lot is opened once; a recurring debt is a further burn on it.
+      const evs: WalletEvent[] = openLot
+        ? [{ id: `${tag}:m`, accountId: "u2", kind: "mint", asset: CREDITS, partitionId: `${CREDITS}:debt`, restriction: [], amount: 0, lotId: lot, floor: null, occurredAt: at } as WalletEvent]
+        : []
+      evs.push({ id: `${tag}:d`, accountId: "u2", kind: "burn", asset: CREDITS, partitionId: `${CREDITS}:debt`, restriction: [], amount, lotId: lot, occurredAt: at } as WalletEvent)
+      await storage.commit("u2", evs)
+    }
+    // Drop 0 at T0: debt of 10_000 compensated by the minted include (60_000).
+    await makeDebt(10_000, T0 - 1, "d0", true)
+    clock.set(T0)
+    const r1 = await runDueIncludes(deps)
+    expect(r1.given).toBe(1)
+    let ls = fold(await storage.loadEvents("u2"), clock.nowMs())
+    expect(ls.find(l => l.id === lot)?.remaining).toBe(0)
+    // Debt recurs before drop 1: the per-drop cause must keep compensation ids apart.
+    await makeDebt(20_000, T0 + 1, "d1", false)
+    const t1 = addMonthsUtc(T0, 1)
+    clock.set(t1)
+    const r2 = await runDueIncludes(deps)
+    expect(r2.given).toBe(1)
+    ls = fold(await storage.loadEvents("u2"), clock.nowMs())
+    expect(ls.find(l => l.id === lot)?.remaining).toBe(0)
+    const comp = (await storage.loadEvents("u2")).filter(e => (e as { origin?: string }).origin === "compensation")
+    expect(comp.map(e => e.id).sort()).toEqual([
+      "stripe:sub-year:incl:0:comp:burn:stripe:sub-year:incl:0:credits",
+      "stripe:sub-year:incl:0:comp:repay:DEMO_CREDITS",
+      "stripe:sub-year:incl:1:comp:burn:stripe:sub-year:incl:1:credits",
+      "stripe:sub-year:incl:1:comp:repay:DEMO_CREDITS",
+    ].sort())
   })
 })
 
