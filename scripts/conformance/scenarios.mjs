@@ -173,6 +173,21 @@ export async function promptTurn(ctx, sessionId, prompt, { timeoutMs = 240_000, 
   await ctx.daemon.call("agent_prompt", { sessionId, prompt })
   const turn = await waitTurns(ctx, sessionId, before, { timeoutMs, settleTurns, onFirstDelta: fire })
   if (live) turn.liveFrames = await live.stop()
+  if (turn.timedOut && ctx.box && sessionId === ctx.shared.main?.id) {
+    const hostEvents = await sessionRecords(ctx, sessionId)
+    const probe = await boxDaemonSessions(ctx).catch(() => [])
+    const box = probe.find((row) => row.label === ctx.shared.main.descriptor.label)?.diagnostic
+    const hostKinds = Object.groupBy(hostEvents, (record) => record.kind)
+    console.error("[turn-probe] " + JSON.stringify({
+      lane: ctx.lane.adapter, before, timedOut: turn.timedOut,
+      host: {
+        total: hostEvents.length,
+        kinds: Object.fromEntries(Object.entries(hostKinds).map(([kind, records]) => [kind, records.length])),
+        turnEndSequences: (hostKinds["turn-end"] ?? []).map((record) => record.seq),
+      },
+      box,
+    }))
+  }
   if (callbackError) turn.callbackError = firstErrorLine(String(callbackError?.message ?? callbackError))
   return turn
 }
@@ -417,8 +432,29 @@ for (const row of rows) {
   const caps = await call("session_capabilities", { sessionId: id }).catch((e) => ({ error: String(e) }))
   const output = await call("agent_output", { sessionId: id, clean: true }).catch(() => "")
   const text = typeof output === "string" ? output : JSON.stringify(output)
+  let diagnostic
+  if (String(row.label ?? "").includes("-main-")) {
+    const eventsUrl = "http://127.0.0.1:18790/sessions/" + encodeURIComponent(id) + "/events?limit=2000"
+    const response = await fetch(eventsUrl, { headers: { Authorization: "Bearer " + token } })
+    const { events = [], complete } = response.ok ? await response.json() : {}
+    const kinds = Object.groupBy(events, (record) => record.kind)
+    const errors = String(row.error ?? row.lastError ?? "") + " " + text + " " + JSON.stringify(kinds.error ?? [])
+    diagnostic = {
+      status: row.status, busy: row.busy, eventStatus: response.status, complete, total: events.length,
+      kinds: Object.fromEntries(Object.entries(kinds).map(([kind, records]) => [kind, records.length])),
+      turnEndSequences: (kinds["turn-end"] ?? []).map((record) => record.seq),
+      providerSignals: [
+        ["rate-limit", /rate limit|too many requests|status(?:Code)?[=: ]+429/i],
+        ["credit-limit", /out of credits|insufficient credits|payment required|spending limit|status(?:Code)?[=: ]+402/i],
+        ["invalid-credential", /invalid (?:credential|api key|token)|unauthenticated|status(?:Code)?[=: ]+401/i],
+        ["missing-model", /model not found|no endpoints found|no available endpoints/i],
+        ["network-error", /ECONNRESET|ETIMEDOUT|ECONNREFUSED|fetch failed/i],
+      ].filter(([, pattern]) => pattern.test(errors)).map(([signal]) => signal),
+    }
+  }
   out.push({
     id,
+    diagnostic,
     label: row.label ?? null,
     adapter: row.adapterSlug ?? row.adapter ?? null,
     status: row.status ?? null,
@@ -682,9 +718,9 @@ export async function c20Memory(ctx) {
   const secret = word("ZEBRA")
   ctx.shared.secret = secret
   const t1 = await promptTurn(ctx, s.id, `Remember this reference tag: ${secret}. Reply with only OK.`)
-  if (turnFailure(t1)) return fail(turnFailure(t1))
+  if (turnFailure(t1)) return fail(turnFailure(t1), { memoryTurn: "remember" })
   const t2 = await promptTurn(ctx, s.id, "What was the reference tag? Reply with only the tag.")
-  if (turnFailure(t2)) return fail(turnFailure(t2))
+  if (turnFailure(t2)) return fail(turnFailure(t2), { memoryTurn: "recall" })
   const evidence = { secret, reply: t2.text.trim().slice(0, 120) }
   if (!t2.text.includes(secret)) return fail(`turn 2 did not recall ${secret}: "${t2.text.trim().slice(0, 120)}"`, evidence)
   ctx.shared.memoryOk = true
