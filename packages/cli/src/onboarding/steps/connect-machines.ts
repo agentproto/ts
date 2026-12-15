@@ -65,7 +65,7 @@ export const connectMachinesStep: OnboardingStep = {
       },
     ]
   },
-  async plan(checks): Promise<SetupAction[]> {
+  async plan(checks, ctx): Promise<SetupAction[]> {
     const main = checks.find((c) => c.id === CHECK_ID)
     if (!main || main.status !== "warn") return []
     return [
@@ -105,6 +105,7 @@ export const connectMachinesStep: OnboardingStep = {
             // The wizard prints the exact commands where the operator is
             // reading them; it never runs `pair offer/accept` itself.
             io.log.message(text)
+            if (ctx.platform === "win32") io.log.info("In Windows PowerShell, use agentproto.cmd for these commands if script execution is blocked.")
           }
           return {
             ok: true,
