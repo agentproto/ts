@@ -124,16 +124,29 @@ export const web = defineConnector({
         const capBytes = context?.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES
         let html = ""
         let bytes = 0
-        for (let start = 0; ; start += BROWSER_CHUNK_CHARS) {
-          const part = await transport.browser.evaluate<string>(page, `document.documentElement.outerHTML.slice(${start},${start + BROWSER_CHUNK_CHARS})`)
+        for (let start = 0; ; ) {
+          // Never read a full chunk past the cap: ask only for the remaining
+          // byte budget in chars (each char is >= 1 UTF-8 byte, so this can
+          // only under-read, never overshoot by a whole chunk).
+          const want = Math.min(BROWSER_CHUNK_CHARS, Math.max(1, capBytes - bytes))
+          const part = await transport.browser.evaluate<string>(page, `document.documentElement.outerHTML.slice(${start},${start + want})`)
           if (!part) break
           html += part
+          start += part.length
           bytes += Buffer.byteLength(part, "utf8")
-          if (part.length < BROWSER_CHUNK_CHARS || bytes >= capBytes) break
+          if (part.length < want || bytes >= capBytes) break
         }
         if (bytes > capBytes) {
-          // Trim to the byte cap on a code-point boundary.
-          html = Buffer.from(html, "utf8").subarray(0, capBytes).toString("utf8")
+          // Trim to the byte cap on a code-point boundary: if the byte at the
+          // cut is a UTF-8 continuation byte, the character starting before it
+          // is incomplete — walk back to its lead byte and drop it too.
+          const buf = Buffer.from(html, "utf8")
+          let end = capBytes
+          if (end < buf.length && (buf[end]! & 0xc0) === 0x80) {
+            while (end > 0 && (buf[end - 1]! & 0xc0) === 0x80) end--
+            end-- // lead byte of the split character
+          }
+          html = buf.subarray(0, end).toString("utf8")
         }
         // A snapshot is stored as UTF-8, whatever the page declared.
         const raw: FetchedRaw = { url: page.url ?? url, ext: "html", bytes: Buffer.from(html, "utf8"), httpStatus: 200, contentType: SNAPSHOT_TYPE }

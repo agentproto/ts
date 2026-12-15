@@ -29,61 +29,72 @@ export interface BillingManifest {
   body: string
 }
 
-/** Strip surrounding single or double quotes from a YAML scalar, unescaped. */
+/** Strip surrounding single or double quotes from a YAML scalar. */
 function unquote(s: string): string {
-  s = s.trim()
-  if (s.length >= 2 && s[0] === s[s.length - 1] && (s[0] === '"' || s[0] === "'")) return s.slice(1, -1)
+  // Drop a trailing comment first (a quoted scalar may be followed by one),
+  // then strip surrounding quotes if present.
+  s = s.trim().replace(/\s+#.*$/, "").trim()
+  if (s.length >= 2 && s[0] === s[s.length - 1] && (s[0] === '"' || s[0] === "'")) {
+    const inner = s.slice(1, -1)
+    return s[0] === '"' ? inner.replace(/\\"/g, '"').replace(/\\\\/g, "\\") : inner.replace(/''/g, "'")
+  }
   return s
 }
 
-/** E4: raw scalar source text of `anchor.creditsPerUnit` and `fx.<currency>`. */
-interface RawScalars {
-  creditsPerUnit?: string
-  fx: Record<string, string>
+/** Key text: quoted ("EUR" / 'EUR') or bare. */
+function keyText(s: string): string { return unquote(s.trim()) }
+
+/** Split a flow mapping body on top-level commas (quote-aware). */
+function flowPairs(body: string): [string, string][] {
+  const pairs: [string, string][] = []
+  let cur = "", q: string | null = null
+  const push = () => { const i = cur.indexOf(":"); if (i >= 0) pairs.push([keyText(cur.slice(0, i)), unquote(cur.slice(i + 1))]); cur = "" }
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i]!
+    if (q) { cur += c; if (c === q) q = null; continue }
+    if (c === '"' || c === "'") { q = c; cur += c; continue }
+    if (c === ",") { push(); continue }
+    cur += c
+  }
+  if (cur.trim()) push()
+  return pairs
 }
 
-/** Extract the source text of the rate scalars from a frontmatter block. Handles flow and block mappings. */
+interface RawScalars { creditsPerUnit?: string; fx: Record<string, string> }
+
+/**
+ * Extract rate scalar source text. Handles flow (single- and multi-line) and
+ * block mappings, quoted keys/values, and ` # comments`. Exponent literals
+ * are returned verbatim so the schema rejects them (decimal text only).
+ */
 function rawScalars(frontmatter: string): RawScalars {
   const out: RawScalars = { fx: {} }
-  const lines = frontmatter.split("\n")
+  // Flow mappings, possibly spanning lines: `fx: { ... }` / `anchor: { ... }`.
+  for (const m of frontmatter.matchAll(/^(anchor|fx)\s*:\s*\{([\s\S]*?)\}/gm)) {
+    // Strip comments inside the flow body (per line, outside quotes is approximated by line strip when no quote precedes #).
+    const body = m[2]!.split("\n").map(l => { const idx = l.indexOf(" #"); return idx >= 0 && !/["']/.test(l.slice(0, idx)) ? l.slice(0, idx) : l }).join("\n")
+    for (const [k, v] of flowPairs(body)) {
+      if (m[1] === "anchor" && k === "creditsPerUnit") out.creditsPerUnit = v.replace(/\s+#.*$/, "").trim()
+      else if (m[1] === "fx") out.fx[k] = v.replace(/\s+#.*$/, "").trim()
+    }
+  }
+  if (out.creditsPerUnit !== undefined && Object.keys(out.fx).length) return out
+  // Block style: indented `key: value` under a top-level anchor:/fx: key.
   let block: "anchor" | "fx" | null = null
-  for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i]!
+  for (const raw of frontmatter.split("\n")) {
     const trimmed = raw.trim()
     if (!trimmed || trimmed.startsWith("#")) continue
-    // A top-level key ends any open block.
-    const topKey = /^([A-Za-z_][A-Za-z0-9_]*)\s*[:]/.exec(trimmed)
-    if (topKey && /^(\s*\S)/.test(trimmed) && raw.search(/\S/) === 0) {
-      block = topKey![1] === "anchor" ? "anchor" : topKey![1] === "fx" ? "fx" : null
-    }
-    if (block === null) continue
-    const indent = raw.search(/\S/)
-    // Flow style: everything on one line.
-    const flow = trimmed.match(/^anchor:\s*\{([^}]*)\}/)
-    if (flow && block === "anchor") {
-      const m = /creditsPerUnit\s*:\s*([^,\}]+)/.exec(flow[1]!)
-      const cap = m?.[1]
-      if (cap !== undefined) out.creditsPerUnit = unquote(cap)
-      block = null
+    if (!/^\s/.test(raw)) {
+      const top = /^["']?([A-Za-z_][A-Za-z0-9_]*)["']?\s*:/.exec(trimmed)
+      block = top?.[1] === "anchor" ? "anchor" : top?.[1] === "fx" ? "fx" : null
       continue
     }
-    const fxFlow = trimmed.match(/^fx:\s*\{([^}]*)\}/)
-    if (fxFlow && block === "fx") {
-      for (const pair of fxFlow[1]!.split(",")) {
-        const kv = pair.split(":")
-        if (kv.length >= 2) out.fx[kv[0]!.trim()] = unquote(kv.slice(1).join(":").trim())
-      }
-      block = null
-      continue
-    }
-    // Block style: `key: value` indented under the open block.
-    const kv = /^(\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^\s#].*)$/.exec(trimmed)
-    if (kv && indent > 0) {
-      const key = kv[2]!
-      const value = unquote(kv[3]!.replace(/\s+#.*$/, "").trim())
-      if (block === "anchor" && key === "creditsPerUnit") out.creditsPerUnit = value
-      else if (block === "fx") out.fx[key] = value
-    }
+    if (!block) continue
+    const kv = /^(["']?[^:\s#"'][^:]*?["']?)\s*:\s*(.+)$/.exec(trimmed)
+    if (!kv) continue
+    const key = keyText(kv[1]!), value = unquote(kv[2]!)
+    if (block === "anchor" && key === "creditsPerUnit" && out.creditsPerUnit === undefined) out.creditsPerUnit = value
+    else if (block === "fx" && !(key in out.fx)) out.fx[key] = value
   }
   return out
 }

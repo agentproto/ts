@@ -22,8 +22,8 @@ primaryAsset: ACME_CREDITS
 
 # DECIDED 2026-11-20 (~22:36Z): 100 credits = 1 USD, one adjustable field; EUR by a fixed cross rate.
 # file is the target.
-anchor: { currency: USD, creditsPerUnit: 100 }
-fx: { EUR: 1.18 }
+anchor: { currency: USD, creditsPerUnit: "100" }
+fx: { EUR: "1.18" }
 # Stripe webhook factory: the amount paid is credited whole, `gross`; what Stripe adds is configured on the Stripe side.
 taxBasis: gross
 
