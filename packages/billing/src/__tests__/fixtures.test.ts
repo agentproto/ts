@@ -43,7 +43,9 @@ describe("the zod schema and BILLING.schema.json give the same verdict (no silen
   ajv.addSchema(JSON.parse(readFileSync(here("../../../../specs/resources/aip-49/draft/ASSET.schema.json"), "utf8")))
   ajv.addSchema(JSON.parse(readFileSync(here("../../../../specs/resources/aip-41/draft/ROUTINE.schema.json"), "utf8")))
   const validate = ajv.compile(JSON.parse(read("../__fixtures__/BILLING.schema.json")))
-  const base = (name: string) => matter(read(`../__fixtures__/examples/${name}.BILLING.md`)).data as Record<string, any>
+  // Parse via the manifest parser so rates stay as decimal-text scalars (E4),
+  // matching what the zod/schema accept; matter() alone would coerce them to numbers.
+  const base = (name: string) => clone(parseBillingManifest(read(`../__fixtures__/examples/${name}.BILLING.md`)).frontmatter) as Record<string, any>
   const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
 
   const mutations: Record<string, (d: any) => void> = {
@@ -84,8 +86,8 @@ describe("the zod schema and BILLING.schema.json give the same verdict (no silen
     "prepaid-pool without convert": d => { delete d.offers.find((o: any) => o.price.model === "prepaid-pool").convert },
     "bonus on a non-fiat conversion": d => { d.conversions.push({ id: "p2c", from: "DEMO_POINTS", to: "DEMO_CREDITS", rate: { kind: "fixed", ratio: 1 }, mint: { partition: "DEMO_CREDITS:grant" }, bonus: d.conversions[0].bonus }) },
     "grant key without {account}": d => { d.grants[0].key = "once" },
-    "four-letter currency": d => { d.fx = { EURO: 1.18 } },
-    "lower-case currency (accepted, normalised later)": d => { d.fx = { eur: 1.18 } },
+    "four-letter currency": d => { d.fx = { EURO: "1.18" } },
+    "lower-case currency (accepted, normalised later)": d => { d.fx = { eur: "1.2" } },
     "bad duration": d => { d.offers.find((o: any) => o.price.model === "subscription").subscription.grace = "7 days" },
     "unknown strategy": d => { d.payer.strategy = "magic" },
     "credits include without partition": d => { delete d.offers.find((o: any) => o.price.model === "subscription").includes[0].partition },

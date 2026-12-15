@@ -21,6 +21,10 @@ const featureId = z.string().regex(/^[a-z][a-z0-9_-]*$/)
 const railId = z.string().regex(/^[a-z][a-z0-9-]*$/)
 const envName = z.string().regex(/^[A-Z][A-Z0-9_]*$/)
 const currency = z.string().regex(/^[A-Za-z]{3}$/)
+/** Rule 22 / E4: a positive decimal written as text, never a binary float. */
+const decimalText = z.string().refine(s => /^[0-9]+(\.[0-9]+)?$/.test(s) && Number(s) > 0, {
+  message: "a positive decimal number as text (no exponent, no sign)",
+})
 /** Rule 22: upper-case ASCII only, the prefix in lower case, the pattern of AIP-49 ASSET.schema.json (full match). */
 const assetRef = z.string().regex(/^(aip:\/\/49\/)?[A-Z0-9][A-Z0-9_]{1,79}$/)
 const fiatRef = /^(aip:\/\/49\/)?[A-Z]{3}$/
@@ -291,8 +295,8 @@ export const billingFrontmatterSchema = z
     version: z.string().regex(/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/),
     assets: z.array(assetEntry).min(1),
     primaryAsset: assetRef,
-    anchor: z.object({ currency, creditsPerUnit: z.number().gt(0) }).strict(),
-    fx: z.record(currency, z.number().gt(0)).optional(),
+    anchor: z.object({ currency, creditsPerUnit: decimalText }).strict(),
+    fx: z.record(currency, decimalText).optional(),
     spendOrder: z.array(partitionId).optional(),
     usage: usage.optional(),
     taxBasis: z.enum(["net", "gross"]).optional(),

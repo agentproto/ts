@@ -53,14 +53,14 @@
       "description": "The ONE adjustable value of a credit: creditsPerUnit credits of primaryAsset per major unit of `currency` (rule 26).",
       "properties": {
         "currency": { "$ref": "#/$defs/currency" },
-        "creditsPerUnit": { "type": "number", "exclusiveMinimum": 0 }
+        "creditsPerUnit": { "type": "string", "pattern": "^(?!0+(\\.0+)?$)[0-9]+(\\.[0-9]+)?$" }
       }
     },
     "fx": {
       "type": "object",
       "description": "Fixed configuration, never a live exchange rate: anchor units per one unit of the local currency (EUR: 1.18 means 1 EUR = 1.18 USD when the anchor is USD). Entry rate of a fiat F = anchor.creditsPerUnit x fx[F] (rule 26).",
       "propertyNames": { "$ref": "#/$defs/currency" },
-      "additionalProperties": { "type": "number", "exclusiveMinimum": 0 }
+      "additionalProperties": { "type": "string", "pattern": "^(?!0+(\\.0+)?$)[0-9]+(\\.[0-9]+)?$" }
     },
     "spendOrder": {
       "type": "array",
