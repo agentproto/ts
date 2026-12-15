@@ -141,12 +141,14 @@ describe("CLI pairing transport (accept → reconnect → bridge)", () => {
     await vi.waitFor(() => expect(rendezvous.stats.parked).toBeGreaterThanOrEqual(1))
 
     const result = await acceptOffer(offer.url, "my-laptop")
+    await vi.waitFor(async () => expect((await registry!.listPending())[0]?.code).toBe(result.code))
     await confirmPending(registry)
     expect(result.fingerprint).toBe(offer.fingerprint)
     expect(result.name).toBe("my-laptop")
 
     const persisted = await findClientPairing("my-laptop")
     expect(persisted?.fingerprint).toBe(offer.fingerprint)
+    expect(persisted?.code).toBe(result.code)
     expect(persisted?.rendezvousUrl).toBe(rvUrl)
     expect(typeof persisted?.pairRoot).toBe("string")
     // Daemon persisted its half too.

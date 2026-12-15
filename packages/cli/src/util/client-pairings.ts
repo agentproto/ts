@@ -26,6 +26,8 @@ import { join, dirname } from "node:path"
 export interface ClientPairing {
   /** Daemon identity fingerprint (32 hex) — the pin. */
   fingerprint: string
+  /** Confirmation code derived from the client key used to accept the offer. */
+  code?: string
   /** Human label the user gave this pairing (defaults to the daemon fingerprint). */
   name: string
   /** Daemon static X25519 public key (base64 SPKI DER) — pinned; used to re-seal

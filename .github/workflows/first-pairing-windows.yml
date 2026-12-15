@@ -1,0 +1,32 @@
+name: First pairing tests (Windows)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "packages/cli/src/onboarding/**"
+      - "packages/cli/src/commands/pair.ts"
+      - "packages/cli/src/util/*pair*.ts"
+      - ".github/workflows/first-pairing-windows.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  first-pairing-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter "@agentproto/cli^..." -r build
+      - run: pnpm --filter @agentproto/cli test windows-first-pairing.test.ts pair-transport.test.ts

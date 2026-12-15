@@ -72,6 +72,7 @@ export interface SetupChoice {
 }
 
 export interface ApplyResult {
+  skipped?: boolean
   ok: boolean
   /** One line shown after the action. */
   detail?: string
@@ -89,6 +90,7 @@ export interface SetupAction {
   default: boolean
   /** Multiselect action: `apply` receives the selected values. */
   choices?: SetupChoice[]
+  singleChoice?: boolean
   /** Needs a secret typed by the user: never applied under --yes. */
   needsSecret?: boolean
   /** Runs an interactive verb or streams its own output: the wizard shows
@@ -155,6 +157,8 @@ export interface SetupVerbs {
   /** `install-mcp`'s start-or-spawn-`serve` fallback; the port or `null`. */
   ensureDaemon(): Promise<number | null>
   install(args: readonly string[]): Promise<number>
+  installClaudeCompanion(): Promise<number>
+  loginClaudeSubscription(): Promise<number>
   auth(args: readonly string[]): Promise<number>
   installMcp(args: readonly string[]): Promise<number>
   installSkill(slug: string, args: readonly string[]): Promise<number>

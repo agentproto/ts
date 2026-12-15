@@ -97,8 +97,14 @@ async function runVersionCheck(ctx: StepContext, check: Handle["version_check"])
 }
 
 /** First semver printed by `<bin> --version`, or `null` when not on PATH. */
+function execShell(ctx: StepContext, command: string) {
+  return ctx.platform === "win32"
+    ? ctx.exec("cmd.exe", ["/d", "/s", "/c", command], { timeoutMs: PROBE_TIMEOUT_MS })
+    : ctx.exec("bash", ["-lc", command], { timeoutMs: PROBE_TIMEOUT_MS })
+}
+
 async function cliVersion(ctx: StepContext, bin: string): Promise<string | null> {
-  const out = await ctx.exec("bash", ["-lc", `${bin} --version`], { timeoutMs: PROBE_TIMEOUT_MS })
+  const out = await execShell(ctx, `${bin} --version`)
   if (out.code !== 0) return null
   return out.stdout.match(SEMVER)?.[1] ?? null
 }
@@ -125,7 +131,7 @@ async function probeNpx(
   handle: Handle,
 ): Promise<Presence> {
   const pkg = parseNpxPackage(handle.bin_args ?? [])
-  const npx = await ctx.exec("bash", ["-lc", "command -v npx"], { timeoutMs: PROBE_TIMEOUT_MS })
+  const npx = await execShell(ctx, ctx.platform === "win32" ? "where npx" : "command -v npx")
   if (!pkg || npx.code !== 0) return { slug, name, state: "absent" }
 
   const cached = await npxCachedVersions(ctx, pkg.name)
@@ -257,12 +263,16 @@ export const agentsStep: OnboardingStep = {
     }
     return checks
   },
-  async plan(checks) {
+  async plan(checks, ctx, previous) {
+    const windows = ctx.platform === "win32"
+    const daemonRunning = previous.get("daemon")?.some(c => c.id === "daemon.health" && c.status === "ok")
+    const claudeMissing = windows && checks.find(c => c.id === "agents.claude-code")?.fix === COMPANION_CLIS["claude-code"]?.install
     const summary = checks.find((c) => c.id === "agents.not-installed" || c.id === "agents.none")
     const notInstalled = stringList(summary?.data?.notInstalled)
     const unresolvable = new Set(stringList(summary?.data?.unresolvable))
     const candidates = catalogByType("agent-cli").filter(
-      (e) => notInstalled.includes(e.slug) && !unresolvable.has(e.slug),
+      (e) => (windows && e.slug === "claude-code" && (claudeMissing || summary?.id === "agents.none")) ||
+        (notInstalled.includes(e.slug) && !unresolvable.has(e.slug)),
     )
     if (candidates.length === 0) return []
     const working = checks.some(
@@ -272,19 +282,34 @@ export const agentsStep: OnboardingStep = {
       value: e.slug,
       label: e.name,
       ...(e.hint ? { hint: e.hint } : {}),
-      default: !working && e.slug === "claude-code",
+      default: (!working || claudeMissing) && e.slug === "claude-code",
     }))
     return [
       {
         id: "agents.install",
-        title: "Install agent harnesses",
+        title: windows && daemonRunning
+          ? "Install agent harnesses (Claude Code setup restarts the daemon and stops running sessions)"
+          : "Install agent harnesses",
         default: choices.some((c) => c.default),
         choices,
         streamsOutput: true,
         async apply(io, selected = []) {
           const failed: string[] = []
           for (const slug of selected) {
-            if ((await io.verbs.install([slug])) !== 0) failed.push(slug)
+            if (await io.verbs.install([slug]) !== 0) {
+              failed.push(slug)
+              continue
+            }
+            if (!windows || slug !== "claude-code") continue
+            const installed = await io.verbs.installClaudeCompanion()
+            if (installed !== 0) {
+              failed.push("Claude Code CLI")
+              continue
+            }
+            const login = io.interactive && await io.prompts.confirm("Sign in to a Claude subscription?", true)
+            if (login && await io.verbs.loginClaudeSubscription() !== 0) failed.push("Claude subscription sign-in")
+            if (!login) io.log.info("For a Claude subscription, run claude.cmd auth login and configure claude-code-oauth, or add an Anthropic API key below.")
+            if (daemonRunning && await io.verbs.daemon(["restart"]) !== 0) failed.push("daemon restart")
           }
           return failed.length === 0
             ? { ok: true, detail: `installed ${selected.join(", ")}` }

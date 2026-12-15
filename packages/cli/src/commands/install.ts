@@ -140,7 +140,7 @@ export function installNextSteps(
   return (
     warn +
     "Next:\n" +
-    "  agentproto serve         start the daemon (leave it running in its own terminal)\n" +
+    "  agentproto setup         configure the daemon and agent harnesses\n" +
     "  agentproto auth --help   give the agent a credential (API key or subscription)\n" +
     "  agentproto doctor        check what works and what is missing\n"
   )

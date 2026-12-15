@@ -13,6 +13,9 @@ import { dirname } from "node:path"
 import { Writable } from "node:stream"
 import * as clack from "@clack/prompts"
 import { runWorkspace } from "../commands/workspace.js"
+import { spawnNpmInherit } from "../registry/adapter-bootstrap.js"
+import { binOnPath } from "../registry/acp-generic.js"
+import { runConfig } from "../commands/config.js"
 import { runInstall } from "../commands/install.js"
 import { runAuth } from "../commands/auth.js"
 import { ensureDaemon, runInstallMcp } from "../commands/install-mcp.js"
@@ -86,7 +89,7 @@ function clackPrompts(output: Writable): SetupPrompts {
           output,
         }),
       ),
-    select: async (message, choices) => orNull<string>(await clack.select<string>({ message, options: options(choices), output })),
+    select: async (message, choices) => orNull<string>(await clack.select<string>({ message, options: options(choices), initialValue: choices.find(c => c.default)?.value, output })),
     text: async (message, initial) =>
       orNull<string>(await clack.text({ message, initialValue: initial, defaultValue: initial, output })),
     password: async (message) => orNull<string>(await clack.password({ message, output })),
@@ -148,6 +151,19 @@ function realVerbs(cwd: string): SetupVerbs {
     },
     ensureDaemon: () => ensureDaemon(true),
     install: (args) => runInstall(args, { nextSteps: false }),
+    installClaudeCompanion: async () => {
+      if (await binOnPath("claude")) return 0
+      return spawnNpmInherit(["install", "-g", "--allow-scripts=@anthropic-ai/claude-code", "@anthropic-ai/claude-code"])
+    },
+    loginClaudeSubscription: async () => {
+      const code = await new Promise<number>((resolve) => {
+        const child = spawn(...userShellArgv("claude auth login"), { stdio: "inherit" })
+        child.once("error", () => resolve(1))
+        child.once("exit", (status) => resolve(status ?? 1))
+      })
+      if (code !== 0) return code
+      return runConfig(["set", "defaults.harnesses.claude-code.auth.source", "claude-code-oauth"])
+    },
     auth: (args) => runAuth(args),
     installMcp: (args) => runInstallMcp(args),
     installSkill: (slug, args) => runInstallSkill(slug, args),

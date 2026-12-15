@@ -129,9 +129,9 @@ export const authStep: OnboardingStep = {
           "Provider",
           Object.keys(PROVIDER_ENV_VARS).map((p) => ({ value: p, label: p, hint: PROVIDER_ENV_VARS[p] })),
         )
-        if (provider === null) return { ok: false, detail: "cancelled" }
+        if (provider === null) return { ok: true, skipped: true, detail: "API key entry skipped" }
         const key = await io.prompts.password(`${provider} API key`)
-        if (key === null || key.trim() === "") return { ok: false, detail: "cancelled" }
+        if (key === null || key.trim() === "") return { ok: true, skipped: true, detail: "API key entry skipped" }
         const code = await io.verbs.auth(["provider", "set", provider, key.trim()])
         return code === 0 ? { ok: true, detail: `stored the ${provider} key` } : { ok: false, detail: `auth provider set exited ${code}` }
       },
