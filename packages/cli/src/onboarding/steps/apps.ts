@@ -1,119 +1,74 @@
-/**
- * apps — are the built-in agentproto apps (ops-panel, …) installed? These
- * ship inside the CLI npm package under `node_modules/@agentproto/apps/` and
- * are registered into `~/.agentproto/apps.json` on demand.
- *
- * Beyond the builtins, the daemon's `app_catalog` (`featured` entries, not
- * installed) is surfaced as an opt-in proposal: offered interactively,
- * never applied under --yes, and a silent no-op when the daemon (or its
- * catalog) is unreachable.
- */
+import { DEFAULT_CATALOG_SOURCE_URL, DEFAULT_REMOTE_CATALOG_TIMEOUT_MS } from "@agentproto/runtime/app-catalog"
+import type { OnboardingStep, StepCheck } from "../types.js"
 
-import type { OnboardingStep, SetupAction, StepCatalogEntry, StepCheck, StepContext } from "../types.js"
-
-const BUILTIN_APPS = [
-  {
-    appId: "@agentproto/ops-panel",
-    name: "Ops Panel",
-    description: "Daemon ops cockpit — watchdog & manager sessions, workspace-filtered session list, GC and cron housekeeping.",
-  },
-]
-
-/** Featured, not installed, and installable remotely (a catalog entry only
- *  resolves to a real install through the daemon when it carries a remote
- *  `source`; local dir entries are that machine's own business). */
-function featuredNotInstalled(catalog: StepCatalogEntry[]): StepCatalogEntry[] {
-  return catalog.filter(
-    e =>
-      e.featured === true &&
-      e.installed !== true &&
-      e.source !== undefined &&
-      (e.source.kind === "git" || e.source.kind === "agentapp"),
-  )
-}
+const APP_STORE_ID = "@agentproto/app-store"
 
 export const appsStep: OnboardingStep = {
   id: "apps",
   title: "Apps",
   required: false,
+  timeoutMs: DEFAULT_REMOTE_CATALOG_TIMEOUT_MS + 2_000,
   async detect(ctx) {
-    const checks: StepCheck[] = []
-    for (const app of BUILTIN_APPS) {
-      const dir = await ctx.sources.resolveBuiltinAppDir(app.appId).catch(() => null)
-      if (!dir) {
-        checks.push({
-          id: `apps.${app.appId}`,
-          title: app.name,
-          status: "skipped",
-          detail: "not bundled in this CLI build",
-        })
-        continue
-      }
-      const installed = ctx.sources.appInstalled(app.appId)
-      checks.push({
-        id: `apps.${app.appId}`,
-        title: app.name,
-        status: installed ? "ok" : "warn",
-        detail: installed ? "installed" : "not installed",
-        fix: installed ? undefined : `agentproto app install ${dir}`,
-        data: { dir, installed },
-      })
+    // Use the daemon's view of the public catalog so the picker and installer
+    // agree on the available sources and the apps already installed.
+    const catalog = await ctx.sources.appCatalog().catch(() => null)
+    if (!catalog) {
+      return [{ id: "apps.catalog", title: "App catalog", status: "skipped", detail: "catalog unavailable" }]
     }
 
-    // Featured catalog entries, best-effort: offline / no daemon / empty
-    // catalog means no extra checks at all — same behavior as before.
-    const catalog = await ctx.sources.appCatalog().catch(() => null)
-    if (catalog) {
-      for (const entry of featuredNotInstalled(catalog)) {
-        checks.push({
-          id: `apps.featured.${entry.appId}`,
-          title: entry.name ?? entry.appId,
-          status: "warn",
-          detail: "featured in the App Store, not installed",
-          fix: `agentproto app install ${entry.appId}`,
-          data: { appId: entry.appId, featured: true, installed: false },
-        })
-      }
-    }
-    return checks
+    return catalog
+      .filter(entry =>
+        entry.catalogUrl === DEFAULT_CATALOG_SOURCE_URL &&
+        (entry.source?.kind === "git" || entry.source?.kind === "agentapp"),
+      )
+      .map((entry): StepCheck => ({
+        id: `apps.${entry.appId}`,
+        title: entry.name ?? entry.appId,
+        status: entry.installed ? "ok" : "warn",
+        detail: entry.installed ? "installed" : "available to install",
+        data: { appId: entry.appId, featured: entry.featured === true },
+      }))
   },
-  async plan(checks, ctx) {
-    const needed = checks.filter((c) => c.status === "warn")
-    if (needed.length === 0) return []
-    const actions: SetupAction[] = []
-    for (const c of needed) {
-      const dir = c.data?.dir
-      if (typeof dir === "string") {
-        actions.push({
-          id: `apps.install.${c.id}`,
-          title: `Install ${c.title}`,
-          default: true,
-          async apply(io) {
-            const code = await io.verbs.appInstall(dir)
-            if (code !== 0) return { ok: false, detail: `app install exited ${code}` }
-            return { ok: true, detail: "installed" }
-          },
-        })
-        continue
-      }
-      // A featured catalog entry: opt-in only (never applied under --yes),
-      // and a no-op pointer in non-interactive mode.
-      const appId = typeof c.data?.appId === "string" ? (c.data.appId as string) : null
-      if (appId === null) continue
-      actions.push({
-        id: `apps.install.${c.id}`,
-        title: `Install ${c.title}`,
-        default: false,
-        async apply(io) {
-          if (!io.interactive) {
-            return { ok: true, detail: "agentproto app store" }
+  async plan(checks) {
+    const choices = checks.flatMap(check => {
+      const appId = check.data?.appId
+      if (check.status !== "warn" || typeof appId !== "string") return []
+      return [{
+        value: appId,
+        label: check.title,
+        default: appId === APP_STORE_ID,
+        featured: check.data?.featured === true,
+      }]
+    })
+    if (choices.length === 0) return []
+
+    const priority = (choice: typeof choices[number]) => choice.default ? 0 : choice.featured ? 1 : 2
+    choices.sort((a, b) => priority(a) - priority(b))
+    return [{
+      id: "apps.choose",
+      title: "Choose apps to install",
+      default: true,
+      choices: choices.map(({ value, label, default: preselected }) => ({ value, label, default: preselected })),
+      async apply(io, selected = []) {
+        const results: string[] = []
+        let ok = true
+        for (const { value, label } of choices) {
+          if (!selected.includes(value)) continue
+          try {
+            const code = await io.verbs.appInstallFromCatalog(value)
+            if (code === 0) {
+              results.push(`${label}: installed`)
+            } else {
+              ok = false
+              results.push(`${label}: install failed (exit ${code})`)
+            }
+          } catch (error) {
+            ok = false
+            results.push(`${label}: ${error instanceof Error ? error.message : String(error)}`)
           }
-          const code = await io.verbs.appInstallFromCatalog(appId)
-          if (code !== 0) return { ok: false, detail: `app install exited ${code}` }
-          return { ok: true, detail: "installed" }
-        },
-      })
-    }
-    return actions
+        }
+        return { ok, detail: results.join(" · ") }
+      },
+    }]
   },
 }

@@ -1,7 +1,7 @@
 // GENERATED FILE — do not edit; regenerate with scripts/catalog-sync/sync-copilot.mjs
 // (ids + pricing: github/docs data/tables/copilot/models-and-pricing.yml + the
 // promo footnotes of models-and-pricing.md, i.e. GitHub Copilot's own price list;
-// ids are Copilot's spelling, e.g. dotted "claude-sonnet-5.5". synced 2026-12-12T12:25:48.196Z)
+// ids are Copilot's spelling, e.g. dotted "claude-sonnet-5.5". synced 2026-12-15T04:07:01.725Z)
 // `promo`: the row carries the PROMOTIONAL price; `promo.then` is the standard
 // price from `promo.until` on (see effectivePricing in catalog.ts).
 
@@ -33,6 +33,7 @@ export const COPILOT_GENERATED_PRICING = {
   "gpt-6.1-terra": { inputPer1M: 1, outputPer1M: 5, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25, tiers: [{ aboveInputTokens: 272000, inputPer1M: 2, outputPer1M: 7.5, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25 }], priceSource: "github-copilot", vendor: "openai" },
   "gpt-6.2-astra": { inputPer1M: 8, outputPer1M: 40, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25, tiers: [{ aboveInputTokens: 272000, inputPer1M: 16, outputPer1M: 60, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25 }], priceSource: "github-copilot", vendor: "openai" },
   "gpt-6.2-sol": { inputPer1M: 2, outputPer1M: 10, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25, tiers: [{ aboveInputTokens: 272000, inputPer1M: 4, outputPer1M: 15, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25 }], priceSource: "github-copilot", vendor: "openai" },
+  "gpt-6.3-astra": { inputPer1M: 8, outputPer1M: 40, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25, tiers: [{ aboveInputTokens: 272000, inputPer1M: 16, outputPer1M: 60, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25 }], priceSource: "github-copilot", vendor: "openai" },
   "grok-4.5": { inputPer1M: 2, outputPer1M: 6, cacheReadMultiplier: 0.25, tiers: [{ aboveInputTokens: 200000, inputPer1M: 4, outputPer1M: 12, cacheReadMultiplier: 0.25 }], priceSource: "github-copilot", vendor: "xai" },
   "grok-4.6": { inputPer1M: 2, outputPer1M: 6, cacheReadMultiplier: 0.25, tiers: [{ aboveInputTokens: 200000, inputPer1M: 4, outputPer1M: 12, cacheReadMultiplier: 0.25 }], priceSource: "github-copilot", vendor: "xai" },
   "grok-4.7": { inputPer1M: 2, outputPer1M: 6, cacheReadMultiplier: 0.25, tiers: [{ aboveInputTokens: 200000, inputPer1M: 4, outputPer1M: 12, cacheReadMultiplier: 0.25 }], priceSource: "github-copilot", vendor: "xai" },

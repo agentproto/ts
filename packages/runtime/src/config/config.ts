@@ -27,7 +27,7 @@
 
 import { agentprotoHome } from "../agentproto-home.js"
 import { promises as fs } from "node:fs"
-import { createHash } from "node:crypto"
+import { hashConfigContent } from "./hash.js"
 import { dirname, join } from "node:path"
 import type { SpawnDefaultsConfig } from "./spawn-defaults.js"
 import { adapterDeprecation } from "../harness-alias.js"
@@ -1186,6 +1186,8 @@ export interface AgentprotoConfig {
   provenance?: ProvenanceConfig
   /** Approvals policy — the `web_click` origin allowlist. See {@link ApprovalsConfig}. */
   approvals?: ApprovalsConfig
+  /** Opt-in policy for typed machine-wide package requests. */
+  sudo?: import("../sudo/contract.js").SudoPolicy
   /** How the daemon reaches its human. See {@link ReachConfig}. */
   reach?: ReachConfig
   /** Follow-up ledger policy: how an unanswered approval is presented again.
@@ -1344,10 +1346,6 @@ export function harnessConfigDeprecations(cfg: AgentprotoConfig): string[] {
 export function harnessCacheRetentionDays(cfg: AgentprotoConfig): number | undefined {
   const value = cfg.daemon?.harnessCacheRetentionDays ?? cfg.daemon?.adapterCacheRetentionDays
   return typeof value === "number" ? value : undefined
-}
-
-function hashConfigContent(raw: string): string {
-  return createHash("sha256").update(raw, "utf8").digest("hex")
 }
 
 /**

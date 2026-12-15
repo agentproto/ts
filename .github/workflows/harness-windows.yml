@@ -1,0 +1,32 @@
+name: Agent subprocess tests (Windows)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "packages/harness/**"
+      - ".github/workflows/harness-windows.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  harness-windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter "@agentproto/harness^..." -r build
+        env:
+          npm_config_script_shell: C:/Program Files/Git/bin/bash.exe
+      - run: pnpm --filter @agentproto/harness test define-agent-cli-runtime.test.ts print-arm.test.ts -t "hides the Windows console"

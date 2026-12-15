@@ -183,6 +183,10 @@ export async function bootToolSurface(): Promise<ToolSurfaceHandle> {
     const { server: scratch } = await createMcpServer({ specs: [], name: "llm-endpoint-scratch", version: "0" })
     registerLlmEndpointTools(scratch, { registry: {} as never })
 
+    const { registerSudoTools } = await import("../sudo/tools.js")
+    const { createSudoService } = await import("../sudo/service.js")
+    registerSudoTools(scratch, createSudoService(undefined), "tool-surface")
+
     const servers = [main, scratch] as ServerInternals[]
     const owner = new Map<string, ServerInternals>()
     const byName = new Map<string, ToolSurfaceEntry>()

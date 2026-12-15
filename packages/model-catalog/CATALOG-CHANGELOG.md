@@ -837,3 +837,26 @@ for that.
 ### llm:context-windows
 - Added: deepseek-v4-1-flash-1017, glm-5-latest, glm-5-latest-short, mistral-large-4, mistral-large-4-0, voxtral-mini-transcribe-3, voxtral-mini-transcribe-3-0, voxtral-mini-transcribe-realtime-3, voxtral-mini-transcribe-realtime-3-0, voxtral-mini-tts-3, voxtral-mini-tts-3-0, voxtral-small-transcribe-3, voxtral-small-transcribe-3-0, zai-glm-5-3-flash, zai-glm-5-4
 - Removed: glm-5-2, labs-leanstral-1-5, labs-leanstral-1-5-1, mistral-ocr-4-0, zai-glm-5-2
+
+## 2026-12-15
+
+### llm:openrouter
+- Added: deepseek/deepseek-v4.1-flash-1214
+
+### llm:requesty
+- Added: bedrock/gpt-6.3-astra@us-east-1, bedrock/gpt-6.3-astra@us-east-2, bedrock/gpt-6.3-astra@us-west-2, deepseek/deepseek-v4.1-flash-1214, tensorx/deepseek-v4.1-flash-1214
+- Removed: inceptron/deepseek-v4-flash-0731, openai/gpt-5, openai/gpt-5-mini, openai/gpt-5-mini:flex, openai/gpt-5-mini:priority, openai/gpt-5-nano, openai/gpt-5-nano:flex, openai/gpt-5-pro, openai/gpt-5:flex, openai/gpt-5:priority, openai/o3, openai/o3-pro, openai/o3:flex, vertex/claude-sonnet-4-5, vertex/claude-sonnet-4-5@us-east5
+
+### llm:opencode-zen
+- Added: opencode/deepseek-v4.1-flash-fast
+
+### llm:huggingface
+- Added: CohereLabs/c4ai-command-a-03-2025, CohereLabs/c4ai-command-r-plus-08-2024, CohereLabs/c4ai-command-r7b-12-2024, deepseek-ai/DeepSeek-V4.1-Flash-1214
+- Removed: inclusionAI/Ling-3.0-flash, inclusionAI/Ling-3.0-flash-VL
+
+### llm:context-windows
+- Added: qwen/qwen3.8-27b
+- Removed: groq/compound, groq/compound-mini, llama-3.1-8b-instant, llama-3.3-70b-versatile, meta-llama/llama-4-scout-17b-16e-instruct, qwen/qwen3-32b
+
+### llm:copilot
+- Added: gpt-6.3-astra

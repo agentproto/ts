@@ -533,6 +533,7 @@ export interface RuntimeHttpServerOptions {
    *  context, same as `/tasks` and `/policies`. Without it the routes
    *  404. */
   approvals?: import("../approvals/engine.js").ApprovalsEngine
+  sudoService?: import("../sudo/service.js").SudoService
   /** Where `/.well-known/assetlinks.json` is read from (default `~/.agentproto/assetlinks.json`). */
   assetLinksPath?: string
   /** Origins allowed to decide through the `web_click` channel

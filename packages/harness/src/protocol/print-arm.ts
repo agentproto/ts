@@ -191,6 +191,7 @@ export function createPrintSession(
         cwd: opts.cwd,
         env: opts.env,
         stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
         // Win32: only reached for a `.cmd`/`.bat` bin that
         // `resolveWindowsBatchSpawn` couldn't rewrite to its node entry
         // (see `win32-spawn.ts` — Node refuses direct batch spawning,

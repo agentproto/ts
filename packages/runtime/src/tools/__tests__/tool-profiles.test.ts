@@ -160,7 +160,7 @@ describe("MCP surface profile budgets", () => {
 
   it("reports every always-on tool as exposed by every named profile", () => {
     for (const name of ALWAYS_ON_TOOLS) {
-      expect(profilesExposingTool(name)).toEqual(["core", "orchestrator", "antigravity", "apps", "admin", "delegate", "full"])
+      expect(profilesExposingTool(name)).toEqual(["core", "orchestrator", "antigravity", "apps", "admin", "delegate", "sudo", "full"])
     }
   })
 
@@ -174,7 +174,7 @@ describe("MCP surface profile budgets", () => {
   })
 
   it("exposes every named profile with a valid profile name", () => {
-    const expected: ToolProfileName[] = ["core", "orchestrator", "antigravity", "apps", "admin", "delegate"]
+    const expected: ToolProfileName[] = ["core", "orchestrator", "antigravity", "apps", "admin", "delegate", "sudo"]
     expect(Object.keys(PROFILE_TOOLS).sort()).toEqual([...expected].sort())
   })
 

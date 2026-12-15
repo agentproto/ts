@@ -226,6 +226,13 @@ export async function adapterNotResolvedRefusal(
   listAgentAdapters?: AgentAdapterLister,
 ): Promise<{ ok: false; code: "adapter_not_found"; message: string }> {
   const profileHint = await authProfileAsAdapterHint(adapter, getAuthProfile)
+  if (!profileHint && adapter === "opencode") {
+    return {
+      ok: false,
+      code: "adapter_not_found",
+      message: `agent_start: adapter "${adapter}" could not be resolved. If it is not installed, run \`agentproto install opencode\`.`,
+    }
+  }
   const gatewayHint = profileHint ? undefined : gatewayAsAdapterHint(adapter)
   // Generic case (not an auth-profile id, not a route/gateway-like slug):
   // name the INSTALLED adapters so an unknown slug is actionable — "install

@@ -63,6 +63,7 @@ import { channelsToolDoc } from "./channels.js"
 import { reachToolDoc } from "./reach.js"
 import { conversationToolDoc } from "./conversation.js"
 import { workspaceBrainToolDoc } from "./workspace-brain.js"
+import { sudoToolDoc } from "./sudo.js"
 import type { ToolFamilyDoc } from "./types.js"
 import { worktreeToolDoc } from "./worktree.js"
 
@@ -114,6 +115,7 @@ export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
   accountSlotsToolDoc,
   branchGcToolDoc,
   approvalsToolDoc,
+  sudoToolDoc,
   followupsToolDoc,
   agentToolDoc,
   desktopToolDoc,

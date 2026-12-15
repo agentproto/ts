@@ -16,6 +16,8 @@
 import { CODEX_DESKTOP_THREAD_ID } from "../codex-desktop-wake.js"
 import { trustedSendersSchema } from "../desktop-trusted-senders.js"
 import { z } from "zod"
+import { contextContinuityPolicySchema } from "./schemas/context-continuity.js"
+import { sudoPolicySchema } from "../sudo/contract.js"
 import { DEFAULT_APPROVAL_TTL_MS } from "../approvals/types.js"
 import type { Grant } from "@agentproto/policy"
 import { CatalogProviderSchema } from "@agentproto/model-catalog"
@@ -60,7 +62,6 @@ import type {
   McpDefaultsConfig,
   SpawnDefaultsConfig,
 } from "./spawn-defaults.js"
-import type { ContextContinuityPolicy } from "../lifecycle/context-continuity.js"
 import type { DeferredToolsConfig } from "../tools/deferred-tools.js"
 import type { SpawnBrowserMode } from "../browser/mount.js"
 import { DEFAULT_CHECKPOINT_DEADLINE_MS, DEFAULT_CHECKPOINT_INTERVAL_MS, type SandboxCheckpointConfig } from "../sandbox/delivery.js"
@@ -111,31 +112,6 @@ import {
 } from "../memory/brain-ingest-limits.js"
 
 // ── nested zod schemas, one per `config.ts` / `spawn-defaults.ts` interface ──
-
-const contextContinuityPolicySchema: z.ZodType<ContextContinuityPolicy> = z
-  .object({
-    mode: z.enum(["manual", "ask", "auto"]).optional(),
-    autoCompactAtTokens: z.number().int().min(0).optional(),
-    warnAtPct: z.number().optional(),
-    compactAtPct: z.number().optional(),
-    continueFreshAtPct: z.number().optional(),
-    hardStopAtPct: z.number().optional(),
-    handoffAtQuotaRemaining: z.number().min(0).optional(),
-    compactRequiresOperator: z.boolean().optional(),
-    compactHandoffTurn: z.boolean().optional(),
-    goal: z.boolean().optional(),
-    plan: z.boolean().optional(),
-    decisions: z.boolean().optional(),
-    changedFiles: z.boolean().optional(),
-    gitStatus: z.boolean().optional(),
-    tests: z.boolean().optional(),
-    errors: z.boolean().optional(),
-    risks: z.boolean().optional(),
-    nextStep: z.boolean().optional(),
-    config: z.boolean().optional(),
-    label: z.string().optional(),
-  })
-  .passthrough()
 
 const deferredToolsConfigSchema: z.ZodType<DeferredToolsConfig> = z.union([
   z.boolean(),
@@ -833,6 +809,7 @@ export const agentprotoConfigSchema = z
     provenance: provenanceConfigSchema.optional(),
     followups: followupsConfigSchema.optional(),
     approvals: approvalsConfigSchema.optional(),
+    sudo: sudoPolicySchema.optional(),
     reach: reachConfigSchema.optional(),
     agentsMd: agentsMdConfigSchema.optional(),
     memory: memoryConfigSchema.optional(),
@@ -898,6 +875,7 @@ type ConfigTopLevelKey =
   | "provenance"
   | "followups"
   | "approvals"
+  | "sudo"
   | "agentsMd"
   | "memory"
   | "sentinel"
@@ -2575,7 +2553,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     writable: true,
     section: "defaults",
     label: "MCP surface profile",
-    help: "Default /mcp tool surface: core, orchestrator, antigravity, apps, admin, delegate, full, or a comma-composed list. Absent ⇒ full. A ?profile= query wins.",
+    help: "Default /mcp tool surface: core, orchestrator, antigravity, apps, admin, delegate, sudo, full, or a comma-composed list. Absent ⇒ full. A ?profile= query wins.",
     default: "full",
   },
   {
@@ -3246,6 +3224,10 @@ export interface ConfigKeyNotExposedEntry {
 }
 
 export const CONFIG_KEYS_NOT_EXPOSED: readonly ConfigKeyNotExposedEntry[] = [
+  {
+    path: "sudo",
+    reason: "Privileged request policy. Configure this block in the daemon's operator-controlled config file.",
+  },
   {
     path: "version",
     reason:
