@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import type { Pool, PoolClient } from "pg"
 import { floorOf, type Lot, type LotStatus, type WalletEvent } from "@agentproto/wallet"
 import type { ClockPort, StoragePort } from "@agentproto/wallet/ports"
-import type { OpenReservation, ReservationsIndex } from "@agentproto/billing/spend"
+import type { OpenReservation } from "@agentproto/billing/spend"
 import type { Queryable } from "./queryable.js"
 import { namespace, type PostgresNamespace } from "./migrations.js"
 
