@@ -64,6 +64,7 @@ import { decideRule, loadHooksConfig } from "../config/hooks-config.js"
 import { runShellGate } from "../orchestration/supervisor.js"
 import { deriveSessionTitle, MAX_LENGTH as TITLE_MAX_LENGTH } from "./title.js"
 import { mintSlug, resolveSessionRef } from "./ref.js"
+import { AutonomousReopenHold } from "./autonomous-reopen-hold.js"
 import {
   regenerateActivitySummary,
   type SessionActivitySummary,
@@ -4148,7 +4149,7 @@ export function createSessionsRegistry(opts?: {
     // the incoming prompt into the cycle it is running.
     if (rt.autonomousTurn) {
       endAutonomousTurn(rt, "cancelled")
-      autonomousReopenHoldUntil.set(rt.desc.id, Date.now() + AUTONOMOUS_REOPEN_HOLD_MS)
+      autonomousReopenHold.hold(rt.desc.id)
       return
     }
     const session = rt.agentSession
@@ -7164,6 +7165,9 @@ export function createSessionsRegistry(opts?: {
         })
       }
       if (draining) rt.dispatching = false
+      // A late out-of-turn emission must not reopen a phantom turn after an
+      // awaiting-input turn end (see autonomous-reopen-hold.ts).
+      if (turnCompleted && rt.desc.awaitingInput) autonomousReopenHold.hold(rt.desc.id)
       if (!interruptedBy) dispatchQueuedPrompt(rt)
       else if (interruptedBy.deliverQueueId) {
         dispatchQueuedPrompt(rt, interruptedBy.deliverQueueId)
@@ -7203,11 +7207,6 @@ export function createSessionsRegistry(opts?: {
   /** The same fallback while a tool call is still open — generous, since a
    *  foreground command inside the cycle can legitimately run for minutes. */
   const AUTONOMOUS_SILENCE_CLOSE_WITH_TOOLS_MS = 30 * 60_000
-  /** After an interrupt closes an autonomous turn, the agent's in-progress
-   *  cycle keeps streaming until the new prompt lands on the wire; don't
-   *  re-open a turn (which would make the prompt's admission see `busy`)
-   *  for this long. */
-  const AUTONOMOUS_REOPEN_HOLD_MS = 5_000
   /** Out-of-turn event kinds that mean the model is actually working. Task
    *  lifecycle, usage and capability metadata alone do not open a turn. */
   const AUTONOMOUS_WORK_KINDS = new Set([
@@ -7218,7 +7217,7 @@ export function createSessionsRegistry(opts?: {
     "plan",
     "agent-prompt",
   ])
-  const autonomousReopenHoldUntil = new Map<string, number>()
+  const autonomousReopenHold = new AutonomousReopenHold()
 
   /** Mirror one `background-task` lifecycle edge onto the descriptor, the
    *  ring buffer and the bus; a settle on an idle session arms the wake. */
@@ -7448,7 +7447,8 @@ export function createSessionsRegistry(opts?: {
     if (
       AUTONOMOUS_WORK_KINDS.has(evt.kind) &&
       !rt.busy &&
-      (autonomousReopenHoldUntil.get(rt.desc.id) ?? 0) <= Date.now()
+      !rt.desc.awaitingInput &&
+      autonomousReopenHold.open(rt.desc.id)
     ) {
       beginAutonomousTurn(rt)
     }
@@ -7519,7 +7519,7 @@ export function createSessionsRegistry(opts?: {
       rt.autonomousTurn = undefined
       rt.busy = false
     }
-    autonomousReopenHoldUntil.delete(rt.desc.id)
+    autonomousReopenHold.clear(rt.desc.id)
   }
 
   /**
