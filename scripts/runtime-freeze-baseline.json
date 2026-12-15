@@ -9,7 +9,7 @@
     "packages/runtime/src/automation/cron-scheduler.ts": 1641,
     "packages/runtime/src/host-registry.ts": 1536,
     "packages/runtime/src/http/http-server.ts": 9194,
-    "packages/runtime/src/index.ts": 7254,
+    "packages/runtime/src/index.ts": 7253,
     "packages/runtime/src/orchestration/orchestration-tools.ts": 3089,
     "packages/runtime/src/sandbox/agent-session-proxy.ts": 1686,
     "packages/runtime/src/sessions/descriptor.ts": 1653,

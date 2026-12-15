@@ -127,9 +127,7 @@ import {
   findWorkspaceByPath,
   getActiveWorkspace,
 } from "./config/workspaces-config.js"
-import {
-  type WorktreeStatusLister,
-} from "./git/status.js"
+import type { WorktreeStatusLister } from "./git/status.js"
 import type { WorktreeGcRunner } from "./git/gc.js"
 import type {
   BranchGcRunner,
@@ -547,11 +545,11 @@ export type {
   SkillPackInventoryEntry,
   SkillsByHarnessEntry,
 } from "./capabilities-inventory.js"
-export type {
-  WorktreeStatusLister,
-  WorktreeStatusView,
+export {
+  toWorktreeStatusView,
+  type WorktreeStatusLister,
+  type WorktreeStatusView,
 } from "./git/status.js"
-export { toWorktreeStatusView } from "./git/status.js"
 export { APP_INSTALL_WORKTREE_REPOINT_REFUSED } from "./apps/tools.js"
 export type {
   WorktreeGcRunner,
