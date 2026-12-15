@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { resolveAuthSpec, type AdapterAuthDescriptor } from "../config/spawn-defaults.js"
+import { resolveAuthSpec, type AdapterAuthDescriptor, inferAnthropicCompatibleGatewayProvider } from "../config/spawn-defaults.js"
 
 describe("resolveAuthSpec gateway inference (issue #326)", () => {
   const descriptor: AdapterAuthDescriptor = {
@@ -40,5 +40,34 @@ describe("resolveAuthSpec gateway inference (issue #326)", () => {
     expect(resolved?.spec.baseUrl).toBeUndefined()
     expect(resolved?.spec.setEnv).toBe("ANTHROPIC_API_KEY")
     expect(resolved?.echo.provider).toBe("anthropic")
+  })
+
+  it("uses modelProviders precedence (adapter-declared route) over catalog prefix", () => {
+    const piLike: AdapterAuthDescriptor = {
+      authEnforce: "when-configured",
+      modelDerivedApiKey: true,
+      modelProviders: { "moonshotai/kimi-k2.7-code": "moonshot" },
+      apiKey: { setEnv: "ANTHROPIC_API_KEY", unsetEnv: ["ANTHROPIC_API_KEY"] },
+    }
+    expect(
+      inferAnthropicCompatibleGatewayProvider({
+        model: "moonshotai/kimi-k2.7-code",
+        descriptor: piLike,
+      }),
+    ).toBeUndefined()
+  })
+
+  it("does not infer gateway for provider-less router adapters", () => {
+    const router: AdapterAuthDescriptor = {
+      authEnforce: "when-configured",
+      modelDerivedApiKey: true,
+      apiKey: { setEnv: "OPENROUTER_API_KEY", unsetEnv: ["OPENROUTER_API_KEY"] },
+    }
+    expect(
+      inferAnthropicCompatibleGatewayProvider({
+        model: "openrouter/deepseek/deepseek-v4-flash-0731",
+        descriptor: router,
+      }),
+    ).toBeUndefined()
   })
 })

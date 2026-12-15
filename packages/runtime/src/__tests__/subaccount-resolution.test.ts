@@ -176,29 +176,3 @@ describe("resolveAuthSpec with sub-account inputs", () => {
   })
 })
 
-describe("resolveAuthSpec gateway inference (issue #326)", () => {
-  const descriptor: AdapterAuthDescriptor = {
-    provider: "anthropic",
-    authEnforce: "always",
-    apiKey: { setEnv: "ANTHROPIC_API_KEY", unsetEnv: ["ANTHROPIC_API_KEY"] },
-    gatewayAuth: {
-      setEnv: "ANTHROPIC_AUTH_TOKEN",
-      baseUrlEnv: "ANTHROPIC_BASE_URL",
-    },
-  }
-
-  it("resolves moonshot gateway durably for model-derived gateway without explicit route", () => {
-    const resolved = resolveAuthSpec({
-      descriptor,
-      model: "kimi-k2.7-code",
-      explicit: false,
-      apiKeyStoreCredential: "ms-secret",
-    })!
-    expect(resolved.spec.mode).toBe("api-key")
-    expect(resolved.spec.baseUrl).toBe("https://api.moonshot.ai/anthropic")
-    expect(resolved.spec.setEnv).toBe("ANTHROPIC_AUTH_TOKEN")
-    expect(resolved.spec.credential).toBe("ms-secret")
-    expect(resolved.echo.provider).toBe("moonshot")
-    expect(JSON.stringify(resolved.echo)).not.toContain("ms-secret")
-  })
-})

@@ -7,7 +7,7 @@ import { requestRelayedCredential, withBoxProfileHint } from "../../accounts/cre
 import { checkModelPolicy } from "../../model-policy.js"
 import { getModelListSource } from "../../model-list-store.js"
 import { createPreparationLink } from "../../git/preparation-link.js"
-import { resolveSpawnDefaults, resolveAuthSpec, AuthResolutionError, resolveSubscriptionCredential, SubscriptionSourceError, modelIdPrefixProvider, subscriptionSurfaceFor, resolveDefaultContextProfile, harnessDefaultsFor, type AuthEcho, type CredentialSource, forwardedSubaccountAuthInputs } from "../../config/spawn-defaults.js"
+import { resolveSpawnDefaults, resolveAuthSpec, AuthResolutionError, resolveSubscriptionCredential, SubscriptionSourceError, modelIdPrefixProvider, subscriptionSurfaceFor, resolveDefaultContextProfile, harnessDefaultsFor, inferAnthropicCompatibleGatewayProvider, type AuthEcho, type CredentialSource, forwardedSubaccountAuthInputs } from "../../config/spawn-defaults.js"
 import { loadImportedSkills, resolveSessionSkills, type ResolvedSessionSkill } from "../../skill-imports.js"
 import { buildRouteAwareLaunchConfig, type RouteAwareLaunchConfig } from "../../config/launch-config.js"
 import { resolveClaudeCodeOauthToken, verifyLocalLoginPresent } from "../../accounts/claude-code-oauth-source.js"
@@ -624,11 +624,23 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
     if (resolved.authDescriptor.provider === undefined && resolvedProvider !== undefined) {
       resolvedRouteGateway = resolvedProvider
     }
-    // When an explicit gateway route is set, the provider-store key is looked
-    // up under the gateway id (e.g. "moonshot") rather than the model-derived
-    // vendor, because the gateway preset/custom route defines the credential
-    // env var and the billing endpoint.
-    const apiKeyStoreProvider = ctx.input.route?.gateway ?? resolvedProvider
+    // Effective gateway/provider for this spawn: explicit route wins, else a
+    // model-derived Anthropic-compatible gateway (issue #326) computed with the
+    // SAME precedence as resolveAuthSpec. This must drive credential-store
+    // lookup, wallet/adapter guards, and persisted descriptor.route — not the
+    // pre-inference fixed provider, which would read/inject the wrong key and
+    // reject a legitimate inferred gateway.
+    const inferredGatewayForAuth = inferAnthropicCompatibleGatewayProvider({
+      ...(ctx.input.route?.gateway ? { routeGateway: ctx.input.route.gateway } : {}),
+      ...(authModel ? { model: authModel } : {}),
+      descriptor: resolved.authDescriptor,
+      ...(pinnedProvider ? { requestedProvider: pinnedProvider } : {}),
+    })
+    const effectiveGatewayProvider = ctx.input.route?.gateway ?? inferredGatewayForAuth
+    // When a gateway route is in effect, the provider-store key is looked up
+    // under the gateway id (e.g. "moonshot") rather than the fixed vendor,
+    // because the gateway preset defines the credential env var and endpoint.
+    const apiKeyStoreProvider = effectiveGatewayProvider ?? resolvedProvider
     // Consult providers.json (the EXPLICIT store — never ambient env) ONLY
     // when the operator explicitly opted into auth for this spawn (`explicit`)
     // AND no explicit config key was already supplied. Gating on `explicit` is
@@ -713,19 +725,11 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
       }
       throw err
     }
-    const inferredGatewayForAuth = (() => {
-      if (ctx.input.route?.gateway) return ctx.input.route.gateway
-      if (!authModel) return undefined
-      const inferredProvider = getModelProvider(authModel) ?? modelIdPrefixProvider(authModel)
-      const p = inferredProvider ? findAnthropicGatewayPreset(inferredProvider) : undefined
-      if (p && inferredProvider !== resolved?.authDescriptor.provider && (resolved?.authDescriptor.provider === "anthropic" || !resolved?.authDescriptor.provider)) return p.id
-      return undefined
-    })()
     try {
       const result = resolveAuthSpec({
         descriptor: resolved.authDescriptor,
         ...(authModel ? { model: authModel } : {}),
-        ...((ctx.input.route?.gateway ?? inferredGatewayForAuth) ? { routeGateway: ctx.input.route?.gateway ?? inferredGatewayForAuth } : {}),
+        ...(effectiveGatewayProvider ? { routeGateway: effectiveGatewayProvider } : {}),
         ...(pinnedProvider ? { requestedProvider: pinnedProvider } : {}),
         ...(spawnDefaults.auth.requestedMode
           ? { requestedMode: spawnDefaults.auth.requestedMode }
@@ -777,13 +781,14 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
     // the model bills a route that provider can't service; NEVER auto-switch to
     // an eligible wallet the operator didn't name. Reusing the catalog's own
     // route-resolution keeps this from re-deriving a parallel per-model table.
+    const effectiveWalletProvider = effectiveGatewayProvider ?? resolvedProvider
     if (
       ctx.input.route?.gateway === undefined &&
       authModel !== undefined &&
-      resolvedProvider !== undefined &&
+      effectiveWalletProvider !== undefined &&
       !resolved.authDescriptor?.modelDerivedApiKey
     ) {
-      const verdict = checkModelWalletEligibility(authModel, resolvedProvider)
+      const verdict = checkModelWalletEligibility(authModel, effectiveWalletProvider)
       if (!verdict.ok) {
         return {
           ok: false,
@@ -792,14 +797,14 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
             prefix: "agent_start",
             adapter: ctx.input.adapter,
             model: authModel,
-            walletRoute: resolvedProvider,
+            walletRoute: effectiveWalletProvider,
             ...(ctx.authSpec?.mode ? { walletMode: ctx.authSpec.mode } : {}),
             suggestedRoutes: verdict.suggestedRoutes,
           }),
           details: {
             adapter: ctx.input.adapter,
             model: authModel,
-            walletRoute: resolvedProvider,
+            walletRoute: effectiveWalletProvider,
             suggestedRoutes: verdict.suggestedRoutes,
           },
         }
@@ -826,7 +831,7 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
     if (
       ctx.input.route?.gateway === undefined &&
       authModel !== undefined &&
-      resolvedProvider !== undefined &&
+      effectiveWalletProvider !== undefined &&
       !resolved.authDescriptor?.modelDerivedApiKey &&
       listCatalogModels
     ) {
@@ -835,7 +840,7 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
         catalog,
         ctx.input.adapter,
         authModel,
-        resolvedProvider,
+        effectiveWalletProvider,
       )
       if (!verdict.ok) {
         return {
@@ -845,13 +850,13 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
             prefix: "agent_start",
             adapter: ctx.input.adapter,
             model: authModel,
-            route: resolvedProvider,
+            route: effectiveWalletProvider,
             compatibleAdapters: verdict.compatibleAdapters,
           }),
           details: {
             adapter: ctx.input.adapter,
             model: authModel,
-            route: resolvedProvider,
+            route: effectiveWalletProvider,
             compatibleAdapters: verdict.compatibleAdapters,
           },
         }
@@ -880,22 +885,23 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
   // The descriptor's `route` — the caller's explicit override, falling back
   // to the by-model router echo above so a live gateway resolution is never
   // silently dropped on the floor (see `resolvedRouteGateway`'s docblock).
-  // Issue #326: when no explicit route was given but the model resolves to an
-  // Anthropic-compatible gateway preset (e.g. kimi-k2.7-code -> moonshot),
-  // persist that gateway on the descriptor so a fresh daemon restart can
-  // re-resolve base URL + credential from durable config (no inherited env).
+  // Issue #326: persist an inferred Anthropic-compatible gateway on the
+  // descriptor (same precedence as resolveAuthSpec) so restart can re-resolve
+  // base URL + credential from durable config instead of inherited env.
   let descriptorRoute: RouteSpec | undefined =
     ctx.input.route ?? (resolvedRouteGateway ? { gateway: resolvedRouteGateway } : undefined)
-  if (!descriptorRoute) {
+  const effectiveGatewayProvider = ((): string | undefined => {
+    if (ctx.input.route?.gateway) return ctx.input.route.gateway
     const modelForRoute = ctx.input.model ?? resolved?.defaultModel
-    const inferredProvider =
-      (modelForRoute ? getModelProvider(modelForRoute) : undefined) ??
-      (modelForRoute ? modelIdPrefixProvider(modelForRoute) : undefined)
-    const inferredPreset = inferredProvider ? findAnthropicGatewayPreset(inferredProvider) : undefined
-    const fixedProvider = resolved?.authDescriptor?.provider
-    if (inferredPreset && inferredProvider !== fixedProvider && (fixedProvider === "anthropic" || !fixedProvider)) {
-      descriptorRoute = { gateway: inferredPreset.id }
-    }
+    if (!modelForRoute || !resolved?.authDescriptor) return undefined
+    return inferAnthropicCompatibleGatewayProvider({
+      model: modelForRoute,
+      descriptor: resolved.authDescriptor,
+      ...(spawnDefaults.auth.provider ? { requestedProvider: spawnDefaults.auth.provider } : {}),
+    })
+  })()
+  if (!descriptorRoute && effectiveGatewayProvider) {
+    descriptorRoute = { gateway: effectiveGatewayProvider }
   }
   ctx.descriptorRoute = descriptorRoute
   // Self-heal a spawn billing through the local llm-endpoint proxy: nothing
@@ -944,7 +950,7 @@ export async function composeSpawnPrompt(ctx: SpawnContext): Promise<SpawnAgentS
       options: spawnDefaults.options,
       declaredOptions: resolved?.declaredOptions,
       routeSelection: resolved?.routeSelection,
-      adapterProvider: effectiveAdapterProvider(ctx.input.adapter, resolved?.authDescriptor?.provider, (ctx.input.route ?? profileResolvedRoute)?.gateway),
+      adapterProvider: effectiveAdapterProvider(ctx.input.adapter, resolved?.authDescriptor?.provider, (ctx.input.route ?? ctx.descriptorRoute ?? profileResolvedRoute)?.gateway),
       modelDerivedApiKey: resolved?.authDescriptor?.modelDerivedApiKey,
       skills: spawnDefaults.skills,
       prefix: "agent_start",

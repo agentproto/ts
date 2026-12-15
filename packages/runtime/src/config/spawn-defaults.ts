@@ -956,6 +956,37 @@ export function modelIdPrefixProvider(modelId: string): string | undefined {
 }
 
 /**
+ * Infer an Anthropic-compatible gateway id (preset) for a fixed-provider
+ * Anthropic adapter when the model bills through a gateway provider (e.g.
+ * kimi-k2.7-code -> moonshot). Shared by resolveAuthSpec and spawn wiring so
+ * credential lookup, eligibility guards, and persisted descriptor.route use
+ * the same precedence as auth resolution:
+ *   requestedProvider > modelProviders[model] > modelDerivedApiKey prefix > catalog.
+ *
+ * Only fixed `descriptor.provider === "anthropic"` adapters are eligible;
+ * router/pass-through adapters (no fixed provider) keep their own model
+ * routing and must not be guessed into a gateway preset.
+ */
+export function inferAnthropicCompatibleGatewayProvider(input: {
+  routeGateway?: string
+  model?: string
+  descriptor: Pick<AdapterAuthDescriptor, "provider" | "modelProviders" | "modelDerivedApiKey">
+  requestedProvider?: string
+}): string | undefined {
+  if (input.routeGateway) return input.routeGateway
+  if (!input.model) return undefined
+  if (input.descriptor.provider !== "anthropic") return undefined
+  const inferredProvider =
+    input.requestedProvider ??
+    input.descriptor.modelProviders?.[input.model] ??
+    (input.descriptor.modelDerivedApiKey ? modelIdPrefixProvider(input.model) : undefined) ??
+    getModelProvider(input.model)
+  const preset = inferredProvider ? findAnthropicGatewayPreset(inferredProvider) : undefined
+  if (!preset || !inferredProvider || inferredProvider === input.descriptor.provider) return undefined
+  return preset.id
+}
+
+/**
  * Resolve WHICH of an adapter's declared subscription surface(s) applies on
  * `endpoint` — THE one lookup every subscription-eligibility site shares
  * (`resolveAuthSpec` below, plus the three mirrored direct-methods
@@ -1044,24 +1075,13 @@ export function resolveAuthSpec(
   // depend on inherited ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN env.
   let inferredGatewayPreset: typeof gatewayPreset
   if (!gatewayRoute && !input.routeGateway) {
-    const inferredProvider =
-      input.requestedProvider ??
-      (input.model ? input.descriptor.modelProviders?.[input.model] : undefined) ??
-      (input.model && input.descriptor.modelDerivedApiKey
-        ? modelIdPrefixProvider(input.model)
-        : undefined) ??
-      (input.model ? getModelProvider(input.model) : undefined)
-    const candidate = inferredProvider
-      ? findAnthropicGatewayPreset(inferredProvider)
-      : undefined
-    // Only infer for Anthropic-compatible fixed-provider adapters (claude-sdk/claude-code)
-    // where the model's billing provider names a gateway preset. This keeps native
-    // Anthropic models on the native path and avoids guessing for router adapters.
-    if (
-      candidate &&
-      inferredProvider !== input.descriptor.provider &&
-      (input.descriptor.provider === "anthropic" || !input.descriptor.provider)
-    ) {
+    const inferredProvider = inferAnthropicCompatibleGatewayProvider({
+      model: input.model,
+      descriptor: input.descriptor,
+      ...(input.requestedProvider ? { requestedProvider: input.requestedProvider } : {}),
+    })
+    const candidate = inferredProvider ? findAnthropicGatewayPreset(inferredProvider) : undefined
+    if (candidate && inferredProvider) {
       inferredGatewayPreset = candidate
       gatewayRoute = candidate
     }
