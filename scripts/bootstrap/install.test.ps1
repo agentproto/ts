@@ -4,11 +4,11 @@
 #
 # install.ps1 is run the way users run it (`irm ... | iex`, i.e. read as text
 # and piped to Invoke-Expression, which works under any policy) in a child
-# PowerShell with a Process-scope ExecutionPolicy of Restricted. npm.cmd and
-# agentproto.cmd are fakes in a sandbox dir at the front of PATH; the fake
-# agentproto.ps1 / npm.ps1 beside them drop a marker file if they ever run -
-# under Restricted PowerShell refuses them, so the installer must only reach
-# the .cmd shims. No network, no real npm install.
+# PowerShell with a Process-scope ExecutionPolicy of Restricted. A fake
+# npm.cmd provides the sandbox prefix. The installer writes agentproto.cmd
+# there and the shim runs a fixture through the real Node executable.
+# The .ps1 shims record any accidental execution. No network or npm install.
+
 
 $ErrorActionPreference = "Continue"
 $Installer = Join-Path $PSScriptRoot "install.ps1"

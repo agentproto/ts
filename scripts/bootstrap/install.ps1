@@ -17,8 +17,6 @@ $MinNodeMinor = 9
 # run ("running scripts is disabled on this system"). The .cmd shims are batch
 # files and need no script policy, so the whole script works even when the
 # policy cannot be changed (group policy), with no special-casing further down.
-# This holds even when the CurrentUser change below "succeeds": a machine- or
-# user-level GPO scope can still keep the EFFECTIVE policy restrictive.
 $NpmCmd = "npm.cmd"
 $CliCmd = "agentproto.cmd"
 
@@ -127,8 +125,17 @@ $entry = Join-Path $prefix "node_modules\@agentproto\cli\dist\cli.mjs"
 if (-not (Test-Path -LiteralPath $entry -PathType Leaf)) {
   Die "The installed CLI entry point is missing." "Reinstall with npm.cmd i -g @agentproto/cli."
 }
-$shim = '@echo off', ('"{0}" "%~dp0node_modules\@agentproto\cli\dist\cli.mjs" %*' -f $nodePath)
-[IO.File]::WriteAllLines($shimPath, $shim, [Console]::OutputEncoding)
+$shim = '@echo off',
+  'setlocal',
+  ('set "NODE_EXE={0}"' -f $nodePath),
+  'if not exist "%NODE_EXE%" set "NODE_EXE=node.exe"',
+  '"%NODE_EXE%" "%~dp0node_modules\@agentproto\cli\dist\cli.mjs" %*'
+$encoding = if ([Console]::OutputEncoding.CodePage -eq 65001) {
+  [Text.UTF8Encoding]::new($false)
+} else {
+  [Console]::OutputEncoding
+}
+[IO.File]::WriteAllLines($shimPath, $shim, $encoding)
 if (-not (Get-Command $CliCmd -ErrorAction SilentlyContinue)) {
   Die "The agentproto binary is not on PATH after install." "Open a NEW PowerShell window, or check your npm global bin dir (npm config get prefix), then re-run this script."
 }
