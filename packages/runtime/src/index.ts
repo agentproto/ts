@@ -419,6 +419,7 @@ import {
 import { agentIdentityOf } from "./agent-identity.js"
 import { registerApprovalTools } from "./approvals/tools.js"
 import { createSudoService, registerSudoTools } from "./sudo/index.js"
+export { serveSudoAuthority } from "./sudo/authority.js"
 import { configDelegationResolver, delegateCallerOfSession } from "./approvals/delegate-tool.js"
 import { buildApprovalCardsServer } from "./approvals/card-surface.js"
 import { wireSupervisorNotify } from "./orchestration/supervisor-notify.js"

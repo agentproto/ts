@@ -36,6 +36,7 @@
  * task ledger.
  */
 
+import { SUDO_APPROVAL_KIND } from "../sudo/contract.js"
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
 
 import { recordAuditEvent, signArtifact } from "@agentproto/governance-engine"
@@ -132,6 +133,8 @@ export interface ApprovalsEngineOptions {
   /** Root dir for persisted approvals. Defaults to `~/.agentproto/approvals`;
    *  tests pass a tmp dir. */
   homeDir?: string
+  /** Only the isolated sudo authority opens this approval type. */
+  sudoAuthority?: true
   sessionEvents: SessionEventBus
   /** The decision-channel ids the host's configuration enables — the
    *  registry-resolved set the host wired (the reference channels, the
@@ -307,6 +310,10 @@ export interface ApprovalsEngine {
    *  hash is ever persisted). Refuses anything not pending. */
   mintCardTicket(id: string): { ticket: string; expiresAt: string }
   consume(id: string, requester: ApprovalRequester, payload: unknown): ApprovalRecord
+  consumeSudo(
+    id: string, payload: unknown, channel: string, actors: ReadonlySet<string>,
+    mint: (record: Readonly<ApprovalRecord>) => NonNullable<ApprovalRecord["sudoTicket"]>,
+  ): ApprovalRecord
   /** `pending -> cancelled`, requested by the producer of the request (the
    *  session that created it, or the operator) and nobody else. Never a
    *  signature: the record gets `cancelledAt` (and `supersedeBy`, the
@@ -428,6 +435,9 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
   }
 
   const request = (input: ApprovalRequestInput, requester: ApprovalRequester): ApprovalRecord => {
+    if ((input.kind === SUDO_APPROVAL_KIND) !== (opts.sudoAuthority === true)) {
+      throw new Error("this approval kind is reserved to the sudo authority")
+    }
     const approverOperator = input.approverOperator === undefined ? undefined : canonicalOperatorRef(input.approverOperator)
     if (input.approverOperator !== undefined && (!approverOperator || input.approver !== "agent")) {
       throw new Error("a designated approval operator must be a canonical agent approver")
@@ -810,6 +820,9 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
   const consume = (id: string, requester: ApprovalRequester, payload: unknown): ApprovalRecord => {
     const existing = liveGet(id)
     if (!existing) throw new ApprovalError("approval_not_found", `no approval ${id}`)
+    if (existing.kind === SUDO_APPROVAL_KIND) {
+      throw new ApprovalError("not_requester", "sudo approvals are consumed by the sudo authority")
+    }
     // Same caller, or (opt-in) a session whose attested identity is the
     // requesting agent's. Any other caller, a different agent included, is refused.
     let viaAgent = false
@@ -841,6 +854,33 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     }
     approvals.set(id, record)
     writeApprovalRecord(homeDir, record)
+    emit("approval:consumed", record)
+    return record
+  }
+
+  const consumeSudo: ApprovalsEngine["consumeSudo"] = (id, payload, channel, actors, mint) => {
+    const current = liveGet(id)
+    const decision = current?.decision
+    if (!opts.sudoAuthority || current?.kind !== SUDO_APPROVAL_KIND ||
+        !decision?.actorId || !actors.has(decision.actorId) || decision.channel !== channel ||
+        decision.decision !== "approved" || !decision.signaturePath || decision.by ||
+        (current.status !== "approved" && current.status !== "consumed")) {
+      throw new ApprovalError("approval_not_approved", "a verified human decision is required")
+    }
+    if (payloadSha256(payload) !== current.payloadHash) {
+      throw new ApprovalError("payload_mismatch", "payload does not match the approved payload")
+    }
+    if (current.status === "consumed") return current
+    const record: ApprovalRecord = {
+      ...current,
+      status: "consumed",
+      consumedAt: new Date().toISOString(),
+      sudoTicket: mint(current),
+    }
+    // Commit the burn and envelope in the same atomic record replacement.
+    // No HTTP response or other caller sees the ticket before this write.
+    writeApprovalRecord(homeDir, record)
+    approvals.set(id, record)
     emit("approval:consumed", record)
     return record
   }
@@ -974,6 +1014,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     denyUndelivered,
     mintCardTicket,
     consume,
+    consumeSudo,
     cancel,
     recordDelegatedAnswer,
     dispose(): void {
