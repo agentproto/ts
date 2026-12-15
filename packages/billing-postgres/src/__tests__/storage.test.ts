@@ -5,7 +5,7 @@ import type { PeriodRecord } from "@agentproto/billing"
 import { loadBillingManifest } from "@agentproto/billing/manifest"
 import { createHolds } from "@agentproto/billing/spend"
 import {
-  holdsContractCases, storageContractCases, transferContractCases, type ConformanceCase,
+  holdsContractCases, storageContractCases, storeContractCases, transferContractCases, type ConformanceCase,
 } from "@agentproto/billing/contract-tests"
 import { billingConformanceCases, FakeSettlementProvider, InMemoryStorage, ManualClock, REFERENCE_MANIFEST } from "@agentproto/billing/testing"
 import { applyMigrations } from "../migrations.js"
@@ -105,6 +105,20 @@ describe.skipIf(URL === "")("PostgresStoragePort and PostgresBillingStateStore o
       asset: "credits",
       engineFor: (storage, asset) => createHolds({ storage, clock }, { asset }),
     }) as ConformanceCase[]) it(c.name, c.run)
+  })
+
+  describe("the store (open reservations) contract over the Postgres journal", () => {
+    for (const c of storeContractCases({
+      storage: () => freshWorld(),
+      clock,
+      engine: storage => createHolds({ storage, clock }, { asset: "credits" }),
+      asset: "credits",
+    }) as ConformanceCase[]) {
+      it(c.name, async () => {
+        await resetWorlds()
+        await c.run()
+      })
+    }
   })
 
   describe("the transfer contract (commitAcross)", () => {
@@ -306,23 +320,18 @@ describe.skipIf(URL === "")("PostgresStoragePort and PostgresBillingStateStore o
       expect(await a.spendableBalance("acct", "credits")).toBe(0)
     })
 
-    it("C: the guard judges each event, not the net of the commit: a burn on a held lot before its release is refused, the other order is accepted", async () => {
+    it("C: accepts a commit whose intermediate state is transient but final lot state is valid; still refuses a net overdraw", async () => {
       const { a } = ports()
       const reserve = { ...mint("r", "acct", "L", 100), kind: "reserve" } as WalletEvent
       const release = { ...mint("rel", "acct", "L", 100), kind: "release" } as WalletEvent
       await a.commit("acct", [mint("m", "acct", "L", 100), reserve])
-      // 0001's CHECKs are immediate: after the burn alone, reserved (100) > remaining - floor (0)
-      await expect(a.commit("acct", [spend("b", "acct", "L", 100), release])).rejects.toMatchObject({ code: "23514" })
-      expect((await a.loadEvents("acct")).map(e => e.id)).toEqual(["m", "r"])
-      // the in-memory reference runs the same per-event guard (assertCommitGuard), so it refuses the same pattern
-      const memory = new InMemoryStorage(clock)
-      await memory.commit("acct", [mint("m", "acct", "L", 100), reserve])
-      await expect(memory.commit("acct", [spend("b", "acct", "L", 100), release])).rejects.toMatchObject({ code: "overdraw" })
-      // the hold engine never emits it: settle writes capture (remaining and reserved down together) and release
-      await a.commit("acct", [release, spend("b", "acct", "L", 100)])
+      // Net-valid commit: burn then release leaves remaining=0,reserved=0 (engine emits capture then release; storage must accept net-valid writes).
+      await a.commit("acct", [spend("b", "acct", "L", 100), release])
       expect((await a.loadLots("acct"))[0]).toMatchObject({ remaining: 0, reserved: 0 })
-      const capture = { ...mint("c", "acct", "M", 40), kind: "capture" } as WalletEvent
+      // A genuinely overdrawn final state is still refused.
       await a.commit("acct", [mint("m2", "acct", "M", 100), { ...mint("r2", "acct", "M", 100), kind: "reserve" } as WalletEvent])
+      await expect(a.commit("acct", [spend("b2", "acct", "M", 100), spend("b3", "acct", "M", 1)])).rejects.toMatchObject({ code: "23514" })
+      const capture = { ...mint("c", "acct", "M", 40), kind: "capture" } as WalletEvent
       await a.commit("acct", [capture, { ...mint("rel2", "acct", "M", 60), kind: "release" } as WalletEvent])
       expect((await a.loadLots("acct")).find(l => l.id === "M")).toMatchObject({ remaining: 60, reserved: 0 })
     })

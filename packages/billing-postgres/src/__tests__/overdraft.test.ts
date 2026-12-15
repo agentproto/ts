@@ -499,7 +499,7 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     await pool.query(`DROP SCHEMA IF EXISTS ${pre} CASCADE`)
     await pool.query(`CREATE SCHEMA ${pre}`)
     try {
-      expect(await applyMigrations(pool, { schema: pre, tablePrefix: "p_" })).toEqual([1, 2, 3, 4, 5, 6, 7])
+      expect(await applyMigrations(pool, { schema: pre, tablePrefix: "p_" })).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
       const { rows } = await pool.query(`SELECT conname FROM pg_constraint WHERE conrelid = '${pre}.p_account_limit'::regclass AND contype = 'c' ORDER BY conname`)
       expect(rows.map(r => r.conname)).toContain("account_limit_asset_form")
       await pool.query(`INSERT INTO ${pre}.p_account_row (account_id) VALUES ('x')`)
@@ -518,7 +518,7 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     await pool.query(`DROP SCHEMA IF EXISTS ${conc} CASCADE`)
     try {
       const [ra, rb] = await Promise.all([applyMigrations(strictA, { schema: conc }), applyMigrations(strictB, { schema: conc })])
-      expect([...ra, ...rb].sort()).toEqual([1, 2, 3, 4, 5, 6, 7])
+      expect([...ra, ...rb].sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
       expect(await applyMigrations(strictA, { schema: conc })).toEqual([])
     } finally {
       await pool.query(`DROP SCHEMA IF EXISTS ${conc} CASCADE`)
@@ -526,7 +526,7 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
     }
   })
 
-  it("migrations replay without effect and 2 -> 3 -> 4 -> 5 -> 7 apply in steps", async () => {
+  it("migrations replay without effect and 2 -> 3 -> 4 -> 5 -> 7 -> 8 apply in steps", async () => {
     expect(await applyMigrations(pool, { schema })).toEqual([])
     const other = `${schema}_n`
     await pool.query(`DROP SCHEMA IF EXISTS ${other} CASCADE`)
@@ -534,7 +534,7 @@ describe.skipIf(URL === "")("overdraft limit contract, Postgres", () => {
       expect(await applyMigrations(pool, { schema: other, throughVersion: 2 })).toEqual([1, 2])
       expect(await applyMigrations(pool, { schema: other, throughVersion: 3 })).toEqual([3])
       expect(await applyMigrations(pool, { schema: other, throughVersion: 5 })).toEqual([4, 5])
-      expect(await applyMigrations(pool, { schema: other })).toEqual([6, 7])
+      expect(await applyMigrations(pool, { schema: other })).toEqual([6, 7, 8])
     } finally {
       await pool.query(`DROP SCHEMA IF EXISTS ${other} CASCADE`)
     }
