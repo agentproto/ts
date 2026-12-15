@@ -36,6 +36,9 @@ vi.mock("node:child_process", () => ({
 
 vi.mock("../command-sandbox-wrap.js", () => ({
   resolveConfinedReadPaths: (paths: readonly string[] | undefined) => [...(paths ?? [])],
+  willConfineAgentCliSpawn: vi.fn(async (opts: { zones?: unknown; mode?: string }) =>
+    Boolean(opts.zones) || opts.mode === "workspace",
+  ),
   wrapAgentCliSpawn: vi.fn(async (bin: string, args: string[], opts: typeof capturedSandboxOpts) => {
     capturedSandboxOpts = opts
     return [bin, args]

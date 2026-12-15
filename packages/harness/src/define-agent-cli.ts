@@ -884,16 +884,6 @@ export function createAgentCliRuntime(
       // dir as writable — and only that dir, never the whole home — on a
       // confined spawn. Dedupe against a claudeConfigDir that names the same
       // path so we never emit a duplicate bind.
-      if (opts?.configDir && !extraWritePaths.includes(opts.configDir)) {
-        // bwrap binds an extra write path with --bind-try, which silently
-        // skips a missing directory; create it so the grant is never a no-op.
-        try {
-          mkdirSync(opts.configDir, { recursive: true })
-        } catch {
-          // Best-effort: an uncreatable dir just stays unusable.
-        }
-        extraWritePaths.push(opts.configDir)
-      }
       // A confined spawn denies `$HOME`, but some CLIs still READ their own
       // global config at startup (opencode: ~/.config/opencode, even with
       // OPENCODE_CONFIG_CONTENT set). Those are adapter-declared, READ-only
@@ -907,6 +897,19 @@ export function createAgentCliRuntime(
         (confinedSpawn ??=
           definition.protocol !== "proprietary" &&
           (await willConfineAgentCliSpawn({ mode: opts?.commandSandbox, cwd, zones: opts?.fsZones })))
+      // #3164 (cont.): on a confined spawn, grant the isolated adapter-config
+      // dir as a writable bind. Gate on confinement so an unconfined adapter
+      // keeps its existing "configDir is ignored" contract. bwrap binds an
+      // extra write path with --bind-try, which silently skips a missing
+      // directory, so create it here — but only when it will actually be used.
+      if (opts?.configDir && !extraWritePaths.includes(opts.configDir) && (await willConfine())) {
+        try {
+          mkdirSync(opts.configDir, { recursive: true })
+        } catch {
+          // Best-effort: an uncreatable dir just stays unusable.
+        }
+        extraWritePaths.push(opts.configDir)
+      }
       if (definition.stateHome && (await willConfine())) {
         const isolated = prepareIsolatedStateHome(definition.stateHome, {
           ...(opts?.configDir ? { configDir: opts.configDir } : {}),
