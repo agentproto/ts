@@ -19,8 +19,11 @@
  * serial because they share sessions and order (see RUN_ORDER).
  *   opencode     anonymous OpenCode Zen by default. Overrides on opencode-go/
  *                or openrouter/ use OPENCODE_GO_API_KEY or OPENROUTER_API_KEY.
- *   claude-code  CLAUDE_CODE_OAUTH_TOKEN.
- *   mastracode   OPENROUTER_API_KEY; the print adapter, Claude models never.
+ *   claude-code and claude-sdk  CLAUDE_CODE_OAUTH_TOKEN.
+ *   mastracode and mastra-agent  OPENROUTER_API_KEY, with non-Claude models.
+ *   claude-code-cloud  relay handshake on the runner; live vendor scenarios skip.
+ * The CLI defaults to the original three external harness lanes. The workflow
+ * selects the first-party adapters and their scenarios through matrix.mjs.
  * `--zero-cost` swaps the opencode lane for whichever zero-priced models the
  * pinned opencode lists at that moment (selector conformance-zero-cost; on demand only, informative, unstable).
  * A lane missing a credential it requires is reported `skipped`.
@@ -36,6 +39,7 @@
  * sessions, so a cap of N never runs two scenarios of the same lane together.
  */
 
+import { LANES } from "./scope.mjs"
 import { execFile, execFileSync } from "node:child_process"
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -250,7 +254,7 @@ async function opencodeZeroCostLane(env) {
 }
 
 /** Lane = how this adapter is driven in this run, or why it cannot run. */
-async function buildLane(slug, env, opts = {}) {
+export async function buildLane(slug, env, opts = {}) {
   const oauth = env.CLAUDE_CODE_OAUTH_TOKEN
   switch (slug) {
     case "opencode": {
@@ -269,9 +273,16 @@ async function buildLane(slug, env, opts = {}) {
         badAuth: { auth: { mode: "api-key", apiKey: keyVar === "OPENROUTER_API_KEY" ? "sk-or-v1-" + "0".repeat(64) : "sk-conformance-invalid-opencode-key" } },
       }
     }
+    case "claude-code-cloud":
+      return {
+        adapter: slug,
+        relayHandshake: true,
+        skip: "vendor cloud requires an interactive claude.ai login and a pushed checkout or configured workspace remote. The adapter rejects daemon-managed sandboxes; run live conformance from a dedicated authenticated runner with a disposable remote.",
+      }
+    case "claude-sdk":
     case "claude-code": {
       if (!oauth) return { adapter: slug, skip: "no credential: CLAUDE_CODE_OAUTH_TOKEN is not set" }
-      const models = laneModels(slug, env)
+      const models = laneModels("claude-code", env)
       return {
         adapter: slug,
         model: models.model,
@@ -279,6 +290,23 @@ async function buildLane(slug, env, opts = {}) {
         auth: { mode: "subscription", token: oauth },
         badAuth: { auth: { mode: "subscription", token: BAD_ANTHROPIC_KEY } },
         passthrough: ["CLAUDE_CODE_OAUTH_TOKEN"],
+      }
+    }
+    case "mastra-agent": {
+      if (!env.OPENROUTER_API_KEY) return { adapter: slug, skip: "no credential: OPENROUTER_API_KEY is not set for the mastra-agent lane" }
+      // Share the cheap OpenRouter route with mastracode, without inheriting its
+      // CLI-specific auth state or background model configuration.
+      const { model, altModel } = laneModels("mastracode", env)
+      if (![model, altModel].filter(Boolean).every((id) => id.startsWith("openrouter/") && !id.includes("/anthropic/"))) {
+        throw new Error("Mastra Agent conformance requires non-Claude OpenRouter models")
+      }
+      return {
+        adapter: slug,
+        model,
+        altModel,
+        auth: { mode: "api-key", apiKey: env.OPENROUTER_API_KEY },
+        badAuth: { auth: { mode: "api-key", apiKey: "sk-or-v1-" + "0".repeat(64) } },
+        passthrough: ["OPENROUTER_API_KEY"],
       }
     }
     case "mastracode":
@@ -299,7 +327,19 @@ async function runLane({ args, daemon, lane, env, localEnv, bundle, runId }) {
   const later = args.scenarios.filter((id) => !RUN_ORDER.includes(id))
   for (const id of later) cells.push(makeCell({ adapter: lane.adapter, scenario: id, status: "skipped", reason: `not implemented (delivery step ${scenarioById(id).step})` }))
   if (lane.skip) {
-    for (const id of ids) cells.push(makeCell({ adapter: lane.adapter, scenario: id, status: "skipped", reason: lane.skip }))
+    for (const id of ids) {
+      if (id === "C02" && lane.relayHandshake) {
+        // Initialize the bundled relay on the CI runner. It does not create
+        // a vendor session until a prompt, which needs a real cloud login.
+        const handle = await loadHandle(lane.adapter)
+        const caps = manifestCapabilities(handle)
+        record.capabilities = caps
+        const { status, error, evidence } = await runOnce({ handle, caps, localEnv, record }, id)
+        cells.push(makeCell({ adapter: lane.adapter, scenario: id, status, error, evidence: { ...evidence, placement: "runner" } }))
+      } else {
+        cells.push(makeCell({ adapter: lane.adapter, scenario: id, status: "skipped", reason: lane.skip }))
+      }
+    }
     return { cells, record, box: null }
   }
   const handle = await loadHandle(lane.adapter)
@@ -341,7 +381,9 @@ async function runLane({ args, daemon, lane, env, localEnv, bundle, runId }) {
               // the harness spawns there and C25 checks files at one path.
               `sudo mkdir -p '${laneCwd}' && sudo chown -R "$(id -u):$(id -g)" '${laneCwd}'`,
               ...installCommands(),
-              `set -e; sudo npm i -g --no-audit --no-fund ${caps.npmPin.package}@${caps.npmPin.version} > /tmp/harness-install.log 2>&1 || { tail -20 /tmp/harness-install.log; exit 1; }`,
+              ...(caps.npmPin ? [
+                `set -e; sudo npm i -g --no-audit --no-fund ${caps.npmPin.package}@${caps.npmPin.version} > /tmp/harness-install.log 2>&1 || { tail -20 /tmp/harness-install.log; exit 1; }`,
+              ] : []),
             ],
           },
           env: { passthrough: lane.passthrough },
@@ -490,7 +532,7 @@ async function main() {
     const bundleDir = args.bundleDir ? resolve(args.bundleDir) : join(workRoot, "bundle")
     bundle = existsSync(join(bundleDir, BOX_UPLOAD.split("/").pop()))
       ? { tar: join(bundleDir, BOX_UPLOAD.split("/").pop()), manifest: JSON.parse(execFileSync("tar", ["-xOf", join(bundleDir, BOX_UPLOAD.split("/").pop()), "./BUNDLE.json"], { encoding: "utf8" })) }
-      : buildBundle({ outDir: bundleDir, adapters: args.adapters.filter((a) => ["opencode", "claude-code", "mastracode"].includes(a)) })
+      : buildBundle({ outDir: bundleDir, adapters: args.adapters.filter((a) => LANES.includes(a)) })
     Object.assign(daemonEnv, { E2B_API_KEY: process.env.E2B_API_KEY, AGENTPROTO_SANDBOX_UPLOAD_ROOT: bundleDir })
   }
 
@@ -511,13 +553,18 @@ async function main() {
     // its model catalog over the network) and, for local placement, install
     // each pin once into the run's own npm prefix. Installs stay serial so the
     // shared prefix has no concurrent npm writers.
+    const laneEnv = {
+      ...baseEnv,
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => /^CONFORMANCE_(ALT_)?MODEL_/.test(key))),
+    }
     const lanes = await mapLimit(args.adapters, args.laneConcurrency, (slug) =>
-      buildLane(slug, baseEnv, { zeroCost: args.zeroCost }).catch((error) => ({ adapter: slug, skip: `lane setup failed: ${firstErrorLine(error.message)}` })),
+      buildLane(slug, laneEnv, { zeroCost: args.zeroCost }).catch((error) => ({ adapter: slug, skip: `lane setup failed: ${firstErrorLine(error.message)}` })),
     )
     if (args.placement === "local") {
       for (const lane of lanes) {
         if (lane.skip || !args.scenarios.includes("C01")) continue
         const caps = manifestCapabilities(await loadHandle(lane.adapter))
+        if (!caps.npmPin) continue
         await execFileAsync("npm", ["i", "-g", "--no-audit", "--no-fund", `${caps.npmPin.package}@${caps.npmPin.version}`], { env: localEnv, timeout: 600_000 }).catch((e) => console.error(`[conformance] local install of ${lane.adapter} pin failed: ${firstErrorLine(e.stderr ?? e.message)}`))
       }
     }

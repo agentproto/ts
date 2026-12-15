@@ -23,6 +23,12 @@ test("every default scenario of every adapter lands in exactly one job", () => {
   assert.deepEqual([...split].sort(), [...all].sort())
 })
 
+test("first-party ACP lanes cover boot, a turn, and session memory by default", () => {
+  const adapters = ["claude-code-cloud", "claude-sdk", "mastra-agent"]
+  assert.deepEqual(planMatrix({ adapters }).include.map(({ adapter, scenarios }) => [adapter, scenarios]),
+    adapters.map((adapter) => [adapter, "C02,C11,C20"]))
+})
+
 test("an explicit scenario list is honoured, and a list without the own-job scenario is not split", () => {
   assert.deepEqual(planMatrix({ adapters: ["opencode"], scenarios: ["C10", "C11"] }).include.map((j) => j.scenarios), ["C10,C11"])
   assert.deepEqual(planMatrix({ adapters: ["opencode"], scenarios: ["C25"] }).include.map((j) => j.scenarios), ["C25"])

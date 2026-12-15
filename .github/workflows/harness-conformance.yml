@@ -9,7 +9,8 @@ name: Harness conformance
 # Scope (step 1): T0 boot, T1 one turn, T2 session, for claude-code (Haiku,
 # CLAUDE_CODE_OAUTH_TOKEN), opencode (anonymous OpenCode Zen free models by
 # default) and mastracode (OPENROUTER_API_KEY). Lane models are defined in
-# scripts/conformance/model-lists.json.
+# scripts/conformance/model-lists.json. The first-party ACP lanes
+# (claude-code-cloud, claude-sdk, mastra-agent) cover C02, C11 and C20 by default.
 #
 # Each adapter is a lane (one job, one e2b box; the long C25 gets a second job and box,
 # see scripts/conformance/matrix.mjs) with its own e2b box and isolated cwd/sessions; the
@@ -39,11 +40,11 @@ on:
   workflow_dispatch:
     inputs:
       adapters:
-        description: "Comma separated adapters (claude-code, opencode, mastracode)"
+        description: "Comma-separated adapters (opencode, claude-code, mastracode, claude-code-cloud, claude-sdk, mastra-agent)"
         required: true
-        default: "opencode,claude-code,mastracode"
+        default: "opencode,claude-code,mastracode,claude-code-cloud,claude-sdk,mastra-agent"
       scenarios:
-        description: "Comma separated scenario ids (empty = T0, T1, T2)"
+        description: "Comma-separated scenario IDs (empty = lane defaults)"
         required: false
         default: ""
       zero_cost_models:
@@ -161,8 +162,9 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build the CLI and the adapters under test
-        run: pnpm exec turbo run build --filter=@agentproto/cli... --filter=@agentproto/adapter-claude-code... --filter=@agentproto/adapter-opencode... --filter=@agentproto/adapter-mastracode...
+        run: pnpm exec turbo run build --filter=@agentproto/cli... --filter="@agentproto/adapter-${ADAPTER}..."
         env:
+          ADAPTER: ${{ matrix.adapter }}
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}

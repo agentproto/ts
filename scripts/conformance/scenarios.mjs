@@ -10,6 +10,7 @@
  * throws only on runner bugs. `ctx` is built by run.mjs (see `Lane`).
  */
 
+import { adapterPackage, BOX_PREFIX, REPO_ROOT } from "./bundle.mjs"
 import { execFile } from "node:child_process"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
@@ -314,11 +315,23 @@ export function handshakeCommand(handle, { versionOverride, scriptPath = "/tmp/c
   return `node ${scriptPath} '${argv}'`
 }
 
+/** Resolve checkout-local adapter entry points against the PR bundle in E2B. */
+export function boxHandshakeHandle(handle, adapter, root = REPO_ROOT) {
+  const source = join(root, "adapters", adapter) + "/"
+  const installed = join(BOX_PREFIX, "node_modules", adapterPackage(adapter))
+  return {
+    ...handle,
+    bin_args: handle.bin_args?.map((arg) =>
+      arg.startsWith(source) ? join(installed, arg.slice(source.length)) : arg),
+  }
+}
+
 async function runHandshake(ctx, opts = {}) {
   if (ctx.box) {
+    const handle = boxHandshakeHandle(ctx.handle, ctx.lane.adapter)
     const r = await ctx.daemon.call(
       "sandbox_exec",
-      { provider: ctx.box.provider, sandboxId: ctx.box.sandboxId, command: handshakeCommand(ctx.handle, opts), files: [{ path: "/tmp/conformance-handshake.mjs", content: HANDSHAKE_SCRIPT }], timeoutMs: 150_000 },
+      { provider: ctx.box.provider, sandboxId: ctx.box.sandboxId, command: handshakeCommand(handle, opts), files: [{ path: "/tmp/conformance-handshake.mjs", content: HANDSHAKE_SCRIPT }], timeoutMs: 150_000 },
       { timeoutMs: 210_000 },
     )
     return { stdout: r.stdout ?? "", stderr: r.stderr ?? "", exitCode: r.exitCode ?? 0 }
