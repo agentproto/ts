@@ -4,7 +4,7 @@
  * the option-shaping is unit-testable without a live SDK.
  */
 
-import type { McpServer } from "@agentclientprotocol/sdk"
+import type { McpServer } from "@agentclientprotocol/sdk/unstable"
 import type {
   McpServerConfig,
   Options,

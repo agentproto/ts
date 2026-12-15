@@ -24,10 +24,11 @@
  */
 
 import type {
-  AgentSideConnection,
-  Agent as AcpAgent,
   AuthenticateRequest,
   CancelNotification,
+  RequestPermissionResponse,
+  RequestPermissionRequest,
+  SessionNotification,
   InitializeRequest,
   InitializeResponse,
   LoadSessionRequest,
@@ -41,8 +42,8 @@ import type {
   SetSessionConfigOptionRequest,
   SetSessionConfigOptionResponse,
   SetSessionModeRequest,
-} from "@agentclientprotocol/sdk"
-import { PROTOCOL_VERSION } from "@agentclientprotocol/sdk"
+} from "@agentclientprotocol/sdk/unstable"
+import { PROTOCOL_VERSION } from "@agentclientprotocol/sdk/unstable"
 import type { AgentControllerEvent } from "@mastra/core/agent-controller"
 import {
   createEventMapper,
@@ -281,8 +282,15 @@ export function describeError(err: unknown): string {
   return frames?.length ? `${detail} [${frames.join(" ← ")}]` : detail
 }
 
-export class MastraAcpAgent implements AcpAgent {
-  readonly #conn: AgentSideConnection
+export interface AcpClient {
+  sessionUpdate(params: SessionNotification): Promise<void>
+  requestPermission(
+    params: RequestPermissionRequest,
+  ): Promise<RequestPermissionResponse>
+}
+
+export class MastraAcpAgent {
+  readonly #conn: AcpClient
   readonly #buildController: ControllerFactory
   readonly #resource: string
   readonly #models: ReadonlyArray<{ id: string; name?: string }>
@@ -290,7 +298,7 @@ export class MastraAcpAgent implements AcpAgent {
   #controller: ControllerLike | null = null
 
   constructor(
-    conn: AgentSideConnection,
+    conn: AcpClient,
     buildController: ControllerFactory,
     resource = "mastra-agent",
     models: ReadonlyArray<{ id: string; name?: string }> = DEFAULT_MODEL_CATALOG,

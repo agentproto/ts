@@ -16,10 +16,9 @@
  */
 
 import type {
-  AgentSideConnection,
-  Agent as AcpAgent,
   AuthenticateRequest,
   CancelNotification,
+  SessionNotification,
   InitializeRequest,
   InitializeResponse,
   McpServer,
@@ -30,8 +29,8 @@ import type {
   SetSessionConfigOptionRequest,
   SetSessionConfigOptionResponse,
   SetSessionModeRequest,
-} from "@agentclientprotocol/sdk"
-import { PROTOCOL_VERSION } from "@agentclientprotocol/sdk"
+} from "@agentclientprotocol/sdk/unstable"
+import { PROTOCOL_VERSION } from "@agentclientprotocol/sdk/unstable"
 import {
   query as sdkQuery,
   type Options,
@@ -102,14 +101,18 @@ export function promptText(params: PromptRequest): string {
     .trim()
 }
 
-export class ClaudeSdkAcpAgent implements AcpAgent {
-  readonly #conn: AgentSideConnection
+export interface AcpClient {
+  sessionUpdate(params: SessionNotification): Promise<void>
+}
+
+export class ClaudeSdkAcpAgent {
+  readonly #conn: AcpClient
   readonly #config: ClaudeSdkConfig
   readonly #query: QueryFn
   readonly #sessions = new Map<string, SessionState>()
 
   constructor(
-    conn: AgentSideConnection,
+    conn: AcpClient,
     config: ClaudeSdkConfig = {},
     query: QueryFn = sdkQuery,
   ) {

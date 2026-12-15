@@ -20,16 +20,17 @@
  *     `CLAUDE_CODE_USE_BEDROCK`/`_VERTEX` toggle — leaking into the spawned
  *     subprocess), independent of any response shape.
  *
- * The host is driven through a REAL `AgentSideConnection` over in-memory
+ * The host is driven through a real ACP connection over in-memory
  * streams so the fakes stay fully typed (no casts): the connection is a class
  * with a private field, so a plain object can't satisfy it structurally.
  */
 
 import {
-  AgentSideConnection,
+  agent,
+  methods,
   type AnyMessage,
   type Stream,
-} from "@agentclientprotocol/sdk"
+} from "@agentclientprotocol/sdk/unstable"
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk"
 import type {
   SDKAssistantMessage,
@@ -163,7 +164,7 @@ function moonshotResult(sessionId: string, text: string): SDKResultSuccess {
   } as unknown as SDKResultSuccess
 }
 
-// ---- Test harness: a real AgentSideConnection over in-memory streams --------
+// ---- Test harness: a real ACP connection over in-memory streams --------
 
 interface Harness {
   readonly agent: ClaudeSdkAcpAgent
@@ -187,16 +188,13 @@ function makeHarness(config: ClaudeSdkConfig, query: QueryFn): Harness {
   })
   const stream: Stream = { writable, readable }
 
-  let agent: ClaudeSdkAcpAgent | undefined
-  // The constructor calls back synchronously to build the agent handler.
-  new AgentSideConnection((conn) => {
-    agent = new ClaudeSdkAcpAgent(conn, config, query)
-    return agent
-  }, stream)
-  if (!agent) throw new Error("AgentSideConnection did not build the agent")
+  const connection = agent().connect(stream)
+  const host = new ClaudeSdkAcpAgent({
+    sessionUpdate: params => connection.client.notify(methods.client.session.update, params),
+  }, config, query)
 
   return {
-    agent,
+    agent: host,
     captured,
     close() {
       readableController?.close()
