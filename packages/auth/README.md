@@ -144,9 +144,14 @@ run). macOS wraps the `security` CLI; Windows (recap D7) seals one
 DPAPI-protected file per slot under `~/.agentproto/keychain-dpapi/` via .NET
 `ProtectedData` at `CurrentUser` scope through PowerShell — per-user
 encryption, zero npm dependencies, and nothing beyond stock Windows
-(Get-StoredCredential is NOT required). Linux is still unimplemented;
-libsecret would be the equivalent there. `resolveAccount(account, server)`
-expands the `{server}` template in a `tokenStore.account` spec.
+(Get-StoredCredential is NOT required). Linux uses libsecret through
+`secret-tool` (the Secret Service over D-Bus) when a keyring is reachable,
+and otherwise falls back to a 0600 JSON file under
+`~/.agentproto/keychain-file/` (headless servers, containers, CI) with a
+one-time notice that the secrets are not OS-encrypted at rest;
+`activeSecretBackend()` names the resolved backend for `agentproto doctor`.
+`resolveAccount(account, server)` expands the `{server}` template in a
+`tokenStore.account` spec.
 
 ## Credential store
 
@@ -177,7 +182,7 @@ under a ref resolves under the **same** ref on read.
 
 | Backend | Use |
 | --- | --- |
-| `KeychainStore` | macOS `security` CLI — the interactive-CLI default |
+| `KeychainStore` | platform key store: macOS `security` CLI, Windows DPAPI file, Linux libsecret / 0600 file fallback — the interactive-CLI default |
 | `MemoryStore` | ephemeral, for tests |
 | `FileStore` | AES-256-GCM at rest; key from `AGENTPROTO_STORE_KEY`, **no plaintext fallback** — for headless hosts with no Keychain |
 

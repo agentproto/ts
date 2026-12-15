@@ -286,10 +286,11 @@ describe("deviceCodeFlowEngine", () => {
   })
 
   it("defaults to a KeychainStore when opts.store is omitted", async () => {
-    // Off macOS the Keychain backend fails loudly rather than silently — this
-    // asserts the default wiring reaches KeychainStore without needing a real
-    // Keychain in CI.
-    if (process.platform === "darwin") return
+    // Only a platform with NO credential backend fails loudly here (the
+    // default wiring reaching KeychainStore without a real keyring in CI):
+    // macOS (Keychain), Windows (DPAPI) and Linux (libsecret / file fallback)
+    // all have one, so they proceed past the store.
+    if (["darwin", "win32", "linux"].includes(process.platform)) return
     await expect(
       deviceCodeFlowEngine.run(provider, discovered, { server: API }),
     ).rejects.toThrow(/only supports macOS/)

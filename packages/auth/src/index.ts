@@ -60,6 +60,17 @@ export {
   resolveAccount,
 } from "./token-store.js"
 export { KeychainStore } from "./store/keychain-store.js"
+export {
+  detectLinuxSecretBackend,
+  linuxFile,
+  linuxFileDir,
+  readLinuxToken,
+  writeLinuxToken,
+  deleteLinuxToken,
+} from "./linux-token-store.js"
+export type { LinuxSecretBackend, LinuxTokenDeps } from "./linux-token-store.js"
+export { activeSecretBackend } from "./secret-backend.js"
+export type { SecretBackendInfo } from "./secret-backend.js"
 export { MemoryStore } from "./store/memory-store.js"
 export { FileStore } from "./store/file-store.js"
 export { resolveStoreRef } from "./store/resolve-ref.js"
