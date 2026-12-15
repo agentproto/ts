@@ -155,11 +155,11 @@ test("MastraCode caps only OpenRouter chat POSTs and preserves smaller limits", 
   })
 })
 
-test("mastracode lane: skipped without the OpenRouter key, a cheap Qwen model through OpenRouter with it", () => {
+test("mastracode lane requires an OpenRouter key for its free defaults", () => {
   assert.match(mastracodeLane().skip, /^no credential:/)
   const lane = mastracodeLane({ OPENROUTER_API_KEY: "k2" })
-  assert.equal(lane.model, "openrouter/qwen/qwen3.7-flash")
-  assert.equal(lane.altModel, "openrouter/qwen/qwen3-coder-30b-a3b-instruct")
+  assert.match(lane.model, /^openrouter\/.+:free$/)
+  assert.match(lane.altModel, /^openrouter\/.+:free$/)
   assert.notEqual(lane.altModel, lane.model)
   assert.ok(!/anthropic|claude|haiku|opencode/i.test(JSON.stringify(lane)))
   assert.ok(lane.maxCostUsd > 0.25, "the lane needs more than the suite-wide per-session cap")

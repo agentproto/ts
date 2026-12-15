@@ -30,7 +30,7 @@
       "label": "Conformance lane: mastracode",
       "ids": [
         "openrouter/recursive/flint-v1.1:free",
-        "openrouter/nvidia/nemotron-3.5-lightning:free"
+        "openrouter/meta/muse-ember-1.1:free"
       ],
       "order": "listed",
       "rotation": "priority"
