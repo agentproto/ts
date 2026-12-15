@@ -23,6 +23,7 @@ import { secretsInputSchema } from "../secret-session.js"
 import { DEFAULT_APP_SERVE_PORT, parseJsonRecordText, type SandboxAppServeSpec } from "../sandbox/app-serve.js"
 import { sandboxSpecWithReuseSchema } from "../sandbox/spec-schema.js"
 import type { SandboxSpecInput, SpawnAgentSessionInput } from "../spawn/session-spawn.js"
+import { coerceNotifyParent, NOTIFY_PARENT_EVENTS } from "../spawn/agent-start-schema.js"
 import type { RestartPolicy } from "../sessions/types.js"
 import type { DefaultsAdapterAuthConfig } from "../config/spawn-defaults.js"
 import { unknownAuthKeys } from "../accounts/spawn-auth-intent.js"
@@ -194,6 +195,31 @@ export function buildSpawnSessionHttpArgs(
     b.modelPolicy !== undefined ? normalizeModelPolicy(parseWithJsonTolerance(modelPolicyInputSchema, b.modelPolicy)) : undefined
   const modelPolicyField: Pick<SpawnAgentSessionInput, "modelPolicy"> =
     modelPolicyParsed !== undefined ? { modelPolicy: modelPolicyParsed } : {}
+  // Generalized parent notification (`turn-end`, `awaiting-input`, `exited`)
+  // — the HTTP twin of the MCP `agent_start.notifyParent` field. Accepts a
+  // real array, a JSON-stringified array, or a comma-separated string; an
+  // unparseable value is dropped rather than failing the spawn. Hoisted out
+  // of the return literal to keep its union type representable.
+  const notifyParentEvents = b.notifyParent !== undefined ? coerceNotifyParent(b.notifyParent) : undefined
+  const notifyParentList = Array.isArray(notifyParentEvents)
+    ? [
+        ...new Set(
+          notifyParentEvents.filter(
+            (e): e is (typeof NOTIFY_PARENT_EVENTS)[number] =>
+              typeof e === "string" && (NOTIFY_PARENT_EVENTS as readonly string[]).includes(e),
+          ),
+        ),
+      ]
+    : []
+  // Preserve an explicit empty array (`[]` = notifications off). Omit the field
+  // when not provided/unparseable, or when every supplied element was invalid
+  // (an all-invalid array like ["bogus"] is unparseable, not "off").
+  const notifyParentExplicitOff =
+    b.notifyParent !== undefined && Array.isArray(notifyParentEvents) && notifyParentEvents.length === 0
+  const notifyParentAllInvalid =
+    b.notifyParent !== undefined && Array.isArray(notifyParentEvents) && notifyParentEvents.length > 0 && notifyParentList.length === 0
+  const notifyParentField: Pick<SpawnAgentSessionInput, "notifyParent"> =
+    !notifyParentAllInvalid && (notifyParentExplicitOff || notifyParentList.length > 0) ? { notifyParent: notifyParentList } : {}
   return {
     adapter,
     // The ONE resolved slug under both keys (`harness ?? adapter ?? preset`),
@@ -372,6 +398,7 @@ export function buildSpawnSessionHttpArgs(
           return h ? { permissionHold: true } : {}
         })()
       : {}),
+    ...notifyParentField,
     // Opt into direct in-band crash notification — the HTTP twin of the
     // MCP `agent_start` tool's `notifyParentOnCrash` field. Tolerate a
     // stringified boolean like `permissionHold`/`trace`.

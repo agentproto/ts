@@ -991,6 +991,10 @@ export interface SpawnAgentInput {
   /** Recorded verbatim onto {@link SessionDescriptor.notifyParentOnCrash} —
    *  see that field's doc. Default false. */
   notifyParentOnCrash?: boolean
+  /** Recorded onto {@link SessionDescriptor.notifyParent} — see its doc.
+   *  Generalized form of `notifyParentOnCrash` (`turn-end`, `awaiting-input`,
+   *  `exited`); a non-empty list implies `exited`. */
+  notifyParent?: import("./notify-parent.js").NotifyParentEvent[]
   /** Recorded verbatim onto {@link SessionDescriptor.sentinelAutoWatch} — see
    *  that field's doc. `undefined` = allowed. */
   sentinelAutoWatch?: boolean

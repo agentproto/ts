@@ -203,18 +203,36 @@ auto-answered, and the agent blocks until a human/orchestrator approves or
 denies it. Default false = today's auto-answer behaviour. ACP adapters
 only; others ignore it.
 
+## notifyParent
+
+Event list that opts this spawn into in-band supervisor notices to its
+parent (`parentSessionId`, direct or inherited). Accepted values:
+`"turn-end"`, `"awaiting-input"`, `"exited"`. A non-empty list always implies
+`"exited"` (unexpected-death/crash notifications stay on). Pass `[]` to turn
+notifications off, including the default crash notice for an executor with a
+parent. Omit to keep the default behavior.
+
+When enabled, the daemon sends a compact daemon-attested message to the
+parent: `[child-done] ...` on turn end, `[child-blocked] ...` on
+awaiting-input, and `[child-crashed] ...` on unexpected exit. Delivery never
+interrupts a busy parent (it is queued as the next turn when needed).
+
+`notifyParentOnCrash` is the legacy crash-only boolean spelling; when both are
+provided, `notifyParent` is authoritative.
+
 ## notifyParentOnCrash
 
-Opt this spawn into a direct in-band crash notice to its parent: if THIS
-session later crashes (adapter process gone between turns), the parent
-(`parentSessionId`, direct or inherited) is told via `[child-crashed]
-<label/id>: <reason> — <lastError>` — enqueued immediately if the parent is
-alive and idle, or queued for its next turn (never interrupting an
-in-flight one) if it's busy. Default true for an `executor` that has a
-declared or attached parent, false otherwise; pass `false` to opt out. The free external webhook
-(`notifyUrl`) already fires on any crash regardless of this flag — this
-only adds the direct signal into the parent's OWN session, for a delegating
-supervisor that wants to react to a child's death without polling.
+Legacy crash-only alias for `notifyParent`. `true` opts into the crash/exit
+notice; `false` opts out. Prefer `notifyParent` for new callers (see
+[`notifyParent`](#notifyparent)).
+
+If THIS session later crashes (adapter process gone between turns), the
+parent is told via `[child-crashed] <label/id>: <reason> — <lastError>` —
+enqueued immediately if the parent is alive and idle, or queued for its next
+turn (never interrupting an in-flight one) if it's busy. Default true for an
+`executor` that has a declared or attached parent, false otherwise. The free
+external webhook (`notifyUrl`) already fires on any crash regardless of this
+flag — this only adds the direct signal into the parent's OWN session.
 
 ## sentinel
 

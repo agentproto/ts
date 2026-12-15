@@ -156,3 +156,19 @@ describe("buildSpawnSessionHttpArgs — tolerant boolean flags", () => {
     expect(args.harnessWarnings?.some(w => w.startsWith("POST /sessions/agent: "))).toBe(true)
   })
 })
+
+describe("buildSpawnSessionHttpArgs — notifyParent", () => {
+  it("accepts an array, a JSON array string, or a comma-separated string", () => {
+    expect(map({ notifyParent: ["turn-end"] }).notifyParent).toEqual(["turn-end"])
+    expect(map({ notifyParent: '["awaiting-input"]' }).notifyParent).toEqual(["awaiting-input"])
+    expect(map({ notifyParent: "turn-end, exited" }).notifyParent).toEqual(["turn-end", "exited"])
+    expect(map({ notifyParent: "nope" })).not.toHaveProperty("notifyParent")
+  })
+
+  it("preserves an explicit empty array (off) and drops all-invalid arrays", () => {
+    expect(map({ notifyParent: [] }).notifyParent).toEqual([])
+    expect(map({ notifyParent: "[]" }).notifyParent).toEqual([])
+    expect(map({ notifyParent: ["bogus"] })).not.toHaveProperty("notifyParent")
+    expect(map({ notifyParent: "bogus" })).not.toHaveProperty("notifyParent")
+  })
+})

@@ -45,9 +45,14 @@ export async function resolveSpawnBrowserSkillsAndMemory(ctx: SpawnContext): Pro
   // parent opts in, so a delegating supervisor hears about a silent death
   // without having to remember the flag. Resolved once here (role is final)
   // and recorded on the descriptor, so a restart inherits the same answer.
-  const notifyParentOnCrash =
-    ctx.input.notifyParentOnCrash ??
-    (parentSessionId !== undefined && ctx.role.name === "executor")
+  const notifyParent = resolveNotifyParent({
+    explicit: ctx.input.notifyParent,
+    onCrash: ctx.input.notifyParentOnCrash,
+    hasParent: parentSessionId !== undefined,
+    defaultOn: ctx.role.name === "executor",
+  })
+  const notifyParentOnCrash = notifyParent.includes("exited")
+  ctx.notifyParent = notifyParent
   ctx.notifyParentOnCrash = notifyParentOnCrash
   // Context-intake default (config `defaults.adapters.<slug>.contextProfile`,
   // else the built-in executor default) — role is final here.
@@ -1259,4 +1264,24 @@ export async function claimSpawnIdempotency(ctx: SpawnContext): Promise<SpawnAge
   // Clears the context a local spawn stages for the gateway while its
   // driver starts; a no-op for the other placements.
   ctx.unstageSpawningCaller = (): void => {}
+}
+
+/** Resolve the effective `notifyParent` event set.
+ *
+ *  Precedence: an explicit `notifyParent` wins; a non-empty list always
+ *  implies `exited` ("crash stays implied"), while `[]` turns notifications
+ *  off. Otherwise the legacy `notifyParentOnCrash` boolean decides, and when
+ *  it is absent an executor with a parent defaults to crash-only. */
+export function resolveNotifyParent(input: {
+  explicit?: import("../../sessions/notify-parent.js").NotifyParentEvent[] | undefined
+  onCrash?: boolean | undefined
+  hasParent: boolean
+  defaultOn: boolean
+}): import("../../sessions/notify-parent.js").NotifyParentEvent[] {
+  if (input.explicit !== undefined) {
+    if (input.explicit.length === 0) return []
+    return [...new Set([...input.explicit, "exited" as const])]
+  }
+  if (input.onCrash !== undefined) return input.onCrash ? ["exited"] : []
+  return input.hasParent && input.defaultOn ? ["exited"] : []
 }
