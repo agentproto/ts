@@ -583,7 +583,7 @@ describe("agentproto install — enables the adapter (install == adapters instal
 })
 
 describe("agentproto install — next steps after a successful install", () => {
-  it("prints Next: serve, auth, doctor", async () => {
+  it("prints Next: setup, auth, doctor", async () => {
     resolveAdapterMock.mockResolvedValue(fakeHandle("claude-code"))
     binOnPathMock.mockResolvedValue(true)
     const io = captureStdio()
@@ -594,7 +594,7 @@ describe("agentproto install — next steps after a successful install", () => {
     expect(code).toBe(0)
     const stdout = io.out.join("")
     expect(stdout).toContain("Next:\n")
-    expect(stdout).toContain("  agentproto serve ")
+    expect(stdout).toContain("  agentproto setup ")
     expect(stdout).toContain("  agentproto auth --help ")
     expect(stdout).toContain("  agentproto doctor ")
     expect(stdout).not.toContain("is not on PATH")
@@ -611,7 +611,7 @@ describe("agentproto install — next steps after a successful install", () => {
     expect(code).toBe(0)
     expect(binOnPathMock).toHaveBeenCalledWith("claude")
     expect(io.out.join("")).toContain(
-      "`claude` is not on PATH. The 'claude-code' adapter needs it. Install it: npm i -g @anthropic-ai/claude-code",
+      "`claude` is not on PATH. The 'claude-code' adapter needs it. Install it: npm i -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code",
     )
   })
 

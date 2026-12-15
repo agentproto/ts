@@ -513,7 +513,7 @@ describe("agents", () => {
     )
     expect(byId(checks, "agents.claude-code")).toMatchObject({
       status: "warn",
-      fix: "npm i -g @anthropic-ai/claude-code",
+      fix: "npm i -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code",
     })
     expect(byId(checks, "agents.claude-code").detail).toContain("`claude` is not on PATH")
   })

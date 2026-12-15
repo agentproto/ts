@@ -71,7 +71,7 @@ export function stalePathHint(slug: string, resolved: string): string {
  *  resolved binary path, or null. Never throws; never crosses the daemon. */
 async function shellProbe(ctx: StepContext, slug: string): Promise<string | null> {
   const [execCmd, execArgs]: [string, string[]] =
-    ctx.platform === "win32" ? ["cmd", ["/c", `where ${slug}`]] : ["bash", ["-lc", `command -v ${slug}`]]
+    ctx.platform === "win32" ? ["cmd.exe", ["/d", "/s", "/c", `where ${slug}`]] : ["bash", ["-lc", `command -v ${slug}`]]
   const out = await ctx.exec(execCmd, execArgs, { timeoutMs: PROBE_TIMEOUT_MS }).catch(() => null)
   if (!out || out.code !== 0) return null
   const line = out.stdout.trim().split(/\r?\n/)[0]
@@ -91,16 +91,16 @@ export function parseNpxPackage(args: readonly string[]): { name: string; versio
 }
 
 async function runVersionCheck(ctx: StepContext, check: Handle["version_check"]): Promise<string | null> {
-  const out = await ctx.exec("bash", ["-lc", check.cmd], { timeoutMs: check.timeout_ms ?? PROBE_TIMEOUT_MS })
+  const out = await execShell(ctx, check.cmd, check.timeout_ms)
   const verdict = interpretVersionCheck(check, out.code, out.stdout)
   return verdict.ok ? verdict.message.replace(/^version /, "") : null
 }
 
 /** First semver printed by `<bin> --version`, or `null` when not on PATH. */
-function execShell(ctx: StepContext, command: string) {
+function execShell(ctx: StepContext, command: string, timeoutMs = PROBE_TIMEOUT_MS) {
   return ctx.platform === "win32"
-    ? ctx.exec("cmd.exe", ["/d", "/s", "/c", command], { timeoutMs: PROBE_TIMEOUT_MS })
-    : ctx.exec("bash", ["-lc", command], { timeoutMs: PROBE_TIMEOUT_MS })
+    ? ctx.exec("cmd.exe", ["/d", "/s", "/c", command], { timeoutMs })
+    : ctx.exec("bash", ["-lc", command], { timeoutMs })
 }
 
 async function cliVersion(ctx: StepContext, bin: string): Promise<string | null> {
@@ -304,11 +304,11 @@ export const agentsStep: OnboardingStep = {
             const installed = await io.verbs.installClaudeCompanion()
             if (installed !== 0) {
               failed.push("Claude Code CLI")
-              continue
+            } else {
+              const login = io.interactive && await io.prompts.confirm("Sign in to a Claude subscription?", true)
+              if (login && await io.verbs.loginClaudeSubscription() !== 0) failed.push("Claude subscription sign-in")
+              if (!login) io.log.info("For a Claude subscription, run claude.cmd auth login and configure claude-code-oauth, or add an Anthropic API key below.")
             }
-            const login = io.interactive && await io.prompts.confirm("Sign in to a Claude subscription?", true)
-            if (login && await io.verbs.loginClaudeSubscription() !== 0) failed.push("Claude subscription sign-in")
-            if (!login) io.log.info("For a Claude subscription, run claude.cmd auth login and configure claude-code-oauth, or add an Anthropic API key below.")
             if (daemonRunning && await io.verbs.daemon(["restart"]) !== 0) failed.push("daemon restart")
           }
           return failed.length === 0

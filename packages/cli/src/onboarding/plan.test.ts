@@ -317,7 +317,7 @@ describe("first-run", () => {
             title: "Claude Code",
             status: "warn" as const,
             detail: "ACP bridge via npx, but `claude` is not on PATH",
-            fix: "npm i -g @anthropic-ai/claude-code",
+            fix: "npm i -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code",
           },
         ],
       ],
