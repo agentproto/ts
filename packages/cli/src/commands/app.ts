@@ -793,8 +793,9 @@ export async function installFromCatalog(
   const { entries, warnings } = parseCatalogBlocks(texts)
   const entry = entries.find(e => e.appId === appId && (opts.catalogUrl === undefined || e.catalogUrl === opts.catalogUrl))
   if (!entry) {
+    const source = opts.catalogUrl === undefined ? "" : ` in ${opts.catalogUrl}`
     process.stderr.write(
-      `agentproto app install: no catalog entry named '${appId}'.\n` +
+      `agentproto app install: no catalog entry named '${appId}'${source}.\n` +
         `Browse what's available: agentproto app catalog\n`,
     )
     return 1
