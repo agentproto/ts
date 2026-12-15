@@ -118,6 +118,21 @@ const minted = (out: Awaited<ReturnType<typeof handleRailFact>>) =>
 const AT_CURRENT = 236_000 // 20 EUR x 118 credits, 2 decimals
 const AT_QUOTE = 300_000 // 20 EUR x 150 credits
 
+describe("billing decimal peg (E4)", () => {
+  it("a non-terminating reciprocal is rounded half-up, not truncated", () => {
+    const src = String(minimal({ creditsPerUnit: "3" }))
+    const handle = defineBillingManifest(parseBillingManifest(src).frontmatter)
+    const m = handle.derived.assets.get("ACME_CREDITS")!
+    expect(m.peg).toEqual({ vs: "USD", source: "fixed:0.333333333333333333" })
+  })
+
+  it("deriveManifest rejects an invalid creditsPerUnit cleanly (no crash)", () => {
+    const doc = parseBillingManifest(String(minimal())).frontmatter as any
+    doc.anchor.creditsPerUnit = "nope"
+    expect(() => defineBillingManifest(doc)).toThrow(/creditsPerUnit/)
+  })
+})
+
 describe("BILL-RATES-QUOTE (E5)", () => {
   const run = async (q: FrozenQuote | null | undefined, f = fact(), version = "1.0.0") => {
     const w = world(version, { get: () => q })

@@ -120,15 +120,23 @@ export const web = defineConnector({
         // Read outerHTML in bounded chunks and reassemble: a single `evaluate`
         // result is capped by the host, so a large article that only the browser
         // can fetch must not be reported as `empty` just because it was truncated.
+        // Cap total bytes to maxInputBytes to bound memory/work on huge pages.
+        const capBytes = context?.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES
         let html = ""
+        let bytes = 0
         for (let start = 0; ; start += BROWSER_CHUNK_CHARS) {
           const part = await transport.browser.evaluate<string>(page, `document.documentElement.outerHTML.slice(${start},${start + BROWSER_CHUNK_CHARS})`)
           if (!part) break
           html += part
-          if (part.length < BROWSER_CHUNK_CHARS) break
+          bytes += Buffer.byteLength(part, "utf8")
+          if (part.length < BROWSER_CHUNK_CHARS || bytes >= capBytes) break
+        }
+        if (bytes > capBytes) {
+          // Trim to the byte cap on a code-point boundary.
+          html = Buffer.from(html, "utf8").subarray(0, capBytes).toString("utf8")
         }
         // A snapshot is stored as UTF-8, whatever the page declared.
-        const raw: FetchedRaw = { url: page.url ?? url, ext: "html", bytes: new TextEncoder().encode(html), httpStatus: 200, contentType: SNAPSHOT_TYPE }
+        const raw: FetchedRaw = { url: page.url ?? url, ext: "html", bytes: Buffer.from(html, "utf8"), httpStatus: 200, contentType: SNAPSHOT_TYPE }
         assess(raw, context)
         return { raws: [raw] }
       } finally {
