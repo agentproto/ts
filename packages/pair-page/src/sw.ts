@@ -26,6 +26,7 @@
 
 import {
   connect,
+  createIndexedDbCloseJournal,
   createIndexedDbCredentialStore,
   recoverPairing,
   TunnelClientError,
@@ -101,6 +102,8 @@ function getClient(): Promise<TunnelClient> {
     if (!credential) throw new NotPairedError(`no pairing stored for ${id}`)
     const c = connect(credential, {
       store,
+      // Why this worker's channels end, reported to the daemon on the next hello.
+      closeJournal: createIndexedDbCloseJournal(`${id}:worker`),
       // In-scope requests (`/d/<id>/…`) drop the scope prefix; a daemon
       // origin's out-of-scope requests (see ./route) map to the daemon
       // verbatim. Nothing else reaches here.

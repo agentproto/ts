@@ -23,7 +23,7 @@ export interface WebSocketLike {
     event: "message",
     handler: (ev: { data: string | ArrayBuffer | Uint8Array }) => void
   ): void
-  addEventListener(event: "close", handler: () => void): void
+  addEventListener(event: "close", handler: (ev: { code?: number; reason?: string }) => void): void
   addEventListener(event: "error", handler: (ev: { message?: string }) => void): void
 }
 
@@ -33,6 +33,9 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
   const frameHandlers = new Set<(frame: TunnelFrame) => void>()
   const closeHandlers = new Set<(reason?: string) => void>()
   let isOpen = ws.readyState === READY_OPEN
+  /** Why WE closed the socket, when we did: the close event itself only
+   *  carries the code/reason the peer echoed back. */
+  let localReason: string | undefined
 
   // The `ws` library delivers Buffer (a Uint8Array); the browser delivers
   // string or ArrayBuffer. We coerce to string and parse — everything we send
@@ -48,10 +51,21 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
     for (const h of frameHandlers) h(frame)
   }
 
-  const onClose = (): void => {
+  const onClose = (ev?: { code?: number; reason?: string }): void => {
     if (!isOpen) return
     isOpen = false
-    for (const h of closeHandlers) h("transport.closed")
+    // A close we asked for keeps our reason (a keepalive timeout, a decrypt
+    // failure…); a remote or network close reports the WebSocket code and
+    // reason, which is all that tells a hang-up from a dropped connection.
+    let reason = localReason !== undefined ? `local: ${localReason}` : "transport.closed"
+    if (localReason === undefined) {
+      const detail = [
+        typeof ev?.code === "number" ? `code=${ev.code}` : "",
+        ev?.reason ? `reason=${JSON.stringify(ev.reason.slice(0, 120))}` : "",
+      ].filter(Boolean)
+      if (detail.length) reason += ` (${detail.join(" ")})`
+    }
+    for (const h of closeHandlers) h(reason)
     frameHandlers.clear()
     closeHandlers.clear()
   }
@@ -83,6 +97,7 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
     },
     close(reason) {
       if (!isOpen) return
+      localReason ??= reason ?? "closed"
       try {
         ws.close(1000, reason)
       } catch {

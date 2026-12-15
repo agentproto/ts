@@ -25,6 +25,7 @@ import {
   encodePairingMessage,
   identityFingerprint,
   startClientHandshake,
+  type ClientCloseReport,
   type PairingRecovery,
   type PairingSession,
   type PersistedState,
@@ -127,6 +128,9 @@ export interface OpenChannelParams extends ChannelTimeouts {
   /** `navigator.storage.persisted()` for the daemon's diagnostic log. Default:
    *  read it here; left out of the hello when unknown. */
   persisted?: PersistedState | "unknown"
+  /** Why this client's earlier channels ended (its local close journal), sealed
+   *  into the hello for the daemon's log. Diagnostic only. */
+  closeReports?: ClientCloseReport[]
   /** Runs once the broker socket is open, before the hello is built and sent.
    *  Nothing has reached the daemon yet, so a caller can defer work that only
    *  matters if the hello may be processed (recovery's write-ahead). A throw
@@ -194,6 +198,7 @@ export async function openChannel(params: OpenChannelParams): Promise<OpenedChan
       clientName: params.clientName,
       ...(params.recovery ? { recovery: params.recovery } : {}),
       ...(persisted && persisted !== "unknown" ? { persisted } : {}),
+      ...(params.closeReports?.length ? { closeReports: params.closeReports } : {}),
     })
     clientFingerprint = await identityFingerprint(started.hello.ePub)
     sink = await clientHandshakeOverSink(

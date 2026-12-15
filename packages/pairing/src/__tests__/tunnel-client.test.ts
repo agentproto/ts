@@ -13,6 +13,7 @@ import {
   parseOfferUrl,
 } from "@agentproto/secrets/pairing"
 import { connect, type TunnelClient, type StateChange } from "../client.js"
+import { createMemoryCloseJournal } from "../close-journal.js"
 import { createMemoryCredentialStore, type PairCredential } from "../credential.js"
 import { TunnelClientError } from "../errors.js"
 import { inspectOffer, pairFromOffer } from "../pair.js"
@@ -405,6 +406,34 @@ describe("TunnelClient connection lifecycle", () => {
     }
     // Before the fix every gap was ~100 ms; now the third waits for the 400 ms step.
     expect(gaps[2]!).toBeGreaterThanOrEqual(350)
+  }, 30_000)
+
+  it("notes why a channel ended in the close journal, and hands it over on the next connect", async () => {
+    const d = await startDaemon()
+    daemon = d
+    const { WebSocket, sockets } = countingWebSocket()
+    const pending = await pairFromOffer(await d.offer(), { WebSocket, clientName: "phone@test" })
+    const credential = await pending.confirm()
+    await vi.waitFor(() => expect(d.rendezvous.stats.parked).toBeGreaterThanOrEqual(1))
+    const closeJournal = createMemoryCloseJournal()
+    // A long first backoff keeps the client down long enough to read the journal.
+    const client = connect(credential, { WebSocket, ...FAST, reconnectMinMs: 5_000, reconnectMaxMs: 5_000, random: () => 1, closeJournal })
+    clients.push(client)
+    await client.ready()
+    expect((await closeJournal.load()).open).toBeDefined()
+
+    sockets.at(-1)!.close()
+    await vi.waitFor(async () => expect((await closeJournal.load()).entries).toHaveLength(1))
+    const state = await closeJournal.load()
+    expect(state.open).toBeUndefined()
+    expect(state.entries[0]).toMatchObject({ source: "websocket", ctx: expect.stringContaining("worker") })
+    expect(state.entries[0]!.reason).toMatch(/^transport\.closed/)
+    expect(state.entries[0]!.ms).toBeGreaterThanOrEqual(0)
+
+    // The next connection delivers it and clears it.
+    client.reconnect()
+    await vi.waitFor(() => expect(client.state).toBe("open"), { timeout: 10_000 })
+    await vi.waitFor(async () => expect((await closeJournal.load()).entries.filter(e => e.source === "websocket")).toHaveLength(0))
   }, 30_000)
 
   it("revoke → a typed, actionable error, and no retry loop", async () => {

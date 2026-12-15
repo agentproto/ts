@@ -146,6 +146,31 @@ export interface PairingRecovery {
 /** The client's report of `navigator.storage.persisted()`; absent = unknown. */
 export type PersistedState = "yes" | "no"
 
+/**
+ * One line of the client's local close journal: why a channel of an earlier
+ * connection ended, as the client itself saw it. Sealed into the next hello so
+ * the daemon can log the cause even though the client's browser is out of
+ * reach. A diagnostic only; every field is length-capped and sanitized by
+ * `parseHelloPayload` since the daemon logs it.
+ */
+export interface ClientCloseReport {
+  /** ISO-8601 (UTC) when the channel ended. */
+  at: string
+  /** How long the channel had been up, in ms, when known. */
+  ms?: number
+  /** Coarse class: `websocket`, `keepalive`, `decrypt`, `client-close`, `unclean`, … */
+  source: string
+  /** The close reason the client saw (WebSocket code/reason, decrypt error…). */
+  reason: string
+  /** WebSocket close code, when the browser gave one. */
+  code?: number
+  /** Context: window vs service worker, page-lifecycle events seen, reload. */
+  ctx?: string
+}
+
+/** At most this many reports ride in one hello. */
+export const MAX_CLOSE_REPORTS = 5
+
 /** The sealed hello payload, opened only by the daemon. */
 interface HelloPayload {
   /** Echo of the client ephemeral public key — bound inside the seal so a
@@ -162,6 +187,8 @@ interface HelloPayload {
   recovery?: PairingRecovery
   /** Optional: `navigator.storage.persisted()`, a diagnostic only. */
   persisted?: PersistedState
+  /** Optional: why earlier channels of this client ended (diagnostic only). */
+  closeReports?: ClientCloseReport[]
 }
 
 /**
@@ -194,6 +221,8 @@ export interface PairingSession {
   recovery?: PairingRecovery
   /** The persisted-storage state the (daemon-side) hello reported, if any. */
   persisted?: PersistedState
+  /** The earlier-channel close reports the (daemon-side) hello carried, if any. */
+  closeReports?: ClientCloseReport[]
 }
 
 // ─── key helpers ────────────────────────────────────────────────
@@ -263,6 +292,8 @@ export interface ClientHandshakeParams {
   recovery?: PairingRecovery
   /** `navigator.storage.persisted()`, when known. Optional. */
   persisted?: PersistedState
+  /** Why earlier channels ended, from the client's local journal. Optional. */
+  closeReports?: ClientCloseReport[]
 }
 
 /** A started client handshake: send `hello`, then feed the daemon's reply to
@@ -300,6 +331,7 @@ export async function startClientHandshake(
     auth: params.authToken,
     ...(params.recovery ? { recovery: params.recovery } : {}),
     ...(params.persisted ? { persisted: params.persisted } : {}),
+    ...(params.closeReports?.length ? { closeReports: params.closeReports.slice(-MAX_CLOSE_REPORTS) } : {}),
   }
   const ct0 = await seal(JSON.stringify(payload), params.daemonX25519Pub, crypto)
   const hello: PairingHello = { v: PAIR_VERSION, ePub: ePubB64, ct0 }
@@ -463,6 +495,7 @@ export async function respondToHandshake(
       clientName: payload.clientName,
       ...(payload.recovery ? { recovery: payload.recovery } : {}),
       ...(payload.persisted ? { persisted: payload.persisted } : {}),
+      ...(payload.closeReports ? { closeReports: payload.closeReports } : {}),
     },
   }
 }
@@ -533,13 +566,53 @@ function parseHelloPayload(parsed: Record<string, unknown>): HelloPayload {
       ? { route: rec["route"], verifier: rec["verifier"] }
       : undefined
   const persisted = parsed["persisted"] === "yes" || parsed["persisted"] === "no" ? parsed["persisted"] : undefined
+  const closeReports = parseCloseReports(parsed["closeReports"])
   return {
     clientPub: parsed["clientPub"],
     clientName: parsed["clientName"],
     auth: parsed["auth"],
     ...(recovery ? { recovery } : {}),
     ...(persisted ? { persisted } : {}),
+    ...(closeReports.length ? { closeReports } : {}),
   }
+}
+
+/** Strip control characters and cap the length: the daemon writes these to its log. */
+function cleanText(value: unknown, max: number): string | undefined {
+  if (typeof value !== "string") return undefined
+  // eslint-disable-next-line no-control-regex
+  const text = value.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim().slice(0, max)
+  return text.length > 0 ? text : undefined
+}
+
+/**
+ * Lenient parse of the untrusted `closeReports`: anything malformed is dropped
+ * (never an error: a diagnostic must not fail a handshake), and what is kept
+ * is sanitized and bounded.
+ */
+export function parseCloseReports(raw: unknown): ClientCloseReport[] {
+  if (!Array.isArray(raw)) return []
+  const out: ClientCloseReport[] = []
+  for (const item of raw.slice(-MAX_CLOSE_REPORTS)) {
+    if (!isRecord(item)) continue
+    const at = cleanText(item["at"], 32)
+    if (!at || !/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(at)) continue
+    const source = cleanText(item["source"], 24)?.replace(/[^A-Za-z0-9:_-]/g, "")
+    const reason = cleanText(item["reason"], 160)
+    if (!source || !reason) continue
+    const ms = item["ms"]
+    const code = item["code"]
+    const ctx = cleanText(item["ctx"], 120)
+    out.push({
+      at,
+      source,
+      reason,
+      ...(typeof ms === "number" && Number.isFinite(ms) && ms >= 0 && ms <= 86_400_000 ? { ms: Math.round(ms) } : {}),
+      ...(typeof code === "number" && Number.isInteger(code) && code >= 0 && code <= 65_535 ? { code } : {}),
+      ...(ctx ? { ctx } : {}),
+    })
+  }
+  return out
 }
 
 /** Serialize a handshake message to bytes for transport. */

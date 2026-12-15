@@ -16,6 +16,12 @@ export const SPEC_NAME = "pairing/v1" as const
  * window, a worker, or a service worker.
  */
 
+export {
+  createIndexedDbCloseJournal,
+  createMemoryCloseJournal,
+  type CloseJournal,
+  type CloseJournalState,
+} from "./close-journal.js"
 export { connect, type ConnectOptions, type ConnectionState, type StateChange, type TunnelClient } from "./client.js"
 export {
   inspectOffer,
