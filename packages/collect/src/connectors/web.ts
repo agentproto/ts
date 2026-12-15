@@ -117,9 +117,18 @@ export const web = defineConnector({
     if (transport.name === "browser") {
       const page = await transport.browser.open(url)
       try {
-        const html = await transport.browser.evaluate<string>(page, "document.documentElement.outerHTML")
+        // Read outerHTML in bounded chunks and reassemble: a single `evaluate`
+        // result is capped by the host, so a large article that only the browser
+        // can fetch must not be reported as `empty` just because it was truncated.
+        let html = ""
+        for (let start = 0; ; start += BROWSER_CHUNK_CHARS) {
+          const part = await transport.browser.evaluate<string>(page, `document.documentElement.outerHTML.slice(${start},${start + BROWSER_CHUNK_CHARS})`)
+          if (!part) break
+          html += part
+          if (part.length < BROWSER_CHUNK_CHARS) break
+        }
         // A snapshot is stored as UTF-8, whatever the page declared.
-        const raw: FetchedRaw = { url: page.url ?? url, ext: "html", bytes: new TextEncoder().encode(String(html ?? "")), httpStatus: 200, contentType: SNAPSHOT_TYPE }
+        const raw: FetchedRaw = { url: page.url ?? url, ext: "html", bytes: new TextEncoder().encode(html), httpStatus: 200, contentType: SNAPSHOT_TYPE }
         assess(raw, context)
         return { raws: [raw] }
       } finally {
@@ -150,6 +159,8 @@ export const web = defineConnector({
 })
 
 const SNAPSHOT_TYPE = "text/html; charset=utf-8"
+/** Most characters of `outerHTML` to ask the browser for in a single `evaluate`. A single result is capped by the host (observed 50-100k characters), so a large page is reassembled from bounded chunks. */
+const BROWSER_CHUNK_CHARS = 40_000
 
 function limitsOf(options: Record<string, unknown> | undefined): WebTaskContext {
   const out: WebTaskContext = {}

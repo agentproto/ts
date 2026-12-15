@@ -65,6 +65,15 @@ describe("BILL-RATES-HOST-FX (E4)", () => {
     expect(h.ratesDigest).toBe(createHash("sha256").update(`{"EUR":"${rate}"}`).digest("hex"))
     expect(h.ratesDigest).not.toBe(load({ EUR: "1.18" }).ratesDigest)
   })
+  it("E4: a high-precision fx and creditsPerUnit read from the YAML file source text stay exact", () => {
+    const src = REFERENCE_MANIFEST
+      .replace("anchor: { currency: USD, creditsPerUnit: 100 }", 'anchor: { currency: USD, creditsPerUnit: "100.000000000000000001" }')
+      .replace("fx: { EUR: 1.18 }", 'fx: { EUR: "1.18" }')
+    const h = loadBillingManifest(src, { strategies: [] })
+    expect(h.derived.conversions.get("eur-to-credits")!.ratioDecimal).toBe("118.00000000000000000118")
+    expect(h.derived.rates.get("EUR")).toBe("1.18")
+    expect(h.derived.creditsPerUnit).toBe("100.000000000000000001")
+  })
   it("the handle's fx is frozen", () => {
     expect(Object.isFrozen(load({ EUR: "1.18" }).fx)).toBe(true)
   })

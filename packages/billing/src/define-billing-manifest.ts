@@ -86,6 +86,23 @@ export interface DefineBillingManifestOptions {
 
 const hasOwn = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k)
 
+/** Reciprocal of a positive decimal, as canonical text: `1 / (int / 10^scale) = 10^scale / int`. Exact when it terminates (no float is involved). */
+function reciprocalText(cpu: Decimal): string {
+  const num = 10n ** BigInt(cpu.scale)
+  const den = cpu.int
+  let intPart = num / den
+  let rem = num % den
+  if (rem === 0n) return intPart.toString()
+  const digits: string[] = []
+  let r = rem
+  for (let i = 0; i < 12 && r !== 0n; i++) {
+    r *= 10n
+    digits.push(String(r / den))
+    r = r % den
+  }
+  return `${intPart}.${digits.join("")}`
+}
+
 /**
  * E4. Merge `fxRates` into `fx`, once. Pure. Every refusal of the clause is a
  * problem; none is a silent default.
@@ -98,7 +115,7 @@ export function resolveFxRates(
   const problems: string[] = []
   const def = normalizeManifest(input)
   const anchor = def.anchor.currency
-  const fx: Record<string, number> = { ...(def.fx as Record<string, number> | undefined) }
+  const fx: Record<string, string> = { ...(def.fx as Record<string, string> | undefined) }
   const used = new Set<string>()
   for (const o of def.offers ?? []) if (typeof o.price.currency === "string") used.add(o.price.currency)
   for (const c of def.conversions ?? []) if (isFiatRef(c.from)) used.add(normalizeRef(c.from))
@@ -124,9 +141,9 @@ export function resolveFxRates(
     if (d === null) problems.push(`${w}: must be a decimal string (a number or any other type is refused)`)
     else if (d.int <= 0n) problems.push(`${w}: must be above 0`)
     else {
-      // The canonical text is what the engine computes with; the number kept in `fx` is only its nearest float.
+      // The canonical text is what the engine computes with; `fx` keeps the same canonical text.
       exact[key] = canonical(d)
-      fx[key] = Number(exact[key])
+      fx[key] = canonical(d)
     }
   }
   return { def: { ...def, fx } as BillingDefinition, problems, exact }
@@ -139,7 +156,7 @@ export function rateDecimal(def: Pick<BillingDefinition, "anchor" | "fx">, curre
   // A rate the host supplied as text is never read back from its float (E4).
   if (hasOwn(exact, code)) return parseDecimalString(exact[code])
   const v = Object.entries(def.fx ?? {}).find(([k]) => normalizeCurrency(k) === code)?.[1]
-  return typeof v === "number" ? decimalOfNumber(v) : null
+  return typeof v === "string" ? parseDecimalString(v) : typeof v === "number" ? decimalOfNumber(v) : null
 }
 
 const normalizeTier = <T extends { limits: Record<string, number | "unlimited"> }>(t: T): T => ({
@@ -369,7 +386,7 @@ export function deriveManifest(def: BillingDefinition, opts: DefineBillingManife
     const fiatRatio = isFiatRef(c.from) ? entryRatio(def, c.from) : null
     if (isFiatRef(c.from) && fiatRatio === null) throw new Error(`conversions.${c.id}: no rate for '${c.from}'`)
     const ratio = isFiatRef(c.from) ? fiatRatio! : c.rate && c.rate.kind === "fixed" ? c.rate.ratio : 0
-    const cpu = decimalOfNumber(def.anchor.creditsPerUnit)
+    const cpu = parseDecimalString(def.anchor.creditsPerUnit)
     const rate = isFiatRef(c.from) ? rateDecimal(def, c.from, exactRates) : null
     if (isFiatRef(c.from) && (cpu === null || rate === null)) throw new Error(`conversions.${c.id}: no rate for '${c.from}'`)
     const exact = isFiatRef(c.from) ? mul(cpu!, rate!) : decimalOfNumber(ratio)
@@ -405,7 +422,8 @@ export function deriveManifest(def: BillingDefinition, opts: DefineBillingManife
   const credits = def.primaryAsset
   for (const [ref, decl] of raw) {
     const edges = edgesBySource.get(ref) ?? []
-    const withPeg = ref === credits ? { peg: { vs: def.anchor.currency, source: `fixed:${1 / def.anchor.creditsPerUnit}` } } : {}
+    const pegRate = ref === credits ? reciprocalText(parseDecimalString(def.anchor.creditsPerUnit)!) : undefined
+    const withPeg = ref === credits ? { peg: { vs: def.anchor.currency, source: `fixed:${pegRate}` } } : {}
     // defineAsset enforces the AIP-49 structural guards and freezes the result.
     assets.set(
       ref,
@@ -427,7 +445,7 @@ export function deriveManifest(def: BillingDefinition, opts: DefineBillingManife
     const d = rateDecimal(def, k, exactRates)
     if (d) rates.set(normalizeCurrency(k), canonical(d))
   }
-  const cpuDecimal = decimalOfNumber(def.anchor.creditsPerUnit)
+  const cpuDecimal = parseDecimalString(def.anchor.creditsPerUnit)
   if (cpuDecimal === null) throw new Error("anchor.creditsPerUnit is not a finite number")
   const creditsPerUnit = canonical(cpuDecimal)
   return { assets, partitions, conversions, offers, features, rates, creditsPerUnit }
