@@ -461,8 +461,11 @@ export async function runWinInstall(
   const scriptPath = schtasksTaskScriptPath(home)
   // Bake the login session's PATH in at install time (best-effort, `null`
   // when it can't be probed ⇒ no set line, the task inherits the logon PATH).
-  // start/restart refresh it later via refreshWinLauncherPathIfNeeded.
-  const installPath = await computeFreshDaemonPath(undefined, "win32").catch(() => null)
+  // start/restart refresh it later via refreshWinLauncherPathIfNeeded. Skipped
+  // on --dry-run (which only prints the script) so it never probes a shell.
+  const installPath = values["dry-run"]
+    ? null
+    : await computeFreshDaemonPath(undefined, "win32").catch(() => null)
   const script = renderWinDaemonScript(
     [...p.argv, ...buildServeArgv(cfg)],
     p.log,
@@ -659,6 +662,9 @@ export async function runWinStart(
   syncPath: WinPathSyncFn = defaultWinPathSync,
 ): Promise<number> {
   const home = deps.home ?? homedir()
+  // Sync first in BOTH modes: the launcher the logon task/shim runs is what
+  // carries the PATH, so refresh it before the daemon is (re)started.
+  await syncPath(home).catch(() => false)
   if ((await detectWinDaemonMode(home, deps.appData)) === "startup-fallback") {
     return startDetachedWinDaemon(
       { ...deps, home },
@@ -667,7 +673,6 @@ export async function runWinStart(
       deps.health ?? health,
     )
   }
-  await syncPath(home).catch(() => false)
   const out = await schtasksFn(["/Run", "/TN", SCHTASKS_TASK_NAME])
   if (out.code !== 0) {
     // The exit code is the signal — schtasks' message is localized and in the
@@ -693,6 +698,7 @@ export async function runWinRestart(
   syncPath: WinPathSyncFn = defaultWinPathSync,
 ): Promise<number> {
   const home = deps.home ?? homedir()
+  await syncPath(home).catch(() => false)
   if ((await detectWinDaemonMode(home, deps.appData)) === "startup-fallback") {
     const stopCode = await stopDetachedWinDaemon({ ...deps, home, health: deps.health ?? health })
     if (stopCode !== 0) return stopCode
@@ -703,7 +709,6 @@ export async function runWinRestart(
       deps.health ?? health,
     )
   }
-  await syncPath(home).catch(() => false)
   // /End fails harmlessly when the task isn't mid-run; /Run always relaunches.
   await schtasksFn(["/End", "/TN", SCHTASKS_TASK_NAME])
   const out = await schtasksFn(["/Run", "/TN", SCHTASKS_TASK_NAME])

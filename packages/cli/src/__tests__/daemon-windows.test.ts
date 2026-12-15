@@ -13,6 +13,7 @@ import { describe, it, expect, vi, afterEach } from "vitest"
 import {
   SCHTASKS_TASK_NAME,
   extractWinLauncherPath,
+  parseCmdSetPath,
   refreshWinLauncherPathIfNeeded,
   detectWinDaemonMode,
   renderSchtasksTr,
@@ -97,6 +98,18 @@ describe("renderSchtasksTr", () => {
     expect(renderSchtasksTr("C:\\Users\\u\\.agentproto\\agentproto-daemon.cmd")).toBe(
       '"C:\\Users\\u\\.agentproto\\agentproto-daemon.cmd"',
     )
+  })
+})
+
+describe("parseCmdSetPath", () => {
+  it("selects the PATH= line and ignores the PATHEXT= line `set PATH` also prints", () => {
+    const out = "PATH=C:\\Windows\\system32;C:\\Users\\u\\.local\\bin\r\nPATHEXT=.COM;.EXE;.BAT;.CMD\r\n"
+    expect(parseCmdSetPath(out)).toBe("C:\\Windows\\system32;C:\\Users\\u\\.local\\bin")
+  })
+
+  it("returns null when there is no PATH line, and an empty PATH is null", () => {
+    expect(parseCmdSetPath("FOO=bar\r\n")).toBeNull()
+    expect(parseCmdSetPath("PATH=\r\nPATHEXT=.EXE\r\n")).toBeNull()
   })
 })
 
@@ -720,6 +733,51 @@ describe("Windows Startup-folder fallback (schtasks refused)", () => {
       expect(spawned).toHaveLength(1)
       expect(spawned[0]).toContain("serve")
       expect(out.chunks.join("")).toContain("started")
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it("start/restart in fallback mode still run the PATH sync", async () => {
+    const home = tempHome()
+    try {
+      const appData = join(home, "AppData", "Roaming")
+      installStartupMarker(home, appData)
+      const synced: string[] = []
+      const syncPath = async (h: string) => {
+        synced.push(h)
+        return true
+      }
+      let out = captureStdout()
+      await runWinStart(
+        async () => ({ code: 0, stdout: "", stderr: "" }),
+        async () => null,
+        1,
+        async () => null,
+        { home, appData, spawnServe: async () => 1234 },
+        syncPath,
+      )
+      out.restore()
+      expect(synced).toEqual([home])
+
+      out = captureStdout()
+      await runWinRestart(
+        async () => ({ code: 0, stdout: "", stderr: "" }),
+        async () => null,
+        1,
+        async () => null,
+        {
+          home,
+          appData,
+          releaseDelayMs: 0,
+          health: async () => null,
+          killTree: async () => 0,
+          spawnServe: async () => 1235,
+        },
+        syncPath,
+      )
+      out.restore()
+      expect(synced).toEqual([home, home])
     } finally {
       rmSync(home, { recursive: true, force: true })
     }

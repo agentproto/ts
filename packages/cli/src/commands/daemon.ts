@@ -764,6 +764,18 @@ export function pathNeedsRefresh(currentPath: string | null, freshPath: string):
   return currentPath !== null && currentPath !== freshPath
 }
 
+/** Pull the PATH out of `cmd /d /c set PATH` output. `set PREFIX` (no `=`)
+ *  lists EVERY variable starting with PREFIX, so the output also carries
+ *  `PATHEXT=...` (and any other `PATH*` variable) on essentially every
+ *  Windows machine. Select the single `PATH=` line; the rest is ignored.
+ *  Pure — unit-tested with a `PATH=...\r\nPATHEXT=...` fixture. */
+export function parseCmdSetPath(stdout: string): string | null {
+  const line = stdout.split(/\r?\n/).find(l => /^PATH=/i.test(l))
+  if (!line) return null
+  const value = line.slice("PATH=".length).trim()
+  return value || null
+}
+
 /** Injectable probe for the login-shell PATH — mirrors {@link LaunchctlFn}
  *  so tests can stub it without spawning a real shell. `null` means the
  *  probe failed/timed out/returned nothing usable. */
@@ -778,9 +790,9 @@ export type ShellProbeFn = () => Promise<string | null>
  * today's staleness bug in miniature.
  *
  * POSIX: `$SHELL` (falling back to `/bin/zsh` on macOS, `/bin/sh` elsewhere)
- * with `-lc`. Windows has no `-lc`: cmd.exe is asked for
- * `%PATH%` (`cmd /d /c echo %PATH%`), which carries the user + machine PATH of
- * the logon session.
+ * with `-lc`. Windows has no `-lc`: cmd.exe runs `set PATH`, which prints the
+ * user + machine PATH of the logon session as `PATH=<value>` (parsed by
+ * {@link parseCmdSetPath}, never echoed through `%PATH%` expansion).
  *
  * Returns `null` on spawn error, non-zero exit, empty output, or timeout so
  * the caller can fall back to `process.env.PATH` instead of crashing.
@@ -827,8 +839,7 @@ export function probeLoginShellPath(
     child.stdout?.setEncoding("utf8").on("data", c => (stdout += c))
     child.on("error", () => finish(null))
     child.on("exit", code => {
-      const trimmed = stdout.trim()
-      const value = platform === "win32" ? trimmed.replace(/^PATH=/i, "") : trimmed
+      const value = platform === "win32" ? parseCmdSetPath(stdout) : stdout.trim()
       finish(code === 0 && value ? value : null)
     })
   })
