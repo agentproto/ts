@@ -28,6 +28,7 @@ export const TOOL_PROFILE_NAMES = [
   "apps",
   "admin",
   "delegate",
+  "sudo",
   "full",
 ] as const
 
@@ -335,6 +336,7 @@ export const PROFILE_TOOLS: Record<Exclude<ToolProfileName, "full">, readonly st
   apps: [...APPS_PROFILE_TOOLS, APP_UI_TOOL_WILDCARD],
   admin: ADMIN_PROFILE_TOOLS,
   delegate: DELEGATE_PROFILE_TOOLS,
+  sudo: ["sudo_request", "sudo_status"],
 }
 
 /**
@@ -565,6 +567,7 @@ export const CLASSIFIED_TOOL_NAMES: ReadonlySet<string> = new Set([
   ...DEFAULT_ORCHESTRATOR_TOOLS,
   ...APPS_PROFILE_TOOLS,
   ...ADMIN_PROFILE_TOOLS,
+  ...PROFILE_TOOLS.sudo,
   ...FULL_ONLY_TOOLS,
 ])
 
@@ -609,7 +612,8 @@ export const ALWAYS_ON_TOOLS: readonly string[] = ["tool_help"]
 
 /** A name belongs to `full` if it is any daemon tool or a dynamic app UI. */
 function isExposedByFull(name: string): boolean {
-  return name.startsWith(APP_UI_TOOL_PREFIX) || (DAEMON_TOOL_NAMES as readonly string[]).includes(name)
+  return !PROFILE_TOOLS.sudo.includes(name) &&
+    (name.startsWith(APP_UI_TOOL_PREFIX) || (DAEMON_TOOL_NAMES as readonly string[]).includes(name))
 }
 
 /**
@@ -637,7 +641,7 @@ export function profilesExposingTool(name: string): ToolProfileName[] {
   const profiles: ToolProfileName[] = []
   if (name.startsWith(APP_UI_TOOL_PREFIX)) profiles.push("apps")
   const alwaysOn = ALWAYS_ON_TOOLS.includes(name)
-  for (const profile of ["core", "orchestrator", "antigravity", "apps", "admin", "delegate"] as const) {
+  for (const profile of ["core", "orchestrator", "antigravity", "apps", "admin", "delegate", "sudo"] as const) {
     if ((alwaysOn || PROFILE_TOOLS[profile].includes(name)) && !profiles.includes(profile)) {
       profiles.push(profile)
     }

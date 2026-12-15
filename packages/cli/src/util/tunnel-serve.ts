@@ -94,7 +94,7 @@ export function buildDaemonTunnelServerOptions(
   const childLabelPrefix = input.childLabelPrefix ?? "pair"
   const injectHeaders: Record<string, string> = {
     ...(injectAuthToken ? { authorization: `Bearer ${injectAuthToken}` } : {}),
-    ...(pairingScope === "host" ? { [HOST_SCOPE_HEADER]: "1" } : {}),
+    [HOST_SCOPE_HEADER]: pairingScope === "host" ? "1" : "0",
     ...(publicBase ? { [PUBLIC_BASE_HEADER]: signPublicBase(publicBase) } : {}),
   }
 

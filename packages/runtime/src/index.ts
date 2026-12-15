@@ -418,6 +418,8 @@ import {
 } from "./reach/index.js"
 import { agentIdentityOf } from "./agent-identity.js"
 import { registerApprovalTools } from "./approvals/tools.js"
+import { createSudoService } from "./sudo/service.js"
+import { registerSudoTools } from "./sudo/tools.js"
 import { configDelegationResolver, delegateCallerOfSession } from "./approvals/delegate-tool.js"
 import { buildApprovalCardsServer } from "./approvals/card-surface.js"
 import { wireSupervisorNotify } from "./orchestration/supervisor-notify.js"
@@ -2946,6 +2948,7 @@ export async function createGateway(
   // webhook notifier — a brain failure never throws into the exit path.
   // Limits come from `defaults.reactions.brainIngest`, read once at boot.
   const daemonConfig = await loadConfig()
+  const sudoService = createSudoService(daemonConfig.sudo, opts.hostRegistry)
   const approvalWiring = await resolveApprovalSurfaces(daemonConfig.approvals, CONFIG_FILE_PATH(), [telegramApprovalSurfaces])
   const rawCodexWakeThreadIds = daemonConfig.daemon?.codexDesktopWakeThreadIds
   const codexWakeThreadIds = Array.isArray(rawCodexWakeThreadIds) ? rawCodexWakeThreadIds : []
@@ -5221,6 +5224,10 @@ export async function createGateway(
     // Approvals: request/get/wait/consume register on every surface (they
     // never decide); `approval_decide_delegated` only on `?profile=delegate`.
     // `callerSessionId` attributes a spawned session's requests to it.
+    if (activeProfiles?.includes("sudo") && credentialSessionId && credentialSessionId === callerSessionId &&
+        sudoService.admitsAgent(callerContext?.meta?.agentId)) {
+      registerSudoTools(server, sudoService, `session:${credentialSessionId}`)
+    }
     registerApprovalTools(server, {
       engine: approvalsEngine,
       workspace,
@@ -6331,6 +6338,7 @@ export async function createGateway(
       return opts.auth ?? { mode: "none" }
     },
     mcpServerFactory,
+    sudoService,
     mcpModern: {
       enabled: () => resolveModernEra(),
       extensions: {},

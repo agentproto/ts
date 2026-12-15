@@ -3785,6 +3785,8 @@ export async function startHttpServer(
           return
         }
 
+        if (opts.sudoService && await handleSudoHttp(path, req, res, opts.sudoService, opts.token)) return
+
         if (path === "/branches/gc/approve" && req.method === "POST") {
           if (guardBrowserOrigin(req, res)) return
           if (!opts.approveBranchGcVerdict) {
@@ -9173,6 +9175,7 @@ function isJsonContentType(req: IncomingMessage): boolean {
 }
 
 import { readBoundedJson, readJsonBody } from "./http-request-body.js"
+import { handleSudoHttp } from "../sudo/http.js"
 import { handleSandboxes } from "./routes/sandboxes.js"
 import { handlePresets } from "./routes/presets.js"
 import { handleTunnels } from "./routes/tunnels.js"
