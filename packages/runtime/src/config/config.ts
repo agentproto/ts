@@ -1186,8 +1186,6 @@ export interface AgentprotoConfig {
   provenance?: ProvenanceConfig
   /** Approvals policy — the `web_click` origin allowlist. See {@link ApprovalsConfig}. */
   approvals?: ApprovalsConfig
-  /** Opt-in policy for typed machine-wide package requests. */
-  sudo?: import("../sudo/contract.js").SudoPolicy
   /** How the daemon reaches its human. See {@link ReachConfig}. */
   reach?: ReachConfig
   /** Follow-up ledger policy: how an unanswered approval is presented again.

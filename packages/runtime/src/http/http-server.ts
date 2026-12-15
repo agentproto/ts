@@ -9165,16 +9165,8 @@ function parseOperatorKillReason(body: unknown): "operator-completed" | "operato
   return raw === "completed" ? "operator-completed" : "operator-stopped"
 }
 
-/** True when the request's content-type is `application/json` or a `+json`
- *  type (parameters such as `; charset=utf-8` ignored). */
-function isJsonContentType(req: IncomingMessage): boolean {
-  const raw = req.headers["content-type"]
-  if (typeof raw !== "string") return false
-  const type = (raw.split(";")[0] ?? "").trim().toLowerCase()
-  return type === "application/json" || type.endsWith("+json")
-}
-
 import { readBoundedJson, readJsonBody } from "./http-request-body.js"
+import { isJsonContentType } from "./content-type.js"
 import { handleSudoHttp } from "../sudo/http.js"
 import { handleSandboxes } from "./routes/sandboxes.js"
 import { handlePresets } from "./routes/presets.js"

@@ -170,10 +170,10 @@ import {
   type EagerResumeSummary,
 } from "./lifecycle/eager-resume.js"
 import {
-  DEFAULT_REATTACH_TIMEOUT_MS,
   runSandboxReattachPass,
   type SandboxReattachSummary,
 } from "./sandbox/reattach.js"
+import { bootResumeConcurrency, bootSandboxReattachTimeoutMs } from "./lifecycle/boot-env.js"
 import {
   runContinueOnBootPass,
   type ContinueOnBootSummary,
@@ -418,8 +418,7 @@ import {
 } from "./reach/index.js"
 import { agentIdentityOf } from "./agent-identity.js"
 import { registerApprovalTools } from "./approvals/tools.js"
-import { createSudoService } from "./sudo/service.js"
-import { registerSudoTools } from "./sudo/tools.js"
+import { createSudoService, registerSudoTools } from "./sudo/index.js"
 import { configDelegationResolver, delegateCallerOfSession } from "./approvals/delegate-tool.js"
 import { buildApprovalCardsServer } from "./approvals/card-surface.js"
 import { wireSupervisorNotify } from "./orchestration/supervisor-notify.js"
@@ -518,8 +517,7 @@ export type {
 // requests (DEVICES-PLAN item 1) — re-exported so `packages/cli`'s
 // `buildDaemonTunnelServerOptions` (which sets it) and http-server.ts's own
 // `handleDeviceInference` (which checks it) share one literal, not two.
-export { HOST_SCOPE_HEADER } from "./http/http-server.js"
-export { PAIRING_FINGERPRINT_HEADER } from "./http/routes/shared.js"
+export { HOST_SCOPE_HEADER, PAIRING_FINGERPRINT_HEADER } from "./http/routes/shared.js"
 // Public-base resolver + the daemon-signed header carrying it on the pairing
 // path / link-guard (packages/cli sets it, http-server.ts reads it).
 export {
@@ -1808,26 +1806,6 @@ export type {
 export { policyWatchesSession } from "./orchestration/supervisor.js"
 
 type AnySpec = DoctypeSpec<any, any>
-
-/** Concurrency cap for the boot-time passes (eager resume, continue-on-boot)
- *  so a box-wide restart doesn't spawn every adapter at once (§5
- *  "Resume-storm control"). Default 4; override via
- *  AGENTPROTO_RESUME_CONCURRENCY, mirroring AGENTPROTO_POLICY_CONCURRENCY. */
-function bootResumeConcurrency(): number {
-  const raw = process.env.AGENTPROTO_RESUME_CONCURRENCY
-  const parsed = raw ? Number.parseInt(raw, 10) : NaN
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 4
-}
-
-/** Per-row deadline for the boot sandbox reattach pass (connect + daemon
- *  connect + probe) — see `runSandboxReattachPass`'s `timeoutMs`. Default
- *  {@link DEFAULT_REATTACH_TIMEOUT_MS}; override via
- *  AGENTPROTO_REATTACH_TIMEOUT_MS, mirroring AGENTPROTO_RESUME_CONCURRENCY. */
-function bootSandboxReattachTimeoutMs(): number {
-  const raw = process.env.AGENTPROTO_REATTACH_TIMEOUT_MS
-  const parsed = raw ? Number.parseInt(raw, 10) : NaN
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_REATTACH_TIMEOUT_MS
-}
 
 /** Build the dead-session restart hook the routing paths share (PR C).
  *  An ended-but-resumable agent-cli row is revived IN PLACE (same id) via

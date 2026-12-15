@@ -16,7 +16,6 @@
 import { CODEX_DESKTOP_THREAD_ID } from "../codex-desktop-wake.js"
 import { trustedSendersSchema } from "../desktop-trusted-senders.js"
 import { z } from "zod"
-import { sudoPolicySchema } from "../sudo/contract.js"
 import { DEFAULT_APPROVAL_TTL_MS } from "../approvals/types.js"
 import type { Grant } from "@agentproto/policy"
 import { CatalogProviderSchema } from "@agentproto/model-catalog"
@@ -834,7 +833,6 @@ export const agentprotoConfigSchema = z
     provenance: provenanceConfigSchema.optional(),
     followups: followupsConfigSchema.optional(),
     approvals: approvalsConfigSchema.optional(),
-    sudo: sudoPolicySchema.optional(),
     reach: reachConfigSchema.optional(),
     agentsMd: agentsMdConfigSchema.optional(),
     memory: memoryConfigSchema.optional(),
@@ -900,7 +898,6 @@ type ConfigTopLevelKey =
   | "provenance"
   | "followups"
   | "approvals"
-  | "sudo"
   | "agentsMd"
   | "memory"
   | "sentinel"
@@ -2578,7 +2575,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     writable: true,
     section: "defaults",
     label: "MCP surface profile",
-    help: "Default /mcp tool surface: core, orchestrator, antigravity, apps, admin, delegate, sudo, full, or a comma-composed list. Absent ⇒ full. A ?profile= query wins.",
+    help: "Default /mcp tool surface: core, orchestrator, antigravity, apps, admin, delegate, full, or a comma-composed list. Absent ⇒ full. A ?profile= query wins.",
     default: "full",
   },
   {
@@ -3249,10 +3246,6 @@ export interface ConfigKeyNotExposedEntry {
 }
 
 export const CONFIG_KEYS_NOT_EXPOSED: readonly ConfigKeyNotExposedEntry[] = [
-  {
-    path: "sudo",
-    reason: "Privileged request policy. Configure this block in the daemon's operator-controlled config file.",
-  },
   {
     path: "version",
     reason:
