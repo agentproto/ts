@@ -256,7 +256,7 @@ async function main() {
   console.log(`✓ Wrote ${ledgerPath}`)
 
   if (skipped.length > 0) {
-    console.log(`\nSkipped ${skipped.length} model(s); previous prices kept:`)
+    console.log(`\nSkipped ${skipped.length} model price refresh(es):`)
     for (const { id, reason } of skipped) console.log(`  - ${id}: ${reason}`)
   }
 }

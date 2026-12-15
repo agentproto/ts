@@ -84,7 +84,9 @@ jobs:
           # CatalogSource.headers.
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           MINIMAX_API_KEY: ${{ secrets.MINIMAX_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.DEV_ANTHROPIC_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
           MOONSHOT_API_KEY: ${{ secrets.MOONSHOT_API_KEY }}
           REPLICATE_API_TOKEN: ${{ secrets.REPLICATE_API_TOKEN }}
@@ -123,8 +125,7 @@ jobs:
       # run-all.mjs owns the exit-code contract: exit 2 from a script whose
       # optional API key is absent is a SKIP, not a failure (same tolerance the
       # generators have for a missing secret), while a genuine vendor-API break
-      # still fails the job. MISTRAL_API_KEY is listed here and not above
-      # because sync-mistral.mjs is the only consumer of it.
+      # exits nonzero and is reported on the step.
       #
       # `continue-on-error` because this job's product is a REVIEWABLE DIFF,
       # and one vendor must not be able to withhold the other six. Observed
@@ -175,7 +176,10 @@ jobs:
             log="$RUNNER_TEMP/$(echo "$title" | tr -c 'a-z0-9' '-').log"
             # GitHub's default shell is `bash -e`: a bare failing command would
             # abort the step before the outcome is recorded, so branch on it.
-            if pnpm --filter @agentproto/model-catalog exec vitest run "$@" > "$log" 2>&1; then
+            # NO_COLOR/FORCE_COLOR: vitest colours its output on a GitHub runner
+            # even when redirected, and the escape codes in front of " FAIL "
+            # made the extraction below match nothing (empty block in the PR).
+            if NO_COLOR=1 FORCE_COLOR=0 pnpm --filter @agentproto/model-catalog exec vitest run "$@" > "$log" 2>&1; then
               code=0
             else
               code=$?
@@ -185,7 +189,11 @@ jobs:
                 echo "### $title: FAILED (exit $code)"
                 echo
                 echo '```'
-                { grep -E '^( FAIL |AssertionError|Error:| ❯ | +→ )' "$log" || true; } | head -40 || true
+                # Strip any ANSI colour anyway, and never publish an empty block:
+                # when no known failure line matches, fall back to the log tail.
+                sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' "$log" > "$log.plain"
+                { grep -E '^( FAIL |AssertionError|Error:| ❯ | +→ )' "$log.plain" || true; } | head -40 > "$log.excerpt" || true
+                if [ -s "$log.excerpt" ]; then cat "$log.excerpt"; else tail -n 40 "$log.plain"; fi
                 echo '```'
                 echo
               } >> "$report"
@@ -217,6 +225,20 @@ jobs:
         run: |
           pnpm --filter "@agentproto/runtime..." build
           pnpm --filter @agentproto/runtime catalog:first-party
+
+      # Every generated file carries a "synced <ISO timestamp>" header comment
+      # that changes on each run, so a run with no upstream change still left
+      # ~7 modified *.generated.ts files (anthropic/google/xai/minimax/moonshot
+      # showed one comment line each) and opened a PR for nothing. Restore any
+      # generated file whose ONLY difference is that timestamp.
+      - name: Drop timestamp-only churn
+        run: |
+          git diff --name-only -- '*.generated.ts' | while read -r f; do
+            if git diff -I'synced [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z' --quiet -- "$f"; then
+              echo "timestamp-only change, restoring: $f"
+              git checkout -- "$f"
+            fi
+          done
 
       - name: Detect drift
         id: drift

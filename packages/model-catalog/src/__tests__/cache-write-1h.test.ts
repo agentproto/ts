@@ -19,11 +19,13 @@ const read = { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: M }
 const write5m = { inputTokens: 0, outputTokens: 0, cacheCreationInputTokens: M }
 const write1h = { inputTokens: 0, outputTokens: 0, cacheCreation1hInputTokens: M }
 
-// Three routes of the same model (Claude Sonnet 4.5): two Requesty providers
-// at list price and one regional Requesty route priced 10% higher.
+// Three routes of the same model (Claude Sonnet 4.5): one Requesty route at
+// list price and two regional Requesty routes priced 10% higher. Only
+// bedrock routes are pinned: the synced roster no longer lists the vertex
+// ones, and a test must not depend on a route the vendor can retire.
 const ROUTES: Array<[string, LLMPricing, { read: number; w5m: number; w1h: number }]> = [
   ["requesty bedrock/claude-sonnet-4-5", REQUESTY_ROUTES["bedrock/claude-sonnet-4-5"]!, { read: 0.3, w5m: 3.75, w1h: 6 }],
-  ["requesty vertex/claude-sonnet-4-5", REQUESTY_ROUTES["vertex/claude-sonnet-4-5"]!, { read: 0.3, w5m: 3.75, w1h: 6 }],
+  ["requesty bedrock/claude-sonnet-4-5@eu-west-1", REQUESTY_ROUTES["bedrock/claude-sonnet-4-5@eu-west-1"]!, { read: 0.33, w5m: 4.125, w1h: 6.6 }],
   ["requesty bedrock/claude-sonnet-4-5@eu-central-1", REQUESTY_ROUTES["bedrock/claude-sonnet-4-5@eu-central-1"]!, { read: 0.33, w5m: 4.125, w1h: 6.6 }],
 ]
 
