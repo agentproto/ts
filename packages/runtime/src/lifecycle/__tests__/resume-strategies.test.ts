@@ -226,9 +226,9 @@ describe("decideRestartStrategy", () => {
       resumeMetadata: { openCodeResumeId: "ses_own123" },
       pty: true,
     }
-    expect(decideRestartStrategy(previous)).toEqual({ kind: "pty-native", argv: ["npx", "-y", "opencode-ai", "-s", "ses_own123"] })
+    expect(decideRestartStrategy(previous)).toEqual({ kind: "pty-native", argv: ["npx", "-y", "@opencode/cli", "-s", "ses_own123"] })
     expect(decideRestartStrategy({ ...previous, nativeTerminalResume: false })).toEqual({ kind: "pty-plain" })
-    expect(describeResumePath(previous)).toBe("resumed via npx -y opencode-ai -s")
+    expect(describeResumePath(previous)).toBe("resumed via npx -y @opencode/cli -s")
   })
   it("picks pty-native for a PTY-origin session with a captured resume id + spawnArgs + nativeTerminalResume", () => {
     const strategy = decideRestartStrategy({

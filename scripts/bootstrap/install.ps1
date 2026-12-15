@@ -156,7 +156,7 @@ catch {
   Write-Host "    (could not list adapters - see: agentproto adapters list)"
 }
 Write-Host "    Example: agentproto install opencode   # installs the agentproto adapter for opencode"
-Write-Host "    The opencode CLI itself is separate: npm i -g opencode-ai"
+Write-Host "    The opencode CLI itself is separate: npm i -g @opencode/cli"
 Write-Host "    Install adapters from THIS SAME PowerShell window the daemon is about to inherit (the daemon PATH is captured at launch)."
 
 # --- 6. Daemon ----------------------------------------------------------------

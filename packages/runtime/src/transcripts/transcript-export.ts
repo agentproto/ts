@@ -1547,12 +1547,10 @@ export async function discoverCodexSessions(
 // ── opencode exporter (opencode.db SQLite) ────────────────────────────
 //
 // Native store: ${XDG_DATA_HOME:-~/.local/share}/opencode/opencode.db — a
-// drizzle-managed sqlite with `session` (keyed by the `ses_…` id opencode
-// returns over ACP, which agentproto records verbatim as adapterSessionId
-// — verified empirically), `message` (JSON `data` per row), and `part`
-// (JSON `data`, one row per text/reasoning/tool block). The `session`
-// table's `directory` column is the conversation's cwd, enabling
-// cwd-scoped discovery.
+// SQLite store keyed by the ACP session id. OpenCode 2 writes to
+// session_v2/session_message/session_part. Its migration retains the old
+// tables, so look up the version of each session rather than treating those
+// legacy rows as the current history.
 
 interface OpenCodeSessionRow {
   id: string
@@ -1572,11 +1570,19 @@ interface OpenCodeMessageRow {
   id: string
   data: string
   time_created: number
+  type?: "user" | "assistant"
 }
 interface OpenCodePartRow {
   message_id: string
   data: string
-  time_created: number
+  type?: string
+}
+
+function openCodeSessionTables(db: HermesDb): Array<"session_v2" | "session"> {
+  const rows = db.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('session_v2', 'session') ORDER BY name DESC",
+  ).all() as Array<{ name: "session_v2" | "session" }>
+  return rows.map(({ name }) => name)
 }
 
 /** The session's isolated opencode data dir (`credentialDataHome`) when it
@@ -1610,29 +1616,31 @@ export async function exportOpenCodeSession(
   const dbPath = openCodeDbPath(configDir)
   const db = await openReadonlySqlite(dbPath, "opencode")
   try {
-    const session = withRetryOnBusy(
-      () => db.prepare("SELECT * FROM session WHERE id = ?").get(conversationId) as unknown as
-        | OpenCodeSessionRow
-        | undefined,
-    )
+    let session: OpenCodeSessionRow | undefined
+    let v2 = false
+    for (const table of openCodeSessionTables(db)) {
+      session = withRetryOnBusy(
+        () => db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(conversationId) as unknown as OpenCodeSessionRow | undefined,
+      )
+      if (session) {
+        v2 = table === "session_v2"
+        break
+      }
+    }
     if (!session) {
       throw new Error(
         `opencode: session "${conversationId}" not found in ${dbPath}. ` +
           `Sessions are keyed by the ACP session id (ses_…) recorded as adapterSessionId.`,
       )
     }
-    const msgRows = withRetryOnBusy(
-      () =>
-        db
-          .prepare("SELECT id, data, time_created FROM message WHERE session_id = ? ORDER BY time_created ASC, id ASC")
-          .all(conversationId) as unknown as OpenCodeMessageRow[],
-    )
-    const partRows = withRetryOnBusy(
-      () =>
-        db
-          .prepare("SELECT message_id, data, time_created FROM part WHERE session_id = ? ORDER BY time_created ASC, id ASC")
-          .all(conversationId) as unknown as OpenCodePartRow[],
-    )
+    const messageSql = v2
+      ? "SELECT id, data, time_created, type FROM session_message WHERE session_id = ? AND type IN ('user', 'assistant') ORDER BY seq"
+      : "SELECT id, data, time_created FROM message WHERE session_id = ? ORDER BY time_created, id"
+    const partSql = v2
+      ? "SELECT message_id, data, type FROM session_part WHERE session_id = ? ORDER BY message_id, ordinal"
+      : "SELECT message_id, data FROM part WHERE session_id = ? ORDER BY time_created, id"
+    const msgRows = withRetryOnBusy(() => db.prepare(messageSql).all(conversationId) as unknown as OpenCodeMessageRow[])
+    const partRows = withRetryOnBusy(() => db.prepare(partSql).all(conversationId) as unknown as OpenCodePartRow[])
 
     const partsByMsg = new Map<string, OpenCodePartRow[]>()
     for (const r of partRows) {
@@ -1644,14 +1652,14 @@ export async function exportOpenCodeSession(
     const messages: ExportedMessage[] = []
     let toolCallCount = 0
     for (const m of msgRows) {
-      let mdata: { role?: string }
+      let mdata: { role?: string; text?: string }
       try {
-        mdata = JSON.parse(m.data) as { role?: string }
+        mdata = JSON.parse(m.data) as typeof mdata
       } catch {
         continue
       }
-      const role: ExportedMessage["role"] = mdata.role === "assistant" ? "assistant" : "user"
-      let text = ""
+      const role: ExportedMessage["role"] = (m.type ?? mdata.role) === "assistant" ? "assistant" : "user"
+      let text = v2 && role === "user" ? mdata.text ?? "" : ""
       let reasoning = ""
       const toolCalls: { name: string; args: string }[] = []
       const toolResults: { name?: string; text: string }[] = []
@@ -1660,14 +1668,19 @@ export async function exportOpenCodeSession(
           type?: string
           text?: string
           tool?: string
-          state?: { input?: unknown; output?: unknown }
+          name?: string
+          state?: {
+            input?: unknown
+            output?: unknown
+            content?: Array<{ type: string; text?: string }>
+          }
         }
         try {
           part = JSON.parse(pr.data) as typeof part
         } catch {
           continue
         }
-        switch (part.type) {
+        switch (pr.type ?? part.type) {
           case "text":
             if (part.text) text += part.text
             break
@@ -1675,10 +1688,12 @@ export async function exportOpenCodeSession(
             if (part.text) reasoning += part.text
             break
           case "tool": {
-            const name = part.tool ?? "tool"
+            const name = part.name ?? part.tool ?? "tool"
             toolCalls.push({ name, args: JSON.stringify(part.state?.input ?? {}) })
             toolCallCount += 1
-            const output = part.state?.output
+            const output = v2
+              ? part.state?.content?.filter(({ type }) => type === "text").map(({ text }) => text).join("\n")
+              : part.state?.output
             if (output !== undefined && output !== null && output !== "") {
               toolResults.push({ name, text: typeof output === "string" ? output : JSON.stringify(output) })
             }
@@ -1741,19 +1756,24 @@ export async function discoverOpenCodeSessions(
     throw err
   }
   try {
-    if (expectedId) {
-      const row = withRetryOnBusy(
-        () => db.prepare("SELECT * FROM session WHERE id = ?").get(expectedId) as unknown as
-          | OpenCodeSessionRow
-          | undefined,
+    const rows = new Map<string, OpenCodeSessionRow>()
+    for (const table of openCodeSessionTables(db)) {
+      if (expectedId) {
+        const row = withRetryOnBusy(
+          () => db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(expectedId) as unknown as OpenCodeSessionRow | undefined,
+        )
+        if (row) return [openCodeRowToCandidate(row)]
+        continue
+      }
+      const matches = withRetryOnBusy(
+        () => db.prepare(`SELECT * FROM ${table} WHERE directory = ?`).all(cwd) as unknown as OpenCodeSessionRow[],
       )
-      return row ? [openCodeRowToCandidate(row)] : []
+      for (const row of matches) {
+        if (!rows.has(row.id)) rows.set(row.id, row)
+      }
     }
-    const rows = withRetryOnBusy(
-      () => db.prepare("SELECT * FROM session WHERE directory = ?").all(cwd) as unknown as OpenCodeSessionRow[],
-    )
     const sinceMs = since ? Date.parse(since) : NaN
-    return rows
+    return [...rows.values()]
       .filter(r => {
         if (!Number.isFinite(sinceMs)) return true
         // Key off the conversation's START (time_created), never

@@ -1,8 +1,8 @@
 /**
- * @agentproto/adapter-opencode — AIP-45 adapter for sst/opencode.
+ * @agentproto/adapter-opencode — AIP-45 adapter for anomalyco/opencode.
  *
  * OpenCode ships first-party ACP support (`opencode acp`) so no
- * third-party wrapper is needed. We spawn it via `npx -y opencode-ai
+ * third-party wrapper is needed. We spawn it via `npx -y @opencode/cli
  * acp` and drive it over stdio JSON-RPC the same way the claude-code
  * adapter drives @agentclientprotocol/claude-agent-acp.
  *
@@ -111,21 +111,18 @@ export const opencode: AgentCliHandle = defineHarness({
   name: "opencode",
   id: "opencode",
   description:
-    "sst/opencode — open-source coding agent with first-party ACP mode. Spawned via a version-pinned `npx -y opencode-ai@1.19.6 acp` and driven over stdio JSON-RPC. Multi-provider (Anthropic / OpenAI / OpenRouter / Groq / OpenCode hosted).",
+    "anomalyco/opencode — open-source coding agent with first-party ACP mode. Spawned via a version-pinned `npx -y @opencode/cli@2.5.1 acp` and driven over stdio JSON-RPC. Multi-provider (Anthropic / OpenAI / OpenRouter / Groq / OpenCode hosted).",
   version: "0.1.0",
   bin: "npx",
-  // `--print-logs --log-level ERROR` makes the ACP server echo its structured
-  // logs to stderr. Without it a provider 429/usage-cap is swallowed into an
-  // internal retry loop and `session/prompt` never resolves, leaving the
-  // daemon with a silent 0-token busy session. The driver's stderr hook
-  // (`parseStderrStreamError`) reads those lines back into a turn error.
+  // OpenCode 2 takes these as global flags. ACP reserves stdout for JSON-RPC
+  // and sends diagnostics to stderr.
   // The npx target is version-pinned (like codex/claude-code): unpinned, npx
   // resolves the registry latest at session start, so what runs would drift
   // silently and the weekly pin check could neither move nor smoke-prove it.
-  bin_args: ["-y", "opencode-ai@1.19.6", "acp", "--print-logs", "--log-level", "ERROR"],
+  bin_args: ["-y", "@opencode/cli@2.5.1", "--print-logs", "--log-level", "error", "acp"],
   install: [
-    { method: "npm", package: "opencode-ai@1.19.6", global: true },
-    { method: "curl", url: "https://opencode.ai/install" },
+    { method: "npm", package: "@opencode/cli@2.5.1", global: true },
+    { method: "curl", url: "https://opencode.ai/v2/install" },
   ],
   version_check: {
     // PRESENCE probe — local binary check, not a registry query. Covers BOTH
@@ -133,20 +130,20 @@ export const opencode: AgentCliHandle = defineHarness({
     // `opencode` executable on PATH, and it runs `--version` fully offline.
     cmd: "opencode --version",
     parse: "(\\d+\\.\\d+\\.\\d+)",
-    range: "=1.19.6",
+    range: "=2.5.1",
     timeout_ms: 15_000,
   },
-  // `bin_args` pins `opencode-ai@<x.y.z>`, so `harness outdated` reports the
+  // `bin_args` pins `@opencode/cli@<x.y.z>`, so `harness outdated` reports the
   // npx pin (bump it in this file). The npm -g install below is what
   // `version_check` probes and this upgrade block moves; the curl installer
-  // puts the same `opencode` binary on PATH, and `npm i -g opencode-ai@latest`
+  // puts the same `opencode` binary on PATH, and `npm i -g @opencode/cli@latest`
   // is the documented way to move it forward. Rollback reinstalls the exact
   // version that was in place, so a failed post-upgrade ACP smoke probe can
   // restore it.
   upgrade: {
-    latest: { npm: "opencode-ai" },
-    cmd: ["npm", "i", "-g", "opencode-ai@latest"],
-    rollback: ["npm", "i", "-g", "opencode-ai@{version}"],
+    latest: { npm: "@opencode/cli" },
+    cmd: ["npm", "i", "-g", "@opencode/cli@latest"],
+    rollback: ["npm", "i", "-g", "@opencode/cli@{version}"],
   },
   auth: {
     ref: "./SECRETS.md",
@@ -555,7 +552,10 @@ export async function readOpenCodeUsage(
     try {
       // `SELECT *` so an older opencode.db without the cache/reasoning
       // columns still reads (the missing ones just stay absent).
-      const row = db.prepare("SELECT * FROM session WHERE id = ?").get(sessionId) as
+      const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_v2'").get()
+        ? "session_v2"
+        : "session"
+      const row = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(sessionId) as
         | {
             model?: string | null
             cost?: number | null
