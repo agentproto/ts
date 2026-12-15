@@ -158,7 +158,7 @@ async function runHarnessLogin(command: string): Promise<number> {
 /** Reuse a valid login, or open Claude's sign-in and verify the stored credential. */
 export async function loginClaudeSubscription(): Promise<number> {
   async function hasLogin(): Promise<boolean> {
-    const login = await claudeCodeReauth.inspect()
+    const login = await claudeCodeReauth.inspect({ source: CLAUDE_CODE_OAUTH_SOURCE })
     return login.loggedIn && (login.expiresAtMs === undefined || login.expiresAtMs > Date.now())
   }
   if (!await hasLogin()) {
