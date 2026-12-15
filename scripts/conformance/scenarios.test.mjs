@@ -297,6 +297,12 @@ test("first-party lanes choose the configured credential and vendor cloud only r
   assert.match(cloud.skip, /interactive claude.ai login/)
 })
 
+test("live Claude Code Cloud uses the fixture checkout and the runner login", async () => {
+  const cloudCheckout = "/fixtures/cloud-conformance"
+  const lane = await buildLane("claude-code-cloud", { CLAUDE_CODE_OAUTH_TOKEN: "sdk-only" }, { cloudCheckout })
+  assert.deepEqual(lane, { adapter: "claude-code-cloud", cloudCheckout })
+})
+
 test("box handshake uses the installed adapter entry point and preserves external commands", () => {
   const sdk = { bin: "node", bin_args: ["/checkout/adapters/claude-sdk/dist/cli.mjs", "acp"] }
   assert.deepEqual(handshakeArgv(boxHandshakeHandle(sdk, "claude-sdk", "/checkout")), [
