@@ -294,7 +294,14 @@ jobs:
   gate:
     name: gate
     needs: [plan, conformance]
-    if: always()
+    # `!cancelled()`, not `always()`: when the concurrency group cancels this
+    # run (a newer event on the same PR, e.g. the two `labeled` events a bot PR
+    # gets right after `opened`), `always()` still ran this job, `plan` was
+    # `cancelled`, and the verdict below exited 1 -> a red `gate` on the head
+    # commit for a run nobody asked to judge. A cancelled run now reports no
+    # verdict; the newer run's `gate` carries it. A real plan/conformance
+    # failure still reaches the verdict (`!cancelled()` runs after failures).
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: Verdict
