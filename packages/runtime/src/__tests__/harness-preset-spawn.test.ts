@@ -134,6 +134,30 @@ describe("spawnAgentSession — harness default preset fallback", () => {
     expect((result.warnings ?? []).join(" ")).toContain('"openrouter-cheap"')
   })
 
+  it("derived-from-model adapter (opencode) with no model runs the declared default, not the CLI's own (#3063)", async () => {
+    // A model-less opencode spawn used to drop its declared default because
+    // routeSelection === "derived-from-model". The CLI then ran its own
+    // silent vendor default while the descriptor/usage claimed the declared
+    // one — a mis-bill whose cap could never fire and a turn that looped
+    // through compaction. The declared `vendor/model` ref must reach the wire.
+    const startSession = vi.fn(async () => fakeAgentSession())
+    const resolveAgentAdapter: AgentAdapterResolver = async () => ({
+      startSession: startSession as any,
+      commandPreview: "opencode",
+      authDescriptor: { provider: "anthropic" },
+      routeSelection: "derived-from-model",
+      defaultModel: "anthropic/claude-sonnet-5-5",
+    } as any)
+    const deps: SpawnAgentSessionDeps = {
+      registry: createSessionsRegistry({ persist: false }),
+      resolveAgentAdapter,
+    }
+    const result = await spawnAgentSession(deps, { adapter: "opencode", cwd: "/tmp" })
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(`expected spawn, got ${result.code}`)
+    expect(startSession).toHaveBeenCalledWith(expect.objectContaining({ model: "anthropic/claude-sonnet-5-5" }))
+  })
+
   it("claude-code-cloud default with no profile and no model: no access, no model", async () => {
     presetState.value = {
       id: "ccc-login",

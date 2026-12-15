@@ -896,19 +896,27 @@ export async function composeSpawnPrompt(ctx: SpawnContext): Promise<SpawnAgentS
   try {
     launchConfig = buildRouteAwareLaunchConfig({
       adapter: ctx.input.adapter,
-      // A model-less spawn of a fixed-provider adapter (claude-code, codex…)
-      // runs the manifest's DECLARED default, not whatever the vendor CLI
-      // would pick for the account (which can be a pricier model than the one
-      // the manifest, the policy gate and the descriptor all assume). Adapters
-      // whose default is routed (`vendor/model@route`) or derived from the
-      // model id keep their own resolution: that default needs a route the
-      // spawn has not chosen.
+      // A model-less spawn runs the manifest's DECLARED default, not whatever
+      // the vendor CLI would pick for the account (which can be a pricier
+      // model than the one the manifest, the policy gate and the descriptor
+      // all assume). #3063: this MUST include derived-from-model adapters
+      // (opencode, mastracode, jcode…). Dropping the default there used to let
+      // opencode run its own silent vendor default while the descriptor and
+      // every usage_snapshot claimed the declared one — a mis-bill whose cost
+      // cap could never fire (reported cost stayed 0) and whose turn looped
+      // through compaction without ever ending. For those adapters the
+      // declared default is a catalog `vendor/model` ref; normalizeModelForWire
+      // keeps the vendor prefix (and only strips a `@route` suffix), which is
+      // the wire shape they expect. A default carrying an explicit `@route`
+      // suffix still needs a route the spawn has not chosen, so leave that one
+      // to the adapter's own resolution.
       model:
         ctx.input.model ??
         (resolved?.defaultModel &&
-        resolved.routeSelection !== "derived-from-model" &&
         resolved.authDescriptor?.provider &&
-        !/[/@]/.test(resolved.defaultModel)
+        !/@/.test(resolved.defaultModel) &&
+        (resolved.routeSelection === "derived-from-model" ||
+          !/[/]/.test(resolved.defaultModel))
           ? resolved.defaultModel
           : undefined),
       // The caller's explicit route, else the access-profile fallback's
