@@ -640,6 +640,10 @@ export const compactSessionItem = (s: SessionDescriptor): SessionListCompactItem
   ...(s.interrupted ? { interrupted: true as const } : {}),
   ...(s.rssBytes !== undefined ? { rssBytes: s.rssBytes } : {}),
   ...(s.stats !== undefined ? { stats: s.stats } : {}),
+  ...(s.remote !== undefined ? { remote: s.remote } : {}),
+  ...(s.sandboxId ? { sandboxId: s.sandboxId } : {}),
+  ...(s.sandboxProvider ? { sandboxProvider: s.sandboxProvider } : {}),
+  ...(s.adapterSessionId ? { adapterSessionId: s.adapterSessionId } : {}),
   // Device-sandbox identity mapping (BOOTSTRAP P7a) — a device-mirrored row
   // surfaces which HOST session id the real conversation lives under, so a
   // UI can show "host: <id>" straight off the list.

@@ -38,4 +38,28 @@ describe("compactSessionItem launchedBy", () => {
       compactSessionItem({ ...base, parentSessionId: "", callerSessionId: "", operatorLabel: "", origin: "" }),
     ).not.toHaveProperty("launchedBy")
   })
+
+  it("includes sandbox fields when present", () => {
+    const row = compactSessionItem({
+      ...base,
+      remote: true,
+      sandboxId: "sbx_123",
+      sandboxProvider: "boxlite",
+      adapterSessionId: "adapter_sess_1",
+    })
+    expect(row).toMatchObject({
+      remote: true,
+      sandboxId: "sbx_123",
+      sandboxProvider: "boxlite",
+      adapterSessionId: "adapter_sess_1",
+    })
+  })
+
+  it("omits sandbox fields when absent", () => {
+    const row = compactSessionItem(base)
+    expect(row).not.toHaveProperty("remote")
+    expect(row).not.toHaveProperty("sandboxId")
+    expect(row).not.toHaveProperty("sandboxProvider")
+    expect(row).not.toHaveProperty("adapterSessionId")
+  })
 })

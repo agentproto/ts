@@ -2350,6 +2350,10 @@ export function registerAgentTools(
     contextSize: s.contextSize,
     contextSizeSource: s.contextSizeSource,
     contextUsed: s.contextUsed,
+    ...(s.remote !== undefined ? { remote: s.remote } : {}),
+    ...(s.sandboxId ? { sandboxId: s.sandboxId } : {}),
+    ...(s.sandboxProvider ? { sandboxProvider: s.sandboxProvider } : {}),
+    ...(s.adapterSessionId ? { adapterSessionId: s.adapterSessionId } : {}),
     ...(s.lastTurnErroredAt !== undefined ? { lastTurnErroredAt: s.lastTurnErroredAt } : {}),
     ...(s.lastTurnErrorMessage !== undefined ? { lastTurnErrorMessage: s.lastTurnErrorMessage } : {}),
     ...(s.lastTurnReason !== undefined ? { lastTurnReason: s.lastTurnReason } : {}),
@@ -2372,6 +2376,10 @@ export function registerAgentTools(
       .enum(["starting", "running", "exited", "killed", "error"])
       .optional()
       .describe("Filter by exact status (overrides onlyAlive)."),
+    includeArchived: z
+      .boolean()
+      .optional()
+      .describe("Also include archived sessions. Default false."),
     stats: statsParamSchema.describe(
       "Resource stats per live session (process-tree RSS, %CPU, process count, " +
         "top commands by RSS) under each row's `stats`. `true` = summary; " +
@@ -2390,18 +2398,21 @@ export function registerAgentTools(
       "(id/kind/name/label/status/provisioning/command/cwd/model/busy/awaitingInput/blockedOn/" +
       "lastActivityAt/startedAt/exitCode/depth/parentSessionId/lastTurnErroredAt); " +
       "pass `full: true` " +
-      "(or `compact: false`) for the complete, unprojected per-session record.",
+      "(or `compact: false`) for the complete, unprojected per-session record. " +
+      "Pass `includeArchived: true` to also return archived sessions.",
     inputSchema: agentSessionsListSchema,
     handler: async (input) => {
       // Full list (includeArchived) for subtree correctness — see
-      // session_list's docblock; archived rows are hidden below,
-      // unconditionally (this tool has no includeArchived opt-in).
+      // session_list's docblock; archived rows are hidden below unless
+      // the caller explicitly opts in.
       let rows = registry.list({ includeArchived: true })
       if (callerScope) {
         const subtree = collectSubtree(callerScope.ownerSessionId, rows)
         rows = rows.filter(s => subtree.has(s.id))
       }
-      rows = rows.filter(s => !s.archived)
+      if (!input.includeArchived) {
+        rows = rows.filter(s => !s.archived)
+      }
       const kind = input.kind ?? "agent-cli"
       if (kind !== "all") {
         rows = rows.filter(s => s.kind === kind)
