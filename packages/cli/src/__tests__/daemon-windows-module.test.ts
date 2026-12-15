@@ -15,6 +15,7 @@ describe("commands/daemon/windows.ts", () => {
     expect(daemon.WIN_EXECUTION_POLICY_PROBE).toBe(windows.WIN_EXECUTION_POLICY_PROBE)
     expect(daemon.schtasksTaskScriptPath).toBe(windows.schtasksTaskScriptPath)
     expect(daemon.winStartupDir).toBe(windows.winStartupDir)
+    expect(daemon.winLegacyStartupScriptPath).toBe(windows.winLegacyStartupScriptPath)
     expect(daemon.winStartupScriptPath).toBe(windows.winStartupScriptPath)
     expect(daemon.renderWinStartupShim).toBe(windows.renderWinStartupShim)
     expect(daemon.detectWinDaemonMode).toBe(windows.detectWinDaemonMode)

@@ -2,14 +2,17 @@ import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { expect, it } from "vitest"
-import { winStartupScriptPath } from "../commands/daemon.js"
+import { winLegacyStartupScriptPath, winStartupScriptPath } from "../commands/daemon.js"
 import { createFakeContext, createFakeFs } from "./__fixtures__/fake-context.js"
 import { daemonStep } from "./steps/daemon.js"
 
-it("recognizes the Startup launcher and offers to start an installed daemon", async () => {
+it.each([
+  { format: "hidden", launcher: winStartupScriptPath, status: "ok" },
+  { format: "legacy", launcher: winLegacyStartupScriptPath, status: "warn" },
+])("recognizes the $format Startup launcher and offers to start an installed daemon", async ({ launcher, status }) => {
   const appData = await mkdtemp(join(tmpdir(), "agentproto-startup-"))
   try {
-    const startup = winStartupScriptPath(undefined, appData)
+    const startup = launcher(undefined, appData)
     await mkdir(dirname(startup), { recursive: true })
     await writeFile(startup, "@echo off")
     const checks = await daemonStep.detect(createFakeContext({
@@ -22,7 +25,7 @@ it("recognizes the Startup launcher and offers to start an installed daemon", as
 
     expect(checks.find(check => check.id === "daemon.service")).toMatchObject({
       title: "Startup launcher",
-      status: "ok",
+      status,
       data: { installed: true },
     })
     expect(checks.find(check => check.id === "daemon.health")?.fix).toBe("agentproto daemon start")
