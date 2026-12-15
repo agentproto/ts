@@ -105,7 +105,7 @@ Info "Node $(NodeVersion) ready"
 
 # --- 3. CLI -------------------------------------------------------------------
 Info "Installing @agentproto/cli globally"
-$NpmCmd = (Get-Command $NpmCmd -CommandType Application).Source
+$NpmCmd = (Get-Command $NpmCmd -CommandType Application | Select-Object -First 1).Source
 # --allow-scripts=node-pty is best effort: node-pty (an OPTIONAL dependency of
 # @agentproto/cli) only powers PTY terminal sessions, and npm 11 gates its
 # build script. The flag lets it build when it can; if it cannot, the install
@@ -121,7 +121,7 @@ if ($LASTEXITCODE -ne 0 -or -not $prefix) {
   Die "Could not locate the npm global prefix." "Run npm.cmd prefix -g to check your npm configuration."
 }
 $env:Path = "$prefix;$env:Path"
-$nodePath = (Get-Command node.exe -CommandType Application).Source.Replace("%", "%%")
+$nodePath = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source.Replace("%", "%%")
 $shimPath = Join-Path $prefix $CliCmd
 $entry = Join-Path $prefix "node_modules\@agentproto\cli\dist\cli.mjs"
 if (-not (Test-Path -LiteralPath $entry -PathType Leaf)) {
