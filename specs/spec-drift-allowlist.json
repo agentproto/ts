@@ -7,16 +7,6 @@
       "reason": "link-token scoping: argument-level refinement of ui.tools, keyed by tool id, enforced only for calls made under a valid AIP-53 scoped link/session token; pending upstream spec PR"
     },
     {
-      "file": "aip-53/draft/APP.schema.json",
-      "field": "properties.data.properties.types",
-      "reason": "published data types: named, versioned records with bundled JSON Schemas; pending upstream spec PR (agentproto/agentproto#248)"
-    },
-    {
-      "file": "aip-53/draft/APP.schema.json",
-      "field": "properties.data.properties.binds",
-      "reason": "host-managed storage bindings: files, sqlite and postgres declarations; pending upstream spec PR (agentproto/agentproto#248)"
-    },
-    {
       "file": "aip-62/draft/REVIEW.schema.json",
       "field": "$defs.agentCheck.properties.fallbackPresets",
       "reason": "review lane fallback: ordered fallback reviewer presets tried when the primary reviewer is unavailable; pending upstream spec PR"
