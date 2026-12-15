@@ -885,6 +885,13 @@ export function createAgentCliRuntime(
       // confined spawn. Dedupe against a claudeConfigDir that names the same
       // path so we never emit a duplicate bind.
       if (opts?.configDir && !extraWritePaths.includes(opts.configDir)) {
+        // bwrap binds an extra write path with --bind-try, which silently
+        // skips a missing directory; create it so the grant is never a no-op.
+        try {
+          mkdirSync(opts.configDir, { recursive: true })
+        } catch {
+          // Best-effort: an uncreatable dir just stays unusable.
+        }
         extraWritePaths.push(opts.configDir)
       }
       // A confined spawn denies `$HOME`, but some CLIs still READ their own

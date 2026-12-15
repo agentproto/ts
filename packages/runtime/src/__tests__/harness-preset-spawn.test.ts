@@ -158,6 +158,28 @@ describe("spawnAgentSession — harness default preset fallback", () => {
     expect(startSession).toHaveBeenCalledWith(expect.objectContaining({ model: "anthropic/claude-sonnet-5-5" }))
   })
 
+  it("derived-from-model adapter with no fixed provider still runs the declared default (#3063)", async () => {
+    // Model-derived-API-key adapters resolve their provider from the model id;
+    // authDescriptor.provider may be absent, but the declared default must
+    // still reach the wire (otherwise the CLI's own silent default runs).
+    const startSession = vi.fn(async () => fakeAgentSession())
+    const resolveAgentAdapter: AgentAdapterResolver = async () => ({
+      startSession: startSession as any,
+      commandPreview: "opencode",
+      authDescriptor: {},
+      routeSelection: "derived-from-model",
+      defaultModel: "anthropic/claude-sonnet-5-5",
+    } as any)
+    const deps: SpawnAgentSessionDeps = {
+      registry: createSessionsRegistry({ persist: false }),
+      resolveAgentAdapter,
+    }
+    const result = await spawnAgentSession(deps, { adapter: "opencode", cwd: "/tmp" })
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(`expected spawn, got ${result.code}`)
+    expect(startSession).toHaveBeenCalledWith(expect.objectContaining({ model: "anthropic/claude-sonnet-5-5" }))
+  })
+
   it("claude-code-cloud default with no profile and no model: no access, no model", async () => {
     presetState.value = {
       id: "ccc-login",

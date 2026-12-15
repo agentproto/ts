@@ -913,7 +913,11 @@ export async function composeSpawnPrompt(ctx: SpawnContext): Promise<SpawnAgentS
       model:
         ctx.input.model ??
         (resolved?.defaultModel &&
-        resolved.authDescriptor?.provider &&
+        // Derived-from-model adapters (opencode, mastracode, jcode) resolve
+        // their provider from the model id itself, so they need no fixed
+        // authDescriptor.provider here; a fixed-provider adapter does.
+        (resolved.routeSelection === "derived-from-model" ||
+          resolved.authDescriptor?.provider) &&
         !/@/.test(resolved.defaultModel) &&
         (resolved.routeSelection === "derived-from-model" ||
           !/[/]/.test(resolved.defaultModel))
