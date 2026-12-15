@@ -1,4 +1,4 @@
-import matter from "gray-matter"
+import { stringifyManifest } from "@agentproto/doctype"
 import type { CompanyHandle } from "./types.js"
 
 /** A company handle paired with its COMPANY.md body. */
@@ -79,5 +79,5 @@ export function renderCompanyMd(entry: CompanyEntry): string {
     delete structure.reports_to
     if (Object.keys(structure).length === 0) delete data.structure
   }
-  return matter.stringify(`\n${(entry.body ?? "").trim()}\n`, data)
+  return stringifyManifest({ data, body: entry.body })
 }

@@ -366,6 +366,11 @@ async function runInstall(args: readonly string[]): Promise<number> {
     // `start`/`restart` self-heal a fresher PATH on every kickstart instead
     // of relying on this ever being re-run; see `refreshPlistPathIfNeeded`.
     path: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+    // Match the workspace the daemon will serve; fall back to $HOME so a fresh
+    // install never inherits launchd's default cwd (/) and then fails writing
+    // `<workspace>/.agentproto`.
+    workingDirectory: cfg.daemon?.workspace ?? (process.env.HOME ?? homedir()),
+    env: undefined,
   })
 
   if (values["dry-run"]) {
@@ -713,18 +718,29 @@ export const EXTRA_PATH_DIRS: readonly string[] = [
   "~/.cargo/bin",
 ]
 
+/** The extra dirs that make sense on a given platform: Windows keeps only the
+ *  home-relative ones (`/opt/homebrew/bin`, `/usr/local/bin` are POSIX
+ *  absolute paths that mean nothing in a `;`-joined Windows PATH). */
+export function extraPathDirsFor(platform: NodeJS.Platform): readonly string[] {
+  if (platform !== "win32") return EXTRA_PATH_DIRS
+  return EXTRA_PATH_DIRS.filter(dir => dir.startsWith("~/"))
+}
+
 function expandTilde(p: string): string {
   return p === "~" || p.startsWith("~/") ? join(homedir(), p.slice(1)) : p
 }
 
 /**
- * Dedup a `:`-joined PATH (order-preserving, first occurrence wins), then
- * append any of `extraDirs` not already present. Pure — no I/O — this is the
- * unit-testable core of the self-heal.
+ * Dedup a PATH-list (order-preserving, first occurrence wins), then append
+ * any of `extraDirs` not already present. Pure — no I/O — this is the
+ * unit-testable core of the self-heal. `separator` is `:` on POSIX and `;` on
+ * Windows (`path.delimiter` of the target platform); callers pick the extra
+ * dirs per platform (`extraPathDirsFor`).
  */
 export function computeDaemonPath(
   basePath: string,
   extraDirs: readonly string[] = EXTRA_PATH_DIRS,
+  separator: string = ":",
 ): string {
   const seen = new Set<string>()
   const parts: string[] = []
@@ -734,9 +750,9 @@ export function computeDaemonPath(
       parts.push(dir)
     }
   }
-  for (const raw of basePath.split(":")) push(raw)
+  for (const raw of basePath.split(separator)) push(raw)
   for (const dir of extraDirs) push(expandTilde(dir))
-  return parts.join(":")
+  return parts.join(separator)
 }
 
 /** Only rewrite the plist when the computed PATH actually differs from
@@ -748,23 +764,58 @@ export function pathNeedsRefresh(currentPath: string | null, freshPath: string):
   return currentPath !== null && currentPath !== freshPath
 }
 
+/** Pull the PATH out of `cmd /d /c set PATH` output. `set PREFIX` (no `=`)
+ *  lists EVERY variable starting with PREFIX, so the output also carries
+ *  `PATHEXT=...` (and any other `PATH*` variable) on essentially every
+ *  Windows machine. Select the single `PATH=` line; the rest is ignored.
+ *  Pure — unit-tested with a `PATH=...\r\nPATHEXT=...` fixture. */
+export function parseCmdSetPath(stdout: string): string | null {
+  const line = stdout.split(/\r?\n/).find(l => /^PATH=/i.test(l))
+  if (!line) return null
+  const value = line.slice("PATH=".length).trim()
+  return value || null
+}
+
 /** Injectable probe for the login-shell PATH — mirrors {@link LaunchctlFn}
  *  so tests can stub it without spawning a real shell. `null` means the
  *  probe failed/timed out/returned nothing usable. */
 export type ShellProbeFn = () => Promise<string | null>
 
 /**
- * Spawn a login shell (`$SHELL`, falling back to `/bin/zsh`) and capture
- * `$PATH` the way an interactive terminal would see it — profile-sourced
- * dirs like `~/.local/bin` from `uv tool install` included. `process.env.PATH`
- * of the CLI invocation itself is deliberately NOT used here: a script or
- * non-interactive caller (cron, another tool, launchd itself) can have a
- * minimal PATH, which is exactly today's staleness bug in miniature.
+ * Spawn a login shell and capture `$PATH` the way an interactive terminal
+ * would see it — profile-sourced dirs like `~/.local/bin` from
+ * `uv tool install` included. `process.env.PATH` of the CLI invocation itself
+ * is deliberately NOT used here: a script or non-interactive caller (cron,
+ * another tool, launchd itself) can have a minimal PATH, which is exactly
+ * today's staleness bug in miniature.
+ *
+ * POSIX: `$SHELL` (falling back to `/bin/zsh` on macOS, `/bin/sh` elsewhere)
+ * with `-lc`. Windows has no `-lc`: cmd.exe runs `set PATH`, which prints the
+ * user + machine PATH of the logon session as `PATH=<value>` (parsed by
+ * {@link parseCmdSetPath}, never echoed through `%PATH%` expansion).
+ *
  * Returns `null` on spawn error, non-zero exit, empty output, or timeout so
  * the caller can fall back to `process.env.PATH` instead of crashing.
  */
-export function probeLoginShellPath(timeoutMs = 3000): Promise<string | null> {
-  const shell = process.env.SHELL && process.env.SHELL.trim() !== "" ? process.env.SHELL : "/bin/zsh"
+export function probeLoginShellPath(
+  timeoutMs = 3000,
+  platform: NodeJS.Platform = process.platform,
+): Promise<string | null> {
+  // Windows: `set PATH` (no `%PATH%` echo) so cmd never re-parses the value —
+  // a PATH entry with cmd metacharacters (`C:\R&D\bin`) is printed verbatim
+  // instead of being expanded into the command line. `set PATH` prints
+  // `PATH=<value>`; the parser below strips the prefix.
+  const [cmd, args] =
+    platform === "win32"
+      ? [process.env.ComSpec || "cmd.exe", ["/d", "/c", "set PATH"]]
+      : [
+          process.env.SHELL && process.env.SHELL.trim() !== ""
+            ? process.env.SHELL
+            : platform === "darwin"
+              ? "/bin/zsh"
+              : "/bin/sh",
+          ["-lc", 'echo -n "$PATH"'],
+        ]
   return new Promise(resolve => {
     let settled = false
     const finish = (result: string | null) => {
@@ -775,7 +826,7 @@ export function probeLoginShellPath(timeoutMs = 3000): Promise<string | null> {
     }
     let child: ReturnType<typeof spawn>
     try {
-      child = spawn(shell, ["-lc", 'echo -n "$PATH"'], { stdio: ["ignore", "pipe", "pipe"] })
+      child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] })
     } catch {
       resolve(null)
       return
@@ -788,19 +839,26 @@ export function probeLoginShellPath(timeoutMs = 3000): Promise<string | null> {
     child.stdout?.setEncoding("utf8").on("data", c => (stdout += c))
     child.on("error", () => finish(null))
     child.on("exit", code => {
-      const trimmed = stdout.trim()
-      finish(code === 0 && trimmed ? trimmed : null)
+      const value = platform === "win32" ? parseCmdSetPath(stdout) : stdout.trim()
+      finish(code === 0 && value ? value : null)
     })
   })
 }
 
 /** Probe the login shell for PATH (falling back to `process.env.PATH` on
- *  failure) and run it through {@link computeDaemonPath}. */
+ *  failure) and run it through {@link computeDaemonPath}. The separator and
+ *  the fallback default follow the target platform, so a Windows daemon keeps
+ *  `;`-separated PATH entries intact.
+ */
 export async function computeFreshDaemonPath(
-  probe: ShellProbeFn = probeLoginShellPath,
+  probe: ShellProbeFn = () => probeLoginShellPath(3000, platform),
+  platform: NodeJS.Platform = process.platform,
 ): Promise<string> {
-  const base = (await probe()) ?? process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin"
-  return computeDaemonPath(base)
+  const separator = platform === "win32" ? ";" : ":"
+  const fallback =
+    process.env.PATH ?? (platform === "win32" ? "" : "/usr/local/bin:/usr/bin:/bin")
+  const base = (await probe()) ?? fallback
+  return computeDaemonPath(base, extraPathDirsFor(platform), separator)
 }
 
 function xmlUnescape(s: string): string {
@@ -832,13 +890,17 @@ interface RefreshPlistPathOpts {
   writeFile?: (path: string, data: string) => Promise<void>
   /** Sink for the one-line Node mismatch notice; defaults to stdout. */
   write?: (text: string) => void
+  /** WorkingDirectory to render. */
+  workingDirectory: string
+  /** Extra env vars to render (daemon.env). */
+  env?: Record<string, string>
 }
 
 /**
- * Core gating + action for the PATH self-heal, factored out so it's
- * testable without touching real files or spawning real `launchctl`/shells:
- * given the plist's current XML and a freshly-computed PATH, rewrite (via
- * {@link renderPlist}) and re-bootstrap ONLY if the PATH actually changed.
+ * Core gating + action for the service-definition self-heal: given the
+ * plist's current XML and a freshly-computed PATH + current config, rewrite
+ * (via {@link renderPlist}) and re-bootstrap when the rendered plist differs
+ * from the one on disk. This reloads both PATH changes and config/env changes.
  * Returns whether it rewrote.
  */
 export async function refreshPlistPathIfNeeded(opts: RefreshPlistPathOpts): Promise<boolean> {
@@ -856,8 +918,6 @@ export async function refreshPlistPathIfNeeded(opts: RefreshPlistPathOpts): Prom
     )
   }
 
-  const currentPath = extractPlistPathValue(opts.currentXml)
-  if (!pathNeedsRefresh(currentPath, opts.freshPath)) return false
   const fullArgv =
     installedNode && installedNode !== opts.fullArgv[0]
       ? [installedNode, ...opts.fullArgv.slice(1)]
@@ -868,7 +928,10 @@ export async function refreshPlistPathIfNeeded(opts: RefreshPlistPathOpts): Prom
     fullArgv,
     logPath: opts.logPath,
     path: opts.freshPath,
+    workingDirectory: opts.workingDirectory,
+    env: opts.env,
   })
+  if (plist === opts.currentXml) return false
   const writeFile = opts.writeFile ?? (async (path, data) => fs.writeFile(path, data, "utf8"))
   await writeFile(opts.plistPath, plist)
 
@@ -878,6 +941,7 @@ export async function refreshPlistPathIfNeeded(opts: RefreshPlistPathOpts): Prom
   const target = `gui/${process.getuid?.() ?? 0}/${LABEL}`
   await opts.run(["bootout", target])
   await opts.run(["bootstrap", `gui/${process.getuid?.() ?? 0}`, opts.plistPath])
+  ;(opts.write ?? ((t: string) => process.stdout.write(t)))(`agentproto daemon: reloaded launchd job (service definition updated)\n`)
   return true
 }
 
@@ -903,6 +967,8 @@ async function selfHealDaemonPath(run: LaunchctlFn): Promise<boolean> {
       logPath: p.log,
       freshPath,
       run,
+      workingDirectory: cfg.daemon?.workspace ?? (process.env.HOME ?? homedir()),
+      env: undefined,
     })
   } catch {
     return false
@@ -1181,13 +1247,62 @@ async function runLogs(args: readonly string[]): Promise<number> {
     const lines = buf.split("\n")
     process.stdout.write(lines.slice(-n - 1).join("\n"))
     if (!buf.endsWith("\n")) process.stdout.write("\n")
-    return 0
   } catch (err) {
     process.stderr.write(
       `agentproto daemon logs: ${err instanceof Error ? err.message : String(err)}\n`,
     )
     return 1
   }
+
+  // #2062: surface local LLM sidecar start/runtime errors too. The sidecar
+  // writes its own log (<workspace>/.agentproto/llm-endpoint-<port>.log) and
+  // the daemon log may only contain a short spawn-error line.
+  try {
+    const cfg = await loadConfig().catch(() => ({} as AgentprotoConfig))
+    const health = await fetchHealth({ config: cfg }).catch(() => null)
+    const dirs = new Set<string>()
+    const pushDir = (workspace: string | null | undefined) => {
+      if (!workspace) return
+      dirs.add(join(workspace, ".agentproto"))
+    }
+    pushDir(health?.workspace)
+    pushDir(cfg.daemon?.workspace ?? null)
+    pushDir(process.env.AGENTPROTO_WORKSPACE ?? null)
+    pushDir(homedir())
+    const candidates: Array<{ file: string; mtimeMs: number }> = []
+    for (const dir of dirs) {
+      let entries: string[] = []
+      try {
+        entries = await fs.readdir(dir)
+      } catch {
+        continue
+      }
+      for (const name of entries) {
+        if (!/^llm-endpoint-.*\.log$/.test(name)) continue
+        const file = join(dir, name)
+        try {
+          const st = await fs.stat(file)
+          if (st.isFile()) candidates.push({ file, mtimeMs: st.mtimeMs })
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)
+    const latest = candidates[0]
+    if (latest) {
+      const sidecar = await fs.readFile(latest.file, "utf8").catch(() => "")
+      const tail = sidecar.split("\n").slice(-n - 1).join("\n").trimEnd()
+      if (tail) {
+        process.stdout.write(`\n--- llm sidecar logs (${tilde(latest.file)}) ---\n`)
+        process.stdout.write(tail)
+        if (!tail.endsWith("\n")) process.stdout.write("\n")
+      }
+    }
+  } catch {
+    /* best-effort: daemon log was already shown */
+  }
+  return 0
 }
 
 interface PlistOpts {
@@ -1200,12 +1315,24 @@ interface PlistOpts {
    *  `start`/`restart` self-heal recomputes it fresh each time (see
    *  `computeFreshDaemonPath`). */
   path: string
+  /** launchd working directory. Defaults to $HOME at the call site when no
+   *  workspace is configured, so a fresh install never resolves the workspace
+   *  to `/` (launchd's default cwd) and then fails writing `<workspace>/.agentproto`. */
+  workingDirectory: string
+  /** Extra environment variables rendered into the plist (e.g. proxy vars).
+   *  `PATH` and `HOME` are always added by the renderer and must not be passed here. */
+  env?: Record<string, string>
 }
 
 export function renderPlist(opts: PlistOpts): string {
   const argEls = opts.fullArgv
     .map(a => `    <string>${xmlEscape(a)}</string>`)
     .join("\n")
+  const envEls = Object.entries(opts.env ?? {})
+    .filter(([k]) => k !== "PATH" && k !== "HOME")
+    .map(([k, v]) => `    <key>${xmlEscape(k)}</key><string>${xmlEscape(v)}</string>`)
+    .join("\n")
+  const envBlock = envEls ? envEls + "\n" : ""
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -1226,11 +1353,12 @@ ${argEls}
     <key>SuccessfulExit</key><false/>
   </dict>
   <key>ProcessType</key><string>Interactive</string>
+  <key>WorkingDirectory</key><string>${xmlEscape(opts.workingDirectory)}</string>
   <key>StandardOutPath</key><string>${xmlEscape(opts.logPath)}</string>
   <key>StandardErrorPath</key><string>${xmlEscape(opts.logPath)}</string>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>PATH</key><string>${xmlEscape(opts.path)}</string>
+${envBlock}    <key>PATH</key><string>${xmlEscape(opts.path)}</string>
     <key>HOME</key><string>${xmlEscape(process.env.HOME ?? homedir())}</string>
   </dict>
 </dict>
@@ -1261,7 +1389,9 @@ export {
   SCHTASKS_TASK_NAME,
   WIN_EXECUTION_POLICY_PROBE,
   detectWinDaemonMode,
+  extractWinLauncherPath,
   readWinExecutionPolicy,
+  refreshWinLauncherPathIfNeeded,
   renderSchtasksTr,
   renderWinDaemonScript,
   renderWinStartupShim,
@@ -1282,6 +1412,7 @@ export {
 export type {
   SchtasksFn,
   WinDaemonMode,
+  WinPathSyncFn,
   WinDeps,
   WinHealthProbeFn,
   WinHealthSummary,

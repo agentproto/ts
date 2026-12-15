@@ -124,6 +124,29 @@ async function checkTerminalSessions(ctx: StepContext): Promise<StepCheck> {
       }
 }
 
+/**
+ * Where secrets land on this host (issue #2061). On Linux with no Secret
+ * Service the backend is a 0600 file without OS-level encryption, so this is a
+ * `warn` with the exact remediation; every other backend is `ok`.
+ */
+async function checkSecretBackend(ctx: StepContext): Promise<StepCheck> {
+  const backend = await ctx.sources.secretBackend().catch(() => null)
+  if (backend === null) {
+    return { id: "preflight.secret-backend", title: "Secret backend", status: "warn", detail: "could not be determined" }
+  }
+  const data = { backend: backend.id, osEncrypted: backend.osEncrypted }
+  return backend.osEncrypted
+    ? { id: "preflight.secret-backend", title: "Secret backend", status: "ok", detail: backend.label, data }
+    : {
+        id: "preflight.secret-backend",
+        title: "Secret backend",
+        status: "warn",
+        detail: backend.label,
+        fix: "install a Secret Service (gnome-keyring / keepassxc) or accept the plaintext-at-rest file fallback",
+        data,
+      }
+}
+
 async function checkHomeDir(ctx: StepContext): Promise<StepCheck> {
   const dir = join(ctx.homedir, ".agentproto")
   const shown = tildify(ctx, dir)
@@ -151,7 +174,7 @@ export const preflightStep: OnboardingStep = {
   title: "Preflight",
   required: true,
   async detect(ctx) {
-    const checks = [checkNode(ctx), checkPlatform(ctx), await checkCliVersion(ctx), await checkHomeDir(ctx), await checkTerminalSessions(ctx)]
+    const checks = [checkNode(ctx), checkPlatform(ctx), await checkCliVersion(ctx), await checkHomeDir(ctx), await checkTerminalSessions(ctx), await checkSecretBackend(ctx)]
     const knownBad = checkKnownBadNode(ctx)
     if (knownBad) checks.push(knownBad)
     const source = checkCliSource(ctx)

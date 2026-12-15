@@ -42,3 +42,14 @@ describe("renderAgentMd", () => {
     }
   })
 })
+
+describe("golden bytes", () => {
+  it("renderAgentMd output is byte-stable across serializer refactors", () => {
+    expect(
+      renderAgentMd({
+        agent: { schema: "agent/v1", id: "x-agent", description: "d", model: "m", boundaries: ["a"] } as never,
+        body: " Hello \n\n",
+      }),
+    ).toBe("---\nschema: agent/v1\nid: x-agent\ndescription: d\nmodel: m\nboundaries:\n  - a\n---\n\nHello\n")
+  })
+})

@@ -62,6 +62,7 @@ describe("renderPlist KeepAlive", () => {
     fullArgv: ["/usr/bin/node", "/path/cli.mjs", "serve"],
     logPath: "/home/u/.agentproto/daemon.log",
     path: "/usr/local/bin:/usr/bin:/bin",
+    workingDirectory: "/Users/u",
   })
 
   it("emits a crash-only KeepAlive dict (SuccessfulExit false)", () => {

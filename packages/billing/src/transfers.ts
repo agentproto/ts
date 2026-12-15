@@ -17,6 +17,7 @@
 import { fold, type Lot } from "@agentproto/wallet"
 import { serial } from "./payment.js"
 import type { BillingDeps, CauseEvent } from "./ports.js"
+import { planCompensation } from "./overdraft.js"
 
 export interface TransferRequest {
   kind: "allocate" | "reclaim"
@@ -78,7 +79,12 @@ export async function applyTransfer(deps: BillingDeps, req: TransferRequest): Pr
         }
         if (missing.length > 0) {
           try {
-            await deps.storage.commit(dst, missing)
+            // O3: a crash may have left the destination mint uncommitted; compensate on the replay commit too.
+            // Anchor to the landed events' time, not replay time: a lot that expired
+            // in between must not change which lots compensate, nor the timestamps.
+            const landedAt = Math.min(...missing.map(e => e.occurredAt))
+            const toWrite = [...missing, ...planCompensation(dstEvents, missing, req.ref, dst, landedAt)]
+            await deps.storage.commit(dst, toWrite)
           } catch {
             return { moved: 0, status: "uncertain" as const, reason: "outcome_unknown" }
           }
@@ -105,12 +111,16 @@ export async function applyTransfer(deps: BillingDeps, req: TransferRequest): Pr
       // A-ATOMIC); two ordered commits on a store without it, the source first.
       // The legs keep their deterministic ids either way, so a replay converges
       // to the same answers on both paths.
+      // O3: credits landing on the destination (allocate in, reclaim back) extinguish
+      // a standing debt in the same commit as the entry that landed them.
+      const dstEvents = (await deps.storage.loadEvents(dst)) as CauseEvent[]
+      const intoWithComp = [...into, ...planCompensation(dstEvents, into, req.ref, dst, now)]
       const across = deps.storage.commitAcross?.bind(deps.storage)
       try {
-        if (across) await across([{ accountId: src, events: out }, { accountId: dst, events: into }])
+        if (across) await across([{ accountId: src, events: out }, { accountId: dst, events: intoWithComp }])
         else {
           await deps.storage.commit(src, out)
-          await deps.storage.commit(dst, into)
+          await deps.storage.commit(dst, intoWithComp)
         }
       } catch {
         // The write may have landed before the error: never guess, and never

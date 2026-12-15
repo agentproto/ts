@@ -8,6 +8,7 @@
 import { createVerbs, type DoctypeSpec } from "@agentproto/manifest"
 import { defineRoutine } from "./define-routine.js"
 import { parseRoutineManifest } from "./manifest/index.js"
+import { renderRoutineMd } from "./render.js"
 import type { RoutineDefinition, RoutineHandle } from "./types.js"
 
 export const routineSpec: DoctypeSpec<RoutineDefinition, RoutineHandle> = {
@@ -16,6 +17,7 @@ export const routineSpec: DoctypeSpec<RoutineDefinition, RoutineHandle> = {
   schemaLiteral: "routine/v1",
   pathOf: (h) => `.routines/${h.id}/ROUTINE.md`,
   define: defineRoutine,
+  render: (handle, body) => renderRoutineMd({ routine: handle, body }),
   parse: (source) => {
     const m = parseRoutineManifest(source)
     return {

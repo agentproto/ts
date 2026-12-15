@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { createHash } from "node:crypto"
-import { loadBillingManifest } from "../manifest/index.js"
+import { loadBillingManifest, parseBillingManifest } from "../manifest/index.js"
+import { defineBillingManifest } from "../define-billing-manifest.js"
 import { convertMinor } from "../model.js"
 import { entryRatio } from "../rate.js"
 import { handleRailFact, webhookStatus } from "../webhook.js"
@@ -65,6 +66,15 @@ describe("BILL-RATES-HOST-FX (E4)", () => {
     expect(h.ratesDigest).toBe(createHash("sha256").update(`{"EUR":"${rate}"}`).digest("hex"))
     expect(h.ratesDigest).not.toBe(load({ EUR: "1.18" }).ratesDigest)
   })
+  it("E4: a high-precision fx and creditsPerUnit read from the YAML file source text stay exact", () => {
+    const src = REFERENCE_MANIFEST
+      .replace("anchor: { currency: USD, creditsPerUnit: 100 }", 'anchor: { currency: USD, creditsPerUnit: "100.000000000000000001" }')
+      .replace("fx: { EUR: 1.18 }", 'fx: { EUR: "1.18" }')
+    const h = loadBillingManifest(src, { strategies: [] })
+    expect(h.derived.conversions.get("eur-to-credits")!.ratioDecimal).toBe("118.00000000000000000118")
+    expect(h.derived.rates.get("EUR")).toBe("1.18")
+    expect(h.derived.creditsPerUnit).toBe("100.000000000000000001")
+  })
   it("the handle's fx is frozen", () => {
     expect(Object.isFrozen(load({ EUR: "1.18" }).fx)).toBe(true)
   })
@@ -108,6 +118,44 @@ const minted = (out: Awaited<ReturnType<typeof handleRailFact>>) =>
   out.type === "payment" && out.outcome.status === "applied" ? out.outcome.events.find(e => e.id.endsWith(":cin"))?.amount : undefined
 const AT_CURRENT = 236_000 // 20 EUR x 118 credits, 2 decimals
 const AT_QUOTE = 300_000 // 20 EUR x 150 credits
+
+describe("billing decimal peg (E4)", () => {
+  it("a non-terminating reciprocal is rounded half-up, not truncated", () => {
+    const src = REFERENCE_MANIFEST.replace("creditsPerUnit: 100", 'creditsPerUnit: "3"')
+    const handle = loadBillingManifest(src)
+    const m = handle.derived.assets.get("REF_CREDITS")!
+    expect(m.peg).toEqual({ vs: "USD", source: "fixed:0.333333333333333333" })
+  })
+
+  it("half-up increment: guard digit >= 5 rounds the 18th digit up (1/6, 1/7)", () => {
+    const six = loadBillingManifest(REFERENCE_MANIFEST.replace("creditsPerUnit: 100", 'creditsPerUnit: "6"'))
+    expect(six.derived.assets.get("REF_CREDITS")!.peg).toEqual({ vs: "USD", source: "fixed:0.166666666666666667" })
+    const seven = loadBillingManifest(REFERENCE_MANIFEST.replace("creditsPerUnit: 100", 'creditsPerUnit: "7"'))
+    expect(seven.derived.assets.get("REF_CREDITS")!.peg).toEqual({ vs: "USD", source: "fixed:0.142857142857142857" })
+  })
+
+  it("parseBillingManifest rejects a bad YAML creditsPerUnit scalar", () => {
+    const src = REFERENCE_MANIFEST.replace("creditsPerUnit: 100", 'creditsPerUnit: "nope"')
+    expect(() => parseBillingManifest(src)).toThrow(/creditsPerUnit/)
+    const exp = REFERENCE_MANIFEST.replace("creditsPerUnit: 100", "creditsPerUnit: 1e2")
+    expect(() => parseBillingManifest(exp)).toThrow(/creditsPerUnit/)
+  })
+
+  it("raw scalars: quoted keys/values, multi-line flow, comments and block style", () => {
+    const flow = REFERENCE_MANIFEST.replace('anchor: { currency: USD, creditsPerUnit: 100 }', 'anchor: {\n  currency: USD, # anchor\n  creditsPerUnit: "100"\n}')
+      .replace("fx: { EUR: 1.18 }", 'fx: {\n  "EUR": "1.18" # peg\n}')
+    expect(parseBillingManifest(flow).frontmatter.anchor.creditsPerUnit).toBe("100")
+    expect(parseBillingManifest(flow).frontmatter.fx).toEqual({ EUR: "1.18" })
+    const block = REFERENCE_MANIFEST.replace('anchor: { currency: USD, creditsPerUnit: 100 }', "anchor:\n  currency: USD\n  creditsPerUnit: 100 # exact text\n").replace("fx: { EUR: 1.18 }", "fx:\n  EUR: 1.18\n")
+    expect(parseBillingManifest(block).frontmatter.fx).toEqual({ EUR: "1.18" })
+  })
+
+  it("deriveManifest rejects an invalid creditsPerUnit cleanly (no crash)", () => {
+    const doc = parseBillingManifest(REFERENCE_MANIFEST).frontmatter as any
+    doc.anchor.creditsPerUnit = "nope"
+    expect(() => defineBillingManifest(doc)).toThrow(/creditsPerUnit/)
+  })
+})
 
 describe("BILL-RATES-QUOTE (E5)", () => {
   const run = async (q: FrozenQuote | null | undefined, f = fact(), version = "1.0.0") => {

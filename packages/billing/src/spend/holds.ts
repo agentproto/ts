@@ -202,6 +202,8 @@ export function createHolds(deps: HoldDeps, opts: HoldOptions): HoldEngine {
             if (cap > 0) out.push({ ...base, id: captureId(hold.holdId, d.lotId), kind: "capture", amount: cap })
             if (rel > 0) out.push({ ...base, id: releaseId(hold.holdId, d.lotId), kind: "release", amount: rel })
           }
+          // No compensation here: settle only emits capture/release, it never lands
+          // owned credits (mint/convert_in), so there is nothing to compensate with.
           await deps.storage.commit(hold.accountId, out)
           const charged = out.filter(e => e.kind === "capture").reduce((s, e) => s + e.amount, 0)
           return { status: charged > 0 ? "confirmed" : "released", charged, released: total - charged, overrun: Math.max(0, Math.floor(actual) - charged), replayed: false }

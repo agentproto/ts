@@ -92,7 +92,7 @@ interface ChildReport {
   error?: string
 }
 
-function spawnChild(d: Dir, index: 0 | 1, req: { key: string; amount: number }, shortfall: "absorb" | "refuse"): Promise<{ code: number; stderr: string }> {
+function spawnChild(d: Dir, index: 0 | 1, req: { key: string; amount: number }, shortfall: "absorb" | "refuse", scenario?: string): Promise<{ code: number; stderr: string }> {
   // The scenario travels in the environment: vite-node owns the child's
   // command line and would eat flag arguments itself.
   const p = spawn(
@@ -111,6 +111,7 @@ function spawnChild(d: Dir, index: 0 | 1, req: { key: string; amount: number }, 
         STORE_CONC_AMOUNT: String(req.amount),
         STORE_CONC_ASSET: ASSET,
         STORE_CONC_SHORTFALL: shortfall,
+        STORE_CONC_SCENARIO: scenario,
       },
     },
   )
@@ -260,4 +261,28 @@ describe("STORE-CONC", () => {
     expect(repaired.some(e => e.id === `${fact.movement}:fiat`)).toBe(true)
     expect(repaired.filter(e => e.id !== `${fact.movement}:fiat`).length).toBeGreaterThan(0)
   })
+
+  it(
+    "STORE-COMP-COMMIT on the SQLite store: a repayment lands whole under the repay guard and an over-repay is refused",
+    async () => {
+      const d = makeCase()
+      try {
+        const children = [spawnChild(d, 0, { key: "repay", amount: 0 }, "absorb", "repay"), spawnChild(d, 1, { key: "repay", amount: 0 }, "absorb", "repay")]
+        await Promise.all([waitFor(d.file("boot-0"), 90_000, "child 0 to boot"), waitFor(d.file("boot-1"), 90_000, "child 1 to boot")])
+        writeFileSync(d.file("go"), "1")
+        const rs = await Promise.all(children)
+        expect(rs[0]!.code, `child 0 exited ${rs[0]!.code}\n${rs[0]!.stderr}`).toBe(0)
+        expect(rs[1]!.code, `child 1 exited ${rs[1]!.code}\n${rs[1]!.stderr}`).toBe(0)
+        const out = JSON.parse(readFileSync(d.file("result-0.json"), "utf8")) as { exit: number; result: { ok: boolean; debt: number; bought: number; overRefused: boolean } }
+        expect(out.exit).toBe(0)
+        expect(out.result.ok).toBe(true)
+        expect(out.result.debt).toBe(0)
+        expect(out.result.bought).toBe(700)
+        expect(out.result.overRefused).toBe(true)
+      } finally {
+        rmSync(d.dir, { recursive: true, force: true })
+      }
+    },
+    120_000,
+  )
 })
