@@ -24,7 +24,11 @@ import {
   signPublicBase,
   type GatewayHandle,
 } from "@agentproto/runtime"
-import { buildDaemonTunnelServerOptions, pairingPublicBase } from "../tunnel-serve.js"
+import {
+  buildDaemonTunnelServerOptions,
+  pairingPublicBase,
+  type BuildTunnelServerOptionsInput,
+} from "../tunnel-serve.js"
 
 const FP = "0123456789abcdef0123456789abcdef"
 const PAIRING_BASE = `https://${FP}.agentproto.cloud/d/${FP}`
@@ -78,7 +82,10 @@ describe("buildDaemonTunnelServerOptions: public base on the pairing path", () =
 
   /** Forward one GET through the tunnel and return the headers the gateway saw. */
   async function gatewaySees(
-    input: { publicBase?: string },
+    input: Pick<
+      BuildTunnelServerOptionsInput,
+      "publicBase" | "pairingScope" | "pairingFingerprint"
+    >,
     frameHeaders: Record<string, string> = {},
   ): Promise<IncomingHttpHeaders> {
     const { sink, sent, push } = memorySink()
