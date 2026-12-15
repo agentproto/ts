@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import type { Pool, PoolClient } from "pg"
 import { floorOf, type Lot, type LotStatus, type WalletEvent } from "@agentproto/wallet"
 import type { ClockPort, StoragePort } from "@agentproto/wallet/ports"
+import type { OpenReservation } from "@agentproto/billing/spend"
 import type { Queryable } from "./queryable.js"
 import { namespace, type PostgresNamespace } from "./migrations.js"
 
@@ -84,6 +85,7 @@ export class PostgresStoragePort implements StoragePort {
 
   private get journal() { return this.names.table("journal_entry") }
   private get lots() { return this.names.table("lot") }
+  private get openReservations() { return this.names.table("open_reservation") }
 
   /** The unit's connection for its own account, the pool for a caller outside any unit; another account inside a unit is refused. */
   private reader(accountId: string): Queryable {
@@ -252,12 +254,15 @@ export class PostgresStoragePort implements StoragePort {
         }
         case "reserve":
           await this.updateLot(db, accountId, e, "reserved = reserved + $3")
+          await this.openReservation(db, accountId, e)
           break
         case "capture":
           await this.updateLot(db, accountId, e, "remaining = remaining - $3, reserved = reserved - $3")
+          await this.closeReservationIfSettled(db, accountId, e)
           break
         case "release":
           await this.updateLot(db, accountId, e, "reserved = reserved - $3")
+          await this.closeReservationIfSettled(db, accountId, e)
           break
       }
     }
@@ -266,5 +271,44 @@ export class PostgresStoragePort implements StoragePort {
   private async updateLot(db: Queryable, accountId: string, e: WalletEvent, set: string): Promise<void> {
     const res = await db.query(`UPDATE ${this.lots} SET ${set} WHERE account_id = $1 AND lot_id = $2`, [accountId, e.lotId, e.amount])
     if (res.rowCount !== 1) throw new Error(`unknown lot ${e.lotId} on ${accountId}`)
+  }
+
+  /** A reserve opens the hold's global sweep index row (idempotent per hold key). */
+  private async openReservation(db: Queryable, accountId: string, e: WalletEvent): Promise<void> {
+    const holdId = e.correlationId
+    if (holdId === undefined) return
+    await db.query(
+      `INSERT INTO ${this.openReservations} (account_id, hold_id, occurred_at)
+       VALUES ($1, $2, $3) ON CONFLICT (account_id, hold_id) DO NOTHING`,
+      [accountId, holdId, e.occurredAt])
+  }
+
+  /** A capture/release closes the hold's sweep index row once reserves are fully settled. */
+  private async closeReservationIfSettled(db: Queryable, accountId: string, e: WalletEvent): Promise<void> {
+    const holdId = e.correlationId
+    if (holdId === undefined) return
+    const { rows } = await db.query<{ reserved: string; settled: string }>(
+      `SELECT
+         COALESCE(SUM(CASE WHEN payload->>'kind' = 'reserve' THEN (payload->>'amount')::numeric ELSE 0 END), 0)::text AS reserved,
+         COALESCE(SUM(CASE WHEN payload->>'kind' IN ('capture', 'release') THEN (payload->>'amount')::numeric ELSE 0 END), 0)::text AS settled
+       FROM ${this.journal}
+       WHERE account_id = $1 AND payload->>'correlationId' = $2`,
+      [accountId, holdId])
+    const reserved = safe(rows[0]!.reserved, "reserved total")
+    const settled = safe(rows[0]!.settled, "settled total")
+    if (reserved > 0 && settled >= reserved) {
+      await db.query(`DELETE FROM ${this.openReservations} WHERE account_id = $1 AND hold_id = $2`, [accountId, holdId])
+    }
+  }
+
+  /** The global open-reservations index: every hold still open, across every account, oldest first. */
+  async listOpenReservations(): Promise<OpenReservation[]> {
+    const { rows } = await this.readerAll().query<{ account_id: string; hold_id: string; occurred_at: string }>(
+      `SELECT account_id, hold_id, occurred_at FROM ${this.openReservations} ORDER BY occurred_at, account_id, hold_id`)
+    return rows.map(r => ({ accountId: r.account_id, holdId: r.hold_id, occurredAt: safe(r.occurred_at, "open reservation occurredAt") }))
+  }
+
+  private readerAll(): Queryable {
+    return this.unit.getStore()?.client ?? this.pool
   }
 }

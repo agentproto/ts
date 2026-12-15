@@ -5,7 +5,7 @@ import type { PeriodRecord } from "@agentproto/billing"
 import { loadBillingManifest } from "@agentproto/billing/manifest"
 import { createHolds } from "@agentproto/billing/spend"
 import {
-  holdsContractCases, storageContractCases, transferContractCases, type ConformanceCase,
+  holdsContractCases, storageContractCases, storeContractCases, transferContractCases, type ConformanceCase,
 } from "@agentproto/billing/contract-tests"
 import { billingConformanceCases, FakeSettlementProvider, InMemoryStorage, ManualClock, REFERENCE_MANIFEST } from "@agentproto/billing/testing"
 import { applyMigrations } from "../migrations.js"
@@ -105,6 +105,20 @@ describe.skipIf(URL === "")("PostgresStoragePort and PostgresBillingStateStore o
       asset: "credits",
       engineFor: (storage, asset) => createHolds({ storage, clock }, { asset }),
     }) as ConformanceCase[]) it(c.name, c.run)
+  })
+
+  describe("the store (open reservations) contract over the Postgres journal", () => {
+    for (const c of storeContractCases({
+      storage: () => freshWorld(),
+      clock,
+      engine: storage => createHolds({ storage, clock }, { asset: "credits" }),
+      asset: "credits",
+    }) as ConformanceCase[]) {
+      it(c.name, async () => {
+        await resetWorlds()
+        await c.run()
+      })
+    }
   })
 
   describe("the transfer contract (commitAcross)", () => {
