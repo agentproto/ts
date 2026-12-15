@@ -9,7 +9,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
 // HOME must be replaced before ANY runtime module loads (some read
 // ~/.agentproto at import). bootToolSurface() then does the same for its own
@@ -21,7 +21,7 @@ process.env.AGENTPROTO_HOME = join(home, ".agentproto")
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 let code = 0
 try {
-  const { bootToolSurface, renderToolSurface, diffToolNames } = await import(join(root, "dist", "tool-surface.mjs"))
+  const { bootToolSurface, renderToolSurface, diffToolNames } = await import(pathToFileURL(join(root, "dist", "tool-surface.mjs")).href)
   const surface = await bootToolSurface()
   try {
     const { missing, extra } = diffToolNames(surface.tools)

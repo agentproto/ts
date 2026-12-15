@@ -106,8 +106,8 @@ short code, compare it with the code on the client's screen, then run
     Every daemon paired through it shares one origin.
 - `--host` mints a **HOST-scoped** offer: the accepting side may register
   this daemon as a driveable device with
-  [`agentproto devices add`](./devices.md#add), not just remote-control it
-  with `pair accept` + `pair exec`. The underlying wire capability is
+  [`agentproto devices add`](./devices.md#add). Either offer scope supports
+  remote session listing and startup with `pair accept` and `pair exec`. The underlying wire capability is
   identical either way — `--host` is a consent/registration gate, not a new
   technical restriction. See
   [concepts/pairing.md](../concepts/pairing.md#offer-scope-reverse-pairing)
@@ -174,7 +174,7 @@ agentproto pair accept "agentproto://pair?v=2&…" --name my-laptop
 
 Confirm this fingerprint matches what the daemon showed at `pair offer`.
 Run a verb over the pairing with:
-  agentproto pair exec my-laptop -- sessions ls
+  agentproto pair exec my-laptop -- sessions list
 ```
 
 (That last line is premature until the daemon operator runs
@@ -288,14 +288,16 @@ agentproto pair reconnect
 
 ## `exec` — client routing
 
-Run any `agentproto` verb against a paired daemon over the E2E channel. This is
-the P2 routing surface (a full `agentproto --host pair:<fingerprint> <verb>`
-lands later — see *Client routing* below).
+Run `sessions list` or `sessions start` against a paired daemon over the E2E
+channel. Other commands are rejected before connecting.
 
 ```bash
-agentproto pair exec my-laptop -- sessions ls
-agentproto pair exec my-laptop -- permissions ls
+agentproto pair exec my-laptop -- sessions list
+agentproto pair exec my-laptop -- sessions start claude-code
 ```
+
+By default, the daemon chooses the workspace. An explicit `--cwd` is sent
+as supplied so the daemon can interpret it on its own platform.
 
 `exec` reconnects the pairing on the current epoch route, proving that epoch's
 sealed auth token (falling back to the previous epoch to bridge clock skew). A
@@ -303,18 +305,7 @@ legacy (`pair/v1`) pairing is refused up front with the re-pair instruction.
 It then stands up a throwaway
 loopback HTTP bridge that forwards every request over the pairing, and spawns
 `agentproto <verb>` with `AGENTPROTO_DAEMON_URL` pointed at the bridge — so the
-child discovers and drives the paired daemon transparently, and the whole daemon
-HTTP surface (MCP, sessions, permissions, PTY) works unchanged.
-
-## Client routing (the seam)
-
-P2 ships `pair exec <fingerprint> -- <verb>` rather than a generic
-`agentproto --host pair:<fingerprint> <verb>`. The offer/design mentions the
-latter; the former is the smallest viable seam — it routes every verb over a
-pairing without threading an E2E transport through each command's HTTP helpers,
-by relying on the fact that every verb already discovers its daemon purely from
-`AGENTPROTO_DAEMON_URL`. The generic `--host pair:` prefix can be layered on top
-of the same bridge later without changing the transport.
+child discovers and drives the paired daemon.
 
 ## Files
 
