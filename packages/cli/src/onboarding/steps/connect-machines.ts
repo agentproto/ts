@@ -78,13 +78,13 @@ export const connectMachinesStep: OnboardingStep = {
           {
             value: DIRECTIONS.pilot,
             label: "On another computer, started from here",
-            hint: "Run pair offer on the machine you want to pilot",
+            hint: "Create the offer on the computer that will run the agent",
             default: false,
           },
           {
             value: DIRECTIONS.pilotable,
             label: "On this computer, started from another computer",
-            hint: "Run pair offer here and pair accept on the controller",
+            hint: "Create the offer here and accept it on the other computer",
             default: false,
           },
           {

@@ -174,8 +174,10 @@ export async function runSetupWizard(opts: WizardOptions, deps: WizardDeps): Pro
           }))
         let result: ApplyResult
         if (action.streamsOutput) {
+          if (!io.interactive) io.log.step(action.title)
           result = await deps.runStreaming(run)
-          if (result.ok) io.log.success(result.detail ?? "done")
+          if (result.skipped) io.log.info(result.detail ?? "skipped")
+          else if (result.ok) io.log.success(result.detail ?? "done")
           else io.log.error(result.detail ?? "failed")
         } else {
           const spin = ui.spinner()
