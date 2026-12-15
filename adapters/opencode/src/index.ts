@@ -551,11 +551,11 @@ export async function readOpenCodeUsage(
     const db = await openSqlite(dbPath, { readOnly: true })
     try {
       // `SELECT *` so an older opencode.db without the cache/reasoning
-      // columns still reads (the missing ones just stay absent).
-      const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_v2'").get()
-        ? "session_v2"
-        : "session"
-      const row = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(sessionId) as
+      // columns still reads (the missing ones just stay absent). A migrated
+      // db retains the legacy `session` rows, so resolve the id per table,
+      // v2 first — the same order the transcript exporter uses — instead of
+      // picking one table for the whole db.
+      let row:
         | {
             model?: string | null
             cost?: number | null
@@ -566,6 +566,11 @@ export async function readOpenCodeUsage(
             tokens_reasoning?: number | null
           }
         | undefined
+      for (const table of ["session_v2", "session"] as const) {
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)) continue
+        row = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(sessionId) as typeof row
+        if (row) break
+      }
       if (!row) return null
       const model = parseOpenCodeModel(row.model)
       return {

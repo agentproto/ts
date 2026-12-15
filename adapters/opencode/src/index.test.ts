@@ -397,4 +397,40 @@ describe("readOpenCodeUsage", () => {
     const usage = await readOpenCodeUsage("ses_whatever")
     expect(usage).toBeNull()
   })
+
+  async function seedRawDb(sql: string): Promise<void> {
+    const { mkdirSync } = await import("node:fs")
+    const dbDir = join(tmp, "opencode")
+    mkdirSync(dbDir, { recursive: true })
+    const sqliteSpecifier = ["node", "sqlite"].join(":")
+    const { DatabaseSync } = (await import(sqliteSpecifier)) as unknown as {
+      DatabaseSync: new (p: string) => { exec(sql: string): void; close(): void }
+    }
+    const db = new DatabaseSync(join(dbDir, "opencode.db"))
+    db.exec(sql)
+    db.close()
+  }
+
+  it("reads a session that only exists in the OpenCode 2 session_v2 table", async () => {
+    await seedRawDb(
+      "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, cost REAL, tokens_input INTEGER, tokens_output INTEGER);" +
+        "INSERT INTO session_v2 VALUES ('ses_v2', 1.25, 500, 60);",
+    )
+    expect(await readOpenCodeUsage("ses_v2")).toEqual({ costUsd: 1.25, tokensIn: 500, tokensOut: 60 })
+  })
+
+  it("in a migrated db (both tables) still reads an id that only remains in the legacy session table", async () => {
+    // v2 row wins when the id exists in both.
+    await seedRawDb(
+      "CREATE TABLE session (id TEXT PRIMARY KEY, cost REAL, tokens_input INTEGER, tokens_output INTEGER);" +
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, cost REAL, tokens_input INTEGER, tokens_output INTEGER);" +
+        "INSERT INTO session VALUES ('ses_both', 9, 1, 1);" +
+        "INSERT INTO session_v2 VALUES ('ses_both', 4, 100, 20);" +
+        "INSERT INTO session VALUES ('ses_v1_only', 2, 10, 3);" +
+        "INSERT INTO session_v2 VALUES ('ses_v2', 1.25, 500, 60);",
+    )
+    expect(await readOpenCodeUsage("ses_v1_only")).toEqual({ costUsd: 2, tokensIn: 10, tokensOut: 3 })
+    expect(await readOpenCodeUsage("ses_both")).toEqual({ costUsd: 4, tokensIn: 100, tokensOut: 20 })
+    expect(await readOpenCodeUsage("ses_v2")).toEqual({ costUsd: 1.25, tokensIn: 500, tokensOut: 60 })
+  })
 })
