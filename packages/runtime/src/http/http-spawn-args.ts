@@ -211,12 +211,15 @@ export function buildSpawnSessionHttpArgs(
         ),
       ]
     : []
-  // Preserve an explicit empty array (`[]` = notifications off). Only omit the
-  // field when the client did not provide `notifyParent` or it was unparseable.
+  // Preserve an explicit empty array (`[]` = notifications off). Omit the field
+  // when not provided/unparseable, or when every supplied element was invalid
+  // (an all-invalid array like ["bogus"] is unparseable, not "off").
+  const notifyParentExplicitOff =
+    b.notifyParent !== undefined && Array.isArray(notifyParentEvents) && notifyParentEvents.length === 0
+  const notifyParentAllInvalid =
+    b.notifyParent !== undefined && Array.isArray(notifyParentEvents) && notifyParentEvents.length > 0 && notifyParentList.length === 0
   const notifyParentField: Pick<SpawnAgentSessionInput, "notifyParent"> =
-    b.notifyParent !== undefined && Array.isArray(notifyParentEvents)
-      ? { notifyParent: notifyParentList }
-      : {}
+    !notifyParentAllInvalid && (notifyParentExplicitOff || notifyParentList.length > 0) ? { notifyParent: notifyParentList } : {}
   return {
     adapter,
     // The ONE resolved slug under both keys (`harness ?? adapter ?? preset`),

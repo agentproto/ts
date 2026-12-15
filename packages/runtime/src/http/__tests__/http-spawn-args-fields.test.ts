@@ -164,4 +164,11 @@ describe("buildSpawnSessionHttpArgs — notifyParent", () => {
     expect(map({ notifyParent: "turn-end, exited" }).notifyParent).toEqual(["turn-end", "exited"])
     expect(map({ notifyParent: "nope" })).not.toHaveProperty("notifyParent")
   })
+
+  it("preserves an explicit empty array (off) and drops all-invalid arrays", () => {
+    expect(map({ notifyParent: [] }).notifyParent).toEqual([])
+    expect(map({ notifyParent: "[]" }).notifyParent).toEqual([])
+    expect(map({ notifyParent: ["bogus"] })).not.toHaveProperty("notifyParent")
+    expect(map({ notifyParent: "bogus" })).not.toHaveProperty("notifyParent")
+  })
 })

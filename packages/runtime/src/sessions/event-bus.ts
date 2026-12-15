@@ -226,13 +226,7 @@ export interface SessionTurnEndEvent {
    * Read by the turn-retry controller to refuse re-running a turn that
    * already did something with possible side effects.
    */
-  toolCalls?: string[]
-  /**
-   * Tail of the final assistant text this turn produced (when any). Lets a
-   * supervisor notice quote what the child just said without a transcript
-   * read. Absent on a turn with no assistant text.
-   */
-  lastMessage?: string
+  toolCalls?: string[]; lastMessage?: string
 }
 
 export interface SessionAwaitingInputEvent {

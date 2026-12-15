@@ -155,6 +155,24 @@ describe("wireSupervisorNotify", () => {
     reg.shutdown()
   })
 
+  it("turn-end notice quotes lastMessage and qualifies error/empty/silent turns", () => {
+    const bus = createSessionEventBus()
+    const reg = createSessionsRegistry({ persist: false, transcriptDir: tmp, sessionEvents: bus })
+    wireSupervisorNotify({ registry: reg, sessionEvents: bus })
+    const parent = reg.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: liveAgentSession("acp-parent"), adapterSlug: "claude-code" })
+    const child = reg.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: liveAgentSession("acp-child"), adapterSlug: "claude-code", label: "child-1", parentSessionId: parent.id, notifyParent: ["turn-end", "exited"] })
+    const enqueueSpy = vi.spyOn(reg, "enqueuePrompt").mockResolvedValue({ queued: false })
+
+    bus.emit({ type: "session:turn-end", sessionId: child.id, awaitingInput: false, label: "child-1", ts: new Date().toISOString(), reason: "completed", lastMessage: "done, fixed it" })
+    expect(enqueueSpy).toHaveBeenCalledTimes(1)
+    expect(enqueueSpy.mock.calls[0]![1]).toContain("[child-done] child-1: completed — done, fixed it")
+
+    bus.emit({ type: "session:turn-end", sessionId: child.id, awaitingInput: false, label: "child-1", ts: new Date().toISOString(), reason: "error", error: "boom", empty: true, silent: true })
+    const msg = enqueueSpy.mock.calls[1]![1] as string
+    expect(msg).toContain("[child-done] child-1: error (error, empty turn, silent no-op)")
+    reg.shutdown()
+  })
+
   it("busy parent: NOT interrupted; the notice is queued and drains as its OWN turn at turn-end", async () => {
     const bus = createSessionEventBus()
     const reg = createSessionsRegistry({ persist: false, transcriptDir: tmp, sessionEvents: bus })
