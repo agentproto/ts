@@ -180,6 +180,12 @@ export interface SetupVerbs {
 export interface StepCatalogEntry {
   appId: string
   name?: string
+  /** The listing's description; its first sentence is the picker's card text. */
+  description?: string
+  /** What the app costs: `free`, `paid` or `private`. */
+  license?: { kind?: string }
+  /** What the app needs from this machine, i.e. what installing it grants. */
+  requires?: { browser?: boolean; fs?: boolean; secrets?: string[] }
   featured?: boolean
   installed?: boolean
   source?: { kind?: string; url?: string }

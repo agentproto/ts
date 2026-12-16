@@ -88,3 +88,109 @@ describe("setup app selection", () => {
     expect(setup.logs).toContain("success Apps  catalog unavailable")
   })
 })
+
+async function choicesFor(catalog: StepCatalogEntry[]) {
+  const ctx = ctxWith(catalog)
+  const actions = await appsStep.plan!(await appsStep.detect(ctx), ctx, new Map())
+  return actions[0]?.choices ?? []
+}
+
+describe("app cards in the setup picker", () => {
+  it("tells what each app does, what it costs and what it needs", async () => {
+    const choices = await choicesFor([
+      {
+        ...STORE,
+        description: "Browse, install and update agentproto apps. Projects the catalog into one storefront.",
+        license: { kind: "free" },
+      },
+      {
+        ...CHAT,
+        description: "A control center for your daemon's sessions. Follow them live from your phone.",
+        license: { kind: "free" },
+        requires: { browser: true, fs: true },
+      },
+    ])
+
+    expect(choices).toEqual([
+      {
+        value: STORE_ID,
+        label: "App Store",
+        hint: "Browse, install and update agentproto apps. · free",
+        default: true,
+      },
+      {
+        value: CHAT_ID,
+        label: "Control Center",
+        hint: "A control center for your daemon's sessions. · free · needs browser, filesystem",
+        default: false,
+      },
+    ])
+  })
+
+  it("keeps the card to the description's first sentence, not the paragraph", async () => {
+    const [choice] = await choicesFor([
+      { ...CHAT, description: "A control center for your daemon's sessions. List every running one." },
+    ])
+
+    expect(choice?.hint).toBe("A control center for your daemon's sessions.")
+  })
+
+  it("names the secrets an app needs and a paid app's cost", async () => {
+    const choices = await choicesFor([
+      { ...CHAT, description: "Bench models.", license: { kind: "paid" } },
+      { ...STORE, description: "Transcribe videos.", requires: { secrets: ["OPENROUTER_API_KEY"] } },
+    ])
+
+    const hints = Object.fromEntries(choices.map(c => [c.value, c.hint]))
+    expect(hints).toEqual({
+      [CHAT_ID]: "Bench models. · paid",
+      [STORE_ID]: "Transcribe videos. · needs secrets OPENROUTER_API_KEY",
+    })
+  })
+
+  it("clips a listing that would run past the line", async () => {
+    const [choice] = await choicesFor([
+      { ...CHAT, description: "A very long description that keeps going well past the limit".repeat(2) },
+    ])
+
+    expect(choice?.hint?.length).toBeLessThanOrEqual(64)
+    expect(choice?.hint?.endsWith("…")).toBe(true)
+  })
+
+  it("keeps what the app needs when the line has to give", async () => {
+    const secrets = ["OPENROUTER_API_KEY", "ANOTHER_FAIRLY_LONG_SECRET_NAME"]
+    const [choice] = await choicesFor([
+      {
+        ...CHAT,
+        description: "Bench models across every provider you have connected, side by side.",
+        license: { kind: "free" },
+        requires: { secrets },
+      },
+    ])
+
+    const hint = choice?.hint ?? ""
+    expect(hint.length).toBeLessThanOrEqual(110)
+    expect(hint.endsWith(`needs secrets ${secrets.join(", ")}`)).toBe(true)
+    expect(hint.startsWith("Bench models across every provider")).toBe(true)
+  })
+
+  it("drops the description rather than cut what the app needs", async () => {
+    const secrets = [
+      "A_SECRET_NAME_LONG_ENOUGH_TO_OVERFLOW_THE_WHOLE_CARD_BY_ITSELF_ALONE",
+      "AND_A_SECOND_SECRET_NAME_THAT_IS_ALSO_RATHER_LONG",
+    ]
+    const [choice] = await choicesFor([
+      { ...CHAT, description: "Bench models.", requires: { secrets } },
+    ])
+
+    const hint = choice?.hint ?? ""
+    expect(hint.startsWith("needs secrets")).toBe(true)
+    expect(hint).not.toContain("Bench")
+  })
+
+  it("offers a bare label for an entry that carries no listing at all", async () => {
+    const [choice] = await choicesFor([CHAT])
+
+    expect(choice).toEqual({ value: CHAT_ID, label: "Control Center", default: false })
+  })
+})
