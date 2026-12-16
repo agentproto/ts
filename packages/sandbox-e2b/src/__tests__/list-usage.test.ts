@@ -7,6 +7,12 @@ vi.mock("e2b", () => ({
   Sandbox: { list: sandboxListMock },
   CommandExitError: class CommandExitError extends Error {},
   SandboxNotFoundError: class SandboxNotFoundError extends Error {},
+  TemplateNotFoundError: class TemplateNotFoundError extends Error {
+    constructor(message?: string) {
+      super(message)
+      this.name = "TemplateNotFoundError"
+    }
+  },
 }))
 
 function paginator(pages: unknown[][]): {

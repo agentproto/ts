@@ -165,7 +165,8 @@
           "description": "The published e2b template id (opaque). null when not yet published."
         },
         "alias": {
-          "type": "string"
+          "type": "string",
+          "description": "Portable e2b template alias the provider boots by (resolved on whichever e2b account/team owns the API key), unlike the account-scoped `id`."
         },
         "baked": {
           "type": "object",

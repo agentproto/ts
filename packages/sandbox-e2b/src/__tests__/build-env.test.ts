@@ -7,6 +7,12 @@ vi.mock("e2b", () => ({
   Sandbox: { create: sandboxCreateMock },
   CommandExitError: class CommandExitError extends Error {},
   SandboxNotFoundError: class SandboxNotFoundError extends Error {},
+  TemplateNotFoundError: class TemplateNotFoundError extends Error {
+    constructor(message?: string) {
+      super(message)
+      this.name = "TemplateNotFoundError"
+    }
+  },
 }))
 
 function fakeSandbox(overrides: Partial<Record<string, unknown>> = {}) {

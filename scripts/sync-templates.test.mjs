@@ -107,9 +107,12 @@ test("write mode generates all artifacts and is idempotent (second run = no diff
     runSync(root)
     const first = snapshot(root)
 
-    // generated module exports the canonical pins
+    // generated module exports the canonical pins; the default is the
+    // portable ALIAS (never the account-scoped id).
     const gen = first["packages/sandbox-e2b/src/template-versions.generated.ts"]
-    assert.match(gen, new RegExp(`export const DEFAULT_TEMPLATE = "${STABLE_ID}"`))
+    assert.match(gen, new RegExp(`export const DEFAULT_TEMPLATE = "${esc(REPO_VERSIONS.templates.stable.alias)}"`))
+    assert.doesNotMatch(gen, new RegExp(`export const DEFAULT_TEMPLATE = "${STABLE_ID}"`))
+    assert.match(gen, new RegExp(`id: "${STABLE_ID}"`))
     assert.match(gen, new RegExp(`export const BAKED_CLI_VERSION = "${esc(CLI)}"`))
     assert.match(gen, new RegExp(`"@agentproto/adapter-opencode": "${esc(ADAPTER_OPENCODE)}"`))
     assert.match(gen, /TEMPLATE_ALIASES = \{[^]*stable: "agentproto-workstation"/)

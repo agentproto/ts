@@ -56,9 +56,16 @@ the default size, `large` (4 vCPU / 8192 MB).
 - **A full `pnpm build` + `pnpm test` of agentproto/ts needs `large` or
   bigger.** Smaller boxes OOM-kill the session mid-build and the work is lost
   with the box.
-- No `size` and no `template` boots the bare `agentproto-workstation` template,
-  which is built at the default size. An explicit `config.template` always wins
-  over `config.size`.
+- No `size` and no `template` boots the bare `agentproto-workstation` template
+  alias, which is built at the default size. Templates are resolved by their
+  portable e2b **alias** (not the account-scoped template id), so the same
+  spec boots on any e2b account/team that published those aliases. An explicit
+  `config.template` always wins over `config.size` and the
+  `AGENTPROTO_E2B_TEMPLATE` env var; with no `size`, that env var overrides
+  the default alias (accepts an alias or id on your account).
+- A missing template (e2b 404) fails with the template name and the likely
+  cause — templates/aliases are scoped to the e2b account/team that owns the
+  API key, so one published under another account/team is invisible there.
 - An unknown size fails the boot with the list of valid ones. A size marked
   unavailable fails with the exact error e2b returned when its template was
   refused (today: the plan caps a sandbox at 8 vCPU / 8192 MB), rather than
