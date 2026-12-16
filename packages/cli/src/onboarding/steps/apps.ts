@@ -37,14 +37,19 @@ function needsSummary(requires: StepCatalogEntry["requires"]): string | undefine
  *  built from the catalog listing alone. `undefined` when the entry carries
  *  none of it (a local app, or a catalog written before these fields). */
 export function appFiche(entry: StepCatalogEntry): string | undefined {
+  const tail = [entry.license?.kind, needsSummary(entry.requires)]
+    .filter((part): part is string => part !== undefined)
+    .join(" · ")
   const summary = firstSentence(entry.description)
-  const needs = needsSummary(entry.requires)
-  const parts = [
-    ...(summary === undefined ? [] : [clip(summary, FICHE_SUMMARY_MAX)]),
-    ...(entry.license?.kind === undefined ? [] : [entry.license.kind]),
-    ...(needs === undefined ? [] : [needs]),
-  ]
-  return parts.length === 0 ? undefined : clip(parts.join(" · "), FICHE_MAX)
+
+  if (tail === "") return summary === undefined ? undefined : clip(summary, FICHE_SUMMARY_MAX)
+
+  // What installing grants matters more than the blurb, so the tail is kept
+  // whole and the summary takes what is left of the line — dropping out
+  // entirely when the tail leaves no room.
+  const budget = Math.min(FICHE_SUMMARY_MAX, FICHE_MAX - tail.length - " · ".length)
+  const head = summary === undefined || budget <= 0 ? "" : clip(summary, budget)
+  return clip(head === "" ? tail : `${head} · ${tail}`, FICHE_MAX)
 }
 
 export const appsStep: OnboardingStep = {

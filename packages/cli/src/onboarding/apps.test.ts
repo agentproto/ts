@@ -157,6 +157,37 @@ describe("app cards in the setup picker", () => {
     expect(choice?.hint?.endsWith("…")).toBe(true)
   })
 
+  it("keeps what the app needs when the line has to give", async () => {
+    const secrets = ["OPENROUTER_API_KEY", "ANOTHER_FAIRLY_LONG_SECRET_NAME"]
+    const [choice] = await choicesFor([
+      {
+        ...CHAT,
+        description: "Bench models across every provider you have connected, side by side.",
+        license: { kind: "free" },
+        requires: { secrets },
+      },
+    ])
+
+    const hint = choice?.hint ?? ""
+    expect(hint.length).toBeLessThanOrEqual(110)
+    expect(hint.endsWith(`needs secrets ${secrets.join(", ")}`)).toBe(true)
+    expect(hint.startsWith("Bench models across every provider")).toBe(true)
+  })
+
+  it("drops the description rather than cut what the app needs", async () => {
+    const secrets = [
+      "A_SECRET_NAME_LONG_ENOUGH_TO_OVERFLOW_THE_WHOLE_CARD_BY_ITSELF_ALONE",
+      "AND_A_SECOND_SECRET_NAME_THAT_IS_ALSO_RATHER_LONG",
+    ]
+    const [choice] = await choicesFor([
+      { ...CHAT, description: "Bench models.", requires: { secrets } },
+    ])
+
+    const hint = choice?.hint ?? ""
+    expect(hint.startsWith("needs secrets")).toBe(true)
+    expect(hint).not.toContain("Bench")
+  })
+
   it("offers a bare label for an entry that carries no listing at all", async () => {
     const [choice] = await choicesFor([CHAT])
 
