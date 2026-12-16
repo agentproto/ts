@@ -33,7 +33,7 @@ version, the latest published version, and a verdict.
 SLUG          INSTALLED  LATEST   STATUS    NOTE
 gemini        0.1.2      0.1.3    behind    run `agentproto harness upgrade gemini`
 claude-code   1.0.12     1.0.31   pinned    pinned — bump the pin in adapters/claude-code
-opencode      1.18.18    1.18.18  current
+opencode      2.5.1      2.5.1    pinned    pin is current
 ```
 
 | Status | Meaning |

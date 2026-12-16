@@ -605,8 +605,8 @@ access `none`; no counters; default pace one request per second per host.
   - **Encoding.** BOM, then the recorded `Content-Type` charset, then a
     `<meta>` of the first bytes (comments and unrelated attributes ignored),
     then UTF-8; a replay or `reparse` decodes the same way.
-  - title: `og:title`, then `<title>` (the site suffix is trimmed), then the
-    first `h1`;
+  - title: `og:title`, then the JSON-LD `headline`, then the first `h1`, and
+    finally the live `<title>` (the site suffix is trimmed);
   - author: the page's JSON-LD article (found by its `url` or `@id`, or through
     `mainEntity`; references by `@id` are resolved), `meta author`,
     `article:author`, `rel=author`, `itemprop=author`, byline elements, then a

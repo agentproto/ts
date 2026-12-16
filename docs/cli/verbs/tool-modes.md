@@ -53,9 +53,10 @@ approval engine:
 | `workflow:<workflowId>/<stepId>` | A workflow step. Known to the grammar, not yet a mode target. |
 
 Every space matches a trailing `*` as a prefix (`app:crm/*`); an exact id wins
-over a prefix. `tool-modes` accepts the `app:`, `action:` and `policy:`
-targets today: no call site produces the other spaces yet, so a pin on one is
-refused rather than stored and never read.
+over a prefix. `tool-modes` accepts the `app:`, `action:`, `policy:` and
+imported `<alias>/<tool>` targets today: no call site produces the `harness:`,
+`workflow:` or native spaces yet, so a pin on one is refused rather than
+stored and never read.
 
 A `TOOL.md` declares the action it performs under a namespaced metadata key:
 

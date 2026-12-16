@@ -194,10 +194,12 @@ Device-paired sandboxes and local (non-sandbox) sessions keep the old
 behaviour: they end as `killed` / `daemon-restart` and are revived by
 `resumeSessionsOnBoot`.
 
-`start`/`restart` also **self-heal the plist's `EnvironmentVariables.PATH`**:
-each kickstart probes a login shell for the current PATH and rewrites the
-plist if it changed. This removes the need to re-run `daemon install` after
-installing new CLI tools (for example via `uv tool install`).
+`start`/`restart` also **self-heal the service's PATH**: each restart probes
+a login shell for the current PATH — `$SHELL -lc` (with a `/bin/sh` fallback)
+on macOS and Linux, `cmd /c echo %PATH%` on Windows — and rewrites the launchd
+plist, the systemd unit or pidfile-fallback env, or the Windows launcher when
+it changed. This removes the need to re-run `daemon install` after installing
+new CLI tools (for example via `uv tool install`).
 
 ### `status`
 

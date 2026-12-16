@@ -7,17 +7,18 @@ people start with.
 ## Before you start
 
 - **Node.js 20.9 or newer.** Check with `node --version`.
-- **The coding agent itself, installed and logged in.** agentproto starts
-  coding agents; it does not ship them. For Claude Code, install the
-  `claude` binary and log in once:
+- **The coding agent itself.** agentproto starts coding agents; it does not
+  ship them. `agentproto install <harness>` (step 2 below) installs that
+  harness's CLI when missing — `claude-code` when `claude` is absent,
+  `opencode` at the version its adapter pins. To install it yourself instead:
 
   ```bash
   npm i -g @anthropic-ai/claude-code
   claude          # follow its login prompt, then exit
   ```
 
-  `agentproto install claude-code` (step 2 below) installs the agentproto
-  adapter and its ACP bridge. It does **not** install `claude`.
+  After installing a harness, the CLI offers interactive sign-in and prints
+  the login command to run later.
 - **A way to pay for the model:** a Claude subscription (Pro or Max) or an
   Anthropic API key. Step 4 shows how to hand either one to agentproto.
 
@@ -62,8 +63,10 @@ agentproto install claude-code
 
 You need this once per adapter: the CLI does not include the adapter
 packages. It runs `npm i -g @agentproto/adapter-claude-code`, installs the
-ACP bridge (`@agentclientprotocol/claude-agent-acp`), and enables the
-adapter. `agentproto adapters list` shows what is installed.
+ACP bridge (`@agentclientprotocol/claude-agent-acp`), installs the Claude
+Code CLI itself when `claude` is missing, and enables the adapter. When run
+interactively, it also offers to sign you in. `agentproto adapters list`
+shows what is installed.
 
 ### 3. Start the daemon
 

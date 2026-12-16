@@ -85,8 +85,8 @@ tree vs the latest version published to the registry. Nothing is
 installed, updated, or written — this only reports.
 
 ```text
-• claude-code  @agentclientprotocol/claude-agent-acp 0.75.1 → 0.76.0  → update available
-• opencode     opencode-ai 1.18.18 → 1.18.18  ✓ up to date
+• claude-code  2.9.15 → 2.9.16  → update available
+• opencode     1.12.7 → 1.12.7  ✓ up to date
 ```
 
 Both probes are time-bounded; offline or on a slow/404 registry a row
