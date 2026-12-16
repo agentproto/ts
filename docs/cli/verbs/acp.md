@@ -34,6 +34,30 @@ my-agent          available   acp-config    My Agent
 
 `--json` emits the entries as a JSON array instead.
 
+### Command Code
+
+Install the `command-code` npm package globally. The built-in harness starts
+its ACP server with `command-code acp`, also available as `cmd acp` on macOS,
+Linux, and WSL. See the [Command Code quickstart](https://commandcode.ai/docs/quickstart)
+and [ACP documentation](https://commandcode.ai/docs/acp).
+
+Create a named [API-key profile](./auth.md#profile--named-auth-profiles) with
+endpoint `command-code`. When selected, the profile supplies
+`COMMAND_CODE_API_KEY` to the CLI.
+
+```bash
+agentproto auth profile create command-code-local command-code \
+  --method api-key --credential-env COMMAND_CODE_API_KEY
+agentproto sessions start command-code --access-profile command-code-local
+```
+
+In `agent_start`, use `harness: "command-code"` and
+`access: { profileRef: "command-code-local" }`. The catalog defaults to
+`deepseek/deepseek-v4.1-flash` and lists a selection of models in
+`agentproto models command-code`. Command Code supplies the full ACP picker
+and enforces model availability for the account's plan. Session usage includes
+the cost reported by Command Code over ACP.
+
 ## `acp add`
 
 Registers a generic ACP agent in `~/.agentproto/config.json` under

@@ -38,6 +38,7 @@ export type NsfwPolicy = z.infer<typeof NsfwPolicySchema>
 export const CatalogProviderSchema = z.enum([
   "anthropic",
   "assemblyai",
+  "command-code",
   "deepgram",
   "elevenlabs",
   "gemini-live",
@@ -83,6 +84,7 @@ export type CatalogProvider = z.infer<typeof CatalogProviderSchema>
 export const PROVIDER_KEY_ENV: Record<CatalogProvider, string> = {
   anthropic: "ANTHROPIC_API_KEY",
   assemblyai: "ASSEMBLYAI_API_KEY",
+  "command-code": "COMMAND_CODE_API_KEY",
   deepgram: "DEEPGRAM_API_KEY",
   elevenlabs: "ELEVENLABS_API_KEY",
   "gemini-live": "GOOGLE_GENERATIVE_AI_API_KEY",
