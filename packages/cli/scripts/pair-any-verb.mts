@@ -11,7 +11,7 @@
  * daemon exactly as if it were local.
  *
  * Usage:
- *   pnpm tsx packages/cli/scripts/pair-any-verb.mts <fingerprint|name> \
+ *   pnpm dlx tsx packages/cli/scripts/pair-any-verb.mts <fingerprint|name> \
  *     <verb> [args…] [:: <verb> [args…]]…
  *
  * Groups are separated by `::`, so one channel serves several commands. A group
@@ -27,9 +27,14 @@
  * explicit `--cwd` stays verbatim instead of being resolved against this
  * machine's working directory.
  *
+ * Exit code is that of the last group, and non-zero as soon as a raw request
+ * comes back non-2xx.
+ *
  * Dev-only: nothing under `src/` imports it, and the package's tsconfig covers
- * `src/**` only, so neither the build nor `check-types` sees it — run it through
- * tsx. Exit code is that of the last group (0 when every raw request was 2xx).
+ * `src/**` only, so neither the build nor `check-types` sees it. It needs a
+ * runner that maps these `x.js` specifiers onto the `.ts` sources, i.e. tsx —
+ * which is not a dependency of this package nor of the workspace root, so the
+ * usage above pulls it on demand.
  */
 import { spawn } from "node:child_process"
 import { findClientPairing } from "../src/util/client-pairings.js"
@@ -70,8 +75,19 @@ if (!pairing) {
   process.exit(2)
 }
 
-const channel = await openPairChannel(pairing)
-const bridge = await createLoopbackBridge(channel.client)
+let channel: Awaited<ReturnType<typeof openPairChannel>>
+let bridge: Awaited<ReturnType<typeof createLoopbackBridge>>
+try {
+  channel = await openPairChannel(pairing)
+  bridge = await createLoopbackBridge(channel.client)
+} catch (err) {
+  // Same shape as `pair exec`: one line, not an unhandled-rejection stack.
+  process.stderr.write(
+    `pair-any-verb: ${err instanceof Error ? err.message : String(err)}\n`,
+  )
+  process.exit(1)
+}
+
 const env = {
   ...process.env,
   AGENTPROTO_DAEMON_URL: bridge.url,
@@ -80,10 +96,20 @@ const env = {
 }
 
 let code = 0
+let rawFailed = false
 try {
   for (const args of groups) {
     const [method, path, body] = args
     if (method === "POST" || method === "GET") {
+      // Reject trailing tokens instead of silently dropping them.
+      if (args.length > (method === "POST" ? 3 : 2)) {
+        process.stderr.write(
+          `pair-any-verb: ${method} takes a path${
+            method === "POST" ? " and an optional JSON body" : ""
+          }, nothing else\n`,
+        )
+        process.exit(2)
+      }
       const route = path ?? "/health"
       process.stderr.write(`\n$ ${method} ${route}\n`)
       const res = await fetch(`${bridge.url}${route}`, {
@@ -93,6 +119,7 @@ try {
           : {}),
       })
       process.stdout.write(`${res.status}\n${(await res.text()).slice(0, MAX_BODY)}\n`)
+      rawFailed = rawFailed || !res.ok
       code = res.ok ? 0 : 1
       process.stderr.write(`[exit ${code}]\n`)
       continue
@@ -109,4 +136,5 @@ try {
   await bridge.close().catch(() => {})
   await channel.close().catch(() => {})
 }
-process.exit(code)
+// Let buffered stdout drain: a raw response can be up to MAX_BODY.
+process.exitCode = rawFailed ? 1 : code
