@@ -89,7 +89,7 @@ Pick whichever matches what you're trying to do:
 
 ### Concepts
 
-- [Adapters](./concepts/adapters.md) — what `@agentproto/adapter-*` packages are
+- [Harnesses](./concepts/harnesses.md) — the agent CLI a session runs, and the `harness`/`adapter` deprecation
 - [Plugins](./concepts/plugins.md) — extending the swarm kernel
 - [Roles](./concepts/roles.md) — spawn-time delegation gate, the privilege lattice, and role packs
 - [Runtime profiles](./concepts/runtime-profiles.md) — `runtime-profile/<name>` scaffolding

@@ -179,7 +179,7 @@ describe("validateHandoffSpawnEligibility (handoff --dry-run gate)", () => {
     )
     expect(refusal?.ok).toBe(false)
     expect(refusal?.code).toBe("adapter_not_found")
-    expect(referralMessage(refusal!)).toContain('adapter "nope" could not be resolved')
+    expect(referralMessage(refusal!)).toContain('harness "nope" could not be resolved')
   })
 
   it("a source that names no wallet (and no override) has nothing to validate — undefined", async () => {

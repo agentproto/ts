@@ -6,9 +6,9 @@ the CLI's agent can call agentproto tools — spawn sessions, prompt them, poll
 events, and orchestrate multi-agent swarms — from within its own tool loop.
 
 > **The other direction** (host → agentproto) is different: installing
-> `claude-code`, `codex`, or `hermes` as *adapters* inside agentproto so the
+> `claude-code`, `codex`, or `hermes` as *harnesses* inside agentproto so the
 > daemon can spawn and drive them. That uses `agentproto install <slug>` and
-> is documented in [concepts/adapters.md](../concepts/adapters.md).
+> is documented in [concepts/harnesses.md](../concepts/harnesses.md).
 
 ---
 

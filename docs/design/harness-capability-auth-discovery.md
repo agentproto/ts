@@ -276,8 +276,9 @@ probeKeychain(service)                 // archetype C (claude-code), GATED, opt-
 
 ### 4.5 New/changed MCP surface
 
-- `harness_capabilities({ adapter? })`: returns the normalized descriptor(s);
-  pure read model, no secrets. (Shipped.)
+- `harness_capabilities({ harness?, adapter? })`: returns the normalized
+  descriptor(s); pure read model, no secrets. `adapter` is the deprecated alias
+  of `harness` and warns. (Shipped.)
 - `auth_discover_credentials`: same signature, now adapter-delegating. (Open.)
 - `auth_profile_import`: `origin` widened to adapter-scoped discovery sources.
   (Open.)

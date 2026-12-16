@@ -13,9 +13,9 @@
  *     resolution; with an explicit cwd or workspaceSlug today's flow is kept
  *     (cwd forwarded verbatim; slug forwarded over the bridge with
  *     `deviceBridge: true` so the target resolves it against ITS registry).
- *   - `gatewayAsAdapterHint` (#1647's `adapter_not_found` half): a route-like
+ *   - `gatewayAsHarnessHint` (#1647's `adapter_not_found` half): a route-like
  *     slug (`opencode-go`) gets an actionable refusal naming the corrective
- *     adapter + model/route usage; unknown slugs keep the generic message.
+ *     harness + model/route usage; unknown slugs keep the generic message.
  *   - local spawns untouched: root active-workspace fallback still works,
  *     a caller-supplied `deviceBridge` is inert on a local arrow, and the
  *     e2b (non-device) provider forwards neither marker field.
@@ -56,7 +56,7 @@ vi.mock("@agentproto/sandbox", async importOriginal => {
 
 import { spawnAgentSession, type SpawnAgentSessionDeps, type SpawnAgentSessionInput } from "../spawn/session-spawn.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionsRegistry } from "../sessions/sessions.js"
-import { gatewayAsAdapterHint } from "../adapter-slug-hint.js"
+import { gatewayAsHarnessHint } from "../harness-slug-hint.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
 function fakeAgentSession(): AgentSessionLike {
@@ -77,23 +77,23 @@ function makeResolver(startSession: (...args: any[]) => Promise<AgentSessionLike
   })
 }
 
-describe("gatewayAsAdapterHint (issue #1647 — actionable adapter_not_found)", () => {
+describe("gatewayAsHarnessHint (issue #1647 — actionable adapter_not_found)", () => {
   it("names the route + the corrective model/route usage for opencode-go", () => {
-    const hint = gatewayAsAdapterHint("opencode-go")
+    const hint = gatewayAsHarnessHint("opencode-go")
     expect(hint).toBeDefined()
     expect(hint!).toContain("opencode-go")
     expect(hint!).toContain("model:")
     expect(hint!).toContain("route:")
-    expect(hint!).toContain("not an adapter")
+    expect(hint!).toContain("not a harness")
   })
 
   it("hints the other known gateway ids too", () => {
-    expect(gatewayAsAdapterHint("openrouter")).toBeDefined()
-    expect(gatewayAsAdapterHint("moonshot")).toBeDefined()
+    expect(gatewayAsHarnessHint("openrouter")).toBeDefined()
+    expect(gatewayAsHarnessHint("moonshot")).toBeDefined()
   })
 
   it("is undefined for a genuinely-unknown slug (the generic message stands)", () => {
-    expect(gatewayAsAdapterHint("totally-made-up-adapter")).toBeUndefined()
+    expect(gatewayAsHarnessHint("totally-made-up-adapter")).toBeUndefined()
   })
 
   it("offers to install the OpenCode adapter when it cannot be resolved", async () => {

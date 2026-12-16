@@ -396,7 +396,7 @@ describe("createRoutineRegistrar — unit (fakes)", () => {
       expect(result.errors).toHaveLength(1)
       expect(result.errors[0]!.file).toContain("bad-adapter")
       expect(result.errors[0]!.error).toMatch(
-        /^routine 'bad-adapter': cron job not registered: cron action adapter 'claude-team' could not be resolved.*is an auth profile/,
+        /^routine 'bad-adapter': cron job not registered: cron action harness 'claude-team' could not be resolved.*is an auth profile/,
       )
       expect(cronScheduler.list().map(j => j.label)).toEqual(["routine:good"])
     } finally {

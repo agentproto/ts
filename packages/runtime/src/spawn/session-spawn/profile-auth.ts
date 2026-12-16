@@ -10,7 +10,7 @@ import { resolveClaudeCodeOauthToken, verifyLocalLoginPresent } from "../../acco
 import { resolveCodexProfileLogin } from "../../accounts/codex-profile-login.js"
 import { resolveProfileSubaccount, type ResolvedProfileSubaccount } from "../../accounts/subaccount-resolution.js"
 import { serviceableModelRoutes } from "../../catalog-models.js"
-import { authProfileAsAdapterHint, gatewayAsAdapterHint } from "../../adapter-slug-hint.js"
+import { authProfileAsHarnessHint, gatewayAsHarnessHint } from "../../harness-slug-hint.js"
 import type { CatalogProvider } from "@agentproto/model-catalog"
 import { getAuthProfile, listAuthProfiles, KeychainStore, type AuthMethod, type AdapterAuthManifest, type AuthProfile, type SubaccountPin } from "@agentproto/auth"
 import type { RouteSpec } from "../../config/session-config.js"
@@ -225,17 +225,17 @@ export async function adapterNotResolvedRefusal(
   adapter: string,
   listAgentAdapters?: AgentAdapterLister,
 ): Promise<{ ok: false; code: "adapter_not_found"; message: string }> {
-  const profileHint = await authProfileAsAdapterHint(adapter, getAuthProfile)
+  const profileHint = await authProfileAsHarnessHint(adapter, getAuthProfile)
   if (!profileHint && adapter === "opencode") {
     return {
       ok: false,
       code: "adapter_not_found",
-      message: `agent_start: adapter "${adapter}" could not be resolved. If it is not installed, run \`agentproto install opencode\`.`,
+      message: `agent_start: harness "${adapter}" could not be resolved. If it is not installed, run \`agentproto install opencode\`.`,
     }
   }
-  const gatewayHint = profileHint ? undefined : gatewayAsAdapterHint(adapter)
+  const gatewayHint = profileHint ? undefined : gatewayAsHarnessHint(adapter)
   // Generic case (not an auth-profile id, not a route/gateway-like slug):
-  // name the INSTALLED adapters so an unknown slug is actionable — "install
+  // name the INSTALLED harnesses so an unknown slug is actionable — "install
   // it" alone doesn't say what `it` could have been a typo of. Same shape
   // as the cron create-time check (`assertCronAdapterResolvable`).
   let installedHint: string | undefined
@@ -243,7 +243,7 @@ export async function adapterNotResolvedRefusal(
     const installed = await listAgentAdapters?.().catch(() => undefined)
     installedHint =
       installed && installed.length > 0
-        ? `Installed adapters: ${installed.map(a => a.slug).sort().join(", ")}.`
+        ? `Installed harnesses: ${installed.map(a => a.slug).sort().join(", ")}.`
         : undefined
   }
   const genericHint =
@@ -253,10 +253,10 @@ export async function adapterNotResolvedRefusal(
     ok: false,
     code: "adapter_not_found",
     message: profileHint
-      ? `agent_start: adapter "${adapter}" could not be resolved. ${profileHint}`
+      ? `agent_start: harness "${adapter}" could not be resolved. ${profileHint}`
       : gatewayHint
-        ? `agent_start: adapter "${adapter}" could not be resolved. ${gatewayHint}`
-        : `agent_start: adapter "${adapter}" could not be resolved. ${genericHint}`,
+        ? `agent_start: harness "${adapter}" could not be resolved. ${gatewayHint}`
+        : `agent_start: harness "${adapter}" could not be resolved. ${genericHint}`,
   }
 }
 

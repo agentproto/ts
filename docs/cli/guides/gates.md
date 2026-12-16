@@ -171,7 +171,7 @@ agentproto policy attach --session ses_abc12 \
 ```
 
 - `--judge-adapter` is the agent CLI that plays the judge (see
-  [adapters](../concepts/adapters.md)); `--judge-model` is optional.
+  [harnesses](../concepts/harnesses.md)); `--judge-model` is optional.
 - The daemon appends an instruction to end the reply with `VERDICT: PASS` or
   `VERDICT: FAIL`. The judge may instead return a JSON block with `decision`,
   `summary` and `findings`; only `decision` decides pass or fail, and the rest is

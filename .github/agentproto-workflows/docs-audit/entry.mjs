@@ -71,7 +71,7 @@ const DEFAULT_SURFACE = [
 const DEFAULT_DOC_PATHS = [
   "README.md",
   "docs/cli/verbs/sessions.md",
-  "docs/cli/concepts/adapters.md",
+  "docs/cli/concepts/harnesses.md",
   "docs/cli/verbs/models.md",
   "docs/cli/verbs/run.md",
   "docs/design/HARNESS-DESIGN.md",

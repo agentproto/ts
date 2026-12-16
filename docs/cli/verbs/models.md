@@ -131,4 +131,4 @@ agentproto models --json | jq '.adapters[].models[] | select(.runnable) | .id'
 - [`auth.md`](./auth.md) — set provider keys with `agentproto auth provider set`
 - [`run.md`](./run.md) — pass `--model` to a one-shot turn
 - [`chat.md`](./chat.md) — pass `--model` to an interactive session
-- [`concepts/adapters.md`](../concepts/adapters.md) — how adapters declare models
+- [`concepts/harnesses.md`](../concepts/harnesses.md) — how harnesses declare models

@@ -5619,9 +5619,9 @@ describe("spawnAgentSession — access.profileRef (named auth profile)", () => {
     if (result.ok) throw new Error("expected refusal")
     expect(result.code).toBe("adapter_not_found")
     expect(result.message).toBe(
-      'agent_start: adapter "claude-team" could not be resolved. ' +
-        "'claude-team' is an auth profile (endpoint 'anthropic'), not an adapter; " +
-        "use adapter: 'claude-code' (or the adapter that bills that endpoint) with " +
+      'agent_start: harness "claude-team" could not be resolved. ' +
+        "'claude-team' is an auth profile (endpoint 'anthropic'), not a harness; " +
+        "use harness: 'claude-code' (or the harness that bills that endpoint) with " +
         "access.profileRef: 'claude-team' (or presetId).",
     )
     expect(result.message).not.toContain("agentproto install")
@@ -5650,7 +5650,7 @@ describe("spawnAgentSession — access.profileRef (named auth profile)", () => {
     if (result.ok) throw new Error("expected refusal")
     expect(result.code).toBe("adapter_not_found")
     expect(result.message).toContain("mid-rebuild")
-    expect(result.message).toContain("Installed adapters: claude-code, hermes, pi.")
+    expect(result.message).toContain("Installed harnesses: claude-code, hermes, pi.")
     expect(result.message).not.toContain("agentproto install no-such-adapter")
   })
 

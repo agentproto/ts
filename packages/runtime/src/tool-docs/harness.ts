@@ -3,7 +3,7 @@ import { defineToolFamilyDoc } from "./types.js"
 /**
  * Sources: `agent-tools.ts` (harness_list, harness_models, harness_capabilities,
  * harness_install and their deprecated adapter_* twins), `harness-alias.ts`,
- * `docs/cli/verbs/harness.md`, `adapters.md` and `models.md` (CLI).
+ * `docs/cli/verbs/harness.md`, `concepts/harnesses.md` and `models.md` (CLI).
  */
 export const harnessToolDoc = defineToolFamilyDoc({
   family: "harness",
@@ -81,7 +81,7 @@ export const harnessToolDoc = defineToolFamilyDoc({
       examples: [
         {
           label: "What one harness can do here",
-          args: { adapter: "claude-code" },
+          args: { harness: "claude-code" },
           outcome: "Returns `{ capabilities }`: where its credentials live, which billing providers it reaches (and whether a credential is present, never its value), how it reports models and how model and posture are applied.",
         },
         {
@@ -92,7 +92,7 @@ export const harnessToolDoc = defineToolFamilyDoc({
       ],
       returns: "`capabilities[]`, one entry per harness.",
       pitfalls: [
-        "The argument is still named `adapter` here; there is no `harness` spelling.",
+        "Pass one harness identifier: `harness`, or its deprecated alias `adapter` (which adds a warning). Naming both with different values is an error.",
         "Without a live discovery for a harness it falls back to a manifest-only projection.",
       ],
     },
