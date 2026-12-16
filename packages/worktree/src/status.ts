@@ -22,6 +22,12 @@ import { homedir } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { z } from "zod"
 import { currentExecDeadline, execArgv, execGit } from "./exec.js"
+
+/** Best-effort shallow check for a source checkout; never throws. */
+async function isShallowSourceCheckout(repoRoot: string): Promise<boolean> {
+  const res = await execArgv("git", ["-C", repoRoot, "rev-parse", "--is-shallow-repository"], repoRoot).catch(() => null)
+  return res?.exitCode === 0 && res.stdout.trim() === "true"
+}
 import type { ForgeClient, ForgePullRequestRef } from "./forge.js"
 import {
   computeProvenance,
@@ -950,6 +956,8 @@ export interface WorktreeStatusEntry {
   gate: GateState
   reclaimable: boolean
   class: WorktreeClass
+  /** Whether the source checkout (`repoRoot`) is a shallow clone. */
+  shallowSource: boolean
 }
 
 export interface ComputeWorktreeStatusInput {
@@ -980,11 +988,13 @@ export interface ComputeWorktreeStatusInput {
   liveSessionCwds?: readonly string[]
   /** See `ComputeProvenanceOptions.sessionsRegistry`. */
   sessionsRegistry?: SessionRef[] | null
+  /** Precomputed shallow-source flag for `repoRoot`. When omitted, computed on the fly. */
+  shallowSource?: boolean
 }
 
 /** Computes all three axes + provenance + classification for one worktree. */
 export async function computeWorktreeStatus(input: ComputeWorktreeStatusInput): Promise<WorktreeStatusEntry> {
-  const [tree, integration, liveness, provenance, base] = await Promise.all([
+  const [tree, integration, liveness, provenance, base, shallowSource] = await Promise.all([
     computeTreeState(input.repoRoot, input.worktree.path, {
       ...(input.noisePaths ? { noisePaths: input.noisePaths } : {}),
       ...(input.conditionalNoisePaths ? { conditionalNoisePaths: input.conditionalNoisePaths } : {}),
@@ -1011,6 +1021,7 @@ export async function computeWorktreeStatus(input: ComputeWorktreeStatusInput): 
       ...(input.sessionsRegistry !== undefined ? { sessionsRegistry: input.sessionsRegistry } : {}),
     }),
     computeBaseDivergence(input.repoRoot, input.worktree.head, input.defaultBranchRef ?? "origin/main"),
+    input.shallowSource ?? isShallowSourceCheckout(input.repoRoot),
   ])
   const { reclaimable, class: cls } = classify(tree, integration, liveness, input.nowMs)
   return {
@@ -1025,6 +1036,7 @@ export async function computeWorktreeStatus(input: ComputeWorktreeStatusInput): 
     gate: { state: "none" },
     reclaimable,
     class: cls,
+    shallowSource,
   }
 }
 
@@ -1065,6 +1077,7 @@ export async function listWorktreeStatuses(input: ListWorktreeStatusesInput): Pr
   // One registry read for the whole sweep (liveness + provenance each used to
   // re-parse every sessions.json per worktree).
   const sessionsRegistry = worktrees.length > 1 ? await readSessionsRegistry(input.sessionsPath) : undefined
+  const shallowSource = await isShallowSourceCheckout(input.repoRoot)
   let done = 0
   return mapWithConcurrency(worktrees, input.concurrency ?? DEFAULT_STATUS_CONCURRENCY, async (worktree) => {
     const entry = await computeWorktreeStatus({
@@ -1080,6 +1093,7 @@ export async function listWorktreeStatuses(input: ListWorktreeStatusesInput): Pr
       ...(input.conditionalNoisePaths ? { conditionalNoisePaths: input.conditionalNoisePaths } : {}),
       ...(input.liveSessionCwds ? { liveSessionCwds: input.liveSessionCwds } : {}),
       ...(sessionsRegistry !== undefined ? { sessionsRegistry } : {}),
+      shallowSource,
     })
     input.onProgress?.(++done, worktrees.length, worktree.path)
     return entry

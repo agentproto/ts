@@ -6,6 +6,7 @@ import { runTool } from "@agentproto/driver"
 import { provisionWorktreeTool, cleanupWorktreeTool, runGateTool } from "../tools/index.js"
 import { worktreeProvider } from "../provider/worktree-provider.js"
 import { execGit, execArgv } from "../exec.js"
+import { runWithProvisionContext } from "../provision-scheduler.js"
 import { WorktreeNotRemovableError } from "../provider/bodies/cleanup-worktree.body.js"
 import { readWorktreeMarker } from "../provenance.js"
 
@@ -229,6 +230,48 @@ describe("worktree.provision + worktree.cleanup (real git, disposable repo)", ()
       tool: cleanupWorktreeTool,
       candidates,
       input: { repoRoot, cwd: provisioned.cwd, discardUntracked: true },
+    })
+  })
+
+  it("warns when provisioning from a shallow source checkout but still completes", async () => {
+    const source = await makeTempRepo()
+    cleanupPaths.push(source)
+    const shallow = join(dirname(source), "shallow-source")
+    cleanupPaths.push(shallow)
+    await execGit(dirname(source), ["clone", "--depth", "1", `file://${source}`, shallow])
+
+    const out: string[] = []
+    const setupLogPath = join(shallow, "setup.log")
+    const provisioned = await runWithProvisionContext(
+      { onOutput: (text) => out.push(text) },
+      () =>
+        runTool({
+          tool: provisionWorktreeTool,
+          candidates,
+          input: {
+            repoRoot: shallow,
+            base: "main",
+            slug: "from-shallow",
+            setupLogPath,
+            depsCmd: "node -e \"require('fs').writeFileSync('deps.txt','ok')\"",
+          },
+        }),
+    )
+    cleanupPaths.push(provisioned.cwd)
+
+    expect(await readFile(join(provisioned.cwd, "deps.txt"), "utf8")).toBe("ok")
+    const output = out.join("")
+    expect(output).toContain("source checkout is shallow")
+    expect(output).toContain("fetch --unshallow")
+
+    const log = await readFile(setupLogPath, "utf8")
+    expect(log).toContain("source checkout is shallow")
+    expect(log).toContain("fetch --unshallow")
+
+    await runTool({
+      tool: cleanupWorktreeTool,
+      candidates,
+      input: { repoRoot: shallow, cwd: provisioned.cwd, discardUntracked: true },
     })
   })
 
