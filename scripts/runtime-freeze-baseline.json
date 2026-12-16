@@ -3,7 +3,7 @@
   "lineLimit": 1500,
   "frozenFiles": {
     "packages/runtime/src/agent-tools.ts": 3096,
-    "packages/runtime/src/apps/tools.ts": 4604,
+    "packages/runtime/src/apps/tools.ts": 4599,
     "packages/runtime/src/config/config-schema.ts": 3426,
     "packages/runtime/src/config/config.ts": 1525,
     "packages/runtime/src/automation/cron-scheduler.ts": 1641,
