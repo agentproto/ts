@@ -60,7 +60,7 @@ export const worktreeToolDoc = defineToolFamilyDoc({
           outcome: "Reads only that session's worktree; `full: true` adds `sessions[]`.",
         },
       ],
-      returns: "`worktrees[]` with `path`, `class`, `dirty`, `pr` (state, number, url) and `liveness`.",
+      returns: "`worktrees[]` with `path`, `class`, `dirty`, `shallowSource`, `pr` (state, number, url) and `liveness`.",
       pitfalls: [
         "A session reference wins over `repoRoot` and `workspaceSlug`; a session that has no worktree returns an empty list.",
         "It is an error when the daemon was started without a worktree status lister.",

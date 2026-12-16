@@ -22,12 +22,7 @@ import { homedir } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { z } from "zod"
 import { currentExecDeadline, execArgv, execGit } from "./exec.js"
-
-/** Best-effort shallow check for a source checkout; never throws. */
-async function isShallowSourceCheckout(repoRoot: string): Promise<boolean> {
-  const res = await execArgv("git", ["-C", repoRoot, "rev-parse", "--is-shallow-repository"], repoRoot).catch(() => null)
-  return res?.exitCode === 0 && res.stdout.trim() === "true"
-}
+import { isShallowSourceCheckout } from "./shallow-source.js"
 import type { ForgeClient, ForgePullRequestRef } from "./forge.js"
 import {
   computeProvenance,

@@ -135,13 +135,16 @@ export const provisionWorktreeBuiltin = implementTool(
 
     const shallowWarning = await shallowSourceWarning(input.repoRoot)
     if (shallowWarning) {
-      const line = `[worktree] ${shallowWarning}\n`
+      const notice = `[worktree] ${shallowWarning}`
+      const line = `${notice}\n`
+      console.warn(notice)
       try {
         ctx?.onOutput?.(line, "stderr")
       } catch {
         // An observer must never break provisioning.
       }
       if (input.setupLogPath) {
+        await mkdir(dirname(input.setupLogPath), { recursive: true }).catch(() => {})
         await appendFile(input.setupLogPath, line).catch(() => {
           // Best-effort: log persistence must not fail provisioning.
         })

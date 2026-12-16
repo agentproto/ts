@@ -236,43 +236,81 @@ describe("worktree.provision + worktree.cleanup (real git, disposable repo)", ()
   it("warns when provisioning from a shallow source checkout but still completes", async () => {
     const source = await makeTempRepo()
     cleanupPaths.push(source)
-    const shallow = join(dirname(source), "shallow-source")
-    cleanupPaths.push(shallow)
-    await execGit(dirname(source), ["clone", "--depth", "1", `file://${source}`, shallow])
+    const shallowParent = await mkdtemp(join(tmpdir(), "wt-shallow-source-"))
+    cleanupPaths.push(shallowParent)
+    const shallow = join(shallowParent, "clone")
+    await execGit(shallowParent, ["clone", "--depth", "1", `file://${source}`, shallow])
 
     const out: string[] = []
-    const setupLogPath = join(shallow, "setup.log")
-    const provisioned = await runWithProvisionContext(
-      { onOutput: (text) => out.push(text) },
-      () =>
-        runTool({
-          tool: provisionWorktreeTool,
-          candidates,
-          input: {
-            repoRoot: shallow,
-            base: "main",
-            slug: "from-shallow",
-            setupLogPath,
-            depsCmd: "node -e \"require('fs').writeFileSync('deps.txt','ok')\"",
-          },
-        }),
-    )
-    cleanupPaths.push(provisioned.cwd)
+    const warns: string[] = []
+    const origWarn = console.warn
+    console.warn = (...args: unknown[]) => { warns.push(args.map(String).join(" ")) }
+    const setupLogPath = join(shallowParent, "nested", "logs", "setup.log")
+    try {
+      const provisioned = await runWithProvisionContext(
+        { onOutput: (text) => out.push(text) },
+        () =>
+          runTool({
+            tool: provisionWorktreeTool,
+            candidates,
+            input: {
+              repoRoot: shallow,
+              base: "main",
+              slug: "from-shallow",
+              setupLogPath,
+              depsCmd: "node -e \"require('fs').writeFileSync('deps.txt','ok')\"",
+            },
+          }),
+      )
+      cleanupPaths.push(provisioned.cwd)
 
-    expect(await readFile(join(provisioned.cwd, "deps.txt"), "utf8")).toBe("ok")
-    const output = out.join("")
-    expect(output).toContain("source checkout is shallow")
-    expect(output).toContain("fetch --unshallow")
+      expect(await readFile(join(provisioned.cwd, "deps.txt"), "utf8")).toBe("ok")
+      const output = out.join("")
+      expect(output).toContain("source checkout is shallow")
+      expect(output).toContain("fetch --unshallow")
+      expect(warns.join("\n")).toContain("source checkout is shallow")
 
-    const log = await readFile(setupLogPath, "utf8")
-    expect(log).toContain("source checkout is shallow")
-    expect(log).toContain("fetch --unshallow")
+      const log = await readFile(setupLogPath, "utf8")
+      expect(log).toContain("source checkout is shallow")
+      expect(log).toContain("fetch --unshallow")
 
-    await runTool({
-      tool: cleanupWorktreeTool,
-      candidates,
-      input: { repoRoot: shallow, cwd: provisioned.cwd, discardUntracked: true },
-    })
+      await runTool({
+        tool: cleanupWorktreeTool,
+        candidates,
+        input: { repoRoot: shallow, cwd: provisioned.cwd, discardUntracked: true },
+      })
+    } finally {
+      console.warn = origWarn
+    }
+  })
+
+  it("warns on stderr when provisioning a shallow source checkout without a provision context", async () => {
+    const source = await makeTempRepo()
+    cleanupPaths.push(source)
+    const shallowParent = await mkdtemp(join(tmpdir(), "wt-shallow-nocontext-"))
+    cleanupPaths.push(shallowParent)
+    const shallow = join(shallowParent, "clone")
+    await execGit(shallowParent, ["clone", "--depth", "1", `file://${source}`, shallow])
+
+    const warns: string[] = []
+    const origWarn = console.warn
+    console.warn = (...args: unknown[]) => { warns.push(args.map(String).join(" ")) }
+    try {
+      const provisioned = await runTool({
+        tool: provisionWorktreeTool,
+        candidates,
+        input: {
+          repoRoot: shallow,
+          base: "main",
+          slug: "from-shallow-nocontext",
+        },
+      })
+      cleanupPaths.push(provisioned.cwd)
+      expect(warns.join("\n")).toContain("source checkout is shallow")
+      expect(warns.join("\n")).toContain("fetch --unshallow")
+    } finally {
+      console.warn = origWarn
+    }
   })
 
   it("falls back to agentproto.json's declarative linkPaths when the tool input omits it", async () => {

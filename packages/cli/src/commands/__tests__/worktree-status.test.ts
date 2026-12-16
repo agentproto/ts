@@ -29,8 +29,9 @@ describe("agentproto worktree ls --status", () => {
   it("includes shallowSource in json output for a shallow source checkout", { timeout: 20000 }, async () => {
     const source = await makeRepo()
     cleanup.push(source)
-    const shallow = join(dirname(source), "shallow")
-    cleanup.push(shallow)
+    const shallowParent = await mkdtemp(join(tmpdir(), "wt-cli-shallow-"))
+    cleanup.push(shallowParent)
+    const shallow = join(shallowParent, "clone")
     execFileSync("git", ["clone", "--depth", "1", `file://${source}`, shallow], { stdio: "pipe" })
 
     const { runWorktree } = await import("../worktree.js")

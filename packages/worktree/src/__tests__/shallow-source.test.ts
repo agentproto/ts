@@ -26,7 +26,7 @@ describe("shallowSourceWarning", () => {
   it("returns a warning for a shallow source checkout", async () => {
     const source = await makeRepo()
     cleanup.push(source)
-    const shallow = join(source, "..", "shallow-clone")
+    const shallow = join(await mkdtemp(join(tmpdir(), "wt-shallow-clone-")), "clone")
     cleanup.push(shallow)
     execFileSync("git", ["clone", "--depth", "1", `file://${source}`, shallow], { stdio: "pipe" })
 

@@ -1000,8 +1000,9 @@ describe("shallowSource flag", () => {
   it("computeWorktreeStatus reports shallowSource true for a shallow checkout", async () => {
     const source = await makeRepo()
     cleanupPaths.push(source)
-    const shallow = join(source, "..", "shallow-for-status")
-    cleanupPaths.push(shallow)
+    const shallowParent = await mkdtemp(join(tmpdir(), "wt-shallow-status-"))
+    cleanupPaths.push(shallowParent)
+    const shallow = join(shallowParent, "clone")
     const { execFileSync } = await import("node:child_process")
     execFileSync("git", ["clone", "--depth", "1", `file://${source}`, shallow], { stdio: "pipe" })
 

@@ -863,6 +863,7 @@ export interface WorktreeStatusCompactItem {
   branch: string | null
   class: WorktreeStatusView["class"]
   reclaimable: boolean
+  shallowSource?: boolean
   dirty: WorktreeStatusView["dirty"]
   changes?: WorktreeStatusView["changes"]
   base: WorktreeStatusView["base"]
@@ -877,6 +878,7 @@ export const compactWorktreeStatus = (
   branch: w.branch,
   class: w.class,
   reclaimable: w.reclaimable,
+  ...(w.shallowSource !== undefined ? { shallowSource: w.shallowSource } : {}),
   dirty: w.dirty,
   ...(w.changes ? { changes: w.changes } : {}),
   base: w.base,
