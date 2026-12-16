@@ -1476,9 +1476,8 @@ export function createSessionsRegistry(opts?: {
    *  spawning a replacement session. */
   resolveAgentAdapter?: AgentAdapterResolver
   /** Harness capability lister — the "which installed harness has usable
-   *  credentials" signal behind handoff suggestions (the `handoff:<harness>`
-   *  options of the `ask`-mode context question and the
-   *  `session:handoff-suggested` event). Omitted → nothing is suggested. */
+   *  credentials" signal behind the `session:handoff-suggested` event.
+   *  Omitted → nothing is suggested. */
   listHarnessCapabilities?: AdapterCapabilitiesLister
   /** Proactive quota watch for `contextContinuity.handoffAtQuotaRemaining`:
    *  the reader + the profile resolver for the session's `accessProfile`.
@@ -5284,7 +5283,7 @@ export function createSessionsRegistry(opts?: {
     }
   }
 
-  /** The user picked a `handoff:<harness>` option: the same path as
+  /** The user picked a `handoff:<harness>` option (kept for compatibility; the context card no longer offers it): the same path as
    *  `POST /sessions/:id/handoff`. The source session is left running, like
    *  the explicit verb. */
   async function performContextHandoff(rt: SessionRuntime, harness: string): Promise<void> {
@@ -5823,7 +5822,7 @@ export function createSessionsRegistry(opts?: {
         rt.desc.awaitingQuestion = {
           source: "structured",
           text: `Context is at ${currentPct}%. Continue fresh to avoid losing continuity?`,
-          // Two answers here; clients add "compact" themselves. "continue-fresh"
+          // Two answers here; a UI may add its own compact action. "continue-fresh"
           // is the hand-off (the runtime picks the resuming model), "keep-going"
           // dismisses the card.
           options: ["continue-fresh", "keep-going"],

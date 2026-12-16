@@ -145,17 +145,18 @@ A harness is only suggested when it is installed, has a usable credential
 the session already runs on. With no such harness, nothing is suggested.
 
 **Context threshold (`ask` mode).** When the context window crosses the
-`compactAtPct` / `continueFreshAtPct` band, the session's question gains one
-`handoff:<harness>` option per eligible harness, next to `continue-fresh` and
-`keep-going`:
+`compactAtPct` / `continueFreshAtPct` band, the session's question offers two
+answers, `continue-fresh` (hand off to a fresh session; the runtime picks the
+resuming model) and `keep-going` (dismiss the card). Clients add a compact
+action next to them. To move to a specific harness, use
+`agentproto sessions handoff <id> --to <harness>`.
 
 ```
 Context is at 78%. Continue fresh to avoid losing continuity?
-options: continue-fresh · handoff:codex · keep-going
+options: continue-fresh · keep-going
 ```
 
-Answering `handoff:codex` is the same as `agentproto sessions handoff <id> --to
-codex`. This only fires for adapters whose usage frames carry both a context
+This only fires for adapters whose usage frames carry both a context
 window size and the tokens used: `claude-code`, `claude-sdk`, `pi` and
 `opencode` do. Adapters that report `size: 0` (`jcode`) never reach the
 threshold, so no question is raised there; for any other ACP-backed adapter it
