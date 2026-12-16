@@ -1,5 +1,19 @@
 # @agentproto/driver
 
+## 0.5.0
+
+### Minor Changes
+
+- 2175136: Support AIP-53 published data types and host-managed storage bindings. Validate bundled schemas and migration paths offline, and resolve storage for services and explicitly granted tool handlers.
+
+### Patch Changes
+
+- 0831b96: Preserve full auth config when loading driver manifests and enforce delegated-answer checks for workflow suspend/escalate resolutions.
+- Updated dependencies [7e75691]
+  - @agentproto/doctype@0.3.0
+  - @agentproto/manifest@0.4.1
+  - @agentproto/tool@0.9.2
+
 ## 0.4.9
 
 ### Patch Changes

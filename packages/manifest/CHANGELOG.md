@@ -1,5 +1,12 @@
 # @agentproto/manifest
 
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [7e75691]
+  - @agentproto/doctype@0.3.0
+
 ## 0.4.0
 
 ### Minor Changes

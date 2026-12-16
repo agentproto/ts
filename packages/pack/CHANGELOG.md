@@ -1,5 +1,16 @@
 # @agentproto/pack
 
+## 1.0.6
+
+### Patch Changes
+
+- Updated dependencies [7e75691]
+  - @agentproto/doctype@0.3.0
+  - @agentproto/role@0.3.6
+  - @agentproto/manifest@0.4.1
+  - @agentproto/persona@0.2.4
+  - @agentproto/policy@0.3.5
+
 ## 1.0.5
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # @agentproto/workflow
 
+## 0.8.5
+
+### Patch Changes
+
+- Updated dependencies [7e75691]
+  - @agentproto/doctype@0.3.0
+  - @agentproto/manifest@0.4.1
+
 ## 0.8.4
 
 ### Patch Changes

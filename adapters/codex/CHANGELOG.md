@@ -1,5 +1,15 @@
 # @agentproto/adapter-codex
 
+## 2.2.8
+
+### Patch Changes
+
+- 9eca1a9: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- Updated dependencies [44f0b6c]
+- Updated dependencies [0a6d9f8]
+- Updated dependencies [3de5698]
+  - @agentproto/harness@4.5.4
+
 ## 2.2.7
 
 ### Patch Changes

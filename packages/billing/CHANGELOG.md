@@ -1,5 +1,24 @@
 # @agentproto/billing
 
+## 1.0.0
+
+### Major Changes
+
+- f5b9528: `anchor.creditsPerUnit` and every `fx.<currency>` literal are read from the YAML scalar source text, never as JavaScript floats, so a rate with more than ~17 significant digits stays exact end to end (AIP-74 E4). The parser keeps the raw scalar text and carries it through `deriveManifest` / `ratesDigest`; the zod schema and `BILLING.schema.json` now describe these as decimal text.
+
+### Patch Changes
+
+- c57e486: `debtLotId` and `resolveLimit` now take the canonical asset ref: a lowercase or `aip://49/`-prefixed spelling names the same lot and the same limit as the canonical form. The fiat-asset reads of the journal (payment, reclaim) and the fiat declaration also use the canonical ref.
+- 9a2ffc6: Enforce `ConvertEdge.cap` in `planConvert` and require caller-provided window usage when a cap is declared.
+- 65db99d: Wire overdraft compensation into every credit-entry path (grant/top-up, renewal includes, transfers, refund-reversal and dispute-win give-backs) so credits landing on an indebted account extinguish the debt in the same commit.
+- 4df169c: Add regression tests for compensation repay guards in the SQLite store and for serializable-default migration locking in Postgres.
+- Updated dependencies [9a2ffc6]
+- Updated dependencies [7e75691]
+  - @agentproto/wallet@0.5.1
+  - @agentproto/doctype@0.3.0
+  - @agentproto/product@1.0.8
+  - @agentproto/manifest@0.4.1
+
 ## 0.6.0
 
 ### Minor Changes

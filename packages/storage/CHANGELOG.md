@@ -1,5 +1,14 @@
 # @agentproto/storage
 
+## 0.4.6
+
+### Patch Changes
+
+- Updated dependencies [7e75691]
+  - @agentproto/doctype@0.3.0
+  - @agentproto/manifest@0.4.1
+  - @agentproto/policy@0.3.5
+
 ## 0.4.5
 
 ### Patch Changes

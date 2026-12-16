@@ -1,5 +1,14 @@
 # @agentproto/adapter-gemini
 
+## 0.3.16
+
+### Patch Changes
+
+- Updated dependencies [44f0b6c]
+- Updated dependencies [0a6d9f8]
+- Updated dependencies [3de5698]
+  - @agentproto/harness@4.5.4
+
 ## 0.3.15
 
 ### Patch Changes

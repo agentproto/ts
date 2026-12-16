@@ -1,5 +1,23 @@
 # @agentproto/adapter-opencode
 
+## 1.12.7
+
+### Patch Changes
+
+- 0a6d9f8: Use `@opencode/cli@2.5.1` for OpenCode ACP and OpenCode 2 for native terminal launches. Read usage and transcripts from the OpenCode 2 session tables and retain support for OpenCode 1 transcript databases.
+
+  Set `AGENTPROTO_OPENCODE_BIN` on the daemon host to use an existing OpenCode 2 executable for ACP.
+
+- Updated dependencies [44f0b6c]
+- Updated dependencies [1f81d2d]
+- Updated dependencies [10f3c9c]
+- Updated dependencies [0a6d9f8]
+- Updated dependencies [1de6db6]
+- Updated dependencies [3de5698]
+  - @agentproto/harness@4.5.4
+  - @agentproto/model-catalog@0.19.1
+  - @agentproto/auth@2.2.0
+
 ## 1.12.6
 
 ### Patch Changes

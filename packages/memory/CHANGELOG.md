@@ -1,5 +1,12 @@
 # @agentproto/memory
 
+## 0.1.5
+
+### Patch Changes
+
+- Updated dependencies [7e75691]
+  - @agentproto/doctype@0.3.0
+
 ## 0.1.4
 
 ### Patch Changes

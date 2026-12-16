@@ -1,5 +1,19 @@
 # @agentproto/adapter-claude-sdk
 
+## 0.7.51
+
+### Patch Changes
+
+- dceffd6: Migrate the adapter ACP servers to the SDK 2 app API while retaining ACP v1 on the wire.
+- 9eca1a9: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- Updated dependencies [44f0b6c]
+- Updated dependencies [1f81d2d]
+- Updated dependencies [0a6d9f8]
+- Updated dependencies [1de6db6]
+- Updated dependencies [3de5698]
+  - @agentproto/harness@4.5.4
+  - @agentproto/model-catalog@0.19.1
+
 ## 0.7.50
 
 ### Patch Changes

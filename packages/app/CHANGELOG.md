@@ -1,5 +1,26 @@
 # @agentproto/app-kit
 
+## 2.11.0
+
+### Minor Changes
+
+- 2175136: Support AIP-53 published data types and host-managed storage bindings. Validate bundled schemas and migration paths offline, and resolve storage for services and explicitly granted tool handlers.
+
+### Patch Changes
+
+- Updated dependencies [0831b96]
+- Updated dependencies [2175136]
+- Updated dependencies [7e75691]
+  - @agentproto/driver@0.5.0
+  - @agentproto/agent@0.7.1
+  - @agentproto/driver-cli@0.3.10
+  - @agentproto/driver-http@0.3.6
+  - @agentproto/tool@0.9.2
+  - @agentproto/workflow@0.8.5
+  - @agentproto/workspace@2.0.6
+  - @agentproto/bridge@0.3.10
+  - @agentproto/workflow-loader@0.2.15
+
 ## 2.10.3
 
 ### Patch Changes

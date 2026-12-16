@@ -1,6 +1,0 @@
----
-"@agentproto/runtime": minor
-"@agentproto/cli": minor
----
-
-Every non-allow hooks rule on an imported MCP tool (`hold`, `gate`, `deny` and `approve`) now opens a pinned approval from the approvals engine instead of a plain pending permission (`requestToolPermission` is no longer reached by this seam): the request kind is `imported-tool:<alias>/<tool>`, it carries the target and its `approver`, so it appears in `GET /approvals`, is delivered through `approvals.routing`/REACH, and can be decided from the same surfaces as every other engine approval. A `deny` hooks rule at this seam is a human decision, not a silent refusal (the hard refusals stay the deny grants and the action gate's `deny` verdict). The `tools.modes` per-target table now accepts the imported target `<alias>/<tool>`: a line wins over the hooks rules (`auto` runs with nothing opened, `approve` asks through the engine with the line's `approver`, `bypass` runs without a prompt or a verdict, journalled on the action gate, and binds to the daemon's owner only). The action gate's `ask` verdict on a classified effectful call (or in `enforce`) forces an engine approval in every mode but `bypass`, even when no hooks rule matches.

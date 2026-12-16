@@ -1,5 +1,11 @@
 # @agentproto/define-doctype
 
+## 0.3.0
+
+### Minor Changes
+
+- 7e75691: Add the shared manifest serializer (`stringifyManifest`) and frontmatter projector (`canonicalFrontmatter`) to `@agentproto/doctype`, rebuild the agent/role/skill renderers on them, and add `renderRoutineMd` so `routine` renders its body through the same normalization as the other doctypes.
+
 ## 0.2.2
 
 ### Patch Changes

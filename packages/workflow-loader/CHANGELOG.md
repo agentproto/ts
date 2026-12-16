@@ -1,5 +1,11 @@
 # @agentproto/workflow-loader
 
+## 0.2.15
+
+### Patch Changes
+
+- @agentproto/workflow@0.8.5
+
 ## 0.2.14
 
 ### Patch Changes

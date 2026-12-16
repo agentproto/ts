@@ -1,5 +1,11 @@
 # @agentproto/storage-github
 
+## 0.2.8
+
+### Patch Changes
+
+- @agentproto/storage@0.4.6
+
 ## 0.2.7
 
 ### Patch Changes
