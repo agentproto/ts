@@ -234,6 +234,7 @@ describe("per-session worktree lookup + descriptor fields", () => {
           branch: "wt/feat",
           class: "hold",
           reclaimable: false,
+          shallowSource: false,
           dirty: true,
           changes: { modified: 1, staged: 0, untracked: 0 },
           base: { ref: "origin/main", ahead: 2, behind: 0 },
