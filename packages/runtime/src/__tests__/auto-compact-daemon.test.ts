@@ -122,7 +122,6 @@ describe("autocompact at the turn boundary", () => {
     const firstTurn = reg.sendPrompt(id, "do the thing")
     try {
       await vi.waitFor(() => expect(h.prompts.at(-1)).toMatch(/^\/compact/))
-      expect(listHarnessCapabilities).toHaveBeenCalledTimes(1)
       await firstTurn
       expect(reg.get(id)?.awaitingQuestion).toBeUndefined()
       expect(reg.get(id)?.awaitingInput).toBe(false)
@@ -155,8 +154,9 @@ describe("autocompact at the turn boundary", () => {
     writeFileSync(join(dir, "checkpoints"), "not a directory")
 
     await reg.sendPrompt(id, "do the thing")
-    await vi.waitFor(() => expect(listHarnessCapabilities).toHaveBeenCalledTimes(2))
-    expect(reg.get(id)?.awaitingQuestion).toMatchObject({ kind: "context", text: expect.stringContaining("67%") })
+    await vi.waitFor(() =>
+      expect(reg.get(id)?.awaitingQuestion).toMatchObject({ kind: "context", text: expect.stringContaining("67%") }),
+    )
     expect(reg.get(id)?.awaitingInput).toBe(true)
     expect(h.prompts).toEqual(["do the thing"])
   })

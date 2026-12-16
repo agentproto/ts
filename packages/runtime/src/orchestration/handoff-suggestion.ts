@@ -1,7 +1,7 @@
 /**
  * Cross-harness handoff SUGGESTIONS. agentproto only ever proposes a switch —
  * the user runs `agentproto sessions handoff <id> --to <harness>` (or answers
- * a `handoff:<harness>` option) to make it happen. Nothing here spawns.
+ * a driver-provided `handoff:<harness>` option) to make it happen. Nothing here spawns.
  */
 
 import type { AdapterCapabilitiesLister } from "../http/http-adapter-types.js"

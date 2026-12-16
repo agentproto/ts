@@ -85,7 +85,6 @@ import type { ResolvedSessionSkill } from "../skill-imports.js"
 import type { AdapterCapabilitiesLister, AgentAdapterResolver } from "../http/http-adapter-types.js"
 import type { QuotaReadableProfile, RemainingQuotaReader } from "../accounts/remaining-quota.js"
 import {
-  HANDOFF_OPTION_PREFIX,
   buildHandoffSuggestions,
   handoffSuggestionLines,
   harnessDisplayName,
@@ -1477,9 +1476,8 @@ export function createSessionsRegistry(opts?: {
    *  spawning a replacement session. */
   resolveAgentAdapter?: AgentAdapterResolver
   /** Harness capability lister — the "which installed harness has usable
-   *  credentials" signal behind handoff suggestions (the `handoff:<harness>`
-   *  options of the `ask`-mode context question and the
-   *  `session:handoff-suggested` event). Omitted → nothing is suggested. */
+   *  credentials" signal behind the `session:handoff-suggested` event.
+   *  Omitted → nothing is suggested. */
   listHarnessCapabilities?: AdapterCapabilitiesLister
   /** Proactive quota watch for `contextContinuity.handoffAtQuotaRemaining`:
    *  the reader + the profile resolver for the session's `accessProfile`.
@@ -5285,7 +5283,7 @@ export function createSessionsRegistry(opts?: {
     }
   }
 
-  /** The user picked a `handoff:<harness>` option: the same path as
+  /** The user picked a `handoff:<harness>` option (kept for compatibility; the context card no longer offers it): the same path as
    *  `POST /sessions/:id/handoff`. The source session is left running, like
    *  the explicit verb. */
   async function performContextHandoff(rt: SessionRuntime, harness: string): Promise<void> {
@@ -5813,10 +5811,6 @@ export function createSessionsRegistry(opts?: {
         const question = rt.desc.awaitingQuestion
         if (rt.busy || rt.contextRescue || hasOtherContextInteraction(rt.desc) || !shouldAskContextQuestion(rt.desc, pct)) return
         const generation = rt.contextDecisionGeneration
-        const handoffHarnesses = await listHandoffHarnesses(
-          rt.desc.harness ?? rt.desc.adapterSlug ?? "claude-code",
-          opts?.listHarnessCapabilities,
-        )
         if (
           !isSessionAlive(rt) || rt.busy || rt.contextRescue ||
           rt.contextDecisionGeneration !== generation ||
@@ -5828,13 +5822,10 @@ export function createSessionsRegistry(opts?: {
         rt.desc.awaitingQuestion = {
           source: "structured",
           text: `Context is at ${currentPct}%. Continue fresh to avoid losing continuity?`,
-          options: [
-            "continue-fresh",
-            ...handoffHarnesses.map(h => `${HANDOFF_OPTION_PREFIX}${h}`),
-            "keep-going",
-          ],
-          // The question IS the recommendation — "Continue fresh" is the
-          // daemon's own sentence — so surface it for one-click answers.
+          // Two answers here; a UI may add its own compact action. "continue-fresh"
+          // is the hand-off (the runtime picks the resuming model), "keep-going"
+          // dismisses the card.
+          options: ["continue-fresh", "keep-going"],
           recommended: "continue-fresh",
           kind: "context",
         }
