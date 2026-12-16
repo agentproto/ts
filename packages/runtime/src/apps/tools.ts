@@ -945,6 +945,16 @@ async function dispatchAllowlistedAppTool(
   if (input.tool === "app_link_mint") {
     return errorResult(`app_tool_call: "app_link_mint" is a privileged daemon action, never reachable via app_tool_call.`)
   }
+  // Defense in depth: `app_tool_call` is a gateway meta-tool, never a real
+  // inner tool. The app UI route refuses a nested meta-call while unwrapping
+  // it; refusing it here as well keeps every gateway surface (MCP verb,
+  // builtin panels, direct callers) from forwarding one to the daemon-level
+  // dispatcher, even if an app list includes the meta-tool name.
+  if (input.tool === "app_tool_call") {
+    return errorResult(
+      `app_tool_call: nested "app_tool_call" meta-calls are refused.`,
+    )
+  }
 
   let args: Record<string, unknown>
   if (linkScope) {

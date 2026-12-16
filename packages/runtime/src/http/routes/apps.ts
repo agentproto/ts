@@ -26,7 +26,9 @@ import { readJsonBody } from "../http-request-body.js"
  *  (`callTool("app_tool_call", { appId, tool, args })` — see media-viewer's
  *  `callApp`), so that meta-call is unwrapped here: the inner tool runs
  *  against THIS route's app, and an inner appId naming a different app is
- *  refused rather than silently re-scoped. */
+ *  refused rather than silently re-scoped. A meta-call nested inside a
+ *  meta-call is refused at this unwrap step, before any dispatch, so a
+ *  request scoped to one app can never reach another app's tools. */
 export async function handleAppUiToolCall(
   req: IncomingMessage,
   res: ServerResponse,
