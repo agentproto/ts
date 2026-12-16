@@ -86,6 +86,14 @@ describe("startProvisionWatchdog", () => {
     expect(wd.tripped()?.message).toContain('phase "deps"')
   })
 
+  it("names the queued phase when maxMs trips while paused", async () => {
+    const wd = startProvisionWatchdog({ stallTimeoutMs: 5_000, maxMs: 80 })
+    wd.pause("clone")
+    await sleep(180)
+    expect(wd.tripped()?.kind).toBe("max")
+    expect(wd.tripped()?.message).toContain('phase "clone"')
+  })
+
   it("does not stall-trip in an unwatched (in-process) phase, but the hard cap still does", async () => {
     const wd = startProvisionWatchdog({ stallTimeoutMs: 50, maxMs: 200 })
     wd.phase("clone", false)

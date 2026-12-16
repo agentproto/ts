@@ -203,12 +203,17 @@ as the other worktree lifecycle defaults:
 - Regular daemon provisioning (without `sourcesFirst`) uses the same
   background mechanism: the worktree is returned as soon as its sources are
   ready, and `depsCmd` / `worktree.setup` hooks / clone/copy phases keep
-  running under `worktreePreparation`. A dependency-installation failure no
-  longer fails provisioning: the session can start, `state.deps` becomes
-  `failed`, `state.sources` stays `ready`, and `state.message` explains the
-  failure and the next step (push the branch and read CI, or retry the install
-  in the worktree). A config declaring only `worktree.setup` still works this
-  way.
+  running under `worktreePreparation`. `deps` flips to `ready` once
+  clone/deps/copy are done, before `worktree.setup` hooks run, so `worktree
+  wait --for deps` does not block on setup hooks. A dependency-installation
+  failure no longer fails provisioning: the session can start, `state.deps`
+  becomes `failed`, `state.sources` stays `ready`, and `state.message`
+  explains the failure and the next step (push the branch and read CI, or
+  retry the install in the worktree). A failing `worktree.setup` hook leaves
+  `deps: ready`, marks `typescript: failed` as the catch-all follow-up
+  capability (there is no dedicated `setup` field), and names `worktree.setup`
+  in `state.message`; clone/copy failures are attributed to their own phase.
+  A config declaring only `worktree.setup` still works this way.
 
 ## Spawning an agent straight into a worktree
 

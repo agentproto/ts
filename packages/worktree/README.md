@@ -86,8 +86,10 @@ set up, torn down, and what dev services it runs:
   provisioning** with its captured output. With background daemon preparation
   (`agent_start({ worktree })` / `sourcesFirst`), the worktree and session
   start once sources are ready and the setup failure is reported on
-  `worktreePreparation` (`state.message`, with the failing capability marked
-  `failed`) instead of failing provisioning. A failing teardown command is
+  `worktreePreparation` instead of failing provisioning: `state.message` names
+  the failing phase, `deps` stays `ready` once clone/deps/copy finished, and
+  `typescript` is marked `failed` as the catch-all follow-up capability. A
+  failing teardown command is
   logged but never blocks cleanup. Hooks run WITHOUT a TTY, so their env is
   explicitly non-interactive: `CI=true` and
   `npm_config_confirm_modules_purge=false` are set unless the environment

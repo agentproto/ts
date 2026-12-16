@@ -114,8 +114,9 @@ export interface ProvisionWatchdog {
    *  run in-process and print nothing (`clone`, `copy`); `maxMs` still runs. */
   phase(phase: ProvisionPhase, watched: boolean): void
   /** Pause the stall clock until the next watched `phase()` call (e.g. while
-   *  queued for a provisioning slot); `maxMs` keeps running. */
-  pause(): void
+   *  queued for a provisioning slot); `maxMs` keeps running. An optional
+   *  `phase` records what is waiting so a `maxMs` trip names it. */
+  pause(phase?: ProvisionPhase): void
   stop(): void
 }
 
@@ -205,7 +206,8 @@ export function startProvisionWatchdog(opts: ProvisionWatchdogOptions): Provisio
       lastActivity = now()
       armStall()
     },
-    pause() {
+    pause(phase) {
+      if (phase) current = phase
       watched = false
       armStall()
     },

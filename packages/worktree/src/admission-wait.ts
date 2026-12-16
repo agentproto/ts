@@ -52,6 +52,7 @@ export function watchAdmissionStatus(args: {
   const waiting = new Set<string>()
   const pendingGates = new Set<string>()
   let chain: Promise<void> = Promise.resolve()
+  let queuedReleases = 0
   let fallbackToken = 0
 
   // Write through a temp file + rename so the guard shim never observes an
@@ -70,20 +71,24 @@ export function watchAdmissionStatus(args: {
   }
 
   const release = (): void => {
+    queuedReleases += 1
     chain = chain.then(async () => {
       try {
         await args.hooks.onAdmissionWait?.()
       } catch {
         // A lease-hook failure must never wedge the guarded command.
+      } finally {
+        queuedReleases -= 1
       }
     })
   }
 
   const acquireAndOpenGates = (): void => {
     chain = chain.then(async () => {
-      // A newer waiter arrived before this step ran: keep the slot released
-      // until every concurrent guard of this command is admitted.
-      if (waiting.size > 0) return
+      // A newer waiter/release is already queued behind this step (or arrived
+      // before it ran): keep the slot released and every gate closed until
+      // that release has run and a later acquire pass can open them.
+      if (waiting.size > 0 || queuedReleases > 0) return
       if (pendingGates.size === 0) return
       let admitted = true
       try {
@@ -97,11 +102,12 @@ export function watchAdmissionStatus(args: {
         for (const token of gates) writeGate(token, "deny")
         return
       }
-      // A new guard may have started waiting while we awaited the re-acquire.
-      // Its release() is chained after this step: leave every pending gate
-      // closed so it drops the slot, and open them all on the next pass once
-      // that guard is admitted too.
-      if (waiting.size > 0) return
+      // A guard may have started waiting (or even completed its wait/admit
+      // cycle) while we awaited the re-acquire: its release() is chained
+      // after this step, so leaving pendingGates intact lets that release
+      // drop the slot and the next queued acquire pass open every gate once
+      // no release is pending.
+      if (waiting.size > 0 || queuedReleases > 0) return
       const gates = [...pendingGates]
       pendingGates.clear()
       for (const token of gates) writeGate(token, "go")

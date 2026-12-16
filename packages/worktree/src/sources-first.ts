@@ -173,8 +173,8 @@ export async function prepareWorktreeInBackground(
           })
           // The stall clock is armed by the first watched phase() call, once
           // a provisioning slot is actually held; queued time is bounded only
-          // by maxMs.
-          watchdog.pause()
+          // by maxMs, which names the first task's phase when it trips.
+          watchdog.pause(input.tasks[0]?.phase)
           const runSignal = AbortSignal.any([
             signal,
             watchdog.signal,
@@ -224,6 +224,11 @@ export async function prepareWorktreeInBackground(
           // Capabilities with no explicit task in this path (typescript for a
           // plain worktree.setup/depsCmd provisioning) are satisfied once the
           // heavy phases finish, so `worktree wait --for typescript` resolves.
+          // For regular provisioning `typescript` is also the catch-all
+          // follow-up capability: a failing worktree.setup task (declared with
+          // `capability: null`) marks it failed while deps stays ready, and
+          // @agentproto/worktree's describeFailure names hooks worktree.setup
+          // in state.message.
           let changed = false
           for (const capability of ["deps", "typescript"] as const) {
             if (state[capability] === "queued") {

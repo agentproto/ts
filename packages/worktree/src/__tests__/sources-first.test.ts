@@ -86,7 +86,9 @@ describe("sources-first preparation", () => {
     const occupied = await provisionScheduler.acquire({ repoKey: cwd })
     try {
       preparation.start(new AbortController().signal, () => {})
-      await expect(waitForWorktreePreparation(cwd, "deps", 3000)).rejects.toThrow("provisioning cap")
+      await expect(waitForWorktreePreparation(cwd, "deps", 3000)).rejects.toThrow(
+        /phase "deps".*provisioning cap/,
+      )
       expect(provisionScheduler.snapshot().queued).toBe(0)
       await expect(readFile(join(cwd, "installs"))).rejects.toMatchObject({ code: "ENOENT" })
     } finally {
