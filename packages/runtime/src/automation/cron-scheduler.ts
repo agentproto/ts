@@ -64,7 +64,7 @@ import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { AgentAdapterLister, AgentAdapterResolver } from "../http/http-adapter-types.js"
 import { restartAgentSession } from "../lifecycle/restart-core.js"
 import { isRetired, resolveSuccessor } from "./session-retirement.js"
-import { authProfileAsAdapterHint, type AuthProfileLookup } from "../adapter-slug-hint.js"
+import { authProfileAsHarnessHint, type AuthProfileLookup } from "../harness-slug-hint.js"
 import { toAgentStartCall, type DetachedAgentStartInput } from "../spawn/agent-start-schema.js"
 import { isCronCreator, type CronCreator } from "./cron-creator.js"
 import { createSessionMessage } from "../messaging/session-message.js"
@@ -257,17 +257,17 @@ export async function assertCronAdapterResolvable(
   const resolved = await deps.resolveAgentAdapter(slug).catch(() => null)
   if (resolved) return
 
-  let hint = await authProfileAsAdapterHint(slug, deps.getAuthProfile)
+  let hint = await authProfileAsHarnessHint(slug, deps.getAuthProfile)
   if (!hint) {
     const installed = await deps.listAgentAdapters?.().catch(() => undefined)
     if (installed && installed.length > 0) {
-      hint = `Installed adapters: ${installed.map(a => a.slug).sort().join(", ")}.`
+      hint = `Installed harnesses: ${installed.map(a => a.slug).sort().join(", ")}.`
     } else {
       hint = `If it has never been installed, run \`agentproto install ${slug}\` first.`
     }
   }
   throw new Error(
-    `cron action adapter '${slug}' could not be resolved — refusing to create a job ` +
+    `cron action harness '${slug}' could not be resolved — refusing to create a job ` +
       `that would fail at fire time. ${hint}`,
   )
 }

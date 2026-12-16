@@ -4,9 +4,9 @@
  * Thin surface test: the injected `listHarnessCapabilities` lister does the
  * real work (covered per-adapter in each adapter package + the cli's
  * `listHarnessCapabilities` in resolve.ts); this file only checks the tool
- * forwards `adapter`, reports "not configured" when unwired, and never lets
- * a secret value leak through the wire even if a misbehaving lister handed
- * one to it.
+ * forwards the harness slug (`harness`, or its deprecated `adapter` alias),
+ * reports "not configured" when unwired, and never lets a secret value leak
+ * through the wire even if a misbehaving lister handed one to it.
  */
 
 import { describe, it, expect } from "vitest"
@@ -75,6 +75,38 @@ describe("harness_capabilities", () => {
       const result = await h.client.callTool({ name: "harness_capabilities", arguments: {} })
       const capabilities = parseCapabilities(result)
       expect(capabilities).toEqual([FAKE])
+    } finally {
+      await h.close()
+    }
+  })
+
+  it("forwards the canonical `harness` argument to the lister without warning", async () => {
+    let received: { adapter?: string } | undefined
+    const h = await harness(async (opts) => {
+      received = opts
+      return [FAKE]
+    })
+    try {
+      const result = await h.client.callTool({ name: "harness_capabilities", arguments: { harness: "hermes" } })
+      expect(received).toEqual({ adapter: "hermes" })
+      const content = (result as { content: Array<{ text: string }> }).content
+      expect(content.some(c => c.text.startsWith("warning:"))).toBe(false)
+    } finally {
+      await h.close()
+    }
+  })
+
+  it("keeps `adapter` as a deprecated alias and warns", async () => {
+    let received: { adapter?: string } | undefined
+    const h = await harness(async (opts) => {
+      received = opts
+      return [FAKE]
+    })
+    try {
+      const result = await h.client.callTool({ name: "harness_capabilities", arguments: { adapter: "hermes" } })
+      expect(received).toEqual({ adapter: "hermes" })
+      const content = (result as { content: Array<{ text: string }> }).content
+      expect(content.some(c => c.text.includes("`adapter` is deprecated") && c.text.includes("use `harness`"))).toBe(true)
     } finally {
       await h.close()
     }

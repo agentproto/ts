@@ -388,7 +388,7 @@ resolution order: npm → config → catalog). Managed via
 
 A malformed entry (no string `bin`) is dropped on load with a warning rather
 than failing the whole config. See
-[`concepts/adapters.md`](../concepts/adapters.md#generic-acp-agents-zero-code).
+[`concepts/harnesses.md`](../concepts/harnesses.md#generic-acp-agents-zero-code).
 
 ### `worktrees: object`
 

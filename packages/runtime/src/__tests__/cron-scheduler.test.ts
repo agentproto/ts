@@ -966,8 +966,8 @@ describe("CronScheduler — create-time adapter check", () => {
           action: { kind: "agent", adapter: "no-such-adapter", prompt: "x" },
         }),
       ).rejects.toThrow(
-        "cron action adapter 'no-such-adapter' could not be resolved — refusing to create a job " +
-          "that would fail at fire time. Installed adapters: claude-code, codex.",
+        "cron action harness 'no-such-adapter' could not be resolved — refusing to create a job " +
+          "that would fail at fire time. Installed harnesses: claude-code, codex.",
       )
       expect(scheduler.list()).toEqual([])
     } finally {
@@ -980,13 +980,13 @@ describe("CronScheduler — create-time adapter check", () => {
     try {
       await expect(
         scheduler.create({ schedule: "0 9 * * *", action: { kind: "agent", harness: "nope", prompt: "x" } }),
-      ).rejects.toThrow(/adapter 'nope' could not be resolved/)
+      ).rejects.toThrow(/harness 'nope' could not be resolved/)
     } finally {
       scheduler.shutdown()
     }
   })
 
-  it("hints when the slug is an auth profile id, not an adapter", async () => {
+  it("hints when the slug is an auth profile id, not a harness", async () => {
     const { scheduler } = makeScheduler()
     try {
       await expect(
@@ -995,8 +995,8 @@ describe("CronScheduler — create-time adapter check", () => {
           action: { kind: "agent", adapter: "claude-team", prompt: "x" },
         }),
       ).rejects.toThrow(
-        "'claude-team' is an auth profile (endpoint 'anthropic'), not an adapter; " +
-          "use adapter: 'claude-code' (or the adapter that bills that endpoint) with " +
+        "'claude-team' is an auth profile (endpoint 'anthropic'), not a harness; " +
+          "use harness: 'claude-code' (or the harness that bills that endpoint) with " +
           "access.profileRef: 'claude-team' (or presetId).",
       )
       expect(scheduler.list()).toEqual([])

@@ -1,11 +1,16 @@
 /**
- * Shared wording for an adapter slug that didn't resolve because it's
+ * Shared wording for a harness slug that didn't resolve because it's
  * actually an auth-profile id (`~/.agentproto/auth-profiles.json`), e.g.
- * `adapter: "claude-team"` where `access.profileRef` was meant.
+ * `harness: "claude-team"` where `access.profileRef` was meant.
  * Used by both the cron create-time check (`cron-scheduler.ts`) and
  * `agent_start`'s fire-time error (`session-spawn.ts`) so the two messages
  * can't drift — and so neither tells the user to `agentproto install` a
  * profile id.
+ *
+ * The engine a session runs is its **harness**; `adapter` is its deprecated
+ * alias (`../harness-alias.ts`). The unresolved-slug error code stays
+ * `adapter_not_found` until the next major, so this wording is the only place
+ * that has to say the right word.
  */
 
 export type AuthProfileLookup = (id: string) => Promise<{ endpoint?: string } | undefined>
@@ -15,7 +20,7 @@ export type AuthProfileLookup = (id: string) => Promise<{ endpoint?: string } | 
  * undefined. A lookup failure counts as "not a profile" — this only words
  * an error, it must never replace one.
  */
-export async function authProfileAsAdapterHint(
+export async function authProfileAsHarnessHint(
   slug: string,
   getAuthProfile: AuthProfileLookup | undefined,
 ): Promise<string | undefined> {
@@ -23,7 +28,7 @@ export async function authProfileAsAdapterHint(
   if (!profile) return undefined
   return (
     `'${slug}' is an auth profile${profile.endpoint ? ` (endpoint '${profile.endpoint}')` : ""}, ` +
-    `not an adapter; use adapter: 'claude-code' (or the adapter that bills that endpoint) ` +
+    `not a harness; use harness: 'claude-code' (or the harness that bills that endpoint) ` +
     `with access.profileRef: '${slug}' (or presetId).`
   )
 }
@@ -34,7 +39,7 @@ export async function authProfileAsAdapterHint(
  * segment (`opencode-go/glm-5.3`, `openai/gpt-4o@openrouter`) address. A cheap
  * STATIC list on purpose (issue #1647's `adapter_not_found` report): no catalog
  * lookup on the error path. These ids come from `ANTHROPIC_GATEWAY_PRESETS`.
- * The shared `opencode` id gets adapter-install guidance when used as a harness.
+ * The shared `opencode` id gets harness-install guidance when used as a harness.
  */
 const KNOWN_GATEWAY_IDS: ReadonlySet<string> = new Set([
   "moonshot",
@@ -56,16 +61,16 @@ const KNOWN_GATEWAY_IDS: ReadonlySet<string> = new Set([
 
 /**
  * The corrective hint when `slug` names a route/gateway id rather than an
- * installed adapter — e.g. `adapter: "opencode-go"` when `opencode-go` is a
- * MODEL/route (`opencode-go/glm-5.3`) billed through the `opencode` adapter.
+ * installed harness — e.g. `harness: "opencode-go"` when `opencode-go` is a
+ * MODEL/route (`opencode-go/glm-5.3`) billed through the `opencode` harness.
  * Undefined for a genuinely-unknown slug (the generic "install it" wording
- * stands). Mirrors {@link authProfileAsAdapterHint}'s shape (issue #1647).
+ * stands). Mirrors {@link authProfileAsHarnessHint}'s shape (issue #1647).
  */
-export function gatewayAsAdapterHint(slug: string): string | undefined {
+export function gatewayAsHarnessHint(slug: string): string | undefined {
   if (!KNOWN_GATEWAY_IDS.has(slug)) return undefined
   return (
-    `'${slug}' is a model/route (gateway), not an adapter; ` +
-    `use agent: '<installed-adapter>' with model: '${slug}/<id>' and ` +
+    `'${slug}' is a model/route (gateway), not a harness; ` +
+    `use agent: '<installed-harness>' with model: '${slug}/<id>' and ` +
     `route: {gateway: '${slug}'}.`
   )
 }

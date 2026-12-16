@@ -9,7 +9,7 @@ agentproto acp rm  <slug> [--json]
 
 Manage **generic ACP agents** — any CLI that already speaks the
 [Agent Client Protocol](https://agentclientprotocol.com), connectable with
-zero adapter code. See [`concepts/adapters.md`](../concepts/adapters.md#generic-acp-agents-zero-code)
+zero harness code. See [`concepts/harnesses.md`](../concepts/harnesses.md#generic-acp-agents-zero-code)
 for the full model (curated catalog vs config-defined agents, resolution
 precedence).
 
@@ -107,7 +107,7 @@ agentproto acp rm my-agent
 
 ## See also
 
-- [`concepts/adapters.md`](../concepts/adapters.md) — adapters, generic ACP
+- [`concepts/harnesses.md`](../concepts/harnesses.md) — harnesses, generic ACP
   agents, resolution precedence.
 - [`run.md`](./run.md) — spawn any resolved slug for a single turn.
 - [`config.md`](./config.md) — the `~/.agentproto/config.json` surface.

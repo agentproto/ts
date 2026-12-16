@@ -2638,24 +2638,47 @@ export function registerAgentTools(
   )
 
   // ── harness_capabilities ────────────────────────────────────────
+  // `harness` is the canonical argument; `adapter` is its deprecated alias
+  // and every use of it adds the dated warning (`harness-alias.ts`). The
+  // lister below still takes the slug under its own `adapter` key — that
+  // rename is a separate step.
   server.tool(
     "harness_capabilities",
-    "Introspect what an installed agent CLI adapter can actually DO on this " +
+    "Introspect what an installed harness can actually DO on this " +
       "host — where its credentials live, which billing providers it can " +
       "reach (and whether a credential is present for each, never the " +
       "credential value), how it discovers/reports its model list, whether " +
       "it can front an OpenAI/Anthropic-compatible endpoint, and how a " +
       "model/posture choice gets applied at spawn time. Complements " +
-      "`adapter_list` (static manifest fields) with the live/parsed picture " +
-      "from each adapter's own native config/creds store, falling back to a " +
+      "`harness_list` (static manifest fields) with the live/parsed picture " +
+      "from each harness's own native config/creds store, falling back to a " +
       "manifest-only projection when no live discovery is available.",
     {
+      harness: z
+        .string()
+        .optional()
+        .describe("Keep only this harness slug. Omit for every installed harness."),
       adapter: z
         .string()
         .optional()
-        .describe("Keep only this adapter slug. Omit for every installed adapter."),
+        .describe("Deprecated alias of `harness`; removed in the next major of @agentproto/runtime."),
     },
-    async ({ adapter }) => {
+    async input => {
+      if (conflictingHarnessAlias(input)) {
+        return {
+          content: [
+            {
+              type: "text",
+              text:
+                `harness_capabilities: received both harness="${input.harness}" and ` +
+                `adapter="${input.adapter}" — when both are given they must name the same ` +
+                "harness (omit one).",
+            },
+          ],
+          isError: true,
+        }
+      }
+      const harness = input.harness ?? input.adapter
       if (!listHarnessCapabilities) {
         return {
           content: [
@@ -2671,9 +2694,14 @@ export function registerAgentTools(
         }
       }
       try {
-        const capabilities = await listHarnessCapabilities(adapter ? { adapter } : undefined)
+        const capabilities = await listHarnessCapabilities(harness ? { adapter: harness } : undefined)
         return {
-          content: [{ type: "text", text: JSON.stringify({ capabilities }) }],
+          content: [
+            { type: "text", text: JSON.stringify({ capabilities }) },
+            ...(input.adapter !== undefined
+              ? [{ type: "text" as const, text: `warning: harness_capabilities: ${adapterDeprecation("adapter", "harness")}` }]
+              : []),
+          ],
         }
       } catch (err) {
         return {
