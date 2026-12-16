@@ -329,6 +329,37 @@ describe("queue", () => {
     expect(j[0]!.waitSec as number).toBeGreaterThan(0)
   })
 
+  it("announces waiting/admitted to worktree provisioning and only runs once its gate opens", async () => {
+    armHostGuard("CRIT")
+    const status = join(root, "admission-status.jsonl")
+    const gateBase = join(root, "admission-gate")
+    const env = {
+      ...QUEUE,
+      AGENTPROTO_WORKTREE_ADMISSION_STATUS: status,
+      AGENTPROTO_WORKTREE_ADMISSION_GATE: gateBase,
+    }
+    const pending = runAsync("pnpm", ["build"], env)
+    const statusLines = (): Array<{ state: string; token: string }> =>
+      existsSync(status)
+        ? readFileSync(status, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line))
+        : []
+
+    await vi.waitFor(() => {
+      expect(statusLines()).toContainEqual(expect.objectContaining({ state: "waiting" }))
+    }, { timeout: 5000 })
+    rmSync(join(home, "host-guard", "state.json"))
+    await vi.waitFor(() => {
+      expect(statusLines()).toContainEqual(expect.objectContaining({ state: "admitted" }))
+    }, { timeout: 5000 })
+    expect(existsSync(join(root, "calls.log"))).toBe(false)
+
+    const token = statusLines().find(line => line.state === "admitted")!.token
+    writeFileSync(`${gateBase}.${token}`, "go")
+    const result = await pending
+    expect(result.status).toBe(0)
+    expect(readFileSync(join(root, "calls.log"), "utf8")).toContain("build\n")
+  }, 12_000)
+
   it("refuses after the max wait, naming the holders", () => {
     const holder = spawn("sleep", ["30"])
     try {

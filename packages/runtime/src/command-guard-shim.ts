@@ -234,6 +234,23 @@ function deny(reason) {
   if (file) appendFileSync(file, JSON.stringify({ outcome: "denied", reason: reason }) + "\n")
   process.exit(1)
 }
+const ADMISSION_STATUS_ENV = "AGENTPROTO_WORKTREE_ADMISSION_STATUS"
+const ADMISSION_GATE_ENV = "AGENTPROTO_WORKTREE_ADMISSION_GATE"
+const admissionToken = process.pid + "-" + Date.now() + "-" + Math.random().toString(36).slice(2)
+function writeAdmissionStatus(state) {
+  const file = process.env[ADMISSION_STATUS_ENV]
+  if (!file) return
+  try { appendFileSync(file, JSON.stringify({ state: state, token: admissionToken }) + "\n") } catch { /* status is advisory */ }
+}
+async function waitForAdmissionGate() {
+  const base = process.env[ADMISSION_GATE_ENV]
+  if (!base) return true
+  const gate = base + "." + admissionToken
+  for (;;) {
+    try { return readFileSync(gate, "utf8").trim() !== "deny" } catch { /* not opened yet */ }
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+}
 const INSTALL_WORKER_ENV = "AGENTPROTO_INSTALL_WORKER"
 const INSTALL_OWNER_ENV = "AGENTPROTO_INSTALL_OWNER_PID"
 const installWorker = Boolean(process.send && process.env[INSTALL_WORKER_ENV] === "1")
@@ -530,6 +547,7 @@ async function admitAndRun() {
 
       let lastNotice = -1
       let slept = false
+      let announcedWait = false
       while (decision === null) {
         const now = Date.now()
         h = health(now)
@@ -575,6 +593,7 @@ async function admitAndRun() {
             ". Attendu " + Math.round(waited / 1000) + " s sur " + Math.round(maxWaitMs / 1000) + " s max.\n"
           )
         }
+        if (!announcedWait) { announcedWait = true; writeAdmissionStatus("waiting") }
         const delay = Math.min(pollMs, Math.max(1, maxWaitMs - waited))
         if (installWorker) await new Promise(resolve => setTimeout(resolve, delay))
         else sleepMs(delay)
@@ -614,12 +633,17 @@ async function admitAndRun() {
         deny(reasonCode)
       }
       if (decision === "deny") {
+        if (announcedWait) writeAdmissionStatus("done")
         process.stderr.write(
           "agentproto command guard: refusé après " + Math.round(maxWaitMs / 1000) + " s d'attente : " + command + " (" + waitReason + "). " +
           (h && h.saturated ? "Machine saturée : pousse ta branche et lis la CI. " : "Réessaie plus tard ou pousse ta branche et lis la CI. ") +
           "Les tests ciblés (--filter <paquet> test, un fichier de test) restent permis.\n"
         )
         deny(reasonCode)
+      }
+      if (announcedWait && decision !== "would-deny") {
+        writeAdmissionStatus("admitted")
+        if (!(await waitForAdmissionGate())) deny("admission_error")
       }
       if (install && mode === "active") execution = rec
     }

@@ -556,7 +556,7 @@ export function makeWorktreeProvisioner(configPath?: string): WorktreeProvisione
         ...(req.onProgress !== undefined ? { onProgress: req.onProgress } : {}),
         ...(req.onOutput !== undefined ? { onOutput: req.onOutput } : {}),
         ...(req.env !== undefined ? { env: req.env } : {}),
-        ...(req.adapter && !req.base && !req.slug ? {
+        ...(req.adapter ? {
           adapter: req.adapter,
           onSourcesReady: (value: NonNullable<typeof preparation>) => { preparation = value },
         } : {}),

@@ -68,6 +68,18 @@ describe("sources-first preparation", () => {
     await expect(waitForWorktreePreparation(cwd, "deps", 50)).rejects.toThrow("No worktree preparation is recorded")
   })
 
+  it("keeps sources ready and gives an actionable message when depsCmd fails", async () => {
+    const preparation = await prepareSourcesFirst({
+      ...recipe,
+      depsCmd: `node -e "process.stderr.write('install broke'); process.exit(2)"`,
+    }, { cwd, repoRoot: cwd }, {})
+    preparation.start(new AbortController().signal, () => {})
+    await settledWorktreePreparation(cwd)
+    expect(preparation.state).toMatchObject({ sources: "ready", deps: "failed" })
+    expect(preparation.state.message).toContain("pousse ta branche et lis la CI")
+    expect(preparation.state.message).toContain("deps: command exited with 2")
+  })
+
   it("expires the preparation budget while queued and never starts dependencies", async () => {
     const preparation = await prepareSourcesFirst(recipe, { cwd, repoRoot: cwd }, { maxMs: 1000 })
     provisionScheduler.configure({ ...DEFAULT_PROVISION_LIMITS, concurrency: 1 })

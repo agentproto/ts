@@ -181,6 +181,10 @@ export async function runSetup(
      *  over the ambient environment: the escape hatch for a workspace that
      *  really does want a different value. */
     env?: Record<string, string>
+    /** Admission-wait hooks forwarded to every guarded hook command. */
+    onBeforeRun?: () => void | Promise<void>
+    onAdmissionWait?: () => void | Promise<void>
+    onAdmissionAdmitted?: () => void | Promise<void>
   } = {},
 ): Promise<HookRun[]> {
   const commands = normalizeHook(config.worktree?.setup)
@@ -203,6 +207,9 @@ export async function runSetup(
     env,
     ...(opts.signal ? { signal: opts.signal } : {}),
     ...(opts.onOutput ? { onOutput: opts.onOutput } : {}),
+    ...(opts.onBeforeRun ? { onBeforeRun: opts.onBeforeRun } : {}),
+    ...(opts.onAdmissionWait ? { onAdmissionWait: opts.onAdmissionWait } : {}),
+    ...(opts.onAdmissionAdmitted ? { onAdmissionAdmitted: opts.onAdmissionAdmitted } : {}),
   }
   for (const command of commands) {
     if (opts.signal?.aborted) throw new ProvisionCancelledError()

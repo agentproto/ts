@@ -50,6 +50,41 @@ fs.appendFileSync(log, "start:" + tag + "\\n")
 setTimeout(() => fs.appendFileSync(log, "end:" + tag + "\\n"), Number(ms))
 `
 
+/** Mimics the command-guard shim's admission-wait handshake around a real command. */
+const ADMISSION_WAIT_SCRIPT = `const fs = require("node:fs")
+const [log, control, token, gateInfo] = process.argv.slice(2)
+const status = process.env.AGENTPROTO_WORKTREE_ADMISSION_STATUS
+const gateBase = process.env.AGENTPROTO_WORKTREE_ADMISSION_GATE
+fs.writeFileSync(gateInfo, gateBase)
+fs.appendFileSync(log, "waiting:" + token + "\\n")
+fs.appendFileSync(status, JSON.stringify({ state: "waiting", token }) + "\\n")
+const admitTimer = setInterval(() => {
+  if (!fs.existsSync(control + ".admit")) return
+  clearInterval(admitTimer)
+  fs.appendFileSync(status, JSON.stringify({ state: "admitted", token }) + "\\n")
+  const gateTimer = setInterval(() => {
+    let gate = ""
+    try { gate = fs.readFileSync(gateBase + "." + token, "utf8").trim() } catch { return }
+    if (!gate) return
+    clearInterval(gateTimer)
+    fs.appendFileSync(log, "ran:" + token + "\\n")
+    process.exit(gate === "go" ? 0 : 1)
+  }, 10)
+}, 10)
+`
+
+/** Holds a provisioning slot until the parent writes the release marker. */
+const HOLD_SLOT_SCRIPT = `const fs = require("node:fs")
+const [log, release] = process.argv.slice(2)
+fs.appendFileSync(log, "start:second\\n")
+const timer = setInterval(() => {
+  if (!fs.existsSync(release)) return
+  clearInterval(timer)
+  fs.appendFileSync(log, "end:second\\n")
+  process.exit(0)
+}, 15)
+`
+
 describe("worktree.provision through the daemon-wide scheduler (real git, real child processes)", () => {
   const cleanup: string[] = []
   let repoRoot: string
@@ -256,6 +291,47 @@ describe("worktree.provision through the daemon-wide scheduler (real git, real c
       "build session=sess_hook",
     ])
   })
+
+  it("releases its provisioning slot while a command waits for admission and re-acquires before running it", async () => {
+    const scripts = join(scratch, "admission-scripts")
+    await mkdir(scripts, { recursive: true })
+    const waitScript = join(scripts, "wait.js")
+    const holdScript = join(scripts, "hold.js")
+    await writeFile(waitScript, ADMISSION_WAIT_SCRIPT)
+    await writeFile(holdScript, HOLD_SLOT_SCRIPT)
+    const log = join(scratch, "admission.log")
+    const control = join(scratch, "control")
+    const gateInfo = join(scratch, "gate-info")
+    const releaseSecond = join(scratch, "release-second")
+    const text = () => readFile(log, "utf8").catch(() => "")
+
+    const first = provision("waiter", `node ${waitScript} ${log} ${control} tok1 ${gateInfo}`)
+    await vi.waitFor(async () => expect(await text()).toContain("waiting:tok1"), { timeout: 5_000 })
+    await vi.waitFor(() => expect(provisionScheduler.snapshot()).toMatchObject({ running: 0, queued: 0 }), {
+      timeout: 5_000,
+    })
+
+    const second = provision("second", `node ${holdScript} ${log} ${releaseSecond}`)
+    await vi.waitFor(async () => expect(await text()).toContain("start:second"), { timeout: 5_000 })
+    expect(provisionScheduler.snapshot().running).toBe(1)
+
+    // Admission is granted, but the slot is held by `second`: the waiter must
+    // queue to re-acquire it and must not run its command until it has one.
+    await writeFile(`${control}.admit`, "")
+    await vi.waitFor(() => expect(provisionScheduler.snapshot().queued).toBe(1), { timeout: 5_000 })
+    expect(await text()).not.toContain("ran:tok1")
+
+    await writeFile(releaseSecond, "")
+    await second
+    await first
+    expect(provisionScheduler.snapshot()).toMatchObject({ running: 0, queued: 0 })
+    expect((await readFile(log, "utf8")).trim().split("\n")).toEqual([
+      "waiting:tok1",
+      "start:second",
+      "end:second",
+      "ran:tok1",
+    ])
+  }, 30_000)
 
   it("an already-aborted signal never starts the install", async () => {
     const marker = join(scratch, "ran.txt")

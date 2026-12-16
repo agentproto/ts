@@ -84,7 +84,7 @@ export const provisionWorktreeTool = defineTool({
     runSetup: z
       .boolean()
       .optional()
-      .describe("Apply the declarative worktree lifecycle: `<repoRoot>/.agentproto/worktree.json` (local) and the base tree's agentproto.json (committed) as fallbacks for the inputs above, then the committed config's `worktree.setup` hooks after creation. Default true; a failing setup hook fails provisioning."),
+      .describe("Apply the declarative worktree lifecycle: `<repoRoot>/.agentproto/worktree.json` (local) and the base tree's agentproto.json (committed) as fallbacks for the inputs above, then the committed config's `worktree.setup` hooks after creation. Default true; in background preparation a failing setup hook is reported on the worktree preparation state instead of failing provisioning, while the blocking path fails provisioning."),
     setupLogPath: z
       .string()
       .optional()
