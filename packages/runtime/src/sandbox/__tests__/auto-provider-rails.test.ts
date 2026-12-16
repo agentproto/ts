@@ -382,6 +382,27 @@ describe("auto sandbox overflow rails", () => {
     expect(legs.e2bBoot).toHaveBeenCalledTimes(1)
   })
 
+  it("resolves parity by alias for the default and an explicit alias template", async () => {
+    const legs = fakeLegs({
+      computer: async () => Promise.reject(capacityError()),
+    })
+
+    const result = await legs.auto.provider.boot(
+      overflowSpec(
+        {},
+        { e2b: { cliVersion: TEMPLATES.stable.baked.cli, template: TEMPLATES.stable.alias } },
+      ),
+      { env: {} },
+    )
+
+    expect(result.provider).toBe("e2b")
+    expect(legs.e2bBoot).toHaveBeenCalledTimes(1)
+    expect(DEFAULT_TEMPLATE).toBe(TEMPLATES.stable.alias)
+    expect(templateIdForParity({ e2b: { template: TEMPLATES.stable.alias } }, divergingLimits())).toBe(
+      TEMPLATES.stable.alias,
+    )
+  })
+
   it("caps e2b timeoutMs with maxEurPerBox", async () => {
     const legs = fakeLegs({
       computer: async () => Promise.reject(capacityError()),
@@ -491,5 +512,8 @@ describe("auto sandbox overflow rails", () => {
 
     expect(legs.e2bBoot).not.toHaveBeenCalled()
     expect(templateIdForParity({}, divergingLimits())).toBe(DEFAULT_TEMPLATE)
+    expect(templateIdForParity({ e2b: { size: "large" } }, divergingLimits())).toBe(
+      SIZES.large.alias,
+    )
   })
 })
