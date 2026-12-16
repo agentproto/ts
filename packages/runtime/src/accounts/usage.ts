@@ -33,6 +33,7 @@ import {
   tryParseModelRef,
 } from "@agentproto/model-catalog/route-identity"
 import { WIDENING_ROUTES, normalizeRouterPrefixedId } from "../router-routes.js"
+import type { ResolvedAuthProfile } from "../eligibility-manifest.js"
 
 /** How a session's usage is billed: flat-rate `subscription`, pay-per-token
  *  `api-key`, a `free` model, or `unknown` (not determined). */
@@ -140,6 +141,13 @@ export interface UsageComputeInput extends UsageDetail {
   tokensOut?: number
   contextSize?: number
   contextUsed?: number
+  /** When the session auth is a subscription, subscription-included models are
+   *  billed as subscription with no per-token paid cost. */
+  subscriptionAuth?: boolean
+  /** Gateway/route context used for pricing and subscription-included checks. */
+  gateway?: string
+  /** Billing already known from the source (e.g. terminal reader). */
+  billing?: UsageBilling
 }
 
 /** The resolved usage snapshot — the shape `session_usage` returns and the
@@ -243,6 +251,15 @@ const defaultResolver: PricingResolver = model => resolveSessionPricing(model)
 /** Cost of `tokens` at `pricePer1M` USD/1M tokens. */
 function tokenCost(tokens: number | undefined, pricePer1M: number): number {
   return tokens === undefined ? 0 : (tokens * pricePer1M) / 1_000_000
+}
+
+function subscriptionIncluded(model: string, gateway?: string): boolean {
+  const id = pricingModelId(splitContextWindowHint(model).id, gateway)
+  const ref = tryParseModelRef(normalizeRouterPrefixedId(id))
+  const pricing = ref && (WIDENING_ROUTES as readonly string[]).includes(ref.route)
+    ? resolveLlmModelRoute(ref)?.pricing
+    : resolvePricing(id)
+  return Array.isArray(pricing?.subscriptionIncluded) && pricing.subscriptionIncluded.length > 0
 }
 
 /**

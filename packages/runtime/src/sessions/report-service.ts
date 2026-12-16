@@ -29,6 +29,7 @@ function toReportInput(d: SessionDescriptor): SessionReportInput {
     ...(d.tokensIn !== undefined ? { tokensIn: d.tokensIn } : {}),
     ...(d.tokensOut !== undefined ? { tokensOut: d.tokensOut } : {}),
     ...(d.auth?.mode !== undefined ? { authMode: d.auth.mode } : {}),
+    ...(d.billing !== undefined ? { billing: d.billing } : {}),
     ...(d.keepAlive !== undefined ? { keepAlive: d.keepAlive } : {}),
     ...(d.openedPrs !== undefined ? { openedPrs: d.openedPrs } : {}),
   }

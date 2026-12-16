@@ -14,7 +14,7 @@ let capturedHandlersFactory: (() => { sessionUpdate: (params: unknown) => Promis
 
 vi.mock("@agentclientprotocol/sdk", () => ({
   ndJsonStream: () => ({}),
-  ClientSideConnection: vi.fn().mockImplementation((handlersFactory: typeof capturedHandlersFactory) => {
+  ClientSideConnection: vi.fn().mockImplementation(function (this: unknown, handlersFactory: typeof capturedHandlersFactory) {
     capturedHandlersFactory = handlersFactory
     return {
       initialize: mockInitialize,
@@ -84,10 +84,27 @@ describe("createAcpClient — prompt-response token usage", () => {
     expect(events.indexOf(usage as never)).toBeLessThan(events.length - 1)
   })
 
+  it("treats prompt-response inputTokens as total prompt tokens and subtracts cached reads", async () => {
+    const events = await collectTurn({
+      inputTokens: 1000,
+      outputTokens: 30,
+      cachedReadTokens: 400,
+      cachedWriteTokens: 0,
+    })
+
+    expect(events.find(e => e.kind === "usage_update")).toMatchObject({
+      kind: "usage_update",
+      tokensIn: 600,
+      tokensOut: 30,
+      cacheReadTokens: 400,
+      cacheWriteTokens: 0,
+    })
+  })
+
   it("accumulates per-turn prompt usage across multiple turns (not last-turn-only)", async () => {
     mockPrompt
-      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 10 } })
-      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 250, outputTokens: 20 } })
+      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 100, cachedReadTokens: 20 } })
+      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 50, outputTokens: 20, cachedReadTokens: 10 } })
 
     const client = await createAcpClient({ ...fakeStreams() })
     const session = await client.newSession({ cwd: "/tmp" })
@@ -102,9 +119,36 @@ describe("createAcpClient — prompt-response token usage", () => {
     }
 
     const first = turns[0]!.find(e => e.kind === "usage_update")
-    expect(first).toMatchObject({ tokensIn: 100, tokensOut: 10 })
+    expect(first).toMatchObject({ tokensIn: 80, tokensOut: 100, cacheReadTokens: 20 })
+    // Second turn reports per-turn deltas smaller than the running total, so
+    // they are added (not treated as a cumulative snapshot).
     const second = turns[1]!.find(e => e.kind === "usage_update")
-    expect(second).toMatchObject({ tokensIn: 350, tokensOut: 30 })
+    expect(second).toMatchObject({ tokensIn: 120, tokensOut: 120, cacheReadTokens: 30 })
+  })
+
+  it("keeps cumulative prompt-response totals when an agent reports session totals per turn", async () => {
+    mockPrompt
+      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 1000, outputTokens: 100, cachedReadTokens: 200 } })
+      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 2500, outputTokens: 300, cachedReadTokens: 400 } })
+
+    const client = await createAcpClient({ ...fakeStreams() })
+    const session = await client.newSession({ cwd: "/tmp" })
+
+    const turns: Array<Array<Record<string, unknown>>> = []
+    for (let i = 0; i < 2; i++) {
+      const events: Array<Record<string, unknown>> = []
+      for await (const evt of session.prompt({ messages: [{ type: "text", text: "go" }] })) {
+        events.push(evt as Record<string, unknown>)
+      }
+      turns.push(events)
+    }
+
+    const first = turns[0]!.find(e => e.kind === "usage_update")
+    expect(first).toMatchObject({ tokensIn: 800, tokensOut: 100, cacheReadTokens: 200 })
+    // Second response is a cumulative session total (>= previous total), so the
+    // running total must stay at that cumulative value, not 800+2100.
+    const second = turns[1]!.find(e => e.kind === "usage_update")
+    expect(second).toMatchObject({ tokensIn: 2100, tokensOut: 300, cacheReadTokens: 400 })
   })
 
   it("emits no usage_update when the prompt response carries no usage", async () => {
@@ -124,7 +168,7 @@ describe("createAcpClient — prompt-response token usage", () => {
         sessionUpdate: "usage_update",
         size: 200_000,
         used: 1_500,
-        tokensIn: 10,
+        tokensIn: 50,
         tokensOut: 2,
         cachedReadTokens: 40,
         cachedWriteTokens: 5,
