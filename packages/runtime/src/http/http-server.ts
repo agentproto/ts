@@ -3118,8 +3118,15 @@ export async function startHttpServer(
             // A token that went bad between the pre-check and the delivery
             // (revoked when the box session ended, expired in between) is
             // an AUTHENTICATION failure, not a bad request: answer 401, the
-            // same code the pre-check above uses.
-            const status = result.code === "relay_token_unknown" ? 401 : 400
+            // same code the pre-check above uses. A full parent inbox is a
+            // transient CAPACITY refusal, not a malformed request: answer
+            // 503 so the caller sees it as retryable.
+            const status =
+              result.code === "relay_token_unknown"
+                ? 401
+                : result.code === "relay_inbox_full"
+                  ? 503
+                  : 400
             json(status, { error: result.code, message: result.message })
             return
           }

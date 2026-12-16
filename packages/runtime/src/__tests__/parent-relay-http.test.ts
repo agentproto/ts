@@ -7,7 +7,7 @@
 
 import { createServer, request as httpRequest } from "node:http"
 import type { AddressInfo } from "node:net"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { startHttpServer } from "../http/http-server.js"
@@ -130,6 +130,48 @@ describe("POST /relay/parent-message", () => {
       await s.stop()
     }
   })
+
+  it("a full parent inbox is answered 503 (retryable), not 400", async () => {
+    const s = await setup({ auth: "bearer" })
+    try {
+      const parent = s.registry.spawnAgent({
+        workspaceSlug: "w",
+        cwd: "/tmp",
+        agentSession: {
+          sessionId: "acp_relay_full",
+          async *send() {},
+          async cancel() {},
+          async close() {},
+        },
+        adapterSlug: "mock",
+        depth: 0,
+      })
+      vi.spyOn(s.registry, "sendMessage").mockResolvedValue({
+        messageId: "msg_refused",
+        queued: false,
+        urgencyApplied: "next-turn",
+        delivered: null,
+        refused: "inbox-full",
+      })
+      const remote = mintParentRelayGrant({
+        parentSessionId: parent.id,
+        boxSessionId: "sess_box",
+        url: "https://host.example",
+      })
+      const res = await s.post(
+        PARENT_RELAY_PATH,
+        JSON.stringify({ message: "report from the box", kind: "report", urgency: "next-turn" }),
+        { "x-forwarded-for": "140.82.115.10", [PARENT_RELAY_TOKEN_HEADER]: remote.token },
+      )
+      // A capacity refusal, not a malformed request: the box may retry.
+      expect(res.status).toBe(503)
+      expect(res.json.error).toBe("relay_inbox_full")
+      expect(res.json.ok).toBeUndefined()
+    } finally {
+      await s.stop()
+    }
+  })
+
   it("a token that dies between the pre-check and the delivery is answered 401 (not 400)", async () => {
     const s = await setup()
     try {
