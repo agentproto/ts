@@ -578,7 +578,16 @@ export interface ParentRelayRegistry {
   sendMessage(
     envelope: SessionMessage,
     opts: { source: string; origin: string; allowInterrupt: boolean; decision?: Decision },
-  ): Promise<{ messageId: string; queued: boolean; urgencyApplied: MessageUrgency; delivered?: { via: string } | null }>
+  ): Promise<{
+    messageId: string
+    queued: boolean
+    urgencyApplied: MessageUrgency
+    delivered?: { via: string } | null
+    /** Set when the registry could not take the message at all (the parent's
+     *  inbox is full): nothing was delivered, so the box must not be told the
+     *  report arrived. */
+    refused?: "inbox-full"
+  }>
 }
 
 export type ParentRelayDelivery =
@@ -756,6 +765,16 @@ export async function deliverParentRelayMessage(input: {
     }
   }
   writeLedger(outcomeOf(result))
+  // A REFUSED delivery (the parent's inbox is full) is not a success: the
+  // ledger already records it as dropped, and the box must not be told its
+  // report arrived. Do not slide the grant either - the relay did not work.
+  if (result.refused !== undefined) {
+    return {
+      ok: false,
+      code: "relay_inbox_full",
+      message: `the parent session "${parentId}" could not take the report: its inbox is full`,
+    }
+  }
   const delivery: ParentRelayDelivery =
     result.delivered?.via === "wait"
       ? "waited"

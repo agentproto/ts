@@ -321,6 +321,56 @@ describe("parent relay: the host delivers to the right parent", () => {
     expect(sent[0]?.text).toBe("blocked on a flaky test")
   })
 
+  it("a refused delivery (parent inbox full) is a failure, not a success", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "parent-relay-refused-"))
+    const ledgerPath = join(dir, "delivery-ledger.jsonl")
+    try {
+      const fakeRegistry: ParentRelayRegistry = {
+        get: (id: string) =>
+          id === "sess_parent"
+            ? { id: "sess_parent", status: "running" }
+            : id === "sess_box"
+              ? { id: "sess_box", status: "running", parentSessionId: "sess_parent" }
+              : undefined,
+        sendMessage: async envelope => ({
+          messageId: envelope.id,
+          queued: false,
+          delivered: null,
+          urgencyApplied: envelope.urgency,
+          refused: "inbox-full",
+        }),
+      }
+      // Minted ten minutes back, so a SLIDED grant would land ten minutes
+      // later than the minted expiry: "not slid" is observable without
+      // racing the millisecond a slide would happen in.
+      const mintedAt = Date.now() - 10 * 60_000
+      const remote = mintParentRelayGrant({
+        parentSessionId: "sess_parent",
+        boxSessionId: "sess_box",
+        url: "https://host.example",
+        nowMs: mintedAt,
+      })
+      const expiresBefore = resolveParentRelayGrant(remote.token)?.expiresAt
+      const result = await deliverParentRelayMessage({
+        token: remote.token,
+        payload: { message: "report from the box", kind: "report", urgency: "next-turn" },
+        registry: fakeRegistry,
+        ledgerPath,
+      })
+      expect(result.ok).toBe(false)
+      if (result.ok) throw new Error("expected a refusal")
+      expect(result.code).toBe("relay_inbox_full")
+      // The refusal is still recorded - as a drop, exactly once.
+      const lines = readFileSync(ledgerPath, "utf8").trim().split("\n")
+      expect(lines).toHaveLength(1)
+      expect(JSON.parse(lines[0]!)).toMatchObject({ outcome: "dropped" })
+      // ... and the grant did not slide: the relay did not work.
+      expect(resolveParentRelayGrant(remote.token)?.expiresAt).toBe(expiresBefore)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("writes exactly one ledger line, only after sendMessage resolves", async () => {
     const dir = mkdtempSync(join(tmpdir(), "parent-relay-ledger-"))
     const ledgerPath = join(dir, "delivery-ledger.jsonl")
