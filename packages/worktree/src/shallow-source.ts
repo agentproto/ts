@@ -24,7 +24,7 @@ export async function isShallowSourceCheckout(repoRoot: string): Promise<boolean
 export async function shallowSourceWarning(repoRoot: string): Promise<string | null> {
   if (!(await isShallowSourceCheckout(repoRoot))) return null
   return (
-    `source checkout is shallow: worktrees cloned from it get no shared objects and no history ` +
+    `source checkout is shallow: local clones from it get no shared objects and no history ` +
     `(fix: git -C "${repoRoot}" fetch --unshallow)`
   )
 }
