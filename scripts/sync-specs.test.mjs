@@ -240,6 +240,57 @@ test("--prune-ratified keeps an allowlist entry whose vendored value still diffe
   assert.equal(remaining.entries[0].field, "properties.extra")
 })
 
+test("--prune-ratified removes an entry canonical ratified by pointing it at a $defs entry", (t) => {
+  const { tmp, source, target, allowlist } = makeFixture(t)
+  // Upstream ratified the ts-ahead field by factoring it into a shared
+  // definition: the field is now a local $ref, with its own description.
+  writeSchema(join(source, "aip-1", "draft"), {
+    type: "object",
+    properties: { name: { type: "string" }, extra: { $ref: "#/$defs/extra" } },
+    $defs: { extra: { type: "string", pattern: "^x$", description: "shared definition" } },
+  })
+  // Pre-sync vendored copy still carries the inline form.
+  writeSchema(join(target, "aip-1", "draft"), {
+    type: "object",
+    properties: { name: { type: "string" }, extra: { type: "string", pattern: "^x$" } },
+  })
+  writeAllowlist(allowlist, [
+    { file: "aip-1/draft/FOO.schema.json", field: "properties.extra", reason: "test-only ts-ahead field" },
+  ])
+  const lock = join(tmp, "canonical.lock.json")
+  const res = run(["--source", source, "--target", target, "--allowlist", allowlist, "--lock", lock, "--source-sha", "0123456789abcdef0123456789abcdef01234567", "--prune-ratified"])
+  assert.equal(res.status, 0, res.stdout + res.stderr)
+  assert.match(res.stdout, /ratified upstream, allowlist entry removed: aip-1\/draft\/FOO\.schema\.json properties\.extra/)
+  assert.deepEqual(JSON.parse(readFileSync(allowlist, "utf8")).entries, [])
+
+  // The follow-up sync then copies canonical bytes, $ref included.
+  const sync = run(["--source", source, "--target", target, "--allowlist", allowlist, "--lock", lock, "--source-sha", "0123456789abcdef0123456789abcdef01234567"])
+  assert.equal(sync.status, 0, sync.stdout + sync.stderr)
+  const written = JSON.parse(readFileSync(join(target, "aip-1", "draft", "FOO.schema.json"), "utf8"))
+  assert.deepEqual(written.properties.extra, { $ref: "#/$defs/extra" })
+  const check = run(["--source", source, "--target", target, "--allowlist", allowlist, "--check"])
+  assert.equal(check.status, 0, check.stdout + check.stderr)
+})
+
+test("--check flags an allowlist entry whose canonical form is a $ref instead of the vendored inline field", (t) => {
+  const { source, target, allowlist } = makeFixture(t)
+  writeSchema(join(source, "aip-1", "draft"), {
+    type: "object",
+    properties: { name: { type: "string" }, extra: { $ref: "#/$defs/extra" } },
+    $defs: { extra: { type: "string", pattern: "^x$" } },
+  })
+  writeSchema(join(target, "aip-1", "draft"), {
+    type: "object",
+    properties: { name: { type: "string" }, extra: { type: "string", pattern: "^x$" } },
+  })
+  writeAllowlist(allowlist, [
+    { file: "aip-1/draft/FOO.schema.json", field: "properties.extra", reason: "stale: ratified upstream" },
+  ])
+  const res = run(["--source", source, "--target", target, "--allowlist", allowlist, "--check"])
+  assert.equal(res.status, 1)
+  assert.match(res.stderr, /now matches canonical — either ratified upstream \(remove this allowlist entry\)/)
+})
+
 test("--prune-ratified keeps a missing-field entry so --check still fails", (t) => {
   const { tmp, source, target, allowlist } = makeFixture(t)
   writeSchema(join(source, "aip-1", "draft"), {

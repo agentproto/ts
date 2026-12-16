@@ -18,16 +18,9 @@
     "rails"
   ],
   "properties": {
-    "schema": {
-      "const": "billing/v1"
-    },
-    "name": {
-      "$ref": "#/$defs/id"
-    },
-    "title": {
-      "type": "string",
-      "minLength": 1
-    },
+    "schema": { "const": "billing/v1" },
+    "name": { "$ref": "#/$defs/id" },
+    "title": { "type": "string", "minLength": 1 },
     "version": {
       "type": "string",
       "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$",
@@ -42,18 +35,10 @@
           {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "ref"
-            ],
-            "properties": {
-              "ref": {
-                "$ref": "#/$defs/assetRef"
-              }
-            }
+            "required": ["ref"],
+            "properties": { "ref": { "$ref": "#/$defs/assetRef" } }
           },
-          {
-            "$ref": "https://agentproto.sh/schemas/aip-49/ASSET.schema.json"
-          }
+          { "$ref": "https://agentproto.sh/schemas/aip-49/ASSET.schema.json" }
         ]
       }
     },
@@ -64,85 +49,50 @@
     "anchor": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "currency",
-        "creditsPerUnit"
-      ],
+      "required": ["currency", "creditsPerUnit"],
       "description": "The ONE adjustable value of a credit: creditsPerUnit credits of primaryAsset per major unit of `currency` (rule 26).",
       "properties": {
-        "currency": {
-          "$ref": "#/$defs/currency"
-        },
-        "creditsPerUnit": {
-          "type": "string",
-          "pattern": "^(?!0+(\\.0+)?$)[0-9]+(\\.[0-9]+)?$"
-        }
+        "currency": { "$ref": "#/$defs/currency" },
+        "creditsPerUnit": { "$ref": "#/$defs/rate" }
       }
     },
     "fx": {
       "type": "object",
       "description": "Fixed configuration, never a live exchange rate: anchor units per one unit of the local currency (EUR: 1.18 means 1 EUR = 1.18 USD when the anchor is USD). Entry rate of a fiat F = anchor.creditsPerUnit x fx[F] (rule 26).",
-      "propertyNames": {
-        "$ref": "#/$defs/currency"
-      },
-      "additionalProperties": {
-        "type": "string",
-        "pattern": "^(?!0+(\\.0+)?$)[0-9]+(\\.[0-9]+)?$"
-      }
+      "propertyNames": { "$ref": "#/$defs/currency" },
+      "additionalProperties": { "$ref": "#/$defs/rate" }
     },
     "spendOrder": {
       "type": "array",
       "uniqueItems": true,
-      "items": {
-        "$ref": "#/$defs/partitionId"
-      },
+      "items": { "$ref": "#/$defs/partitionId" },
       "description": "Optional tie-break after the AIP-49 normative order."
     },
     "usage": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "categories"
-      ],
+      "required": ["categories"],
       "description": "Metered usage as data (rules 29 to 32 and 35). Which primitive a host calls (hold, debit, shadow) is the host's choice, not a field. A category never carries a rate: the anchor is the only place a rate is written, so a category with `rate`, `ratio` or `creditsPerUnit` is refused by this schema (rule 30). Values of `margin`, `marginFloor` and `floorMinor` are the host's, the AIP sets none. Cross-references (a fixed cost in a currency that is neither the anchor currency nor an fx key; `at-cost` with a marginFloor above 1; duplicate ids) belong to the parser.",
       "properties": {
         "defaults": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "margin": {
-              "type": "number",
-              "exclusiveMinimum": 0
-            },
-            "floorMinor": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "preflight": {
-              "$ref": "#/$defs/preflightMode"
-            }
+            "margin": { "type": "number", "exclusiveMinimum": 0 },
+            "floorMinor": { "type": "integer", "minimum": 0 },
+            "preflight": { "$ref": "#/$defs/preflightMode" }
           }
         },
         "categories": {
           "type": "array",
           "minItems": 1,
-          "items": {
-            "$ref": "#/$defs/usageCategory"
-          }
+          "items": { "$ref": "#/$defs/usageCategory" }
         },
-        "caps": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/usageCap"
-          }
-        }
+        "caps": { "type": "array", "items": { "$ref": "#/$defs/usageCap" } }
       }
     },
     "taxBasis": {
-      "enum": [
-        "net",
-        "gross"
-      ],
+      "enum": ["net", "gross"],
       "description": "Required by the parser when any conversion starts from fiat (rule 13)."
     },
     "features": {
@@ -150,61 +100,34 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "id",
-          "type"
-        ],
+        "required": ["id", "type"],
         "properties": {
-          "id": {
-            "$ref": "#/$defs/featureId"
-          },
-          "type": {
-            "enum": [
-              "boolean",
-              "credits"
-            ]
-          }
+          "id": { "$ref": "#/$defs/featureId" },
+          "type": { "enum": ["boolean", "credits"] }
         }
       }
     },
     "accounts": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "kinds",
-        "hierarchy"
-      ],
+      "required": ["kinds", "hierarchy"],
       "properties": {
         "kinds": {
           "type": "array",
           "minItems": 1,
-          "items": {
-            "$ref": "#/$defs/id"
-          },
+          "items": { "$ref": "#/$defs/id" },
           "description": "Host vocabulary."
         },
         "hierarchy": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "maxDepth",
-            "funding"
-          ],
+          "required": ["maxDepth", "funding"],
           "properties": {
-            "maxDepth": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 3
-            },
+            "maxDepth": { "type": "integer", "minimum": 0, "maximum": 3 },
             "funding": {
               "type": "array",
               "uniqueItems": true,
-              "items": {
-                "enum": [
-                  "pool",
-                  "allocated_budget"
-                ]
-              }
+              "items": { "enum": ["pool", "allocated_budget"] }
             }
           }
         }
@@ -213,67 +136,39 @@
     "payer": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "strategy",
-        "owner"
-      ],
+      "required": ["strategy", "owner"],
       "properties": {
         "strategy": {
           "oneOf": [
-            {
-              "enum": [
-                "self",
-                "hierarchy/v1"
-              ]
-            },
-            {
-              "$ref": "#/$defs/vendorStrategy"
-            }
+            { "enum": ["self", "hierarchy/v1"] },
+            { "$ref": "#/$defs/vendorStrategy" }
           ]
         },
         "owner": {
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
+          "items": { "type": "string", "minLength": 1 },
           "description": "Context keys that identify the payer. Server-side keys only (rule 20)."
         },
-        "affordability": {
-          "enum": [
-            "balance",
-            "spendable"
-          ],
-          "default": "balance"
-        }
+        "affordability": { "enum": ["balance", "spendable"], "default": "balance" }
       }
     },
     "transfers": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "allow"
-      ],
+      "required": ["allow"],
       "description": "Parent to child allocation (AIP-49 transfer).",
       "properties": {
         "allow": {
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": {
-            "enum": [
-              "allocate",
-              "reclaim"
-            ]
-          }
+          "items": { "enum": ["allocate", "reclaim"] }
         },
         "from": {
           "type": "array",
-          "items": {
-            "$ref": "#/$defs/partitionId"
-          },
+          "items": { "$ref": "#/$defs/partitionId" },
           "description": "What a parent may allocate."
         },
         "expiry": {
@@ -285,42 +180,28 @@
     "overdraft": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "limits"
-      ],
+      "required": ["limits"],
       "description": "The application tier of the overdraft limit (O8). An asset with no limit at any tier is prepaid (0); the word `unlimited` is the only way to write no bound.",
-      "properties": {
-        "limits": {
-          "$ref": "#/$defs/overdraftLimits"
-        }
-      }
+      "properties": { "limits": { "$ref": "#/$defs/overdraftLimits" } }
     },
     "conversions": {
       "type": "array",
-      "items": {
-        "$ref": "#/$defs/conversion"
-      }
+      "items": { "$ref": "#/$defs/conversion" }
     },
     "offers": {
       "type": "array",
-      "items": {
-        "$ref": "#/$defs/offer"
-      }
+      "items": { "$ref": "#/$defs/offer" }
     },
     "grants": {
       "type": "array",
-      "items": {
-        "$ref": "#/$defs/grant"
-      }
+      "items": { "$ref": "#/$defs/grant" }
     },
     "rails": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "properties": {
           "id": {
             "$ref": "#/$defs/railId",
@@ -330,25 +211,15 @@
             "$ref": "#/$defs/railId",
             "description": "SettlementProvider kind; default is the id. Two accounts of one provider are two entries with two ids."
           },
-          "productTag": {
-            "type": "string",
-            "minLength": 1,
-            "description": "The provider account or product tag (for example consumer-app, team-workspace); filters events when one account serves several products."
-          },
+          "productTag": { "type": "string", "minLength": 1, "description": "The provider account or product tag (for example consumer-app, team-workspace); filters events when one account serves several products." },
           "env": {
             "type": "object",
             "additionalProperties": false,
             "description": "Variable NAMES, never values. Defaults are <RAIL>_SECRET_KEY, <RAIL>_WEBHOOK_SECRET, <RAIL>_MODE.",
             "properties": {
-              "secretKey": {
-                "$ref": "#/$defs/envName"
-              },
-              "webhookSecret": {
-                "$ref": "#/$defs/envName"
-              },
-              "mode": {
-                "$ref": "#/$defs/envName"
-              }
+              "secretKey": { "$ref": "#/$defs/envName" },
+              "webhookSecret": { "$ref": "#/$defs/envName" },
+              "mode": { "$ref": "#/$defs/envName" }
             }
           }
         }
@@ -362,246 +233,72 @@
   "$defs": {
     "overdraftLimits": {
       "type": "object",
-      "propertyNames": {
-        "allOf": [
-          {
-            "$ref": "#/$defs/assetRef"
-          },
-          {
-            "not": {
-              "$ref": "#/$defs/fiatRef"
-            }
-          }
-        ]
-      },
+      "propertyNames": { "allOf": [ { "$ref": "#/$defs/assetRef" }, { "not": { "$ref": "#/$defs/fiatRef" } } ] },
       "additionalProperties": {
         "oneOf": [
-          {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          {
-            "const": "unlimited"
-          }
+          { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          { "const": "unlimited" }
         ]
       },
       "description": "Per asset: an amount in minor units (0 is prepaid) or the word `unlimited`. An absent asset is not unbounded: it falls back to the next tier, then to 0 (O8). `{}` is valid (prepaid everywhere). Keys that normalise to one asset (rule 22) are rejected by the parser. A key of fiat form (three letters after the `aip://49/` prefix, rule 22) is rejected by this schema (`assetRef` takes upper-case only, so `usd` and `app_credits` are rejected in the file; the parser and the store accept them as an API input and normalise them, rule 22); a key naming an undeclared asset depends on the declarations and is rejected by the parser (rule 21), not expressible here."
     },
-    "id": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9-]*$"
-    },
-    "preflightMode": {
-      "enum": [
-        "none",
-        "balance",
-        "spendable"
-      ]
-    },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "preflightMode": { "enum": ["none", "balance", "spendable"] },
     "usageCap": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "id",
-        "scope",
-        "measure",
-        "action"
-      ],
+      "required": ["id", "scope", "measure", "action"],
       "description": "Usage cap (A-CAP). The parser validates unique cap ids and declared categories.",
       "properties": {
-        "id": {
-          "$ref": "#/$defs/id"
-        },
-        "scope": {
-          "enum": [
-            "action",
-            "account",
-            "platform"
-          ]
-        },
-        "measure": {
-          "enum": [
-            "credits",
-            "providerCost"
-          ]
-        },
-        "window": {
-          "$ref": "#/$defs/duration",
-          "description": "Must be strictly positive; the parser rejects a zero duration."
-        },
-        "max": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "description": "The threshold; exactly one of max or above. Same comparison: hit when the sum strictly exceeds it."
-        },
-        "above": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "description": "Same threshold and comparison as max, another spelling."
-        },
-        "action": {
-          "enum": [
-            "alert",
-            "refuse"
-          ]
-        },
-        "applies": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "$ref": "#/$defs/id"
-          }
-        }
+        "id": { "$ref": "#/$defs/id" },
+        "scope": { "enum": ["action", "account", "platform"] },
+        "measure": { "enum": ["credits", "providerCost"] },
+        "window": { "$ref": "#/$defs/duration", "description": "Must be strictly positive; the parser rejects a zero duration." },
+        "max": { "type": "number", "exclusiveMinimum": 0, "description": "The threshold; exactly one of max or above. Same comparison: hit when the sum strictly exceeds it." },
+        "above": { "type": "number", "exclusiveMinimum": 0, "description": "Same threshold and comparison as max, another spelling." },
+        "action": { "enum": ["alert", "refuse"] },
+        "applies": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/id" } }
       },
-      "oneOf": [
-        {
-          "required": [
-            "max"
-          ]
-        },
-        {
-          "required": [
-            "above"
-          ]
-        }
-      ],
-      "if": {
-        "properties": {
-          "scope": {
-            "const": "action"
-          }
-        }
-      },
-      "then": {
-        "not": {
-          "required": [
-            "window"
-          ]
-        }
-      }
+      "oneOf": [{ "required": ["max"] }, { "required": ["above"] }],
+      "if": { "properties": { "scope": { "const": "action" } } },
+      "then": { "not": { "required": ["window"] } }
     },
     "usageCategory": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "id",
-        "cost"
-      ],
+      "required": ["id", "cost"],
       "properties": {
-        "id": {
-          "$ref": "#/$defs/id"
-        },
+        "id": { "$ref": "#/$defs/id" },
         "match": {
           "type": "object",
           "additionalProperties": false,
           "description": "Every given field must equal the event's. Of the categories that match, the one with the most fields wins (rule 29).",
           "properties": {
-            "kind": {
-              "type": "string",
-              "minLength": 1
-            },
-            "model": {
-              "type": "string",
-              "minLength": 1
-            },
-            "channel": {
-              "type": "string",
-              "minLength": 1
-            },
-            "op": {
-              "type": "string",
-              "minLength": 1
-            }
+            "kind": { "type": "string", "minLength": 1 },
+            "model": { "type": "string", "minLength": 1 },
+            "channel": { "type": "string", "minLength": 1 },
+            "op": { "type": "string", "minLength": 1 }
           }
         },
         "cost": {
           "description": "Where the provider cost comes from (rule 29).",
           "oneOf": [
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "source"
-              ],
-              "properties": {
-                "source": {
-                  "const": "measured"
-                }
-              }
-            },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "source"
-              ],
-              "properties": {
-                "source": {
-                  "const": "catalog"
-                }
-              }
-            },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "source",
-                "amount",
-                "currency"
-              ],
-              "properties": {
-                "source": {
-                  "const": "fixed"
-                },
-                "amount": {
-                  "type": "number",
-                  "minimum": 0
-                },
-                "currency": {
-                  "$ref": "#/$defs/currency"
-                }
-              }
-            }
+            { "type": "object", "additionalProperties": false, "required": ["source"], "properties": { "source": { "const": "measured" } } },
+            { "type": "object", "additionalProperties": false, "required": ["source"], "properties": { "source": { "const": "catalog" } } },
+            { "type": "object", "additionalProperties": false, "required": ["source", "amount", "currency"], "properties": { "source": { "const": "fixed" }, "amount": { "type": "number", "minimum": 0 }, "currency": { "$ref": "#/$defs/currency" } } }
           ]
         },
         "margin": {
-          "oneOf": [
-            {
-              "type": "number",
-              "exclusiveMinimum": 0
-            },
-            {
-              "const": "at-cost"
-            }
-          ],
+          "oneOf": [{ "type": "number", "exclusiveMinimum": 0 }, { "const": "at-cost" }],
           "description": "A multiplier on the cost, or `at-cost` (margin 1.0, nothing overrides it, rule 31)."
         },
-        "marginFloor": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "description": "The lowest real margin (price / cost) the category may sell at (rule 35)."
-        },
-        "floorMinor": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "Smallest charge per action, minor units of primaryAsset."
-        },
-        "preflight": {
-          "$ref": "#/$defs/preflightMode"
-        },
+        "marginFloor": { "type": "number", "exclusiveMinimum": 0, "description": "The lowest real margin (price / cost) the category may sell at (rule 35)." },
+        "floorMinor": { "type": "integer", "minimum": 0, "description": "Smallest charge per action, minor units of primaryAsset." },
+        "preflight": { "$ref": "#/$defs/preflightMode" },
         "payer": {
           "oneOf": [
-            {
-              "enum": [
-                "inherit",
-                "self",
-                "hierarchy/v1"
-              ]
-            },
-            {
-              "$ref": "#/$defs/vendorStrategy"
-            }
+            { "enum": ["inherit", "self", "hierarchy/v1"] },
+            { "$ref": "#/$defs/vendorStrategy" }
           ]
         }
       }
@@ -611,14 +308,8 @@
       "pattern": "^[a-z][a-z0-9_-]*$",
       "description": "Underscores allowed: provider feature ids such as Autumn's paid_plan are kept as they are."
     },
-    "railId": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9-]*$"
-    },
-    "envName": {
-      "type": "string",
-      "pattern": "^[A-Z][A-Z0-9_]*$"
-    },
+    "railId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "envName": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
     "rate": {
       "type": "string",
       "pattern": "^(?!0+(\\.0+)?$)[0-9]+(\\.[0-9]+)?$",
@@ -657,123 +348,66 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "after"
-          ],
-          "properties": {
-            "after": {
-              "$ref": "#/$defs/duration"
-            }
-          }
+          "required": ["after"],
+          "properties": { "after": { "$ref": "#/$defs/duration" } }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "atPeriodEnd"
-          ],
-          "properties": {
-            "atPeriodEnd": {
-              "const": true
-            }
-          }
+          "required": ["atPeriodEnd"],
+          "properties": { "atPeriodEnd": { "const": true } }
         }
       ]
     },
     "conversion": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "id",
-        "from",
-        "to",
-        "mint"
-      ],
+      "required": ["id", "from", "to", "mint"],
       "properties": {
-        "id": {
-          "$ref": "#/$defs/id"
-        },
-        "from": {
-          "$ref": "#/$defs/assetRef"
-        },
-        "to": {
-          "$ref": "#/$defs/assetRef"
-        },
+        "id": { "$ref": "#/$defs/id" },
+        "from": { "$ref": "#/$defs/assetRef" },
+        "to": { "$ref": "#/$defs/assetRef" },
         "rate": {
           "oneOf": [
             {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "kind",
-                "ratio"
-              ],
+              "required": ["kind", "ratio"],
               "properties": {
-                "kind": {
-                  "const": "fixed"
-                },
-                "ratio": {
-                  "type": "number",
-                  "exclusiveMinimum": 0
-                }
+                "kind": { "const": "fixed" },
+                "ratio": { "type": "number", "exclusiveMinimum": 0 }
               }
             },
             {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "kind",
-                "source"
-              ],
+              "required": ["kind", "source"],
               "properties": {
-                "kind": {
-                  "const": "oracle"
-                },
-                "source": {
-                  "type": "string",
-                  "minLength": 1
-                }
+                "kind": { "const": "oracle" },
+                "source": { "type": "string", "minLength": 1 }
               }
             }
           ],
           "description": "Destination major units per source major unit (rule 9). FORBIDDEN when `from` is fiat: that rate is computed from anchor and fx (rule 26)."
         },
-        "rail": {
-          "$ref": "#/$defs/railId"
-        },
+        "rail": { "$ref": "#/$defs/railId" },
         "mint": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "partition"
-          ],
+          "required": ["partition"],
           "properties": {
-            "partition": {
-              "$ref": "#/$defs/partitionId"
-            },
-            "expires": {
-              "$ref": "#/$defs/expiry"
-            }
+            "partition": { "$ref": "#/$defs/partitionId" },
+            "expires": { "$ref": "#/$defs/expiry" }
           }
         },
         "bonus": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "strategy",
-            "partition",
-            "tiers"
-          ],
+          "required": ["strategy", "partition", "tiers"],
           "description": "Fiat entries only (rule 21). Minted as its own lot, never drawn by a conversion, never reclaimed into money (rule 12).",
           "properties": {
-            "strategy": {
-              "enum": [
-                "tiered-lots/v1"
-              ]
-            },
-            "partition": {
-              "$ref": "#/$defs/partitionId"
-            },
+            "strategy": { "enum": ["tiered-lots/v1"] },
+            "partition": { "$ref": "#/$defs/partitionId" },
             "tiers": {
               "type": "array",
               "minItems": 1,
@@ -782,15 +416,8 @@
                 "minItems": 2,
                 "maxItems": 2,
                 "prefixItems": [
-                  {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  {
-                    "type": "number",
-                    "minimum": 0,
-                    "maximum": 100
-                  }
+                  { "type": "integer", "minimum": 0 },
+                  { "type": "number", "minimum": 0, "maximum": 100 }
                 ],
                 "description": "[fromMinor, percent]: the highest tier whose fromMinor is at most the paid amount applies."
               }
@@ -800,65 +427,26 @@
         "capMinor": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "amount",
-            "windowSec"
-          ],
+          "required": ["amount", "windowSec"],
           "description": "In minor units of `from`, per principal.",
           "properties": {
-            "amount": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "windowSec": {
-              "type": "integer",
-              "minimum": 1
-            }
+            "amount": { "type": "integer", "minimum": 0 },
+            "windowSec": { "type": "integer", "minimum": 1 }
           }
         },
-        "enabled": {
-          "type": "boolean",
-          "default": true
-        }
+        "enabled": { "type": "boolean", "default": true }
       },
       "if": {
-        "properties": {
-          "from": {
-            "$ref": "#/$defs/fiatRef"
-          }
-        },
-        "required": [
-          "from"
-        ]
+        "properties": { "from": { "$ref": "#/$defs/fiatRef" } },
+        "required": ["from"]
       },
       "then": {
-        "required": [
-          "rail"
-        ],
-        "not": {
-          "required": [
-            "rate"
-          ]
-        }
+        "required": ["rail"],
+        "not": { "required": ["rate"] }
       },
       "else": {
-        "required": [
-          "rate"
-        ],
-        "not": {
-          "anyOf": [
-            {
-              "required": [
-                "rail"
-              ]
-            },
-            {
-              "required": [
-                "bonus"
-              ]
-            }
-          ]
-        }
+        "required": ["rate"],
+        "not": { "anyOf": [{ "required": ["rail"] }, { "required": ["bonus"] }] }
       }
     },
     "include": {
@@ -866,27 +454,15 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "feature"
-          ],
-          "properties": {
-            "feature": {
-              "$ref": "#/$defs/featureId"
-            }
-          }
+          "required": ["feature"],
+          "properties": { "feature": { "$ref": "#/$defs/featureId" } }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "feature",
-            "amountMinor",
-            "partition"
-          ],
+          "required": ["feature", "amountMinor", "partition"],
           "properties": {
-            "feature": {
-              "$ref": "#/$defs/featureId"
-            },
+            "feature": { "$ref": "#/$defs/featureId" },
             "partition": {
               "$ref": "#/$defs/partitionId",
               "description": "The partition the included credits are minted into."
@@ -896,13 +472,7 @@
               "minimum": 0,
               "description": "Minor units of primaryAsset. NOT derived from the conversion: an include is a period allocation, not a purchase (AIP-74 offer types)."
             },
-            "rollover": {
-              "enum": [
-                "none",
-                "unbounded"
-              ],
-              "default": "none"
-            }
+            "rollover": { "enum": ["none", "unbounded"], "default": "none" }
           }
         }
       ]
@@ -913,100 +483,42 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "model",
-            "amountMinor",
-            "currency"
-          ],
+          "required": ["model", "amountMinor", "currency"],
           "properties": {
-            "model": {
-              "enum": [
-                "one-time",
-                "prepaid-pool"
-              ]
-            },
-            "amountMinor": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "currency": {
-              "$ref": "#/$defs/currency"
-            }
+            "model": { "enum": ["one-time", "prepaid-pool"] },
+            "amountMinor": { "type": "integer", "minimum": 1 },
+            "currency": { "$ref": "#/$defs/currency" }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "model",
-            "amountMinor",
-            "currency"
-          ],
+          "required": ["model", "amountMinor", "currency"],
           "properties": {
-            "model": {
-              "const": "prepaid-pool"
-            },
-            "amountMinor": {
-              "const": "buyer"
-            },
-            "minMinor": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "Absent: no minimum."
-            },
-            "maxMinor": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "Absent: no maximum."
-            },
-            "currency": {
-              "$ref": "#/$defs/currency"
-            }
+            "model": { "const": "prepaid-pool" },
+            "amountMinor": { "const": "buyer" },
+            "minMinor": { "type": "integer", "minimum": 1, "description": "Absent: no minimum." },
+            "maxMinor": { "type": "integer", "minimum": 1, "description": "Absent: no maximum." },
+            "currency": { "$ref": "#/$defs/currency" }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "model",
-            "amountMinor",
-            "currency",
-            "interval"
-          ],
+          "required": ["model", "amountMinor", "currency", "interval"],
           "properties": {
-            "model": {
-              "const": "subscription"
-            },
-            "amountMinor": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "currency": {
-              "$ref": "#/$defs/currency"
-            },
-            "interval": {
-              "enum": [
-                "week",
-                "month",
-                "year"
-              ]
-            },
-            "intervalCount": {
-              "type": "integer",
-              "minimum": 1,
-              "default": 1
-            }
+            "model": { "const": "subscription" },
+            "amountMinor": { "type": "integer", "minimum": 1 },
+            "currency": { "$ref": "#/$defs/currency" },
+            "interval": { "enum": ["week", "month", "year"] },
+            "intervalCount": { "type": "integer", "minimum": 1, "default": 1 }
           }
         },
         {
           "type": "object",
-          "required": [
-            "model"
-          ],
+          "required": ["model"],
           "properties": {
-            "model": {
-              "$ref": "#/$defs/vendorStrategy"
-            }
+            "model": { "$ref": "#/$defs/vendorStrategy" }
           }
         }
       ]
@@ -1014,74 +526,42 @@
     "offer": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "id",
-        "price"
-      ],
+      "required": ["id", "price"],
       "properties": {
-        "id": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9_-]*$"
-        },
-        "price": {
-          "$ref": "#/$defs/price"
-        },
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$" },
+        "price": { "$ref": "#/$defs/price" },
         "convert": {
           "$ref": "#/$defs/id",
           "description": "prepaid-pool only: the conversion the payment runs."
         },
         "discounts": {
-          "enum": [
-            "allow",
-            "refuse"
-          ],
+          "enum": ["allow", "refuse"],
           "description": "Whether a payment may carry a discount (coupon, promotion code): amount plus discount then equals the price. Absent means refuse."
         },
         "overdraft": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "limits"
-          ],
+          "required": ["limits"],
           "description": "The offer tier of the overdraft limit (O8), while the account holds an open period of this offer.",
-          "properties": {
-            "limits": {
-              "$ref": "#/$defs/overdraftLimits"
-            }
-          }
+          "properties": { "limits": { "$ref": "#/$defs/overdraftLimits" } }
         },
         "includes": {
           "type": "array",
-          "items": {
-            "$ref": "#/$defs/include"
-          },
+          "items": { "$ref": "#/$defs/include" },
           "description": "one-time (given once) and subscription (given per paid period). Forbidden on prepaid-pool (rule 21)."
         },
         "subscription": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "anchor",
-            "onUpgrade"
-          ],
+          "required": ["anchor", "onUpgrade"],
           "description": "subscription only. `grace` absent means no grace: the period closes at the failed renewal.",
           "properties": {
             "anchor": {
-              "enum": [
-                "payment",
-                "calendar"
-              ],
+              "enum": ["payment", "calendar"],
               "description": "When the period's includes are given: at the payment date, or at the calendar period boundary."
             },
-            "grace": {
-              "$ref": "#/$defs/duration"
-            },
-            "onUpgrade": {
-              "enum": [
-                "none",
-                "prorate"
-              ]
-            },
+            "grace": { "$ref": "#/$defs/duration" },
+            "onUpgrade": { "enum": ["none", "prorate"] },
             "trial": {
               "$ref": "#/$defs/duration",
               "description": "A free first period of this length: a zero payment opens it with the features and includes of the offer. Absent means a zero payment is refused."
@@ -1091,21 +571,12 @@
         "rail": {
           "type": "object",
           "minProperties": 1,
-          "propertyNames": {
-            "$ref": "#/$defs/railId"
-          },
+          "propertyNames": { "$ref": "#/$defs/railId" },
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "lookupKey"
-            ],
-            "properties": {
-              "lookupKey": {
-                "type": "string",
-                "minLength": 1
-              }
-            }
+            "required": ["lookupKey"],
+            "properties": { "lookupKey": { "type": "string", "minLength": 1 } }
           },
           "description": "Existing provider ids to keep (for example a Stripe lookup_key)."
         }
@@ -1114,101 +585,37 @@
         {
           "if": {
             "properties": {
-              "price": {
-                "properties": {
-                  "model": {
-                    "const": "prepaid-pool"
-                  }
-                },
-                "required": [
-                  "model"
-                ]
-              }
+              "price": { "properties": { "model": { "const": "prepaid-pool" } }, "required": ["model"] }
             },
-            "required": [
-              "price"
-            ]
+            "required": ["price"]
           },
-          "then": {
-            "required": [
-              "convert"
-            ],
-            "not": {
-              "required": [
-                "includes"
-              ]
-            }
-          },
-          "else": {
-            "not": {
-              "required": [
-                "convert"
-              ]
-            }
-          }
+          "then": { "required": ["convert"], "not": { "required": ["includes"] } },
+          "else": { "not": { "required": ["convert"] } }
         },
         {
           "if": {
             "properties": {
-              "price": {
-                "properties": {
-                  "model": {
-                    "const": "subscription"
-                  }
-                },
-                "required": [
-                  "model"
-                ]
-              }
+              "price": { "properties": { "model": { "const": "subscription" } }, "required": ["model"] }
             },
-            "required": [
-              "price"
-            ]
+            "required": ["price"]
           },
-          "then": {
-            "required": [
-              "subscription",
-              "includes"
-            ]
-          },
-          "else": {
-            "not": {
-              "required": [
-                "subscription"
-              ]
-            }
-          }
+          "then": { "required": ["subscription", "includes"] },
+          "else": { "not": { "required": ["subscription"] } }
         }
       ]
     },
     "grant": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "id",
-        "trigger",
-        "amount",
-        "partition",
-        "key"
-      ],
+      "required": ["id", "trigger", "amount", "partition", "key"],
       "properties": {
-        "id": {
-          "$ref": "#/$defs/id"
-        },
+        "id": { "$ref": "#/$defs/id" },
         "trigger": {
           "oneOf": [
-            {
-              "$ref": "https://agentproto.sh/schemas/aip-41/ROUTINE.schema.json#/$defs/scheduleCron"
-            },
-            {
-              "$ref": "https://agentproto.sh/schemas/aip-41/ROUTINE.schema.json#/$defs/scheduleCalendar"
-            },
-            {
-              "$ref": "https://agentproto.sh/schemas/aip-41/ROUTINE.schema.json#/$defs/scheduleEvent"
-            },
-            {
-              "$ref": "https://agentproto.sh/schemas/aip-41/ROUTINE.schema.json#/$defs/scheduleManual"
-            }
+            { "$ref": "https://agentproto.sh/schemas/aip-41/ROUTINE.schema.json#/$defs/scheduleCron" },
+            { "$ref": "https://agentproto.sh/schemas/aip-41/ROUTINE.schema.json#/$defs/scheduleCalendar" },
+            { "$ref": "https://agentproto.sh/schemas/aip-41/ROUTINE.schema.json#/$defs/scheduleEvent" },
+            { "$ref": "https://agentproto.sh/schemas/aip-41/ROUTINE.schema.json#/$defs/scheduleManual" }
           ],
           "description": "An AIP-41 schedule block: cron, calendar, event or manual. Evaluated in UTC unless the block names a timezone."
         },
@@ -1219,10 +626,7 @@
             "plans": {
               "type": "array",
               "minItems": 1,
-              "items": {
-                "type": "string",
-                "minLength": 1
-              },
+              "items": { "type": "string", "minLength": 1 },
               "description": "Offer ids, or the literal none for an account with no paid offer."
             }
           }
@@ -1232,55 +636,26 @@
             {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "fixedMinor"
-              ],
-              "properties": {
-                "fixedMinor": {
-                  "type": "integer",
-                  "minimum": 1
-                }
-              }
+              "required": ["fixedMinor"],
+              "properties": { "fixedMinor": { "type": "integer", "minimum": 1 } }
             },
             {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "fromContext"
-              ],
-              "properties": {
-                "fromContext": {
-                  "const": true
-                }
-              }
+              "required": ["fromContext"],
+              "properties": { "fromContext": { "const": true } }
             },
             {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "strategy"
-              ],
-              "properties": {
-                "strategy": {
-                  "$ref": "#/$defs/vendorStrategy"
-                }
-              }
+              "required": ["strategy"],
+              "properties": { "strategy": { "$ref": "#/$defs/vendorStrategy" } }
             }
           ]
         },
-        "partition": {
-          "$ref": "#/$defs/partitionId"
-        },
-        "mode": {
-          "enum": [
-            "add",
-            "top-up"
-          ],
-          "default": "add"
-        },
-        "expires": {
-          "$ref": "#/$defs/expiry"
-        },
+        "partition": { "$ref": "#/$defs/partitionId" },
+        "mode": { "enum": ["add", "top-up"], "default": "add" },
+        "expires": { "$ref": "#/$defs/expiry" },
         "key": {
           "type": "string",
           "pattern": "\\{account\\}",

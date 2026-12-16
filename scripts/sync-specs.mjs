@@ -156,11 +156,97 @@ function deepEqual(a, b) {
   )
 }
 
+/** Keywords that only annotate a schema: they never change which documents
+ *  validate. Used when resolving a ratification-by-`$ref` (see
+ *  {@link sameSchema}) to compare the shared definition's validation shape
+ *  with the inline field ts still vendors. */
+const ANNOTATION_KEYWORDS = new Set([
+  "$comment",
+  "default",
+  "deprecated",
+  "description",
+  "examples",
+  "readOnly",
+  "title",
+  "writeOnly",
+])
+
+function stripAnnotations(value) {
+  if (Array.isArray(value)) return value.map(stripAnnotations)
+  if (value === null || typeof value !== "object") return value
+  const out = {}
+  for (const [k, v] of Object.entries(value)) {
+    if (ANNOTATION_KEYWORDS.has(k)) continue
+    out[k] = stripAnnotations(v)
+  }
+  return out
+}
+
+/** Replace local `{ "$ref": "#/…" }` references with the fragment they point
+ *  at, recursively. Upstream ratifies a ts-ahead field either by copying it
+ *  verbatim or by factoring it into a shared `$defs` entry and pointing the
+ *  field at it (AIP-74's `$defs/rate`); only the resolved form lets the second
+ *  shape compare equal to the inline one ts still vendors. External refs and
+ *  `$ref`s with validation siblings are left untouched, and a reference cycle
+ *  stops at its first repeat. */
+function derefLocal(value, root, seen = new Set()) {
+  if (Array.isArray(value)) return value.map(v => derefLocal(v, root, seen))
+  if (value === null || typeof value !== "object") return value
+  const keys = Object.keys(value)
+  const ref = value.$ref
+  if (
+    typeof ref === "string" &&
+    ref.startsWith("#/") &&
+    keys.every(k => k === "$ref" || ANNOTATION_KEYWORDS.has(k)) &&
+    !seen.has(ref)
+  ) {
+    const target = ref
+      .slice(2)
+      .split("/")
+      .map(seg => seg.replaceAll("~1", "/").replaceAll("~0", "~"))
+      .reduce((cur, seg) => (cur !== null && typeof cur === "object" ? cur[seg] : undefined), root)
+    if (target !== undefined) return derefLocal(target, root, new Set(seen).add(ref))
+  }
+  const out = {}
+  for (const k of keys) out[k] = derefLocal(value[k], root, seen)
+  return out
+}
+
+function isLocalRef(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    typeof value.$ref === "string" &&
+    value.$ref.startsWith("#/") &&
+    Object.keys(value).every(k => k === "$ref" || ANNOTATION_KEYWORDS.has(k))
+  )
+}
+
+/** True when the vendored field and canonical's field state the same
+ *  contract. A plain deep-equal covers the usual case; the second branch
+ *  covers ratification-by-`$ref` only, where canonical (or the vendored copy)
+ *  points at a local `$defs` entry instead of inlining the field. The shared
+ *  definition may carry its own annotations (a description), which do not
+ *  change what validates, so those are ignored there. Outside a `$ref`
+ *  boundary a description-only difference stays real drift, as before. */
+function sameSchema(vendored, canonical, vendoredRoot, canonicalRoot) {
+  if (deepEqual(vendored, canonical)) return true
+  if (!isLocalRef(vendored) && !isLocalRef(canonical)) return false
+  const a = stripAnnotations(derefLocal(vendored, vendoredRoot))
+  const b = stripAnnotations(derefLocal(canonical, canonicalRoot))
+  return deepEqual(a, b)
+}
+
 /**
  * Write mode only: an allowlist entry whose PRE-sync vendored value already
- * deep-equals canonical has been ratified upstream. Drop the entry (and
+ * states canonical's contract has been ratified upstream. Drop the entry (and
  * persist the allowlist with its existing 2-space + trailing-newline shape)
  * so the next `--check` does not fail on "now matches canonical".
+ *
+ * Ratification counts whether canonical repeats the field inline or replaces
+ * it with a local `$ref` (see {@link sameSchema}); comparing raw JSON would
+ * keep the entry forever in the second shape, permanently masking that path.
  *
  * A vendored copy that LACKS the field is the silent-overwrite case, not a
  * ratification: keep the entry so the integrity check still fails.
@@ -179,7 +265,7 @@ function pruneRatifiedEntries(allowlist, canonicalRoot) {
     const canonical = JSON.parse(readFileSync(canonicalPath, "utf8"))
     const vendored = getAtPath(target, entry.field)
     const upstream = getAtPath(canonical, entry.field)
-    if (vendored.found && upstream.found && deepEqual(vendored.value, upstream.value)) {
+    if (vendored.found && upstream.found && sameSchema(vendored.value, upstream.value, target, canonical)) {
       removed.push(entry)
     } else {
       kept.push(entry)
@@ -233,7 +319,7 @@ function checkAllowlistIntegrity(allowlist, canonicalRoot) {
       }
       if (canonical) {
         const c = getAtPath(canonical, e.field)
-        if (c.found && deepEqual(t.value, c.value)) {
+        if (c.found && sameSchema(t.value, c.value, target, canonical)) {
           problems.push(`${rel}: "${e.field}" now matches canonical — either ratified upstream (remove this allowlist entry) or silently overwritten (${e.reason})`)
         }
       }
