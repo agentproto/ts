@@ -54,6 +54,7 @@ export {
 export { checkWorktreesRootVolume, type VolumeProbes } from "./volume-check.js"
 export { expandGlob, expandCloneGlob, globToRegExp, GlobTraversalError } from "./glob.js"
 export { cloneEntries } from "./clone.js"
+export { shallowSourceWarning, isShallowSourceCheckout } from "./shallow-source.js"
 export {
   DEFAULT_PROVISION_CONCURRENCY,
   DEFAULT_PROVISION_LIMITS,

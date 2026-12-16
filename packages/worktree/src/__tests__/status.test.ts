@@ -990,3 +990,46 @@ describe("computeLiveness — joins over buckets, not just the legacy file (AIP-
     expect(liveness.state).toBe("idle")
   })
 })
+
+describe("shallowSource flag", () => {
+  const cleanupPaths: string[] = []
+  afterEach(async () => {
+    while (cleanupPaths.length) await rm(cleanupPaths.pop()!, { recursive: true, force: true })
+  })
+
+  it("computeWorktreeStatus reports shallowSource true for a shallow checkout", async () => {
+    const source = await makeRepo()
+    cleanupPaths.push(source)
+    const shallowParent = await mkdtemp(join(tmpdir(), "wt-shallow-status-"))
+    cleanupPaths.push(shallowParent)
+    const shallow = join(shallowParent, "clone")
+    const { execFileSync } = await import("node:child_process")
+    execFileSync("git", ["clone", "--depth", "1", `file://${source}`, shallow], { stdio: "pipe" })
+
+    const res = await computeWorktreeStatus({
+      repoRoot: shallow,
+      repoName: "r",
+      worktree: { path: shallow, branch: "main", head: await headSha(shallow) },
+      forge: new FakeForgeClient(),
+      memo: new InMemoryVerdictMemoStore(),
+      defaultBranchRef: "main",
+      now: FROZEN_NOW,
+    })
+    expect(res.shallowSource).toBe(true)
+  })
+
+  it("computeWorktreeStatus reports shallowSource false for a full checkout", async () => {
+    const repo = await makeRepo()
+    cleanupPaths.push(repo)
+    const res = await computeWorktreeStatus({
+      repoRoot: repo,
+      repoName: "r",
+      worktree: { path: repo, branch: "main", head: await headSha(repo) },
+      forge: new FakeForgeClient(),
+      memo: new InMemoryVerdictMemoStore(),
+      defaultBranchRef: "main",
+      now: FROZEN_NOW,
+    })
+    expect(res.shallowSource).toBe(false)
+  })
+})

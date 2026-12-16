@@ -62,7 +62,7 @@ export function registerWorktreeGcTools(ctx: SessionToolsContext): void {
       "or `sessionId`/`idOrName`/`slug` to read just the one worktree a " +
       "session runs in. " +
       "COMPACT BY DEFAULT: each entry carries path/branch/class/reclaimable/" +
-      "dirty/changes/base/pr/liveness; pass `full: true` to also get the " +
+      "dirty/changes/base/pr/liveness/shallowSource; pass `full: true` to also get the " +
       "per-session roster (`sessions[]`).",
     schema: worktreeStatusSchema,
     body: async input => {

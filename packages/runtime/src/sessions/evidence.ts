@@ -416,6 +416,7 @@ export function buildSessionEvidence(input: {
           worktree: {
             branch: worktree.branch,
             dirty: worktree.dirty,
+            ...(worktree.shallowSource !== undefined ? { shallowSource: worktree.shallowSource } : {}),
             ...(worktree.changes ? { changes: worktree.changes } : {}),
             ...(worktree.base ? { ahead: worktree.base.ahead, behind: worktree.base.behind } : {}),
             pr: worktree.pr

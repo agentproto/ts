@@ -118,6 +118,7 @@ describe("session_evidence tool", () => {
         branch: "wt/feature",
         class: "hold" as const,
         reclaimable: false,
+        shallowSource: false,
         dirty: true,
         changes: { modified: 2, staged: 0, untracked: 1 },
         base: { ref: "origin/main", ahead: 3, behind: 1 },

@@ -375,7 +375,7 @@ async function runLsStatus(repoRoot: string, json: boolean): Promise<number> {
     return 0
   }
   process.stdout.write(
-    `${"BRANCH".padEnd(28)}  ${"CLASS".padEnd(9)}  ${"TREE".padEnd(16)}  ${"INTEGRATION".padEnd(26)}  ${"LIVENESS".padEnd(14)}  PATH\n`,
+    `${"BRANCH".padEnd(28)}  ${"CLASS".padEnd(9)}  ${"TREE".padEnd(16)}  ${"INTEGRATION".padEnd(26)}  ${"LIVENESS".padEnd(14)}  ${"SOURCE".padEnd(8)}  PATH\n`,
   )
   for (const e of entries) {
     process.stdout.write(formatStatusRow(e) + "\n")
@@ -462,12 +462,14 @@ function formatLiveness(liveness: WorktreeStatusEntry["liveness"]): string {
 
 function formatStatusRow(entry: WorktreeStatusEntry): string {
   const branch = entry.branch ?? "(detached)"
+  const source = entry.shallowSource ? "shallow" : "full"
   return [
     branch.padEnd(28),
     entry.class.padEnd(9),
     formatTree(entry.tree).padEnd(16),
     formatIntegration(entry.integration).padEnd(26),
     formatLiveness(entry.liveness).padEnd(14),
+    source.padEnd(8),
     entry.path,
   ].join("  ")
 }

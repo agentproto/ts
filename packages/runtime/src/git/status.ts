@@ -25,6 +25,8 @@ export interface WorktreeStatusView {
   branch: string | null
   class: "reclaim" | "salvage" | "hold"
   reclaimable: boolean
+  /** Whether the source checkout is a shallow clone. */
+  shallowSource: boolean
   /** Uncommitted work in the tree (modified, staged or untracked paths). */
   dirty: boolean
   /** Per-kind counts, present only when `dirty`. */
@@ -106,6 +108,7 @@ interface WorktreeStatusEntryLike {
   base?: BaseLike | null
   class: WorktreeStatusView["class"]
   reclaimable: boolean
+  shallowSource?: boolean
   integration: IntegrationLike
   liveness: LivenessLike
   provenance: ProvenanceLike
@@ -132,6 +135,7 @@ export function toWorktreeStatusView(
     branch: e.branch,
     class: e.class,
     reclaimable: e.reclaimable,
+    shallowSource: e.shallowSource === true,
     dirty,
     ...(dirty
       ? {

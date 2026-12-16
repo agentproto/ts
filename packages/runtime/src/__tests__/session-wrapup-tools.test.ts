@@ -70,6 +70,7 @@ const mergedLister: WorktreeStatusLister = async (_repoRoot, options) => {
       branch: "wt/done",
       class: "reclaim",
       reclaimable: true,
+      shallowSource: false,
       dirty: false,
       base: null,
       pr: { state: "merged", number: 1 },
