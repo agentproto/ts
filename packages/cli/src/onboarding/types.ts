@@ -180,10 +180,7 @@ export interface SetupVerbs {
 export interface StepCatalogEntry {
   appId: string
   name?: string
-  /** The listing's one-liner: the card text under the app's name. */
-  tagline?: string
-  /** The listing's longer description; its first sentence is the fallback
-   *  card text for an entry that carries no `tagline`. */
+  /** The listing's description; its first sentence is the picker's card text. */
   description?: string
   /** What the app costs: `free`, `paid` or `private`. */
   license?: { kind?: string }

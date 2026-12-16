@@ -98,10 +98,14 @@ async function choicesFor(catalog: StepCatalogEntry[]) {
 describe("app cards in the setup picker", () => {
   it("tells what each app does, what it costs and what it needs", async () => {
     const choices = await choicesFor([
-      { ...STORE, tagline: "Browse, install and update agentproto apps, no CLI needed.", license: { kind: "free" } },
+      {
+        ...STORE,
+        description: "Browse, install and update agentproto apps. Projects the catalog into one storefront.",
+        license: { kind: "free" },
+      },
       {
         ...CHAT,
-        tagline: "One chat window for every agent session, on your phone too.",
+        description: "A control center for your daemon's sessions. Follow them live from your phone.",
         license: { kind: "free" },
         requires: { browser: true, fs: true },
       },
@@ -111,19 +115,19 @@ describe("app cards in the setup picker", () => {
       {
         value: STORE_ID,
         label: "App Store",
-        hint: "Browse, install and update agentproto apps, no CLI needed. · free",
+        hint: "Browse, install and update agentproto apps. · free",
         default: true,
       },
       {
         value: CHAT_ID,
         label: "Control Center",
-        hint: "One chat window for every agent session, on your phone too. · free · needs browser, filesystem",
+        hint: "A control center for your daemon's sessions. · free · needs browser, filesystem",
         default: false,
       },
     ])
   })
 
-  it("falls back to the description's first sentence when the entry has no tagline", async () => {
+  it("keeps the card to the description's first sentence, not the paragraph", async () => {
     const [choice] = await choicesFor([
       { ...CHAT, description: "A control center for your daemon's sessions. List every running one." },
     ])
@@ -133,8 +137,8 @@ describe("app cards in the setup picker", () => {
 
   it("names the secrets an app needs and a paid app's cost", async () => {
     const choices = await choicesFor([
-      { ...CHAT, tagline: "Bench models.", license: { kind: "paid" } },
-      { ...STORE, tagline: "Transcribe videos.", requires: { secrets: ["OPENROUTER_API_KEY"] } },
+      { ...CHAT, description: "Bench models.", license: { kind: "paid" } },
+      { ...STORE, description: "Transcribe videos.", requires: { secrets: ["OPENROUTER_API_KEY"] } },
     ])
 
     const hints = Object.fromEntries(choices.map(c => [c.value, c.hint]))
@@ -146,7 +150,7 @@ describe("app cards in the setup picker", () => {
 
   it("clips a listing that would run past the line", async () => {
     const [choice] = await choicesFor([
-      { ...CHAT, tagline: "A very long tagline that keeps going well past the limit".repeat(2) },
+      { ...CHAT, description: "A very long description that keeps going well past the limit".repeat(2) },
     ])
 
     expect(choice?.hint?.length).toBeLessThanOrEqual(64)

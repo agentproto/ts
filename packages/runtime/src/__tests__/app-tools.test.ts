@@ -3708,7 +3708,6 @@ describe("app_catalog", () => {
           {
             appId: "@acme/fallback-app",
             name: "Fallback",
-            tagline: "The card text a picker shows.",
             featured: true,
             source: { kind: "agentapp", url: "https://example.com/f.agentapp", sha256: "b".repeat(64), version: "1.0.0" },
           },
@@ -3716,13 +3715,7 @@ describe("app_catalog", () => {
       })
       const res = (await client.callTool({ name: "app_catalog", arguments: {} })) as { content: { text: string }[] }
       const entry = JSON.parse(res.content[0]!.text).find((e: any) => e.appId === "@acme/fallback-app")
-      expect(entry).toMatchObject({
-        origin: "embedded",
-        stale: true,
-        featured: true,
-        tagline: "The card text a picker shows.",
-        installed: false,
-      })
+      expect(entry).toMatchObject({ origin: "embedded", stale: true, featured: true, installed: false })
       expect(res.content).toHaveLength(2)
     })
 

@@ -7,8 +7,8 @@ const FICHE_MAX = 110
 /** Longest first sentence kept before the cost and needs parts are added. */
 const FICHE_SUMMARY_MAX = 64
 
-/** The listing's first sentence: a `tagline` already is one, a `description`
- *  is a paragraph. */
+/** The listing's first sentence: the `description` is a paragraph, and the
+ *  card is one line. */
 function firstSentence(text: string | undefined): string | undefined {
   if (text === undefined) return undefined
   const flat = text.replace(/\s+/g, " ").trim()
@@ -37,7 +37,7 @@ function needsSummary(requires: StepCatalogEntry["requires"]): string | undefine
  *  built from the catalog listing alone. `undefined` when the entry carries
  *  none of it (a local app, or a catalog written before these fields). */
 export function appFiche(entry: StepCatalogEntry): string | undefined {
-  const summary = firstSentence(entry.tagline) ?? firstSentence(entry.description)
+  const summary = firstSentence(entry.description)
   const needs = needsSummary(entry.requires)
   const parts = [
     ...(summary === undefined ? [] : [clip(summary, FICHE_SUMMARY_MAX)]),

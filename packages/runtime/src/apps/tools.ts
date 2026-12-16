@@ -4446,7 +4446,6 @@ export function registerAppTools(
           appId: entry.appId,
           ...(name ? { name } : {}),
           ...(description ? { description } : {}),
-          ...(entry.tagline ? { tagline: entry.tagline } : {}),
           ...(entry.category ? { category: entry.category } : {}),
           source: entry.source,
           ...(entry.placement ? { placement: entry.placement } : {}),
