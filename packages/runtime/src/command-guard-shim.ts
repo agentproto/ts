@@ -247,7 +247,11 @@ async function waitForAdmissionGate() {
   if (!base) return true
   const gate = base + "." + admissionToken
   for (;;) {
-    try { return readFileSync(gate, "utf8").trim() !== "deny" } catch { /* not opened yet */ }
+    try {
+      const decision = readFileSync(gate, "utf8").trim()
+      if (decision === "go") return true
+      if (decision === "deny") return false
+    } catch { /* not opened yet */ }
     await new Promise(resolve => setTimeout(resolve, 25))
   }
 }

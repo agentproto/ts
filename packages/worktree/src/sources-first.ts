@@ -106,7 +106,10 @@ export interface PreparationTaskControls {
 }
 
 export interface PreparationTask {
-  capability: Capability
+  /** Capability reported in the preparation state; `null` for a follow-up
+   *  phase (e.g. `worktree.setup` hooks after deps are ready) that reports no
+   *  separate capability. */
+  capability: Capability | null
   phase: ProvisionPhase
   watched: boolean
   run: (controls: PreparationTaskControls) => Promise<void>
@@ -168,6 +171,10 @@ export async function prepareWorktreeInBackground(
             maxMs: input.context.maxMs ?? 0,
             ...(input.logPath ? { logPath: input.logPath } : {}),
           })
+          // The stall clock is armed by the first watched phase() call, once
+          // a provisioning slot is actually held; queued time is bounded only
+          // by maxMs.
+          watchdog.pause()
           const runSignal = AbortSignal.any([
             signal,
             watchdog.signal,
@@ -189,8 +196,10 @@ export async function prepareWorktreeInBackground(
           await keeper.acquire()
           for (const task of input.tasks) {
             runSignal.throwIfAborted()
-            state[task.capability] = "running"
-            await publish()
+            if (task.capability) {
+              state[task.capability] = "running"
+              await publish()
+            }
             watchdog.phase(task.phase, task.watched)
             await task.run({
               signal: runSignal,
@@ -201,14 +210,16 @@ export async function prepareWorktreeInBackground(
               admission,
               enterPhase,
             })
-            state[task.capability] = "ready"
-            try {
-              await persist()
-            } catch (error) {
-              state[task.capability] = "failed"
-              throw error
+            if (task.capability) {
+              state[task.capability] = "ready"
+              try {
+                await persist()
+              } catch (error) {
+                state[task.capability] = "failed"
+                throw error
+              }
+              report({ ...state })
             }
-            report({ ...state })
           }
           // Capabilities with no explicit task in this path (typescript for a
           // plain worktree.setup/depsCmd provisioning) are satisfied once the

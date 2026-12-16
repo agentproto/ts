@@ -116,6 +116,84 @@ describe("worktree.provision background preparation", () => {
     )
   })
 
+  it("marks deps ready before worktree.setup hooks finish", async () => {
+    const { repoRoot, scratch } = await makeRepo()
+    await writeFile(
+      join(repoRoot, "agentproto.json"),
+      JSON.stringify({
+        worktree: {
+          setup: "touch hook-started; while [ ! -f release ]; do sleep 0.02; done; touch hook-done",
+        },
+      }),
+    )
+    await execGit(repoRoot, ["add", "."])
+    await execGit(repoRoot, ["commit", "-m", "slow setup hook"])
+    let preparation!: WorktreePreparation
+    const onSourcesReady = vi.fn((value: WorktreePreparation) => { preparation = value })
+
+    const provisioned = await provision(repoRoot, scratch, "deps-before-setup", { onSourcesReady }, {
+      depsCmd: "touch deps-ran",
+    })
+    preparation.start(new AbortController().signal, () => {})
+    await waitForWorktreePreparation(provisioned.cwd, "deps", 10_000)
+    expect(await exists(join(provisioned.cwd, "deps-ran"))).toBe(true)
+    await vi.waitFor(async () => {
+      expect(await exists(join(provisioned.cwd, "hook-started"))).toBe(true)
+    }, { timeout: 10_000 })
+    expect(await exists(join(provisioned.cwd, "hook-done"))).toBe(false)
+    expect(preparation.state).toMatchObject({ sources: "ready", deps: "ready", typescript: "queued" })
+
+    await writeFile(join(provisioned.cwd, "release"), "")
+    await settledWorktreePreparation(provisioned.cwd)
+    expect(await exists(join(provisioned.cwd, "hook-done"))).toBe(true)
+    expect(preparation.state).toMatchObject({ sources: "ready", deps: "ready", typescript: "ready" })
+  })
+
+  it("attributes a setup hook failure to setup, not to dependency installation", async () => {
+    const { repoRoot, scratch } = await makeRepo()
+    await writeFile(
+      join(repoRoot, "agentproto.json"),
+      JSON.stringify({ worktree: { setup: `node -e "process.stderr.write('hook broke'); process.exit(4)"` } }),
+    )
+    await execGit(repoRoot, ["add", "."])
+    await execGit(repoRoot, ["commit", "-m", "failing setup hook"])
+    let preparation!: WorktreePreparation
+    const onSourcesReady = vi.fn((value: WorktreePreparation) => { preparation = value })
+
+    const provisioned = await provision(repoRoot, scratch, "setup-fail", { onSourcesReady }, {
+      depsCmd: "touch deps-ran",
+    })
+    preparation.start(new AbortController().signal, () => {})
+    await settledWorktreePreparation(provisioned.cwd)
+    expect(await exists(join(provisioned.cwd, "deps-ran"))).toBe(true)
+    expect(preparation.state).toMatchObject({ sources: "ready", deps: "ready", typescript: "failed" })
+    expect(preparation.state.message).toContain("hooks worktree.setup")
+    expect(preparation.state.message).toContain("hook broke")
+    expect(preparation.state.message).not.toContain("installation des dépendances")
+    await expect(waitForWorktreePreparation(provisioned.cwd, "typescript", 2_000)).rejects.toThrow(
+      /hooks worktree\.setup/,
+    )
+  })
+
+  it("attributes a copyGlobs failure to copy, not to dependency installation", async () => {
+    const { repoRoot, scratch } = await makeRepo()
+    await writeFile(join(repoRoot, "copied.txt"), "secret\n")
+    await execGit(repoRoot, ["add", "README.md"])
+    await execGit(repoRoot, ["commit", "-m", "init"])
+    let preparation!: WorktreePreparation
+    const onSourcesReady = vi.fn((value: WorktreePreparation) => { preparation = value })
+
+    await provision(repoRoot, scratch, "copy-fail", { onSourcesReady }, {
+      depsCmd: "rm -rf copied.txt && mkdir -p copied.txt",
+      copyGlobs: ["copied.txt"],
+    })
+    preparation.start(new AbortController().signal, () => {})
+    await vi.waitFor(() => expect(preparation.state.deps).toBe("failed"), { timeout: 10_000 })
+    await settledWorktreePreparation(join(scratch, "copy-fail"))
+    expect(preparation.state.message).toContain("copie des entrées copyGlobs")
+    expect(preparation.state.message).not.toContain("installation des dépendances")
+  })
+
   it("returns sources ready before a worktree.setup-only background hook runs", async () => {
     const { repoRoot, scratch } = await makeRepo()
     await writeFile(

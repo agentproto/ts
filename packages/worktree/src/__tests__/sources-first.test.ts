@@ -95,6 +95,38 @@ describe("sources-first preparation", () => {
     }
   })
 
+  it("stays queued past stallTimeoutMs instead of failing when maxMs is larger", async () => {
+    const preparation = await prepareSourcesFirst(
+      { ...recipe, sourcesCmd: "true" },
+      { cwd, repoRoot: cwd },
+      { stallTimeoutMs: 200, maxMs: 10_000 },
+    )
+    provisionScheduler.configure({ ...DEFAULT_PROVISION_LIMITS, concurrency: 1 })
+    const occupied = await provisionScheduler.acquire({ repoKey: cwd })
+    try {
+      preparation.start(new AbortController().signal, () => {})
+      await new Promise(resolve => setTimeout(resolve, 600))
+      expect(preparation.state).toMatchObject({
+        sources: "ready",
+        deps: "queued",
+        typescript: "queued",
+      })
+      expect(preparation.state.message).toBeUndefined()
+      expect(provisionScheduler.snapshot()).toMatchObject({ running: 1, queued: 1 })
+      occupied.release()
+      await Promise.all([
+        waitForWorktreePreparation(cwd, "deps", 5_000),
+        waitForWorktreePreparation(cwd, "typescript", 5_000),
+      ])
+      expect(preparation.state).toMatchObject({ deps: "ready", typescript: "ready" })
+      await expect(readFile(join(cwd, "installs"), "utf8")).resolves.toBe("installed\n")
+      await expect(readFile(join(cwd, "typescript"))).resolves.toBeDefined()
+    } finally {
+      occupied.release()
+      provisionScheduler.configure(DEFAULT_PROVISION_LIMITS)
+    }
+  })
+
   it.each([false, true])("preserves edits on denial or cancellation (abort=%s)", async abort => {
     const preparation = await prepareSourcesFirst({
       ...recipe,

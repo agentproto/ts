@@ -360,6 +360,41 @@ describe("queue", () => {
     expect(readFileSync(join(root, "calls.log"), "utf8")).toContain("build\n")
   }, 12_000)
 
+  it("does not fail open when the gate file exists but is still empty", async () => {
+    armHostGuard("CRIT")
+    const status = join(root, "admission-empty-status.jsonl")
+    const gateBase = join(root, "admission-empty-gate")
+    const env = {
+      ...QUEUE,
+      AGENTPROTO_WORKTREE_ADMISSION_STATUS: status,
+      AGENTPROTO_WORKTREE_ADMISSION_GATE: gateBase,
+    }
+    const pending = runAsync("pnpm", ["build"], env)
+    const statusLines = (): Array<{ state: string; token: string }> =>
+      existsSync(status)
+        ? readFileSync(status, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line))
+        : []
+
+    await vi.waitFor(() => {
+      expect(statusLines()).toContainEqual(expect.objectContaining({ state: "waiting" }))
+    }, { timeout: 5000 })
+    const token = statusLines().find(line => line.state === "waiting")!.token
+    // A guard shim that created the gate file before writing its content
+    // leaves it empty: that must count as "not open yet", never admission.
+    writeFileSync(`${gateBase}.${token}`, "")
+    rmSync(join(home, "host-guard", "state.json"))
+    await vi.waitFor(() => {
+      expect(statusLines()).toContainEqual(expect.objectContaining({ state: "admitted" }))
+    }, { timeout: 5000 })
+    await new Promise(r => setTimeout(r, 300))
+    expect(existsSync(join(root, "calls.log"))).toBe(false)
+
+    writeFileSync(`${gateBase}.${token}`, "go")
+    const result = await pending
+    expect(result.status).toBe(0)
+    expect(readFileSync(join(root, "calls.log"), "utf8")).toContain("build\n")
+  }, 12_000)
+
   it("refuses after the max wait, naming the holders", () => {
     const holder = spawn("sleep", ["30"])
     try {

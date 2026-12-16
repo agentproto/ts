@@ -1,4 +1,5 @@
-import { readFile, writeFile } from "node:fs/promises"
+import { renameSync, writeFileSync } from "node:fs"
+import { readFile } from "node:fs/promises"
 
 /** Shared result file the guard shim appends its refusal record to. */
 export const WORKTREE_ADMISSION_RESULT_ENV = "AGENTPROTO_WORKTREE_ADMISSION_RESULT"
@@ -53,8 +54,19 @@ export function watchAdmissionStatus(args: {
   let chain: Promise<void> = Promise.resolve()
   let fallbackToken = 0
 
-  const writeGate = async (token: string, content: "go" | "deny"): Promise<void> => {
-    await writeFile(`${args.gatePath}.${safeToken(token)}`, content, { mode: 0o600 }).catch(() => {})
+  // Write through a temp file + rename so the guard shim never observes an
+  // empty or partial gate file (which it treats as "not open yet"). Sync so
+  // the final waiting check and the gate writes cannot interleave with a
+  // newly-observed waiting line.
+  const writeGate = (token: string, content: "go" | "deny"): void => {
+    const path = `${args.gatePath}.${safeToken(token)}`
+    const tmp = `${path}.tmp`
+    try {
+      writeFileSync(tmp, content, { mode: 0o600 })
+      renameSync(tmp, path)
+    } catch {
+      // A gate-write failure must never wedge the guarded command.
+    }
   }
 
   const release = (): void => {
@@ -72,16 +84,27 @@ export function watchAdmissionStatus(args: {
       // A newer waiter arrived before this step ran: keep the slot released
       // until every concurrent guard of this command is admitted.
       if (waiting.size > 0) return
-      const gates = [...pendingGates]
-      pendingGates.clear()
-      if (gates.length === 0) return
+      if (pendingGates.size === 0) return
       let admitted = true
       try {
         await args.hooks.onAdmissionAdmitted?.()
       } catch {
         admitted = false
       }
-      for (const token of gates) await writeGate(token, admitted ? "go" : "deny")
+      if (!admitted) {
+        const gates = [...pendingGates]
+        pendingGates.clear()
+        for (const token of gates) writeGate(token, "deny")
+        return
+      }
+      // A new guard may have started waiting while we awaited the re-acquire.
+      // Its release() is chained after this step: leave every pending gate
+      // closed so it drops the slot, and open them all on the next pass once
+      // that guard is admitted too.
+      if (waiting.size > 0) return
+      const gates = [...pendingGates]
+      pendingGates.clear()
+      for (const token of gates) writeGate(token, "go")
     })
   }
 

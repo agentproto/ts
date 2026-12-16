@@ -9,7 +9,11 @@ import { execGit } from "../../exec.js"
 import { expandGlob } from "../../glob.js"
 import { loadConfigFromBase, normalizeHook } from "../../config.js"
 import { loadLocalWorktreeConfig, resolveLocalWriteFiles } from "../../local-config.js"
-import { prepareSourcesFirst, prepareWorktreeInBackground } from "../../sources-first.js"
+import {
+  prepareSourcesFirst,
+  prepareWorktreeInBackground,
+  type PreparationTask,
+} from "../../sources-first.js"
 import { cloneEntries } from "../../clone.js"
 import { shallowSourceWarning } from "../../shallow-source.js"
 import { runSetup, HookError } from "../../lifecycle.js"
@@ -226,6 +230,90 @@ export const provisionWorktreeBuiltin = implementTool(
     if (ctx?.onSourcesReady) {
       const backgroundCtx = ctx
       const regularSetup = config && hasSetup ? config : undefined
+      let activeStep: ProvisionPhase = firstHeavy
+      const tasks: PreparationTask[] = [
+        {
+          capability: "deps",
+          phase: firstHeavy,
+          watched: true,
+          run: async ({ signal: runSignal, onOutput, admission, enterPhase }) => {
+            if (cloneGlobs.length > 0) {
+              activeStep = "clone"
+              enterPhase("clone", false)
+              report({ kind: "phase", phase: "clone" })
+              try {
+                await cloneEntries(input.repoRoot, cwd, cloneGlobs, runSignal)
+              } catch (err) {
+                if (err instanceof ProvisionCancelledError) throw err
+                throw new Error(
+                  `cloneGlobs failed: ${err instanceof Error ? err.message : String(err)}`,
+                )
+              }
+            }
+            if (depsCmd) {
+              activeStep = "deps"
+              enterPhase("deps", true)
+              report({ kind: "phase", phase: "deps" })
+              const result = await runSetupCommand(depsCmd, cwd, {
+                env: {
+                  ...nonInteractiveEnv(process.env, backgroundCtx.env),
+                  ...(backgroundCtx.env ?? {}),
+                },
+                onOutput,
+                signal: runSignal,
+                onBeforeRun: admission.onBeforeRun,
+                onAdmissionWait: admission.onAdmissionWait,
+                onAdmissionAdmitted: admission.onAdmissionAdmitted,
+              })
+              if (runSignal.aborted) throw new ProvisionCancelledError()
+              if (result.exitCode !== 0) {
+                throw new Error(
+                  `depsCmd '${depsCmd}' failed (exit ${result.exitCode}): ${result.stderr || result.stdout}`,
+                )
+              }
+            }
+            if (copyGlobs.length > 0) {
+              activeStep = "copy"
+              enterPhase("copy", false)
+              report({ kind: "phase", phase: "copy" })
+              await copyEntries(runSignal)
+            }
+          },
+        },
+      ]
+      if (regularSetup) {
+        tasks.push({
+          capability: null,
+          phase: "setup",
+          watched: true,
+          run: async ({ signal: runSignal, onOutput, admission, enterPhase }) => {
+            activeStep = "setup"
+            enterPhase("setup", true)
+            report({ kind: "phase", phase: "setup" })
+            const sessionEnvFile = await ensureSessionEnvFile(cwd).catch(() => undefined)
+            await runSetup(
+              regularSetup,
+              {
+                sourceCheckoutPath: input.repoRoot,
+                worktreePath: cwd,
+                branchName: branch,
+                ...(sessionEnvFile ? { sessionEnvFile } : {}),
+              },
+              {
+                ...(input.setupLogPath ? { logPath: input.setupLogPath } : {}),
+                ...(input.retrySetupOnFailure ? { retryOnFailure: true } : {}),
+                ...(backgroundCtx.env ? { env: backgroundCtx.env } : {}),
+                onOutput,
+                signal: runSignal,
+                onBeforeRun: admission.onBeforeRun,
+                onAdmissionWait: admission.onAdmissionWait,
+                onAdmissionAdmitted: admission.onAdmissionAdmitted,
+              },
+            )
+          },
+        })
+      }
+      const retry = "pousse ta branche et lis la CI, ou relance la préparation dans ce worktree."
       try {
         signal?.throwIfAborted()
         const preparation = await prepareWorktreeInBackground({
@@ -234,83 +322,22 @@ export const provisionWorktreeBuiltin = implementTool(
           context: backgroundCtx,
           ...(input.setupLogPath ? { logPath: input.setupLogPath } : {}),
           initialState: { sources: "ready", deps: "queued", typescript: "queued" },
-          tasks: [
-            {
-              capability: "deps",
-              phase: firstHeavy,
-              watched: true,
-              run: async ({ signal: runSignal, onOutput, admission, enterPhase }) => {
-                if (cloneGlobs.length > 0) {
-                  enterPhase("clone", false)
-                  report({ kind: "phase", phase: "clone" })
-                  try {
-                    await cloneEntries(input.repoRoot, cwd, cloneGlobs, runSignal)
-                  } catch (err) {
-                    if (err instanceof ProvisionCancelledError) throw err
-                    throw new Error(
-                      `cloneGlobs failed: ${err instanceof Error ? err.message : String(err)}`,
-                    )
-                  }
-                }
-                if (depsCmd) {
-                  enterPhase("deps", true)
-                  report({ kind: "phase", phase: "deps" })
-                  const result = await runSetupCommand(depsCmd, cwd, {
-                    env: {
-                      ...nonInteractiveEnv(process.env, backgroundCtx.env),
-                      ...(backgroundCtx.env ?? {}),
-                    },
-                    onOutput,
-                    signal: runSignal,
-                    onBeforeRun: admission.onBeforeRun,
-                    onAdmissionWait: admission.onAdmissionWait,
-                    onAdmissionAdmitted: admission.onAdmissionAdmitted,
-                  })
-                  if (runSignal.aborted) throw new ProvisionCancelledError()
-                  if (result.exitCode !== 0) {
-                    throw new Error(
-                      `depsCmd '${depsCmd}' failed (exit ${result.exitCode}): ${result.stderr || result.stdout}`,
-                    )
-                  }
-                }
-                if (copyGlobs.length > 0) {
-                  enterPhase("copy", false)
-                  report({ kind: "phase", phase: "copy" })
-                  await copyEntries(runSignal)
-                }
-                if (regularSetup) {
-                  enterPhase("setup", true)
-                  report({ kind: "phase", phase: "setup" })
-                  const sessionEnvFile = await ensureSessionEnvFile(cwd).catch(() => undefined)
-                  await runSetup(
-                    regularSetup,
-                    {
-                      sourceCheckoutPath: input.repoRoot,
-                      worktreePath: cwd,
-                      branchName: branch,
-                      ...(sessionEnvFile ? { sessionEnvFile } : {}),
-                    },
-                    {
-                      ...(input.setupLogPath ? { logPath: input.setupLogPath } : {}),
-                      ...(input.retrySetupOnFailure ? { retryOnFailure: true } : {}),
-                      ...(backgroundCtx.env ? { env: backgroundCtx.env } : {}),
-                      onOutput,
-                      signal: runSignal,
-                      onBeforeRun: admission.onBeforeRun,
-                      onAdmissionWait: admission.onAdmissionWait,
-                      onAdmissionAdmitted: admission.onAdmissionAdmitted,
-                    },
-                  )
-                }
-              },
-            },
-          ],
-          describeFailure: (reason, state) =>
-            state.deps === "cancelled"
-              ? reason
-              : depsCmd
-                ? `Les sources sont prêtes, mais l'installation des dépendances a échoué (${reason}) : pousse ta branche et lis la CI, ou relance l'installation dans ce worktree.`
-                : `Les sources sont prêtes, mais la préparation du worktree (hooks worktree.setup) a échoué (${reason}) : pousse ta branche et lis la CI, ou relance la préparation dans ce worktree.`,
+          tasks,
+          describeFailure: (reason, state) => {
+            if (state.deps === "cancelled" || state.typescript === "cancelled") return reason
+            switch (activeStep) {
+              case "deps":
+                return `Les sources sont prêtes, mais l'installation des dépendances a échoué (${reason}) : pousse ta branche et lis la CI, ou relance l'installation dans ce worktree.`
+              case "clone":
+                return `Les sources sont prêtes, mais le clonage des entrées cloneGlobs a échoué (${reason}) : ${retry}`
+              case "copy":
+                return `Les sources sont prêtes, mais la copie des entrées copyGlobs a échoué (${reason}) : ${retry}`
+              case "setup":
+                return `Les sources sont prêtes, mais les hooks worktree.setup ont échoué (${reason}) : ${retry}`
+              default:
+                return `Les sources sont prêtes, mais la préparation du worktree a échoué (${reason}) : ${retry}`
+            }
+          },
         })
         signal?.throwIfAborted()
         backgroundCtx.onSourcesReady?.(preparation)
