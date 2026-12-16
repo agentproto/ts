@@ -136,80 +136,16 @@ describe("ask-mode context question offers a handoff", () => {
     return { reg, desc }
   }
 
-  it("adds handoff:<harness> options, current harness excluded", async () => {
+  it("offers only two answers, whatever harnesses are installed", async () => {
     const { reg, desc } = spawnAsking({ listHarnessCapabilities: capabilities })
     await reg.sendPrompt(desc.id, "go")
     expect(reg.get(desc.id)?.awaitingQuestion).toEqual({
       source: "structured",
       text: "Context is at 25%. Continue fresh to avoid losing continuity?",
-      options: ["continue-fresh", "handoff:codex", "keep-going"],
+      options: ["continue-fresh", "keep-going"],
       recommended: "continue-fresh",
       kind: "context",
     })
-    reg.shutdown()
-  })
-
-  it("adds no handoff option when no other harness is eligible", async () => {
-    const { reg, desc } = spawnAsking({
-      listHarnessCapabilities: async () => [cap("claude-code", true), cap("gemini", false)],
-    })
-    await reg.sendPrompt(desc.id, "go")
-    expect(reg.get(desc.id)?.awaitingQuestion?.options).toEqual(["continue-fresh", "keep-going"])
-    reg.shutdown()
-  })
-
-  it("adds no handoff option when no capability lister is wired", async () => {
-    const { reg, desc } = spawnAsking({})
-    await reg.sendPrompt(desc.id, "go")
-    expect(reg.get(desc.id)?.awaitingQuestion?.options).toEqual(["continue-fresh", "keep-going"])
-    reg.shutdown()
-  })
-
-  it("answering handoff:codex runs the handoff path with that harness, without a normal turn", async () => {
-    vi.mocked(continueAgentSessionFresh).mockResolvedValue({
-      ok: true,
-      descriptor: { id: "sess_new" },
-      checkpoint: { checkpointId: "ckpt_1" },
-      continuedFrom: "x",
-    } as never)
-    const bus = createSessionEventBus()
-    const answered: SessionEvent[] = []
-    bus.on("session:awaiting-question-answered", e => answered.push(e))
-    const reg = createSessionsRegistry({
-      persist: false,
-      sessionEvents: bus,
-      listHarnessCapabilities: capabilities,
-      resolveAgentAdapter: async () => null,
-    })
-    let turns = 0
-    const agent: AgentSessionLike = {
-      sessionId: "acp-handoff-answer",
-      async *send() {
-        turns += 1
-        yield { kind: "usage_update", size: 100, used: 25 }
-        yield { kind: "turn-end" }
-      },
-      async cancel() {},
-      async close() {},
-    }
-    const desc = reg.spawnAgent({
-      workspaceSlug: "default",
-      cwd: "/tmp",
-      agentSession: agent,
-      adapterSlug: "claude-code",
-      contextContinuity: askPolicy,
-    })
-    await reg.sendPrompt(desc.id, "go")
-    await reg.sendPrompt(desc.id, "handoff:codex")
-
-    expect(turns).toBe(1)
-    expect(continueAgentSessionFresh).toHaveBeenCalledOnce()
-    const [, prev, opts] = vi.mocked(continueAgentSessionFresh).mock.calls[0]!
-    expect(prev.id).toBe(desc.id)
-    expect(opts).toMatchObject({ harness: "codex" })
-    expect(answered).toEqual([expect.objectContaining({ answer: "handoff:codex" })])
-    expect(reg.get(desc.id)?.awaitingInput).toBeFalsy()
-    expect(reg.get(desc.id)?.awaitingQuestion).toBeUndefined()
     reg.shutdown()
   })
 
