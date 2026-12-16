@@ -112,6 +112,47 @@ describe("harness_capabilities", () => {
     }
   })
 
+  it("forwards `harness` and warns when both names carry the same slug", async () => {
+    let received: { adapter?: string } | undefined
+    const h = await harness(async (opts) => {
+      received = opts
+      return [FAKE]
+    })
+    try {
+      const result = await h.client.callTool({
+        name: "harness_capabilities",
+        arguments: { harness: "hermes", adapter: "hermes" },
+      })
+      expect(received).toEqual({ adapter: "hermes" })
+      const content = (result as { content: Array<{ text: string }> }).content
+      expect(content.some(c => c.text.includes("`adapter` is deprecated"))).toBe(true)
+      expect(parseCapabilities(result)).toEqual([FAKE])
+    } finally {
+      await h.close()
+    }
+  })
+
+  it("errors when `harness` and `adapter` disagree, without calling the lister", async () => {
+    let called = 0
+    const h = await harness(async () => {
+      called++
+      return [FAKE]
+    })
+    try {
+      const result = await h.client.callTool({
+        name: "harness_capabilities",
+        arguments: { harness: "hermes", adapter: "claude-code" },
+      })
+      expect((result as { isError?: boolean }).isError).toBe(true)
+      const text = (result as { content: Array<{ text: string }> }).content[0]!.text
+      expect(text).toContain('harness="hermes"')
+      expect(text).toContain('adapter="claude-code"')
+      expect(called).toBe(0)
+    } finally {
+      await h.close()
+    }
+  })
+
   it("forwards the `adapter` argument to the lister", async () => {
     let received: { adapter?: string } | undefined
     const h = await harness(async (opts) => {

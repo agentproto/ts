@@ -1,5 +1,5 @@
 ---
-"@agentproto/runtime": patch
+"@agentproto/runtime": minor
 "@agentproto/skill-pack-agentproto": patch
 ---
 
