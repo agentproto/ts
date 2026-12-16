@@ -1,7 +1,51 @@
 import { DEFAULT_CATALOG_SOURCE_URL, DEFAULT_REMOTE_CATALOG_TIMEOUT_MS } from "@agentproto/runtime/app-catalog"
-import type { OnboardingStep, StepCheck } from "../types.js"
+import type { OnboardingStep, StepCatalogEntry, StepCheck } from "../types.js"
 
 const APP_STORE_ID = "@agentproto/app-store"
+/** Longest card text under an app's name: clack renders it beside the label. */
+const FICHE_MAX = 110
+/** Longest first sentence kept before the cost and needs parts are added. */
+const FICHE_SUMMARY_MAX = 64
+
+/** The listing's first sentence: a `tagline` already is one, a `description`
+ *  is a paragraph. */
+function firstSentence(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined
+  const flat = text.replace(/\s+/g, " ").trim()
+  if (flat === "") return undefined
+  const end = flat.search(/\.(\s|$)/)
+  return end === -1 ? flat : flat.slice(0, end + 1)
+}
+
+function clip(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`
+}
+
+/** What installing the app grants: a browser, the filesystem, secrets. */
+function needsSummary(requires: StepCatalogEntry["requires"]): string | undefined {
+  if (requires === undefined) return undefined
+  const needs: string[] = []
+  if (requires.browser === true) needs.push("browser")
+  if (requires.fs === true) needs.push("filesystem")
+  if (requires.secrets !== undefined && requires.secrets.length > 0) {
+    needs.push(`secrets ${requires.secrets.join(", ")}`)
+  }
+  return needs.length === 0 ? undefined : `needs ${needs.join(", ")}`
+}
+
+/** The app's card in the picker — what it does, what it costs, what it needs —
+ *  built from the catalog listing alone. `undefined` when the entry carries
+ *  none of it (a local app, or a catalog written before these fields). */
+export function appFiche(entry: StepCatalogEntry): string | undefined {
+  const summary = firstSentence(entry.tagline) ?? firstSentence(entry.description)
+  const needs = needsSummary(entry.requires)
+  const parts = [
+    ...(summary === undefined ? [] : [clip(summary, FICHE_SUMMARY_MAX)]),
+    ...(entry.license?.kind === undefined ? [] : [entry.license.kind]),
+    ...(needs === undefined ? [] : [needs]),
+  ]
+  return parts.length === 0 ? undefined : clip(parts.join(" · "), FICHE_MAX)
+}
 
 export const appsStep: OnboardingStep = {
   id: "apps",
@@ -21,13 +65,20 @@ export const appsStep: OnboardingStep = {
         entry.catalogUrl === DEFAULT_CATALOG_SOURCE_URL &&
         (entry.source?.kind === "git" || entry.source?.kind === "agentapp"),
       )
-      .map((entry): StepCheck => ({
-        id: `apps.${entry.appId}`,
-        title: entry.name ?? entry.appId,
-        status: entry.installed ? "ok" : "warn",
-        detail: entry.installed ? "installed" : "available to install",
-        data: { appId: entry.appId, featured: entry.featured === true },
-      }))
+      .map((entry): StepCheck => {
+        const fiche = appFiche(entry)
+        return {
+          id: `apps.${entry.appId}`,
+          title: entry.name ?? entry.appId,
+          status: entry.installed ? "ok" : "warn",
+          detail: entry.installed ? "installed" : "available to install",
+          data: {
+            appId: entry.appId,
+            featured: entry.featured === true,
+            ...(fiche === undefined ? {} : { fiche }),
+          },
+        }
+      })
   },
   async plan(checks) {
     const choices = checks.flatMap(check => {
@@ -36,6 +87,7 @@ export const appsStep: OnboardingStep = {
       return [{
         value: appId,
         label: check.title,
+        ...(typeof check.data?.fiche === "string" ? { hint: check.data.fiche } : {}),
         default: appId === APP_STORE_ID,
         featured: check.data?.featured === true,
       }]
@@ -48,7 +100,12 @@ export const appsStep: OnboardingStep = {
       id: "apps.choose",
       title: "Choose apps to install",
       default: true,
-      choices: choices.map(({ value, label, default: preselected }) => ({ value, label, default: preselected })),
+      choices: choices.map(({ value, label, hint, default: preselected }) => ({
+        value,
+        label,
+        ...(hint === undefined ? {} : { hint }),
+        default: preselected,
+      })),
       async apply(io, selected = []) {
         const results: string[] = []
         let ok = true

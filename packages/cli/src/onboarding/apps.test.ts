@@ -88,3 +88,74 @@ describe("setup app selection", () => {
     expect(setup.logs).toContain("success Apps  catalog unavailable")
   })
 })
+
+async function choicesFor(catalog: StepCatalogEntry[]) {
+  const ctx = ctxWith(catalog)
+  const actions = await appsStep.plan!(await appsStep.detect(ctx), ctx, new Map())
+  return actions[0]?.choices ?? []
+}
+
+describe("app cards in the setup picker", () => {
+  it("tells what each app does, what it costs and what it needs", async () => {
+    const choices = await choicesFor([
+      { ...STORE, tagline: "Browse, install and update agentproto apps, no CLI needed.", license: { kind: "free" } },
+      {
+        ...CHAT,
+        tagline: "One chat window for every agent session, on your phone too.",
+        license: { kind: "free" },
+        requires: { browser: true, fs: true },
+      },
+    ])
+
+    expect(choices).toEqual([
+      {
+        value: STORE_ID,
+        label: "App Store",
+        hint: "Browse, install and update agentproto apps, no CLI needed. · free",
+        default: true,
+      },
+      {
+        value: CHAT_ID,
+        label: "Control Center",
+        hint: "One chat window for every agent session, on your phone too. · free · needs browser, filesystem",
+        default: false,
+      },
+    ])
+  })
+
+  it("falls back to the description's first sentence when the entry has no tagline", async () => {
+    const [choice] = await choicesFor([
+      { ...CHAT, description: "A control center for your daemon's sessions. List every running one." },
+    ])
+
+    expect(choice?.hint).toBe("A control center for your daemon's sessions.")
+  })
+
+  it("names the secrets an app needs and a paid app's cost", async () => {
+    const choices = await choicesFor([
+      { ...CHAT, tagline: "Bench models.", license: { kind: "paid" } },
+      { ...STORE, tagline: "Transcribe videos.", requires: { secrets: ["OPENROUTER_API_KEY"] } },
+    ])
+
+    const hints = Object.fromEntries(choices.map(c => [c.value, c.hint]))
+    expect(hints).toEqual({
+      [CHAT_ID]: "Bench models. · paid",
+      [STORE_ID]: "Transcribe videos. · needs secrets OPENROUTER_API_KEY",
+    })
+  })
+
+  it("clips a listing that would run past the line", async () => {
+    const [choice] = await choicesFor([
+      { ...CHAT, tagline: "A very long tagline that keeps going well past the limit".repeat(2) },
+    ])
+
+    expect(choice?.hint?.length).toBeLessThanOrEqual(64)
+    expect(choice?.hint?.endsWith("…")).toBe(true)
+  })
+
+  it("offers a bare label for an entry that carries no listing at all", async () => {
+    const [choice] = await choicesFor([CHAT])
+
+    expect(choice).toEqual({ value: CHAT_ID, label: "Control Center", default: false })
+  })
+})
