@@ -157,7 +157,7 @@ function deepEqual(a, b) {
 }
 
 /** Keywords that only annotate a schema: they never change which documents
- *  validate. Used when resolving a ratification-by-`$ref` (see
+ *  validate. Used at a ratification-by-`$ref` boundary (see
  *  {@link sameSchema}) to compare the shared definition's validation shape
  *  with the inline field ts still vendors. */
 const ANNOTATION_KEYWORDS = new Set([
@@ -171,56 +171,112 @@ const ANNOTATION_KEYWORDS = new Set([
   "writeOnly",
 ])
 
-function stripAnnotations(value) {
-  if (Array.isArray(value)) return value.map(stripAnnotations)
-  if (value === null || typeof value !== "object") return value
-  const out = {}
-  for (const [k, v] of Object.entries(value)) {
-    if (ANNOTATION_KEYWORDS.has(k)) continue
-    out[k] = stripAnnotations(v)
-  }
-  return out
+/** JSON Schema keywords whose value is a map from arbitrary names to
+ *  subschemas. The names are data, not schema keywords, so a property called
+ *  `description` or `default` must be kept and compared as a schema. */
+const SCHEMA_MAP_KEYWORDS = new Set([
+  "$defs",
+  "definitions",
+  "dependencies",
+  "dependentSchemas",
+  "patternProperties",
+  "properties",
+])
+
+/** JSON Schema keywords whose value is a single subschema. */
+const SCHEMA_SINGLE_KEYWORDS = new Set([
+  "additionalItems",
+  "additionalProperties",
+  "contains",
+  "contentSchema",
+  "else",
+  "if",
+  "items",
+  "not",
+  "propertyNames",
+  "then",
+  "unevaluatedItems",
+  "unevaluatedProperties",
+])
+
+/** JSON Schema keywords whose value is an array of subschemas. */
+const SCHEMA_ARRAY_KEYWORDS = new Set(["allOf", "anyOf", "oneOf", "prefixItems"])
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
 }
 
-/** Replace local `{ "$ref": "#/…" }` references with the fragment they point
- *  at, recursively. Upstream ratifies a ts-ahead field either by copying it
- *  verbatim or by factoring it into a shared `$defs` entry and pointing the
- *  field at it (AIP-74's `$defs/rate`); only the resolved form lets the second
- *  shape compare equal to the inline one ts still vendors. External refs and
- *  `$ref`s with validation siblings are left untouched, and a reference cycle
- *  stops at its first repeat. */
-function derefLocal(value, root, seen = new Set()) {
-  if (Array.isArray(value)) return value.map(v => derefLocal(v, root, seen))
-  if (value === null || typeof value !== "object") return value
-  const keys = Object.keys(value)
-  const ref = value.$ref
-  if (
-    typeof ref === "string" &&
-    ref.startsWith("#/") &&
-    keys.every(k => k === "$ref" || ANNOTATION_KEYWORDS.has(k)) &&
-    !seen.has(ref)
-  ) {
-    const target = ref
-      .slice(2)
-      .split("/")
-      .map(seg => seg.replaceAll("~1", "/").replaceAll("~0", "~"))
-      .reduce((cur, seg) => (cur !== null && typeof cur === "object" ? cur[seg] : undefined), root)
-    if (target !== undefined) return derefLocal(target, root, new Set(seen).add(ref))
-  }
-  const out = {}
-  for (const k of keys) out[k] = derefLocal(value[k], root, seen)
-  return out
+function resolveLocalPointer(ref, root) {
+  return ref
+    .slice(2)
+    .split("/")
+    .map(seg => seg.replaceAll("~1", "/").replaceAll("~0", "~"))
+    .reduce((cur, seg) => (cur !== null && typeof cur === "object" ? cur[seg] : undefined), root)
 }
 
 function isLocalRef(value) {
   return (
-    value !== null &&
-    typeof value === "object" &&
-    !Array.isArray(value) &&
+    isPlainObject(value) &&
     typeof value.$ref === "string" &&
     value.$ref.startsWith("#/") &&
     Object.keys(value).every(k => k === "$ref" || ANNOTATION_KEYWORDS.has(k))
   )
+}
+
+function derefOne(value, root, seen) {
+  if (!isLocalRef(value) || seen.has(value.$ref)) return { value, seen, resolved: false }
+  const target = resolveLocalPointer(value.$ref, root)
+  if (target === undefined) return { value, seen, resolved: false }
+  const nextSeen = new Set(seen).add(value.$ref)
+  const chained = derefOne(target, root, nextSeen)
+  return { value: chained.value, seen: chained.seen, resolved: true }
+}
+
+/** Compare two schema subtrees, following local `$ref`s at schema positions.
+ *  Annotation keywords are ignored only at a `$ref` boundary (the resolved
+ *  target's own keywords, and the matching inline field), never inside
+ *  property-name maps or recursive subschemas. A reference cycle stops at its
+ *  first repeat and stays an unresolved `$ref`, which prevents false-positive
+ *  equality. */
+function sameSchemaNode(a, b, aRoot, bRoot, seenA, seenB) {
+  const ra = derefOne(a, aRoot, seenA)
+  const rb = derefOne(b, bRoot, seenB)
+  const av = ra.value
+  const bv = rb.value
+  const atRefBoundary = ra.resolved || rb.resolved
+
+  if (Array.isArray(av) || Array.isArray(bv)) {
+    if (!Array.isArray(av) || !Array.isArray(bv) || av.length !== bv.length) return false
+    return av.every((v, i) => sameSchemaNode(v, bv[i], aRoot, bRoot, ra.seen, rb.seen))
+  }
+  if (!isPlainObject(av) || !isPlainObject(bv)) return deepEqual(av, bv)
+
+  const keysA = Object.keys(av).filter(k => !(atRefBoundary && ANNOTATION_KEYWORDS.has(k)))
+  const keysB = Object.keys(bv).filter(k => !(atRefBoundary && ANNOTATION_KEYWORDS.has(k)))
+  if (keysA.length !== keysB.length) return false
+  for (const k of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(bv, k)) return false
+    if (atRefBoundary && ANNOTATION_KEYWORDS.has(k)) continue
+    const va = av[k]
+    const vb = bv[k]
+    if (SCHEMA_MAP_KEYWORDS.has(k)) {
+      if (!isPlainObject(va) || !isPlainObject(vb)) return deepEqual(va, vb)
+      const mkA = Object.keys(va)
+      const mkB = Object.keys(vb)
+      if (mkA.length !== mkB.length) return false
+      for (const name of mkA) {
+        if (!Object.prototype.hasOwnProperty.call(vb, name)) return false
+        if (!sameSchemaNode(va[name], vb[name], aRoot, bRoot, ra.seen, rb.seen)) return false
+      }
+    } else if (SCHEMA_ARRAY_KEYWORDS.has(k)) {
+      if (!sameSchemaNode(va, vb, aRoot, bRoot, ra.seen, rb.seen)) return false
+    } else if (SCHEMA_SINGLE_KEYWORDS.has(k)) {
+      if (!sameSchemaNode(va, vb, aRoot, bRoot, ra.seen, rb.seen)) return false
+    } else if (!deepEqual(va, vb)) {
+      return false
+    }
+  }
+  return true
 }
 
 /** True when the vendored field and canonical's field state the same
@@ -228,14 +284,12 @@ function isLocalRef(value) {
  *  covers ratification-by-`$ref` only, where canonical (or the vendored copy)
  *  points at a local `$defs` entry instead of inlining the field. The shared
  *  definition may carry its own annotations (a description), which do not
- *  change what validates, so those are ignored there. Outside a `$ref`
- *  boundary a description-only difference stays real drift, as before. */
+ *  change what validates, so those are ignored at the `$ref` boundary, never
+ *  deeper in the subtree. */
 function sameSchema(vendored, canonical, vendoredRoot, canonicalRoot) {
   if (deepEqual(vendored, canonical)) return true
   if (!isLocalRef(vendored) && !isLocalRef(canonical)) return false
-  const a = stripAnnotations(derefLocal(vendored, vendoredRoot))
-  const b = stripAnnotations(derefLocal(canonical, canonicalRoot))
-  return deepEqual(a, b)
+  return sameSchemaNode(vendored, canonical, vendoredRoot, canonicalRoot, new Set(), new Set())
 }
 
 /**
