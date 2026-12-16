@@ -249,6 +249,30 @@ export const ACP_CATALOG: readonly AcpAgentSpec[] = [
     self_commands: ["compact"],
   },
   {
+    slug: "command-code",
+    name: "Command Code",
+    description:
+      "Command Code CLI in ACP server mode. Auth via COMMAND_CODE_API_KEY.",
+    // The full CLI name works on native Windows, where cmd is the system shell.
+    bin: "command-code",
+    bin_args: ["acp"],
+    provider: "command-code",
+    resumable: true,
+    // The ACP session advertises the full model picker. Keep this menu curated.
+    models: {
+      default: "deepseek/deepseek-v4.1-flash",
+      allowed: [
+        "deepseek/deepseek-v4.1-flash",
+        "deepseek/deepseek-v4-pro",
+        "z-ai/glm-5.3-flash",
+        "inclusionai/ling-3.1-flash",
+        "moonshotai/Kimi-K2.7-Code",
+        "claude-opus-5-5",
+      ],
+    },
+    install_hint: "npm install -g command-code",
+  },
+  {
     slug: "kimi-cli",
     name: "Kimi CLI",
     description:

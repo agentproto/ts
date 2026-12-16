@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { agentCliFrontmatterSchema, composeSpawn } from "@agentproto/harness"
 import { MISTRAL_VIBE_MODELS } from "@agentproto/model-catalog"
 import type { AgentprotoConfig } from "@agentproto/runtime/config"
+import { providerEnvVar } from "@agentproto/runtime/providers-store"
 import {
   acpHandleFromSpec,
   ACP_CATALOG,
@@ -205,6 +206,21 @@ describe("resolveAcpSpec", () => {
 // ── resolveAdapter: resolution order npm > config > catalog ──────────────
 
 describe("resolveAdapter — generic ACP fallback", () => {
+  it("resolves Command Code with its ACP command and billing provider", async () => {
+    const resolved = await resolveAdapter("command-code")
+    const { handle } = resolved
+    const model = "deepseek/deepseek-v4.1-flash"
+    expect(resolved.source).toBe("acp-catalog")
+    expect(handle.protocol).toBe("acp")
+    expect(handle.bin).toBe("command-code")
+    expect(handle.models?.default).toBe(model)
+    expect(composeSpawn(handle, { options: { model } }).binArgs).toEqual(["acp"])
+    const descriptor = toAuthDescriptor(handle)
+    expect(descriptor.provider).toBe("command-code")
+    expect(descriptor.modelProviders?.[model]).toBe("command-code")
+    expect(providerEnvVar(descriptor.provider!)).toBe("COMMAND_CODE_API_KEY")
+  })
+
   it("falls back to the ACP catalog when no npm package exists", async () => {
     // No `@agentproto/adapter-gemini-cli` package exists, so resolution
     // falls through npm → config → catalog and lands on the catalog.
