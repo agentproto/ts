@@ -224,8 +224,11 @@ export function buildSessionReport(
   const unknown = emptyCostBucket()
   const total = emptyCostBucket()
   for (const s of windowed) {
-    const mode = s.billing === "subscription" ? "subscription" : s.authMode
-    const bucket = mode === "subscription" ? subscription : mode === "api-key" ? apiKey : unknown
+    const mode = s.billing && s.billing !== "unknown" ? s.billing : s.authMode
+    const bucket =
+      mode === "subscription" || mode === "free" ? subscription
+      : mode === "api-key" ? apiKey
+      : unknown
     addCost(bucket, s)
     addCost(total, s)
   }

@@ -250,6 +250,22 @@ describe("subscription billing", () => {
     expect(usage.billing).toBeUndefined()
     expect(usage.paidCostUsd).toBeUndefined()
   })
+
+  it("treats billing unknown as not determined so subscription auth still wins", () => {
+    const usage = deriveSessionUsage(
+      {
+        model: "priced-model",
+        tokensIn: 1_000_000,
+        tokensOut: 0,
+        billing: "unknown",
+        subscriptionAuth: true,
+      },
+      fake,
+    )
+    expect(usage.source).toBe("computed")
+    expect(usage.billing).toBe("subscription")
+    expect(usage.paidCostUsd).toBe(0)
+  })
 })
 
 describe("usage detail fields (cache / reasoning / activity)", () => {

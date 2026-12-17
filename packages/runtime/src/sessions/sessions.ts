@@ -3959,8 +3959,7 @@ export function createSessionsRegistry(opts?: {
               ? { tokensIn: evt.used }
               : {}),
             ...(usageAuthMode === "subscription" ? { subscriptionAuth: true } : {}),
-            ...(rt.desc.route?.gateway ? { gateway: rt.desc.route.gateway } : {}),
-            ...(rt.desc.billing ? { billing: rt.desc.billing } : {}),
+            ...(rt.desc.billing && rt.desc.billing !== "unknown" ? { billing: rt.desc.billing } : {}),
           }, pricingResolverFor(rt.desc.route?.gateway))
           if (
             usage.source === "computed" &&
@@ -3988,8 +3987,7 @@ export function createSessionsRegistry(opts?: {
             ...(rt.desc.cacheWriteTokens !== undefined ? { cacheWriteTokens: rt.desc.cacheWriteTokens } : {}),
             ...(rt.desc.reasoningTokens !== undefined ? { reasoningTokens: rt.desc.reasoningTokens } : {}),
             ...(usageAuthMode === "subscription" ? { subscriptionAuth: true } : {}),
-            ...(rt.desc.route?.gateway ? { gateway: rt.desc.route.gateway } : {}),
-            ...(rt.desc.billing ? { billing: rt.desc.billing } : {}),
+            ...(rt.desc.billing && rt.desc.billing !== "unknown" ? { billing: rt.desc.billing } : {}),
           }, pricingResolverFor(rt.desc.route?.gateway))
           if (usage.billing !== undefined) rt.desc.billing = usage.billing
           if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
@@ -4857,7 +4855,6 @@ export function createSessionsRegistry(opts?: {
       ...(rt.desc.contextSize !== undefined ? { contextSize: rt.desc.contextSize } : {}),
       ...(rt.desc.contextUsed !== undefined ? { contextUsed: rt.desc.contextUsed } : {}),
       ...(rt.desc.auth?.mode === "subscription" ? { subscriptionAuth: true } : {}),
-      ...(rt.desc.route?.gateway ? { gateway: rt.desc.route.gateway } : {}),
       ...(rt.desc.billing ? { billing: rt.desc.billing } : {}),
     }, pricingResolverFor(rt.desc.route?.gateway))
 
@@ -5012,7 +5009,6 @@ export function createSessionsRegistry(opts?: {
         ...(usage.cacheReadTokens !== undefined ? { cacheReadTokens: usage.cacheReadTokens } : {}),
         ...(usage.cacheWriteTokens !== undefined ? { cacheWriteTokens: usage.cacheWriteTokens } : {}),
         ...(rt.desc.auth?.mode === "subscription" ? { subscriptionAuth: true } : {}),
-        ...(rt.desc.route?.gateway ? { gateway: rt.desc.route.gateway } : {}),
         ...(usage.billing ?? rt.desc.billing ? { billing: (usage.billing ?? rt.desc.billing) } : {}),
       }, pricingResolverFor(rt.desc.route?.gateway))
       if (derived.source === "computed" && derived.costUsd !== undefined) {
@@ -5025,8 +5021,8 @@ export function createSessionsRegistry(opts?: {
 
     // Native-TUI/agent billing: keep `costUsd` as the value at API price and
     // derive what the account actually pays from the billing mode.
-    if (usage.billing !== undefined) rt.desc.billing = usage.billing
-    if (rt.desc.billing === undefined && rt.desc.auth?.mode === "subscription") {
+    if (usage.billing !== undefined && usage.billing !== "unknown") rt.desc.billing = usage.billing
+    if ((rt.desc.billing === undefined || rt.desc.billing === "unknown") && rt.desc.auth?.mode === "subscription") {
       rt.desc.billing = "subscription"
     }
     const paid = paidCostFor(rt.desc.billing, rt.desc.costUsd)
