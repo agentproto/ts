@@ -3,6 +3,391 @@
   "data": [
     {
       "api": "chat",
+      "id": "typesafe/jev-1.16.0",
+      "object": "model",
+      "created": 1797379200,
+      "updated": 1797461290,
+      "owned_by": "system",
+      "input_price": 4.2e-8,
+      "output_price": 0,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 4.2e-8,
+          "output_price": 0
+        }
+      ],
+      "max_output_tokens": 1024,
+      "context_window": 64000,
+      "supports_caching": false,
+      "supports_vision": false,
+      "supports_vision_inline": false,
+      "supports_vision_url": false,
+      "supports_computer_use": false,
+      "supports_reasoning": false,
+      "supports_image_generation": false,
+      "supports_tool_calling": false,
+      "supports_role_developer": false,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": false,
+      "supports_output_json_object": false,
+      "supports_output_json_schema": false,
+      "supports_output_questions": true,
+      "supports_output_text": false,
+      "description": "Jev 1.16 is TypeSafe's first long-term-support System One model, with improved image and long-context handling.",
+      "data_retention": true,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "Data retention period is not specified",
+      "geolocation": "global",
+      "open_weights": false,
+      "model_lab": "typesafe",
+      "model_canonical_name": "jev"
+    },
+    {
+      "api": "chat",
+      "id": "doubleword/deepseek-v4.1-flash-1214",
+      "object": "model",
+      "created": 1797331006,
+      "updated": 1797331025,
+      "owned_by": "system",
+      "input_price": 1.5e-7,
+      "caching_price": 1.5e-7,
+      "cached_price": 3e-9,
+      "output_price": 6e-7,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 1.5e-7,
+          "caching_price": 1.5e-7,
+          "cached_price": 3e-9,
+          "output_price": 6e-7
+        }
+      ],
+      "max_output_tokens": 0,
+      "context_window": 1048576,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": false,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": false,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": true,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "DeepSeek V4.1 Flash 1214 is the December 2026 update to DeepSeek V4.1 Flash, a multimodal Mixture of Experts model with native vision built for fast, long horizon coding and agent workflows. Served by Doubleword.",
+      "data_retention": true,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "N/A",
+      "geolocation": "global",
+      "hugging_face_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "open_weights": true,
+      "model_lab": "deepseek",
+      "model_canonical_name": "deepseek-v4.1-flash-1214"
+    },
+    {
+      "api": "chat",
+      "id": "melious/deepseek-v4.1-flash-1214",
+      "object": "model",
+      "created": 1797330931,
+      "updated": 1797330941,
+      "owned_by": "system",
+      "input_price": 2.3e-7,
+      "cached_price": 2e-8,
+      "output_price": 0.00000114,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 2.3e-7,
+          "cached_price": 2e-8,
+          "output_price": 0.00000114
+        }
+      ],
+      "max_output_tokens": 384000,
+      "context_window": 1000000,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": false,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": false,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": false,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": false,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "DeepSeek V4.1 Flash 1214 is the December 2026 update to DeepSeek V4.1 Flash, a multimodal Mixture of Experts model with native vision built for fast, long horizon coding and agent workflows. Served in the EU by Melious.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "EU only inference (Finland, Ireland), no prompt or response logging, no training on customer data.",
+      "geolocation": "eu",
+      "hugging_face_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "open_weights": true,
+      "model_lab": "deepseek",
+      "model_canonical_name": "deepseek-v4.1-flash-1214"
+    },
+    {
+      "api": "chat",
+      "id": "parasail/deepseek-v4.1-flash-1214",
+      "object": "model",
+      "created": 1797327584,
+      "updated": 1797327592,
+      "owned_by": "system",
+      "input_price": 1.5e-7,
+      "caching_price": 1.5e-7,
+      "cached_price": 3e-9,
+      "output_price": 6e-7,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 1.5e-7,
+          "caching_price": 1.5e-7,
+          "cached_price": 3e-9,
+          "output_price": 6e-7
+        }
+      ],
+      "max_output_tokens": 1048576,
+      "context_window": 1048576,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": false,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": false,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": true,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "DeepSeek V4.1 Flash 1214 is the December 2026 update to DeepSeek V4.1 Flash, a multimodal Mixture of Experts model with native vision built for fast, long horizon coding and agent workflows. Served in FP8 by Parasail.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "N/A",
+      "geolocation": "global",
+      "quantization": "fp8",
+      "hugging_face_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "open_weights": true,
+      "model_lab": "deepseek",
+      "model_canonical_name": "deepseek-v4.1-flash-1214"
+    },
+    {
+      "api": "chat",
+      "id": "deepinfra/deepseek-v4.1-flash-1214",
+      "object": "model",
+      "created": 1797327574,
+      "updated": 1797327581,
+      "owned_by": "system",
+      "input_price": 9.8e-8,
+      "cached_price": 2.94e-9,
+      "output_price": 2.94e-7,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 9.8e-8,
+          "cached_price": 2.94e-9,
+          "output_price": 2.94e-7
+        }
+      ],
+      "max_output_tokens": 1048576,
+      "context_window": 1048576,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": false,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": false,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": true,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "DeepSeek V4.1 Flash 1214 is the December 2026 update to DeepSeek V4.1 Flash, a multimodal Mixture of Experts model with native vision built for fast, long horizon coding and agent workflows. Served in FP8 by DeepInfra.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "N/A",
+      "geolocation": "global",
+      "quantization": "fp8",
+      "hugging_face_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "open_weights": true,
+      "model_lab": "deepseek",
+      "model_canonical_name": "deepseek-v4.1-flash-1214"
+    },
+    {
+      "api": "chat",
+      "id": "fireworks/deepseek-v4.1-flash-1214",
+      "object": "model",
+      "created": 1797327566,
+      "updated": 1797327571,
+      "owned_by": "system",
+      "input_price": 1.5e-7,
+      "cached_price": 3e-9,
+      "output_price": 6e-7,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 1.5e-7,
+          "cached_price": 3e-9,
+          "output_price": 6e-7
+        }
+      ],
+      "max_output_tokens": 131072,
+      "context_window": 1048576,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": false,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": false,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": true,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "DeepSeek V4.1 Flash 1214 is the December 2026 update to DeepSeek V4.1 Flash, a multimodal Mixture of Experts model with native vision built for fast, long horizon coding and agent workflows. Served by Fireworks.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "N/A",
+      "geolocation": "global",
+      "hugging_face_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "open_weights": true,
+      "model_lab": "deepseek",
+      "model_canonical_name": "deepseek-v4.1-flash-1214"
+    },
+    {
+      "api": "chat",
+      "id": "lyceum/deepseek-v4.1-flash-1214",
+      "object": "model",
+      "created": 1797292800,
+      "updated": 1797433449,
+      "owned_by": "system",
+      "input_price": 3.3e-7,
+      "cached_price": 3.3e-8,
+      "output_price": 0.0000013,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 3.3e-7,
+          "cached_price": 3.3e-8,
+          "output_price": 0.0000013
+        }
+      ],
+      "max_output_tokens": 131072,
+      "context_window": 1048576,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": false,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": false,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": true,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "DeepSeek V4.1 Flash 1214 is the December 2026 update to DeepSeek V4.1 Flash, a multimodal Mixture of Experts model with native vision built for fast, long horizon coding and agent workflows. Served in the EU by Lyceum.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "N/A",
+      "geolocation": "eu",
+      "hugging_face_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "open_weights": true,
+      "model_lab": "deepseek",
+      "model_canonical_name": "deepseek-v4.1-flash-1214"
+    },
+    {
+      "api": "chat",
       "id": "tensorx/deepseek-v4.1-flash-1214",
       "object": "model",
       "created": 1797265285,
@@ -109,6 +494,175 @@
       "privacy_comments": "No online information",
       "geolocation": "global",
       "hugging_face_id": "DeepSeek-V4.1-Flash-1214",
+      "open_weights": true,
+      "model_lab": "deepseek",
+      "model_canonical_name": "deepseek-v4.1-flash-1214"
+    },
+    {
+      "api": "chat",
+      "id": "sail/deepseek-v4.1-flash-1214",
+      "object": "model",
+      "created": 1797206400,
+      "updated": 1797414247,
+      "owned_by": "system",
+      "input_price": 9e-8,
+      "cached_price": 6e-9,
+      "output_price": 3e-7,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 9e-8,
+          "cached_price": 6e-9,
+          "output_price": 3e-7
+        }
+      ],
+      "max_output_tokens": 384000,
+      "context_window": 1048576,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": false,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": false,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": false,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "DeepSeek's December 14 multimodal Flash checkpoint with improved parallel tool calling. Served via Sail Research.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "Sail inference is ZDR by default; no training without written consent. Files API uploads are excluded.",
+      "geolocation": "global",
+      "hugging_face_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "open_weights": true,
+      "model_lab": "deepseek",
+      "model_canonical_name": "deepseek-v4.1-flash-1214"
+    },
+    {
+      "api": "chat",
+      "id": "sference/deepseek-v4.1-flash-1214",
+      "object": "model",
+      "created": 1797206400,
+      "updated": 1797413335,
+      "owned_by": "system",
+      "input_price": 3.5e-7,
+      "cached_price": 3e-8,
+      "output_price": 0.00000132,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 3.5e-7,
+          "cached_price": 3e-8,
+          "output_price": 0.00000132
+        }
+      ],
+      "max_output_tokens": 393216,
+      "context_window": 1048576,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": false,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": false,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": true,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "DeepSeek V4.1 Flash 1214 is the December 2026 update to DeepSeek V4.1 Flash, a multimodal Mixture of Experts model with native vision built for fast, long horizon coding and agent workflows. Served in the EU by Sference.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "No training on user data",
+      "geolocation": "eu",
+      "hugging_face_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "open_weights": true,
+      "model_lab": "deepseek",
+      "model_canonical_name": "deepseek-v4.1-flash-1214"
+    },
+    {
+      "api": "chat",
+      "id": "together/deepseek-v4.1-flash-1214",
+      "object": "model",
+      "created": 1797206400,
+      "updated": 1797413082,
+      "owned_by": "system",
+      "input_price": 2.4e-7,
+      "cached_price": 4.8e-9,
+      "output_price": 9.6e-7,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 2.4e-7,
+          "cached_price": 4.8e-9,
+          "output_price": 9.6e-7
+        }
+      ],
+      "max_output_tokens": 0,
+      "context_window": 1000000,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": false,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": false,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": true,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "DeepSeek V4.1 Flash 1214 is the December 2026 update to DeepSeek V4.1 Flash, a multimodal Mixture of Experts model with native vision built for fast, long horizon coding and agent workflows. Served in FP4 by Together AI.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "N/A",
+      "geolocation": "global",
+      "quantization": "fp4",
+      "hugging_face_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
       "open_weights": true,
       "model_lab": "deepseek",
       "model_canonical_name": "deepseek-v4.1-flash-1214"
@@ -413,6 +967,312 @@
     },
     {
       "api": "chat",
+      "id": "azure/gpt-6.3-astra@eastus2",
+      "object": "model",
+      "created": 1796947200,
+      "updated": 1797458398,
+      "owned_by": "system",
+      "input_price": 0.000008,
+      "caching_price": 0.00001,
+      "cached_price": 4e-7,
+      "output_price": 0.00004,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 0.000008,
+          "caching_price": 0.00001,
+          "cached_price": 4e-7,
+          "output_price": 0.00004
+        },
+        {
+          "prompt_tokens_threshold": 272001,
+          "input_price": 0.000016,
+          "caching_price": 0.00002,
+          "cached_price": 8e-7,
+          "output_price": 0.00006
+        }
+      ],
+      "max_output_tokens": 128000,
+      "context_window": 1050000,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": true,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": true,
+      "supports_web_search": true,
+      "supports_system_mid_conversation": true,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "GPT-6.3 Astra is OpenAI's flagship reasoning model for complex coding, visual design, and professional work.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "",
+      "geolocation": "global",
+      "open_weights": false,
+      "model_lab": "openai",
+      "model_canonical_name": "gpt-6.3-astra"
+    },
+    {
+      "api": "chat",
+      "id": "azure/gpt-6.3-astra@germanywestcentral",
+      "object": "model",
+      "created": 1796947200,
+      "updated": 1797458323,
+      "owned_by": "system",
+      "input_price": 0.0000088,
+      "caching_price": 0.000011,
+      "cached_price": 4.4e-7,
+      "output_price": 0.000044,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 0.0000088,
+          "caching_price": 0.000011,
+          "cached_price": 4.4e-7,
+          "output_price": 0.000044
+        },
+        {
+          "prompt_tokens_threshold": 272001,
+          "input_price": 0.0000176,
+          "caching_price": 0.000022,
+          "cached_price": 8.8e-7,
+          "output_price": 0.000066
+        }
+      ],
+      "max_output_tokens": 128000,
+      "context_window": 1050000,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": true,
+      "supports_reasoning": true,
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": true,
+      "supports_web_search": true,
+      "supports_system_mid_conversation": true,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "GPT-6.3 Astra is OpenAI's flagship reasoning model for complex coding, visual design, and professional work.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "",
+      "geolocation": "eu",
+      "open_weights": false,
+      "model_lab": "openai",
+      "model_canonical_name": "gpt-6.3-astra"
+    },
+    {
+      "api": "chat",
+      "id": "azure/gpt-6.3-astra@polandcentral",
+      "object": "model",
+      "created": 1796947200,
+      "updated": 1797458391,
+      "owned_by": "system",
+      "input_price": 0.0000088,
+      "caching_price": 0.000011,
+      "cached_price": 4.4e-7,
+      "output_price": 0.000044,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 0.0000088,
+          "caching_price": 0.000011,
+          "cached_price": 4.4e-7,
+          "output_price": 0.000044
+        },
+        {
+          "prompt_tokens_threshold": 272001,
+          "input_price": 0.0000176,
+          "caching_price": 0.000022,
+          "cached_price": 8.8e-7,
+          "output_price": 0.000066
+        }
+      ],
+      "max_output_tokens": 128000,
+      "context_window": 1050000,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": true,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": true,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": true,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "GPT-6.3 Astra is OpenAI's flagship reasoning model for complex coding, visual design, and professional work.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "",
+      "geolocation": "eu",
+      "open_weights": false,
+      "model_lab": "openai",
+      "model_canonical_name": "gpt-6.3-astra"
+    },
+    {
+      "api": "chat",
+      "id": "azure/gpt-6.3-astra@swedencentral",
+      "object": "model",
+      "created": 1796947200,
+      "updated": 1797458400,
+      "owned_by": "system",
+      "input_price": 0.0000088,
+      "caching_price": 0.000011,
+      "cached_price": 4.4e-7,
+      "output_price": 0.000044,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 0.0000088,
+          "caching_price": 0.000011,
+          "cached_price": 4.4e-7,
+          "output_price": 0.000044
+        },
+        {
+          "prompt_tokens_threshold": 272001,
+          "input_price": 0.0000176,
+          "caching_price": 0.000022,
+          "cached_price": 8.8e-7,
+          "output_price": 0.000066
+        }
+      ],
+      "max_output_tokens": 128000,
+      "context_window": 1050000,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": true,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": true,
+      "supports_web_search": true,
+      "supports_system_mid_conversation": true,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "GPT-6.3 Astra is OpenAI's flagship reasoning model for complex coding, visual design, and professional work.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "",
+      "geolocation": "eu",
+      "open_weights": false,
+      "model_lab": "openai",
+      "model_canonical_name": "gpt-6.3-astra"
+    },
+    {
+      "api": "chat",
+      "id": "azure/gpt-6.3-astra@westeurope",
+      "object": "model",
+      "created": 1796947200,
+      "updated": 1797458385,
+      "owned_by": "system",
+      "input_price": 0.0000088,
+      "caching_price": 0.000011,
+      "cached_price": 4.4e-7,
+      "output_price": 0.000044,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 0.0000088,
+          "caching_price": 0.000011,
+          "cached_price": 4.4e-7,
+          "output_price": 0.000044
+        },
+        {
+          "prompt_tokens_threshold": 272001,
+          "input_price": 0.0000176,
+          "caching_price": 0.000022,
+          "cached_price": 8.8e-7,
+          "output_price": 0.000066
+        }
+      ],
+      "max_output_tokens": 128000,
+      "context_window": 1050000,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": true,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": true,
+      "supports_web_search": true,
+      "supports_system_mid_conversation": true,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "GPT-6.3 Astra is OpenAI's flagship reasoning model for complex coding, visual design, and professional work.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "",
+      "geolocation": "eu",
+      "open_weights": false,
+      "model_lab": "openai",
+      "model_canonical_name": "gpt-6.3-astra"
+    },
+    {
+      "api": "chat",
       "id": "google/gemini-nano-banana-2.1",
       "object": "model",
       "created": 1796902286,
@@ -466,7 +1326,7 @@
       "id": "vertex/gemini-nano-banana-2.1",
       "object": "model",
       "created": 1796902285,
-      "updated": 1796902384,
+      "updated": 1797333332,
       "owned_by": "system",
       "input_price": 0.0000015,
       "output_price": 0.0000075,
@@ -487,10 +1347,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": true,
@@ -517,7 +1377,7 @@
       "id": "vertex/gemini-nano-banana-3",
       "object": "model",
       "created": 1796902151,
-      "updated": 1796902203,
+      "updated": 1797333318,
       "owned_by": "system",
       "input_price": 0.0000015,
       "output_price": 0.0000075,
@@ -538,9 +1398,9 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": true,
@@ -1534,10 +2394,114 @@
     },
     {
       "api": "chat",
+      "id": "melious/ergo-1.0",
+      "object": "model",
+      "created": 1796083200,
+      "updated": 1797413979,
+      "owned_by": "system",
+      "input_price": 0.000001,
+      "cached_price": 3.3e-8,
+      "output_price": 0.000003,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 0.000001,
+          "cached_price": 3.3e-8,
+          "output_price": 0.000003
+        }
+      ],
+      "max_output_tokens": 131072,
+      "context_window": 1048576,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": false,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": false,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": false,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "Amazon Ergo is an open-weight reasoning model for software engineering and agentic workflows. Melious hosts it in Finland with limited preview capacity.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "EU inference (Finland). Melious does not log inputs or outputs or use them for training; it stores operational metadata.",
+      "geolocation": "eu",
+      "hugging_face_id": "Amazon-FMR/Ergo",
+      "open_weights": true,
+      "model_lab": "amazon",
+      "model_canonical_name": "ergo-1.0"
+    },
+    {
+      "api": "chat",
+      "id": "nebius/glm-5.4",
+      "object": "model",
+      "created": 1795392000,
+      "updated": 1797447531,
+      "owned_by": "system",
+      "input_price": 0.0000014,
+      "caching_price": 0.0000014,
+      "cached_price": 2.6e-7,
+      "output_price": 0.0000044,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 0.0000014,
+          "caching_price": 0.0000014,
+          "cached_price": 2.6e-7,
+          "output_price": 0.0000044
+        }
+      ],
+      "max_output_tokens": 131072,
+      "context_window": 1048576,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": false,
+      "supports_computer_use": false,
+      "supports_reasoning": true,
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": false,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": false,
+      "supports_output_json_object": false,
+      "supports_output_json_schema": false,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "Z.ai's multimodal reasoning model for multi-step software engineering.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "",
+      "geolocation": "eu",
+      "quantization": "fp8",
+      "open_weights": false,
+      "model_lab": "zai",
+      "model_canonical_name": "glm-5.4"
+    },
+    {
+      "api": "chat",
       "id": "vertex/gemini-4-neon",
       "object": "model",
       "created": 1795082108,
-      "updated": 1795082139,
+      "updated": 1797333368,
       "owned_by": "system",
       "input_price": 0.000003,
       "caching_price": 0.000003,
@@ -1565,8 +2529,7 @@
           "low",
           "medium",
           "high",
-          "xhigh",
-          "max"
+          "xhigh"
         ]
       },
       "supports_image_generation": false,
@@ -1593,7 +2556,7 @@
       "id": "vertex/gemini-4-neon@eu",
       "object": "model",
       "created": 1795082106,
-      "updated": 1795629525,
+      "updated": 1797333367,
       "owned_by": "system",
       "input_price": 0.0000033,
       "caching_price": 0.0000033,
@@ -1621,8 +2584,7 @@
           "low",
           "medium",
           "high",
-          "xhigh",
-          "max"
+          "xhigh"
         ]
       },
       "supports_image_generation": false,
@@ -1649,7 +2611,7 @@
       "id": "vertex/gemini-4-neon@us",
       "object": "model",
       "created": 1795082104,
-      "updated": 1795082126,
+      "updated": 1797333365,
       "owned_by": "system",
       "input_price": 0.0000033,
       "caching_price": 0.0000033,
@@ -1677,8 +2639,7 @@
           "low",
           "medium",
           "high",
-          "xhigh",
-          "max"
+          "xhigh"
         ]
       },
       "supports_image_generation": false,
@@ -3067,7 +4028,7 @@
       "id": "vertex/gemini-4-hydrogen@eu",
       "object": "model",
       "created": 1794508122,
-      "updated": 1794508129,
+      "updated": 1797333435,
       "owned_by": "system",
       "input_price": 0.00000165,
       "caching_price": 0.00000165,
@@ -3095,8 +4056,7 @@
           "low",
           "medium",
           "high",
-          "xhigh",
-          "max"
+          "xhigh"
         ]
       },
       "supports_image_generation": false,
@@ -3123,7 +4083,7 @@
       "id": "vertex/gemini-4-hydrogen",
       "object": "model",
       "created": 1794508107,
-      "updated": 1794508115,
+      "updated": 1797333435,
       "owned_by": "system",
       "input_price": 0.0000015,
       "caching_price": 0.0000015,
@@ -3151,8 +4111,7 @@
           "low",
           "medium",
           "high",
-          "xhigh",
-          "max"
+          "xhigh"
         ]
       },
       "supports_image_generation": false,
@@ -3179,7 +4138,7 @@
       "id": "vertex/gemini-4-hydrogen@us",
       "object": "model",
       "created": 1794508082,
-      "updated": 1794508094,
+      "updated": 1797333436,
       "owned_by": "system",
       "input_price": 0.00000165,
       "caching_price": 0.00000165,
@@ -3207,8 +4166,7 @@
           "low",
           "medium",
           "high",
-          "xhigh",
-          "max"
+          "xhigh"
         ]
       },
       "supports_image_generation": false,
@@ -3346,8 +4304,8 @@
       "api": "chat",
       "id": "vertex/gemini-4-carbon",
       "object": "model",
-      "created": 1794327549,
-      "updated": 1796056416,
+      "created": 1794268800,
+      "updated": 1797501726,
       "owned_by": "system",
       "input_price": 0.000004,
       "caching_price": 0.000004,
@@ -3370,6 +4328,13 @@
       "supports_vision_url": true,
       "supports_computer_use": true,
       "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
+      },
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -3393,8 +4358,8 @@
       "api": "chat",
       "id": "vertex/gemini-4-carbon@eu",
       "object": "model",
-      "created": 1794327549,
-      "updated": 1796056478,
+      "created": 1794268800,
+      "updated": 1797501724,
       "owned_by": "system",
       "input_price": 0.0000044,
       "caching_price": 0.0000044,
@@ -3417,6 +4382,13 @@
       "supports_vision_url": true,
       "supports_computer_use": true,
       "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
+      },
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -3440,8 +4412,8 @@
       "api": "chat",
       "id": "vertex/gemini-4-carbon@us",
       "object": "model",
-      "created": 1794327549,
-      "updated": 1796056497,
+      "created": 1794268800,
+      "updated": 1797501722,
       "owned_by": "system",
       "input_price": 0.0000044,
       "caching_price": 0.0000044,
@@ -3464,6 +4436,13 @@
       "supports_vision_url": true,
       "supports_computer_use": true,
       "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high"
+        ]
+      },
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -3594,6 +4573,64 @@
       "data_retention_days": 30,
       "data_used_for_training": false,
       "privacy_comments": "N/A",
+      "geolocation": "global",
+      "open_weights": false,
+      "model_lab": "anthropic",
+      "model_canonical_name": "claude-fable-5.2"
+    },
+    {
+      "api": "chat",
+      "id": "vertex/claude-fable-5.2",
+      "object": "model",
+      "created": 1794182400,
+      "updated": 1797358954,
+      "owned_by": "system",
+      "input_price": 0.000008,
+      "caching_price": 0.00001,
+      "cached_price": 2e-7,
+      "output_price": 0.00004,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 0.000008,
+          "caching_price": 0.00001,
+          "caching_5m_price": 0.00001,
+          "caching_1h_price": 0.000016,
+          "cached_price": 2e-7,
+          "output_price": 0.00004
+        }
+      ],
+      "max_output_tokens": 128000,
+      "context_window": 1000000,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": false,
+      "supports_computer_use": true,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": false,
+      "supports_web_search": true,
+      "supports_system_mid_conversation": true,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "Claude Fable 5.2 is Anthropic's model for long-running technical work.",
+      "data_retention": true,
+      "data_retention_days": 30,
+      "data_used_for_training": false,
+      "privacy_comments": "https://docs.cloud.google.com/gemini/platform/models/partner-models/claude/fable-5-2",
       "geolocation": "global",
       "open_weights": false,
       "model_lab": "anthropic",
@@ -5180,59 +6217,6 @@
     },
     {
       "api": "chat",
-      "id": "lyceum/kimi-k3.1-pro",
-      "object": "model",
-      "created": 1792776805,
-      "updated": 1794822356,
-      "owned_by": "system",
-      "input_price": 0.000002,
-      "cached_price": 2e-7,
-      "output_price": 0.00001,
-      "pricing": [
-        {
-          "prompt_tokens_threshold": 0,
-          "input_price": 0.000002,
-          "cached_price": 2e-7,
-          "output_price": 0.00001
-        }
-      ],
-      "max_output_tokens": 262144,
-      "context_window": 1048576,
-      "supports_caching": true,
-      "supports_vision": false,
-      "supports_vision_inline": false,
-      "supports_vision_url": false,
-      "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "low",
-          "high",
-          "max"
-        ]
-      },
-      "supports_image_generation": false,
-      "supports_tool_calling": true,
-      "supports_role_developer": false,
-      "supports_web_search": false,
-      "supports_system_mid_conversation": true,
-      "supports_output_json_object": true,
-      "supports_output_json_schema": true,
-      "supports_output_questions": false,
-      "supports_output_text": true,
-      "description": "Kimi K3.1 Pro is the first model in the K3.1 series and Kimi's most capable flagship to date, a 3T class model with native visual understanding and a 1M token context window. It brings substantial gains in coding, 3D creation, financial research and modeling, and suits software engineering, knowledge work and deep reasoning.",
-      "data_retention": false,
-      "data_retention_days": 0,
-      "data_used_for_training": false,
-      "privacy_comments": "N/A",
-      "geolocation": "eu",
-      "hugging_face_id": "moonshotai/Kimi-K3.1-Pro",
-      "open_weights": true,
-      "model_lab": "moonshot",
-      "model_canonical_name": "kimi-k3.1-pro"
-    },
-    {
-      "api": "chat",
       "id": "moonshot/kimi-k3.1-pro",
       "object": "model",
       "created": 1792776805,
@@ -5464,10 +6448,119 @@
     },
     {
       "api": "chat",
+      "id": "lyceum/kimi-k3.1-pro",
+      "object": "model",
+      "created": 1792713600,
+      "updated": 1797433454,
+      "owned_by": "system",
+      "input_price": 0.000002,
+      "cached_price": 2e-7,
+      "output_price": 0.00001,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 0.000002,
+          "cached_price": 2e-7,
+          "output_price": 0.00001
+        }
+      ],
+      "max_output_tokens": 262144,
+      "context_window": 1048576,
+      "supports_caching": true,
+      "supports_vision": false,
+      "supports_vision_inline": false,
+      "supports_vision_url": false,
+      "supports_computer_use": false,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "low",
+          "high",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": false,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": true,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "Kimi K3.1 Pro is the first model in the K3.1 series and Kimi's most capable flagship to date, a 3T class model with native visual understanding and a 1M token context window. It brings substantial gains in coding, 3D creation, financial research and modeling, and suits software engineering, knowledge work and deep reasoning.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "N/A",
+      "geolocation": "eu",
+      "hugging_face_id": "moonshotai/Kimi-K3.1-Pro",
+      "open_weights": true,
+      "model_lab": "moonshot",
+      "model_canonical_name": "kimi-k3.1-pro"
+    },
+    {
+      "api": "chat",
+      "id": "sail/kimi-k3.1-pro",
+      "object": "model",
+      "created": 1792713600,
+      "updated": 1797414170,
+      "owned_by": "system",
+      "input_price": 0.0000015,
+      "cached_price": 2e-7,
+      "output_price": 0.00001,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 0.0000015,
+          "cached_price": 2e-7,
+          "output_price": 0.00001
+        }
+      ],
+      "max_output_tokens": 1048576,
+      "context_window": 1048576,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": false,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": false,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": false,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "Moonshot AI's post-trained K3 model for long-context coding, visual reasoning, and multi-step tasks. Served via Sail Research.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "Sail inference is ZDR by default; no training without written consent. Files API uploads are excluded.",
+      "geolocation": "global",
+      "hugging_face_id": "moonshotai/Kimi-K3.1-Pro",
+      "open_weights": true,
+      "model_lab": "moonshotai",
+      "model_canonical_name": "kimi-k3.1-pro"
+    },
+    {
+      "api": "chat",
       "id": "melious/clef-flash",
       "object": "model",
-      "created": 1792594083,
-      "updated": 1795106740,
+      "created": 1792540800,
+      "updated": 1797416701,
       "owned_by": "system",
       "input_price": 9e-8,
       "output_price": 0,
@@ -5493,8 +6586,8 @@
       "supports_system_mid_conversation": false,
       "supports_output_json_object": false,
       "supports_output_json_schema": false,
-      "supports_output_questions": false,
-      "supports_output_text": true,
+      "supports_output_questions": true,
+      "supports_output_text": false,
       "description": "",
       "data_retention": false,
       "data_retention_days": 0,
@@ -5613,65 +6706,6 @@
       "data_used_for_training": false,
       "privacy_comments": "",
       "geolocation": "",
-      "hugging_face_id": "MiniMaxAI/MiniMax-M3.1-Flash",
-      "open_weights": true,
-      "model_lab": "minimax",
-      "model_canonical_name": "minimax-m3.1-flash"
-    },
-    {
-      "api": "chat",
-      "id": "nebius/minimax-m3.1-flash",
-      "object": "model",
-      "created": 1792379569,
-      "updated": 1795085292,
-      "owned_by": "system",
-      "input_price": 1.5e-7,
-      "caching_price": 1.5e-7,
-      "cached_price": 1.5e-8,
-      "output_price": 6e-7,
-      "pricing": [
-        {
-          "prompt_tokens_threshold": 0,
-          "input_price": 1.5e-7,
-          "caching_price": 1.5e-7,
-          "cached_price": 1.5e-8,
-          "output_price": 6e-7
-        }
-      ],
-      "max_output_tokens": 943718,
-      "context_window": 1048576,
-      "supports_caching": true,
-      "supports_vision": true,
-      "supports_vision_inline": true,
-      "supports_vision_url": false,
-      "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "none",
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ]
-      },
-      "supports_image_generation": false,
-      "supports_tool_calling": true,
-      "supports_role_developer": false,
-      "supports_web_search": false,
-      "supports_system_mid_conversation": true,
-      "supports_output_json_object": true,
-      "supports_output_json_schema": true,
-      "supports_output_questions": false,
-      "supports_output_text": true,
-      "description": "MiniMax-M3.1-Flash is a native multimodal mixture-of-experts model for coding, agentic workflows, computer use, and cybersecurity. It supports text, image, and video inputs with a context window of up to 1M tokens. Hosted on Nebius.",
-      "data_retention": false,
-      "data_retention_days": 0,
-      "data_used_for_training": false,
-      "privacy_comments": "N/A",
-      "geolocation": "us",
-      "quantization": "fp4",
       "hugging_face_id": "MiniMaxAI/MiniMax-M3.1-Flash",
       "open_weights": true,
       "model_lab": "minimax",
@@ -6349,6 +7383,62 @@
       "supports_output_questions": false,
       "supports_output_text": true,
       "description": "DeepSeek V4.1 Flash 1017 is a minor update to DeepSeek V4.1 Flash with substantial gains in reasoning, coding, agentic tasks and visual benchmarks, plus shorter outputs and faster task completion. Mixture of Experts with native vision, 1M token context, tool calling and structured outputs. Served serverless on Fireworks.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "N/A",
+      "geolocation": "global",
+      "hugging_face_id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+      "open_weights": true,
+      "model_lab": "deepseek",
+      "model_canonical_name": "deepseek-v4.1-flash-1017"
+    },
+    {
+      "api": "chat",
+      "id": "fireworks/deepseek-v4.1-flash-1017:flex",
+      "object": "model",
+      "created": 1792195200,
+      "updated": 1797331199,
+      "owned_by": "system",
+      "input_price": 1.5e-7,
+      "cached_price": 3e-9,
+      "output_price": 6e-7,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 1.5e-7,
+          "cached_price": 3e-9,
+          "output_price": 6e-7
+        }
+      ],
+      "max_output_tokens": 131072,
+      "context_window": 1048576,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": false,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": false,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": true,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "",
       "data_retention": false,
       "data_retention_days": 0,
       "data_used_for_training": false,
@@ -8371,8 +9461,8 @@
       "api": "chat",
       "id": "melious/clef",
       "object": "model",
-      "created": 1791213419,
-      "updated": 1795106734,
+      "created": 1791158400,
+      "updated": 1797416695,
       "owned_by": "system",
       "input_price": 2.4e-7,
       "output_price": 0,
@@ -8398,8 +9488,8 @@
       "supports_system_mid_conversation": false,
       "supports_output_json_object": false,
       "supports_output_json_schema": false,
-      "supports_output_questions": false,
-      "supports_output_text": true,
+      "supports_output_questions": true,
+      "supports_output_text": false,
       "description": "",
       "data_retention": false,
       "data_retention_days": 0,
@@ -13778,7 +14868,7 @@
       "id": "vertex/gemini-3.8-flash",
       "object": "model",
       "created": 1788307200,
-      "updated": 1788365728,
+      "updated": 1797333433,
       "owned_by": "system",
       "input_price": 7.5e-7,
       "cached_price": 7.5e-8,
@@ -13804,8 +14894,7 @@
         "supported_efforts": [
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -13832,7 +14921,7 @@
       "id": "vertex/gemini-3.8-flash@eu",
       "object": "model",
       "created": 1788307200,
-      "updated": 1788365777,
+      "updated": 1797333434,
       "owned_by": "system",
       "input_price": 8.25e-7,
       "cached_price": 8.25e-8,
@@ -13858,8 +14947,7 @@
         "supported_efforts": [
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -14740,7 +15828,7 @@
       "id": "lyceum/glm-5.3-flash",
       "object": "model",
       "created": 1787702400,
-      "updated": 1794822356,
+      "updated": 1797433456,
       "owned_by": "system",
       "input_price": 2e-7,
       "cached_price": 5e-8,
@@ -15342,6 +16430,62 @@
     },
     {
       "api": "chat",
+      "id": "fireworks/glm-5.3:flex",
+      "object": "model",
+      "created": 1787077232,
+      "updated": 1797331199,
+      "owned_by": "system",
+      "input_price": 7e-7,
+      "cached_price": 1.3e-7,
+      "output_price": 0.0000022,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 7e-7,
+          "cached_price": 1.3e-7,
+          "output_price": 0.0000022
+        }
+      ],
+      "max_output_tokens": 1048576,
+      "context_window": 1048576,
+      "supports_caching": true,
+      "supports_vision": false,
+      "supports_vision_inline": false,
+      "supports_vision_url": false,
+      "supports_computer_use": false,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": false,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": true,
+      "supports_output_json_object": false,
+      "supports_output_json_schema": false,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "N/A",
+      "geolocation": "global",
+      "quantization": "fp8",
+      "hugging_face_id": "zai-org/GLM-5.3",
+      "open_weights": true,
+      "model_lab": "zai",
+      "model_canonical_name": "glm-5.3"
+    },
+    {
+      "api": "chat",
       "id": "tensorx/glm-5.3",
       "object": "model",
       "created": 1787077232,
@@ -15676,7 +16820,7 @@
       "id": "lyceum/glm-5.3",
       "object": "model",
       "created": 1787011200,
-      "updated": 1795628856,
+      "updated": 1797433459,
       "owned_by": "system",
       "input_price": 0.00000175,
       "caching_price": 0.0000045,
@@ -16069,7 +17213,7 @@
       "id": "vertex/gemini-3.7-flash",
       "object": "model",
       "created": 1786641818,
-      "updated": 1796057854,
+      "updated": 1797333432,
       "owned_by": "system",
       "input_price": 7.5e-7,
       "cached_price": 7.5e-8,
@@ -16095,8 +17239,7 @@
         "supported_efforts": [
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -16124,7 +17267,7 @@
       "id": "vertex/gemini-3.7-flash@eu",
       "object": "model",
       "created": 1786641818,
-      "updated": 1796057854,
+      "updated": 1797333433,
       "owned_by": "system",
       "input_price": 8.25e-7,
       "cached_price": 8.25e-8,
@@ -16150,8 +17293,7 @@
         "supported_efforts": [
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -18055,7 +19197,7 @@
       "id": "vertex/gemini-3.6-flash",
       "object": "model",
       "created": 1784646733,
-      "updated": 1796057854,
+      "updated": 1797333431,
       "owned_by": "system",
       "input_price": 0.0000015,
       "cached_price": 1.5e-7,
@@ -18078,10 +19220,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -18109,7 +19251,7 @@
       "id": "vertex/gemini-3.6-flash:flex",
       "object": "model",
       "created": 1784646733,
-      "updated": 1796057854,
+      "updated": 1797333431,
       "owned_by": "system",
       "input_price": 3.75e-7,
       "cached_price": 3.75e-8,
@@ -18132,10 +19274,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -18267,7 +19409,7 @@
       "id": "vertex/gemini-3.5-flash-lite",
       "object": "model",
       "created": 1784646726,
-      "updated": 1787843415,
+      "updated": 1797333426,
       "owned_by": "system",
       "input_price": 3e-7,
       "cached_price": 3e-8,
@@ -18290,10 +19432,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -18320,7 +19462,7 @@
       "id": "vertex/gemini-3.5-flash-lite:flex",
       "object": "model",
       "created": 1784646726,
-      "updated": 1787843415,
+      "updated": 1797333426,
       "owned_by": "system",
       "input_price": 1.5e-7,
       "cached_price": 1.5e-8,
@@ -18343,10 +19485,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -18373,7 +19515,7 @@
       "id": "vertex/gemini-3.5-flash-lite@eu",
       "object": "model",
       "created": 1784646726,
-      "updated": 1787843415,
+      "updated": 1797333427,
       "owned_by": "system",
       "input_price": 3.3e-7,
       "cached_price": 3.3e-8,
@@ -18396,10 +19538,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -18823,119 +19965,6 @@
       "open_weights": true,
       "model_lab": "moonshot",
       "model_canonical_name": "kimi-k3"
-    },
-    {
-      "api": "chat",
-      "id": "thinkingmachines/inkling",
-      "object": "model",
-      "created": 1784191574,
-      "updated": 1791474259,
-      "owned_by": "system",
-      "input_price": 0.00000187,
-      "cached_price": 3.74e-7,
-      "output_price": 0.00000468,
-      "pricing": [
-        {
-          "prompt_tokens_threshold": 0,
-          "input_price": 0.00000187,
-          "cached_price": 3.74e-7,
-          "output_price": 0.00000468
-        }
-      ],
-      "max_output_tokens": 32768,
-      "context_window": 65536,
-      "supports_caching": true,
-      "supports_vision": false,
-      "supports_vision_inline": false,
-      "supports_vision_url": false,
-      "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "none",
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ]
-      },
-      "supports_image_generation": false,
-      "supports_tool_calling": true,
-      "supports_role_developer": false,
-      "supports_web_search": false,
-      "supports_system_mid_conversation": true,
-      "supports_output_json_object": false,
-      "supports_output_json_schema": false,
-      "supports_output_questions": false,
-      "supports_output_text": true,
-      "description": "Inkling is a large MoE hybrid reasoning model from Thinking Machines with audio and vision input support and a 64K context window.",
-      "data_retention": true,
-      "data_retention_days": 0,
-      "data_used_for_training": false,
-      "privacy_comments": "N/A",
-      "geolocation": "global",
-      "hugging_face_id": "thinkingmachines/Inkling",
-      "open_weights": true,
-      "model_lab": "thinkingmachines",
-      "model_canonical_name": "inkling"
-    },
-    {
-      "api": "chat",
-      "id": "thinkingmachines/inkling-256k",
-      "object": "model",
-      "created": 1784191574,
-      "updated": 1791474259,
-      "owned_by": "system",
-      "input_price": 0.00000187,
-      "cached_price": 3.74e-7,
-      "output_price": 0.00000468,
-      "discount_percentage": 50,
-      "pricing": [
-        {
-          "prompt_tokens_threshold": 0,
-          "input_price": 0.00000187,
-          "cached_price": 3.74e-7,
-          "output_price": 0.00000468
-        }
-      ],
-      "max_output_tokens": 32768,
-      "context_window": 262144,
-      "supports_caching": true,
-      "supports_vision": false,
-      "supports_vision_inline": false,
-      "supports_vision_url": false,
-      "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "none",
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ]
-      },
-      "supports_image_generation": false,
-      "supports_tool_calling": true,
-      "supports_role_developer": false,
-      "supports_web_search": false,
-      "supports_system_mid_conversation": true,
-      "supports_output_json_object": false,
-      "supports_output_json_schema": false,
-      "supports_output_questions": false,
-      "supports_output_text": true,
-      "description": "Inkling 256K is the extended context variant of Inkling, a large MoE hybrid reasoning model from Thinking Machines with audio and vision input support and a 256K context window.",
-      "data_retention": true,
-      "data_retention_days": 0,
-      "data_used_for_training": false,
-      "privacy_comments": "N/A",
-      "geolocation": "global",
-      "hugging_face_id": "thinkingmachines/Inkling",
-      "open_weights": true,
-      "model_lab": "thinkingmachines",
-      "model_canonical_name": "inkling-256k"
     },
     {
       "api": "chat",
@@ -20848,17 +21877,26 @@
       "id": "bedrock/gpt-5.6-sol@us-east-1",
       "object": "model",
       "created": 1783555200,
-      "updated": 1787843415,
+      "updated": 1797415811,
       "owned_by": "system",
-      "input_price": 0.0000044,
-      "cached_price": 4.4e-7,
-      "output_price": 0.000022,
+      "input_price": 0.0000055,
+      "caching_price": 0.000006875,
+      "cached_price": 5.5e-7,
+      "output_price": 0.000033,
       "pricing": [
         {
           "prompt_tokens_threshold": 0,
-          "input_price": 0.0000044,
-          "cached_price": 4.4e-7,
-          "output_price": 0.000022
+          "input_price": 0.0000055,
+          "caching_price": 0.000006875,
+          "cached_price": 5.5e-7,
+          "output_price": 0.000033
+        },
+        {
+          "prompt_tokens_threshold": 272000,
+          "input_price": 0.000011,
+          "caching_price": 0.00001375,
+          "cached_price": 0.0000011,
+          "output_price": 0.0000495
         }
       ],
       "max_output_tokens": 128000,
@@ -20903,17 +21941,26 @@
       "id": "bedrock/gpt-5.6-sol@us-east-2",
       "object": "model",
       "created": 1783555200,
-      "updated": 1787843415,
+      "updated": 1797415821,
       "owned_by": "system",
-      "input_price": 0.0000044,
-      "cached_price": 4.4e-7,
-      "output_price": 0.000022,
+      "input_price": 0.0000055,
+      "caching_price": 0.000006875,
+      "cached_price": 5.5e-7,
+      "output_price": 0.000033,
       "pricing": [
         {
           "prompt_tokens_threshold": 0,
-          "input_price": 0.0000044,
-          "cached_price": 4.4e-7,
-          "output_price": 0.000022
+          "input_price": 0.0000055,
+          "caching_price": 0.000006875,
+          "cached_price": 5.5e-7,
+          "output_price": 0.000033
+        },
+        {
+          "prompt_tokens_threshold": 272000,
+          "input_price": 0.000011,
+          "caching_price": 0.00001375,
+          "cached_price": 0.0000011,
+          "output_price": 0.0000495
         }
       ],
       "max_output_tokens": 128000,
@@ -22199,7 +23246,7 @@
       "id": "vertex/gemini-3.1-flash-image@eu",
       "object": "model",
       "created": 1781754065,
-      "updated": 1791812689,
+      "updated": 1797333420,
       "owned_by": "system",
       "input_price": 5e-7,
       "caching_price": 0,
@@ -22224,10 +23271,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": true,
@@ -22309,7 +23356,7 @@
       "id": "vertex/gemini-3-pro-image",
       "object": "model",
       "created": 1781754054,
-      "updated": 1788220122,
+      "updated": 1797333419,
       "owned_by": "system",
       "input_price": 0.000002,
       "caching_price": 0.0000045,
@@ -22334,10 +23381,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": true,
@@ -22364,7 +23411,7 @@
       "id": "vertex/gemini-3-pro-image:flex",
       "object": "model",
       "created": 1781754054,
-      "updated": 1787843415,
+      "updated": 1797333419,
       "owned_by": "system",
       "input_price": 0.000001,
       "caching_price": 0.0000045,
@@ -22389,10 +23436,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": true,
@@ -22631,119 +23678,6 @@
       "data_used_for_training": false,
       "privacy_comments": "N/A",
       "geolocation": "global",
-      "hugging_face_id": "zai-org/GLM-5.2",
-      "open_weights": true,
-      "model_lab": "zai",
-      "model_canonical_name": "glm-5.2"
-    },
-    {
-      "api": "chat",
-      "id": "inceptron/glm-5.2",
-      "object": "model",
-      "created": 1781631930,
-      "updated": 1791474259,
-      "owned_by": "system",
-      "input_price": 0.0000012,
-      "cached_price": 2.6e-7,
-      "output_price": 0.0000042,
-      "pricing": [
-        {
-          "prompt_tokens_threshold": 0,
-          "input_price": 0.0000012,
-          "cached_price": 2.6e-7,
-          "output_price": 0.0000042
-        }
-      ],
-      "max_output_tokens": 1000000,
-      "context_window": 1000000,
-      "supports_caching": true,
-      "supports_vision": false,
-      "supports_vision_inline": false,
-      "supports_vision_url": false,
-      "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "none",
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ]
-      },
-      "supports_image_generation": false,
-      "supports_tool_calling": true,
-      "supports_role_developer": false,
-      "supports_web_search": false,
-      "supports_system_mid_conversation": true,
-      "supports_output_json_object": true,
-      "supports_output_json_schema": true,
-      "supports_output_questions": false,
-      "supports_output_text": true,
-      "description": "GLM 5.2 is the latest Z.ai flagship model for long horizon coding, reasoning, and agentic workflows. It improves on GLM 5.1 with a 1M token context window, stronger engineering task performance, multiple thinking effort levels, and architectural changes that reduce long context inference cost while improving speculative decoding. Released under the MIT license, it is designed for sustained work over large repositories, complex tool use, and multi step technical tasks.",
-      "data_retention": false,
-      "data_retention_days": 0,
-      "data_used_for_training": false,
-      "privacy_comments": "No training on user data",
-      "geolocation": "eu",
-      "quantization": "fp4",
-      "hugging_face_id": "zai-org/GLM-5.2",
-      "open_weights": true,
-      "model_lab": "zai",
-      "model_canonical_name": "glm-5.2"
-    },
-    {
-      "api": "chat",
-      "id": "mistral/glm-5-2",
-      "object": "model",
-      "created": 1781631930,
-      "updated": 1791474259,
-      "owned_by": "system",
-      "input_price": 0.00000154,
-      "cached_price": 1.54e-7,
-      "output_price": 0.00000484,
-      "pricing": [
-        {
-          "prompt_tokens_threshold": 0,
-          "input_price": 0.00000154,
-          "cached_price": 1.54e-7,
-          "output_price": 0.00000484
-        }
-      ],
-      "max_output_tokens": 128000,
-      "context_window": 1000000,
-      "supports_caching": true,
-      "supports_vision": false,
-      "supports_vision_inline": false,
-      "supports_vision_url": false,
-      "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "none",
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ]
-      },
-      "supports_image_generation": false,
-      "supports_tool_calling": true,
-      "supports_role_developer": false,
-      "supports_web_search": false,
-      "supports_system_mid_conversation": true,
-      "supports_output_json_object": true,
-      "supports_output_json_schema": true,
-      "supports_output_questions": false,
-      "supports_output_text": true,
-      "description": "GLM 5.2 by Z.ai is an open weights MoE model (744B total / 40B active parameters) served by Mistral on EU infrastructure with no Mistral modifications. 1M token context window, 128K max output. Text only. Supports reasoning, function calling, structured outputs, predicted outputs and prefix. Built for long context coding and agentic workflows. Public preview since 6 August 2026.",
-      "data_retention": false,
-      "data_retention_days": 0,
-      "data_used_for_training": false,
-      "privacy_comments": "N/A",
-      "geolocation": "eu",
       "hugging_face_id": "zai-org/GLM-5.2",
       "open_weights": true,
       "model_lab": "zai",
@@ -25084,7 +26018,7 @@
       "id": "vertex/gemini-3.5-flash",
       "object": "model",
       "created": 1779193800,
-      "updated": 1787843415,
+      "updated": 1797333425,
       "owned_by": "system",
       "input_price": 0.0000015,
       "caching_price": 0.000001583,
@@ -25109,10 +26043,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -25139,7 +26073,7 @@
       "id": "vertex/gemini-3.5-flash:flex",
       "object": "model",
       "created": 1779193800,
-      "updated": 1787843415,
+      "updated": 1797333428,
       "owned_by": "system",
       "input_price": 7.5e-7,
       "caching_price": 0.000001583,
@@ -25164,10 +26098,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -25194,7 +26128,7 @@
       "id": "vertex/gemini-3.5-flash@asia-northeast1",
       "object": "model",
       "created": 1779193800,
-      "updated": 1791362794,
+      "updated": 1797333429,
       "owned_by": "system",
       "input_price": 0.0000015,
       "caching_price": 0.000001583,
@@ -25219,10 +26153,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -25249,7 +26183,7 @@
       "id": "vertex/gemini-3.5-flash@eu",
       "object": "model",
       "created": 1779193800,
-      "updated": 1787843415,
+      "updated": 1797333429,
       "owned_by": "system",
       "input_price": 0.00000165,
       "caching_price": 0.0000017413,
@@ -25274,10 +26208,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -25304,7 +26238,7 @@
       "id": "vertex/gemini-3.5-flash@us",
       "object": "model",
       "created": 1779193800,
-      "updated": 1787843415,
+      "updated": 1797333430,
       "owned_by": "system",
       "input_price": 0.00000165,
       "caching_price": 0.0000017413,
@@ -25329,10 +26263,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -25463,7 +26397,7 @@
       "id": "vertex/gemini-3.1-flash-lite",
       "object": "model",
       "created": 1778168828,
-      "updated": 1788220122,
+      "updated": 1797333421,
       "owned_by": "system",
       "input_price": 2.5e-7,
       "caching_price": 8.333e-8,
@@ -25488,10 +26422,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -25518,7 +26452,7 @@
       "id": "vertex/gemini-3.1-flash-lite:flex",
       "object": "model",
       "created": 1778168828,
-      "updated": 1787843415,
+      "updated": 1797333421,
       "owned_by": "system",
       "input_price": 1.25e-7,
       "caching_price": 4.1665e-8,
@@ -25543,10 +26477,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -25573,7 +26507,7 @@
       "id": "vertex/gemini-3.1-flash-lite@eu",
       "object": "model",
       "created": 1778168828,
-      "updated": 1788220122,
+      "updated": 1797333422,
       "owned_by": "system",
       "input_price": 2.75e-7,
       "caching_price": 9.1663e-8,
@@ -25598,10 +26532,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -25628,7 +26562,7 @@
       "id": "vertex/gemini-3.1-flash-lite@us",
       "object": "model",
       "created": 1778168828,
-      "updated": 1788220122,
+      "updated": 1797333423,
       "owned_by": "system",
       "input_price": 2.75e-7,
       "caching_price": 9.1663e-8,
@@ -25653,10 +26587,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -30263,7 +31197,7 @@
       "id": "vertex/gemini-3.1-pro-preview",
       "object": "model",
       "created": 1771509627,
-      "updated": 1788220514,
+      "updated": 1797333423,
       "owned_by": "system",
       "input_price": 0.000002,
       "caching_price": 0.0000045,
@@ -30297,8 +31231,7 @@
         "supported_efforts": [
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -30325,7 +31258,7 @@
       "id": "vertex/gemini-3.1-pro-preview:flex",
       "object": "model",
       "created": 1771509627,
-      "updated": 1788220514,
+      "updated": 1797333424,
       "owned_by": "system",
       "input_price": 0.000001,
       "caching_price": 0.00000275,
@@ -30359,8 +31292,7 @@
         "supported_efforts": [
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -32419,7 +33351,7 @@
       "id": "vertex/gemini-3-flash-preview",
       "object": "model",
       "created": 1765987078,
-      "updated": 1787843415,
+      "updated": 1797333414,
       "owned_by": "system",
       "input_price": 5e-7,
       "caching_price": 0.000001,
@@ -32444,10 +33376,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -32474,7 +33406,7 @@
       "id": "vertex/gemini-3-flash-preview:flex",
       "object": "model",
       "created": 1765987078,
-      "updated": 1787843415,
+      "updated": 1797333417,
       "owned_by": "system",
       "input_price": 2.5e-7,
       "caching_price": 5e-7,
@@ -32499,10 +33431,10 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
+          "min",
           "low",
           "medium",
-          "high",
-          "max"
+          "high"
         ]
       },
       "supports_image_generation": false,
@@ -35142,7 +36074,7 @@
       "id": "vertex/gemini-2.5-flash-image",
       "object": "model",
       "created": 1759870431,
-      "updated": 1796057854,
+      "updated": 1797333382,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 0.0000025,
@@ -35164,12 +36096,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": true,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -35195,7 +36122,7 @@
       "id": "vertex/gemini-2.5-flash-image@europe-central2",
       "object": "model",
       "created": 1759870431,
-      "updated": 1796057854,
+      "updated": 1797333372,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 0.0000025,
@@ -35217,12 +36144,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": true,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -35248,7 +36170,7 @@
       "id": "vertex/gemini-2.5-flash-image@europe-north1",
       "object": "model",
       "created": 1759870431,
-      "updated": 1796057854,
+      "updated": 1797333384,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 0.0000025,
@@ -35270,12 +36192,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": true,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -35301,7 +36218,7 @@
       "id": "vertex/gemini-2.5-flash-image@europe-southwest1",
       "object": "model",
       "created": 1759870431,
-      "updated": 1796057854,
+      "updated": 1797333385,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 0.0000025,
@@ -35323,12 +36240,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": true,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -35354,7 +36266,7 @@
       "id": "vertex/gemini-2.5-flash-image@europe-west1",
       "object": "model",
       "created": 1759870431,
-      "updated": 1796057854,
+      "updated": 1797333386,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 0.0000025,
@@ -35376,12 +36288,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": true,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -35407,7 +36314,7 @@
       "id": "vertex/gemini-2.5-flash-image@europe-west4",
       "object": "model",
       "created": 1759870431,
-      "updated": 1796057854,
+      "updated": 1797333387,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 0.0000025,
@@ -35429,12 +36336,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": true,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -35460,7 +36362,7 @@
       "id": "vertex/gemini-2.5-flash-image@europe-west8",
       "object": "model",
       "created": 1759870431,
-      "updated": 1796057854,
+      "updated": 1797333388,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 0.0000025,
@@ -35482,12 +36384,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": true,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -35513,7 +36410,7 @@
       "id": "vertex/gemini-2.5-flash-image@us-central1",
       "object": "model",
       "created": 1759870431,
-      "updated": 1796057854,
+      "updated": 1797333389,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 0.0000025,
@@ -35535,12 +36432,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": true,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -35566,7 +36458,7 @@
       "id": "vertex/gemini-2.5-flash-image@us-east1",
       "object": "model",
       "created": 1759870431,
-      "updated": 1796057854,
+      "updated": 1797333389,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 0.0000025,
@@ -35588,12 +36480,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": true,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -35619,7 +36506,7 @@
       "id": "vertex/gemini-2.5-flash-image@us-east4",
       "object": "model",
       "created": 1759870431,
-      "updated": 1796057854,
+      "updated": 1797333390,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 0.0000025,
@@ -35641,12 +36528,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": true,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -35672,7 +36554,7 @@
       "id": "vertex/gemini-2.5-flash-image@us-east5",
       "object": "model",
       "created": 1759870431,
-      "updated": 1796057854,
+      "updated": 1797333369,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 0.0000025,
@@ -35694,12 +36576,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": true,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -35725,7 +36602,7 @@
       "id": "vertex/gemini-2.5-flash-image@us-south1",
       "object": "model",
       "created": 1759870431,
-      "updated": 1796057854,
+      "updated": 1797333391,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 0.0000025,
@@ -35747,12 +36624,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": true,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -35778,7 +36650,7 @@
       "id": "vertex/gemini-2.5-flash-image@us-west1",
       "object": "model",
       "created": 1759870431,
-      "updated": 1796057854,
+      "updated": 1797333391,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 0.0000025,
@@ -35800,12 +36672,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": true,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -35831,7 +36698,7 @@
       "id": "vertex/gemini-2.5-flash-image@us-west4",
       "object": "model",
       "created": 1759870431,
-      "updated": 1796057854,
+      "updated": 1797333392,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 0.0000025,
@@ -35853,12 +36720,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": true,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -38612,7 +39474,7 @@
       "id": "vertex/gemini-2.5-flash-lite",
       "object": "model",
       "created": 1753200276,
-      "updated": 1787843415,
+      "updated": 1797333393,
       "owned_by": "system",
       "input_price": 1e-7,
       "caching_price": 1.8333e-7,
@@ -38634,12 +39496,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -38664,7 +39521,7 @@
       "id": "vertex/gemini-2.5-flash-lite@europe-central2",
       "object": "model",
       "created": 1753200276,
-      "updated": 1787843415,
+      "updated": 1797333394,
       "owned_by": "system",
       "input_price": 1e-7,
       "caching_price": 1.8333e-7,
@@ -38686,12 +39543,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -38716,7 +39568,7 @@
       "id": "vertex/gemini-2.5-flash-lite@europe-north1",
       "object": "model",
       "created": 1753200276,
-      "updated": 1787843415,
+      "updated": 1797333394,
       "owned_by": "system",
       "input_price": 1e-7,
       "caching_price": 1.8333e-7,
@@ -38738,12 +39590,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -38768,7 +39615,7 @@
       "id": "vertex/gemini-2.5-flash-lite@europe-west1",
       "object": "model",
       "created": 1753200276,
-      "updated": 1787843415,
+      "updated": 1797333395,
       "owned_by": "system",
       "input_price": 1e-7,
       "caching_price": 1.8333e-7,
@@ -38790,12 +39637,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -38820,7 +39662,7 @@
       "id": "vertex/gemini-2.5-flash-lite@europe-west4",
       "object": "model",
       "created": 1753200276,
-      "updated": 1787843415,
+      "updated": 1797333395,
       "owned_by": "system",
       "input_price": 1e-7,
       "caching_price": 1.8333e-7,
@@ -38842,12 +39684,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -38872,7 +39709,7 @@
       "id": "vertex/gemini-2.5-flash-lite@europe-west8",
       "object": "model",
       "created": 1753200276,
-      "updated": 1787843415,
+      "updated": 1797333396,
       "owned_by": "system",
       "input_price": 1e-7,
       "caching_price": 1.8333e-7,
@@ -38894,12 +39731,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -38924,7 +39756,7 @@
       "id": "vertex/gemini-2.5-flash-lite@us-central1",
       "object": "model",
       "created": 1753200276,
-      "updated": 1787843415,
+      "updated": 1797333397,
       "owned_by": "system",
       "input_price": 1e-7,
       "caching_price": 1.8333e-7,
@@ -38946,12 +39778,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -38976,7 +39803,7 @@
       "id": "vertex/gemini-2.5-flash-lite@us-east1",
       "object": "model",
       "created": 1753200276,
-      "updated": 1787843415,
+      "updated": 1797333397,
       "owned_by": "system",
       "input_price": 1e-7,
       "caching_price": 1.8333e-7,
@@ -38998,12 +39825,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -39028,7 +39850,7 @@
       "id": "vertex/gemini-2.5-flash-lite@us-east5",
       "object": "model",
       "created": 1753200276,
-      "updated": 1787843415,
+      "updated": 1797333398,
       "owned_by": "system",
       "input_price": 1e-7,
       "caching_price": 1.8333e-7,
@@ -39050,12 +39872,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -39080,7 +39897,7 @@
       "id": "vertex/gemini-2.5-flash-lite@us-south1",
       "object": "model",
       "created": 1753200276,
-      "updated": 1787843415,
+      "updated": 1797333398,
       "owned_by": "system",
       "input_price": 1e-7,
       "caching_price": 1.8333e-7,
@@ -39102,12 +39919,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -39132,7 +39944,7 @@
       "id": "vertex/gemini-2.5-flash-lite@us-west1",
       "object": "model",
       "created": 1753200276,
-      "updated": 1787843415,
+      "updated": 1797333399,
       "owned_by": "system",
       "input_price": 1e-7,
       "caching_price": 1.8333e-7,
@@ -39154,12 +39966,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -40023,7 +40830,7 @@
       "id": "vertex/gemini-2.5-flash",
       "object": "model",
       "created": 1750172488,
-      "updated": 1787843415,
+      "updated": 1797333230,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 5.5e-7,
@@ -40045,12 +40852,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -40075,7 +40877,7 @@
       "id": "vertex/gemini-2.5-flash@europe-central2",
       "object": "model",
       "created": 1750172488,
-      "updated": 1787843415,
+      "updated": 1797333400,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 5.5e-7,
@@ -40097,12 +40899,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -40127,7 +40924,7 @@
       "id": "vertex/gemini-2.5-flash@europe-north1",
       "object": "model",
       "created": 1750172488,
-      "updated": 1787843415,
+      "updated": 1797333400,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 5.5e-7,
@@ -40149,12 +40946,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -40179,7 +40971,7 @@
       "id": "vertex/gemini-2.5-flash@europe-west1",
       "object": "model",
       "created": 1750172488,
-      "updated": 1787843415,
+      "updated": 1797333401,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 5.5e-7,
@@ -40201,12 +40993,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -40231,7 +41018,7 @@
       "id": "vertex/gemini-2.5-flash@europe-west4",
       "object": "model",
       "created": 1750172488,
-      "updated": 1787843415,
+      "updated": 1797333401,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 5.5e-7,
@@ -40253,12 +41040,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -40283,7 +41065,7 @@
       "id": "vertex/gemini-2.5-flash@europe-west8",
       "object": "model",
       "created": 1750172488,
-      "updated": 1787843415,
+      "updated": 1797333402,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 5.5e-7,
@@ -40305,12 +41087,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -40335,7 +41112,7 @@
       "id": "vertex/gemini-2.5-flash@us-central1",
       "object": "model",
       "created": 1750172488,
-      "updated": 1787843415,
+      "updated": 1797333402,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 5.5e-7,
@@ -40357,12 +41134,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -40387,7 +41159,7 @@
       "id": "vertex/gemini-2.5-flash@us-east1",
       "object": "model",
       "created": 1750172488,
-      "updated": 1787843415,
+      "updated": 1797333403,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 5.5e-7,
@@ -40409,12 +41181,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -40439,7 +41206,7 @@
       "id": "vertex/gemini-2.5-flash@us-east5",
       "object": "model",
       "created": 1750172488,
-      "updated": 1787843415,
+      "updated": 1797333404,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 5.5e-7,
@@ -40461,12 +41228,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -40491,7 +41253,7 @@
       "id": "vertex/gemini-2.5-flash@us-south1",
       "object": "model",
       "created": 1750172488,
-      "updated": 1787843415,
+      "updated": 1797333404,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 5.5e-7,
@@ -40513,12 +41275,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -40543,7 +41300,7 @@
       "id": "vertex/gemini-2.5-flash@us-west1",
       "object": "model",
       "created": 1750172488,
-      "updated": 1787843415,
+      "updated": 1797333405,
       "owned_by": "system",
       "input_price": 3e-7,
       "caching_price": 5.5e-7,
@@ -40565,12 +41322,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": false,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -41377,7 +42129,7 @@
       "id": "vertex/gemini-2.5-pro",
       "object": "model",
       "created": 1750169544,
-      "updated": 1788220514,
+      "updated": 1797333406,
       "owned_by": "system",
       "input_price": 0.00000125,
       "caching_price": 0.000002375,
@@ -41406,12 +42158,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": true,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -41436,7 +42183,7 @@
       "id": "vertex/gemini-2.5-pro@europe-central2",
       "object": "model",
       "created": 1750169544,
-      "updated": 1788220514,
+      "updated": 1797333406,
       "owned_by": "system",
       "input_price": 0.00000125,
       "caching_price": 0.000002375,
@@ -41465,12 +42212,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": true,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -41495,7 +42237,7 @@
       "id": "vertex/gemini-2.5-pro@europe-north1",
       "object": "model",
       "created": 1750169544,
-      "updated": 1788220514,
+      "updated": 1797333407,
       "owned_by": "system",
       "input_price": 0.00000125,
       "caching_price": 0.000002375,
@@ -41524,12 +42266,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": true,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -41554,7 +42291,7 @@
       "id": "vertex/gemini-2.5-pro@europe-west1",
       "object": "model",
       "created": 1750169544,
-      "updated": 1788220514,
+      "updated": 1797333408,
       "owned_by": "system",
       "input_price": 0.00000125,
       "caching_price": 0.000002375,
@@ -41583,12 +42320,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": true,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -41613,7 +42345,7 @@
       "id": "vertex/gemini-2.5-pro@europe-west4",
       "object": "model",
       "created": 1750169544,
-      "updated": 1788220514,
+      "updated": 1797333408,
       "owned_by": "system",
       "input_price": 0.00000125,
       "caching_price": 0.000002375,
@@ -41642,12 +42374,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": true,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -41672,7 +42399,7 @@
       "id": "vertex/gemini-2.5-pro@europe-west8",
       "object": "model",
       "created": 1750169544,
-      "updated": 1788220514,
+      "updated": 1797333409,
       "owned_by": "system",
       "input_price": 0.00000125,
       "caching_price": 0.000002375,
@@ -41701,12 +42428,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": true,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -41731,7 +42453,7 @@
       "id": "vertex/gemini-2.5-pro@us-central1",
       "object": "model",
       "created": 1750169544,
-      "updated": 1788220514,
+      "updated": 1797333410,
       "owned_by": "system",
       "input_price": 0.00000125,
       "caching_price": 0.000002375,
@@ -41760,12 +42482,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": true,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -41790,7 +42507,7 @@
       "id": "vertex/gemini-2.5-pro@us-east1",
       "object": "model",
       "created": 1750169544,
-      "updated": 1788220514,
+      "updated": 1797333410,
       "owned_by": "system",
       "input_price": 0.00000125,
       "caching_price": 0.000002375,
@@ -41819,12 +42536,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": true,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -41849,7 +42561,7 @@
       "id": "vertex/gemini-2.5-pro@us-east5",
       "object": "model",
       "created": 1750169544,
-      "updated": 1788220514,
+      "updated": 1797333412,
       "owned_by": "system",
       "input_price": 0.00000125,
       "caching_price": 0.000002375,
@@ -41878,12 +42590,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": true,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -41908,7 +42615,7 @@
       "id": "vertex/gemini-2.5-pro@us-south1",
       "object": "model",
       "created": 1750169544,
-      "updated": 1788220514,
+      "updated": 1797333413,
       "owned_by": "system",
       "input_price": 0.00000125,
       "caching_price": 0.000002375,
@@ -41937,12 +42644,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": true,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,
@@ -41967,7 +42669,7 @@
       "id": "vertex/gemini-2.5-pro@us-west1",
       "object": "model",
       "created": 1750169544,
-      "updated": 1788220514,
+      "updated": 1797333413,
       "owned_by": "system",
       "input_price": 0.00000125,
       "caching_price": 0.000002375,
@@ -41996,12 +42698,7 @@
       "supports_vision_inline": true,
       "supports_vision_url": true,
       "supports_computer_use": true,
-      "supports_reasoning": true,
-      "reasoning": {
-        "supported_efforts": [
-          "max"
-        ]
-      },
+      "supports_reasoning": false,
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": false,

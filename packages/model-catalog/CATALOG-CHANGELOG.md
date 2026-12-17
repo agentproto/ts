@@ -860,3 +860,28 @@ for that.
 
 ### llm:copilot
 - Added: gpt-6.3-astra
+
+## 2026-12-17
+
+### llm:openrouter
+- Added: deepseek/deepseek-v4.1-flash-1214:batch, juice/juice-1, meta/muse-ember-1.1
+- Removed: inclusionai/ling-3.0-flash-vl
+
+### llm:requesty
+- Added: azure/gpt-6.3-astra@eastus2, azure/gpt-6.3-astra@germanywestcentral, azure/gpt-6.3-astra@polandcentral, azure/gpt-6.3-astra@swedencentral, azure/gpt-6.3-astra@westeurope, deepinfra/deepseek-v4.1-flash-1214, doubleword/deepseek-v4.1-flash-1214, fireworks/deepseek-v4.1-flash-1017:flex, fireworks/deepseek-v4.1-flash-1214, fireworks/glm-5.3:flex, lyceum/deepseek-v4.1-flash-1214, melious/deepseek-v4.1-flash-1214, melious/ergo-1.0, nebius/glm-5.4, parasail/deepseek-v4.1-flash-1214, sail/deepseek-v4.1-flash-1214, sail/kimi-k3.1-pro, sference/deepseek-v4.1-flash-1214, together/deepseek-v4.1-flash-1214, typesafe/jev-1.16.0, vertex/claude-fable-5.2
+- Removed: inceptron/glm-5.2, mistral/glm-5-2, nebius/minimax-m3.1-flash, thinkingmachines/inkling, thinkingmachines/inkling-256k
+
+### llm:opencode-go
+- Added: opencode-go/deepseek-v4.1-flash-fast, opencode-go/muse-ember-1.1
+- Removed: opencode-go/muse-ember-1.1-free, opencode-go/muse-spark-1.2-contributor, opencode-go/muse-spark-1.3-contributor
+
+### llm:huggingface
+- Added: CohereLabs/c4ai-command-r-08-2024
+- Removed: Qwen/Qwen3.8-Flash-Next
+
+### image:openrouter
+- Added: meta/muse-image-2, recraft/remove-background
+
+### llm:copilot
+- Added: kimi-k3.1-pro
+- Removed: claude-fable-5, gemini-3.8-flash, gemini-4-argon, grok-4.6

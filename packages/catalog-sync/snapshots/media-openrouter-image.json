@@ -1,6 +1,57 @@
 {
   "data": [
     {
+      "id": "meta/muse-image-2",
+      "canonical_slug": "meta/muse-image-2-20261216",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "Meta: Muse Image 2",
+      "created": 1797460676,
+      "description": "Muse Image 2 is an image generation and editing model from Meta and the successor to Muse Image. It creates images from text prompts and edits existing images from plain-language...",
+      "context_length": 65536,
+      "architecture": {
+        "modality": "text+image->image",
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "output_modalities": [
+          "image"
+        ],
+        "tokenizer": "Other",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0",
+        "completion": "0",
+        "image_token": "0.00000239520958083832",
+        "image_output": "0.00000239520958083832"
+      },
+      "top_provider": {
+        "context_length": 65536,
+        "max_completion_tokens": 58982,
+        "is_moderated": true
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "max_tokens",
+        "repetition_penalty",
+        "temperature",
+        "top_k",
+        "top_p"
+      ],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/meta/muse-image-2-20261216/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/images"
+      ]
+    },
+    {
       "id": "google/gemini-nano-banana-3",
       "canonical_slug": "google/gemini-nano-banana-3-20261208",
       "hugging_face_id": null,
@@ -64,15 +115,15 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1371,
-            "win_rate": 60.5,
+            "elo": 1372,
+            "win_rate": 60.6,
             "rank": 4
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1370,
-            "win_rate": 67,
+            "elo": 1373,
+            "win_rate": 67.3,
             "rank": 1
           }
         ]
@@ -87,6 +138,50 @@
         ],
         "default_effort": "minimal"
       }
+    },
+    {
+      "id": "recraft/remove-background",
+      "canonical_slug": "recraft/remove-background-20261203",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "Recraft: Remove Background",
+      "created": 1796372280,
+      "description": "Recraft Remove Background is Recraft's image tool that removes the background from a photo or illustration and returns the subject on a transparent background. It takes one input image (PNG,...",
+      "context_length": 0,
+      "architecture": {
+        "modality": "image->image",
+        "input_modalities": [
+          "image"
+        ],
+        "output_modalities": [
+          "image"
+        ],
+        "tokenizer": "Other",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0",
+        "completion": "0",
+        "image_token": "0.00000239520958083832",
+        "image_output": "0.00000239520958083832"
+      },
+      "top_provider": {
+        "context_length": 0,
+        "max_completion_tokens": 0,
+        "is_moderated": false
+      },
+      "per_request_limits": null,
+      "supported_parameters": [],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/recraft/remove-background-20261203/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/images"
+      ]
     },
     {
       "id": "recraft/recraft-v2",
@@ -300,13 +395,13 @@
             "arena": "models",
             "category": "image",
             "elo": 1401,
-            "win_rate": 59.8,
+            "win_rate": 59.9,
             "rank": 2
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1345,
+            "elo": 1344,
             "win_rate": 63.5,
             "rank": 2
           }
@@ -3785,7 +3880,7 @@
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1083,
+            "elo": 1082,
             "win_rate": 38,
             "rank": 11
           }
@@ -4209,11 +4304,7 @@
         "temperature",
         "top_p"
       ],
-      "default_parameters": {
-        "temperature": null,
-        "top_p": null,
-        "frequency_penalty": null
-      },
+      "default_parameters": {},
       "supported_voices": null,
       "knowledge_cutoff": "2025-01-31",
       "expiration_date": "2027-03-15",
@@ -4239,7 +4330,7 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1229,
+            "elo": 1228,
             "win_rate": 55.6,
             "rank": 13
           },
@@ -4260,7 +4351,7 @@
       "is_open_weight": false,
       "name": "Auto Router",
       "created": 1793885889,
-      "description": "Auto is OpenRouter’s flagship model router, built for general-purpose usage. It adapts to each request, choosing cost-optimal models and adjusting reasoning effort. It balances task difficulty, benchmark results, live prices,...",
+      "description": "Auto is OpenRouter’s flagship model router, built for general-purpose usage. Each request bills at the routed model's rate (API pricing shows -1). It adapts to each request, choosing cost-optimal models...",
       "context_length": 2000000,
       "architecture": {
         "modality": "text+image+file+audio+video->text+image",
@@ -4335,7 +4426,7 @@
       "is_open_weight": false,
       "name": "Auto Code",
       "created": 1793884321,
-      "description": "Auto Code is OpenRouter’s router built specifically for coding agents and harnesses. It uses the same routing engine as the [Auto Router](https://openrouter.ai/openrouter/auto), with every request treated as part of an...",
+      "description": "Auto Code is OpenRouter’s router built specifically for coding agents and harnesses. Each request bills at the routed model's rate (API pricing shows -1). It uses the same routing engine...",
       "context_length": 2000000,
       "architecture": {
         "modality": "text+image+file+audio+video->text+image",
@@ -4410,7 +4501,7 @@
       "is_open_weight": false,
       "name": "Auto Router (Beta)",
       "created": 1784311165,
-      "description": "The experimental version of our Auto Router where we test new improvements. Use it to get the latest and greatest version of our general purpose auto router, but expect beta...",
+      "description": "The experimental version of our Auto Router where we test new improvements. Each request bills at the routed model's rate (API pricing shows -1). Use it to get the latest...",
       "context_length": 2000000,
       "architecture": {
         "modality": "text+image+file+audio+video->text+image",
@@ -4479,7 +4570,7 @@
       ]
     }
   ],
-  "total_count": 77,
+  "total_count": 79,
   "links": {
     "next": null
   }

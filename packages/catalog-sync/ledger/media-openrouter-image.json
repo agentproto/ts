@@ -107,6 +107,10 @@
     "hash": "f2d83a7d441a7b233705748f155a4283f576368d5e0d8c3f2e99e51c64bbde4b",
     "fetchedAt": "2026-11-02"
   },
+  "meta/muse-image-2": {
+    "hash": "f2d83a7d441a7b233705748f155a4283f576368d5e0d8c3f2e99e51c64bbde4b",
+    "fetchedAt": "2026-12-17"
+  },
   "microsoft/mai-image-2.6": {
     "hash": "954bc7869d8a7eadbe1396f4ab99a42b7b91b8eadee075a6e438892b1e816b4a",
     "fetchedAt": "2026-11-02"
@@ -258,6 +262,10 @@
   "recraft/recraft-v4.1-vector": {
     "hash": "5e8040ecb68ea792e048bdc2e471c221aad595f0e3bbe4b88b2893a278519ccc",
     "fetchedAt": "2026-11-02"
+  },
+  "recraft/remove-background": {
+    "hash": "f2d83a7d441a7b233705748f155a4283f576368d5e0d8c3f2e99e51c64bbde4b",
+    "fetchedAt": "2026-12-17"
   },
   "sourceful/riverflow-v2-fast": {
     "hash": "a4bdbcf348d0f4f82c44958790da06d7b9784ffd022a5f5fa322d9ebda5aa183",
