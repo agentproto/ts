@@ -556,6 +556,19 @@ describe("createTranscriptWriter", () => {
     expect(readLines("sess_b")[0]?.text).toBe("partial b")
   })
 
+  it("closeAll() seals the writer so a late turn write cannot recreate session dirs", async () => {
+    const writer = createTranscriptWriter({ baseDir: tmp })
+    writer.recordEvent("sess_a", { kind: "turn-end", reason: "completed" })
+    await writer.closeAll()
+    rmSync(sessionTranscriptDir("sess_a", tmp), { recursive: true, force: true })
+
+    writer.recordEvent("sess_a", { kind: "text-delta", text: "late" })
+    writer.recordUsageSnapshot("sess_a", { source: "none" })
+    await writer.closeAll()
+
+    expect(existsSync(sessionTranscriptDir("sess_a", tmp))).toBe(false)
+  })
+
   describe("tool-call enrichments coalesce", () => {
     /**
      * The real shape, captured off the wire from the claude-code bridge: it

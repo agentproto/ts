@@ -401,6 +401,12 @@ export function createTranscriptWriter(opts?: {
   const baseDir = opts?.baseDir
   const states = new Map<string, WriterState>()
   const listeners = new Map<string, Set<(record: Record<string, unknown>) => void>>()
+  // Set by closeAll() (the registry shutdown path): once the daemon has closed
+  // every stream, a turn loop still unwinding must not recreate a session
+  // directory or reopen an events.jsonl after teardown. Unlike close(id),
+  // which is also used mid-life (crash notice, context hard-stop) where a
+  // later record legitimately reopens the stream, closeAll() is final.
+  let sealed = false
 
   const getState = (sessionId: string): WriterState => {
     const existing = states.get(sessionId)
@@ -505,6 +511,7 @@ export function createTranscriptWriter(opts?: {
 
   return {
     recordPrompt(sessionId, message, opts) {
+      if (sealed) return
       const state = getState(sessionId)
       flushBuffers(sessionId, state)
       // Content blocks (image/resource) — `opts.system` is only ever set for
@@ -600,11 +607,13 @@ export function createTranscriptWriter(opts?: {
       })
     },
     recordSessionMessage(sessionId, message) {
+      if (sealed) return
       const state = getState(sessionId)
       flushBuffers(sessionId, state)
       writeRecord(sessionId, state, { kind: "session-message", sessionId, message })
     },
     recordSessionMessageSent(sessionId, record) {
+      if (sealed) return
       const state = getState(sessionId)
       flushBuffers(sessionId, state)
       // `messageKind`, not `kind` — the record's own `kind` is the record type.
@@ -620,11 +629,12 @@ export function createTranscriptWriter(opts?: {
       })
     },
     recordMirrorEvents(sessionId, records) {
-      if (records.length === 0) return
+      if (sealed || records.length === 0) return
       const state = getState(sessionId)
       for (const record of records) writeRecord(sessionId, state, record)
     },
     recordEvent(sessionId, evt) {
+      if (sealed) return
       const state = getState(sessionId)
       switch (evt.kind) {
         case "text-delta": {
@@ -872,6 +882,7 @@ export function createTranscriptWriter(opts?: {
       }
     },
     recordUsageSnapshot(sessionId, usage) {
+      if (sealed) return
       const state = getState(sessionId)
       // Order after any buffered text/thought so on-disk order matches
       // wall-clock order.
@@ -891,6 +902,7 @@ export function createTranscriptWriter(opts?: {
       })
     },
     recordMcpAppToolCall(sessionId, record) {
+      if (sealed) return
       const state = getState(sessionId)
       flushBuffers(sessionId, state)
       writeRecord(sessionId, state, {
@@ -931,6 +943,7 @@ export function createTranscriptWriter(opts?: {
         closings.push(new Promise<void>(resolve => state.stream.end(() => resolve())))
       }
       states.clear()
+      sealed = true
       return Promise.all(closings).then(() => undefined)
     },
     subscribe(sessionId, onRecord) {
