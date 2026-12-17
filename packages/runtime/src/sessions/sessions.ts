@@ -3935,14 +3935,16 @@ export function createSessionsRegistry(opts?: {
         // API call re-charges its context prefix), so the estimate reads low,
         // not high — the right direction for a "best-effort running" figure.
         // An unpriced model yields nothing (`no-pricing`), never a cost.
+        const usageModel =
+          (typeof evt.model === "string" && evt.model.length > 0 ? evt.model : undefined) ??
+          rt.desc.activeModel ??
+          rt.desc.model
+        const usageAuthMode = rt.desc.auth?.mode
         if (!rt.adapterReportedCost) {
           // The model this usage belongs to: the frame's own report first
           // (claude-agent-acp names it in `_meta["_claude/model"]`), then the
           // session's active/spawned model.
-          const model =
-            (typeof evt.model === "string" && evt.model.length > 0 ? evt.model : undefined) ??
-            rt.desc.activeModel ??
-            rt.desc.model
+          const model = usageModel
           const usage = deriveSessionUsage({
             ...(model !== undefined ? { model } : {}),
             ...(typeof evt.tokensIn === "number" ? { tokensIn: evt.tokensIn } : {}),
@@ -3956,6 +3958,9 @@ export function createSessionsRegistry(opts?: {
             evt.used > 0
               ? { tokensIn: evt.used }
               : {}),
+            ...(usageAuthMode === "subscription" ? { subscriptionAuth: true } : {}),
+            ...(rt.desc.route?.gateway ? { gateway: rt.desc.route.gateway } : {}),
+            ...(rt.desc.billing ? { billing: rt.desc.billing } : {}),
           }, pricingResolverFor(rt.desc.route?.gateway))
           if (
             usage.source === "computed" &&
@@ -3969,6 +3974,25 @@ export function createSessionsRegistry(opts?: {
             rt.desc.costUsd = usage.costUsd
             rt.desc.usageSource = "computed"
           }
+          if (usage.billing !== undefined) rt.desc.billing = usage.billing
+          if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
+        } else {
+          // Authoritative adapter cost: still classify billing/paidCostUsd so
+          // subscription sessions (flat-rate) are never reported as paid.
+          const usage = deriveSessionUsage({
+            ...(usageModel !== undefined ? { model: usageModel } : {}),
+            adapterCostUsd: rt.desc.costUsd,
+            ...(rt.desc.tokensIn !== undefined ? { tokensIn: rt.desc.tokensIn } : {}),
+            ...(rt.desc.tokensOut !== undefined ? { tokensOut: rt.desc.tokensOut } : {}),
+            ...(rt.desc.cacheReadTokens !== undefined ? { cacheReadTokens: rt.desc.cacheReadTokens } : {}),
+            ...(rt.desc.cacheWriteTokens !== undefined ? { cacheWriteTokens: rt.desc.cacheWriteTokens } : {}),
+            ...(rt.desc.reasoningTokens !== undefined ? { reasoningTokens: rt.desc.reasoningTokens } : {}),
+            ...(usageAuthMode === "subscription" ? { subscriptionAuth: true } : {}),
+            ...(rt.desc.route?.gateway ? { gateway: rt.desc.route.gateway } : {}),
+            ...(rt.desc.billing ? { billing: rt.desc.billing } : {}),
+          }, pricingResolverFor(rt.desc.route?.gateway))
+          if (usage.billing !== undefined) rt.desc.billing = usage.billing
+          if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
         }
         break
       }
@@ -4832,6 +4856,9 @@ export function createSessionsRegistry(opts?: {
       ...pickUsageDetail({ ...rt.desc, turns: rt.desc.turnsCompleted }),
       ...(rt.desc.contextSize !== undefined ? { contextSize: rt.desc.contextSize } : {}),
       ...(rt.desc.contextUsed !== undefined ? { contextUsed: rt.desc.contextUsed } : {}),
+      ...(rt.desc.auth?.mode === "subscription" ? { subscriptionAuth: true } : {}),
+      ...(rt.desc.route?.gateway ? { gateway: rt.desc.route.gateway } : {}),
+      ...(rt.desc.billing ? { billing: rt.desc.billing } : {}),
     }, pricingResolverFor(rt.desc.route?.gateway))
 
   /**
@@ -4900,6 +4927,9 @@ export function createSessionsRegistry(opts?: {
     closeTurnStats(rt)
     const usage = buildUsageSnapshot(rt)
     rt.desc.usageSource = usage.source
+    if (usage.costUsd !== undefined) rt.desc.costUsd = usage.costUsd
+    if (usage.billing !== undefined) rt.desc.billing = usage.billing
+    if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
     if (usage.source === "none") return
     transcriptWriter.recordUsageSnapshot(rt.desc.id, usage)
   }
@@ -4981,16 +5011,24 @@ export function createSessionsRegistry(opts?: {
         ...(usage.tokensOut !== undefined ? { tokensOut: usage.tokensOut } : {}),
         ...(usage.cacheReadTokens !== undefined ? { cacheReadTokens: usage.cacheReadTokens } : {}),
         ...(usage.cacheWriteTokens !== undefined ? { cacheWriteTokens: usage.cacheWriteTokens } : {}),
+        ...(rt.desc.auth?.mode === "subscription" ? { subscriptionAuth: true } : {}),
+        ...(rt.desc.route?.gateway ? { gateway: rt.desc.route.gateway } : {}),
+        ...(usage.billing ?? rt.desc.billing ? { billing: (usage.billing ?? rt.desc.billing) } : {}),
       }, pricingResolverFor(rt.desc.route?.gateway))
       if (derived.source === "computed" && derived.costUsd !== undefined) {
         rt.desc.costUsd = derived.costUsd
         rt.desc.usageSource = "computed"
       }
+      if (derived.billing !== undefined) rt.desc.billing = derived.billing
+      if (derived.paidCostUsd !== undefined) rt.desc.paidCostUsd = derived.paidCostUsd
     }
 
-    // Native-TUI billing: keep `costUsd` as the value at API price and
+    // Native-TUI/agent billing: keep `costUsd` as the value at API price and
     // derive what the account actually pays from the billing mode.
     if (usage.billing !== undefined) rt.desc.billing = usage.billing
+    if (rt.desc.billing === undefined && rt.desc.auth?.mode === "subscription") {
+      rt.desc.billing = "subscription"
+    }
     const paid = paidCostFor(rt.desc.billing, rt.desc.costUsd)
     if (paid !== undefined) rt.desc.paidCostUsd = paid
 
@@ -6915,6 +6953,8 @@ export function createSessionsRegistry(opts?: {
         const usage = buildUsageSnapshot(rt)
         rt.desc.usageSource = usage.source
         rt.desc.costUsd = usage.costUsd
+        if (usage.billing !== undefined) rt.desc.billing = usage.billing
+        if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
         transcriptWriter.recordUsageSnapshot(rt.desc.id, usage)
 
         // ── Context-continuity policy evaluation ─────────────────────
@@ -7399,6 +7439,8 @@ export function createSessionsRegistry(opts?: {
     const usage = buildUsageSnapshot(rt)
     rt.desc.usageSource = usage.source
     rt.desc.costUsd = usage.costUsd
+    if (usage.billing !== undefined) rt.desc.billing = usage.billing
+    if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
     transcriptWriter.recordUsageSnapshot(rt.desc.id, usage)
     schedulePersist()
     sessionEvents?.emit({
