@@ -29,7 +29,7 @@
       "family": "model",
       "label": "Conformance lane: mastracode",
       "ids": [
-        "openrouter/meta/muse-ember-1.1:free",
+        "openrouter/z-ai/glm-5.3:free",
         "openrouter/recursive/flint-v1.1:free"
       ],
       "order": "listed",
