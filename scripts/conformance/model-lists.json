@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "$comment": "Saved selectors of family \"model\" (AIP-43 saved selectors, the same document as ~/.agentproto/model-lists.json). Each lane has one selector `conformance-<lane>`: ids[0] is the model the lane drives, ids[1] the model of its live-switch scenario. A repo variable CONFORMANCE_MODEL_<LANE> / CONFORMANCE_ALT_MODEL_<LANE> overrides one lane for one run. `conformance-zero-cost` is read only by the manual zero-cost run, which asks the pinned opencode catalog for the models priced at zero at that moment. The opencode lane defaults to anonymous OpenCode Zen free models. Credentialed OpenCode overrides use the provider prefix (opencode-go: OPENCODE_GO_API_KEY, openrouter: OPENROUTER_API_KEY). The mastracode and mastra-agent lanes use very low-priced paid Qwen tool-calling models through OpenRouter (never a `:free` variant: those are rate limited upstream and fail scenarios at random), which requires OPENROUTER_API_KEY.",
+  "$comment": "Saved selectors of family \"model\" (AIP-43 saved selectors, the same document as ~/.agentproto/model-lists.json). Each lane has one selector `conformance-<lane>`: ids[0] is the model the lane drives, ids[1] the model of its live-switch scenario. A repo variable CONFORMANCE_MODEL_<LANE> / CONFORMANCE_ALT_MODEL_<LANE> overrides one lane for one run. `conformance-zero-cost` is read only by the manual zero-cost run, which asks the pinned opencode catalog for the models priced at zero at that moment. The opencode lane defaults to anonymous OpenCode Zen free models. Credentialed OpenCode overrides use the provider prefix (opencode-go: OPENCODE_GO_API_KEY, openrouter: OPENROUTER_API_KEY). The mastracode and mastra-agent lanes use very low-priced paid tool-calling models through OpenRouter (primary qwen/qwen4-35b-a3b, $0.02/M input, 1M ctx; alt mistralai/mistral-nemo), never a `:free` variant (rate limited upstream and fail scenarios at random), which requires OPENROUTER_API_KEY.",
   "lists": [
     {
       "id": "conformance-opencode",
@@ -29,8 +29,8 @@
       "family": "model",
       "label": "Conformance lane: mastracode",
       "ids": [
-        "openrouter/qwen/qwen3.7-flash",
-        "openrouter/qwen/qwen3-coder-30b-a3b-instruct"
+        "openrouter/qwen/qwen4-35b-a3b",
+        "openrouter/mistralai/mistral-nemo"
       ],
       "order": "listed",
       "rotation": "priority"
@@ -40,8 +40,8 @@
       "family": "model",
       "label": "Conformance lane: mastra-agent",
       "ids": [
-        "openrouter/qwen/qwen3.7-flash",
-        "openrouter/qwen/qwen3-coder-30b-a3b-instruct"
+        "openrouter/qwen/qwen4-35b-a3b",
+        "openrouter/mistralai/mistral-nemo"
       ],
       "order": "listed",
       "rotation": "priority"

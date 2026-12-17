@@ -198,8 +198,8 @@ test("MastraCode caps only OpenRouter chat POSTs and preserves smaller limits", 
   const post = (body) => ({ method: "POST", body: JSON.stringify(body) })
   const fetch = capOpenRouterOutput((_url, options) => JSON.parse(options.body))
   const chat = "https://openrouter.ai/api/v1/chat/completions"
-  assert.deepEqual(fetch(chat, post({ model: "qwen/qwen3.7-flash" })), {
-    model: "qwen/qwen3.7-flash",
+  assert.deepEqual(fetch(chat, post({ model: "qwen/qwen4-35b-a3b" })), {
+    model: "qwen/qwen4-35b-a3b",
     max_tokens: 4096,
   })
   assert.equal(fetch(chat, post({ max_tokens: 65536 })).max_tokens, 4096)
@@ -221,8 +221,9 @@ test("mastracode lane requires an OpenRouter key for its paid defaults", () => {
   const lane = mastracodeLane({ OPENROUTER_API_KEY: "k2" })
   // Paid ids only: a `:free` variant is rate limited upstream and fails the
   // lane at random (C20 among others).
+  assert.match(lane.model, /^openrouter\/qwen\//)
+  assert.match(lane.altModel, /^openrouter\//)
   for (const id of [lane.model, lane.altModel]) {
-    assert.match(id, /^openrouter\/qwen\//)
     assert.doesNotMatch(id, /:free$/)
   }
   assert.notEqual(lane.altModel, lane.model)
@@ -337,8 +338,10 @@ test("lane models are AIP-43 selector pins and a repo variable overrides one lan
   // The OpenRouter lanes are paid and tool-capable, never a `:free` variant
   // (rate limited upstream, which turns the gate red at random).
   for (const lane of ["mastracode", "mastra-agent"]) {
-    for (const id of Object.values(laneModels(lane, {}, real))) {
-      assert.match(id, /^openrouter\/qwen\//, `${lane}: ${id}`)
+    const { model, altModel } = laneModels(lane, {}, real)
+    assert.match(model, /^openrouter\/qwen\//, `${lane} primary: ${model}`)
+    assert.match(altModel, /^openrouter\//, `${lane} alt: ${altModel}`)
+    for (const id of [model, altModel]) {
       assert.doesNotMatch(id, /:free$/, `${lane}: ${id}`)
     }
   }
@@ -355,7 +358,7 @@ test("first-party lanes choose the configured credential and vendor cloud only r
   const env = {
     CLAUDE_CODE_OAUTH_TOKEN: "test-oauth",
     OPENROUTER_API_KEY: "test-key",
-    CONFORMANCE_MODEL_MASTRA_AGENT: "openrouter/qwen/qwen3-coder-30b-a3b-instruct",
+    CONFORMANCE_MODEL_MASTRA_AGENT: "openrouter/qwen/qwen4-35b-a3b",
   }
   const sdk = await buildLane("claude-sdk", env)
   assert.deepEqual(sdk.auth, { mode: "subscription", token: env.CLAUDE_CODE_OAUTH_TOKEN })
