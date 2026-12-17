@@ -687,7 +687,10 @@ async function ensureDaemonHealthy(
   // idempotent so re-running them against an already-provisioned box is safe.
   for (const command of config.setupCommands ?? []) {
     try {
-      await sandbox.commands.run(command, { envs: env })
+      // Setup/provision commands (npm installs, uploads-driven installs) can
+      // take well over E2B's default 60s command timeout; disable it so a
+      // slow but healthy install isn't killed mid-way.
+      await sandbox.commands.run(command, { envs: env, timeoutMs: 0 })
     } catch (err) {
       // Name the failing hook and its output: a bare "exit status 1" tells
       // the caller nothing about which provision step broke or why.
