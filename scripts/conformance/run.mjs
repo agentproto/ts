@@ -307,9 +307,9 @@ export async function buildLane(slug, env, opts = {}) {
     }
     case "mastra-agent": {
       if (!env.OPENROUTER_API_KEY) return { adapter: slug, skip: "no credential: OPENROUTER_API_KEY is not set for the mastra-agent lane" }
-      // Share the cheap OpenRouter route with mastracode, without inheriting its
-      // CLI-specific auth state or background model configuration.
-      const { model, altModel } = laneModels("mastracode", env)
+      // Use the same OpenRouter credential as mastracode, without inheriting
+      // its CLI-specific auth state or background model configuration.
+      const { model, altModel } = laneModels(slug, env)
       if (![model, altModel].filter(Boolean).every((id) => id.startsWith("openrouter/") && !id.includes("/anthropic/"))) {
         throw new Error("Mastra Agent conformance requires non-Claude OpenRouter models")
       }

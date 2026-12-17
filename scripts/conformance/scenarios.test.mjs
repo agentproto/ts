@@ -326,7 +326,7 @@ test("lane models are AIP-43 selector pins and a repo variable overrides one lan
   assert.deepEqual(laneModels("opencode", { CONFORMANCE_MODEL_OPENCODE: "" }, doc), { model: "a/b", altModel: "a/c" })
   assert.throws(() => laneModels("nope", {}, doc), /no model for lane nope/)
   const real = loadModelLists()
-  for (const lane of ["opencode", "claude-code", "mastracode"]) {
+  for (const lane of ["opencode", "claude-code", "mastracode", "mastra-agent"]) {
     const m = laneModels(lane, {}, real)
     assert.ok(m.model && m.model !== m.altModel, lane)
   }
@@ -343,15 +343,15 @@ test("first-party lanes choose the configured credential and vendor cloud only r
   const env = {
     CLAUDE_CODE_OAUTH_TOKEN: "test-oauth",
     OPENROUTER_API_KEY: "test-key",
-    CONFORMANCE_MODEL_MASTRACODE: "openrouter/qwen/qwen3-coder-30b-a3b-instruct",
+    CONFORMANCE_MODEL_MASTRA_AGENT: "openrouter/qwen/qwen3-coder-30b-a3b-instruct",
   }
   const sdk = await buildLane("claude-sdk", env)
   assert.deepEqual(sdk.auth, { mode: "subscription", token: env.CLAUDE_CODE_OAUTH_TOKEN })
   const mastra = await buildLane("mastra-agent", env)
-  assert.equal(mastra.model, env.CONFORMANCE_MODEL_MASTRACODE)
+  assert.equal(mastra.model, env.CONFORMANCE_MODEL_MASTRA_AGENT)
   assert.deepEqual(mastra.passthrough, ["OPENROUTER_API_KEY"])
   for (const model of ["opencode-go/qwen", "openrouter/anthropic/claude"]) {
-    await assert.rejects(buildLane("mastra-agent", { ...env, CONFORMANCE_MODEL_MASTRACODE: model }), /non-Claude OpenRouter/)
+    await assert.rejects(buildLane("mastra-agent", { ...env, CONFORMANCE_MODEL_MASTRA_AGENT: model }), /non-Claude OpenRouter/)
   }
   const cloud = await buildLane("claude-code-cloud", env)
   assert.equal(cloud.relayHandshake, true)
