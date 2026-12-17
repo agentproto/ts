@@ -82,18 +82,25 @@ import { enforceAccess, isLoopbackHost as isLoopbackHostName, resolveAccessToken
 
 import { existsSync, readFileSync } from "node:fs"
 
-const APPS_JSON_PATH = join(agentprotoHome(), "apps.json")
-
 interface AppsJsonFile {
-  apps?: { appId: string; dir: string; dataDir?: string }[]
+  apps?: {
+    appId: string
+    dir: string
+    dataDir?: string
+    version?: string
+    source?: { kind?: string; url?: string; catalogId?: { url?: string } }
+  }[]
   runs?: unknown[]
   applied?: unknown[]
 }
 
 function loadAppsJson(): AppsJsonFile {
-  if (!existsSync(APPS_JSON_PATH)) return {}
+  // Resolve at call time (not module load) so a relocated AGENTPROTO_HOME /
+  // HOME is honoured without a fresh import.
+  const path = join(agentprotoHome(), "apps.json")
+  if (!existsSync(path)) return {}
   try {
-    return JSON.parse(readFileSync(APPS_JSON_PATH, "utf8")) as AppsJsonFile
+    return JSON.parse(readFileSync(path, "utf8")) as AppsJsonFile
   } catch {
     return {}
   }
@@ -107,17 +114,40 @@ export function findInstalledAppDir(appId: string): string | undefined {
   return app?.dir
 }
 
-/** Every registered app (`appId` → `dir`, plus its `dataDir` — defaulting,
- *  for entries written before the field existed, to the data plan's
- *  `<data root>/<encoded appId>`, the same resolution the daemon's data
- *  plane uses; `runAppList` seeds the plan from the config first). */
-export function listInstalledApps(): { appId: string; dir: string; dataDir: string }[] {
+/** One installed-app record as the CLI list verb reads it: `appId`, `dir`,
+ *  `dataDir` (defaulting, for entries written before the field existed, to
+ *  the data plan's `<data root>/<encoded appId>`, the same resolution the
+ *  daemon's data plane uses; `runAppList` seeds the plan from the config
+ *  first), plus the recorded `version` and normalized install `source`
+ *  when present. */
+export interface InstalledAppListing {
+  appId: string
+  dir: string
+  dataDir: string
+  version?: string
+  source?: { kind: string; url?: string; catalogUrl?: string }
+}
+
+/** Every registered app in `~/.agentproto/apps.json`. */
+export function listInstalledApps(): InstalledAppListing[] {
   const data = loadAppsJson()
-  return (Array.isArray(data.apps) ? data.apps : []).map((a) => ({
-    appId: a.appId,
-    dir: a.dir,
-    dataDir: a.dataDir ?? appDataPlanDir(a.appId),
-  }))
+  return (Array.isArray(data.apps) ? data.apps : []).map((a) => {
+    const raw = a.source
+    const source: InstalledAppListing["source"] | undefined = raw
+      ? {
+          kind: typeof raw.kind === "string" ? raw.kind : "local",
+          ...(typeof raw.url === "string" ? { url: raw.url } : {}),
+          ...(typeof raw.catalogId?.url === "string" ? { catalogUrl: raw.catalogId.url } : {}),
+        }
+      : undefined
+    return {
+      appId: a.appId,
+      dir: a.dir,
+      dataDir: a.dataDir ?? appDataPlanDir(a.appId),
+      ...(typeof a.version === "string" ? { version: a.version } : {}),
+      ...(source ? { source } : {}),
+    }
+  })
 }
 
 const USAGE = `agentproto app serve — serve an app's UI as a standalone webapp

@@ -3615,6 +3615,43 @@ describe("app_catalog", () => {
     expect(notInstalled.hasArtifact).toBe(false)
   })
 
+  it("marks builtin entries with builtin: true", async () => {
+    const { client } = await setup({ catalogPath: join(catalogDir, "missing.json") })
+    const entries = parseToolJson(await client.callTool({ name: "app_catalog", arguments: {} }))
+    const builtins = entries.filter((e: any) => e.category === "builtin")
+    expect(builtins.length).toBeGreaterThan(0)
+    expect(builtins.every((e: any) => e.builtin === true)).toBe(true)
+    expect(builtins.some((e: any) => e.appId === "@agentproto/store")).toBe(true)
+    expect(builtins.some((e: any) => e.appId === "@agentproto/session-chat-widget")).toBe(true)
+  })
+
+  it("hides the builtin store and chat widget fallbacks once the native apps are installed", async () => {
+    const appRegistry = createAppRegistry()
+    appRegistry.upsertApp({
+      appId: "@agentproto/app-store",
+      dir,
+      agents: [],
+      workflows: [],
+      unvalidatedAgentTools: [],
+      ui: { path: join(dir, "index.html"), tools: [] },
+    })
+    appRegistry.upsertApp({
+      appId: "@agentproto/session-chat",
+      dir,
+      agents: [],
+      workflows: [],
+      unvalidatedAgentTools: [],
+      ui: { path: join(dir, "index.html"), tools: [] },
+    })
+    const { client } = await setup({ appRegistry, catalogPath: join(catalogDir, "missing.json") })
+    const entries = parseToolJson(await client.callTool({ name: "app_catalog", arguments: {} }))
+    expect(entries.some((e: any) => e.appId === "@agentproto/store")).toBe(false)
+    expect(entries.some((e: any) => e.appId === "@agentproto/session-chat-widget")).toBe(false)
+    // Native apps themselves stay listed.
+    expect(entries.some((e: any) => e.appId === "@agentproto/app-store" && e.installed === true)).toBe(true)
+    expect(entries.some((e: any) => e.appId === "@agentproto/session-chat" && e.installed === true)).toBe(true)
+  })
+
   describe("remote sources", () => {
     let srv: Server
     let base: string

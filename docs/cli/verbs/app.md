@@ -222,10 +222,12 @@ agentproto app data init-root /Volumes/app-data
 
 ### `catalog [--refresh] [--json]`
 
-List the daemon's `app_catalog`: app id, version, tier, installed or not,
-update available, and which catalog source it came from, followed by any
-source warnings (unreachable source, stale cache). `--refresh` bypasses the
-daemon's 5-minute cache of remote sources. Needs the daemon.
+List the daemon's `app_catalog`, grouped into `Installed`, `Available`, and
+`Builtin`: app id, version, tier, installed or not, update available, and which
+catalog source it came from, followed by any source warnings (unreachable
+source, stale cache). Builtin panels print `builtin` instead of an install
+state. `--refresh` bypasses the daemon's 5-minute cache of remote sources.
+Needs the daemon.
 
 ### `uninstall <appId> [--json]`
 

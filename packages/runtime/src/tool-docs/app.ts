@@ -94,8 +94,11 @@ export const appToolDoc = defineToolFamilyDoc({
         { label: "Browse the catalogs", args: {}, outcome: "Returns entries merged with install status (`installed`, `installedVersion`, `hasUi`, `hasArtifact`, `hasSkill`) and catalog relations (`updateAvailable`, `replaces`); remote entries carry a `source` to pass to `app_install`." },
         { label: "Refetch remote sources", args: { refresh: true }, outcome: "Bypasses the 5-minute remote cache." },
       ],
-      returns: "Entries with `appId`, `source`, `catalogUrl` (pass it as `app_install.catalogUrl` so updates follow that catalog), `installed`, `installedVersion` for an installed catalog entry, `updateAvailable` when the catalog offers a newer version, and `replaces` when the entry supersedes an older app id.",
-      pitfalls: ["A failing catalog source shows up as a trailing `{ warnings }` block, not as an error, so an empty list can mean an unreachable source."],
+      returns: "Entries with `appId`, `source`, `catalogUrl` (pass it as `app_install.catalogUrl` so updates follow that catalog), `installed`, `installedVersion` for an installed catalog entry, `updateAvailable` when the catalog offers a newer version, and `replaces` when the entry supersedes an older app id. Builtin panels carry `builtin: true` and category `builtin`.",
+      pitfalls: [
+        "A failing catalog source shows up as a trailing `{ warnings }` block, not as an error, so an empty list can mean an unreachable source.",
+        "Builtin fallback panels are hidden once their native app is installed: `@agentproto/store` after `@agentproto/app-store`, and `@agentproto/session-chat-widget` after `@agentproto/session-chat`.",
+      ],
     },
     app_list: {
       effect: "read",

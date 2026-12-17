@@ -605,8 +605,44 @@ export async function runAppList(): Promise<number> {
     return 0
   }
 
+  // Best-effort update check: `app_updates` answers which installed apps
+  // have a newer catalog entry. A daemon that is down must not break the
+  // local list, so failures fall through to listing without update info.
+  const updatesByApp = new Map<string, AppUpdateRow>()
+  try {
+    const client = await createDaemonMcpClientGetter(await resolveDaemonMcpUrl(), "agentproto-app")()
+    try {
+      const res = (await client.callTool({ name: "app_updates", arguments: {} })) as {
+        isError?: boolean
+        content?: { type: string; text?: string }[]
+      }
+      if (res?.isError !== true) {
+        const text = res?.content?.find((c) => c.type === "text")?.text
+        if (text) {
+          const parsed = JSON.parse(text) as { updates?: AppUpdateRow[] }
+          for (const update of parsed.updates ?? []) updatesByApp.set(update.appId, update)
+        }
+      }
+    } finally {
+      await closeQuietly(client)
+    }
+  } catch {
+    // daemon unreachable — list the records we have
+  }
   for (const app of apps) {
-    process.stdout.write(`${app.appId} -> ${app.dir}\n  data dir: ${app.dataDir}\n`)
+    const update = updatesByApp.get(app.appId)
+    const kind = app.source?.kind
+    const source = kind === "agentapp" ? "bundle" : kind === "git" ? "git" : "local"
+    const catalogUrl = app.source?.catalogUrl ?? update?.catalogUrl
+    const version = app.version ?? update?.from?.version
+    const bits = [
+      app.appId,
+      version !== undefined ? `v${version}` : undefined,
+      source,
+      catalogUrl,
+      update !== undefined ? updateAvailability(update, version) : undefined,
+    ].filter((b): b is string => b !== undefined)
+    process.stdout.write(`${bits.join("  ")}\n  dir: ${app.dir}\n  data dir: ${app.dataDir}\n`)
   }
   return 0
 }
@@ -692,6 +728,43 @@ export function looksLikeAppId(arg: string): boolean {
   return /^@[\w.-]+\/[\w.-]+$/.test(arg)
 }
 
+/** One side of an `app_updates` row: the installed (or candidate) pin. */
+interface AppUpdatePin {
+  version?: string
+  sha?: string
+  sha256?: string
+  url?: string
+}
+
+/** Structural view of a daemon `app_updates` row (the tool emits plain JSON;
+ *  `from`/`to` are pin objects, not version strings). */
+interface AppUpdateRow {
+  appId: string
+  from?: AppUpdatePin
+  to?: AppUpdatePin
+  replacedBy?: string
+  catalogUrl?: string
+  stale?: boolean
+}
+
+/** Display label for an update pin: its version, else a short digest. */
+function pinLabel(pin: AppUpdatePin | undefined): string | undefined {
+  if (pin?.version !== undefined && pin.version !== "") return pin.version
+  const digest = pin?.sha256 ?? pin?.sha
+  return digest !== undefined && digest !== "" ? digest.slice(0, 7) : undefined
+}
+
+/** `update available` plus whichever version/sha transition or replacement
+ *  the daemon reported, never interpolating the raw pin objects. */
+function updateAvailability(update: AppUpdateRow, fallbackVersion?: string): string {
+  if (update.replacedBy !== undefined) return `update available (replaced by ${update.replacedBy})`
+  const from = pinLabel(update.from) ?? fallbackVersion
+  const to = pinLabel(update.to)
+  if (from !== undefined && to !== undefined) return `update available (${from} -> ${to})`
+  if (to !== undefined) return `update available (${to})`
+  return "update available"
+}
+
 /** Structural view of a daemon `app_catalog` entry row (the tool emits
  *  plain JSON; the CLI keeps its own minimal shape). */
 interface CatalogRow {
@@ -702,10 +775,9 @@ interface CatalogRow {
   origin?: string
   catalogUrl?: string
   installed?: boolean
+  builtin?: boolean
+  fallback?: boolean
   updateAvailable?: boolean
-  /** `app_updates` row fields. */
-  from?: string
-  to?: string
   installedVersion?: string
   source?: {
     kind?: string
@@ -869,17 +941,33 @@ export async function runAppCatalog(args: readonly string[]): Promise<number> {
     process.stdout.write("agentproto app catalog: no catalog entries.\n")
     return 0
   }
-  for (const entry of entries) {
-    const bits = [
-      entry.appId,
-      entry.version !== undefined ? `v${entry.version}` : undefined,
-      entry.tier,
-      entry.installed ? "installed" : "not installed",
-      entry.updateAvailable ? "update available" : undefined,
-      entry.origin ?? "local",
-    ].filter((b): b is string => b !== undefined)
-    process.stdout.write(bits.join("  ") + "\n")
+  const builtin = entries.filter((e) => e.builtin === true)
+  const installed = entries.filter((e) => e.builtin !== true && e.installed === true)
+  const available = entries.filter((e) => e.builtin !== true && e.installed !== true)
+  const printGroup = (title: string, rows: CatalogRow[]): void => {
+    if (rows.length === 0) return
+    process.stdout.write(`${title}:\n`)
+    for (const entry of rows) {
+      const bits = entry.builtin === true
+        ? [
+            entry.appId,
+            "builtin",
+            entry.fallback === true ? "fallback" : undefined,
+          ]
+        : [
+            entry.appId,
+            entry.version !== undefined ? `v${entry.version}` : undefined,
+            entry.tier,
+            entry.installed ? "installed" : "not installed",
+            entry.updateAvailable ? "update available" : undefined,
+            entry.origin ?? "local",
+          ]
+      process.stdout.write(bits.filter((b): b is string => b !== undefined).join("  ") + "\n")
+    }
   }
+  printGroup("Installed", installed)
+  printGroup("Available", available)
+  printGroup("Builtin", builtin)
   return 0
 }
 
@@ -936,29 +1024,31 @@ export async function runAppUpdate(args: readonly string[]): Promise<number> {
   const dryRun = values["dry-run"] === true
   const json = values.json === true
 
-  const callUpdates = async (): Promise<{ code: number; updates: CatalogRow[]; raw: string }> => {
+  const callUpdates = async (): Promise<{ code: number; updates: AppUpdateRow[]; raw: string }> => {
     const res = await callDaemonAppToolRaw(
       "update",
       "app_updates",
       appId !== undefined && !all ? { appId } : {},
     )
     if (res.code !== 0) return { code: res.code, updates: [], raw: "" }
-    let parsed: { updates?: CatalogRow[] } = {}
+    let parsed: { updates?: AppUpdateRow[] } = {}
     try {
-      parsed = JSON.parse(res.texts[0] ?? "{}") as { updates?: CatalogRow[] }
+      parsed = JSON.parse(res.texts[0] ?? "{}") as { updates?: AppUpdateRow[] }
     } catch {
       parsed = {}
     }
     return { code: 0, updates: parsed.updates ?? [], raw: res.texts[0] ?? "{}" }
   }
 
-  const printRows = (updates: CatalogRow[], suffix = ""): void => {
+  const printRows = (updates: AppUpdateRow[], suffix = ""): void => {
     if (updates.length === 0) {
       process.stdout.write(`agentproto app update: no update available${appId !== undefined ? ` for ${appId}` : ""}.\n`)
       return
     }
     for (const u of updates) {
-      process.stdout.write(`${u.appId}  ${u.from ?? "?"} -> ${u.to ?? "?"}${suffix}\n`)
+      const from = pinLabel(u.from) ?? "?"
+      const to = u.replacedBy !== undefined ? `replaced by ${u.replacedBy}` : pinLabel(u.to) ?? "?"
+      process.stdout.write(`${u.appId}  ${from} -> ${to}${suffix}\n`)
     }
     if (!all && suffix === "") {
       process.stdout.write("Apply with: agentproto app update <appId>  (or: agentproto app update --all)\n")
