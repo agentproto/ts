@@ -187,6 +187,12 @@ export interface StepCatalogEntry {
   /** What the app needs from this machine, i.e. what installing it grants. */
   requires?: { browser?: boolean; fs?: boolean; secrets?: string[] }
   featured?: boolean
+  version?: string
+  /** Version currently installed, as reported by `app_catalog` for an installed catalog entry. */
+  installedVersion?: string
+  updateAvailable?: boolean
+  /** App id(s) this entry supersedes (a renamed app), like `app_updates`. */
+  replaces?: string | string[]
   installed?: boolean
   source?: { kind?: string; url?: string }
   catalogUrl?: string

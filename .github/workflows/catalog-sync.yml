@@ -226,6 +226,11 @@ jobs:
           pnpm --filter "@agentproto/runtime..." build
           pnpm --filter @agentproto/runtime catalog:first-party
 
+      - name: Verify embedded first-party catalog against the published catalog
+        env:
+          AGENTPROTO_CATALOG_FRESHNESS: "1"
+        run: pnpm --filter @agentproto/runtime exec vitest run src/__tests__/first-party-catalog.test.ts
+
       # Every generated file carries a "synced <ISO timestamp>" header comment
       # that changes on each run, so a run with no upstream change still left
       # ~7 modified *.generated.ts files (anthropic/google/xai/minimax/moonshot

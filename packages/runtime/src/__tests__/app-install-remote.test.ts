@@ -504,6 +504,11 @@ describe("app_install remote sources + app_resync", { timeout: 60_000 }, () => {
       updates: [],
       upToDate: ["@test/remote-app"],
     })
+    const after = parse(await call("app_catalog", { refresh: true }))
+    expect(after.find((e: any) => e.appId === "@test/remote-app")).toMatchObject({
+      installed: true,
+      installedVersion: "0.3.0",
+    })
   })
 
   it("an app installed under an id a catalog entry `replaces` is offered that entry (tracked or not), unless it is already installed", async () => {
