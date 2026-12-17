@@ -47,6 +47,10 @@ Lists the repo's worktrees. The plain form parses `git worktree list
 | `--status` | `false` | Run the status engine per entry — adds tree/integration/liveness axes, provenance, and a reclaim/salvage/hold class. Needs `gh`/`GITHUB_TOKEN` (memoised in `~/.agentproto/worktree-verdicts.json`). |
 | `--json` | `false` | Emit the entries as JSON. |
 
+With `--status`, each entry also carries `shallowSource` (`true` when the source
+checkout is a shallow clone) and the table's `SOURCE` column prints `shallow`
+or `full`.
+
 ### `new <slug>`
 
 Creates a worktree at `<worktrees.root>/<repoName>/<slug>` and writes a
@@ -214,6 +218,12 @@ as the other worktree lifecycle defaults:
   capability (there is no dedicated `setup` field), and names `worktree.setup`
   in `state.message`; clone/copy failures are attributed to their own phase.
   A config declaring only `worktree.setup` still works this way.
+
+Provisioning from a **shallow source checkout** still completes, but warns that
+local clones from it get no shared objects and no history, naming the checkout
+and the fix (`git -C "<repoRoot>" fetch --unshallow`). The warning goes to
+stderr, the provisioning output (`[worktree] …`), and the setup log when one is
+configured.
 
 ## Spawning an agent straight into a worktree
 

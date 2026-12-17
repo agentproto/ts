@@ -191,11 +191,14 @@ directory have no source and error.
 
 ### `list`
 
-Print every registered app as `id -> dir`, each followed by its data dir
-(entries written before the field existed resolve through the data plan's
-default, like the daemon). With nothing
-installed it prints `No apps installed. Browse: agentproto app store  (or:
-agentproto app catalog)`.
+Print every registered app with its version, install source (`local`, `git`, or
+`bundle`, plus the catalog URL it came from), and any available update. The
+update check is best-effort: it asks the daemon's `app_updates` when the daemon
+is reachable and falls through to listing without update info when it is not.
+Each app is followed by its `dir` and `data dir` (entries written before the
+data-dir field existed resolve through the data plan's default, like the
+daemon). With nothing installed it prints `No apps installed. Browse:
+agentproto app store  (or: agentproto app catalog)`.
 
 ### `data init-root <path>`
 
