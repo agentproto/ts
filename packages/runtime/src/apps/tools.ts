@@ -47,6 +47,7 @@ import { APP_UI_DISCOVERY_TOOLS } from "@agentproto/app-client/runner-select"
 import type { ToolHandle } from "@agentproto/tool"
 import { normalizeToolId, runTool } from "@agentproto/driver"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
+import { appToolCallRefusal } from "./tool-call-refusal.js"
 import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"
 import { spawnAgentSession } from "../spawn/session-spawn.js"
 import {
@@ -937,14 +938,8 @@ async function dispatchAllowlistedAppTool(
   appDataDir?: string,
   installed?: InstalledApp,
 ): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult>> {
-  // `app_link_mint` is privileged (mints a scoped token — app-link-token.ts)
-  // and must NEVER be reachable through this gateway at all, scoped or not:
-  // `defineApp` already refuses to let an app put it in `ui.tools`, but a
-  // builtin panel's allowlist isn't app-validated, so this is the
-  // actual fail-closed enforcement.
-  if (input.tool === "app_link_mint") {
-    return errorResult(`app_tool_call: "app_link_mint" is a privileged daemon action, never reachable via app_tool_call.`)
-  }
+  const refused = appToolCallRefusal(input.tool)
+  if (refused) return errorResult(refused)
 
   let args: Record<string, unknown>
   if (linkScope) {

@@ -3441,6 +3441,31 @@ describe("app_tool_call", () => {
     expect(callImportedTool).toHaveBeenCalledWith("github", "list_repos", { q: "x" }, undefined)
   })
 
+  it("rejects a nested app_tool_call meta-call even when listed in ui.tools, before dispatchTool", async () => {
+    const appRegistry = createAppRegistry()
+    appRegistry.upsertApp({
+      appId: "@test/nested-meta-app",
+      dir: "/tmp/fake-nested-meta-app",
+      agents: [],
+      workflows: [],
+      unvalidatedAgentTools: [],
+      ui: { path: "/tmp/fake-nested-meta-app/index.html", tools: ["app_tool_call", "known_tool"] },
+    })
+    const dispatchTool = vi.fn(async () => ({}))
+    const { client } = await setup({ appRegistry, dispatchTool })
+
+    const res = await client.callTool({
+      name: "app_tool_call",
+      arguments: {
+        appId: "@test/nested-meta-app",
+        tool: "app_tool_call",
+        args: { appId: "@test/other-app", tool: "known_tool", args: {} },
+      },
+    })
+    expect(isError(res)).toBe(true)
+    expect(dispatchTool).not.toHaveBeenCalled()
+  })
+
   it("rejects a tool that is not in the app's ui.tools allowlist", async () => {
     const appRegistry = createAppRegistry()
     appRegistry.upsertApp({

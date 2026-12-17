@@ -22,6 +22,7 @@ import { mintAppEmbedToken } from "../embed-tokens.js"
 import { PUBLIC_BASE_HEADER, signPublicBase } from "../public-origins.js"
 import { createRuntimeEvents } from "../events.js"
 import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
+import { DeviceAccessStore, setDeviceAccessStoreForTests } from "../devices/access.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
@@ -446,6 +447,74 @@ describe("standalone app UI host — REST routes", () => {
       expect(res.status).toBe(400)
       expect(dispatched).toEqual([])
     })
+  })
+
+  it("POST refuses a nested app_tool_call from a device token scoped to this app, before dispatch, and keeps simple and non-meta calls working", async () => {
+    const OTHER_APP_ID = "@other/app"
+    appRegistry.upsertApp({
+      appId: OTHER_APP_ID,
+      dir,
+      agents: [],
+      workflows: [],
+      unvalidatedAgentTools: [],
+      ui: { path: uiPath, title: "Other", tools: ["file_info", "directory_list"] },
+    })
+    appRegistry.upsertApp({
+      appId: APP_ID,
+      dir,
+      agents: [],
+      workflows: [],
+      unvalidatedAgentTools: [],
+      ui: { path: uiPath, title: "Media Viewer", tools: ["directory_list", "file_info", "app_tool_call"] },
+    })
+    const store = new DeviceAccessStore({ persist: false })
+    setDeviceAccessStoreForTests(store)
+    try {
+      const offer = store.offer({ grant: { apps: [APP_ID] } })
+      const request = store.request({ offer: offer.code, deviceName: "Test phone", platform: "test" })
+      expect(request.ok).toBe(true)
+      if (!request.ok) return
+      expect(store.decide(request.requestId, "approve")).toBe(true)
+      const polled = store.poll(request.requestId, request.pollSecret)
+      expect(polled).toMatchObject({ ok: true, status: "approved" })
+      if (!polled.ok || polled.status !== "approved") return
+      const token = polled.token
+      await withServer(async base => {
+        const call = (body: unknown) =>
+          fetch(`${base}/apps/${APP_ID}/tool-call`, {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+            body: JSON.stringify(body),
+          })
+        const nested = await call({
+          tool: "app_tool_call",
+          args: {
+            tool: "app_tool_call",
+            args: { appId: OTHER_APP_ID, tool: "file_info", args: {} },
+          },
+        })
+        expect(nested.status).toBe(400)
+        expect(await nested.json()).toMatchObject({
+          error: "bad_request",
+          message: expect.stringContaining('cannot wrap another "app_tool_call"'),
+        })
+        expect(dispatched).toEqual([])
+
+        const simple = await call({
+          tool: "app_tool_call",
+          args: { appId: APP_ID, tool: "file_info", args: { path: "a.png" } },
+        })
+        expect(simple.status).toBe(200)
+        expect(dispatched).toEqual([{ name: "file_info", args: { path: "a.png" } }])
+        dispatched.length = 0
+
+        const plain = await call({ tool: "directory_list", args: { path: "." } })
+        expect(plain.status).toBe(200)
+        expect(dispatched).toEqual([{ name: "directory_list", args: { path: "." } }])
+      })
+    } finally {
+      setDeviceAccessStoreForTests(undefined)
+    }
   })
 
   it("POST refuses a meta-call naming a different app", async () => {
