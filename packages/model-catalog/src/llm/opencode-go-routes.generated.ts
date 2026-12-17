@@ -52,6 +52,14 @@ export const OPENCODE_GO_ROUTES: Record<string, LLMPricing> = {
     vendor: "deepseek",
     provider: "opencode-go",
   },
+  "opencode-go/deepseek-v4.1-flash-fast": {
+    inputPer1M: 0.3,
+    outputPer1M: 1.2,
+    cacheReadMultiplier: 0.02,
+    addedAt: "2026-12-15",
+    vendor: "deepseek",
+    provider: "opencode-go",
+  },
   "opencode-go/gemini-4-argon": {
     inputPer1M: 4,
     outputPer1M: 20,
@@ -200,27 +208,12 @@ export const OPENCODE_GO_ROUTES: Record<string, LLMPricing> = {
     vendor: "minimax",
     provider: "opencode-go",
   },
-  "opencode-go/muse-ember-1.1-free": {
-    inputPer1M: 0,
-    outputPer1M: 0,
-    addedAt: "2026-12-09",
+  "opencode-go/muse-ember-1.1": {
+    inputPer1M: 0.07,
+    outputPer1M: 0.35,
+    cacheReadMultiplier: 0.028571,
+    addedAt: "2026-12-16",
     vendor: "opencode",
-    provider: "opencode-go",
-  },
-  "opencode-go/muse-spark-1.2-contributor": {
-    inputPer1M: 0.1,
-    outputPer1M: 0.2,
-    cacheReadMultiplier: 0.02,
-    addedAt: "2026-08-05",
-    vendor: "meta",
-    provider: "opencode-go",
-  },
-  "opencode-go/muse-spark-1.3-contributor": {
-    inputPer1M: 0.1,
-    outputPer1M: 0.2,
-    cacheReadMultiplier: 0.02,
-    addedAt: "2026-09-02",
-    vendor: "meta",
     provider: "opencode-go",
   },
   "opencode-go/qwen3.7-plus": {

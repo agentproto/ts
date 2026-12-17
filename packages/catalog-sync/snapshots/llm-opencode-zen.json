@@ -393,9 +393,9 @@
       },
       "deepseek-v4.1-flash": {
         "id": "deepseek-v4.1-flash",
-        "name": "DeepSeek V4.1 Flash",
+        "name": "DeepSeek V4.1 Flash 1214",
         "family": "deepseek-flash",
-        "release_date": "2026-10-17",
+        "release_date": "2026-12-14",
         "cost": {
           "input": 0.12,
           "output": 0.48,
@@ -404,8 +404,8 @@
       },
       "deepseek-v4.1-flash-fast": {
         "id": "deepseek-v4.1-flash-fast",
-        "name": "DeepSeek V4.1 Flash Fast",
-        "family": "deepseek-flash",
+        "name": "DeepSeek V4.1 Flash 1214 Fast",
+        "family": "deepseek-flash-fast",
         "release_date": "2026-12-15",
         "cost": {
           "input": 0.6,
@@ -415,9 +415,9 @@
       },
       "deepseek-v4.1-flash-free": {
         "id": "deepseek-v4.1-flash-free",
-        "name": "DeepSeek V4.1 Flash Free",
+        "name": "DeepSeek V4.1 Flash 1214 Free",
         "family": "deepseek-flash-free",
-        "release_date": "2026-10-17",
+        "release_date": "2026-12-14",
         "cost": {
           "input": 0,
           "output": 0,
@@ -426,8 +426,8 @@
       },
       "deepseek-v4.1-flash-ultra-fast": {
         "id": "deepseek-v4.1-flash-ultra-fast",
-        "name": "DeepSeek V4.1 Flash Ultra Fast",
-        "family": "deepseek-flash",
+        "name": "DeepSeek V4.1 Flash 1214 Ultra Fast",
+        "family": "deepseek-flash-ultra-fast",
         "release_date": "2026-12-07",
         "cost": {
           "input": 1.2,
