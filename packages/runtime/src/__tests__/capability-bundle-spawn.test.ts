@@ -275,6 +275,76 @@ describe("spawnAgentSession — capability bundles (PLAN D phase 1)", () => {
     expect(result.ok && result.warnings?.some(w => w.includes('"nope" not found'))).toBe(true)
   })
 
+  it("warn mode suggests close valid bundle names and lists all valid bundles", async () => {
+    const { deps, captured } = baseDeps({
+      loadBundlesConfig: async () =>
+        bundlesFile([
+          { id: "bureau-only", label: "Bureau only", mcpImports: [], skills: [] },
+          { id: "research", label: "Research", mcpImports: [], skills: [] },
+        ]),
+      loadImportedMcpsConfig: async () => ({ version: 1, imports: [] }),
+    })
+
+    const result = await spawnAgentSession(deps, { adapter: "opencode", cwd: "/tmp", bundles: ["bureau"] })
+    expect(result.ok).toBe(true)
+    expect(captured).toHaveLength(1)
+    const warning = result.ok ? result.warnings?.find(w => w.includes('"bureau" not found')) : undefined
+    expect(warning).toContain('did you mean "bureau-only"?')
+    expect(warning).toContain('"bureau-only"')
+    expect(warning).toContain('"research"')
+    expect(warning).toContain("bundleValidation")
+  })
+
+  it("strict mode refuses the spawn with unknown_bundle and lists valid names (per-call option)", async () => {
+    const { deps, captured } = baseDeps({
+      loadBundlesConfig: async () =>
+        bundlesFile([
+          { id: "bureau-only", label: "Bureau only", mcpImports: [], skills: [] },
+          { id: "research", label: "Research", mcpImports: [], skills: [] },
+        ]),
+      loadImportedMcpsConfig: async () => ({ version: 1, imports: [] }),
+    })
+
+    const result = await spawnAgentSession(deps, {
+      adapter: "opencode",
+      cwd: "/tmp",
+      bundles: ["bureau"],
+      bundleValidation: "strict",
+    })
+    expect(result.ok).toBe(false)
+    if (result.ok) throw new Error("expected refusal")
+    expect(result.code).toBe("unknown_bundle")
+    expect(result.message).toContain('bundle "bureau" not found')
+    expect(result.message).toContain('did you mean "bureau-only"?')
+    expect(result.message).toContain('"research"')
+    expect(captured).toHaveLength(0)
+  })
+
+  it("strict mode comes from config defaults.spawn.bundleValidation, and a per-call warn overrides it", async () => {
+    const { deps, captured } = baseDeps({
+      loadBundlesConfig: async () =>
+        bundlesFile([{ id: "bureau-only", label: "Bureau only", mcpImports: [], skills: [] }]),
+      loadImportedMcpsConfig: async () => ({ version: 1, imports: [] }),
+      loadDefaultsConfig: async () => ({ spawn: { bundleValidation: "strict" as const } }),
+    })
+
+    const strict = await spawnAgentSession(deps, { adapter: "opencode", cwd: "/tmp", bundles: ["bureau"] })
+    expect(strict.ok).toBe(false)
+    if (strict.ok) throw new Error("expected refusal")
+    expect(strict.code).toBe("unknown_bundle")
+    expect(captured).toHaveLength(0)
+
+    const warn = await spawnAgentSession(deps, {
+      adapter: "opencode",
+      cwd: "/tmp",
+      bundles: ["bureau"],
+      bundleValidation: "warn",
+    })
+    expect(warn.ok).toBe(true)
+    expect(captured).toHaveLength(1)
+    expect(warn.ok && warn.warnings?.some(w => w.includes('"bureau" not found'))).toBe(true)
+  })
+
   it("resolves imported skills into sessionSkills and warns on an unknown id, leaving the adapter-facing skills list unchanged", async () => {
     const importedSkills: ImportedSkillsConfig = {
       version: 1,

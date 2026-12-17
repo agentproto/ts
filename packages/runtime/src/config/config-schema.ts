@@ -23,6 +23,7 @@ import type { Grant } from "@agentproto/policy"
 import { CatalogProviderSchema } from "@agentproto/model-catalog"
 import { sentinelRoutesSchema, sentinelRoutingModeSchema } from "@agentproto/sentinel"
 import { adapterDeprecation } from "../harness-alias.js"
+import type { BundleValidationMode } from "../bundles.js"
 import { FOLLOWUPS_CONFIG_KEYS, followupsConfigSchema, followupsLauncherSchema } from "../followups/config-schema.js"
 export { followupsLauncherSchema }
 import { APPROVAL_GRANTS_CONFIG_KEYS } from "../approvals/grants-config.js"
@@ -139,6 +140,11 @@ const stdioMountGateModeSchema: z.ZodType<StdioMountGateMode> = z.union([
   z.literal("off"),
   z.literal("observe"),
   z.literal("enforce"),
+])
+
+const bundleValidationModeSchema: z.ZodType<BundleValidationMode> = z.union([
+  z.literal("warn"),
+  z.literal("strict"),
 ])
 
 const sandboxCheckpointConfigSchema: z.ZodType<SandboxCheckpointConfig> = z
@@ -370,6 +376,7 @@ const spawnDefaultsConfigSchema: z.ZodType<SpawnDefaultsConfig> = z
         delegationGate: delegationGateModeSchema.optional(),
         profileGate: profileGateModeSchema.optional(),
         stdioMountGate: stdioMountGateModeSchema.optional(),
+        bundleValidation: bundleValidationModeSchema.optional(),
         sharedProfiles: z.array(z.string()).optional(),
       })
       .passthrough()
@@ -2182,6 +2189,16 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     label: "Auth-profile gate mode",
     help: "AIP-46 auth-profile gate for spawns that name an access profile: off (no evaluation), observe (count what would be refused, refuse nothing; default) or enforce (refuse a profile outside the caller's set with auth_profile_denied).",
     default: DEFAULT_PROFILE_GATE_MODE,
+  },
+  {
+    path: "defaults.spawn.bundleValidation",
+    schema: bundleValidationModeSchema,
+    apply: "hot",
+    writable: true,
+    section: "defaults",
+    label: "Bundle name validation mode",
+    help: 'How agent_start handles an unknown id in `bundles`: warn (default) skips it with a warning naming close valid bundles; strict refuses the spawn with error unknown_bundle and lists the valid bundle names.',
+    default: "warn",
   },
   {
     path: "defaults.spawn.stdioMountGate",

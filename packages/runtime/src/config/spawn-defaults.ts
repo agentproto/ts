@@ -27,6 +27,7 @@ import type { Grant } from "@agentproto/policy"
 import type { DelegationGateMode } from "../permissions/delegation-gate.js"
 import type { ProfileGateMode } from "../accounts/profile-gate.js"
 import type { StdioMountGateMode } from "../permissions/stdio-mount-gate.js"
+import type { BundleValidationMode } from "../bundles.js"
 import type { CommandProbeSpec } from "../sandbox/preflight.js"
 import { getModelProvider } from "@agentproto/model-catalog/llm"
 import type { CatalogProvider } from "@agentproto/model-catalog"
@@ -385,6 +386,11 @@ export interface SpawnDefaultsConfig {
     /** Profile ids any session may name at spawn, in addition to its own
      *  recorded profile. Default []. */
     sharedProfiles?: string[]
+    /** How an unknown bundle id in `agent_start.bundles` is handled: `warn`
+     *  (default) skips it with a warning naming close valid bundles;
+     *  `strict` refuses the spawn with error `unknown_bundle`. Overridden
+     *  per-spawn by `agent_start.bundleValidation`. */
+    bundleValidation?: BundleValidationMode
   }
   /** Daemon-wide sandbox safety-net policy. */
   sandbox?: {

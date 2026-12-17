@@ -31,7 +31,7 @@ import { recordSandboxSpawnAuth } from "../sandbox/spawn-auth.js"
 import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
 import type { WebhookNotifier } from "../webhook-notifier.js"
 import { boxLoginDeclFor, type SpawnDefaultsConfig, type DefaultsAdapterAuthConfig } from "../config/spawn-defaults.js"
-import { type BundlesFile } from "../bundles.js"
+import { type BundleValidationMode, type BundlesFile } from "../bundles.js"
 import { type ImportedMcpsConfig } from "../mcp/imports.js"
 import { type ImportedSkillsConfig } from "../skill-imports.js"
 import { profileAllowsModelId } from "../accounts/profile-model-allowlist.js"
@@ -491,6 +491,11 @@ export interface SpawnAgentSessionInput {
    *  the resolved skill list). Ignored (with a warning) for a sandbox spawn —
    *  the box cannot reach this daemon's loopback `/mcp`. */
   bundles?: string[]
+  /** How unknown ids in `bundles` are handled: `warn` (default) skips them
+   *  with a warning naming close valid bundles; `strict` refuses the spawn
+   *  with error `unknown_bundle`. Defaults to
+   *  `config.json`'s `defaults.spawn.bundleValidation` when omitted. */
+  bundleValidation?: BundleValidationMode
   /** Explicitly mount the daemon's own scoped `/mcp` for this spawn --
    *  mainly useful for sandbox spawns or after an `mcpServers: []` opt-out,
    *  since the universal on-host default now covers all adapters. Merged
@@ -859,6 +864,7 @@ export type SpawnAgentSessionResult =
         | "secrets_not_enabled"
         | "secrets_unsupported_target"
         | "secrets_open_failed"
+        | "unknown_bundle"
         | "orchestrator_not_enabled"
         | "orchestrator_max_depth_exceeded"
         | "orchestrator_child_quota_exceeded"

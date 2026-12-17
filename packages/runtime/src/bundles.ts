@@ -116,6 +116,64 @@ export function effectiveBundles(
     : [...userBundles, builtinBrowserBundle(proxyImport, imported)]
 }
 
+/** How an unknown bundle id in `agent_start.bundles` is handled: `warn`
+ *  (default) skips it with a clear warning listing close valid names;
+ *  `strict` refuses the spawn with error `unknown_bundle`. */
+export type BundleValidationMode = "warn" | "strict"
+export const DEFAULT_BUNDLE_VALIDATION_MODE: BundleValidationMode = "warn"
+
+function editDistance(a: string, b: string): number {
+  if (a === b) return 0
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i]
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      row.push(Math.min((prev[j] ?? 0) + 1, (row[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + cost))
+    }
+    prev = row
+  }
+  return prev[b.length] ?? 0
+}
+
+/** Valid bundle ids close to an unknown id — shared prefix/suffix or a small
+ *  edit distance — best first, capped at three suggestions. */
+export function suggestBundleIds(unknownId: string, validIds: readonly string[]): string[] {
+  return validIds
+    .map(id => {
+      const related =
+        id.startsWith(unknownId) ||
+        id.endsWith(unknownId) ||
+        unknownId.startsWith(id) ||
+        unknownId.endsWith(id)
+      return { id, related, distance: editDistance(unknownId, id) }
+    })
+    .filter(candidate => {
+      const threshold = Math.max(2, Math.floor(Math.max(unknownId.length, candidate.id.length) / 3))
+      return candidate.related || candidate.distance <= threshold
+    })
+    .sort((a, b) => Number(b.related) - Number(a.related) || a.distance - b.distance)
+    .slice(0, 3)
+    .map(candidate => candidate.id)
+}
+
+/** One readable line per unknown id, naming the closest valid bundles and the
+ *  full list of valid bundle ids. Shared by the warn and strict paths. */
+export function describeUnknownBundles(unknownIds: readonly string[], validIds: readonly string[]): string {
+  const validList =
+    validIds.length > 0 ? validIds.map(id => `"${id}"`).join(", ") : "(none configured)"
+  return unknownIds
+    .map(id => {
+      const suggestions = suggestBundleIds(id, validIds)
+      const hint =
+        suggestions.length > 0
+          ? ` — did you mean ${suggestions.map(s => `"${s}"`).join(" or ")}?`
+          : ""
+      return `bundle "${id}" not found${hint} (valid bundles: ${validList})`
+    })
+    .join("; ")
+}
+
 export const BUNDLES_PATH = (): string => resolvePath(agentprotoHome(), "bundles.json")
 
 function emptyFile(): BundlesFile {

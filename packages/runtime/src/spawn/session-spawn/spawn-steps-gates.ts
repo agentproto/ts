@@ -9,7 +9,12 @@ import { defaultTurnRetryForSpawn, type TurnRetryPolicyInput } from "../../lifec
 import { workspaceRemotePort } from "../../config/workspaces-config.js"
 import { loadConfig } from "../../config/config.js"
 import { resolveBundleDefaults } from "../../config/spawn-defaults.js"
-import { effectiveBundles, loadBundles } from "../../bundles.js"
+import {
+  DEFAULT_BUNDLE_VALIDATION_MODE,
+  describeUnknownBundles,
+  effectiveBundles,
+  loadBundles,
+} from "../../bundles.js"
 import { loadImportedMcps, type ImportedMcpsConfig } from "../../mcp/imports.js"
 import { serviceableModelRoutes, suggestModelSlugs } from "../../catalog-models.js"
 import { KeychainStore } from "@agentproto/auth"
@@ -873,12 +878,31 @@ export async function resolveSpawnMcpMounts(ctx: SpawnContext): Promise<SpawnAge
       configDefaults?.browser?.proxyImport,
       importedConfig,
     )
+    const unknownBundleIds = bundleIds.filter(id => !resolvedBundles.some(b => b.id === id))
+    if (unknownBundleIds.length > 0) {
+      const validIds = resolvedBundles.map(b => b.id)
+      const detail = describeUnknownBundles(unknownBundleIds, validIds)
+      const validationMode =
+        ctx.input.bundleValidation ??
+        configDefaults?.spawn?.bundleValidation ??
+        DEFAULT_BUNDLE_VALIDATION_MODE
+      if (validationMode === "strict") {
+        return {
+          ok: false,
+          code: "unknown_bundle",
+          message:
+            `agent_start: ${detail} — refusing to spawn ` +
+            '(bundleValidation: "strict"; fix the bundle ids or use "warn").',
+        }
+      }
+      spawnWarnings.push(
+        `agent_start: ${detail} — skipped. ` +
+          'Set bundleValidation: "strict" (or defaults.spawn.bundleValidation) to refuse unknown bundle names.',
+      )
+    }
     for (const bundleId of bundleIds) {
       const bundle = resolvedBundles.find(b => b.id === bundleId)
-      if (!bundle) {
-        spawnWarnings.push(`agent_start: bundle "${bundleId}" not found — skipped.`)
-        continue
-      }
+      if (!bundle) continue
       for (const skill of bundle.skills) bundleSkillsUnion.add(skill)
       if (!mcpMountUrl) continue
       const mounted = mountImports(bundle.mcpImports, {
