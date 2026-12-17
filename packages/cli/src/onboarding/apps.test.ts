@@ -21,7 +21,7 @@ function ctxWith(catalog: StepCatalogEntry[] | null) {
 }
 
 describe("setup app selection", () => {
-  it("offers one picker for the public catalog, with featured apps first after the App Store", async () => {
+  it("offers one picker for the public catalog, preselecting App Store and Control Center with featured apps next", async () => {
     const ctx = ctxWith([
       CHAT,
       { ...STORE, appId: "@example/featured", name: "Featured", featured: true },
@@ -36,19 +36,51 @@ describe("setup app selection", () => {
     expect(actions).toHaveLength(1)
     expect(actions[0]?.choices).toEqual([
       { value: STORE_ID, label: "App Store", default: true },
+      { value: CHAT_ID, label: "Control Center", default: true },
       { value: "@example/featured", label: "Featured", default: false },
-      { value: CHAT_ID, label: "Control Center", default: false },
     ])
   })
 
-  it("installs only the App Store under --yes and skips it when already installed", async () => {
-    for (const installed of [false, true]) {
-      const setup = createFakeSetup(ctxWith([CHAT, { ...STORE, installed }]), { steps: [appsStep] })
+  it("preselects an entry listed under the old Control Center id", async () => {
+    const LEGACY_ID = "@agentik/session-chat"
+    const setup = createFakeSetup(ctxWith([{ ...CHAT, appId: LEGACY_ID }]), { steps: [appsStep] })
+    await runSetupWizard({ yes: true, dryRun: false, json: false }, setup.deps)
+
+    expect(setup.prompts).toEqual([])
+    expect(setup.calls).toEqual([`appInstallFromCatalog ${LEGACY_ID}`])
+  })
+
+  it("installs both preselected apps under --yes and skips installed ones", async () => {
+    const combos = [
+      [false, false],
+      [true, false],
+      [false, true],
+      [true, true],
+    ] as const
+    for (const [storeInstalled, chatInstalled] of combos) {
+      const catalog = [
+        { ...CHAT, installed: chatInstalled },
+        { ...STORE, installed: storeInstalled },
+      ]
+      const setup = createFakeSetup(ctxWith(catalog), { steps: [appsStep] })
       await runSetupWizard({ yes: true, dryRun: false, json: false }, setup.deps)
 
+      const expected = [
+        ...(storeInstalled ? [] : [`appInstallFromCatalog ${STORE_ID}`]),
+        ...(chatInstalled ? [] : [`appInstallFromCatalog ${CHAT_ID}`]),
+      ]
       expect(setup.prompts).toEqual([])
-      expect(setup.calls).toEqual(installed ? [] : [`appInstallFromCatalog ${STORE_ID}`])
+      expect(setup.calls).toEqual(expected)
     }
+  })
+
+  it("does not preselect an app just because it is featured", async () => {
+    const setup = createFakeSetup(ctxWith([CHAT, { ...STORE, appId: "@example/featured", featured: true }]), {
+      steps: [appsStep],
+    })
+    await runSetupWizard({ yes: true, dryRun: false, json: false }, setup.deps)
+
+    expect(setup.calls).toEqual([`appInstallFromCatalog ${CHAT_ID}`])
   })
 
   it("allows the App Store to be deselected interactively", async () => {
@@ -122,7 +154,7 @@ describe("app cards in the setup picker", () => {
         value: CHAT_ID,
         label: "Control Center",
         hint: "A control center for your daemon's sessions. · free · needs browser, filesystem",
-        default: false,
+        default: true,
       },
     ])
   })
@@ -191,6 +223,73 @@ describe("app cards in the setup picker", () => {
   it("offers a bare label for an entry that carries no listing at all", async () => {
     const [choice] = await choicesFor([CHAT])
 
-    expect(choice).toEqual({ value: CHAT_ID, label: "Control Center", default: false })
+    expect(choice).toEqual({ value: CHAT_ID, label: "Control Center", default: true })
+  })
+})
+
+describe("app checks: versions, updates and replacements", () => {
+  it("shows installed and available versions in the checks", async () => {
+    const ctx = ctxWith([
+      { ...STORE, version: "0.3.5" },
+      { ...CHAT, version: "0.1.29", installed: true },
+    ])
+    const checks = await appsStep.detect(ctx)
+
+    expect(checks.find(c => c.data?.appId === STORE_ID)).toMatchObject({
+      status: "warn",
+      detail: "available v0.3.5",
+      data: { appId: STORE_ID, version: "0.3.5" },
+    })
+    expect(checks.find(c => c.data?.appId === CHAT_ID)).toMatchObject({
+      status: "ok",
+      detail: "installed v0.1.29",
+      data: { appId: CHAT_ID, version: "0.1.29" },
+    })
+  })
+
+  it("flags updateAvailable and names both versions", async () => {
+    const ctx = ctxWith([
+      {
+        ...CHAT,
+        version: "0.1.29",
+        installed: true,
+        updateAvailable: true,
+        installedVersion: "0.1.17",
+      },
+    ])
+    const [check] = await appsStep.detect(ctx)
+
+    expect(check).toMatchObject({
+      status: "ok",
+      detail: "installed v0.1.17 · update available v0.1.29",
+      data: {
+        appId: CHAT_ID,
+        installedVersion: "0.1.17",
+        updateAvailable: true,
+      },
+    })
+  })
+
+  it("offers the successor when the legacy id is installed", async () => {
+    const LEGACY_ID = "@agentik/session-chat"
+    const catalog = [
+      { ...CHAT, version: "0.1.29", featured: true, replaces: LEGACY_ID },
+      { appId: LEGACY_ID, name: "Control Center", installed: true },
+      STORE,
+    ]
+    const ctx = ctxWith(catalog)
+    const checks = await appsStep.detect(ctx)
+
+    expect(checks.find(c => c.data?.appId === CHAT_ID)).toMatchObject({
+      status: "warn",
+      detail: "available v0.1.29 · replaces installed @agentik/session-chat",
+      data: { appId: CHAT_ID, replacementFor: LEGACY_ID },
+    })
+    const setup = createFakeSetup(ctx, { steps: [appsStep] })
+    await runSetupWizard({ yes: true, dryRun: false, json: false }, setup.deps)
+    expect(setup.calls).toEqual([
+      `appInstallFromCatalog ${STORE_ID}`,
+      `appInstallFromCatalog ${CHAT_ID}`,
+    ])
   })
 })

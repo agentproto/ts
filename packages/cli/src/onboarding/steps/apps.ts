@@ -2,10 +2,31 @@ import { DEFAULT_CATALOG_SOURCE_URL, DEFAULT_REMOTE_CATALOG_TIMEOUT_MS } from "@
 import type { OnboardingStep, StepCatalogEntry, StepCheck } from "../types.js"
 
 const APP_STORE_ID = "@agentproto/app-store"
+const CONTROL_CENTER_ID = "@agentproto/session-chat"
+const LEGACY_CONTROL_CENTER_ID = "@agentik/session-chat"
 /** Longest card text under an app's name: clack renders it beside the label. */
 const FICHE_MAX = 110
 /** Longest first sentence kept before the cost and needs parts are added. */
 const FICHE_SUMMARY_MAX = 64
+
+/** Position in the picker's preselected group, by explicit app id — never the
+ *  catalog's `featured` flag. The old Control Center id is accepted so an
+ *  older catalog (or an installed legacy entry) still preselects it. */
+function preselectRank(appId: string): number | undefined {
+  if (appId === APP_STORE_ID) return 0
+  if (appId === CONTROL_CENTER_ID || appId === LEGACY_CONTROL_CENTER_ID) return 1
+  return undefined
+}
+
+function replacesIds(entry: StepCatalogEntry): string[] {
+  const replaces = entry.replaces
+  return replaces === undefined ? [] : typeof replaces === "string" ? [replaces] : [...replaces]
+}
+
+function versionTag(version: string | undefined): string | undefined {
+  if (version === undefined || version === "") return undefined
+  return version.startsWith("v") ? version : `v${version}`
+}
 
 /** The listing's first sentence: the `description` is a paragraph, and the
  *  card is one line. */
@@ -65,6 +86,7 @@ export const appsStep: OnboardingStep = {
       return [{ id: "apps.catalog", title: "App catalog", status: "skipped", detail: "catalog unavailable" }]
     }
 
+    const installedIds = new Set(catalog.filter(e => e.installed === true).map(e => e.appId))
     return catalog
       .filter(entry =>
         entry.catalogUrl === DEFAULT_CATALOG_SOURCE_URL &&
@@ -72,14 +94,34 @@ export const appsStep: OnboardingStep = {
       )
       .map((entry): StepCheck => {
         const fiche = appFiche(entry)
+        const installed = entry.installed === true
+        const replacedId = replacesIds(entry).find(id => id !== entry.appId && installedIds.has(id))
+        const availableVersion = versionTag(entry.version)
+        const installedVersion = versionTag(
+          entry.installedVersion ?? (installed && entry.updateAvailable !== true ? entry.version : undefined),
+        )
+        const parts: string[] = []
+        if (installed) {
+          parts.push(installedVersion === undefined ? "installed" : `installed ${installedVersion}`)
+          if (entry.updateAvailable === true && availableVersion !== undefined) {
+            parts.push(`update available ${availableVersion}`)
+          }
+        } else {
+          parts.push(availableVersion === undefined ? "available to install" : `available ${availableVersion}`)
+          if (replacedId !== undefined) parts.push(`replaces installed ${replacedId}`)
+        }
         return {
           id: `apps.${entry.appId}`,
           title: entry.name ?? entry.appId,
-          status: entry.installed ? "ok" : "warn",
-          detail: entry.installed ? "installed" : "available to install",
+          status: installed ? "ok" : "warn",
+          detail: parts.join(" · "),
           data: {
             appId: entry.appId,
             featured: entry.featured === true,
+            ...(entry.version === undefined ? {} : { version: entry.version }),
+            ...(entry.installedVersion === undefined ? {} : { installedVersion: entry.installedVersion }),
+            ...(entry.updateAvailable === true ? { updateAvailable: true } : {}),
+            ...(replacedId === undefined ? {} : { replacementFor: replacedId }),
             ...(fiche === undefined ? {} : { fiche }),
           },
         }
@@ -93,13 +135,13 @@ export const appsStep: OnboardingStep = {
         value: appId,
         label: check.title,
         ...(typeof check.data?.fiche === "string" ? { hint: check.data.fiche } : {}),
-        default: appId === APP_STORE_ID,
+        default: preselectRank(appId) !== undefined,
         featured: check.data?.featured === true,
       }]
     })
     if (choices.length === 0) return []
 
-    const priority = (choice: typeof choices[number]) => choice.default ? 0 : choice.featured ? 1 : 2
+    const priority = (choice: typeof choices[number]) => preselectRank(choice.value) ?? (choice.featured ? 2 : 3)
     choices.sort((a, b) => priority(a) - priority(b))
     return [{
       id: "apps.choose",
