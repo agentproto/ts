@@ -268,7 +268,7 @@ function resolveBilling(input: UsageComputeInput): UsageBilling | undefined {
   // "unknown" means "not determined" — don't let it mask a known subscription.
   if (input.billing && input.billing !== "unknown") return input.billing
   if (input.subscriptionAuth) return "subscription"
-  return input.billing === "unknown" ? undefined : undefined
+  return undefined
 }
 
 /**

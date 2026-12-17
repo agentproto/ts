@@ -623,8 +623,10 @@ interface SessionState {
   /**
    * Running token totals for the session/prompt response `usage` field.
    * Some ACP agents report per-turn deltas, others report cumulative session
-   * totals. `promptUsageMode` is latched from the first comparable pair of raw
-   * reports (compared before cache subtraction) so we don't re-guess per turn.
+   * totals. `promptUsageMode` is inferred from raw report pairs (before cache
+   * subtraction): a decrease is treated as delta (and also covers a cumulative
+   * counter reset), otherwise cumulative is preferred but can be reclassified if
+   * a later decrease appears.
    */
   promptUsageTotals?: {
     tokensIn?: number
@@ -1195,14 +1197,27 @@ function buildSession(
                 ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
               }
               let mode = state.promptUsageMode
-              if (!mode) {
-                const prevRaw = state.promptUsageRaw
-                if (prevRaw) {
-                  const rawEntries = Object.entries(rawValues) as Array<[keyof typeof rawValues, number]>
-                  const anyDecreased = rawEntries.some(([k, v]) => v < (prevRaw[k] ?? 0))
-                  mode = anyDecreased ? "delta" : "cumulative"
-                  state.promptUsageMode = mode
+              const prevRaw = state.promptUsageRaw
+              if (prevRaw) {
+                const rawEntries = Object.entries(rawValues) as Array<[keyof typeof rawValues, number]>
+                const anyDecreased = rawEntries.some(([k, v]) => v < (prevRaw[k] ?? 0))
+                if (anyDecreased) {
+                  // A decrease is definitive: per-turn deltas can go down, and a
+                  // cumulative counter can reset/compact. Treat as delta so a
+                  // reset does not get stuck on a stale cumulative total.
+                  mode = "delta"
+                } else if (mode === "delta") {
+                  // Once a delta signal was seen, keep delta (a growing delta is
+                  // still delta even if every field increases).
+                  mode = "delta"
+                } else {
+                  // Monotonic non-decreasing: could be cumulative totals or a
+                  // delta that grew. Prefer cumulative (matches ACP agents that
+                  // report session totals) but don't lock it in permanently —
+                  // a later decrease will reclassify.
+                  mode = mode ?? "cumulative"
                 }
+                state.promptUsageMode = mode
               }
               // Keep raw values for next comparison (before cache subtraction).
               state.promptUsageRaw = { ...(state.promptUsageRaw ?? {}), ...rawValues }

@@ -176,29 +176,52 @@ describe("createAcpClient — prompt-response token usage", () => {
     expect(second).toMatchObject({ tokensIn: 600, tokensOut: 150, cacheReadTokens: 600 })
   })
 
-  it("treats a delta turn larger than the running total as delta (not cumulative)", async () => {
+  it("treats a monotonic second turn as cumulative when no delta signal exists", async () => {
     mockPrompt
       .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 100 } })
-      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 150, outputTokens: 20 } })
+      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 150, outputTokens: 150 } })
 
     const client = await createAcpClient({ ...fakeStreams() })
     const session = await client.newSession({ cwd: "/tmp" })
 
-    const turns: Array<Array<Record<string, unknown>>> = []
+    const turnUsages: Array<Record<string, unknown> | undefined> = []
     for (let i = 0; i < 2; i++) {
       const events: Array<Record<string, unknown>> = []
       for await (const evt of session.prompt({ messages: [{ type: "text", text: "go" }] })) {
         events.push(evt as Record<string, unknown>)
       }
-      turns.push(events)
+      turnUsages.push(events.find(e => e.kind === "usage_update"))
     }
 
-    const first = turns[0]!.find(e => e.kind === "usage_update")
-    expect(first).toMatchObject({ tokensIn: 100, tokensOut: 100 })
-    // outputTokens decreased (20 < 100) so this is a delta, even though
-    // inputTokens (150) is larger than the running total.
-    const second = turns[1]!.find(e => e.kind === "usage_update")
-    expect(second).toMatchObject({ tokensIn: 250, tokensOut: 120 })
+    // Ambiguous (all-growing, no decrease): prefer cumulative (ACP session-total
+    // agents report monotonic totals). A later decrease reclassifies to delta.
+    expect(turnUsages[0]).toMatchObject({ tokensIn: 100, tokensOut: 100 })
+    expect(turnUsages[1]).toMatchObject({ tokensIn: 150, tokensOut: 150 })
+  })
+
+  it("reclassifies a cumulative counter reset as delta", async () => {
+    mockPrompt
+      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 1000, outputTokens: 100 } })
+      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 1500, outputTokens: 150 } })
+      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 200, outputTokens: 30 } })
+
+    const client = await createAcpClient({ ...fakeStreams() })
+    const session = await client.newSession({ cwd: "/tmp" })
+
+    const turnUsages: Array<Record<string, unknown> | undefined> = []
+    for (let i = 0; i < 3; i++) {
+      const events: Array<Record<string, unknown>> = []
+      for await (const evt of session.prompt({ messages: [{ type: "text", text: "go" }] })) {
+        events.push(evt as Record<string, unknown>)
+      }
+      turnUsages.push(events.find(e => e.kind === "usage_update"))
+    }
+
+    expect(turnUsages[0]).toMatchObject({ tokensIn: 1000, tokensOut: 100 })
+    expect(turnUsages[1]).toMatchObject({ tokensIn: 1500, tokensOut: 150 })
+    // A decrease means the counter reset / is delta: add it instead of
+    // overwriting the running total with the smaller value.
+    expect(turnUsages[2]).toMatchObject({ tokensIn: 1700, tokensOut: 180 })
   })
 
   it("emits no usage_update when the prompt response carries no usage", async () => {
