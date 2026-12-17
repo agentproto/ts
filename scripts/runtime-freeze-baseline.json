@@ -2,8 +2,13 @@
   "maxFlatFiles": 100,
   "lineLimit": 1500,
   "frozenFiles": {
+<<<<<<< HEAD
     "packages/runtime/src/agent-tools.ts": 3096,
     "packages/runtime/src/apps/tools.ts": 4599,
+=======
+    "packages/runtime/src/agent-tools.ts": 3055,
+    "packages/runtime/src/apps/tools.ts": 4604,
+>>>>>>> 4cfb90924 (runtime: extract harness_capabilities tool module to keep the freeze cap)
     "packages/runtime/src/config/config-schema.ts": 3426,
     "packages/runtime/src/config/config.ts": 1525,
     "packages/runtime/src/automation/cron-scheduler.ts": 1641,
