@@ -1,5 +1,11 @@
 # @agentproto/adapter-openclaw
 
+## 0.1.56
+
+### Patch Changes
+
+- @agentproto/harness@4.5.5
+
 ## 0.1.55
 
 ### Patch Changes

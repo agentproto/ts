@@ -1,5 +1,12 @@
 # @agentproto/collect-cli
 
+## 0.1.4
+
+### Patch Changes
+
+- Updated dependencies [16f9746]
+  - @agentproto/collect@0.2.3
+
 ## 0.1.3
 
 ### Patch Changes

@@ -1,5 +1,14 @@
 # @agentproto/sandbox-e2b
 
+## 0.12.8
+
+### Patch Changes
+
+- 480d6ce: Disable E2B command timeout for boot setup commands so long-running provisioning (e.g. npm installs) is not killed mid-boot.
+- 58b0af5: Resolve the default e2b template and size presets by portable alias (`agentproto-workstation`, `agentproto-workstation-<size>`) instead of account-scoped template ids, add an `AGENTPROTO_E2B_TEMPLATE` override, and explain template-not-found 404s with the missing template name and the account/team cause; the auto provider's overflow parity check now matches recorded template bakes by alias as well as id.
+- 480d6ce: Disable E2B's default per-command timeout (`timeoutMs: 0`) for `config.setupCommands` so slow provision/install hooks aren't SIGKILLed mid-way at the 60s default.
+  - @agentproto/sandbox@1.0.16
+
 ## 0.12.7
 
 ### Patch Changes

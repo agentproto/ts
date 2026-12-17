@@ -1,5 +1,11 @@
 # @agentproto/acp
 
+## 0.17.4
+
+### Patch Changes
+
+- 53436a9: Fix ACP usage accounting: subtract cached prompt tokens from `input_tokens` so cached reads are not counted twice, normalize prompt-response usage as per-turn deltas or cumulative session totals (prevents multi-turn cumulative overcounting), and classify subscription-billed agent sessions as `billing: "subscription"` with `paidCostUsd: 0` while keeping API-price `costUsd`.
+
 ## 0.17.3
 
 ### Patch Changes

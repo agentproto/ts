@@ -1,5 +1,12 @@
 # @agentproto/worktree
 
+## 0.29.0
+
+### Minor Changes
+
+- 5fb7885: Warn when worktree provisioning uses a shallow source checkout, and expose the source checkout shallow flag in worktree status output.
+- 8429fab: Regular daemon worktree provisioning now starts sessions as soon as sources are ready and runs dependency installation and `worktree.setup` in the background through `worktreePreparation`. A failed dependency installation leaves `sources: ready`, exposes `deps: failed` with an actionable message, and no longer fails provisioning. Command-guard admission waits release the provisioning scheduler slot and re-acquire it before the guarded command runs.
+
 ## 0.28.0
 
 ### Minor Changes

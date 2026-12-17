@@ -1,5 +1,11 @@
 # @agentproto/billing
 
+## 1.0.1
+
+### Patch Changes
+
+- 58c5bfb: Refresh the BILLING schema test fixture from the canonical AIP-74 draft at `bba3ca03`, including the shared `$defs/rate` definition.
+
 ## 1.0.0
 
 ### Major Changes

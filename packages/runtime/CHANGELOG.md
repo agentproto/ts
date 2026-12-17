@@ -1,5 +1,38 @@
 # @agentproto/runtime
 
+## 6.19.0
+
+### Minor Changes
+
+- 9c149ce: Validate bundle names at `agent_start`: add `bundleValidation: "warn" | "strict"` and the daemon config key `defaults.spawn.bundleValidation`. `warn` (default) skips unknown bundle ids with a warning that suggests close valid names and lists all valid bundles; `strict` refuses the spawn with error `unknown_bundle` and the list of valid names.
+- 32f621b: `harness_capabilities` now takes the canonical `harness` argument (`adapter` stays as a deprecated alias and adds a warning; passing both with different values is an error). Unresolved-slug errors and hints say "harness" instead of "adapter"; the shared slug-hint helpers are renamed to `harness-slug-hint.ts` (`authProfileAsHarnessHint`, `gatewayAsHarnessHint`). The `adapter_not_found` error code is unchanged. The `ap-adapters` skill example uses `harness` for `harness_capabilities` so the skill doc-check passes.
+- 5fb7885: Warn when worktree provisioning uses a shallow source checkout, and expose the source checkout shallow flag in worktree status output.
+- 8429fab: Regular daemon worktree provisioning now starts sessions as soon as sources are ready and runs dependency installation and `worktree.setup` in the background through `worktreePreparation`. A failed dependency installation leaves `sources: ready`, exposes `deps: failed` with an actionable message, and no longer fails provisioning. Command-guard admission waits release the provisioning scheduler slot and re-acquire it before the guarded command runs.
+
+### Patch Changes
+
+- 1ff198e: App visibility: `app_catalog` marks builtin panels with `builtin: true` and hides the builtin `@agentproto/store` and `@agentproto/session-chat-widget` fallbacks once their native apps are installed; `app catalog` separates installed, available, and builtin entries and labels builtins; `app list` shows each app's version, source (local/git/bundle plus catalog URL), and available updates.
+- 3cf9290: Sync generated catalog data from the pinned provider sources.
+- b2ec202: The context-pressure question now offers a single hand-off answer (the runtime picks the resuming model) and "keep going", instead of one "hand off to <harness>" option per installed harness.
+- 7e98419: Regenerate the embedded first-party app catalog from the published catalog, so a fresh offline install lists App Store 0.3.5 and Control Center (`@agentproto/session-chat` 0.1.29, featured) instead of the old session-chat id. `app_catalog` now reports `installedVersion` for every installed catalog entry. `agentproto setup` now preselects the App Store and Control Center explicitly (accepting the previous session-chat id), shows installed/available versions and update availability in app checks, and offers replacing an app installed under a replaced id with its successor.
+- 53436a9: Fix ACP usage accounting: subtract cached prompt tokens from `input_tokens` so cached reads are not counted twice, normalize prompt-response usage as per-turn deltas or cumulative session totals (prevents multi-turn cumulative overcounting), and classify subscription-billed agent sessions as `billing: "subscription"` with `paidCostUsd: 0` while keeping API-price `costUsd`.
+- 58b0af5: Resolve the default e2b template and size presets by portable alias (`agentproto-workstation`, `agentproto-workstation-<size>`) instead of account-scoped template ids, add an `AGENTPROTO_E2B_TEMPLATE` override, and explain template-not-found 404s with the missing template name and the account/team cause; the auto provider's overflow parity check now matches recorded template bakes by alias as well as id.
+- f71e082: Refuse nested `app_tool_call` meta-calls in the app tool-call gateway as defense in depth, and cover the app UI tool-call route's unwrap refusal with regression tests including a device token scoped to a single app.
+- ca3778b: parent relay: report a refused (parent inbox full) delivery as a failure instead of telling the box its report arrived
+- 6654e10: Seal the transcript writer after `closeAll()` so a turn loop unwinding after registry shutdown cannot recreate a session directory or reopen `events.jsonl`, fixing the `ENOTEMPTY` teardown race in prompt-steering delivery tests.
+- Updated dependencies [13bf660]
+- Updated dependencies [4697000]
+- Updated dependencies [53436a9]
+- Updated dependencies [58c5bfb]
+  - @agentproto/model-catalog@0.20.0
+  - @agentproto/acp@0.17.4
+  - @agentproto/billing@1.0.1
+  - @agentproto/providers-store@0.4.20
+  - @agentproto/harness@4.5.5
+  - @agentproto/pairing-host@0.6.6
+  - @agentproto/sandbox@1.0.16
+  - @agentproto/inference-endpoint@1.0.19
+
 ## 6.18.0
 
 ### Minor Changes
