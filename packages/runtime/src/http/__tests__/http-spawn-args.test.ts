@@ -47,6 +47,7 @@ describe("spawnFailureStatus", () => {
     ["stdio_mount_denied", 403],
     ["identity_mismatch", 403],
     ["invalid_agent", 400],
+    ["unknown_bundle", 400],
     ["placement_invalid", 400],
     ["operator_unresolvable", 400],
     ["something_else", 500],

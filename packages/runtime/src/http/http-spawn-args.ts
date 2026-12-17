@@ -93,6 +93,10 @@ export function buildSpawnSessionHttpArgs(
   const commandSandbox = parseCommandSandboxField(b.commandSandbox)
   const skills = b.skills !== undefined ? parseSkillsField(b.skills) : undefined
   const bundles = b.bundles !== undefined ? parseSkillsField(b.bundles) : undefined
+  const bundleValidation =
+    b.bundleValidation === "warn" || b.bundleValidation === "strict"
+      ? b.bundleValidation
+      : undefined
   const daemonMount = parseBooleanField(b.daemonMount)
   const contextContinuity =
     b.contextContinuity !== undefined
@@ -119,6 +123,7 @@ export function buildSpawnSessionHttpArgs(
     | "commandSandbox"
     | "skills"
     | "bundles"
+    | "bundleValidation"
     | "daemonMount"
     | "contextContinuity"
     | "contextSettings"
@@ -131,6 +136,7 @@ export function buildSpawnSessionHttpArgs(
     ...(commandSandbox !== undefined ? { commandSandbox } : {}),
     ...(skills !== undefined ? { skills } : {}),
     ...(bundles !== undefined ? { bundles } : {}),
+    ...(bundleValidation !== undefined ? { bundleValidation } : {}),
     ...(daemonMount !== undefined ? { daemonMount } : {}),
     ...(contextContinuity !== undefined ? { contextContinuity } : {}),
     ...(contextSettings !== undefined ? { contextSettings } : {}),
@@ -547,6 +553,7 @@ export function spawnFailureStatus(code: string): number {
     code === "cloud_spawn_refused" ||
     code === "secrets_unsupported_target" ||
     code === "model_policy_refused" ||
+    code === "unknown_bundle" ||
     code === "session_preset_invalid" ||
     code === "operator_unresolvable"
   ) {

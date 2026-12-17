@@ -282,6 +282,13 @@ describe("POST /sessions/agent — orchestrator/mcpServers parity with agent_sta
     expect(buildSpawnSessionHttpArgs({}, "mock")).not.toHaveProperty("browser")
   })
 
+  it("buildSpawnSessionHttpArgs forwards `bundleValidation` (warn/strict; junk dropped)", () => {
+    expect(buildSpawnSessionHttpArgs({ bundleValidation: "strict" }, "mock").bundleValidation).toBe("strict")
+    expect(buildSpawnSessionHttpArgs({ bundleValidation: "warn" }, "mock").bundleValidation).toBe("warn")
+    expect(buildSpawnSessionHttpArgs({ bundleValidation: "nope" }, "mock")).not.toHaveProperty("bundleValidation")
+    expect(buildSpawnSessionHttpArgs({}, "mock")).not.toHaveProperty("bundleValidation")
+  })
+
   it("buildSpawnSessionHttpArgs forwards `agent`", () => {
     expect(buildSpawnSessionHttpArgs({ agent: "executor" }, "mock").agent).toBe("executor")
     expect(buildSpawnSessionHttpArgs({ agent: "" }, "mock")).not.toHaveProperty("agent")

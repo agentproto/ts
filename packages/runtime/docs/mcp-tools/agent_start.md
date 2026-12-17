@@ -297,6 +297,15 @@ imported MCPs (mounted as native MCP servers, never via the
 `mcp_imported_*` indirection) + skills, and optionally the daemon's own
 `/mcp`. REPLACES (not unions) config defaults when set.
 
+## bundleValidation
+
+How an unknown bundle id in `bundles` is handled. `warn` (the default) skips
+unknown ids and reports a warning that suggests close valid bundle names
+("did you mean ...?") and lists all valid bundles; `strict` refuses the spawn
+with error `unknown_bundle` and the list of valid bundle names. When omitted,
+`config.json`'s `defaults.spawn.bundleValidation` applies (also `warn` by
+default).
+
 ## model
 
 Model identifier to pass to the adapter (e.g. 'claude-opus-4-8'). For ACP

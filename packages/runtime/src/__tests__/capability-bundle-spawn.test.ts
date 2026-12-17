@@ -320,6 +320,33 @@ describe("spawnAgentSession — capability bundles (PLAN D phase 1)", () => {
     expect(captured).toHaveLength(0)
   })
 
+  it("deduplicates repeated unknown bundle ids in the warning and in strict errors", async () => {
+    const { deps } = baseDeps({
+      loadBundlesConfig: async () => bundlesFile([]),
+      loadImportedMcpsConfig: async () => ({ version: 1, imports: [] }),
+    })
+
+    const warn = await spawnAgentSession(deps, {
+      adapter: "opencode",
+      cwd: "/tmp",
+      bundles: ["nope", "nope"],
+    })
+    expect(warn.ok).toBe(true)
+    const warning = warn.ok ? warn.warnings?.find(w => w.includes('"nope" not found')) : undefined
+    expect(warning?.match(/"nope" not found/g)?.length).toBe(1)
+
+    const strict = await spawnAgentSession(deps, {
+      adapter: "opencode",
+      cwd: "/tmp",
+      bundles: ["nope", "nope"],
+      bundleValidation: "strict",
+    })
+    expect(strict.ok).toBe(false)
+    if (strict.ok) throw new Error("expected refusal")
+    expect(strict.code).toBe("unknown_bundle")
+    expect(strict.message.match(/"nope" not found/g)?.length).toBe(1)
+  })
+
   it("strict mode comes from config defaults.spawn.bundleValidation, and a per-call warn overrides it", async () => {
     const { deps, captured } = baseDeps({
       loadBundlesConfig: async () =>

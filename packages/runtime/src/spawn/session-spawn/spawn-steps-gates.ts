@@ -878,7 +878,9 @@ export async function resolveSpawnMcpMounts(ctx: SpawnContext): Promise<SpawnAge
       configDefaults?.browser?.proxyImport,
       importedConfig,
     )
-    const unknownBundleIds = bundleIds.filter(id => !resolvedBundles.some(b => b.id === id))
+    const unknownBundleIds = Array.from(
+      new Set(bundleIds.filter(id => !resolvedBundles.some(b => b.id === id))),
+    )
     if (unknownBundleIds.length > 0) {
       const validIds = resolvedBundles.map(b => b.id)
       const detail = describeUnknownBundles(unknownBundleIds, validIds)
