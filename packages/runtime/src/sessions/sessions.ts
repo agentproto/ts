@@ -5408,21 +5408,15 @@ export function createSessionsRegistry(opts?: {
           return
         }
         // No gain after settle: don't retry/count as compacted (delayed frames had a chance to land).
-        const noGainLine = isNoCompactionGain(usedBefore, rt.desc.contextUsed)
-          ? `[context] auto-compaction freed no tokens (${usedBefore} -> ${rt.desc.contextUsed}); continuing fresh without retry`
-          : undefined
+        const noGainLine = isNoCompactionGain(usedBefore, rt.desc.contextUsed) ? `[context] auto-compaction freed no tokens (${usedBefore} -> ${rt.desc.contextUsed}); continuing fresh without retry` : undefined
         if (noGainLine) appendLine(rt, noGainLine, "stderr")
         if (resolveAgentAdapter) {
           // The rescue owns the final notice, so it also owns the one close.
           await performContextContinueFresh(rt, { deferTranscriptClose: true })
-          if (!isSessionAlive(rt)) {
-            if (noGainLine) appendLine(rt, noGainLine, "stderr") // exit funnel may have cleared recentLines
-            announceContextRescue(rt, "continued", pctBefore, pctAfter)
-            return
-          }
+          if (!isSessionAlive(rt)) { if (noGainLine) appendLine(rt, noGainLine, "stderr"); announceContextRescue(rt, "continued", pctBefore, pctAfter); return }
         }
         await performContextHardStop(rt, pctAfter ?? pctBefore, { deferTranscriptClose: true })
-        if (noGainLine) appendLine(rt, noGainLine, "stderr") // exit funnel cleared recentLines
+        if (noGainLine) appendLine(rt, noGainLine, "stderr")
         announceContextRescue(rt, "hard-stopped", pctBefore, pctAfter)
       } finally {
         rt.contextRescue = undefined
