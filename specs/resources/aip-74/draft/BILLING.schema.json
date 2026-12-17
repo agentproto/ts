@@ -53,14 +53,14 @@
       "description": "The ONE adjustable value of a credit: creditsPerUnit credits of primaryAsset per major unit of `currency` (rule 26).",
       "properties": {
         "currency": { "$ref": "#/$defs/currency" },
-        "creditsPerUnit": { "type": "string", "pattern": "^(?!0+(\\.0+)?$)[0-9]+(\\.[0-9]+)?$" }
+        "creditsPerUnit": { "$ref": "#/$defs/rate" }
       }
     },
     "fx": {
       "type": "object",
       "description": "Fixed configuration, never a live exchange rate: anchor units per one unit of the local currency (EUR: 1.18 means 1 EUR = 1.18 USD when the anchor is USD). Entry rate of a fiat F = anchor.creditsPerUnit x fx[F] (rule 26).",
       "propertyNames": { "$ref": "#/$defs/currency" },
-      "additionalProperties": { "type": "string", "pattern": "^(?!0+(\\.0+)?$)[0-9]+(\\.[0-9]+)?$" }
+      "additionalProperties": { "$ref": "#/$defs/rate" }
     },
     "spendOrder": {
       "type": "array",
@@ -310,6 +310,11 @@
     },
     "railId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
     "envName": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+    "rate": {
+      "type": "string",
+      "pattern": "^(?!0+(\\.0+)?$)[0-9]+(\\.[0-9]+)?$",
+      "description": "A positive rate, written as a decimal string and read as an exact decimal, never as a binary float (rule 26, E4, E7): a JSON number loses the text past about 17 significant digits. The manifest writes it quoted, `creditsPerUnit: \"100\"`, because an unquoted YAML scalar projects to a JSON number; the parser still reads an unquoted scalar from its source text, so the value is the same and only the quoted form validates. Zero, an empty string, a negative, a leading plus sign and an exponent are refused; `1.180` is accepted and normalised to 1.18 (E4)."
+    },
     "currency": {
       "type": "string",
       "pattern": "^[A-Za-z]{3}$",

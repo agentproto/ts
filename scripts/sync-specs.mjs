@@ -156,11 +156,151 @@ function deepEqual(a, b) {
   )
 }
 
+/** Keywords that only annotate a schema: they never change which documents
+ *  validate. Used at a ratification-by-`$ref` boundary (see
+ *  {@link sameSchema}) to compare the shared definition's validation shape
+ *  with the inline field ts still vendors. */
+const ANNOTATION_KEYWORDS = new Set([
+  "$comment",
+  "default",
+  "deprecated",
+  "description",
+  "examples",
+  "readOnly",
+  "title",
+  "writeOnly",
+])
+
+/** JSON Schema keywords whose value is a map from arbitrary names to
+ *  subschemas. The names are data, not schema keywords, so a property called
+ *  `description` or `default` must be kept and compared as a schema. */
+const SCHEMA_MAP_KEYWORDS = new Set([
+  "$defs",
+  "definitions",
+  "dependencies",
+  "dependentSchemas",
+  "patternProperties",
+  "properties",
+])
+
+/** JSON Schema keywords whose value is a single subschema. */
+const SCHEMA_SINGLE_KEYWORDS = new Set([
+  "additionalItems",
+  "additionalProperties",
+  "contains",
+  "contentSchema",
+  "else",
+  "if",
+  "items",
+  "not",
+  "propertyNames",
+  "then",
+  "unevaluatedItems",
+  "unevaluatedProperties",
+])
+
+/** JSON Schema keywords whose value is an array of subschemas. */
+const SCHEMA_ARRAY_KEYWORDS = new Set(["allOf", "anyOf", "oneOf", "prefixItems"])
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+function resolveLocalPointer(ref, root) {
+  return ref
+    .slice(2)
+    .split("/")
+    .map(seg => seg.replaceAll("~1", "/").replaceAll("~0", "~"))
+    .reduce((cur, seg) => (cur !== null && typeof cur === "object" ? cur[seg] : undefined), root)
+}
+
+function isLocalRef(value) {
+  return (
+    isPlainObject(value) &&
+    typeof value.$ref === "string" &&
+    value.$ref.startsWith("#/") &&
+    Object.keys(value).every(k => k === "$ref" || ANNOTATION_KEYWORDS.has(k))
+  )
+}
+
+function derefOne(value, root, seen) {
+  if (!isLocalRef(value) || seen.has(value.$ref)) return { value, seen, resolved: false }
+  const target = resolveLocalPointer(value.$ref, root)
+  if (target === undefined) return { value, seen, resolved: false }
+  const nextSeen = new Set(seen).add(value.$ref)
+  const chained = derefOne(target, root, nextSeen)
+  return { value: chained.value, seen: chained.seen, resolved: true }
+}
+
+/** Compare two schema subtrees, following local `$ref`s at schema positions.
+ *  Annotation keywords are ignored only at a `$ref` boundary (the resolved
+ *  target's own keywords, and the matching inline field), never inside
+ *  property-name maps or recursive subschemas. A reference cycle stops at its
+ *  first repeat and stays an unresolved `$ref`, which prevents false-positive
+ *  equality. */
+function sameSchemaNode(a, b, aRoot, bRoot, seenA, seenB) {
+  const ra = derefOne(a, aRoot, seenA)
+  const rb = derefOne(b, bRoot, seenB)
+  const av = ra.value
+  const bv = rb.value
+  const atRefBoundary = ra.resolved || rb.resolved
+
+  if (Array.isArray(av) || Array.isArray(bv)) {
+    if (!Array.isArray(av) || !Array.isArray(bv) || av.length !== bv.length) return false
+    return av.every((v, i) => sameSchemaNode(v, bv[i], aRoot, bRoot, ra.seen, rb.seen))
+  }
+  if (!isPlainObject(av) || !isPlainObject(bv)) return deepEqual(av, bv)
+
+  const keysA = Object.keys(av).filter(k => !(atRefBoundary && ANNOTATION_KEYWORDS.has(k)))
+  const keysB = Object.keys(bv).filter(k => !(atRefBoundary && ANNOTATION_KEYWORDS.has(k)))
+  if (keysA.length !== keysB.length) return false
+  for (const k of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(bv, k)) return false
+    if (atRefBoundary && ANNOTATION_KEYWORDS.has(k)) continue
+    const va = av[k]
+    const vb = bv[k]
+    if (SCHEMA_MAP_KEYWORDS.has(k)) {
+      if (!isPlainObject(va) || !isPlainObject(vb)) return deepEqual(va, vb)
+      const mkA = Object.keys(va)
+      const mkB = Object.keys(vb)
+      if (mkA.length !== mkB.length) return false
+      for (const name of mkA) {
+        if (!Object.prototype.hasOwnProperty.call(vb, name)) return false
+        if (!sameSchemaNode(va[name], vb[name], aRoot, bRoot, ra.seen, rb.seen)) return false
+      }
+    } else if (SCHEMA_ARRAY_KEYWORDS.has(k)) {
+      if (!sameSchemaNode(va, vb, aRoot, bRoot, ra.seen, rb.seen)) return false
+    } else if (SCHEMA_SINGLE_KEYWORDS.has(k)) {
+      if (!sameSchemaNode(va, vb, aRoot, bRoot, ra.seen, rb.seen)) return false
+    } else if (!deepEqual(va, vb)) {
+      return false
+    }
+  }
+  return true
+}
+
+/** True when the vendored field and canonical's field state the same
+ *  contract. A plain deep-equal covers the usual case; the second branch
+ *  covers ratification-by-`$ref` only, where canonical (or the vendored copy)
+ *  points at a local `$defs` entry instead of inlining the field. The shared
+ *  definition may carry its own annotations (a description), which do not
+ *  change what validates, so those are ignored at the `$ref` boundary, never
+ *  deeper in the subtree. */
+function sameSchema(vendored, canonical, vendoredRoot, canonicalRoot) {
+  if (deepEqual(vendored, canonical)) return true
+  if (!isLocalRef(vendored) && !isLocalRef(canonical)) return false
+  return sameSchemaNode(vendored, canonical, vendoredRoot, canonicalRoot, new Set(), new Set())
+}
+
 /**
  * Write mode only: an allowlist entry whose PRE-sync vendored value already
- * deep-equals canonical has been ratified upstream. Drop the entry (and
+ * states canonical's contract has been ratified upstream. Drop the entry (and
  * persist the allowlist with its existing 2-space + trailing-newline shape)
  * so the next `--check` does not fail on "now matches canonical".
+ *
+ * Ratification counts whether canonical repeats the field inline or replaces
+ * it with a local `$ref` (see {@link sameSchema}); comparing raw JSON would
+ * keep the entry forever in the second shape, permanently masking that path.
  *
  * A vendored copy that LACKS the field is the silent-overwrite case, not a
  * ratification: keep the entry so the integrity check still fails.
@@ -179,7 +319,7 @@ function pruneRatifiedEntries(allowlist, canonicalRoot) {
     const canonical = JSON.parse(readFileSync(canonicalPath, "utf8"))
     const vendored = getAtPath(target, entry.field)
     const upstream = getAtPath(canonical, entry.field)
-    if (vendored.found && upstream.found && deepEqual(vendored.value, upstream.value)) {
+    if (vendored.found && upstream.found && sameSchema(vendored.value, upstream.value, target, canonical)) {
       removed.push(entry)
     } else {
       kept.push(entry)
@@ -233,7 +373,7 @@ function checkAllowlistIntegrity(allowlist, canonicalRoot) {
       }
       if (canonical) {
         const c = getAtPath(canonical, e.field)
-        if (c.found && deepEqual(t.value, c.value)) {
+        if (c.found && sameSchema(t.value, c.value, target, canonical)) {
           problems.push(`${rel}: "${e.field}" now matches canonical — either ratified upstream (remove this allowlist entry) or silently overwritten (${e.reason})`)
         }
       }
