@@ -72,7 +72,7 @@ describe("enqueuePrompt: mid-turn steering + delivery result", () => {
   afterEach(async () => {
     registry.shutdown()
     await registry.settlePendingWrites()
-    rmSync(tmp, { recursive: true, force: true })
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   })
 
   const spawn = (steer?: SteerFn, extra: Record<string, unknown> = {}) => {
