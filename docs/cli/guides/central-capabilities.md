@@ -123,6 +123,14 @@ If a bundle names an import that was removed since, the spawn still succeeds
 and reports a warning for the skipped entry. `GET /bundles` shows such ids in
 a `dangling` array.
 
+An unknown bundle id (for example `bureau` instead of `bureau-only`) is
+validated at spawn. By default (`bundleValidation: "warn"`) the spawn still
+runs, skips the unknown bundle, and the warning suggests close valid names and
+lists all valid bundle ids. Pass `bundleValidation: "strict"` to `agent_start`
+or set `defaults.spawn.bundleValidation` to `"strict"` in
+`~/.agentproto/config.json` to refuse the spawn with error `unknown_bundle`
+and the list of valid names.
+
 ## 3. Install a skill for the harnesses that read files
 
 Skills are folders with a `SKILL.md`. To put one where every supporting

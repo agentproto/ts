@@ -89,7 +89,9 @@ export const bundlesToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "`deleted`.",
-      pitfalls: ["A later spawn that still names the id gets a warning and runs without the bundle; it is not rejected."],
+      pitfalls: [
+        "A later spawn that still names the id warns (suggesting close valid bundle ids) and runs without the bundle by default; with `agent_start.bundleValidation: \"strict\"` (or `defaults.spawn.bundleValidation`) the spawn is refused with `unknown_bundle`.",
+      ],
     },
   },
 })
