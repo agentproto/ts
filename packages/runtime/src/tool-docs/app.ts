@@ -91,10 +91,10 @@ export const appToolDoc = defineToolFamilyDoc({
     app_catalog: {
       effect: "read",
       examples: [
-        { label: "Browse the catalogs", args: {}, outcome: "Returns entries merged with install status (`installed`, `hasUi`, `hasArtifact`, `hasSkill`); remote entries carry a `source` to pass to `app_install`." },
+        { label: "Browse the catalogs", args: {}, outcome: "Returns entries merged with install status (`installed`, `installedVersion`, `hasUi`, `hasArtifact`, `hasSkill`) and catalog relations (`updateAvailable`, `replaces`); remote entries carry a `source` to pass to `app_install`." },
         { label: "Refetch remote sources", args: { refresh: true }, outcome: "Bypasses the 5-minute remote cache." },
       ],
-      returns: "Entries with `appId`, `source`, `catalogUrl` (pass it as `app_install.catalogUrl` so updates follow that catalog), and `installed`.",
+      returns: "Entries with `appId`, `source`, `catalogUrl` (pass it as `app_install.catalogUrl` so updates follow that catalog), `installed`, `installedVersion` for an installed catalog entry, `updateAvailable` when the catalog offers a newer version, and `replaces` when the entry supersedes an older app id.",
       pitfalls: ["A failing catalog source shows up as a trailing `{ warnings }` block, not as an error, so an empty list can mean an unreachable source."],
     },
     app_list: {

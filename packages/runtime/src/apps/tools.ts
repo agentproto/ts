@@ -4379,7 +4379,7 @@ export function registerAppTools(
     "app_catalog",
     "List browsable apps from the catalog file (default `~/.agentproto/app-catalog.json`, " +
       "tolerates a missing file), merged with installed-app status — every entry reports " +
-      "`installed`, `hasUi`, `hasArtifact`, and `hasSkill`. Remote catalogs (`app-catalog/v1`) " +
+      "`installed`, `hasUi`, `hasArtifact`, and `hasSkill`; installed catalog entries with a known version also carry `installedVersion` (and `updateAvailable` when a newer catalog version exists). Remote catalogs (`app-catalog/v1`) " +
       "are appended after local entries, deduped by `appId` (first wins): the default public " +
       "catalog first (config `catalog.defaultSource`, `false` turns it off), then config " +
       "`catalog.sources` (else `sources` in the catalog file) — extra sources ADD to the default " +
@@ -4438,8 +4438,7 @@ export function registerAppTools(
         const installedCatalog =
           installed?.source !== undefined && installed.source.kind !== "local" ? installed.source.catalogId : undefined
         const updateAvailable =
-          installed !== undefined &&
-          installedCatalog !== undefined &&
+          installed !== undefined && installedCatalog !== undefined &&
           installedCatalog.url === catalogUrl &&
           isCatalogUpdate(installed, entry)
         entries.push({
@@ -4463,7 +4462,8 @@ export function registerAppTools(
           catalogUrl,
           ...(stale ? { stale: true } : {}),
           installed: installed !== undefined,
-          ...(updateAvailable ? { updateAvailable: true, installedVersion: installed?.version } : {}),
+          ...(installed?.version !== undefined ? { installedVersion: installed.version } : {}),
+          ...(updateAvailable ? { updateAvailable: true } : {}),
           hasUi: installed?.ui !== undefined,
           hasArtifact: installed?.artifact !== undefined,
           hasSkill: installed?.skill !== undefined,
