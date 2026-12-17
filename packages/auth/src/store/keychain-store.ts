@@ -20,12 +20,23 @@ import {
 } from "../token-store.js"
 import type { CredentialStore, StoreRef, StoredCredential } from "./types.js"
 
+const KNOWN_KINDS = ["pat", "assertion", "oat", "daemon"] as const
+type KnownKind = (typeof KNOWN_KINDS)[number]
+
 const envelopeSchema = z.object({
   v: z.string(),
-  k: z.enum(["pat", "assertion", "oat", "daemon"]),
+  // Accept legacy/foreign kind labels (e.g. "api-key" written by profile
+  // provisioning) so the envelope still unwraps; unknown kinds normalize to
+  // "pat" because the secret is a bearer-style token either way.
+  k: z.string(),
   e: z.string().optional(),
   m: z.record(z.string(), z.unknown()).optional(),
 })
+
+function normalizeKind(k: string): KnownKind {
+  if ((KNOWN_KINDS as readonly string[]).includes(k)) return k as KnownKind
+  return "pat"
+}
 
 export class KeychainStore implements CredentialStore {
   async read(ref: StoreRef): Promise<StoredCredential | undefined> {
@@ -34,10 +45,18 @@ export class KeychainStore implements CredentialStore {
     if (raw === undefined) return undefined
 
     try {
-      const envelope = envelopeSchema.parse(JSON.parse(raw))
+      const parsed = JSON.parse(raw)
+      // Only treat it as an envelope when it actually looks like one
+      // (object with a string `v`). This keeps the bare-token fallback
+      // below for pre-envelope values while still unwrapping envelopes
+      // whose `k` is not in the historical set (e.g. {"v":"…","k":"api-key"}).
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || typeof (parsed as { v?: unknown }).v !== "string") {
+        return { value: raw, kind: "pat" }
+      }
+      const envelope = envelopeSchema.parse(parsed)
       return {
         value: envelope.v,
-        kind: envelope.k,
+        kind: normalizeKind(envelope.k),
         ...(envelope.e !== undefined ? { expiresAt: envelope.e } : {}),
         ...(envelope.m !== undefined ? { metadata: envelope.m } : {}),
       }
