@@ -336,7 +336,8 @@ export const templateIdForParity = (
 ): string | undefined => {
   if (config.e2b?.template !== undefined) return config.e2b.template
   if (config.e2b?.size !== undefined) {
-    return resolveSize(config, limits)?.id ?? undefined
+    const preset = resolveSize(config, limits)
+    return preset?.alias ?? preset?.id ?? undefined
   }
   return limits.DEFAULT_TEMPLATE
 }
@@ -444,8 +445,9 @@ const templateParityIssue = async (
     ...Object.values(limits.TEMPLATES),
     ...Object.values(limits.SIZES),
   ]
-  const recorded = entries.find(entry => entry.id !== null && entry.id === templateId)?.baked
-    ?.cli
+  const recorded = entries.find(
+    entry => (entry.id !== null && entry.id === templateId) || entry.alias === templateId,
+  )?.baked?.cli
   if (recorded === null || recorded === undefined) {
     return "e2b template CLI version is unknown"
   }

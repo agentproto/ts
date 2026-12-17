@@ -27,7 +27,7 @@
  * overrides either way.
  */
 
-import { CommandExitError, Sandbox, SandboxNotFoundError } from "e2b"
+import { CommandExitError, Sandbox, SandboxNotFoundError, TemplateNotFoundError } from "e2b"
 import type { SandboxInfo } from "e2b"
 import type {
   BootedSandbox,
@@ -117,8 +117,9 @@ const BUILD_ENV_SETUP_TIMEOUT_MS = 30_000
 const BOX_SIZE_PROBE_TIMEOUT_MS = 15_000
 
 interface E2bSandboxConfig {
-  /** Template name or id. Wins over `size` when both are given. Defaults to
-   *  the `agentproto-workstation` template (built at `DEFAULT_SIZE`). */
+  /** Template name/alias or id. Wins over `size` and `AGENTPROTO_E2B_TEMPLATE`
+   *  when given. Defaults to the `agentproto-workstation` template alias
+   *  (built at `DEFAULT_SIZE`). */
   template?: string
   /** Size preset (`nano` … `xx-large`, see `SIZES`): boots that preset's
    *  `agentproto-workstation-<size>` template. Ignored when `template` is set. */
@@ -399,22 +400,70 @@ function readSize(value: unknown): WorkstationSize | undefined {
   return value
 }
 
+/** Environment override for the default e2b template when neither
+ *  `config.template` nor `config.size` is set. Accepts an alias or id. */
+export const E2B_TEMPLATE_ENV = "AGENTPROTO_E2B_TEMPLATE"
+
 /**
  * The template a spec boots: an explicit `template` wins; else the `size`
- * preset's published template (by id, so the recorded bake applies); else
- * the bare default template. A preset e2b refused to create fails with the
- * error e2b returned rather than silently booting a smaller box.
+ * preset's portable ALIAS (so the boot works on any e2b account/team that
+ * published it; the recorded bake is keyed by both alias and id); else
+ * `AGENTPROTO_E2B_TEMPLATE` when set; else the bare default ALIAS. A preset
+ * e2b refused to create fails with the error e2b returned rather than
+ * silently booting a smaller box.
+ *
+ * Account-scoped e2b template ids are never chosen by default: an id
+ * published under another account/team 404s there, while an alias resolves
+ * on whichever account owns the API key.
  */
-export function resolveTemplate(config: Pick<E2bSandboxConfig, "template" | "size">): string {
+export function resolveTemplate(
+  config: Pick<E2bSandboxConfig, "template" | "size">,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
   if (config.template !== undefined) return config.template
-  if (config.size === undefined) return DEFAULT_TEMPLATE
-  const preset: SizePreset = SIZES[config.size]
-  if (!preset.available) {
-    throw new Error(
-      `e2b sandbox: size "${config.size}" (${preset.cpuCount} vCPU / ${preset.memoryMb} MB) is unavailable — e2b refused to create its template: ${preset.unavailableReason ?? "not published"}`,
-    )
+  if (config.size !== undefined) {
+    const preset: SizePreset = SIZES[config.size]
+    if (!preset.available) {
+      throw new Error(
+        `e2b sandbox: size "${config.size}" (${preset.cpuCount} vCPU / ${preset.memoryMb} MB) is unavailable — e2b refused to create its template: ${preset.unavailableReason ?? "not published"}`,
+      )
+    }
+    return preset.alias || preset.id || DEFAULT_TEMPLATE
   }
-  return preset.id ?? preset.alias
+  const fromEnv = env[E2B_TEMPLATE_ENV]?.trim()
+  if (fromEnv) return fromEnv
+  return DEFAULT_TEMPLATE
+}
+
+/** Detect e2b's "template not found" (404) across the SDK error shapes:
+ *  some calls throw `TemplateNotFoundError`, `Sandbox.create` throws a
+ *  `SandboxError` carrying `statusCode: 404`. */
+function isTemplateNotFound(err: unknown): boolean {
+  if (err instanceof TemplateNotFoundError) return true
+  if (typeof err !== "object" || err === null) return false
+  const statusCode = (err as { statusCode?: unknown }).statusCode
+  const message =
+    err instanceof Error
+      ? err.message
+      : typeof (err as { message?: unknown }).message === "string"
+        ? (err as { message: string }).message
+        : ""
+  return (statusCode === 404 && /template/i.test(message)) || /template\b.*\bnot found/i.test(message)
+}
+
+/** Name the missing template and the likely cause: templates and aliases are
+ *  scoped to the e2b account/team that owns the API key, so an id/alias
+ *  published under another account is invisible here. */
+function templateNotFoundError(template: string, cause: unknown): Error {
+  const detail = cause instanceof Error ? cause.message : String(cause)
+  return new Error(
+    `e2b sandbox: template "${template}" was not found on this e2b account/team (404). ` +
+      "Templates and aliases are scoped to the e2b account/team that owns the API key, so one " +
+      "published under a different account/team is invisible here. Publish it on this account " +
+      "(see templates/workstation/README.md), or set config.template / " +
+      `${E2B_TEMPLATE_ENV} to a template that exists here. Original error: ${detail}`,
+    { cause },
+  )
 }
 
 /** Every published template whose bake is recorded: the channels plus each size. */
@@ -433,13 +482,15 @@ const KNOWN_TEMPLATES = { ...TEMPLATES, ...SIZES }
 export function resolveUpdateCli(
   config: Pick<E2bSandboxConfig, "updateCliOnBoot" | "cliVersion" | "installPackages">,
   template: string,
-  templates: { [key: string]: { id: string | null; baked: { cli: string | null } } } = KNOWN_TEMPLATES,
+  templates: { [key: string]: { id: string | null; alias?: string; baked: { cli: string | null } } } = KNOWN_TEMPLATES,
 ): boolean {
   if (config.updateCliOnBoot !== undefined) return config.updateCliOnBoot
   // Runtime escape hatch: a caller declaring installPackages wants an
   // install to happen — never silently drop them on the skip path.
   if ((config.installPackages?.length ?? 0) > 0) return true
-  const baked = Object.values(templates).find(entry => entry.id !== null && entry.id === template)?.baked
+  const baked = Object.values(templates).find(
+    entry => (entry.id !== null && entry.id === template) || entry.alias === template,
+  )?.baked
   if (!baked || baked.cli === null) return true
   // Recorded bake matches the requested pin (an unset cliVersion means the
   // bake itself is the pin) → nothing to install.
@@ -1036,6 +1087,9 @@ export const e2bSandboxProvider: SandboxProvider = {
       timeoutMs: config.timeoutMs ?? DEFAULT_SANDBOX_TIMEOUT_MS,
       lifecycle: { onTimeout },
       ...(metadata ? { metadata } : {}),
+    }).catch((err: unknown) => {
+      if (isTemplateNotFound(err)) throw templateNotFoundError(template, err)
+      throw err
     })
 
     // Once the VM exists, EVERY failure after this point must reclaim it —

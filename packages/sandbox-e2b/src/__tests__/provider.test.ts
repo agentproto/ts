@@ -27,6 +27,12 @@ vi.mock("e2b", () => ({
       this.name = "SandboxNotFoundError"
     }
   },
+  TemplateNotFoundError: class TemplateNotFoundError extends Error {
+    constructor(message?: string) {
+      super(message)
+      this.name = "TemplateNotFoundError"
+    }
+  },
 }))
 
 function fakeSandbox(overrides: Partial<Record<string, unknown>> = {}) {

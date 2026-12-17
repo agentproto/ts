@@ -3,8 +3,12 @@
  * DO NOT EDIT — edit versions.json and re-run the sync script instead.
  */
 
-/** Published stable e2b template id baked with the pins below. */
-export const DEFAULT_TEMPLATE = "53ybr99wdfgoebi9nee8"
+/**
+ * Published stable e2b template ALIAS baked with the pins below. Aliases are
+ * portable across e2b accounts/teams; the opaque template id is account-scoped
+ * and never used for booting (it stays in TEMPLATES only for bake metadata).
+ */
+export const DEFAULT_TEMPLATE = "agentproto-workstation"
 export const TEMPLATE_ALIASES = {
   stable: "agentproto-workstation",
   dev: "agentproto-workstation-dev",
@@ -55,8 +59,9 @@ export const TEMPLATES = {
 /** Size preset the bare stable alias is built at and the provider boots by default. */
 export const DEFAULT_SIZE = "large"
 /**
- * Named size presets, each published as its own e2b template
- * (`config.size` in a sandbox spec). An unavailable preset was refused by
+ * Named size presets, each published as its own e2b template ALIAS
+ * (`config.size` in a sandbox spec). Boot resolves presets by their portable
+ * alias, never the account-scoped id. An unavailable preset was refused by
  * e2b at create time; `unavailableReason` is the exact e2b error.
  */
 export const SIZES = {
