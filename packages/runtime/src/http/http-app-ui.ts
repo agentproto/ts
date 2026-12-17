@@ -39,7 +39,7 @@ import {
 } from "../apps/ui-install.js"
 import { appUiBridgeTarget, parseAppUiPagePath } from "../apps/ui-page-path.js"
 import { renderAppUiBuildingHtml, renderAppUiErrorHtml } from "../apps/ui-placeholder.js"
-import { STORE_PANEL_APP_ID, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
+import { INSTALLED_STORE_APP_ID, STORE_PANEL_APP_ID, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
 import { isValidAppEmbedToken } from "../embed-tokens.js"
 import { mimeTypeFor } from "../messaging/outbound-adapters.js"
 import { resolveRequestHttpBaseUrl } from "../public-origins.js"
@@ -282,8 +282,10 @@ export function normalizeStoreRedirectUrl(rawUrl: string, appId: string = STORE_
   return `/apps/${scope}/${name}/ui${query}`
 }
 
-/** The first-party App Store app (published in the apps catalog). */
-export const INSTALLED_STORE_APP_ID = "@agentproto/app-store"
+/** The first-party App Store app (published in the apps catalog). Re-exported
+ *  for the HTTP layer's existing callers; owned by builtin-apps.ts so the
+ *  catalog fallback and the `/store` redirect can't drift. */
+export { INSTALLED_STORE_APP_ID }
 
 /** `GET /store` target: the installed `@agentproto/app-store` app when it can
  *  serve a page (record has a `ui`, its dir exists, and its `ui.path` bundle

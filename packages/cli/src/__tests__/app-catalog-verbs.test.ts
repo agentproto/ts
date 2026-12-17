@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -135,6 +135,39 @@ describe("app catalog", () => {
     expect(err).toContain("warning: catalog source https://c: boom")
   })
 
+  it("separates installed, available, and builtin entries and labels builtins", async () => {
+    h.responses.app_catalog = result([
+      [
+        CATALOG_ENTRIES[1],
+        CATALOG_ENTRIES[0],
+        {
+          appId: "@agentproto/sessions-panel",
+          category: "builtin",
+          builtin: true,
+          installed: true,
+        },
+      ],
+    ])
+    const { code, out } = await of((m) => m.runAppCatalog([]))
+    expect(code).toBe(0)
+    expect(out).toContain("Installed:")
+    expect(out).toContain("Available:")
+    expect(out).toContain("Builtin:")
+    expect(out.indexOf("Installed:")).toBeLessThan(out.indexOf("Available:"))
+    expect(out.indexOf("Available:")).toBeLessThan(out.indexOf("Builtin:"))
+    const lines = out.split("\n")
+    expect(lines.find((l) => l.startsWith("@acme/installed"))).toBe(
+      "@acme/installed  v0.3.0  git  installed  update available  default",
+    )
+    expect(lines.find((l) => l.startsWith("@acme/greeter"))).toBe(
+      "@acme/greeter  v1.2.0  bundle  not installed  default",
+    )
+    expect(lines.find((l) => l.startsWith("@agentproto/sessions-panel"))).toBe(
+      "@agentproto/sessions-panel  builtin",
+    )
+    expect(lines.find((l) => l.startsWith("@agentproto/sessions-panel"))).not.toContain("installed")
+  })
+
   it("--refresh reaches the daemon as refresh: true", async () => {
     await of((m) => m.runAppCatalog(["--refresh"]))
     expect(h.calls[0]!.arguments).toEqual({ refresh: true })
@@ -183,7 +216,19 @@ describe("app uninstall", () => {
 
 describe("app update", () => {
   const UPDATES = result([
-    { updates: [{ appId: "@acme/installed", from: "0.3.0", to: "0.4.0", catalogUrl: "https://c" }], upToDate: [], notListed: [], untracked: [] },
+    {
+      updates: [
+        {
+          appId: "@acme/installed",
+          from: { version: "0.3.0", sha256: "old" },
+          to: { version: "0.4.0", sha256: "new", url: "https://c/bundle.agentapp" },
+          catalogUrl: "https://c",
+        },
+      ],
+      upToDate: [],
+      notListed: [],
+      untracked: [],
+    },
   ])
   const NO_UPDATES = result([{ updates: [], upToDate: [], notListed: [], untracked: [] }])
 
@@ -249,7 +294,12 @@ describe("app update", () => {
     h.responses.app_updates = UPDATES
     const { code, out } = await of((m) => m.runAppUpdate(["--json"]))
     expect(code).toBe(0)
-    expect(JSON.parse(out).updates[0]).toEqual({ appId: "@acme/installed", from: "0.3.0", to: "0.4.0", catalogUrl: "https://c" })
+    expect(JSON.parse(out).updates[0]).toEqual({
+      appId: "@acme/installed",
+      from: { version: "0.3.0", sha256: "old" },
+      to: { version: "0.4.0", sha256: "new", url: "https://c/bundle.agentapp" },
+      catalogUrl: "https://c",
+    })
   })
 })
 
@@ -274,5 +324,149 @@ describe("app list empty hint", () => {
     const { code, out } = await of((m) => m.runAppList())
     expect(code).toBe(0)
     expect(out).toContain("No apps installed. Browse: agentproto app store  (or: agentproto app catalog)")
+  })
+})
+
+describe("app list — version, source and updates", () => {
+  it("prints version, source plus catalogUrl, and update availability from app_updates", async () => {
+    await mkdir(join(home, ".agentproto"), { recursive: true })
+    await writeFile(
+      join(home, ".agentproto", "apps.json"),
+      JSON.stringify({
+        apps: [
+          {
+            appId: "@acme/installed",
+            dir: "/apps/installed",
+            dataDir: "/data/installed",
+            version: "0.3.0",
+            source: {
+              kind: "agentapp",
+              url: "https://releases.example/installed-0.3.0.agentapp",
+              catalogId: { url: "https://catalog.example/apps.json", appId: "@acme/installed" },
+            },
+          },
+          {
+            appId: "@acme/local",
+            dir: "/apps/local",
+            dataDir: "/data/local",
+          },
+        ],
+      }),
+    )
+    h.responses.app_updates = result([
+      {
+        updates: [
+          {
+            appId: "@acme/installed",
+            from: { version: "0.3.0", sha256: "old-sha" },
+            to: { version: "0.4.0", sha256: "new-sha", url: "https://releases.example/installed-0.4.0.agentapp" },
+            catalogUrl: "https://catalog.example/apps.json",
+          },
+        ],
+        upToDate: [],
+        notListed: [],
+        untracked: [],
+      },
+    ])
+    // Reload so app-serve.ts points at THIS test's HOME.
+    vi.resetModules()
+    appModule = await import("../commands/app.js")
+    const { code, out } = await of((m) => m.runAppList())
+    expect(code).toBe(0)
+    expect(h.calls.some((c) => c.name === "app_updates")).toBe(true)
+    const installedLine = out.split("\n").find((l) => l.startsWith("@acme/installed"))
+    expect(installedLine).toContain("v0.3.0")
+    expect(installedLine).toContain("bundle")
+    expect(installedLine).toContain("https://catalog.example/apps.json")
+    expect(installedLine).toContain("update available")
+    expect(installedLine).toContain("0.3.0 -> 0.4.0")
+    const localLine = out.split("\n").find((l) => l.startsWith("@acme/local"))
+    expect(localLine).toContain("local")
+    expect(localLine).not.toContain("update available")
+    expect(out).toContain("dir: /apps/installed")
+    expect(out).toContain("data dir: /data/installed")
+  })
+
+  it("falls back to a short sha without a version and surfaces replacement updates", async () => {
+    await mkdir(join(home, ".agentproto"), { recursive: true })
+    await writeFile(
+      join(home, ".agentproto", "apps.json"),
+      JSON.stringify({
+        apps: [
+          {
+            appId: "@acme/no-version",
+            dir: "/apps/no-version",
+            dataDir: "/data/no-version",
+            source: { kind: "git", url: "https://github.com/acme/no-version", catalogId: { url: "https://catalog.example/apps.json" } },
+          },
+          {
+            appId: "@acme/old-name",
+            dir: "/apps/old-name",
+            dataDir: "/data/old-name",
+            source: { kind: "agentapp", sha256: "old-sha", catalogId: { url: "https://catalog.example/apps.json" } },
+          },
+        ],
+      }),
+    )
+    h.responses.app_updates = result([
+      {
+        updates: [
+          {
+            appId: "@acme/no-version",
+            from: { sha: "abcdef1234567890" },
+            to: { sha: "1234567890abcdef", url: "https://example/repo" },
+            catalogUrl: "https://catalog.example/apps.json",
+          },
+          {
+            appId: "@acme/old-name",
+            replacedBy: "@acme/new-name",
+            from: { sha256: "old-sha" },
+            to: {},
+            catalogUrl: "https://catalog.example/apps.json",
+          },
+        ],
+        upToDate: [],
+        notListed: [],
+        untracked: [],
+      },
+    ])
+    vi.resetModules()
+    appModule = await import("../commands/app.js")
+    const { code, out } = await of((m) => m.runAppList())
+    expect(code).toBe(0)
+    const noVersion = out.split("\n").find((l) => l.startsWith("@acme/no-version"))
+    // No recorded or catalogued version: omit `v...` and show short shas.
+    expect(noVersion).not.toContain("vabcdef1")
+    expect(noVersion).toContain("update available (abcdef1 -> 1234567)")
+    const oldName = out.split("\n").find((l) => l.startsWith("@acme/old-name"))
+    expect(oldName).toContain("update available (replaced by @acme/new-name)")
+    expect(out).not.toContain("[object Object]")
+  })
+
+  it("still lists apps when the daemon is unreachable", async () => {
+    await mkdir(join(home, ".agentproto"), { recursive: true })
+    await writeFile(
+      join(home, ".agentproto", "apps.json"),
+      JSON.stringify({
+        apps: [
+          {
+            appId: "@acme/git-app",
+            dir: "/apps/git-app",
+            dataDir: "/data/git-app",
+            version: "1.0.0",
+            source: { kind: "git", url: "https://github.com/acme/git-app", catalogId: { url: "https://catalog.example/apps.json" } },
+          },
+        ],
+      }),
+    )
+    h.responses.app_updates = new Error("daemon down")
+    vi.resetModules()
+    appModule = await import("../commands/app.js")
+    const { code, out } = await of((m) => m.runAppList())
+    expect(code).toBe(0)
+    const line = out.split("\n").find((l) => l.startsWith("@acme/git-app"))
+    expect(line).toContain("v1.0.0")
+    expect(line).toContain("git")
+    expect(line).toContain("https://catalog.example/apps.json")
   })
 })

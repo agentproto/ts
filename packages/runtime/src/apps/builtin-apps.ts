@@ -48,6 +48,7 @@ import {
   sessionChatApp,
   makeSessionChatApp,
   SESSION_CHAT_APP_ID,
+  resolveInstalledAppId,
   workBoardApp,
   makeWorkBoardApp,
   reviewPanelApp,
@@ -109,6 +110,113 @@ export interface BuiltinPanelAppsOps {
   listUpdates?: () => ReadonlyArray<Record<string, unknown>>
 }
 
+interface BuiltinPanelDef {
+  /** Catalog identity (`id`/`name`/`description`). */
+  readonly handle: AppHandle
+  /** The actually mounted MCP app (`id` is the tool id / resource slug). */
+  readonly app: ReturnType<typeof makeBuiltinPanelApps>[number]
+}
+
+/**
+ * Pair each builtin panel's catalog `AppHandle` with its mounted
+ * `AgnoMcpApp`. One list, built once, so `makeBuiltinPanelApps` and
+ * `builtinPanelCatalogEntries` can never drift apart — notably, the
+ * session-chat widget is omitted from BOTH when the native app is installed
+ * (the old index-based zip silently mis-paired entries once that happened).
+ */
+function builtinPanelDefs(ops: BuiltinPanelAppsOps): BuiltinPanelDef[] {
+  const sessionChatNativeInstalled = ops.isSessionChatInstalled()
+  const defs: BuiltinPanelDef[] = [
+    {
+      handle: sessionsPanelApp,
+      app: makeSessionsPanelApp<SessionDescriptor>({ listSessions: ops.listSessions }),
+    },
+    {
+      handle: agentsOverviewApp,
+      app: makeAgentsOverviewApp<SessionDescriptor>({ listSessions: ops.listSessions }),
+    },
+    {
+      handle: bureauSessionsApp,
+      app: makeBureauSessionsApp<SessionDescriptor>({ listSessions: ops.listSessions }),
+    },
+    {
+      handle: sessionStoryApp,
+      app: makeSessionStoryPanelApp<SessionDescriptor>({ listSessions: ops.listSessions }),
+    },
+    // Live-session widget — resource ui://live_session/view, also bound to
+    // `agent_start` via _meta.ui.resourceUri (agent-tools.ts) so a launch
+    // auto-renders it.
+    {
+      handle: liveSessionApp,
+      app: makeLiveSessionApp({ httpBaseUrl: ops.httpBaseUrl }),
+    },
+  ]
+
+  // Session-chat widget — thin loopback-HTTP launcher for the installed
+  // `@agentproto/session-chat` app's standalone UI (deep-linked iframe when
+  // installed, install notice otherwise; see apps/src/session-chat).
+  // Mounted ONLY when the native app isn't installed: once it is, its own
+  // MCP Apps tool (`app_ui_session_chat`, app-ui-apps.ts) is the one and
+  // only launch path — a strict-CSP host (Codex) can't fetch this
+  // widget's loopback HTTP calls, so offering both would just add a
+  // broken option next to the working one. `agent_start`'s launch-card
+  // binding (agent-tools.ts) makes the matching choice.
+  if (!sessionChatNativeInstalled) {
+    defs.push({
+      handle: sessionChatApp,
+      app: makeSessionChatApp({
+        httpBaseUrl: ops.httpBaseUrl,
+        isSessionChatInstalled: ops.isSessionChatInstalled,
+        // Hand every result a live embed token so a host-cached widget
+        // (Claude Desktop's per-conversation srcdoc) re-arms itself
+        // after a daemon restart instead of 403ing on its dead baked
+        // token.
+        mintEmbedToken: () => stableAppEmbedToken("agentproto_session_chat"),
+      }),
+    })
+  }
+
+  // Work-board widget — kanban over the Task ledger (see apps/src/
+  // work-board). Read path only; writes go through task_claim/
+  // task_update/task_create over the bridge, same as every other caller.
+  defs.push({
+    handle: workBoardApp,
+    app: makeWorkBoardApp<TaskRecord>({ listTasks: ops.listTasks }),
+  })
+
+  // Reviews widget — a verdict list + detail view over the review ledger
+  // (see apps/src/review-panel). Writes go through review_cancel/
+  // review_run/review_pr/review_export over the bridge, same as every
+  // other caller. Mounted only when a review runner is wired (always true
+  // on the real daemon; `listReviews` is optional here so a test harness
+  // building `makeBuiltinPanelApps` without one — e.g.
+  // `builtinPanelCatalogEntries`'s stub ops below — still gets a
+  // deterministic, small app list).
+  if (ops.listReviews) {
+    defs.push({
+      handle: reviewPanelApp,
+      app: makeReviewPanelApp({ listReviews: ops.listReviews }),
+    })
+  }
+
+  // App Store widget — the browser/launcher over app_catalog + installed
+  // apps (see apps/src/store). Initial snapshot only when the ops are
+  // wired; writes (install/update/uninstall) always go through the SAME
+  // MCP verbs every other caller uses — no second install path.
+  if (ops.listCatalog && ops.listInstalled && ops.listUpdates) {
+    defs.push({
+      handle: storeApp,
+      app: makeStoreApp({
+        listCatalog: ops.listCatalog,
+        listInstalled: ops.listInstalled,
+        listUpdates: ops.listUpdates,
+      }),
+    })
+  }
+
+  return defs
+}
+
 /**
  * Build the builtin panel apps, ready to pass into `registerMcpApps`
  * alongside installed apps' UI panels.
@@ -116,82 +224,14 @@ export interface BuiltinPanelAppsOps {
 export function makeBuiltinPanelApps(
   ops: BuiltinPanelAppsOps,
 ): AgnoMcpApp<any, any>[] {
-  const sessionChatNativeInstalled = ops.isSessionChatInstalled()
-  return [
-    makeSessionsPanelApp<SessionDescriptor>({ listSessions: ops.listSessions }),
-    makeAgentsOverviewApp<SessionDescriptor>({ listSessions: ops.listSessions }),
-    makeBureauSessionsApp<SessionDescriptor>({ listSessions: ops.listSessions }),
-    makeSessionStoryPanelApp<SessionDescriptor>({ listSessions: ops.listSessions }),
-    // Live-session widget — resource ui://live_session/view, also bound to
-    // `agent_start` via _meta.ui.resourceUri (agent-tools.ts) so a launch
-    // auto-renders it.
-    makeLiveSessionApp({ httpBaseUrl: ops.httpBaseUrl }),
-    // Session-chat widget — thin loopback-HTTP launcher for the installed
-    // `@agentproto/session-chat` app's standalone UI (deep-linked iframe when
-    // installed, install notice otherwise; see apps/src/session-chat).
-    // Mounted ONLY when the native app isn't installed: once it is, its own
-    // MCP Apps tool (`app_ui_session_chat`, app-ui-apps.ts) is the one and
-    // only launch path — a strict-CSP host (Codex) can't fetch this
-    // widget's loopback HTTP calls, so offering both would just add a
-    // broken option next to the working one. `agent_start`'s launch-card
-    // binding (agent-tools.ts) makes the matching choice.
-    ...(sessionChatNativeInstalled
-      ? []
-      : [
-          makeSessionChatApp({
-            httpBaseUrl: ops.httpBaseUrl,
-            isSessionChatInstalled: ops.isSessionChatInstalled,
-            // Hand every result a live embed token so a host-cached widget
-            // (Claude Desktop's per-conversation srcdoc) re-arms itself
-            // after a daemon restart instead of 403ing on its dead baked
-            // token.
-            mintEmbedToken: () => stableAppEmbedToken("agentproto_session_chat"),
-          }),
-        ]),
-    // Work-board widget — kanban over the Task ledger (see apps/src/
-    // work-board). Read path only; writes go through task_claim/
-    // task_update/task_create over the bridge, same as every other caller.
-    makeWorkBoardApp<TaskRecord>({ listTasks: ops.listTasks }),
-    // Reviews widget — a verdict list + detail view over the review ledger
-    // (see apps/src/review-panel). Writes go through review_cancel/
-    // review_run/review_pr/review_export over the bridge, same as every
-    // other caller. Mounted only when a review runner is wired (always true
-    // on the real daemon; `listReviews` is optional here so a test harness
-    // building `makeBuiltinPanelApps` without one — e.g.
-    // `builtinPanelCatalogEntries`'s stub ops below — still gets a
-    // deterministic, small app list).
-    ...(ops.listReviews ? [makeReviewPanelApp({ listReviews: ops.listReviews })] : []),
-    // App Store widget — the browser/launcher over app_catalog + installed
-    // apps (see apps/src/store). Initial snapshot only when the ops are
-    // wired; writes (install/update/uninstall) always go through the SAME
-    // MCP verbs every other caller uses — no second install path.
-    ...(ops.listCatalog && ops.listInstalled && ops.listUpdates
-      ? [
-          makeStoreApp({
-            listCatalog: ops.listCatalog,
-            listInstalled: ops.listInstalled,
-            listUpdates: ops.listUpdates,
-          }),
-        ]
-      : []),
-  ]
+  return builtinPanelDefs(ops).map(def => def.app)
 }
 
-/** The panels' `AppHandle`s (catalog identity: `id`/`name`/
- *  `description`), in the same order `makeBuiltinPanelApps` mounts their
- *  `AgnoMcpApp` counterparts — zipped together below to pair each handle
- *  with its actual mounted tool id / resource uri. */
-const PANEL_APP_HANDLES: readonly AppHandle[] = [
-  sessionsPanelApp,
-  agentsOverviewApp,
-  bureauSessionsApp,
-  sessionStoryApp,
-  liveSessionApp,
-  sessionChatApp,
-  workBoardApp,
-  reviewPanelApp,
-  storeApp,
-]
+/** The appId of the first-party App Store app (published in the apps
+ *  catalog) — the native replacement for the builtin `@agentproto/store`
+ *  panel. Single source of truth; http-app-ui.ts re-exports it under its
+ *  historical `INSTALLED_STORE_APP_ID` name. */
+export const INSTALLED_STORE_APP_ID = "@agentproto/app-store"
 
 export interface BuiltinPanelCatalogEntry {
   readonly appId: string
@@ -200,6 +240,14 @@ export interface BuiltinPanelCatalogEntry {
   readonly dir: string
   readonly category: "builtin"
   readonly installed: true
+  /** Additive marker distinguishing a daemon builtin panel from an
+   *  installable catalog app. */
+  readonly builtin: true
+  /** True when a full native app replaces this builtin fallback panel
+   *  (`@agentproto/app-store` for the `@agentproto/store` widget).
+   *  `app_catalog` hides fallback entries so the native app is the only
+   *  store the operator sees. */
+  readonly fallback?: true
   readonly hasUi: true
   readonly hasArtifact: false
   readonly hasSkill: false
@@ -306,26 +354,50 @@ export function resolveBuiltinPanelUi(
   return { html: handle.ui.html, tools: handle.ui.tools ?? [] }
 }
 
-export function builtinPanelCatalogEntries(): BuiltinPanelCatalogEntry[] {
-  const apps = makeBuiltinPanelApps({
+export interface BuiltinPanelCatalogOptions {
+  /** Installed-app registry (AppRegistry-shaped) for the real fallback state:
+   *  the session-chat widget is omitted when `@agentproto/session-chat` is
+   *  installed with a UI block, and `@agentproto/store` is flagged fallback
+   *  when `@agentproto/app-store` is installed with a UI block (a UI-less
+   *  install cannot serve a page, so the builtin stays live). Omitted = no
+   *  native apps. */
+  readonly appRegistry?: { getApp(appId: string): { readonly ui?: unknown } | undefined }
+}
+
+export function builtinPanelCatalogEntries(
+  options: BuiltinPanelCatalogOptions = {},
+): BuiltinPanelCatalogEntry[] {
+  const get = (appId: string) => {
+    const registry = options.appRegistry
+    if (!registry) return undefined
+    try {
+      const installedId = resolveInstalledAppId(registry, appId)
+      return installedId === undefined ? undefined : registry.getApp(installedId)
+    } catch {
+      // Same fail-closed posture as index.ts's isSessionChatInstalled: a
+      // registry lookup that throws must not claim the native app is live
+      // (or break the catalog call).
+      return undefined
+    }
+  }
+  const sessionChatNativeInstalled = get(SESSION_CHAT_APP_ID)?.ui != null
+  const storeNativeInstalled = get(INSTALLED_STORE_APP_ID)?.ui != null
+  const defs = builtinPanelDefs({
     listSessions: () => [],
     httpBaseUrl: "http://127.0.0.1:0",
-    isSessionChatInstalled: () => false,
+    isSessionChatInstalled: () => sessionChatNativeInstalled,
     listTasks: (boardId) => ({ boardId: boardId ?? "ws:default", tasks: [] }),
-    // Always provided (never omitted) here, same reasoning as
-    // `isSessionChatInstalled: () => false` above: `PANEL_APP_HANDLES` is
-    // zipped against this call's output BY INDEX, so the review panel and
-    // the store must always be present in this specific call regardless of
-    // whether the real daemon happens to have a review runner wired or any
-    // store ops at all.
+    // Always provided here so the review panel and the store are present in
+    // this catalog call regardless of whether the real daemon happens to
+    // have a review runner wired or any store ops at all.
     listReviews: async () => ({ total: 0, attestations: [] }),
     listCatalog: async () => [],
     listInstalled: () => [],
     listUpdates: () => [],
   })
-  return apps.map((app, i) => {
-    const handle = PANEL_APP_HANDLES[i]!
+  return defs.map(({ handle, app }) => {
     const slug = (handle.id ?? app.id).replace(/^@[^/]+\//, "")
+    const fallback = handle.id === storeApp.id && storeNativeInstalled
     return {
       appId: handle.id ?? `@agentproto/${slug}`,
       name: handle.name ?? app.title,
@@ -333,6 +405,8 @@ export function builtinPanelCatalogEntries(): BuiltinPanelCatalogEntry[] {
       dir: `packages/apps/src/${slug}`,
       category: "builtin",
       installed: true,
+      builtin: true,
+      ...(fallback ? { fallback: true as const } : {}),
       hasUi: true,
       hasArtifact: false,
       hasSkill: false,

@@ -4384,7 +4384,9 @@ export function registerAppTools(
       "cache (or, for the default catalog when it was never reachable, from the embedded " +
       "first-party list). A failing source is reported in a trailing `{ warnings: [...] }` " +
       "content block, never as an error. Installed apps absent from the catalog are included " +
-      "too, as are the always-on builtin panels (category `builtin`).",
+      "too, as are the always-on builtin panels (category `builtin`, `builtin: true`; " +
+      "fallbacks `@agentproto/store` / `@agentproto/session-chat-widget` are hidden once " +
+      "`@agentproto/app-store` / `@agentproto/session-chat` is installed).",
     {
       scopeId: z
         .string()
@@ -4479,10 +4481,8 @@ export function registerAppTools(
         })
       }
 
-      // Builtin panels (sessions-panel, agents-overview, bureau-sessions,
-      // session-story, live-session) — always present, no app_install
-      // step, never persisted to ~/.agentproto/apps.json.
-      entries.push(...builtinPanelCatalogEntries().map(e => ({ ...e })))
+      // Builtin panels + their real fallback state (see builtin-apps.ts).
+      entries.push(...builtinPanelCatalogEntries({ appRegistry }).filter(e => !e.fallback).map(e => ({ ...e })))
 
       // Entries stay the first content block (a bare JSON array) so existing
       // clients keep parsing; warnings ride in a second block only when present.

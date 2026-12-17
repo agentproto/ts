@@ -124,7 +124,7 @@ describe("app install <dir> without a daemon", () => {
     expect(typeof rec!["installedAt"]).toBe("string")
     const { listInstalledApps } = await import("../app-serve.js")
     expect(listInstalledApps()).toEqual([
-      { appId: "@t/a", dir, dataDir: join(home, ".agentproto", "app-data", encodeURIComponent("@t/a")) },
+      { appId: "@t/a", dir, dataDir: join(home, ".agentproto", "app-data", encodeURIComponent("@t/a")), version: "0.1.0" },
     ])
   })
 

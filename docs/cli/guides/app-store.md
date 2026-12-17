@@ -12,9 +12,10 @@ agentproto serve   # then open http://127.0.0.1:<port>/store in a browser
 (`/apps/@agentproto/app-store/ui`) when it is installed, and otherwise to the
 builtin panel's standalone UI (`/apps/@agentproto/store/ui`). The panel is a
 daemon builtin, like the sessions panel: nothing to install, the fallback on a
-fresh daemon, and it always shows up under `app_catalog` (category
-`builtin`). The builtin panel is the plain list described below; the installed
-app is the storefront.
+fresh daemon. It shows up under `app_catalog` as a `builtin` entry until the
+first-party App Store app is installed, at which point the builtin fallback is
+hidden so only the native store appears. The builtin panel is the plain list
+described below; the installed app is the storefront.
 
 ## What the shelf shows
 

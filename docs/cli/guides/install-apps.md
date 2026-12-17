@@ -56,7 +56,9 @@ public catalog only lists compiled bundles for the same reason.
 
 ## Use it
 
-`agentproto app list` shows every installed app and where its data lives.
+`agentproto app list` shows every installed app with its version, install
+source (local, git, or bundle plus the catalog it came from), any available
+update, and where its data lives.
 An app with a UI opens from the Store panel (**Open**), or as a standalone
 page with `agentproto app serve --app <appId>`. Its agents and workflows are
 available to the daemon right away; see

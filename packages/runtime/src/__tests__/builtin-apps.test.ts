@@ -11,7 +11,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { registerMcpApps } from "../mcp/apps-adapter.js"
-import { makeBuiltinPanelApps, isValidDeepLinkSessionId, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
+import { makeBuiltinPanelApps, builtinPanelCatalogEntries, isValidDeepLinkSessionId, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
 
 const EXPECTED = [
   { toolId: "agentproto_sessions", resourceUri: "ui://agentproto_sessions/view" },
@@ -160,6 +160,47 @@ describe("builtin-apps.ts — boot-time mount, no app_install required", () => {
     expect((content.text.match(/\.\/assets/g) ?? []).length).toBe(0)
 
     await client.close()
+  })
+})
+
+describe("builtinPanelCatalogEntries — builtin marker + live fallback state", () => {
+  it("marks every builtin entry with builtin: true and keeps the chat widget when native is absent", () => {
+    const entries = builtinPanelCatalogEntries()
+    expect(entries.length).toBeGreaterThan(0)
+    for (const entry of entries) {
+      expect(entry.builtin).toBe(true)
+      expect(entry.category).toBe("builtin")
+    }
+    expect(entries.some(e => e.appId === "@agentproto/session-chat-widget")).toBe(true)
+    expect(entries.some(e => e.appId === "@agentproto/store")).toBe(true)
+    expect(entries.find(e => e.appId === "@agentproto/store")?.fallback).toBeUndefined()
+  })
+
+  it("omits the chat widget once @agentproto/session-chat is installed", () => {
+    const appRegistry = {
+      getApp: (id: string) => (id === "@agentproto/session-chat" ? { ui: {} } : undefined),
+    }
+    const entries = builtinPanelCatalogEntries({ appRegistry })
+    expect(entries.some(e => e.appId === "@agentproto/session-chat-widget")).toBe(false)
+    // Ordering of the remaining panels stays intact (no index mis-pairing).
+    expect(entries.find(e => e.appId === "@agentproto/work-board")?.toolId).toBe("agentproto_work_board")
+    expect(entries.find(e => e.appId === "@agentproto/store")?.toolId).toBe("agentproto_store")
+  })
+
+  it("flags the builtin store as fallback once @agentproto/app-store is installed with a UI", () => {
+    const appRegistry = {
+      getApp: (id: string) => (id === "@agentproto/app-store" ? { ui: {} } : undefined),
+    }
+    const entries = builtinPanelCatalogEntries({ appRegistry })
+    expect(entries.find(e => e.appId === "@agentproto/store")?.fallback).toBe(true)
+  })
+
+  it("keeps the builtin store live when @agentproto/app-store has no UI block", () => {
+    const appRegistry = {
+      getApp: (id: string) => (id === "@agentproto/app-store" ? {} : undefined),
+    }
+    const entries = builtinPanelCatalogEntries({ appRegistry })
+    expect(entries.find(e => e.appId === "@agentproto/store")?.fallback).toBeUndefined()
   })
 })
 
