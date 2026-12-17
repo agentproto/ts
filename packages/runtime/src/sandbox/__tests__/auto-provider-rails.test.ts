@@ -575,10 +575,13 @@ describe("auto sandbox overflow rails", () => {
         stable: { ...TEMPLATES.stable, baked: { cli: SIZES.large.baked.cli } },
       },
     }
+    const extend = vi.fn(async () => {})
     const legs = fakeLegs({
       computer: async () => Promise.reject(capacityError()),
+      e2b: async () => ({ ...booted("sbx_e2b_1"), extendTimeout: extend }),
       loadE2bLimits: async () => limits,
       env: { AGENTPROTO_E2B_TEMPLATE: xlarge.alias },
+      now: () => new Date("2026-10-27T12:00:00.000Z"),
     })
     const maxEurPerBox = 0.01
     const defaultCap = capMsFor(maxEurPerBox)
@@ -598,7 +601,6 @@ describe("auto sandbox overflow rails", () => {
     expect(result.lifetimeMs).toBe(xlargeCap)
     expect(legs.e2bBoot).toHaveBeenCalledTimes(1)
     const bootSpec = legs.e2bBoot.mock.calls[0]?.[0] as SandboxSpec
-    const e2bConfig = (bootSpec.config as { e2b?: { timeoutMs?: number } }).e2b
-    expect(e2bConfig?.timeoutMs).toBe(xlargeCap)
+    expect((bootSpec.config as { timeoutMs?: number }).timeoutMs).toBe(xlargeCap)
   })
 })
