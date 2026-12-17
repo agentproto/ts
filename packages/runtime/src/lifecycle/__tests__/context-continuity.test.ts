@@ -290,6 +290,18 @@ describe("computeContextContinuityStatus", () => {
     expect(status.autoCompactAboveThreshold).toBe(true)
   })
 
+  it("propagates autoCompactEnabled/atPct/minPct through policy layers", () => {
+    const resolved = resolveContextContinuityPolicy(
+      { autoCompactEnabled: true, autoCompactAtPct: 80, autoCompactMinPct: 10 },
+      undefined,
+      { autoCompactAtPct: 90 },
+      { autoCompactEnabled: false },
+    )
+    expect(resolved.autoCompactEnabled).toBe(false)
+    expect(resolved.autoCompactAtPct).toBe(90)
+    expect(resolved.autoCompactMinPct).toBe(10)
+  })
+
   it("keeps 0 (disabled) on a 1M window", () => {
     const off = resolveContextContinuityPolicy(undefined, undefined, undefined, { autoCompactAtTokens: 0 })
     expect(computeContextContinuityStatus("sess_1m", off, 1_000_000, 900_000).autoCompactAboveThreshold).toBe(false)

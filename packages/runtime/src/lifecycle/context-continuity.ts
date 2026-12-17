@@ -92,9 +92,9 @@ export interface ContextContinuityPolicy
    * session can grow without ever compacting. An absolute count does not
    * care how big the window is.
    *
-   * Clamped into `[1000, 600000]`; `0` disables autocompact. Unset = the
-   * default: `max(150k, warnAtPct% of the window)`, so a 1M window compacts
-   * at 550k, not 150k (see `resolveAutoCompactTokens`). */
+   * Clamped into `[1000, 600000]`; `0` disables autocompact. Unset = a
+   * proportion of the real model window (autoCompactAtPct/warnAtPct, catalog),
+   * with an optional relative minimum (autoCompactMinPct). */
   autoCompactAtTokens?: number
   /** Optional display label for UIs. */
   label?: string

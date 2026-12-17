@@ -35,6 +35,7 @@ import {
   type AutoCompactControllerDeps,
   type WorkInProgressSnapshot,
 } from "../automation/auto-compact.js"
+import { contextContinuityInputSchema } from "../spawn/field-schemas.js"
 import {
   CONTEXT_CONTINUITY_DEFAULTS,
   computeContextContinuityStatus,
@@ -624,5 +625,15 @@ describe("nativeHarnessAutoCompactReason", () => {
     expect(nativeHarnessAutoCompactReason("claude-code", true)).toBeUndefined()
     expect(nativeHarnessAutoCompactReason("claude-code", false)).toBeUndefined()
     expect(nativeHarnessAutoCompactReason("unknown-harness", undefined)).toBeUndefined()
+  })
+})
+
+describe("contextContinuityInputSchema", () => {
+  it("keeps autoCompactEnabled/atPct/minPct (spawn/HTTP override schema)", () => {
+    const parsed = contextContinuityInputSchema.parse({ autoCompactEnabled: true, autoCompactAtPct: 80, autoCompactMinPct: 10, autoCompactAtTokens: 1234 })
+    expect(parsed.autoCompactEnabled).toBe(true)
+    expect(parsed.autoCompactAtPct).toBe(80)
+    expect(parsed.autoCompactMinPct).toBe(10)
+    expect(parsed.autoCompactAtTokens).toBe(1234)
   })
 })

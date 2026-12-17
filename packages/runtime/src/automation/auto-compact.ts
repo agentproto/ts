@@ -56,8 +56,7 @@ import { resolveContextWindow } from "@agentproto/model-catalog/llm"
  *     receives, never as a turn of its own.
  */
 
-/** Default absolute threshold: 150k tokens of context. On a window larger
- *  than 200k it is a FLOOR, not the value: see {@link resolveAutoCompactTokens}. */
+/** Fallback absolute threshold when no usable window is known (model unknown). */
 export const AUTO_COMPACT_DEFAULT_TOKENS = 150_000
 /** Hard ceiling for the threshold: a session never autocompacts above it.
  *  Sized for a 1M-token window: stays below the default continue-fresh (75%)
@@ -141,9 +140,6 @@ export interface AutoCompactSettings {
   atPct?: number
   minPct?: number
 }
-
-/** Default autocompact proportion of the real model window (near end of context). */
-export const AUTO_COMPACT_DEFAULT_PCT = 75
 
 /**
  * Effective threshold for a session. An explicitly configured absolute value

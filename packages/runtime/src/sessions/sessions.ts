@@ -5714,9 +5714,9 @@ export function createSessionsRegistry(opts?: {
     if (!harnessAdvertisesCompactCommand(rt) && !adapterSupportsCompact(rt.agentSession)) {
       if (rt.desc.autoCompactDisabledReason !== "no-compact-command") { rt.desc.autoCompactDisabledReason = "no-compact-command"; schedulePersist(); const msg = "[auto-compact] disabled: harness advertises no compact command"; appendLine(rt, msg, "stdout"); transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: msg }) }
       return
-    }
+    } else if (rt.desc.autoCompactDisabledReason === "no-compact-command") { delete rt.desc.autoCompactDisabledReason; schedulePersist() }
     const nativeOff = nativeHarnessAutoCompactReason(rt.desc.harness ?? rt.desc.adapterSlug, rt.desc.contextContinuity?.autoCompactEnabled)
-    if (nativeOff) { if (rt.desc.autoCompactDisabledReason !== nativeOff) { rt.desc.autoCompactDisabledReason = nativeOff; schedulePersist(); const msg = "[auto-compact] disabled: harness compacts natively (set autoCompactEnabled=true to override)"; appendLine(rt, msg, "stdout"); transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: msg }) } return }
+    if (nativeOff) { if (rt.desc.autoCompactDisabledReason !== nativeOff) { rt.desc.autoCompactDisabledReason = nativeOff; schedulePersist(); const msg = "[auto-compact] disabled: harness compacts natively (set autoCompactEnabled=true to override)"; appendLine(rt, msg, "stdout"); transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: msg }) } return } else if (rt.desc.autoCompactDisabledReason === "native-harness-compaction") { delete rt.desc.autoCompactDisabledReason; schedulePersist() }
     const controller = (rt.autoCompact ??= createAutoCompactController({
       readTokens: () => rt.desc.contextUsed,
       readThreshold: () => {
