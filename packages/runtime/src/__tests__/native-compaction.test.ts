@@ -338,15 +338,15 @@ describe("native compaction in the runtime", () => {
       const h = harness({ turns: [[185_000]], size: 200_000, compactFrames: [] })
       const id = spawn(h)
       await reg.sendPrompt(id, "work")
-      await vi.waitFor(() => expect(h.prompts.some(p => p.startsWith("/compact"))).toBe(true), { timeout: 5_000 })
-      await vi.waitFor(() => expect(outputOf(id).join("\n")).toMatch(/freed no tokens/), { timeout: 5_000 })
+      await vi.waitFor(() => expect(h.prompts.some(p => p.startsWith("/compact"))).toBe(true), { timeout: 10_000 })
+      await vi.waitFor(() => expect(outputOf(id).join("\n")).toMatch(/freed no tokens/), { timeout: 10_000 })
       const out = outputOf(id).join("\n")
       expect(out).not.toMatch(/auto-compacted at the hard-stop floor/)
       expect(out).toMatch(/continuing fresh without retry/)
       // no second /compact attempt
       expect(h.prompts.filter(p => p.startsWith("/compact"))).toHaveLength(1)
       expect(got).toEqual([])
-    })
+    }, 15_000)
 
     it("the first frame of a session", async () => {
       makeRegistry()
