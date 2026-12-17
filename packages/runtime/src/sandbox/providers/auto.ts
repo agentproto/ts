@@ -327,18 +327,22 @@ const resolveSize = (
     : null
 }
 
-/** The template id the e2b provider will ACTUALLY boot, mirroring its own
- *  `resolveTemplate`: explicit template, else the size preset, else the bare
- *  default template. Exported for the template-default parity test. */
+/** The template the e2b provider will ACTUALLY boot, mirroring its own
+ *  `resolveTemplate`: explicit template, else the size preset, else the
+ *  `AGENTPROTO_E2B_TEMPLATE` env override, else the bare default template.
+ *  Exported for the template-default parity test. */
 export const templateIdForParity = (
   config: AutoSandboxConfig,
   limits: E2bLimitsModule,
+  env: NodeJS.ProcessEnv = process.env,
 ): string | undefined => {
   if (config.e2b?.template !== undefined) return config.e2b.template
   if (config.e2b?.size !== undefined) {
     const preset = resolveSize(config, limits)
     return preset?.alias ?? preset?.id ?? undefined
   }
+  const fromEnv = env.AGENTPROTO_E2B_TEMPLATE?.trim()
+  if (fromEnv) return fromEnv
   return limits.DEFAULT_TEMPLATE
 }
 
@@ -417,6 +421,7 @@ const capTimeoutMs = async (
 const templateParityIssue = async (
   config: AutoSandboxConfig,
   loadLimits: () => Promise<E2bLimitsModule>,
+  env: NodeJS.ProcessEnv,
 ): Promise<string | undefined> => {
   const computerConfig = isRecord(config.computer) ? config.computer : {}
   const e2bCliVersion =
@@ -439,7 +444,7 @@ const templateParityIssue = async (
   if (!limits.TEMPLATES || !limits.SIZES) {
     return "e2b template metadata is unavailable"
   }
-  const templateId = templateIdForParity(config, limits)
+  const templateId = templateIdForParity(config, limits, env)
   if (templateId === undefined) return "e2b template CLI version is unknown"
   const entries: Array<E2bSizeLike | E2bTemplateLike> = [
     ...Object.values(limits.TEMPLATES),
@@ -726,7 +731,7 @@ export function createAutoSandboxProviderHandle(
       const secrets = selectOverflowSecrets(opts.env, overflow)
       if ("reason" in secrets) return refuse(secrets.reason)
 
-      const parityIssue = await templateParityIssue(config, loadLimits)
+      const parityIssue = await templateParityIssue(config, loadLimits, env)
       if (parityIssue !== undefined) return refuse(parityIssue)
 
       const timeout = await capTimeoutMs(config, overflow, loadLimits)

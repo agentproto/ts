@@ -18,6 +18,7 @@ import {
   DEFAULT_SANDBOX_TIMEOUT_MS,
   DEFAULT_SIZE,
   DEFAULT_TEMPLATE,
+  E2B_TEMPLATE_ENV,
   SIZES,
   TEMPLATES,
 } from "@agentproto/sandbox-e2b"
@@ -515,5 +516,26 @@ describe("auto sandbox overflow rails", () => {
     expect(templateIdForParity({ e2b: { size: "large" } }, divergingLimits())).toBe(
       SIZES.large.alias,
     )
+  })
+
+  it("respects AGENTPROTO_E2B_TEMPLATE for parity (per-account override)", () => {
+    const limits = divergingLimits()
+    expect(
+      templateIdForParity({}, limits, { [E2B_TEMPLATE_ENV]: "agentproto-workstation-custom" }),
+    ).toBe("agentproto-workstation-custom")
+    // explicit config.template still wins over env
+    expect(
+      templateIdForParity(
+        { e2b: { template: "explicit-template" } },
+        limits,
+        { [E2B_TEMPLATE_ENV]: "agentproto-workstation-custom" },
+      ),
+    ).toBe("explicit-template")
+    // size still wins over env
+    expect(
+      templateIdForParity({ e2b: { size: "large" } }, limits, {
+        [E2B_TEMPLATE_ENV]: "agentproto-workstation-custom",
+      }),
+    ).toBe(SIZES.large.alias)
   })
 })
