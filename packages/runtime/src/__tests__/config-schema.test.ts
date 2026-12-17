@@ -627,6 +627,32 @@ describe("defaults.spawn.delegationGate key", () => {
   })
 })
 
+describe("defaults.spawn.bundleValidation key", () => {
+  it("is hot, writable and defaults to warn", () => {
+    expect(findConfigKey("defaults.spawn.bundleValidation")).toMatchObject({
+      apply: "hot",
+      writable: true,
+      default: "warn",
+    })
+  })
+
+  it("accepts warn and strict but rejects an unknown mode", () => {
+    for (const mode of ["warn", "strict"] as const) {
+      expect(validateConfigKeyValue("defaults.spawn.bundleValidation", mode)).toEqual({ ok: true })
+    }
+    expect(validateConfigKeyValue("defaults.spawn.bundleValidation", "block").ok).toBe(false)
+  })
+
+  it("accepts the key inside a full config and rejects an unknown value", () => {
+    expect(
+      validateConfig({ defaults: { spawn: { bundleValidation: "strict" } } }).issues,
+    ).toEqual([])
+    expect(
+      validateConfig({ defaults: { spawn: { bundleValidation: "block" } } }).issues.length,
+    ).toBeGreaterThan(0)
+  })
+})
+
 describe("defaults.identity.requireProof key", () => {
   it("is hot, writable and defaults to an empty list", () => {
     expect(findConfigKey("defaults.identity.requireProof")).toMatchObject({

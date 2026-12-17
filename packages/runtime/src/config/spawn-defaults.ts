@@ -382,9 +382,9 @@ export interface SpawnDefaultsConfig {
      *  without changing a decision, `enforce` refuses a mount whose command
      *  the workspace allowlist does not admit. */
     stdioMountGate?: StdioMountGateMode
-    /** Profile ids any session may name at spawn, in addition to its own
-     *  recorded profile. Default []. */
+    /** Profile ids any session may name at spawn, in addition to its own recorded profile. Default []. */
     sharedProfiles?: string[]
+    /** Unknown bundle id mode: `warn` (default) skips, `strict` refuses with `unknown_bundle`. */ bundleValidation?: "warn" | "strict"
   }
   /** Daemon-wide sandbox safety-net policy. */
   sandbox?: {

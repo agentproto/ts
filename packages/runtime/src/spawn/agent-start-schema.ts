@@ -243,6 +243,7 @@ export const agentStartInputShape = {
   bundles: jsonTolerant(z.array(z.string()))
     .optional()
     .describe(help("bundles")),
+  bundleValidation: z.enum(["warn", "strict"]).optional(),
   daemonMount: mcpBool
     .optional()
     .describe(help("daemonMount")),
