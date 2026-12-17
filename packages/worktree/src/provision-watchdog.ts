@@ -113,6 +113,10 @@ export interface ProvisionWatchdog {
   /** Enter a phase. `watched: false` pauses the stall clock for phases that
    *  run in-process and print nothing (`clone`, `copy`); `maxMs` still runs. */
   phase(phase: ProvisionPhase, watched: boolean): void
+  /** Pause the stall clock until the next watched `phase()` call (e.g. while
+   *  queued for a provisioning slot); `maxMs` keeps running. An optional
+   *  `phase` records what is waiting so a `maxMs` trip names it. */
+  pause(phase?: ProvisionPhase): void
   stop(): void
 }
 
@@ -160,11 +164,13 @@ export function startProvisionWatchdog(opts: ProvisionWatchdogOptions): Provisio
   const armStall = (): void => {
     if (stallTimer) clearTimeout(stallTimer)
     stallTimer = undefined
-    if (opts.stallTimeoutMs <= 0 || trip) return
+    // Paused (queued or in an unwatched in-process phase): no stall timer at
+    // all. The next watched phase re-arms it from a fresh lastActivity.
+    if (!watched || opts.stallTimeoutMs <= 0 || trip) return
     const wait = Math.max(0, lastActivity + opts.stallTimeoutMs - now())
     stallTimer = setTimeout(() => {
       stallTimer = undefined
-      if (!watched) return armStall()
+      if (!watched) return
       if (now() - lastActivity >= opts.stallTimeoutMs) return fire("stall")
       armStall()
     }, wait)
@@ -198,6 +204,11 @@ export function startProvisionWatchdog(opts: ProvisionWatchdogOptions): Provisio
       current = next
       watched = isWatched
       lastActivity = now()
+      armStall()
+    },
+    pause(phase) {
+      if (phase) current = phase
+      watched = false
       armStall()
     },
     stop,

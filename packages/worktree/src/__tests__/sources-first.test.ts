@@ -68,15 +68,61 @@ describe("sources-first preparation", () => {
     await expect(waitForWorktreePreparation(cwd, "deps", 50)).rejects.toThrow("No worktree preparation is recorded")
   })
 
+  it("keeps sources ready and gives an actionable message when depsCmd fails", async () => {
+    const preparation = await prepareSourcesFirst({
+      ...recipe,
+      depsCmd: `node -e "process.stderr.write('install broke'); process.exit(2)"`,
+    }, { cwd, repoRoot: cwd }, {})
+    preparation.start(new AbortController().signal, () => {})
+    await settledWorktreePreparation(cwd)
+    expect(preparation.state).toMatchObject({ sources: "ready", deps: "failed" })
+    expect(preparation.state.message).toContain("pousse ta branche et lis la CI")
+    expect(preparation.state.message).toContain("deps: command exited with 2")
+  })
+
   it("expires the preparation budget while queued and never starts dependencies", async () => {
     const preparation = await prepareSourcesFirst(recipe, { cwd, repoRoot: cwd }, { maxMs: 1000 })
     provisionScheduler.configure({ ...DEFAULT_PROVISION_LIMITS, concurrency: 1 })
     const occupied = await provisionScheduler.acquire({ repoKey: cwd })
     try {
       preparation.start(new AbortController().signal, () => {})
-      await expect(waitForWorktreePreparation(cwd, "deps", 3000)).rejects.toThrow("provisioning cap")
+      await expect(waitForWorktreePreparation(cwd, "deps", 3000)).rejects.toThrow(
+        /phase "deps".*provisioning cap/,
+      )
       expect(provisionScheduler.snapshot().queued).toBe(0)
       await expect(readFile(join(cwd, "installs"))).rejects.toMatchObject({ code: "ENOENT" })
+    } finally {
+      occupied.release()
+      provisionScheduler.configure(DEFAULT_PROVISION_LIMITS)
+    }
+  })
+
+  it("stays queued past stallTimeoutMs instead of failing when maxMs is larger", async () => {
+    const preparation = await prepareSourcesFirst(
+      { ...recipe, sourcesCmd: "true" },
+      { cwd, repoRoot: cwd },
+      { stallTimeoutMs: 200, maxMs: 10_000 },
+    )
+    provisionScheduler.configure({ ...DEFAULT_PROVISION_LIMITS, concurrency: 1 })
+    const occupied = await provisionScheduler.acquire({ repoKey: cwd })
+    try {
+      preparation.start(new AbortController().signal, () => {})
+      await new Promise(resolve => setTimeout(resolve, 600))
+      expect(preparation.state).toMatchObject({
+        sources: "ready",
+        deps: "queued",
+        typescript: "queued",
+      })
+      expect(preparation.state.message).toBeUndefined()
+      expect(provisionScheduler.snapshot()).toMatchObject({ running: 1, queued: 1 })
+      occupied.release()
+      await Promise.all([
+        waitForWorktreePreparation(cwd, "deps", 5_000),
+        waitForWorktreePreparation(cwd, "typescript", 5_000),
+      ])
+      expect(preparation.state).toMatchObject({ deps: "ready", typescript: "ready" })
+      await expect(readFile(join(cwd, "installs"), "utf8")).resolves.toBe("installed\n")
+      await expect(readFile(join(cwd, "typescript"))).resolves.toBeDefined()
     } finally {
       occupied.release()
       provisionScheduler.configure(DEFAULT_PROVISION_LIMITS)

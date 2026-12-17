@@ -82,12 +82,18 @@ set up, torn down, and what dev services it runs:
 
 - **`worktree.setup` / `worktree.teardown`** — a single (multiline) shell
   string or an array of commands, run sequentially with the worktree as cwd.
-  A failing setup command **fails provisioning** with its captured output; a
-  failing teardown command is logged but never blocks cleanup. Hooks run
-  WITHOUT a TTY, so their env is explicitly non-interactive: `CI=true` and
+  On the blocking provisioning path, a failing setup command **fails
+  provisioning** with its captured output. With background daemon preparation
+  (`agent_start({ worktree })` / `sourcesFirst`), the worktree and session
+  start once sources are ready and the setup failure is reported on
+  `worktreePreparation` instead of failing provisioning: `state.message` names
+  the failing phase, `deps` stays `ready` once clone/deps/copy finished, and
+  `typescript` is marked `failed` as the catch-all follow-up capability. A
+  failing teardown command is
+  logged but never blocks cleanup. Hooks run WITHOUT a TTY, so their env is
+  explicitly non-interactive: `CI=true` and
   `npm_config_confirm_modules_purge=false` are set unless the environment
-  already defines them (so `pnpm`/`npm` never abort on a confirmation
-  prompt).
+  already defines them (so `pnpm`/`npm` never abort on a confirmation prompt).
 - **`worktree.depsCmd` / `worktree.linkPaths`** — declarative defaults for
   `worktree.provision`'s own `depsCmd`/`linkPaths` inputs (see above): a
   caller that provisions a worktree WITHOUT passing those inputs explicitly —

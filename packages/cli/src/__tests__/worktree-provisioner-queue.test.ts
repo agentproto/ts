@@ -1,5 +1,5 @@
-import { describe, it, expect, afterEach } from "vitest"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { describe, it, expect, afterEach, vi } from "vitest"
+import { access, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { realpathSync } from "node:fs"
@@ -135,6 +135,33 @@ describe("makeWorktreeProvisioner and the provisioning queue", () => {
     const progress: WorktreeProvisionProgress[] = []
     await makeWorktreeProvisioner(configPath)({ cwd: repoRoot, slug: "progress", base: "main", onProgress: p => progress.push(p) })
     expect(progress.at(-1)).toEqual({ kind: "done", outcome: "ok" })
+  })
+
+  it("returns sources ready while a worktree.setup-only repo runs its hook in the background", { timeout: 20_000 }, async () => {
+    const repoRoot = await makeRepo()
+    await writeFile(
+      join(repoRoot, "agentproto.json"),
+      JSON.stringify({ worktree: { setup: `node -e "require('node:fs').writeFileSync('hook-ran', 'yes')"` } }),
+    )
+    git(repoRoot, "add", ".")
+    git(repoRoot, "commit", "-q", "-m", "setup hook")
+    const out = await makeWorktreeProvisioner(await makeConfig({}))({
+      cwd: repoRoot,
+      slug: "setup-background",
+      base: "main",
+      adapter: "mock",
+    })
+    expect(out.isolated).toBe(true)
+    if (!out.isolated) throw new Error("expected an isolated worktree")
+    expect(out.preparation?.state).toMatchObject({ sources: "ready", deps: "queued" })
+    const hookRan = await access(join(out.cwd, "hook-ran")).then(() => true, () => false)
+    expect(hookRan).toBe(false)
+
+    out.preparation!.start(new AbortController().signal, () => {})
+    await vi.waitFor(() => {
+      expect(out.preparation!.state).toMatchObject({ sources: "ready", deps: "ready", typescript: "ready" })
+    }, { timeout: 10_000 })
+    expect(await access(join(out.cwd, "hook-ran")).then(() => true, () => false)).toBe(true)
   })
 })
 

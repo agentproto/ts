@@ -224,11 +224,13 @@ what it is doing: `starting queued #2` while it waits for a provisioning slot
 (see [`worktree`](./worktree.md#provisioning-concurrency)), or `starting deps`
 / `starting setup` etc. once it holds one. `sessions show <id>` prints a
 `provision:` line, and `--json` carries the full
-`provisioning: { state, position, phase, startedAt }` object. A session that
-booted from `sourcesFirst` instead carries `worktreePreparation: { sources,
-deps, typescript, message? }`, each capability `queued` / `running` / `ready` /
-`failed` / `cancelled`; run [`worktree wait`](./worktree.md#wait) before a
-command that needs them.
+`provisioning: { state, position, phase, startedAt }` object. Once a session's
+worktree has its sources (from `sourcesFirst` or regular daemon provisioning),
+the row carries `worktreePreparation: { sources, deps, typescript, message? }`,
+each capability `queued` / `running` / `ready` / `failed` / `cancelled`; a
+failed dependency installation keeps `sources: ready`, sets `deps: failed`, and
+puts the next step in `message`. Run [`worktree wait`](./worktree.md#wait)
+before a command that needs them.
 
 ### `board`
 

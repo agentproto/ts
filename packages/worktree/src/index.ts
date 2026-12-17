@@ -360,4 +360,13 @@ export {
 } from "./checkpoint-gc.js"
 export { setGhExecutor, type GhExecutor } from "./gh-exec.js"
 
-export { settledWorktreePreparation, waitForWorktreePreparation } from "./sources-first.js"
+export {
+  prepareWorktreeInBackground,
+  settledWorktreePreparation,
+  waitForWorktreePreparation,
+  type PrepareWorktreeOptions,
+  type PreparationTask,
+  type PreparationTaskControls,
+  type WorktreePreparation,
+  type WorktreePreparationState,
+} from "./sources-first.js"

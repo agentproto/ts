@@ -126,8 +126,9 @@ became recently active, or vanished is aborted rather than acted on stale.
 
 ### `wait`
 
-Blocks until a worktree's phased, background preparation
-([`sourcesFirst`](#phased-provisioning-from-sources-sourcesfirst)) reaches a
+Blocks until a worktree's background preparation (the phased
+[`sourcesFirst`](#phased-provisioning-from-sources-sourcesfirst) recipe or the
+regular daemon provisioning that runs after sources are ready) reaches a
 capability, for a script that needs that capability before it runs. Run it
 **inside** the worktree: it reads the preparation record in that worktree's own
 git dir. It needs no daemon.
@@ -199,6 +200,20 @@ as the other worktree lifecycle defaults:
   and `typescript` as `queued` / `running` / `ready` / `failed` / `cancelled`
   (`sources` is `ready` once the session exists); `agentproto worktree wait`
   blocks a dependent command until one is ready.
+- Regular daemon provisioning (without `sourcesFirst`) uses the same
+  background mechanism: the worktree is returned as soon as its sources are
+  ready, and `depsCmd` / `worktree.setup` hooks / clone/copy phases keep
+  running under `worktreePreparation`. `deps` flips to `ready` once
+  clone/deps/copy are done, before `worktree.setup` hooks run, so `worktree
+  wait --for deps` does not block on setup hooks. A dependency-installation
+  failure no longer fails provisioning: the session can start, `state.deps`
+  becomes `failed`, `state.sources` stays `ready`, and `state.message`
+  explains the failure and the next step (push the branch and read CI, or
+  retry the install in the worktree). A failing `worktree.setup` hook leaves
+  `deps: ready`, marks `typescript: failed` as the catch-all follow-up
+  capability (there is no dedicated `setup` field), and names `worktree.setup`
+  in `state.message`; clone/copy failures are attributed to their own phase.
+  A config declaring only `worktree.setup` still works this way.
 
 ## Spawning an agent straight into a worktree
 
@@ -238,7 +253,10 @@ holds a slot goes behind one that holds none). `git worktree add` and other
 cheap steps are never queued, and a provisioning with no heavy phase skips the
 queue entirely. See [config-schema](../reference/config-schema.md#worktrees-object)
 for `provisionConcurrencyByRepo` and the optional `provisionLoadFactor` load
-guard.
+guard. If a guarded command waits for command-guard admission, provisioning
+releases its scheduler slot for the wait and re-acquires one before the guarded
+command actually runs, so a saturated host does not turn the queue into
+head-of-line blocking.
 
 While a spawn waits, `agentproto sessions` shows `starting queued #2`, and
 `agent_sessions_list` / `session_list` carry

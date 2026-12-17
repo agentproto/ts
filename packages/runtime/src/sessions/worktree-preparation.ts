@@ -9,10 +9,10 @@ export const provisioningView = (s: Pick<SessionDescriptor, "provisioning" | "wo
 type WorktreePreparationState = NonNullable<SessionDescriptor["worktreePreparation"]>
 
 /**
- * Follows the background preparation (dependencies, type-checking setup) of
- * sessions whose worktree started from its sources alone: the latest state is
- * written onto the session descriptor, and the cancel hook registered for a
- * row fires once when the row ends.
+ * Follows the background preparation (dependencies, setup hooks,
+ * type-checking) of sessions whose worktree started with sources ready: the
+ * latest state is written onto the session descriptor, and the cancel hook
+ * registered for a row fires once when the row ends.
  */
 export function createWorktreePreparationTracker(
   rows: ReadonlyMap<string, { desc: SessionDescriptor }>,

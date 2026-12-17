@@ -9,7 +9,11 @@ import { execGit } from "../../exec.js"
 import { expandGlob } from "../../glob.js"
 import { loadConfigFromBase, normalizeHook } from "../../config.js"
 import { loadLocalWorktreeConfig, resolveLocalWriteFiles } from "../../local-config.js"
-import { prepareSourcesFirst } from "../../sources-first.js"
+import {
+  prepareSourcesFirst,
+  prepareWorktreeInBackground,
+  type PreparationTask,
+} from "../../sources-first.js"
 import { cloneEntries } from "../../clone.js"
 import { shallowSourceWarning } from "../../shallow-source.js"
 import { runSetup, HookError } from "../../lifecycle.js"
@@ -19,11 +23,10 @@ import { removeWorktreeFast } from "../../fast-remove.js"
 import {
   ProvisionCancelledError,
   currentProvisionContext,
-  provisionScheduler,
-  type ProvisionLease,
   type ProvisionPhase,
   type ProvisionProgress,
 } from "../../provision-scheduler.js"
+import { createProvisionLeaseKeeper, type ProvisionLeaseKeeper } from "../../provision-lease.js"
 import { writeWorktreeMarker } from "../../provenance.js"
 import { startProvisionWatchdog, type ProvisionWatchdog } from "../../provision-watchdog.js"
 
@@ -218,8 +221,137 @@ export const provisionWorktreeBuiltin = implementTool(
       return { cwd, branch }
     }
 
+    // Sources are ready as soon as cheap prep finishes. Callers that can
+    // surface a background preparation (the daemon's session spawn) get the
+    // worktree now; clone/deps/copy/setup run in the background and report
+    // through the existing WorktreePreparation vocabulary. A failed install
+    // is `deps: failed` on an otherwise usable worktree, never a failed
+    // provisioning.
+    if (ctx?.onSourcesReady) {
+      const backgroundCtx = ctx
+      const regularSetup = config && hasSetup ? config : undefined
+      let activeStep: ProvisionPhase = firstHeavy
+      const tasks: PreparationTask[] = [
+        {
+          capability: "deps",
+          phase: firstHeavy,
+          watched: true,
+          run: async ({ signal: runSignal, onOutput, admission, enterPhase }) => {
+            if (cloneGlobs.length > 0) {
+              activeStep = "clone"
+              enterPhase("clone", false)
+              report({ kind: "phase", phase: "clone" })
+              try {
+                await cloneEntries(input.repoRoot, cwd, cloneGlobs, runSignal)
+              } catch (err) {
+                if (err instanceof ProvisionCancelledError) throw err
+                throw new Error(
+                  `cloneGlobs failed: ${err instanceof Error ? err.message : String(err)}`,
+                )
+              }
+            }
+            if (depsCmd) {
+              activeStep = "deps"
+              enterPhase("deps", true)
+              report({ kind: "phase", phase: "deps" })
+              const result = await runSetupCommand(depsCmd, cwd, {
+                env: {
+                  ...nonInteractiveEnv(process.env, backgroundCtx.env),
+                  ...(backgroundCtx.env ?? {}),
+                },
+                onOutput,
+                signal: runSignal,
+                onBeforeRun: admission.onBeforeRun,
+                onAdmissionWait: admission.onAdmissionWait,
+                onAdmissionAdmitted: admission.onAdmissionAdmitted,
+              })
+              if (runSignal.aborted) throw new ProvisionCancelledError()
+              if (result.exitCode !== 0) {
+                throw new Error(
+                  `depsCmd '${depsCmd}' failed (exit ${result.exitCode}): ${result.stderr || result.stdout}`,
+                )
+              }
+            }
+            if (copyGlobs.length > 0) {
+              activeStep = "copy"
+              enterPhase("copy", false)
+              report({ kind: "phase", phase: "copy" })
+              await copyEntries(runSignal)
+            }
+          },
+        },
+      ]
+      if (regularSetup) {
+        tasks.push({
+          capability: null,
+          phase: "setup",
+          watched: true,
+          run: async ({ signal: runSignal, onOutput, admission, enterPhase }) => {
+            activeStep = "setup"
+            enterPhase("setup", true)
+            report({ kind: "phase", phase: "setup" })
+            const sessionEnvFile = await ensureSessionEnvFile(cwd).catch(() => undefined)
+            await runSetup(
+              regularSetup,
+              {
+                sourceCheckoutPath: input.repoRoot,
+                worktreePath: cwd,
+                branchName: branch,
+                ...(sessionEnvFile ? { sessionEnvFile } : {}),
+              },
+              {
+                ...(input.setupLogPath ? { logPath: input.setupLogPath } : {}),
+                ...(input.retrySetupOnFailure ? { retryOnFailure: true } : {}),
+                ...(backgroundCtx.env ? { env: backgroundCtx.env } : {}),
+                onOutput,
+                signal: runSignal,
+                onBeforeRun: admission.onBeforeRun,
+                onAdmissionWait: admission.onAdmissionWait,
+                onAdmissionAdmitted: admission.onAdmissionAdmitted,
+              },
+            )
+          },
+        })
+      }
+      const retry = "pousse ta branche et lis la CI, ou relance la préparation dans ce worktree."
+      try {
+        signal?.throwIfAborted()
+        const preparation = await prepareWorktreeInBackground({
+          cwd,
+          repoRoot: input.repoRoot,
+          context: backgroundCtx,
+          ...(input.setupLogPath ? { logPath: input.setupLogPath } : {}),
+          initialState: { sources: "ready", deps: "queued", typescript: "queued" },
+          tasks,
+          describeFailure: (reason, state) => {
+            if (state.deps === "cancelled" || state.typescript === "cancelled") return reason
+            switch (activeStep) {
+              case "deps":
+                return `Les sources sont prêtes, mais l'installation des dépendances a échoué (${reason}) : pousse ta branche et lis la CI, ou relance l'installation dans ce worktree.`
+              case "clone":
+                return `Les sources sont prêtes, mais le clonage des entrées cloneGlobs a échoué (${reason}) : ${retry}`
+              case "copy":
+                return `Les sources sont prêtes, mais la copie des entrées copyGlobs a échoué (${reason}) : ${retry}`
+              case "setup":
+                return `Les sources sont prêtes, mais les hooks worktree.setup ont échoué (${reason}) : ${retry}`
+              default:
+                return `Les sources sont prêtes, mais la préparation du worktree a échoué (${reason}) : ${retry}`
+            }
+          },
+        })
+        signal?.throwIfAborted()
+        backgroundCtx.onSourcesReady?.(preparation)
+        report({ kind: "done", outcome: "ok" })
+        return { cwd, branch }
+      } catch (error) {
+        report({ kind: "done", outcome: signal?.aborted ? "cancelled" : "failed" })
+        if (signal?.aborted) await discardCancelledWorktree(input.repoRoot, cwd, branch)
+        throw error
+      }
+    }
+
     let phase: ProvisionPhase = firstHeavy
-    let lease: ProvisionLease | undefined
+    let keeper: ProvisionLeaseKeeper | undefined
     // Boot bounds (stall + hard cap). Armed only once the heavy segment really
     // runs, so time spent queued behind other provisionings never counts. The
     // watchdog's signal is merged with the caller's: either one tree-kills the
@@ -244,18 +376,24 @@ export const provisionWorktreeBuiltin = implementTool(
       forwardOutput(JSON.stringify({
         kind: "provision_slow",
         phase,
-        state: lease ? "running" : "queued",
+        state: keeper?.held ? "running" : "queued",
         elapsedMs: Math.round(performance.now() - queuedAt),
       }) + "\n", "stderr")
     }, 300_000)
     alert.unref()
     try {
-      lease = await provisionScheduler.acquire({
+      keeper = createProvisionLeaseKeeper({
         repoKey: resolve(input.repoRoot),
         ...(ctx?.callerKey ? { callerKey: ctx.callerKey } : {}),
         ...(signal ? { signal } : {}),
         onQueued: (position) => report({ kind: "queued", position, phase: firstHeavy }),
       })
+      const admission = {
+        onBeforeRun: () => keeper!.acquire(),
+        onAdmissionWait: () => keeper!.onAdmissionWait(),
+        onAdmissionAdmitted: () => keeper!.onAdmissionAdmitted(),
+      }
+      await keeper.acquire()
       if (signal?.aborted) throw new ProvisionCancelledError()
       if ((ctx?.stallTimeoutMs ?? 0) > 0 || (ctx?.maxMs ?? 0) > 0) {
         watchdog = startProvisionWatchdog({
@@ -301,6 +439,7 @@ export const provisionWorktreeBuiltin = implementTool(
           env: { ...nonInteractiveEnv(process.env, ctx?.env), ...(ctx?.env ?? {}) },
           onOutput,
           ...(runSignal ? { signal: runSignal } : {}),
+          ...admission,
         })
         // A killed install exits non-zero; that is a cancellation, not a failure.
         if (runSignal?.aborted) throw new ProvisionCancelledError()
@@ -348,6 +487,7 @@ export const provisionWorktreeBuiltin = implementTool(
               ...(ctx?.env ? { env: ctx.env } : {}),
               onOutput,
               ...(runSignal ? { signal: runSignal } : {}),
+              ...admission,
             },
           )
         } catch (err) {
@@ -372,7 +512,7 @@ export const provisionWorktreeBuiltin = implementTool(
     } finally {
       clearTimeout(alert)
       watchdog?.stop()
-      lease?.release()
+      keeper?.release()
     }
 
     report({ kind: "done", outcome: "ok" })
