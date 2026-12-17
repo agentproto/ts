@@ -1,3 +1,5 @@
+import { resolveContextWindow } from "@agentproto/model-catalog/llm"
+
 /**
  * Autocompact: an ABSOLUTE token threshold that compacts a session's
  * context while it is idle, plus the short resume prompt that puts the
@@ -54,8 +56,7 @@
  *     receives, never as a turn of its own.
  */
 
-/** Default absolute threshold: 150k tokens of context. On a window larger
- *  than 200k it is a FLOOR, not the value: see {@link resolveAutoCompactTokens}. */
+/** Fallback absolute threshold when no usable window is known (model unknown). */
 export const AUTO_COMPACT_DEFAULT_TOKENS = 150_000
 /** Hard ceiling for the threshold: a session never autocompacts above it.
  *  Sized for a 1M-token window: stays below the default continue-fresh (75%)
@@ -68,25 +69,105 @@ export const AUTO_COMPACT_MIN_TOKENS = 1_000
  *  compacts, when the policy sets no `warnAtPct` of its own. */
 const AUTO_COMPACT_DEFAULT_WINDOW_PCT = 55
 
+/** Harnesses known to compact context natively; agentproto auto-compact stays off unless explicitly enabled. */
+export const NATIVE_AUTO_COMPACT_HARNESSES = new Set([
+  "claude-code",
+  "codex",
+  "opencode",
+  "antigravity",
+  "mistral-vibe",
+])
+
+export function nativeHarnessAutoCompactReason(
+  harness: string | undefined,
+  enabled: boolean | undefined,
+): "native-harness-compaction" | undefined {
+  if (enabled === true) return undefined
+  if (enabled === false) return undefined
+  const slug = (harness ?? "").trim().toLowerCase()
+  return NATIVE_AUTO_COMPACT_HARNESSES.has(slug) ? "native-harness-compaction" : undefined
+}
+
+/** A harness-reported context size is treated as missing when absent or not positive. */
+function hasKnownContextSize(value: number | undefined): value is number {
+  return value !== undefined && Number.isFinite(value) && value > 0
+}
+
+function catalogContextWindow(model: string | undefined): number | undefined {
+  if (!model) return undefined
+  const raw = model.trim()
+  if (!raw) return undefined
+  // Try the full id, then the trailing segment (provider/model).
+  const candidates = raw.includes("/") ? [raw, raw.slice(raw.lastIndexOf("/") + 1)] : [raw]
+  for (const candidate of candidates) {
+    const entry = resolveContextWindow(candidate)
+    if (entry && Number.isFinite(entry.contextWindow) && entry.contextWindow > 0) {
+      return entry.contextWindow
+    }
+  }
+  return undefined
+}
+
 /**
- * Effective threshold for a session. An explicitly configured value is only
- * clamped. When none is configured (the default), the threshold scales with
- * the window: `max(150k, warnAtPct% of contextSize)`, clamped to
- * {@link AUTO_COMPACT_MAX_TOKENS}. A 200k window keeps 150k; a 1M window
- * gets 550k instead of compacting at 15%.
+ * Resolve the context window to use for % scaling and the hard cap imposed by
+ * the harness.
+ *
+ * - When the adapter reports no usable size, fall back to the catalog window
+ *   for the model (so a known model is not compacted at 14% just because the
+ *   harness announced size=0). The hard cap is the same as the scale window.
+ * - When the adapter size is known but the catalog window is larger by a
+ *   factor > 1.5, the adapter is confusing its own limit with the model window:
+ *   use the catalog window for % scale and keep the adapter size as an upper
+ *   bound (the harness compacts at that point anyway).
+ * - Otherwise keep the adapter size.
+ */
+export function resolveEffectiveContextWindow(
+  adapterSize: number | undefined,
+  model?: string,
+): { scaleWindow: number | undefined; hardCap: number | undefined } {
+  const catalog = catalogContextWindow(model)
+  if (!hasKnownContextSize(adapterSize)) {
+    return { scaleWindow: catalog, hardCap: catalog }
+  }
+  if (catalog !== undefined && catalog > adapterSize * 1.5) {
+    return { scaleWindow: catalog, hardCap: adapterSize }
+  }
+  return { scaleWindow: adapterSize, hardCap: adapterSize }
+}
+
+export interface AutoCompactSettings {
+  enabled?: boolean
+  atPct?: number
+  minPct?: number
+}
+
+/**
+ * Effective threshold for a session. An explicitly configured absolute value
+ * is only clamped. When none is configured, the threshold is a proportion of
+ * the real model context window (catalog), with an optional relative minimum.
+ * No fixed 150k-token floor: minimum is relative to the window.
  */
 export function resolveAutoCompactTokens(
   configured: number | undefined | null,
   contextSize: number | undefined,
   warnAtPct: number = AUTO_COMPACT_DEFAULT_WINDOW_PCT,
+  model?: string,
+  settings?: AutoCompactSettings,
 ): number {
+  if (settings?.enabled === false) return 0
   if (configured !== undefined && configured !== null) return clampAutoCompactTokens(configured)
-  if (contextSize === undefined || !Number.isFinite(contextSize) || contextSize <= 0) {
+  const { scaleWindow, hardCap } = resolveEffectiveContextWindow(contextSize, model)
+  if (scaleWindow === undefined || !Number.isFinite(scaleWindow) || scaleWindow <= 0) {
     return AUTO_COMPACT_DEFAULT_TOKENS
   }
-  return clampAutoCompactTokens(
-    Math.max(AUTO_COMPACT_DEFAULT_TOKENS, Math.floor((contextSize * warnAtPct) / 100)),
-  )
+  const pct = settings?.atPct ?? warnAtPct
+  const minPct = settings?.minPct ?? 0
+  const relativeMin = Math.floor((scaleWindow * minPct) / 100)
+  const scaled = Math.max(relativeMin, Math.floor((scaleWindow * pct) / 100))
+  const capped = hardCap !== undefined && Number.isFinite(hardCap) && hardCap > 0
+    ? Math.min(scaled, Math.floor(hardCap))
+    : scaled
+  return clampAutoCompactTokens(capped)
 }
 
 /**
@@ -113,6 +194,20 @@ const AUTO_COMPACT_REARM_GROWTH_FRACTION = 0.25
 
 export function readFiniteTokens(value: number | undefined): number | undefined {
   return value !== undefined && Number.isFinite(value) ? value : undefined
+}
+
+/** True when a compaction left the context token count unchanged (no gain). */
+export function isNoCompactionGain(
+  before: number | undefined,
+  after: number | undefined,
+): boolean {
+  return (
+    before !== undefined &&
+    Number.isFinite(before) &&
+    after !== undefined &&
+    Number.isFinite(after) &&
+    after === before
+  )
 }
 
 /** Why autocompact did (not) fire. */

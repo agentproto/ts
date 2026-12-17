@@ -454,7 +454,7 @@ async function continueAgentSessionFreshOnce(
     throw new Error(`Session ${prev.id} has no resolved context continuity policy`)
   }
 
-  const contextPct = computeContextPct(prev.contextSize, prev.contextUsed) ?? policy.continueFreshAtPct
+  const contextPct = computeContextPct(prev.contextSize, prev.contextUsed, prev.model) ?? policy.continueFreshAtPct
   const checkpoint = await buildContextCheckpoint(prev, {
     contextPct,
     baseDir: opts.baseDir,

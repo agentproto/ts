@@ -384,7 +384,11 @@ export function registerSessionStateTools(ctx: SessionToolsContext): void {
         policy,
         desc.contextSize,
         desc.contextUsed,
+        desc.model,
       )
+      if (desc.autoCompactDisabledReason) {
+        status.autoCompactDisabledReason = desc.autoCompactDisabledReason
+      }
       return {
         content: [{ type: "text", text: JSON.stringify(status) }],
       }

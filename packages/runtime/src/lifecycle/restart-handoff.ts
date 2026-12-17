@@ -263,7 +263,7 @@ function buildCheckpointSection(prev: SessionDescriptor): Promise<ContextCheckpo
   // (a box session's `cwd` is a path inside the box, meaningless here).
   const policy = prev.contextContinuity ?? CONTEXT_CONTINUITY_DEFAULTS
   const contextPct =
-    computeContextPct(prev.contextSize, prev.contextUsed) ?? policy.continueFreshAtPct
+    computeContextPct(prev.contextSize, prev.contextUsed, prev.model) ?? policy.continueFreshAtPct
   return buildContextCheckpoint(
     { ...prev, contextContinuity: policy },
     {

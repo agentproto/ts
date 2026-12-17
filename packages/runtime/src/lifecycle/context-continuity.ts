@@ -1,4 +1,4 @@
-import { clampAutoCompactTokens, resolveAutoCompactTokens } from "../automation/auto-compact.js"
+import { clampAutoCompactTokens, resolveAutoCompactTokens, resolveEffectiveContextWindow } from "../automation/auto-compact.js"
 import type { SessionDescriptor } from "../sessions/descriptor.js"
 
 /**
@@ -63,6 +63,25 @@ export interface ContextContinuityPolicy
     Partial<ContextContinuityCheckpointSections> {
   mode?: ContextContinuityMode
   /**
+   * Enable/disable automatic compaction (absolute threshold). When false,
+   * autocompact never runs (equivalent to autoCompactAtTokens: 0).
+   * Unset defaults to true, except harness defaults may disable it for
+   * harnesses that compact natively.
+   */
+  autoCompactEnabled?: boolean
+  /**
+   * Percentage of the real model context window at which autocompact triggers.
+   * The window is resolved from the embedded model catalog (not the harness-
+   * reported size, which may be a compaction threshold). Unset falls back to
+   * `warnAtPct`.
+   */
+  autoCompactAtPct?: number
+  /**
+   * Minimum autocompact threshold as a percentage of the real model context
+   * window. Replaces the fixed 150k-token floor. Unset defaults to 0.
+   */
+  autoCompactMinPct?: number
+  /**
    * Absolute token threshold for autocompact: when an IDLE session's
    * context reaches this many tokens, the daemon compacts it (the same
    * `/compact` path as `session_compact`) and, when a mission is in
@@ -73,9 +92,9 @@ export interface ContextContinuityPolicy
    * session can grow without ever compacting. An absolute count does not
    * care how big the window is.
    *
-   * Clamped into `[1000, 600000]`; `0` disables autocompact. Unset = the
-   * default: `max(150k, warnAtPct% of the window)`, so a 1M window compacts
-   * at 550k, not 150k (see `resolveAutoCompactTokens`). */
+   * Clamped into `[1000, 600000]`; `0` disables autocompact. Unset = a
+   * proportion of the real model window (autoCompactAtPct/warnAtPct, catalog),
+   * with an optional relative minimum (autoCompactMinPct). */
   autoCompactAtTokens?: number
   /** Optional display label for UIs. */
   label?: string
@@ -156,6 +175,9 @@ export interface ResolvedContextContinuityPolicy
   extends ContextContinuityThresholds,
     Required<ContextContinuityCheckpointSections> {
   mode: ContextContinuityMode
+  autoCompactEnabled?: boolean
+  autoCompactAtPct?: number
+  autoCompactMinPct?: number
   /** See {@link ContextContinuityPolicy.autoCompactAtTokens} (clamped).
    *  Optional so a policy persisted before autocompact existed still
    *  deserialises; absent = the window-scaled default. */
@@ -217,6 +239,8 @@ export interface ContextContinuityStatus {
   autoCompactAtTokens: number
   /** Whether the session is currently at or above the absolute threshold. */
   autoCompactAboveThreshold: boolean
+  /** Why absolute auto-compaction is disabled for this session, when known. */
+  autoCompactDisabledReason?: "no-compact-command" | "native-harness-compaction"
 }
 
 export type ContextContinuityState =
@@ -298,6 +322,9 @@ function mergePolicyLayer(
   if (!override) return base
   return {
     mode: override.mode ?? base.mode,
+    autoCompactEnabled: override.autoCompactEnabled ?? base.autoCompactEnabled,
+    autoCompactAtPct: override.autoCompactAtPct ?? base.autoCompactAtPct,
+    autoCompactMinPct: override.autoCompactMinPct ?? base.autoCompactMinPct,
     autoCompactAtTokens:
       override.autoCompactAtTokens === undefined
         ? base.autoCompactAtTokens
@@ -369,18 +396,36 @@ export function resolveContextContinuityPolicy(
  * crossed every lower threshold (warn/compact/continue-fresh/hard-stop) on
  * the way there, since `contextUsed` grows toward — not straight to — the
  * window size.
+ *
+ * When the adapter reports no usable context size, the model catalog is used
+ * as a fallback. When the adapter size is known but the catalog window is
+ * larger by a factor > 1.5, the catalog window is used for % scale and the
+ * adapter size is kept as an upper bound.
  */
 export function computeContextPct(
   contextSize: number | undefined,
   contextUsed: number | undefined,
+  model?: string,
 ): number | null {
-  if (contextSize === undefined || contextSize <= 0) return null
+  const { scaleWindow, hardCap } = resolveEffectiveContextWindow(contextSize, model)
+  if (scaleWindow === undefined || scaleWindow <= 0) return null
   if (contextUsed === undefined || contextUsed < 0) return null
-  if (contextUsed === contextSize) return null
-  // Clamp to contextSize in the percentage; implausibly large values are
-  // handled upstream by plausibleContextUsed, but we guard here too.
-  const used = Math.min(contextUsed, contextSize)
-  return Math.round((used / contextSize) * 100)
+  const adapterSizeUsable = contextSize !== undefined && Number.isFinite(contextSize) && contextSize > 0
+  const ambiguous = adapterSizeUsable && contextUsed === contextSize
+  // Keep the original ambiguity guard when we are using the adapter's own
+  // reported size as the scale (no catalog fallback/override changed it).
+  if (ambiguous && scaleWindow === contextSize) return null
+  const cap = hardCap ?? scaleWindow
+  const used = Math.min(contextUsed, cap, scaleWindow)
+  // When the adapter cap is the binding limit (catalog window much larger),
+  // reaching that cap means the harness is effectively full. Report 100% so
+  // the percent-based continuity floor stays reachable, but keep the ambiguity
+  // guard for the historical "raw token count reported as both size and used" bug.
+  if (hardCap !== undefined && hardCap < scaleWindow && adapterSizeUsable && contextUsed >= hardCap) {
+    if (ambiguous) return null
+    return 100
+  }
+  return Math.round((used / scaleWindow) * 100)
 }
 
 /** Map a percentage to the policy state without considering mode. */
@@ -443,8 +488,9 @@ export function computeContextContinuityStatus(
   policy: ResolvedContextContinuityPolicy,
   contextSize: number | undefined,
   contextUsed: number | undefined,
+  model?: string,
 ): ContextContinuityStatus {
-  const pct = computeContextPct(contextSize, contextUsed)
+  const pct = computeContextPct(contextSize, contextUsed, model)
   const state = pct === null ? "ok" : contextContinuityStateForPct(pct, policy)
   const nextAction = contextContinuityNextAction(state, policy.mode)
 
@@ -461,6 +507,8 @@ export function computeContextContinuityStatus(
     policy.autoCompactAtTokens,
     contextSize,
     policy.warnAtPct,
+    model,
+    { enabled: policy.autoCompactEnabled, atPct: policy.autoCompactAtPct, minPct: policy.autoCompactMinPct },
   )
   return {
     sessionId,

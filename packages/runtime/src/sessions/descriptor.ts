@@ -1374,9 +1374,9 @@ export interface SessionDescriptor {
    *  hasn't moved) would immediately re-ask, since the `ask` state covers
    *  the whole `[compactAtPct, hardStopAtPct)` band, not just the instant it
    *  was crossed. The hard-stop threshold is never suppressed by this — it
-   *  is checked ahead of `ask` in `contextContinuityStateForPct` and fires
-   *  regardless of any acknowledgment. */
+   *  is checked ahead of `ask` in `contextContinuityStateForPct` and fires regardless of any acknowledgment. */
   contextContinuityAckedAtPct?: number
+  autoCompactDisabledReason?: "no-compact-command" | "native-harness-compaction"
   /** Id of the most recent checkpoint created for this session. */
   checkpointId?: string
   /** The source session id when this row continues another one: a
