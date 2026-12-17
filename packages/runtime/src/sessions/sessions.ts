@@ -49,8 +49,13 @@ import { readCommandLogEntry, writeCommandLogEntry } from "../command-log.js"
 import { readSandboxLedger } from "../sandbox/ledger.js"
 import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "../tools/tool-call-log.js"
 import { readUsageSnapshots as readUsageSnapshotLines } from "../accounts/usage-snapshot-log.js"
-import { paidCostFor } from "../accounts/terminal-usage.js"
 import { stripTerminalQueries } from "../terminal-query-filter.js"
+import {
+  applyUsageBilling,
+  deriveFrameUsage,
+  stampUsage,
+  usageBillingHints,
+} from "./usage-sync.js"
 import {
   answerTerminalQuery,
   pixelSizeOf,
@@ -3935,42 +3940,7 @@ export function createSessionsRegistry(opts?: {
         // API call re-charges its context prefix), so the estimate reads low,
         // not high — the right direction for a "best-effort running" figure.
         // An unpriced model yields nothing (`no-pricing`), never a cost.
-        const usageModel =
-          (typeof evt.model === "string" && evt.model.length > 0 ? evt.model : undefined) ??
-          rt.desc.activeModel ??
-          rt.desc.model
-        const billingIn = rt.desc.billing && rt.desc.billing !== "unknown" ? rt.desc.billing : undefined
-        const subAuth = rt.desc.auth?.mode === "subscription" ? true : undefined
-        const usage = !rt.adapterReportedCost
-          ? deriveSessionUsage({
-              ...(usageModel !== undefined ? { model: usageModel } : {}),
-              ...(typeof evt.tokensIn === "number" ? { tokensIn: evt.tokensIn } : {}),
-              ...(typeof evt.tokensOut === "number" ? { tokensOut: evt.tokensOut } : {}),
-              ...(typeof evt.cacheReadTokens === "number" ? { cacheReadTokens: evt.cacheReadTokens } : {}),
-              ...(typeof evt.cacheWriteTokens === "number" ? { cacheWriteTokens: evt.cacheWriteTokens } : {}),
-              ...(typeof evt.reasoningTokens === "number" ? { reasoningTokens: evt.reasoningTokens } : {}),
-              ...(typeof evt.tokensIn !== "number" &&
-              typeof evt.tokensOut !== "number" &&
-              typeof evt.used === "number" &&
-              evt.used > 0
-                ? { tokensIn: evt.used }
-                : {}),
-              ...(subAuth ? { subscriptionAuth: true } : {}),
-              ...(billingIn ? { billing: billingIn } : {}),
-            }, pricingResolverFor(rt.desc.route?.gateway))
-          : deriveSessionUsage({
-              // Authoritative adapter cost: still classify billing/paidCostUsd so
-              // subscription sessions (flat-rate) are never reported as paid.
-              ...(usageModel !== undefined ? { model: usageModel } : {}),
-              adapterCostUsd: rt.desc.costUsd,
-              ...(rt.desc.tokensIn !== undefined ? { tokensIn: rt.desc.tokensIn } : {}),
-              ...(rt.desc.tokensOut !== undefined ? { tokensOut: rt.desc.tokensOut } : {}),
-              ...(rt.desc.cacheReadTokens !== undefined ? { cacheReadTokens: rt.desc.cacheReadTokens } : {}),
-              ...(rt.desc.cacheWriteTokens !== undefined ? { cacheWriteTokens: rt.desc.cacheWriteTokens } : {}),
-              ...(rt.desc.reasoningTokens !== undefined ? { reasoningTokens: rt.desc.reasoningTokens } : {}),
-              ...(subAuth ? { subscriptionAuth: true } : {}),
-              ...(billingIn ? { billing: billingIn } : {}),
-            }, pricingResolverFor(rt.desc.route?.gateway))
+        const usage = deriveFrameUsage(rt.desc, evt, rt.adapterReportedCost)
         if (
           !rt.adapterReportedCost &&
           usage.source === "computed" &&
@@ -3984,8 +3954,7 @@ export function createSessionsRegistry(opts?: {
           rt.desc.costUsd = usage.costUsd
           rt.desc.usageSource = "computed"
         }
-        if (usage.billing !== undefined) rt.desc.billing = usage.billing
-        if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
+        stampUsage(rt.desc, usage)
         break
       }
       // Mirror the latest command list onto the descriptor, same as
@@ -4848,8 +4817,7 @@ export function createSessionsRegistry(opts?: {
       ...pickUsageDetail({ ...rt.desc, turns: rt.desc.turnsCompleted }),
       ...(rt.desc.contextSize !== undefined ? { contextSize: rt.desc.contextSize } : {}),
       ...(rt.desc.contextUsed !== undefined ? { contextUsed: rt.desc.contextUsed } : {}),
-      ...(rt.desc.auth?.mode === "subscription" ? { subscriptionAuth: true } : {}),
-      ...(rt.desc.billing && rt.desc.billing !== "unknown" ? { billing: rt.desc.billing } : {}),
+      ...usageBillingHints(rt.desc),
     }, pricingResolverFor(rt.desc.route?.gateway))
 
   /**
@@ -4918,9 +4886,7 @@ export function createSessionsRegistry(opts?: {
     closeTurnStats(rt)
     const usage = buildUsageSnapshot(rt)
     rt.desc.usageSource = usage.source
-    if (usage.costUsd !== undefined) rt.desc.costUsd = usage.costUsd
-    if (usage.billing !== undefined) rt.desc.billing = usage.billing
-    if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
+    stampUsage(rt.desc, usage, { cost: true })
     if (usage.source === "none") return
     transcriptWriter.recordUsageSnapshot(rt.desc.id, usage)
   }
@@ -4996,37 +4962,24 @@ export function createSessionsRegistry(opts?: {
     // live session never shows bare tokens with an unexplained absent cost.
     if (!rt.adapterReportedCost && usage.costUsd === undefined && readerHasTokens) {
       const model = rt.desc.activeModel ?? rt.desc.model
-      const billing =
-        (usage.billing && usage.billing !== "unknown" ? usage.billing : undefined) ??
-        (rt.desc.billing && rt.desc.billing !== "unknown" ? rt.desc.billing : undefined)
       const derived = deriveSessionUsage({
         ...(model !== undefined ? { model } : {}),
         ...(usage.tokensIn !== undefined ? { tokensIn: usage.tokensIn } : {}),
         ...(usage.tokensOut !== undefined ? { tokensOut: usage.tokensOut } : {}),
         ...(usage.cacheReadTokens !== undefined ? { cacheReadTokens: usage.cacheReadTokens } : {}),
         ...(usage.cacheWriteTokens !== undefined ? { cacheWriteTokens: usage.cacheWriteTokens } : {}),
-        ...(rt.desc.auth?.mode === "subscription" ? { subscriptionAuth: true } : {}),
-        ...(billing ? { billing } : {}),
+        ...usageBillingHints(rt.desc, usage.billing),
       }, pricingResolverFor(rt.desc.route?.gateway))
       if (derived.source === "computed" && derived.costUsd !== undefined) {
         rt.desc.costUsd = derived.costUsd
         rt.desc.usageSource = "computed"
       }
-      if (derived.billing !== undefined) rt.desc.billing = derived.billing
-      if (derived.paidCostUsd !== undefined) rt.desc.paidCostUsd = derived.paidCostUsd
+      stampUsage(rt.desc, derived)
     }
 
     // Native-TUI/agent billing: keep `costUsd` as value at API price and
     // derive what the account actually pays from the billing mode.
-    if (usage.billing && usage.billing !== "unknown") rt.desc.billing = usage.billing
-    if (
-      (!rt.desc.billing || rt.desc.billing === "unknown") &&
-      rt.desc.auth?.mode === "subscription"
-    ) {
-      rt.desc.billing = "subscription"
-    }
-    const paid = paidCostFor(rt.desc.billing, rt.desc.costUsd)
-    if (paid !== undefined) rt.desc.paidCostUsd = paid
+    applyUsageBilling(rt.desc, usage.billing)
 
     // Only when the reader actually returned a signal — never
     // synthesize a usage event from nothing. Shape is identical to
