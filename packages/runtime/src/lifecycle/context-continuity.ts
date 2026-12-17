@@ -1,4 +1,4 @@
-import { clampAutoCompactTokens, resolveAutoCompactTokens } from "../automation/auto-compact.js"
+import { clampAutoCompactTokens, resolveAutoCompactTokens, resolveEffectiveContextWindow } from "../automation/auto-compact.js"
 import type { SessionDescriptor } from "../sessions/descriptor.js"
 
 /**
@@ -217,6 +217,8 @@ export interface ContextContinuityStatus {
   autoCompactAtTokens: number
   /** Whether the session is currently at or above the absolute threshold. */
   autoCompactAboveThreshold: boolean
+  /** Why absolute auto-compaction is disabled for this session, when known. */
+  autoCompactDisabledReason?: "no-compact-command"
 }
 
 export type ContextContinuityState =
@@ -369,18 +371,27 @@ export function resolveContextContinuityPolicy(
  * crossed every lower threshold (warn/compact/continue-fresh/hard-stop) on
  * the way there, since `contextUsed` grows toward — not straight to — the
  * window size.
+ *
+ * When the adapter reports no usable context size, the model catalog is used
+ * as a fallback. When the adapter size is known but the catalog window is
+ * larger by a factor > 1.5, the catalog window is used for % scale and the
+ * adapter size is kept as an upper bound.
  */
 export function computeContextPct(
   contextSize: number | undefined,
   contextUsed: number | undefined,
+  model?: string,
 ): number | null {
-  if (contextSize === undefined || contextSize <= 0) return null
+  const { scaleWindow, hardCap } = resolveEffectiveContextWindow(contextSize, model)
+  if (scaleWindow === undefined || scaleWindow <= 0) return null
   if (contextUsed === undefined || contextUsed < 0) return null
-  if (contextUsed === contextSize) return null
-  // Clamp to contextSize in the percentage; implausibly large values are
-  // handled upstream by plausibleContextUsed, but we guard here too.
-  const used = Math.min(contextUsed, contextSize)
-  return Math.round((used / contextSize) * 100)
+  // Keep the original ambiguity guard when we are using the adapter's own
+  // reported size as the scale (no catalog fallback/override changed it).
+  const adapterSizeUsable = contextSize !== undefined && Number.isFinite(contextSize) && contextSize > 0
+  if (adapterSizeUsable && scaleWindow === contextSize && contextUsed === contextSize) return null
+  const cap = hardCap ?? scaleWindow
+  const used = Math.min(contextUsed, cap, scaleWindow)
+  return Math.round((used / scaleWindow) * 100)
 }
 
 /** Map a percentage to the policy state without considering mode. */
@@ -443,8 +454,9 @@ export function computeContextContinuityStatus(
   policy: ResolvedContextContinuityPolicy,
   contextSize: number | undefined,
   contextUsed: number | undefined,
+  model?: string,
 ): ContextContinuityStatus {
-  const pct = computeContextPct(contextSize, contextUsed)
+  const pct = computeContextPct(contextSize, contextUsed, model)
   const state = pct === null ? "ok" : contextContinuityStateForPct(pct, policy)
   const nextAction = contextContinuityNextAction(state, policy.mode)
 
@@ -461,6 +473,7 @@ export function computeContextContinuityStatus(
     policy.autoCompactAtTokens,
     contextSize,
     policy.warnAtPct,
+    model,
   )
   return {
     sessionId,

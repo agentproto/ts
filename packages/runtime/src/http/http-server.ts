@@ -7490,7 +7490,7 @@ code { color: #9ad; }
     }
     const buildResponse = async (): Promise<Record<string, unknown>> => {
       const { source, policy } = withContextPolicy(desc)
-      const pct = computeContextPct(desc.contextSize, desc.contextUsed) ?? policy.continueFreshAtPct
+      const pct = computeContextPct(desc.contextSize, desc.contextUsed, desc.model) ?? policy.continueFreshAtPct
       const checkpoint = await buildContextCheckpoint(source, {
         contextPct: pct,
         ...(b.notes ? { notes: b.notes as string } : {}),
@@ -7608,7 +7608,7 @@ code { color: #9ad; }
       }
       try {
         const { source, policy } = withContextPolicy(prev)
-        const pct = computeContextPct(prev.contextSize, prev.contextUsed) ?? policy.continueFreshAtPct
+        const pct = computeContextPct(prev.contextSize, prev.contextUsed, prev.model) ?? policy.continueFreshAtPct
         // Read-only: never prompt the source session from a dry run.
         const checkpoint = await buildContextCheckpoint(source, {
           contextPct: pct,

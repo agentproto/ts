@@ -220,6 +220,7 @@ import {
   createAutoCompactController,
   deriveLastTurnOutcome,
   hasWorkInProgress,
+  isNoCompactionGain,
   readFiniteTokens,
   resolveAutoCompactTokens,
   type AutoCompactController,
@@ -4047,7 +4048,7 @@ export function createSessionsRegistry(opts?: {
       if (rt.contextRescue) {
         throw new Error(`${caller}: session "${id}" ${CONTEXT_RESCUE_BUSY_MESSAGE}`)
       }
-      const pct = computeContextPct(rt.desc.contextSize, rt.desc.contextUsed)
+      const pct = computeContextPct(rt.desc.contextSize, rt.desc.contextUsed, rt.desc.model)
       if (
         pct !== null &&
         !rt.contextUsedInconsistent &&
@@ -5159,7 +5160,7 @@ export function createSessionsRegistry(opts?: {
     askSource: boolean,
   ): Promise<ContextCheckpoint> {
     const policy = rt.desc.contextContinuity ?? CONTEXT_CONTINUITY_DEFAULTS
-    const pct = computeContextPct(rt.desc.contextSize, rt.desc.contextUsed) ?? policy.continueFreshAtPct
+    const pct = computeContextPct(rt.desc.contextSize, rt.desc.contextUsed, rt.desc.model) ?? policy.continueFreshAtPct
     // The checkpoint reads events.jsonl: make the turn that just ended durable first.
     await transcriptWriter.drain?.(rt.desc.id)
     const checkpoint = await buildContextCheckpoint(
@@ -5276,7 +5277,7 @@ export function createSessionsRegistry(opts?: {
   async function performContextHandoff(rt: SessionRuntime, harness: string): Promise<void> {
     rt.desc.awaitingInput = false
     rt.desc.awaitingQuestion = undefined
-    const pct = computeContextPct(rt.desc.contextSize, rt.desc.contextUsed)
+    const pct = computeContextPct(rt.desc.contextSize, rt.desc.contextUsed, rt.desc.model)
     if (pct !== null) rt.desc.contextContinuityAckedAtPct = pct
     schedulePersist()
     if (!resolveAgentAdapter) {
@@ -5318,7 +5319,7 @@ export function createSessionsRegistry(opts?: {
   const sleepMs = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
 
   function contextPctNow(rt: SessionRuntime): number | null {
-    return rt.contextUsedInconsistent ? null : computeContextPct(rt.desc.contextSize, rt.desc.contextUsed)
+    return rt.contextUsedInconsistent ? null : computeContextPct(rt.desc.contextSize, rt.desc.contextUsed, rt.desc.model)
   }
 
   function announceContextRescue(
@@ -5371,6 +5372,7 @@ export function createSessionsRegistry(opts?: {
         while (rt.busy && isSessionAlive(rt)) await sleepMs(250)
         if (!isSessionAlive(rt)) return
         const pctBefore = contextPctNow(rt) ?? pct
+        const usedBefore = rt.desc.contextUsed
         const floor = rt.desc.contextContinuity?.hardStopAtPct ?? CONTEXT_CONTINUITY_DEFAULTS.hardStopAtPct
         if (pctBefore < floor) return
         appendLine(
@@ -5391,11 +5393,25 @@ export function createSessionsRegistry(opts?: {
         if (!isSessionAlive(rt)) return
         const deadline = Date.now() + (opts?.contextRescueSettleMs ?? 30_000)
         let pctAfter = contextPctNow(rt)
-        while ((pctAfter === null || pctAfter >= floor) && Date.now() < deadline && isSessionAlive(rt)) {
-          await sleepMs(500)
-          pctAfter = contextPctNow(rt)
+        const noGain = (): boolean => isNoCompactionGain(usedBefore, rt.desc.contextUsed)
+        // If compaction freed nothing (identical token measurement), do not wait
+        // or retry: go straight to continue-fresh and do not count the compaction
+        // as "done" in telemetry.
+        if (noGain()) {
+          appendLine(
+            rt,
+            `[context] auto-compaction freed no tokens (${usedBefore} -> ${rt.desc.contextUsed}); continuing fresh without retry`,
+            "stderr",
+          )
+        } else {
+          while ((pctAfter === null || pctAfter >= floor) && Date.now() < deadline && isSessionAlive(rt)) {
+            await sleepMs(500)
+            pctAfter = contextPctNow(rt)
+            if (noGain()) break
+          }
         }
         if (!isSessionAlive(rt)) return
+        pctAfter = contextPctNow(rt)
         if (pctAfter !== null && pctAfter < floor) {
           delete rt.desc.contextContinuityHardStopped
           delete rt.desc.contextContinuityAckedAtPct
@@ -5472,7 +5488,7 @@ export function createSessionsRegistry(opts?: {
       )
       await performContextHardStop(
         rt,
-        computeContextPct(rt.desc.contextSize, rt.desc.contextUsed) ?? 100,
+        computeContextPct(rt.desc.contextSize, rt.desc.contextUsed, rt.desc.model) ?? 100,
         { deferTranscriptClose: opts?.deferTranscriptClose },
       )
       return
@@ -5514,7 +5530,7 @@ export function createSessionsRegistry(opts?: {
       // link (hard stop, no further successor) and tell the parent, instead
       // of letting every hop replay the handoff.
       if (err instanceof ContinueFreshSpawnError && err.code === "continuation_cap") {
-        const pct = computeContextPct(rt.desc.contextSize, rt.desc.contextUsed) ?? 100
+        const pct = computeContextPct(rt.desc.contextSize, rt.desc.contextUsed, rt.desc.model) ?? 100
         await performContextHardStop(rt, pct, { deferTranscriptClose: opts?.deferTranscriptClose })
         await notifyContinuationCap(rt, err)
       }
@@ -5706,10 +5722,19 @@ export function createSessionsRegistry(opts?: {
     if (rt.desc.kind !== "agent-cli") return
     if (rt.desc.status !== "running" && rt.desc.status !== "starting") return
     // A harness that does not advertise compact support would be sent
-    // `/compact` again on every growth re-arm — a repeated-prompt loop. Stay
-    // silent instead. Autocompact compacts by prompt, so the advertised
-    // slash command is what counts; a `compact` mode is still accepted.
-    if (!harnessAdvertisesCompactCommand(rt) && !adapterSupportsCompact(rt.agentSession)) return
+    // `/compact` again on every growth re-arm — a repeated-prompt loop.
+    // Record it once so the disabled state is visible (status + transcript)
+    // instead of silent.
+    if (!harnessAdvertisesCompactCommand(rt) && !adapterSupportsCompact(rt.agentSession)) {
+      if (rt.desc.autoCompactDisabledReason !== "no-compact-command") {
+        rt.desc.autoCompactDisabledReason = "no-compact-command"
+        schedulePersist()
+        const line = "[auto-compact] disabled: harness advertises no compact command"
+        appendLine(rt, line, "stdout")
+        transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: line })
+      }
+      return
+    }
     const controller = (rt.autoCompact ??= createAutoCompactController({
       readTokens: () => rt.desc.contextUsed,
       readThreshold: () =>
@@ -5717,6 +5742,7 @@ export function createSessionsRegistry(opts?: {
           rt.desc.contextContinuity?.autoCompactAtTokens,
           rt.desc.contextSize,
           (rt.desc.contextContinuity ?? CONTEXT_CONTINUITY_DEFAULTS).warnAtPct,
+          rt.desc.model,
         ),
       isIdle: () => rt.busy !== true,
       hasBackgroundTask: () =>
@@ -7583,7 +7609,7 @@ export function createSessionsRegistry(opts?: {
     rt: SessionRuntime,
     { question, matched, handler }: StructuredQuestionAnswerMatch,
   ): Promise<void> => {
-    const pct = computeContextPct(rt.desc.contextSize, rt.desc.contextUsed)
+    const pct = computeContextPct(rt.desc.contextSize, rt.desc.contextUsed, rt.desc.model)
     sessionEvents?.emit({
       type: "session:awaiting-question-answered",
       sessionId: rt.desc.id,

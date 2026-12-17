@@ -70,7 +70,7 @@ export function registerContinuationTools(ctx: SessionToolsContext): void {
       }
       // No resolved policy: checkpointed under the defaults, as the HTTP route does.
       const { source, policy } = withContextPolicy(desc)
-      const pct = computeContextPct(desc.contextSize, desc.contextUsed) ?? policy.continueFreshAtPct
+      const pct = computeContextPct(desc.contextSize, desc.contextUsed, desc.model) ?? policy.continueFreshAtPct
       const checkpoint = await buildContextCheckpoint(source, {
         contextPct: pct,
         registry,

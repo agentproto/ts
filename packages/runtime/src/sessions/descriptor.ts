@@ -1377,6 +1377,8 @@ export interface SessionDescriptor {
    *  is checked ahead of `ask` in `contextContinuityStateForPct` and fires
    *  regardless of any acknowledgment. */
   contextContinuityAckedAtPct?: number
+  /** Why absolute auto-compaction is disabled for this session (set once, when detected). */
+  autoCompactDisabledReason?: "no-compact-command"
   /** Id of the most recent checkpoint created for this session. */
   checkpointId?: string
   /** The source session id when this row continues another one: a

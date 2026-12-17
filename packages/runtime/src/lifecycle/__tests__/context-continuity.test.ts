@@ -136,6 +136,34 @@ describe("computeContextPct", () => {
   it("still computes a real percentage when used is merely close to, but not equal to, size", () => {
     expect(computeContextPct(9009, 9008)).toBe(100)
   })
+
+  it("falls back to the catalog window when the adapter reports no usable size", () => {
+    // claude-sonnet-4-6 has a 1M context window in the embedded catalog.
+    expect(computeContextPct(undefined, 140_000, "claude-sonnet-4-6")).toBe(14)
+    expect(computeContextPct(0, 140_000, "claude-sonnet-4-6")).toBe(14)
+    expect(computeContextPct(-1, 140_000, "claude-sonnet-4-6")).toBe(14)
+  })
+
+  it("keeps the percentage unknown when size is missing and model is unknown to the catalog", () => {
+    expect(computeContextPct(undefined, 140_000, "totally-unknown-model")).toBeNull()
+    expect(computeContextPct(0, 140_000, "totally-unknown-model")).toBeNull()
+  })
+
+  it("uses the catalog window for % scale when the adapter size is smaller by factor > 1.5 (keeps adapter size as upper bound)", () => {
+    // adapter says 400k, catalog says 1M for claude-sonnet-4-6 => factor 2.5
+    expect(computeContextPct(400_000, 200_000, "claude-sonnet-4-6")).toBe(20)
+    // usage above the adapter cap is clamped to the cap (upper bound)
+    expect(computeContextPct(400_000, 500_000, "claude-sonnet-4-6")).toBe(40)
+  })
+
+  it("keeps the adapter size when the catalog window is not larger by factor > 1.5", () => {
+    // adapter 800k, catalog 1M => factor 1.25, keep adapter
+    expect(computeContextPct(800_000, 400_000, "claude-sonnet-4-6")).toBe(50)
+  })
+
+  it("resolves catalog window from provider/model ids", () => {
+    expect(computeContextPct(undefined, 140_000, "anthropic/claude-sonnet-4-6")).toBe(14)
+  })
 })
 
 describe("contextContinuityStateForPct", () => {

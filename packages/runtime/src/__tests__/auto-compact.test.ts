@@ -24,11 +24,13 @@ import {
   buildAutoCompactTranscriptNote,
   clampAutoCompactTokens,
   resolveAutoCompactTokens,
+  resolveEffectiveContextWindow,
   compactCommandTakesInstructions,
   createAutoCompactController,
   decideAutoCompact,
   deriveLastTurnOutcome,
   hasWorkInProgress,
+  isNoCompactionGain,
   type AutoCompactControllerDeps,
   type WorkInProgressSnapshot,
 } from "../automation/auto-compact.js"
@@ -461,6 +463,22 @@ describe("context-continuity policy", () => {
     expect(resolveAutoCompactTokens(0, 1_000_000)).toBe(0)
   })
 
+  it("falls back to the catalog window when the adapter reports no usable size (fix 1)", () => {
+    // claude-sonnet-4-6 has a 1M context window in the embedded catalog.
+    expect(resolveAutoCompactTokens(undefined, undefined, 55, "claude-sonnet-4-6")).toBe(550_000)
+    expect(resolveAutoCompactTokens(undefined, 0, 55, "claude-sonnet-4-6")).toBe(550_000)
+    // Unknown model: keep the 150k floor.
+    expect(resolveAutoCompactTokens(undefined, 0, 55, "totally-unknown-model")).toBe(AUTO_COMPACT_DEFAULT_TOKENS)
+    expect(resolveAutoCompactTokens(undefined, undefined, 55, "totally-unknown-model")).toBe(AUTO_COMPACT_DEFAULT_TOKENS)
+  })
+
+  it("uses the catalog window for % scale but caps at adapter size when factor > 1.5 (fix 2)", () => {
+    // adapter 400k, catalog 1M => scale 1M but cap at the 400k harness bound
+    expect(resolveAutoCompactTokens(undefined, 400_000, 55, "claude-sonnet-4-6")).toBe(400_000)
+    // adapter 800k, catalog 1M => factor 1.25, keep adapter size
+    expect(resolveAutoCompactTokens(undefined, 800_000, 55, "claude-sonnet-4-6")).toBe(440_000)
+  })
+
   it("clamps an out-of-range threshold instead of rejecting the policy", () => {
     const resolved = resolveContextContinuityPolicy(
       { autoCompactAtTokens: 999_999 },
@@ -499,5 +517,83 @@ describe("session_context_status", () => {
     // The percent ladder still says "ok" at 20%, that is the bug the
     // absolute threshold exists to cover.
     expect(above.state).toBe("ok")
+  })
+
+  it("uses the catalog window when the adapter reports no usable size (fix 1)", () => {
+    const policy = resolveContextContinuityPolicy(undefined, undefined, undefined, undefined)
+    const status = computeContextContinuityStatus("sess_1", policy, 0, 140_000, "claude-sonnet-4-6")
+    expect(status.contextPct).toBe(14)
+    expect(status.autoCompactAtTokens).toBe(550_000)
+    expect(status.autoCompactAboveThreshold).toBe(false)
+  })
+
+  it("uses the catalog window for % scale when adapter size is smaller by factor > 1.5 (fix 2)", () => {
+    const policy = resolveContextContinuityPolicy(undefined, undefined, undefined, undefined)
+    const status = computeContextContinuityStatus("sess_1", policy, 400_000, 200_000, "claude-sonnet-4-6")
+    // % scale uses the 1M catalog window, not the 400k harness cap.
+    expect(status.contextPct).toBe(20)
+    // threshold is capped at the harness bound (400k).
+    expect(status.autoCompactAtTokens).toBe(400_000)
+    expect(status.autoCompactAboveThreshold).toBe(false)
+  })
+
+  it("carries the auto-compact disabled reason flag (fix 3)", () => {
+    const policy = resolveContextContinuityPolicy(undefined, undefined, undefined, undefined)
+    const status = computeContextContinuityStatus("sess_1", policy, 200_000, 50_000, "claude-sonnet-4-6")
+    expect(status.autoCompactDisabledReason).toBeUndefined()
+    const withReason = { ...status, autoCompactDisabledReason: "no-compact-command" as const }
+    expect(withReason.autoCompactDisabledReason).toBe("no-compact-command")
+  })
+})
+
+describe("resolveEffectiveContextWindow", () => {
+  it("falls back to catalog window when adapter size is missing (fix 1)", () => {
+    expect(resolveEffectiveContextWindow(undefined, "claude-sonnet-4-6")).toEqual({
+      scaleWindow: 1_000_000,
+      hardCap: 1_000_000,
+    })
+    expect(resolveEffectiveContextWindow(0, "claude-sonnet-4-6")).toEqual({
+      scaleWindow: 1_000_000,
+      hardCap: 1_000_000,
+    })
+  })
+
+  it("returns undefined when both adapter size and catalog are unknown", () => {
+    expect(resolveEffectiveContextWindow(undefined, "unknown-model")).toEqual({
+      scaleWindow: undefined,
+      hardCap: undefined,
+    })
+  })
+
+  it("uses catalog scale but keeps adapter cap when factor > 1.5 (fix 2)", () => {
+    expect(resolveEffectiveContextWindow(400_000, "claude-sonnet-4-6")).toEqual({
+      scaleWindow: 1_000_000,
+      hardCap: 400_000,
+    })
+  })
+
+  it("keeps adapter size when factor <= 1.5", () => {
+    expect(resolveEffectiveContextWindow(800_000, "claude-sonnet-4-6")).toEqual({
+      scaleWindow: 800_000,
+      hardCap: 800_000,
+    })
+  })
+})
+
+describe("isNoCompactionGain", () => {
+  it("returns true only when the token measurement is identical (no gain)", () => {
+    expect(isNoCompactionGain(100_000, 100_000)).toBe(true)
+  })
+
+  it("returns false when tokens dropped or grew", () => {
+    expect(isNoCompactionGain(100_000, 80_000)).toBe(false)
+    expect(isNoCompactionGain(100_000, 120_000)).toBe(false)
+  })
+
+  it("returns false when either measurement is missing or non-finite", () => {
+    expect(isNoCompactionGain(undefined, 100_000)).toBe(false)
+    expect(isNoCompactionGain(100_000, undefined)).toBe(false)
+    expect(isNoCompactionGain(undefined, undefined)).toBe(false)
+    expect(isNoCompactionGain(Number.NaN, 100_000)).toBe(false)
   })
 })

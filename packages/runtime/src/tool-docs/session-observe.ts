@@ -136,10 +136,10 @@ export const sessionObserveToolDoc = defineToolFamilyDoc({
         {
           label: "How full is the context and what happens next",
           args: { sessionId: "sess_abc123" },
-          outcome: "Current context percentage, the resolved policy thresholds and the next automatic action (warn, compact, continue-fresh or hard-stop), plus `autoCompactAtTokens` and `autoCompactAboveThreshold`.",
+          outcome: "Current context percentage, the resolved policy thresholds and the next automatic action (warn, compact, continue-fresh or hard-stop), plus `autoCompactAtTokens`, `autoCompactAboveThreshold`, and `autoCompactDisabledReason` when the harness advertises no compact command.",
         },
       ],
-      returns: "Percentage and next action; use it before `session_compact` or `session_continue_fresh`.",
+      returns: "Percentage, next action, and auto-compact state; use it before `session_compact` or `session_continue_fresh`.",
     },
     session_stats: {
       effect: "read",
