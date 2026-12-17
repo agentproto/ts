@@ -29,8 +29,8 @@
       "family": "model",
       "label": "Conformance lane: mastracode",
       "ids": [
-        "openrouter/google/gemma-4-31b-it:free",
-        "openrouter/recursive/flint-v1.1:free"
+        "openrouter/recursive/flint-v1.1:free",
+        "openrouter/google/gemma-4-31b-it:free"
       ],
       "order": "listed",
       "rotation": "priority"
