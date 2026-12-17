@@ -23,6 +23,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: pr-provenance-${{ github.event.pull_request.number }}
@@ -49,13 +50,18 @@ jobs:
       - name: Run provenance-footer check tests
         run: node --test scripts/check-provenance-footer.test.mjs
 
-      # The body comes from the event payload (env, never inline `${{ }}`
-      # interpolation into the script): on `edited` it is the new body.
+      # Read the body live at execution time (not the frozen event payload): a
+      # rerun then sees the current body, including a footer that was stamped
+      # after the original event.
       - name: Check the provenance footer
         env:
-          PR_BODY: ${{ github.event.pull_request.body }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_REPO: ${{ github.repository }}
           PROVENANCE_GRACE_SECONDS: '0'
         run: |
+          PR_BODY="$(gh pr view "$PR_NUMBER" --repo "$GH_REPO" --json body --jq '.body // ""')"
+          export PR_BODY
           if ! node scripts/check-provenance-footer.mjs; then
             echo "::error::This PR was opened under the shared 'agentiknet' account but carries no agentproto provenance footer."
             echo "If a stamping lane adds it, this check re-runs on that edit. Otherwise let agentproto's gh-provenance shim stamp it (provenance.wrapGh), or add a rendered '@agentproto-bot' footer naming the session/role by hand."

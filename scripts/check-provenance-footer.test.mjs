@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -108,15 +108,41 @@ function footerStepScript() {
   return body.join("\n")
 }
 
-/** Run the step with the body the event payload carries, as the workflow does. */
+/** Run the step with the body the live `gh pr view` call returns, as the workflow does. */
 function runFooterStep(t, body) {
   const dir = mkdtempSync(path.join(tmpdir(), "pr-provenance-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   symlinkSync(path.join(repoRoot, "scripts"), path.join(dir, "scripts"))
+  // Mock `gh pr view <number> --repo <repo> --json body --jq ...` so the step reads the
+  // "live" body without hitting the network.
+  const bin = path.join(dir, "bin")
+  mkdirSync(bin)
+  writeFileSync(
+    path.join(bin, "gh"),
+    [
+      "#!/usr/bin/env bash",
+      'if [ "$1" = "pr" ] && [ "$2" = "view" ]; then',
+      "  printf '%s' \"$MOCK_PR_BODY\"",
+      "  exit 0",
+      "fi",
+      'echo "unexpected gh call: $*" >&2',
+      "exit 1",
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  )
   const res = spawnSync("bash", ["-e", "-c", footerStepScript()], {
     cwd: dir,
     encoding: "utf8",
-    env: { ...process.env, PR_BODY: body, PROVENANCE_GRACE_SECONDS: "0" },
+    env: {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      PR_NUMBER: "123",
+      GH_REPO: "agentproto/ts",
+      GH_TOKEN: "test-token",
+      PROVENANCE_GRACE_SECONDS: "0",
+      MOCK_PR_BODY: body,
+    },
   })
   return { status: res.status, output: `${res.stdout}${res.stderr}` }
 }
@@ -132,10 +158,15 @@ test("pr-provenance.yml fails a footer-less body, once, without polling", (t) =>
   assert.match(r.output, /carries no agentproto provenance footer/)
 })
 
-test("the footer check re-runs on `edited` (the stamping edit), and ci.yml no longer polls for it", () => {
+test("the footer check re-runs on `edited` and reads the PR body live (not the frozen event payload)", () => {
   const wf = workflow("pr-provenance.yml")
   assert.match(wf, /types: \[opened, edited, reopened, ready_for_review\]/)
-  assert.match(wf, /PR_BODY: \$\{\{ github\.event\.pull_request\.body \}\}/)
+  // Body is read live at execution time so a rerun sees a footer stamped after the event.
+  assert.match(wf, /gh pr view "\$PR_NUMBER" --repo "\$GH_REPO" --json body --jq '\.body \/\/ ""'/)
+  assert.match(wf, /PR_NUMBER: \$\{\{ github\.event\.pull_request\.number \}\}/)
+  assert.match(wf, /GH_TOKEN: \$\{\{ github\.token \}\}/)
+  assert.match(wf, /pull-requests:\s*read/)
+  assert.doesNotMatch(wf, /PR_BODY: \$\{\{ github\.event\.pull_request\.body \}\}/)
   assert.match(wf, /PROVENANCE_GRACE_SECONDS: '0'/)
   // The runner-holding poll is gone from ci.yml.
   assert.doesNotMatch(workflow("ci.yml"), /PROVENANCE_GRACE_SECONDS|check-provenance-footer\.mjs/)
