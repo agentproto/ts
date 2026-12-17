@@ -18,7 +18,6 @@ import {
   DEFAULT_SANDBOX_TIMEOUT_MS,
   DEFAULT_SIZE,
   DEFAULT_TEMPLATE,
-  E2B_TEMPLATE_ENV,
   SIZES,
   TEMPLATES,
 } from "@agentproto/sandbox-e2b"
@@ -520,22 +519,86 @@ describe("auto sandbox overflow rails", () => {
 
   it("respects AGENTPROTO_E2B_TEMPLATE for parity (per-account override)", () => {
     const limits = divergingLimits()
-    expect(
-      templateIdForParity({}, limits, { [E2B_TEMPLATE_ENV]: "agentproto-workstation-custom" }),
-    ).toBe("agentproto-workstation-custom")
+    const env = { AGENTPROTO_E2B_TEMPLATE: "agentproto-workstation-custom" }
+    expect(templateIdForParity({}, limits, env)).toBe("agentproto-workstation-custom")
     // explicit config.template still wins over env
     expect(
-      templateIdForParity(
-        { e2b: { template: "explicit-template" } },
-        limits,
-        { [E2B_TEMPLATE_ENV]: "agentproto-workstation-custom" },
-      ),
+      templateIdForParity({ e2b: { template: "explicit-template" } }, limits, env),
     ).toBe("explicit-template")
     // size still wins over env
-    expect(
-      templateIdForParity({ e2b: { size: "large" } }, limits, {
-        [E2B_TEMPLATE_ENV]: "agentproto-workstation-custom",
-      }),
-    ).toBe(SIZES.large.alias)
+    expect(templateIdForParity({ e2b: { size: "large" } }, limits, env)).toBe(
+      SIZES.large.alias,
+    )
+  })
+
+  it("accepts a known AGENTPROTO_E2B_TEMPLATE override on the boot path when its bake matches", async () => {
+    const expectedCli = SIZES.large.baked.cli!
+    const limits: E2bLimitsModule = {
+      ...divergingLimits(),
+      TEMPLATES: {
+        ...TEMPLATES,
+        // default template (stable) would fail parity...
+        stable: { ...TEMPLATES.stable, baked: { cli: "2.0.0" } },
+        // ...but the env-selected dev template matches.
+        dev: { ...TEMPLATES.dev, baked: { cli: expectedCli } },
+      },
+    }
+    const legs = fakeLegs({
+      computer: async () => Promise.reject(capacityError()),
+      loadE2bLimits: async () => limits,
+      env: { AGENTPROTO_E2B_TEMPLATE: TEMPLATES.dev.alias },
+    })
+
+    const result = await legs.auto.provider.boot(
+      overflowSpec({}, { computer: { cliVersion: expectedCli } }),
+      { env: {} },
+    )
+
+    expect(result.sandboxId).toBe("sbx_e2b_1")
+    expect(legs.e2bBoot).toHaveBeenCalledTimes(1)
+  })
+
+  it("caps e2b lifetime using the env-selected template size on the boot path", async () => {
+    const xlarge = {
+      ...SIZES.large,
+      cpuCount: 8,
+      memoryMb: 16384,
+      alias: "agentproto-workstation-x-large",
+      id: "tmpl-xlarge",
+      baked: { cli: SIZES.large.baked.cli },
+    }
+    const limits: E2bLimitsModule = {
+      ...divergingLimits(),
+      SIZES: { ...SIZES, "x-large": xlarge },
+      TEMPLATES: {
+        ...TEMPLATES,
+        stable: { ...TEMPLATES.stable, baked: { cli: SIZES.large.baked.cli } },
+      },
+    }
+    const legs = fakeLegs({
+      computer: async () => Promise.reject(capacityError()),
+      loadE2bLimits: async () => limits,
+      env: { AGENTPROTO_E2B_TEMPLATE: xlarge.alias },
+    })
+    const maxEurPerBox = 0.01
+    const defaultCap = capMsFor(maxEurPerBox)
+    const eurPerMs =
+      ((xlarge.cpuCount * DEFAULT_E2B_PRICING.usdPerVcpuHour +
+        (xlarge.memoryMb / 1024) * DEFAULT_E2B_PRICING.usdPerGibHour) *
+        DEFAULT_E2B_PRICING.eurPerUsd) /
+      3_600_000
+    const xlargeCap = Math.floor(maxEurPerBox / eurPerMs)
+
+    const result = await legs.auto.provider.boot(
+      overflowSpec({ maxEurPerBox }, { computer: { cliVersion: SIZES.large.baked.cli! } }),
+      { env: {} },
+    )
+
+    expect(xlargeCap).toBeLessThan(defaultCap)
+    expect(result.lifetimeMs).toBe(xlargeCap)
+    expect(legs.e2bBoot).toHaveBeenCalledTimes(1)
+    const bootSpec = legs.e2bBoot.mock.calls[0]?.[0] as SandboxSpec
+    const e2bConfig = (bootSpec.config as { e2b?: { timeoutMs?: number } }).e2b
+    expect(e2bConfig?.timeoutMs).toBe(xlargeCap)
   })
 })

@@ -296,15 +296,8 @@ const loadE2bLimits = async (): Promise<E2bLimitsModule> =>
  *  (`stable`/`dev`, also built at `DEFAULT_SIZE`). An arbitrary custom
  *  template has no recorded size, so it cannot be priced against
  *  `maxEurPerBox` and is refused rather than run uncapped. */
-const resolveSize = (
-  config: AutoSandboxConfig,
-  limits: E2bLimitsModule,
-): E2bSizeLike | null => {
+const sizeForTemplate = (template: string, limits: E2bLimitsModule): E2bSizeLike | null => {
   if (!limits.SIZES) return null
-  const explicitSize = config.e2b?.size
-  if (explicitSize !== undefined) return limits.SIZES[explicitSize] ?? null
-  const template = config.e2b?.template
-  if (template === undefined) return limits.SIZES[limits.DEFAULT_SIZE] ?? null
   if (template === limits.DEFAULT_TEMPLATE) {
     return limits.SIZES[limits.DEFAULT_SIZE] ?? null
   }
@@ -322,9 +315,23 @@ const resolveSize = (
       )
     : undefined
   // Both named channels are built at DEFAULT_SIZE (templates/workstation).
-  return namedChannel !== undefined
-    ? (limits.SIZES[limits.DEFAULT_SIZE] ?? null)
-    : null
+  return namedChannel !== undefined ? (limits.SIZES[limits.DEFAULT_SIZE] ?? null) : null
+}
+
+const resolveSize = (
+  config: AutoSandboxConfig,
+  limits: E2bLimitsModule,
+  env: NodeJS.ProcessEnv = process.env,
+): E2bSizeLike | null => {
+  if (!limits.SIZES) return null
+  const template = config.e2b?.template
+  const size = config.e2b?.size
+  // Mirror resolveTemplate: explicit template > size preset > env override > default.
+  if (template !== undefined) return sizeForTemplate(template, limits)
+  if (size !== undefined) return limits.SIZES[size] ?? null
+  const fromEnv = env.AGENTPROTO_E2B_TEMPLATE?.trim()
+  if (fromEnv) return sizeForTemplate(fromEnv, limits)
+  return limits.SIZES[limits.DEFAULT_SIZE] ?? null
 }
 
 /** The template the e2b provider will ACTUALLY boot, mirroring its own
@@ -338,7 +345,7 @@ export const templateIdForParity = (
 ): string | undefined => {
   if (config.e2b?.template !== undefined) return config.e2b.template
   if (config.e2b?.size !== undefined) {
-    const preset = resolveSize(config, limits)
+    const preset = resolveSize(config, limits, env)
     return preset?.alias ?? preset?.id ?? undefined
   }
   const fromEnv = env.AGENTPROTO_E2B_TEMPLATE?.trim()
@@ -357,6 +364,7 @@ const capTimeoutMs = async (
   config: AutoSandboxConfig,
   overflow: AutoOverflowConfig,
   loadLimits: () => Promise<E2bLimitsModule>,
+  env: NodeJS.ProcessEnv,
 ): Promise<{ timeoutMs: number; maxLifetimeMs: number } | { reason: string }> => {
   const capEur = readCap(overflow.maxEurPerBox, DEFAULT_MAX_EUR_PER_BOX)
   if (capEur === null) return { reason: "maxEurPerBox is not a positive number" }
@@ -377,7 +385,7 @@ const capTimeoutMs = async (
     return { reason: "e2b pricing is unknown" }
   }
   if (pricing === null) return { reason: "e2b pricing is unknown" }
-  const size = resolveSize(config, limits)
+  const size = resolveSize(config, limits, env)
   if (size === null) return { reason: "e2b box size is unknown" }
   if (
     !Number.isFinite(size.cpuCount) ||
@@ -734,7 +742,7 @@ export function createAutoSandboxProviderHandle(
       const parityIssue = await templateParityIssue(config, loadLimits, env)
       if (parityIssue !== undefined) return refuse(parityIssue)
 
-      const timeout = await capTimeoutMs(config, overflow, loadLimits)
+      const timeout = await capTimeoutMs(config, overflow, loadLimits, env)
       if ("reason" in timeout) return refuse(timeout.reason)
 
       const reason = capacityReason(computerErr)
@@ -801,7 +809,7 @@ export function createAutoSandboxProviderHandle(
         // not just the initial overflow boot.
         const secrets = selectOverflowSecrets(opts.env, overflow)
         if ("reason" in secrets) return refuse(secrets.reason)
-        const timeout = await capTimeoutMs(config, overflow, loadLimits)
+        const timeout = await capTimeoutMs(config, overflow, loadLimits, env)
         if ("reason" in timeout) return refuse(timeout.reason)
 
         connectOpts = { ...opts, env: secrets.env }
