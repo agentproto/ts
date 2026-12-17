@@ -140,6 +140,13 @@ export interface UsageComputeInput extends UsageDetail {
   tokensOut?: number
   contextSize?: number
   contextUsed?: number
+  /** When the session auth is a subscription, subscription-included models are
+   *  billed as subscription with no per-token paid cost. */
+  subscriptionAuth?: boolean
+  /** Gateway/route context used for pricing and subscription-included checks. */
+  gateway?: string
+  /** Billing already known from the source (e.g. terminal reader). */
+  billing?: UsageBilling
 }
 
 /** The resolved usage snapshot — the shape `session_usage` returns and the
@@ -245,6 +252,25 @@ function tokenCost(tokens: number | undefined, pricePer1M: number): number {
   return tokens === undefined ? 0 : (tokens * pricePer1M) / 1_000_000
 }
 
+/** What the account pays for `costUsd` of value under `billing`. */
+export function paidCostFor(
+  billing: UsageBilling | undefined,
+  costUsd: number | undefined,
+): number | undefined {
+  // Flat-rate / free: the account pays nothing per token regardless of the
+  // API-price value (or whether we could compute one).
+  if (billing === "subscription" || billing === "free") return 0
+  if (costUsd === undefined || billing === undefined) return undefined
+  if (billing === "api-key") return costUsd
+  return undefined
+}
+
+function resolveBilling(input: UsageComputeInput): UsageBilling | undefined {
+  if (input.billing) return input.billing
+  if (input.subscriptionAuth) return "subscription"
+  return undefined
+}
+
 /**
  * Decide a session's usage snapshot + cost source from the raw signals.
  *
@@ -271,10 +297,18 @@ export function deriveSessionUsage(
     ...(input.contextSize !== undefined ? { contextSize: input.contextSize } : {}),
     ...(contextUsed !== undefined ? { contextUsed } : {}),
   }
+  const billing = resolveBilling(input)
+  const withBilling = (costUsd: number | undefined): Pick<SessionUsage, "billing" | "paidCostUsd"> => {
+    const paidCostUsd = paidCostFor(billing, costUsd)
+    return {
+      ...(billing !== undefined ? { billing } : {}),
+      ...(paidCostUsd !== undefined ? { paidCostUsd } : {}),
+    }
+  }
 
   // 1. Adapter reported a cost directly — authoritative.
   if (input.adapterCostUsd !== undefined) {
-    return { ...base, costUsd: input.adapterCostUsd, source: "adapter" }
+    return { ...base, costUsd: input.adapterCostUsd, source: "adapter", ...withBilling(input.adapterCostUsd) }
   }
 
   // 2. We have token counts — price them against the in-repo catalog.
@@ -288,7 +322,7 @@ export function deriveSessionUsage(
     if (!basePricing) {
       // Model absent from the catalog — surface the tokens, but NEVER
       // invent a dollar figure.
-      return { ...base, source: "no-pricing" }
+      return { ...base, source: "no-pricing", ...withBilling(undefined) }
     }
     // Prompt-length tiered models (Claude Haiku 5.5: 5x over 100k) are
     // billed per request by that request's prompt length. The counts here
@@ -307,11 +341,11 @@ export function deriveSessionUsage(
       tokenCost(input.tokensOut, pricing.outputPer1M) +
       tokenCost(input.cacheReadTokens, pricing.inputPer1M * (pricing.cacheReadMultiplier ?? 1)) +
       tokenCost(input.cacheWriteTokens, pricing.inputPer1M * (pricing.cacheWriteMultiplier ?? 1))
-    return { ...base, costUsd, source: "computed" }
+    return { ...base, costUsd, source: "computed", ...withBilling(costUsd) }
   }
 
   // 3. Neither cost nor tokens — nothing measured.
-  return { ...base, source: "none" }
+  return { ...base, source: "none", ...withBilling(undefined) }
 }
 
 /** Descriptor-shaped fields `projectSessionUsage` reads. */
