@@ -885,3 +885,21 @@ for that.
 ### llm:copilot
 - Added: kimi-k3.1-pro
 - Removed: claude-fable-5, gemini-3.8-flash, gemini-4-argon, grok-4.6
+
+## 2026-12-17
+
+### llm:openrouter
+- Added: mistralai/mistral-5-flash, mistralai/mistral-5-nano
+- Removed: morph/morph-v3-fast:batch
+
+### llm:requesty
+- Added: inceptron/deepseek-v4.1-flash-1214, mistral/mistral-5-flash, mistral/mistral-5-nano
+
+### llm:huggingface
+- Removed: CohereLabs/c4ai-command-r-08-2024, meta-llama/Llama-3.2-3B-Instruct
+
+### llm:context-windows
+- Added: mistral-5-0-flash, mistral-5-0-nano, mistral-5-flash, mistral-5-nano
+
+### llm:mistral
+- Added: mistral-5-0-flash, mistral-5-0-nano, mistral-5-flash, mistral-5-nano

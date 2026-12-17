@@ -220,6 +220,8 @@
   "mistralai/ministral-3b-2512": "2025-12-02",
   "mistralai/ministral-8b-2512": "2025-12-02",
   "mistralai/ministral-8b-2512:batch": "2025-12-02",
+  "mistralai/mistral-5-flash": "2026-12-17",
+  "mistralai/mistral-5-nano": "2026-12-17",
   "mistralai/mistral-large": "2024-02-26",
   "mistralai/mistral-large-2407": "2024-11-19",
   "mistralai/mistral-large-2512": "2025-12-01",
