@@ -23,7 +23,7 @@ import type { Grant } from "@agentproto/policy"
 import { CatalogProviderSchema } from "@agentproto/model-catalog"
 import { sentinelRoutesSchema, sentinelRoutingModeSchema } from "@agentproto/sentinel"
 import { adapterDeprecation } from "../harness-alias.js"
-import type { BundleValidationMode } from "../bundles.js"
+import { BUNDLE_VALIDATION_CONFIG_KEYS, bundleValidationConfigSchema } from "./bundle-validation-config.js"
 import { FOLLOWUPS_CONFIG_KEYS, followupsConfigSchema, followupsLauncherSchema } from "../followups/config-schema.js"
 export { followupsLauncherSchema }
 import { APPROVAL_GRANTS_CONFIG_KEYS } from "../approvals/grants-config.js"
@@ -111,7 +111,6 @@ import {
   DEFAULT_BRAIN_MAX_TRANSCRIPT_TEXT_BYTES,
   DEFAULT_BRAIN_MAX_INDEX_DOCS,
 } from "../memory/brain-ingest-limits.js"
-
 // ── nested zod schemas, one per `config.ts` / `spawn-defaults.ts` interface ──
 
 const deferredToolsConfigSchema: z.ZodType<DeferredToolsConfig> = z.union([
@@ -140,11 +139,6 @@ const stdioMountGateModeSchema: z.ZodType<StdioMountGateMode> = z.union([
   z.literal("off"),
   z.literal("observe"),
   z.literal("enforce"),
-])
-
-const bundleValidationModeSchema: z.ZodType<BundleValidationMode> = z.union([
-  z.literal("warn"),
-  z.literal("strict"),
 ])
 
 const sandboxCheckpointConfigSchema: z.ZodType<SandboxCheckpointConfig> = z
@@ -376,7 +370,7 @@ const spawnDefaultsConfigSchema: z.ZodType<SpawnDefaultsConfig> = z
         delegationGate: delegationGateModeSchema.optional(),
         profileGate: profileGateModeSchema.optional(),
         stdioMountGate: stdioMountGateModeSchema.optional(),
-        bundleValidation: bundleValidationModeSchema.optional(),
+        bundleValidation: bundleValidationConfigSchema.optional(),
         sharedProfiles: z.array(z.string()).optional(),
       })
       .passthrough()
@@ -1429,8 +1423,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     label: "Approval page base URL",
     help: "Base URL of the authenticated human approval page (an external console). A pending approval is projected to MCP clients as a url elicitation to <uiBaseUrl>?approval=<id>, never with a credential in the link. The Telegram approval card also links it: a card that announces the page (a cut, more sections or links) or that needs it (preview presentation \"webview\", or files the chat does not receive) carries a Voir button to it. Without it, such a request is not left without a path: the full text is sent in successive Telegram messages, closed by the native Approve / Refuse. Unset (default): no approval elicitation is produced. Owner-only: an agent must not point humans at another page.",
   },
-  ...FOLLOWUPS_CONFIG_KEYS, ...APP_DATA_BINDS_CONFIG_KEYS,
-  ...APPROVAL_GRANTS_CONFIG_KEYS,
+  ...FOLLOWUPS_CONFIG_KEYS, ...APP_DATA_BINDS_CONFIG_KEYS, ...APPROVAL_GRANTS_CONFIG_KEYS, ...BUNDLE_VALIDATION_CONFIG_KEYS,
   {
     path: "approvals.defaultTtlMs",
     schema: z.number().int().min(0),
@@ -2189,16 +2182,6 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     label: "Auth-profile gate mode",
     help: "AIP-46 auth-profile gate for spawns that name an access profile: off (no evaluation), observe (count what would be refused, refuse nothing; default) or enforce (refuse a profile outside the caller's set with auth_profile_denied).",
     default: DEFAULT_PROFILE_GATE_MODE,
-  },
-  {
-    path: "defaults.spawn.bundleValidation",
-    schema: bundleValidationModeSchema,
-    apply: "hot",
-    writable: true,
-    section: "defaults",
-    label: "Bundle name validation mode",
-    help: 'How agent_start handles an unknown id in `bundles`: warn (default) skips it with a warning naming close valid bundles; strict refuses the spawn with error unknown_bundle and lists the valid bundle names.',
-    default: "warn",
   },
   {
     path: "defaults.spawn.stdioMountGate",

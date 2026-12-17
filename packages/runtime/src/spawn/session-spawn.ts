@@ -487,15 +487,10 @@ export interface SpawnAgentSessionInput {
    *  `resolveBundleDefaults`. Each bundle expands to its `mcpImports` (mounted
    *  as native MCP servers via the daemon's `/mcp/imported/<id>` passthrough,
    *  never the two-step `mcp_imported_*` indirection), optionally the
-   *  daemon's own `/mcp` (`includeDaemon`), and its `skills` (unioned into
-   *  the resolved skill list). Ignored (with a warning) for a sandbox spawn —
-   *  the box cannot reach this daemon's loopback `/mcp`. */
+   *  daemon's own `/mcp` (`includeDaemon`), and its `skills` (unioned into the resolved skill list).
+   *  Ignored (with a warning) for a sandbox spawn — the box cannot reach this daemon's loopback `/mcp`. */
   bundles?: string[]
-  /** How unknown ids in `bundles` are handled: `warn` (default) skips them
-   *  with a warning naming close valid bundles; `strict` refuses the spawn
-   *  with error `unknown_bundle`. Defaults to
-   *  `config.json`'s `defaults.spawn.bundleValidation` when omitted. */
-  bundleValidation?: BundleValidationMode
+  /** `warn` (default) skips unknown ids with close-name suggestions; `strict` refuses with `unknown_bundle`. */ bundleValidation?: BundleValidationMode
   /** Explicitly mount the daemon's own scoped `/mcp` for this spawn --
    *  mainly useful for sandbox spawns or after an `mcpServers: []` opt-out,
    *  since the universal on-host default now covers all adapters. Merged
@@ -863,8 +858,7 @@ export type SpawnAgentSessionResult =
         | "app_boundary_unenforceable"
         | "secrets_not_enabled"
         | "secrets_unsupported_target"
-        | "secrets_open_failed"
-        | "unknown_bundle"
+        | "secrets_open_failed" | "unknown_bundle"
         | "orchestrator_not_enabled"
         | "orchestrator_max_depth_exceeded"
         | "orchestrator_child_quota_exceeded"
