@@ -1,5 +1,11 @@
 # @agentproto/adapter-gemini
 
+## 0.3.17
+
+### Patch Changes
+
+- @agentproto/harness@4.5.5
+
 ## 0.3.16
 
 ### Patch Changes

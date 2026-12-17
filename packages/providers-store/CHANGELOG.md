@@ -1,5 +1,13 @@
 # @agentproto/providers-store
 
+## 0.4.20
+
+### Patch Changes
+
+- Updated dependencies [13bf660]
+- Updated dependencies [4697000]
+  - @agentproto/model-catalog@0.20.0
+
 ## 0.4.19
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @agentproto/llm-endpoint
 
+## 1.0.19
+
+### Patch Changes
+
+- @agentproto/providers-store@0.4.20
+
 ## 1.0.18
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @agentproto/adapter-mastra-controller
 
+## 0.2.13
+
+### Patch Changes
+
+- @agentproto/harness@4.5.5
+
 ## 0.2.12
 
 ### Patch Changes

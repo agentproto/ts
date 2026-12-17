@@ -1,5 +1,11 @@
 # @agentproto/adapter-copilot-cli
 
+## 0.5.12
+
+### Patch Changes
+
+- @agentproto/harness@4.5.5
+
 ## 0.5.11
 
 ### Patch Changes

@@ -1,5 +1,15 @@
 # @agentproto/model-catalog
 
+## 0.20.0
+
+### Minor Changes
+
+- 4697000: Add the Command Code ACP harness with API-key profiles, model selection, and session cost reporting.
+
+### Patch Changes
+
+- 13bf660: Sync generated catalog data from the pinned provider sources.
+
 ## 0.19.1
 
 ### Patch Changes

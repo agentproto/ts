@@ -1,5 +1,39 @@
 # @agentproto/cli
 
+## 1.48.0
+
+### Minor Changes
+
+- 4697000: Add the Command Code ACP harness with API-key profiles, model selection, and session cost reporting.
+- 5fb7885: Warn when worktree provisioning uses a shallow source checkout, and expose the source checkout shallow flag in worktree status output.
+- 8429fab: Regular daemon worktree provisioning now starts sessions as soon as sources are ready and runs dependency installation and `worktree.setup` in the background through `worktreePreparation`. A failed dependency installation leaves `sources: ready`, exposes `deps: failed` with an actionable message, and no longer fails provisioning. Command-guard admission waits release the provisioning scheduler slot and re-acquire it before the guarded command runs.
+
+### Patch Changes
+
+- 1ff198e: App visibility: `app_catalog` marks builtin panels with `builtin: true` and hides the builtin `@agentproto/store` and `@agentproto/session-chat-widget` fallbacks once their native apps are installed; `app catalog` separates installed, available, and builtin entries and labels builtins; `app list` shows each app's version, source (local/git/bundle plus catalog URL), and available updates.
+- 7e98419: Regenerate the embedded first-party app catalog from the published catalog, so a fresh offline install lists App Store 0.3.5 and Control Center (`@agentproto/session-chat` 0.1.29, featured) instead of the old session-chat id. `app_catalog` now reports `installedVersion` for every installed catalog entry. `agentproto setup` now preselects the App Store and Control Center explicitly (accepting the previous session-chat id), shows installed/available versions and update availability in app checks, and offers replacing an app installed under a replaced id with its successor.
+- 16f9746: Sync documentation with the latest release: README and getting-started now describe harness CLI auto-install and interactive sign-in, credentials/auth docs document the Linux libsecret and keychain-file fallback, harness-upgrades and capability-matrix docs reflect the pinned `@opencode/cli` package, tool-modes docs list imported `<alias>/<tool>` targets, daemon docs describe PATH self-heal across platforms, and the collect README matches the new title-extraction order.
+- 740bb3b: Add a dev-only `pair-any-verb.mts` script that drives arbitrary `agentproto <verb>` invocations (or raw HTTP requests) against a paired host's daemon through the existing pairing loopback bridge, without `pair exec`'s verb whitelist.
+- f18e387: `agentproto setup` shows each app's own card in the install picker: the listing's description (first sentence), what it costs from `license`, and what it needs from the machine from `requires` (browser, filesystem, named secrets).
+- Updated dependencies [13bf660]
+- Updated dependencies [4697000]
+- Updated dependencies [53436a9]
+- Updated dependencies [480d6ce]
+- Updated dependencies [58b0af5]
+- Updated dependencies [480d6ce]
+- Updated dependencies [5fb7885]
+- Updated dependencies [8429fab]
+  - @agentproto/model-catalog@0.20.0
+  - @agentproto/acp@0.17.4
+  - @agentproto/sandbox-e2b@0.12.8
+  - @agentproto/worktree@0.29.0
+  - @agentproto/harness@4.5.5
+  - @agentproto/pairing-host@0.6.6
+  - @agentproto/inference-endpoint@1.0.19
+  - @agentproto/sandbox-box@0.2.57
+  - @agentproto/sandbox-computer@0.9.7
+  - @agentproto/sandbox-instabox@0.2.24
+
 ## 1.47.0
 
 ### Minor Changes

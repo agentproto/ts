@@ -1,5 +1,13 @@
 # @agentproto/sandbox
 
+## 1.0.16
+
+### Patch Changes
+
+- Updated dependencies [5fb7885]
+- Updated dependencies [8429fab]
+  - @agentproto/worktree@0.29.0
+
 ## 1.0.15
 
 ### Patch Changes

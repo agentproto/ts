@@ -1,5 +1,12 @@
 # @agentproto/pairing-host
 
+## 0.6.6
+
+### Patch Changes
+
+- Updated dependencies [53436a9]
+  - @agentproto/acp@0.17.4
+
 ## 0.6.5
 
 ### Patch Changes
