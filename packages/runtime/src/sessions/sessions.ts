@@ -5406,16 +5406,8 @@ export function createSessionsRegistry(opts?: {
           announceContextRescue(rt, "compacted", pctBefore, pctAfter)
           return
         }
-        // No gain after the settle window: do not retry and do not count the
-        // compaction as "done" in telemetry. (The settle wait above gives
-        // delayed out-of-turn usage frames a chance to land first.)
-        if (isNoCompactionGain(usedBefore, rt.desc.contextUsed)) {
-          appendLine(
-            rt,
-            `[context] auto-compaction freed no tokens (${usedBefore} -> ${rt.desc.contextUsed}); continuing fresh without retry`,
-            "stderr",
-          )
-        }
+        // No gain after settle: don't retry/count as compacted (delayed frames had a chance to land).
+        if (isNoCompactionGain(usedBefore, rt.desc.contextUsed)) appendLine(rt, `[context] auto-compaction freed no tokens (${usedBefore} -> ${rt.desc.contextUsed}); continuing fresh without retry`, "stderr")
         if (resolveAgentAdapter) {
           // The rescue owns the final notice, so it also owns the one close.
           await performContextContinueFresh(rt, { deferTranscriptClose: true })
@@ -5718,29 +5710,19 @@ export function createSessionsRegistry(opts?: {
   async function maybeAutoCompact(rt: SessionRuntime): Promise<void> {
     if (rt.desc.kind !== "agent-cli") return
     if (rt.desc.status !== "running" && rt.desc.status !== "starting") return
-    // A harness that does not advertise compact support would be sent
-    // `/compact` again on every growth re-arm — a repeated-prompt loop.
-    // Record it once so the disabled state is visible (status + transcript)
-    // instead of silent.
+    // No compact support: record once (status + transcript) to avoid silent repeated /compact prompts.
     if (!harnessAdvertisesCompactCommand(rt) && !adapterSupportsCompact(rt.agentSession)) {
       if (rt.desc.autoCompactDisabledReason !== "no-compact-command") {
         rt.desc.autoCompactDisabledReason = "no-compact-command"
         schedulePersist()
-        const line = "[auto-compact] disabled: harness advertises no compact command"
-        appendLine(rt, line, "stdout")
-        transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: line })
+        appendLine(rt, "[auto-compact] disabled: harness advertises no compact command", "stdout")
+        transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: "[auto-compact] disabled: harness advertises no compact command" })
       }
       return
     }
     const controller = (rt.autoCompact ??= createAutoCompactController({
       readTokens: () => rt.desc.contextUsed,
-      readThreshold: () =>
-        resolveAutoCompactTokens(
-          rt.desc.contextContinuity?.autoCompactAtTokens,
-          rt.desc.contextSize,
-          (rt.desc.contextContinuity ?? CONTEXT_CONTINUITY_DEFAULTS).warnAtPct,
-          rt.desc.model,
-        ),
+      readThreshold: () => resolveAutoCompactTokens(rt.desc.contextContinuity?.autoCompactAtTokens, rt.desc.contextSize, (rt.desc.contextContinuity ?? CONTEXT_CONTINUITY_DEFAULTS).warnAtPct, rt.desc.model),
       isIdle: () => rt.busy !== true,
       hasBackgroundTask: () =>
         (rt.desc.pendingBgTasks ?? 0) > 0 || (rt.desc.backgroundTasks?.length ?? 0) > 0,
@@ -5808,13 +5790,7 @@ export function createSessionsRegistry(opts?: {
       case "none":
         return
       case "warn": {
-        const status = computeContextContinuityStatus(
-          rt.desc.id,
-          policy,
-          rt.desc.contextSize,
-          rt.desc.contextUsed,
-          rt.desc.model,
-        )
+        const status = computeContextContinuityStatus(rt.desc.id, policy, rt.desc.contextSize, rt.desc.contextUsed, rt.desc.model)
         appendLine(rt, `[context] ${status.summary}`, "stderr")
         return
       }
