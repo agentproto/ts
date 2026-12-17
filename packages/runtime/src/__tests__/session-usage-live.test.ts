@@ -428,6 +428,152 @@ describe("live session usage refresh", () => {
     registry.shutdown()
   })
 
+  it("classifies a subscription-auth usage_update frame as subscription with paidCostUsd 0", async () => {
+    const registry = makeRegistry()
+    const desc = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: {
+        sessionId: "sub-usage-frame",
+        async *send() {
+          yield {
+            kind: "usage_update",
+            size: 200_000,
+            used: 0,
+            tokensIn: 1_000_000,
+            tokensOut: 100_000,
+            model: "claude-sonnet-4-5",
+          } as AgentStreamEvent
+          yield { kind: "turn-end", reason: "completed" }
+        },
+        async cancel() {},
+        async close() {},
+      },
+      adapterSlug: "claude-code",
+      model: "claude-sonnet-4-5",
+      auth: { mode: "subscription", fingerprint: "sub-fp" },
+      initialPrompt: "hi",
+    })
+    await new Promise(r => setTimeout(r, 80))
+
+    const live = registry.get(desc.id)
+    expect(live?.usageSource).toBe("computed")
+    expect(live?.costUsd).toBeGreaterThan(0)
+    expect(live?.billing).toBe("subscription")
+    expect(live?.paidCostUsd).toBe(0)
+
+    registry.shutdown()
+  })
+
+  it("classifies adapter-reported cost on a subscription session with paidCostUsd 0", async () => {
+    const registry = makeRegistry()
+    const desc = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: {
+        sessionId: "sub-adapter-cost",
+        async *send() {
+          yield {
+            kind: "usage_update",
+            size: 0,
+            used: 0,
+            cost: { amount: 0.42, currency: "USD" },
+            tokensIn: 10,
+            tokensOut: 5,
+            model: "claude-sonnet-4-5",
+          } as AgentStreamEvent
+          yield { kind: "turn-end", reason: "completed" }
+        },
+        async cancel() {},
+        async close() {},
+      },
+      adapterSlug: "claude-code",
+      model: "claude-sonnet-4-5",
+      auth: { mode: "subscription", fingerprint: "sub-fp" },
+      initialPrompt: "hi",
+    })
+    await new Promise(r => setTimeout(r, 80))
+
+    const live = registry.get(desc.id)
+    expect(live?.usageSource).toBe("adapter")
+    expect(live?.costUsd).toBe(0.42)
+    expect(live?.billing).toBe("subscription")
+    expect(live?.paidCostUsd).toBe(0)
+
+    registry.shutdown()
+  })
+
+  it("applyUsageRead keeps subscription billing when the reader reports billing unknown", async () => {
+    const registry = makeRegistry()
+    const desc = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: silentAgent(),
+      adapterSlug: "opencode",
+      model: "opencode-go/glm-5.3-flash",
+      auth: { mode: "subscription", fingerprint: "sub-fp" },
+      readUsage: async () => ({
+        costUsd: 0.25,
+        tokensIn: 1_000,
+        tokensOut: 500,
+        billing: "unknown",
+      }),
+      initialPrompt: "hi",
+    })
+    await new Promise(r => setTimeout(r, 100))
+
+    const live = registry.get(desc.id)
+    expect(live?.costUsd).toBe(0.25)
+    expect(live?.billing).toBe("subscription")
+    expect(live?.paidCostUsd).toBe(0)
+
+    registry.shutdown()
+  })
+
+  it("recordExitUsageSnapshot propagates subscription billing into the durable snapshot", async () => {
+    const registry = makeRegistry()
+    const desc = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: {
+        sessionId: "sub-exit-snapshot",
+        async *send() {
+          yield {
+            kind: "usage_update",
+            size: 200_000,
+            used: 0,
+            tokensIn: 1_000_000,
+            tokensOut: 100_000,
+            model: "claude-sonnet-4-5",
+          } as AgentStreamEvent
+          yield { kind: "turn-end", reason: "completed" }
+        },
+        async cancel() {},
+        async close() {},
+      },
+      adapterSlug: "claude-code",
+      model: "claude-sonnet-4-5",
+      auth: { mode: "subscription", fingerprint: "sub-fp" },
+      initialPrompt: "hi",
+    })
+    await new Promise(r => setTimeout(r, 80))
+    registry.kill(desc.id)
+    await new Promise(r => setTimeout(r, 80))
+
+    const path = sessionEventsPath(desc.id, transcriptDir)
+    const snaps = existsSync(path)
+      ? readFileSync(path, "utf8")
+          .split("\n")
+          .filter(Boolean)
+          .map(line => JSON.parse(line) as Record<string, unknown>)
+          .filter(r => r.kind === "usage_snapshot")
+      : []
+    const last = snaps[snaps.length - 1]
+    expect(last).toMatchObject({ billing: "subscription", paidCostUsd: 0 })
+
+    registry.shutdown()
+  })
+
   it("sanity: the exported production cadence is calm", () => {
     expect(USAGE_REFRESH_INTERVAL_MS).toBeGreaterThanOrEqual(3_000)
     expect(USAGE_REFRESH_INTERVAL_MS).toBeLessThanOrEqual(15_000)

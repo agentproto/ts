@@ -54,6 +54,10 @@ export type UsageSnapshotRecord = {
   cacheWriteTokens?: number
   reasoningTokens?: number
   model?: string
+  /** Billing classification recorded with the snapshot, when known. */
+  billing?: "subscription" | "api-key" | "free" | "unknown"
+  /** What the account actually paid under `billing` (0 for flat-rate/free). */
+  paidCostUsd?: number
   source: "adapter" | "computed" | "no-pricing" | "none"
 }
 

@@ -898,6 +898,8 @@ export function createTranscriptWriter(opts?: {
         ...pickUsageDetail(usage),
         ...(usage.contextSize !== undefined ? { contextSize: usage.contextSize } : {}),
         ...(usage.contextUsed !== undefined ? { contextUsed: usage.contextUsed } : {}),
+        ...(usage.billing !== undefined ? { billing: usage.billing } : {}),
+        ...(usage.paidCostUsd !== undefined ? { paidCostUsd: usage.paidCostUsd } : {}),
         source: usage.source,
       })
     },

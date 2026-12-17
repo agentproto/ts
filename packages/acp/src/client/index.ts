@@ -621,12 +621,12 @@ interface SessionState {
    *  (translated, or null) to drive orphaned-prompt recovery. */
   observeTurnUpdate?: (event: StreamEvent | null) => void
   /**
-   * Cumulative token totals across this session's `session/prompt`
-   * responses' non-standard `usage` field (e.g. Antigravity's `agy acp`).
-   * Those figures are PER TURN, so they are summed here and the running
-   * total is published as one `usage_update` before the turn-end — the
-   * daemon treats `tokensIn`/`tokensOut` as cumulative and the rollup
-   * subtracts its window baseline, so a per-turn delta would under-count.
+   * Running token totals for the session/prompt response `usage` field.
+   * Most ACP agents (notably Antigravity's `agy acp`) report per-turn deltas;
+   * Mistral Vibe reports cumulative session totals on every turn. The mode is
+   * fixed per agent from the initialize response identity rather than guessed
+   * from monotonicity of token counts, which cannot distinguish a growing delta
+   * turn from a cumulative snapshot.
    */
   promptUsageTotals?: {
     tokensIn?: number
@@ -635,6 +635,17 @@ interface SessionState {
     cacheWriteTokens?: number
     reasoningTokens?: number
   }
+  promptUsageMode: "delta" | "cumulative"
+}
+
+/** Which reporting convention the connected agent uses for `session/prompt`
+ *  response `usage`. Known cumulative reporters are identified by the ACP
+ *  `agentInfo` they advertise during initialize; everyone else (including
+ *  Antigravity, the documented prompt-response reporter) sends per-turn deltas. */
+function promptUsageReportingMode(initResponse: unknown): "delta" | "cumulative" {
+  const info = (initResponse as { agentInfo?: { name?: unknown; title?: unknown } } | null | undefined)?.agentInfo
+  const labels = [info?.name, info?.title].filter((label): label is string => typeof label === "string")
+  return labels.some(label => /mistral|vibe/i.test(label)) ? "cumulative" : "delta"
 }
 
 export async function createAcpClient(
@@ -869,6 +880,7 @@ export async function createAcpClient(
         orphanedPromptTimeoutMs:
           options.orphanedPromptTimeoutMs ?? DEFAULT_ORPHANED_PROMPT_TIMEOUT_MS,
         cancelGraceMs: options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS,
+        promptUsageMode: promptUsageReportingMode(initResponse),
       }
       sessions.set(sessionId, state)
       const { modelApplyRejection } = await applyConfigOptions(sessionId, params, configOptions)
@@ -920,6 +932,7 @@ export async function createAcpClient(
         orphanedPromptTimeoutMs:
           options.orphanedPromptTimeoutMs ?? DEFAULT_ORPHANED_PROMPT_TIMEOUT_MS,
         cancelGraceMs: options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS,
+        promptUsageMode: promptUsageReportingMode(initResponse),
       }
       sessions.set(params.sessionId, state)
       // Re-assert the operator's model/effort/mode on the RESUMED session — a
@@ -1146,15 +1159,14 @@ function buildSession(
             )
             return
           }
-          // Some ACP agents (Antigravity's `agy acp`) report the REAL token
-          // usage of a turn only in the `session/prompt` RESPONSE, under a
-          // non-standard `usage` object — their in-band `usage_update`
-          // notifications carry context-window occupancy alone. Those figures
-          // are per turn, so accumulate them and publish the running total as
-          // a `usage_update` (size/used 0: the daemon keeps its own context
+          // Some ACP agents report token usage in the `session/prompt`
+          // response under a non-standard `usage` object. Some report per-turn
+          // deltas, others report a cumulative session total on each turn.
+          // Normalize both forms into one running session total and publish it
+          // as a `usage_update` (size/used 0: the daemon keeps its own context
           // window from the notifications) BEFORE the turn-end. Gated on the
           // response actually carrying `usage`, so an agent that already
-          // reports cumulative tokens in its own frames is not double-counted.
+          // reports tokens in its own frames is not double-counted.
           const responseUsage = (response as { usage?: unknown }).usage
           if (
             responseUsage &&
@@ -1182,16 +1194,23 @@ function buildSession(
               reasoningTokens !== undefined
             ) {
               const totals = (state.promptUsageTotals ??= {})
-              if (inputTokens !== undefined) totals.tokensIn = (totals.tokensIn ?? 0) + inputTokens
-              if (outputTokens !== undefined) totals.tokensOut = (totals.tokensOut ?? 0) + outputTokens
-              if (cacheReadTokens !== undefined) {
-                totals.cacheReadTokens = (totals.cacheReadTokens ?? 0) + cacheReadTokens
+              // Prompt-response usage reports total prompt tokens, which include
+              // cached reads and cache creation. Subtract both so `tokensIn` stays
+              // the uncached-input count that runtime pricing expects.
+              const normalized: Partial<Record<"tokensIn" | "tokensOut" | "cacheReadTokens" | "cacheWriteTokens" | "reasoningTokens", number>> = {}
+              if (inputTokens !== undefined) {
+                normalized.tokensIn = Math.max(0, inputTokens - (cacheReadTokens ?? 0) - (cacheWriteTokens ?? 0))
               }
-              if (cacheWriteTokens !== undefined) {
-                totals.cacheWriteTokens = (totals.cacheWriteTokens ?? 0) + cacheWriteTokens
-              }
-              if (reasoningTokens !== undefined) {
-                totals.reasoningTokens = (totals.reasoningTokens ?? 0) + reasoningTokens
+              if (outputTokens !== undefined) normalized.tokensOut = outputTokens
+              if (cacheReadTokens !== undefined) normalized.cacheReadTokens = cacheReadTokens
+              if (cacheWriteTokens !== undefined) normalized.cacheWriteTokens = cacheWriteTokens
+              if (reasoningTokens !== undefined) normalized.reasoningTokens = reasoningTokens
+
+              const entries = Object.entries(normalized) as Array<[keyof typeof normalized, number]>
+              const cumulative = state.promptUsageMode === "cumulative"
+              for (const [field, value] of entries) {
+                const prev = totals[field]
+                totals[field] = cumulative ? value : prev !== undefined ? prev + value : value
               }
               enqueue(state, {
                 kind: "usage_update",
@@ -2041,11 +2060,19 @@ function translateSessionUpdate(
         }
         return undefined
       }
-      const tokensIn = numeric("tokensIn", "input_tokens", "inputTokens")
+      const rawTokensIn = numeric("tokensIn", "input_tokens", "inputTokens")
       const tokensOut = numeric("tokensOut", "output_tokens", "outputTokens")
-      const cacheReadTokens = numeric("cacheReadTokens", "cachedReadTokens", "cache_read_tokens")
-      const cacheWriteTokens = numeric("cacheWriteTokens", "cachedWriteTokens", "cache_write_tokens")
+      const cacheReadTokens = numeric("cacheReadTokens", "cachedReadTokens", "cache_read_tokens", "cached_read_input_tokens", "cached_read_tokens", "cacheReadInputTokens")
+      const cacheWriteTokens = numeric("cacheWriteTokens", "cachedWriteTokens", "cache_write_tokens", "cache_creation_input_tokens", "cache_creation_input_tokens_count")
       const reasoningTokens = numeric("reasoningTokens", "thoughtTokens", "thinking_tokens", "reasoning_tokens")
+      // ACP usage fields report `input_tokens` as the total prompt size, which
+      // includes cached prompt tokens and cache-creation tokens. Those are priced
+      // separately, and the runtime treats `tokensIn` as uncached input only, so
+      // subtract cached reads and cache writes to avoid double counting.
+      const tokensIn =
+        rawTokensIn !== undefined
+          ? Math.max(0, rawTokensIn - (cacheReadTokens ?? 0) - (cacheWriteTokens ?? 0))
+          : undefined
       // ACP's usage_update has no model field; claude-agent-acp carries the
       // model the usage belongs to in `_meta["_claude/model"]`. That wrapper
       // also documents its cost-less frames' `size` as a best-effort seed

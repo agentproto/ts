@@ -49,8 +49,13 @@ import { readCommandLogEntry, writeCommandLogEntry } from "../command-log.js"
 import { readSandboxLedger } from "../sandbox/ledger.js"
 import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "../tools/tool-call-log.js"
 import { readUsageSnapshots as readUsageSnapshotLines } from "../accounts/usage-snapshot-log.js"
-import { paidCostFor } from "../accounts/terminal-usage.js"
 import { stripTerminalQueries } from "../terminal-query-filter.js"
+import {
+  applyUsageBilling,
+  deriveFrameUsage,
+  stampUsage,
+  usageBillingHints,
+} from "./usage-sync.js"
 import {
   answerTerminalQuery,
   pixelSizeOf,
@@ -3935,41 +3940,21 @@ export function createSessionsRegistry(opts?: {
         // API call re-charges its context prefix), so the estimate reads low,
         // not high — the right direction for a "best-effort running" figure.
         // An unpriced model yields nothing (`no-pricing`), never a cost.
-        if (!rt.adapterReportedCost) {
-          // The model this usage belongs to: the frame's own report first
-          // (claude-agent-acp names it in `_meta["_claude/model"]`), then the
-          // session's active/spawned model.
-          const model =
-            (typeof evt.model === "string" && evt.model.length > 0 ? evt.model : undefined) ??
-            rt.desc.activeModel ??
-            rt.desc.model
-          const usage = deriveSessionUsage({
-            ...(model !== undefined ? { model } : {}),
-            ...(typeof evt.tokensIn === "number" ? { tokensIn: evt.tokensIn } : {}),
-            ...(typeof evt.tokensOut === "number" ? { tokensOut: evt.tokensOut } : {}),
-            ...(typeof evt.cacheReadTokens === "number" ? { cacheReadTokens: evt.cacheReadTokens } : {}),
-            ...(typeof evt.cacheWriteTokens === "number" ? { cacheWriteTokens: evt.cacheWriteTokens } : {}),
-            ...(typeof evt.reasoningTokens === "number" ? { reasoningTokens: evt.reasoningTokens } : {}),
-            ...(typeof evt.tokensIn !== "number" &&
-            typeof evt.tokensOut !== "number" &&
-            typeof evt.used === "number" &&
-            evt.used > 0
-              ? { tokensIn: evt.used }
-              : {}),
-          }, pricingResolverFor(rt.desc.route?.gateway))
-          if (
-            usage.source === "computed" &&
-            usage.costUsd !== undefined &&
-            // A reader's real token split (applyUsageRead) is the better
-            // estimate; don't let a `used`-only frame overwrite it.
-            (!rt.readerReportedTokens ||
-              typeof evt.tokensIn === "number" ||
-              typeof evt.tokensOut === "number")
-          ) {
-            rt.desc.costUsd = usage.costUsd
-            rt.desc.usageSource = "computed"
-          }
+        const usage = deriveFrameUsage(rt.desc, evt, rt.adapterReportedCost)
+        if (
+          !rt.adapterReportedCost &&
+          usage.source === "computed" &&
+          usage.costUsd !== undefined &&
+          // A reader's real token split (applyUsageRead) is the better
+          // estimate; don't let a `used`-only frame overwrite it.
+          (!rt.readerReportedTokens ||
+            typeof evt.tokensIn === "number" ||
+            typeof evt.tokensOut === "number")
+        ) {
+          rt.desc.costUsd = usage.costUsd
+          rt.desc.usageSource = "computed"
         }
+        stampUsage(rt.desc, usage)
         break
       }
       // Mirror the latest command list onto the descriptor, same as
@@ -4832,6 +4817,7 @@ export function createSessionsRegistry(opts?: {
       ...pickUsageDetail({ ...rt.desc, turns: rt.desc.turnsCompleted }),
       ...(rt.desc.contextSize !== undefined ? { contextSize: rt.desc.contextSize } : {}),
       ...(rt.desc.contextUsed !== undefined ? { contextUsed: rt.desc.contextUsed } : {}),
+      ...usageBillingHints(rt.desc),
     }, pricingResolverFor(rt.desc.route?.gateway))
 
   /**
@@ -4900,6 +4886,7 @@ export function createSessionsRegistry(opts?: {
     closeTurnStats(rt)
     const usage = buildUsageSnapshot(rt)
     rt.desc.usageSource = usage.source
+    stampUsage(rt.desc, usage, { cost: true })
     if (usage.source === "none") return
     transcriptWriter.recordUsageSnapshot(rt.desc.id, usage)
   }
@@ -4981,18 +4968,18 @@ export function createSessionsRegistry(opts?: {
         ...(usage.tokensOut !== undefined ? { tokensOut: usage.tokensOut } : {}),
         ...(usage.cacheReadTokens !== undefined ? { cacheReadTokens: usage.cacheReadTokens } : {}),
         ...(usage.cacheWriteTokens !== undefined ? { cacheWriteTokens: usage.cacheWriteTokens } : {}),
+        ...usageBillingHints(rt.desc, usage.billing),
       }, pricingResolverFor(rt.desc.route?.gateway))
       if (derived.source === "computed" && derived.costUsd !== undefined) {
         rt.desc.costUsd = derived.costUsd
         rt.desc.usageSource = "computed"
       }
+      stampUsage(rt.desc, derived)
     }
 
-    // Native-TUI billing: keep `costUsd` as the value at API price and
+    // Native-TUI/agent billing: keep `costUsd` as value at API price and
     // derive what the account actually pays from the billing mode.
-    if (usage.billing !== undefined) rt.desc.billing = usage.billing
-    const paid = paidCostFor(rt.desc.billing, rt.desc.costUsd)
-    if (paid !== undefined) rt.desc.paidCostUsd = paid
+    applyUsageBilling(rt.desc, usage.billing)
 
     // Only when the reader actually returned a signal — never
     // synthesize a usage event from nothing. Shape is identical to
@@ -6915,6 +6902,8 @@ export function createSessionsRegistry(opts?: {
         const usage = buildUsageSnapshot(rt)
         rt.desc.usageSource = usage.source
         rt.desc.costUsd = usage.costUsd
+        if (usage.billing !== undefined) rt.desc.billing = usage.billing
+        if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
         transcriptWriter.recordUsageSnapshot(rt.desc.id, usage)
 
         // ── Context-continuity policy evaluation ─────────────────────
@@ -7399,6 +7388,8 @@ export function createSessionsRegistry(opts?: {
     const usage = buildUsageSnapshot(rt)
     rt.desc.usageSource = usage.source
     rt.desc.costUsd = usage.costUsd
+    if (usage.billing !== undefined) rt.desc.billing = usage.billing
+    if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
     transcriptWriter.recordUsageSnapshot(rt.desc.id, usage)
     schedulePersist()
     sessionEvents?.emit({

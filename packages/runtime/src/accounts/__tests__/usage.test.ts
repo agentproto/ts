@@ -195,6 +195,79 @@ describe("plausibleContextUsed", () => {
   })
 })
 
+describe("subscription billing", () => {
+  const fake: PricingResolver = model =>
+    model === "priced-model" ? { inputPer1M: 3, outputPer1M: 15 } : undefined
+
+  it("marks subscription sessions as subscription-billed with paidCostUsd 0 while keeping API-price costUsd", () => {
+    const usage = deriveSessionUsage(
+      {
+        model: "priced-model",
+        tokensIn: 2_000_000,
+        tokensOut: 500_000,
+        subscriptionAuth: true,
+      },
+      fake,
+    )
+    expect(usage.source).toBe("computed")
+    expect(usage.costUsd).toBeCloseTo(13.5, 10)
+    expect(usage.billing).toBe("subscription")
+    expect(usage.paidCostUsd).toBe(0)
+  })
+
+  it("marks adapter-reported cost on a subscription as paidCostUsd 0", () => {
+    const usage = deriveSessionUsage(
+      {
+        model: "priced-model",
+        adapterCostUsd: 1.23,
+        tokensIn: 100,
+        subscriptionAuth: true,
+      },
+      fake,
+    )
+    expect(usage.source).toBe("adapter")
+    expect(usage.costUsd).toBe(1.23)
+    expect(usage.billing).toBe("subscription")
+    expect(usage.paidCostUsd).toBe(0)
+  })
+
+  it("keeps subscription billing even when pricing is unknown (no fabricated cost, but paid is 0)", () => {
+    const usage = deriveSessionUsage(
+      { model: "unknown-model", tokensIn: 1000, subscriptionAuth: true },
+      fake,
+    )
+    expect(usage.source).toBe("no-pricing")
+    expect(usage.costUsd).toBeUndefined()
+    expect(usage.billing).toBe("subscription")
+    expect(usage.paidCostUsd).toBe(0)
+  })
+
+  it("does not force subscription billing when auth is not subscription", () => {
+    const usage = deriveSessionUsage(
+      { model: "priced-model", tokensIn: 1_000_000, tokensOut: 0 },
+      fake,
+    )
+    expect(usage.billing).toBeUndefined()
+    expect(usage.paidCostUsd).toBeUndefined()
+  })
+
+  it("treats billing unknown as not determined so subscription auth still wins", () => {
+    const usage = deriveSessionUsage(
+      {
+        model: "priced-model",
+        tokensIn: 1_000_000,
+        tokensOut: 0,
+        billing: "unknown",
+        subscriptionAuth: true,
+      },
+      fake,
+    )
+    expect(usage.source).toBe("computed")
+    expect(usage.billing).toBe("subscription")
+    expect(usage.paidCostUsd).toBe(0)
+  })
+})
+
 describe("usage detail fields (cache / reasoning / activity)", () => {
   const cachedResolver: PricingResolver = model =>
     model === "cached-model"

@@ -48,6 +48,8 @@ export interface SessionReportInput {
   /** Resolved billing mode (`SessionAuthEcho.mode`) — absent when no
    *  credential resolved (every adapter besides claude-code, in practice). */
   authMode?: "subscription" | "api-key"
+  /** Usage billing classification, when known. */
+  billing?: "subscription" | "api-key" | "free" | "unknown"
   keepAlive?: boolean
   openedPrs?: readonly SessionReportOpenedPr[]
 }
@@ -222,7 +224,13 @@ export function buildSessionReport(
   const unknown = emptyCostBucket()
   const total = emptyCostBucket()
   for (const s of windowed) {
-    const bucket = s.authMode === "subscription" ? subscription : s.authMode === "api-key" ? apiKey : unknown
+    // `billing` is the classified source of truth; fall back to authMode for
+    // older sessions. "free" is non-paid like subscription (bucketed together).
+    const mode = s.billing && s.billing !== "unknown" ? s.billing : s.authMode
+    const bucket =
+      mode === "subscription" || mode === "free" ? subscription
+      : mode === "api-key" ? apiKey
+      : unknown
     addCost(bucket, s)
     addCost(total, s)
   }

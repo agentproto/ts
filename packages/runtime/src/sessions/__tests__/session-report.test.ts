@@ -97,6 +97,22 @@ describe("buildSessionReport", () => {
     expect(r.cost.total).toEqual({ costUsd: 3, tokensIn: 300, tokensOut: 150, unpricedTokens: 15, sessionCount: 3 })
   })
 
+  it("prefers billing over authMode and treats free as non-paid (subscription bucket)", () => {
+    const sessions: SessionReportInput[] = [
+      session({ id: "sub", billing: "subscription", costUsd: 1 }),
+      session({ id: "api", billing: "api-key", costUsd: 2, tokensIn: 10, tokensOut: 5 }),
+      session({ id: "free", billing: "free", costUsd: 0 }),
+      session({ id: "unk-fallback", billing: "unknown", authMode: "api-key", costUsd: 3, tokensIn: 1, tokensOut: 1 }),
+      session({ id: "auth-only", authMode: "subscription", costUsd: 4 }),
+    ]
+    const r = buildSessionReport(sessions, { since: "5h", nowMs: NOW })
+    expect(r.cost.subscription.costUsd).toBe(5) // sub + free + auth-only
+    expect(r.cost.subscription.sessionCount).toBe(3)
+    expect(r.cost.apiKey.costUsd).toBe(5) // api + unk-fallback
+    expect(r.cost.apiKey.sessionCount).toBe(2)
+    expect(r.cost.unknown.sessionCount).toBe(0)
+  })
+
   it("counts costUsd even with no usageSource echo (cold sidecar-derived sessions never carry one)", () => {
     const sessions: SessionReportInput[] = [session({ id: "cold", costUsd: 5.5 })]
     const r = buildSessionReport(sessions, { since: "5h", nowMs: NOW })

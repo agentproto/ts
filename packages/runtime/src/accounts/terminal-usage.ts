@@ -31,7 +31,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { findCodexRolloutFile } from "../transcripts/transcript-export.js"
-import type { UsageBilling, UsageReadContext, UsageReadResult } from "./usage.js"
+import { paidCostFor, type UsageBilling, type UsageReadContext, type UsageReadResult } from "./usage.js"
 
 /** A harness usage reader for one native conversation id. */
 export type TerminalUsageReader = (
@@ -193,16 +193,7 @@ export function opencodeBilling(model: string | undefined): UsageBilling {
   return "unknown"
 }
 
-/** What the account pays for `costUsd` of value under `billing`. */
-export function paidCostFor(
-  billing: UsageBilling | undefined,
-  costUsd: number | undefined,
-): number | undefined {
-  if (costUsd === undefined || billing === undefined) return undefined
-  if (billing === "api-key") return costUsd
-  if (billing === "subscription" || billing === "free") return 0
-  return undefined
-}
+export { paidCostFor }
 
 // ── composition ────────────────────────────────────────────────────────
 
