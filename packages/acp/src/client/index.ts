@@ -622,10 +622,11 @@ interface SessionState {
   observeTurnUpdate?: (event: StreamEvent | null) => void
   /**
    * Running token totals for the session/prompt response `usage` field.
-   * Some ACP agents report per-turn deltas, others report cumulative session
-   * totals. `promptUsageMode` is re-evaluated from raw values (before cache
-   * subtraction) vs previous raw/totals so a reset or below-total turn can
-   * disambiguate; monotonic ambiguous pairs default to cumulative.
+   * Most ACP agents (notably Antigravity's `agy acp`) report per-turn deltas;
+   * Mistral Vibe reports cumulative session totals on every turn. The mode is
+   * fixed per agent from the initialize response identity rather than guessed
+   * from monotonicity of token counts, which cannot distinguish a growing delta
+   * turn from a cumulative snapshot.
    */
   promptUsageTotals?: {
     tokensIn?: number
@@ -634,14 +635,17 @@ interface SessionState {
     cacheWriteTokens?: number
     reasoningTokens?: number
   }
-  promptUsageMode?: "delta" | "cumulative"
-  promptUsageRaw?: {
-    inputTokens?: number
-    outputTokens?: number
-    cacheReadTokens?: number
-    cacheWriteTokens?: number
-    reasoningTokens?: number
-  }
+  promptUsageMode: "delta" | "cumulative"
+}
+
+/** Which reporting convention the connected agent uses for `session/prompt`
+ *  response `usage`. Known cumulative reporters are identified by the ACP
+ *  `agentInfo` they advertise during initialize; everyone else (including
+ *  Antigravity, the documented prompt-response reporter) sends per-turn deltas. */
+function promptUsageReportingMode(initResponse: unknown): "delta" | "cumulative" {
+  const info = (initResponse as { agentInfo?: { name?: unknown; title?: unknown } } | null | undefined)?.agentInfo
+  const labels = [info?.name, info?.title].filter((label): label is string => typeof label === "string")
+  return labels.some(label => /mistral|vibe/i.test(label)) ? "cumulative" : "delta"
 }
 
 export async function createAcpClient(
@@ -876,6 +880,7 @@ export async function createAcpClient(
         orphanedPromptTimeoutMs:
           options.orphanedPromptTimeoutMs ?? DEFAULT_ORPHANED_PROMPT_TIMEOUT_MS,
         cancelGraceMs: options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS,
+        promptUsageMode: promptUsageReportingMode(initResponse),
       }
       sessions.set(sessionId, state)
       const { modelApplyRejection } = await applyConfigOptions(sessionId, params, configOptions)
@@ -927,6 +932,7 @@ export async function createAcpClient(
         orphanedPromptTimeoutMs:
           options.orphanedPromptTimeoutMs ?? DEFAULT_ORPHANED_PROMPT_TIMEOUT_MS,
         cancelGraceMs: options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS,
+        promptUsageMode: promptUsageReportingMode(initResponse),
       }
       sessions.set(params.sessionId, state)
       // Re-assert the operator's model/effort/mode on the RESUMED session — a
@@ -1188,41 +1194,6 @@ function buildSession(
               reasoningTokens !== undefined
             ) {
               const totals = (state.promptUsageTotals ??= {})
-              const rawValues = {
-                ...(inputTokens !== undefined ? { inputTokens } : {}),
-                ...(outputTokens !== undefined ? { outputTokens } : {}),
-                ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
-                ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
-                ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
-              }
-              const prevRaw = state.promptUsageRaw
-              if (prevRaw) {
-                const totalKey = (k: string): keyof typeof totals =>
-                  (k === "inputTokens" ? "tokensIn" : k === "outputTokens" ? "tokensOut" : k) as keyof typeof totals
-                const rawEntries = Object.entries(rawValues) as Array<[string, number]>
-                const anyDecreased = rawEntries.some(([k, v]) => v < ((prevRaw as Record<string, number | undefined>)[k] ?? 0))
-                const anyBelowTotal = rawEntries.some(([k, v]) => v < (totals[totalKey(k)] ?? 0))
-                if (anyDecreased) {
-                  // A decrease vs previous raw is a per-turn delta, except a
-                  // cumulative counter reset (dropped below the running total
-                  // while already in cumulative mode).
-                  state.promptUsageMode =
-                    state.promptUsageMode === "cumulative" && anyBelowTotal ? "cumulative" : "delta"
-                } else if (anyBelowTotal) {
-                  state.promptUsageMode = "delta"
-                } else if (!state.promptUsageMode) {
-                  // Monotonic raw >= running total: ambiguous. Default to
-                  // cumulative (cumulative-snapshot agents are common); a
-                  // delta-growing sequence is disambiguated by a later
-                  // below-total turn. Re-evaluated on every turn, not latched.
-                  state.promptUsageMode = "cumulative"
-                }
-                // else: keep current mode (monotonic, no contradiction).
-              }
-              // Keep raw values for next comparison (before cache subtraction).
-              state.promptUsageRaw = { ...(state.promptUsageRaw ?? {}), ...rawValues }
-              const mode = state.promptUsageMode
-
               // Prompt-response usage reports total prompt tokens, which include
               // cached reads and cache creation. Subtract both so `tokensIn` stays
               // the uncached-input count that runtime pricing expects.
@@ -1236,7 +1207,7 @@ function buildSession(
               if (reasoningTokens !== undefined) normalized.reasoningTokens = reasoningTokens
 
               const entries = Object.entries(normalized) as Array<[keyof typeof normalized, number]>
-              const cumulative = mode === "cumulative"
+              const cumulative = state.promptUsageMode === "cumulative"
               for (const [field, value] of entries) {
                 const prev = totals[field]
                 totals[field] = cumulative ? value : prev !== undefined ? prev + value : value

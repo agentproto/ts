@@ -91,5 +91,14 @@ function parseUsageSnapshotLine(line: string): UsageSnapshotRecord | undefined {
   if (typeof rec.cacheWriteTokens === "number") record.cacheWriteTokens = rec.cacheWriteTokens
   if (typeof rec.reasoningTokens === "number") record.reasoningTokens = rec.reasoningTokens
   if (typeof rec.model === "string") record.model = rec.model
+  if (
+    rec.billing === "subscription" ||
+    rec.billing === "api-key" ||
+    rec.billing === "free" ||
+    rec.billing === "unknown"
+  ) {
+    record.billing = rec.billing
+  }
+  if (typeof rec.paidCostUsd === "number") record.paidCostUsd = rec.paidCostUsd
   return record
 }
