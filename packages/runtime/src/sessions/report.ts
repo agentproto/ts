@@ -224,6 +224,8 @@ export function buildSessionReport(
   const unknown = emptyCostBucket()
   const total = emptyCostBucket()
   for (const s of windowed) {
+    // `billing` is the classified source of truth; fall back to authMode for
+    // older sessions. "free" is non-paid like subscription (bucketed together).
     const mode = s.billing && s.billing !== "unknown" ? s.billing : s.authMode
     const bucket =
       mode === "subscription" || mode === "free" ? subscription

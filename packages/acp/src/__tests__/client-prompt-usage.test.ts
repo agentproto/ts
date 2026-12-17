@@ -201,6 +201,57 @@ describe("createAcpClient — prompt-response token usage", () => {
     expect(second).toMatchObject({ tokensIn: 250, tokensOut: 120 })
   })
 
+  it("sums a delta agent that grows on all fields across >=3 turns (no false cumulative latch)", async () => {
+    mockPrompt
+      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 100 } })
+      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 50, outputTokens: 50 } })
+      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 150, outputTokens: 150 } })
+      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 200, outputTokens: 200 } })
+
+    const client = await createAcpClient({ ...fakeStreams() })
+    const session = await client.newSession({ cwd: "/tmp" })
+
+    const turns: Array<Array<Record<string, unknown>>> = []
+    for (let i = 0; i < 4; i++) {
+      const events: Array<Record<string, unknown>> = []
+      for await (const evt of session.prompt({ messages: [{ type: "text", text: "go" }] })) {
+        events.push(evt as Record<string, unknown>)
+      }
+      turns.push(events)
+    }
+
+    expect(turns[0]!.find(e => e.kind === "usage_update")).toMatchObject({ tokensIn: 100, tokensOut: 100 })
+    // Turn 2 decreases => establishes delta mode (and sums).
+    expect(turns[1]!.find(e => e.kind === "usage_update")).toMatchObject({ tokensIn: 150, tokensOut: 150 })
+    // Turns 3-4 grow on all fields but must keep summing (delta), not latch to cumulative.
+    expect(turns[2]!.find(e => e.kind === "usage_update")).toMatchObject({ tokensIn: 300, tokensOut: 300 })
+    expect(turns[3]!.find(e => e.kind === "usage_update")).toMatchObject({ tokensIn: 500, tokensOut: 500 })
+  })
+
+  it("keeps cumulative totals when a cumulative agent resets/decreases counters", async () => {
+    mockPrompt
+      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 1000, outputTokens: 100 } })
+      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 2500, outputTokens: 300 } })
+      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 500, outputTokens: 50 } })
+
+    const client = await createAcpClient({ ...fakeStreams() })
+    const session = await client.newSession({ cwd: "/tmp" })
+
+    const turns: Array<Array<Record<string, unknown>>> = []
+    for (let i = 0; i < 3; i++) {
+      const events: Array<Record<string, unknown>> = []
+      for await (const evt of session.prompt({ messages: [{ type: "text", text: "go" }] })) {
+        events.push(evt as Record<string, unknown>)
+      }
+      turns.push(events)
+    }
+
+    expect(turns[0]!.find(e => e.kind === "usage_update")).toMatchObject({ tokensIn: 1000, tokensOut: 100 })
+    expect(turns[1]!.find(e => e.kind === "usage_update")).toMatchObject({ tokensIn: 2500, tokensOut: 300 })
+    // A reset/decrease in cumulative mode is a fresh cumulative baseline, not a delta.
+    expect(turns[2]!.find(e => e.kind === "usage_update")).toMatchObject({ tokensIn: 500, tokensOut: 50 })
+  })
+
   it("emits no usage_update when the prompt response carries no usage", async () => {
     const events = await collectTurn()
     expect(events.some(e => e.kind === "usage_update")).toBe(false)

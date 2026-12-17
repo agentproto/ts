@@ -623,8 +623,9 @@ interface SessionState {
   /**
    * Running token totals for the session/prompt response `usage` field.
    * Some ACP agents report per-turn deltas, others report cumulative session
-   * totals. `promptUsageMode` is latched from the first comparable pair of raw
-   * reports (compared before cache subtraction) so we don't re-guess per turn.
+   * totals. `promptUsageMode` is re-evaluated from raw values (before cache
+   * subtraction) vs previous raw/totals so a reset or below-total turn can
+   * disambiguate; monotonic ambiguous pairs default to cumulative.
    */
   promptUsageTotals?: {
     tokensIn?: number
@@ -1194,18 +1195,33 @@ function buildSession(
                 ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
                 ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
               }
-              let mode = state.promptUsageMode
-              if (!mode) {
-                const prevRaw = state.promptUsageRaw
-                if (prevRaw) {
-                  const rawEntries = Object.entries(rawValues) as Array<[keyof typeof rawValues, number]>
-                  const anyDecreased = rawEntries.some(([k, v]) => v < (prevRaw[k] ?? 0))
-                  mode = anyDecreased ? "delta" : "cumulative"
-                  state.promptUsageMode = mode
+              const prevRaw = state.promptUsageRaw
+              if (prevRaw) {
+                const totalKey = (k: string): keyof typeof totals =>
+                  (k === "inputTokens" ? "tokensIn" : k === "outputTokens" ? "tokensOut" : k) as keyof typeof totals
+                const rawEntries = Object.entries(rawValues) as Array<[string, number]>
+                const anyDecreased = rawEntries.some(([k, v]) => v < ((prevRaw as Record<string, number | undefined>)[k] ?? 0))
+                const anyBelowTotal = rawEntries.some(([k, v]) => v < (totals[totalKey(k)] ?? 0))
+                if (anyDecreased) {
+                  // A decrease vs previous raw is a per-turn delta, except a
+                  // cumulative counter reset (dropped below the running total
+                  // while already in cumulative mode).
+                  state.promptUsageMode =
+                    state.promptUsageMode === "cumulative" && anyBelowTotal ? "cumulative" : "delta"
+                } else if (anyBelowTotal) {
+                  state.promptUsageMode = "delta"
+                } else if (!state.promptUsageMode) {
+                  // Monotonic raw >= running total: ambiguous. Default to
+                  // cumulative (cumulative-snapshot agents are common); a
+                  // delta-growing sequence is disambiguated by a later
+                  // below-total turn. Re-evaluated on every turn, not latched.
+                  state.promptUsageMode = "cumulative"
                 }
+                // else: keep current mode (monotonic, no contradiction).
               }
               // Keep raw values for next comparison (before cache subtraction).
               state.promptUsageRaw = { ...(state.promptUsageRaw ?? {}), ...rawValues }
+              const mode = state.promptUsageMode
 
               // Prompt-response usage reports total prompt tokens, which include
               // cached reads and cache creation. Subtract both so `tokensIn` stays

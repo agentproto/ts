@@ -3935,63 +3935,39 @@ export function createSessionsRegistry(opts?: {
         // API call re-charges its context prefix), so the estimate reads low,
         // not high — the right direction for a "best-effort running" figure.
         // An unpriced model yields nothing (`no-pricing`), never a cost.
-        const usageModel =
-          (typeof evt.model === "string" && evt.model.length > 0 ? evt.model : undefined) ??
-          rt.desc.activeModel ??
-          rt.desc.model
-        const usageAuthMode = rt.desc.auth?.mode
-        if (!rt.adapterReportedCost) {
-          // The model this usage belongs to: the frame's own report first
-          // (claude-agent-acp names it in `_meta["_claude/model"]`), then the
-          // session's active/spawned model.
-          const model = usageModel
-          const usage = deriveSessionUsage({
-            ...(model !== undefined ? { model } : {}),
-            ...(typeof evt.tokensIn === "number" ? { tokensIn: evt.tokensIn } : {}),
-            ...(typeof evt.tokensOut === "number" ? { tokensOut: evt.tokensOut } : {}),
-            ...(typeof evt.cacheReadTokens === "number" ? { cacheReadTokens: evt.cacheReadTokens } : {}),
-            ...(typeof evt.cacheWriteTokens === "number" ? { cacheWriteTokens: evt.cacheWriteTokens } : {}),
-            ...(typeof evt.reasoningTokens === "number" ? { reasoningTokens: evt.reasoningTokens } : {}),
-            ...(typeof evt.tokensIn !== "number" &&
-            typeof evt.tokensOut !== "number" &&
-            typeof evt.used === "number" &&
-            evt.used > 0
-              ? { tokensIn: evt.used }
-              : {}),
-            ...(usageAuthMode === "subscription" ? { subscriptionAuth: true } : {}),
-            ...(rt.desc.billing && rt.desc.billing !== "unknown" ? { billing: rt.desc.billing } : {}),
-          }, pricingResolverFor(rt.desc.route?.gateway))
-          if (
-            usage.source === "computed" &&
-            usage.costUsd !== undefined &&
-            // A reader's real token split (applyUsageRead) is the better
-            // estimate; don't let a `used`-only frame overwrite it.
-            (!rt.readerReportedTokens ||
-              typeof evt.tokensIn === "number" ||
-              typeof evt.tokensOut === "number")
-          ) {
-            rt.desc.costUsd = usage.costUsd
-            rt.desc.usageSource = "computed"
-          }
-          if (usage.billing !== undefined) rt.desc.billing = usage.billing
-          if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
-        } else {
-          // Authoritative adapter cost: still classify billing/paidCostUsd so
-          // subscription sessions (flat-rate) are never reported as paid.
-          const usage = deriveSessionUsage({
-            ...(usageModel !== undefined ? { model: usageModel } : {}),
-            adapterCostUsd: rt.desc.costUsd,
-            ...(rt.desc.tokensIn !== undefined ? { tokensIn: rt.desc.tokensIn } : {}),
-            ...(rt.desc.tokensOut !== undefined ? { tokensOut: rt.desc.tokensOut } : {}),
-            ...(rt.desc.cacheReadTokens !== undefined ? { cacheReadTokens: rt.desc.cacheReadTokens } : {}),
-            ...(rt.desc.cacheWriteTokens !== undefined ? { cacheWriteTokens: rt.desc.cacheWriteTokens } : {}),
-            ...(rt.desc.reasoningTokens !== undefined ? { reasoningTokens: rt.desc.reasoningTokens } : {}),
-            ...(usageAuthMode === "subscription" ? { subscriptionAuth: true } : {}),
-            ...(rt.desc.billing && rt.desc.billing !== "unknown" ? { billing: rt.desc.billing } : {}),
-          }, pricingResolverFor(rt.desc.route?.gateway))
-          if (usage.billing !== undefined) rt.desc.billing = usage.billing
-          if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
+        const usageModel = (typeof evt.model === "string" && evt.model.length > 0 ? evt.model : undefined) ?? rt.desc.activeModel ?? rt.desc.model
+        const billingIn = rt.desc.billing && rt.desc.billing !== "unknown" ? rt.desc.billing : undefined
+        const subAuth = rt.desc.auth?.mode === "subscription" ? true : undefined
+        const usage = !rt.adapterReportedCost
+          ? deriveSessionUsage({
+              ...(usageModel !== undefined ? { model: usageModel } : {}),
+              ...(typeof evt.tokensIn === "number" ? { tokensIn: evt.tokensIn } : {}),
+              ...(typeof evt.tokensOut === "number" ? { tokensOut: evt.tokensOut } : {}),
+              ...(typeof evt.cacheReadTokens === "number" ? { cacheReadTokens: evt.cacheReadTokens } : {}),
+              ...(typeof evt.cacheWriteTokens === "number" ? { cacheWriteTokens: evt.cacheWriteTokens } : {}),
+              ...(typeof evt.reasoningTokens === "number" ? { reasoningTokens: evt.reasoningTokens } : {}),
+              ...(typeof evt.tokensIn !== "number" && typeof evt.tokensOut !== "number" && typeof evt.used === "number" && evt.used > 0 ? { tokensIn: evt.used } : {}),
+              ...(subAuth ? { subscriptionAuth: true } : {}),
+              ...(billingIn ? { billing: billingIn } : {}),
+            }, pricingResolverFor(rt.desc.route?.gateway))
+          : deriveSessionUsage({
+              // Authoritative adapter cost: still classify billing/paidCostUsd so
+              // subscription sessions (flat-rate) are never reported as paid.
+              ...(usageModel !== undefined ? { model: usageModel } : {}),
+              adapterCostUsd: rt.desc.costUsd,
+              ...(rt.desc.tokensIn !== undefined ? { tokensIn: rt.desc.tokensIn } : {}),
+              ...(rt.desc.tokensOut !== undefined ? { tokensOut: rt.desc.tokensOut } : {}),
+              ...(rt.desc.cacheReadTokens !== undefined ? { cacheReadTokens: rt.desc.cacheReadTokens } : {}),
+              ...(rt.desc.cacheWriteTokens !== undefined ? { cacheWriteTokens: rt.desc.cacheWriteTokens } : {}),
+              ...(rt.desc.reasoningTokens !== undefined ? { reasoningTokens: rt.desc.reasoningTokens } : {}),
+              ...(subAuth ? { subscriptionAuth: true } : {}),
+              ...(billingIn ? { billing: billingIn } : {}),
+            }, pricingResolverFor(rt.desc.route?.gateway))
+        if (!rt.adapterReportedCost && usage.source === "computed" && usage.costUsd !== undefined && (!rt.readerReportedTokens || typeof evt.tokensIn === "number" || typeof evt.tokensOut === "number")) {
+          rt.desc.costUsd = usage.costUsd
+          rt.desc.usageSource = "computed"
         }
+        if (usage.billing !== undefined) rt.desc.billing = usage.billing; if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
         break
       }
       // Mirror the latest command list onto the descriptor, same as
@@ -4855,7 +4831,7 @@ export function createSessionsRegistry(opts?: {
       ...(rt.desc.contextSize !== undefined ? { contextSize: rt.desc.contextSize } : {}),
       ...(rt.desc.contextUsed !== undefined ? { contextUsed: rt.desc.contextUsed } : {}),
       ...(rt.desc.auth?.mode === "subscription" ? { subscriptionAuth: true } : {}),
-      ...(rt.desc.billing ? { billing: rt.desc.billing } : {}),
+      ...(rt.desc.billing && rt.desc.billing !== "unknown" ? { billing: rt.desc.billing } : {}),
     }, pricingResolverFor(rt.desc.route?.gateway))
 
   /**
@@ -4923,10 +4899,7 @@ export function createSessionsRegistry(opts?: {
     if (rt.desc.kind !== "agent-cli") return
     closeTurnStats(rt)
     const usage = buildUsageSnapshot(rt)
-    rt.desc.usageSource = usage.source
-    if (usage.costUsd !== undefined) rt.desc.costUsd = usage.costUsd
-    if (usage.billing !== undefined) rt.desc.billing = usage.billing
-    if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
+    rt.desc.usageSource = usage.source; if (usage.costUsd !== undefined) rt.desc.costUsd = usage.costUsd; if (usage.billing !== undefined) rt.desc.billing = usage.billing; if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
     if (usage.source === "none") return
     transcriptWriter.recordUsageSnapshot(rt.desc.id, usage)
   }
@@ -5002,6 +4975,7 @@ export function createSessionsRegistry(opts?: {
     // live session never shows bare tokens with an unexplained absent cost.
     if (!rt.adapterReportedCost && usage.costUsd === undefined && readerHasTokens) {
       const model = rt.desc.activeModel ?? rt.desc.model
+      const billing = (usage.billing && usage.billing !== "unknown" ? usage.billing : undefined) ?? (rt.desc.billing && rt.desc.billing !== "unknown" ? rt.desc.billing : undefined)
       const derived = deriveSessionUsage({
         ...(model !== undefined ? { model } : {}),
         ...(usage.tokensIn !== undefined ? { tokensIn: usage.tokensIn } : {}),
@@ -5009,22 +4983,16 @@ export function createSessionsRegistry(opts?: {
         ...(usage.cacheReadTokens !== undefined ? { cacheReadTokens: usage.cacheReadTokens } : {}),
         ...(usage.cacheWriteTokens !== undefined ? { cacheWriteTokens: usage.cacheWriteTokens } : {}),
         ...(rt.desc.auth?.mode === "subscription" ? { subscriptionAuth: true } : {}),
-        ...(usage.billing ?? rt.desc.billing ? { billing: (usage.billing ?? rt.desc.billing) } : {}),
+        ...(billing ? { billing } : {}),
       }, pricingResolverFor(rt.desc.route?.gateway))
-      if (derived.source === "computed" && derived.costUsd !== undefined) {
-        rt.desc.costUsd = derived.costUsd
-        rt.desc.usageSource = "computed"
-      }
+      if (derived.source === "computed" && derived.costUsd !== undefined) { rt.desc.costUsd = derived.costUsd; rt.desc.usageSource = "computed" }
       if (derived.billing !== undefined) rt.desc.billing = derived.billing
       if (derived.paidCostUsd !== undefined) rt.desc.paidCostUsd = derived.paidCostUsd
     }
 
-    // Native-TUI/agent billing: keep `costUsd` as the value at API price and
-    // derive what the account actually pays from the billing mode.
-    if (usage.billing !== undefined && usage.billing !== "unknown") rt.desc.billing = usage.billing
-    if ((rt.desc.billing === undefined || rt.desc.billing === "unknown") && rt.desc.auth?.mode === "subscription") {
-      rt.desc.billing = "subscription"
-    }
+    // Native-TUI/agent billing: keep `costUsd` as value at API price and derive what the account actually pays.
+    if (usage.billing && usage.billing !== "unknown") rt.desc.billing = usage.billing
+    if ((!rt.desc.billing || rt.desc.billing === "unknown") && rt.desc.auth?.mode === "subscription") rt.desc.billing = "subscription"
     const paid = paidCostFor(rt.desc.billing, rt.desc.costUsd)
     if (paid !== undefined) rt.desc.paidCostUsd = paid
 
@@ -6947,10 +6915,7 @@ export function createSessionsRegistry(opts?: {
         //    and write the durable turn-boundary recap. Runs on every
         //    turn-end, even without a session-event bus wired.
         const usage = buildUsageSnapshot(rt)
-        rt.desc.usageSource = usage.source
-        rt.desc.costUsd = usage.costUsd
-        if (usage.billing !== undefined) rt.desc.billing = usage.billing
-        if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
+        rt.desc.usageSource = usage.source; rt.desc.costUsd = usage.costUsd; if (usage.billing !== undefined) rt.desc.billing = usage.billing; if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
         transcriptWriter.recordUsageSnapshot(rt.desc.id, usage)
 
         // ── Context-continuity policy evaluation ─────────────────────
@@ -7433,10 +7398,7 @@ export function createSessionsRegistry(opts?: {
     if (rt.desc.lastTurnSilent !== undefined) delete rt.desc.lastTurnSilent
     delete rt.noopAcks
     const usage = buildUsageSnapshot(rt)
-    rt.desc.usageSource = usage.source
-    rt.desc.costUsd = usage.costUsd
-    if (usage.billing !== undefined) rt.desc.billing = usage.billing
-    if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
+    rt.desc.usageSource = usage.source; rt.desc.costUsd = usage.costUsd; if (usage.billing !== undefined) rt.desc.billing = usage.billing; if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
     transcriptWriter.recordUsageSnapshot(rt.desc.id, usage)
     schedulePersist()
     sessionEvents?.emit({
