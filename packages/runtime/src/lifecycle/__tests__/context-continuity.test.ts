@@ -273,11 +273,12 @@ describe("computeContextContinuityStatus", () => {
     expect(status.autoCompactAboveThreshold).toBe(true)
   })
 
-  it("keeps the 150k default on a 200k window", () => {
-    const below = computeContextContinuityStatus("sess_200k", policy, 200_000, 149_000)
-    expect(below.autoCompactAtTokens).toBe(150_000)
+  it("uses a relative proportion on a 200k window (no fixed 150k floor)", () => {
+    // 55% of 200k = 110k
+    const below = computeContextContinuityStatus("sess_200k", policy, 200_000, 109_000)
+    expect(below.autoCompactAtTokens).toBe(110_000)
     expect(below.autoCompactAboveThreshold).toBe(false)
-    expect(computeContextContinuityStatus("sess_200k", policy, 200_000, 150_000).autoCompactAboveThreshold).toBe(true)
+    expect(computeContextContinuityStatus("sess_200k", policy, 200_000, 110_000).autoCompactAboveThreshold).toBe(true)
   })
 
   it("honours an explicit absolute threshold regardless of window size", () => {

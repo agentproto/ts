@@ -25,6 +25,7 @@ import {
   clampAutoCompactTokens,
   resolveAutoCompactTokens,
   resolveEffectiveContextWindow,
+  nativeHarnessAutoCompactReason,
   compactCommandTakesInstructions,
   createAutoCompactController,
   decideAutoCompact,
@@ -456,7 +457,8 @@ describe("context-continuity policy", () => {
   it("leaves the threshold unset in the defaults so it scales with the window", () => {
     expect(CONTEXT_CONTINUITY_DEFAULTS.autoCompactAtTokens).toBeUndefined()
     expect(resolveAutoCompactTokens(undefined, undefined)).toBe(AUTO_COMPACT_DEFAULT_TOKENS)
-    expect(resolveAutoCompactTokens(undefined, 200_000)).toBe(AUTO_COMPACT_DEFAULT_TOKENS)
+    // No fixed 150k floor: 200k window at default 55% => 110k.
+    expect(resolveAutoCompactTokens(undefined, 200_000)).toBe(110_000)
     expect(resolveAutoCompactTokens(undefined, 1_000_000)).toBe(550_000)
     expect(resolveAutoCompactTokens(undefined, 1_000_000, 70)).toBe(AUTO_COMPACT_MAX_TOKENS)
     expect(resolveAutoCompactTokens(150_000, 1_000_000)).toBe(150_000)
@@ -595,5 +597,32 @@ describe("isNoCompactionGain", () => {
     expect(isNoCompactionGain(100_000, undefined)).toBe(false)
     expect(isNoCompactionGain(undefined, undefined)).toBe(false)
     expect(isNoCompactionGain(Number.NaN, 100_000)).toBe(false)
+  })
+})
+
+describe("auto-compact settings (enabled/atPct/minPct)", () => {
+  it("disables when enabled is false", () => {
+    expect(resolveAutoCompactTokens(undefined, 1_000_000, 55, "claude-sonnet-4-6", { enabled: false })).toBe(0)
+  })
+  it("uses atPct over warnAtPct when set", () => {
+    expect(resolveAutoCompactTokens(undefined, 200_000, 55, undefined, { atPct: 80 })).toBe(160_000)
+  })
+  it("uses minPct as relative minimum", () => {
+    expect(resolveAutoCompactTokens(undefined, 200_000, 55, undefined, { atPct: 10, minPct: 50 })).toBe(100_000)
+  })
+})
+
+describe("nativeHarnessAutoCompactReason", () => {
+  it("skips native-compaction harnesses by default", () => {
+    expect(nativeHarnessAutoCompactReason("claude-code", undefined)).toBe("native-harness-compaction")
+    expect(nativeHarnessAutoCompactReason("codex", undefined)).toBe("native-harness-compaction")
+    expect(nativeHarnessAutoCompactReason("opencode", undefined)).toBe("native-harness-compaction")
+    expect(nativeHarnessAutoCompactReason("antigravity", undefined)).toBe("native-harness-compaction")
+    expect(nativeHarnessAutoCompactReason("mistral-vibe", undefined)).toBe("native-harness-compaction")
+  })
+  it("allows explicit override and unknown harness", () => {
+    expect(nativeHarnessAutoCompactReason("claude-code", true)).toBeUndefined()
+    expect(nativeHarnessAutoCompactReason("claude-code", false)).toBeUndefined()
+    expect(nativeHarnessAutoCompactReason("unknown-harness", undefined)).toBeUndefined()
   })
 })

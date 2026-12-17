@@ -221,6 +221,7 @@ import {
   deriveLastTurnOutcome,
   hasWorkInProgress,
   isNoCompactionGain,
+  nativeHarnessAutoCompactReason,
   readFiniteTokens,
   resolveAutoCompactTokens,
   type AutoCompactController,
@@ -5710,19 +5711,18 @@ export function createSessionsRegistry(opts?: {
   async function maybeAutoCompact(rt: SessionRuntime): Promise<void> {
     if (rt.desc.kind !== "agent-cli") return
     if (rt.desc.status !== "running" && rt.desc.status !== "starting") return
-    // No compact support: record once (status + transcript) to avoid silent repeated /compact prompts.
     if (!harnessAdvertisesCompactCommand(rt) && !adapterSupportsCompact(rt.agentSession)) {
-      if (rt.desc.autoCompactDisabledReason !== "no-compact-command") {
-        rt.desc.autoCompactDisabledReason = "no-compact-command"
-        schedulePersist()
-        appendLine(rt, "[auto-compact] disabled: harness advertises no compact command", "stdout")
-        transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: "[auto-compact] disabled: harness advertises no compact command" })
-      }
+      if (rt.desc.autoCompactDisabledReason !== "no-compact-command") { rt.desc.autoCompactDisabledReason = "no-compact-command"; schedulePersist(); const msg = "[auto-compact] disabled: harness advertises no compact command"; appendLine(rt, msg, "stdout"); transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: msg }) }
       return
     }
+    const nativeOff = nativeHarnessAutoCompactReason(rt.desc.harness ?? rt.desc.adapterSlug, rt.desc.contextContinuity?.autoCompactEnabled)
+    if (nativeOff) { if (rt.desc.autoCompactDisabledReason !== nativeOff) { rt.desc.autoCompactDisabledReason = nativeOff; schedulePersist(); const msg = "[auto-compact] disabled: harness compacts natively (set autoCompactEnabled=true to override)"; appendLine(rt, msg, "stdout"); transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: msg }) } return }
     const controller = (rt.autoCompact ??= createAutoCompactController({
       readTokens: () => rt.desc.contextUsed,
-      readThreshold: () => resolveAutoCompactTokens(rt.desc.contextContinuity?.autoCompactAtTokens, rt.desc.contextSize, (rt.desc.contextContinuity ?? CONTEXT_CONTINUITY_DEFAULTS).warnAtPct, rt.desc.model),
+      readThreshold: () => {
+        const p = rt.desc.contextContinuity ?? CONTEXT_CONTINUITY_DEFAULTS
+        return resolveAutoCompactTokens(p.autoCompactAtTokens, rt.desc.contextSize, p.warnAtPct, rt.desc.model, { enabled: p.autoCompactEnabled, atPct: p.autoCompactAtPct, minPct: p.autoCompactMinPct })
+      },
       isIdle: () => rt.busy !== true,
       hasBackgroundTask: () =>
         (rt.desc.pendingBgTasks ?? 0) > 0 || (rt.desc.backgroundTasks?.length ?? 0) > 0,

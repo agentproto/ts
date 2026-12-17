@@ -63,6 +63,25 @@ export interface ContextContinuityPolicy
     Partial<ContextContinuityCheckpointSections> {
   mode?: ContextContinuityMode
   /**
+   * Enable/disable automatic compaction (absolute threshold). When false,
+   * autocompact never runs (equivalent to autoCompactAtTokens: 0).
+   * Unset defaults to true, except harness defaults may disable it for
+   * harnesses that compact natively.
+   */
+  autoCompactEnabled?: boolean
+  /**
+   * Percentage of the real model context window at which autocompact triggers.
+   * The window is resolved from the embedded model catalog (not the harness-
+   * reported size, which may be a compaction threshold). Unset falls back to
+   * `warnAtPct`.
+   */
+  autoCompactAtPct?: number
+  /**
+   * Minimum autocompact threshold as a percentage of the real model context
+   * window. Replaces the fixed 150k-token floor. Unset defaults to 0.
+   */
+  autoCompactMinPct?: number
+  /**
    * Absolute token threshold for autocompact: when an IDLE session's
    * context reaches this many tokens, the daemon compacts it (the same
    * `/compact` path as `session_compact`) and, when a mission is in
@@ -156,6 +175,9 @@ export interface ResolvedContextContinuityPolicy
   extends ContextContinuityThresholds,
     Required<ContextContinuityCheckpointSections> {
   mode: ContextContinuityMode
+  autoCompactEnabled?: boolean
+  autoCompactAtPct?: number
+  autoCompactMinPct?: number
   /** See {@link ContextContinuityPolicy.autoCompactAtTokens} (clamped).
    *  Optional so a policy persisted before autocompact existed still
    *  deserialises; absent = the window-scaled default. */
@@ -218,7 +240,7 @@ export interface ContextContinuityStatus {
   /** Whether the session is currently at or above the absolute threshold. */
   autoCompactAboveThreshold: boolean
   /** Why absolute auto-compaction is disabled for this session, when known. */
-  autoCompactDisabledReason?: "no-compact-command"
+  autoCompactDisabledReason?: "no-compact-command" | "native-harness-compaction"
 }
 
 export type ContextContinuityState =
@@ -300,6 +322,9 @@ function mergePolicyLayer(
   if (!override) return base
   return {
     mode: override.mode ?? base.mode,
+    autoCompactEnabled: override.autoCompactEnabled ?? base.autoCompactEnabled,
+    autoCompactAtPct: override.autoCompactAtPct ?? base.autoCompactAtPct,
+    autoCompactMinPct: override.autoCompactMinPct ?? base.autoCompactMinPct,
     autoCompactAtTokens:
       override.autoCompactAtTokens === undefined
         ? base.autoCompactAtTokens
@@ -483,6 +508,7 @@ export function computeContextContinuityStatus(
     contextSize,
     policy.warnAtPct,
     model,
+    { enabled: policy.autoCompactEnabled, atPct: policy.autoCompactAtPct, minPct: policy.autoCompactMinPct },
   )
   return {
     sessionId,

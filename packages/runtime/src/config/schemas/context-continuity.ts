@@ -4,6 +4,9 @@ import type { ContextContinuityPolicy } from "../../lifecycle/context-continuity
 export const contextContinuityPolicySchema: z.ZodType<ContextContinuityPolicy> = z
   .object({
     mode: z.enum(["manual", "ask", "auto"]).optional(),
+    autoCompactEnabled: z.boolean().optional(),
+    autoCompactAtPct: z.number().min(0).max(100).optional(),
+    autoCompactMinPct: z.number().min(0).max(100).optional(),
     autoCompactAtTokens: z.number().int().min(0).optional(),
     warnAtPct: z.number().optional(),
     compactAtPct: z.number().optional(),

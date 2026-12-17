@@ -70,6 +70,25 @@ export const AUTO_COMPACT_MIN_TOKENS = 1_000
  *  compacts, when the policy sets no `warnAtPct` of its own. */
 const AUTO_COMPACT_DEFAULT_WINDOW_PCT = 55
 
+/** Harnesses known to compact context natively; agentproto auto-compact stays off unless explicitly enabled. */
+export const NATIVE_AUTO_COMPACT_HARNESSES = new Set([
+  "claude-code",
+  "codex",
+  "opencode",
+  "antigravity",
+  "mistral-vibe",
+])
+
+export function nativeHarnessAutoCompactReason(
+  harness: string | undefined,
+  enabled: boolean | undefined,
+): "native-harness-compaction" | undefined {
+  if (enabled === true) return undefined
+  if (enabled === false) return undefined
+  const slug = (harness ?? "").trim().toLowerCase()
+  return NATIVE_AUTO_COMPACT_HARNESSES.has(slug) ? "native-harness-compaction" : undefined
+}
+
 /** A harness-reported context size is treated as missing when absent or not positive. */
 function hasKnownContextSize(value: number | undefined): value is number {
   return value !== undefined && Number.isFinite(value) && value > 0
@@ -117,34 +136,38 @@ export function resolveEffectiveContextWindow(
   return { scaleWindow: adapterSize, hardCap: adapterSize }
 }
 
+export interface AutoCompactSettings {
+  enabled?: boolean
+  atPct?: number
+  minPct?: number
+}
+
+/** Default autocompact proportion of the real model window (near end of context). */
+export const AUTO_COMPACT_DEFAULT_PCT = 75
+
 /**
- * Effective threshold for a session. An explicitly configured value is only
- * clamped. When none is configured (the default), the threshold scales with
- * the window: `max(150k, warnAtPct% of contextSize)`, clamped to
- * {@link AUTO_COMPACT_MAX_TOKENS}. A 200k window keeps 150k; a 1M window
- * gets 550k instead of compacting at 15%.
- *
- * When the adapter reports no usable context size, the model catalog is used
- * as a fallback so a known model does not fall back to the 150k floor just
- * because the harness announced size=0. The 150k floor is kept only when the
- * model is also unknown to the catalog.
- *
- * When the adapter size is known but the catalog window is larger by a factor
- * > 1.5, the catalog window is used for the % scale and the adapter size is
- * kept as an upper bound (the harness compacts at that point anyway).
+ * Effective threshold for a session. An explicitly configured absolute value
+ * is only clamped. When none is configured, the threshold is a proportion of
+ * the real model context window (catalog), with an optional relative minimum.
+ * No fixed 150k-token floor: minimum is relative to the window.
  */
 export function resolveAutoCompactTokens(
   configured: number | undefined | null,
   contextSize: number | undefined,
   warnAtPct: number = AUTO_COMPACT_DEFAULT_WINDOW_PCT,
   model?: string,
+  settings?: AutoCompactSettings,
 ): number {
+  if (settings?.enabled === false) return 0
   if (configured !== undefined && configured !== null) return clampAutoCompactTokens(configured)
   const { scaleWindow, hardCap } = resolveEffectiveContextWindow(contextSize, model)
   if (scaleWindow === undefined || !Number.isFinite(scaleWindow) || scaleWindow <= 0) {
     return AUTO_COMPACT_DEFAULT_TOKENS
   }
-  const scaled = Math.max(AUTO_COMPACT_DEFAULT_TOKENS, Math.floor((scaleWindow * warnAtPct) / 100))
+  const pct = settings?.atPct ?? warnAtPct
+  const minPct = settings?.minPct ?? 0
+  const relativeMin = Math.floor((scaleWindow * minPct) / 100)
+  const scaled = Math.max(relativeMin, Math.floor((scaleWindow * pct) / 100))
   const capped = hardCap !== undefined && Number.isFinite(hardCap) && hardCap > 0
     ? Math.min(scaled, Math.floor(hardCap))
     : scaled
