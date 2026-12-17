@@ -112,7 +112,9 @@ Separate from everything above: `agentproto auth cred set|list|rm` manages
 credentials for MCP servers a *spawned agent* mounts, not this daemon's own
 host auth. The secret itself goes to the OS key store — macOS Keychain on
 macOS, a DPAPI-protected file per slot under `~/.agentproto/keychain-dpapi/`
-on Windows (per-user encryption); only the non-secret
+on Windows (per-user encryption), and libsecret via `secret-tool` on Linux
+with a 0600 file under `~/.agentproto/keychain-file/` as the headless
+fallback; only the non-secret
 provider definition (`apiBase`, `audience`, `description`) is persisted to
 `~/.agentproto/auth-providers.json`. A session's
 `mcpServers[].credentialRef` (`"<id>"` or `"<id>/<account>"`) resolves

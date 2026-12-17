@@ -10,11 +10,10 @@ This installs the `agentproto` executable on your `PATH`.
 
 ## Quick start
 
-Before you start: Node.js 20.9 or newer, and the coding agent itself,
-installed and logged in. For Claude Code that is the `claude` binary
-(`npm i -g @anthropic-ai/claude-code`, then run `claude` once to log in).
-`agentproto install claude-code` installs only the agentproto adapter and
-its ACP bridge, not `claude`.
+Before you start: Node.js 20.9 or newer. `agentproto install <harness>`
+installs that harness's CLI when missing — `claude-code` when `claude` is
+absent, `opencode` at the version its adapter pins — then the agentproto
+adapter and its ACP bridge; when run interactively it offers to sign you in.
 
 The shortest path is the wizard, then the read-only check:
 

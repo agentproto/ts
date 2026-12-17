@@ -303,8 +303,10 @@ agentproto auth cred rm my-api
 ```
 
 `set` writes the secret to the OS key store (not `credentials.json`) — macOS
-Keychain, or on Windows a DPAPI-protected file per slot under
-`~/.agentproto/keychain-dpapi/` — and persists the non-secret provider
+Keychain; on Windows a DPAPI-protected file per slot under
+`~/.agentproto/keychain-dpapi/`; on Linux libsecret via `secret-tool`, falling
+back to a 0600 file under `~/.agentproto/keychain-file/` when no Secret
+Service is reachable — and persists the non-secret provider
 definition (`apiBase`, `audience`, `description`) to
 `~/.agentproto/auth-providers.json`. `--audience` defaults
 to `"mcp"`. `list`/`rm` also accept `ls` / `remove`|`delete` as aliases.

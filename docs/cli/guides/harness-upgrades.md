@@ -108,9 +108,9 @@ installed before:
 ```jsonc
 // adapters/opencode (AIP-45 upgrade block)
 "upgrade": {
-  "latest": { "npm": "opencode-ai" },
-  "cmd": ["npm", "i", "-g", "opencode-ai@latest"],
-  "rollback": ["npm", "i", "-g", "opencode-ai@{version}"]
+  "latest": { "npm": "@opencode/cli" },
+  "cmd": ["npm", "i", "-g", "@opencode/cli@latest"],
+  "rollback": ["npm", "i", "-g", "@opencode/cli@{version}"]
 }
 ```
 
