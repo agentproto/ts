@@ -29,8 +29,19 @@
       "family": "model",
       "label": "Conformance lane: mastracode",
       "ids": [
-        "openrouter/meta/muse-ember-1.1:free",
+        "openrouter/google/gemma-4-31b-it:free",
         "openrouter/recursive/flint-v1.1:free"
+      ],
+      "order": "listed",
+      "rotation": "priority"
+    },
+    {
+      "id": "conformance-mastra-agent",
+      "family": "model",
+      "label": "Conformance lane: mastra-agent",
+      "ids": [
+        "openrouter/recursive/flint-v1.1:free",
+        "openrouter/google/gemma-4-31b-it:free"
       ],
       "order": "listed",
       "rotation": "priority"
