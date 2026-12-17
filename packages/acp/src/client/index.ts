@@ -621,16 +621,22 @@ interface SessionState {
    *  (translated, or null) to drive orphaned-prompt recovery. */
   observeTurnUpdate?: (event: StreamEvent | null) => void
   /**
-   * Cumulative token totals across this session's `session/prompt`
-   * responses' non-standard `usage` field (e.g. Antigravity's `agy acp`).
-   * Those figures are PER TURN, so they are summed here and the running
-   * total is published as one `usage_update` before the turn-end — the
-   * daemon treats `tokensIn`/`tokensOut` as cumulative and the rollup
-   * subtracts its window baseline, so a per-turn delta would under-count.
+   * Running token totals for the session/prompt response `usage` field.
+   * Some ACP agents report per-turn deltas, others report cumulative session
+   * totals. `promptUsageMode` is latched from the first comparable pair of raw
+   * reports (compared before cache subtraction) so we don't re-guess per turn.
    */
   promptUsageTotals?: {
     tokensIn?: number
     tokensOut?: number
+    cacheReadTokens?: number
+    cacheWriteTokens?: number
+    reasoningTokens?: number
+  }
+  promptUsageMode?: "delta" | "cumulative"
+  promptUsageRaw?: {
+    inputTokens?: number
+    outputTokens?: number
     cacheReadTokens?: number
     cacheWriteTokens?: number
     reasoningTokens?: number
@@ -1181,25 +1187,40 @@ function buildSession(
               reasoningTokens !== undefined
             ) {
               const totals = (state.promptUsageTotals ??= {})
+              const rawValues = {
+                ...(inputTokens !== undefined ? { inputTokens } : {}),
+                ...(outputTokens !== undefined ? { outputTokens } : {}),
+                ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+                ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+                ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+              }
+              let mode = state.promptUsageMode
+              if (!mode) {
+                const prevRaw = state.promptUsageRaw
+                if (prevRaw) {
+                  const rawEntries = Object.entries(rawValues) as Array<[keyof typeof rawValues, number]>
+                  const anyDecreased = rawEntries.some(([k, v]) => v < (prevRaw[k] ?? 0))
+                  mode = anyDecreased ? "delta" : "cumulative"
+                  state.promptUsageMode = mode
+                }
+              }
+              // Keep raw values for next comparison (before cache subtraction).
+              state.promptUsageRaw = { ...(state.promptUsageRaw ?? {}), ...rawValues }
+
               // Prompt-response usage reports total prompt tokens, which include
-              // cached reads. Subtract cached reads so `tokensIn` stays the
-              // uncached-input count that runtime pricing expects.
+              // cached reads and cache creation. Subtract both so `tokensIn` stays
+              // the uncached-input count that runtime pricing expects.
               const normalized: Partial<Record<"tokensIn" | "tokensOut" | "cacheReadTokens" | "cacheWriteTokens" | "reasoningTokens", number>> = {}
-              if (inputTokens !== undefined) normalized.tokensIn = Math.max(0, inputTokens - (cacheReadTokens ?? 0))
+              if (inputTokens !== undefined) {
+                normalized.tokensIn = Math.max(0, inputTokens - (cacheReadTokens ?? 0) - (cacheWriteTokens ?? 0))
+              }
               if (outputTokens !== undefined) normalized.tokensOut = outputTokens
               if (cacheReadTokens !== undefined) normalized.cacheReadTokens = cacheReadTokens
               if (cacheWriteTokens !== undefined) normalized.cacheWriteTokens = cacheWriteTokens
               if (reasoningTokens !== undefined) normalized.reasoningTokens = reasoningTokens
 
-              // Some agents report per-turn deltas, while others report a
-              // cumulative session total in every response. If every reported
-              // field is at or above the running total, treat the response as a
-              // cumulative snapshot and keep the latest value. If any reported
-              // field drops below the running total, treat reported values as
-              // per-turn deltas and add them.
               const entries = Object.entries(normalized) as Array<[keyof typeof normalized, number]>
-              const hasPrev = entries.some(([k]) => totals[k] !== undefined)
-              const cumulative = hasPrev && entries.every(([k, v]) => (totals[k] ?? 0) <= v)
+              const cumulative = mode === "cumulative"
               for (const [field, value] of entries) {
                 const prev = totals[field]
                 totals[field] = cumulative ? value : prev !== undefined ? prev + value : value
@@ -2058,12 +2079,12 @@ function translateSessionUpdate(
       const cacheWriteTokens = numeric("cacheWriteTokens", "cachedWriteTokens", "cache_write_tokens", "cache_creation_input_tokens", "cache_creation_input_tokens_count")
       const reasoningTokens = numeric("reasoningTokens", "thoughtTokens", "thinking_tokens", "reasoning_tokens")
       // ACP usage fields report `input_tokens` as the total prompt size, which
-      // includes cached prompt tokens. `cacheReadTokens` is priced separately at
-      // the cache rate, and the runtime treats `tokensIn` as uncached input only,
-      // so subtract cached reads to avoid counting them twice.
+      // includes cached prompt tokens and cache-creation tokens. Those are priced
+      // separately, and the runtime treats `tokensIn` as uncached input only, so
+      // subtract cached reads and cache writes to avoid double counting.
       const tokensIn =
         rawTokensIn !== undefined
-          ? Math.max(0, rawTokensIn - (cacheReadTokens ?? 0))
+          ? Math.max(0, rawTokensIn - (cacheReadTokens ?? 0) - (cacheWriteTokens ?? 0))
           : undefined
       // ACP's usage_update has no model field; claude-agent-acp carries the
       // model the usage belongs to in `_meta["_claude/model"]`. That wrapper

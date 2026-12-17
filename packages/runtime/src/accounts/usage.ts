@@ -140,12 +140,11 @@ export interface UsageComputeInput extends UsageDetail {
   tokensOut?: number
   contextSize?: number
   contextUsed?: number
-  /** When the session auth is a subscription, subscription-included models are
-   *  billed as subscription with no per-token paid cost. */
+  /** When the session auth is a subscription, treat usage as flat-rate
+   *  subscription billing (no per-token paid cost). */
   subscriptionAuth?: boolean
-  /** Gateway/route context used for pricing and subscription-included checks. */
-  gateway?: string
-  /** Billing already known from the source (e.g. terminal reader). */
+  /** Billing already known from the source (e.g. terminal reader). "unknown"
+   *  means not determined and does not override a known subscription auth. */
   billing?: UsageBilling
 }
 
@@ -266,9 +265,10 @@ export function paidCostFor(
 }
 
 function resolveBilling(input: UsageComputeInput): UsageBilling | undefined {
-  if (input.billing) return input.billing
+  // "unknown" means "not determined" — don't let it mask a known subscription.
+  if (input.billing && input.billing !== "unknown") return input.billing
   if (input.subscriptionAuth) return "subscription"
-  return undefined
+  return input.billing === "unknown" ? undefined : undefined
 }
 
 /**

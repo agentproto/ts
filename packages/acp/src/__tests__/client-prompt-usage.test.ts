@@ -151,6 +151,56 @@ describe("createAcpClient — prompt-response token usage", () => {
     expect(second).toMatchObject({ tokensIn: 2100, tokensOut: 300, cacheReadTokens: 400 })
   })
 
+  it("keeps cumulative totals when normalized input decreases because cache hits grew", async () => {
+    mockPrompt
+      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 1000, outputTokens: 100, cachedReadTokens: 200 } })
+      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 1200, outputTokens: 150, cachedReadTokens: 600 } })
+
+    const client = await createAcpClient({ ...fakeStreams() })
+    const session = await client.newSession({ cwd: "/tmp" })
+
+    const turns: Array<Array<Record<string, unknown>>> = []
+    for (let i = 0; i < 2; i++) {
+      const events: Array<Record<string, unknown>> = []
+      for await (const evt of session.prompt({ messages: [{ type: "text", text: "go" }] })) {
+        events.push(evt as Record<string, unknown>)
+      }
+      turns.push(events)
+    }
+
+    const first = turns[0]!.find(e => e.kind === "usage_update")
+    expect(first).toMatchObject({ tokensIn: 800, tokensOut: 100, cacheReadTokens: 200 })
+    // Raw values are monotonic (cumulative), even though normalized tokensIn
+    // drops (800 -> 600) because cache reads grew. Must not be treated as delta.
+    const second = turns[1]!.find(e => e.kind === "usage_update")
+    expect(second).toMatchObject({ tokensIn: 600, tokensOut: 150, cacheReadTokens: 600 })
+  })
+
+  it("treats a delta turn larger than the running total as delta (not cumulative)", async () => {
+    mockPrompt
+      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 100 } })
+      .mockResolvedValueOnce({ stopReason: "end_turn", usage: { inputTokens: 150, outputTokens: 20 } })
+
+    const client = await createAcpClient({ ...fakeStreams() })
+    const session = await client.newSession({ cwd: "/tmp" })
+
+    const turns: Array<Array<Record<string, unknown>>> = []
+    for (let i = 0; i < 2; i++) {
+      const events: Array<Record<string, unknown>> = []
+      for await (const evt of session.prompt({ messages: [{ type: "text", text: "go" }] })) {
+        events.push(evt as Record<string, unknown>)
+      }
+      turns.push(events)
+    }
+
+    const first = turns[0]!.find(e => e.kind === "usage_update")
+    expect(first).toMatchObject({ tokensIn: 100, tokensOut: 100 })
+    // outputTokens decreased (20 < 100) so this is a delta, even though
+    // inputTokens (150) is larger than the running total.
+    const second = turns[1]!.find(e => e.kind === "usage_update")
+    expect(second).toMatchObject({ tokensIn: 250, tokensOut: 120 })
+  })
+
   it("emits no usage_update when the prompt response carries no usage", async () => {
     const events = await collectTurn()
     expect(events.some(e => e.kind === "usage_update")).toBe(false)
@@ -179,7 +229,7 @@ describe("createAcpClient — prompt-response token usage", () => {
     const { value } = await iter.next()
     expect(value).toMatchObject({
       kind: "usage_update",
-      tokensIn: 10,
+      tokensIn: 5,
       tokensOut: 2,
       cacheReadTokens: 40,
       cacheWriteTokens: 5,
@@ -187,7 +237,7 @@ describe("createAcpClient — prompt-response token usage", () => {
     })
   })
 
-  it("normalizes ACP-wire usage_update names where input_tokens includes cached reads", async () => {
+  it("normalizes ACP-wire usage_update names where input_tokens includes cached reads and writes", async () => {
     mockPrompt.mockReturnValue(new Promise(() => {}))
     const client = await createAcpClient({ ...fakeStreams() })
     const session = await client.newSession({ cwd: "/tmp" })
@@ -209,7 +259,7 @@ describe("createAcpClient — prompt-response token usage", () => {
     const { value } = await iter.next()
     expect(value).toMatchObject({
       kind: "usage_update",
-      tokensIn: 600,
+      tokensIn: 550,
       tokensOut: 30,
       cacheReadTokens: 400,
       cacheWriteTokens: 50,
