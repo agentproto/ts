@@ -216,11 +216,15 @@ test("MastraCode caps only OpenRouter chat POSTs and preserves smaller limits", 
   })
 })
 
-test("mastracode lane requires an OpenRouter key for its free defaults", () => {
+test("mastracode lane requires an OpenRouter key for its paid defaults", () => {
   assert.match(mastracodeLane().skip, /^no credential:/)
   const lane = mastracodeLane({ OPENROUTER_API_KEY: "k2" })
-  assert.match(lane.model, /^openrouter\/.+:free$/)
-  assert.match(lane.altModel, /^openrouter\/.+:free$/)
+  // Paid ids only: a `:free` variant is rate limited upstream and fails the
+  // lane at random (C20 among others).
+  for (const id of [lane.model, lane.altModel]) {
+    assert.match(id, /^openrouter\/qwen\//)
+    assert.doesNotMatch(id, /:free$/)
+  }
   assert.notEqual(lane.altModel, lane.model)
   assert.ok(!/anthropic|claude|haiku|opencode/i.test(JSON.stringify(lane)))
   assert.ok(lane.maxCostUsd > 0.25, "the lane needs more than the suite-wide per-session cap")
@@ -329,6 +333,14 @@ test("lane models are AIP-43 selector pins and a repo variable overrides one lan
   for (const lane of ["opencode", "claude-code", "mastracode", "mastra-agent"]) {
     const m = laneModels(lane, {}, real)
     assert.ok(m.model && m.model !== m.altModel, lane)
+  }
+  // The OpenRouter lanes are paid and tool-capable, never a `:free` variant
+  // (rate limited upstream, which turns the gate red at random).
+  for (const lane of ["mastracode", "mastra-agent"]) {
+    for (const id of Object.values(laneModels(lane, {}, real))) {
+      assert.match(id, /^openrouter\/qwen\//, `${lane}: ${id}`)
+      assert.doesNotMatch(id, /:free$/, `${lane}: ${id}`)
+    }
   }
   const { model, altModel } = laneModels("opencode", {}, real)
   for (const id of [model, altModel]) {
