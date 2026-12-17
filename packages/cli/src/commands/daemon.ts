@@ -877,6 +877,38 @@ export function extractPlistPathValue(xml: string): string | null {
   return m && m[1] !== undefined ? xmlUnescape(m[1]) : null
 }
 
+const LAUNCHCTL_TRANSIENT_BUSY_CODE = 37
+const LAUNCHCTL_MISSING_JOB_CODE = 113
+const LAUNCHCTL_JOB_REMOVAL_POLL_MS = 250
+const LAUNCHCTL_JOB_REMOVAL_TIMEOUT_MS = 10_000
+
+type SleepFn = (ms: number) => Promise<void>
+
+function isMissingLaunchdJob(result: LaunchctlResult): boolean {
+  return (
+    result.code === LAUNCHCTL_MISSING_JOB_CODE ||
+    /No such process|Could not find service|service not found/i.test(result.stderr)
+  )
+}
+
+async function waitForLaunchdJobAbsent(opts: {
+  run: LaunchctlFn
+  target: string
+  sleep?: SleepFn
+  now?: () => number
+  timeoutMs?: number
+}): Promise<boolean> {
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)))
+  const now = opts.now ?? Date.now
+  const deadline = now() + (opts.timeoutMs ?? LAUNCHCTL_JOB_REMOVAL_TIMEOUT_MS)
+  while (true) {
+    const probe = await opts.run(["print", opts.target])
+    if (probe.code !== 0) return true
+    if (now() >= deadline) return false
+    await sleep(LAUNCHCTL_JOB_REMOVAL_POLL_MS)
+  }
+}
+
 interface RefreshPlistPathOpts {
   plistPath: string
   /** Raw XML of the currently-installed plist, or `null` if there isn't
@@ -894,6 +926,10 @@ interface RefreshPlistPathOpts {
   workingDirectory: string
   /** Extra env vars to render (daemon.env). */
   env?: Record<string, string>
+  /** Test seam for waiting out a transient launchd removal. */
+  sleep?: SleepFn
+  /** Test seam for the removal deadline. */
+  now?: () => number
 }
 
 /**
@@ -938,10 +974,61 @@ export async function refreshPlistPathIfNeeded(opts: RefreshPlistPathOpts): Prom
   // Re-bootstrap so the running launchd job picks up the rewritten plist —
   // `kickstart` alone reloads the PROGRAM, not the job DEFINITION. Mirrors
   // `runInstall`'s bootout-then-bootstrap sequence.
-  const target = `gui/${process.getuid?.() ?? 0}/${LABEL}`
-  await opts.run(["bootout", target])
-  await opts.run(["bootstrap", `gui/${process.getuid?.() ?? 0}`, opts.plistPath])
-  ;(opts.write ?? ((t: string) => process.stdout.write(t)))(`agentproto daemon: reloaded launchd job (service definition updated)\n`)
+  const uid = process.getuid?.() ?? 0
+  const target = `gui/${uid}/${LABEL}`
+  const write = opts.write ?? ((t: string) => process.stdout.write(t))
+  const writeErr = (msg: string) => process.stderr.write(msg)
+
+  const bootout = await opts.run(["bootout", target])
+  if (bootout.code === LAUNCHCTL_TRANSIENT_BUSY_CODE) {
+    const gone = await waitForLaunchdJobAbsent({
+      run: opts.run,
+      target,
+      sleep: opts.sleep,
+      now: opts.now,
+    })
+    if (!gone) {
+      writeErr(
+        `agentproto daemon: launchctl bootout is still in progress for ${target} after ${LAUNCHCTL_JOB_REMOVAL_TIMEOUT_MS / 1000}s; not reloading the service\n${bootout.stderr || bootout.stdout}`.trimEnd() +
+          "\n",
+      )
+      return false
+    }
+  } else if (bootout.code !== 0 && !isMissingLaunchdJob(bootout)) {
+    // Unexpected bootout failure: continue to bootstrap, which will report a
+    // definitive error if the job is still loaded.
+    writeErr(
+      `agentproto daemon: launchctl bootout exited ${bootout.code} for ${target}; attempting bootstrap anyway\n${bootout.stderr || bootout.stdout}`.trimEnd() +
+        "\n",
+    )
+  }
+
+  let boot = await opts.run(["bootstrap", `gui/${uid}`, opts.plistPath])
+  if (boot.code === LAUNCHCTL_TRANSIENT_BUSY_CODE) {
+    const gone = await waitForLaunchdJobAbsent({
+      run: opts.run,
+      target,
+      sleep: opts.sleep,
+      now: opts.now,
+    })
+    if (!gone) {
+      writeErr(
+        `agentproto daemon: launchctl bootstrap is still blocked by an in-progress removal for ${target} after ${LAUNCHCTL_JOB_REMOVAL_TIMEOUT_MS / 1000}s\n${boot.stderr || boot.stdout}`.trimEnd() +
+          "\n",
+      )
+      return false
+    }
+    boot = await opts.run(["bootstrap", `gui/${uid}`, opts.plistPath])
+  }
+  if (boot.code !== 0) {
+    writeErr(
+      `agentproto daemon: launchctl bootstrap failed (exit ${boot.code}) for ${target}\n${boot.stderr || boot.stdout}`.trimEnd() +
+        "\n",
+    )
+    return false
+  }
+
+  write(`agentproto daemon: reloaded launchd job (service definition updated)\n`)
   return true
 }
 
@@ -979,6 +1066,63 @@ async function selfHealDaemonPath(run: LaunchctlFn): Promise<boolean> {
  *  section above. */
 export type PathSyncFn = (run: LaunchctlFn) => Promise<boolean>
 
+function formatKickstartFailure(verb: "start" | "restart", out: LaunchctlResult): string {
+  const detail = out.stderr || out.stdout || `launchctl exited ${out.code}`
+  if (out.code === LAUNCHCTL_MISSING_JOB_CODE) {
+    return (
+      `agentproto daemon ${verb}: launchd job is not loaded (exit ${out.code})\n${detail}\n` +
+        `  Run \`agentproto daemon install\` first.\n`
+    )
+  }
+  if (out.code === LAUNCHCTL_TRANSIENT_BUSY_CODE) {
+    return (
+      `agentproto daemon ${verb}: launchd reported a transient busy state (exit ${out.code})\n${detail}\n` +
+      `  Try again in a moment. If it persists, run \`agentproto daemon install\`.\n`
+    )
+  }
+  return (
+    `agentproto daemon ${verb}: ${detail} (exit ${out.code})\n` +
+    `  Run \`agentproto daemon install\` first.\n`
+  )
+}
+
+async function kickstartLaunchdService(opts: {
+  run: LaunchctlFn
+  target: string
+  plistPath: string
+  force: boolean
+  sleep?: SleepFn
+}): Promise<LaunchctlResult> {
+  const uid = process.getuid?.() ?? 0
+  const args = opts.force ? ["kickstart", "-k", opts.target] : ["kickstart", opts.target]
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)))
+
+  let out = await opts.run(args)
+
+  if (out.code === LAUNCHCTL_MISSING_JOB_CODE) {
+    // Job not loaded: bootstrap the existing plist, then retry kickstart once.
+    const boot = await opts.run(["bootstrap", `gui/${uid}`, opts.plistPath])
+    if (boot.code === 0) {
+      out = await opts.run(args)
+    } else {
+      return {
+        code: out.code,
+        stdout: out.stdout,
+        stderr:
+          (out.stderr || out.stdout || `launchctl exited ${out.code}`) +
+          `\nbootstrap recovery failed (exit ${boot.code}): ${boot.stderr || boot.stdout || "unknown error"}`,
+      }
+    }
+  }
+
+  if (out.code === LAUNCHCTL_TRANSIENT_BUSY_CODE) {
+    await sleep(LAUNCHCTL_JOB_REMOVAL_POLL_MS)
+    out = await opts.run(args)
+  }
+
+  return out
+}
+
 /**
  * `start` — idempotent launch. `kickstart` WITHOUT `-k` asks launchd to start
  * the service if it isn't running and is a no-op if it already is; it never
@@ -993,17 +1137,21 @@ export async function runStart(
   probeAttempts = 20,
   syncPath: PathSyncFn = selfHealDaemonPath,
   guardNode: NodeGuardFn = guardInstalledLaunchdNode,
+  sleep: SleepFn = (ms) => new Promise<void>(r => setTimeout(r, ms)),
 ): Promise<number> {
   const nodeRefusal = await guardNode()
   if (nodeRefusal !== null) return nodeRefusal
   await syncPath(run).catch(() => false)
   const target = `gui/${process.getuid?.() ?? 0}/${LABEL}`
-  const out = await run(["kickstart", target])
+  const out = await kickstartLaunchdService({
+    run,
+    target,
+    plistPath: paths().plist,
+    force: false,
+    sleep,
+  })
   if (out.code !== 0) {
-    process.stderr.write(
-      `agentproto daemon start: ${out.stderr || "launchctl exited " + out.code}\n` +
-        `  Run \`agentproto daemon install\` first.\n`,
-    )
+    process.stderr.write(formatKickstartFailure("start", out))
     return out.code
   }
   printLifecycleInfo("started", await waitForHealth(health, probeAttempts, 300))
@@ -1024,6 +1172,7 @@ export async function runRestart(
   reattachPollMs = 500,
   reattachWaitMs = REATTACH_WAIT_DEFAULT_MS,
   guardNode: NodeGuardFn = guardInstalledLaunchdNode,
+  sleep: SleepFn = (ms) => new Promise<void>(r => setTimeout(r, ms)),
 ): Promise<number> {
   const nodeRefusal = await guardNode()
   if (nodeRefusal !== null) return nodeRefusal
@@ -1037,12 +1186,15 @@ export async function runRestart(
         `(box + agent keep running — not killed) and re-attached after boot\n`,
     )
   }
-  const out = await run(["kickstart", "-k", target])
+  const out = await kickstartLaunchdService({
+    run,
+    target,
+    plistPath: paths().plist,
+    force: true,
+    sleep,
+  })
   if (out.code !== 0) {
-    process.stderr.write(
-      `agentproto daemon restart: ${out.stderr || "launchctl exited " + out.code}\n` +
-        `  Run \`agentproto daemon install\` first.\n`,
-    )
+    process.stderr.write(formatKickstartFailure("restart", out))
     return out.code
   }
   const booted = await waitForHealth(health, probeAttempts, 300)
