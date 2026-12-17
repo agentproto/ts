@@ -385,12 +385,21 @@ export function computeContextPct(
   const { scaleWindow, hardCap } = resolveEffectiveContextWindow(contextSize, model)
   if (scaleWindow === undefined || scaleWindow <= 0) return null
   if (contextUsed === undefined || contextUsed < 0) return null
+  const adapterSizeUsable = contextSize !== undefined && Number.isFinite(contextSize) && contextSize > 0
+  const ambiguous = adapterSizeUsable && contextUsed === contextSize
   // Keep the original ambiguity guard when we are using the adapter's own
   // reported size as the scale (no catalog fallback/override changed it).
-  const adapterSizeUsable = contextSize !== undefined && Number.isFinite(contextSize) && contextSize > 0
-  if (adapterSizeUsable && scaleWindow === contextSize && contextUsed === contextSize) return null
+  if (ambiguous && scaleWindow === contextSize) return null
   const cap = hardCap ?? scaleWindow
   const used = Math.min(contextUsed, cap, scaleWindow)
+  // When the adapter cap is the binding limit (catalog window much larger),
+  // reaching that cap means the harness is effectively full. Report 100% so
+  // the percent-based continuity floor stays reachable, but keep the ambiguity
+  // guard for the historical "raw token count reported as both size and used" bug.
+  if (hardCap !== undefined && hardCap < scaleWindow && adapterSizeUsable && contextUsed >= hardCap) {
+    if (ambiguous) return null
+    return 100
+  }
   return Math.round((used / scaleWindow) * 100)
 }
 

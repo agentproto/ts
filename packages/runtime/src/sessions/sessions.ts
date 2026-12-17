@@ -5393,22 +5393,9 @@ export function createSessionsRegistry(opts?: {
         if (!isSessionAlive(rt)) return
         const deadline = Date.now() + (opts?.contextRescueSettleMs ?? 30_000)
         let pctAfter = contextPctNow(rt)
-        const noGain = (): boolean => isNoCompactionGain(usedBefore, rt.desc.contextUsed)
-        // If compaction freed nothing (identical token measurement), do not wait
-        // or retry: go straight to continue-fresh and do not count the compaction
-        // as "done" in telemetry.
-        if (noGain()) {
-          appendLine(
-            rt,
-            `[context] auto-compaction freed no tokens (${usedBefore} -> ${rt.desc.contextUsed}); continuing fresh without retry`,
-            "stderr",
-          )
-        } else {
-          while ((pctAfter === null || pctAfter >= floor) && Date.now() < deadline && isSessionAlive(rt)) {
-            await sleepMs(500)
-            pctAfter = contextPctNow(rt)
-            if (noGain()) break
-          }
+        while ((pctAfter === null || pctAfter >= floor) && Date.now() < deadline && isSessionAlive(rt)) {
+          await sleepMs(500)
+          pctAfter = contextPctNow(rt)
         }
         if (!isSessionAlive(rt)) return
         pctAfter = contextPctNow(rt)
@@ -5418,6 +5405,16 @@ export function createSessionsRegistry(opts?: {
           schedulePersist()
           announceContextRescue(rt, "compacted", pctBefore, pctAfter)
           return
+        }
+        // No gain after the settle window: do not retry and do not count the
+        // compaction as "done" in telemetry. (The settle wait above gives
+        // delayed out-of-turn usage frames a chance to land first.)
+        if (isNoCompactionGain(usedBefore, rt.desc.contextUsed)) {
+          appendLine(
+            rt,
+            `[context] auto-compaction freed no tokens (${usedBefore} -> ${rt.desc.contextUsed}); continuing fresh without retry`,
+            "stderr",
+          )
         }
         if (resolveAgentAdapter) {
           // The rescue owns the final notice, so it also owns the one close.
@@ -5816,6 +5813,7 @@ export function createSessionsRegistry(opts?: {
           policy,
           rt.desc.contextSize,
           rt.desc.contextUsed,
+          rt.desc.model,
         )
         appendLine(rt, `[context] ${status.summary}`, "stderr")
         return

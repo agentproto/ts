@@ -152,8 +152,10 @@ describe("computeContextPct", () => {
   it("uses the catalog window for % scale when the adapter size is smaller by factor > 1.5 (keeps adapter size as upper bound)", () => {
     // adapter says 400k, catalog says 1M for claude-sonnet-4-6 => factor 2.5
     expect(computeContextPct(400_000, 200_000, "claude-sonnet-4-6")).toBe(20)
-    // usage above the adapter cap is clamped to the cap (upper bound)
-    expect(computeContextPct(400_000, 500_000, "claude-sonnet-4-6")).toBe(40)
+    // usage above the adapter cap reports full so the continuity floor stays reachable
+    expect(computeContextPct(400_000, 500_000, "claude-sonnet-4-6")).toBe(100)
+    // ambiguity guard still applies when size == used (indistinguishable from unknown)
+    expect(computeContextPct(400_000, 400_000, "claude-sonnet-4-6")).toBeNull()
   })
 
   it("keeps the adapter size when the catalog window is not larger by factor > 1.5", () => {
