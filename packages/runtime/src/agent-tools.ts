@@ -41,6 +41,7 @@ import type {
 import { agentStartInputShape, mcpBool } from "./spawn/agent-start-schema.js"
 import { ROLE_ALIAS_DEPRECATION } from "./agent-ref.js"
 import { adapterDeprecation, conflictingHarnessAlias, patchListResult, resolveHarnessAlias } from "./harness-alias.js"
+import { HARNESS_CAPABILITIES_DESCRIPTION, handleHarnessCapabilities, harnessCapabilitiesShape } from "./tools/harness-capabilities.js"
 import { CLOUD_ADAPTER_PLACEHOLDER } from "@agentproto/cloud-agent"
 import { stopOutcomeSchema } from "./lifecycle/outcome-detail-schema.js"
 import { parseStopOutcome } from "./lifecycle/outcome.js"
@@ -2638,55 +2639,13 @@ export function registerAgentTools(
   )
 
   // ── harness_capabilities ────────────────────────────────────────
+  // Description, schema and handler live in `tools/harness-capabilities.ts`
+  // (runtime-freeze line cap on this file).
   server.tool(
     "harness_capabilities",
-    "Introspect what an installed agent CLI adapter can actually DO on this " +
-      "host — where its credentials live, which billing providers it can " +
-      "reach (and whether a credential is present for each, never the " +
-      "credential value), how it discovers/reports its model list, whether " +
-      "it can front an OpenAI/Anthropic-compatible endpoint, and how a " +
-      "model/posture choice gets applied at spawn time. Complements " +
-      "`adapter_list` (static manifest fields) with the live/parsed picture " +
-      "from each adapter's own native config/creds store, falling back to a " +
-      "manifest-only projection when no live discovery is available.",
-    {
-      adapter: z
-        .string()
-        .optional()
-        .describe("Keep only this adapter slug. Omit for every installed adapter."),
-    },
-    async ({ adapter }) => {
-      if (!listHarnessCapabilities) {
-        return {
-          content: [
-            {
-              type: "text",
-              text:
-                "harness_capabilities is not enabled — the daemon was started without " +
-                "a capabilities lister. Wire `@agentproto/cli`'s harness-capabilities " +
-                "lister via `createGateway({ listHarnessCapabilities })`.",
-            },
-          ],
-          isError: true,
-        }
-      }
-      try {
-        const capabilities = await listHarnessCapabilities(adapter ? { adapter } : undefined)
-        return {
-          content: [{ type: "text", text: JSON.stringify({ capabilities }) }],
-        }
-      } catch (err) {
-        return {
-          content: [
-            {
-              type: "text",
-              text: `harness_capabilities failed: ${err instanceof Error ? err.message : String(err)}`,
-            },
-          ],
-          isError: true,
-        }
-      }
-    }
+    HARNESS_CAPABILITIES_DESCRIPTION,
+    harnessCapabilitiesShape,
+    input => handleHarnessCapabilities(input, listHarnessCapabilities),
   )
 
   // ── harness_install / adapter_install ─────────────────────────

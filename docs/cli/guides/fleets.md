@@ -13,8 +13,8 @@ Fan-out like this is used daily, with supervisors driving up to 22 children.
 
 - `@agentproto/cli` installed and a running daemon (`agentproto serve`, or
   [`agentproto daemon`](../verbs/daemon.md) for a background service).
-- At least one coding-agent adapter installed (for example `claude-code`), see
-  [adapters](../concepts/adapters.md).
+- At least one coding-agent harness installed (for example `claude-code`), see
+  [harnesses](../concepts/harnesses.md).
 - A git repository, if you want each worker to get its own worktree.
 
 ## 1. Start the supervisor

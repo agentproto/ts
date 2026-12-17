@@ -37,14 +37,14 @@ Returns: spawn-time roles: 'executor' (leaf, cannot delegate), 'supervisor' (may
 {
   "tool": "harness_capabilities",
   "args": {
-    "adapter": "claude-code"
+    "harness": "claude-code"
   }
 }
 ```
 
 Returns: { "authStores": [...] (where creds live: env vars, keychain files), "providers": [ { "id": "anthropic", "cred": { "present": true, ... } } ], "models": { "mechanism": "free-form", "ids": [...] }, "application": { "modelApply": "config", "postureApply": "none" } }
 
-`harness_capabilities` is ground truth — it complements the manifest with the live/parsed picture from each adapter's own native config/creds store. Omit `adapter` to get every installed one.
+`harness_capabilities` is ground truth — it complements the manifest with the live/parsed picture from each harness's own native config/creds store. Omit `harness` to get every installed one (`adapter` still works as a deprecated alias).
 
 ## Install
 

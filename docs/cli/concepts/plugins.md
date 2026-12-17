@@ -47,20 +47,20 @@ the factory functions named in the manifest's `entry`/`export`
 fields, and the CLI takes care of the wiring at swarm startup. No
 side-effect registrations needed — the manifest IS the declaration.
 
-## Plugin vs adapter
+## Plugin vs harness vs adapter
 
-Two different extension points; see
-[`./adapters.md`](./adapters.md#adapter-vs-plugin) for the contrast.
+Different extension points; see
+[`./harnesses.md`](./harnesses.md#harness-vs-adapter-vs-plugin) for the contrast.
 
-| Adapter                                  | Plugin                                              |
+| Harness                                  | Plugin                                              |
 | ---------------------------------------- | --------------------------------------------------- |
 | Drives a specific CLI agent              | Extends the swarm kernel                            |
 | Installed via `agentproto install`       | Installed via `agentproto adapters install`         |
 | Used by `run`, `sessions`, `agent-cli` swarm executor | Used by `run-swarm` substrate / dispatcher / executor / state |
 | Examples: claude-code, hermes, goose     | Examples: acme-mcp substrate, db-operator         |
 
-You can hold both — a Acme swarm uses the `@acme/agentproto-bridge`
-plugin to talk to the conversation AND the `claude-code` adapter to
+You can hold both — an Acme swarm uses the `@acme/agentproto-bridge`
+plugin to talk to the conversation AND the `claude-code` harness to
 drive participants whose `executor: agent-cli`.
 
 ## Where the manifest lives

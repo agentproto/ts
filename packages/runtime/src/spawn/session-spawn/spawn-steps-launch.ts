@@ -227,7 +227,7 @@ export async function resolveSpawnBrowserSkillsAndMemory(ctx: SpawnContext): Pro
       ok: false,
       code: "access_profile_ineligible",
       message:
-        `agent_start: adapter "${ctx.input.adapter}" must be available on the host to resolve ` +
+        `agent_start: harness "${ctx.input.adapter}" must be available on the host to resolve ` +
         (ctx.input.access?.profileRef !== undefined
           ? `access profile "${ctx.input.access.profileRef}"`
           : (ctx.input.access?.profileRefs?.length ?? 0) > 0

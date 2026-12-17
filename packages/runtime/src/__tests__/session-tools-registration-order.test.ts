@@ -18,7 +18,7 @@ import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
 
 const EXPECTED_COUNT = 116
-const EXPECTED_SHA256 = "4856ce7453824d8d6f32b4475777da9501640765e5a9bbfc37c186261ea2f755"
+const EXPECTED_SHA256 = "1479e5ed9c339ca2f49455334f52bca4ff1d66a0561273e6c06764595028d2fe"
 
 describe("registerSessionTools registration listing", () => {
   const closers: Array<() => Promise<void>> = []
