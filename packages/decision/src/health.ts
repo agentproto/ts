@@ -1,7 +1,8 @@
 /**
  * Per-judge circuit breaker (AIP-65 section 7): after `n` consecutive
- * `unavailable` answers the circuit opens for a cool-down, then lets one
- * probe through. A `configuration-error` opens it
+ * `unavailable` answers the circuit opens for a cool-down, after which
+ * `gate()` answers `closed` so concurrent probes are allowed to run (this
+ * breaker does not reserve a single probe). A `configuration-error` opens it
  * until the host calls `reset()`.
  *
  * The streak is consecutive, without an elapsed-time window: `n` failures
