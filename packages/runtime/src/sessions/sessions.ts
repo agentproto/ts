@@ -10097,10 +10097,8 @@ export function createSessionsRegistry(opts?: {
       }
     },
     findByIdOrName(query) {
-      if (!sessions.has(query)) {
-        const historical = readHistory(query)
-        if (historical) return historical
-      }
+      const historical = readHistory(query)
+      if (historical) return historical
       const resolved = resolveSessionRef(
         {
           get: id => sessions.get(id)?.desc,
@@ -10108,7 +10106,7 @@ export function createSessionsRegistry(opts?: {
         },
         { idOrName: query },
       )
-      if (!resolved.ok) return undefined
+      if (!resolved.ok) return readLegacyHistory(query)
       const rt = sessions.get(resolved.id)
       if (!rt) return undefined
       stampReadLiveness(rt.desc)
@@ -10788,7 +10786,7 @@ export function createSessionsRegistry(opts?: {
       return { cursor, localPromptTexts }
     },
     archiveSession(id) {
-      const rt = sessions.get(id) ?? restoreHistory(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) throw new Error(`archiveSession: no session "${id}"`)
       // Same liveness definition as `validateAgentTurn`/`kill()` — a
       // still-alive session must be refused rather than silently hidden
@@ -10808,7 +10806,7 @@ export function createSessionsRegistry(opts?: {
       return rt.desc
     },
     markRetired(id, opts) {
-      const rt = sessions.get(id) ?? restoreHistory(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) return undefined
       retireRow(rt, opts?.cause ?? "killed", opts?.continuedTo)
       return rt.desc
@@ -10820,7 +10818,7 @@ export function createSessionsRegistry(opts?: {
       }
     },
     unarchiveSession(id) {
-      const rt = sessions.get(id) ?? restoreHistory(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) throw new Error(`unarchiveSession: no session "${id}"`)
       rt.desc.archived = false
       delete rt.desc.archivedAt
@@ -10834,19 +10832,20 @@ export function createSessionsRegistry(opts?: {
           ? Date.now() - opts.olderThanDays * 86_400_000
           : undefined
       const ids = []
-      for (const [id, rt] of sessions) {
+      for (const id of [...sessions.keys(), ...history.keys()]) {
         if (opts.onlyIds && !opts.onlyIds.has(id)) continue
-        const st = rt.desc.status
+        const desc = sessions.get(id)?.desc ?? readHistory(id)
+        if (!desc) continue
+        const st = desc.status
         if (st === "running" || st === "starting") continue // never GC a live session
-        // Already archived: re-archiving is a no-op that still ran every
-        // retire listener, once per row, on every pass (thousands of rows on
-        // a long-lived daemon), so the pass grew with the archive itself.
-        if (!opts.forget && rt.desc.archived === true) continue
+        if (!opts.forget && desc.archived === true) continue
         if (cutoff !== undefined) {
-          const tsStr = rt.desc.endedAt ?? rt.desc.startedAt
+          const tsStr = desc.endedAt ?? desc.startedAt
           const ts = tsStr ? Date.parse(tsStr) : Number.NaN
           if (Number.isFinite(ts) && ts > cutoff) continue // too recent — keep
         }
+        const rt = sessions.get(id) ?? restoreHistory(id)
+        if (!rt) continue
         if (opts.forget) {
           retireRow(rt, "forgotten")
           forgottenHistory.add(id)
@@ -10862,7 +10861,7 @@ export function createSessionsRegistry(opts?: {
       return { mode: opts.forget ? "forgotten" : "archived", ids, count: ids.length }
     },
     forgetSession(id) {
-      const rt = sessions.get(id) ?? restoreHistory(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) return "missing"
       const st = rt.desc.status
       if (st === "running" || st === "starting") return "alive"
@@ -10899,7 +10898,7 @@ export function createSessionsRegistry(opts?: {
       })
     },
     renameSession(id, patch) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) throw new Error(`renameSession: no session "${id}"`)
       // Each field: undefined ⇒ leave as-is; null / empty-or-whitespace ⇒
       // clear (revert to the derived title / friendly fallback); otherwise
@@ -11255,7 +11254,7 @@ export function createSessionsRegistry(opts?: {
       return to.desc
     },
     reassignParent(id, newParentId) {
-      const rt = sessions.get(id) ?? restoreHistory(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) throw new Error(`reassignParent: no session "${id}"`)
       if (id === newParentId) {
         throw new Error(`reassignParent: a session cannot be its own parent ("${id}")`)
@@ -11447,7 +11446,7 @@ export function createSessionsRegistry(opts?: {
       return requestToolPermissionImpl(input)
     },
     forget(id) {
-      const rt = sessions.get(id) ?? restoreHistory(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) return false
       // A live row gets the full kill() teardown first — close the adapter
       // (whole process tree), SIGTERM any PTY/child, stop an attached

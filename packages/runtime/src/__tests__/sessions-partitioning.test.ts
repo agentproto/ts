@@ -159,6 +159,18 @@ describe("sessions registry — per-workspace partitioning", () => {
       }
     }
     expect(bucketIds("work")).toContain(oldest.id)
+    const registry = createSessionsRegistry({})
+    const onlyIds = new Set([oldest.id])
+    try {
+      expect(registry.gcSessions({ onlyIds }).ids).toEqual([oldest.id])
+      expect(registry.get(oldest.id)?.archived).toBe(true)
+      expect(registry.gcSessions({ onlyIds, forget: true }).ids).toEqual([oldest.id])
+      expect(registry.get(oldest.id)).toBeUndefined()
+      expect(registry.list({ includeCold: true, includeArchived: true }).some(row => row.id === oldest.id)).toBe(false)
+    } finally {
+      await registry.shutdown()
+    }
+    expect(bucketIds("work")).not.toContain(oldest.id)
   })
 
   it("keeps permanent sessions and the lineage of children in another bucket beyond the history cap", async () => {

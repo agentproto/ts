@@ -170,9 +170,9 @@ export function coldSessionRows(
 
 /** Prefer complete snapshot records over transcript summaries for the same id. */
 export function listSessionHistory(
-  registry: Pick<import("./types.js").SessionsRegistry, "list" | "transcriptBaseDir">,
+  registry: Pick<import("./types.js").SessionsRegistry, "get" | "list" | "transcriptBaseDir">,
 ): SessionDescriptor[] {
-  const rows = new Map(coldSessionRows(registry.transcriptBaseDir).map(row => [row.id, row]))
+  const rows = new Map(coldSessionRows(registry.transcriptBaseDir).filter(row => registry.get(row.id)).map(row => [row.id, row]))
   for (const row of registry.list({ includeArchived: true, includeCold: true })) rows.set(row.id, row)
   return [...rows.values()]
 }

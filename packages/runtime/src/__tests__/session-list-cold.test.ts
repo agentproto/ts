@@ -111,6 +111,23 @@ describe("session_list — cold history", () => {
     reg.shutdown()
   })
 
+  it("updates and forgets a legacy session without listing its remaining transcript", async () => {
+    const { client, reg, close } = await build()
+    const id = "sess_legacy"
+    writeSidecar(coldEntry(id))
+    try {
+      expect(reg.findByIdOrName(id)?.cold).toBe(true)
+      expect(reg.renameSession(id, { title: "Revised" }).title).toBe("Revised")
+      expect(reg.forgetSession(id)).toBe("forgotten")
+      expect(reg.get(id)).toBeUndefined()
+      const body = json(await client.callTool({ name: "session_list", arguments: { includeCold: true } }))
+      expect(idsOf(body)).not.toContain(id)
+    } finally {
+      await close()
+      await reg.shutdown()
+    }
+  })
+
   it("a q that matches nothing live falls back to cold history automatically", async () => {
     const { client, reg, close } = await build()
     reg.spawnAgent({ id: "sess_live", workspaceSlug: "default", cwd: tmp, adapterSlug: "claude-code", agentSession: makeAgent(), label: "live one" })

@@ -6,7 +6,7 @@ import { collectSubtree } from "../agent-tools.js"
 import { buildSessionReportFromRegistry } from "../sessions/report-service.js"
 import { processTreeRss } from "../host/process-memory.js"
 import { applySessionListFilters, collapseLineageChains, pickSessionListFilters, toList, sessionListFilterShape, sortNewestActivityFirst } from "../sessions/list-filters.js"
-import { listSessionHistory, coldSessionDescriptor } from "../sessions/cold-list.js"
+import { listSessionHistory } from "../sessions/cold-list.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { INDEX_DEFAULT_LIMIT, buildSessionRecap, indexEntryFromDescriptor, matchesSessionQuery, readSessionIndex } from "../sessions/index-store.js"
 import { buildLabeledStatsReport, statsDetailOf, statsParamSchema, withSessionStats } from "../host/process-stats.js"
@@ -343,10 +343,7 @@ export function registerListingTools(ctx: SessionToolsContext): void {
     handler: async input => {
       const resolved =
         registry.findByIdOrName(input.id) ??
-        // Cold rescue: a hit found via `session_search`'s cold fallback has
-        // no registry row, but its sidecar + transcript are enough for a
-        // recap (`desc` is only ever read for id/meta below).
-        coldSessionDescriptor(input.id, registry.transcriptBaseDir)
+        registry.get(input.id)
       if (!resolved) throw new Error(`session_recap: no session "${input.id}"`)
       const desc = registry.get(resolved.id) ?? resolved
       const baseDir = registry.transcriptBaseDir
