@@ -1,3 +1,5 @@
 export { loadPack } from "./pack.js"
 export type { LoadResult, RulesPack } from "./pack.js"
 export { rulesDigest } from "./digest.js"
+export { computeSignals, fold, LIMITS, project, splitSentences } from "./signals.js"
+export type { Attachment, Projection, SignalValue } from "./signals.js"

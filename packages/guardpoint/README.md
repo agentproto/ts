@@ -18,6 +18,22 @@ if (result.ok) {
   strict and collects all errors; it never returns a half-loaded pack.
 - `rulesDigest(files)` computes the rules digest over pack files given as
   `{ path, bytes }` entries.
+- `project(input)` bounds a projection to `LIMITS` without mutating the input
+  and returns a new object. Fields that exceed a limit are cut, and
+  `projection.truncated` is a boolean (`false` when nothing was cut).
+- `fold(text)` normalizes NFKD, maps `æ`/`œ`/`ß` to their ASCII forms, removes
+  combining marks, lowercases, collapses whitespace and trims.
+- `splitSentences(text)` splits text into sentences on `.`, `!`, `?`, `…` and
+  line breaks, keeping closing marks with the sentence they end.
+- `computeSignals(pack, projection)` projects the input and returns the signals:
+  - `form.<file stem>` is `true` when at least one pattern in that pattern file
+    matches a sentence;
+  - `form.<file stem>.count` is the number of matching sentences;
+  - each fact is copied under its name: a boolean or number as is, and an array
+    of strings becomes its length.
+- `LIMITS` holds the projection bounds: `textChars`, `sentences`,
+  `attachments`, `attachmentChars`, `factKeys`, `factItems` and
+  `factStringChars`.
 
 ## Pack format (v1)
 
@@ -38,8 +54,12 @@ A pack is a directory:
   (`pass-counted`, `escalate`, `hold`), and `correction` (string). Unknown keys
   and duplicate rule ids are errors.
 - Each file under `patterns` is a text file with one pattern per line; blank
-  lines and lines starting with `#` are ignored. It loads as
-  `{ name: <file stem>, patterns: string[] }`.
+  lines and lines starting with `#` are ignored, except `#!` directive lines. It
+  loads as `{ name: <file stem>, patterns: string[], directives: string[] }`.
+  The only directive is `#! ignore-quotes: true`, which must appear before the
+  first pattern; it removes quoted spans (`«…»`, `“…”`, `"…"`, replaced by a
+  space) and lines starting with `>` before matching. Unknown or misplaced
+  directives are load errors.
 - Every file under `cases` loads as `{ path, bytes }`, where `path` is relative
   to the pack directory in POSIX form and `bytes` are the raw file bytes.
 
