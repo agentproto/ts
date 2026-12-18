@@ -138,7 +138,7 @@ import {
 } from "./observer.js"
 import { artifactMarkerLines, formatToolCall, formatToolResult } from "../tools/tool-presenter.js"
 import { createTranscriptWriter, sessionEventsPath } from "../transcripts/transcript-writer.js"
-import { historyLineageIds, readHistorySnapshot, selectHistoryRows } from "./history-snapshot.js"
+import { createColdHistory, historyLineageIds, readHistorySnapshot } from "./history-snapshot.js"
 import {
   runSessionRetentionPass,
   type SessionRetentionOptions,
@@ -1868,6 +1868,9 @@ export function createSessionsRegistry(opts?: {
   // detached (or died holding) — see `restoreHistoryRows` and the
   // `finishSandboxReattach` registry method.
   const reattachBoot = { detachedAtBoot: 0, reattached: 0, gone: 0, failed: 0, unserved: 0 }
+  const { history, forgottenHistory, restoreSnapshot, readHistory, readLegacyHistory, restoreHistory } =
+    createColdHistory({ persist, transcriptBaseDir, sessions, sourceBucketOf, restore: (rows, slug) =>
+      restoreHistoryRows(rows, sessions, sessionEvents, transcriptBaseDir, slug, sourceBucketOf, heldIdsByBucket, bootId, reattachBoot) })
   if (persist) {
     if (partitioned) {
       // Read-only on the legacy artifact, once, guarded by its own
@@ -1884,31 +1887,11 @@ export function createSessionsRegistry(opts?: {
       }
       const retained = historyLineageIds(snapshots.values())
       for (const [slug, rows] of snapshots) {
-        restoreHistoryRows(
-          selectHistoryRows(rows, retained),
-          sessions,
-          sessionEvents,
-          transcriptBaseDir,
-          slug,
-          sourceBucketOf,
-          heldIdsByBucket,
-          bootId,
-          reattachBoot,
-        )
+        restoreSnapshot(rows, retained, slug)
       }
     } else {
       const rows = readHistorySnapshot(legacyPath)
-      restoreHistoryRows(
-        selectHistoryRows(rows, historyLineageIds([rows])),
-        sessions,
-        sessionEvents,
-        transcriptBaseDir,
-        undefined,
-        undefined,
-        undefined,
-        bootId,
-        reattachBoot,
-      )
+      restoreSnapshot(rows, historyLineageIds([rows]))
     }
   }
   // Frozen at boot, deliberately never mutated again — distinct from
@@ -3109,7 +3092,7 @@ export function createSessionsRegistry(opts?: {
    *  descriptor never carries it in the first place - see
    *  `remoteParentFields`), so a secret can never reach `sessions.json`. */
   const snapshotRows = (): SessionDescriptor[] =>
-    Array.from(sessions.values()).map(s => {
+    [...Array.from(sessions.values()).map(s => {
       const {
         processAlive: _processAlive,
         interrupted: _interrupted,
@@ -3149,7 +3132,7 @@ export function createSessionsRegistry(opts?: {
         }
       }
       return rest
-    })
+    }), ...[...history.values()].filter(row => !sessions.has(row.id))]
 
   /** Group the live registry by bucket, re-reading the workspaces
    *  registry each time so a workspace registered mid-run starts
@@ -9891,7 +9874,7 @@ export function createSessionsRegistry(opts?: {
       const includeArchived = opts?.includeArchived ?? false
       const busy = busyDescendants()
       const waitIndex = readWaitingOnIndex()
-      return Array.from(sessions.values())
+      const current = Array.from(sessions.values())
         .filter(rt => includeArchived || !rt.desc.archived)
         .sort((a, b) => b.desc.startedAt.localeCompare(a.desc.startedAt))
         .map(rt => {
@@ -9910,6 +9893,10 @@ export function createSessionsRegistry(opts?: {
           stampPendingPrompts(desc)
           return desc
         })
+      if (!opts?.includeCold) return current
+      return [...current, ...Array.from(history.keys(), id => readHistory(id)!)
+        .filter(row => includeArchived || !row.archived)]
+        .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
     },
     listSummaries(opts) {
       const includeArchived = opts?.includeArchived ?? false
@@ -9993,7 +9980,7 @@ export function createSessionsRegistry(opts?: {
         desc.queuedPrompts = desc.promptQueue?.length ?? 0
         stampPendingPrompts(desc)
       }
-      return desc
+      return desc ?? readHistory(id) ?? readLegacyHistory(id)
     },
     incWatchers(id, detail) {
       watchersById.set(id, (watchersById.get(id) ?? 0) + 1)
@@ -10110,6 +10097,10 @@ export function createSessionsRegistry(opts?: {
       }
     },
     findByIdOrName(query) {
+      if (!sessions.has(query)) {
+        const historical = readHistory(query)
+        if (historical) return historical
+      }
       const resolved = resolveSessionRef(
         {
           get: id => sessions.get(id)?.desc,
@@ -10552,7 +10543,7 @@ export function createSessionsRegistry(opts?: {
       return !!sessions.get(id)?.resumePromise
     },
     async triggerResume(id, opts) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id)
       if (!rt) return false
       try {
         await maybeResumeAgent(rt, "restarted", {
@@ -10797,7 +10788,7 @@ export function createSessionsRegistry(opts?: {
       return { cursor, localPromptTexts }
     },
     archiveSession(id) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id)
       if (!rt) throw new Error(`archiveSession: no session "${id}"`)
       // Same liveness definition as `validateAgentTurn`/`kill()` — a
       // still-alive session must be refused rather than silently hidden
@@ -10817,7 +10808,7 @@ export function createSessionsRegistry(opts?: {
       return rt.desc
     },
     markRetired(id, opts) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id)
       if (!rt) return undefined
       retireRow(rt, opts?.cause ?? "killed", opts?.continuedTo)
       return rt.desc
@@ -10829,7 +10820,7 @@ export function createSessionsRegistry(opts?: {
       }
     },
     unarchiveSession(id) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id)
       if (!rt) throw new Error(`unarchiveSession: no session "${id}"`)
       rt.desc.archived = false
       delete rt.desc.archivedAt
@@ -10858,6 +10849,7 @@ export function createSessionsRegistry(opts?: {
         }
         if (opts.forget) {
           retireRow(rt, "forgotten")
+          forgottenHistory.add(id)
           sessions.delete(id)
           waitStateById.delete(id)
         } else {
@@ -10870,11 +10862,12 @@ export function createSessionsRegistry(opts?: {
       return { mode: opts.forget ? "forgotten" : "archived", ids, count: ids.length }
     },
     forgetSession(id) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id)
       if (!rt) return "missing"
       const st = rt.desc.status
       if (st === "running" || st === "starting") return "alive"
       retireRow(rt, "forgotten")
+      forgottenHistory.add(id)
       sessions.delete(id)
       waitStateById.delete(id)
       schedulePersist()
@@ -11247,7 +11240,7 @@ export function createSessionsRegistry(opts?: {
       orchestratorScopes?.transfer(from, to)
     },
     setLineageSuccessor(fromId, toId) {
-      const from = sessions.get(fromId)
+      const from = sessions.get(fromId) ?? restoreHistory(fromId, true)
       if (!from) throw new Error(`setLineageSuccessor: no session "${fromId}"`)
       const to = sessions.get(toId)
       if (!to) throw new Error(`setLineageSuccessor: no session "${toId}"`)
@@ -11262,7 +11255,7 @@ export function createSessionsRegistry(opts?: {
       return to.desc
     },
     reassignParent(id, newParentId) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id)
       if (!rt) throw new Error(`reassignParent: no session "${id}"`)
       if (id === newParentId) {
         throw new Error(`reassignParent: a session cannot be its own parent ("${id}")`)
@@ -11454,7 +11447,7 @@ export function createSessionsRegistry(opts?: {
       return requestToolPermissionImpl(input)
     },
     forget(id) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id)
       if (!rt) return false
       // A live row gets the full kill() teardown first — close the adapter
       // (whole process tree), SIGTERM any PTY/child, stop an attached
@@ -11473,6 +11466,7 @@ export function createSessionsRegistry(opts?: {
       // Cleanup listeners read the row (to follow its `continuedTo` chain), so
       // notify BEFORE it leaves the map.
       retireRow(rt, "forgotten")
+      forgottenHistory.add(id)
       sessions.delete(id)
       waitStateById.delete(id)
       schedulePersist()
@@ -11905,7 +11899,7 @@ export function createSessionsRegistry(opts?: {
     } catch {
       // best-effort, never block exiting on a teardown failure
     }
-    sweeper.flushSync(); sessions.clear()
+    sweeper.flushSync(); sessions.clear(); history.clear()
   }
 }
 

@@ -141,6 +141,26 @@ describe("sessions registry — per-workspace partitioning", () => {
     expect(bucketIds("beta")).toEqual(["b1"])
   })
 
+  it("resolves the 201st session by id across boots while excluding it from the default list", async () => {
+    registerWorkspaces("work")
+    const oldest = { ...row("sess_oldest", "work", "2026-07-01T00:00:00.000Z"), allowPromptFrom: ["sess_delegate"] }
+    const recent = Array.from({ length: HISTORY_CAP }, (_, i) => row(`recent-${i}`, "work", "2026-07-02T00:00:00.000Z"))
+    writeBucket("work", [oldest, ...recent])
+
+    for (let boot = 0; boot < 2; boot++) {
+      const registry = createSessionsRegistry({})
+      try {
+        expect(registry.get(oldest.id)).toMatchObject({ cold: true, alive: false, allowPromptFrom: ["sess_delegate"] })
+        expect(registry.findByIdOrName(oldest.id)?.id).toBe(oldest.id)
+        expect(registry.list().some(row => row.id === oldest.id)).toBe(false)
+        expect(registry.list({ includeCold: true })).toHaveLength(HISTORY_CAP + 1)
+      } finally {
+        registry.shutdown()
+      }
+    }
+    expect(bucketIds("work")).toContain(oldest.id)
+  })
+
   it("keeps permanent sessions and the lineage of children in another bucket beyond the history cap", async () => {
     registerWorkspaces("owners", "workers")
     const old = "2026-07-01T00:00:00.000Z"
@@ -164,7 +184,8 @@ describe("sessions registry — per-workspace partitioning", () => {
       expect(registry.get("permanent")?.operatorLabel).toBe("supervisor")
       expect(registry.get("owner")?.succeededBy).toBe("successor")
       expect(registry.get("successor")?.succeeds).toBe("owner")
-      expect(registry.get("retired")).toBeUndefined()
+      expect(registry.get("retired")).toMatchObject({ cold: true, continuedTo: "permanent" })
+      expect(registry.list().some(session => session.id === "retired")).toBe(false)
       expect(registry.list().filter(s => s.id.startsWith("history-"))).toHaveLength(HISTORY_CAP)
     } finally {
       await registry.shutdown()

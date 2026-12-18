@@ -179,6 +179,9 @@ export function checkSessionOwnerGate(input: {
   }
   const allow = target.allowPromptFrom ?? []
   if (allow.includes("any") || allow.includes(callerSessionId)) return { ok: true }
+  if (succeededByOf && isLiveOf && allow.some(id =>
+    !id.startsWith("label:") && !isLiveOf(id) && isDeclaredSuccessor(callerSessionId, id, succeededByOf),
+  )) return { ok: true }
   if (operatorLabelOf && matchesSessionGrant(allow, callerSessionId, operatorLabelOf, parentOf)) {
     return { ok: true }
   }

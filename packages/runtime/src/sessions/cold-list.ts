@@ -168,6 +168,15 @@ export function coldSessionRows(
   return rows
 }
 
+/** Prefer complete snapshot records over transcript summaries for the same id. */
+export function listSessionHistory(
+  registry: Pick<import("./types.js").SessionsRegistry, "list" | "transcriptBaseDir">,
+): SessionDescriptor[] {
+  const rows = new Map(coldSessionRows(registry.transcriptBaseDir).map(row => [row.id, row]))
+  for (const row of registry.list({ includeArchived: true, includeCold: true })) rows.set(row.id, row)
+  return [...rows.values()]
+}
+
 /**
  * Is `id` a plain directory name under the transcript base dir? Session ids
  * are minted as `sess_<8hex>` (or legacy shapes) — never separators, never
@@ -202,5 +211,5 @@ export function coldSessionDescriptor(
 ): SessionDescriptor | undefined {
   if (!isSafeSessionDirName(idOrName)) return undefined
   const entry = readSessionIndex(idOrName, baseDir) ?? deriveIndexFromTranscript(idOrName, baseDir)
-  return entry ? sessionDescriptorFromIndexEntry(entry) : undefined
+  return entry?.id === idOrName ? sessionDescriptorFromIndexEntry(entry) : undefined
 }

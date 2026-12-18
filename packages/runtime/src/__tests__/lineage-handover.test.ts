@@ -285,7 +285,7 @@ describe("lineage handover - the `session:lineage-handover` journal entry", () =
 })
 
 describe("lineage handover - `agent_start.succeeds`", () => {
-  it("a successor can restart and prompt a child after the boot history cap", async () => {
+  it("a permanent label inherits grants and can restart a child past the boot history cap", async () => {
     const root = mkdtempSync(join(tmpdir(), "lineage-boot-"))
     const persistPath = join(root, "sessions.json")
     const oldest = "2026-07-01T00:00:00.000Z"
@@ -293,11 +293,11 @@ describe("lineage handover - `agent_start.succeeds`", () => {
     const base = { workspaceSlug: "default", kind: "agent-cli", cwd: root, adapterSlug: "mock" }
     const predecessor = {
       ...base, id: "sess_old", label: "supervisor", operatorLabel: "supervisor", keepAlive: true,
-      status: "killed", endedReason: "daemon-restart", startedAt: oldest,
+      status: "killed", endedReason: "daemon-restart", startedAt: oldest, allowPromptFrom: ["any"],
     }
     const child = {
       ...base, id: "sess_child", parentSessionId: predecessor.id, adapterSessionId: "acp_child",
-      status: "killed", endedReason: "daemon-restart", startedAt: newest,
+      status: "killed", endedReason: "daemon-restart", startedAt: oldest,
     }
     const history = Array.from({ length: 200 }, (_, i) => ({
       ...base, id: `sess_history_${i}`, status: "exited", startedAt: newest,
@@ -309,10 +309,12 @@ describe("lineage handover - `agent_start.succeeds`", () => {
     try {
       const spawn = await operator.client.callTool({
         name: "agent_start",
-        arguments: { harness: "mock-adapter", cwd: root, label: "supervisor", exclusiveLabel: true, succeeds: predecessor.id },
+        arguments: { harness: "mock-adapter", cwd: root, label: "supervisor", keepAlive: true },
       })
       expect(isError(spawn), textOf(spawn)).toBe(false)
       const successorId = JSON.parse(textOf(spawn)).id as string
+      expect(registry.get(successorId)?.allowPromptFrom).toEqual(["any"])
+      expect(registry.get(child.id)?.parentSessionId).toBe(successorId)
       const restarted = await restartAgentSession(registry, resolveAgentAdapter, registry.get(child.id)!, {})
       expect(restarted.desc.parentSessionId).toBe(successorId)
 

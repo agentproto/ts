@@ -6,7 +6,7 @@ import { collectSubtree } from "../agent-tools.js"
 import { buildSessionReportFromRegistry } from "../sessions/report-service.js"
 import { processTreeRss } from "../host/process-memory.js"
 import { applySessionListFilters, collapseLineageChains, pickSessionListFilters, toList, sessionListFilterShape, sortNewestActivityFirst } from "../sessions/list-filters.js"
-import { coldSessionRows, coldSessionDescriptor } from "../sessions/cold-list.js"
+import { listSessionHistory, coldSessionDescriptor } from "../sessions/cold-list.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { INDEX_DEFAULT_LIMIT, buildSessionRecap, indexEntryFromDescriptor, matchesSessionQuery, readSessionIndex } from "../sessions/index-store.js"
 import { buildLabeledStatsReport, statsDetailOf, statsParamSchema, withSessionStats } from "../host/process-stats.js"
@@ -163,9 +163,7 @@ export function registerListingTools(ctx: SessionToolsContext): void {
       // membership (its parent chain may not be held by the registry
       // either), so it never sees cold rows.
       if (wantCold && !callerScope) {
-        const held = new Set(registry.list({ includeArchived: true }).map(s => s.id))
-        const cold = coldSessionRows(registry.transcriptBaseDir).filter(s => !held.has(s.id))
-        rows = narrow([...rows, ...cold])
+        rows = narrow(listSessionHistory(registry))
       }
 
       if (input.kind === "external" || input.includeExternal) {
@@ -287,7 +285,7 @@ export function registerListingTools(ctx: SessionToolsContext): void {
       const wantCold = input.includeCold === true || rows.length === 0
       if (wantCold && !callerScope) {
         const held = new Set(registry.list({ includeArchived: true }).map(s => s.id))
-        const cold = coldSessionRows(registry.transcriptBaseDir)
+        const cold = listSessionHistory(registry)
           .filter(s => !held.has(s.id))
           .filter(s => matchesSessionQuery(s, input.query))
           .filter(s => (input.status ? s.status === input.status : true))
