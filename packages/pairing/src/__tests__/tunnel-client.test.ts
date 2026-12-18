@@ -18,7 +18,7 @@ import { createMemoryCredentialStore, type PairCredential } from "../credential.
 import { TunnelClientError } from "../errors.js"
 import { inspectOffer, pairFromOffer } from "../pair.js"
 import { createMemoryRecoveryStore, MAX_PENDING, recoverPairing, type RecoveryRecord } from "../recovery.js"
-import { bigBody, countingWebSocket, throttledWebSocket, readAll, sha256, startDaemon, type Daemon } from "./harness.js"
+import { bigBody, countingWebSocket, throttledWebSocket, readAll, sha256, startDaemon, textBody, type Daemon } from "./harness.js"
 
 const FAST = { reconnectMinMs: 50, reconnectMaxMs: 200, handshakeTimeoutMs: 3_000, greetingTimeoutMs: 3_000 }
 
@@ -354,6 +354,23 @@ describe("TunnelClient keepalive while a body is in flight", () => {
     expect(sha256(got)).toBe(sha256(bigBody(n)))
     expect(sockets.length).toBe(dials)
     expect(client.state).toBe("open")
+  }, 30_000)
+})
+
+describe("TunnelClient gzip for large text responses", () => {
+  it("inflates a gzipped page transparently: same bytes, no tunnel headers leaked", async () => {
+    const { client, d } = await pairedClient()
+    const n = 3_000_000
+    const res = await client.fetch(`/apps/x/ui/text/${n}`)
+    expect(res.status).toBe(200)
+    expect(res.headers.get("content-type")).toBe("text/html")
+    expect(res.headers.get("x-agentproto-tunnel-encoding")).toBeNull()
+    expect(res.headers.get("content-encoding")).toBeNull()
+    const got = new Uint8Array(await res.arrayBuffer())
+    expect(got.length).toBe(n)
+    expect(sha256(got)).toBe(sha256(textBody(n)))
+    // The daemon was told the client can inflate.
+    expect(client.hello?.capabilities.httpResponseGzip).toBe(true)
   }, 30_000)
 })
 

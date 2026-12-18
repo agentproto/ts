@@ -17,6 +17,8 @@
 export {
   TUNNEL_VERSION,
   MAX_FRAME_PAYLOAD_BYTES,
+  TUNNEL_ACCEPT_GZIP_HEADER,
+  TUNNEL_ENCODING_HEADER,
   splitPayload,
   encodeFrame,
   parseFrame,

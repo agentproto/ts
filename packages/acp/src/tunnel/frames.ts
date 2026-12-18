@@ -70,6 +70,13 @@ export const TUNNEL_VERSION = "agentproto/tunnel/v1" as const
  */
 export const MAX_FRAME_PAYLOAD_BYTES = 256 * 1024
 
+/** Request header a tunnel client sets to say it can inflate a gzip response
+ *  body (see `HelloFrame.capabilities.httpResponseGzip`). */
+export const TUNNEL_ACCEPT_GZIP_HEADER = "x-agentproto-tunnel-accept-gzip"
+/** Response header marking a body the daemon gzipped for the tunnel. The client
+ *  inflates it and strips the header. */
+export const TUNNEL_ENCODING_HEADER = "x-agentproto-tunnel-encoding"
+
 /** Split `bytes` into pieces of at most `max` bytes (views, no copies). One
  *  empty piece for an empty input. */
 export function splitPayload(bytes: Uint8Array, max: number = MAX_FRAME_PAYLOAD_BYTES): Uint8Array[] {
@@ -287,6 +294,11 @@ export interface HelloFrame {
     /** Daemon accepts `http_request.bodyChunked` + `http_request_chunk`.
      *  Hosts send large bodies inline to daemons without it. */
     httpRequestChunks?: boolean
+    /** Daemon compresses large buffered text responses (gzip) for a client that
+     *  sends `TUNNEL_ACCEPT_GZIP_HEADER`, and marks them with
+     *  `TUNNEL_ENCODING_HEADER`. Clients send the opt-in only to daemons that
+     *  claim this; older daemons never compress. */
+    httpResponseGzip?: boolean
     /** Daemon reassembles fragmented host→daemon `ws_message`s (`more`).
      *  Hosts send large WS messages whole to daemons without it. */
     wsFragments?: boolean
