@@ -13,7 +13,7 @@ export async function fetchThroughTunnel(
       request.signal.aborted ||
       (request.method !== "GET" && request.method !== "HEAD") ||
       !(err instanceof TunnelClientError) ||
-      (err.code !== "disconnected" && err.code !== "offline")
+      err.code !== "disconnected"
     ) {
       throw err
     }
