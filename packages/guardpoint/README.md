@@ -1,8 +1,14 @@
 # @agentproto/guardpoint
 
-Rules-pack loading, compilation, and evaluation for the guardpoint profile.
+Rules packs, evaluation, witness and replay for the guardpoint profile.
 
-## API
+Guardpoint loads and validates a rules pack, folds a bounded projection into
+facts and pattern signals, compiles the pack into an AIP-65 decision spec,
+evaluates it with seam-aware dispositions and a rewrite ceiling, reports
+whether the guard seam is really counting and evaluating verdicts, and replays
+a corpus with refusal gates.
+
+## Loading a pack
 
 ```ts
 import { loadPack, rulesDigest } from "@agentproto/guardpoint"
@@ -15,9 +21,14 @@ if (result.ok) {
 
 - `loadPack(dir)` validates a pack directory and returns either
   `{ ok: true, pack, digest }` or `{ ok: false, errors }`. Validation is
-  strict and collects all errors; it never returns a half-loaded pack.
+  strict and collects all errors; it never returns a half-loaded pack. A pack
+  whose manifest declares an expected `digest` is only returned when the
+  computed digest matches.
 - `rulesDigest(files)` computes the rules digest over pack files given as
   `{ path, bytes }` entries.
+
+## Projection and signals
+
 - `project(input)` bounds a projection to `LIMITS` without mutating the input
   and returns a new object. Fields that exceed a limit are cut, and
   `projection.truncated` is a boolean (`false` when nothing was cut).
@@ -34,9 +45,13 @@ if (result.ok) {
 - `LIMITS` holds the projection bounds: `textChars`, `sentences`,
   `attachments`, `attachmentChars`, `factKeys`, `factItems` and
   `factStringChars`.
+
+## Compilation and evaluation
+
 - `compilePack(pack, digest)` compiles a loaded pack into an AIP-65 decision
   spec with a structural and a semantic rules judge (`compiled.spec`,
-  `compiled.structural`, `compiled.semantic`, `compiled.rules`).
+  `compiled.structural`, `compiled.semantic`, `compiled.rules`). Rules in mode
+  `off` are not compiled.
 - `evaluate({ seam, pack, projection, ... })` runs the compiled pack against a
   projection and returns a `GuardVerdict` (disposition, deciding rule,
   correction, excerpt, shadow observation, abstention policy, degradation and
@@ -45,10 +60,33 @@ if (result.ok) {
   cannot hold. Rule observations and abstention policies remain in the
   verdict for diagnosis. These include misconfigured or unavailable judges.
 - `allowedDisposition(wanted, seam)` degrades a disposition the seam cannot
-  carry out (`rewrite`/`hold` → `annotate` → `pass`).
+  carry out (`rewrite`/`hold` → `annotate` → `pass`). A degradation is
+  returned as `degraded: { from, to }` and appended to the decision trace.
 - `createRewriteLedger()` tracks per-turn rewrites and caps repeats (2 by
   default). Set `createRewriteLedger({ max })` to change the ceiling. A
   negative ceiling disables the cap.
+
+## Witness
+
+`witnessStatus` answers whether a guard seam is actually counting and
+evaluating what passes through it.
+
+```ts
+import { witnessStatus, type SeamCounters } from "@agentproto/guardpoint"
+
+const counters: SeamCounters = { attempts: 4, evaluated: 3, lastVerdictAt: now - 1_000 }
+const status = witnessStatus(counters, { silentAfterMs: 5_000, now })
+```
+
+- `SeamCounters` holds `attempts`, `evaluated` and an optional `lastVerdictAt`
+  (epoch milliseconds).
+- `WitnessStatus` is `"ok" | "silent" | "observe-only"`.
+- `witnessStatus(c, { silentAfterMs, now })`:
+  - `undefined` counters mean the seam has no counting site → `"observe-only"`;
+  - `attempts > 0` with `evaluated === 0` → `"silent"`, even if a recent
+    verdict is reported;
+  - a `lastVerdictAt` no older than `silentAfterMs` → `"ok"`;
+  - a `lastVerdictAt` older than `silentAfterMs`, or missing → `"silent"`.
 
 ## Replay
 
