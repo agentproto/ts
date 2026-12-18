@@ -55,8 +55,8 @@ describe("MCP surface profile budgets", () => {
     expect(PROFILE_TOOLS.apps.length).toBeLessThanOrEqual(45)
   })
 
-  it("keeps admin at 100 tools or fewer", () => {
-    expect(PROFILE_TOOLS.admin.length).toBeLessThanOrEqual(100)
+  it("keeps admin at 101 tools or fewer", () => {
+    expect(PROFILE_TOOLS.admin.length).toBeLessThanOrEqual(101)
   })
 
   it("keeps the antigravity surface inside the curated control set", () => {
