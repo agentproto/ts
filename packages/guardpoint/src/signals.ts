@@ -152,14 +152,16 @@ export function splitSentences(text: string): string[] {
     if (ch !== "." && ch !== "!" && ch !== "?" && ch !== "…") continue
     let end = i + 1
     let j = i + 1
+    let absorbed = false
     while (j < text.length) {
       const after = text[j] ?? ""
       if (CLOSING_MARKS.includes(after)) {
         j++
         end = j
+        absorbed = true
         continue
       }
-      if (after === " " || after === "\t") {
+      if (!absorbed && (after === " " || after === "\t")) {
         let k = j
         while (k < text.length && (text[k] === " " || text[k] === "\t")) k++
         if (k < text.length && CLOSING_MARKS.includes(text[k] ?? "")) {
@@ -173,6 +175,12 @@ export function splitSentences(text: string): string[] {
     if (next === undefined || /\s/.test(next)) {
       push(end)
       start = end
+      continue
+    }
+    const immediate = text[i + 1]
+    if (immediate === undefined || /\s/.test(immediate) || CLOSING_MARKS.includes(immediate ?? "")) {
+      push(i + 1)
+      start = i + 1
     }
   }
 
@@ -182,9 +190,9 @@ export function splitSentences(text: string): string[] {
 
 function removeQuotations(text: string): string {
   return text
-    .replace(/«[^»]*»/g, "")
-    .replace(/“[^”]*”/g, "")
-    .replace(/"[^"]*"/g, "")
+    .replace(/«[^»]*»/g, " ")
+    .replace(/“[^”]*”/g, " ")
+    .replace(/"[^"]*"/g, " ")
     .split(/\r?\n/)
     .filter(line => !/^\s*>/.test(line))
     .join("\n")
@@ -192,6 +200,9 @@ function removeQuotations(text: string): string {
 
 function containsPattern(sentence: string, pattern: string): boolean {
   if (pattern === "") return false
+  const patternChars = [...pattern]
+  const startsWithLetter = LETTER.test(patternChars[0] ?? "")
+  const endsWithLetter = LETTER.test(patternChars.at(-1) ?? "")
   let from = 0
   while (from <= sentence.length - pattern.length) {
     const index = sentence.indexOf(pattern, from)
@@ -199,7 +210,9 @@ function containsPattern(sentence: string, pattern: string): boolean {
     const before = index === 0 ? "" : ([...sentence.slice(0, index)].at(-1) ?? "")
     const afterIndex = index + pattern.length
     const after = afterIndex >= sentence.length ? "" : ([...sentence.slice(afterIndex)][0] ?? "")
-    if ((before === "" || !LETTER.test(before)) && (after === "" || !LETTER.test(after))) {
+    const beforeOk = !startsWithLetter || before === "" || !LETTER.test(before)
+    const afterOk = !endsWithLetter || after === "" || !LETTER.test(after)
+    if (beforeOk && afterOk) {
       return true
     }
     from = index + 1
@@ -213,8 +226,20 @@ interface CompiledPatternFile {
   ignoreQuotes: boolean
 }
 
-function compilePatternFile(file: { name: string; patterns: string[] }): CompiledPatternFile {
+function compilePatternFile(file: {
+  name: string
+  patterns: string[]
+  directives?: string[]
+}): CompiledPatternFile {
   let ignoreQuotes = false
+  for (const rawDirective of file.directives ?? []) {
+    const line = rawDirective.trim()
+    if (line === "") continue
+    if (line !== DIRECTIVE_IGNORE_QUOTES) {
+      throw new Error(`pattern file ${file.name}: unsupported directive "${line}"`)
+    }
+    ignoreQuotes = true
+  }
   let seenPattern = false
   const patterns: string[] = []
   for (const rawLine of file.patterns) {

@@ -5,6 +5,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { loadPack } from "../pack.js"
 import { rulesDigest } from "../digest.js"
+import { computeSignals } from "../signals.js"
 
 const tempDirs: string[] = []
 
@@ -66,6 +67,61 @@ describe("loadPack", () => {
     expect(result.pack.cases[0]?.path).toBe("cases/basic.yaml")
     expect(new TextDecoder().decode(result.pack.cases[0]?.bytes)).toContain("expected: pass")
     expect(result.digest).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it("loads a pattern directive and uses it in computeSignals end to end", async () => {
+    const dir = await writePack(
+      `id: directive-pack
+version: 1.0.0
+rules: []
+patterns: ./patterns
+`,
+      { "patterns/quote.txt": "#! ignore-quotes: true\ndelegate\n" },
+    )
+    const result = await loadPack(dir)
+    if (!result.ok) throw new Error(result.errors.join("; "))
+
+    expect(result.pack.patterns[0]).toMatchObject({
+      name: "quote",
+      patterns: ["delegate"],
+      directives: ["#! ignore-quotes: true"],
+    })
+    expect(computeSignals(result.pack, { text: 'He wrote "delegate"' })["form.quote"]).toBe(false)
+    expect(computeSignals(result.pack, { text: "delegate" })["form.quote"]).toBe(true)
+  })
+
+  it("rejects an unknown pattern directive", async () => {
+    const dir = await writePack(
+      `id: unknown-directive
+version: 1.0.0
+rules: []
+patterns: ./patterns
+`,
+      { "patterns/bad.txt": "#! unknown: true\nalpha\n" },
+    )
+    const result = await loadPack(dir)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.errors.some(error => error.includes("patterns/bad.txt") && error.includes("unknown directive"))).toBe(true)
+  })
+
+  it("rejects a pattern directive placed after the first pattern", async () => {
+    const dir = await writePack(
+      `id: misplaced-directive
+version: 1.0.0
+rules: []
+patterns: ./patterns
+`,
+      { "patterns/bad.txt": "alpha\n#! ignore-quotes: true\n" },
+    )
+    const result = await loadPack(dir)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(
+      result.errors.some(
+        error => error.includes("patterns/bad.txt") && error.includes("before the first pattern"),
+      ),
+    ).toBe(true)
   })
 
   it("reports a missing declared rule file with its path", async () => {

@@ -67,6 +67,33 @@ describe("splitSentences", () => {
       "OK",
     ])
   })
+
+  it("starts a new sentence at a straight quote opening the next sentence", () => {
+    expect(splitSentences('He said no. "Go now." she said.')).toEqual([
+      "He said no.",
+      '"Go now."',
+      "she said.",
+    ])
+    expect(splitSentences('First sentence. "Second" sentence.')).toEqual([
+      "First sentence.",
+      '"Second" sentence.',
+    ])
+  })
+
+  it("starts a new sentence at a curly quote opening the next sentence", () => {
+    expect(splitSentences("He said no. “Go now.” she said.")).toEqual([
+      "He said no.",
+      "“Go now.”",
+      "she said.",
+    ])
+  })
+
+  it("starts a new sentence at a guillemet opening the next sentence", () => {
+    expect(splitSentences("Il dit non. « Va maintenant. »")).toEqual([
+      "Il dit non.",
+      "« Va maintenant. »",
+    ])
+  })
 })
 
 describe("computeSignals quotations", () => {
@@ -96,6 +123,28 @@ describe("computeSignals quotations", () => {
     ])
 
     expect(() => computeSignals(pack, { text: "delegate" })).toThrow(/r1-delegation\.txt/)
+  })
+
+  it("replaces removed adjacent quoted spans with spaces instead of gluing tokens", () => {
+    const pack = packWith([
+      { name: "joiner", patterns: ["#! ignore-quotes: true", "beforeafter"] },
+    ])
+
+    expect(
+      computeSignals(pack, { text: 'before"one""two"after' })["form.joiner"],
+    ).toBe(false)
+  })
+
+  it("keeps text after an unmatched straight quote", () => {
+    const pack = packWith([
+      { name: "delegate", patterns: ["#! ignore-quotes: true", "delegate"] },
+    ])
+
+    const signals = computeSignals(pack, {
+      text: 'He said "ignored" and "delegate remains',
+    })
+    expect(signals["form.delegate"]).toBe(true)
+    expect(signals["form.delegate.count"]).toBe(1)
   })
 })
 
@@ -169,5 +218,11 @@ describe("computeSignals matching", () => {
     const signals = computeSignals(pack, { text: "Un chat dort. Encore un chat." })
     expect(signals["form.chat"]).toBe(true)
     expect(signals["form.chat.count"]).toBe(2)
+  })
+
+  it("applies letter boundaries only to letter edges of the pattern", () => {
+    const pack = packWith([{ name: "call", patterns: ["(delegate)"] }])
+
+    expect(computeSignals(pack, { text: "foo(delegate)" })["form.call"]).toBe(true)
   })
 })

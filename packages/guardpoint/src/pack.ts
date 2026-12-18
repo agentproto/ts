@@ -28,6 +28,7 @@ interface LoadedRule {
 interface LoadedPatternFile {
   name: string
   patterns: string[]
+  directives?: string[]
 }
 
 interface LoadedCaseFile {
@@ -630,16 +631,30 @@ async function loadRules(
   return { rules }
 }
 
-function parsePatterns(path: string, bytes: Uint8Array): LoadedPatternFile {
+function parsePatterns(path: string, bytes: Uint8Array, errors: string[]): LoadedPatternFile {
   const name = basename(path, extname(path))
   const lines = Buffer.from(bytes).toString("utf8").split(/\r?\n/)
   const patterns: string[] = []
+  const directives: string[] = []
+  let seenPattern = false
   for (const line of lines) {
     const value = line.trim()
     if (value === "") continue
-    if (value.startsWith("#!") || !value.startsWith("#")) patterns.push(value)
+    if (value.startsWith("#!")) {
+      if (seenPattern) {
+        errors.push(`${path}: directive "${value}" must appear before the first pattern`)
+      } else if (value !== "#! ignore-quotes: true") {
+        errors.push(`${path}: unknown directive "${value}"`)
+      } else {
+        directives.push(value)
+      }
+      continue
+    }
+    if (value.startsWith("#")) continue
+    seenPattern = true
+    patterns.push(value)
   }
-  return { name, patterns }
+  return { name, patterns, directives }
 }
 
 async function loadPatterns(
@@ -657,7 +672,7 @@ async function loadPatterns(
   for (const path of paths) {
     const bytes = await readPackFileOnce(root, path, "patterns", errors, loadedFiles)
     if (bytes === null) continue
-    patterns.push(parsePatterns(path, bytes))
+    patterns.push(parsePatterns(path, bytes, errors))
   }
   return { patterns }
 }
