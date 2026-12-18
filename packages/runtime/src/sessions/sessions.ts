@@ -10172,7 +10172,7 @@ export function createSessionsRegistry(opts?: {
       return text.split(/\r?\n/).slice(-lastN)
     },
     kill(id, signal = "SIGTERM", reason, outcome) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) return false
       // An operator kill of the LAST session on a box is an explicit teardown,
       // not a pause request: `reuse` alone used to resolve the lifecycle to
@@ -11119,7 +11119,7 @@ export function createSessionsRegistry(opts?: {
       return true
     },
     setPinned(id, pinned) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) throw new Error(`setPinned: no session "${id}"`)
       if (pinned) {
         if (rt.desc.pinned !== true) {
@@ -11156,7 +11156,7 @@ export function createSessionsRegistry(opts?: {
       return rt.desc
     },
     setPromptPolicy(id, allowPromptFrom) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) throw new Error(`setPromptPolicy: no session "${id}"`)
       if (allowPromptFrom === undefined || allowPromptFrom.length === 0) {
         delete rt.desc.allowPromptFrom

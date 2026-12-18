@@ -248,6 +248,33 @@ describe("POST /sessions/:id/restart on a session the registry does not hold", (
     }
   })
 
+  it.each([
+    { method: "PATCH", suffix: "", payload: { title: "Revised" }, expected: { title: "Revised" } },
+    { method: "POST", suffix: "/archive", payload: {}, expected: { archived: true } },
+    { method: "POST", suffix: "/pin", payload: { pinned: true }, expected: { pinned: true } },
+    { method: "POST", suffix: "/prompt-policy", payload: { allowPromptFrom: ["any"] }, expected: { allowPromptFrom: ["any"] } },
+    { method: "POST", suffix: "/kill", payload: { reason: "completed" }, expected: { ok: true } },
+    { method: "POST", suffix: "/retire", payload: {}, expected: { ok: true, killed: false } },
+  ])("$method /sessions/:id$suffix can update a transcript-only session", async ({ method, suffix, payload, expected }) => {
+    const id = "sess_legacy_http"
+    sidecar(id)
+    const reg = createSessionsRegistry({ persistPath: join(dir, "snapshot.json"), transcriptDir: dir })
+    try {
+      expect(reg.get(id)?.cold).toBe(true)
+      const { port } = await boot(reg)
+      const res = await fetch(`http://127.0.0.1:${port}/sessions/${id}${suffix}`, {
+        method,
+        headers: { authorization: "Bearer t", "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      })
+      const body = await res.json()
+      expect(res.status, JSON.stringify(body)).toBe(200)
+      expect(body).toMatchObject(expected)
+    } finally {
+      await reg.shutdown()
+    }
+  })
+
   it("unknown everywhere: 404 no_session", async () => {
     const restart = await boot()
     const res = await restart("sess_nowhere")
@@ -257,10 +284,15 @@ describe("POST /sessions/:id/restart on a session the registry does not hold", (
 
   it("on disk without a conversation id: 409 cold_session_not_resumable", async () => {
     sidecar("sess_cold0009")
-    const restart = await boot()
-    const res = await restart("sess_cold0009")
-    expect(res.status).toBe(409)
-    expect(((await res.json()) as { error: string }).error).toBe("cold_session_not_resumable")
+    const reg = createSessionsRegistry({ persistPath: join(dir, "snapshot.json"), transcriptDir: dir })
+    try {
+      const restart = await boot(reg)
+      const res = await restart("sess_cold0009")
+      expect(res.status).toBe(409)
+      expect(((await res.json()) as { error: string }).error).toBe("cold_session_not_resumable")
+    } finally {
+      await reg.shutdown()
+    }
   })
 })
 

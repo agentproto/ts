@@ -612,8 +612,8 @@ export interface SessionDescriptor {
    *  default view (`session_list`, `GET /sessions`, panels) once set. Never
    *  touches the daemon otherwise — the process is already gone by the time
    *  this is set (see the terminal-status guard on `archiveSession`), the
-   *  transcript stays fully readable via `get()`/`findByIdOrName` (neither
-   *  filters on it), and `list({ includeArchived: true })` still returns it.
+   *  transcript stays readable by exact ID via `get()`. Snapshot-backed
+   *  descriptors also resolve by name. Lists can opt in via `includeArchived`.
    *  Set by `archiveSession`/`unarchiveSession` (session-tools.ts's
    *  `session_archive`/`session_unarchive`), persisted like every other
    *  descriptor field, and round-trips through `loadHistorySnapshot` on

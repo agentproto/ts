@@ -8239,7 +8239,7 @@ code { color: #9ad; }
   if (renameMatch && req.method === "PATCH") {
     const rawIdOrName = renameMatch[1]
     if (!rawIdOrName) return false
-    const resolved = registry.findByIdOrName(rawIdOrName)
+    const resolved = registry.findByIdOrName(rawIdOrName) ?? registry.get(rawIdOrName)
     if (!resolved) {
       json(404, { error: "session_not_found", id: rawIdOrName })
       return true
@@ -8441,7 +8441,7 @@ code { color: #9ad; }
   const [, rawIdOrName, suffix] = idMatch
   if (!rawIdOrName) return false
   const resolvedDesc = registry.findByIdOrName(rawIdOrName)
-    ?? (req.method === "GET" || req.method === "PATCH" ? registry.get(rawIdOrName) : undefined)
+    ?? registry.get(rawIdOrName)
   const id = resolvedDesc?.id ?? rawIdOrName
 
   if (suffix === "/conversation" && req.method === "GET") {
