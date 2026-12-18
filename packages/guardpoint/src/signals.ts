@@ -129,6 +129,8 @@ export function fold(text: string): string {
     .trim()
 }
 
+const CLOSING_MARKS = "»”\"’')]"
+
 export function splitSentences(text: string): string[] {
   if (typeof text !== "string" || text.length === 0) return []
   const sentences: string[] = []
@@ -148,10 +150,29 @@ export function splitSentences(text: string): string[] {
       continue
     }
     if (ch !== "." && ch !== "!" && ch !== "?" && ch !== "…") continue
-    const next = text[i + 1]
+    let end = i + 1
+    let j = i + 1
+    while (j < text.length) {
+      const after = text[j] ?? ""
+      if (CLOSING_MARKS.includes(after)) {
+        j++
+        end = j
+        continue
+      }
+      if (after === " " || after === "\t") {
+        let k = j
+        while (k < text.length && (text[k] === " " || text[k] === "\t")) k++
+        if (k < text.length && CLOSING_MARKS.includes(text[k] ?? "")) {
+          j = k
+          continue
+        }
+      }
+      break
+    }
+    const next = text[j]
     if (next === undefined || /\s/.test(next)) {
-      push(i + 1)
-      start = i + 1
+      push(end)
+      start = end
     }
   }
 

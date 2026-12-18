@@ -59,6 +59,14 @@ describe("splitSentences", () => {
   it("returns an empty array for an empty string", () => {
     expect(splitSentences("")).toEqual([])
   })
+
+  it("keeps closing quotation marks with the sentence they end", () => {
+    expect(splitSentences("Il dit « Fin. » puis continue. OK")).toEqual([
+      "Il dit « Fin. »",
+      "puis continue.",
+      "OK",
+    ])
+  })
 })
 
 describe("computeSignals quotations", () => {
