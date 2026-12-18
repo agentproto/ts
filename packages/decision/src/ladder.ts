@@ -12,14 +12,16 @@
  *
  * Supported so far: `choice` and `ordinal` questions, rung modes `decide`
  * and `bound`, the floor (`set` / `min`), `fallback`, exposure limits,
- * calibration (`self-reported` abstains unless allowed), sampled records.
+ * calibration (`self-reported` abstains unless allowed), sampled records,
+ * circuit breakers and the latency budget.
  * Not yet: `verify` rungs (traced as skipped), the `probability` form
- * (see `pickProbability`), circuit breaker, budgets, projections, human rungs.
+ * (see `pickProbability`), cost budgets, projections, human rungs.
  *
  * Browser-safe: no `node:` import.
  */
 
 import { digestOf, fnv1aHasher, type Hasher } from "./digest.js"
+import type { CircuitBreaker } from "./health.js"
 import { optionKeys } from "./judge.js"
 import type {
   AbstainReason,
@@ -70,6 +72,8 @@ export interface DecisionSpec {
   readonly fallback?: string
   /** `sample`: rate in [0,1] of routine decisions recorded. Default 1. */
   readonly record?: { readonly sample?: number }
+  /** Optional decision budget. Only `maxLatencyMs` is enforced for now. */
+  readonly budget?: { readonly maxLatencyMs?: number }
 }
 
 export interface ChoiceResult {
@@ -121,6 +125,8 @@ export interface RunDecisionDeps {
   readonly hasher?: Hasher
   readonly random?: () => number
   readonly newId?: () => string
+  /** Optional per-judge circuit breaker; open circuits abstain without a call. */
+  readonly circuits?: CircuitBreaker
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000
@@ -144,6 +150,7 @@ function defaultId(): string {
 
 export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunDecisionDeps): Promise<Decision> {
   const now = deps.now ?? Date.now
+  const decisionStarted = now()
   const hasher = deps.hasher ?? fnv1aHasher
   const q = spec.question
   const keys = optionKeys(q)
@@ -166,7 +173,7 @@ export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunD
         id: spec.id,
         version: spec.version,
         digest: digestOf(
-          { id: spec.id, version: spec.version, question: spec.question, rungs: spec.rungs, floor: spec.floor, fallback: spec.fallback, minConfidence: spec.minConfidence, pick: spec.pick },
+          { id: spec.id, version: spec.version, question: spec.question, rungs: spec.rungs, floor: spec.floor, fallback: spec.fallback, minConfidence: spec.minConfidence, pick: spec.pick, budget: spec.budget },
           hasher,
         ),
       },
@@ -248,12 +255,14 @@ export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunD
       traces.push({ ...base, status: "abstained", reason, ...extra })
     }
 
+    const timeoutMs = rung.timeoutMs ?? DEFAULT_TIMEOUT_MS
     const judge = deps.resolveJudge(rung.judge)
     if (!judge) {
       abstain("unavailable", { detail: "judge not found" })
       continue
     }
     const meta = { kind: judge.kind, exposure: judge.exposure }
+    const judgeId = judge.id
     if (mode === "verify" || (mode === "bound" && !ordinal)) {
       traces.push({ ...base, ...meta, status: "skipped", detail: mode === "verify" ? "verify rungs are not implemented yet" : "bound is ordinal only" })
       continue
@@ -270,9 +279,21 @@ export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunD
       abstain("unavailable", { ...meta, detail: "aborted" })
       continue
     }
+    if (
+      spec.budget?.maxLatencyMs !== undefined &&
+      now() - decisionStarted + timeoutMs > spec.budget.maxLatencyMs
+    ) {
+      abstain("budget-exhausted", meta)
+      continue
+    }
+    // Gate right before the call so a granted probe is never leaked by an
+    // earlier skip/deny path.
+    if (deps.circuits?.gate(judgeId) === "open") {
+      abstain("circuit-open", meta)
+      continue
+    }
 
     // Call the judge under the rung deadline.
-    const timeoutMs = rung.timeoutMs ?? DEFAULT_TIMEOUT_MS
     const started = now()
     const ctx = (signal: AbortSignal) => ({ decisionId, rung: rung.name, deadlineAt: started + timeoutMs, signal })
     let answer: Awaited<ReturnType<Judge["answer"]>> | typeof ABORTED
@@ -292,17 +313,30 @@ export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunD
         if (answer !== ABORTED && signal.aborted) answer = ABORTED // answered after the deadline
       }
     } catch (e) {
-      abstain("unavailable", { ...meta, detail: e instanceof Error ? e.message : String(e), latencyMs: now() - started })
+      const latencyMs = now() - started
+      if (!deps.signal?.aborted) {
+        // The breaker counts `unavailable` answers only (AIP-65 section 7).
+        deps.circuits?.record(judgeId, { status: "abstained", reason: "unavailable", latencyMs })
+      }
+      abstain("unavailable", { ...meta, detail: e instanceof Error ? e.message : String(e), latencyMs })
       continue
     } finally {
       if (timer !== undefined) clearTimeout(timer)
     }
     const latencyMs = now() - started
     if (answer === ABORTED) {
+      if (!deps.signal?.aborted) {
+        // The breaker counts `unavailable` answers only (AIP-65 section 7).
+        deps.circuits?.record(judgeId, { status: "abstained", reason: "unavailable", latencyMs })
+      }
       abstain("unavailable", { ...meta, detail: deps.signal?.aborted ? "aborted" : "rung deadline exceeded", latencyMs })
       continue
     }
     if (answer.status === "abstained") {
+      if (answer.reason !== "invalid-output") {
+        // The breaker counts `unavailable` answers only (AIP-65 section 7).
+        deps.circuits?.record(judgeId, answer)
+      }
       abstain(answer.reason, { ...meta, ...(answer.detail !== undefined ? { detail: answer.detail } : {}), latencyMs, ...(answer.cost ? { cost: answer.cost } : {}) })
       continue
     }
@@ -334,6 +368,8 @@ export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunD
       traces.push({ ...answeredTrace, status: "abstained", reason: "self-reported" })
       continue
     }
+    // The breaker counts `unavailable` answers only (AIP-65 section 7).
+    deps.circuits?.record(judgeId, answer)
     if (ordinal) conservativePicks.push(value)
 
     if (mode === "bound") {
