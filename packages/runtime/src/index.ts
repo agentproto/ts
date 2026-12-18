@@ -246,7 +246,7 @@ import { createTransmitterBindingStore } from "./messaging/transmitter-bindings.
 import { createInboundEndpointStore, isUnsignedLegacyEndpoint } from "./messaging/inbound-endpoints.js"
 import { createInboundJournal } from "./messaging/inbound-journal.js"
 import { routeInboundMessage } from "./messaging/inbound-router.js"
-import { createSentinelStore, GITHUB_DEFAULT_PR_TYPES } from "@agentproto/sentinel"
+import { createSentinelStore } from "@agentproto/sentinel"
 import { createSentinelRuntime, getSharedFeedRegistry } from "@agentproto/sentinel"
 import { resolveSentinelProvider, configureSessionSentinelProvider } from "@agentproto/sentinel"
 import { makePublicUrlResolver, setSentinelIngress, setSentinelPublicUrlSource } from "@agentproto/sentinel"
@@ -262,7 +262,6 @@ import {
   cancelSentinelWatch,
 } from "@agentproto/sentinel"
 import { registerGithubDeliveryModule } from "@agentproto/delivery-github"
-import { parsePrUrl as parseGithubPrUrl } from "./review/pr.js"
 import { createSessionFollowStore } from "./orchestration/session-follow-store.js"
 import { wireSessionFollow } from "./orchestration/session-follow.js"
 import {
@@ -4735,29 +4734,8 @@ export async function createGateway(
   const sessionFollow = wireSessionFollow({
     registry: sessions,
     sessionEvents,
-    store: sessionFollowStore,
+    store: sessionFollowStore, sentinels: sentinelStore,
     restartSession: restartSentinelSession,
-    // A PR an active sentinel of the same follower already watches is
-    // reported by that sentinel; the follow's own pr-* would be a duplicate.
-    sentinelCoversPr: (followerId, prUrl, event) => {
-      const pr = parseGithubPrUrl(prUrl)
-      if (!pr) return false
-      const subject = `github:${pr.repo}#${pr.number}`
-      const eventType = event === "pr-opened" ? "github.pull_request.opened" : "github.pull_request.closed"
-      const globMatches = (pattern: string, value: string): boolean =>
-        pattern.endsWith("*") ? value.startsWith(pattern.slice(0, -1)) : pattern === value
-      return sentinelStore.list().some(
-        s =>
-          s.status === "active" &&
-          s.spec.target.kind === "session" &&
-          s.spec.target.sessionId === followerId &&
-          s.spec.match.some(
-            m =>
-              globMatches(m.subject, subject) &&
-              (m.types ?? GITHUB_DEFAULT_PR_TYPES).some(t => globMatches(t, eventType)),
-          ),
-      )
-    },
     apply: () => deliveryApply.current,
     triage: async () => {
       const cfg = await refreshDeliveryApply()

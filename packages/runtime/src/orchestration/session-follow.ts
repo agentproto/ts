@@ -53,6 +53,8 @@ import {
 } from "@agentproto/delivery"
 
 import type { ActivityRecord } from "./activity-projection.js"
+import type { Sentinel } from "@agentproto/sentinel"
+import { openPrSentJournal, prSignalOf, sentinelCoversPr } from "./follow-pr.js"
 import { readTranscriptTail } from "../sessions/index-store.js"
 import { createSessionMessage, type SessionMessage } from "../messaging/session-message.js"
 import type { SessionEvent, SessionEventBus } from "../sessions/event-bus.js"
@@ -86,8 +88,6 @@ export const FOLLOW_DIGEST_MERGE_MAX_ENTRIES = 50
  *  not delivered as new. */
 export const FOLLOW_STALE_EVENT_MS = 24 * 60 * 60_000
 const ANCESTOR_WALK_CAP = 32
-const SEEN_PR_CAP = 500
-const PR_SENT_CAP = 5000
 
 /** The slice of the sessions registry this subscriber needs (structural, like
  *  `SupervisorNotifyRegistry`). */
@@ -157,10 +157,9 @@ export interface WireSessionFollowOptions {
    *  rather than a wake. Called once per exit with the descriptor captured
    *  then, so a later delete or rename cannot change the outcome. */
   sourceUrgency?: (desc: SessionDescriptor) => "fyi" | undefined
-  /** True when an active sentinel owned by `followerId` already watches this
-   *  PR url AND subscribes to the matching event type: the follow's own pr-*
-   *  event is then redundant and skipped. */
-  sentinelCoversPr?: (followerId: string, prUrl: string, event: "pr-opened" | "pr-merged") => boolean
+  /** Sentinel store: a PR an active sentinel of the same follower already
+   *  reports is not also delivered by the follow. */
+  sentinels?: { list(): readonly Sentinel[] }
   /** Durable (follower, session, PR, type) delivery journal. Default
    *  `~/.agentproto/follows-pr-sent.jsonl`. */
   prSentPath?: string
@@ -182,7 +181,7 @@ export interface SessionFollowHandle {
 
 // ── Event → signal ───────────────────────────────────────────────────
 
-interface Signal {
+export interface Signal {
   sessionId: string
   /** Raw kind; `turn-end` may be promoted to `awaiting-input` per follow. */
   event: FollowEvent
@@ -315,36 +314,6 @@ function rawSignalOf(ev: SessionEvent, seenPrs: Set<string>): Omit<Signal, "enve
     default:
       return undefined
   }
-}
-
-function prUrlOf(activity: ActivityRecord): { prUrl?: string } {
-  return typeof activity.sourceRef === "string" && activity.sourceRef ? { prUrl: activity.sourceRef } : {}
-}
-
-/** Map a `kind:"pr"` activity to pr-opened (first sighting while open) /
- *  pr-merged (state `done`); cancelled/failed/other are ignored. Defensive
- *  about the payload shape — anything unexpected is simply not a PR signal. */
-function prSignalOf(activity: ActivityRecord | undefined, ts: string, seenPrs: Set<string>): Omit<Signal, "envelope"> | undefined {
-  if (!activity || activity.kind !== "pr" || typeof activity.id !== "string") return undefined
-  const sessionId = activity.sessionId
-  if (typeof sessionId !== "string" || !sessionId) return undefined
-  const title = typeof activity.title === "string" ? activity.title : activity.id
-  if (activity.state === "done") {
-    seenPrs.add(activity.id)
-    // The forge's real merge time when the resolver gave one; the emission
-    // time otherwise (unknown merge time, assumed fresh).
-    const mergedAt = typeof activity.endedAt === "string" && !Number.isNaN(Date.parse(activity.endedAt)) ? activity.endedAt : ts
-    return { sessionId, event: "pr-merged", awaitingInput: false, empty: false, ts: mergedAt, detail: title, key: activity.id, ...prUrlOf(activity) }
-  }
-  if (activity.state === "cancelled" || activity.state === "failed") return undefined
-  // Still open (pending/active/…): only the FIRST sighting is "opened".
-  if (seenPrs.has(activity.id)) return undefined
-  seenPrs.add(activity.id)
-  if (seenPrs.size > SEEN_PR_CAP) {
-    const oldest = seenPrs.values().next().value
-    if (oldest !== undefined) seenPrs.delete(oldest)
-  }
-  return { sessionId, event: "pr-opened", awaitingInput: false, empty: false, ts, detail: title, key: activity.id, ...prUrlOf(activity) }
 }
 
 // ── Selector matching ────────────────────────────────────────────────
@@ -683,37 +652,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
 
   const batches = new Map<string, Batch>()
   const seenPrs = new Set<string>()
-  // Durable pr-* dedup: one line per (follower, session, PR, type) ever
-  // enqueued, reloaded at start so a restart cannot replay old PR events.
-  const prSentPath = opts.prSentPath ?? resolve(agentprotoHome(), "follows-pr-sent.jsonl")
-  const prSent = new Set<string>()
-  try {
-    const lines = readFileSync(prSentPath, "utf8").split("\n").filter(l => l.trim())
-    for (const l of lines.slice(-PR_SENT_CAP)) prSent.add(l)
-    if (lines.length > PR_SENT_CAP) {
-      const tmp = `${prSentPath}.tmp`
-      writeFileSync(tmp, [...prSent].join("\n") + "\n", { mode: 0o600 })
-      renameSync(tmp, prSentPath)
-    }
-  } catch {
-    // no journal yet
-  }
-  const prSentKey = (follower: string, sessionId: string, key: string, event: string): string =>
-    JSON.stringify([follower, sessionId, key, event])
-  /** First claim wins; false = already delivered (or queued) to this follower.
-   *  Claimed at enqueue on purpose: a dropped digest is not retried from a
-   *  re-projection, which is the replay this journal exists to stop. */
-  function claimPrSent(k: string): boolean {
-    if (prSent.has(k)) return false
-    prSent.add(k)
-    try {
-      mkdirSync(dirname(prSentPath), { recursive: true })
-      appendFileSync(prSentPath, k + "\n", { mode: 0o600 })
-    } catch (err) {
-      log(`[session-follow] could not persist the pr dedup journal: ${describeError(err)}`)
-    }
-    return true
-  }
+  const prSent = openPrSentJournal(opts.prSentPath ?? resolve(agentprotoHome(), "follows-pr-sent.jsonl"), log)
   const inFlight = new Set<Promise<void>>()
   /** One in-flight `restartSession` promise per dead follower id, so two
    *  stale batches racing for the same dead id collapse into one revival. */
@@ -1533,14 +1472,11 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
         if (alreadyClaimed) continue
         if ((signal.event === "pr-opened" || signal.event === "pr-merged") && signal.key) {
           // Keyed by the PR url (activity ids carry no repo).
-          const claimed = claimPrSent(
-            prSentKey(follow.follower, signal.sessionId, signal.prUrl ?? signal.key, signal.event),
-          )
-          if (!claimed) continue
+          if (!prSent.claim(follow.follower, signal.sessionId, signal.prUrl ?? signal.key, signal.event)) continue
           // An active sentinel of this follower already reports the PR. The
           // claim above is kept so the follow stays silent after that
           // sentinel is removed (its terminal event ends it).
-          if (signal.prUrl && opts.sentinelCoversPr?.(follow.follower, signal.prUrl, signal.event)) continue
+          if (signal.prUrl && opts.sentinels && sentinelCoversPr(opts.sentinels.list(), follow.follower, signal.prUrl, signal.event)) continue
         }
         claimed.add(follow.follower)
         enqueue(follow.follower, follow, {

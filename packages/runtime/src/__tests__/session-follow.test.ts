@@ -368,40 +368,59 @@ describe("session-follow", () => {
       expect(second.sent).toHaveLength(0)
     })
 
-    it("skips the pr-* when a sentinel of the same follower already covers the PR", async () => {
-      const covered = vi.fn((follower: string, url: string) => follower === "chief" && url.endsWith("/pull/12"))
-      const { sent } = setup([running("chief"), running("a")], { selector: { all: true } }, { sentinelCoversPr: covered })
+    const sentinelFor = (types?: string[], follower = "chief") =>
+      ({
+        status: "active",
+        spec: {
+          target: { kind: "session", sessionId: follower },
+          match: [{ subject: "github:o/r#12", ...(types ? { types } : {}) }],
+        },
+      }) as never
+
+    it("skips the pr-* when an active sentinel of the same follower covers the PR", async () => {
+      const { sent } = setup(
+        [running("chief"), running("a")],
+        { selector: { all: true } },
+        { sentinels: { list: () => [sentinelFor(["github.pull_request.*"])] } },
+      )
       merged()
       await handle!.flush()
       expect(sent).toHaveLength(0)
-      expect(covered).toHaveBeenCalledWith("chief", "https://github.com/o/r/pull/12", "pr-merged")
     })
 
-    it("a type-aware coverage check lets an uncovered event through; a covered one stays silent after the sentinel is gone", async () => {
-      let sentinelActive = true
-      const covers = (_f: string, _u: string, event: string): boolean => sentinelActive && event === "pr-merged"
-      const { sent } = setup([running("chief"), running("a")], { selector: { all: true } }, { sentinelCoversPr: covers })
-      const opened = (): void =>
-        bus.emit({
-          type: "activity:changed",
-          ts: NOW,
-          activity: {
-            id: "pr:a:12",
-            kind: "pr",
-            sessionId: "a",
-            state: "pending",
-            title: "PR #12 open",
-            sourceRef: "https://github.com/o/r/pull/12",
-            source: "code-host",
-            startedAt: NOW,
-          },
-        } as never)
-      opened()
+    it("a sentinel of another follower does not suppress the follow's event", async () => {
+      const { sent } = setup(
+        [running("chief"), running("a")],
+        { selector: { all: true } },
+        { sentinels: { list: () => [sentinelFor(undefined, "someone-else")] } },
+      )
+      merged()
+      await handle!.flush()
+      expect(sent).toHaveLength(1)
+    })
+
+    it("coverage is type-aware; a covered event stays silent after the sentinel is gone", async () => {
+      let list = [sentinelFor()] // default PR types: closed yes, opened no
+      const { sent } = setup([running("chief"), running("a")], { selector: { all: true } }, { sentinels: { list: () => list } })
+      bus.emit({
+        type: "activity:changed",
+        ts: NOW,
+        activity: {
+          id: "pr:a:12",
+          kind: "pr",
+          sessionId: "a",
+          state: "pending",
+          title: "PR #12 open",
+          sourceRef: "https://github.com/o/r/pull/12",
+          source: "code-host",
+          startedAt: NOW,
+        },
+      } as never)
       merged() // covered by the sentinel
       await handle!.flush()
       expect(sent).toHaveLength(1)
       expect(sent[0]!.text).toContain("pr-opened")
-      sentinelActive = false // terminal event removed the sentinel
+      list = [] // terminal event removed the sentinel
       merged() // re-projection
       await handle!.flush()
       expect(sent).toHaveLength(1)
