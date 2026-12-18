@@ -66,8 +66,8 @@ export interface ConnectOptions extends ChannelTimeouts {
   requestWaitMs?: number
   /** Ping interval on a live channel. Default 25s; `0` disables. */
   keepAliveMs?: number
-  /** A ping unanswered this long drops the channel (and reconnects).
-   *  Default 10s. */
+  /** A ping with no frame of any kind from the daemon for this long drops the
+   *  channel (and reconnects). Default 10s. */
   pongTimeoutMs?: number
   /** Map a request URL to the daemon path (path + query, must start with `/`).
    *  Default: `url.pathname + url.search`. A service worker uses this to strip
@@ -346,6 +346,15 @@ export function connect(credential: PairCredential, opts: ConnectOptions = {}): 
 
     return new Promise(resolve => {
       ch.route(frame => {
+        // Any frame from the daemon proves the channel is alive. The pong
+        // travels the same FIFO as the response bodies, so a multi-MB page in
+        // flight on a slow link holds it back for longer than `pongTimeoutMs`:
+        // dropping the channel then kills the very transfer that delays it, and
+        // the next attempt does the same.
+        if (pongTimer) {
+          clearTimeout(pongTimer)
+          pongTimer = null
+        }
         switch (frame.t) {
           case "http_response":
           case "http_response_head":
