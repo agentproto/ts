@@ -175,8 +175,16 @@ extra: true
     expect(result.errors.some(error => error.includes("rules/missing.yaml"))).toBe(true)
   })
 
-  it("normalizes trailing slashes in pattern and case directories", async () => {
-    const dir = await writePack(
+  it("normalizes trailing slashes in loaded paths and digest input", async () => {
+    const files = {
+      "rules/one.yaml": `id: one
+version: 1.0.0
+family: structural
+`,
+      "patterns/sample.txt": "alpha\n",
+      "cases/one.yaml": "name: one\n",
+    }
+    const slashDir = await writePack(
       `id: trailing-slash
 version: 1.0.0
 rules:
@@ -184,19 +192,56 @@ rules:
 patterns: ./patterns/
 cases: ./cases/
 `,
-      {
-        "rules/one.yaml": `id: one
-version: 1.0.0
-family: structural
-`,
-        "patterns/sample.txt": "alpha\n",
-        "cases/one.yaml": "name: one\n",
-      },
+      files,
     )
+    const plainDir = await writePack(
+      `id: trailing-slash
+version: 1.0.0
+rules:
+  - ./rules/one.yaml
+patterns: ./patterns
+cases: ./cases
+`,
+      files,
+    )
+    const withSlash = await loadPack(slashDir)
+    const withoutSlash = await loadPack(plainDir)
+    if (!withSlash.ok) throw new Error(withSlash.errors.join("; "))
+    if (!withoutSlash.ok) throw new Error(withoutSlash.errors.join("; "))
+    expect(withSlash.pack.patterns[0]?.name).toBe("sample")
+    expect(withSlash.pack.cases[0]?.path).toBe("cases/one.yaml")
+    expect(withoutSlash.pack.cases[0]?.path).toBe("cases/one.yaml")
+
+    const canonicalDigest = async (dir: string): Promise<string> =>
+      rulesDigest([
+        { path: "manifest.yaml", bytes: new Uint8Array(await readFile(join(dir, "manifest.yaml"))) },
+        {
+          path: "rules/one.yaml",
+          bytes: new Uint8Array(await readFile(join(dir, "rules", "one.yaml"))),
+        },
+        {
+          path: "patterns/sample.txt",
+          bytes: new Uint8Array(await readFile(join(dir, "patterns", "sample.txt"))),
+        },
+        {
+          path: "cases/one.yaml",
+          bytes: new Uint8Array(await readFile(join(dir, "cases", "one.yaml"))),
+        },
+      ])
+    expect(withSlash.digest).toBe(await canonicalDigest(slashDir))
+    expect(withoutSlash.digest).toBe(await canonicalDigest(plainDir))
+  })
+
+  it("rejects a directory path that normalizes to the pack root", async () => {
+    const dir = await writePack(`id: dot-directory
+version: 1.0.0
+rules: []
+patterns: ./
+`)
     const result = await loadPack(dir)
-    if (!result.ok) throw new Error(result.errors.join("; "))
-    expect(result.pack.patterns[0]?.name).toBe("sample")
-    expect(result.pack.cases[0]?.path).toBe("cases/one.yaml")
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.errors.some(error => error.includes('patterns: path "./" escapes the pack directory'))).toBe(true)
   })
 
   it("deduplicates overlapping rule entries", async () => {

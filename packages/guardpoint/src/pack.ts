@@ -556,13 +556,27 @@ async function resolvePackDirectory(
   return target
 }
 
-interface LoadedFiles {
-  files: Array<{ path: string; bytes: Uint8Array }>
+async function readPackFileOnce(
+  root: string,
+  path: string,
+  label: string,
+  errors: string[],
+  loadedFiles: Map<string, Uint8Array>,
+): Promise<Uint8Array | null> {
+  const cached = loadedFiles.get(path)
+  if (cached !== undefined) return cached
+  const bytes = await readPackFile(root, path, label, errors)
+  if (bytes !== null) loadedFiles.set(path, bytes)
+  return bytes
 }
 
-async function loadRules(root: string, entries: string[], errors: string[]): Promise<LoadedFiles & { rules: LoadedRule[] }> {
+async function loadRules(
+  root: string,
+  entries: string[],
+  errors: string[],
+  loadedFiles: Map<string, Uint8Array>,
+): Promise<{ rules: LoadedRule[] }> {
   const rules: LoadedRule[] = []
-  const files: Array<{ path: string; bytes: Uint8Array }> = []
   const seenIds = new Map<string, string>()
   const seenPaths = new Set<string>()
 
@@ -599,9 +613,8 @@ async function loadRules(root: string, entries: string[], errors: string[]): Pro
     for (const path of paths) {
       if (seenPaths.has(path)) continue
       seenPaths.add(path)
-      const bytes = await readPackFile(root, path, "rules", errors)
+      const bytes = await readPackFileOnce(root, path, "rules", errors, loadedFiles)
       if (bytes === null) continue
-      files.push({ path, bytes })
       const rule = parseRule(path, bytes, errors)
       if (rule === null) continue
       const previous = seenIds.get(rule.id)
@@ -614,7 +627,7 @@ async function loadRules(root: string, entries: string[], errors: string[]): Pro
     }
   }
 
-  return { files, rules }
+  return { rules }
 }
 
 function parsePatterns(path: string, bytes: Uint8Array): LoadedPatternFile {
@@ -629,38 +642,44 @@ function parsePatterns(path: string, bytes: Uint8Array): LoadedPatternFile {
   return { name, patterns }
 }
 
-async function loadPatterns(root: string, relDir: string, errors: string[]): Promise<LoadedFiles & { patterns: LoadedPatternFile[] }> {
+async function loadPatterns(
+  root: string,
+  relDir: string,
+  errors: string[],
+  loadedFiles: Map<string, Uint8Array>,
+): Promise<{ patterns: LoadedPatternFile[] }> {
   const normalized = normalizeRelativePath(relDir, "patterns", errors)
-  if (normalized === null) return { files: [], patterns: [] }
+  if (normalized === null) return { patterns: [] }
   const target = await resolvePackDirectory(root, normalized, "patterns", errors)
-  if (target === null) return { files: [], patterns: [] }
+  if (target === null) return { patterns: [] }
   const paths = await walkFiles(target, normalized, "patterns", errors)
-  const files: Array<{ path: string; bytes: Uint8Array }> = []
   const patterns: LoadedPatternFile[] = []
   for (const path of paths) {
-    const bytes = await readPackFile(root, path, "patterns", errors)
+    const bytes = await readPackFileOnce(root, path, "patterns", errors, loadedFiles)
     if (bytes === null) continue
-    files.push({ path, bytes })
     patterns.push(parsePatterns(path, bytes))
   }
-  return { files, patterns }
+  return { patterns }
 }
 
-async function loadCases(root: string, relDir: string, errors: string[]): Promise<LoadedFiles & { cases: LoadedCaseFile[] }> {
+async function loadCases(
+  root: string,
+  relDir: string,
+  errors: string[],
+  loadedFiles: Map<string, Uint8Array>,
+): Promise<{ cases: LoadedCaseFile[] }> {
   const normalized = normalizeRelativePath(relDir, "cases", errors)
-  if (normalized === null) return { files: [], cases: [] }
+  if (normalized === null) return { cases: [] }
   const target = await resolvePackDirectory(root, normalized, "cases", errors)
-  if (target === null) return { files: [], cases: [] }
+  if (target === null) return { cases: [] }
   const paths = await walkFiles(target, normalized, "cases", errors)
-  const files: Array<{ path: string; bytes: Uint8Array }> = []
   const cases: LoadedCaseFile[] = []
   for (const path of paths) {
-    const bytes = await readPackFile(root, path, "cases", errors)
+    const bytes = await readPackFileOnce(root, path, "cases", errors, loadedFiles)
     if (bytes === null) continue
-    files.push({ path, bytes })
     cases.push({ path, bytes })
   }
-  return { files, cases }
+  return { cases }
 }
 
 export async function loadPack(dir: string): Promise<LoadResult> {
@@ -683,37 +702,30 @@ export async function loadPack(dir: string): Promise<LoadResult> {
   }
 
   const parsed = parseManifest(rawManifest, errors)
-  const files: Array<{ path: string; bytes: Uint8Array }> = [{ path: "manifest.yaml", bytes: manifestBytes }]
+  const loadedFiles = new Map<string, Uint8Array>([["manifest.yaml", manifestBytes]])
 
   let rules: LoadedRule[] = []
   if (parsed.rules !== null) {
-    const loaded = await loadRules(root, parsed.rules, errors)
+    const loaded = await loadRules(root, parsed.rules, errors, loadedFiles)
     rules = loaded.rules
-    files.push(...loaded.files)
   }
 
   let patterns: LoadedPatternFile[] = []
   if (parsed.patterns !== null) {
-    const loaded = await loadPatterns(root, parsed.patterns, errors)
+    const loaded = await loadPatterns(root, parsed.patterns, errors, loadedFiles)
     patterns = loaded.patterns
-    files.push(...loaded.files)
   }
 
   let cases: LoadedCaseFile[] = []
   if (parsed.cases !== null) {
-    const loaded = await loadCases(root, parsed.cases, errors)
+    const loaded = await loadCases(root, parsed.cases, errors, loadedFiles)
     cases = loaded.cases
-    files.push(...loaded.files)
   }
 
   if (errors.length > 0) return { ok: false, errors }
   if (parsed.manifest === null) return { ok: false, errors: ["manifest.yaml: invalid manifest"] }
 
-  const uniqueFiles = new Map<string, Uint8Array>()
-  for (const file of files) {
-    if (!uniqueFiles.has(file.path)) uniqueFiles.set(file.path, file.bytes)
-  }
-  const digest = rulesDigest(Array.from(uniqueFiles, ([path, bytes]) => ({ path, bytes })))
+  const digest = rulesDigest(Array.from(loadedFiles, ([path, bytes]) => ({ path, bytes })))
   if (parsed.digest !== null && parsed.digest !== digest) {
     return {
       ok: false,
