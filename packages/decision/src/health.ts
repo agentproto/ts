@@ -1,7 +1,12 @@
 /**
- * Per-judge circuit breaker (AIP-65 section 7): after `n` consecutive
- * `unavailable` answers the circuit opens for a cool-down, then lets one probe
- * through. A `configuration-error` opens it until the host calls `reset()`.
+ * Per-judge circuit breaker (AIP-65 section 7): after `n` consecutive failed
+ * answers (`unavailable` or `invalid-output`) the circuit opens for a
+ * cool-down, then lets one probe through. A `configuration-error` opens it
+ * until the host calls `reset()`.
+ *
+ * The streak is consecutive, without an elapsed-time window: `n` failures
+ * spread over time still open the circuit (AIP-65 mentions a window; this
+ * breaker does not implement one yet).
  *
  * Browser-safe: no I/O, injectable clock.
  */
@@ -27,8 +32,6 @@ interface Entry {
   consecutiveUnavailable: number
   /** Opened by `configuration-error`: only `reset()` closes it. */
   permanent: boolean
-  /** One probe was let through after the cool-down. */
-  probeInFlight: boolean
 }
 
 const DEFAULT_N = 3
@@ -43,7 +46,7 @@ export function createCircuitBreaker(opts?: { n?: number; cooldownMs?: number; n
   const entryFor = (judgeId: string): Entry => {
     let entry = entries.get(judgeId)
     if (!entry) {
-      entry = { open: false, consecutiveUnavailable: 0, permanent: false, probeInFlight: false }
+      entry = { open: false, consecutiveUnavailable: 0, permanent: false }
       entries.set(judgeId, entry)
     }
     return entry
@@ -54,10 +57,7 @@ export function createCircuitBreaker(opts?: { n?: number; cooldownMs?: number; n
       const entry = entries.get(judgeId)
       if (!entry || !entry.open) return "closed"
       if (entry.permanent) return "open"
-      if (entry.openedAt !== undefined && now() - entry.openedAt >= cooldownMs && !entry.probeInFlight) {
-        entry.probeInFlight = true
-        return "closed"
-      }
+      if (entry.openedAt !== undefined && now() - entry.openedAt >= cooldownMs) return "closed"
       return "open"
     },
 
@@ -67,15 +67,17 @@ export function createCircuitBreaker(opts?: { n?: number; cooldownMs?: number; n
         entry.open = true
         entry.openedAt = now()
         entry.permanent = true
-        entry.probeInFlight = false
         return
       }
       if (entry.permanent) return
-      if (answer.status === "abstained" && answer.reason === "unavailable") {
+      if (
+        answer.status === "abstained" &&
+        (answer.reason === "unavailable" || answer.reason === "invalid-output")
+      ) {
+        const wasOpen = entry.open
+        const cooled = entry.openedAt !== undefined && now() - entry.openedAt >= cooldownMs
         entry.consecutiveUnavailable += 1
-        const failedProbe = entry.probeInFlight
-        entry.probeInFlight = false
-        if (failedProbe || entry.consecutiveUnavailable >= n) {
+        if ((wasOpen && cooled) || entry.consecutiveUnavailable >= n) {
           entry.open = true
           entry.openedAt = now()
         }
@@ -86,7 +88,6 @@ export function createCircuitBreaker(opts?: { n?: number; cooldownMs?: number; n
       delete entry.openedAt
       entry.consecutiveUnavailable = 0
       entry.permanent = false
-      entry.probeInFlight = false
     },
 
     state(judgeId) {

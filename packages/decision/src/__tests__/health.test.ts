@@ -22,14 +22,31 @@ describe("createCircuitBreaker", () => {
     expect(breaker.gate("j")).toBe("open")
   })
 
-  it("after the cooldown one probe closes the circuit and resets the counter", () => {
+  it("after the cooldown gate stays closed until a real answer resets the counter", () => {
     let t = 1000
     const breaker = createCircuitBreaker({ now: () => t })
     for (let i = 0; i < 3; i++) breaker.record("j", unavailable())
     expect(breaker.gate("j")).toBe("open")
     t += 60_000
     expect(breaker.gate("j")).toBe("closed")
+    breaker.record("j", answered())
+    expect(breaker.state("j")).toEqual({ open: false, consecutiveUnavailable: 0 })
+    expect(breaker.gate("j")).toBe("closed")
+  })
+
+  it("gate stays closed after the cooldown without latching a probe, and a failed probe reopens at the new time", () => {
+    let t = 1000
+    const breaker = createCircuitBreaker({ now: () => t })
+    for (let i = 0; i < 3; i++) breaker.record("j", unavailable())
+    t += 60_000
+    expect(breaker.gate("j")).toBe("closed")
+    expect(breaker.gate("j")).toBe("closed")
+    expect(breaker.gate("j")).toBe("closed")
+    breaker.record("j", unavailable())
     expect(breaker.gate("j")).toBe("open")
+    expect(breaker.state("j")).toMatchObject({ open: true, openedAt: t })
+    t += 60_000
+    expect(breaker.gate("j")).toBe("closed")
     breaker.record("j", answered())
     expect(breaker.state("j")).toEqual({ open: false, consecutiveUnavailable: 0 })
     expect(breaker.gate("j")).toBe("closed")

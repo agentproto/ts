@@ -96,4 +96,63 @@ describe("runDecision health and budget", () => {
     expect(d.rungs[0]).toMatchObject({ status: "abstained", reason: "unavailable" })
     expect(breaker.state("j")).toEqual({ open: false, consecutiveUnavailable: 1 })
   })
+
+  it("a skipped rung does not consume the probe after the cooldown", async () => {
+    let t = 1000
+    const breaker = createCircuitBreaker({ now: () => t })
+    for (let i = 0; i < 3; i++) breaker.record("j", unavailable())
+    t += 60_000
+    let calls = 0
+    const j = judge("j", () => {
+      calls++
+      return answered()
+    })
+    const skipped = await runDecision(
+      choiceSpec([{ name: "verify", judge: "j", mode: "verify" }]),
+      {},
+      { resolveJudge: () => j, circuits: breaker, now: () => t },
+    )
+    expect(skipped.rungs[0]).toMatchObject({ status: "skipped" })
+    expect(calls).toBe(0)
+    const d = await runDecision(choiceSpec([{ name: "r1", judge: "j" }]), {}, { resolveJudge: () => j, circuits: breaker, now: () => t })
+    expect(d.rungs[0]).toMatchObject({ status: "answered" })
+    expect(calls).toBe(1)
+    expect(breaker.state("j")).toEqual({ open: false, consecutiveUnavailable: 0 })
+  })
+
+  it("an outer abort does not count as judge unavailability", async () => {
+    const breaker = createCircuitBreaker()
+    breaker.record("j", unavailable())
+    breaker.record("j", unavailable())
+    const j: Judge = {
+      id: "j",
+      kind: "typed",
+      forms: ["choice"],
+      exposure: "local",
+      answer: () => new Promise(() => {}),
+    }
+    const ctl = new AbortController()
+    const p = runDecision(choiceSpec([{ name: "r1", judge: "j" }]), {}, { resolveJudge: () => j, circuits: breaker, signal: ctl.signal })
+    ctl.abort()
+    const d = await p
+    expect(d.rungs[0]).toMatchObject({ status: "abstained", reason: "unavailable" })
+    expect(breaker.state("j")).toEqual({ open: false, consecutiveUnavailable: 2 })
+  })
+
+  it("invalid output does not reset a circuit failure streak", async () => {
+    const breaker = createCircuitBreaker()
+    breaker.record("j", unavailable())
+    const j = judge("j", () => answered({ a: 0.5, zzz: 0.5 }))
+    const d = await runDecision(choiceSpec([{ name: "r1", judge: "j" }]), {}, { resolveJudge: () => j, circuits: breaker })
+    expect(d.rungs[0]).toMatchObject({ status: "abstained", reason: "invalid-output" })
+    expect(breaker.state("j")).toEqual({ open: false, consecutiveUnavailable: 2 })
+  })
+
+  it("includes budget in the spec digest", async () => {
+    const j = judge("j", () => answered())
+    const base = choiceSpec([{ name: "r1", judge: "j", timeoutMs: 100 }])
+    const a = await runDecision({ ...base, budget: { maxLatencyMs: 1000 } }, {}, { resolveJudge: () => j })
+    const b = await runDecision({ ...base, budget: { maxLatencyMs: 2000 } }, {}, { resolveJudge: () => j })
+    expect(a.spec.digest).not.toBe(b.spec.digest)
+  })
 })
