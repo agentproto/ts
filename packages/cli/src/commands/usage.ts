@@ -185,6 +185,7 @@ function printHuman(rollup: UsageRollup): void {
   )
   section("by model", rollup.byModel, r => r.model)
   section("by harness", rollup.byHarness, r => r.harness)
+  section("by type", rollup.byType, r => r.type)
 
   process.stdout.write(lines.join("\n") + "\n")
 }

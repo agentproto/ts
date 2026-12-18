@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  deriveSessionType,
   parseWindow,
   rollupUsage,
   type SessionSnapshots,
@@ -162,6 +163,29 @@ describe("rollupUsage", () => {
     expect(() => rollupUsage([], { window: "0h", nowMs: NOW })).toThrow(/invalid window/)
   })
 
+  it("(e2) groups by derived session type (byType partitions total like byHarness)", () => {
+    const sessions: SessionSnapshots[] = [
+      { sessionId: "l", type: "local", snapshots: [snap(ago(1), { costUsd: 0.02 })] },
+      { sessionId: "s", type: "sandbox", snapshots: [snap(ago(1), { costUsd: 0.05 })] },
+      { sessionId: "c1", type: "ci", snapshots: [snap(ago(1), { costUsd: 0.03 })] },
+      { sessionId: "c2", type: "ci", snapshots: [snap(ago(1), { costUsd: 0.01 })] },
+    ]
+    const r = rollupUsage(sessions, { window: "5h", nowMs: NOW })
+    expect(r.byType.map(b => b.type)).toEqual(["sandbox", "ci", "local"])
+    expect(r.byType.find(b => b.type === "ci")?.spentUsd).toBeCloseTo(0.04, 10)
+    expect(r.byType.reduce((a, b) => a + b.spentUsd, 0)).toBeCloseTo(r.total.spentUsd, 10)
+  })
+
+  it("(e3) a session without a type defaults to local", () => {
+    const r = rollupUsage(
+      [{ sessionId: "s", snapshots: [snap(ago(1), { costUsd: 0.01 })] }],
+      { window: "5h", nowMs: NOW },
+    )
+    expect(r.byType).toEqual([
+      { type: "local", spentUsd: 0.01, tokensIn: 10, tokensOut: 5, unpricedTokens: 0 },
+    ])
+  })
+
   it("(f) grouping — 2 profiles × 2 models sum correctly; total = Σ of each by* array", () => {
     const sessions: SessionSnapshots[] = [
       {
@@ -216,7 +240,7 @@ describe("rollupUsage", () => {
       tokensOut: arr.reduce((a, b) => a + b.tokensOut, 0),
       unpricedTokens: arr.reduce((a, b) => a + b.unpricedTokens, 0),
     })
-    for (const axis of [r.byProfile, r.byModel, r.byHarness]) {
+    for (const axis of [r.byProfile, r.byModel, r.byHarness, r.byType]) {
       const s = sum(axis)
       expect(s.spentUsd).toBeCloseTo(r.total.spentUsd, 10)
       expect(s.tokensIn).toBe(r.total.tokensIn)
@@ -377,5 +401,37 @@ describe("rollupUsage", () => {
     ]
     const r = rollupUsage(sessions, { window: "5h", nowMs: NOW })
     expect(r.total.cacheReadTokens).toBe(0)
+  })
+})
+
+describe("deriveSessionType", () => {
+  it("classifies a ci: origin as ci", () => {
+    expect(deriveSessionType({ origin: "ci:github" })).toBe("ci")
+    expect(deriveSessionType({ origin: "CI:gitlab" })).toBe("ci")
+  })
+
+  it("classifies a sandbox: origin as sandbox", () => {
+    expect(deriveSessionType({ origin: "sandbox:ovh" })).toBe("sandbox")
+  })
+
+  it("classifies a descriptor with only sandboxId as sandbox", () => {
+    expect(deriveSessionType({ sandboxId: "sbx_123" })).toBe("sandbox")
+  })
+
+  it("classifies a descriptor with only sandboxDeliveryTarget as sandbox", () => {
+    expect(deriveSessionType({ sandboxDeliveryTarget: { branch: "work" } })).toBe("sandbox")
+  })
+
+  it("classifies an unknown origin as local", () => {
+    expect(deriveSessionType({ origin: "whatsapp:thread" })).toBe("local")
+  })
+
+  it("classifies absent fields as local", () => {
+    expect(deriveSessionType({})).toBe("local")
+    expect(deriveSessionType({ origin: undefined, sandboxId: "" })).toBe("local")
+  })
+
+  it("ci: wins over a sandboxId when both are present", () => {
+    expect(deriveSessionType({ origin: "ci:github", sandboxId: "sbx_1" })).toBe("ci")
   })
 })
