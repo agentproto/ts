@@ -709,7 +709,11 @@ export async function loadPack(dir: string): Promise<LoadResult> {
   if (errors.length > 0) return { ok: false, errors }
   if (parsed.manifest === null) return { ok: false, errors: ["manifest.yaml: invalid manifest"] }
 
-  const digest = rulesDigest(files)
+  const uniqueFiles = new Map<string, Uint8Array>()
+  for (const file of files) {
+    if (!uniqueFiles.has(file.path)) uniqueFiles.set(file.path, file.bytes)
+  }
+  const digest = rulesDigest(Array.from(uniqueFiles, ([path, bytes]) => ({ path, bytes })))
   if (parsed.digest !== null && parsed.digest !== digest) {
     return {
       ok: false,

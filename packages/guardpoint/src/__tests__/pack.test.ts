@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest"
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { loadPack } from "../pack.js"
+import { rulesDigest } from "../digest.js"
 
 const tempDirs: string[] = []
 
@@ -217,6 +218,28 @@ family: structural
     if (!result.ok) throw new Error(result.errors.join("; "))
     expect(result.pack.rules).toHaveLength(1)
     expect(result.pack.rules[0]?.path).toBe("rules/a.yaml")
+  })
+
+  it("hashes a file shared by patterns and cases once", async () => {
+    const dir = await writePack(
+      `id: shared-directory
+version: 1.0.0
+rules: []
+patterns: ./shared
+cases: ./shared
+`,
+      { "shared/a.txt": "alpha\n" },
+    )
+    const result = await loadPack(dir)
+    if (!result.ok) throw new Error(result.errors.join("; "))
+    const manifestBytes = new Uint8Array(await readFile(join(dir, "manifest.yaml")))
+    const sharedBytes = new Uint8Array(await readFile(join(dir, "shared", "a.txt")))
+    expect(result.digest).toBe(
+      rulesDigest([
+        { path: "manifest.yaml", bytes: manifestBytes },
+        { path: "shared/a.txt", bytes: sharedBytes },
+      ]),
+    )
   })
 
   it("reports a glob that matches no files", async () => {
