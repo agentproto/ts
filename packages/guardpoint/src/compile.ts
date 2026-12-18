@@ -84,6 +84,7 @@ export function semanticSignalKey(id: string): string {
 export function compilePack(pack: RulesPack, digest: string): CompiledPack {
   const manifest = pack.manifest
   const active = activeRules(pack)
+  const identity = { id: manifest.id, version: manifest.version, digest }
 
   const structuralRules: JudgeRule[] = []
   const semanticRules: JudgeRule[] = []
@@ -93,6 +94,8 @@ export function compilePack(pack: RulesPack, digest: string): CompiledPack {
     if (mode === "enforce" && rule.family === "structural" && rule.when !== undefined) {
       structuralRules.push({
         id: rule.id,
+        version: rule.version,
+        family: rule.family,
         when: rule.when,
         choose: rule.outcome ?? "fault",
       })
@@ -100,6 +103,8 @@ export function compilePack(pack: RulesPack, digest: string): CompiledPack {
     if (mode === "enforce" && rule.family === "semantic" && rule.fires !== undefined) {
       semanticRules.push({
         id: rule.id,
+        version: rule.version,
+        family: rule.family,
         when: { field: `signals.${semanticSignalKey(rule.id)}`, gte: rule.fires.min },
         choose: "fault",
       })
@@ -130,8 +135,8 @@ export function compilePack(pack: RulesPack, digest: string): CompiledPack {
 
   return {
     spec,
-    structural: createRulesJudge({ id: `${manifest.id}:structural`, rules: structuralRules }),
-    semantic: createRulesJudge({ id: `${manifest.id}:semantic`, rules: semanticRules }),
+    structural: createRulesJudge({ id: `${manifest.id}:structural`, rules: structuralRules, ...(digest ? { pack: identity } : {}) }),
+    semantic: createRulesJudge({ id: `${manifest.id}:semantic`, rules: semanticRules, ...(digest ? { pack: identity } : {}) }),
     rules,
     digest,
   }

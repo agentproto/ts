@@ -29,7 +29,7 @@ export function optionKeys(q: Question): string[] {
 
 export type JudgeKind = "rules" | "typed" | "llm" | "human"
 export type Exposure = "local" | "first-party" | "third-party"
-export type Calibration = "exact" | "native" | "sampled" | "self-reported"
+export type Calibration = "heuristic" | "exact" | "native" | "sampled" | "self-reported"
 export type Probabilities = Readonly<Record<string, number>>
 
 export interface JudgeContext {
@@ -65,11 +65,25 @@ export type AbstainReason =
   | "declined"
   | "expired"
 
+export interface RuleMatch {
+  readonly id: string
+  readonly version: string
+  readonly family: "structural" | "semantic"
+}
+
+export interface RulesPackIdentity {
+  readonly id: string
+  readonly version: string
+  readonly digest: string
+}
+
 export type JudgeAnswer =
   | {
       readonly status: "answered"
       readonly probabilities: Probabilities
       readonly calibration: Calibration
+      readonly rule?: RuleMatch
+      readonly rulesPack?: RulesPackIdentity
       readonly judgeConfidence?: number
       readonly cost?: Cost
       readonly latencyMs: number

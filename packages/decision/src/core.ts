@@ -17,6 +17,8 @@ export type {
   Exposure,
   Judge,
   JudgeAnswer,
+  RuleMatch,
+  RulesPackIdentity,
   JudgeContext,
   JudgeKind,
   OrdinalQuestion,

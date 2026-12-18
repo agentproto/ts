@@ -53,6 +53,8 @@ interface RulesManifest {
 }
 
 export interface RulesPack {
+  /** Digest computed from loaded pack files. */
+  digest?: string
   manifest: RulesManifest
   rules: LoadedRule[]
   patterns: LoadedPatternFile[]
@@ -787,7 +789,7 @@ export async function loadPack(dir: string): Promise<LoadResult> {
 
   return {
     ok: true,
-    pack: { manifest: parsed.manifest, rules, patterns, cases },
+    pack: { manifest: parsed.manifest, rules, patterns, cases, digest },
     digest,
   }
 }

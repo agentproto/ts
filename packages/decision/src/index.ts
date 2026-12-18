@@ -102,6 +102,8 @@ export type {
   Hasher,
   Judge,
   JudgeAnswer,
+  RuleMatch,
+  RulesPackIdentity,
   JudgeContext,
   JudgeKind,
   JudgeRule,

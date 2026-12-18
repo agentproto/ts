@@ -142,7 +142,7 @@ describe("evaluate semantic rules", () => {
   })
 
   it("uses the configured disposition for a matching dotted rule id", async () => {
-    const pack = makePack([rule], { patterns })
+    const pack = { ...makePack([rule], { patterns }), digest: "pack-digest" }
     const verdict = await evaluate({
       seam: SEAM,
       pack,
@@ -152,6 +152,13 @@ describe("evaluate semantic rules", () => {
     expect(verdict.ruleId).toBe("alpha.beta")
     expect(verdict.decision.decidedBy).toBe("semantic")
     expect(verdict.correction).toBe("Narrow the change.")
+    expect(verdict.decision.rungs.find(rung => rung.rung === "semantic")).toMatchObject({
+      calibration: "heuristic",
+      rule: { id: "alpha.beta", version: "1.0.0", family: "semantic" },
+    })
+    expect(verdict.decision.rulesPacks).toEqual([
+      { id: "test-pack", version: "1.0.0", digest: "pack-digest" },
+    ])
     expect(verdict.excerpt).toBe("We need alpha and beta here.")
   })
 

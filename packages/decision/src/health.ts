@@ -20,7 +20,10 @@ export interface CircuitState {
   consecutiveUnavailable: number
 }
 
+export type CircuitCause = "configuration-error" | "unavailable"
+
 export interface CircuitBreaker {
+  cause?(judgeId: string): CircuitCause | undefined
   gate(judgeId: string): "open" | "closed"
   record(judgeId: string, answer: JudgeAnswer): void
   state(judgeId: string): Readonly<CircuitState>
@@ -54,6 +57,12 @@ export function createCircuitBreaker(opts?: { n?: number; cooldownMs?: number; n
   }
 
   return {
+    cause(judgeId) {
+      const entry = entries.get(judgeId)
+      if (!entry?.open) return undefined
+      return entry.permanent ? "configuration-error" : "unavailable"
+    },
+
     gate(judgeId) {
       const entry = entries.get(judgeId)
       if (!entry || !entry.open) return "closed"

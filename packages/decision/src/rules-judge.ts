@@ -7,11 +7,13 @@
 import { evaluateWhen, type DecisionWhen } from "./when.js"
 import { optionKeys } from "./judge.js"
 import { validateDistribution } from "./pick.js"
-import type { Judge, JudgeAnswer, JudgeContext, Probabilities, Question } from "./judge.js"
+import type { Judge, JudgeAnswer, JudgeContext, Probabilities, Question, RuleMatch, RulesPackIdentity } from "./judge.js"
 
 export interface JudgeRule {
   readonly id: string
   readonly when: DecisionWhen
+  readonly version?: string
+  readonly family?: RuleMatch["family"]
   /** Probability 1 for this option. */
   readonly choose?: string
   /** Or a declared distribution (a signal score: not certainty). Missing options count as 0. */
@@ -23,7 +25,7 @@ export interface RulesJudge extends Judge {
   answerSync(q: Question, input: unknown, ctx?: JudgeContext): JudgeAnswer
 }
 
-export function createRulesJudge(opts: { readonly id: string; readonly rules: readonly JudgeRule[] }): RulesJudge {
+export function createRulesJudge(opts: { readonly id: string; readonly rules: readonly JudgeRule[]; readonly pack?: RulesPackIdentity }): RulesJudge {
   const answerSync = (q: Question, input: unknown): JudgeAnswer => {
     if (input === null || typeof input !== "object" || Array.isArray(input)) {
       return { status: "abstained", reason: "no-match", detail: "input is not an object", latencyMs: 0 }
@@ -48,7 +50,18 @@ export function createRulesJudge(opts: { readonly id: string; readonly rules: re
       if (invalid) {
         return { status: "abstained", reason: "invalid-output", detail: `rule "${rule.id}": ${invalid}`, latencyMs: 0 }
       }
-      return { status: "answered", probabilities: dist, calibration: "exact", latencyMs: 0, detail: rule.id }
+      const match = rule.version !== undefined && rule.family !== undefined
+        ? { id: rule.id, version: rule.version, family: rule.family }
+        : undefined
+      return {
+        status: "answered",
+        probabilities: dist,
+        calibration: rule.family === "semantic" ? "heuristic" : "exact",
+        latencyMs: 0,
+        detail: rule.id,
+        ...(match !== undefined ? { rule: match } : {}),
+        ...(opts.pack !== undefined && match !== undefined ? { rulesPack: opts.pack } : {}),
+      }
     }
     return { status: "abstained", reason: "no-match", latencyMs: 0 }
   }

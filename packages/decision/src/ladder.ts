@@ -21,7 +21,7 @@
  */
 
 import { digestOf, fnv1aHasher, type Hasher } from "./digest.js"
-import type { CircuitBreaker } from "./health.js"
+import type { CircuitBreaker, CircuitCause } from "./health.js"
 import { optionKeys } from "./judge.js"
 import type {
   AbstainReason,
@@ -32,6 +32,8 @@ import type {
   JudgeKind,
   Probabilities,
   Question,
+  RuleMatch,
+  RulesPackIdentity,
 } from "./judge.js"
 import { pickChoice, pickOrdinal, validateDistribution } from "./pick.js"
 import { recordDecision, type DecisionSink } from "./record.js"
@@ -91,6 +93,8 @@ export interface RungTrace {
   readonly projection: "full"
   readonly status: "answered" | "abstained" | "skipped"
   readonly reason?: AbstainReason
+  readonly circuitCause?: CircuitCause
+  readonly rule?: RuleMatch
   readonly detail?: string
   /** The rung's own pick, also kept when below threshold. */
   readonly result?: ChoiceResult
@@ -105,6 +109,7 @@ export interface Decision {
   readonly decisionId: string
   readonly spec: { readonly id: string; readonly version: string; readonly digest: string }
   readonly inputDigest: string
+  readonly rulesPacks?: readonly RulesPackIdentity[]
   readonly status: "decided" | "undecided"
   readonly result?: ChoiceResult
   readonly confidence?: number
@@ -160,6 +165,7 @@ export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunD
     input !== null && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : {}
   const idx = (k: string): number => keys.indexOf(k)
   const traces: RungTrace[] = []
+  const rulesPacks = new Map<string, RulesPackIdentity>()
   let floorApplied = false
   let lowerBound: string | undefined
 
@@ -183,6 +189,7 @@ export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunD
       ...(lowerBound !== undefined ? { lowerBound } : {}),
       floorApplied,
       rungs: traces,
+      ...(rulesPacks.size > 0 ? { rulesPacks: [...rulesPacks.values()] } : {}),
       createdAt: new Date(now()).toISOString(),
     }
     if (deps.sink) {
@@ -255,18 +262,24 @@ export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunD
       traces.push({ ...base, status: "abstained", reason, ...extra })
     }
 
+    if (mode === "verify" || (mode === "bound" && !ordinal)) {
+      traces.push({ ...base, status: "skipped", detail: mode === "verify" ? "verify rungs are not implemented yet" : "bound is ordinal only" })
+      continue
+    }
     const timeoutMs = rung.timeoutMs ?? DEFAULT_TIMEOUT_MS
     const judge = deps.resolveJudge(rung.judge)
     if (!judge) {
-      abstain("unavailable", { detail: "judge not found" })
+      const reason = "configuration-error"
+      if (deps.circuits?.cause?.(rung.judge) === reason) {
+        abstain("circuit-open", { circuitCause: reason })
+      } else {
+        deps.circuits?.record(rung.judge, { status: "abstained", reason, latencyMs: 0 })
+        abstain(reason, { detail: "judge could not be resolved" })
+      }
       continue
     }
-    const meta = { kind: judge.kind, exposure: judge.exposure }
+    const meta = { judge: judge.id, kind: judge.kind, exposure: judge.exposure }
     const judgeId = judge.id
-    if (mode === "verify" || (mode === "bound" && !ordinal)) {
-      traces.push({ ...base, ...meta, status: "skipped", detail: mode === "verify" ? "verify rungs are not implemented yet" : "bound is ordinal only" })
-      continue
-    }
     if (!judge.forms.includes(q.form)) {
       abstain("unsupported-form", meta)
       continue
@@ -289,7 +302,8 @@ export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunD
     // Gate right before the call so a granted probe is never leaked by an
     // earlier skip/deny path.
     if (deps.circuits?.gate(judgeId) === "open") {
-      abstain("circuit-open", meta)
+      const circuitCause = deps.circuits.cause?.(judgeId)
+      abstain("circuit-open", { ...meta, ...(circuitCause !== undefined ? { circuitCause } : {}) })
       continue
     }
 
@@ -353,12 +367,17 @@ export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunD
     const value = ordinal ? raise(picked.value) : picked.value
     const confidence = ordinal && value !== picked.value ? cumulativeTo(answer.probabilities, value) : picked.confidence
     const result: ChoiceResult = { form: q.form, value, probabilities: answer.probabilities }
+    if (answer.rulesPack !== undefined && answer.rule !== undefined) {
+      const pack = answer.rulesPack
+      rulesPacks.set(JSON.stringify([pack.id, pack.version, pack.digest]), pack)
+    }
     const answeredTrace = {
       ...base,
       ...meta,
       result,
       confidence,
       calibration: answer.calibration,
+      ...(answer.rule !== undefined ? { rule: answer.rule } : {}),
       latencyMs,
       ...(answer.judgeConfidence !== undefined ? { judgeConfidence: answer.judgeConfidence } : {}),
       ...(answer.cost ? { cost: answer.cost } : {}),

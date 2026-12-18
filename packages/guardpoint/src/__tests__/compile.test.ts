@@ -122,6 +122,23 @@ describe("compilePack", () => {
     })
   })
 
+  it("attaches pack and rule metadata to an enforced semantic answer", () => {
+    const pack = makePack([makeRule({
+      id: "scope.v1",
+      family: "semantic",
+      fires: { min: 2, signals: ["x", "y"] },
+    })])
+    const compiled = compilePack(pack, "pack-digest")
+    expect(compiled.semantic.answerSync(compiled.spec.question, {
+      signals: { "scope%2Ev1": 2 },
+    })).toMatchObject({
+      status: "answered",
+      calibration: "heuristic",
+      rule: { id: "scope.v1", version: "1.0.0", family: "semantic" },
+      rulesPack: { id: "test-pack", version: "1.0.0", digest: "pack-digest" },
+    })
+  })
+
   it("keeps a manifest choice question with exactly ok and fault", () => {
     const question = {
       form: "choice",

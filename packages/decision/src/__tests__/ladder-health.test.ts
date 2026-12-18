@@ -43,6 +43,16 @@ describe("runDecision health and budget", () => {
     expect(d.decidedBy).toBe("fallback")
   })
 
+  it("keeps the cause of an unresolved judge's open circuit in later traces", async () => {
+    const circuits = createCircuitBreaker()
+    const spec = choiceSpec([{ name: "r1", judge: "missing" }])
+    const deps = { resolveJudge: () => undefined, circuits }
+    const first = await runDecision(spec, {}, deps)
+    const second = await runDecision(spec, {}, deps)
+    expect(first.rungs[0]).toMatchObject({ reason: "configuration-error" })
+    expect(second.rungs[0]).toMatchObject({ reason: "circuit-open", circuitCause: "configuration-error" })
+  })
+
   it("a rung whose timeout would exceed maxLatencyMs is not called, nor are later rungs that exceed it", async () => {
     let calls = 0
     const j = judge("j", () => {

@@ -45,7 +45,7 @@ export function forcedRecordReason(decision: Decision): Exclude<RecordReason, "s
   if (picks.size > 1) return "disagreement"
   if (decision.decidedBy === "floor") return "rule-fired"
   const decider = decision.rungs.find(t => t.rung === decision.decidedBy)
-  if (decider?.kind === "rules") return "rule-fired"
+  if (decider?.kind === "rules" || decision.rungs.some(rung => rung.rule !== undefined)) return "rule-fired"
   return null
 }
 

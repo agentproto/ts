@@ -44,7 +44,8 @@ if (result.ok) {
 - `allowedDisposition(wanted, seam)` degrades a disposition the seam cannot
   carry out (`rewrite`/`hold` → `annotate` → `pass`).
 - `createRewriteLedger()` tracks per-turn rewrites and caps repeats (2 by
-  default).
+  default). Set `createRewriteLedger({ max })` to change the ceiling. A
+  negative ceiling disables the cap.
 
 ## Pack format (v1)
 

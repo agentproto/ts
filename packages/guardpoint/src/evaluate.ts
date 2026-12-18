@@ -206,7 +206,7 @@ function withTraceDetail(decision: Decision, detail: string): Decision {
 export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
   const { seam, pack, projection } = input
   const deps = input.deps
-  const compiled = input.compiled ?? compilePack(pack, pack.manifest.digest ?? "")
+  const compiled = input.compiled ?? compilePack(pack, pack.digest ?? pack.manifest.digest ?? "")
   const packRuleById = new Map(pack.rules.map(rule => [rule.id, rule]))
   const projected = project(projection)
 
@@ -240,8 +240,13 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
   })
   const structuralJudge = createRulesJudge({
     id: compiled.structural.id,
+    ...(compiled.digest ? {
+      pack: { id: pack.manifest.id, version: pack.manifest.version, digest: compiled.digest },
+    } : {}),
     rules: structuralMatchers.filter(({ rule }) => rule.mode === "enforce").map(({ rule, when }) => ({
       id: rule.id,
+      version: rule.version,
+      family: rule.family,
       when,
       choose: packRuleById.get(rule.id)?.outcome ?? "fault",
     })),

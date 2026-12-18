@@ -21,7 +21,7 @@ export interface JevJudgeOptions {
   readonly id?: string
 }
 
-const abstain = (reason: "unavailable" | "invalid-output", detail: string, started: number): JudgeAnswer => ({
+const abstain = (reason: "unavailable" | "invalid-output" | "configuration-error", detail: string, started: number): JudgeAnswer => ({
   status: "abstained",
   reason,
   detail,
@@ -36,7 +36,7 @@ export function createJevJudge(opts: JevJudgeOptions): Judge {
     exposure: "third-party",
     async answer(q: Question, input: unknown, ctx: JudgeContext): Promise<JudgeAnswer> {
       const started = Date.now()
-      if (!opts.apiKey.trim()) return abstain("unavailable", "no Jev API key", started)
+      if (!opts.apiKey.trim()) return abstain("configuration-error", "judge credentials are missing", started)
       const criteria =
         q.form === "choice" ? q.options : Object.fromEntries(q.levels.map(l => [l.key, l.criteria]))
       const keys = optionKeys(q)
