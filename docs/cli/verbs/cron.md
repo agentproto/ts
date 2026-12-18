@@ -88,7 +88,9 @@ next run.
 ### `list`
 
 Lists every job via `GET /cron` — label, schedule, recurring/one-shot,
-active/inactive, notify mode, next run, last run, and last result.
+active/inactive, notify mode, next run, last run, and last result. One job's
+full record and its live run state (`running`, `runningSessionId`) are
+available from `GET /cron/:id`.
 
 | Flag | Default | Description |
 |------|---------|-------------|
