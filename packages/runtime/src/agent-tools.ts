@@ -58,6 +58,7 @@ import { isRetired } from "./automation/session-retirement.js"
 import {
   checkSuccessorDeclaration,
   findLiveLabelHolder,
+  findPermanentPredecessor,
   reserveOperatorLabel,
   handoverLineage,
   isLiveSession,
@@ -943,10 +944,12 @@ export function registerAgentTools(
       // Opt-in `exclusiveLabel`: one LIVE holder per operatorLabel. A declared
       // succession (`succeeds` naming the holder) is the legit hand-over.
       const exclusiveLabelValue = input.label?.trim()
-      // Same conditions as the operator-label stamp (operator spawn, no parent):
-      // an operator spawn is the only shape where the label is the operator's
-      // own, hence the only shape this opt-in guards.
-      const exclusiveRoot = Boolean(exclusiveLabel && exclusiveLabelValue && effectiveCaller() === undefined && !spawnInput.parentSessionId && !declaredParent)
+      const operatorRoot = effectiveCaller() === undefined && !spawnInput.parentSessionId && !declaredParent
+      const implicitPredecessor = !rawSucceeds && operatorRoot && !spawnInput.attach && input.keepAlive && exclusiveLabelValue
+        ? findPermanentPredecessor(registry, exclusiveLabelValue)
+        : undefined
+      succeedsFrom ??= implicitPredecessor
+      const exclusiveRoot = Boolean((exclusiveLabel || implicitPredecessor) && exclusiveLabelValue && operatorRoot)
       if (exclusiveRoot) {
         const holder = findLiveLabelHolder(registry, exclusiveLabelValue!, succeedsFrom?.id)
         if (holder) {
@@ -1135,8 +1138,8 @@ export function registerAgentTools(
           result.descriptor.parentSessionId === declaredParent
         const effectiveAllowPromptFrom = defaultDesktopDriveGrant
           ? [SHARED_CLAUDE_DESKTOP_ID]
-          : input.allowPromptFrom
-        if (effectiveAllowPromptFrom?.length) {
+          : input.allowPromptFrom ?? succeedsFrom?.allowPromptFrom
+        if (effectiveAllowPromptFrom?.length && !result.deduped) {
           try {
             registry.setPromptPolicy(result.descriptor.id, effectiveAllowPromptFrom)
           } catch (err) {
@@ -1167,16 +1170,14 @@ export function registerAgentTools(
           }
         }
         // Lineage handover: the new session takes over the replaced row's
-        // children (drive rights + `message_parent` routing follow the moved
-        // `parentSessionId` pointer). Best-effort - a failed handover rides
-        // back as a warning, it never fails the spawn.
+        // children, including their drive rights and parent-message routing.
         let lineageHandover: LineageHandoverOutcome | undefined
-        if (succeedsFrom) {
+        if (succeedsFrom && !result.deduped) {
           try {
             lineageHandover = handoverLineage({
               registry,
               from: succeedsFrom.id,
-              to: result.descriptor.id,
+              to: result.descriptor.id, includeDead: implicitPredecessor !== undefined,
               reason: "succeeds",
               actor: promptCallerLabel(effectiveCaller()),
             })
@@ -1186,8 +1187,7 @@ export function registerAgentTools(
             )
           }
         }
-        // The predecessor hands the exclusive label over with the position.
-        if (exclusiveLabel && succeedsFrom && spawnLabel && succeedsFrom.operatorLabel === spawnLabel) {
+        if (exclusiveRoot && !result.deduped && succeedsFrom && spawnLabel && succeedsFrom.operatorLabel === spawnLabel) {
           try {
             registry.setOperatorLabel(succeedsFrom.id, undefined)
           } catch {

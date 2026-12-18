@@ -3,6 +3,110 @@
   "data": [
     {
       "api": "chat",
+      "id": "mistral/mistral-5-flash",
+      "object": "model",
+      "created": 1797465600,
+      "updated": 1797523894,
+      "owned_by": "system",
+      "input_price": 2.1e-7,
+      "cached_price": 2.5e-8,
+      "output_price": 6e-7,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 2.1e-7,
+          "cached_price": 2.5e-8,
+          "output_price": 6e-7
+        }
+      ],
+      "max_output_tokens": 0,
+      "context_window": 1048576,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": false,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "low",
+          "high",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": false,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": true,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "Mistral 5 Flash is a 422B/24B mixture-of-experts model with a 1,048,576-token context window, text and image input, reasoning, and function calling.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "N/A",
+      "geolocation": "eu",
+      "open_weights": false,
+      "model_lab": "mistral",
+      "model_canonical_name": "mistral-5-flash"
+    },
+    {
+      "api": "chat",
+      "id": "mistral/mistral-5-nano",
+      "object": "model",
+      "created": 1797465600,
+      "updated": 1797523921,
+      "owned_by": "system",
+      "input_price": 1.05e-7,
+      "cached_price": 1.25e-8,
+      "output_price": 3e-7,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 1.05e-7,
+          "cached_price": 1.25e-8,
+          "output_price": 3e-7
+        }
+      ],
+      "max_output_tokens": 0,
+      "context_window": 1048576,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": false,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "low",
+          "high",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": false,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": true,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "Mistral 5 Nano is a 95B/7B mixture-of-experts model with a 1,048,576-token context window, text and image input, reasoning, and function calling.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "N/A",
+      "geolocation": "eu",
+      "open_weights": false,
+      "model_lab": "mistral",
+      "model_canonical_name": "mistral-5-nano"
+    },
+    {
+      "api": "chat",
       "id": "typesafe/jev-1.16.0",
       "object": "model",
       "created": 1797379200,
@@ -494,6 +598,62 @@
       "privacy_comments": "No online information",
       "geolocation": "global",
       "hugging_face_id": "DeepSeek-V4.1-Flash-1214",
+      "open_weights": true,
+      "model_lab": "deepseek",
+      "model_canonical_name": "deepseek-v4.1-flash-1214"
+    },
+    {
+      "api": "chat",
+      "id": "inceptron/deepseek-v4.1-flash-1214",
+      "object": "model",
+      "created": 1797206400,
+      "updated": 1797521318,
+      "owned_by": "system",
+      "input_price": 1.5e-7,
+      "cached_price": 3e-9,
+      "output_price": 6e-7,
+      "pricing": [
+        {
+          "prompt_tokens_threshold": 0,
+          "input_price": 1.5e-7,
+          "cached_price": 3e-9,
+          "output_price": 6e-7
+        }
+      ],
+      "max_output_tokens": 1048576,
+      "context_window": 1048576,
+      "supports_caching": true,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
+      "supports_computer_use": false,
+      "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "none",
+          "low",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "supports_image_generation": false,
+      "supports_tool_calling": true,
+      "supports_role_developer": false,
+      "supports_web_search": false,
+      "supports_system_mid_conversation": false,
+      "supports_output_json_object": true,
+      "supports_output_json_schema": true,
+      "supports_output_questions": false,
+      "supports_output_text": true,
+      "description": "DeepSeek V4.1 Flash 1214 is the December 2026 update to DeepSeek V4.1 Flash, a multimodal Mixture of Experts model with native vision built for fast, long horizon coding and agent workflows. Served in FP4 in the EU by Inceptron.",
+      "data_retention": false,
+      "data_retention_days": 0,
+      "data_used_for_training": false,
+      "privacy_comments": "No training on user data by default.",
+      "geolocation": "eu",
+      "quantization": "fp4",
+      "hugging_face_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
       "open_weights": true,
       "model_lab": "deepseek",
       "model_canonical_name": "deepseek-v4.1-flash-1214"
@@ -1033,7 +1193,7 @@
       "id": "azure/gpt-6.3-astra@germanywestcentral",
       "object": "model",
       "created": 1796947200,
-      "updated": 1797458323,
+      "updated": 1797521736,
       "owned_by": "system",
       "input_price": 0.0000088,
       "caching_price": 0.000011,
@@ -1063,6 +1223,15 @@
       "supports_vision_url": true,
       "supports_computer_use": true,
       "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": true,
@@ -2250,10 +2419,10 @@
     },
     {
       "api": "chat",
-      "id": "bedrock/ergo-1.0@us-west-2",
+      "id": "bedrock/ergo-1.0@us-east-1",
       "object": "model",
-      "created": 1796155124,
-      "updated": 1796158085,
+      "created": 1796083200,
+      "updated": 1797521730,
       "owned_by": "system",
       "input_price": 0.0000011,
       "caching_price": 0.000001375,
@@ -2276,6 +2445,15 @@
       "supports_vision_url": false,
       "supports_computer_use": false,
       "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": true,
@@ -2300,8 +2478,8 @@
       "api": "chat",
       "id": "bedrock/ergo-1.0@us-east-2",
       "object": "model",
-      "created": 1796155122,
-      "updated": 1796158054,
+      "created": 1796083200,
+      "updated": 1797521732,
       "owned_by": "system",
       "input_price": 0.0000011,
       "caching_price": 0.000001375,
@@ -2324,6 +2502,15 @@
       "supports_vision_url": false,
       "supports_computer_use": false,
       "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": true,
@@ -2346,10 +2533,10 @@
     },
     {
       "api": "chat",
-      "id": "bedrock/ergo-1.0@us-east-1",
+      "id": "bedrock/ergo-1.0@us-west-2",
       "object": "model",
-      "created": 1796155109,
-      "updated": 1796158082,
+      "created": 1796083200,
+      "updated": 1797521734,
       "owned_by": "system",
       "input_price": 0.0000011,
       "caching_price": 0.000001375,
@@ -2372,6 +2559,15 @@
       "supports_vision_url": false,
       "supports_computer_use": false,
       "supports_reasoning": true,
+      "reasoning": {
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
       "supports_image_generation": false,
       "supports_tool_calling": true,
       "supports_role_developer": true,
@@ -13822,7 +14018,7 @@
       "id": "tencent/glm-5.3-flashx",
       "object": "model",
       "created": 1789689600,
-      "updated": 1790594486,
+      "updated": 1797521748,
       "owned_by": "system",
       "input_price": 3.7e-7,
       "cached_price": 7.5e-8,
@@ -13845,12 +14041,8 @@
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
-          "none",
-          "min",
           "low",
-          "medium",
           "high",
-          "xhigh",
           "max"
         ]
       },
@@ -15884,7 +16076,7 @@
       "id": "tencent/glm-5.3-flash",
       "object": "model",
       "created": 1787702400,
-      "updated": 1791474259,
+      "updated": 1797521738,
       "owned_by": "system",
       "input_price": 1.5e-7,
       "cached_price": 3e-8,
@@ -15902,17 +16094,13 @@
       "supports_caching": true,
       "supports_vision": true,
       "supports_vision_inline": true,
-      "supports_vision_url": true,
+      "supports_vision_url": false,
       "supports_computer_use": false,
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
-          "none",
-          "min",
           "low",
-          "medium",
           "high",
-          "xhigh",
           "max"
         ]
       },
@@ -17043,7 +17231,7 @@
       "id": "tencent/glm-5.3",
       "object": "model",
       "created": 1787011200,
-      "updated": 1791474259,
+      "updated": 1797521743,
       "owned_by": "system",
       "input_price": 0.0000014,
       "cached_price": 2.6e-7,
@@ -17059,18 +17247,15 @@
       "max_output_tokens": 131072,
       "context_window": 1048576,
       "supports_caching": true,
-      "supports_vision": false,
-      "supports_vision_inline": false,
-      "supports_vision_url": false,
+      "supports_vision": true,
+      "supports_vision_inline": true,
+      "supports_vision_url": true,
       "supports_computer_use": false,
       "supports_reasoning": true,
       "reasoning": {
         "supported_efforts": [
-          "none",
           "low",
-          "medium",
           "high",
-          "xhigh",
           "max"
         ]
       },

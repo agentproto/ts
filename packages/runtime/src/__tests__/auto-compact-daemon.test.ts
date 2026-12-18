@@ -74,7 +74,7 @@ describe("autocompact at the turn boundary", () => {
     rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   })
 
-  const spawn = (h: AgentSessionLike, autoCompactAtTokens: number, adapterSlug = "fake", mode: "manual" | "ask" = "manual") =>
+  const spawn = (h: AgentSessionLike, autoCompactAtTokens: number, adapterSlug = "fake", mode: "manual" | "ask" = "manual", autoCompactEnabled?: boolean) =>
     reg.spawnAgent({
       workspaceSlug: "default",
       cwd: tmp,
@@ -84,6 +84,7 @@ describe("autocompact at the turn boundary", () => {
         ...CONTEXT_CONTINUITY_DEFAULTS,
         mode,
         autoCompactAtTokens,
+        ...(autoCompactEnabled !== undefined ? { autoCompactEnabled } : {}),
       },
     }).id
 
@@ -234,7 +235,7 @@ describe("autocompact at the turn boundary", () => {
 
   it("compacts a claude-code session that advertises /compact as a command, not a mode", async () => {
     const h = commandHarness(200_000, 1_000_000, "compact")
-    const id = spawn(h, 150_000, "claude-code")
+    const id = spawn(h, 150_000, "claude-code", "manual", true)
     await reg.sendPrompt(id, "do the thing")
     await vi.waitFor(() => expect(h.prompts.some(p => p.startsWith("/compact"))).toBe(true))
   })
@@ -329,7 +330,7 @@ describe("autocompact at the turn boundary", () => {
 
   it("carries the transcript path and the lookup tools on the compact command for claude-code", async () => {
     const h = harness(200_000, 1_000_000)
-    const id = spawn(h, 150_000, "claude-code")
+    const id = spawn(h, 150_000, "claude-code", "manual", true)
     await reg.sendPrompt(id, "do the thing")
     await vi.waitFor(() => expect(h.prompts.some(p => p.startsWith("/compact"))).toBe(true))
     const compact = h.prompts.find(p => p.startsWith("/compact"))!

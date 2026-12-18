@@ -268,4 +268,114 @@ describe("refreshPlistPathIfNeeded — reload when rendered plist differs", () =
     expect(rewritten).toContain(`<string>${logPath}</string>`)
     expect(rewritten).toContain("<key>SuccessfulExit</key><false/>")
   })
+
+  it("retries bootstrap when launchd reports a transient busy removal (37 then 0)", async () => {
+    const calls: string[][] = []
+    const run = async (args: string[]) => {
+      calls.push(args)
+      if (args[0] === "bootout") return { code: 0, stdout: "", stderr: "" }
+      if (args[0] === "bootstrap") {
+        const bootstrapCalls = calls.filter((c) => c[0] === "bootstrap").length
+        if (bootstrapCalls === 1) {
+          return { code: 37, stdout: "", stderr: "Operation already in progress" }
+        }
+        return { code: 0, stdout: "", stderr: "" }
+      }
+      if (args[0] === "print") return { code: 113, stdout: "", stderr: "Could not find service" }
+      return { code: 1, stdout: "", stderr: `unexpected: ${args.join(" ")}` }
+    }
+    const writes: Array<{ path: string; data: string }> = []
+    const messages: string[] = []
+    const changed = await refreshPlistPathIfNeeded({
+      plistPath: "/home/u/Library/LaunchAgents/sh.agentproto.plist",
+      currentXml: xmlWithPath("/usr/bin"),
+      fullArgv,
+      logPath,
+      freshPath: "/usr/bin:/Users/u/.local/bin",
+      workingDirectory,
+      run,
+      writeFile: async (path, data) => {
+        writes.push({ path, data })
+      },
+      write: (text) => {
+        messages.push(text)
+      },
+      sleep: async () => {},
+    })
+
+    expect(changed).toBe(true)
+    expect(writes).toHaveLength(1)
+    expect(calls.map((c) => c[0])).toEqual(["bootout", "bootstrap", "print", "bootstrap"])
+    expect(messages.join("")).toContain("reloaded launchd job")
+  })
+
+  it("waits for bootout removal when bootout returns 37, then bootstraps", async () => {
+    const calls: string[][] = []
+    const run = async (args: string[]) => {
+      calls.push(args)
+      if (args[0] === "bootout") {
+        return { code: 37, stdout: "", stderr: "Operation already in progress" }
+      }
+      if (args[0] === "print") return { code: 113, stdout: "", stderr: "Could not find service" }
+      if (args[0] === "bootstrap") return { code: 0, stdout: "", stderr: "" }
+      return { code: 1, stdout: "", stderr: `unexpected: ${args.join(" ")}` }
+    }
+    const messages: string[] = []
+    const changed = await refreshPlistPathIfNeeded({
+      plistPath: "/home/u/Library/LaunchAgents/sh.agentproto.plist",
+      currentXml: xmlWithPath("/usr/bin"),
+      fullArgv,
+      logPath,
+      freshPath: "/usr/bin:/Users/u/.local/bin",
+      workingDirectory,
+      run,
+      writeFile: async () => {},
+      write: (text) => {
+        messages.push(text)
+      },
+      sleep: async () => {},
+    })
+
+    expect(changed).toBe(true)
+    expect(calls.map((c) => c[0])).toEqual(["bootout", "print", "bootstrap"])
+    expect(messages.join("")).toContain("reloaded launchd job")
+  })
+
+  it("reports bootstrap failure and does not claim success", async () => {
+    const run = async (args: string[]) => {
+      if (args[0] === "bootout") return { code: 0, stdout: "", stderr: "" }
+      if (args[0] === "bootstrap") return { code: 5, stdout: "", stderr: "Input/output error" }
+      return { code: 1, stdout: "", stderr: "unexpected" }
+    }
+    const messages: string[] = []
+    const err = { text: "" }
+    const origErr = process.stderr.write.bind(process.stderr)
+    const spy = (chunk: unknown) => {
+      err.text += String(chunk)
+      return true
+    }
+    process.stderr.write = spy as typeof process.stderr.write
+    try {
+      const changed = await refreshPlistPathIfNeeded({
+        plistPath: "/home/u/Library/LaunchAgents/sh.agentproto.plist",
+        currentXml: xmlWithPath("/usr/bin"),
+        fullArgv,
+        logPath,
+        freshPath: "/usr/bin:/Users/u/.local/bin",
+        workingDirectory,
+        run,
+        writeFile: async () => {},
+        write: (text) => {
+          messages.push(text)
+        },
+        sleep: async () => {},
+      })
+      expect(changed).toBe(false)
+    } finally {
+      process.stderr.write = origErr
+    }
+    expect(messages.join("")).not.toContain("reloaded launchd job")
+    expect(err.text).toContain("bootstrap failed")
+    expect(err.text).toContain("exit 5")
+  })
 })

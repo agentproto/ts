@@ -127,6 +127,56 @@ describe("agentproto daemon start (idempotent) vs restart (force-cycle)", () => 
     errSpy.mockRestore()
     expect(code).toBe(5)
   })
+
+  it("start recovers a missing launchd job (113) by bootstrapping then retrying kickstart", async () => {
+    const calls: string[][] = []
+    const fakeLaunchctl = vi.fn(async (args: string[]) => {
+      calls.push(args)
+      if (args[0] === "kickstart") {
+        const kickstartCalls = calls.filter((c) => c[0] === "kickstart").length
+        if (kickstartCalls === 1) return { code: 113, stdout: "", stderr: "Could not find service" }
+        return { code: 0, stdout: "", stderr: "" }
+      }
+      if (args[0] === "bootstrap") return { code: 0, stdout: "", stderr: "" }
+      return { code: 1, stdout: "", stderr: `unexpected: ${args.join(" ")}` }
+    })
+    const out = captureStdout()
+    const code = await runStart(fakeLaunchctl, fakeHealth, 20, noSyncPath, undefined, async () => {})
+    out.restore()
+
+    expect(code).toBe(0)
+    expect(calls.map((c) => c[0])).toEqual(["kickstart", "bootstrap", "kickstart"])
+    expect(out.chunks.join("")).toContain("started")
+  })
+
+  it("restart retries a transient kickstart busy state (37 then 0)", async () => {
+    const calls: string[][] = []
+    const fakeLaunchctl = vi.fn(async (args: string[]) => {
+      calls.push(args)
+      if (args[0] === "kickstart") {
+        const kickstartCalls = calls.filter((c) => c[0] === "kickstart").length
+        if (kickstartCalls === 1) return { code: 37, stdout: "", stderr: "Operation already in progress" }
+        return { code: 0, stdout: "", stderr: "" }
+      }
+      return { code: 1, stdout: "", stderr: `unexpected: ${args.join(" ")}` }
+    })
+    const out = captureStdout()
+    const code = await runRestart(
+      fakeLaunchctl,
+      fakeHealth,
+      20,
+      noSyncPath,
+      500,
+      5000,
+      undefined,
+      async () => {},
+    )
+    out.restore()
+
+    expect(code).toBe(0)
+    expect(calls.map((c) => c[0])).toEqual(["kickstart", "kickstart"])
+    expect(out.chunks.join("")).toContain("restarted")
+  })
 })
 
 describe("agentproto daemon start/restart — lifecycle info block", () => {

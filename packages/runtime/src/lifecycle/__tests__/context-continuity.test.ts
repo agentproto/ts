@@ -136,6 +136,36 @@ describe("computeContextPct", () => {
   it("still computes a real percentage when used is merely close to, but not equal to, size", () => {
     expect(computeContextPct(9009, 9008)).toBe(100)
   })
+
+  it("falls back to the catalog window when the adapter reports no usable size", () => {
+    // claude-sonnet-4-6 has a 1M context window in the embedded catalog.
+    expect(computeContextPct(undefined, 140_000, "claude-sonnet-4-6")).toBe(14)
+    expect(computeContextPct(0, 140_000, "claude-sonnet-4-6")).toBe(14)
+    expect(computeContextPct(-1, 140_000, "claude-sonnet-4-6")).toBe(14)
+  })
+
+  it("keeps the percentage unknown when size is missing and model is unknown to the catalog", () => {
+    expect(computeContextPct(undefined, 140_000, "totally-unknown-model")).toBeNull()
+    expect(computeContextPct(0, 140_000, "totally-unknown-model")).toBeNull()
+  })
+
+  it("uses the catalog window for % scale when the adapter size is smaller by factor > 1.5 (keeps adapter size as upper bound)", () => {
+    // adapter says 400k, catalog says 1M for claude-sonnet-4-6 => factor 2.5
+    expect(computeContextPct(400_000, 200_000, "claude-sonnet-4-6")).toBe(20)
+    // usage above the adapter cap reports full so the continuity floor stays reachable
+    expect(computeContextPct(400_000, 500_000, "claude-sonnet-4-6")).toBe(100)
+    // ambiguity guard still applies when size == used (indistinguishable from unknown)
+    expect(computeContextPct(400_000, 400_000, "claude-sonnet-4-6")).toBeNull()
+  })
+
+  it("keeps the adapter size when the catalog window is not larger by factor > 1.5", () => {
+    // adapter 800k, catalog 1M => factor 1.25, keep adapter
+    expect(computeContextPct(800_000, 400_000, "claude-sonnet-4-6")).toBe(50)
+  })
+
+  it("resolves catalog window from provider/model ids", () => {
+    expect(computeContextPct(undefined, 140_000, "anthropic/claude-sonnet-4-6")).toBe(14)
+  })
 })
 
 describe("contextContinuityStateForPct", () => {
@@ -243,11 +273,12 @@ describe("computeContextContinuityStatus", () => {
     expect(status.autoCompactAboveThreshold).toBe(true)
   })
 
-  it("keeps the 150k default on a 200k window", () => {
-    const below = computeContextContinuityStatus("sess_200k", policy, 200_000, 149_000)
-    expect(below.autoCompactAtTokens).toBe(150_000)
+  it("uses a relative proportion on a 200k window (no fixed 150k floor)", () => {
+    // 55% of 200k = 110k
+    const below = computeContextContinuityStatus("sess_200k", policy, 200_000, 109_000)
+    expect(below.autoCompactAtTokens).toBe(110_000)
     expect(below.autoCompactAboveThreshold).toBe(false)
-    expect(computeContextContinuityStatus("sess_200k", policy, 200_000, 150_000).autoCompactAboveThreshold).toBe(true)
+    expect(computeContextContinuityStatus("sess_200k", policy, 200_000, 110_000).autoCompactAboveThreshold).toBe(true)
   })
 
   it("honours an explicit absolute threshold regardless of window size", () => {
@@ -257,6 +288,18 @@ describe("computeContextContinuityStatus", () => {
     const status = computeContextContinuityStatus("sess_1m", explicit, 1_000_000, 200_000)
     expect(status.autoCompactAtTokens).toBe(150_000)
     expect(status.autoCompactAboveThreshold).toBe(true)
+  })
+
+  it("propagates autoCompactEnabled/atPct/minPct through policy layers", () => {
+    const resolved = resolveContextContinuityPolicy(
+      { autoCompactEnabled: true, autoCompactAtPct: 80, autoCompactMinPct: 10 },
+      undefined,
+      { autoCompactAtPct: 90 },
+      { autoCompactEnabled: false },
+    )
+    expect(resolved.autoCompactEnabled).toBe(false)
+    expect(resolved.autoCompactAtPct).toBe(90)
+    expect(resolved.autoCompactMinPct).toBe(10)
   })
 
   it("keeps 0 (disabled) on a 1M window", () => {

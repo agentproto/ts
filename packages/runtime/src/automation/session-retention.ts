@@ -64,7 +64,7 @@ export const TERMINAL_STATUSES: ReadonlySet<string> = new Set(["exited", "killed
 /** The slice of the sessions registry the pass needs. Structural so the pass
  *  stays unit-testable against a fake. */
 export interface SessionRetentionRegistry {
-  list(opts?: { includeArchived?: boolean }): readonly SessionDescriptor[]
+  list(opts?: { includeArchived?: boolean; includeCold?: boolean }): readonly SessionDescriptor[]
   /** Drop a terminal session's descriptor (retire as "forgotten" + persist).
    *  `"alive"` ⇒ refused (the row went live since the sweep looked);
    *  `"missing"` ⇒ the registry no longer holds it. */
@@ -262,7 +262,7 @@ export async function runSessionRetentionPass(opts: {
   if (!result.enabled) return result
 
   const nowMs = opts.now ? opts.now() : Date.now()
-  const all = opts.registry.list({ includeArchived: true })
+  const all = opts.registry.list({ includeArchived: true, includeCold: true })
   const byId = new Map(all.map(d => [d.id, d]))
   const keep = protectedIds(all)
 

@@ -7,7 +7,7 @@
 import type { MediaPricing } from "../pricing/media.js"
 
 export const OPENROUTER_IMAGE_PRICING: Record<string, MediaPricing> = {
-  "black-forest-labs/flux-3-1-image": { unit: "per_token", priceUsd: 0.000001796, source: "openrouter", fetchedAt: "2026-12-03" },
+  "black-forest-labs/flux-3-1-image": { unit: "per_token", priceUsd: 0.000002695, source: "openrouter", fetchedAt: "2026-12-17" },
   "black-forest-labs/flux-3-image": { unit: "per_token", priceUsd: 0.00000982, source: "openrouter", fetchedAt: "2026-11-02" },
   "black-forest-labs/flux-3-image-klein": { unit: "per_token", priceUsd: 0.000001916, source: "openrouter", fetchedAt: "2026-11-02" },
   "black-forest-labs/flux.2-flex": { unit: "per_token", priceUsd: 0.000014648, source: "openrouter", fetchedAt: "2026-11-02" },

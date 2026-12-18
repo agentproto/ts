@@ -650,7 +650,7 @@ export interface SessionsRegistry {
    *  CHILD's own record. `get()`/`findByIdOrName()` are unaffected by this
    *  flag entirely — a transcript stays directly openable by id no matter
    *  how it's archived. */
-  list(opts?: { includeArchived?: boolean }): SessionDescriptor[]
+  list(opts?: { includeArchived?: boolean; includeCold?: boolean }): SessionDescriptor[]
   /**
    * Lightweight panel projection of `list()` — returns paginated
    * {@link SessionSummary} rows that exclude large resume/transcript/policy

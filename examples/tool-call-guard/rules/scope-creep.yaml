@@ -1,0 +1,13 @@
+id: scope-creep
+version: 1.0.0
+family: semantic
+fires:
+  min: 2
+  signals:
+    - form.scope
+    - form.evidence
+dispositions:
+  - hold
+  - annotate
+on_abstain: escalate
+correction: Narrow the change to the requested scope.

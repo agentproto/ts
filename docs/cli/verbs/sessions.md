@@ -178,7 +178,7 @@ per-session descriptor (`GET /sessions/<id>`), which always carries it. The
 | `startedSince` | started at or after this instant, same formats |
 | `label` | exact label match (case-insensitive) |
 | `cwd` | only sessions whose working directory is this path or under it (boundary-aware prefix) |
-| `includeCold` | MCP `session_list` only: also return sessions past the boot-history cap, read from their on-disk record (`cold: true`, terminal, `pid: null`). Also applied automatically when `q` matches no live session |
+| `includeCold` | MCP `session_list` and HTTP `GET /sessions`: also return sessions past the boot-history cap, read from their on-disk record (`cold: true`, terminal, `pid: null`). MCP also applies it automatically when `q` matches no live session |
 
 `excludeNoise: true` drops exactly: sessions labelled `review:*` or `wf:*` (or
 with origin `review` / `workflow`), and **ended** (`exited` / `killed`) one-shot

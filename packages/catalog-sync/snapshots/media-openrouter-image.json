@@ -116,13 +116,13 @@
             "arena": "models",
             "category": "image",
             "elo": 1372,
-            "win_rate": 60.6,
+            "win_rate": 61.7,
             "rank": 4
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1373,
+            "elo": 1387,
             "win_rate": 67.3,
             "rank": 1
           }
@@ -251,8 +251,8 @@
       "pricing": {
         "prompt": "0",
         "completion": "0",
-        "image_token": "0.00000179640718562874",
-        "image_output": "0.00000179640718562874"
+        "image_token": "0.00000269461077844311",
+        "image_output": "0.00000269461077844311"
       },
       "top_provider": {
         "context_length": 46864,
@@ -328,14 +328,14 @@
             "arena": "models",
             "category": "image",
             "elo": 1377,
-            "win_rate": 56.7,
+            "win_rate": 56.9,
             "rank": 3
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1329,
-            "win_rate": 61.4,
+            "elo": 1328,
+            "win_rate": 60.9,
             "rank": 4
           }
         ]
@@ -402,7 +402,7 @@
             "arena": "models",
             "category": "imageediting",
             "elo": 1344,
-            "win_rate": 63.5,
+            "win_rate": 63.1,
             "rank": 2
           }
         ]
@@ -1712,8 +1712,8 @@
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1273,
-            "win_rate": 51.1,
+            "elo": 1274,
+            "win_rate": 51.2,
             "rank": 7
           },
           {
@@ -3880,7 +3880,7 @@
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1082,
+            "elo": 1083,
             "win_rate": 38,
             "rank": 11
           }
@@ -4144,7 +4144,7 @@
             "arena": "models",
             "category": "imageediting",
             "elo": 1161,
-            "win_rate": 46.5,
+            "win_rate": 46.4,
             "rank": 9
           }
         ]
