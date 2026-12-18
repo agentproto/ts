@@ -57,13 +57,20 @@ function available(lot: Lot, now: number): number {
   return Math.max(0, lot.remaining - lot.reserved - floorOf(lot.floor))
 }
 
-/** Categories a lot can pay for: the partition narrows the asset, else the asset's. */
+/**
+ * Categories a lot can pay for: the partition spec narrows the asset's
+ * `spendableOn`. A lot whose partition has NO spec (retired from the catalog)
+ * pays for nothing: falling back to the asset's ruleSet made it spendable by
+ * any debit while the writer side refuses to burn it.
+ */
 function lotSpendableOn(
   lot: Lot,
   asset: AssetDeclaration,
   partitions: ReadonlyMap<PartitionId, PartitionSpec>,
 ): readonly string[] {
-  return partitions.get(lot.partitionId)?.spendableOn ?? asset.ruleSet.spendableOn
+  const spec = partitions.get(lot.partitionId)
+  if (!spec) return []
+  return spec.spendableOn ?? asset.ruleSet.spendableOn
 }
 
 function eligible(
