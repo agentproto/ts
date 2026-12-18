@@ -141,6 +141,38 @@ describe("sessions registry — per-workspace partitioning", () => {
     expect(bucketIds("beta")).toEqual(["b1"])
   })
 
+  it("keeps permanent sessions and the lineage of children in another bucket beyond the history cap", async () => {
+    registerWorkspaces("owners", "workers")
+    const old = "2026-07-01T00:00:00.000Z"
+    const recent = "2026-07-02T00:00:00.000Z"
+    const permanent = { ...row("permanent", "owners", old), keepAlive: true, operatorLabel: "supervisor" }
+    const retired = { ...row("retired", "owners", old), keepAlive: true, continuedTo: "permanent" }
+    const owner = { ...row("owner", "owners", old), continuedTo: "successor", succeededBy: "successor" }
+    const successor = { ...row("successor", "owners", old), succeeds: "owner" }
+    const child = {
+      ...row("child", "workers", recent),
+      status: "killed",
+      endedReason: "daemon-restart",
+      parentSessionId: "owner",
+    }
+    const histories = Array.from({ length: HISTORY_CAP + 1 }, (_, i) => row(`history-${i}`, "owners", recent))
+    writeBucket("owners", [permanent, retired, owner, successor, ...histories])
+    writeBucket("workers", [child])
+
+    const registry = createSessionsRegistry({})
+    try {
+      expect(registry.get("permanent")?.operatorLabel).toBe("supervisor")
+      expect(registry.get("owner")?.succeededBy).toBe("successor")
+      expect(registry.get("successor")?.succeeds).toBe("owner")
+      expect(registry.get("retired")).toBeUndefined()
+      expect(registry.list().filter(s => s.id.startsWith("history-"))).toHaveLength(HISTORY_CAP)
+    } finally {
+      await registry.shutdown()
+    }
+    expect(bucketIds("owners")).toEqual(expect.arrayContaining(["permanent", "owner", "successor"]))
+    expect(bucketIds("workers")).toEqual(["child"])
+  })
+
   it("HISTORY_CAP is PER BUCKET — a busy workspace cannot evict a quiet one", async () => {
     // The measured harm, inverted into a test. Before partitioning this
     // is the exact shape that loses data: `busy` alone exceeds the cap,

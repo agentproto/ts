@@ -1,10 +1,10 @@
 /**
  * Cold history fallback — the sessions the registry cannot hold.
  *
- * `HISTORY_CAP` bounds how many descriptors the registry reinflates at boot
- * (`loadHistorySnapshot` slices each bucket to the newest {@link HISTORY_CAP}
- * rows). Everything older survives on disk — its `index.json` sidecar and its
- * `events.jsonl` transcript are never swept — but it is invisible to
+ * At boot the registry restores active and permanent rows and their lineage,
+ * with a per-bucket cap on ordinary history (`history-snapshot.ts`). Rows
+ * beyond that cap can still have an `index.json` sidecar and transcript, but
+ * are invisible to
  * `session_list` / `session_search` / `conversation_read`, which answer only
  * from the in-memory map. On a busy host that cap is reached in ordinary use,
  * so "the session I ran last Tuesday" is a real row on disk that no tool can

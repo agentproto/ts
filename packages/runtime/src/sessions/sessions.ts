@@ -32,7 +32,7 @@ import type { McpAppToolCallRecord } from "../mcp/apps-host.js"
 import type { SessionConfigOption, SessionMode } from "@agentproto/acp/client"
 import { spawn, type ChildProcess } from "node:child_process"
 import { EventEmitter } from "node:events"
-import { mkdirSync, writeFileSync, promises as fs, readFileSync, existsSync, renameSync, watch as watchFsPath } from "node:fs"
+import { mkdirSync, writeFileSync, promises as fs, readFileSync, existsSync, watch as watchFsPath } from "node:fs"
 import type { FSWatcher } from "node:fs"
 import { RESUME_STRATEGIES } from "../lifecycle/resume-strategies.js"
 import type { PrFooterState } from "../git/provenance-stamp.js"
@@ -138,7 +138,7 @@ import {
 } from "./observer.js"
 import { artifactMarkerLines, formatToolCall, formatToolResult } from "../tools/tool-presenter.js"
 import { createTranscriptWriter, sessionEventsPath } from "../transcripts/transcript-writer.js"
-import { isReviewOrWorkflowSession } from "./list-filters.js"
+import { historyLineageIds, readHistorySnapshot, selectHistoryRows } from "./history-snapshot.js"
 import {
   runSessionRetentionPass,
   type SessionRetentionOptions,
@@ -951,7 +951,7 @@ const EMPTY_ID_SET: ReadonlySet<string> = new Set()
  *  `id` in bucket `slug` — see `heldIdsByBucket`'s docblock at its
  *  declaration in `createSessionsRegistry` for why this has to be
  *  monotonic (never remove an id once added). Shared by the boot-time
- *  load path (`loadHistorySnapshot`) and the live resolve path
+ *  load path (`restoreHistoryRows`) and the live resolve path
  *  (`groupRowsByBucket`) so both feed the same set. */
 function markHeldId(map: Map<string, Set<string>>, slug: string, id: string): void {
   let set = map.get(slug)
@@ -961,28 +961,6 @@ function markHeldId(map: Map<string, Set<string>>, slug: string, id: string): vo
   }
   set.add(id)
 }
-
-/** Cap on the number of historical descriptors loaded from ONE
- *  sessions.json at boot. Older entries (by startedAt) are dropped
- *  on overflow — newest history wins. Adjust upward if the file
- *  starts feeling sparse; downward if the dashboard takes too long
- *  to render.
- *
- *  Per BUCKET, not per daemon (AIP-46 §Per-bucket bounds). That falls
- *  out of the load path calling `loadHistorySnapshot` once per bucket
- *  file rather than once over a pooled one, so this constant never has
- *  to know buckets exist — but the distinction is the whole point of
- *  the partition, so it is worth stating where the number lives.
- *
- *  When it WAS global, retention was a race between workspaces: the cap
- *  was spent by whoever was busiest, and the workspace that lost history
- *  was the one that had done nothing. A daemon pooling a few hundred rows
- *  across several workspaces reaches this ceiling in ordinary use, at
- *  which point a workspace holding a handful of rows loses them to a
- *  neighbour's busy afternoon. Per-bucket, a workspace's history is
- *  bounded by its own volume and nothing else's, so this is now a
- *  readability bound rather than a budget to contest. */
-const HISTORY_CAP = 200
 
 /** How long the daemon's stop waits for boxes to confirm a lifetime extension. */
 const DETACH_LIFETIME_TIMEOUT_MS = 5_000
@@ -1857,10 +1835,8 @@ export function createSessionsRegistry(opts?: {
   // dashboard ages them from this boot rather than the daemon's last
   // life.
   //
-  // Partitioned mode reads one snapshot PER BUCKET, which is what makes
-  // HISTORY_CAP a per-bucket bound (AIP-46 §Per-bucket bounds) without
-  // the cap itself having to know buckets exist: each call caps its own
-  // file, so a busy workspace can no longer spend a quiet one's budget.
+  // Each bucket has its own budget for ordinary history. The live and
+  // resumable lineage can span buckets, so select it before applying those caps.
   //
   // Buckets a workspace once had but has no live rows in are still
   // tracked (`knownBuckets`) so a later persist rewrites them empty
@@ -1889,7 +1865,7 @@ export function createSessionsRegistry(opts?: {
   // `mergeBucketRows`'s docblock in `workspace-buckets.ts`.
   const heldIdsByBucket = new Map<string, Set<string>>()
   // Boot-time bookkeeping for sandbox sessions the previous daemon process
-  // detached (or died holding) — see `loadHistorySnapshot` and the
+  // detached (or died holding) — see `restoreHistoryRows` and the
   // `finishSandboxReattach` registry method.
   const reattachBoot = { detachedAtBoot: 0, reattached: 0, gone: 0, failed: 0, unserved: 0 }
   if (persist) {
@@ -1901,10 +1877,15 @@ export function createSessionsRegistry(opts?: {
         legacyFile: legacyPath,
         registered: readRegisteredSlugs(workspacesConfigPath),
       })
+      const snapshots = new Map<string, SessionDescriptor[]>()
       for (const slug of listBuckets(bucketsRoot)) {
         knownBuckets.add(slug)
-        loadHistorySnapshot(
-          bucketSessionsFile(bucketsRoot, slug),
+        snapshots.set(slug, readHistorySnapshot(bucketSessionsFile(bucketsRoot, slug)))
+      }
+      const retained = historyLineageIds(snapshots.values())
+      for (const [slug, rows] of snapshots) {
+        restoreHistoryRows(
+          selectHistoryRows(rows, retained),
           sessions,
           sessionEvents,
           transcriptBaseDir,
@@ -1916,8 +1897,9 @@ export function createSessionsRegistry(opts?: {
         )
       }
     } else {
-      loadHistorySnapshot(
-        legacyPath,
+      const rows = readHistorySnapshot(legacyPath)
+      restoreHistoryRows(
+        selectHistoryRows(rows, historyLineageIds([rows])),
         sessions,
         sessionEvents,
         transcriptBaseDir,
@@ -11928,11 +11910,7 @@ export function createSessionsRegistry(opts?: {
 }
 
 /**
- * Read the persisted snapshot at boot and reinflate session
- * descriptors as historical "ghost" entries. Sync-read because this
- * runs once at construction, the file is small (~200 entries), and
- * keeping it sync avoids making createSessionsRegistry async (would
- * cascade through createGateway + every embedding host).
+ * Reinflate retained descriptors at boot as historical "ghost" entries.
  *
  * Anything that was "running"/"starting" when the daemon last died
  * gets re-classified as "killed" with endedAt=now — we can't tell
@@ -11954,15 +11932,15 @@ export function createSessionsRegistry(opts?: {
  * Output ring buffers (lines + bytes) are empty: we don't persist
  * those, only the descriptor metadata.
  */
-function loadHistorySnapshot(
-  persistPath: string,
+function restoreHistoryRows(
+  rows: SessionDescriptor[],
   sessions: Map<string, SessionRuntime>,
   sessionEvents: SessionEventBus | undefined,
   /** Where the sessions' `events.jsonl` transcripts live — read (tail only)
    *  to recover the last assistant message of a row that died with the
    *  daemon, for its derived outcome. */
   transcriptBaseDir: string,
-  /** The bucket `persistPath` was read from, in partitioned mode. When
+  /** The bucket the rows were read from, in partitioned mode. When
    *  given alongside `sourceBucketOf`, every loaded row's id is recorded
    *  against it — see `sourceBucketOf`'s docblock at its declaration in
    *  `createSessionsRegistry` for why persist has to honor this instead
@@ -11982,57 +11960,8 @@ function loadHistorySnapshot(
    *  as dead. */
   reattachBoot?: { detachedAtBoot: number },
 ): void {
-  let raw: string
-  try {
-    raw = readFileSync(persistPath, "utf8")
-  } catch {
-    return // ENOENT etc. — first boot, no history.
-  }
-  let parsed: { sessions?: SessionDescriptor[] }
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    // QUARANTINE, don't just ignore: this bucket still counts as
-    // boot-loaded, so the first persist will overwrite `persistPath`
-    // verbatim with the live-only view — if the corrupt bytes (usually a
-    // truncated snapshot from a write that died mid-flight) stay at the
-    // canonical path, that overwrite is the moment the user's history
-    // becomes unrecoverable. Moving them aside costs a rename and keeps
-    // the raw material a manual restore needs (2026-08-14 registry wipe).
-    const quarantine = `${persistPath}.corrupt-${Date.now()}`
-    try {
-      renameSync(persistPath, quarantine)
-      console.warn(
-        `[sessions] history file ${persistPath} is malformed — ` +
-          `quarantined to ${quarantine} and starting this bucket empty`,
-      )
-    } catch {
-      console.warn(
-        `[sessions] history file ${persistPath} is malformed and could ` +
-          `not be quarantined — ignoring`,
-      )
-    }
-    return
-  }
-  if (!Array.isArray(parsed.sessions)) return
-  // Newest first so the FIFO cap drops oldest — but spent per LANE: real
-  // sessions first, review-lane / workflow-stage noise last. A store that
-  // blew past the cap on review traffic (the ordinary busy-host shape: a
-  // handful of real sessions, hundreds of `review:`/`wf:` rows) keeps every
-  // real session and drops only the oldest noise, instead of the previous
-  // newest-first slice silently evicting real history while noise survived.
-  // The rows still on disk are reachable either way via the cold fallback
-  // (`session-cold-list.ts`), but what the registry holds should be the
-  // history worth holding.
-  const byNewestStart = (a: SessionDescriptor, b: SessionDescriptor): number =>
-    b.startedAt.localeCompare(a.startedAt)
-  const valid = parsed.sessions.filter((s): s is SessionDescriptor => !!s && typeof s.id === "string")
-  const sorted = [
-    ...valid.filter(s => !isReviewOrWorkflowSession(s)).sort(byNewestStart),
-    ...valid.filter(s => isReviewOrWorkflowSession(s)).sort(byNewestStart),
-  ].slice(0, HISTORY_CAP)
   const now = new Date().toISOString()
-  for (const desc of sorted) {
+  for (const desc of rows) {
     if (sessions.has(desc.id)) continue // collision with a live entry — keep live
     // Legacy rows carry only `adapterSlug`: read it once as `harness` (data
     // compatibility, rewritten as both on the next persist).

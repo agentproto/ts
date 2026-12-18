@@ -4,8 +4,8 @@
  * split between a pure reducer and an impure collector. Keeping this in one
  * place means the two surfaces can't drift on how they enumerate sessions.
  *
- * Merges the live registry (capped at `HISTORY_CAP` per bucket, see
- * `session-cold-list.ts`) with the cold on-disk rows it cannot hold, so a
+ * Merges the live registry (which caps ordinary history per bucket) with the
+ * cold on-disk rows omitted at boot (`cold-list.ts`), so a
  * `--since 24h` report on a busy host doesn't silently undercount. A live
  * row always wins over a same-id cold one.
  */

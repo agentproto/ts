@@ -53,7 +53,7 @@ export interface SessionDescriptor {
   alive?: boolean
   /** Stamped on a row the COLD-history fallback served from its on-disk
    *  `index.json` sidecar because the registry does not hold it — see
-   *  `session-cold-list.ts` and `HISTORY_CAP`. Terminal by construction
+   *  `cold-list.ts` and `history-snapshot.ts`. Terminal by construction
    *  (`pid` null, `alive` false): the daemon has no process for it, so it
    *  is a record, not a session you can prompt. Additive; absent on every
    *  registered row, and never persisted (cold rows never enter the
