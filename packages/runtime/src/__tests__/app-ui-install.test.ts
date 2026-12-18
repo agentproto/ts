@@ -13,6 +13,7 @@ import type { AddressInfo } from "node:net"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { startHttpServer } from "../http/http-server.js"
+import { PUBLIC_BASE_HEADER, signPublicBase } from "../public-origins.js"
 import { createRuntimeEvents } from "../events.js"
 import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import {
@@ -195,6 +196,28 @@ describe("installable UI — REST routes", () => {
       expect(await (await fetch(`${base}/apps/@acme/demo/ui/`)).text()).toContain(
         'href="/apps/@acme/demo/manifest.webmanifest"',
       )
+    })
+  })
+
+  it("keeps install URLs within the signed public prefix", async () => {
+    install("@acme/demo", {})
+    await withServer(async base => {
+      const prefix = "/d/pairing"
+      const appPath = "/apps/@acme/demo"
+      const publicPath = prefix + appPath
+      const headers = { [PUBLIC_BASE_HEADER]: signPublicBase(`https://gateway.example.test${prefix}`) }
+      const page = await (await fetch(`${base}${appPath}/ui/`, { headers })).text()
+      expect(page).toContain(`href="${publicPath}/manifest.webmanifest"`)
+      expect(page).toContain(`href="${publicPath}/icons/0"`)
+
+      const res = await fetch(`${base}${appPath}/manifest.webmanifest`, { headers })
+      expect(res.status).toBe(200)
+      expect(await res.json()).toMatchObject({
+        id: `${appPath}/ui`,
+        start_url: `${publicPath}/ui`,
+        scope: `${publicPath}/`,
+        icons: [{ src: `${publicPath}/icons/0` }],
+      })
     })
   })
 

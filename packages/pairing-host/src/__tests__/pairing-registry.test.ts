@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createTunnelServer, type E2eFrameSink, type FrameSink } from "@agentproto/acp/tunnel"
 import { generateIdentity, type DaemonIdentity } from "@agentproto/secrets/identity"
-import { parseOfferUrl, deriveOfferTokens } from "@agentproto/secrets/pairing"
+import { parseOfferUrl, deriveOfferTokens, deriveEpochTokens, currentEpoch } from "@agentproto/secrets/pairing"
 import {
   createPairingRegistry,
   type PairingChannelContext,
@@ -80,6 +80,43 @@ describe("pairing registry over an in-memory rendezvous", () => {
     expect(file.pairings).toHaveLength(1)
     expect(file.localDevices).toBeUndefined()
     await client.close()
+  })
+
+  it("re-parks offline devices at the minimum delay after repeated idle timeouts", async () => {
+    const rv = new FakeRendezvous()
+    const first = make(rv)
+    const offer = await first.createOffer()
+    const { client, pairRoot } = await pairViaOffer(rv, offer.url, "phone")
+    await client.ready()
+    const [pending] = await first.listPending()
+    await first.confirmPending(pending!.id)
+    await client.close()
+    await vi.waitFor(() => expect(rv.dialedUrls.length).toBeGreaterThanOrEqual(3))
+    await first.shutdown()
+
+    const broker = new FakeRendezvous()
+    const second = createPairingRegistry({
+      loadIdentity: async () => identity,
+      pairingsPath: join(tmp, "pairings.json"),
+      dial: broker.dial,
+      serve: () => { throw new Error("no device connected") },
+      handshakeTimeoutMs: 20,
+      reconnectMinMs: 200,
+      reconnectMaxMs: 1_000,
+    })
+    await second.startAutoconnect()
+    const random = vi.spyOn(Math, "random").mockReturnValue(0)
+    try {
+      const { route: currentRoute } = await deriveEpochTokens(pairRoot, currentEpoch())
+      const dials = () => broker.dialedUrls.filter(url => new URL(url).searchParams.get("t") === currentRoute).length
+      await vi.waitFor(() => expect(dials()).toBe(2), { interval: 2 })
+      // A 20 ms park plus minimum jittered backoff takes 120 ms.
+      // Doubling the idle backoff would instead take 220 ms.
+      await vi.waitFor(() => expect(dials()).toBeGreaterThanOrEqual(3), { interval: 2, timeout: 175 })
+    } finally {
+      random.mockRestore()
+      await second.shutdown()
+    }
   })
 
   it("a paired device reconnects after a host restart", async () => {

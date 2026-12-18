@@ -933,6 +933,8 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     return ms / 2 + Math.random() * (ms / 2)
   }
 
+  let idleParkTimeouts = 0
+
   async function runLoop(spec: LoopSpec, signal: AbortSignal): Promise<void> {
     let backoff = reconnectMinMs
     while (!signal.aborted && spec.shouldContinue()) {
@@ -1040,30 +1042,21 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
           } catch {
             /* already closing */
           }
-          // A park timeout, a rejected offer, or a tampered hello. Fail closed
-          // and re-dial after a short backoff (park timeouts are common + benign).
-          //
-          // An idle park (no hello arrived before handshakeTimeoutMs) is the
-          // normal state of a standing loop whose peer is not around: an
-          // offline client, or, for a tombstone, the expected case of a revoked
-          // client that never comes back. It is not logged. The gate below
-          // could not absorb it: its window (60 s) is shorter than one park
-          // cycle (110 s park + 30 s backoff), so every cycle of every loop
-          // logged a line (6 tombstones x 2 slots made ~37k lines in 5 days).
-          //
-          // Every other failure is logged, gated like a dial failure (bursts
-          // during a flap must not bury daemon.log) but still NAMING the step:
-          // the error message from `daemonHandshakeOverSink` distinguishes a
-          // transport close mid-handshake (`transport closed during handshake:
-          // <reason>`) from a rejected or malformed hello, exactly what the
-          // next channel flap needs to self-explain on this end.
-          if (!isIdleParkTimeout(err)) {
-            const line = handshakeFailureGate.onFailure(
-              spec.key,
-              `[pairing] handshake for ${spec.key} failed: ${errMsg(err)}`,
-            )
-            if (line) log(line)
+          // A healthy park can expire before a device arrives. Re-arm at
+          // the minimum delay so idle periods don't expand the gap between
+          // listening sockets. Reserve exponential backoff for failures.
+          if (isIdleParkTimeout(err)) {
+            idleParkTimeouts += 1
+            backoff = reconnectMinMs
+            await sleep(jittered(backoff), signal)
+            continue
           }
+
+          const line = handshakeFailureGate.onFailure(
+            spec.key,
+            `[pairing] handshake for ${spec.key} failed: ${errMsg(err)}`,
+          )
+          if (line) log(line)
           await sleep(jittered(backoff), signal)
           backoff = Math.min(backoff * 2, reconnectMaxMs)
           continue
@@ -1793,6 +1786,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
       revoked: revoked.size,
       offers: offers.size,
       loops: loops.size,
+      idleParkTimeouts,
       channels: channels.size,
       online: onlineCounts.size,
       localDevices: localDevices.size,

@@ -46,6 +46,7 @@ import {
   type PairWorkerStatus,
 } from "./lib/pair"
 import { proxyRoute, scopePrefix } from "./lib/route"
+import { fetchThroughTunnel } from "./lib/proxy-fetch"
 
 declare const self: ServiceWorkerGlobalScope
 
@@ -219,7 +220,7 @@ async function proxy(request: Request): Promise<Response> {
     // The client's mapPath maps the request to the daemon: in-scope paths
     // drop the scope prefix; a daemon origin's out-of-scope requests (the
     // daemon's own root routes, see ./route) map verbatim.
-    return await c.fetch(request)
+    return await fetchThroughTunnel(c, request)
   } catch (err) {
     // The page went away (or cancelled the request): nobody reads this.
     if (request.signal.aborted) throw err
