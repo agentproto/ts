@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest"
 import { readFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
 import {
   llmOpenRouterGenerator,
@@ -334,6 +334,60 @@ describe("llm:openrouter generator", () => {
       expect(refreshed.endpoints[failedId]).toBeUndefined()
       expect(files[OUTPUT_PATH]).toContain("endpoints: [")
       expect(warn).toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("retains committed rows through the built package entry layouts", async () => {
+    const raw = await readFile(
+      join(SNAPSHOTS_DIR, "llm-openrouter-endpoints.json"),
+      "utf8"
+    )
+    const committed = JSON.parse(raw) as {
+      endpoints: Record<string, Array<{ pricing?: { prompt?: unknown; completion?: unknown } }>>
+    }
+    const found = Object.entries(committed.endpoints).find(([, rows]) =>
+      rows.some(
+        row =>
+          typeof row.pricing?.prompt === "string" &&
+          typeof row.pricing?.completion === "string"
+      )
+    )
+    expect(found, "a priced committed endpoint row").toBeDefined()
+    const [id, rows] = found!
+    const main = {
+      data: [
+        { id, pricing: { prompt: "0.000001", completion: "0.000002" } },
+      ],
+    }
+    const builtEntries = [
+      join(HERE, "..", "..", "dist", "generators", "llm-openrouter.mjs"),
+      join(HERE, "..", "..", "dist", "index.mjs"),
+    ]
+    const fetchMock = vi.fn(async () => new Response("", { status: 400 }))
+    vi.stubGlobal("fetch", fetchMock)
+    const warn = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
+    try {
+      for (const builtEntry of builtEntries) {
+        const mod = (await import(
+          /* @vite-ignore */ pathToFileURL(builtEntry).href
+        )) as { llmOpenRouterGenerator: typeof llmOpenRouterGenerator }
+        const files = await mod.llmOpenRouterGenerator.generate({
+          refresh: true,
+          async fetchSource() {
+            return main
+          },
+        })
+        const snapshotFile =
+          files["packages/catalog-sync/snapshots/llm-openrouter-endpoints.json"]
+        expect(snapshotFile, builtEntry).toBeDefined()
+        const refreshed = JSON.parse(snapshotFile!) as {
+          endpoints: Record<string, unknown[]>
+        }
+        expect(refreshed.endpoints[id], builtEntry).toEqual(rows)
+      }
     } finally {
       warn.mockRestore()
       vi.unstubAllGlobals()

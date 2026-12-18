@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs"
-import { dirname, join, resolve } from "node:path"
+import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { z } from "zod"
@@ -433,10 +433,30 @@ async function readEndpointsSnapshot(ctx: GeneratorContext): Promise<EndpointsSn
   return { endpoints: parsed.endpoints }
 }
 
+/**
+ * Locate the package's committed snapshots directory. The generator module can
+ * load from `src/generators/`, `dist/generators/`, or be inlined into a
+ * `dist/<entry>.mjs` bundle, so walk up to the directory that owns
+ * `snapshots/` instead of assuming a fixed depth below the package root.
+ */
+function committedEndpointsSnapshotPath(): string | undefined {
+  let dir = __dirname
+  for (let i = 0; i < 12; i++) {
+    const snapshotsDir = join(dir, "snapshots")
+    if (existsSync(snapshotsDir)) {
+      return join(snapshotsDir, `${ENDPOINTS_SNAPSHOT_ID}.json`)
+    }
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  return undefined
+}
+
 /** Previous committed endpoints snapshot, used as the refresh fallback only. */
 function readCommittedEndpointsSnapshot(): EndpointsSnapshot {
-  const path = join(resolve(__dirname, "..", ".."), "snapshots", `${ENDPOINTS_SNAPSHOT_ID}.json`)
-  if (!existsSync(path)) return { endpoints: {} }
+  const path = committedEndpointsSnapshotPath()
+  if (!path || !existsSync(path)) return { endpoints: {} }
   try {
     const parsed = EndpointsSnapshotSchema.parse(JSON.parse(readFileSync(path, "utf8")))
     return { endpoints: parsed.endpoints }
