@@ -1,6 +1,15 @@
+import { existsSync, readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+
 import { z } from "zod"
 
-import { defineGenerator, type GeneratedFiles, type GeneratorContext } from "../types.js"
+import {
+  defineGenerator,
+  type CatalogSource,
+  type GeneratedFiles,
+  type GeneratorContext,
+} from "../types.js"
 import {
   computeAddedAtLedger,
   isoDateFromUnixSeconds,
@@ -22,6 +31,32 @@ import {
  * `snapshots/llm-openrouter.json` so the next offline run is deterministic.
  */
 const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
+
+/**
+ * Per-model endpoint list (hosting providers, their prices, quantization and
+ * availability). Public, keyless, read-only. The pinned offline snapshot is
+ * `snapshots/llm-openrouter-endpoints.json`; a `--refresh` run fetches each
+ * endpoint list live and rewrites that snapshot alongside the generated file.
+ */
+const OPENROUTER_ENDPOINTS_URL_TEMPLATE =
+  "https://openrouter.ai/api/v1/models/{id}/endpoints"
+const ENDPOINTS_SNAPSHOT_ID = "llm-openrouter-endpoints"
+const ENDPOINTS_SNAPSHOT_REL_PATH =
+  `packages/catalog-sync/snapshots/${ENDPOINTS_SNAPSHOT_ID}.json`
+/**
+ * Auxiliary snapshot descriptor for the per-model endpoints panel. It is
+ * exported for bookkeeping/documentation but deliberately NOT listed in
+ * `llmOpenRouterGenerator.sources`: the URL is a per-model `{id}` fan-out,
+ * not one literal endpoint that `fetchSource` or `refreshSources` could GET.
+ */
+export const OPENROUTER_ENDPOINTS_SOURCE: CatalogSource = {
+  id: ENDPOINTS_SNAPSHOT_ID,
+  url: OPENROUTER_ENDPOINTS_URL_TEMPLATE,
+}
+const ENDPOINTS_SOURCE = OPENROUTER_ENDPOINTS_SOURCE
+/** Abort a stalled per-model endpoint request so retries can engage. */
+const ENDPOINTS_FETCH_TIMEOUT_MS = 15_000
+const __dirname = dirname(fileURLToPath(import.meta.url))
 
 /** Repo-relative drop-in target for {@link @agentproto/model-catalog}. */
 const OUTPUT_PATH = "packages/model-catalog/src/llm/openrouter-routes.generated.ts"
@@ -63,6 +98,65 @@ const SnapshotSchema = z.object({
   data: z.array(ModelSchema),
 })
 
+// Per-endpoint pricing carries the same per-token USD strings as /v1/models,
+// plus `input_cache_write` / `input_cache_write_1h` for providers that bill a
+// separate cache-write rate (and that /v1/models' single lowest-provider row
+// may omit). `provider_name` is the hosting provider; `tag` is OpenRouter's
+// routing tag; `status` is its endpoint status (0 = available).
+const EndpointPricingSchema = z
+  .object({
+    prompt: z.string().optional(),
+    completion: z.string().optional(),
+    input_cache_read: z.string().optional(),
+    input_cache_write: z.string().optional(),
+    input_cache_write_1h: z.string().optional(),
+  })
+  .passthrough()
+
+const EndpointSchema = z
+  .object({
+    provider_name: z.string(),
+    tag: z.string().nullable().optional(),
+    pricing: EndpointPricingSchema.optional(),
+    quantization: z.string().nullable().optional(),
+    status: z.number().nullable().optional(),
+  })
+  .passthrough()
+
+/** Live `GET /api/v1/models/{id}/endpoints` response. */
+const EndpointsResponseSchema = z
+  .object({
+    data: z
+      .object({
+        endpoints: z.array(EndpointSchema),
+      })
+      .passthrough(),
+  })
+  .passthrough()
+
+// Committed offline snapshot: model id -> compact endpoint rows. Per-model
+// live responses are folded into this one sorted, deterministic map so the
+// rest of the generator stays snapshot-first like every other source.
+const CompactEndpointSchema = z
+  .object({
+    provider_name: z.string(),
+    tag: z.string().optional(),
+    pricing: z.record(z.string(), z.string()),
+    quantization: z.string().optional(),
+    status: z.number().optional(),
+  })
+  .passthrough()
+
+const EndpointsSnapshotSchema = z
+  .object({
+    endpoints: z.record(z.string(), z.array(CompactEndpointSchema)),
+  })
+  .passthrough()
+
+type EndpointSource = z.infer<typeof EndpointSchema>
+type CompactEndpoint = z.infer<typeof CompactEndpointSchema>
+type EndpointsSnapshot = { endpoints: Record<string, CompactEndpoint[]> }
+
 // ── Output shape (mirrors model-catalog's LLMPricing) ────────────────────
 // Drop-in for `packages/model-catalog/src/llm/openrouter-routes.generated.ts`.
 // Structurally identical to LLMPricing — inputPer1M / outputPer1M in USD per
@@ -72,12 +166,27 @@ const SnapshotSchema = z.object({
 // cache fields if the source has them"). Fields are optional on LLMPricing,
 // so the output remains drop-in compatible.
 
+interface LLMPricingEndpointEntry {
+  providerName: string
+  tag?: string
+  inputPer1M: number
+  outputPer1M: number
+  cacheReadMultiplier?: number
+  cacheWriteMultiplier?: number
+  cacheWrite1hMultiplier?: number
+  quantization?: string
+  available: boolean
+  status?: number
+}
+
 interface LLMPricingEntry {
   inputPer1M: number
   outputPer1M: number
   cacheReadMultiplier?: number
   cacheWriteMultiplier?: number
   cacheWrite1hMultiplier?: number
+  /** Per-hosting-provider rates from `/api/v1/models/{id}/endpoints`. */
+  endpoints?: LLMPricingEndpointEntry[]
   /** Prompt-length tiers from `pricing.overrides`. See `../sources/openrouter-prompt-tiers.mjs`. */
   tiers?: PromptLengthTier[]
   /** ISO date this id was first seen by a sync run. See `../added-at.ts`. */
@@ -113,7 +222,277 @@ function vendorOf(id: string): string {
   return id.split("/")[0] ?? id
 }
 
+/** Cache price ratios against the row's own input price (shared by route + endpoint rows). */
+function cacheMultipliers(
+  pricing: EndpointSource["pricing"] | undefined,
+  inputPer1M: number
+): Pick<
+  LLMPricingEndpointEntry,
+  "cacheReadMultiplier" | "cacheWriteMultiplier" | "cacheWrite1hMultiplier"
+> {
+  const out: Pick<
+    LLMPricingEndpointEntry,
+    "cacheReadMultiplier" | "cacheWriteMultiplier" | "cacheWrite1hMultiplier"
+  > = {}
+  if (!pricing || inputPer1M <= 0) return out
+  const cacheReadPer1M = per1m(pricing.input_cache_read)
+  const cacheWritePer1M = per1m(pricing.input_cache_write)
+  const cacheWrite1hPer1M = per1m(pricing.input_cache_write_1h)
+  if (cacheReadPer1M !== undefined && cacheReadPer1M > 0) {
+    out.cacheReadMultiplier = round6(cacheReadPer1M / inputPer1M)
+  }
+  if (cacheWritePer1M !== undefined && cacheWritePer1M > 0) {
+    out.cacheWriteMultiplier = round6(cacheWritePer1M / inputPer1M)
+  }
+  if (cacheWrite1hPer1M !== undefined && cacheWrite1hPer1M > 0) {
+    out.cacheWrite1hMultiplier = round6(cacheWrite1hPer1M / inputPer1M)
+  }
+  return out
+}
+
+const COMPACT_PRICING_KEYS = [
+  "prompt",
+  "completion",
+  "input_cache_read",
+  "input_cache_write",
+  "input_cache_write_1h",
+] as const
+
+/** Keep only the modelled endpoint fields, in a deterministic order. */
+function compactEndpointList(endpoints: readonly EndpointSource[]): CompactEndpoint[] {
+  const rows: CompactEndpoint[] = []
+  for (const endpoint of endpoints) {
+    const pricing: Record<string, string> = {}
+    for (const key of COMPACT_PRICING_KEYS) {
+      const value = endpoint.pricing?.[key]
+      if (typeof value === "string") pricing[key] = value
+    }
+    // Canonical key order: provider_name, tag, pricing, quantization, status.
+    const row: CompactEndpoint = {
+      provider_name: endpoint.provider_name,
+      ...(typeof endpoint.tag === "string" ? { tag: endpoint.tag } : {}),
+      pricing,
+      ...(typeof endpoint.quantization === "string"
+        ? { quantization: endpoint.quantization }
+        : {}),
+      ...(typeof endpoint.status === "number" ? { status: endpoint.status } : {}),
+    }
+    rows.push(row)
+  }
+  rows.sort((a, b) => {
+    const left = `${a.provider_name}\u0000${a.tag ?? ""}\u0000${a.quantization ?? ""}\u0000${a.status ?? ""}\u0000${JSON.stringify(a.pricing)}`
+    const right = `${b.provider_name}\u0000${b.tag ?? ""}\u0000${b.quantization ?? ""}\u0000${b.status ?? ""}\u0000${JSON.stringify(b.pricing)}`
+    return left < right ? -1 : left > right ? 1 : 0
+  })
+  return rows
+}
+
+function serializeEndpointsSnapshot(snapshot: EndpointsSnapshot): string {
+  const sorted: EndpointsSnapshot = { endpoints: {} }
+  for (const id of Object.keys(snapshot.endpoints).sort()) {
+    sorted.endpoints[id] = snapshot.endpoints[id]!
+  }
+  return `${JSON.stringify(sorted, null, 2)}\n`
+}
+
+/** Convert one endpoint row into the generated per-provider pricing shape. */
+function endpointEntry(endpoint: EndpointSource): LLMPricingEndpointEntry | undefined {
+  const inputPer1M = per1m(endpoint.pricing?.prompt)
+  const outputPer1M = per1m(endpoint.pricing?.completion)
+  if (inputPer1M === undefined || outputPer1M === undefined) return undefined
+  const entry: LLMPricingEndpointEntry = {
+    providerName: endpoint.provider_name,
+    inputPer1M,
+    outputPer1M,
+    available: endpoint.status === 0,
+  }
+  if (typeof endpoint.tag === "string" && endpoint.tag.length > 0) entry.tag = endpoint.tag
+  Object.assign(entry, cacheMultipliers(endpoint.pricing, inputPer1M))
+  if (typeof endpoint.quantization === "string") entry.quantization = endpoint.quantization
+  if (typeof endpoint.status === "number") entry.status = endpoint.status
+  return entry
+}
+
+function endpointsFor(
+  id: string,
+  snapshot: EndpointsSnapshot
+): LLMPricingEndpointEntry[] | undefined {
+  const rows = snapshot.endpoints[id]
+  if (!rows || rows.length === 0) return undefined
+  const entries: LLMPricingEndpointEntry[] = []
+  for (const row of rows) {
+    const entry = endpointEntry(row)
+    if (entry) entries.push(entry)
+  }
+  if (entries.length === 0) return undefined
+  entries.sort((a, b) => {
+    const left = `${a.providerName}\u0000${a.tag ?? ""}\u0000${a.quantization ?? ""}\u0000${a.status ?? ""}`
+    const right = `${b.providerName}\u0000${b.tag ?? ""}\u0000${b.quantization ?? ""}\u0000${b.status ?? ""}`
+    return left < right ? -1 : left > right ? 1 : 0
+  })
+  return entries
+}
+
+/** Sleep between retries for a transient per-model endpoints failure. */
+const delay = (ms: number): Promise<void> =>
+  new Promise(resolve => setTimeout(resolve, ms))
+
+type EndpointFetchResult =
+  | { ok: true; rows: CompactEndpoint[] }
+  | { ok: false }
+
+/**
+ * Fetch one model's panel of hosting-provider endpoints. 404 means the model
+ * has no separate endpoint list (a successful empty result). Transient errors
+ * are retried twice. Other failures return `{ ok: false }` so a refresh can
+ * keep the previously committed rows instead of silently dropping them.
+ */
+async function fetchModelEndpoints(id: string): Promise<EndpointFetchResult> {
+  const url = `${OPENROUTER_MODELS_URL}/${id}/endpoints`
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch(url, {
+        method: "GET",
+        signal: AbortSignal.timeout(ENDPOINTS_FETCH_TIMEOUT_MS),
+      })
+      if (res.status === 404) return { ok: true, rows: [] }
+      if (!res.ok) {
+        const retryable = res.status === 429 || res.status >= 500
+        if (retryable && attempt < 3) {
+          await delay(attempt * 500)
+          continue
+        }
+        process.stderr.write(
+          `catalog-sync: llm:openrouter endpoints fetch failed for "${id}": ` +
+            `${res.status} ${res.statusText}; keeping committed rows if any.\n`
+        )
+        return { ok: false }
+      }
+      const parsed = EndpointsResponseSchema.safeParse(await res.json())
+      if (!parsed.success) {
+        process.stderr.write(
+          `catalog-sync: llm:openrouter endpoints payload for "${id}" did not match the expected shape; keeping committed rows if any.\n`
+        )
+        return { ok: false }
+      }
+      return { ok: true, rows: compactEndpointList(parsed.data.data.endpoints) }
+    } catch (err) {
+      if (attempt < 3) {
+        await delay(attempt * 500)
+        continue
+      }
+      process.stderr.write(
+        `catalog-sync: llm:openrouter endpoints fetch failed for "${id}": ${
+          err instanceof Error ? err.message : String(err)
+        }; keeping committed rows if any.\n`
+      )
+      return { ok: false }
+    }
+  }
+  return { ok: false }
+}
+
+/**
+ * Fetch every model's live endpoint list in a bounded worker pool and fold it
+ * into the same compact, sorted map the offline snapshot uses. Failed models
+ * retain their previous committed rows so a rate-limit or outage window cannot
+ * erase endpoint metadata.
+ */
+async function fetchLiveEndpointsSnapshot(
+  modelIds: readonly string[],
+  previous: EndpointsSnapshot
+): Promise<EndpointsSnapshot> {
+  const ids = [...modelIds].sort()
+  const endpoints: Record<string, CompactEndpoint[]> = {}
+  let cursor = 0
+  const worker = async (): Promise<void> => {
+    while (cursor < ids.length) {
+      const id = ids[cursor++]!
+      const result = await fetchModelEndpoints(id)
+      if (result.ok) {
+        if (result.rows.length > 0) endpoints[id] = result.rows
+        continue
+      }
+      const kept = previous.endpoints[id]
+      if (kept && kept.length > 0) {
+        endpoints[id] = kept
+        process.stderr.write(
+          `catalog-sync: llm:openrouter keeping ${kept.length} committed endpoint row(s) for "${id}" after failed refresh.\n`
+        )
+      }
+    }
+  }
+  const workerCount = Math.min(8, ids.length)
+  await Promise.all(Array.from({ length: workerCount }, () => worker()))
+  return { endpoints }
+}
+
+/** Offline read: let missing/corrupt snapshots throw like every other source. */
+async function readEndpointsSnapshot(ctx: GeneratorContext): Promise<EndpointsSnapshot> {
+  const parsed = EndpointsSnapshotSchema.parse(await ctx.fetchSource(ENDPOINTS_SOURCE))
+  return { endpoints: parsed.endpoints }
+}
+
+/**
+ * Locate the package's committed snapshots directory. The generator module can
+ * load from `src/generators/`, `dist/generators/`, or be inlined into a
+ * `dist/<entry>.mjs` bundle, so walk up to the directory that owns
+ * `snapshots/` instead of assuming a fixed depth below the package root.
+ */
+function committedEndpointsSnapshotPath(): string | undefined {
+  let dir = __dirname
+  for (let i = 0; i < 12; i++) {
+    const snapshotsDir = join(dir, "snapshots")
+    if (existsSync(snapshotsDir)) {
+      return join(snapshotsDir, `${ENDPOINTS_SNAPSHOT_ID}.json`)
+    }
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  return undefined
+}
+
+/** Previous committed endpoints snapshot, used as the refresh fallback only. */
+function readCommittedEndpointsSnapshot(): EndpointsSnapshot {
+  const path = committedEndpointsSnapshotPath()
+  if (!path || !existsSync(path)) return { endpoints: {} }
+  try {
+    const parsed = EndpointsSnapshotSchema.parse(JSON.parse(readFileSync(path, "utf8")))
+    return { endpoints: parsed.endpoints }
+  } catch (err) {
+    process.stderr.write(
+      `catalog-sync: llm:openrouter could not read committed endpoints snapshot: ${
+        err instanceof Error ? err.message : String(err)
+      }; rebuilding from live data.\n`
+    )
+    return { endpoints: {} }
+  }
+}
+
 // ── Serialization ────────────────────────────────────────────────────────
+
+function serializeEndpoint(e: LLMPricingEndpointEntry): string {
+  const fields: string[] = [`providerName: ${JSON.stringify(e.providerName)}`]
+  if (e.tag !== undefined) fields.push(`tag: ${JSON.stringify(e.tag)}`)
+  fields.push(`inputPer1M: ${fmt(e.inputPer1M)}`)
+  fields.push(`outputPer1M: ${fmt(e.outputPer1M)}`)
+  if (e.cacheReadMultiplier !== undefined) {
+    fields.push(`cacheReadMultiplier: ${fmt(e.cacheReadMultiplier)}`)
+  }
+  if (e.cacheWriteMultiplier !== undefined) {
+    fields.push(`cacheWriteMultiplier: ${fmt(e.cacheWriteMultiplier)}`)
+  }
+  if (e.cacheWrite1hMultiplier !== undefined) {
+    fields.push(`cacheWrite1hMultiplier: ${fmt(e.cacheWrite1hMultiplier)}`)
+  }
+  if (e.quantization !== undefined) {
+    fields.push(`quantization: ${JSON.stringify(e.quantization)}`)
+  }
+  fields.push(`available: ${e.available}`)
+  if (e.status !== undefined) fields.push(`status: ${e.status}`)
+  return `{ ${fields.join(", ")} }`
+}
 
 function serializeEntry(e: LLMPricingEntry): string {
   const fields: string[] = [
@@ -128,6 +507,10 @@ function serializeEntry(e: LLMPricingEntry): string {
   }
   if (e.cacheWrite1hMultiplier !== undefined) {
     fields.push(`cacheWrite1hMultiplier: ${fmt(e.cacheWrite1hMultiplier)}`)
+  }
+  if (e.endpoints !== undefined && e.endpoints.length > 0) {
+    const items = e.endpoints.map(endpoint => `      ${serializeEndpoint(endpoint)},`)
+    fields.push(`endpoints: [\n${items.join("\n")}\n    ]`)
   }
   if (e.tiers !== undefined) {
     fields.push(serializeTiers(e.tiers))
@@ -148,9 +531,14 @@ function serializeFile(entries: Record<string, LLMPricingEntry>): string {
     "// AUTO-GENERATED by @agentproto/catalog-sync (llm:openrouter).",
     "// Do not edit by hand — re-run `pnpm --filter @agentproto/catalog-sync generate`.",
     `// Source: ${OPENROUTER_MODELS_URL}`,
+    `// Source: ${OPENROUTER_ENDPOINTS_URL_TEMPLATE} (per-hosting-provider endpoints)`,
     "// Pricing carries provider USD (inputPer1M / outputPer1M) plus cache",
-    "// multipliers (cacheReadMultiplier / cacheWriteMultiplier) derived from the",
-    "// source's input_cache_read / input_cache_write per-token fields when present.",
+    "// multipliers (cacheReadMultiplier / cacheWriteMultiplier /",
+    "// cacheWrite1hMultiplier) derived from the source's input_cache_read /",
+    "// input_cache_write / input_cache_write_1h per-token fields when present.",
+    "// endpoints are the hosting providers' own rates from the per-model",
+    "// /endpoints route: inputPer1M / outputPer1M, the same cache multipliers,",
+    "// quantization, and availability (status 0 = available).",
     "// tiers are the source's prompt-length price overrides (min_prompt_tokens).",
     "// addedAt is the ISO date this id was first seen by a sync run — backfilled",
     "// from the source's own `created` timestamp, then NEVER mutated; see",
@@ -184,6 +572,16 @@ async function generate(ctx: GeneratorContext): Promise<GeneratedFiles> {
   if (!src) throw new Error("llm:openrouter: no source configured")
   const parsed = SnapshotSchema.parse(await ctx.fetchSource(src))
 
+  // Offline: read the committed endpoints snapshot through the same
+  // snapshot-first contract as the main source. Refresh: fetch every model's
+  // public /endpoints route live and emit the refreshed snapshot file too.
+  const endpointsSnapshot = ctx.refresh
+    ? await fetchLiveEndpointsSnapshot(
+        parsed.data.map(model => model.id),
+        readCommittedEndpointsSnapshot()
+      )
+    : await readEndpointsSnapshot(ctx)
+
   const entries: Record<string, LLMPricingEntry> = {}
   const createdAt: Record<string, string> = {}
   for (const model of parsed.data) {
@@ -202,18 +600,9 @@ async function generate(ctx: GeneratorContext): Promise<GeneratedFiles> {
       provider: "openrouter",
     }
 
-    const cacheReadPer1M = per1m(pricing.input_cache_read)
-    const cacheWritePer1M = per1m(pricing.input_cache_write)
-    if (cacheReadPer1M !== undefined && cacheReadPer1M > 0 && inputPer1M > 0) {
-      entry.cacheReadMultiplier = round6(cacheReadPer1M / inputPer1M)
-    }
-    if (cacheWritePer1M !== undefined && cacheWritePer1M > 0 && inputPer1M > 0) {
-      entry.cacheWriteMultiplier = round6(cacheWritePer1M / inputPer1M)
-    }
-    const cacheWrite1hPer1M = per1m(pricing.input_cache_write_1h)
-    if (cacheWrite1hPer1M !== undefined && cacheWrite1hPer1M > 0 && inputPer1M > 0) {
-      entry.cacheWrite1hMultiplier = round6(cacheWrite1hPer1M / inputPer1M)
-    }
+    Object.assign(entry, cacheMultipliers(pricing, inputPer1M))
+    const endpoints = endpointsFor(model.id, endpointsSnapshot)
+    if (endpoints) entry.endpoints = endpoints
     const tiers = promptLengthTiers(pricing)
     if (tiers) entry.tiers = tiers
 
@@ -229,10 +618,14 @@ async function generate(ctx: GeneratorContext): Promise<GeneratedFiles> {
   )
   for (const [id, entry] of Object.entries(entries)) entry.addedAt = ledger[id]
 
-  return {
+  const files: GeneratedFiles = {
     [OUTPUT_PATH]: serializeFile(entries),
     [ledgerRelPath(LEDGER_ID)]: serializeLedger(ledger),
   }
+  if (ctx.refresh) {
+    files[ENDPOINTS_SNAPSHOT_REL_PATH] = serializeEndpointsSnapshot(endpointsSnapshot)
+  }
+  return files
 }
 
 const sources = [{ id: "llm-openrouter", url: OPENROUTER_MODELS_URL }]

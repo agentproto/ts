@@ -18,6 +18,20 @@ export type LlmBatchFacet = Readonly<z.infer<typeof LlmBatchFacetSchema>>
  * `packages/core/src/config/llm-pricing.ts` so the existing
  * `calculateLLMCreditCost` formula carries over verbatim.
  */
+export const LlmPricingEndpointSchema = z.object({
+  providerName: z.string(),
+  tag: z.string().optional(),
+  inputPer1M: z.number().nonnegative(),
+  outputPer1M: z.number().nonnegative(),
+  cacheReadMultiplier: z.number().nonnegative().optional(),
+  cacheWriteMultiplier: z.number().nonnegative().optional(),
+  cacheWrite1hMultiplier: z.number().nonnegative().optional(),
+  quantization: z.string().optional(),
+  available: z.boolean(),
+  status: z.number().int().optional(),
+})
+export type LlmPricingEndpoint = z.infer<typeof LlmPricingEndpointSchema>
+
 export const LlmPricingSchema = z.object({
   inputPer1M: z.number().nonnegative(),
   outputPer1M: z.number().nonnegative(),
@@ -25,6 +39,9 @@ export const LlmPricingSchema = z.object({
   creditOutputPer1M: z.number().nonnegative(),
   cacheReadMultiplier: z.number().nonnegative().optional(),
   cacheWriteMultiplier: z.number().nonnegative().optional(),
+  // Per-hosting-provider rates from OpenRouter's /endpoints route. Optional:
+  // existing rows and consumers keep the flat route-level fields.
+  endpoints: z.array(LlmPricingEndpointSchema).optional(),
   // Prompt-length tiers (Claude Haiku 5.5 over 100k, …). See `LLMPricing.tiers`.
   tiers: z
     .array(

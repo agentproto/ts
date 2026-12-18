@@ -28,6 +28,7 @@ export {
 export { getProviderBatchFacet } from "./batch.js"
 export type {
   LLMPricing,
+  LLMPricingEndpoint,
   LLMPricingTier,
   LLMUsageBreakdown,
   LLMCreditCostResult,

@@ -1,9 +1,12 @@
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi } from "vitest"
 import { readFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
-import { llmOpenRouterGenerator } from "../generators/llm-openrouter.js"
+import {
+  llmOpenRouterGenerator,
+  OPENROUTER_ENDPOINTS_SOURCE,
+} from "../generators/llm-openrouter.js"
 import { runGenerators } from "../runner.js"
 import type { GeneratorContext } from "../types.js"
 
@@ -130,7 +133,9 @@ describe("llm:openrouter generator", () => {
       r => !r.pricing?.input_cache_read && !r.pricing?.input_cache_write && !r.pricing?.input_cache_write_1h
     )
     expect(noCacheRoute, "a priced snapshot route without cache fields").toBeDefined()
-    const noCacheBlock = entryBlock(src, noCacheRoute!.id)
+    // Only the flat route fields: per-host endpoints below may legitimately
+    // publish their own cache prices for the same route.
+    const noCacheBlock = entryBlock(src, noCacheRoute!.id).split("endpoints:")[0]!
     expect(noCacheBlock).toContain("inputPer1M:")
     expect(noCacheBlock).not.toContain("cacheReadMultiplier")
     expect(noCacheBlock).not.toContain("cacheWriteMultiplier")
@@ -146,6 +151,267 @@ describe("llm:openrouter generator", () => {
     expect(a).toEqual(b)
   })
 
+  it("emits per-host endpoint panels from the committed endpoints snapshot", async () => {
+    const files = await llmOpenRouterGenerator.generate(offlineCtx())
+    const src = files[OUTPUT_PATH]!
+    const raw = await readFile(join(SNAPSHOTS_DIR, "llm-openrouter-endpoints.json"), "utf8")
+    const snapshot = JSON.parse(raw) as { endpoints: Record<string, unknown[]> }
+    const id = Object.keys(snapshot.endpoints).find(candidate =>
+      entryBlock(src, candidate).includes("endpoints:")
+    )
+    expect(id, "an emitted route with an endpoints panel").toBeDefined()
+    expect(entryBlock(src, id!)).toContain("providerName:")
+  })
+
+  it("emits per-host pricing, cache multipliers, quantization and availability", async () => {
+    const main = {
+      data: [
+        {
+          id: "vendor/model",
+          pricing: { prompt: "0.000001", completion: "0.000002" },
+        },
+      ],
+    }
+    const endpoints = {
+      endpoints: {
+        "vendor/model": [
+          {
+            provider_name: "Host A",
+            tag: "host-a/fp8",
+            pricing: {
+              prompt: "0.000001",
+              completion: "0.000002",
+              input_cache_read: "0.0000001",
+              input_cache_write: "0.00000125",
+              input_cache_write_1h: "0.000002",
+            },
+            quantization: "fp8",
+            status: 0,
+          },
+          {
+            provider_name: "Host B",
+            pricing: { prompt: "0.0000005", completion: "0.000001" },
+            quantization: "int4",
+            status: -2,
+          },
+        ],
+      },
+    }
+    const ctx: GeneratorContext = {
+      refresh: false,
+      async fetchSource(src) {
+        return src.id === "llm-openrouter" ? main : endpoints
+      },
+    }
+    const files = await llmOpenRouterGenerator.generate(ctx)
+    const block = entryBlock(files[OUTPUT_PATH]!, "vendor/model")
+    expect(block).toContain(
+      'providerName: "Host A", tag: "host-a/fp8", inputPer1M: 1, outputPer1M: 2, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25, cacheWrite1hMultiplier: 2, quantization: "fp8", available: true, status: 0'
+    )
+    expect(block).toContain(
+      'providerName: "Host B", inputPer1M: 0.5, outputPer1M: 1, quantization: "int4", available: false, status: -2'
+    )
+    // Endpoint cache multipliers must not leak onto the flat route fields.
+    expect(block.slice(0, block.indexOf("endpoints:"))).not.toContain("cacheReadMultiplier")
+  })
+
+  it("refreshes per-model endpoints from the live route and emits the snapshot", async () => {
+    const main = {
+      data: [
+        { id: "vendor/a", pricing: { prompt: "0.000001", completion: "0.000002" } },
+        { id: "vendor/missing", pricing: { prompt: "0.000001", completion: "0.000002" } },
+      ],
+    }
+    const fetchMock = vi.fn(async (input: unknown) => {
+      const url = String(input)
+      if (url === "https://openrouter.ai/api/v1/models/vendor/a/endpoints") {
+        return new Response(
+          JSON.stringify({
+            data: {
+              endpoints: [
+                {
+                  provider_name: "Host A",
+                  pricing: {
+                    prompt: "0.000001",
+                    completion: "0.000002",
+                    input_cache_write: "0.00000125",
+                  },
+                  quantization: "bf16",
+                  status: 0,
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (url === "https://openrouter.ai/api/v1/models/vendor/missing/endpoints") {
+        return new Response("", { status: 404 })
+      }
+      return new Response("", { status: 500 })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    try {
+      const files = await llmOpenRouterGenerator.generate({
+        refresh: true,
+        async fetchSource() {
+          return main
+        },
+      })
+      expect(fetchMock).toHaveBeenCalledWith(
+        "https://openrouter.ai/api/v1/models/vendor/a/endpoints",
+        expect.objectContaining({
+          method: "GET",
+          signal: expect.any(AbortSignal),
+        })
+      )
+      const snapshotFile =
+        files["packages/catalog-sync/snapshots/llm-openrouter-endpoints.json"]
+      expect(snapshotFile).toBeDefined()
+      expect(JSON.parse(snapshotFile!)).toEqual({
+        endpoints: {
+          "vendor/a": [
+            {
+              provider_name: "Host A",
+              pricing: {
+                prompt: "0.000001",
+                completion: "0.000002",
+                input_cache_write: "0.00000125",
+              },
+              quantization: "bf16",
+              status: 0,
+            },
+          ],
+        },
+      })
+      expect(files[OUTPUT_PATH]).toContain("cacheWriteMultiplier: 1.25")
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("keeps previously committed endpoint rows when a refresh fails", async () => {
+    const raw = await readFile(
+      join(SNAPSHOTS_DIR, "llm-openrouter-endpoints.json"),
+      "utf8"
+    )
+    const committed = JSON.parse(raw) as {
+      endpoints: Record<string, Array<{ pricing?: { prompt?: unknown; completion?: unknown } }>>
+    }
+    const found = Object.entries(committed.endpoints).find(([, rows]) =>
+      rows.some(
+        row =>
+          typeof row.pricing?.prompt === "string" &&
+          typeof row.pricing?.completion === "string"
+      )
+    )
+    expect(found, "a priced committed endpoint row").toBeDefined()
+    const [id, rows] = found!
+    const failedId = "vendor/failed-without-previous"
+    const main = {
+      data: [
+        { id, pricing: { prompt: "0.000001", completion: "0.000002" } },
+        { id: failedId, pricing: { prompt: "0.000001", completion: "0.000002" } },
+      ],
+    }
+    const fetchMock = vi.fn(async () => new Response("", { status: 400 }))
+    vi.stubGlobal("fetch", fetchMock)
+    const warn = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
+    try {
+      const files = await llmOpenRouterGenerator.generate({
+        refresh: true,
+        async fetchSource() {
+          return main
+        },
+      })
+      const snapshotFile =
+        files["packages/catalog-sync/snapshots/llm-openrouter-endpoints.json"]
+      expect(snapshotFile).toBeDefined()
+      const refreshed = JSON.parse(snapshotFile!) as {
+        endpoints: Record<string, unknown[]>
+      }
+      expect(refreshed.endpoints[id]).toEqual(rows)
+      expect(refreshed.endpoints[failedId]).toBeUndefined()
+      expect(files[OUTPUT_PATH]).toContain("endpoints: [")
+      expect(warn).toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("retains committed rows through the built package entry layouts", async () => {
+    const raw = await readFile(
+      join(SNAPSHOTS_DIR, "llm-openrouter-endpoints.json"),
+      "utf8"
+    )
+    const committed = JSON.parse(raw) as {
+      endpoints: Record<string, Array<{ pricing?: { prompt?: unknown; completion?: unknown } }>>
+    }
+    const found = Object.entries(committed.endpoints).find(([, rows]) =>
+      rows.some(
+        row =>
+          typeof row.pricing?.prompt === "string" &&
+          typeof row.pricing?.completion === "string"
+      )
+    )
+    expect(found, "a priced committed endpoint row").toBeDefined()
+    const [id, rows] = found!
+    const main = {
+      data: [
+        { id, pricing: { prompt: "0.000001", completion: "0.000002" } },
+      ],
+    }
+    const builtEntries = [
+      join(HERE, "..", "..", "dist", "generators", "llm-openrouter.mjs"),
+      join(HERE, "..", "..", "dist", "index.mjs"),
+    ]
+    const fetchMock = vi.fn(async () => new Response("", { status: 400 }))
+    vi.stubGlobal("fetch", fetchMock)
+    const warn = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
+    try {
+      for (const builtEntry of builtEntries) {
+        const mod = (await import(
+          /* @vite-ignore */ pathToFileURL(builtEntry).href
+        )) as { llmOpenRouterGenerator: typeof llmOpenRouterGenerator }
+        const files = await mod.llmOpenRouterGenerator.generate({
+          refresh: true,
+          async fetchSource() {
+            return main
+          },
+        })
+        const snapshotFile =
+          files["packages/catalog-sync/snapshots/llm-openrouter-endpoints.json"]
+        expect(snapshotFile, builtEntry).toBeDefined()
+        const refreshed = JSON.parse(snapshotFile!) as {
+          endpoints: Record<string, unknown[]>
+        }
+        expect(refreshed.endpoints[id], builtEntry).toEqual(rows)
+      }
+    } finally {
+      warn.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("propagates offline endpoint snapshot read errors", async () => {
+    const main = {
+      data: [
+        { id: "vendor/a", pricing: { prompt: "0.000001", completion: "0.000002" } },
+      ],
+    }
+    const ctx: GeneratorContext = {
+      refresh: false,
+      async fetchSource(src) {
+        if (src.id === "llm-openrouter") return main
+        throw new Error('catalog-sync: no committed snapshot for source "llm-openrouter-endpoints"')
+      },
+    }
+    await expect(llmOpenRouterGenerator.generate(ctx)).rejects.toThrow(
+      "llm-openrouter-endpoints"
+    )
+  })
+
   it("declares the expected generator metadata", () => {
     expect(llmOpenRouterGenerator.name).toBe("llm:openrouter")
     expect(llmOpenRouterGenerator.modality).toBe("llm")
@@ -153,6 +419,12 @@ describe("llm:openrouter generator", () => {
     expect(llmOpenRouterGenerator.sources[0]?.url).toBe(
       "https://openrouter.ai/api/v1/models"
     )
+    // The per-model endpoints fan-out is declared separately, not as a literal
+    // source URL that refreshSources would try to GET.
+    expect(llmOpenRouterGenerator.sources.map(s => s.id)).toEqual([
+      "llm-openrouter",
+    ])
+    expect(OPENROUTER_ENDPOINTS_SOURCE.id).toBe("llm-openrouter-endpoints")
   })
 
   it("generates the same bytes whether called directly or through the runner (write=false)", async () => {

@@ -34,6 +34,7 @@ export {
 export type {
   MistralVibeModel,
   LLMPricing,
+  LLMPricingEndpoint,
   LLMPricingTier,
   LLMUsageBreakdown,
   LLMCreditCostResult,
