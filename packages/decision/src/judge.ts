@@ -59,6 +59,7 @@ export type AbstainReason =
   | "invalid-input"
   | "no-match"
   | "unavailable"
+  | "configuration-error"
   | "invalid-output"
   | "self-reported"
   | "declined"

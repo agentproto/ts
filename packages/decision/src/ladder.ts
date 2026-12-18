@@ -12,14 +12,16 @@
  *
  * Supported so far: `choice` and `ordinal` questions, rung modes `decide`
  * and `bound`, the floor (`set` / `min`), `fallback`, exposure limits,
- * calibration (`self-reported` abstains unless allowed), sampled records.
+ * calibration (`self-reported` abstains unless allowed), sampled records,
+ * circuit breakers and the latency budget.
  * Not yet: `verify` rungs (traced as skipped), the `probability` form
- * (see `pickProbability`), circuit breaker, budgets, projections, human rungs.
+ * (see `pickProbability`), cost budgets, projections, human rungs.
  *
  * Browser-safe: no `node:` import.
  */
 
 import { digestOf, fnv1aHasher, type Hasher } from "./digest.js"
+import type { CircuitBreaker } from "./health.js"
 import { optionKeys } from "./judge.js"
 import type {
   AbstainReason,
@@ -70,6 +72,8 @@ export interface DecisionSpec {
   readonly fallback?: string
   /** `sample`: rate in [0,1] of routine decisions recorded. Default 1. */
   readonly record?: { readonly sample?: number }
+  /** Optional decision budget. Only `maxLatencyMs` is enforced by the ladder. */
+  readonly budget?: { readonly maxLatencyMs?: number; readonly maxUsd?: number }
 }
 
 export interface ChoiceResult {
@@ -121,6 +125,8 @@ export interface RunDecisionDeps {
   readonly hasher?: Hasher
   readonly random?: () => number
   readonly newId?: () => string
+  /** Optional per-judge circuit breaker; open circuits abstain without a call. */
+  readonly circuits?: CircuitBreaker
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000
@@ -144,6 +150,7 @@ function defaultId(): string {
 
 export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunDecisionDeps): Promise<Decision> {
   const now = deps.now ?? Date.now
+  const decisionStarted = now()
   const hasher = deps.hasher ?? fnv1aHasher
   const q = spec.question
   const keys = optionKeys(q)
@@ -248,7 +255,21 @@ export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunD
       traces.push({ ...base, status: "abstained", reason, ...extra })
     }
 
+    const timeoutMs = rung.timeoutMs ?? DEFAULT_TIMEOUT_MS
     const judge = deps.resolveJudge(rung.judge)
+    const judgeId = judge?.id ?? rung.judge
+    const checkMeta = judge ? { kind: judge.kind, exposure: judge.exposure } : undefined
+    if (deps.circuits?.gate(judgeId) === "open") {
+      abstain("circuit-open", checkMeta)
+      continue
+    }
+    if (
+      spec.budget?.maxLatencyMs !== undefined &&
+      now() - decisionStarted + timeoutMs > spec.budget.maxLatencyMs
+    ) {
+      abstain("budget-exhausted", checkMeta)
+      continue
+    }
     if (!judge) {
       abstain("unavailable", { detail: "judge not found" })
       continue
@@ -272,7 +293,6 @@ export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunD
     }
 
     // Call the judge under the rung deadline.
-    const timeoutMs = rung.timeoutMs ?? DEFAULT_TIMEOUT_MS
     const started = now()
     const ctx = (signal: AbortSignal) => ({ decisionId, rung: rung.name, deadlineAt: started + timeoutMs, signal })
     let answer: Awaited<ReturnType<Judge["answer"]>> | typeof ABORTED
@@ -292,16 +312,20 @@ export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunD
         if (answer !== ABORTED && signal.aborted) answer = ABORTED // answered after the deadline
       }
     } catch (e) {
-      abstain("unavailable", { ...meta, detail: e instanceof Error ? e.message : String(e), latencyMs: now() - started })
+      const latencyMs = now() - started
+      deps.circuits?.record(judgeId, { status: "abstained", reason: "unavailable", latencyMs })
+      abstain("unavailable", { ...meta, detail: e instanceof Error ? e.message : String(e), latencyMs })
       continue
     } finally {
       if (timer !== undefined) clearTimeout(timer)
     }
     const latencyMs = now() - started
     if (answer === ABORTED) {
+      deps.circuits?.record(judgeId, { status: "abstained", reason: "unavailable", latencyMs })
       abstain("unavailable", { ...meta, detail: deps.signal?.aborted ? "aborted" : "rung deadline exceeded", latencyMs })
       continue
     }
+    deps.circuits?.record(judgeId, answer)
     if (answer.status === "abstained") {
       abstain(answer.reason, { ...meta, ...(answer.detail !== undefined ? { detail: answer.detail } : {}), latencyMs, ...(answer.cost ? { cost: answer.cost } : {}) })
       continue

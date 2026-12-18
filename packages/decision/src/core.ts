@@ -48,3 +48,5 @@ export {
 export type { DecisionRecordLine, DecisionSink, RecordOptions, RecordReason, RecordSampling } from "./record.js"
 export { JEV_DEFAULT_MODEL, JEV_DEFAULT_URL, createJevJudge } from "./jev-judge.js"
 export type { JevJudgeOptions } from "./jev-judge.js"
+export { createCircuitBreaker } from "./health.js"
+export type { CircuitBreaker, CircuitState } from "./health.js"
