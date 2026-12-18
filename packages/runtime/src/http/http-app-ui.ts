@@ -42,7 +42,7 @@ import { renderAppUiBuildingHtml, renderAppUiErrorHtml } from "../apps/ui-placeh
 import { INSTALLED_STORE_APP_ID, STORE_PANEL_APP_ID, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
 import { isValidAppEmbedToken } from "../embed-tokens.js"
 import { mimeTypeFor } from "../messaging/outbound-adapters.js"
-import { resolveRequestHttpBaseUrl } from "../public-origins.js"
+import { resolvePublicBase, resolveRequestHttpBaseUrl } from "../public-origins.js"
 
 /** The daemon's own HTTP origin as seen by THIS request — used to re-bake
  *  live-session's `window.__APP_INIT__.httpBaseUrl` for `GET
@@ -59,6 +59,11 @@ import { resolveRequestHttpBaseUrl } from "../public-origins.js"
  *  front door doesn't get rewritten as `http` in the served page. */
 export function requestHttpBaseUrl(req: IncomingMessage): string {
   return resolveRequestHttpBaseUrl(req.headers)
+}
+
+function publicInstallBase(req: IncomingMessage, base: string): string {
+  const { pathPrefix } = resolvePublicBase(req.headers)
+  return pathPrefix && !base.startsWith(`${pathPrefix}/`) ? pathPrefix + base : base
 }
 
 /** `GET /apps/:appId/ui` — an installed app's `ui.path` html, or (when
@@ -193,7 +198,8 @@ export async function handleAppUiPage(
       const st = await stat(uiPath)
       // Installable UI: tags depend on the request's path prefix and on the
       // app's icon list, so they ride in the cache key.
-      const base = appBasePath(reqPath)
+      const appBase = appBasePath(reqPath)
+      const base = appBase ? publicInstallBase(req, appBase) : undefined
       const { icons, served } = base ? await servedInstallIcons(app) : { icons: [], served: [] }
       rep = await appUiRepresentations.get(
         `page\0${uiPath}\0${baseUrl}\0${variant ?? ""}\0${base ?? ""}\0${bridgeTarget ?? ""}\0${JSON.stringify(app.ui.install ?? null)}\0${JSON.stringify(icons)}\0${served.join()}`,
@@ -318,6 +324,7 @@ export const APP_MANIFEST_RE = /^\/apps\/(.+?)\/manifest\.webmanifest$/
 export const APP_ICON_RE = /^\/apps\/(.+?)\/icons\/(\d{1,2})$/
 
 export async function handleAppManifest(
+  req: IncomingMessage,
   res: ServerResponse,
   appId: string,
   appRegistry: AppRegistry,
@@ -329,7 +336,7 @@ export async function handleAppManifest(
     res.end(JSON.stringify({ error: "not_found" }))
     return
   }
-  const manifest = await buildAppManifest(app, base)
+  const manifest = await buildAppManifest(app, base, publicInstallBase(req, base))
   res.writeHead(200, {
     "content-type": "application/manifest+json; charset=utf-8",
     "cache-control": "no-cache",

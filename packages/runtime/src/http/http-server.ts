@@ -5433,7 +5433,7 @@ export async function startHttpServer(
               res.end(JSON.stringify({ error: "not_found" }))
               return
             }
-            if (manifestMatch) await handleAppManifest(res, installAppId, opts.appRegistry, installBase)
+            if (manifestMatch) await handleAppManifest(req, res, installAppId, opts.appRegistry, installBase)
             else await handleAppIcon(res, installAppId, Number(iconMatch![2]), opts.appRegistry)
             return
           }

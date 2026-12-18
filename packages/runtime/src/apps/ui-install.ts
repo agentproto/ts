@@ -183,8 +183,8 @@ export function appBasePath(requestPath: string): string | undefined {
   return /^(.*\/apps\/.+?)\/(?:ui(?:\/.*)?|manifest\.webmanifest|icons\/\d+)$/.exec(requestPath)?.[1]
 }
 
-/** The web app manifest for an installed app, URLs rooted at `base`. */
-export async function buildAppManifest(app: InstallableApp, base: string): Promise<AppWebManifest> {
+/** Build the manifest with a stable app ID and URLs rooted at the public app base. */
+export async function buildAppManifest(app: InstallableApp, base: string, publicBase = base): Promise<AppWebManifest> {
   const name = appDisplayName(app)
   const theme = appThemeColor(app)
   const icons = await resolveInstallIcons(app)
@@ -193,15 +193,15 @@ export async function buildAppManifest(app: InstallableApp, base: string): Promi
     name,
     short_name: app.ui?.install?.shortName ?? cutChars(name, SHORT_NAME_MAX),
     id: `${base}/ui`,
-    start_url: `${base}/ui`,
-    scope: `${base}/`,
+    start_url: `${publicBase}/ui`,
+    scope: `${publicBase}/`,
     display: app.ui?.install?.display ?? "standalone",
     theme_color: theme,
     background_color: app.ui?.install?.backgroundColor ?? theme,
     // An icon that cannot be served is left out, never advertised as a 404.
     icons: icons.flatMap((icon, i) => {
       const s = served[i]
-      return s ? [{ src: `${base}/icons/${i}`, sizes: icon.sizes, type: s.type, ...(icon.purpose ? { purpose: icon.purpose } : {}) }] : []
+      return s ? [{ src: `${publicBase}/icons/${i}`, sizes: icon.sizes, type: s.type, ...(icon.purpose ? { purpose: icon.purpose } : {}) }] : []
     }),
   }
 }
