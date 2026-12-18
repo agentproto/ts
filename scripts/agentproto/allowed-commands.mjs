@@ -16,7 +16,7 @@
  *
  * No dependencies.
  */
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
@@ -193,11 +193,28 @@ function main() {
   if (!report.ok) process.exit(1)
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+function realPathSafe(p) {
   try {
-    main()
-  } catch (err) {
-    console.error(err instanceof Error ? err.message : String(err))
-    process.exit(1)
+    return realpathSync(p)
+  } catch {
+    return resolve(p)
+  }
+}
+
+// Direct-invocation guard: `node <path>` sets process.argv[1] to the path as
+// given (which may be a symlink), while import.meta.url is the resolved
+// module URL (also possibly a symlink). Compare the real paths on both
+// sides so the script still runs when invoked through a symlink
+// (e.g. /var -> /private/var on macOS).
+if (process.argv[1]) {
+  const invokedUrl = pathToFileURL(realPathSafe(process.argv[1])).href
+  const moduleUrl = pathToFileURL(realPathSafe(fileURLToPath(import.meta.url))).href
+  if (invokedUrl === moduleUrl) {
+    try {
+      main()
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err))
+      process.exit(1)
+    }
   }
 }

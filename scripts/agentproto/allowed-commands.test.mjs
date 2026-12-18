@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -112,6 +112,29 @@ test("the CLI --check and --json agree with the canonical in a temporary repo ro
     })
   const deriveResult = runCli([])
   assert.equal(deriveResult.status, 0, deriveResult.stdout + deriveResult.stderr)
+  const checkResult = runCli(["--check"])
+  assert.equal(checkResult.status, 0, checkResult.stdout + checkResult.stderr)
+  const jsonResult = runCli(["--json"])
+  assert.equal(jsonResult.status, 0, jsonResult.stdout + jsonResult.stderr)
+  assert.equal(JSON.parse(jsonResult.stdout).ok, true)
+})
+
+test("the CLI runs when invoked through a symlinked path", () => {
+  // Node resolves the entry module to its real path for import.meta.url,
+  // while process.argv[1] keeps the symlink path; the direct-invocation
+  // guard must compare real paths on both sides.
+  const base = mkdtempSync(join(tmpdir(), "allowed-commands-symlink-"))
+  const root = join(base, "root")
+  const link = join(base, "link")
+  mkdirSync(join(root, "scripts", "agentproto"), { recursive: true })
+  symlinkSync(root, link)
+  copyFileSync(SCRIPT, join(root, "scripts", "agentproto", "allowed-commands.mjs"))
+  copyFileSync(canonicalPath(ROOT), join(root, "allowed-commands.repo.json"))
+  const cliViaLink = join(link, "scripts", "agentproto", "allowed-commands.mjs")
+  const runCli = (args) => spawnSync(process.execPath, [cliViaLink, ...args], { encoding: "utf8" })
+  const deriveResult = runCli([])
+  assert.equal(deriveResult.status, 0, deriveResult.stdout + deriveResult.stderr)
+  assert.equal(existsSync(allowlistPath(root)), true)
   const checkResult = runCli(["--check"])
   assert.equal(checkResult.status, 0, checkResult.stdout + checkResult.stderr)
   const jsonResult = runCli(["--json"])
