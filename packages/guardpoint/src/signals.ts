@@ -260,6 +260,23 @@ function compilePatternFile(file: {
   return { name: file.name, patterns, ignoreQuotes }
 }
 
+function matchingSentences(projected: Projection, file: CompiledPatternFile): string[] {
+  const clean = file.ignoreQuotes ? removeQuotations : (text: string) => text
+  const sentences = projected.sentences?.map(clean) ?? splitSentences(clean(projected.text))
+  return sentences.filter(sentence => {
+    const folded = fold(sentence)
+    return file.patterns.some(pattern => containsPattern(folded, pattern))
+  })
+}
+
+export function findPatternExcerpt(pack: RulesPack, projected: Projection): string | undefined {
+  for (const file of pack.patterns) {
+    const match = matchingSentences(projected, compilePatternFile(file))[0]
+    if (match !== undefined) return match.trim().slice(0, 280)
+  }
+  return undefined
+}
+
 function factSignalValue(value: SignalValue | string[]): SignalValue | undefined {
   if (Array.isArray(value)) return value.length
   if (typeof value === "boolean" || typeof value === "number") return value
@@ -279,25 +296,7 @@ export function computeSignals(pack: RulesPack, projection: Projection): Record<
 
   for (const file of pack.patterns ?? []) {
     const compiled = compilePatternFile(file)
-    let sentences: string[]
-    if (compiled.ignoreQuotes) {
-      if (projected.sentences !== undefined) {
-        sentences = projected.sentences.map(removeQuotations)
-      } else {
-        sentences = splitSentences(removeQuotations(projected.text))
-      }
-    } else {
-      sentences = projected.sentences ?? splitSentences(projected.text)
-    }
-
-    let count = 0
-    if (compiled.patterns.length > 0) {
-      for (const sentence of sentences) {
-        const folded = fold(sentence)
-        if (folded === "") continue
-        if (compiled.patterns.some(pattern => containsPattern(folded, pattern))) count++
-      }
-    }
+    const count = matchingSentences(projected, compiled).length
     signals[`form.${compiled.name}`] = count > 0
     signals[`form.${compiled.name}.count`] = count
   }

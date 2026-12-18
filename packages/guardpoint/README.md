@@ -1,6 +1,6 @@
 # @agentproto/guardpoint
 
-Rules-pack loader and digest for the guardpoint profile.
+Rules-pack loading, compilation, and evaluation for the guardpoint profile.
 
 ## API
 
@@ -34,6 +34,18 @@ if (result.ok) {
 - `LIMITS` holds the projection bounds: `textChars`, `sentences`,
   `attachments`, `attachmentChars`, `factKeys`, `factItems` and
   `factStringChars`.
+- `compilePack(pack, digest)` compiles a loaded pack into an AIP-65 decision
+  spec with a structural and a semantic rules judge (`compiled.spec`,
+  `compiled.structural`, `compiled.semantic`, `compiled.rules`).
+- `evaluate({ seam, pack, projection, ... })` runs the compiled pack against a
+  projection and returns a `GuardVerdict` (disposition, deciding rule,
+  correction, excerpt, shadow observation, abstention policy, degradation and
+  the decision trace).
+- `allowedDisposition(wanted, seam)` degrades a disposition the seam cannot
+  carry out (`rewrite`/`hold` → `annotate` → `pass`).
+- `createRewriteLedger()` tracks per-turn rewrites and caps repeats (2 by
+  default). Set `createRewriteLedger({ max })` to change the ceiling. A
+  negative ceiling disables the cap.
 
 ## Pack format (v1)
 
@@ -48,11 +60,17 @@ A pack is a directory:
   (expected digest, checked after loading). Any other manifest key is an error.
   Paths must stay inside the pack directory.
 - Each rule file is YAML with required `id`, `version` (strict semver), and
-  `family` (`structural` or `semantic`). Optional fields: `fires` (object with
-  integer `min >= 1` and string array `signals`), `dispositions` (array of
-  `pass`, `annotate`, `rewrite`, `hold`, `redirect`, `block`), `on_abstain`
-  (`pass-counted`, `escalate`, `hold`), and `correction` (string). Unknown keys
-  and duplicate rule ids are errors.
+  `family` (`structural` or `semantic`). A structural rule MUST carry `when`,
+  an AIP-65 decision condition (`allOf`, `anyOf`, `not`, or a field comparison
+  with `eq`, `neq`, `gte`, `lte`, `lt`, `gt`, `contains`) over the signals,
+  copied facts or `projection.truncated`. Its optional `outcome` is `fault`
+  (default) or `ok`. A semantic rule has no `when`: it fires when at least
+  `fires.min` of its `fires.signals` are true. Other optional fields:
+  `fires` (object with integer `min >= 1` and string array `signals`),
+  `dispositions` (array of `pass`, `annotate`, `rewrite`, `hold`, `redirect`,
+  `block`), `on_abstain` (`pass-counted`, `escalate`, `hold`), and `correction`
+  (string). Unknown keys, unknown outcomes, malformed conditions and duplicate
+  rule ids are errors.
 - Each file under `patterns` is a text file with one pattern per line; blank
   lines and lines starting with `#` are ignored, except `#!` directive lines. It
   loads as `{ name: <file stem>, patterns: string[], directives: string[] }`.

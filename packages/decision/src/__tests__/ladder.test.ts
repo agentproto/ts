@@ -74,9 +74,9 @@ describe("runDecision", () => {
     const d = await runDecision(choiceSpec([{ name: "r1", judge: "j" }]), {}, { resolveJudge: () => j })
     expect(d.rungs[0]).toMatchObject({ status: "abstained", reason: "unavailable" })
   })
-  it("an unresolvable judge abstains unavailable", async () => {
+  it("an unresolvable judge abstains with a configuration error", async () => {
     const d = await runDecision(choiceSpec([{ name: "r1", judge: "nope" }]), {}, { resolveJudge: () => undefined })
-    expect(d.rungs[0]).toMatchObject({ status: "abstained", reason: "unavailable" })
+    expect(d.rungs[0]).toMatchObject({ status: "abstained", reason: "configuration-error" })
   })
   it("probabilities over unknown keys or not summing to 1 are invalid-output", async () => {
     const j1 = fake("j", "typed", () => answered({ a: 0.5, zzz: 0.5 }))

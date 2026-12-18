@@ -1,27 +1,30 @@
 import { readdir, readFile, realpath, stat } from "node:fs/promises"
 import type { Dirent } from "node:fs"
 import { basename, extname, isAbsolute, join, posix, relative, resolve, sep } from "node:path"
+import { parseWhen, type DecisionWhen } from "@agentproto/decision"
 import { parse } from "yaml"
 import { rulesDigest } from "./digest.js"
+import type { AbstainPolicy, Disposition } from "./dispositions.js"
 
-type RuleFamily = "structural" | "semantic"
-type Disposition = "pass" | "annotate" | "rewrite" | "hold" | "redirect" | "block"
-type AbstainBehavior = "pass-counted" | "escalate" | "hold"
-type Mode = "off" | "shadow" | "warn" | "enforce"
+export type RuleFamily = "structural" | "semantic"
+export type RuleOutcome = "fault" | "ok"
+export type Mode = "off" | "shadow" | "warn" | "enforce"
 
-interface RuleFires {
+export interface RuleFires {
   min: number
   signals: string[]
 }
 
-interface LoadedRule {
+export interface LoadedRule {
   path: string
   id: string
   version: string
   family: RuleFamily
+  when?: DecisionWhen
+  outcome?: RuleOutcome
   fires?: RuleFires
   dispositions?: Disposition[]
-  on_abstain?: AbstainBehavior
+  on_abstain?: AbstainPolicy
   correction?: string
 }
 
@@ -50,6 +53,8 @@ interface RulesManifest {
 }
 
 export interface RulesPack {
+  /** Digest computed from loaded pack files. */
+  digest?: string
   manifest: RulesManifest
   rules: LoadedRule[]
   patterns: LoadedPatternFile[]
@@ -63,9 +68,10 @@ export type LoadResult =
 const KEBAB_CASE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const STRICT_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const DISPOSITIONS: readonly Disposition[] = ["pass", "annotate", "rewrite", "hold", "redirect", "block"]
-const ABSTAIN_BEHAVIORS: readonly AbstainBehavior[] = ["pass-counted", "escalate", "hold"]
+const ABSTAIN_BEHAVIORS: readonly AbstainPolicy[] = ["pass-counted", "escalate", "hold"]
 const MODES: readonly Mode[] = ["off", "shadow", "warn", "enforce"]
 const FAMILIES: readonly RuleFamily[] = ["structural", "semantic"]
+const OUTCOMES: readonly RuleOutcome[] = ["fault", "ok"]
 
 const MANIFEST_KEYS = new Set([
   "id",
@@ -79,7 +85,17 @@ const MANIFEST_KEYS = new Set([
   "cases",
   "digest",
 ])
-const RULE_KEYS = new Set(["id", "version", "family", "fires", "dispositions", "on_abstain", "correction"])
+const RULE_KEYS = new Set([
+  "id",
+  "version",
+  "family",
+  "when",
+  "outcome",
+  "fires",
+  "dispositions",
+  "on_abstain",
+  "correction",
+])
 const FIRES_KEYS = new Set(["min", "signals"])
 const BUDGET_KEYS = new Set(["maxLatencyMs"])
 
@@ -371,6 +387,27 @@ function parseRule(path: string, bytes: Uint8Array, errors: string[]): LoadedRul
   else if (!isOneOf(raw.family, FAMILIES)) fail(`field "family" must be one of ${FAMILIES.join(", ")}`)
   else family = raw.family
 
+  let when: DecisionWhen | undefined
+  if (raw.when !== undefined) {
+    const parsed = parseWhen(raw.when)
+    if (parsed.ok) when = parsed.when
+    else fail(`field "when" is invalid: ${parsed.errors.join("; ")}`)
+  } else if (family === "structural") {
+    fail('missing required field "when" for a structural rule')
+  }
+  if (family === "semantic" && raw.when !== undefined) {
+    fail('field "when" is only allowed on structural rules')
+  }
+
+  let outcome: RuleOutcome | undefined
+  if (raw.outcome !== undefined) {
+    if (!isOneOf(raw.outcome, OUTCOMES)) {
+      fail(`field "outcome" must be one of ${OUTCOMES.join(", ")}`)
+    } else {
+      outcome = raw.outcome
+    }
+  }
+
   let fires: RuleFires | undefined
   if (raw.fires !== undefined) {
     if (!isPlainObject(raw.fires)) {
@@ -439,7 +476,7 @@ function parseRule(path: string, bytes: Uint8Array, errors: string[]): LoadedRul
     }
   }
 
-  let onAbstain: AbstainBehavior | undefined
+  let onAbstain: AbstainPolicy | undefined
   if (raw.on_abstain !== undefined) {
     if (!isOneOf(raw.on_abstain, ABSTAIN_BEHAVIORS)) {
       fail(`field "on_abstain" must be one of ${ABSTAIN_BEHAVIORS.join(", ")}`)
@@ -456,6 +493,8 @@ function parseRule(path: string, bytes: Uint8Array, errors: string[]): LoadedRul
 
   if (!valid || id === undefined || version === undefined || family === undefined) return null
   const rule: LoadedRule = { path, id, version, family }
+  if (when !== undefined) rule.when = when
+  if (outcome !== undefined) rule.outcome = outcome
   if (fires !== undefined) rule.fires = fires
   if (dispositions !== undefined) rule.dispositions = dispositions
   if (onAbstain !== undefined) rule.on_abstain = onAbstain
@@ -750,7 +789,7 @@ export async function loadPack(dir: string): Promise<LoadResult> {
 
   return {
     ok: true,
-    pack: { manifest: parsed.manifest, rules, patterns, cases },
+    pack: { manifest: parsed.manifest, rules, patterns, cases, digest },
     digest,
   }
 }

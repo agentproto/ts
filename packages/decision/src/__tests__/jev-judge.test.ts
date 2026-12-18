@@ -38,7 +38,7 @@ describe("createJevJudge", () => {
   it("refuses a missing key without calling fetch", async () => {
     const fetch = vi.fn()
     const j = createJevJudge({ baseUrl: "https://j", apiKey: "", fetch: fetch as unknown as typeof globalThis.fetch })
-    expect(await j.answer(q, {}, ctx())).toMatchObject({ status: "abstained", reason: "unavailable" })
+    expect(await j.answer(q, {}, ctx())).toMatchObject({ status: "abstained", reason: "configuration-error" })
     expect(fetch).not.toHaveBeenCalled()
   })
 })

@@ -1,7 +1,7 @@
 {
   "name": "@agentproto/guardpoint",
   "version": "0.1.0",
-  "description": "Rules-pack loader and digest for the guardpoint profile.",
+  "description": "Rules-pack loading, compilation, and evaluation for the guardpoint profile.",
   "keywords": [
     "agentproto",
     "guardpoint",
@@ -46,6 +46,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@agentproto/decision": "workspace:*",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
