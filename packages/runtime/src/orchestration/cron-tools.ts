@@ -15,6 +15,7 @@ import {
   cronJobHealth,
   isSelfSchedulingTool,
   type CronJob,
+  type CronJobHealth,
   type CronScheduler,
 } from "../automation/cron-scheduler.js"
 import type { SessionsRegistry } from "../sessions/types.js"
@@ -242,6 +243,34 @@ export function registerCronTools(
         itemKey: "jobs",
       }),
     ],
+  })
+
+  const cronGetSchema = z.object({
+    jobId: z.string().min(1).describe("Job id returned by cron_create or cron_list."),
+  })
+  type CronGetInput = z.infer<typeof cronGetSchema>
+  type CronGetOutput = CronJob & {
+    health: CronJobHealth
+    running: boolean
+    runningSessionId?: string
+  }
+  registerBuiltinTool<CronGetInput, CronGetOutput>(server, {
+    id: "cron_get",
+    description: "Read ONE cron job by id: its complete record (every field cron_list returns with `full: true`), " +
+        "its `health` projection, and its live run state — `running` while a spawn or an observation is in " +
+        "progress, with `runningSessionId` the session the in-flight run spawned, as soon as it is known. " +
+        "An unknown id is an error.",
+    inputSchema: cronGetSchema,
+    handler: async ({ jobId }) => {
+      const job = cronScheduler.get(jobId)
+      if (!job) throw new Error(`cron job not found: ${jobId}`)
+      return {
+        ...job,
+        health: cronJobHealth(job),
+        ...cronScheduler.runState(jobId),
+      }
+    },
+    transformers: [catchErrors()],
   })
 
   server.tool(
