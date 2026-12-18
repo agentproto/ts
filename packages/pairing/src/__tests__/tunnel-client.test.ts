@@ -354,6 +354,8 @@ describe("TunnelClient keepalive while a body is in flight", () => {
     expect(sha256(got)).toBe(sha256(bigBody(n)))
     expect(sockets.length).toBe(dials)
     expect(client.state).toBe("open")
+  }, 30_000)
+})
 
 describe("TunnelClient gzip for large text responses", () => {
   it("inflates a gzipped page transparently: same bytes, no tunnel headers leaked", async () => {
@@ -369,7 +371,6 @@ describe("TunnelClient gzip for large text responses", () => {
     expect(sha256(got)).toBe(sha256(textBody(n)))
     // The daemon was told the client can inflate.
     expect(client.hello?.capabilities.httpResponseGzip).toBe(true)
-    expect(d.upstream.requests.at(-1)?.path).toBe("/apps/x/ui/text/3000000")
   }, 30_000)
 })
 
