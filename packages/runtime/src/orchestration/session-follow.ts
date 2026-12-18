@@ -158,8 +158,9 @@ export interface WireSessionFollowOptions {
    *  then, so a later delete or rename cannot change the outcome. */
   sourceUrgency?: (desc: SessionDescriptor) => "fyi" | undefined
   /** True when an active sentinel owned by `followerId` already watches this
-   *  PR url: the follow's own pr-* event is then redundant and skipped. */
-  sentinelCoversPr?: (followerId: string, prUrl: string) => boolean
+   *  PR url AND subscribes to the matching event type: the follow's own pr-*
+   *  event is then redundant and skipped. */
+  sentinelCoversPr?: (followerId: string, prUrl: string, event: "pr-opened" | "pr-merged") => boolean
   /** Durable (follower, session, PR, type) delivery journal. Default
    *  `~/.agentproto/follows-pr-sent.jsonl`. */
   prSentPath?: string
@@ -690,14 +691,18 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
     const lines = readFileSync(prSentPath, "utf8").split("\n").filter(l => l.trim())
     for (const l of lines.slice(-PR_SENT_CAP)) prSent.add(l)
     if (lines.length > PR_SENT_CAP) {
-      writeFileSync(prSentPath, [...prSent].join("\n") + "\n", { mode: 0o600 })
+      const tmp = `${prSentPath}.tmp`
+      writeFileSync(tmp, [...prSent].join("\n") + "\n", { mode: 0o600 })
+      renameSync(tmp, prSentPath)
     }
   } catch {
     // no journal yet
   }
   const prSentKey = (follower: string, sessionId: string, key: string, event: string): string =>
     JSON.stringify([follower, sessionId, key, event])
-  /** First claim wins; false = already delivered (or queued) to this follower. */
+  /** First claim wins; false = already delivered (or queued) to this follower.
+   *  Claimed at enqueue on purpose: a dropped digest is not retried from a
+   *  re-projection, which is the replay this journal exists to stop. */
   function claimPrSent(k: string): boolean {
     if (prSent.has(k)) return false
     prSent.add(k)
@@ -1527,9 +1532,15 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
         }
         if (alreadyClaimed) continue
         if ((signal.event === "pr-opened" || signal.event === "pr-merged") && signal.key) {
-          // An active sentinel of this follower already reports the PR.
-          if (signal.prUrl && opts.sentinelCoversPr?.(follow.follower, signal.prUrl)) continue
-          if (!claimPrSent(prSentKey(follow.follower, signal.sessionId, signal.key, signal.event))) continue
+          // Keyed by the PR url (activity ids carry no repo).
+          const claimed = claimPrSent(
+            prSentKey(follow.follower, signal.sessionId, signal.prUrl ?? signal.key, signal.event),
+          )
+          if (!claimed) continue
+          // An active sentinel of this follower already reports the PR. The
+          // claim above is kept so the follow stays silent after that
+          // sentinel is removed (its terminal event ends it).
+          if (signal.prUrl && opts.sentinelCoversPr?.(follow.follower, signal.prUrl, signal.event)) continue
         }
         claimed.add(follow.follower)
         enqueue(follow.follower, follow, {
