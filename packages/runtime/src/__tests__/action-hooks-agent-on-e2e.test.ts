@@ -76,6 +76,7 @@ function fakeCron(): CronScheduler {
     },
     list: () => Array.from(jobs.values()),
     get: id => jobs.get(id),
+    runState: () => ({ running: false }),
     rearmSessionTarget: () => [],
     async update(id, patch) {
       const job = jobs.get(id)

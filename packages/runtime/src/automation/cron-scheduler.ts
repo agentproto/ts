@@ -317,6 +317,14 @@ export interface CronScheduler {
   get(id: string): CronJob | undefined
 
   /**
+   * Live run state for one job: `running` is true while a spawn or an
+   * observation lease is held, and `runningSessionId` is the session the
+   * in-flight run spawned, as soon as it is known. An unknown id returns
+   * `{ running: false }`.
+   */
+  runState(id: string): { running: boolean; runningSessionId?: string }
+
+  /**
    * Re-point every `prompt-session` job that named `fromSessionId` at
    * `toSessionId`: the cron RE-ARM a session restart needs. A restart
    * retires the old row and continues the same conversation under a NEW id,
@@ -371,6 +379,12 @@ interface JobState {
    * observation dies with the daemon.
    */
   observing?: boolean
+  /**
+   * Session id spawned by the in-flight run, surfaced by `runState()` /
+   * `cron_get`. Set as soon as the spawn reports it and cleared when the run
+   * is finalized. Not persisted: it dies with the run.
+   */
+  runningSessionId?: string
 }
 
 // ── Factory ──────────────────────────────────────────────────────────
@@ -1142,6 +1156,8 @@ export function createCronScheduler(opts: {
     spawnError: string | undefined,
     fallbackSummary?: string,
   ): void => {
+    // The run is over: nothing in flight for `runState()` to report anymore.
+    state.runningSessionId = undefined
     const { job } = state
     const outcome = obs.outcome
     const productive = outcome === "produced"
@@ -1211,6 +1227,9 @@ export function createCronScheduler(opts: {
     let error: string | undefined
     try {
       result = await executeAction(job)
+      // Known as soon as the spawn returns; `cron_get` reads it while the
+      // observation below is still in flight.
+      if (result.sessionId) state.runningSessionId = result.sessionId
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
       result = { ok: false, summary: error }
@@ -1356,6 +1375,17 @@ export function createCronScheduler(opts: {
 
     get(id) {
       return jobs.get(id)?.job
+    },
+
+    runState(id) {
+      const state = jobs.get(id)
+      if (!state) return { running: false }
+      return {
+        // Either lease means a run is in flight: the spawn itself, or the
+        // observation that follows it.
+        running: state.running === true || state.observing === true,
+        ...(state.runningSessionId ? { runningSessionId: state.runningSessionId } : {}),
+      }
     },
 
     rearmSessionTarget(fromSessionId, toSessionId) {
