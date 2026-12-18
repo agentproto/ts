@@ -13,6 +13,35 @@ import type { CatalogProvider } from "../schema/base.js"
 import type { LlmBatchFacet } from "../schema/llm.js"
 import { getProviderBatchFacet, isDiscountedXaiBatchModel } from "./batch.js"
 
+/**
+ * One hosting provider's rate for an OpenRouter route, from OpenRouter's
+ * public `GET /api/v1/models/{id}/endpoints` payload. Prices are USD per 1M
+ * tokens; cache multipliers are ratios against this endpoint's own
+ * `inputPer1M` (same convention as the route-level fields above).
+ */
+export interface LLMPricingEndpoint {
+  /** Hosting provider name (OpenRouter `provider_name`, e.g. "DeepInfra"). */
+  providerName: string
+  /** OpenRouter routing tag for this endpoint (e.g. "deepinfra/fp4"). */
+  tag?: string
+  /** Provider cost: $ per 1M input tokens */
+  inputPer1M: number
+  /** Provider cost: $ per 1M output tokens */
+  outputPer1M: number
+  /** Cache-read price as a ratio of this endpoint's `inputPer1M`. */
+  cacheReadMultiplier?: number
+  /** Cache-write (default 5-minute TTL) price as a ratio of `inputPer1M`. */
+  cacheWriteMultiplier?: number
+  /** Cache-write (1-hour TTL) price as a ratio of `inputPer1M`. */
+  cacheWrite1hMultiplier?: number
+  /** Provider quantization (e.g. "fp8", "fp4", "bf16", "unknown"). */
+  quantization?: string
+  /** True when OpenRouter reports the endpoint as available (`status === 0`). */
+  available: boolean
+  /** Raw OpenRouter endpoint status code (0 = available; negative = degraded/down). */
+  status?: number
+}
+
 export interface LLMPricing {
   /** Optional batch capability override for this route. */
   batch?: LlmBatchFacet
@@ -57,6 +86,14 @@ export interface LLMPricing {
    * a route that can serve 1-hour caching should carry this field.
    */
   cacheWrite1hMultiplier?: number
+  /**
+   * Per-hosting-provider rates for OpenRouter routes, from the provider's
+   * per-model `/endpoints` route. Additive/optional: the flat fields above
+   * stay the route-level rate every existing consumer reads. Each row carries
+   * its own input/output prices, cache multipliers, quantization and
+   * availability.
+   */
+  endpoints?: readonly LLMPricingEndpoint[]
   /**
    * Prompt-length price tiers, ascending by `aboveInputTokens`. The flat
    * fields above are the base tier (short prompts); a request whose prompt

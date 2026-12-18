@@ -123,18 +123,31 @@ models changed" log — NOT the changesets-driven `CHANGELOG.md` next to it
 
 ### `llm:openrouter`
 
-Source: `https://openrouter.ai/api/v1/models` (pinned snapshot:
-`snapshots/llm-openrouter.json`). Emits
+Sources: `https://openrouter.ai/api/v1/models` (pinned snapshot:
+`snapshots/llm-openrouter.json`) and the public per-model
+`https://openrouter.ai/api/v1/models/{id}/endpoints` route (pinned snapshot:
+`snapshots/llm-openrouter-endpoints.json`, a sorted map of model id → hosting
+providers). Emits
 `packages/model-catalog/src/llm/openrouter-routes.generated.ts` — a drop-in
 `OPENROUTER_ROUTES: Record<string, LLMPricing>` plus the derived
 `OPENROUTER_PROVIDERS` list.
 
 - Per-token USD prices → `inputPer1M` / `outputPer1M` (USD per 1M tokens).
-- `cache_read` / `cache_write` (when present) → `cacheReadMultiplier` /
-  `cacheWriteMultiplier` (ratio vs base input). The committed model-catalog
-  file omits these; this generator emits them when the source carries them
-  (P3 spec: "plus cache fields if the source has them") — additive and
-  `LLMPricing`-compatible.
+- `input_cache_read` / `input_cache_write` / `input_cache_write_1h` (when
+  present) → `cacheReadMultiplier` / `cacheWriteMultiplier` /
+  `cacheWrite1hMultiplier` (each ratio vs the route's own base input).
+  The flat route fields stay unchanged for existing consumers.
+- Each route also gets an optional `endpoints` array from the per-model
+  `/endpoints` route, one row per hosting provider: `providerName`, optional
+  routing `tag`, `inputPer1M` / `outputPer1M`, the same cache multipliers
+  relative to that endpoint's own input, `quantization`, `available` (status
+  0) and the raw `status`. This is additive metadata: the flat route-level
+  fields above still drive existing cost calculations.
+- `--refresh` fetches the main list once through the pinned source, then each
+  model's `/endpoints` route in a bounded worker pool (retrying transient
+  429/5xx/network failures) and writes the refreshed endpoints snapshot
+  alongside the generated file. 404s and failed per-model requests are skipped
+  without aborting the sync. Offline runs read both committed snapshots only.
 - `pricing.overrides` entries keyed solely on `min_prompt_tokens` → a `tiers`
   array (`{ aboveInputTokens, inputPer1M, outputPer1M, … }`) on the row, so
   long prompts bill at the higher rate. Time-of-day discounts are ignored.

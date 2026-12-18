@@ -57,6 +57,12 @@ promptTokens)` flattens a row to the rates for a given prompt length, and the
 cost calculators bill the whole request at the tier its prompt falls in
 (cache-read and cache-write input count toward that length).
 
+OpenRouter routes may also carry an optional `endpoints` array of hosting
+providers (`providerName`, `tag?`, `inputPer1M`, `outputPer1M`,
+`cacheReadMultiplier?`, `cacheWriteMultiplier?`, `cacheWrite1hMultiplier?`,
+`quantization?`, `available`, `status?`). This is additive/descriptive: the
+route-level fields above remain the prices used by the cost helpers.
+
 ### Native batch pricing
 
 `getProviderBatchFacet(provider)` reports native batch API capabilities.
