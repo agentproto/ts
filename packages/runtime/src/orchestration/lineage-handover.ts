@@ -118,7 +118,7 @@ export function allChildrenOf(
   parentId: string,
 ): SessionDescriptor[] {
   return registry
-    .list({ includeArchived: true })
+    .list({ includeArchived: true, includeCold: true })
     .filter(d => d.parentSessionId === parentId)
     .sort((a, b) => a.id.localeCompare(b.id))
 }
@@ -312,6 +312,18 @@ export function findLiveLabelHolder(
   return registry
     .list()
     .find(d => d.operatorLabel === label && d.id !== exceptId && isLiveSession(d))
+}
+
+/** An operator starting a permanent root can reuse an unambiguous ended
+ *  identity. A live holder or several predecessors require an explicit id. */
+export function findPermanentPredecessor(registry: Pick<SessionsRegistry, "list">, label: string): SessionDescriptor | undefined {
+  const rows = registry.list({ includeCold: true })
+  if (rows.some(row => row.operatorLabel === label && !row.parentSessionId && isLiveSession(row))) return undefined
+  const candidates = rows.filter(row =>
+    row.operatorLabel === label && row.keepAlive && !row.parentSessionId &&
+    !row.succeededBy && !row.continuedTo && !isLiveSession(row),
+  )
+  return candidates.length === 1 ? candidates[0] : undefined
 }
 
 // HTTP and MCP share this reservation across the await before operatorLabel

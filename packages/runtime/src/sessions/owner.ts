@@ -122,7 +122,9 @@ export type OwnerGateResult =
  *     both own. Pass `succeededByOf` + `isLiveOf` to enable it.
  *  5. The session's `allowPromptFrom` list (session ids, `"any"`, or
  *     `label:<operatorLabel>` / `label:<prefix>*` grants): allowed — an
- *     explicitly granted secondary caller. A `label:` entry matches ONLY a
+ *     explicitly granted secondary caller. A session-id grant also admits its
+ *     declared successors once the granted session is no longer live, when
+ *     `succeededByOf` and `isLiveOf` are available. A `label:` entry matches ONLY a
  *     caller's operator-assigned `operatorLabel` (normally stamped by the
  *     daemon when the operator spawned a root session; the human operator
  *     may re-stamp it via `agent_set_operator_label`, and a session may
@@ -179,6 +181,9 @@ export function checkSessionOwnerGate(input: {
   }
   const allow = target.allowPromptFrom ?? []
   if (allow.includes("any") || allow.includes(callerSessionId)) return { ok: true }
+  if (succeededByOf && isLiveOf && allow.some(id =>
+    !id.startsWith("label:") && !isLiveOf(id) && isDeclaredSuccessor(callerSessionId, id, succeededByOf),
+  )) return { ok: true }
   if (operatorLabelOf && matchesSessionGrant(allow, callerSessionId, operatorLabelOf, parentOf)) {
     return { ok: true }
   }

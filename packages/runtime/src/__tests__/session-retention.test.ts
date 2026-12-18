@@ -81,6 +81,36 @@ function desc(id: string, ageDays: number, extra: Partial<SessionDescriptor> = {
 }
 
 describe("runSessionRetentionPass", () => {
+  it("removes overflow rows from the registry and its next snapshot", async () => {
+    const persistPath = join(base, "sessions.json")
+    const old = writeSessionDir("sess_overflow", 400)
+    const pinned = writeSessionDir("sess_pinned_overflow", 401)
+    const sessions = [
+      desc("sess_overflow", 400),
+      desc("sess_pinned_overflow", 401, { pinned: true }),
+      ...Array.from({ length: 200 }, (_, i) => desc(`sess_recent_${i}`, 1)),
+    ]
+    writeFileSync(persistPath, JSON.stringify({ sessions }))
+    const registry = createSessionsRegistry({ persistPath, transcriptDir: base })
+    try {
+      expect(registry.get("sess_overflow")?.cold).toBe(true)
+      const result = await runSessionRetentionPass({ baseDir: base, registry, maxAgeDays: 90, now: () => NOW })
+      expect(result.ids).toEqual(["sess_overflow"])
+      expect(registry.get("sess_overflow")).toBeUndefined()
+      expect(existsSync(old)).toBe(false)
+      expect(existsSync(pinned)).toBe(true)
+    } finally {
+      await registry.shutdown()
+    }
+    const restored = createSessionsRegistry({ persistPath, transcriptDir: base })
+    try {
+      expect(restored.get("sess_overflow")).toBeUndefined()
+      expect(restored.get("sess_pinned_overflow")?.pinned).toBe(true)
+    } finally {
+      await restored.shutdown()
+    }
+  })
+
   it("deletes a terminal review session past 7 days and keeps a fresh one", async () => {
     const old = writeSessionDir("sess_old", 8, { origin: "review", label: "review:x:correctness" })
     const fresh = writeSessionDir("sess_fresh", 2, { origin: "review", label: "review:x:correctness" })

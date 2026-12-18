@@ -53,7 +53,7 @@ export interface SessionDescriptor {
   alive?: boolean
   /** Stamped on a row the COLD-history fallback served from its on-disk
    *  `index.json` sidecar because the registry does not hold it — see
-   *  `session-cold-list.ts` and `HISTORY_CAP`. Terminal by construction
+   *  `cold-list.ts` and `history-snapshot.ts`. Terminal by construction
    *  (`pid` null, `alive` false): the daemon has no process for it, so it
    *  is a record, not a session you can prompt. Additive; absent on every
    *  registered row, and never persisted (cold rows never enter the
@@ -612,8 +612,8 @@ export interface SessionDescriptor {
    *  default view (`session_list`, `GET /sessions`, panels) once set. Never
    *  touches the daemon otherwise — the process is already gone by the time
    *  this is set (see the terminal-status guard on `archiveSession`), the
-   *  transcript stays fully readable via `get()`/`findByIdOrName` (neither
-   *  filters on it), and `list({ includeArchived: true })` still returns it.
+   *  transcript stays readable by exact ID via `get()`. Snapshot-backed
+   *  descriptors also resolve by name. Lists can opt in via `includeArchived`.
    *  Set by `archiveSession`/`unarchiveSession` (session-tools.ts's
    *  `session_archive`/`session_unarchive`), persisted like every other
    *  descriptor field, and round-trips through `loadHistorySnapshot` on

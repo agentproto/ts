@@ -59,7 +59,7 @@ import { WebSocketServer } from "ws"
 import { ZodError } from "zod"
 
 import { isValidAppEmbedToken } from "../embed-tokens.js"
-import { checkSuccessorDeclaration, findLiveLabelHolder, reserveOperatorLabel, handoverLineage } from "../orchestration/lineage-handover.js"
+import { checkSuccessorDeclaration, findLiveLabelHolder, findPermanentPredecessor, reserveOperatorLabel, handoverLineage } from "../orchestration/lineage-handover.js"
 import { promptCallerLabel } from "../sessions/owner.js"
 
 import type { RuntimeEvent } from "../events.js"
@@ -195,6 +195,7 @@ import {
   enrichRollupWithProviderQuota,
 } from "../accounts/usage-rollup-service.js"
 import { readConversation, resolveRestartTarget } from "../conversations/conversation-read.js"
+import { listSessionHistory } from "../sessions/cold-list.js"
 import { mimeTypeForExtension, sessionAttachmentsDir, sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { listSessionArtifacts, resolveArtifactPath, resolveSiteFile } from "../sessions/artifacts.js"
 
@@ -6056,14 +6057,11 @@ async function handleSessions(
       }
       throw err
     }
-    let rows = registry.list({ includeArchived })
-    // Same default-view semantics as the `session_list` MCP tool: a
-    // `kind:"command"` row is a shell-execution LOG (already reachable via
-    // `command_list` / `?kind=command`), not a resumable session, so it's
-    // excluded from the default (unfiltered / `?kind=all`) view unless
-    // `?includeCommands=true` opts into the union.
+    let rows = params.get("includeCold") === "true"
+      ? listSessionHistory(registry).filter(row => includeArchived || !row.archived)
+      : registry.list({ includeArchived })
     rows = narrow(rows.filter(matchesFilter))
-    if (narrowed) rows = sortNewestActivityFirst(rows)
+    if (narrowed || params.get("includeCold") === "true") rows = sortNewestActivityFirst(rows)
     if (collapseLineage) rows = collapseLineageChains(rows)
     const total = rows.length
     if (limit !== undefined && sinceParam === null) rows = rows.slice(0, limit)
@@ -6318,10 +6316,15 @@ async function handleSessions(
         return true
       }
     }
-    // Opt-in `exclusiveLabel` (HTTP twin of `agent_start.exclusiveLabel`).
     const exclusiveLabelBody = b.exclusiveLabel === true || b.exclusiveLabel === "true"
     const exclusiveLabelValue = typeof b.label === "string" ? b.label.trim() : ""
-    const exclusiveRoot = Boolean(exclusiveLabelBody && exclusiveLabelValue && !resolveCallerSessionIdFor?.(req) && !(typeof b.parentSessionId === "string" && b.parentSessionId.length > 0))
+    const operatorRoot = !resolveCallerSessionIdFor?.(req) && !(typeof b.parentSessionId === "string" && b.parentSessionId.length > 0)
+    const spawnArgs = buildSpawnSessionHttpArgs(b, adapter, preset, sessionPresets)
+    const implicitPredecessor = !succeedsId && operatorRoot && !spawnArgs.attach && spawnArgs.keepAlive && exclusiveLabelValue
+      ? findPermanentPredecessor(registry, exclusiveLabelValue)
+      : undefined
+    succeedsFrom ??= implicitPredecessor
+    const exclusiveRoot = Boolean((exclusiveLabelBody || implicitPredecessor) && exclusiveLabelValue && operatorRoot)
     if (exclusiveRoot) {
       const holder = findLiveLabelHolder(registry, exclusiveLabelValue, succeedsFrom?.id)
       if (holder) {
@@ -6335,7 +6338,6 @@ async function handleSessions(
         return true
       }
     }
-    const spawnArgs = buildSpawnSessionHttpArgs(b, adapter, preset, sessionPresets)
     // The session a valid session token on THIS request was minted for (header only, never the body).
     const callerCredentialSessionId = resolveCredentialSessionIdFor?.(req)
     const releaseLabel = exclusiveRoot ? reserveOperatorLabel(registry, exclusiveLabelValue) : undefined
@@ -6399,10 +6401,7 @@ async function handleSessions(
     // the spawn succeeds. Without this the field was silently accepted and
     // dropped by every caller using `POST /sessions/agent` (Orchestrator's
     // `EngineClient`, notably), never reaching the session-owner gate.
-    // Gated on `!result.deduped` (like the operatorLabel attach): a dedupe
-    // lands on an existing session that may belong to a different caller, so
-    // this spawn must not rewrite that session's policy.
-    const allowPromptFrom = parseSkillsField(b.allowPromptFrom)
+    const allowPromptFrom = b.allowPromptFrom === undefined ? succeedsFrom?.allowPromptFrom : parseSkillsField(b.allowPromptFrom)
     let allowPromptFromWarning: string | undefined
     if (b.allowPromptFrom !== undefined && allowPromptFrom === undefined) {
       allowPromptFromWarning = `allowPromptFrom ignored: expected an array of strings (got ${JSON.stringify(b.allowPromptFrom)})`
@@ -6419,14 +6418,14 @@ async function handleSessions(
         handoverLineage({
           registry,
           from: succeedsFrom.id,
-          to: result.descriptor.id,
+          to: result.descriptor.id, includeDead: implicitPredecessor !== undefined,
           reason: "succeeds",
           actor: promptCallerLabel(resolveCallerSessionIdFor?.(req)),
         })
       } catch (err) {
         lineageHandoverWarning = `lineage handover failed: ${err instanceof Error ? err.message : String(err)}`
       }
-      if (exclusiveLabelBody && exclusiveLabelValue && succeedsFrom.operatorLabel === exclusiveLabelValue) {
+      if (exclusiveRoot && exclusiveLabelValue && succeedsFrom.operatorLabel === exclusiveLabelValue) {
         try {
           registry.setOperatorLabel(succeedsFrom.id, undefined)
         } catch {
@@ -8240,7 +8239,7 @@ code { color: #9ad; }
   if (renameMatch && req.method === "PATCH") {
     const rawIdOrName = renameMatch[1]
     if (!rawIdOrName) return false
-    const resolved = registry.findByIdOrName(rawIdOrName)
+    const resolved = registry.findByIdOrName(rawIdOrName) ?? registry.get(rawIdOrName)
     if (!resolved) {
       json(404, { error: "session_not_found", id: rawIdOrName })
       return true
@@ -8442,6 +8441,7 @@ code { color: #9ad; }
   const [, rawIdOrName, suffix] = idMatch
   if (!rawIdOrName) return false
   const resolvedDesc = registry.findByIdOrName(rawIdOrName)
+    ?? registry.get(rawIdOrName)
   const id = resolvedDesc?.id ?? rawIdOrName
 
   if (suffix === "/conversation" && req.method === "GET") {

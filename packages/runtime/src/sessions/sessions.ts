@@ -32,7 +32,7 @@ import type { McpAppToolCallRecord } from "../mcp/apps-host.js"
 import type { SessionConfigOption, SessionMode } from "@agentproto/acp/client"
 import { spawn, type ChildProcess } from "node:child_process"
 import { EventEmitter } from "node:events"
-import { mkdirSync, writeFileSync, promises as fs, readFileSync, existsSync, renameSync, watch as watchFsPath } from "node:fs"
+import { mkdirSync, writeFileSync, promises as fs, readFileSync, existsSync, watch as watchFsPath } from "node:fs"
 import type { FSWatcher } from "node:fs"
 import { RESUME_STRATEGIES } from "../lifecycle/resume-strategies.js"
 import type { PrFooterState } from "../git/provenance-stamp.js"
@@ -138,7 +138,7 @@ import {
 } from "./observer.js"
 import { artifactMarkerLines, formatToolCall, formatToolResult } from "../tools/tool-presenter.js"
 import { createTranscriptWriter, sessionEventsPath } from "../transcripts/transcript-writer.js"
-import { isReviewOrWorkflowSession } from "./list-filters.js"
+import { createColdHistory, historyLineageIds, readHistorySnapshot } from "./history-snapshot.js"
 import {
   runSessionRetentionPass,
   type SessionRetentionOptions,
@@ -951,7 +951,7 @@ const EMPTY_ID_SET: ReadonlySet<string> = new Set()
  *  `id` in bucket `slug` — see `heldIdsByBucket`'s docblock at its
  *  declaration in `createSessionsRegistry` for why this has to be
  *  monotonic (never remove an id once added). Shared by the boot-time
- *  load path (`loadHistorySnapshot`) and the live resolve path
+ *  load path (`restoreHistoryRows`) and the live resolve path
  *  (`groupRowsByBucket`) so both feed the same set. */
 function markHeldId(map: Map<string, Set<string>>, slug: string, id: string): void {
   let set = map.get(slug)
@@ -961,28 +961,6 @@ function markHeldId(map: Map<string, Set<string>>, slug: string, id: string): vo
   }
   set.add(id)
 }
-
-/** Cap on the number of historical descriptors loaded from ONE
- *  sessions.json at boot. Older entries (by startedAt) are dropped
- *  on overflow — newest history wins. Adjust upward if the file
- *  starts feeling sparse; downward if the dashboard takes too long
- *  to render.
- *
- *  Per BUCKET, not per daemon (AIP-46 §Per-bucket bounds). That falls
- *  out of the load path calling `loadHistorySnapshot` once per bucket
- *  file rather than once over a pooled one, so this constant never has
- *  to know buckets exist — but the distinction is the whole point of
- *  the partition, so it is worth stating where the number lives.
- *
- *  When it WAS global, retention was a race between workspaces: the cap
- *  was spent by whoever was busiest, and the workspace that lost history
- *  was the one that had done nothing. A daemon pooling a few hundred rows
- *  across several workspaces reaches this ceiling in ordinary use, at
- *  which point a workspace holding a handful of rows loses them to a
- *  neighbour's busy afternoon. Per-bucket, a workspace's history is
- *  bounded by its own volume and nothing else's, so this is now a
- *  readability bound rather than a budget to contest. */
-const HISTORY_CAP = 200
 
 /** How long the daemon's stop waits for boxes to confirm a lifetime extension. */
 const DETACH_LIFETIME_TIMEOUT_MS = 5_000
@@ -1857,10 +1835,8 @@ export function createSessionsRegistry(opts?: {
   // dashboard ages them from this boot rather than the daemon's last
   // life.
   //
-  // Partitioned mode reads one snapshot PER BUCKET, which is what makes
-  // HISTORY_CAP a per-bucket bound (AIP-46 §Per-bucket bounds) without
-  // the cap itself having to know buckets exist: each call caps its own
-  // file, so a busy workspace can no longer spend a quiet one's budget.
+  // Each bucket has its own budget for ordinary history. The live and
+  // resumable lineage can span buckets, so select it before applying those caps.
   //
   // Buckets a workspace once had but has no live rows in are still
   // tracked (`knownBuckets`) so a later persist rewrites them empty
@@ -1889,9 +1865,12 @@ export function createSessionsRegistry(opts?: {
   // `mergeBucketRows`'s docblock in `workspace-buckets.ts`.
   const heldIdsByBucket = new Map<string, Set<string>>()
   // Boot-time bookkeeping for sandbox sessions the previous daemon process
-  // detached (or died holding) — see `loadHistorySnapshot` and the
+  // detached (or died holding) — see `restoreHistoryRows` and the
   // `finishSandboxReattach` registry method.
   const reattachBoot = { detachedAtBoot: 0, reattached: 0, gone: 0, failed: 0, unserved: 0 }
+  const { history, forgetHistory, restoreSnapshot, readHistory, readLegacyHistory, restoreHistory } =
+    createColdHistory({ persist, transcriptBaseDir, sessions, sourceBucketOf, restore: (rows, slug) =>
+      restoreHistoryRows(rows, sessions, sessionEvents, transcriptBaseDir, slug, sourceBucketOf, heldIdsByBucket, bootId, reattachBoot) })
   if (persist) {
     if (partitioned) {
       // Read-only on the legacy artifact, once, guarded by its own
@@ -1901,32 +1880,18 @@ export function createSessionsRegistry(opts?: {
         legacyFile: legacyPath,
         registered: readRegisteredSlugs(workspacesConfigPath),
       })
+      const snapshots = new Map<string, SessionDescriptor[]>()
       for (const slug of listBuckets(bucketsRoot)) {
         knownBuckets.add(slug)
-        loadHistorySnapshot(
-          bucketSessionsFile(bucketsRoot, slug),
-          sessions,
-          sessionEvents,
-          transcriptBaseDir,
-          slug,
-          sourceBucketOf,
-          heldIdsByBucket,
-          bootId,
-          reattachBoot,
-        )
+        snapshots.set(slug, readHistorySnapshot(bucketSessionsFile(bucketsRoot, slug)))
+      }
+      const retained = historyLineageIds(snapshots.values())
+      for (const [slug, rows] of snapshots) {
+        restoreSnapshot(rows, retained, slug)
       }
     } else {
-      loadHistorySnapshot(
-        legacyPath,
-        sessions,
-        sessionEvents,
-        transcriptBaseDir,
-        undefined,
-        undefined,
-        undefined,
-        bootId,
-        reattachBoot,
-      )
+      const rows = readHistorySnapshot(legacyPath)
+      restoreSnapshot(rows, historyLineageIds([rows]))
     }
   }
   // Frozen at boot, deliberately never mutated again — distinct from
@@ -2745,8 +2710,10 @@ export function createSessionsRegistry(opts?: {
     // A retired session's AGENT.md is no longer worth watching — stop the
     // opt-in hot-role-refresh watch, if any (never leaked across retirement).
     stopAgentRoleWatch(rt.desc.id)
-    // A session removed for good never restarts: drop its in-memory spawn auth.
-    if (cause === "forgotten") forgetSandboxSpawnAuth(rt.desc.id)
+    if (cause === "forgotten") {
+      forgetHistory(rt.desc.id)
+      forgetSandboxSpawnAuth(rt.desc.id)
+    }
     // PARENT RELAY: an archived / forgotten / retired row (box session or
     // parent) never takes part in a relay again - revoke its grants (the
     // exit funnel already did for a row that ended; this covers a retire
@@ -3127,7 +3094,7 @@ export function createSessionsRegistry(opts?: {
    *  descriptor never carries it in the first place - see
    *  `remoteParentFields`), so a secret can never reach `sessions.json`. */
   const snapshotRows = (): SessionDescriptor[] =>
-    Array.from(sessions.values()).map(s => {
+    [...Array.from(sessions.values()).map(s => {
       const {
         processAlive: _processAlive,
         interrupted: _interrupted,
@@ -3167,7 +3134,7 @@ export function createSessionsRegistry(opts?: {
         }
       }
       return rest
-    })
+    }), ...[...history.values()].filter(row => !sessions.has(row.id))]
 
   /** Group the live registry by bucket, re-reading the workspaces
    *  registry each time so a workspace registered mid-run starts
@@ -9909,7 +9876,7 @@ export function createSessionsRegistry(opts?: {
       const includeArchived = opts?.includeArchived ?? false
       const busy = busyDescendants()
       const waitIndex = readWaitingOnIndex()
-      return Array.from(sessions.values())
+      const current = Array.from(sessions.values())
         .filter(rt => includeArchived || !rt.desc.archived)
         .sort((a, b) => b.desc.startedAt.localeCompare(a.desc.startedAt))
         .map(rt => {
@@ -9928,6 +9895,10 @@ export function createSessionsRegistry(opts?: {
           stampPendingPrompts(desc)
           return desc
         })
+      if (!opts?.includeCold) return current
+      return [...current, ...Array.from(history.keys(), id => readHistory(id)!)
+        .filter(row => includeArchived || !row.archived)]
+        .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
     },
     listSummaries(opts) {
       const includeArchived = opts?.includeArchived ?? false
@@ -10011,7 +9982,7 @@ export function createSessionsRegistry(opts?: {
         desc.queuedPrompts = desc.promptQueue?.length ?? 0
         stampPendingPrompts(desc)
       }
-      return desc
+      return desc ?? readHistory(id) ?? readLegacyHistory(id)
     },
     incWatchers(id, detail) {
       watchersById.set(id, (watchersById.get(id) ?? 0) + 1)
@@ -10128,6 +10099,8 @@ export function createSessionsRegistry(opts?: {
       }
     },
     findByIdOrName(query) {
+      const historical = readHistory(query)
+      if (historical) return historical
       const resolved = resolveSessionRef(
         {
           get: id => sessions.get(id)?.desc,
@@ -10199,7 +10172,7 @@ export function createSessionsRegistry(opts?: {
       return text.split(/\r?\n/).slice(-lastN)
     },
     kill(id, signal = "SIGTERM", reason, outcome) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) return false
       // An operator kill of the LAST session on a box is an explicit teardown,
       // not a pause request: `reuse` alone used to resolve the lifecycle to
@@ -10570,7 +10543,7 @@ export function createSessionsRegistry(opts?: {
       return !!sessions.get(id)?.resumePromise
     },
     async triggerResume(id, opts) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id)
       if (!rt) return false
       try {
         await maybeResumeAgent(rt, "restarted", {
@@ -10815,7 +10788,7 @@ export function createSessionsRegistry(opts?: {
       return { cursor, localPromptTexts }
     },
     archiveSession(id) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) throw new Error(`archiveSession: no session "${id}"`)
       // Same liveness definition as `validateAgentTurn`/`kill()` — a
       // still-alive session must be refused rather than silently hidden
@@ -10835,7 +10808,7 @@ export function createSessionsRegistry(opts?: {
       return rt.desc
     },
     markRetired(id, opts) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) return undefined
       retireRow(rt, opts?.cause ?? "killed", opts?.continuedTo)
       return rt.desc
@@ -10847,7 +10820,7 @@ export function createSessionsRegistry(opts?: {
       }
     },
     unarchiveSession(id) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) throw new Error(`unarchiveSession: no session "${id}"`)
       rt.desc.archived = false
       delete rt.desc.archivedAt
@@ -10861,19 +10834,20 @@ export function createSessionsRegistry(opts?: {
           ? Date.now() - opts.olderThanDays * 86_400_000
           : undefined
       const ids = []
-      for (const [id, rt] of sessions) {
+      for (const id of [...sessions.keys(), ...history.keys()]) {
         if (opts.onlyIds && !opts.onlyIds.has(id)) continue
-        const st = rt.desc.status
+        const desc = sessions.get(id)?.desc ?? readHistory(id)
+        if (!desc) continue
+        const st = desc.status
         if (st === "running" || st === "starting") continue // never GC a live session
-        // Already archived: re-archiving is a no-op that still ran every
-        // retire listener, once per row, on every pass (thousands of rows on
-        // a long-lived daemon), so the pass grew with the archive itself.
-        if (!opts.forget && rt.desc.archived === true) continue
+        if (!opts.forget && desc.archived === true) continue
         if (cutoff !== undefined) {
-          const tsStr = rt.desc.endedAt ?? rt.desc.startedAt
+          const tsStr = desc.endedAt ?? desc.startedAt
           const ts = tsStr ? Date.parse(tsStr) : Number.NaN
           if (Number.isFinite(ts) && ts > cutoff) continue // too recent — keep
         }
+        const rt = sessions.get(id) ?? restoreHistory(id)
+        if (!rt) continue
         if (opts.forget) {
           retireRow(rt, "forgotten")
           sessions.delete(id)
@@ -10888,7 +10862,7 @@ export function createSessionsRegistry(opts?: {
       return { mode: opts.forget ? "forgotten" : "archived", ids, count: ids.length }
     },
     forgetSession(id) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) return "missing"
       const st = rt.desc.status
       if (st === "running" || st === "starting") return "alive"
@@ -10924,7 +10898,7 @@ export function createSessionsRegistry(opts?: {
       })
     },
     renameSession(id, patch) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) throw new Error(`renameSession: no session "${id}"`)
       // Each field: undefined ⇒ leave as-is; null / empty-or-whitespace ⇒
       // clear (revert to the derived title / friendly fallback); otherwise
@@ -11145,7 +11119,7 @@ export function createSessionsRegistry(opts?: {
       return true
     },
     setPinned(id, pinned) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) throw new Error(`setPinned: no session "${id}"`)
       if (pinned) {
         if (rt.desc.pinned !== true) {
@@ -11182,7 +11156,7 @@ export function createSessionsRegistry(opts?: {
       return rt.desc
     },
     setPromptPolicy(id, allowPromptFrom) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) throw new Error(`setPromptPolicy: no session "${id}"`)
       if (allowPromptFrom === undefined || allowPromptFrom.length === 0) {
         delete rt.desc.allowPromptFrom
@@ -11194,7 +11168,7 @@ export function createSessionsRegistry(opts?: {
       return rt.desc
     },
     setOperatorLabel(id, operatorLabel) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) throw new Error(`setOperatorLabel: no session "${id}"`)
       if (operatorLabel === undefined || operatorLabel === "") {
         delete rt.desc.operatorLabel
@@ -11265,7 +11239,7 @@ export function createSessionsRegistry(opts?: {
       orchestratorScopes?.transfer(from, to)
     },
     setLineageSuccessor(fromId, toId) {
-      const from = sessions.get(fromId)
+      const from = sessions.get(fromId) ?? restoreHistory(fromId, true)
       if (!from) throw new Error(`setLineageSuccessor: no session "${fromId}"`)
       const to = sessions.get(toId)
       if (!to) throw new Error(`setLineageSuccessor: no session "${toId}"`)
@@ -11280,7 +11254,7 @@ export function createSessionsRegistry(opts?: {
       return to.desc
     },
     reassignParent(id, newParentId) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) throw new Error(`reassignParent: no session "${id}"`)
       if (id === newParentId) {
         throw new Error(`reassignParent: a session cannot be its own parent ("${id}")`)
@@ -11472,7 +11446,7 @@ export function createSessionsRegistry(opts?: {
       return requestToolPermissionImpl(input)
     },
     forget(id) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) return false
       // A live row gets the full kill() teardown first — close the adapter
       // (whole process tree), SIGTERM any PTY/child, stop an attached
@@ -11923,16 +11897,12 @@ export function createSessionsRegistry(opts?: {
     } catch {
       // best-effort, never block exiting on a teardown failure
     }
-    sweeper.flushSync(); sessions.clear()
+    sweeper.flushSync(); sessions.clear(); history.clear()
   }
 }
 
 /**
- * Read the persisted snapshot at boot and reinflate session
- * descriptors as historical "ghost" entries. Sync-read because this
- * runs once at construction, the file is small (~200 entries), and
- * keeping it sync avoids making createSessionsRegistry async (would
- * cascade through createGateway + every embedding host).
+ * Reinflate retained descriptors at boot as historical "ghost" entries.
  *
  * Anything that was "running"/"starting" when the daemon last died
  * gets re-classified as "killed" with endedAt=now — we can't tell
@@ -11954,15 +11924,15 @@ export function createSessionsRegistry(opts?: {
  * Output ring buffers (lines + bytes) are empty: we don't persist
  * those, only the descriptor metadata.
  */
-function loadHistorySnapshot(
-  persistPath: string,
+function restoreHistoryRows(
+  rows: SessionDescriptor[],
   sessions: Map<string, SessionRuntime>,
   sessionEvents: SessionEventBus | undefined,
   /** Where the sessions' `events.jsonl` transcripts live — read (tail only)
    *  to recover the last assistant message of a row that died with the
    *  daemon, for its derived outcome. */
   transcriptBaseDir: string,
-  /** The bucket `persistPath` was read from, in partitioned mode. When
+  /** The bucket the rows were read from, in partitioned mode. When
    *  given alongside `sourceBucketOf`, every loaded row's id is recorded
    *  against it — see `sourceBucketOf`'s docblock at its declaration in
    *  `createSessionsRegistry` for why persist has to honor this instead
@@ -11982,57 +11952,8 @@ function loadHistorySnapshot(
    *  as dead. */
   reattachBoot?: { detachedAtBoot: number },
 ): void {
-  let raw: string
-  try {
-    raw = readFileSync(persistPath, "utf8")
-  } catch {
-    return // ENOENT etc. — first boot, no history.
-  }
-  let parsed: { sessions?: SessionDescriptor[] }
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    // QUARANTINE, don't just ignore: this bucket still counts as
-    // boot-loaded, so the first persist will overwrite `persistPath`
-    // verbatim with the live-only view — if the corrupt bytes (usually a
-    // truncated snapshot from a write that died mid-flight) stay at the
-    // canonical path, that overwrite is the moment the user's history
-    // becomes unrecoverable. Moving them aside costs a rename and keeps
-    // the raw material a manual restore needs (2026-08-14 registry wipe).
-    const quarantine = `${persistPath}.corrupt-${Date.now()}`
-    try {
-      renameSync(persistPath, quarantine)
-      console.warn(
-        `[sessions] history file ${persistPath} is malformed — ` +
-          `quarantined to ${quarantine} and starting this bucket empty`,
-      )
-    } catch {
-      console.warn(
-        `[sessions] history file ${persistPath} is malformed and could ` +
-          `not be quarantined — ignoring`,
-      )
-    }
-    return
-  }
-  if (!Array.isArray(parsed.sessions)) return
-  // Newest first so the FIFO cap drops oldest — but spent per LANE: real
-  // sessions first, review-lane / workflow-stage noise last. A store that
-  // blew past the cap on review traffic (the ordinary busy-host shape: a
-  // handful of real sessions, hundreds of `review:`/`wf:` rows) keeps every
-  // real session and drops only the oldest noise, instead of the previous
-  // newest-first slice silently evicting real history while noise survived.
-  // The rows still on disk are reachable either way via the cold fallback
-  // (`session-cold-list.ts`), but what the registry holds should be the
-  // history worth holding.
-  const byNewestStart = (a: SessionDescriptor, b: SessionDescriptor): number =>
-    b.startedAt.localeCompare(a.startedAt)
-  const valid = parsed.sessions.filter((s): s is SessionDescriptor => !!s && typeof s.id === "string")
-  const sorted = [
-    ...valid.filter(s => !isReviewOrWorkflowSession(s)).sort(byNewestStart),
-    ...valid.filter(s => isReviewOrWorkflowSession(s)).sort(byNewestStart),
-  ].slice(0, HISTORY_CAP)
   const now = new Date().toISOString()
-  for (const desc of sorted) {
+  for (const desc of rows) {
     if (sessions.has(desc.id)) continue // collision with a live entry — keep live
     // Legacy rows carry only `adapterSlug`: read it once as `harness` (data
     // compatibility, rewritten as both on the next persist).

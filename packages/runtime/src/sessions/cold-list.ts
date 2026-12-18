@@ -1,10 +1,10 @@
 /**
  * Cold history fallback — the sessions the registry cannot hold.
  *
- * `HISTORY_CAP` bounds how many descriptors the registry reinflates at boot
- * (`loadHistorySnapshot` slices each bucket to the newest {@link HISTORY_CAP}
- * rows). Everything older survives on disk — its `index.json` sidecar and its
- * `events.jsonl` transcript are never swept — but it is invisible to
+ * At boot the registry restores active and permanent rows and their lineage,
+ * with a per-bucket cap on ordinary history (`history-snapshot.ts`). Rows
+ * beyond that cap can still have an `index.json` sidecar and transcript, but
+ * are invisible to
  * `session_list` / `session_search` / `conversation_read`, which answer only
  * from the in-memory map. On a busy host that cap is reached in ordinary use,
  * so "the session I ran last Tuesday" is a real row on disk that no tool can
@@ -25,6 +25,9 @@
  * Pure apart from the explicit disk reads; the callers own scoping, filters
  * and pagination.
  */
+
+import { existsSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 
 import {
   deriveIndexFromTranscript,
@@ -163,9 +166,18 @@ export function coldSessionRows(
 ): SessionDescriptor[] {
   const dir = baseDir ?? defaultTranscriptBaseDir()
   if (cache && cache.baseDir === dir && now - cache.at < COLD_TTL_MS) return cache.rows
-  const rows = readAllSessionIndexes(dir).map(sessionDescriptorFromIndexEntry)
+  const rows = readAllSessionIndexes(dir).filter(entry => !isForgottenSession(entry.id, dir)).map(sessionDescriptorFromIndexEntry)
   cache = { at: now, baseDir: dir, rows }
   return rows
+}
+
+/** Prefer complete snapshot records over transcript summaries for the same id. */
+export function listSessionHistory(
+  registry: Pick<import("./types.js").SessionsRegistry, "get" | "list" | "transcriptBaseDir">,
+): SessionDescriptor[] {
+  const rows = new Map(coldSessionRows(registry.transcriptBaseDir).filter(row => registry.get(row.id)).map(row => [row.id, row]))
+  for (const row of registry.list({ includeArchived: true, includeCold: true })) rows.set(row.id, row)
+  return [...rows.values()]
 }
 
 /**
@@ -184,6 +196,27 @@ function isSafeSessionDirName(id: string): boolean {
   return true
 }
 
+function forgottenPath(id: string, baseDir?: string): string {
+  return join(baseDir ?? defaultTranscriptBaseDir(), id, ".forgotten")
+}
+
+export function isForgottenSession(id: string, baseDir?: string): boolean {
+  return isSafeSessionDirName(id) && existsSync(forgottenPath(id, baseDir))
+}
+
+/** Suppress discovery while preserving the transcript for direct file access. */
+export function markSessionForgotten(id: string, baseDir: string): void {
+  if (!isSafeSessionDirName(id)) return
+  try {
+    writeFileSync(forgottenPath(id, baseDir), "", { flag: "wx" })
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    // A session without a transcript directory cannot be rediscovered.
+    if (code !== "EEXIST" && code !== "ENOENT") throw error
+  }
+  resetColdSessionCache()
+}
+
 /**
  * One cold session by id — the `conversation_read` rescue path. Targeted
  * (one sidecar read, or one bounded transcript tail when the sidecar is
@@ -192,7 +225,7 @@ function isSafeSessionDirName(id: string): boolean {
  */
 /** The raw sidecar of one cold session (same id-safety rule as below). */
 export function coldSessionIndexEntry(idOrName: string, baseDir?: string): SessionIndexEntry | undefined {
-  if (!isSafeSessionDirName(idOrName)) return undefined
+  if (!isSafeSessionDirName(idOrName) || isForgottenSession(idOrName, baseDir)) return undefined
   return readSessionIndex(idOrName, baseDir)
 }
 
@@ -200,7 +233,7 @@ export function coldSessionDescriptor(
   idOrName: string,
   baseDir?: string,
 ): SessionDescriptor | undefined {
-  if (!isSafeSessionDirName(idOrName)) return undefined
+  if (!isSafeSessionDirName(idOrName) || isForgottenSession(idOrName, baseDir)) return undefined
   const entry = readSessionIndex(idOrName, baseDir) ?? deriveIndexFromTranscript(idOrName, baseDir)
-  return entry ? sessionDescriptorFromIndexEntry(entry) : undefined
+  return entry?.id === idOrName ? sessionDescriptorFromIndexEntry(entry) : undefined
 }
