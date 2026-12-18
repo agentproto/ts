@@ -6319,7 +6319,8 @@ async function handleSessions(
     const exclusiveLabelBody = b.exclusiveLabel === true || b.exclusiveLabel === "true"
     const exclusiveLabelValue = typeof b.label === "string" ? b.label.trim() : ""
     const operatorRoot = !resolveCallerSessionIdFor?.(req) && !(typeof b.parentSessionId === "string" && b.parentSessionId.length > 0)
-    const implicitPredecessor = !succeedsId && operatorRoot && !b.attach && b.keepAlive === true && exclusiveLabelValue
+    const spawnArgs = buildSpawnSessionHttpArgs(b, adapter, preset, sessionPresets)
+    const implicitPredecessor = !succeedsId && operatorRoot && !spawnArgs.attach && spawnArgs.keepAlive && exclusiveLabelValue
       ? findPermanentPredecessor(registry, exclusiveLabelValue)
       : undefined
     succeedsFrom ??= implicitPredecessor
@@ -6337,7 +6338,6 @@ async function handleSessions(
         return true
       }
     }
-    const spawnArgs = buildSpawnSessionHttpArgs(b, adapter, preset, sessionPresets)
     // The session a valid session token on THIS request was minted for (header only, never the body).
     const callerCredentialSessionId = resolveCredentialSessionIdFor?.(req)
     const releaseLabel = exclusiveRoot ? reserveOperatorLabel(registry, exclusiveLabelValue) : undefined
@@ -8441,7 +8441,7 @@ code { color: #9ad; }
   const [, rawIdOrName, suffix] = idMatch
   if (!rawIdOrName) return false
   const resolvedDesc = registry.findByIdOrName(rawIdOrName)
-    ?? (req.method === "GET" ? registry.get(rawIdOrName) : undefined)
+    ?? (req.method === "GET" || req.method === "PATCH" ? registry.get(rawIdOrName) : undefined)
   const id = resolvedDesc?.id ?? rawIdOrName
 
   if (suffix === "/conversation" && req.method === "GET") {

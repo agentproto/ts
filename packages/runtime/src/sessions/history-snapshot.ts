@@ -2,7 +2,7 @@ import { readFileSync, renameSync } from "node:fs"
 
 import { isRetired } from "../automation/session-retirement.js"
 import { isLiveSession } from "../orchestration/lineage-handover.js"
-import { coldSessionDescriptor } from "./cold-list.js"
+import { coldSessionDescriptor, isForgottenSession, markSessionForgotten } from "./cold-list.js"
 import { isReviewOrWorkflowSession } from "./list-filters.js"
 import type { SessionDescriptor } from "./types.js"
 
@@ -83,10 +83,11 @@ export function createColdHistory<T>({ persist, transcriptBaseDir, sessions, sou
   const forgottenHistory = new Set<string>()
 
   function restoreSnapshot(rows: SessionDescriptor[], retained: ReadonlySet<string>, slug?: string): void {
-    const selected = selectHistoryRows(rows, retained)
+    const visible = rows.filter(row => !isForgottenSession(row.id, transcriptBaseDir))
+    const selected = selectHistoryRows(visible, retained)
     restore(selected, slug)
     for (const row of selected) history.delete(row.id)
-    for (const row of rows) {
+    for (const row of visible) {
       if (sessions.has(row.id) || history.has(row.id)) continue
       history.set(row.id, row)
       if (slug !== undefined) sourceBucketOf.set(row.id, slug)
@@ -123,5 +124,10 @@ export function createColdHistory<T>({ persist, transcriptBaseDir, sessions, sou
     return sessions.get(id)
   }
 
-  return { history, forgottenHistory, restoreSnapshot, readHistory, readLegacyHistory, restoreHistory }
+  function forgetHistory(id: string): void {
+    if (persist) markSessionForgotten(id, transcriptBaseDir)
+    forgottenHistory.add(id)
+  }
+
+  return { history, forgetHistory, restoreSnapshot, readHistory, readLegacyHistory, restoreHistory }
 }

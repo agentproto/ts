@@ -122,6 +122,27 @@ describe("POST /sessions/:id/retire", () => {
     })
   })
 
+  it("hands a permanent label and its grants over with a stringified keepAlive", async () => {
+    await withServer(async (_call, reg, port) => {
+      const holder = reg.spawnAgent({
+        workspaceSlug: "default", cwd: "/tmp", adapterSlug: "fake",
+        label: "supervisor", keepAlive: true, agentSession: idleSession(),
+      })
+      reg.setOperatorLabel(holder.id, "supervisor")
+      reg.setPromptPolicy(holder.id, ["any"])
+      reg.kill(holder.id, undefined, "daemon-restart")
+      const res = await fetch(`http://127.0.0.1:${port}/sessions/agent`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ adapter: "fake", cwd: "/tmp", label: "supervisor", keepAlive: "true" }),
+      })
+      const successor = await res.json() as { id: string }
+      expect(res.ok, JSON.stringify(successor)).toBe(true)
+      expect(reg.get(holder.id)?.succeededBy).toBe(successor.id)
+      expect(reg.get(successor.id)?.allowPromptFrom).toEqual(["any"])
+    })
+  })
+
   it("reserves an exclusive label during concurrent adapter starts", async () => {
     await withServer(async (_call, _reg, port) => {
       const post = () => fetch(`http://127.0.0.1:${port}/sessions/agent`, {

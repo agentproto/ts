@@ -192,9 +192,8 @@ describe("POST /sessions/:id/restart on a session the registry does not hold", (
     stop = undefined
   })
 
-  const boot = async () => {
+  const boot = async (reg = registry()) => {
     const port = await freePort()
-    const reg = registry()
     const http = await startHttpServer({
       port,
       token: "t",
@@ -218,13 +217,36 @@ describe("POST /sessions/:id/restart on a session the registry does not hold", (
       meta: { workspace: process.cwd(), registered: [] },
     })
     stop = () => http.stop()
-    return (id: string) =>
+    const restart = (id: string) =>
       fetch(`http://127.0.0.1:${port}/sessions/${id}/restart`, {
         method: "POST",
         headers: { authorization: "Bearer t", "content-type": "application/json" },
         body: "{}",
       })
+    return Object.assign(restart, { port })
   }
+
+  it("GET /sessions includes transcript-only history on request", async () => {
+    sidecar("sess_cold_http")
+    const reg = createSessionsRegistry({ persistPath: join(dir, "snapshot.json"), transcriptDir: dir })
+    try {
+      const { port } = await boot(reg)
+      const list = async (query: string) => {
+        const res = await fetch(`http://127.0.0.1:${port}/sessions${query}`, {
+          headers: { authorization: "Bearer t" },
+        })
+        expect(res.ok).toBe(true)
+        const body = await res.json() as { sessions: unknown[] }
+        return body.sessions
+      }
+      expect(await list("")).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: "sess_cold_http" })]))
+      expect(await list("?includeCold=true")).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: "sess_cold_http", cold: true }),
+      ]))
+    } finally {
+      await reg.shutdown()
+    }
+  })
 
   it("unknown everywhere: 404 no_session", async () => {
     const restart = await boot()

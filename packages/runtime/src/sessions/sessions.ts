@@ -1868,7 +1868,7 @@ export function createSessionsRegistry(opts?: {
   // detached (or died holding) — see `restoreHistoryRows` and the
   // `finishSandboxReattach` registry method.
   const reattachBoot = { detachedAtBoot: 0, reattached: 0, gone: 0, failed: 0, unserved: 0 }
-  const { history, forgottenHistory, restoreSnapshot, readHistory, readLegacyHistory, restoreHistory } =
+  const { history, forgetHistory, restoreSnapshot, readHistory, readLegacyHistory, restoreHistory } =
     createColdHistory({ persist, transcriptBaseDir, sessions, sourceBucketOf, restore: (rows, slug) =>
       restoreHistoryRows(rows, sessions, sessionEvents, transcriptBaseDir, slug, sourceBucketOf, heldIdsByBucket, bootId, reattachBoot) })
   if (persist) {
@@ -2710,8 +2710,10 @@ export function createSessionsRegistry(opts?: {
     // A retired session's AGENT.md is no longer worth watching — stop the
     // opt-in hot-role-refresh watch, if any (never leaked across retirement).
     stopAgentRoleWatch(rt.desc.id)
-    // A session removed for good never restarts: drop its in-memory spawn auth.
-    if (cause === "forgotten") forgetSandboxSpawnAuth(rt.desc.id)
+    if (cause === "forgotten") {
+      forgetHistory(rt.desc.id)
+      forgetSandboxSpawnAuth(rt.desc.id)
+    }
     // PARENT RELAY: an archived / forgotten / retired row (box session or
     // parent) never takes part in a relay again - revoke its grants (the
     // exit funnel already did for a row that ended; this covers a retire
@@ -10106,7 +10108,7 @@ export function createSessionsRegistry(opts?: {
         },
         { idOrName: query },
       )
-      if (!resolved.ok) return readLegacyHistory(query)
+      if (!resolved.ok) return undefined
       const rt = sessions.get(resolved.id)
       if (!rt) return undefined
       stampReadLiveness(rt.desc)
@@ -10848,7 +10850,6 @@ export function createSessionsRegistry(opts?: {
         if (!rt) continue
         if (opts.forget) {
           retireRow(rt, "forgotten")
-          forgottenHistory.add(id)
           sessions.delete(id)
           waitStateById.delete(id)
         } else {
@@ -10866,7 +10867,6 @@ export function createSessionsRegistry(opts?: {
       const st = rt.desc.status
       if (st === "running" || st === "starting") return "alive"
       retireRow(rt, "forgotten")
-      forgottenHistory.add(id)
       sessions.delete(id)
       waitStateById.delete(id)
       schedulePersist()
@@ -11168,7 +11168,7 @@ export function createSessionsRegistry(opts?: {
       return rt.desc
     },
     setOperatorLabel(id, operatorLabel) {
-      const rt = sessions.get(id)
+      const rt = sessions.get(id) ?? restoreHistory(id, true)
       if (!rt) throw new Error(`setOperatorLabel: no session "${id}"`)
       if (operatorLabel === undefined || operatorLabel === "") {
         delete rt.desc.operatorLabel
@@ -11465,7 +11465,6 @@ export function createSessionsRegistry(opts?: {
       // Cleanup listeners read the row (to follow its `continuedTo` chain), so
       // notify BEFORE it leaves the map.
       retireRow(rt, "forgotten")
-      forgottenHistory.add(id)
       sessions.delete(id)
       waitStateById.delete(id)
       schedulePersist()

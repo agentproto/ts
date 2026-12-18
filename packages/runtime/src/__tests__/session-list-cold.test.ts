@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
@@ -116,7 +116,8 @@ describe("session_list — cold history", () => {
     const id = "sess_legacy"
     writeSidecar(coldEntry(id))
     try {
-      expect(reg.findByIdOrName(id)?.cold).toBe(true)
+      expect(reg.get(id)?.cold).toBe(true)
+      expect(reg.setOperatorLabel(id, "legacy-operator").operatorLabel).toBe("legacy-operator")
       expect(reg.renameSession(id, { title: "Revised" }).title).toBe("Revised")
       expect(reg.forgetSession(id)).toBe("forgotten")
       expect(reg.get(id)).toBeUndefined()
@@ -125,6 +126,28 @@ describe("session_list — cold history", () => {
     } finally {
       await close()
       await reg.shutdown()
+    }
+  })
+
+  it("keeps a forgotten transcript hidden after the registry restarts", async () => {
+    const id = "sess_forgotten"
+    writeSidecar(coldEntry(id))
+    const first = await build()
+    try {
+      expect(first.reg.forgetSession(id)).toBe("forgotten")
+    } finally {
+      await first.close()
+      await first.reg.shutdown()
+    }
+    const second = await build()
+    try {
+      expect(second.reg.get(id)).toBeUndefined()
+      const body = json(await second.client.callTool({ name: "session_list", arguments: { includeCold: true } }))
+      expect(idsOf(body)).not.toContain(id)
+      expect(readFileSync(join(transcriptDir, id, "index.json"), "utf8")).toContain(id)
+    } finally {
+      await second.close()
+      await second.reg.shutdown()
     }
   })
 
