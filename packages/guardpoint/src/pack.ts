@@ -1,6 +1,6 @@
 import { readdir, readFile, realpath, stat } from "node:fs/promises"
 import type { Dirent } from "node:fs"
-import { basename, extname, isAbsolute, join, posix, relative, resolve } from "node:path"
+import { basename, extname, isAbsolute, join, posix, relative, resolve, sep } from "node:path"
 import { parse } from "yaml"
 import { rulesDigest } from "./digest.js"
 
@@ -100,7 +100,9 @@ function isNotFound(err: unknown): boolean {
 
 function isInside(root: string, target: string): boolean {
   const rel = relative(root, target)
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))
+  if (rel === "") return true
+  if (isAbsolute(rel)) return false
+  return rel.split(sep)[0] !== ".."
 }
 
 function comparePaths(a: string, b: string): number {
@@ -117,8 +119,9 @@ function normalizeRelativePath(input: string, label: string, errors: string[]): 
     errors.push(`${label}: path "${input}" must be relative`)
     return null
   }
-  const normalized = posix.normalize(slashPath)
+  const normalized = posix.normalize(slashPath).replace(/\/+$/, "")
   if (
+    normalized === "" ||
     normalized === "." ||
     normalized === ".." ||
     normalized.startsWith("../") ||
@@ -156,6 +159,15 @@ function globToRegExp(pattern: string): RegExp {
     }
   }
   return new RegExp(`${source}$`)
+}
+
+function staticGlobPrefix(pattern: string): string {
+  const fixed: string[] = []
+  for (const segment of pattern.split("/")) {
+    if (/[*?]/.test(segment)) break
+    fixed.push(segment)
+  }
+  return fixed.join("/")
 }
 
 interface ManifestParse {
@@ -468,7 +480,7 @@ async function walkFiles(
     entries.sort((a, b) => comparePaths(a.name, b.name))
     for (const entry of entries) {
       const abs = join(absDir, entry.name)
-      const rel = relDir ? `${relDir}/${entry.name}` : entry.name
+      const rel = relDir ? posix.join(relDir, entry.name) : entry.name
       if (entry.isDirectory()) await walk(abs, rel)
       else if (entry.isFile()) out.push(rel)
     }
@@ -552,6 +564,7 @@ async function loadRules(root: string, entries: string[], errors: string[]): Pro
   const rules: LoadedRule[] = []
   const files: Array<{ path: string; bytes: Uint8Array }> = []
   const seenIds = new Map<string, string>()
+  const seenPaths = new Set<string>()
 
   for (const entry of entries) {
     let paths: string[]
@@ -559,7 +572,19 @@ async function loadRules(root: string, entries: string[], errors: string[]): Pro
       const pattern = normalizeRelativePath(entry, "rules", errors)
       if (pattern === null) continue
       const matcher = globToRegExp(pattern)
-      const matches = (await walkFiles(root, "", "rules", errors)).filter(path => matcher.test(path))
+      const prefix = staticGlobPrefix(pattern)
+      let startAbs = root
+      if (prefix !== "") {
+        const resolvedPrefix = await resolvePackDirectory(root, prefix, "rules", errors)
+        if (resolvedPrefix === null) {
+          errors.push(`rules: no files matched "${entry}"`)
+          continue
+        }
+        startAbs = resolvedPrefix
+      }
+      const matches = (await walkFiles(startAbs, prefix, "rules", errors)).filter(path =>
+        matcher.test(path),
+      )
       if (matches.length === 0) {
         errors.push(`rules: no files matched "${entry}"`)
         continue
@@ -572,6 +597,8 @@ async function loadRules(root: string, entries: string[], errors: string[]): Pro
     }
 
     for (const path of paths) {
+      if (seenPaths.has(path)) continue
+      seenPaths.add(path)
       const bytes = await readPackFile(root, path, "rules", errors)
       if (bytes === null) continue
       files.push({ path, bytes })

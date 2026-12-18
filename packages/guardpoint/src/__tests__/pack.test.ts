@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -172,5 +172,148 @@ extra: true
     expect(result.errors).toHaveLength(2)
     expect(result.errors.some(error => error.includes('unknown field "extra"'))).toBe(true)
     expect(result.errors.some(error => error.includes("rules/missing.yaml"))).toBe(true)
+  })
+
+  it("normalizes trailing slashes in pattern and case directories", async () => {
+    const dir = await writePack(
+      `id: trailing-slash
+version: 1.0.0
+rules:
+  - ./rules/one.yaml
+patterns: ./patterns/
+cases: ./cases/
+`,
+      {
+        "rules/one.yaml": `id: one
+version: 1.0.0
+family: structural
+`,
+        "patterns/sample.txt": "alpha\n",
+        "cases/one.yaml": "name: one\n",
+      },
+    )
+    const result = await loadPack(dir)
+    if (!result.ok) throw new Error(result.errors.join("; "))
+    expect(result.pack.patterns[0]?.name).toBe("sample")
+    expect(result.pack.cases[0]?.path).toBe("cases/one.yaml")
+  })
+
+  it("deduplicates overlapping rule entries", async () => {
+    const dir = await writePack(
+      `id: overlapping-rules
+version: 1.0.0
+rules:
+  - ./rules/*.yaml
+  - ./rules/a.yaml
+`,
+      {
+        "rules/a.yaml": `id: a
+version: 1.0.0
+family: structural
+`,
+      },
+    )
+    const result = await loadPack(dir)
+    if (!result.ok) throw new Error(result.errors.join("; "))
+    expect(result.pack.rules).toHaveLength(1)
+    expect(result.pack.rules[0]?.path).toBe("rules/a.yaml")
+  })
+
+  it("reports a glob that matches no files", async () => {
+    const dir = await writePack(`id: empty-glob
+version: 1.0.0
+rules:
+  - ./rules/*.yaml
+`)
+    const result = await loadPack(dir)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.errors.some(error => error.includes('no files matched "./rules/*.yaml"'))).toBe(true)
+  })
+
+  it("rejects paths escaping the pack directory", async () => {
+    const dir = await writePack(`id: escaping
+version: 1.0.0
+rules:
+  - ../outside.yaml
+  - /etc/passwd
+patterns: ../patterns
+cases: /tmp/cases
+`)
+    const result = await loadPack(dir)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    const joined = result.errors.join("\n")
+    expect(joined).toContain('rules: path "../outside.yaml" escapes the pack directory')
+    expect(joined).toContain('rules: path "/etc/passwd" must be relative')
+    expect(joined).toContain('patterns: path "../patterns" escapes the pack directory')
+    expect(joined).toContain('cases: path "/tmp/cases" must be relative')
+  })
+
+  it("rejects a symlink that resolves outside the pack directory", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "guardpoint-outside-"))
+    tempDirs.push(outside)
+    const target = join(outside, "rule.yaml")
+    await writeFile(
+      target,
+      `id: escaped
+version: 1.0.0
+family: structural
+`,
+      "utf8",
+    )
+    const dir = await writePack(`id: symlink-escape
+version: 1.0.0
+rules:
+  - ./rules/escape.yaml
+`)
+    await mkdir(join(dir, "rules"), { recursive: true })
+    await symlink(target, join(dir, "rules", "escape.yaml"))
+    const result = await loadPack(dir)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.errors.some(error => error.includes("resolves outside the pack directory"))).toBe(true)
+  })
+
+  it("allows in-pack paths whose names begin with two dots", async () => {
+    const dir = await writePack(
+      `id: dot-prefix
+version: 1.0.0
+rules:
+  - ./..foo/rule.yaml
+`,
+      {
+        "..foo/rule.yaml": `id: dot-prefix-rule
+version: 1.0.0
+family: structural
+`,
+      },
+    )
+    const result = await loadPack(dir)
+    if (!result.ok) throw new Error(result.errors.join("; "))
+    expect(result.pack.rules[0]?.path).toBe("..foo/rule.yaml")
+  })
+
+  it("reports invalid YAML in the manifest and rule files", async () => {
+    const badManifest = await writePack("id: [unclosed\n")
+    const manifestResult = await loadPack(badManifest)
+    expect(manifestResult.ok).toBe(false)
+    if (!manifestResult.ok) {
+      expect(manifestResult.errors.some(error => error.includes("manifest.yaml: invalid YAML"))).toBe(true)
+    }
+
+    const badRule = await writePack(
+      `id: bad-rule-yaml
+version: 1.0.0
+rules:
+  - ./rules/a.yaml
+`,
+      { "rules/a.yaml": "id: [unclosed\n" },
+    )
+    const ruleResult = await loadPack(badRule)
+    expect(ruleResult.ok).toBe(false)
+    if (!ruleResult.ok) {
+      expect(ruleResult.errors.some(error => error.includes("rules/a.yaml: invalid YAML"))).toBe(true)
+    }
   })
 })
