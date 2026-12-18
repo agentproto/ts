@@ -1,7 +1,7 @@
 /**
- * Per-judge circuit breaker (AIP-65 section 7): after `n` consecutive failed
- * answers (`unavailable` or `invalid-output`) the circuit opens for a
- * cool-down, then lets one probe through. A `configuration-error` opens it
+ * Per-judge circuit breaker (AIP-65 section 7): after `n` consecutive
+ * `unavailable` answers the circuit opens for a cool-down, then lets one
+ * probe through. A `configuration-error` opens it
  * until the host calls `reset()`.
  *
  * The streak is consecutive, without an elapsed-time window: `n` failures
@@ -69,11 +69,9 @@ export function createCircuitBreaker(opts?: { n?: number; cooldownMs?: number; n
         entry.permanent = true
         return
       }
+      if (answer.status === "abstained" && answer.reason === "invalid-output") return
       if (entry.permanent) return
-      if (
-        answer.status === "abstained" &&
-        (answer.reason === "unavailable" || answer.reason === "invalid-output")
-      ) {
+      if (answer.status === "abstained" && answer.reason === "unavailable") {
         const wasOpen = entry.open
         const cooled = entry.openedAt !== undefined && now() - entry.openedAt >= cooldownMs
         entry.consecutiveUnavailable += 1

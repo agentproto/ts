@@ -83,4 +83,20 @@ describe("createCircuitBreaker", () => {
     breaker.record("j", answered())
     expect(breaker.state("j")).toEqual({ open: false, consecutiveUnavailable: 0 })
   })
+
+  it("an invalid-output abstention leaves a healthy circuit unchanged", () => {
+    const breaker = createCircuitBreaker()
+    breaker.record("j", { status: "abstained", reason: "invalid-output", latencyMs: 1 })
+    expect(breaker.state("j")).toEqual({ open: false, consecutiveUnavailable: 0 })
+  })
+
+  it("an invalid-output abstention does not close an open circuit after the cooldown", () => {
+    let t = 1000
+    const breaker = createCircuitBreaker({ now: () => t })
+    for (let i = 0; i < 3; i++) breaker.record("j", unavailable())
+    t += 60_000
+    expect(breaker.gate("j")).toBe("closed")
+    breaker.record("j", { status: "abstained", reason: "invalid-output", latencyMs: 1 })
+    expect(breaker.state("j")).toMatchObject({ open: true, openedAt: 1000, consecutiveUnavailable: 3 })
+  })
 })

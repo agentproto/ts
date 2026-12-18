@@ -315,6 +315,7 @@ export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunD
     } catch (e) {
       const latencyMs = now() - started
       if (!deps.signal?.aborted) {
+        // The breaker counts `unavailable` answers only (AIP-65 section 7).
         deps.circuits?.record(judgeId, { status: "abstained", reason: "unavailable", latencyMs })
       }
       abstain("unavailable", { ...meta, detail: e instanceof Error ? e.message : String(e), latencyMs })
@@ -325,23 +326,27 @@ export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunD
     const latencyMs = now() - started
     if (answer === ABORTED) {
       if (!deps.signal?.aborted) {
+        // The breaker counts `unavailable` answers only (AIP-65 section 7).
         deps.circuits?.record(judgeId, { status: "abstained", reason: "unavailable", latencyMs })
       }
       abstain("unavailable", { ...meta, detail: deps.signal?.aborted ? "aborted" : "rung deadline exceeded", latencyMs })
       continue
     }
     if (answer.status === "abstained") {
-      deps.circuits?.record(judgeId, answer)
+      if (answer.reason !== "invalid-output") {
+        // The breaker counts `unavailable` answers only (AIP-65 section 7).
+        deps.circuits?.record(judgeId, answer)
+      }
       abstain(answer.reason, { ...meta, ...(answer.detail !== undefined ? { detail: answer.detail } : {}), latencyMs, ...(answer.cost ? { cost: answer.cost } : {}) })
       continue
     }
 
     const invalid = validateDistribution(keys, answer.probabilities)
     if (invalid) {
-      deps.circuits?.record(judgeId, { status: "abstained", reason: "invalid-output", latencyMs })
       abstain("invalid-output", { ...meta, detail: invalid, latencyMs })
       continue
     }
+    // The breaker counts `unavailable` answers only (AIP-65 section 7).
     deps.circuits?.record(judgeId, answer)
     const minConfidence = rung.minConfidence ?? spec.minConfidence ?? DEFAULT_MIN_CONFIDENCE
     const picked = ordinal

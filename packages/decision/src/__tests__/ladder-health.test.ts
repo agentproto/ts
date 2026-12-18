@@ -139,13 +139,13 @@ describe("runDecision health and budget", () => {
     expect(breaker.state("j")).toEqual({ open: false, consecutiveUnavailable: 2 })
   })
 
-  it("invalid output does not reset a circuit failure streak", async () => {
+  it("does not record invalid output in the breaker", async () => {
     const breaker = createCircuitBreaker()
     breaker.record("j", unavailable())
     const j = judge("j", () => answered({ a: 0.5, zzz: 0.5 }))
     const d = await runDecision(choiceSpec([{ name: "r1", judge: "j" }]), {}, { resolveJudge: () => j, circuits: breaker })
     expect(d.rungs[0]).toMatchObject({ status: "abstained", reason: "invalid-output" })
-    expect(breaker.state("j")).toEqual({ open: false, consecutiveUnavailable: 2 })
+    expect(breaker.state("j")).toEqual({ open: false, consecutiveUnavailable: 1 })
   })
 
   it("includes budget in the spec digest", async () => {
