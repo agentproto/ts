@@ -3,7 +3,10 @@ import { readFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { llmOpenRouterGenerator } from "../generators/llm-openrouter.js"
+import {
+  llmOpenRouterGenerator,
+  OPENROUTER_ENDPOINTS_SOURCE,
+} from "../generators/llm-openrouter.js"
 import { runGenerators } from "../runner.js"
 import type { GeneratorContext } from "../types.js"
 
@@ -257,7 +260,10 @@ describe("llm:openrouter generator", () => {
       })
       expect(fetchMock).toHaveBeenCalledWith(
         "https://openrouter.ai/api/v1/models/vendor/a/endpoints",
-        { method: "GET" }
+        expect.objectContaining({
+          method: "GET",
+          signal: expect.any(AbortSignal),
+        })
       )
       const snapshotFile =
         files["packages/catalog-sync/snapshots/llm-openrouter-endpoints.json"]
@@ -284,6 +290,74 @@ describe("llm:openrouter generator", () => {
     }
   })
 
+  it("keeps previously committed endpoint rows when a refresh fails", async () => {
+    const raw = await readFile(
+      join(SNAPSHOTS_DIR, "llm-openrouter-endpoints.json"),
+      "utf8"
+    )
+    const committed = JSON.parse(raw) as {
+      endpoints: Record<string, Array<{ pricing?: { prompt?: unknown; completion?: unknown } }>>
+    }
+    const found = Object.entries(committed.endpoints).find(([, rows]) =>
+      rows.some(
+        row =>
+          typeof row.pricing?.prompt === "string" &&
+          typeof row.pricing?.completion === "string"
+      )
+    )
+    expect(found, "a priced committed endpoint row").toBeDefined()
+    const [id, rows] = found!
+    const failedId = "vendor/failed-without-previous"
+    const main = {
+      data: [
+        { id, pricing: { prompt: "0.000001", completion: "0.000002" } },
+        { id: failedId, pricing: { prompt: "0.000001", completion: "0.000002" } },
+      ],
+    }
+    const fetchMock = vi.fn(async () => new Response("", { status: 400 }))
+    vi.stubGlobal("fetch", fetchMock)
+    const warn = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
+    try {
+      const files = await llmOpenRouterGenerator.generate({
+        refresh: true,
+        async fetchSource() {
+          return main
+        },
+      })
+      const snapshotFile =
+        files["packages/catalog-sync/snapshots/llm-openrouter-endpoints.json"]
+      expect(snapshotFile).toBeDefined()
+      const refreshed = JSON.parse(snapshotFile!) as {
+        endpoints: Record<string, unknown[]>
+      }
+      expect(refreshed.endpoints[id]).toEqual(rows)
+      expect(refreshed.endpoints[failedId]).toBeUndefined()
+      expect(files[OUTPUT_PATH]).toContain("endpoints: [")
+      expect(warn).toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("propagates offline endpoint snapshot read errors", async () => {
+    const main = {
+      data: [
+        { id: "vendor/a", pricing: { prompt: "0.000001", completion: "0.000002" } },
+      ],
+    }
+    const ctx: GeneratorContext = {
+      refresh: false,
+      async fetchSource(src) {
+        if (src.id === "llm-openrouter") return main
+        throw new Error('catalog-sync: no committed snapshot for source "llm-openrouter-endpoints"')
+      },
+    }
+    await expect(llmOpenRouterGenerator.generate(ctx)).rejects.toThrow(
+      "llm-openrouter-endpoints"
+    )
+  })
+
   it("declares the expected generator metadata", () => {
     expect(llmOpenRouterGenerator.name).toBe("llm:openrouter")
     expect(llmOpenRouterGenerator.modality).toBe("llm")
@@ -291,6 +365,12 @@ describe("llm:openrouter generator", () => {
     expect(llmOpenRouterGenerator.sources[0]?.url).toBe(
       "https://openrouter.ai/api/v1/models"
     )
+    // The per-model endpoints fan-out is declared separately, not as a literal
+    // source URL that refreshSources would try to GET.
+    expect(llmOpenRouterGenerator.sources.map(s => s.id)).toEqual([
+      "llm-openrouter",
+    ])
+    expect(OPENROUTER_ENDPOINTS_SOURCE.id).toBe("llm-openrouter-endpoints")
   })
 
   it("generates the same bytes whether called directly or through the runner (write=false)", async () => {

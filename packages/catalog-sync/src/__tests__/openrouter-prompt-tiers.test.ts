@@ -69,7 +69,8 @@ describe("promptLengthTiers", () => {
 describe("llm:openrouter generator — prompt-length tiers", () => {
   const ctx: GeneratorContext = {
     refresh: false,
-    async fetchSource() {
+    async fetchSource(src) {
+      if (src.id === "llm-openrouter-endpoints") return { endpoints: {} }
       return {
         data: [
           { id: "anthropic/claude-haiku-5.5", pricing: HAIKU_55_PRICING },

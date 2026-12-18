@@ -144,10 +144,17 @@ providers). Emits
   0) and the raw `status`. This is additive metadata: the flat route-level
   fields above still drive existing cost calculations.
 - `--refresh` fetches the main list once through the pinned source, then each
-  model's `/endpoints` route in a bounded worker pool (retrying transient
-  429/5xx/network failures) and writes the refreshed endpoints snapshot
-  alongside the generated file. 404s and failed per-model requests are skipped
-  without aborting the sync. Offline runs read both committed snapshots only.
+  model's `/endpoints` route in a bounded worker pool (per-request timeout,
+  retrying transient 429/5xx/network failures) and writes the refreshed
+  endpoints snapshot alongside the generated file. 404s mean the model has no
+  separate endpoint panel; failed per-model requests keep that model's
+  previously committed rows (and warn) so a rate-limit or outage window cannot
+  erase metadata, and never abort the sync. Offline runs read both committed
+  snapshots only, and a missing/corrupt endpoints snapshot surfaces as an error
+  like any other source. The endpoints snapshot is an auxiliary per-model
+  fan-out exported as `OPENROUTER_ENDPOINTS_SOURCE`; it is intentionally not
+  listed in `llmOpenRouterGenerator.sources` because its `{id}` URL template
+  is not a literal fetchable source.
 - `pricing.overrides` entries keyed solely on `min_prompt_tokens` → a `tiers`
   array (`{ aboveInputTokens, inputPer1M, outputPer1M, … }`) on the row, so
   long prompts bill at the higher rate. Time-of-day discounts are ignored.

@@ -1,6 +1,15 @@
+import { existsSync, readFileSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+
 import { z } from "zod"
 
-import { defineGenerator, type GeneratedFiles, type GeneratorContext } from "../types.js"
+import {
+  defineGenerator,
+  type CatalogSource,
+  type GeneratedFiles,
+  type GeneratorContext,
+} from "../types.js"
 import {
   computeAddedAtLedger,
   isoDateFromUnixSeconds,
@@ -34,10 +43,20 @@ const OPENROUTER_ENDPOINTS_URL_TEMPLATE =
 const ENDPOINTS_SNAPSHOT_ID = "llm-openrouter-endpoints"
 const ENDPOINTS_SNAPSHOT_REL_PATH =
   `packages/catalog-sync/snapshots/${ENDPOINTS_SNAPSHOT_ID}.json`
-const ENDPOINTS_SOURCE = {
+/**
+ * Auxiliary snapshot descriptor for the per-model endpoints panel. It is
+ * exported for bookkeeping/documentation but deliberately NOT listed in
+ * `llmOpenRouterGenerator.sources`: the URL is a per-model `{id}` fan-out,
+ * not one literal endpoint that `fetchSource` or `refreshSources` could GET.
+ */
+export const OPENROUTER_ENDPOINTS_SOURCE: CatalogSource = {
   id: ENDPOINTS_SNAPSHOT_ID,
   url: OPENROUTER_ENDPOINTS_URL_TEMPLATE,
 }
+const ENDPOINTS_SOURCE = OPENROUTER_ENDPOINTS_SOURCE
+/** Abort a stalled per-model endpoint request so retries can engage. */
+const ENDPOINTS_FETCH_TIMEOUT_MS = 15_000
+const __dirname = dirname(fileURLToPath(import.meta.url))
 
 /** Repo-relative drop-in target for {@link @agentproto/model-catalog}. */
 const OUTPUT_PATH = "packages/model-catalog/src/llm/openrouter-routes.generated.ts"
@@ -130,7 +149,7 @@ const CompactEndpointSchema = z
 
 const EndpointsSnapshotSchema = z
   .object({
-    endpoints: z.record(z.string(), z.array(CompactEndpointSchema)).optional(),
+    endpoints: z.record(z.string(), z.array(CompactEndpointSchema)),
   })
   .passthrough()
 
@@ -318,18 +337,25 @@ function endpointsFor(
 const delay = (ms: number): Promise<void> =>
   new Promise(resolve => setTimeout(resolve, ms))
 
+type EndpointFetchResult =
+  | { ok: true; rows: CompactEndpoint[] }
+  | { ok: false }
+
 /**
  * Fetch one model's panel of hosting-provider endpoints. 404 means the model
- * has no separate endpoint list (skip silently); transient errors are retried
- * twice; any other failure is warned and skipped rather than aborting the
- * sync — the public list can move under us.
+ * has no separate endpoint list (a successful empty result). Transient errors
+ * are retried twice. Other failures return `{ ok: false }` so a refresh can
+ * keep the previously committed rows instead of silently dropping them.
  */
-async function fetchModelEndpoints(id: string): Promise<CompactEndpoint[]> {
+async function fetchModelEndpoints(id: string): Promise<EndpointFetchResult> {
   const url = `${OPENROUTER_MODELS_URL}/${id}/endpoints`
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      const res = await fetch(url, { method: "GET" })
-      if (res.status === 404) return []
+      const res = await fetch(url, {
+        method: "GET",
+        signal: AbortSignal.timeout(ENDPOINTS_FETCH_TIMEOUT_MS),
+      })
+      if (res.status === 404) return { ok: true, rows: [] }
       if (!res.ok) {
         const retryable = res.status === 429 || res.status >= 500
         if (retryable && attempt < 3) {
@@ -338,18 +364,18 @@ async function fetchModelEndpoints(id: string): Promise<CompactEndpoint[]> {
         }
         process.stderr.write(
           `catalog-sync: llm:openrouter endpoints fetch failed for "${id}": ` +
-            `${res.status} ${res.statusText}; skipping.\n`
+            `${res.status} ${res.statusText}; keeping committed rows if any.\n`
         )
-        return []
+        return { ok: false }
       }
       const parsed = EndpointsResponseSchema.safeParse(await res.json())
       if (!parsed.success) {
         process.stderr.write(
-          `catalog-sync: llm:openrouter endpoints payload for "${id}" did not match the expected shape; skipping.\n`
+          `catalog-sync: llm:openrouter endpoints payload for "${id}" did not match the expected shape; keeping committed rows if any.\n`
         )
-        return []
+        return { ok: false }
       }
-      return compactEndpointList(parsed.data.data.endpoints)
+      return { ok: true, rows: compactEndpointList(parsed.data.data.endpoints) }
     } catch (err) {
       if (attempt < 3) {
         await delay(attempt * 500)
@@ -358,19 +384,23 @@ async function fetchModelEndpoints(id: string): Promise<CompactEndpoint[]> {
       process.stderr.write(
         `catalog-sync: llm:openrouter endpoints fetch failed for "${id}": ${
           err instanceof Error ? err.message : String(err)
-        }; skipping.\n`
+        }; keeping committed rows if any.\n`
       )
+      return { ok: false }
     }
   }
-  return []
+  return { ok: false }
 }
 
 /**
  * Fetch every model's live endpoint list in a bounded worker pool and fold it
- * into the same compact, sorted map the offline snapshot uses.
+ * into the same compact, sorted map the offline snapshot uses. Failed models
+ * retain their previous committed rows so a rate-limit or outage window cannot
+ * erase endpoint metadata.
  */
 async function fetchLiveEndpointsSnapshot(
-  modelIds: readonly string[]
+  modelIds: readonly string[],
+  previous: EndpointsSnapshot
 ): Promise<EndpointsSnapshot> {
   const ids = [...modelIds].sort()
   const endpoints: Record<string, CompactEndpoint[]> = {}
@@ -378,8 +408,18 @@ async function fetchLiveEndpointsSnapshot(
   const worker = async (): Promise<void> => {
     while (cursor < ids.length) {
       const id = ids[cursor++]!
-      const rows = await fetchModelEndpoints(id)
-      if (rows.length > 0) endpoints[id] = rows
+      const result = await fetchModelEndpoints(id)
+      if (result.ok) {
+        if (result.rows.length > 0) endpoints[id] = result.rows
+        continue
+      }
+      const kept = previous.endpoints[id]
+      if (kept && kept.length > 0) {
+        endpoints[id] = kept
+        process.stderr.write(
+          `catalog-sync: llm:openrouter keeping ${kept.length} committed endpoint row(s) for "${id}" after failed refresh.\n`
+        )
+      }
     }
   }
   const workerCount = Math.min(8, ids.length)
@@ -387,11 +427,25 @@ async function fetchLiveEndpointsSnapshot(
   return { endpoints }
 }
 
+/** Offline read: let missing/corrupt snapshots throw like every other source. */
 async function readEndpointsSnapshot(ctx: GeneratorContext): Promise<EndpointsSnapshot> {
+  const parsed = EndpointsSnapshotSchema.parse(await ctx.fetchSource(ENDPOINTS_SOURCE))
+  return { endpoints: parsed.endpoints }
+}
+
+/** Previous committed endpoints snapshot, used as the refresh fallback only. */
+function readCommittedEndpointsSnapshot(): EndpointsSnapshot {
+  const path = join(resolve(__dirname, "..", ".."), "snapshots", `${ENDPOINTS_SNAPSHOT_ID}.json`)
+  if (!existsSync(path)) return { endpoints: {} }
   try {
-    const parsed = EndpointsSnapshotSchema.parse(await ctx.fetchSource(ENDPOINTS_SOURCE))
-    return { endpoints: parsed.endpoints ?? {} }
-  } catch {
+    const parsed = EndpointsSnapshotSchema.parse(JSON.parse(readFileSync(path, "utf8")))
+    return { endpoints: parsed.endpoints }
+  } catch (err) {
+    process.stderr.write(
+      `catalog-sync: llm:openrouter could not read committed endpoints snapshot: ${
+        err instanceof Error ? err.message : String(err)
+      }; rebuilding from live data.\n`
+    )
     return { endpoints: {} }
   }
 }
@@ -502,7 +556,10 @@ async function generate(ctx: GeneratorContext): Promise<GeneratedFiles> {
   // snapshot-first contract as the main source. Refresh: fetch every model's
   // public /endpoints route live and emit the refreshed snapshot file too.
   const endpointsSnapshot = ctx.refresh
-    ? await fetchLiveEndpointsSnapshot(parsed.data.map(model => model.id))
+    ? await fetchLiveEndpointsSnapshot(
+        parsed.data.map(model => model.id),
+        readCommittedEndpointsSnapshot()
+      )
     : await readEndpointsSnapshot(ctx)
 
   const entries: Record<string, LLMPricingEntry> = {}

@@ -17,7 +17,10 @@ export type {
 export { defineGenerator } from "./types.js"
 export { runGenerators } from "./runner.js"
 export type { RunGeneratorsOptions, RunGeneratorsResult } from "./runner.js"
-export { llmOpenRouterGenerator } from "./generators/llm-openrouter.js"
+export {
+  llmOpenRouterGenerator,
+  OPENROUTER_ENDPOINTS_SOURCE,
+} from "./generators/llm-openrouter.js"
 export { llmRequestyGenerator } from "./generators/llm-requesty.js"
 export {
   llmOpencodeGoGenerator,
