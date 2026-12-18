@@ -71,6 +71,7 @@ function makeFakeCronScheduler(): CronScheduler {
     get(id) {
       return jobs.get(id)
     },
+    runState: () => ({ running: false }),
     rearmSessionTarget() {
       return []
     },

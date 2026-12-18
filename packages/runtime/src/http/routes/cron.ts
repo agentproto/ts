@@ -1,4 +1,5 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
+import { cronJobHealth } from "../../automation/cron-scheduler.js"
 import { readJsonBody } from "../http-request-body.js"
 
 /**
@@ -116,7 +117,9 @@ export async function handleCron(
       json(404, { error: "job_not_found", jobId })
       return true
     }
-    json(200, job)
+    // Same shape `cron_get` returns: the full job, its health projection, and
+    // its live run state (running + the in-flight run's session id).
+    json(200, { ...job, health: cronJobHealth(job), ...scheduler.runState(jobId) })
     return true
   }
 

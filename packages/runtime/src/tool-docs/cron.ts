@@ -1,7 +1,7 @@
 import { defineToolFamilyDoc } from "./types.js"
 
 /**
- * Sources: `orchestration-tools.ts` (every `cron_*` claim and the action
+ * Sources: `cron-tools.ts` (every `cron_*` claim and the action
  * schema), `docs/cli/verbs/cron.md` (CLI), `tool-profiles.ts` (profile).
  */
 export const cronToolDoc = defineToolFamilyDoc({
@@ -17,7 +17,7 @@ export const cronToolDoc = defineToolFamilyDoc({
   workflow: [
     "Call `cron_create` with `schedule` and one `action`; keep the `jobId` and read `nextRunAt`.",
     "Test it with `cron_run` (fires now, bypassing the schedule) and read the result.",
-    "Watch `cron_list` (`health`, `lastOk`) and `cron_runs` for the fire history.",
+    "Watch `cron_list` (`health`, `lastOk`) and `cron_runs` for the fire history; read one job's full record and live run state with `cron_get`.",
     "Change it with `cron_update` (set `active: false` to pause) or remove it with `cron_delete`.",
   ],
   cliCommands: [
@@ -115,6 +115,19 @@ export const cronToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "Rows and `nextCursor`; the action and `lastResult` need `full: true`.",
+    },
+    cron_get: {
+      effect: "read",
+      examples: [
+        {
+          label: "Read one job",
+          args: { jobId: "cron_0196a1b2" },
+          outcome:
+            "The full job record (every field `cron_list` returns with `full: true`) with `health`, `running`, and `runningSessionId` (the session the in-flight run acts on: the one it spawned, or the one it re-prompts) while a run is in flight.",
+        },
+      ],
+      returns: "The complete job record, `health`, `running` and `runningSessionId`.",
+      pitfalls: ["An unknown id is an error (`cron job not found`)."],
     },
     cron_run: {
       effect: "external",

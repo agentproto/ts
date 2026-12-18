@@ -242,6 +242,7 @@ export const ADMIN_PROFILE_TOOLS: readonly string[] = [
   "config_set",
   "cron_create",
   "cron_delete",
+  "cron_get",
   "cron_list",
   "cron_run",
   "cron_runs",

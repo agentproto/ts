@@ -124,6 +124,7 @@ const DAEMON_TOOL_NAME_LIST = [
   "created_tool_call",
   "cron_create",
   "cron_delete",
+  "cron_get",
   "cron_list",
   "cron_run",
   "cron_runs",

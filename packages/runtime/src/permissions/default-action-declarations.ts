@@ -45,6 +45,7 @@ export const READ_ONLY_NATIVE_TOOLS: readonly string[] = [
   "config_get",
   "conversation_read",
   "conversation_status",
+  "cron_get",
   "cron_list",
   "daemon_health",
   "desktop_conversation_list",
