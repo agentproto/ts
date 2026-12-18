@@ -636,8 +636,8 @@ function parsePatterns(path: string, bytes: Uint8Array): LoadedPatternFile {
   const patterns: string[] = []
   for (const line of lines) {
     const value = line.trim()
-    if (value === "" || value.startsWith("#")) continue
-    patterns.push(value)
+    if (value === "") continue
+    if (value.startsWith("#!") || !value.startsWith("#")) patterns.push(value)
   }
   return { name, patterns }
 }
