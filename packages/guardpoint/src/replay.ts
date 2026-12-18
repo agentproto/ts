@@ -107,11 +107,24 @@ export async function replay(
             projection: testCase.projection,
           })
 
-    for (const [ruleId, expected] of Object.entries(testCase.expected)) {
+    for (const ruleId of Object.keys(testCase.expected)) {
       if (!knownRules.has(ruleId)) {
         failures.push(`unknown rule: case "${testCase.id}" expects "${ruleId}", which the pack does not define`)
-        continue
       }
+    }
+    // Rules that fire in either pack are compared even when the case does not
+    // list them, so a rule cannot slip past the gates by omission.
+    const ruleIds = new Set<string>(
+      Object.keys(testCase.expected).filter(ruleId => knownRules.has(ruleId)),
+    )
+    for (const verdict of [after, before]) {
+      for (const match of verdict?.matches ?? []) {
+        if (match.would !== "pass") ruleIds.add(match.ruleId)
+      }
+    }
+
+    for (const ruleId of ruleIds) {
+      const expected = testCase.expected[ruleId]
       const mode = modeOf(pack, ruleId)
 
       let counts = byRule.get(ruleId)
@@ -121,7 +134,7 @@ export async function replay(
       }
 
       const afterFire = fired(after, ruleId)
-      if (mode !== "off") {
+      if (mode !== "off" && expected !== undefined) {
         if (expected === "fire") {
           if (afterFire) counts.tp++
           else {
@@ -151,6 +164,7 @@ export async function replay(
 
       if (!beforeFire && afterApplied) {
         counts.newBlocks++
+        byRule.set(ruleId, counts)
         if (expected === "pass") {
           failures.push(
             `new block: case "${testCase.id}" expects "${ruleId}" to pass but the new pack fires it`,

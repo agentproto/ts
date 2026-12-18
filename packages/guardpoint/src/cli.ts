@@ -5,6 +5,7 @@
  * when a gate fails, 2 on a load error, 0 otherwise.
  */
 
+import { realpathSync } from "node:fs"
 import { parseArgs } from "node:util"
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -141,8 +142,17 @@ export async function main(argv: readonly string[], io: CliIo = DEFAULT_IO): Pro
   return report.gates.ok ? 0 : 1
 }
 
-const invoked = process.argv[1]
-if (invoked !== undefined && import.meta.url === pathToFileURL(invoked).href) {
+/** True when `invoked` (argv[1], possibly an npm bin symlink) is this module. */
+export function isDirectInvocation(invoked: string | undefined, moduleUrl: string): boolean {
+  if (invoked === undefined) return false
+  try {
+    return moduleUrl === pathToFileURL(realpathSync(invoked)).href
+  } catch {
+    return false
+  }
+}
+
+if (isDirectInvocation(process.argv[1], import.meta.url)) {
   main(process.argv.slice(2)).then(
     code => {
       process.exitCode = code

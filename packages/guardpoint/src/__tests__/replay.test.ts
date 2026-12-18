@@ -1,10 +1,10 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { describe, expect, it } from "vitest"
 import type { DecisionWhen } from "@agentproto/decision"
-import { main } from "../cli.js"
+import { isDirectInvocation, main } from "../cli.js"
 import { loadCorpus, type CorpusCase } from "../corpus.js"
 import type { LoadedRule, RulesPack } from "../pack.js"
 import { replay } from "../replay.js"
@@ -203,6 +203,18 @@ describe("replay counts", () => {
     expect(report.gates.ok).toBe(false)
   })
 
+  it("compares a rule the case does not list, so omission cannot bypass the gates", async () => {
+    const before = makePack([flagRule(true)])
+    const after = makePack([flagRule(false)])
+    const corpus = [corpusCase("flag-on", true, {})]
+    const report = await replay(after, before, corpus)
+    expect(report.diffs).toEqual([
+      { caseId: "flag-on", ruleId: "block-flag", before: "fire", after: "pass" },
+    ])
+    expect(report.perRule["block-flag"]).toMatchObject({ liftedBlocks: 1, tp: 0, fn: 0 })
+    expect(report.gates.ok).toBe(false)
+  })
+
   it("does not count an outcome ok rule as firing", async () => {
     const okRule = makeRule({
       id: "allow-flag",
@@ -275,6 +287,25 @@ describe("loadCorpus", () => {
         expect(errors).toContain('unknown field "surprise"')
         expect(errors).toContain('expected.r')
       }
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("direct invocation", () => {
+  it("recognises the module through an npm bin symlink", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "guardpoint-bin-"))
+    try {
+      const real = join(dir, "cli.mjs")
+      const link = join(dir, "guardpoint")
+      await writeFile(real, "")
+      await symlink(real, link)
+      const url = pathToFileURL(await realpath(real)).href
+      expect(isDirectInvocation(link, url)).toBe(true)
+      expect(isDirectInvocation(real, url)).toBe(true)
+      expect(isDirectInvocation(join(dir, "other"), url)).toBe(false)
+      expect(isDirectInvocation(undefined, url)).toBe(false)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

@@ -1,8 +1,14 @@
 # @agentproto/guardpoint
 
-Rules-pack loading, compilation, and evaluation for the guardpoint profile.
+Rules packs, evaluation, witness and replay for the guardpoint profile.
 
-## API
+Guardpoint loads and validates a rules pack, folds a bounded projection into
+facts and pattern signals, compiles the pack into an AIP-65 decision spec,
+evaluates it with seam-aware dispositions and a rewrite ceiling, reports
+whether the guard seam is really counting and evaluating verdicts, and replays
+a corpus with refusal gates.
+
+## Loading a pack
 
 ```ts
 import { loadPack, rulesDigest } from "@agentproto/guardpoint"
@@ -15,9 +21,14 @@ if (result.ok) {
 
 - `loadPack(dir)` validates a pack directory and returns either
   `{ ok: true, pack, digest }` or `{ ok: false, errors }`. Validation is
-  strict and collects all errors; it never returns a half-loaded pack.
+  strict and collects all errors; it never returns a half-loaded pack. A pack
+  whose manifest declares an expected `digest` is only returned when the
+  computed digest matches.
 - `rulesDigest(files)` computes the rules digest over pack files given as
   `{ path, bytes }` entries.
+
+## Projection and signals
+
 - `project(input)` bounds a projection to `LIMITS` without mutating the input
   and returns a new object. Fields that exceed a limit are cut, and
   `projection.truncated` is a boolean (`false` when nothing was cut).
@@ -34,9 +45,13 @@ if (result.ok) {
 - `LIMITS` holds the projection bounds: `textChars`, `sentences`,
   `attachments`, `attachmentChars`, `factKeys`, `factItems` and
   `factStringChars`.
+
+## Compilation and evaluation
+
 - `compilePack(pack, digest)` compiles a loaded pack into an AIP-65 decision
   spec with a structural and a semantic rules judge (`compiled.spec`,
-  `compiled.structural`, `compiled.semantic`, `compiled.rules`).
+  `compiled.structural`, `compiled.semantic`, `compiled.rules`). Rules in mode
+  `off` are not compiled.
 - `evaluate({ seam, pack, projection, ... })` runs the compiled pack against a
   projection and returns a `GuardVerdict` (disposition, deciding rule,
   correction, excerpt, shadow observation, abstention policy, degradation and
@@ -45,10 +60,32 @@ if (result.ok) {
   cannot hold. Rule observations and abstention policies remain in the
   verdict for diagnosis. These include misconfigured or unavailable judges.
 - `allowedDisposition(wanted, seam)` degrades a disposition the seam cannot
-  carry out (`rewrite`/`hold` → `annotate` → `pass`).
+  carry out (`rewrite`/`hold` → `annotate` → `pass`). A degradation is
+  returned as `degraded: { from, to }` and appended to the decision trace.
 - `createRewriteLedger()` tracks per-turn rewrites and caps repeats (2 by
   default). Set `createRewriteLedger({ max })` to change the ceiling. A
   negative ceiling disables the cap.
+
+## Witness
+
+`witnessStatus` answers whether a guard seam is actually counting and
+evaluating what passes through it.
+
+```ts
+import { witnessStatus, type SeamCounters } from "@agentproto/guardpoint"
+
+const counters: SeamCounters = { attempts: 4, evaluated: 3, lastVerdictAt: now - 1_000 }
+const status = witnessStatus(counters, { silentAfterMs: 5_000, now })
+```
+
+- `SeamCounters` holds `attempts`, `evaluated` and an optional `lastVerdictAt`
+  (epoch milliseconds).
+- `WitnessStatus` is `"ok" | "silent" | "observe-only"`.
+- `witnessStatus(c, { silentAfterMs, now })`:
+  - `undefined` counters mean the seam has no counting site → `"observe-only"`;
+  - `evaluated === 0` → `"silent"`, even if a recent verdict is reported;
+  - a `lastVerdictAt` no older than `silentAfterMs` → `"ok"`;
+  - a `lastVerdictAt` older than `silentAfterMs`, or missing → `"silent"`.
 
 ## Replay
 
@@ -65,7 +102,7 @@ expected:
   scope-creep: pass
 origin: incident
 note: A change that ships without evidence is blocked.
-change: intended   # optional: a lifted block on this case is a wanted change
+change: intended   # optional: a lifted block or a missed fire on this case is a wanted change
 ```
 
 - `loadCorpus(dir)` loads and validates every `.yaml`, `.yml` and `.json` file
@@ -81,8 +118,8 @@ change: intended   # optional: a lifted block on this case is a wanted change
   pack, and the gates. With a baseline, a new block is a rule that did not fire
   on the baseline and fires now; a lifted block is the opposite. Shadow fires
   are measured but never counted as new blocks.
-- Gates, each refused when it fails: a lifted block on a case not marked
-  `change: "intended"`; a new block on a case whose `expected` value for that
+- Gates, each refused when it fails: a lifted block or an expected fire that does
+  not fire, on a case not marked `change: "intended"`; a new block on a case whose `expected` value for that
   rule is `pass`; and a rule with at least one expected `pass` case whose
   `fpRateUpper95` is above the ceiling. The ceiling is the `maxFpRateUpper95`
   option when given, else the new pack's `maxFpRateUpper95` manifest field,
@@ -111,7 +148,7 @@ A pack is a directory:
   as `./rules/*.yaml`). Optional `seam` (string), `question` (object), `budget`
   (object with optional numeric `maxLatencyMs`), `maxFpRateUpper95` (number
   between 0 and 1, the replay ceiling for the 95% upper bound of a rule's
-  false-positive rate), `modes` (object mapping a rule id or group name to
+  false-positive rate), `modes` (object mapping a rule id to
   `off`, `shadow`, `warn`, or `enforce`), `patterns` (relative directory
   path), `cases` (relative directory path), and `digest` (expected digest,
   checked after loading). Any other manifest key is an error. Paths must stay
