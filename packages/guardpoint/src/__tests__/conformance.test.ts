@@ -120,8 +120,17 @@ cases: ./cases
     const validDir = await writePack(
       `id: valid-pack
 version: 1.0.0
-rules: []
+rules:
+  - ./rules/clean.yaml
 `,
+      {
+        "rules/clean.yaml": `id: clean
+version: 1.0.0
+family: structural
+when: { field: "projection.truncated", eq: false }
+outcome: ok
+`,
+      },
     )
     const invalidDir = await writePack(`id: [unclosed\n`)
     const valid = await loadPack(validDir)
