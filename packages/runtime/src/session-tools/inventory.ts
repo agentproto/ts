@@ -31,7 +31,9 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
       "`cacheReadTokens` / `cacheWriteTokens` / `reasoningTokens` on the " +
       "buckets, omitted entirely when no session in the window reports them " +
       "(never zero-filled). " +
-      "Broken down by profile, model, and harness. On the scoped orchestrator " +
+      "Broken down by profile, model, harness, and session type " +
+      "(`local` / `sandbox` / `ci`; the type is derived from persisted " +
+      "origin/sandbox fields, never stored as its own field). On the scoped orchestrator " +
       "gateway it is subtree-scoped — a child orchestrator only sees sessions " +
       "it (transitively) spawned.",
     {
@@ -44,11 +46,11 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
             "\"P1DT12H\"). The window is `[now − duration, now]`.",
         ),
       groupBy: z
-        .array(z.enum(["profile", "model", "harness"]))
+        .array(z.enum(["profile", "model", "harness", "type"]))
         .optional()
         .describe(
-          "Which breakdowns to return. Omit for all three (profile + model + " +
-            "harness). `total` and the window metadata are always returned.",
+          "Which breakdowns to return. Omit for all four (profile + model + " +
+            "harness + type). `total` and the window metadata are always returned.",
         ),
       profileRef: z
         .string()
@@ -122,6 +124,7 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
           byProfile: _byProfile,
           byModel: _byModel,
           byHarness: _byHarness,
+          byType: _byType,
           ...rest
         } = rollupWithCredits
         result = {
@@ -129,6 +132,7 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
           ...(want.has("profile") ? { byProfile: rollupWithCredits.byProfile } : {}),
           ...(want.has("model") ? { byModel: rollupWithCredits.byModel } : {}),
           ...(want.has("harness") ? { byHarness: rollupWithCredits.byHarness } : {}),
+          ...(want.has("type") ? { byType: rollupWithCredits.byType } : {}),
         }
       }
       if (input.githubEgress) {
