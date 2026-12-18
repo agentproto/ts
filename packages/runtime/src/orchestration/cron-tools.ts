@@ -258,7 +258,8 @@ export function registerCronTools(
     id: "cron_get",
     description: "Read ONE cron job by id: its complete record (every field cron_list returns with `full: true`), " +
         "its `health` projection, and its live run state — `running` while a spawn or an observation is in " +
-        "progress, with `runningSessionId` the session the in-flight run spawned, as soon as it is known. " +
+        "progress, with `runningSessionId` the session the in-flight run acts on: the one it spawned, " +
+        "or the one it re-prompts, as soon as it is known. " +
         "An unknown id is an error.",
     inputSchema: cronGetSchema,
     handler: async ({ jobId }) => {

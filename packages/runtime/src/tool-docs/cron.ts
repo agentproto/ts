@@ -123,7 +123,7 @@ export const cronToolDoc = defineToolFamilyDoc({
           label: "Read one job",
           args: { jobId: "cron_0196a1b2" },
           outcome:
-            "The full job record (every field `cron_list` returns with `full: true`) with `health`, `running`, and `runningSessionId` while a run is in flight.",
+            "The full job record (every field `cron_list` returns with `full: true`) with `health`, `running`, and `runningSessionId` (the session the in-flight run acts on: the one it spawned, or the one it re-prompts) while a run is in flight.",
         },
       ],
       returns: "The complete job record, `health`, `running` and `runningSessionId`.",

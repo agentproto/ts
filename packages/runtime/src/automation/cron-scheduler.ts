@@ -319,7 +319,8 @@ export interface CronScheduler {
   /**
    * Live run state for one job: `running` is true while a spawn or an
    * observation lease is held, and `runningSessionId` is the session the
-   * in-flight run spawned, as soon as it is known. An unknown id returns
+   * in-flight run acts on: the one it spawned, or the one it re-prompts, as
+   * soon as it is known. An unknown id returns
    * `{ running: false }`.
    */
   runState(id: string): { running: boolean; runningSessionId?: string }
@@ -380,9 +381,10 @@ interface JobState {
    */
   observing?: boolean
   /**
-   * Session id spawned by the in-flight run, surfaced by `runState()` /
-   * `cron_get`. Set as soon as the spawn reports it and cleared when the run
-   * is finalized. Not persisted: it dies with the run.
+   * Session the in-flight run acts on (the one it spawned, or the one it
+   * re-prompts), surfaced by `runState()` / `cron_get`. Set as soon as the
+   * action reports it and cleared when the run is finalized. Not persisted:
+   * it dies with the run.
    */
   runningSessionId?: string
 }
