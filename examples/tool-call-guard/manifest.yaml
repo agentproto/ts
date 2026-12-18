@@ -1,4 +1,4 @@
-id: brain-hooks
+id: tool-call-guard
 version: 1.0.0
 seam: before-tool-call
 question:

@@ -25,12 +25,12 @@ afterEach(async () => {
 
 describe("loadPack", () => {
   it("loads the generic example pack and exposes its declared fields", async () => {
-    const dir = fileURLToPath(new URL("../../../../examples/brain-hooks", import.meta.url))
+    const dir = fileURLToPath(new URL("../../../../examples/tool-call-guard", import.meta.url))
     const result = await loadPack(dir)
     if (!result.ok) throw new Error(result.errors.join("; "))
 
     expect(result.pack.manifest).toMatchObject({
-      id: "brain-hooks",
+      id: "tool-call-guard",
       version: "1.0.0",
       seam: "before-tool-call",
       patterns: "./patterns",
