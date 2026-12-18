@@ -42,6 +42,7 @@ describe("planSandboxWorkspace — attach vs alone", () => {
       "git-identity",
       "git-credential-helper",
       "git-clone",
+      "allowed-commands-seed",
       "resolve-base",
       "git-checkout",
       "restore-checkpoint",

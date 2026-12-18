@@ -232,6 +232,61 @@ function flocked(lockPath: string, script: string): string {
   return `( mkdir -p ${shellQuote(posix.dirname(lockPath))} && exec 9>>${shellQuote(lockPath)} && flock 9; ${script} )`
 }
 
+/** The versioned canonical a cloned repo may carry at its root. */
+export const CANONICAL_REPO_FILENAME = "allowed-commands.repo.json"
+
+/** The node -e source that validates a canonical allowlist file: it must
+ *  parse as JSON, be an object, and when present carry version 1, `commands`
+ *  as an array of strings, and `terminalGate` in {allowlist, all, off}.
+ *  Exits non-zero otherwise. Written once, in this module, so the seed
+ *  command embeds it and stays testable. */
+const CANONICAL_VALIDATE_SOURCE = [
+  "const fs = require(\"fs\");",
+  "const v = JSON.parse(fs.readFileSync(process.argv[1], \"utf8\"));",
+  "function isValidCommandEntry(raw) {",
+  "  if (typeof raw === \"string\") return raw.trim().length > 0;",
+  "  if (raw === null || typeof raw !== \"object\" || Array.isArray(raw)) return false;",
+  "  if (typeof raw.command !== \"string\" || raw.command.trim().length === 0) return false;",
+  "  if (raw.args === undefined) return true;",
+  "  if (!Array.isArray(raw.args) || !raw.args.every((a) => typeof a === \"string\")) return false;",
+  "  return true;",
+  "}",
+  "if (v === null || typeof v !== \"object\" || Array.isArray(v)) process.exit(1);",
+  "if (v.version !== undefined && v.version !== 1) process.exit(1);",
+  "if (v.commands !== undefined) {",
+  "  if (!Array.isArray(v.commands)) process.exit(1);",
+  "  for (const entry of v.commands) {",
+  "    if (!isValidCommandEntry(entry)) process.exit(1);",
+  "  }",
+  "}",
+  "if (v.terminalGate !== undefined && ![\"allowlist\", \"all\", \"off\"].includes(v.terminalGate)) process.exit(1);",
+].join("\n")
+
+/** The shell command that validates the canonical at <path> with node.
+ *  Fails (non-zero) when node is missing or the file is not a valid
+ *  canonical: the seed is then skipped (fail-safe). */
+export function canonicalValidateCommand(canonicalPath: string): string {
+  return `command -v node >/dev/null 2>&1 && node -e ${shellQuote(CANONICAL_VALIDATE_SOURCE)} ${shellQuote(canonicalPath)}`
+}
+
+/** The setup step that seeds the box workspace allowlist from the versioned
+ *  canonical: when the clone (the per-workspace checkout dir under the box
+ *  home) carries `allowed-commands.repo.json` at its root AND the target
+ *  allowlist does not exist yet, the validated canonical is copied into
+ *  `<baseDir>/.agentproto/allowed-commands.json` with mode 0600. An
+ *  existing allowlist is never overwritten or widened. When the clone
+ *  does not carry the canonical, the step does nothing. */
+export function allowedCommandsSeedStep(baseDir: string): SandboxSetupStep {
+  const canonical = shellQuote(`${baseDir}/${CANONICAL_REPO_FILENAME}`)
+  const allowlistDir = shellQuote(`${baseDir}/.agentproto`)
+  const target = shellQuote(`${baseDir}/.agentproto/allowed-commands.json`)
+  return {
+    label: "allowed-commands-seed",
+    command: `if [ -f ${canonical} ] && [ ! -e ${target} ]; then ${canonicalValidateCommand(`${baseDir}/${CANONICAL_REPO_FILENAME}`)} && mkdir -p ${allowlistDir} && cp ${canonical} ${target} && chmod 600 ${target}; fi`,
+    timeoutMs: STEP_TIMEOUT_MS,
+  }
+}
+
 /** Build the ordered setup steps. Throws a plain Error on an unusable slug,
  *  branch or base so the caller can reject the spawn before booting a box. */
 export function planSandboxWorkspace(req: SandboxWorkspaceRequest): SandboxWorkspacePlan {
@@ -289,6 +344,12 @@ export function planSandboxWorkspace(req: SandboxWorkspaceRequest): SandboxWorks
         `else git clone -- ${shellQuote(req.remote.url)} ${baseDirQuoted}; fi`,
       timeoutMs: CLONE_TIMEOUT_MS,
     },
+  )
+  // The versioned canonical, when the clone carries it, seeds the box
+  // workspace allowlist (see allowedCommandsSeedStep) — but only when
+  // the target allowlist does not already exist.
+  steps.push(allowedCommandsSeedStep(homeBaseDir))
+  steps.push(
     {
       label: "resolve-base",
       command: `git -C ${baseDirQuoted} rev-parse --verify --quiet ${shellQuote(`${baseRef}^{commit}`)}`,

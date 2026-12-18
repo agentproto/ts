@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "commands": [
+    "test",
+    "[",
+    "gh",
+    "git",
+    "pnpm",
+    "node",
+    "npx",
+    "bash",
+    "rg",
+    "ls",
+    "cat",
+    "mkdir",
+    "cp",
+    "mv",
+    "rm",
+    "sed",
+    "grep",
+    "jq",
+    "awk",
+    "head",
+    "tail",
+    "sort",
+    "uniq",
+    "wc",
+    "diff",
+    "timeout",
+    "python3"
+  ],
+  "terminalGate": "all"
+}
