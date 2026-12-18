@@ -1,0 +1,176 @@
+import { afterEach, describe, expect, it } from "vitest"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { loadPack } from "../pack.js"
+
+const tempDirs: string[] = []
+
+async function writePack(manifest: string, files: Record<string, string> = {}): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "guardpoint-"))
+  tempDirs.push(dir)
+  await writeFile(join(dir, "manifest.yaml"), manifest, "utf8")
+  for (const [rel, content] of Object.entries(files)) {
+    const abs = join(dir, rel)
+    await mkdir(dirname(abs), { recursive: true })
+    await writeFile(abs, content, "utf8")
+  }
+  return dir
+}
+
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })))
+})
+
+describe("loadPack", () => {
+  it("loads the generic example pack and exposes its declared fields", async () => {
+    const dir = fileURLToPath(new URL("../../../../examples/brain-hooks", import.meta.url))
+    const result = await loadPack(dir)
+    if (!result.ok) throw new Error(result.errors.join("; "))
+
+    expect(result.pack.manifest).toMatchObject({
+      id: "brain-hooks",
+      version: "1.0.0",
+      seam: "before-tool-call",
+      patterns: "./patterns",
+      cases: "./cases",
+    })
+    expect(result.pack.manifest.modes).toEqual({
+      "require-evidence": "enforce",
+      "scope-creep": "shadow",
+    })
+
+    expect(result.pack.rules).toHaveLength(2)
+    const structural = result.pack.rules.find(rule => rule.id === "require-evidence")
+    expect(structural).toMatchObject({
+      family: "structural",
+      dispositions: ["block", "rewrite"],
+      on_abstain: "pass-counted",
+    })
+    const semantic = result.pack.rules.find(rule => rule.id === "scope-creep")
+    expect(semantic).toMatchObject({
+      family: "semantic",
+      fires: {
+        min: 2,
+        signals: ["unrelated-files", "unrequested-behavior"],
+      },
+    })
+
+    expect(result.pack.patterns).toHaveLength(2)
+    const evidence = result.pack.patterns.find(file => file.name === "evidence")
+    expect(evidence?.patterns).toEqual(["missing-test", "untested-change"])
+
+    expect(result.pack.cases).toHaveLength(1)
+    expect(result.pack.cases[0]?.path).toBe("cases/basic.yaml")
+    expect(new TextDecoder().decode(result.pack.cases[0]?.bytes)).toContain("expected: pass")
+    expect(result.digest).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it("reports a missing declared rule file with its path", async () => {
+    const dir = await writePack(`id: missing-rule
+version: 1.0.0
+rules:
+  - ./rules/missing.yaml
+`)
+    const result = await loadPack(dir)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.errors.some(error => error.includes("rules/missing.yaml"))).toBe(true)
+  })
+
+  it("rejects an unknown manifest field", async () => {
+    const dir = await writePack(`id: unknown-manifest
+version: 1.0.0
+rules: []
+extra: true
+`)
+    const result = await loadPack(dir)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.errors.some(error => error.includes('unknown field "extra"'))).toBe(true)
+  })
+
+  it("rejects an unknown rule field", async () => {
+    const dir = await writePack(
+      `id: unknown-rule
+version: 1.0.0
+rules:
+  - ./rules/one.yaml
+`,
+      {
+        "rules/one.yaml": `id: one
+version: 1.0.0
+family: structural
+extra: true
+`,
+      },
+    )
+    const result = await loadPack(dir)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.errors.some(error => error.includes('unknown field "extra"'))).toBe(true)
+  })
+
+  it("rejects a non-semver version", async () => {
+    const dir = await writePack(`id: bad-version
+version: 1.0
+rules: []
+`)
+    const result = await loadPack(dir)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.errors.some(error => error.includes("semver"))).toBe(true)
+  })
+
+  it("rejects duplicate rule ids", async () => {
+    const dir = await writePack(
+      `id: duplicate-rule
+version: 1.0.0
+rules:
+  - ./rules/*.yaml
+`,
+      {
+        "rules/a.yaml": `id: same-id
+version: 1.0.0
+family: structural
+`,
+        "rules/b.yaml": `id: same-id
+version: 1.0.0
+family: semantic
+`,
+      },
+    )
+    const result = await loadPack(dir)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.errors.some(error => error.includes('duplicate rule id "same-id"'))).toBe(true)
+  })
+
+  it("rejects a digest mismatch", async () => {
+    const dir = await writePack(`id: bad-digest
+version: 1.0.0
+rules: []
+digest: deadbeef
+`)
+    const result = await loadPack(dir)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.errors.some(error => error.includes("digest mismatch"))).toBe(true)
+  })
+
+  it("reports all detected errors together", async () => {
+    const dir = await writePack(`id: two-errors
+version: 1.0.0
+rules:
+  - ./rules/missing.yaml
+extra: true
+`)
+    const result = await loadPack(dir)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.errors).toHaveLength(2)
+    expect(result.errors.some(error => error.includes('unknown field "extra"'))).toBe(true)
+    expect(result.errors.some(error => error.includes("rules/missing.yaml"))).toBe(true)
+  })
+})

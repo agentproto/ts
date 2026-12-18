@@ -1,0 +1,15 @@
+id: brain-hooks
+version: 1.0.0
+seam: before-tool-call
+question:
+  prompt: Should this action proceed?
+budget:
+  maxLatencyMs: 250
+modes:
+  require-evidence: enforce
+  scope-creep: shadow
+rules:
+  - ./rules/require-evidence.yaml
+  - ./rules/scope-creep.yaml
+patterns: ./patterns
+cases: ./cases
