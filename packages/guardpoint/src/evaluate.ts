@@ -7,6 +7,7 @@
 
 import { createHash } from "node:crypto"
 import {
+  createRulesJudge,
   evaluateWhen,
   runDecision,
   type AbstainReason,
@@ -82,16 +83,24 @@ function isTrueSignal(value: SignalValue | undefined): boolean {
   return typeof value === "number" && Number.isFinite(value) && value !== 0
 }
 
-function collectFields(when: DecisionWhen, out: Set<string>): void {
-  if ("allOf" in when) {
-    for (const child of when.allOf) collectFields(child, out)
-  } else if ("anyOf" in when) {
-    for (const child of when.anyOf) collectFields(child, out)
-  } else if ("not" in when) {
-    collectFields(when.not, out)
-  } else {
-    out.add(when.field)
-  }
+const FLAT_SIGNAL_PREFIX = "__signal__"
+
+/** Dotted-free top-level key under which a flat signal is also readable. */
+function flatSignalField(key: string): string {
+  return `${FLAT_SIGNAL_PREFIX}${key.replace(/\./g, "\u0000")}`
+}
+
+/**
+ * Rewrite leaf fields that name a flat signal (including facts with dots) to
+ * their flat alias, so the `when` language reads the exact value even when the
+ * nested path collides with a deeper signal.
+ */
+function flattenWhen(when: DecisionWhen, flatFields: ReadonlySet<string>): DecisionWhen {
+  if ("allOf" in when) return { allOf: when.allOf.map(child => flattenWhen(child, flatFields)) }
+  if ("anyOf" in when) return { anyOf: when.anyOf.map(child => flattenWhen(child, flatFields)) }
+  if ("not" in when) return { not: flattenWhen(when.not, flatFields) }
+  if (!flatFields.has(when.field)) return when
+  return { ...when, field: flatSignalField(when.field) } as DecisionWhen
 }
 
 function setPath(root: Record<string, unknown>, segments: readonly string[], value: unknown): void {
@@ -111,44 +120,43 @@ function setPath(root: Record<string, unknown>, segments: readonly string[], val
   cur[segments[segments.length - 1]!] = value
 }
 
+interface BuiltEvidence {
+  evidence: Record<string, unknown>
+  flatFields: Set<string>
+}
+
 /**
- * Build the nested evidence object for the nested `when` language. Signals
- * whose key is a prefix of another (`form.x` and `form.x.count`) cannot both
- * be a scalar in a nested tree: the deeper path wins when any active rule
- * references it, otherwise the shallower boolean is kept.
+ * Build the evidence for the `when` language.
+ *
+ * Every signal is placed at its nested path (`a.b` -> `{ a: { b } }`), deeper
+ * paths last so a key that would have to be both a scalar and an object
+ * (`form.x` and `form.x.count`) keeps the deeper path in the tree. The scalar
+ * is not lost: every flat signal also gets a dotted-free flat alias
+ * (`__signal__form\0x`), and `flattenWhen` points any `when` leaf naming that
+ * flat signal at its alias. Facts (dotted or not), semantic signal counts and
+ * `projection.truncated` are registered the same way.
  */
 function buildEvidence(
   signals: Record<string, SignalValue>,
   semanticCounts: Record<string, number>,
   truncated: boolean,
-  structuralWhens: readonly DecisionWhen[],
-): Record<string, unknown> {
-  const referenced = new Set<string>()
-  for (const when of structuralWhens) collectFields(when, referenced)
+): BuiltEvidence {
+  const flatFields = new Set<string>()
+  const aliases: Record<string, unknown> = {}
+  const addFlat = (key: string, value: unknown): void => {
+    flatFields.add(key)
+    aliases[flatSignalField(key)] = value
+  }
 
-  const keys = Object.keys(signals)
-  const isPrefix = (key: string): boolean => keys.some(other => other !== key && other.startsWith(`${key}.`))
-  const deepReferenced = (key: string): boolean => {
-    for (const field of referenced) if (field.startsWith(`${key}.`)) return true
-    return false
-  }
-  const scalar = new Set<string>()
-  for (const key of keys) {
-    if (isPrefix(key) && deepReferenced(key)) continue
-    scalar.add(key)
-  }
-  const scalarPrefixes = [...scalar].filter(isPrefix)
-  const underScalarPrefix = (key: string): boolean =>
-    scalarPrefixes.some(prefix => key.startsWith(`${prefix}.`))
+  const keys = Object.keys(signals).sort(
+    (a, b) => a.split(".").length - b.split(".").length,
+  )
+  for (const key of keys) addFlat(key, signals[key])
+  for (const [id, count] of Object.entries(semanticCounts)) addFlat(`signals.${id}`, count)
+  addFlat("projection.truncated", truncated)
 
-  const evidence: Record<string, unknown> = {}
-  for (const key of keys) {
-    if (!scalar.has(key) || underScalarPrefix(key)) continue
-    setPath(evidence, key.split("."), signals[key])
-  }
-  for (const [key, value] of Object.entries(signals)) {
-    if (!(key in evidence)) evidence[key] = value
-  }
+  const evidence: Record<string, unknown> = { ...aliases }
+  for (const key of keys) setPath(evidence, key.split("."), signals[key])
 
   const signalObject: Record<string, unknown> = isRecord(evidence.signals)
     ? { ...evidence.signals }
@@ -162,7 +170,7 @@ function buildEvidence(
   projectionObject.truncated = truncated
   evidence.projection = projectionObject
 
-  return evidence
+  return { evidence, flatFields }
 }
 
 function firesMin(rule: CompiledRule): number | undefined {
@@ -266,16 +274,23 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
   const semanticActive = compiled.rules.filter(
     rule => rule.family === "semantic" && packRuleById.get(rule.id)?.fires !== undefined,
   )
-  const structuralWhens = structuralActive
-    .map(rule => packRuleById.get(rule.id)?.when)
-    .filter((when): when is DecisionWhen => when !== undefined)
-
-  const evidence = buildEvidence(
+  const { evidence, flatFields } = buildEvidence(
     signals,
     semanticCounts,
     projected.truncated === true,
-    structuralWhens,
   )
+  const structuralMatchers = structuralActive.flatMap(rule => {
+    const when = packRuleById.get(rule.id)?.when
+    return when === undefined ? [] : [{ rule, when: flattenWhen(when, flatFields) }]
+  })
+  const structuralJudge = createRulesJudge({
+    id: compiled.structural.id,
+    rules: structuralMatchers.map(({ rule, when }) => ({
+      id: rule.id,
+      when,
+      choose: packRuleById.get(rule.id)?.outcome ?? "fault",
+    })),
+  })
 
   const modelJudge = deps?.resolveJudge?.("model")
   const rungs: Rung[] = [
@@ -292,7 +307,7 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
   }
   const spec: DecisionSpec = { ...compiled.spec, rungs }
   const resolveJudge = (judge: string): Judge | undefined => {
-    if (judge === "structural") return compiled.structural
+    if (judge === "structural") return structuralJudge
     if (judge === "semantic") return compiled.semantic
     if (judge === "model") return modelJudge
     return deps?.resolveJudge?.(judge)
@@ -325,10 +340,7 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
   }
 
   if (decision.status === "decided" && decision.decidedBy === "structural") {
-    const matched = structuralActive.find(rule => {
-      const when = packRuleById.get(rule.id)?.when
-      return when !== undefined && evaluateWhen(when, evidence)
-    })
+    const matched = structuralMatchers.find(({ when }) => evaluateWhen(when, evidence))?.rule
     if (matched !== undefined) {
       const def: LoadedRule | undefined = packRuleById.get(matched.id)
       const outcome = def?.outcome ?? "fault"
@@ -358,34 +370,43 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
       disposition = "rewrite"
     }
   } else if (decision.status === "decided" && decision.decidedBy === "model") {
-    disposition = decision.result?.value === "ok" ? "pass" : "block"
+    disposition = decision.result?.value === "ok" ? "pass" : "rewrite"
   } else {
-    const partial = semanticActive.find(rule => {
+    const partialRules = semanticActive.filter(rule => {
       const min = firesMin(rule)
       const count = semanticCounts[rule.id] ?? 0
       return min !== undefined && count >= 1 && count < min
     })
+    const partial = partialRules[0]
     if (partial !== undefined) {
       ruleId = partial.id
       ruleVersion = partial.version
       if (partial.correction !== undefined) correction = partial.correction
       decidingRule = partial
-      disposition = applyMode(partial, "annotate")
-    } else {
-      const trace = decision.rungs.find(
-        rung =>
-          rung.status === "abstained" &&
-          rung.reason !== undefined &&
-          ABSTAIN_TRACE_REASONS.includes(rung.reason),
-      )
-      if (trace !== undefined && trace.reason !== undefined) {
-        const policy = mostConservativePolicy(compiled.rules)
-        abstained = { reason: trace.reason, policy }
-        disposition =
-          policy === "hold" ? "hold" : policy === "escalate" ? "annotate" : "pass"
+    }
+    const trace = decision.rungs.find(
+      rung =>
+        rung.status === "abstained" &&
+        rung.reason !== undefined &&
+        ABSTAIN_TRACE_REASONS.includes(rung.reason),
+    )
+    if (trace !== undefined && trace.reason !== undefined) {
+      const policy: AbstainPolicy =
+        partialRules.length > 0 ? mostConservativePolicy(partialRules) : "pass-counted"
+      abstained = { reason: trace.reason, policy }
+      if (policy === "hold") {
+        disposition = "hold"
+      } else if (policy === "escalate") {
+        disposition = "annotate"
+      } else if (partial !== undefined) {
+        disposition = applyMode(partial, "annotate")
       } else {
         disposition = "pass"
       }
+    } else if (partial !== undefined) {
+      disposition = applyMode(partial, "annotate")
+    } else {
+      disposition = "pass"
     }
   }
 

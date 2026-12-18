@@ -211,41 +211,100 @@ describe("evaluate seam capabilities and abstention", () => {
     expect(verdict.decision.rungs.some(rung => rung.detail?.includes("degraded"))).toBe(true)
   })
 
-  it("applies the rule's on_abstain policy on a configuration-error from the model rung", async () => {
+  const configurationErrorModel: Judge = {
+    id: "model",
+    kind: "llm",
+    forms: ["choice"],
+    exposure: "local",
+    async answer(): Promise<JudgeAnswer> {
+      return { status: "abstained", reason: "configuration-error", latencyMs: 0 }
+    },
+  }
+
+  function packWithPolicy(onAbstain: "hold" | "escalate" | "pass-counted"): RulesPack {
+    return makePack(
+      [
+        makeRule({
+          id: "partial-scope",
+          family: "semantic",
+          fires: { min: 2, signals: ["form.alpha", "form.beta"] },
+          dispositions: ["annotate"],
+          on_abstain: onAbstain,
+          correction: "Narrow the change.",
+        }),
+      ],
+      { patterns: [{ name: "alpha", patterns: ["alpha"] }, { name: "beta", patterns: ["beta"] }] },
+    )
+  }
+
+  it("applies the partial rules' on_abstain policy on a configuration-error", async () => {
+    const pack = packWithPolicy("hold")
+    const verdict = await evaluate({
+      seam: SEAM,
+      pack,
+      projection: { text: "Only alpha appears." },
+      deps: { resolveJudge: judge => (judge === "model" ? configurationErrorModel : undefined) },
+    })
+
+    expect(verdict.decision.status).toBe("undecided")
+    expect(verdict.abstained).toEqual({ reason: "configuration-error", policy: "hold" })
+    expect(verdict.disposition).toBe("hold")
+    expect(verdict.ruleId).toBe("partial-scope")
+    expect(verdict.ruleVersion).toBe("1.0.0")
+    expect(verdict.correction).toBe("Narrow the change.")
+    expect(
+      verdict.decision.rungs.some(
+        rung => rung.rung === "model" && rung.reason === "configuration-error",
+      ),
+    ).toBe(true)
+  })
+
+  it("uses pass-counted when no rule is in the annotating state", async () => {
+    const pack = packWithPolicy("hold")
+    const verdict = await evaluate({
+      seam: SEAM,
+      pack,
+      projection: { text: "Nothing matches." },
+      deps: { resolveJudge: judge => (judge === "model" ? configurationErrorModel : undefined) },
+    })
+
+    expect(verdict.decision.status).toBe("undecided")
+    expect(verdict.abstained).toEqual({ reason: "configuration-error", policy: "pass-counted" })
+    expect(verdict.disposition).toBe("pass")
+  })
+
+  it("rewrites rather than blocks a fault decided by the model rung", async () => {
     const modelJudge: Judge = {
       id: "model",
       kind: "llm",
       forms: ["choice"],
       exposure: "local",
       async answer(): Promise<JudgeAnswer> {
-        return { status: "abstained", reason: "configuration-error", latencyMs: 0 }
+        return {
+          status: "answered",
+          probabilities: { ok: 0, fault: 1 },
+          calibration: "native",
+          latencyMs: 0,
+        }
       },
     }
     const pack = makePack([
       makeRule({
-        id: "maybe-hold",
+        id: "never",
         family: "structural",
         when: { field: "never", eq: true },
-        dispositions: ["rewrite"],
-        on_abstain: "hold",
+        dispositions: ["block"],
       }),
     ])
-
     const verdict = await evaluate({
       seam: SEAM,
       pack,
-      projection: { text: "Nothing fires.", facts: { never: false } },
+      projection: { text: "No rule fires.", facts: { never: false } },
       deps: { resolveJudge: judge => (judge === "model" ? modelJudge : undefined) },
     })
 
-    expect(verdict.decision.status).toBe("undecided")
-    expect(verdict.abstained).toEqual({ reason: "configuration-error", policy: "hold" })
-    expect(verdict.disposition).toBe("hold")
-    expect(
-      verdict.decision.rungs.some(
-        rung => rung.rung === "model" && rung.reason === "configuration-error",
-      ),
-    ).toBe(true)
+    expect(verdict.decision.decidedBy).toBe("model")
+    expect(verdict.disposition).toBe("rewrite")
   })
 })
 
@@ -292,5 +351,74 @@ describe("evaluate signal conditions and excerpts", () => {
     })
     expect(verdict.disposition).toBe("annotate")
     expect(verdict.excerpt).toBe("The missing-test is here.")
+  })
+
+  it("reads form.x and form.x.count in the same pack", async () => {
+    const pack = makePack(
+      [
+        makeRule({
+          id: "count-rule",
+          family: "structural",
+          when: { field: "form.x.count", gte: 2 },
+          dispositions: ["annotate"],
+        }),
+        makeRule({
+          id: "bool-rule",
+          family: "structural",
+          when: { field: "form.x", eq: true },
+          dispositions: ["rewrite"],
+        }),
+      ],
+      { patterns: [{ name: "x", patterns: ["tick"] }] },
+    )
+
+    const twoTicks = await evaluate({
+      seam: SEAM,
+      pack,
+      projection: { text: "tick. Tick." },
+    })
+    expect(twoTicks.ruleId).toBe("count-rule")
+    expect(twoTicks.disposition).toBe("annotate")
+
+    const oneTick = await evaluate({
+      seam: SEAM,
+      pack,
+      projection: { text: "tick." },
+    })
+    expect(oneTick.ruleId).toBe("bool-rule")
+    expect(oneTick.disposition).toBe("rewrite")
+  })
+
+  it("reads plain facts and facts whose names contain a dot", async () => {
+    const pack = makePack([
+      makeRule({
+        id: "dotted-fact",
+        family: "structural",
+        when: { field: "scope.clean", eq: false },
+        dispositions: ["annotate"],
+      }),
+      makeRule({
+        id: "plain-fact",
+        family: "structural",
+        when: { field: "ready", eq: true },
+        dispositions: ["rewrite"],
+      }),
+    ])
+
+    const dotted = await evaluate({
+      seam: SEAM,
+      pack,
+      projection: { text: "x", facts: { ready: true, "scope.clean": false } },
+    })
+    expect(dotted.ruleId).toBe("dotted-fact")
+    expect(dotted.disposition).toBe("annotate")
+
+    const plain = await evaluate({
+      seam: SEAM,
+      pack,
+      projection: { text: "x", facts: { ready: true, "scope.clean": true } },
+    })
+    expect(plain.ruleId).toBe("plain-fact")
+    expect(plain.disposition).toBe("rewrite")
   })
 })
