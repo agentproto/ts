@@ -260,6 +260,15 @@ the human, and keep agents away from `policy ack` by instruction (the repo's
 - **It is not instant protection against a runaway agent.** A gate that is
   `blocked` stops the retries; it does not stop or roll back the session.
 
+## The canonical allowlist file
+
+`<workspace>/.agentproto/allowed-commands.json` is derived from the versioned
+canonical `allowed-commands.repo.json` at the repo root: the canonical is
+the single source of truth, `scripts/agentproto/allowed-commands.mjs` writes
+the derived file (byte-identical, mode 0600), and `--check` fails when the
+derived file has drifted. A sandbox box workspace seeds that same list when
+its clone carries the canonical.
+
 ## See also
 
 - [`agentproto policy`](../verbs/policy.md): every flag, exit code, fan-in with
