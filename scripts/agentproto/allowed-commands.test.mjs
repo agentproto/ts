@@ -87,13 +87,15 @@ test("seed does not apply when the canonical is absent", () => {
   assert.equal(existsSync(join(dir, ".agentproto", "allowed-commands.json")), false)
 })
 
-test("seed does not widen a more restrictive existing allowlist", () => {
+test("seed leaves an existing allowlist untouched, even a narrower one", () => {
   const root = makeRoot()
   const dir = mkdtempSync(join(tmpdir(), "allowed-commands-seed-narrow-"))
   mkdirSync(join(dir, ".agentproto"), { recursive: true })
-  writeFileSync(join(dir, ".agentproto", "allowed-commands.json"), '{"version":1,"commands":["git"]}')
-  seed(root, dir)
-  assert.equal(readFileSync(join(dir, ".agentproto", "allowed-commands.json"), "utf8"), CANONICAL_BODY)
+  writeFileSync(join(dir, ".agentproto/allowed-commands.json"), '{"version":1,"commands":["git"]}')
+  const result = seed(root, dir)
+  assert.equal(result.ok, true)
+  assert.equal(result.kind, "skip-existing")
+  assert.equal(readFileSync(join(dir, ".agentproto/allowed-commands.json"), "utf8"), '{"version":1,"commands":["git"]}')
 })
 
 test("the CLI --check and --json agree with the canonical in a temporary repo root", () => {

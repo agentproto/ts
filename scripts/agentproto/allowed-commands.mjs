@@ -133,13 +133,16 @@ export function check(root = ROOT) {
 }
 
 /** Seed: copy the canonical into `<dir>/.agentproto/allowed-commands.json`.
- *  No-op (ok, seeded: false) when the canonical is absent. */
+ *  No-op (ok, seeded: false) when the canonical is absent; also a no-op
+ *  (ok, kind: "skip-existing") when the target already exists — an
+ *  existing allowlist is never overwritten or widened. */
 export function seed(root = ROOT, dir) {
   if (!existsSync(canonicalPath(root))) return { ok: true, seeded: false }
   const canonical = readCanonical(root)
   if (!canonical.ok) return { ok: false, error: canonical.error, seeded: false }
   if (!dir || typeof dir !== "string") return { ok: false, error: "seed: missing directory" }
   const target = join(dir, ALLOWLIST_REL)
+  if (existsSync(target)) return { ok: true, kind: "skip-existing", source: canonicalPath(root), target, seeded: false }
   mkdirSync(dirname(target), { recursive: true })
   copyFileSync(canonicalPath(root), target)
   chmodSync(target, ALLOWLIST_MODE)
