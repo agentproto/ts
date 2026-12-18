@@ -243,9 +243,22 @@ export const CANONICAL_REPO_FILENAME = "allowed-commands.repo.json"
 const CANONICAL_VALIDATE_SOURCE = [
   "const fs = require(\"fs\");",
   "const v = JSON.parse(fs.readFileSync(process.argv[1], \"utf8\"));",
+  "function isValidCommandEntry(raw) {",
+  "  if (typeof raw === \"string\") return raw.trim().length > 0;",
+  "  if (raw === null || typeof raw !== \"object\" || Array.isArray(raw)) return false;",
+  "  if (typeof raw.command !== \"string\" || raw.command.trim().length === 0) return false;",
+  "  if (raw.args === undefined) return true;",
+  "  if (!Array.isArray(raw.args) || !raw.args.every((a) => typeof a === \"string\")) return false;",
+  "  return true;",
+  "}",
   "if (v === null || typeof v !== \"object\" || Array.isArray(v)) process.exit(1);",
   "if (v.version !== undefined && v.version !== 1) process.exit(1);",
-  "if (v.commands !== undefined && (!Array.isArray(v.commands) || !v.commands.every((c) => typeof c === \"string\"))) process.exit(1);",
+  "if (v.commands !== undefined) {",
+  "  if (!Array.isArray(v.commands)) process.exit(1);",
+  "  for (const entry of v.commands) {",
+  "    if (!isValidCommandEntry(entry)) process.exit(1);",
+  "  }",
+  "}",
   "if (v.terminalGate !== undefined && ![\"allowlist\", \"all\", \"off\"].includes(v.terminalGate)) process.exit(1);",
 ].join("\n")
 

@@ -3,7 +3,9 @@
  * versioned canonical `allowed-commands.repo.json`, the workspace setup
  * writes the equivalent list to `<home>/<workspaceSlug>/.agentproto/`
  * only when that target does not already exist, validates the canonical
- * first, and installs the file with mode 0600.
+ * first (same rules as `readCanonical`: string entries are non-blank,
+ * object entries need a non-blank `command` and optional string-array
+ * `args`), and installs the file with mode 0600.
  * Hermetic: the step is inspected as a command string and executed in a
  * temp dir.
  */
@@ -35,6 +37,18 @@ const CANONICAL_BODY = JSON.stringify(
   2,
 ) + "\n"
 
+const STRUCTURED_CANONICAL_BODY = JSON.stringify(
+  { version: 1, commands: [{ command: "git", args: ["status"] }], terminalGate: "all" },
+  null,
+  2,
+) + "\n"
+
+const EMPTY_STRING_COMMAND_BODY = JSON.stringify(
+  { version: 1, commands: [""] },
+  null,
+  2,
+) + "\n"
+
 async function makeDir() {
   return mkdtemp(join(tmpdir(), "allowed-commands-seed-"))
 }
@@ -45,10 +59,9 @@ async function write(dir: string, rel: string, content: string) {
   await writeFile(path, content)
 }
 
-function runStep(command: string) {
-  // The invalid-canonical case intentionally exits non-zero (the
-  // validation fails and the seed is skipped).
-  spawnSync("bash", ["-c", command], { encoding: "utf8" })
+function runStep(command: string): number | null {
+  const res = spawnSync("bash", ["-c", command], { encoding: "utf8" })
+  return res.status
 }
 
 describe("allowedCommandsSeedStep", () => {
@@ -60,7 +73,7 @@ describe("allowedCommandsSeedStep", () => {
     expect(step.command).toContain(`[ -f '${join(dir, CANONICAL_REPO_FILENAME)}' ]`)
     expect(step.command).toContain(`[ ! -e '${join(dir, ".agentproto/allowed-commands.json")}' ]`)
     expect(step.command).toContain("chmod 600")
-    runStep(step.command)
+    expect(runStep(step.command)).toBe(0)
     const target = join(dir, ".agentproto", "allowed-commands.json")
     expect(existsSync(target)).toBe(true)
     expect(readFileSync(target, "utf8")).toBe(CANONICAL_BODY)
@@ -73,7 +86,7 @@ describe("allowedCommandsSeedStep", () => {
     await mkdir(join(dir, ".agentproto"), { recursive: true })
     await writeFile(join(dir, ".agentproto", "allowed-commands.json"), '{"version":1,"commands":["git"]}')
     const step = allowedCommandsSeedStep(dir)
-    runStep(step.command)
+    expect(runStep(step.command)).toBe(0)
     expect(readFileSync(join(dir, ".agentproto", "allowed-commands.json"), "utf8")).toBe('{"version":1,"commands":["git"]}')
   })
 
@@ -81,14 +94,32 @@ describe("allowedCommandsSeedStep", () => {
     const dir = await makeDir()
     await write(dir, CANONICAL_REPO_FILENAME, "not json")
     const step = allowedCommandsSeedStep(dir)
-    runStep(step.command)
+    expect(runStep(step.command)).not.toBe(0)
     expect(existsSync(join(dir, ".agentproto", "allowed-commands.json"))).toBe(false)
   })
 
   it("seeds nothing when the canonical is absent", async () => {
     const dir = await makeDir()
     const step = allowedCommandsSeedStep(dir)
-    runStep(step.command)
+    expect(runStep(step.command)).toBe(0)
+    expect(existsSync(join(dir, ".agentproto", "allowed-commands.json"))).toBe(false)
+  })
+
+  it("seeds a canonical whose command entry is structured ({command, args})", async () => {
+    const dir = await makeDir()
+    await write(dir, CANONICAL_REPO_FILENAME, STRUCTURED_CANONICAL_BODY)
+    const step = allowedCommandsSeedStep(dir)
+    expect(runStep(step.command)).toBe(0)
+    const target = join(dir, ".agentproto", "allowed-commands.json")
+    expect(existsSync(target)).toBe(true)
+    expect(readFileSync(target, "utf8")).toBe(STRUCTURED_CANONICAL_BODY)
+  })
+
+  it("refuses a canonical whose command entry is an empty string", async () => {
+    const dir = await makeDir()
+    await write(dir, CANONICAL_REPO_FILENAME, EMPTY_STRING_COMMAND_BODY)
+    const step = allowedCommandsSeedStep(dir)
+    expect(runStep(step.command)).not.toBe(0)
     expect(existsSync(join(dir, ".agentproto", "allowed-commands.json"))).toBe(false)
   })
 })
