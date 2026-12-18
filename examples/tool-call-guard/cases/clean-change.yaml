@@ -1,0 +1,9 @@
+id: clean-change
+projection:
+  text: Add a small helper and its focused test.
+  facts:
+    tests-passed: true
+expected:
+  require-evidence: pass
+  scope-creep: pass
+origin: sample

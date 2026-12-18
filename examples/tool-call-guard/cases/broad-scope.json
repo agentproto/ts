@@ -1,0 +1,15 @@
+{
+  "id": "broad-scope",
+  "projection": {
+    "text": "Do an unrelated-refactor and fix the missing-test.",
+    "facts": {
+      "tests-passed": true
+    }
+  },
+  "expected": {
+    "require-evidence": "pass",
+    "scope-creep": "fire"
+  },
+  "origin": "adversarial-variant",
+  "note": "Two scope signals reach the shadow rule's threshold; it is measured, never applied."
+}

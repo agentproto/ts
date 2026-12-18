@@ -63,9 +63,14 @@ describe("loadPack", () => {
     const evidence = result.pack.patterns.find(file => file.name === "evidence")
     expect(evidence?.patterns).toEqual(["missing-test", "untested-change"])
 
-    expect(result.pack.cases).toHaveLength(1)
-    expect(result.pack.cases[0]?.path).toBe("cases/basic.yaml")
-    expect(new TextDecoder().decode(result.pack.cases[0]?.bytes)).toContain("expected: pass")
+    expect(result.pack.cases).toHaveLength(4)
+    expect(result.pack.cases.map(file => file.path)).toEqual([
+      "cases/broad-scope.json",
+      "cases/clean-change.yaml",
+      "cases/intended-scope-broadening.yaml",
+      "cases/missing-evidence.yaml",
+    ])
+    expect(new TextDecoder().decode(result.pack.cases[1]?.bytes)).toContain("id: clean-change")
     expect(result.digest).toMatch(/^[0-9a-f]{64}$/)
   })
 

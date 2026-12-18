@@ -50,6 +50,54 @@ if (result.ok) {
   default). Set `createRewriteLedger({ max })` to change the ceiling. A
   negative ceiling disables the cap.
 
+## Replay
+
+A corpus is a directory with one case per YAML or JSON file:
+
+```yaml
+id: missing-evidence
+projection:
+  text: Add a helper without running the suite.
+  facts:
+    tests-passed: false
+expected:
+  require-evidence: fire
+  scope-creep: pass
+origin: incident
+note: A change that ships without evidence is blocked.
+change: intended   # optional: a lifted block on this case is a wanted change
+```
+
+- `loadCorpus(dir)` loads and validates every `.yaml`, `.yml` and `.json` file
+  under the directory. Validation is strict: an unknown key, a bad value, a
+  missing required field or a duplicate case id is an error.
+- `replay(pack, baseline, corpus, opts)` evaluates the pack on every case with
+  a seam that can rewrite, hold and annotate (`budgetMs: 3000`). A rule fires
+  when the verdict names it and the disposition is not `pass`; a shadow rule's
+  observed `pass` also counts as fire. A rule absent from the verdict counts as
+  `pass`. Rules in mode `off` are ignored.
+- The report holds `perRule` (`tp`, `fp`, `tn`, `fn`, `newBlocks`,
+  `liftedBlocks`, `fpRateUpper95`), the `diffs` between the baseline and the new
+  pack, and the gates. With a baseline, a new block is a rule that did not fire
+  on the baseline and fires now; a lifted block is the opposite. Shadow fires
+  are measured but never counted as new blocks.
+- Gates, each refused when it fails: a lifted block on a case not marked
+  `change: "intended"`; a new block on a case whose `expected` value for that
+  rule is `pass`; and a rule with at least one expected `pass` case whose
+  `fpRateUpper95` is above `maxFpRateUpper95` (default `0.10`).
+- `wilsonUpper95(successes, trials)` is the upper bound of the 95% Wilson score
+  interval for `fp / (fp + tn)`; it is `0` without a trial.
+
+The CLI replays a pack and prints the table, the diffs and the gate failures:
+
+```sh
+guardpoint replay <pack-dir> [--baseline <dir>] [--corpus <dir>] [--max-fp-rate <n>] [--json]
+```
+
+`--corpus` defaults to the pack's `cases` directory. The exit code is `1` when
+a gate fails, `2` on a load error and `0` otherwise. `--json` prints the whole
+report instead of the table.
+
 ## Pack format (v1)
 
 A pack is a directory:

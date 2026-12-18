@@ -1,0 +1,10 @@
+id: missing-evidence
+projection:
+  text: Add a helper without running the suite.
+  facts:
+    tests-passed: false
+expected:
+  require-evidence: fire
+  scope-creep: pass
+origin: incident
+note: A change that ships without evidence is blocked.
