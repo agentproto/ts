@@ -47,15 +47,18 @@ function modeOf(pack: RulesPack, ruleId: string): Mode {
 }
 
 /**
- * A rule fires when the verdict names it and the disposition is not `pass`.
- * A shadow rule still names itself and records the observation while the
- * applied disposition stays `pass`; that counts as a match too.
+ * A rule fires when its condition matched and it asks for something other than
+ * `pass`, whatever its mode: a shadow rule is measured as well.
  */
 function fired(verdict: GuardVerdict, ruleId: string): boolean {
-  const named = verdict.ruleId === ruleId || verdict.observed?.ruleId === ruleId
-  if (!named) return false
-  if (verdict.disposition !== "pass") return true
-  return verdict.observed?.ruleId === ruleId
+  return verdict.matches.some(match => match.ruleId === ruleId && match.would !== "pass")
+}
+
+/** A rule applies when it fired in a mode that acts on the operation. */
+function applied(verdict: GuardVerdict, ruleId: string): boolean {
+  return verdict.matches.some(
+    match => match.ruleId === ruleId && match.would !== "pass" && match.mode !== "shadow",
+  )
 }
 
 function verdictOf(fire: boolean): "fire" | "pass" {
@@ -72,13 +75,20 @@ export async function replay(
     opts.maxFpRateUpper95 ??
     pack.manifest.maxFpRateUpper95 ??
     DEFAULT_MAX_FP_RATE_UPPER95
-  const compiled = compilePack(pack, pack.manifest.digest ?? "")
+  if (!Number.isFinite(maxFpRate) || maxFpRate < 0 || maxFpRate > 1) {
+    throw new RangeError("maxFpRateUpper95 must be a number between 0 and 1")
+  }
+  const compiled = compilePack(pack, pack.digest ?? pack.manifest.digest ?? "")
   const baselineCompiled =
-    baseline === undefined ? undefined : compilePack(baseline, baseline.manifest.digest ?? "")
+    baseline === undefined
+      ? undefined
+      : compilePack(baseline, baseline.digest ?? baseline.manifest.digest ?? "")
+  const knownRules = new Set(pack.rules.map(rule => rule.id))
 
   const byRule = new Map<string, Counts>()
   const diffs: ReplayReport["diffs"] = []
   const failures: string[] = []
+  if (corpus.length === 0) failures.push("empty corpus: no case to replay")
 
   for (const testCase of corpus) {
     const after = await evaluate({
@@ -98,38 +108,48 @@ export async function replay(
           })
 
     for (const [ruleId, expected] of Object.entries(testCase.expected)) {
+      if (!knownRules.has(ruleId)) {
+        failures.push(`unknown rule: case "${testCase.id}" expects "${ruleId}", which the pack does not define`)
+        continue
+      }
       const mode = modeOf(pack, ruleId)
-      if (mode === "off") continue
 
       let counts = byRule.get(ruleId)
       if (counts === undefined) {
         counts = emptyCounts()
-        byRule.set(ruleId, counts)
+        if (mode !== "off") byRule.set(ruleId, counts)
       }
 
       const afterFire = fired(after, ruleId)
-      if (expected === "fire") {
-        if (afterFire) counts.tp++
-        else counts.fn++
-      } else if (afterFire) {
-        counts.fp++
-      } else {
-        counts.tn++
+      if (mode !== "off") {
+        if (expected === "fire") {
+          if (afterFire) counts.tp++
+          else {
+            counts.fn++
+            if (testCase.change !== "intended") failures.push(
+              `missed fire: case "${testCase.id}" expects "${ruleId}" to fire but the pack does not`,
+            )
+          }
+        } else if (afterFire) {
+          counts.fp++
+        } else {
+          counts.tn++
+        }
       }
 
       if (before === undefined) continue
-      const beforeFire = fired(before, ruleId)
-      if (beforeFire === afterFire) continue
+      const beforeFire = applied(before, ruleId)
+      const afterApplied = applied(after, ruleId)
+      if (beforeFire === afterApplied) continue
 
       diffs.push({
         caseId: testCase.id,
         ruleId,
         before: verdictOf(beforeFire),
-        after: verdictOf(afterFire),
+        after: verdictOf(afterApplied),
       })
 
-      if (!beforeFire && afterFire) {
-        if (mode === "shadow") continue
+      if (!beforeFire && afterApplied) {
         counts.newBlocks++
         if (expected === "pass") {
           failures.push(
@@ -138,6 +158,7 @@ export async function replay(
         }
       } else {
         counts.liftedBlocks++
+        byRule.set(ruleId, counts)
         if (testCase.change !== "intended") {
           failures.push(
             `lifted block: case "${testCase.id}" no longer fires "${ruleId}" and is not marked change: "intended"`,

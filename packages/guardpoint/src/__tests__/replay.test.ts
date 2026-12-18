@@ -179,10 +179,61 @@ describe("replay counts", () => {
 
     const report = await replay(after, before, corpus)
     expect(report.perRule["block-flag"]).toMatchObject({ tp: 1, newBlocks: 0 })
-    expect(report.diffs).toEqual([
-      { caseId: "flag-on", ruleId: "block-flag", before: "pass", after: "fire" },
-    ])
+    expect(report.diffs).toEqual([])
     expect(report.gates.ok).toBe(true)
+  })
+
+  it("refuses demoting or switching off an enforced rule that an expected case relies on", async () => {
+    const before = makePack([flagRule(true)])
+    const corpus = [corpusCase("flag-on", true, { "block-flag": "fire" })]
+    for (const mode of ["shadow", "warn", "off"] as const) {
+      const after = makePack([flagRule(true)], { modes: { "block-flag": mode } })
+      const report = await replay(after, before, corpus)
+      expect(report.perRule["block-flag"]?.liftedBlocks).toBe(mode === "warn" ? 0 : 1)
+      expect(report.gates.ok).toBe(mode === "warn")
+    }
+  })
+
+  it("does not count an outcome ok rule as firing", async () => {
+    const okRule = makeRule({
+      id: "allow-flag",
+      family: "structural",
+      when: { field: "flag", eq: true } satisfies DecisionWhen,
+      outcome: "ok",
+    })
+    const corpus = [corpusCase("flag-on", true, { "allow-flag": "pass" })]
+    const report = await replay(makePack([okRule]), undefined, corpus)
+    expect(report.perRule["allow-flag"]).toMatchObject({ fp: 0, tn: 1 })
+  })
+
+  it("sees every matching rule, not only the deciding one", async () => {
+    const second = makeRule({
+      id: "block-flag-too",
+      family: "structural",
+      when: { field: "flag", eq: true } satisfies DecisionWhen,
+      dispositions: ["block"],
+    })
+    const corpus = [corpusCase("flag-on", true, { "block-flag": "fire", "block-flag-too": "fire" })]
+    const report = await replay(makePack([flagRule(true), second]), undefined, corpus)
+    expect(report.perRule["block-flag-too"]).toMatchObject({ tp: 1, fn: 0 })
+    expect(report.gates.ok).toBe(true)
+  })
+
+  it("fails an unknown expected rule, a missed fire and an empty corpus", async () => {
+    const pack = makePack([flagRule(true)])
+    const unknown = await replay(pack, undefined, [corpusCase("a", true, { nope: "fire" })])
+    expect(unknown.gates.failures.some(f => f.includes("unknown rule"))).toBe(true)
+    const missed = await replay(pack, undefined, [corpusCase("b", false, { "block-flag": "fire" })])
+    expect(missed.gates.failures.some(f => f.includes("missed fire"))).toBe(true)
+    const empty = await replay(pack, undefined, [])
+    expect(empty.gates.ok).toBe(false)
+  })
+
+  it("rejects an out-of-range ceiling", async () => {
+    const pack = makePack([flagRule(true)])
+    await expect(
+      replay(pack, undefined, [corpusCase("a", true, { "block-flag": "fire" })], { maxFpRateUpper95: 2 }),
+    ).rejects.toThrow(RangeError)
   })
 
   it("ignores a rule in mode off", async () => {

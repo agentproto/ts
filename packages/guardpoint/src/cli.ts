@@ -98,8 +98,8 @@ export async function main(argv: readonly string[], io: CliIo = DEFAULT_IO): Pro
   const rawMaxFpRate = parsed.values["max-fp-rate"]
   if (rawMaxFpRate !== undefined) {
     maxFpRate = Number(rawMaxFpRate)
-    if (!Number.isFinite(maxFpRate) || maxFpRate < 0) {
-      io.err(`guardpoint: --max-fp-rate must be a non-negative number, got "${rawMaxFpRate}"`)
+    if (rawMaxFpRate.trim() === "" || !Number.isFinite(maxFpRate) || maxFpRate < 0 || maxFpRate > 1) {
+      io.err(`guardpoint: --max-fp-rate must be a number between 0 and 1, got "${rawMaxFpRate}"`)
       return 2
     }
   }

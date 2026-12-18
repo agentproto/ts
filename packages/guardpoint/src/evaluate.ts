@@ -25,7 +25,7 @@ import {
   type Disposition,
   type SeamCapabilities,
 } from "./dispositions.js"
-import type { LoadedRule, RulesPack } from "./pack.js"
+import type { LoadedRule, Mode, RulesPack } from "./pack.js"
 import type { RewriteLedger } from "./rewrite-ledger.js"
 import {
   computeSignals,
@@ -43,6 +43,12 @@ export interface GuardVerdict {
   excerpt?: string
   /** A rule in shadow mode: measured, never applied. */
   observed?: { ruleId: string; would: Disposition }
+  /**
+   * Every active rule (any mode but off) whose condition matched, not only the
+   * deciding one. `would` is the disposition the rule asks for; `pass` for a
+   * rule whose outcome is ok.
+   */
+  matches: Array<{ ruleId: string; mode: Mode; would: Disposition }>
   abstained?: { reason: AbstainReason; policy: AbstainPolicy }
   degraded?: { from: Disposition; to: Disposition }
   decision: Decision
@@ -381,6 +387,20 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
     correction = rule.correction
   }
 
+  const matches: GuardVerdict["matches"] = []
+  for (const { rule, when } of structuralMatchers) {
+    if (!evaluateWhen(when, evidence)) continue
+    const would: Disposition = packRuleById.get(rule.id)?.outcome === "ok"
+      ? "pass"
+      : (rule.dispositions[0] ?? "block")
+    matches.push({ ruleId: rule.id, mode: rule.mode, would })
+  }
+  for (const rule of semanticActive) {
+    const min = firesMin(rule)
+    if (min === undefined || (semanticCounts[rule.id] ?? 0) < min) continue
+    matches.push({ ruleId: rule.id, mode: rule.mode, would: rule.dispositions[0] ?? "rewrite" })
+  }
+
   // An undecided choice never authorizes the operation. Annotation alone
   // cannot stop it, so refuse outright if this seam cannot hold for review.
   if (decision.status !== "decided") {
@@ -425,6 +445,7 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
     ...(correction !== undefined ? { correction } : {}),
     ...(excerpt !== undefined ? { excerpt } : {}),
     ...(observed !== undefined ? { observed } : {}),
+    matches,
     ...(abstained !== undefined ? { abstained } : {}),
     ...(degraded !== undefined ? { degraded } : {}),
     decision,
