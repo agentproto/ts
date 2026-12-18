@@ -54,10 +54,10 @@ function fired(verdict: GuardVerdict, ruleId: string): boolean {
   return verdict.matches.some(match => match.ruleId === ruleId && match.would !== "pass")
 }
 
-/** A rule applies when it fired in a mode that acts on the operation. */
+/** A rule applies only in enforce mode: warn annotates and shadow observes. */
 function applied(verdict: GuardVerdict, ruleId: string): boolean {
   return verdict.matches.some(
-    match => match.ruleId === ruleId && match.would !== "pass" && match.mode !== "shadow",
+    match => match.ruleId === ruleId && match.would !== "pass" && match.mode === "enforce",
   )
 }
 

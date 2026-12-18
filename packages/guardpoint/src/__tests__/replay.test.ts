@@ -189,9 +189,18 @@ describe("replay counts", () => {
     for (const mode of ["shadow", "warn", "off"] as const) {
       const after = makePack([flagRule(true)], { modes: { "block-flag": mode } })
       const report = await replay(after, before, corpus)
-      expect(report.perRule["block-flag"]?.liftedBlocks).toBe(mode === "warn" ? 0 : 1)
-      expect(report.gates.ok).toBe(mode === "warn")
+      expect(report.perRule["block-flag"]?.liftedBlocks).toBe(1)
+      expect(report.gates.ok).toBe(false)
     }
+  })
+
+  it("reports escalating a warn rule to enforce as a new block", async () => {
+    const before = makePack([flagRule(true)], { modes: { "block-flag": "warn" } })
+    const after = makePack([flagRule(true)])
+    const corpus = [corpusCase("flag-on", true, { "block-flag": "pass" })]
+    const report = await replay(after, before, corpus, { maxFpRateUpper95: 1 })
+    expect(report.perRule["block-flag"]).toMatchObject({ newBlocks: 1 })
+    expect(report.gates.ok).toBe(false)
   })
 
   it("does not count an outcome ok rule as firing", async () => {
