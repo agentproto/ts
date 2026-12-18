@@ -262,6 +262,7 @@ import {
   cancelSentinelWatch,
 } from "@agentproto/sentinel"
 import { registerGithubDeliveryModule } from "@agentproto/delivery-github"
+import { parsePrUrl as parseGithubPrUrl } from "./review/pr.js"
 import { createSessionFollowStore } from "./orchestration/session-follow-store.js"
 import { wireSessionFollow } from "./orchestration/session-follow.js"
 import {
@@ -4736,6 +4737,20 @@ export async function createGateway(
     sessionEvents,
     store: sessionFollowStore,
     restartSession: restartSentinelSession,
+    // A PR an active sentinel of the same follower already watches is
+    // reported by that sentinel; the follow's own pr-* would be a duplicate.
+    sentinelCoversPr: (followerId, prUrl) => {
+      const pr = parseGithubPrUrl(prUrl)
+      if (!pr) return false
+      const subject = `github:${pr.repo}#${pr.number}`
+      return sentinelStore.list().some(
+        s =>
+          s.status === "active" &&
+          s.spec.target.kind === "session" &&
+          s.spec.target.sessionId === followerId &&
+          s.spec.match.some(m => m.subject === subject),
+      )
+    },
     apply: () => deliveryApply.current,
     triage: async () => {
       const cfg = await refreshDeliveryApply()

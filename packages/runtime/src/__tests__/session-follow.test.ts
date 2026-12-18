@@ -80,6 +80,7 @@ describe("session-follow", () => {
       store,
       readLastOutput: () => undefined,
       parkedPath: join(tmp, "parked.jsonl"),
+      prSentPath: join(tmp, "pr-sent.jsonl"),
       log: () => {},
       now: () => Date.parse(NOW),
       ...extra,
@@ -334,6 +335,46 @@ describe("session-follow", () => {
       bus.emit({ type: "activity:changed", ts: NOW, activity: undefined } as never)
       await handle!.flush()
       expect(sent).toHaveLength(2)
+    })
+  })
+
+  describe("pr-* dedup", () => {
+    const merged = (): void =>
+      bus.emit({
+        type: "activity:changed",
+        ts: NOW,
+        activity: {
+          id: "pr:a:12",
+          kind: "pr",
+          sessionId: "a",
+          state: "done",
+          title: "PR #12 merged",
+          sourceRef: "https://github.com/o/r/pull/12",
+          source: "code-host",
+          startedAt: NOW,
+        },
+      } as never)
+
+    it("a re-projected merged PR is delivered once, even across a wiring restart", async () => {
+      const first = setup([running("chief"), running("a")], { selector: { all: true } })
+      merged()
+      merged()
+      await handle!.flush()
+      expect(first.sent).toHaveLength(1)
+      handle!.dispose()
+      const second = setup([running("chief"), running("a")], { selector: { all: true } })
+      merged()
+      await handle!.flush()
+      expect(second.sent).toHaveLength(0)
+    })
+
+    it("skips the pr-* when a sentinel of the same follower already covers the PR", async () => {
+      const covered = vi.fn((follower: string, url: string) => follower === "chief" && url.endsWith("/pull/12"))
+      const { sent } = setup([running("chief"), running("a")], { selector: { all: true } }, { sentinelCoversPr: covered })
+      merged()
+      await handle!.flush()
+      expect(sent).toHaveLength(0)
+      expect(covered).toHaveBeenCalledWith("chief", "https://github.com/o/r/pull/12")
     })
   })
 
