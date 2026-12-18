@@ -1,0 +1,11 @@
+id: intended-scope-broadening
+projection:
+  text: An unrelated-refactor with a drive-by-rename and a missing-test.
+  facts:
+    tests-passed: true
+expected:
+  require-evidence: pass
+  scope-creep: fire
+origin: sample
+change: intended
+note: A lifted block on this case is a wanted change when the shadow rule is promoted.
