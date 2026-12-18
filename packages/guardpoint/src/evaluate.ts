@@ -395,7 +395,7 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
         partialRules.length > 0 ? mostConservativePolicy(partialRules) : "pass-counted"
       abstained = { reason: trace.reason, policy }
       if (policy === "hold") {
-        disposition = "hold"
+        disposition = partial !== undefined ? applyMode(partial, "hold") : "hold"
       } else if (policy === "escalate") {
         disposition = "annotate"
       } else if (partial !== undefined) {

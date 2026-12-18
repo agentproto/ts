@@ -221,7 +221,10 @@ describe("evaluate seam capabilities and abstention", () => {
     },
   }
 
-  function packWithPolicy(onAbstain: "hold" | "escalate" | "pass-counted"): RulesPack {
+  function packWithPolicy(
+    onAbstain: "hold" | "escalate" | "pass-counted",
+    mode?: "shadow" | "warn" | "enforce",
+  ): RulesPack {
     return makePack(
       [
         makeRule({
@@ -233,7 +236,10 @@ describe("evaluate seam capabilities and abstention", () => {
           correction: "Narrow the change.",
         }),
       ],
-      { patterns: [{ name: "alpha", patterns: ["alpha"] }, { name: "beta", patterns: ["beta"] }] },
+      {
+        patterns: [{ name: "alpha", patterns: ["alpha"] }, { name: "beta", patterns: ["beta"] }],
+        ...(mode !== undefined ? { modes: { "partial-scope": mode } } : {}),
+      },
     )
   }
 
@@ -257,6 +263,37 @@ describe("evaluate seam capabilities and abstention", () => {
         rung => rung.rung === "model" && rung.reason === "configuration-error",
       ),
     ).toBe(true)
+  })
+
+  it("does not hold in shadow mode: passes and records the observation", async () => {
+    const pack = packWithPolicy("hold", "shadow")
+    const verdict = await evaluate({
+      seam: SEAM,
+      pack,
+      projection: { text: "Only alpha appears." },
+      deps: { resolveJudge: judge => (judge === "model" ? configurationErrorModel : undefined) },
+    })
+
+    expect(verdict.abstained).toEqual({ reason: "configuration-error", policy: "hold" })
+    expect(verdict.disposition).toBe("pass")
+    expect(verdict.observed).toEqual({ ruleId: "partial-scope", would: "hold" })
+    expect(verdict.ruleId).toBe("partial-scope")
+    expect(verdict.correction).toBe("Narrow the change.")
+  })
+
+  it("annotates instead of holding in warn mode", async () => {
+    const pack = packWithPolicy("hold", "warn")
+    const verdict = await evaluate({
+      seam: SEAM,
+      pack,
+      projection: { text: "Only alpha appears." },
+      deps: { resolveJudge: judge => (judge === "model" ? configurationErrorModel : undefined) },
+    })
+
+    expect(verdict.abstained).toEqual({ reason: "configuration-error", policy: "hold" })
+    expect(verdict.disposition).toBe("annotate")
+    expect(verdict.observed).toBeUndefined()
+    expect(verdict.ruleId).toBe("partial-scope")
   })
 
   it("uses pass-counted when no rule is in the annotating state", async () => {
