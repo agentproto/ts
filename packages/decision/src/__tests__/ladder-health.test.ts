@@ -148,6 +148,14 @@ describe("runDecision health and budget", () => {
     expect(breaker.state("j")).toEqual({ open: false, consecutiveUnavailable: 1 })
   })
 
+  it("does not record a self-reported answer rejected by the rung", async () => {
+    const breaker = createCircuitBreaker()
+    const j = judge("j", () => ({ ...answered(), calibration: "self-reported" }))
+    const d = await runDecision(choiceSpec([{ name: "r1", judge: "j" }]), {}, { resolveJudge: () => j, circuits: breaker })
+    expect(d.rungs[0]).toMatchObject({ status: "abstained", reason: "self-reported" })
+    expect(breaker.state("j")).toEqual({ open: false, consecutiveUnavailable: 0 })
+  })
+
   it("includes budget in the spec digest", async () => {
     const j = judge("j", () => answered())
     const base = choiceSpec([{ name: "r1", judge: "j", timeoutMs: 100 }])

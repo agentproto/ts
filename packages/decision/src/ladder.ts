@@ -346,8 +346,6 @@ export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunD
       abstain("invalid-output", { ...meta, detail: invalid, latencyMs })
       continue
     }
-    // The breaker counts `unavailable` answers only (AIP-65 section 7).
-    deps.circuits?.record(judgeId, answer)
     const minConfidence = rung.minConfidence ?? spec.minConfidence ?? DEFAULT_MIN_CONFIDENCE
     const picked = ordinal
       ? pickOrdinal(keys, answer.probabilities, minConfidence, spec.pick ?? "conservative")
@@ -370,6 +368,8 @@ export async function runDecision(spec: DecisionSpec, input: unknown, deps: RunD
       traces.push({ ...answeredTrace, status: "abstained", reason: "self-reported" })
       continue
     }
+    // The breaker counts `unavailable` answers only (AIP-65 section 7).
+    deps.circuits?.record(judgeId, answer)
     if (ordinal) conservativePicks.push(value)
 
     if (mode === "bound") {
