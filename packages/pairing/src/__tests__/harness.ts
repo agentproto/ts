@@ -214,6 +214,43 @@ export function countingWebSocket(): { WebSocket: WebSocketConstructor; sockets:
   return { WebSocket: Counting, sockets }
 }
 
+/** Like `countingWebSocket`, but every incoming message is delivered through
+ *  one FIFO queue, `perMessageMs` apart: a slow downlink where a reply queued
+ *  behind a big body arrives late. */
+export function throttledWebSocket(perMessageMs: number): { WebSocket: WebSocketConstructor; sockets: globalThis.WebSocket[] } {
+  const sockets: globalThis.WebSocket[] = []
+  const Native = globalThis.WebSocket
+  const Throttled = function (url: string) {
+    const ws = new Native(url)
+    let queue: Promise<void> = Promise.resolve()
+    const proxy = new Proxy(ws, {
+      get(target, prop) {
+        if (prop === "addEventListener") {
+          return (type: string, handler: (ev: Event) => void, options?: boolean | AddEventListenerOptions) => {
+            if (type !== "message") return target.addEventListener(type, handler, options)
+            target.addEventListener(
+              "message",
+              ev => {
+                queue = queue.then(() => new Promise<void>(r => setTimeout(r, perMessageMs))).then(() => handler(ev))
+              },
+              options,
+            )
+          }
+        }
+        const v = (target as unknown as Record<string | symbol, unknown>)[prop]
+        return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v
+      },
+      set(target, prop, value) {
+        ;(target as unknown as Record<string | symbol, unknown>)[prop] = value
+        return true
+      },
+    })
+    sockets.push(proxy)
+    return proxy
+  } as unknown as WebSocketConstructor
+  return { WebSocket: Throttled, sockets }
+}
+
 export async function readAll(res: Response): Promise<string> {
   return new TextDecoder().decode(new Uint8Array(await res.arrayBuffer()))
 }

@@ -18,7 +18,7 @@ import { createMemoryCredentialStore, type PairCredential } from "../credential.
 import { TunnelClientError } from "../errors.js"
 import { inspectOffer, pairFromOffer } from "../pair.js"
 import { createMemoryRecoveryStore, MAX_PENDING, recoverPairing, type RecoveryRecord } from "../recovery.js"
-import { bigBody, countingWebSocket, readAll, sha256, startDaemon, type Daemon } from "./harness.js"
+import { bigBody, countingWebSocket, throttledWebSocket, readAll, sha256, startDaemon, type Daemon } from "./harness.js"
 
 const FAST = { reconnectMinMs: 50, reconnectMaxMs: 200, handshakeTimeoutMs: 3_000, greetingTimeoutMs: 3_000 }
 
@@ -330,6 +330,31 @@ describe("TunnelClient over a rendezvous with its default 1 MiB message cap", ()
     expect(sockets.length).toBe(dials)
     expect(d.rendezvous.stats.active).toBeGreaterThanOrEqual(1)
   }, 60_000)
+})
+
+describe("TunnelClient keepalive while a body is in flight", () => {
+  it("keeps the channel when the pong is queued behind a big body on a slow link", async () => {
+    const d = await startDaemon()
+    daemon = d
+    const { WebSocket, sockets } = throttledWebSocket(80)
+    const pending = await pairFromOffer(await d.offer(), { WebSocket, clientName: "phone@test" })
+    const credential = await pending.confirm()
+    await vi.waitFor(() => expect(d.rendezvous.stats.parked).toBeGreaterThanOrEqual(1))
+    // A ping every 100 ms, dropped after 400 ms without any frame: the body
+    // below keeps the link busy for over a second, so its pong comes late.
+    const client = connect(credential, { WebSocket, ...FAST, keepAliveMs: 100, pongTimeoutMs: 400 })
+    clients.push(client)
+    await client.ready()
+    const dials = sockets.length
+
+    const n = 4 * 1024 * 1024
+    const res = await client.fetch(`/apps/x/ui/big/${n}`)
+    const got = new Uint8Array(await res.arrayBuffer())
+    expect(got.length).toBe(n)
+    expect(sha256(got)).toBe(sha256(bigBody(n)))
+    expect(sockets.length).toBe(dials)
+    expect(client.state).toBe("open")
+  }, 30_000)
 })
 
 describe("TunnelClient connection lifecycle", () => {
