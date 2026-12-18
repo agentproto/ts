@@ -38,6 +38,21 @@ function makePack(
   }
 }
 
+describe("evaluate undecided choices", () => {
+  it.each([
+    { canHold: true, expected: "hold" },
+    { canHold: false, expected: "block" },
+  ])("prevents a send with no matching rule when canHold is $canHold", async ({ canHold, expected }) => {
+    const verdict = await evaluate({
+      seam: { ...SEAM, canHold },
+      pack: makePack([]),
+      projection: { text: "No rule matches." },
+    })
+    expect(verdict.decision.status).toBe("undecided")
+    expect(verdict.disposition).toBe(expected)
+  })
+})
+
 describe("evaluate structural rules", () => {
   it("decides a structural rule on a fact alone, with no model", async () => {
     const when: DecisionWhen = { field: "tests-passed", eq: false }
@@ -162,27 +177,27 @@ describe("evaluate semantic rules", () => {
     expect(verdict.excerpt).toBe("We need alpha and beta here.")
   })
 
-  it("annotates on one signal", async () => {
+  it("holds on one signal and retains the partial rule", async () => {
     const pack = makePack([rule], { patterns })
     const verdict = await evaluate({
       seam: SEAM,
       pack,
       projection: { text: "Only alpha appears." },
     })
-    expect(verdict.disposition).toBe("annotate")
+    expect(verdict.disposition).toBe("hold")
     expect(verdict.ruleId).toBe("alpha.beta")
     expect(verdict.correction).toBe("Narrow the change.")
     expect(verdict.decision.status).toBe("undecided")
   })
 
-  it("passes with zero signals", async () => {
+  it("holds when there are zero signals", async () => {
     const pack = makePack([rule], { patterns })
     const verdict = await evaluate({
       seam: SEAM,
       pack,
       projection: { text: "Nothing to see." },
     })
-    expect(verdict.disposition).toBe("pass")
+    expect(verdict.disposition).toBe("hold")
     expect(verdict.ruleId).toBeUndefined()
     expect(verdict.decision.status).toBe("undecided")
   })
@@ -198,10 +213,10 @@ describe("evaluate modes", () => {
   })
   const projection = { text: "Changed code.", facts: { "tests-passed": false } }
 
-  it("shadow changes nothing and records the observation", async () => {
+  it("holds an undecided choice independently of the shadow observation", async () => {
     const pack = makePack([rule], { modes: { "require-tests": "shadow" } })
     const verdict = await evaluate({ seam: SEAM, pack, projection })
-    expect(verdict.disposition).toBe("pass")
+    expect(verdict.disposition).toBe("hold")
     expect(verdict.observed).toEqual({ ruleId: "require-tests", would: "rewrite" })
     expect(verdict.decision.status).toBe("undecided")
   })
@@ -222,17 +237,17 @@ describe("evaluate modes", () => {
     expect(verdict.decision.decidedBy).toBe("semantic")
   })
 
-  it("does not annotate a passing warn rule", async () => {
+  it("does not treat an advisory ok as a deciding answer", async () => {
     const pack = makePack([{ ...rule, outcome: "ok" }], {
       modes: { "require-tests": "warn" },
     })
-    expect((await evaluate({ seam: SEAM, pack, projection })).disposition).toBe("pass")
+    expect((await evaluate({ seam: SEAM, pack, projection })).disposition).toBe("hold")
   })
 
-  it("warn annotates", async () => {
+  it("retains a warning while holding an undecided choice", async () => {
     const pack = makePack([rule], { modes: { "require-tests": "warn" } })
     const verdict = await evaluate({ seam: SEAM, pack, projection })
-    expect(verdict.disposition).toBe("annotate")
+    expect(verdict.disposition).toBe("hold")
     expect(verdict.observed).toBeUndefined()
   })
 })
@@ -312,7 +327,7 @@ describe("evaluate seam capabilities and abstention", () => {
     ).toBe(true)
   })
 
-  it.each(["hold", "escalate"] as const)("observes %s without applying it in shadow mode", async policy => {
+  it.each(["hold", "escalate"] as const)("observes %s independently of the undecided hold", async policy => {
     const pack = packWithPolicy(policy, "shadow")
     const verdict = await evaluate({
       seam: SEAM,
@@ -322,13 +337,13 @@ describe("evaluate seam capabilities and abstention", () => {
     })
 
     expect(verdict.abstained).toEqual({ reason: "configuration-error", policy })
-    expect(verdict.disposition).toBe("pass")
+    expect(verdict.disposition).toBe("hold")
     expect(verdict.observed).toEqual({ ruleId: "partial-scope", would: policy === "hold" ? "hold" : "annotate" })
     expect(verdict.ruleId).toBe("partial-scope")
     expect(verdict.correction).toBe("Narrow the change.")
   })
 
-  it("annotates instead of holding in warn mode", async () => {
+  it("holds the undecided choice in warn mode", async () => {
     const pack = packWithPolicy("hold", "warn")
     const verdict = await evaluate({
       seam: SEAM,
@@ -338,12 +353,12 @@ describe("evaluate seam capabilities and abstention", () => {
     })
 
     expect(verdict.abstained).toEqual({ reason: "configuration-error", policy: "hold" })
-    expect(verdict.disposition).toBe("annotate")
+    expect(verdict.disposition).toBe("hold")
     expect(verdict.observed).toBeUndefined()
     expect(verdict.ruleId).toBe("partial-scope")
   })
 
-  it("uses pass-counted when no rule is in the annotating state", async () => {
+  it("records pass-counted and holds when no rule matches", async () => {
     const pack = packWithPolicy("hold")
     const verdict = await evaluate({
       seam: SEAM,
@@ -354,7 +369,7 @@ describe("evaluate seam capabilities and abstention", () => {
 
     expect(verdict.decision.status).toBe("undecided")
     expect(verdict.abstained).toEqual({ reason: "configuration-error", policy: "pass-counted" })
-    expect(verdict.disposition).toBe("pass")
+    expect(verdict.disposition).toBe("hold")
   })
 
   it("rewrites rather than blocks a fault decided by the model rung", async () => {

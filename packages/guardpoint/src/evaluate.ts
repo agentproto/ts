@@ -399,6 +399,12 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
     correction = rule.correction
   }
 
+  // An undecided choice never authorizes the operation. Annotation alone
+  // cannot stop it, so refuse outright if this seam cannot hold for review.
+  if (decision.status === "undecided") {
+    disposition = seam.canHold ? "hold" : "block"
+  }
+
   const capped = allowedDisposition(disposition, seam)
   if (capped.degraded) degraded = { from: disposition, to: capped.disposition }
   disposition = capped.disposition

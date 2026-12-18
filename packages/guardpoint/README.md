@@ -41,6 +41,9 @@ if (result.ok) {
   projection and returns a `GuardVerdict` (disposition, deciding rule,
   correction, excerpt, shadow observation, abstention policy, degradation and
   the decision trace).
+  An undecided choice is held for review, or blocked when the seam
+  cannot hold. Rule observations and abstention policies remain in the
+  verdict for diagnosis.
 - `allowedDisposition(wanted, seam)` degrades a disposition the seam cannot
   carry out (`rewrite`/`hold` → `annotate` → `pass`).
 - `createRewriteLedger()` tracks per-turn rewrites and caps repeats (2 by
