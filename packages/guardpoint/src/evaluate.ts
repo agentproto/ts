@@ -290,15 +290,6 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
   let degraded: GuardVerdict["degraded"]
   let decidingRule: CompiledRule | undefined
 
-  const applyMode = (rule: CompiledRule, wanted: Disposition): Disposition => {
-    if (rule.mode === "shadow") {
-      observed = { ruleId: rule.id, would: wanted }
-      return "pass"
-    }
-    if (rule.mode === "warn" && wanted !== "pass") return "annotate"
-    return wanted
-  }
-
   if (decision.status === "decided" && decision.decidedBy === "structural") {
     const matched = structuralMatchers.find(({ rule, when }) => rule.mode === "enforce" && evaluateWhen(when, evidence))?.rule
     if (matched !== undefined) {
@@ -310,7 +301,7 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
       ruleVersion = matched.version
       if (wanted !== "pass" && matched.correction !== undefined) correction = matched.correction
       decidingRule = matched
-      disposition = applyMode(matched, wanted)
+      disposition = wanted
     } else {
       disposition = decision.result?.value === "ok" ? "pass" : "block"
     }
@@ -325,7 +316,7 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
       ruleVersion = matched.version
       if (matched.correction !== undefined) correction = matched.correction
       decidingRule = matched
-      disposition = applyMode(matched, wanted)
+      disposition = wanted
     } else {
       disposition = "rewrite"
     }
@@ -353,21 +344,12 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
         rung.reason !== undefined &&
         ABSTAIN_TRACE_REASONS.includes(rung.reason),
     )
-    if (trace !== undefined && trace.reason !== undefined) {
+    if (trace?.reason !== undefined) {
       abstained = { reason: trace.reason, policy }
-      if (policy === "hold") {
-        disposition = partial !== undefined ? applyMode(partial, "hold") : "hold"
-      } else if (policy === "escalate") {
-        disposition = partial !== undefined ? applyMode(partial, "annotate") : "annotate"
-      } else if (partial !== undefined) {
-        disposition = applyMode(partial, "annotate")
-      } else {
-        disposition = "pass"
-      }
-    } else if (partial !== undefined) {
-      disposition = applyMode(partial, "annotate")
-    } else {
-      disposition = "pass"
+    }
+    if (partial?.mode === "shadow") {
+      const would = trace !== undefined && policy === "hold" ? "hold" : "annotate"
+      observed = { ruleId: partial.id, would }
     }
   }
 
@@ -401,7 +383,7 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
 
   // An undecided choice never authorizes the operation. Annotation alone
   // cannot stop it, so refuse outright if this seam cannot hold for review.
-  if (decision.status === "undecided") {
+  if (decision.status !== "decided") {
     disposition = seam.canHold ? "hold" : "block"
   }
 

@@ -43,7 +43,7 @@ if (result.ok) {
   the decision trace).
   An undecided choice is held for review, or blocked when the seam
   cannot hold. Rule observations and abstention policies remain in the
-  verdict for diagnosis.
+  verdict for diagnosis. These include misconfigured or unavailable judges.
 - `allowedDisposition(wanted, seam)` degrades a disposition the seam cannot
   carry out (`rewrite`/`hold` → `annotate` → `pass`).
 - `createRewriteLedger()` tracks per-turn rewrites and caps repeats (2 by
@@ -71,7 +71,7 @@ A pack is a directory:
   `fires.min` of its `fires.signals` are true. Other optional fields:
   `fires` (object with integer `min >= 1` and string array `signals`),
   `dispositions` (array of `pass`, `annotate`, `rewrite`, `hold`, `redirect`,
-  `block`), `on_abstain` (`pass-counted`, `escalate`, `hold`), and `correction`
+  `block`), `on_abstain` (recorded policy for technical failures, `pass-counted`, `escalate`, `hold`), and `correction`
   (string). Unknown keys, unknown outcomes, malformed conditions and duplicate
   rule ids are errors.
 - Each file under `patterns` is a text file with one pattern per line; blank
