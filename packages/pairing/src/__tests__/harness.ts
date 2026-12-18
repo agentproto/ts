@@ -33,6 +33,7 @@ export interface Upstream {
  *   /slow/<ms>  JSON after <ms>
  *   /status/<n> empty body with status n
  *   /big/<n>    a buffered text/html body of n deterministic bytes (bigBody)
+ *   /text/<n>   a buffered, highly compressible text/html body of n bytes
  *   /digest     JSON {length, sha256} of the request body
  *   anything    JSON echo of method, path, headers, body
  */
@@ -55,6 +56,8 @@ export function stubUpstream(): Upstream {
       if (u.pathname.endsWith("/digest")) {
         return Response.json({ length: raw.length, sha256: createHash("sha256").update(raw).digest("hex") })
       }
+      const text = /\/text\/(\d+)$/.exec(u.pathname)
+      if (text) return new Response(textBody(Number(text[1])), { headers: { "content-type": "text/html" } })
       const big = /\/big\/(\d+)$/.exec(u.pathname)
       if (big) return new Response(bigBody(Number(big[1])), { headers: { "content-type": "text/html" } })
       const body = new TextDecoder().decode(raw)
@@ -256,6 +259,14 @@ export async function readAll(res: Response): Promise<string> {
 }
 
 /** n deterministic, incompressible-looking bytes. */
+/** `n` bytes of repetitive page-like text (compresses well). */
+export function textBody(n: number): Uint8Array<ArrayBuffer> {
+  const unit = new TextEncoder().encode("<script>const tunnel = 'gzip';</script>\n")
+  const out = new Uint8Array(n)
+  for (let i = 0; i < n; i++) out[i] = unit[i % unit.length]!
+  return out
+}
+
 export function bigBody(n: number, seed = 1): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(n)
   let x = seed

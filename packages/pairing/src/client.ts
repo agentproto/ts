@@ -30,6 +30,8 @@
 
 import {
   MAX_FRAME_PAYLOAD_BYTES,
+  TUNNEL_ACCEPT_GZIP_HEADER,
+  TUNNEL_ENCODING_HEADER,
   decodeData,
   encodeData,
   splitPayload,
@@ -118,7 +120,7 @@ export interface TunnelClient {
 
 const NULL_BODY_STATUS = new Set([101, 103, 204, 205, 304])
 /** Response headers that describe the daemon↔upstream hop, not this body. */
-const DROP_RESPONSE_HEADERS = new Set(["connection", "transfer-encoding", "content-encoding", "content-length", "keep-alive"])
+const DROP_RESPONSE_HEADERS = new Set(["connection", "transfer-encoding", "content-encoding", "content-length", "keep-alive", TUNNEL_ENCODING_HEADER])
 const BASE = "http://tunnel.invalid"
 /** A channel must stay up this long before the reconnect backoff resets. */
 const STABLE_CHANNEL_MS = 10_000
@@ -606,6 +608,10 @@ export function connect(credential: PairCredential, opts: ConnectOptions = {}): 
     request.headers.forEach((value, key) => {
       headers[key] = value
     })
+    // Large pages cross the relay gzipped when both ends can do it.
+    if (hello?.capabilities.httpResponseGzip === true && typeof DecompressionStream !== "undefined") {
+      headers[TUNNEL_ACCEPT_GZIP_HEADER] = "1"
+    }
     const path = mapPath(new URL(request.url))
     if (!path.startsWith("/")) throw new TypeError(`tunnel path must start with "/" (got "${path}")`)
 
@@ -727,12 +733,24 @@ export function connect(credential: PairCredential, opts: ConnectOptions = {}): 
   }
 }
 
+/** Inflate a body the daemon gzipped for the tunnel (`TUNNEL_ENCODING_HEADER`). */
+function inflateGzip(body: Uint8Array | ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+  const source = body instanceof ReadableStream ? body : new Blob([body as BlobPart]).stream()
+  return (source as ReadableStream<Uint8Array>).pipeThrough(
+    new DecompressionStream("gzip") as unknown as ReadableWritablePair<Uint8Array, Uint8Array>,
+  )
+}
+
 function makeResponse(
   status: number,
   headers: Readonly<Record<string, string>> | undefined,
   body: Uint8Array | ReadableStream<Uint8Array> | null,
 ): Response {
   const h = new Headers()
+  const gzipped = Object.entries(headers ?? {}).some(
+    ([k, v]) => k.toLowerCase() === TUNNEL_ENCODING_HEADER && v === "gzip",
+  )
+  if (gzipped && body) body = inflateGzip(body)
   for (const [k, v] of Object.entries(headers ?? {})) {
     if (DROP_RESPONSE_HEADERS.has(k.toLowerCase())) continue
     try {

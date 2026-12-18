@@ -19,9 +19,13 @@
 
 import { spawn, type ChildProcess } from "node:child_process"
 import { hostname, platform } from "node:os"
+import { gzip } from "node:zlib"
+import { promisify } from "node:util"
 import { decodeData } from "./node-data.js"
 import {
   MAX_FRAME_PAYLOAD_BYTES,
+  TUNNEL_ACCEPT_GZIP_HEADER,
+  TUNNEL_ENCODING_HEADER,
   TUNNEL_VERSION,
   splitPayload,
   encodeData,
@@ -37,6 +41,18 @@ import {
   type WsOpenFrame,
 } from "./frames.js"
 import type { FrameSink } from "./transport.js"
+
+const gzipAsync = promisify(gzip)
+
+/** Below this a response is not worth compressing for the tunnel. */
+const GZIP_MIN_BYTES = 32 * 1024
+
+/** Text-like content types that shrink well (html, js, css, json, svg, xml). */
+function isCompressibleType(contentType: string): boolean {
+  return /^(text\/|application\/(json|javascript|x-javascript|xml|manifest\+json)|image\/svg\+xml)/.test(
+    contentType
+  )
+}
 
 /**
  * Default ceiling for an upstream WS dial. An upstream that accepts the TCP
@@ -308,6 +324,7 @@ export function createTunnelServer(opts: TunnelServerOptions): TunnelServer {
       pty: opts.pty === true,
       wsForward: opts.dialUpstreamWs !== undefined && !!opts.httpUpstream,
       httpRequestChunks: true,
+      httpResponseGzip: true,
       ...(opts.dialUpstreamWs !== undefined && !!opts.httpUpstream ? { wsFragments: true } : {}),
       ...(opts.tools && opts.tools.length ? { tools: opts.tools } : {}),
       ...(opts.e2e === true ? { e2e: true } : {}),
@@ -1138,7 +1155,20 @@ export function createTunnelServer(opts: TunnelServerOptions): TunnelServer {
       }
 
       // Buffered path: small responses + non-SSE traffic.
-      const buf = Buffer.from(await upstreamRes.arrayBuffer())
+      let buf: Buffer = Buffer.from(await upstreamRes.arrayBuffer())
+      // `fetch` inflated the upstream body, so a large page (a 4 MB single-file
+      // UI) would cross the relay at full size. Re-compress it for a client
+      // that said it can inflate, when that pays off.
+      const acceptsGzip = Object.entries(req.headers ?? {}).some(
+        ([k, v]) => k.toLowerCase() === TUNNEL_ACCEPT_GZIP_HEADER && v === "1"
+      )
+      if (acceptsGzip && buf.length >= GZIP_MIN_BYTES && isCompressibleType(contentType)) {
+        const packed = await gzipAsync(buf, { level: 6 })
+        if (packed.length < buf.length * 0.9) {
+          buf = packed
+          outHeaders[TUNNEL_ENCODING_HEADER] = "gzip"
+        }
+      }
       if (buf.length > maxPayload) {
         // Too big for one frame: a single frame this size would exceed the
         // rendezvous' message cap once E2E-wrapped and kill the channel. Send
