@@ -2,7 +2,7 @@
  * Compile a loaded rules pack into an AIP-65 decision spec: one rules judge
  * for the structural rules (their `when` over the signal evidence) and one for
  * the semantic rules (a threshold over the signals named in `fires.signals`).
- * Rules in mode `off` are not compiled.
+ * Only enforce rules can decide the ladder. Observation modes retain rule metadata.
  */
 
 import {
@@ -77,6 +77,10 @@ function activeRules(pack: RulesPack): Array<{ rule: LoadedRule; mode: Mode }> {
   return out
 }
 
+export function semanticSignalKey(id: string): string {
+  return id.replace(/%/g, "%25").replace(/\./g, "%2E")
+}
+
 export function compilePack(pack: RulesPack, digest: string): CompiledPack {
   const manifest = pack.manifest
   const active = activeRules(pack)
@@ -86,17 +90,17 @@ export function compilePack(pack: RulesPack, digest: string): CompiledPack {
   const rules: CompiledRule[] = []
 
   for (const { rule, mode } of active) {
-    if (rule.family === "structural" && rule.when !== undefined) {
+    if (mode === "enforce" && rule.family === "structural" && rule.when !== undefined) {
       structuralRules.push({
         id: rule.id,
         when: rule.when,
         choose: rule.outcome ?? "fault",
       })
     }
-    if (rule.family === "semantic" && rule.fires !== undefined) {
+    if (mode === "enforce" && rule.family === "semantic" && rule.fires !== undefined) {
       semanticRules.push({
         id: rule.id,
-        when: { field: `signals.${rule.id}`, gte: rule.fires.min },
+        when: { field: `signals.${semanticSignalKey(rule.id)}`, gte: rule.fires.min },
         choose: "fault",
       })
     }

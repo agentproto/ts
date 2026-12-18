@@ -9,6 +9,7 @@ export interface RewriteLedgerKey {
 }
 
 export interface RewriteLedger {
+  readonly max?: number
   count(key: RewriteLedgerKey): number
   record(key: RewriteLedgerKey): void
 }
@@ -19,6 +20,7 @@ export function createRewriteLedger(opts?: { max?: number }): RewriteLedger {
   const keyOf = (key: RewriteLedgerKey): string => `${key.turnId}\u0000${key.textSha}`
 
   return {
+    max,
     count(key) {
       return counts.get(keyOf(key)) ?? 0
     },

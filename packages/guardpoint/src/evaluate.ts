@@ -18,7 +18,7 @@ import {
   type Rung,
   type RunDecisionDeps,
 } from "@agentproto/decision"
-import { compilePack, type CompiledPack, type CompiledRule } from "./compile.js"
+import { compilePack, semanticSignalKey, type CompiledPack, type CompiledRule } from "./compile.js"
 import {
   allowedDisposition,
   type AbstainPolicy,
@@ -29,9 +29,8 @@ import type { LoadedRule, RulesPack } from "./pack.js"
 import type { RewriteLedger } from "./rewrite-ledger.js"
 import {
   computeSignals,
-  fold,
+  findPatternExcerpt,
   project,
-  splitSentences,
   type Projection,
   type SignalValue,
 } from "./signals.js"
@@ -71,8 +70,6 @@ const POLICY_RANK: Record<AbstainPolicy, number> = {
   escalate: 1,
   hold: 2,
 }
-
-const LETTER = /\p{L}/u
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -161,8 +158,12 @@ function buildEvidence(
   const signalObject: Record<string, unknown> = isRecord(evidence.signals)
     ? { ...evidence.signals }
     : {}
-  for (const [id, count] of Object.entries(semanticCounts)) signalObject[id] = count
-  evidence.signals = signalObject
+  evidence.signals = {
+    ...signalObject,
+    ...Object.fromEntries(
+      Object.entries(semanticCounts).map(([id, count]) => [semanticSignalKey(id), count]),
+    ),
+  }
 
   const projectionObject: Record<string, unknown> = isRecord(evidence.projection)
     ? { ...evidence.projection }
@@ -202,52 +203,6 @@ function withTraceDetail(decision: Decision, detail: string): Decision {
   }
 }
 
-/** All patterns in the pack: the pack format does not bind a pattern file to
- *  a specific rule, so the deciding rule sees the pack's patterns. */
-function patternsForRule(pack: RulesPack): string[] {
-  const patterns: string[] = []
-  for (const file of pack.patterns) {
-    for (const rawLine of file.patterns) {
-      const line = rawLine.trim()
-      if (line === "" || line.startsWith("#")) continue
-      const folded = fold(line)
-      if (folded !== "") patterns.push(folded)
-    }
-  }
-  return patterns
-}
-
-function containsPattern(sentence: string, pattern: string): boolean {
-  if (pattern === "") return false
-  let from = 0
-  while (from <= sentence.length - pattern.length) {
-    const index = sentence.indexOf(pattern, from)
-    if (index === -1) return false
-    const before = index === 0 ? "" : ([...sentence.slice(0, index)].at(-1) ?? "")
-    const afterIndex = index + pattern.length
-    const after =
-      afterIndex >= sentence.length ? "" : ([...sentence.slice(afterIndex)][0] ?? "")
-    if ((before === "" || !LETTER.test(before)) && (after === "" || !LETTER.test(after))) {
-      return true
-    }
-    from = index + 1
-  }
-  return false
-}
-
-function findExcerpt(projected: Projection, patterns: readonly string[]): string | undefined {
-  if (patterns.length === 0) return undefined
-  const sentences = projected.sentences ?? splitSentences(projected.text)
-  for (const sentence of sentences) {
-    const folded = fold(sentence)
-    if (folded === "") continue
-    if (patterns.some(pattern => containsPattern(folded, pattern))) {
-      return sentence.length > 280 ? sentence.slice(0, 280) : sentence
-    }
-  }
-  return undefined
-}
-
 export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
   const { seam, pack, projection } = input
   const deps = input.deps
@@ -256,7 +211,7 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
   const projected = project(projection)
 
   const signals = computeSignals(pack, projection)
-  const semanticCounts: Record<string, number> = {}
+  const semanticCounts: Record<string, number> = Object.create(null)
   for (const rule of compiled.rules) {
     if (rule.family !== "semantic") continue
     const def = packRuleById.get(rule.id)
@@ -285,7 +240,7 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
   })
   const structuralJudge = createRulesJudge({
     id: compiled.structural.id,
-    rules: structuralMatchers.map(({ rule, when }) => ({
+    rules: structuralMatchers.filter(({ rule }) => rule.mode === "enforce").map(({ rule, when }) => ({
       id: rule.id,
       when,
       choose: packRuleById.get(rule.id)?.outcome ?? "fault",
@@ -335,12 +290,12 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
       observed = { ruleId: rule.id, would: wanted }
       return "pass"
     }
-    if (rule.mode === "warn") return "annotate"
+    if (rule.mode === "warn" && wanted !== "pass") return "annotate"
     return wanted
   }
 
   if (decision.status === "decided" && decision.decidedBy === "structural") {
-    const matched = structuralMatchers.find(({ when }) => evaluateWhen(when, evidence))?.rule
+    const matched = structuralMatchers.find(({ rule, when }) => rule.mode === "enforce" && evaluateWhen(when, evidence))?.rule
     if (matched !== undefined) {
       const def: LoadedRule | undefined = packRuleById.get(matched.id)
       const outcome = def?.outcome ?? "fault"
@@ -357,10 +312,10 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
   } else if (decision.status === "decided" && decision.decidedBy === "semantic") {
     const matched = semanticActive.find(rule => {
       const min = firesMin(rule)
-      return min !== undefined && (semanticCounts[rule.id] ?? 0) >= min
+      return rule.mode === "enforce" && min !== undefined && (semanticCounts[rule.id] ?? 0) >= min
     })
     if (matched !== undefined) {
-      const wanted: Disposition = "rewrite"
+      const wanted: Disposition = matched.dispositions[0] ?? "rewrite"
       ruleId = matched.id
       ruleVersion = matched.version
       if (matched.correction !== undefined) correction = matched.correction
@@ -377,7 +332,10 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
       const count = semanticCounts[rule.id] ?? 0
       return min !== undefined && count >= 1 && count < min
     })
-    const partial = partialRules[0]
+    const enforcedPartials = partialRules.filter(rule => rule.mode === "enforce")
+    const candidates = enforcedPartials.length > 0 ? enforcedPartials : partialRules
+    const policy = mostConservativePolicy(candidates)
+    const partial = candidates.find(rule => rule.onAbstain === policy)
     if (partial !== undefined) {
       ruleId = partial.id
       ruleVersion = partial.version
@@ -391,13 +349,11 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
         ABSTAIN_TRACE_REASONS.includes(rung.reason),
     )
     if (trace !== undefined && trace.reason !== undefined) {
-      const policy: AbstainPolicy =
-        partialRules.length > 0 ? mostConservativePolicy(partialRules) : "pass-counted"
       abstained = { reason: trace.reason, policy }
       if (policy === "hold") {
         disposition = partial !== undefined ? applyMode(partial, "hold") : "hold"
       } else if (policy === "escalate") {
-        disposition = "annotate"
+        disposition = partial !== undefined ? applyMode(partial, "annotate") : "annotate"
       } else if (partial !== undefined) {
         disposition = applyMode(partial, "annotate")
       } else {
@@ -410,6 +366,34 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
     }
   }
 
+  // Observe matched rules without letting their answers stop the deciding ladder.
+  const advisoryMatches: Array<{ rule: CompiledRule; wanted: Disposition }> = []
+  for (const { rule, when } of structuralMatchers) {
+    if (rule.mode === "enforce" || !evaluateWhen(when, evidence)) continue
+    const wanted = packRuleById.get(rule.id)?.outcome === "ok"
+      ? "pass"
+      : (rule.dispositions[0] ?? "block")
+    advisoryMatches.push({ rule, wanted })
+  }
+  for (const rule of semanticActive) {
+    const min = firesMin(rule)
+    if (rule.mode === "enforce" || min === undefined || (semanticCounts[rule.id] ?? 0) < min) continue
+    advisoryMatches.push({ rule, wanted: rule.dispositions[0] ?? "rewrite" })
+  }
+  const shadow = advisoryMatches.find(({ rule }) => rule.mode === "shadow")
+  if (observed === undefined && shadow !== undefined) {
+    observed = { ruleId: shadow.rule.id, would: shadow.wanted }
+  }
+  const warning = advisoryMatches.find(({ rule, wanted }) => rule.mode === "warn" && wanted !== "pass")
+  if (disposition === "pass" && warning !== undefined) {
+    const { rule } = warning
+    disposition = "annotate"
+    decidingRule = rule
+    ruleId = rule.id
+    ruleVersion = rule.version
+    correction = rule.correction
+  }
+
   const capped = allowedDisposition(disposition, seam)
   if (capped.degraded) degraded = { from: disposition, to: capped.disposition }
   disposition = capped.disposition
@@ -420,7 +404,8 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
   const textSha = createHash("sha256").update(projected.text).digest("hex").slice(0, 16)
   if (disposition === "rewrite" && input.ledger !== undefined) {
     const key = { turnId: input.turnId ?? "", textSha }
-    if (input.ledger.count(key) >= 2) {
+    const max = input.ledger.max ?? 2
+    if (max >= 0 && input.ledger.count(key) >= max) {
       const ceiling = allowedDisposition("hold", seam)
       if (ceiling.degraded && degraded === undefined) {
         degraded = { from: "rewrite", to: ceiling.disposition }
@@ -437,7 +422,7 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
 
   let excerpt: string | undefined
   if (decidingRule !== undefined) {
-    excerpt = findExcerpt(projected, patternsForRule(pack))
+    excerpt = findPatternExcerpt(pack, projected)
   }
 
   return {

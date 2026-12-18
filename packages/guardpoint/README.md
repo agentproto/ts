@@ -1,6 +1,6 @@
 # @agentproto/guardpoint
 
-Rules-pack loader and digest for the guardpoint profile.
+Rules-pack loading, compilation, and evaluation for the guardpoint profile.
 
 ## API
 

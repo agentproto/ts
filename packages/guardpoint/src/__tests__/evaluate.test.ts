@@ -109,6 +109,23 @@ describe("evaluate structural rules", () => {
     expect(third.disposition).toBe("hold")
     expect(third.decision.rungs.some(rung => rung.detail?.includes("ceiling"))).toBe(true)
   })
+  it("honors a custom rewrite ceiling", async () => {
+    const pack = makePack([makeRule({
+      id: "rewrite-it",
+      family: "structural",
+      when: { field: "needs-rewrite", eq: true },
+      dispositions: ["rewrite"],
+    })])
+    const input = {
+      seam: SEAM,
+      pack,
+      projection: { text: "Same text.", facts: { "needs-rewrite": true } },
+      ledger: createRewriteLedger({ max: 1 }),
+    }
+    expect((await evaluate(input)).disposition).toBe("rewrite")
+    expect((await evaluate(input)).disposition).toBe("hold")
+  })
+
 })
 
 describe("evaluate semantic rules", () => {
@@ -117,22 +134,22 @@ describe("evaluate semantic rules", () => {
     { name: "beta", patterns: ["beta"] },
   ]
   const rule = makeRule({
-    id: "alpha-beta",
+    id: "alpha.beta",
     family: "semantic",
     fires: { min: 2, signals: ["form.alpha", "form.beta"] },
     dispositions: ["block"],
     correction: "Narrow the change.",
   })
 
-  it("rewrites on two signals even when the rule says block", async () => {
+  it("uses the configured disposition for a matching dotted rule id", async () => {
     const pack = makePack([rule], { patterns })
     const verdict = await evaluate({
       seam: SEAM,
       pack,
       projection: { text: "We need alpha and beta here." },
     })
-    expect(verdict.disposition).toBe("rewrite")
-    expect(verdict.ruleId).toBe("alpha-beta")
+    expect(verdict.disposition).toBe("block")
+    expect(verdict.ruleId).toBe("alpha.beta")
     expect(verdict.decision.decidedBy).toBe("semantic")
     expect(verdict.correction).toBe("Narrow the change.")
     expect(verdict.excerpt).toBe("We need alpha and beta here.")
@@ -146,7 +163,7 @@ describe("evaluate semantic rules", () => {
       projection: { text: "Only alpha appears." },
     })
     expect(verdict.disposition).toBe("annotate")
-    expect(verdict.ruleId).toBe("alpha-beta")
+    expect(verdict.ruleId).toBe("alpha.beta")
     expect(verdict.correction).toBe("Narrow the change.")
     expect(verdict.decision.status).toBe("undecided")
   })
@@ -179,7 +196,30 @@ describe("evaluate modes", () => {
     const verdict = await evaluate({ seam: SEAM, pack, projection })
     expect(verdict.disposition).toBe("pass")
     expect(verdict.observed).toEqual({ ruleId: "require-tests", would: "rewrite" })
-    expect(verdict.decision.decidedBy).toBe("structural")
+    expect(verdict.decision.status).toBe("undecided")
+  })
+
+  it.each(["shadow", "warn"] as const)("continues to an enforce rule after a %s match", async mode => {
+    const semanticRule = makeRule({
+      id: "semantic",
+      family: "semantic",
+      fires: { min: 1, signals: ["form.change"] },
+      dispositions: ["hold"],
+    })
+    const pack = makePack([rule, semanticRule], {
+      modes: { "require-tests": mode },
+      patterns: [{ name: "change", patterns: ["changed"] }],
+    })
+    const verdict = await evaluate({ seam: SEAM, pack, projection })
+    expect(verdict.disposition).toBe("hold")
+    expect(verdict.decision.decidedBy).toBe("semantic")
+  })
+
+  it("does not annotate a passing warn rule", async () => {
+    const pack = makePack([{ ...rule, outcome: "ok" }], {
+      modes: { "require-tests": "warn" },
+    })
+    expect((await evaluate({ seam: SEAM, pack, projection })).disposition).toBe("pass")
   })
 
   it("warn annotates", async () => {
@@ -265,8 +305,8 @@ describe("evaluate seam capabilities and abstention", () => {
     ).toBe(true)
   })
 
-  it("does not hold in shadow mode: passes and records the observation", async () => {
-    const pack = packWithPolicy("hold", "shadow")
+  it.each(["hold", "escalate"] as const)("observes %s without applying it in shadow mode", async policy => {
+    const pack = packWithPolicy(policy, "shadow")
     const verdict = await evaluate({
       seam: SEAM,
       pack,
@@ -274,9 +314,9 @@ describe("evaluate seam capabilities and abstention", () => {
       deps: { resolveJudge: judge => (judge === "model" ? configurationErrorModel : undefined) },
     })
 
-    expect(verdict.abstained).toEqual({ reason: "configuration-error", policy: "hold" })
+    expect(verdict.abstained).toEqual({ reason: "configuration-error", policy })
     expect(verdict.disposition).toBe("pass")
-    expect(verdict.observed).toEqual({ ruleId: "partial-scope", would: "hold" })
+    expect(verdict.observed).toEqual({ ruleId: "partial-scope", would: policy === "hold" ? "hold" : "annotate" })
     expect(verdict.ruleId).toBe("partial-scope")
     expect(verdict.correction).toBe("Narrow the change.")
   })
@@ -347,6 +387,27 @@ describe("evaluate seam capabilities and abstention", () => {
 
 describe("evaluate signal conditions and excerpts", () => {
   const patterns = [{ name: "evidence", patterns: ["missing-test"] }]
+
+  it("shares pattern boundaries and quote handling with signal detection", async () => {
+    const pack = makePack([makeRule({
+      id: "reference",
+      family: "structural",
+      when: { field: "form.reference", eq: true },
+      dispositions: ["annotate"],
+    })], {
+      patterns: [{
+        name: "reference",
+        directives: ["#! ignore-quotes: true"],
+        patterns: ["42"],
+      }],
+    })
+    const verdict = await evaluate({
+      seam: SEAM,
+      pack,
+      projection: { text: 'Quoted "42". See ref42b.' },
+    })
+    expect(verdict.excerpt).toBe("See ref42b.")
+  })
 
   it("supports a condition on form.<name> and returns the first matching sentence", async () => {
     const pack = makePack(

@@ -113,8 +113,8 @@ describe("compilePack", () => {
       reason: "no-match",
     })
     expect(compiled.semantic.answerSync(q, { signals: { scope: 2 } })).toMatchObject({
-      status: "answered",
-      detail: "scope",
+      status: "abstained",
+      reason: "no-match",
     })
     expect(compiled.semantic.answerSync(q, { signals: { scope: 1 } })).toMatchObject({
       status: "abstained",
