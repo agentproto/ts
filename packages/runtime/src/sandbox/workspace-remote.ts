@@ -232,6 +232,27 @@ function flocked(lockPath: string, script: string): string {
   return `( mkdir -p ${shellQuote(posix.dirname(lockPath))} && exec 9>>${shellQuote(lockPath)} && flock 9; ${script} )`
 }
 
+/** The versioned canonical a cloned repo may carry at its root. */
+export const CANONICAL_REPO_FILENAME = "allowed-commands.repo.json"
+
+/** The setup step that seeds the box workspace allowlist from the versioned
+ *  canonical: when the clone (the per-workspace checkout dir under the box
+ *  home) carries `allowed-commands.repo.json` at its root, the equivalent
+ *  list is written to `<baseDir>/.agentproto/allowed-commands.json`. The
+ *  write replaces any existing allowlist — never merged with a wider list,
+ *  so the box workspace gets exactly the canonical content. When the clone
+ *  does not carry the canonical, the step does nothing. */
+export function allowedCommandsSeedStep(baseDir: string): SandboxSetupStep {
+  const canonical = shellQuote(`${baseDir}/${CANONICAL_REPO_FILENAME}`)
+  const allowlistDir = shellQuote(`${baseDir}/.agentproto`)
+  const target = shellQuote(`${baseDir}/.agentproto/allowed-commands.json`)
+  return {
+    label: "allowed-commands-seed",
+    command: `if [ -f ${canonical} ]; then mkdir -p ${allowlistDir} && cp ${canonical} ${target}; fi`,
+    timeoutMs: STEP_TIMEOUT_MS,
+  }
+}
+
 /** Build the ordered setup steps. Throws a plain Error on an unusable slug,
  *  branch or base so the caller can reject the spawn before booting a box. */
 export function planSandboxWorkspace(req: SandboxWorkspaceRequest): SandboxWorkspacePlan {
@@ -289,6 +310,11 @@ export function planSandboxWorkspace(req: SandboxWorkspaceRequest): SandboxWorks
         `else git clone -- ${shellQuote(req.remote.url)} ${baseDirQuoted}; fi`,
       timeoutMs: CLONE_TIMEOUT_MS,
     },
+  )
+  // The versioned canonical, when the clone carries it, seeds the box
+  // workspace allowlist (see allowedCommandsSeedStep).
+  steps.push(allowedCommandsSeedStep(homeBaseDir))
+  steps.push(
     {
       label: "resolve-base",
       command: `git -C ${baseDirQuoted} rev-parse --verify --quiet ${shellQuote(`${baseRef}^{commit}`)}`,
