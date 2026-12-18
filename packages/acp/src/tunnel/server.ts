@@ -977,6 +977,7 @@ export function createTunnelServer(opts: TunnelServerOptions): TunnelServer {
       "trailer",
       "host", // upstream sets its own based on the URL
       "content-length", // fetch recomputes
+      TUNNEL_ACCEPT_GZIP_HEADER, // tunnel-internal negotiation, not for the upstream
     ])
     const headers: Record<string, string> = {}
     for (const [k, v] of Object.entries(req.headers ?? {})) {

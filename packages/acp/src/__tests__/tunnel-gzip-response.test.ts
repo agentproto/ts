@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto"
 import { gunzipSync } from "node:zlib"
 import { describe, it, expect, vi, afterEach } from "vitest"
 import { createTunnelServer } from "../tunnel/server.js"
@@ -82,6 +83,22 @@ describe("tunnel gzip for large buffered responses", () => {
     const { head, wire } = await request({})
     expect(head.headers?.[TUNNEL_ENCODING_HEADER]).toBeUndefined()
     expect(wire.equals(PAGE)).toBe(true)
+  })
+
+  it("sends text as is when gzip would save less than 10 percent", async () => {
+    // Random bytes as a text/html body: nothing to squeeze out of them.
+    stubFetch("text/html", randomBytes(200_000))
+    const { head, wire } = await request({ [TUNNEL_ACCEPT_GZIP_HEADER]: "1" })
+    expect(head.headers?.[TUNNEL_ENCODING_HEADER]).toBeUndefined()
+    expect(wire.length).toBe(200_000)
+  })
+
+  it("does not forward the opt-in header to the upstream", async () => {
+    stubFetch("text/html", PAGE)
+    await request({ [TUNNEL_ACCEPT_GZIP_HEADER]: "1", "x-keep": "yes" })
+    const init = (vi.mocked(fetch).mock.calls[0]![1] ?? {}) as { headers: Record<string, string> }
+    expect(Object.keys(init.headers).map(k => k.toLowerCase())).not.toContain(TUNNEL_ACCEPT_GZIP_HEADER)
+    expect(init.headers["x-keep"]).toBe("yes")
   })
 
   it("does not compress a binary type", async () => {

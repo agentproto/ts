@@ -608,10 +608,6 @@ export function connect(credential: PairCredential, opts: ConnectOptions = {}): 
     request.headers.forEach((value, key) => {
       headers[key] = value
     })
-    // Large pages cross the relay gzipped when both ends can do it.
-    if (hello?.capabilities.httpResponseGzip === true && typeof DecompressionStream !== "undefined") {
-      headers[TUNNEL_ACCEPT_GZIP_HEADER] = "1"
-    }
     const path = mapPath(new URL(request.url))
     if (!path.startsWith("/")) throw new TypeError(`tunnel path must start with "/" (got "${path}")`)
 
@@ -621,6 +617,12 @@ export function connect(credential: PairCredential, opts: ConnectOptions = {}): 
     // have run, so a request registered now would never be failed.
     if (!l.sink.isOpen) {
       throw new TunnelClientError("disconnected", `lost the connection to ${credential.name}`)
+    }
+    // Large pages cross the relay gzipped when both ends can do it. Decided
+    // once the channel is live: a request that waited for the connection reads
+    // the greeting of the channel it will actually use.
+    if (hello?.capabilities.httpResponseGzip === true && typeof DecompressionStream !== "undefined") {
+      headers[TUNNEL_ACCEPT_GZIP_HEADER] = "1"
     }
     const reqId = `${reqPrefix}-${(++seq).toString(36)}`
 

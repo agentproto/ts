@@ -258,7 +258,6 @@ export async function readAll(res: Response): Promise<string> {
   return new TextDecoder().decode(new Uint8Array(await res.arrayBuffer()))
 }
 
-/** n deterministic, incompressible-looking bytes. */
 /** `n` bytes of repetitive page-like text (compresses well). */
 export function textBody(n: number): Uint8Array<ArrayBuffer> {
   const unit = new TextEncoder().encode("<script>const tunnel = 'gzip';</script>\n")
@@ -267,6 +266,7 @@ export function textBody(n: number): Uint8Array<ArrayBuffer> {
   return out
 }
 
+/** n deterministic, incompressible-looking bytes. */
 export function bigBody(n: number, seed = 1): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(n)
   let x = seed
