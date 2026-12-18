@@ -5,6 +5,7 @@ question:
   prompt: Should this action proceed?
 budget:
   maxLatencyMs: 250
+maxFpRateUpper95: 0.1
 modes:
   require-evidence: enforce
   scope-creep: shadow

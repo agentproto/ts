@@ -3,7 +3,8 @@
  * pack. The report counts per-rule confusion (tp/fp/tn/fn), records every
  * change between the baseline and the new pack, and refuses a replay whose
  * gates fail: an unintended lifted block, a new block on an expected pass, or
- * a false-positive rate upper bound above the ceiling.
+ * a false-positive rate upper bound above the ceiling. The ceiling comes from
+ * the `maxFpRateUpper95` option, else the new pack's manifest field, else 0.10.
  */
 
 import { compilePack } from "./compile.js"
@@ -13,7 +14,10 @@ import type { Mode, RulesPack } from "./pack.js"
 import { wilsonUpper95, type ReplayReport, type RuleReport } from "./report.js"
 
 export interface ReplayOptions {
-  /** Maximum allowed upper bound of the 95% Wilson interval. Default 0.10. */
+  /**
+   * Maximum allowed upper bound of the 95% Wilson interval. Overrides the new
+   * pack's `maxFpRateUpper95` manifest field. Default 0.10.
+   */
   maxFpRateUpper95?: number
 }
 
@@ -64,7 +68,10 @@ export async function replay(
   corpus: CorpusCase[],
   opts: ReplayOptions = {},
 ): Promise<ReplayReport> {
-  const maxFpRate = opts.maxFpRateUpper95 ?? DEFAULT_MAX_FP_RATE_UPPER95
+  const maxFpRate =
+    opts.maxFpRateUpper95 ??
+    pack.manifest.maxFpRateUpper95 ??
+    DEFAULT_MAX_FP_RATE_UPPER95
   const compiled = compilePack(pack, pack.manifest.digest ?? "")
   const baselineCompiled =
     baseline === undefined ? undefined : compilePack(baseline, baseline.manifest.digest ?? "")

@@ -46,6 +46,7 @@ interface RulesManifest {
   seam?: string
   question?: Record<string, unknown>
   budget?: { maxLatencyMs?: number }
+  maxFpRateUpper95?: number
   modes?: Record<string, Mode>
   patterns?: string
   cases?: string
@@ -80,6 +81,7 @@ const MANIFEST_KEYS = new Set([
   "seam",
   "question",
   "budget",
+  "maxFpRateUpper95",
   "modes",
   "patterns",
   "cases",
@@ -279,6 +281,16 @@ function parseManifest(raw: unknown, errors: string[]): ManifestParse {
     }
   }
 
+  let maxFpRateUpper95: number | undefined
+  if (raw.maxFpRateUpper95 !== undefined) {
+    const value = raw.maxFpRateUpper95
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
+      fail('field "maxFpRateUpper95" must be a number between 0 and 1')
+    } else {
+      maxFpRateUpper95 = value
+    }
+  }
+
   let modes: Record<string, Mode> | undefined
   if (raw.modes !== undefined) {
     if (!isPlainObject(raw.modes)) {
@@ -335,6 +347,7 @@ function parseManifest(raw: unknown, errors: string[]): ManifestParse {
   if (seam !== undefined) manifest.seam = seam
   if (question !== undefined) manifest.question = question
   if (budget !== undefined) manifest.budget = budget
+  if (maxFpRateUpper95 !== undefined) manifest.maxFpRateUpper95 = maxFpRateUpper95
   if (modes !== undefined) manifest.modes = modes
   if (patterns !== undefined) manifest.patterns = patterns
   if (cases !== undefined) manifest.cases = cases

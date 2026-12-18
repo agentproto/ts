@@ -42,6 +42,7 @@ describe("loadPack", () => {
       "require-evidence": "enforce",
       "scope-creep": "shadow",
     })
+    expect(result.pack.manifest.maxFpRateUpper95).toBe(0.1)
 
     expect(result.pack.rules).toHaveLength(2)
     const structural = result.pack.rules.find(rule => rule.id === "require-evidence")
@@ -139,6 +140,54 @@ rules:
     expect(result.ok).toBe(false)
     if (result.ok) return
     expect(result.errors.some(error => error.includes("rules/missing.yaml"))).toBe(true)
+  })
+
+  it("loads maxFpRateUpper95 and rejects a value out of range or not a number", async () => {
+    const valid = await writePack(`id: with-fp-ceiling
+version: 1.0.0
+rules: []
+maxFpRateUpper95: 0.25
+`)
+    const loaded = await loadPack(valid)
+    if (!loaded.ok) throw new Error(loaded.errors.join("; "))
+    expect(loaded.pack.manifest.maxFpRateUpper95).toBe(0.25)
+
+    for (const bounds of ["0", "1"]) {
+      const dir = await writePack(`id: at-bound
+version: 1.0.0
+rules: []
+maxFpRateUpper95: ${bounds}
+`)
+      const result = await loadPack(dir)
+      if (!result.ok) throw new Error(result.errors.join("; "))
+      expect(result.pack.manifest.maxFpRateUpper95).toBe(Number(bounds))
+    }
+
+    for (const bad of ["-0.1", "1.5", '"0.25"', ".nan"]) {
+      const dir = await writePack(`id: bad-fp-ceiling
+version: 1.0.0
+rules: []
+maxFpRateUpper95: ${bad}
+`)
+      const result = await loadPack(dir)
+      expect(result.ok).toBe(false)
+      if (result.ok) continue
+      expect(
+        result.errors.some(error =>
+          error.includes('field "maxFpRateUpper95" must be a number between 0 and 1'),
+        ),
+      ).toBe(true)
+    }
+  })
+
+  it("loads a manifest without maxFpRateUpper95", async () => {
+    const dir = await writePack(`id: without-fp-ceiling
+version: 1.0.0
+rules: []
+`)
+    const result = await loadPack(dir)
+    if (!result.ok) throw new Error(result.errors.join("; "))
+    expect(result.pack.manifest.maxFpRateUpper95).toBeUndefined()
   })
 
   it("rejects an unknown manifest field", async () => {

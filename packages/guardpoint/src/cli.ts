@@ -14,7 +14,8 @@ import { replay } from "./replay.js"
 import type { ReplayReport } from "./report.js"
 
 const USAGE =
-  "Usage: guardpoint replay <pack-dir> [--baseline <dir>] [--corpus <dir>] [--max-fp-rate <n>] [--json]"
+  "Usage: guardpoint replay <pack-dir> [--baseline <dir>] [--corpus <dir>] [--max-fp-rate <n>] [--json]\n" +
+  "--max-fp-rate overrides the pack's maxFpRateUpper95 manifest field (default 0.10)."
 
 export interface CliIo {
   out(line: string): void

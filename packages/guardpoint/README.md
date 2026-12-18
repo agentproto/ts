@@ -84,7 +84,9 @@ change: intended   # optional: a lifted block on this case is a wanted change
 - Gates, each refused when it fails: a lifted block on a case not marked
   `change: "intended"`; a new block on a case whose `expected` value for that
   rule is `pass`; and a rule with at least one expected `pass` case whose
-  `fpRateUpper95` is above `maxFpRateUpper95` (default `0.10`).
+  `fpRateUpper95` is above the ceiling. The ceiling is the `maxFpRateUpper95`
+  option when given, else the new pack's `maxFpRateUpper95` manifest field,
+  else `0.10`.
 - `wilsonUpper95(successes, trials)` is the upper bound of the 95% Wilson score
   interval for `fp / (fp + tn)`; it is `0` without a trial.
 
@@ -96,7 +98,9 @@ guardpoint replay <pack-dir> [--baseline <dir>] [--corpus <dir>] [--max-fp-rate 
 
 `--corpus` defaults to the pack's `cases` directory. The exit code is `1` when
 a gate fails, `2` on a load error and `0` otherwise. `--json` prints the whole
-report instead of the table.
+report instead of the table. `--max-fp-rate` overrides the pack's
+`maxFpRateUpper95` manifest field, which otherwise sets the ceiling (default
+`0.10`).
 
 ## Pack format (v1)
 
@@ -105,11 +109,13 @@ A pack is a directory:
 - `manifest.yaml`: required `id` (kebab-case), `version` (strict semver
   `MAJOR.MINOR.PATCH`), and `rules` (array of relative file paths or globs such
   as `./rules/*.yaml`). Optional `seam` (string), `question` (object), `budget`
-  (object with optional numeric `maxLatencyMs`), `modes` (object mapping a rule
-  id or group name to `off`, `shadow`, `warn`, or `enforce`), `patterns`
-  (relative directory path), `cases` (relative directory path), and `digest`
-  (expected digest, checked after loading). Any other manifest key is an error.
-  Paths must stay inside the pack directory.
+  (object with optional numeric `maxLatencyMs`), `maxFpRateUpper95` (number
+  between 0 and 1, the replay ceiling for the 95% upper bound of a rule's
+  false-positive rate), `modes` (object mapping a rule id or group name to
+  `off`, `shadow`, `warn`, or `enforce`), `patterns` (relative directory
+  path), `cases` (relative directory path), and `digest` (expected digest,
+  checked after loading). Any other manifest key is an error. Paths must stay
+  inside the pack directory.
 - Each rule file is YAML with required `id`, `version` (strict semver), and
   `family` (`structural` or `semantic`). A structural rule MUST carry `when`,
   an AIP-65 decision condition (`allOf`, `anyOf`, `not`, or a field comparison

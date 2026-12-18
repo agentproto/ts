@@ -17,7 +17,10 @@ function makeRule(
 
 function makePack(
   rules: LoadedRule[],
-  opts: { modes?: RulesPack["manifest"]["modes"] } = {},
+  opts: {
+    modes?: RulesPack["manifest"]["modes"]
+    maxFpRateUpper95?: number
+  } = {},
 ): RulesPack {
   return {
     manifest: {
@@ -25,6 +28,9 @@ function makePack(
       version: "1.0.0",
       rules: rules.map(rule => rule.path),
       ...(opts.modes !== undefined ? { modes: opts.modes } : {}),
+      ...(opts.maxFpRateUpper95 !== undefined
+        ? { maxFpRateUpper95: opts.maxFpRateUpper95 }
+        : {}),
     },
     rules,
     patterns: [],
@@ -104,6 +110,32 @@ describe("replay gates", () => {
     expect(refused.gates.failures.some(failure => failure.includes("fp rate"))).toBe(true)
 
     const accepted = await replay(pack, undefined, corpus, { maxFpRateUpper95: 1 })
+    expect(accepted.gates.ok).toBe(true)
+  })
+
+  it("reads the false-positive ceiling from the new pack's manifest when no option is given", async () => {
+    const pack = makePack([flagRule(true)], { maxFpRateUpper95: 1 })
+    const corpus = [corpusCase("flag-on", true, { "block-flag": "pass" })]
+
+    const relaxed = await replay(pack, undefined, corpus)
+    expect(relaxed.perRule["block-flag"]!.fpRateUpper95).toBeGreaterThan(0.1)
+    expect(relaxed.gates.ok).toBe(true)
+
+    const strict = makePack([flagRule(true)], { maxFpRateUpper95: 0.1 })
+    const refused = await replay(strict, undefined, corpus)
+    expect(refused.gates.ok).toBe(false)
+    expect(refused.gates.failures.some(failure => failure.includes("fp rate"))).toBe(true)
+  })
+
+  it("lets the explicit option override the manifest value", async () => {
+    const relaxed = makePack([flagRule(true)], { maxFpRateUpper95: 1 })
+    const strict = makePack([flagRule(true)], { maxFpRateUpper95: 0.1 })
+    const corpus = [corpusCase("flag-on", true, { "block-flag": "pass" })]
+
+    const refused = await replay(relaxed, undefined, corpus, { maxFpRateUpper95: 0 })
+    expect(refused.gates.ok).toBe(false)
+
+    const accepted = await replay(strict, undefined, corpus, { maxFpRateUpper95: 1 })
     expect(accepted.gates.ok).toBe(true)
   })
 })
@@ -210,6 +242,17 @@ describe("guardpoint replay CLI", () => {
     expect(report.gates.ok).toBe(true)
     expect(report.gates.failures).toEqual([])
     expect(Object.keys(report.perRule).sort()).toEqual(["require-evidence", "scope-creep"])
+  })
+
+  it("uses the pack's manifest ceiling when --max-fp-rate is absent", async () => {
+    const { io, out, err } = capture()
+    const code = await main(["replay", exampleDir, "--json"], io)
+
+    expect(err).toEqual([])
+    expect(code).toBe(1)
+    const report = JSON.parse(out.join("\n"))
+    expect(report.gates.ok).toBe(false)
+    expect(report.gates.failures.some((failure: string) => failure.includes("above 0.1"))).toBe(true)
   })
 
   it("exits 2 on a load error", async () => {

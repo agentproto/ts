@@ -24,5 +24,6 @@ node packages/guardpoint/dist/cli.mjs replay examples/tool-call-guard --max-fp-r
 
 The corpus is green: every case matches its expected per-rule verdict. The
 example corpus is small, so the false-positive statistical gate is relaxed;
-with the default `0.10` ceiling a rule would need at least 35 expected-pass
-cases to prove that bound.
+the pack declares the default `maxFpRateUpper95: 0.1` ceiling, which
+`--max-fp-rate` overrides, and with `0.10` a rule would need at least 35
+expected-pass cases to prove that bound.
