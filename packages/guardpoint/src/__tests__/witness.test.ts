@@ -16,6 +16,16 @@ describe("witnessStatus", () => {
     ).toBe("ok")
   })
 
+  it("is silent when nothing was evaluated, even with no attempts and a recent verdict", () => {
+    expect(
+      witnessStatus({ attempts: 0, evaluated: 0, lastVerdictAt: 9_999 }, OPTS),
+    ).toBe("silent")
+  })
+
+  it("is silent when verdicts were evaluated but no time was reported", () => {
+    expect(witnessStatus({ attempts: 3, evaluated: 2 }, OPTS)).toBe("silent")
+  })
+
   it("is observe-only when the seam has no counting site", () => {
     expect(witnessStatus(undefined, OPTS)).toBe("observe-only")
   })

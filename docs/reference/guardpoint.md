@@ -30,7 +30,7 @@ Optional fields:
 - `budget` — object with optional numeric `maxLatencyMs`.
 - `maxFpRateUpper95` — number between 0 and 1; replay ceiling for the 95%
   upper bound of a rule's false-positive rate.
-- `modes` — object mapping a rule id or group name to `off`, `shadow`, `warn`,
+- `modes` — object mapping a rule id to `off`, `shadow`, `warn`,
   or `enforce`.
 - `patterns` — relative path to the pattern directory.
 - `cases` — relative path to the replay corpus directory.
@@ -146,14 +146,15 @@ Behavior by rule family:
   fault outcome uses the rule's first disposition (or `block`); an `ok`
   outcome passes.
 - A semantic rule rewrites when its signal count reaches `fires.min`. A
-  partial match (at least one signal, below `min`) annotates and names the
-  rule.
+  partial match (at least one signal, below `min`) is recorded as the
+  candidate rule for an abstention.
 - A rule's mode applies to its wanted disposition: `enforce` keeps it, `warn`
   annotates, `shadow` passes and records `observed.would`, and `off` removes
   it.
-- On a technical abstention, the most conservative `on_abstain` policy among
-  rules in the annotating state applies: `pass-counted` passes (or annotates
-  the partial rule), `escalate` annotates, and `hold` holds.
+- An undecided choice, including a technical abstention, is held for review,
+  or blocked when the seam cannot hold. The most conservative `on_abstain`
+  policy among the partial rules is recorded in `abstained.policy` and sets
+  `observed.would` for a shadow rule; it does not choose the disposition.
 
 `allowedDisposition(wanted, seam)` degrades a disposition the seam cannot
 carry out. `rewrite` and `hold` fall back to `annotate`, and `annotate` falls
@@ -185,8 +186,8 @@ export function witnessStatus(
 what passes through it:
 
 - `c` is `undefined` — the seam has no counting site: `observe-only`.
-- `c.attempts > 0` and `c.evaluated === 0` — attempts were counted but no
-  verdict was evaluated: `silent`, even if a recent timestamp is reported.
+- `c.evaluated === 0` — nothing was evaluated: `silent`, even if a recent
+  timestamp is reported.
 - `c.lastVerdictAt` is present and `now - c.lastVerdictAt <= silentAfterMs` —
   a recent verdict was evaluated: `ok`.
 - The verdict timestamp is older than `silentAfterMs`, or missing: `silent`.
@@ -210,7 +211,7 @@ expected:
   scope-creep: pass
 origin: incident
 note: A change that ships without evidence is blocked.
-change: intended   # optional: a lifted block on this case is a wanted change
+change: intended   # optional: a lifted block or a missed fire on this case is a wanted change
 ```
 
 `loadCorpus(dir)` validates every case strictly: unknown keys, bad values,
@@ -235,7 +236,8 @@ counted as new blocks.
 
 Three gates refuse a replay:
 
-1. A lifted block on a case not marked `change: "intended"`.
+1. A lifted block, or an expected fire that does not fire, on a case not
+   marked `change: "intended"`.
 2. A new block on a case whose `expected` value for that rule is `pass`.
 3. A rule with at least one expected `pass` case whose `fpRateUpper95` is
    above the ceiling.

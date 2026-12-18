@@ -116,7 +116,7 @@ cases: ./cases
     expect(again.digest).toBe(first.digest)
   })
 
-  it("handles the load failure: a failed reload leaves the previous valid pack in service", async () => {
+  it("handles the load failure: an invalid pack is refused and a valid one still evaluates", async () => {
     const validDir = await writePack(
       `id: valid-pack
 version: 1.0.0
