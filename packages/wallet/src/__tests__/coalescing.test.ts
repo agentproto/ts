@@ -92,4 +92,14 @@ describe("coalescing — intra-asset spend routing", () => {
     expect(plan.draws).toEqual([])
     expect(plan.shortfall).toBe(10)
   })
+
+  it("a lot whose partition has no spec is never eligible (no fallback to the asset ruleSet)", () => {
+    const lots = [
+      lot({ id: "L-ghost", partitionId: "ACME_CREDITS:retired", remaining: 500 }),
+      lot({ id: "L-gen", partitionId: "ACME_CREDITS:general", remaining: 40 }),
+    ]
+    const plan = selectLotsForSpend(lots, { asset: "ACME_CREDITS", category: "text", amount: 100, now: 2000 }, CREDIT, partitions)
+    expect(plan.draws).toEqual([{ lotId: "L-gen", amount: 40 }])
+    expect(plan.shortfall).toBe(60)
+  })
 })
