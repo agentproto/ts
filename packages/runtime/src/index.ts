@@ -4734,7 +4734,7 @@ export async function createGateway(
   const sessionFollow = wireSessionFollow({
     registry: sessions,
     sessionEvents,
-    store: sessionFollowStore,
+    store: sessionFollowStore, sentinels: sentinelStore,
     restartSession: restartSentinelSession,
     apply: () => deliveryApply.current,
     triage: async () => {
