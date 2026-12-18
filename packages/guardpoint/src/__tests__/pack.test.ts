@@ -55,7 +55,7 @@ describe("loadPack", () => {
       family: "semantic",
       fires: {
         min: 2,
-        signals: ["unrelated-files", "unrequested-behavior"],
+        signals: ["form.scope", "form.evidence"],
       },
     })
 
@@ -159,6 +159,7 @@ rules:
         "rules/one.yaml": `id: one
 version: 1.0.0
 family: structural
+when: { field: "ready", eq: true }
 extra: true
 `,
       },
@@ -191,6 +192,7 @@ rules:
         "rules/a.yaml": `id: same-id
 version: 1.0.0
 family: structural
+when: { field: "ready", eq: true }
 `,
         "rules/b.yaml": `id: same-id
 version: 1.0.0
@@ -236,6 +238,7 @@ extra: true
       "rules/one.yaml": `id: one
 version: 1.0.0
 family: structural
+when: { field: "ready", eq: true }
 `,
       "patterns/sample.txt": "alpha\n",
       "cases/one.yaml": "name: one\n",
@@ -312,6 +315,7 @@ rules:
         "rules/a.yaml": `id: a
 version: 1.0.0
 family: structural
+when: { field: "ready", eq: true }
 `,
       },
     )
@@ -383,6 +387,7 @@ cases: /tmp/cases
       `id: escaped
 version: 1.0.0
 family: structural
+when: { field: "ready", eq: true }
 `,
       "utf8",
     )
@@ -410,6 +415,7 @@ rules:
         "..foo/rule.yaml": `id: dot-prefix-rule
 version: 1.0.0
 family: structural
+when: { field: "ready", eq: true }
 `,
       },
     )

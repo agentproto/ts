@@ -4,8 +4,8 @@ family: semantic
 fires:
   min: 2
   signals:
-    - unrelated-files
-    - unrequested-behavior
+    - form.scope
+    - form.evidence
 dispositions:
   - hold
   - annotate

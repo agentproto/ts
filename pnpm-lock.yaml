@@ -2996,6 +2996,9 @@ importers:
 
   packages/guardpoint:
     dependencies:
+      '@agentproto/decision':
+        specifier: workspace:*
+        version: link:../decision
       yaml:
         specifier: ^2.9.1
         version: 2.9.1

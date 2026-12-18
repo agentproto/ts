@@ -1,6 +1,9 @@
 id: require-evidence
 version: 1.0.0
 family: structural
+when:
+  field: tests-passed
+  eq: false
 dispositions:
   - block
   - rewrite

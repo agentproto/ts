@@ -1,0 +1,296 @@
+import { describe, expect, it } from "vitest"
+import type { DecisionWhen, Judge, JudgeAnswer } from "@agentproto/decision"
+import { evaluate } from "../evaluate.js"
+import type { LoadedRule, RulesPack } from "../pack.js"
+import { createRewriteLedger } from "../rewrite-ledger.js"
+import type { SeamCapabilities } from "../dispositions.js"
+
+const SEAM: SeamCapabilities = {
+  canRewrite: true,
+  canHold: true,
+  canAnnotate: true,
+  budgetMs: 1_000,
+}
+
+function makeRule(
+  rule: Pick<LoadedRule, "id" | "family"> & Partial<LoadedRule>,
+): LoadedRule {
+  return { path: `rules/${rule.id}.yaml`, version: "1.0.0", ...rule }
+}
+
+function makePack(
+  rules: LoadedRule[],
+  opts: {
+    patterns?: RulesPack["patterns"]
+    modes?: RulesPack["manifest"]["modes"]
+  } = {},
+): RulesPack {
+  return {
+    manifest: {
+      id: "test-pack",
+      version: "1.0.0",
+      rules: rules.map(rule => rule.path),
+      ...(opts.modes !== undefined ? { modes: opts.modes } : {}),
+    },
+    rules,
+    patterns: opts.patterns ?? [],
+    cases: [],
+  }
+}
+
+describe("evaluate structural rules", () => {
+  it("decides a structural rule on a fact alone, with no model", async () => {
+    const when: DecisionWhen = { field: "tests-passed", eq: false }
+    const pack = makePack([
+      makeRule({
+        id: "require-tests",
+        family: "structural",
+        when,
+        dispositions: ["rewrite"],
+        correction: "Add the missing tests.",
+      }),
+    ])
+
+    const verdict = await evaluate({
+      seam: SEAM,
+      pack,
+      projection: { text: "Changed code without tests.", facts: { "tests-passed": false } },
+    })
+
+    expect(verdict.disposition).toBe("rewrite")
+    expect(verdict.ruleId).toBe("require-tests")
+    expect(verdict.ruleVersion).toBe("1.0.0")
+    expect(verdict.correction).toBe("Add the missing tests.")
+    expect(verdict.decision.status).toBe("decided")
+    expect(verdict.decision.decidedBy).toBe("structural")
+    expect(verdict.decision.rungs.some(rung => rung.rung === "model")).toBe(false)
+  })
+
+  it("uses outcome ok to answer pass", async () => {
+    const pack = makePack([
+      makeRule({
+        id: "clean",
+        family: "structural",
+        when: { field: "tests-passed", eq: true },
+        outcome: "ok",
+        dispositions: ["block"],
+      }),
+    ])
+
+    const verdict = await evaluate({
+      seam: SEAM,
+      pack,
+      projection: { text: "All good.", facts: { "tests-passed": true } },
+    })
+
+    expect(verdict.disposition).toBe("pass")
+    expect(verdict.ruleId).toBe("clean")
+    expect(verdict.decision.decidedBy).toBe("structural")
+  })
+
+  it("applies the rewrite ceiling: a third rewrite on the same text is not a rewrite", async () => {
+    const pack = makePack([
+      makeRule({
+        id: "rewrite-it",
+        family: "structural",
+        when: { field: "tests-passed", eq: false },
+        dispositions: ["rewrite"],
+      }),
+    ])
+    const projection = { text: "Same text every time.", facts: { "tests-passed": false } }
+    const ledger = createRewriteLedger()
+
+    const first = await evaluate({ seam: SEAM, pack, projection, turnId: "turn-1", ledger })
+    const second = await evaluate({ seam: SEAM, pack, projection, turnId: "turn-1", ledger })
+    const third = await evaluate({ seam: SEAM, pack, projection, turnId: "turn-1", ledger })
+
+    expect(first.disposition).toBe("rewrite")
+    expect(second.disposition).toBe("rewrite")
+    expect(third.disposition).toBe("hold")
+    expect(third.decision.rungs.some(rung => rung.detail?.includes("ceiling"))).toBe(true)
+  })
+})
+
+describe("evaluate semantic rules", () => {
+  const patterns = [
+    { name: "alpha", patterns: ["alpha"] },
+    { name: "beta", patterns: ["beta"] },
+  ]
+  const rule = makeRule({
+    id: "alpha-beta",
+    family: "semantic",
+    fires: { min: 2, signals: ["form.alpha", "form.beta"] },
+    dispositions: ["block"],
+    correction: "Narrow the change.",
+  })
+
+  it("rewrites on two signals even when the rule says block", async () => {
+    const pack = makePack([rule], { patterns })
+    const verdict = await evaluate({
+      seam: SEAM,
+      pack,
+      projection: { text: "We need alpha and beta here." },
+    })
+    expect(verdict.disposition).toBe("rewrite")
+    expect(verdict.ruleId).toBe("alpha-beta")
+    expect(verdict.decision.decidedBy).toBe("semantic")
+    expect(verdict.correction).toBe("Narrow the change.")
+    expect(verdict.excerpt).toBe("We need alpha and beta here.")
+  })
+
+  it("annotates on one signal", async () => {
+    const pack = makePack([rule], { patterns })
+    const verdict = await evaluate({
+      seam: SEAM,
+      pack,
+      projection: { text: "Only alpha appears." },
+    })
+    expect(verdict.disposition).toBe("annotate")
+    expect(verdict.ruleId).toBe("alpha-beta")
+    expect(verdict.correction).toBe("Narrow the change.")
+    expect(verdict.decision.status).toBe("undecided")
+  })
+
+  it("passes with zero signals", async () => {
+    const pack = makePack([rule], { patterns })
+    const verdict = await evaluate({
+      seam: SEAM,
+      pack,
+      projection: { text: "Nothing to see." },
+    })
+    expect(verdict.disposition).toBe("pass")
+    expect(verdict.ruleId).toBeUndefined()
+    expect(verdict.decision.status).toBe("undecided")
+  })
+})
+
+describe("evaluate modes", () => {
+  const when: DecisionWhen = { field: "tests-passed", eq: false }
+  const rule = makeRule({
+    id: "require-tests",
+    family: "structural",
+    when,
+    dispositions: ["rewrite"],
+  })
+  const projection = { text: "Changed code.", facts: { "tests-passed": false } }
+
+  it("shadow changes nothing and records the observation", async () => {
+    const pack = makePack([rule], { modes: { "require-tests": "shadow" } })
+    const verdict = await evaluate({ seam: SEAM, pack, projection })
+    expect(verdict.disposition).toBe("pass")
+    expect(verdict.observed).toEqual({ ruleId: "require-tests", would: "rewrite" })
+    expect(verdict.decision.decidedBy).toBe("structural")
+  })
+
+  it("warn annotates", async () => {
+    const pack = makePack([rule], { modes: { "require-tests": "warn" } })
+    const verdict = await evaluate({ seam: SEAM, pack, projection })
+    expect(verdict.disposition).toBe("annotate")
+    expect(verdict.observed).toBeUndefined()
+  })
+})
+
+describe("evaluate seam capabilities and abstention", () => {
+  it("degrades a hold on a seam that cannot hold and records it in the trace", async () => {
+    const pack = makePack([
+      makeRule({
+        id: "hold-it",
+        family: "structural",
+        when: { field: "tests-passed", eq: false },
+        dispositions: ["hold"],
+      }),
+    ])
+    const verdict = await evaluate({
+      seam: { ...SEAM, canHold: false },
+      pack,
+      projection: { text: "Changed code.", facts: { "tests-passed": false } },
+    })
+
+    expect(verdict.disposition).toBe("annotate")
+    expect(verdict.degraded).toEqual({ from: "hold", to: "annotate" })
+    expect(verdict.decision.rungs.some(rung => rung.detail?.includes("degraded"))).toBe(true)
+  })
+
+  it("applies the rule's on_abstain policy on a configuration-error from the model rung", async () => {
+    const modelJudge: Judge = {
+      id: "model",
+      kind: "llm",
+      forms: ["choice"],
+      exposure: "local",
+      async answer(): Promise<JudgeAnswer> {
+        return { status: "abstained", reason: "configuration-error", latencyMs: 0 }
+      },
+    }
+    const pack = makePack([
+      makeRule({
+        id: "maybe-hold",
+        family: "structural",
+        when: { field: "never", eq: true },
+        dispositions: ["rewrite"],
+        on_abstain: "hold",
+      }),
+    ])
+
+    const verdict = await evaluate({
+      seam: SEAM,
+      pack,
+      projection: { text: "Nothing fires.", facts: { never: false } },
+      deps: { resolveJudge: judge => (judge === "model" ? modelJudge : undefined) },
+    })
+
+    expect(verdict.decision.status).toBe("undecided")
+    expect(verdict.abstained).toEqual({ reason: "configuration-error", policy: "hold" })
+    expect(verdict.disposition).toBe("hold")
+    expect(
+      verdict.decision.rungs.some(
+        rung => rung.rung === "model" && rung.reason === "configuration-error",
+      ),
+    ).toBe(true)
+  })
+})
+
+describe("evaluate signal conditions and excerpts", () => {
+  const patterns = [{ name: "evidence", patterns: ["missing-test"] }]
+
+  it("supports a condition on form.<name> and returns the first matching sentence", async () => {
+    const pack = makePack(
+      [
+        makeRule({
+          id: "evidence-check",
+          family: "structural",
+          when: { field: "form.evidence", eq: true },
+          dispositions: ["annotate"],
+        }),
+      ],
+      { patterns },
+    )
+    const verdict = await evaluate({
+      seam: SEAM,
+      pack,
+      projection: { text: "First sentence. The missing-test is here. Third sentence." },
+    })
+    expect(verdict.disposition).toBe("annotate")
+    expect(verdict.excerpt).toBe("The missing-test is here.")
+  })
+
+  it("supports a condition on form.<name>.count", async () => {
+    const pack = makePack(
+      [
+        makeRule({
+          id: "evidence-count",
+          family: "structural",
+          when: { field: "form.evidence.count", gte: 1 },
+          dispositions: ["annotate"],
+        }),
+      ],
+      { patterns },
+    )
+    const verdict = await evaluate({
+      seam: SEAM,
+      pack,
+      projection: { text: "The missing-test is here." },
+    })
+    expect(verdict.disposition).toBe("annotate")
+    expect(verdict.excerpt).toBe("The missing-test is here.")
+  })
+})
