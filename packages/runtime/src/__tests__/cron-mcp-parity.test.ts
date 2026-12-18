@@ -14,7 +14,13 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerOrchestrationTools } from "../orchestration/orchestration-tools.js"
-import { createCronScheduler, type CronJob, type CronScheduler } from "../automation/cron-scheduler.js"
+import {
+  createCronScheduler,
+  type CronJob,
+  type CronScheduler,
+  type CronTurnObservation,
+  type CronTurnObserver,
+} from "../automation/cron-scheduler.js"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createEventRing } from "../event-ring.js"
@@ -32,7 +38,9 @@ afterEach(() => {
   }
 })
 
-function makeScheduler(opts: { dispatchTool?: DispatchTool; persistPath?: string } = {}) {
+function makeScheduler(
+  opts: { dispatchTool?: DispatchTool; persistPath?: string; observeTurn?: CronTurnObserver } = {},
+) {
   const workspace = mkdtempSync(join(tmpdir(), "cron-parity-"))
   tmpDirs.push(workspace)
   const sessionEvents = createSessionEventBus()
@@ -43,6 +51,7 @@ function makeScheduler(opts: { dispatchTool?: DispatchTool; persistPath?: string
     workspace,
     ...(opts.dispatchTool ? { dispatchTool: opts.dispatchTool } : {}),
     ...(opts.persistPath ? { persistPath: opts.persistPath } : {}),
+    ...(opts.observeTurn ? { observeTurn: opts.observeTurn } : {}),
   })
   schedulers.push(scheduler)
   return { scheduler, sessionEvents, registry }
@@ -719,5 +728,79 @@ describe("cron createdBy: the creating principal, frozen", () => {
     expect(scheduler.get("cron_legacy_created_by")).toEqual(legacy)
     expect(scheduler.get("cron_malformed_created_by")).toEqual({ ...legacy, id: "cron_malformed_created_by" })
     expect(scheduler.get("cron_malformed_created_by")?.createdBy).toBeUndefined()
+  })
+})
+
+describe("cron_get", () => {
+  it("returns one job in full with health and running: false", async () => {
+    const { scheduler } = makeScheduler()
+    const client = await buildClient(scheduler)
+    const created = await call(client, "cron_create", {
+      schedule: "0 9 * * 1-5",
+      label: "weekday-tests",
+      action: { kind: "tool", tool: "worktree_gc", inputs: { dryRun: true } },
+    })
+    const { jobId } = JSON.parse(created.text) as { jobId: string }
+
+    const got = await call(client, "cron_get", { jobId })
+    expect(got.isError).toBe(false)
+
+    // Exactly a cron_list `full: true` row plus the live run state.
+    const listed = await call(client, "cron_list", { full: true })
+    const { jobs } = JSON.parse(listed.text) as { jobs: Array<CronJob & { health: unknown }> }
+    const row = jobs.find(j => j.id === jobId)!
+    const job = JSON.parse(got.text) as CronJob & { health: unknown; running: boolean }
+    expect(job).toEqual({ ...row, running: false })
+    expect(job.health).toMatchObject({ consecutiveFailures: 0, maxConsecutiveFailures: 2 })
+  })
+
+  it("reports running: true and the spawned session id while a run is observed", async () => {
+    let releaseObserve: (obs: CronTurnObservation) => void = () => {}
+    let markStarted: () => void = () => {}
+    const started = new Promise<void>(resolve => {
+      markStarted = resolve
+    })
+    const observeTurn = vi.fn<CronTurnObserver>(() => {
+      markStarted()
+      return new Promise<CronTurnObservation>(resolve => {
+        releaseObserve = resolve
+      })
+    })
+    const dispatchTool = vi.fn<DispatchTool>(async () => okResult({ id: "sess_spawned" }))
+    const { scheduler } = makeScheduler({ dispatchTool, observeTurn })
+    const client = await buildClient(scheduler)
+    const created = await call(client, "cron_create", {
+      schedule: "0 9 * * 1-5",
+      action: { kind: "agent", adapter: "claude-code", prompt: "triage the inbox" },
+    })
+    const { jobId } = JSON.parse(created.text) as { jobId: string }
+
+    const runPromise = scheduler.run(jobId)
+    await started
+
+    const during = JSON.parse((await call(client, "cron_get", { jobId })).text) as {
+      running: boolean
+      runningSessionId?: string
+    }
+    expect(during.running).toBe(true)
+    expect(during.runningSessionId).toBe("sess_spawned")
+
+    releaseObserve({ outcome: "produced" })
+    await runPromise
+
+    const after = JSON.parse((await call(client, "cron_get", { jobId })).text) as {
+      running: boolean
+      runningSessionId?: string
+    }
+    expect(after.running).toBe(false)
+    expect(after.runningSessionId).toBeUndefined()
+  })
+
+  it("errors on an unknown id", async () => {
+    const { scheduler } = makeScheduler()
+    const client = await buildClient(scheduler)
+    const got = await call(client, "cron_get", { jobId: "cron_does_not_exist" })
+    expect(got.isError).toBe(true)
+    expect(got.text).toContain("cron job not found: cron_does_not_exist")
   })
 })

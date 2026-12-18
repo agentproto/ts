@@ -73,6 +73,28 @@ describe("/cron REST route", () => {
     })
   })
 
+  it("GET /cron/:id carries the job's health and live run state", async () => {
+    await withServer(async (base, scheduler) => {
+      const job = await scheduler.create({
+        schedule: "0 9 * * *",
+        action: { kind: "tool", tool: "worktree_gc" },
+        createdBy: { kind: "operator" },
+      })
+      const res = await fetch(`${base}/cron/${job.id}`)
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        id: string
+        health?: unknown
+        running?: boolean
+        runningSessionId?: string
+      }
+      expect(body.id).toBe(job.id)
+      expect(body.health).toMatchObject({ consecutiveFailures: 0, maxConsecutiveFailures: 2 })
+      expect(body.running).toBe(false)
+      expect(body.runningSessionId).toBeUndefined()
+    })
+  })
+
   it("refuses unauthenticated writes (no token) and leaves the scheduler untouched", async () => {
     await withServer(async (base, scheduler) => {
       const seed = await scheduler.create({
