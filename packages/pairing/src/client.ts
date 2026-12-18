@@ -738,9 +738,25 @@ export function connect(credential: PairCredential, opts: ConnectOptions = {}): 
 /** Inflate a body the daemon gzipped for the tunnel (`TUNNEL_ENCODING_HEADER`). */
 function inflateGzip(body: Uint8Array | ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
   const source = body instanceof ReadableStream ? body : new Blob([body as BlobPart]).stream()
-  return (source as ReadableStream<Uint8Array>).pipeThrough(
-    new DecompressionStream("gzip") as unknown as ReadableWritablePair<Uint8Array, Uint8Array>,
-  )
+  const inflate = new DecompressionStream("gzip")
+  const writer = inflate.writable.getWriter()
+  const reader = (source as ReadableStream<Uint8Array>).getReader()
+  // Pumped by hand: `pipeThrough` types a DecompressionStream as a
+  // BufferSource sink, which a Uint8Array stream does not satisfy.
+  void (async () => {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        await writer.write(value as Uint8Array<ArrayBuffer>)
+      }
+      await writer.close()
+    } catch (err) {
+      void reader.cancel(err).catch(() => {})
+      await writer.abort(err).catch(() => {})
+    }
+  })()
+  return inflate.readable
 }
 
 function makeResponse(
