@@ -1,0 +1,4 @@
+# Example patterns only
+
+unrelated-refactor
+drive-by-rename

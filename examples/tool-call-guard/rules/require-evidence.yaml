@@ -1,0 +1,8 @@
+id: require-evidence
+version: 1.0.0
+family: structural
+dispositions:
+  - block
+  - rewrite
+on_abstain: pass-counted
+correction: Include the evidence needed to justify this change.
