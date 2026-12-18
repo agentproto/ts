@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -8,6 +8,7 @@ import { test } from "node:test"
 
 import {
   ALLOWLIST_MODE,
+  ROOT,
   allowlistPath,
   canonicalPath,
   check,
@@ -95,12 +96,25 @@ test("seed does not widen a more restrictive existing allowlist", () => {
   assert.equal(readFileSync(join(dir, ".agentproto", "allowed-commands.json"), "utf8"), CANONICAL_BODY)
 })
 
-test("the CLI --check and --json agree with the canonical in the real repo", () => {
-  // The CLI operates on the real repo root: the canonical and the derived
-  // local file must agree there.
-  const checkResult = spawnSync(process.execPath, [SCRIPT, "--check"], { encoding: "utf8" })
+test("the CLI --check and --json agree with the canonical in a temporary repo root", () => {
+  // The CLI resolves its repo root from its own file location, so copy
+  // the script into a temporary root and set the canonical up there.
+  // The real repo's local allowlist is gitignored and may be absent.
+  const root = mkdtempSync(join(tmpdir(), "allowed-commands-cli-"))
+  const cliDir = join(root, "scripts", "agentproto")
+  mkdirSync(cliDir, { recursive: true })
+  copyFileSync(SCRIPT, join(cliDir, "allowed-commands.mjs"))
+  copyFileSync(canonicalPath(ROOT), join(root, "allowed-commands.repo.json"))
+  const runCli = (args) =>
+    spawnSync(process.execPath, [join(cliDir, "allowed-commands.mjs"), ...args], {
+      encoding: "utf8",
+      cwd: root,
+    })
+  const deriveResult = runCli([])
+  assert.equal(deriveResult.status, 0, deriveResult.stdout + deriveResult.stderr)
+  const checkResult = runCli(["--check"])
   assert.equal(checkResult.status, 0, checkResult.stdout + checkResult.stderr)
-  const jsonResult = spawnSync(process.execPath, [SCRIPT, "--json"], { encoding: "utf8" })
+  const jsonResult = runCli(["--json"])
   assert.equal(jsonResult.status, 0, jsonResult.stdout + jsonResult.stderr)
   assert.equal(JSON.parse(jsonResult.stdout).ok, true)
 })
