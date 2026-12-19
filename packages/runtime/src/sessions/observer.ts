@@ -11,6 +11,7 @@
 
 import type { AgentStreamEvent } from "./types.js"
 import type { SessionUsage } from "../accounts/usage.js"
+import type { SessionDescriptor } from "./descriptor.js"
 import type { MessageKind, MessageUrgency, SessionMessage } from "../messaging/session-message.js"
 
 /** The sender-side trace of a typed message (`session-message-sent`). */
@@ -65,7 +66,7 @@ export interface SessionObserver {
   /** Record one structured stream event (text-delta, tool-call, usage_update, …). */
   recordEvent(sessionId: string, evt: AgentStreamEvent): void
   /** Record the durable turn-boundary / exit usage snapshot. */
-  recordUsageSnapshot(sessionId: string, usage: SessionUsage): void
+  recordUsageSnapshot(sessionId: string, usage: SessionUsage, descriptor?: SessionDescriptor): void
   /** Attach descriptive metadata (origin, harness, model, account, parent
    *  session) to this session's trace. Optional — observers without a trace
    *  skip it. Called before the session's first prompt. */
@@ -130,8 +131,8 @@ export function composeSessionObservers(
     recordSessionMessage(sessionId, message) {
       forEachSafe((o) => o.recordSessionMessage?.(sessionId, message))
     },
-    recordUsageSnapshot(sessionId, usage) {
-      forEachSafe((o) => o.recordUsageSnapshot(sessionId, usage))
+    recordUsageSnapshot(sessionId, usage, descriptor) {
+      forEachSafe((o) => o.recordUsageSnapshot(sessionId, usage, descriptor))
     },
     setSessionMetadata(sessionId, meta) {
       forEachSafe((o) => o.setSessionMetadata?.(sessionId, meta))
@@ -198,10 +199,10 @@ export function filterSessionObserver(
         // isolate: a failing observer must not break the turn loop
       }
     },
-    recordUsageSnapshot(sessionId, usage) {
+    recordUsageSnapshot(sessionId, usage, descriptor) {
       if (!shouldObserve(sessionId)) return
       try {
-        inner.recordUsageSnapshot(sessionId, usage)
+        inner.recordUsageSnapshot(sessionId, usage, descriptor)
       } catch {
         // isolate: a failing observer must not break the turn loop
       }
