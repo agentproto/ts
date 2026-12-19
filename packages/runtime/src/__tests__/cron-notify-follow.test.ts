@@ -127,7 +127,7 @@ describe("cron notify onFailure", () => {
     const enqueueSpy = vi.spyOn(registry, "enqueuePrompt")
     const job = await createJob("onFailure", ["exit 3"])
     expect(job.notify).toBe("onFailure")
-    const result = await scheduler.run(job.id)
+    const { result } = await scheduler.run(job.id)
     expect(result?.ok).toBe(false)
     await handle!.flush()
 

@@ -231,7 +231,7 @@ describe("cron_create schema — kind:\"tool\"", () => {
     )
     const dispatchTool = vi.fn<DispatchTool>(async () => okResult({}))
     const { scheduler } = makeScheduler({ dispatchTool, persistPath })
-    const result = await scheduler.run("cron_evil")
+    const { result } = await scheduler.run("cron_evil")
     expect(result?.ok).toBe(false)
     expect(result?.summary).toMatch(/self-scheduling/)
     expect(dispatchTool).not.toHaveBeenCalled()
@@ -433,7 +433,7 @@ describe("cron_create schema — agent action is agent_start's own shape", () =>
     )
     const dispatchTool = vi.fn<DispatchTool>(async () => okResult({ id: "x" }))
     const { scheduler } = makeScheduler({ dispatchTool, persistPath })
-    const result = await scheduler.run("cron_bad")
+    const { result } = await scheduler.run("cron_bad")
     expect(result?.ok).toBe(false)
     expect(result?.summary).toMatch(/invalid agent_start fields: access.profileRef/)
     expect(dispatchTool).not.toHaveBeenCalled()
@@ -449,7 +449,7 @@ describe("cron_create schema — agent action is agent_start's own shape", () =>
       schedule: "* * * * *",
       action: { kind: "agent", adapter: "claude-code", prompt: "x", access: { profileRef: "gone" } },
     })
-    const result = await scheduler.run(job.id)
+    const { result } = await scheduler.run(job.id)
     expect(result?.ok).toBe(false)
     expect(result?.summary).toMatch(/agent_start failed: auth profile "gone" not found/)
   })
@@ -480,7 +480,7 @@ describe("cron_create schema — agent action is agent_start's own shape", () =>
     const { scheduler } = makeScheduler({ dispatchTool, persistPath })
     expect(scheduler.get("cron_legacy")).toEqual(legacy)
 
-    const result = await scheduler.run("cron_legacy")
+    const { result } = await scheduler.run("cron_legacy")
     expect(result?.ok).toBe(true)
     const { kind: _kind, ...fields } = legacy.action
     expect(dispatchTool).toHaveBeenCalledWith("agent_start", { ...fields, origin: "cron:cron_legacy" })
@@ -802,5 +802,71 @@ describe("cron_get", () => {
     const got = await call(client, "cron_get", { jobId: "cron_does_not_exist" })
     expect(got.isError).toBe(true)
     expect(got.text).toContain("cron job not found: cron_does_not_exist")
+  })
+})
+
+describe("cron_run wait and cron_update action merge", () => {
+  it("cron_run with wait: false returns after dispatch and the run is finalized in the background", async () => {
+    let releaseObserve: (obs: CronTurnObservation) => void = () => {}
+    const observeTurn = vi.fn<CronTurnObserver>(
+      () =>
+        new Promise<CronTurnObservation>(resolve => {
+          releaseObserve = resolve
+        }),
+    )
+    const { scheduler } = makeScheduler({
+      dispatchTool: async () => okResult({ id: "sess_spawned" }),
+      observeTurn,
+    })
+    const client = await buildClient(scheduler)
+    const created = await call(client, "cron_create", {
+      schedule: "0 9 * * 1-5",
+      action: { kind: "agent", adapter: "claude-code", prompt: "triage" },
+    })
+    const { jobId } = JSON.parse(created.text) as { jobId: string }
+
+    const fired = await call(client, "cron_run", { jobId, wait: false })
+    expect(fired.isError).toBe(false)
+    const body = JSON.parse(fired.text) as {
+      jobId: string
+      fired: boolean
+      sessionId?: string
+      result?: unknown
+    }
+    expect(body).toMatchObject({ jobId, fired: true, sessionId: "sess_spawned" })
+    expect(body.result).toBeUndefined()
+    expect(scheduler.runs({ jobId }).runs).toHaveLength(0)
+
+    releaseObserve({ outcome: "produced", tokensOut: 2 })
+    await vi.waitFor(() => expect(scheduler.runs({ jobId }).runs).toHaveLength(1))
+  })
+
+  it("cron_update merges a partial agent action, keeping access and cwd", async () => {
+    const { scheduler } = makeScheduler()
+    const client = await buildClient(scheduler)
+    const created = await call(client, "cron_create", {
+      schedule: "0 9 * * 1-5",
+      action: {
+        kind: "agent",
+        adapter: "claude-code",
+        prompt: "triage",
+        cwd: "/repo",
+        access: { profileRef: "claude-team" },
+      },
+    })
+    const { jobId } = JSON.parse(created.text) as { jobId: string }
+
+    const updated = await call(client, "cron_update", {
+      jobId,
+      action: { kind: "agent", prompt: "next" },
+    })
+    expect(updated.isError).toBe(false)
+    expect((JSON.parse(updated.text) as CronJob).action).toEqual({
+      kind: "agent",
+      adapter: "claude-code",
+      prompt: "next",
+      cwd: "/repo",
+      access: { profileRef: "claude-team" },
+    })
   })
 })

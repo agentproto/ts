@@ -85,7 +85,8 @@ function fakeCron(): CronScheduler {
       jobs.delete(id)
     },
     async run(id) {
-      return jobs.get(id)?.lastResult
+      const result = jobs.get(id)?.lastResult
+      return { fired: true, ...(result ? { result } : {}) }
     },
     shutdown() {},
   }

@@ -95,6 +95,26 @@ describe("/cron REST route", () => {
     })
   })
 
+  it("POST /cron/:id/run returns fired alongside jobId and result", async () => {
+    await withServer(async (base, scheduler) => {
+      const job = await scheduler.create({
+        schedule: "0 9 * * *",
+        action: { kind: "tool", tool: "worktree_gc" },
+        createdBy: { kind: "operator" },
+      })
+      const res = await fetch(`${base}/cron/${job.id}/run`, {
+        method: "POST",
+        headers: authed,
+        body: "{}",
+      })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as { jobId: string; fired?: boolean; result?: unknown }
+      expect(body.jobId).toBe(job.id)
+      expect(body.fired).toBe(true)
+      expect(body).toHaveProperty("result")
+    })
+  })
+
   it("refuses unauthenticated writes (no token) and leaves the scheduler untouched", async () => {
     await withServer(async (base, scheduler) => {
       const seed = await scheduler.create({

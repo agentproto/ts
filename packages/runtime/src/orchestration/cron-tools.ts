@@ -276,7 +276,8 @@ export function registerCronTools(
 
   server.tool(
     "cron_update",
-    "Edit a cron job's schedule, label, timezone, recurrence, action, or active state. Set active false to pause and true to resume.",
+    "Edit a cron job's schedule, label, timezone, recurrence, action, or active state. Set active false to pause and true to resume. " +
+      "A partial `action` patch is merged onto the stored action when its `kind` is unchanged; a different kind replaces the action whole.",
     {
       jobId: z.string().min(1),
       schedule: z.string().min(1).optional(),
@@ -356,14 +357,25 @@ export function registerCronTools(
   server.tool(
     "cron_run",
     "Manually fire a cron job immediately, bypassing its schedule. " +
-      "Useful for testing and debugging. Returns the job's lastResult.",
+      "Useful for testing and debugging. `wait` defaults to true and returns the job's lastResult; " +
+      "`wait: false` returns as soon as the action is dispatched (`fired`, `sessionId`) and lets the " +
+      "observation and the ledger write finish in the background. `fired` is false when a run is " +
+      "already in progress: no second run is started.",
     {
       jobId: z.string().min(1).describe("Job id returned by cron_create or cron_list."),
+      wait: z.boolean().optional().describe(
+        "Wait for the run's outcome. Default true (carries `result`); false returns right after dispatch.",
+      ),
     },
     async input => {
       try {
-        const result = await cronScheduler.run(input.jobId)
-        return { content: [{ type: "text", text: JSON.stringify({ jobId: input.jobId, result }) }] }
+        const outcome = await cronScheduler.run(
+          input.jobId,
+          input.wait === undefined ? undefined : { wait: input.wait },
+        )
+        return {
+          content: [{ type: "text", text: JSON.stringify({ jobId: input.jobId, ...outcome }) }],
+        }
       } catch (err) {
         return {
           content: [

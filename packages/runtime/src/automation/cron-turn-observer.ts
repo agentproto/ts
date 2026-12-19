@@ -9,7 +9,8 @@
  *
  * Classification (matches `cron-scheduler.ts`'s outcome vocabulary):
  *   - timedOut                        → "timeout"
- *   - exited before a completed turn  → "errored"
+ *   - exited before a completed turn  → "errored" (reason "stopped" when the
+ *     operator killed the session: deliberate, not a job failure)
  *   - awaiting-input mid-turn         → "errored" (a job stuck on a
  *     permission prompt / question is NOT productive — nobody will answer it)
  *   - turn-end reason "error"         → "errored"
@@ -56,11 +57,20 @@ export function createSessionTurnObserver(deps: {
       return { outcome: "timeout", durationMs }
     }
     if (result.event === "exited") {
+      // An operator stop is deliberate, not a crash: classify it separately
+      // (reason "stopped") so the scheduler records it without counting it as
+      // a job failure. The kill status and the descriptor's end reason both
+      // say so; see `lifecycle/end-reason.ts`.
+      const stoppedByOperator =
+        result.status === "killed" ||
+        desc?.outcome?.termination?.reason === "operator-stopped"
       return {
         outcome: "errored",
         ...tokenField,
         durationMs,
-        error: `session ${result.status ?? "exited"} before completing a turn`,
+        ...(stoppedByOperator
+          ? { reason: "stopped", error: "stopped by the operator before completing a turn" }
+          : { error: `session ${result.status ?? "exited"} before completing a turn` }),
       }
     }
     // A first turn that parked on a permission prompt / question is not

@@ -78,7 +78,7 @@ describe("revival lineage (continuedFrom)", () => {
         recurring: true,
         action: { kind: "prompt-session", sessionId: prev.id, prompt: "wake up" },
       })
-      const result = await scheduler.run(job.id)
+      const { result } = await scheduler.run(job.id)
       expect(result?.ok).toBe(true)
       const revived = registry.list().find(s => s.id !== prev.id)!
       expect(revived.continuedFrom).toBe(prev.id)
@@ -115,7 +115,7 @@ describe("revival lineage (continuedFrom)", () => {
           recurring: true,
           action: { kind: "prompt-session", sessionId: targetId, prompt: "wake up" },
         })
-        const result = await scheduler.run(job.id)
+        const { result } = await scheduler.run(job.id)
         expect(result?.ok).toBe(true)
         return registry.list().find(s => s.continuedFrom === targetId)!
       } finally {

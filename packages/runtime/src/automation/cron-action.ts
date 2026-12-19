@@ -161,6 +161,20 @@ export function normalizeCronAction(action: CronAction): CronAction {
 }
 
 /**
+ * Merge an action patch onto the stored action.
+ *
+ * Same `kind`: a shallow partial update — the keys present in `patch` replace
+ * theirs, every other key is kept. Nested objects (e.g. `access`, `sandbox`)
+ * are replaced whole, never merged recursively.
+ *
+ * Different `kind`: the whole action is replaced by the patch.
+ */
+export function mergeCronAction(existing: CronAction, patch: CronAction): CronAction {
+  if (existing.kind !== patch.kind) return patch
+  return { ...existing, ...patch } as CronAction
+}
+
+/**
  * The host adapter slug an agent-spawning action will resolve when it fires,
  * or undefined when there's nothing to check up front: no explicit
  * `adapter`/`harness` (a `presetId` supplies it), or a `sandbox` spawn (the
@@ -217,4 +231,126 @@ export async function assertCronAdapterResolvable(
     `cron action harness '${slug}' could not be resolved — refusing to create a job ` +
       `that would fail at fire time. ${hint}`,
   )
+}
+
+// ── Run-outcome vocabulary ────────────────────────────────────────────
+// Shared by the scheduler, the turn observer and the cron tools; kept
+// here so `cron-scheduler.ts` stays under its line limit.
+
+/** Real outcome of a single cron run, as recorded in the ledger. */
+export type CronRunOutcome = "produced" | "empty" | "errored" | "timeout"
+
+export interface CronRun {
+  runId: string
+  jobId: string
+  startedAt: string
+  endedAt: string
+  ok: boolean
+  sessionId?: string
+  result: string
+  error?: string
+  /**
+   * Real outcome, when the run was observed to completion (or classified from
+   * a known action status). Optional so ledger entries written before this
+   * field existed still parse.
+   */
+  outcome?: CronRunOutcome
+  /** Output tokens the spawned session produced, when reported. */
+  tokensOut?: number
+  /** Wall-clock duration of the observed run, when known. */
+  durationMs?: number
+  /**
+   * Why the run ended the way it did, when the observation named it (e.g.
+   * `"stopped"` for an operator stop, `"awaiting-input"`). Optional so ledger
+   * rows written before this field existed still parse.
+   */
+  reason?: string
+}
+
+export interface CronRunsPage {
+  runs: CronRun[]
+  nextCursor?: string
+}
+
+/**
+ * What an observed session's first turn produced. Mirrors the values stored
+ * in `CronRun.outcome` / `CronJob.lastOutcome`.
+ */
+export interface CronTurnObservation {
+  outcome: CronRunOutcome
+  /** Output tokens the session reported for the turn, when known. */
+  tokensOut?: number
+  /** The adapter's turn-end `reason` (e.g. `"error"`), when reported. */
+  reason?: string
+  /** Captured in-band error text, when the turn errored. */
+  error?: string
+  /** Wall-clock duration of the observed turn, when known. */
+  durationMs?: number
+}
+
+/** Health view surfaced by `cron_list`. */
+export interface CronJobHealth {
+  lastOutcome?: CronRunOutcome
+  consecutiveFailures: number
+  pausedReason?: string
+  maxConsecutiveFailures: number
+}
+
+/** Pause after this many consecutive non-productive runs unless a job overrides it. */
+export const DEFAULT_MAX_CONSECUTIVE_FAILURES = 2
+
+/** Default bound on following a spawned session's first turn (30 min). */
+export const DEFAULT_OBSERVE_TIMEOUT_MS = 30 * 60_000
+
+// ── Outcome formatting + health projection ────────────────────────────
+
+/** Metrics suffix for a run summary, e.g. " (120 output tokens, 4210ms)". */
+function metricsSuffix(obs: CronTurnObservation, includeTokens: boolean): string {
+  const parts: string[] = []
+  if (includeTokens && obs.tokensOut !== undefined) parts.push(`${obs.tokensOut} output tokens`)
+  if (obs.durationMs !== undefined) parts.push(`${obs.durationMs}ms`)
+  return parts.length > 0 ? ` (${parts.join(", ")})` : ""
+}
+
+/**
+ * Human-readable summary for a completed run's real outcome.
+ * `defaultTimeoutMs` is the scheduler's observation bound, used when the
+ * observation itself reported no duration.
+ */
+export function summarizeCronOutcome(
+  outcome: CronRunOutcome,
+  obs: CronTurnObservation,
+  sessionId: string | undefined,
+  defaultTimeoutMs: number,
+  fallback?: string,
+): string {
+  const who = sessionId ? `session ${sessionId}` : "run"
+  switch (outcome) {
+    case "produced":
+      return fallback ?? `${who} produced output${metricsSuffix(obs, true)}`
+    case "empty":
+      return `empty: ${who} produced no output${metricsSuffix(obs, true)}`
+    case "timeout":
+      return `timeout: ${who} did not finish its first turn within ${obs.durationMs ?? defaultTimeoutMs}ms`
+    case "errored":
+      return `errored: ${who} ${obs.error ?? obs.reason ?? "turn failed"}`
+  }
+}
+
+/** The fields `cronJobHealth` reads from a job. */
+export interface CronJobHealthInput {
+  lastOutcome?: CronRunOutcome
+  consecutiveFailures?: number
+  pausedReason?: string
+  maxConsecutiveFailures?: number
+}
+
+/** Project a job's health for `cron_list` / `cron_get` / callers that don't read the ledger. */
+export function cronJobHealth(job: CronJobHealthInput): CronJobHealth {
+  return {
+    ...(job.lastOutcome ? { lastOutcome: job.lastOutcome } : {}),
+    consecutiveFailures: job.consecutiveFailures ?? 0,
+    ...(job.pausedReason ? { pausedReason: job.pausedReason } : {}),
+    maxConsecutiveFailures: job.maxConsecutiveFailures ?? DEFAULT_MAX_CONSECUTIVE_FAILURES,
+  }
 }

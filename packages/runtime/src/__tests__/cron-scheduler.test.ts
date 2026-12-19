@@ -260,7 +260,7 @@ describe("CronScheduler", () => {
         recurring: true,
         action: { kind: "command", command: "echo", args: ["hello"] },
       })
-      const result = await scheduler.run(job.id)
+      const { result } = await scheduler.run(job.id)
       expect(result).toBeDefined()
       expect(result!.ok).toBe(true)
       expect(result!.summary).toContain("hello")
@@ -348,7 +348,7 @@ describe("CronScheduler", () => {
         recurring: true,
         action: { kind: "command", command: "uname", args: ["-a"] },
       })
-      const result = await scheduler.run(job.id)
+      const { result } = await scheduler.run(job.id)
       expect(result).toBeDefined()
       expect(result!.ok).toBe(false)
       expect(result!.summary).toMatch(/not in the allowlist/)
@@ -499,7 +499,7 @@ describe("CronScheduler", () => {
         },
       })
 
-      const result = await scheduler.run(job.id)
+      const { result } = await scheduler.run(job.id)
 
       expect(result).toEqual({ ok: true, summary: "spawned session sess_bypass (harness=mock)" })
       expect(dispatchTool).toHaveBeenCalledOnce()
@@ -555,7 +555,7 @@ describe("CronScheduler", () => {
         schedule: "0 0 1 1 *",
         action: { kind: "agent", adapter: "mock", prompt: "x" },
       })
-      const result = await scheduler.run(job.id)
+      const { result } = await scheduler.run(job.id)
       expect(result?.ok).toBe(false)
       expect(result?.summary).toMatch(/agent action requires dispatchTool/)
     } finally {
@@ -636,7 +636,7 @@ describe("CronScheduler", () => {
         recurring: true,
         action: { kind: "prompt-session", sessionId: "sess_abc", prompt: "status?" },
       })
-      const result = await scheduler.run(job.id)
+      const { result } = await scheduler.run(job.id)
       expect(result).toBeDefined()
       expect(result!.ok).toBe(true)
       expect(result!.summary).toContain("sess_abc")
@@ -658,7 +658,7 @@ describe("CronScheduler", () => {
         recurring: true,
         action: { kind: "prompt-session", sessionId: "sess_missing", prompt: "status?" },
       })
-      const result = await scheduler.run(job.id)
+      const { result } = await scheduler.run(job.id)
       expect(result).toBeDefined()
       expect(result!.ok).toBe(false)
       expect(result!.summary).toMatch(/not found/)
@@ -681,7 +681,7 @@ describe("CronScheduler", () => {
         recurring: true,
         action: { kind: "prompt-session", sessionId: "sess_dead", prompt: "status?" },
       })
-      const result = await scheduler.run(job.id)
+      const { result } = await scheduler.run(job.id)
       expect(result).toBeDefined()
       expect(result!.ok).toBe(false)
       // The message is "not alive and agent restart is not enabled (no resolveAgentAdapter)"
@@ -704,7 +704,7 @@ describe("CronScheduler", () => {
         recurring: true,
         action: { kind: "prompt-session", sessionId: "sess_busy", prompt: "status?" },
       })
-      const result = await scheduler.run(job.id)
+      const { result } = await scheduler.run(job.id)
       expect(result).toBeDefined()
       expect(result!.ok).toBe(true)
       expect(result!.summary).toMatch(/busy.*tick queued/)
@@ -737,7 +737,7 @@ describe("CronScheduler", () => {
         recurring: true,
         action: { kind: "prompt-session", sessionId: "sess_race", prompt: "status?" },
       })
-      const result = await scheduler.run(job.id)
+      const { result } = await scheduler.run(job.id)
       expect(result).toBeDefined()
       expect(result!.ok).toBe(true)
       expect(result!.summary).toMatch(/busy.*tick queued/)
@@ -764,7 +764,7 @@ describe("CronScheduler", () => {
         recurring: true,
         action: { kind: "prompt-session", sessionId: "sess_err", prompt: "status?" },
       })
-      const result = await scheduler.run(job.id)
+      const { result } = await scheduler.run(job.id)
       expect(result!.ok).toBe(false)
       expect(enqueuePrompt).not.toHaveBeenCalled()
     } finally {
@@ -833,7 +833,7 @@ describe("CronScheduler", () => {
         action: { kind: "prompt-session", sessionId: "sess_dead", prompt: "wake up!" },
       })
 
-      const result = await scheduler.run(job.id)
+      const { result } = await scheduler.run(job.id)
 
       // Auto-resume succeeded.
       expect(result).toBeDefined()
@@ -908,7 +908,7 @@ describe("CronScheduler", () => {
         recurring: true,
         action: { kind: "prompt-session", sessionId: "sess_dead", prompt: "wake up!" },
       })
-      const result = await scheduler.run(job.id)
+      const { result } = await scheduler.run(job.id)
 
       expect(result).toBeDefined()
       expect(result!.ok).toBe(true)
@@ -1139,7 +1139,7 @@ describe("CronScheduler — run health", () => {
         recurring: true,
         action: { kind: "agent", adapter: "mock", prompt: "work" },
       })
-      const result = await scheduler.run(job.id)
+      const { result } = await scheduler.run(job.id)
       expect(result?.ok).toBe(true)
       expect(dispatchTool).toHaveBeenCalledOnce()
 
@@ -1540,6 +1540,152 @@ describe("CronScheduler — run health", () => {
       expect(stale.pausedReason).toContain("missed one-shot")
     } finally {
       s.shutdown()
+    }
+  })
+
+  it("wait: false returns after dispatch, and the ledger row lands when the observation ends", async () => {
+    let resolveObs: (obs: CronTurnObservation) => void = () => {}
+    let markStarted: () => void = () => {}
+    const started = new Promise<void>(resolve => {
+      markStarted = resolve
+    })
+    const observeTurn = vi.fn<CronTurnObserver>(() => {
+      markStarted()
+      return new Promise<CronTurnObservation>(resolve => {
+        resolveObs = resolve
+      })
+    })
+    const { scheduler, dispatchTool } = makeAgentScheduler(observeTurn)
+    try {
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        recurring: true,
+        action: { kind: "agent", adapter: "mock", prompt: "work" },
+      })
+      const fired = await scheduler.run(job.id, { wait: false })
+      expect(fired).toEqual({ fired: true, sessionId: "sess_obs" })
+      await started
+      // The observation is still in flight: no ledger row yet.
+      expect(scheduler.runs({ jobId: job.id }).runs).toHaveLength(0)
+
+      resolveObs({ outcome: "produced", tokensOut: 3, durationMs: 1 })
+      const run = await pollUntil(async () => scheduler.runs({ jobId: job.id }).runs[0] ?? null)
+      expect(run).toMatchObject({ outcome: "produced", ok: true, tokensOut: 3 })
+      expect(dispatchTool).toHaveBeenCalledOnce()
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
+  it("reports fired: false while an observation is in progress, with no second spawn", async () => {
+    let resolveObs: (obs: CronTurnObservation) => void = () => {}
+    let markStarted: () => void = () => {}
+    const started = new Promise<void>(resolve => {
+      markStarted = resolve
+    })
+    const observeTurn = vi.fn<CronTurnObserver>(() => {
+      markStarted()
+      return new Promise<CronTurnObservation>(resolve => {
+        resolveObs = resolve
+      })
+    })
+    const { scheduler, dispatchTool } = makeAgentScheduler(observeTurn)
+    try {
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        recurring: true,
+        action: { kind: "agent", adapter: "mock", prompt: "work" },
+      })
+      await scheduler.run(job.id, { wait: false })
+      await started
+      expect(await scheduler.run(job.id, { wait: false })).toEqual({ fired: false })
+      expect(await scheduler.run(job.id)).toEqual({ fired: false })
+      expect(dispatchTool).toHaveBeenCalledOnce()
+
+      resolveObs({ outcome: "produced" })
+      await pollUntil(async () => scheduler.runs({ jobId: job.id }).runs[0] ?? null)
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
+  it("merges a partial action patch when the kind is unchanged, and replaces the action on a kind change", async () => {
+    const { scheduler } = makeAgentScheduler(staticObserver({ outcome: "produced" }))
+    try {
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action: {
+          kind: "agent",
+          adapter: "mock",
+          prompt: "work",
+          cwd: "/repo",
+          access: { profileRef: "p1" },
+        },
+      })
+      // Same kind: a key absent from the patch is kept, a present one replaced.
+      const merged = await scheduler.update(job.id, { action: { kind: "agent", prompt: "next" } })
+      expect(merged.action).toEqual({
+        kind: "agent",
+        adapter: "mock",
+        prompt: "next",
+        cwd: "/repo",
+        access: { profileRef: "p1" },
+      })
+      // A nested object present in the patch is replaced whole, not merged.
+      const nested = await scheduler.update(job.id, {
+        action: { kind: "agent", access: { profileRef: "p2" }, effort: "high" },
+      })
+      expect(nested.action).toMatchObject({
+        prompt: "next",
+        cwd: "/repo",
+        access: { profileRef: "p2" },
+        effort: "high",
+      })
+      // A different kind replaces the whole action.
+      const replaced = await scheduler.update(job.id, {
+        action: { kind: "tool", tool: "worktree_gc", inputs: { dryRun: true } },
+      })
+      expect(replaced.action).toEqual({ kind: "tool", tool: "worktree_gc", inputs: { dryRun: true } })
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
+  it("does not count an operator stop as a failure and never auto-pauses on it", async () => {
+    let obs: CronTurnObservation = { outcome: "errored", error: "boom" }
+    const observeTurn = vi.fn<CronTurnObserver>(async () => obs)
+    const { scheduler } = makeAgentScheduler(observeTurn)
+    try {
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        recurring: true,
+        action: { kind: "agent", adapter: "mock", prompt: "work" },
+      })
+      await scheduler.run(job.id)
+      expect(scheduler.get(job.id)?.consecutiveFailures).toBe(1)
+
+      obs = {
+        outcome: "errored",
+        reason: "stopped",
+        error: "stopped by the operator before completing a turn",
+      }
+      await scheduler.run(job.id)
+      await scheduler.run(job.id)
+      const after = scheduler.get(job.id)!
+      // Unchanged by the two stops: one real failure, and the job stays active.
+      expect(after.consecutiveFailures).toBe(1)
+      expect(after.active).toBe(true)
+      expect(after.pausedReason).toBeUndefined()
+      // Each stop is still recorded, with its reason.
+      const runs = scheduler.runs({ jobId: job.id }).runs
+      expect(runs).toHaveLength(3)
+      const stoppedRuns = runs.filter(r => r.reason === "stopped")
+      expect(stoppedRuns).toHaveLength(2)
+      expect(stoppedRuns.every(r => r.outcome === "errored" && r.ok === false)).toBe(true)
+      expect(after.lastOutcome).toBe("errored")
+      expect(after.lastResult?.ok).toBe(false)
+    } finally {
+      scheduler.shutdown()
     }
   })
 })

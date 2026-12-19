@@ -91,7 +91,7 @@ function makeFakeCronScheduler(): CronScheduler {
     async run(id) {
       const job = jobs.get(id)
       if (!job) throw new Error(`cron job not found: ${id}`)
-      return job.lastResult
+      return { fired: true, ...(job.lastResult ? { result: job.lastResult } : {}) }
     },
     shutdown() {},
   }
@@ -642,7 +642,7 @@ describe("AIP-41 routine → real dispatch (all three target kinds fire)", () =>
       // 2. Firing the REAL scheduled job (as the tick loop would) dispatches
       //    to the real stub tool handler for every target kind.
       for (const job of jobs) {
-        const result = await cronScheduler.run(job.id)
+        const { result } = await cronScheduler.run(job.id)
         expect(result?.ok).toBe(true)
       }
       expect(calls.map(c => c.name).sort()).toEqual(["agent_start", "workflow_run_file", "worktree_gc"])
