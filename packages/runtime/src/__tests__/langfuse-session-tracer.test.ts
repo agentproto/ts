@@ -160,6 +160,45 @@ describe("langfuseSessionTracer", () => {
     })
   })
 
+  it("omits costDetails for a zero-cost snapshot so Langfuse prices the model itself", async () => {
+    const { tracer, byType } = makeTracer()
+    tracer.setSessionMetadata("s10", { model: "deepseek-v4-1-flash-1017" })
+    tracer.recordPrompt("s10", "hi")
+    // Real CI reading: opencode-go/deepseek-v4.1-flash reports a cost it cannot
+    // compute (0). Sending that 0 would override Langfuse's own model price.
+    tracer.recordUsageSnapshot("s10", { source: "computed", costUsd: 0, tokensIn: 4703, tokensOut: 1033 })
+    await tracer.flush()
+
+    const usageUpd = byType("generation-update").find((i) => i.id === "s10:turn:1#gen-usage")
+    expect(usageUpd?.body).not.toHaveProperty("costDetails")
+    expect(usageUpd?.body).toMatchObject({ usageDetails: { input: 4703, output: 1033 } })
+  })
+
+  it("still sends a positive snapshot cost as costDetails", async () => {
+    const { tracer, byType } = makeTracer()
+    tracer.recordPrompt("s11", "hi")
+    tracer.recordUsageSnapshot("s11", { source: "computed", costUsd: 0.02, tokensIn: 1000, tokensOut: 500 })
+    await tracer.flush()
+
+    const usageUpd = byType("generation-update").find((i) => i.id === "s11:turn:1#gen-usage")
+    expect(usageUpd?.body).toMatchObject({
+      usageDetails: { input: 1000, output: 500 },
+      costDetails: { total: 0.02 },
+    })
+  })
+
+  it("sends no costDetails when the snapshot carries no cost at all", async () => {
+    const { tracer, byType } = makeTracer()
+    tracer.recordPrompt("s12", "hi")
+    tracer.recordUsageSnapshot("s12", { source: "no-pricing", tokensIn: 10, tokensOut: 20 })
+    await tracer.flush()
+
+    const usageUpd = byType("generation-update").find((i) => i.id === "s12:turn:1#gen-usage")
+    expect(usageUpd).toBeDefined()
+    expect(usageUpd?.body).not.toHaveProperty("costDetails")
+    expect(usageUpd?.body).toMatchObject({ usageDetails: { input: 10, output: 20 } })
+  })
+
   it("seeds the generation's model from the session metadata when the usage snapshot has none", async () => {
     const { tracer, byType } = makeTracer()
     tracer.setSessionMetadata("s7", { model: "deepseek-v4-1-flash-1017" })

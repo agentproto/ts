@@ -355,6 +355,11 @@ export function langfuseSessionTracer(
       const at = clock()
       // Authoritative cost/tokens from the runtime's own pricing (usage.ts) —
       // merged onto the turn's generation so Langfuse cost == the billing ledger.
+      // Only a POSITIVE cost is authoritative: usage.ts reports 0 for routes it
+      // cannot price (opencode-go, opencode zen), and an explicit 0 overrides
+      // Langfuse's own per-model price table, pinning the generation to cost 0
+      // even when the model IS priced there. Omitted, the cost falls back to
+      // Langfuse's model pricing; tokens still travel either way.
       const hasTokens = usage.tokensIn !== undefined || usage.tokensOut !== undefined
       if (usage.costUsd === undefined && !hasTokens && usage.model === undefined) return
       client.enqueue({
@@ -368,7 +373,9 @@ export function langfuseSessionTracer(
           ...(hasTokens
             ? { usageDetails: { input: usage.tokensIn ?? 0, output: usage.tokensOut ?? 0 } }
             : {}),
-          ...(usage.costUsd !== undefined ? { costDetails: { total: usage.costUsd } } : {}),
+          ...(usage.costUsd !== undefined && usage.costUsd > 0
+            ? { costDetails: { total: usage.costUsd } }
+            : {}),
         }),
       })
     },
