@@ -158,24 +158,33 @@ inputs:
     default: ''
   langfuse-public-key:
     description: >
-      Langfuse public key (pk-lf-…, secrets.LANGFUSE_PUBLIC_KEY). All of
-      public-key + secret-key + base-url must be set to enable session
-      tracing on the daemon this action boots; any missing ⇒ tracing is
-      skipped silently (never fails the run).
+      Langfuse public key (pk-lf-…). Preferred name:
+      secrets.LANGFUSE_AGENTPROTO_PUBLIC_KEY; falls back to
+      secrets.LANGFUSE_PUBLIC_KEY. All of public-key + secret-key + base-url
+      must be set to enable session tracing on the daemon this action boots;
+      any missing ⇒ tracing is skipped silently (never fails the run).
     required: false
     default: ''
   langfuse-secret-key:
-    description: Langfuse secret key (sk-lf-…, secrets.LANGFUSE_SECRET_KEY). Masked.
+    description: >
+      Langfuse secret key (sk-lf-…). Preferred name:
+      secrets.LANGFUSE_AGENTPROTO_SECRET_KEY; falls back to
+      secrets.LANGFUSE_SECRET_KEY. Masked.
     required: false
     default: ''
   langfuse-base-url:
-    description: Langfuse base URL (self-hosted host:port or cloud URL).
+    description: >
+      Langfuse base URL (self-hosted host:port or cloud URL). Preferred name:
+      secrets.LANGFUSE_AGENTPROTO_BASE_URL; falls back to
+      secrets.LANGFUSE_BASE_URL.
     required: false
     default: ''
   langfuse-project:
     description: >
       Informational project label — stamped as the Langfuse `environment` tag
       on traces (sanitized). The project itself is selected by the key pair.
+      Preferred name: secrets.LANGFUSE_AGENTPROTO_PROJECT; falls back to
+      secrets.LANGFUSE_PROJECT.
     required: false
     default: ''
   cli-source:
