@@ -504,11 +504,14 @@ import {
   PROMPT_DEDUPE_TTL_MS,
   STEER_MIN_INTERVAL_MS,
   USAGE_REFRESH_INTERVAL_MS,
+  drainPromptText,
   findPromptDedupe,
   isChildPromptSource,
+  isCompactPrompt,
   isRuntimeAutoCompactSource,
   migratePendingChildNotices,
   pendingPromptViews,
+  planDrainBatch,
   previewPrompt,
   promptOriginLabel,
   recordPromptDedupe,
@@ -4154,19 +4157,18 @@ export function createSessionsRegistry(opts?: {
     if (!queue?.length || rt.busy || rt.steerInFlight || holdsPrompts(rt)) return
     const next = onlyId ? queue.find(p => p.id === onlyId) : queue[0]
     if (!next) return
-    // A typed message at the head drains with every envelope item queued right behind it (one turn, N sibling tags); a plain prompt always stops the run, so a message batch and a human prompt are never one turn.
-    const batch: QueuedPrompt[] = [next]
-    if (next.envelope && !onlyId) {
-      for (const item of queue.slice(1)) {
-        if (!item.envelope) break
-        batch.push(item)
-      }
-    }
+    const batch = planDrainBatch(queue, next, onlyId)
     rt.desc.promptQueue = queue.filter(p => !batch.includes(p))
     // The ticket is off the queue but its turn has not started: it is "in flight" from now on, so a
     // cancel that lands in this window finds it (and drops it below) instead of finding nothing.
     rt.dispatching = true
     if (!next.envelope) rt.dispatchingTicket = next.id
+    // Put the fused prompts back, in order, at the front of the queue.
+    const requeueFused = (): void => {
+      if (batch.length === 1) return
+      rt.desc.promptQueue = [...batch.slice(1), ...(rt.desc.promptQueue ?? [])]
+      schedulePersist()
+    }
     void (async () => {
       try {
         // The pop must be on disk before the turn starts: a stale queue on a
@@ -4180,6 +4182,7 @@ export function createSessionsRegistry(opts?: {
         if (!next.envelope && rt.cancelledDispatch === next.id) {
           rt.cancelledDispatch = undefined
           rt.dispatchingTicket = undefined
+          requeueFused()
           emitTicket({ type: "dropped", sessionId: rt.desc.id, promptId: next.id, cause: "cancelled" })
           dispatchQueuedPrompt(rt)
           return
@@ -4199,14 +4202,17 @@ export function createSessionsRegistry(opts?: {
           : matchStructuredQuestionAnswer(liveRt, next.message)
         if (answer) {
           if (rt.dispatchingTicket === next.id) rt.dispatchingTicket = undefined
+          // The head answered a question: the fused prompts behind it never ran.
+          requeueFused()
           emitTicket({ type: "dropped", sessionId: rt.desc.id, promptId: next.id, cause: "answered-question" })
           await answerStructuredQuestion(liveRt, answer)
           dispatchQueuedPrompt(rt)
           return
         }
-        await runAgentTurn(liveRt, next.message, {
+        await runAgentTurn(liveRt, drainPromptText(batch), {
           ...(next.source ? { promptSource: next.source } : {}),
           promptId: next.id,
+          ...(batch.length > 1 ? { mergedPromptIds: batch.slice(1).map(p => p.id) } : {}),
           ...(next.system ? { system: next.system } : {}),
         })
       } catch (err) {
@@ -4220,6 +4226,8 @@ export function createSessionsRegistry(opts?: {
         }
         if (rt.dispatchingTicket === next.id) {
           rt.dispatchingTicket = undefined
+          // The turn never started: retry the fused prompts on their own.
+          requeueFused()
           emitTicket({ type: "dropped", sessionId: rt.desc.id, promptId: next.id, cause: "dispatch-failed" })
           if (isSessionAlive(rt)) dispatchQueuedPrompt(rt)
         }
@@ -5141,18 +5149,6 @@ export function createSessionsRegistry(opts?: {
     appendLine(rt, line, "stdout")
     transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text: line })
     return checkpoint
-  }
-
-  /** Compaction slash commands a harness acts on: `/compact` (claude-code,
-   *  opencode, codex) and `/compress` (hermes). Harness-specific aliases
-   *  beyond these are not recognised. */
-  const COMPACT_PROMPT_RE = /^\s*\/(?:compact|compress)(?=\s|$)/i
-
-  function isCompactPrompt(message: unknown): boolean {
-    let text: unknown = message
-    if (Array.isArray(text)) text = text[0]
-    if (text && typeof text === "object") text = (text as { text?: unknown }).text
-    return typeof text === "string" && COMPACT_PROMPT_RE.test(text)
   }
 
   /** Synchronous admission check for a compaction prompt: a session whose
@@ -6261,6 +6257,8 @@ export function createSessionsRegistry(opts?: {
       reattach?: boolean
       /** Prompt ticket this turn serves (`enqueuePrompt`'s `promptId`). */
       promptId?: string
+      /** Tickets fused into this turn by the queue drain: started with it, ended with it. */
+      mergedPromptIds?: readonly string[]
     }
   ): Promise<void> => {
     if (!rt.agentSession) {
@@ -6407,6 +6405,7 @@ export function createSessionsRegistry(opts?: {
       if (rt.dispatchingTicket === turnTicket) rt.dispatchingTicket = undefined
       emitTicket({ type: "started", sessionId: rt.desc.id, promptId: turnTicket })
     }
+    for (const id of turnOpts?.mergedPromptIds ?? []) emitTicket({ type: "started", sessionId: rt.desc.id, promptId: id })
     rt.desc.awaitingInput = false  // clear stale awaiting-input flag from prior turn
     rt.desc.awaitingQuestion = undefined
     releaseBlockedOn(rt.desc)      // clear stale blocked-on from prior turn
@@ -6695,7 +6694,7 @@ export function createSessionsRegistry(opts?: {
       rt.interruptRequested = undefined
       // Same reason for the prompt tickets of this turn: a prompt admitted while
       // the awaits below run owns the NEXT turn's slot, never this one's.
-      const endedTickets = [...(rt.activePromptId ? [rt.activePromptId] : []), ...(rt.steeredTickets ?? [])]
+      const endedTickets = [...(rt.activePromptId ? [rt.activePromptId] : []), ...(rt.steeredTickets ?? []), ...(turnOpts?.mergedPromptIds ?? [])]
       rt.activePromptId = undefined
       rt.steeredTickets = undefined
       closeTurnStats(rt)
@@ -9510,7 +9509,8 @@ export function createSessionsRegistry(opts?: {
         await interruptInFlightTurn(rt, id, "deliverQueuedPrompt", queueId, promptOriginLabel(item))
         return { delivered: true, interrupted: true }
       }
-      dispatchQueuedPrompt(rt)
+      // "Send now" delivers exactly the item asked for: `onlyId` never fuses.
+      dispatchQueuedPrompt(rt, queueId)
       return { delivered: true, interrupted: false }
     },
     async resumeOnBoot(id) {

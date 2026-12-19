@@ -107,8 +107,8 @@ describe("automatic context rescue at the floor", () => {
 
     h.releaseCompact()
     await direct
-    expect(h.prompts[2]).toBe("are you there?")
-    await vi.waitFor(() => expect(h.prompts.at(-1)).toBe("queued while compacting"), { timeout: 5_000 })
+    // The parked direct prompt is the head; the queued one fuses behind it.
+    expect(h.prompts[2]).toBe("are you there?\n\nqueued while compacting")
     expect(reg.get(id)?.status).toBe("running")
     expect(events.map(e => e.outcome)).toEqual(["compacted"])
   })
