@@ -47,7 +47,7 @@ import {
 
 import type { SessionObserver, SessionTraceMetadata } from "./sessions/observer.js"
 import type { AgentStreamEvent } from "./sessions/types.js"
-import { deriveSessionType, type SessionType, type SessionTypeSignals } from "./sessions/session-type.js"
+import { deriveSessionType, type SessionType } from "./sessions/session-type.js"
 import type { SessionUsage } from "./accounts/usage.js"
 
 /** Configuration for {@link langfuseSessionTracer}. */
@@ -87,9 +87,11 @@ export type SessionOriginType = SessionType
  * trimmed/lowercased `origin` starting `ci:` → `"ci"`, `sandbox:` →
  * `"sandbox"`, any present non-null `sandbox*` field → `"sandbox"`, otherwise
  * `"local"`. The raw lane stays in the trace metadata under `origin` (e.g.
- * `"ci:pr-review"`).
+ * `"ci:pr-review"`). Takes `object` for the same reason the shared classifier
+ * does: descriptors are interfaces, which do not satisfy an index-signature
+ * parameter.
  */
-export function sessionOriginType(desc: SessionTypeSignals): SessionOriginType {
+export function sessionOriginType(desc: object): SessionOriginType {
   return deriveSessionType(desc)
 }
 

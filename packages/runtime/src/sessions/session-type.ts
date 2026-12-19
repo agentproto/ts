@@ -31,12 +31,17 @@
 /** Where a session ran. Derived, never persisted as its own field. */
 export type SessionType = "local" | "sandbox" | "ci"
 
-/** The descriptor signals {@link deriveSessionType} reads. Other `sandbox*`
- *  fields are honoured too (step 3 scans the whole descriptor). */
+/** The descriptor signals {@link deriveSessionType} reads. The `sandbox*` index
+ *  signature declares the rest of the family the classifier accepts — a
+ *  descriptor's `sandboxConfig`, `sandboxRepoRoot`, `sandboxTeardown`,
+ *  `sandboxDelivery`, … — so the type follows the rule instead of listing only
+ *  two of the keys the rule reads. */
 export interface SessionTypeSignals {
   origin?: string
   sandboxId?: string
   sandboxDeliveryTarget?: unknown
+  /** Any other `sandbox*` descriptor field (config, repo root, teardown, delivery…). */
+  [key: `sandbox${string}`]: unknown
 }
 
 /** A `sandbox*` field counts as a coordinate only when it carries a value:
@@ -52,13 +57,25 @@ function isSandboxSignal(key: string, value: unknown): boolean {
  * Derive `local | sandbox | ci` from descriptor fields that already exist — no
  * new persisted `type` field, no migration, and historical descriptors classify
  * the same way as fresh ones. Rules are documented on this module.
+ *
+ * `desc` is `object`, not {@link SessionTypeSignals}, on purpose: the callers
+ * pass a `SessionDescriptor` (an INTERFACE), and an interface does not satisfy
+ * an index-signature parameter — not `SessionTypeSignals`, and not
+ * `Record<string, unknown>` either. Widening here keeps the cast to `object`
+ * once, in {@link asSignals}, instead of at every call site.
  */
-export function deriveSessionType(desc: SessionTypeSignals): SessionType {
-  const origin = typeof desc.origin === "string" ? desc.origin.trim().toLowerCase() : ""
+export function deriveSessionType(desc: object): SessionType {
+  const signals = asSignals(desc)
+  const origin = typeof signals.origin === "string" ? signals.origin.trim().toLowerCase() : ""
   if (origin.startsWith("ci:")) return "ci"
   if (origin.startsWith("sandbox:")) return "sandbox"
   for (const [key, value] of Object.entries(desc)) {
     if (isSandboxSignal(key, value)) return "sandbox"
   }
   return "local"
+}
+
+/** The one place the descriptor is read through {@link SessionTypeSignals}. */
+function asSignals(desc: object): SessionTypeSignals {
+  return desc as SessionTypeSignals
 }
