@@ -51,11 +51,13 @@
  *   logs        tail daemon.log (10 lines by default, --lines <N>)
  */
 
-import { spawn } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import { promises as fs } from "node:fs"
 import { homedir, platform as osPlatform, userInfo } from "node:os"
-import { dirname, join, posix as pathPosix, win32 as pathWin32 } from "node:path"
+import { dirname, join, posix as pathPosix, resolve, win32 as pathWin32 } from "node:path"
 import { parseArgs } from "node:util"
+import { readDaemonRegistry } from "@agentproto/runtime"
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import {
   compareVersions,
   runReleaseCheck,
@@ -68,7 +70,7 @@ import {
   type AgentprotoConfig,
 } from "@agentproto/runtime/config"
 
-import { discoverDaemon, httpGetJson } from "./_daemon-helpers.js"
+import { discoverDaemon, httpGetJson, isPidAlive } from "./_daemon-helpers.js"
 import { renderServiceTarget } from "../registry/install-source.js"
 import {
   extractPlistNodeBinary,
@@ -86,11 +88,12 @@ Usage:
   agentproto daemon uninstall             stop + deregister service
   agentproto daemon start                 start the service (idempotent; never kills a healthy daemon)
   agentproto daemon restart               kill + relaunch (replaces \`pnpm killport 18790\`)
-  agentproto daemon stop                  stop the service
+  agentproto daemon stop                  stop the daemon (the registered service when this
+                                          HOME owns it; otherwise only this HOME's daemon, by pid)
   agentproto daemon status                installed? running? /health reachable?
-                                          stop, restart and uninstall refuse to act when the current HOME or
-                                          port differs from the registered service's; pass --force-service
-                                          to target the service anyway
+                                          stop, restart and uninstall never act on the registered
+                                          service from another HOME; within its HOME, a port
+                                          mismatch still refuses unless --force-service is passed
   agentproto daemon logs [--lines <N>]    tail daemon.log
 
 Configure defaults via \`agentproto config set\` before \`install\`:
@@ -113,13 +116,34 @@ export async function runDaemon(args: readonly string[]): Promise<number> {
   }
   const sub = args[0]
   const guarded = sub === "stop" || sub === "restart" || sub === "uninstall"
+  const forceService = guarded && args.includes("--force-service")
   const rest = guarded ? args.slice(1).filter(a => a !== "--force-service") : args.slice(1)
-  if (guarded && !args.includes("--force-service")) {
-    const refusal = await checkServiceOwnership(sub)
-    if (refusal) {
-      process.stderr.write(refusal)
+  if (guarded) {
+    const service = await inspectService()
+    const currentHome = currentDaemonHome()
+    const decision = evaluateServiceOwnership(sub, {
+      currentHome,
+      serviceHome: service.home,
+      currentPort: explicitDaemonPort(),
+      servicePort: service.port,
+      forceService,
+    })
+    if (decision.kind === "refuse") {
+      process.stderr.write(decision.message)
       return 1
     }
+    if (decision.kind === "local") {
+      process.stdout.write(decision.message)
+      return stopHomeDaemon(sub)
+    }
+    // The service is this HOME's: leave a trace of the request in its log
+    // before the kill (the daemon cannot log its own stop afterwards).
+    await appendStopTrace({
+      verb: sub,
+      stateDir: join(service.home, ".agentproto"),
+      currentHome,
+      target: serviceTargetName(),
+    })
   }
   const win = osPlatform() === "win32"
   const linux = osPlatform() === "linux"
@@ -147,10 +171,12 @@ export async function runDaemon(args: readonly string[]): Promise<number> {
 }
 
 export interface ServiceOwnershipInput {
-  /** HOME this process runs under (`$HOME`, which a test daemon overrides). */
+  /** The home this invocation runs under: `$AGENTPROTO_HOME` when set,
+   *  else `$HOME` (both compared as daemon homes, see {@link isServiceHome}). */
   currentHome: string
-  /** Home directory of the OS user — where the registered service lives. */
-  serviceHome: string
+  /** HOME declared by the installed service (plist/unit
+   *  `EnvironmentVariables`), or null when no definition could be read. */
+  serviceHome: string | null
   /**
    * Port this invocation explicitly targets (`AGENTPROTO_DAEMON_URL` on
    * loopback), or null when none. The `daemon.port` config key is NOT used:
@@ -160,41 +186,64 @@ export interface ServiceOwnershipInput {
   currentPort: number | null
   /** Port the registered service was installed with, or null when unknown. */
   servicePort: number | null
+  /** `--force-service`: overrides a PORT mismatch, never a HOME mismatch. */
+  forceService?: boolean
+}
+
+export type ServiceOwnership =
+  /** The registered service is this HOME's: the launchd/systemd/task verb may run. */
+  | { kind: "service" }
+  /** Another HOME: leave the service alone, stop only this HOME's daemon by pid. */
+  | { kind: "local"; message: string }
+  /** Same HOME, wrong port, and no `--force-service`. */
+  | { kind: "refuse"; message: string }
+
+/** True when `currentHome` denotes the daemon home of `serviceHome`: the
+ *  same directory, or its `~/.agentproto` state dir (the form
+ *  `$AGENTPROTO_HOME` takes). Anything else belongs to another daemon. */
+export function isServiceHome(currentHome: string, serviceHome: string): boolean {
+  const current = resolve(currentHome)
+  const service = resolve(serviceHome)
+  return current === service || current === resolve(join(service, ".agentproto"))
 }
 
 /**
  * `daemon stop|restart|uninstall` act on ONE per-user service, whatever
- * `HOME` or port the calling process uses. From an isolated test daemon
- * (its own HOME / port) that would take down the real service, so refuse
- * unless the caller is the service's own HOME and port. Returns the refusal
- * message, or null when the call may proceed. Pure: no I/O.
+ * HOME the calling process uses. From an isolated test daemon (its own
+ * HOME / port) that would take down the real service, so a different HOME
+ * routes to this HOME's own daemon by pid instead — `--force-service`
+ * cannot cross that line. Within the service's HOME, a different port
+ * still refuses unless `--force-service` is passed. Pure: no I/O.
  */
 export function evaluateServiceOwnership(
   verb: string,
   input: ServiceOwnershipInput,
-): string | null {
-  const homeDiffers = input.currentHome !== input.serviceHome
+): ServiceOwnership {
+  if (input.serviceHome !== null && !isServiceHome(input.currentHome, input.serviceHome)) {
+    return {
+      kind: "local",
+      message:
+        `agentproto daemon ${verb}: ${input.currentHome} is not the HOME of the installed service ` +
+        `(${input.serviceHome})${input.forceService ? " — --force-service cannot cross HOMEs" : ""}.\n` +
+        "Leaving the service alone; stopping only this HOME's daemon by pid.\n",
+    }
+  }
   // An unknown side (no explicit target, or no readable service definition,
   // e.g. the Windows task or the Linux pidfile fallback) is never a mismatch.
   const portDiffers =
     input.currentPort !== null &&
     input.servicePort !== null &&
     input.currentPort !== input.servicePort
-  if (!homeDiffers && !portDiffers) return null
-  const what = [
-    homeDiffers ? `HOME ${input.currentHome} (service: ${input.serviceHome})` : null,
-    portDiffers ? `port ${input.currentPort} (service: ${input.servicePort})` : null,
-  ]
-    .filter(Boolean)
-    .join(" and ")
-  return (
-    `agentproto daemon ${verb}: refusing — this is not the daemon of this ${
-      homeDiffers && portDiffers ? "HOME/port" : homeDiffers ? "HOME" : "port"
-    }: ${what}.\n` +
-    "The service is per-user, so this would stop the registered service, not a daemon you " +
-    "started under a different HOME or port. Stop that one by its pid or with " +
-    `\`pkill -f "serve --port ${portDiffers ? input.currentPort : "<port>"}"\`, or pass --force-service to target the service anyway.\n`
-  )
+  if (!portDiffers || input.forceService) return { kind: "service" }
+  return {
+    kind: "refuse",
+    message:
+      `agentproto daemon ${verb}: refusing — this is not the daemon of this port: ` +
+      `port ${input.currentPort} (service: ${input.servicePort}).\n` +
+      "The service is per-user, so this would stop the registered service, not a daemon you " +
+      "started under a different port. Stop that one by its pid or with " +
+      `\`pkill -f "serve --port ${input.currentPort}"\`, or pass --force-service to target the service anyway.\n`,
+  }
 }
 
 /** Port in a service definition's `serve … --port N` argv (plist, unit, task). */
@@ -203,51 +252,259 @@ export function parseServicePort(definition: string): number | null {
   return m ? Number(m[1]) : null
 }
 
-async function checkServiceOwnership(verb: string): Promise<string | null> {
-  let serviceHome = homedir()
+/** HOME declared by a service definition's environment: the plist's
+ *  `EnvironmentVariables` `<key>HOME</key>`, or the unit's `Environment=HOME=`.
+ *  Null when the definition carries none (e.g. the Windows launcher). */
+export function parseServiceHome(definition: string): string | null {
+  const plist = /<key>HOME<\/key>\s*<string>([^<]*)<\/string>/.exec(definition)
+  if (plist?.[1]) return plist[1]
+  const unit = /^Environment=(?:"?)HOME=([^"\n]*?)(?:"?)\s*$/m.exec(definition)
+  return unit?.[1] || null
+}
+
+/** Where this invocation's daemon home comes from: `$AGENTPROTO_HOME` (the
+ *  state dir itself) when set, else `$HOME`. */
+function currentDaemonHome(): string {
+  const state = process.env.AGENTPROTO_HOME?.trim()
+  return state ? resolve(state) : process.env.HOME ?? homedir()
+}
+
+/** Port this invocation explicitly targets, or null. */
+function explicitDaemonPort(): number | null {
+  const url = process.env.AGENTPROTO_DAEMON_URL
+  if (!url) return null
   try {
-    serviceHome = userInfo().homedir || serviceHome
+    const u = new URL(url)
+    if (["127.0.0.1", "localhost", "[::1]"].includes(u.hostname) && u.port) {
+      return Number(u.port)
+    }
+  } catch {
+    /* ignore a malformed URL; discovery reports it elsewhere */
+  }
+  return null
+}
+
+interface ServiceInspection {
+  /** HOME the service was installed under. */
+  home: string
+  /** Port baked into its definition, when readable. */
+  port: number | null
+}
+
+/** Read the registered service's definition (plist, unit or task script). */
+async function inspectService(): Promise<ServiceInspection> {
+  let fallbackHome = homedir()
+  try {
+    fallbackHome = userInfo().homedir || fallbackHome
   } catch {
     /* no passwd entry (containers): fall back to the current home */
   }
-  // An `AGENTPROTO_HOME` pointing away from the service's state directory is
-  // the documented isolation override, same as a different HOME.
-  const stateDir = process.env.AGENTPROTO_HOME
-  const currentHome =
-    stateDir && stateDir !== join(serviceHome, ".agentproto") ? stateDir : homedir()
   const definition = osPlatform() === "darwin"
-    ? launchdPlistPath(serviceHome)
+    ? launchdPlistPath(fallbackHome)
     : osPlatform() === "linux"
-      ? systemdUnitPath(serviceHome)
+      ? systemdUnitPath(fallbackHome)
       : osPlatform() === "win32"
-        ? schtasksTaskScriptPath(serviceHome)
+        ? schtasksTaskScriptPath(fallbackHome)
         : null
-  let servicePort: number | null = null
+  let text: string | null = null
   if (definition) {
     try {
-      servicePort = parseServicePort(await fs.readFile(definition, "utf8"))
+      text = await fs.readFile(definition, "utf8")
     } catch {
-      /* no readable definition (e.g. Linux pidfile fallback): port unknown */
+      /* not installed */
     }
   }
-  let currentPort: number | null = null
-  const url = process.env.AGENTPROTO_DAEMON_URL
-  if (url) {
-    try {
-      const u = new URL(url)
-      if (["127.0.0.1", "localhost", "[::1]"].includes(u.hostname) && u.port) {
-        currentPort = Number(u.port)
-      }
-    } catch {
-      /* ignore a malformed URL; discovery reports it elsewhere */
-    }
+  return {
+    home: (text ? parseServiceHome(text) : null) ?? fallbackHome,
+    port: text ? parseServicePort(text) : null,
   }
-  return evaluateServiceOwnership(verb, {
-    currentHome,
-    serviceHome,
-    currentPort,
-    servicePort,
+}
+
+/** Human name of the registered service for one trace line. */
+function serviceTargetName(): string {
+  if (osPlatform() === "darwin") return `launchd ${LABEL}`
+  if (osPlatform() === "linux") return `systemd --user ${SYSTEMD_UNIT_NAME}`
+  return `Task Scheduler ${SCHTASKS_TASK_NAME}`
+}
+
+/** One live daemon recorded under this HOME's central registry. */
+export interface HomeDaemon {
+  url: string
+  pid: number
+  port: number
+  /** Registry file that recorded it. */
+  path: string
+  mtimeMs: number
+}
+
+/** Pick the daemon a stop from this HOME should signal: the preferred port
+ *  when one is known and recorded, else the most recently started. Entries
+ *  must arrive newest-first. */
+export function pickHomeDaemon(
+  entries: readonly HomeDaemon[],
+  preferredPort: number | null = null,
+): HomeDaemon | null {
+  if (entries.length === 0) return null
+  if (preferredPort !== null) {
+    const match = entries.find(e => e.port === preferredPort)
+    if (match) return match
+  }
+  return entries[0] ?? null
+}
+
+/** Live daemons from this HOME's central registry
+ *  (`$AGENTPROTO_HOME/daemons/<port>.json`), newest first. */
+async function readHomeDaemons(): Promise<HomeDaemon[]> {
+  const registry = await readDaemonRegistry().catch(() => [])
+  const out: HomeDaemon[] = []
+  for (const entry of registry) {
+    const port = typeof entry.meta.port === "number" ? entry.meta.port : null
+    const pid = typeof entry.meta.pid === "number" ? entry.meta.pid : null
+    if (port === null || pid === null || !isPidAlive(pid)) continue
+    const bind = typeof entry.meta.bind === "string" ? entry.meta.bind : "127.0.0.1"
+    out.push({
+      url: `http://${bind === "0.0.0.0" || bind === "::" ? "127.0.0.1" : bind}:${port}`,
+      pid,
+      port,
+      path: entry.path,
+      mtimeMs: entry.mtime.getTime(),
+    })
+  }
+  return out.sort((a, b) => b.mtimeMs - a.mtimeMs)
+}
+
+/** Port a stop from this HOME prefers: an explicit `AGENTPROTO_DAEMON_URL`
+ *  target, else `daemon.port` from this HOME's config. Null when neither. */
+async function preferredHomePort(): Promise<number | null> {
+  const explicit = explicitDaemonPort()
+  if (explicit !== null) return explicit
+  const cfg = await loadConfig().catch(() => null)
+  return cfg?.daemon?.port ?? null
+}
+
+/** What a stop request logs into daemon.log: who asked, for which HOME. */
+export interface StopTrace {
+  verb: string
+  /** `<stateDir>/daemon.log` receives the line. */
+  stateDir: string
+  /** HOME this invocation runs under. */
+  currentHome: string
+  /** What the request aimed at: `launchd sh.agentproto`, `pid 1234 (port 18799)`. */
+  target: string
+  /** Requester pid (defaults to this process). */
+  requesterPid?: number
+  /** Parent pid (defaults to this process's parent). */
+  parentPid?: number
+  /** Parent command line; `undefined` probes for it, `null` says none. */
+  parentCommand?: string | null
+  now?: () => Date
+}
+
+/** The one log line: timestamp, requester (pid + parent command), HOME, target. */
+export function renderStopTrace(trace: StopTrace): string {
+  const ts = (trace.now?.() ?? new Date()).toISOString()
+  const requester = trace.requesterPid ?? process.pid
+  const parentPid = trace.parentPid ?? process.ppid
+  const parent = trace.parentCommand ? ` (${trace.parentCommand})` : ""
+  return `${ts} [cli] daemon ${trace.verb} requested by pid ${requester}, parent ${parentPid}${parent} · home ${trace.currentHome} · target ${trace.target}\n`
+}
+
+/** Command line of `ppid`, best-effort (`ps`; null on Windows or failure). */
+function parentCommandOf(ppid: number): string | null {
+  if (ppid <= 0 || osPlatform() === "win32") return null
+  try {
+    const out = execFileSync("ps", ["-o", "command=", "-p", String(ppid)], {
+      encoding: "utf8",
+      timeout: 2_000,
+    }).trim()
+    return out || null
+  } catch {
+    return null
+  }
+}
+
+/** Append a stop trace to `stateDir/daemon.log`. Best-effort: a trace must
+ *  never block or fail the stop itself. */
+export async function appendStopTrace(trace: StopTrace): Promise<void> {
+  const line = renderStopTrace({
+    ...trace,
+    parentCommand:
+      trace.parentCommand !== undefined
+        ? trace.parentCommand
+        : parentCommandOf(trace.parentPid ?? process.ppid),
   })
+  try {
+    await fs.mkdir(trace.stateDir, { recursive: true })
+    await fs.appendFile(join(trace.stateDir, "daemon.log"), line, "utf8")
+  } catch {
+    /* best-effort */
+  }
+}
+
+export interface HomeStopDeps {
+  /** Live daemons of this HOME, newest first. Defaults to the registry. */
+  entries?: () => Promise<HomeDaemon[]>
+  /** Port to prefer; `undefined` derives it from the env/config. */
+  preferredPort?: number | null
+  kill?: (pid: number, signal: NodeJS.Signals) => void
+  gather?: (endpointUrl?: string) => Promise<DaemonStopStats | null>
+  appendTrace?: (trace: StopTrace) => Promise<void>
+  /** State dir receiving the trace (defaults to `$AGENTPROTO_HOME|~/.agentproto`). */
+  stateDir?: string
+  /** HOME shown in messages (defaults to `$AGENTPROTO_HOME`/`$HOME`). */
+  currentHome?: string
+}
+
+/**
+ * Another HOME's `stop`: the launchd/systemd service is not ours to touch,
+ * so signal only this HOME's daemon by pid (the registry it wrote at boot).
+ * Idempotent: no daemon recorded is a success with a note.
+ */
+export async function stopHomeDaemon(verb: string, deps: HomeStopDeps = {}): Promise<number> {
+  const currentHome = deps.currentHome ?? currentDaemonHome()
+  const stateDir = deps.stateDir ?? agentprotoHome()
+  const entries = await (deps.entries ?? readHomeDaemons)()
+  const explicitPort = explicitDaemonPort()
+  const preferredPort = deps.preferredPort !== undefined ? deps.preferredPort : await preferredHomePort()
+  const target = pickHomeDaemon(entries, preferredPort)
+  if (target && explicitPort !== null && target.port !== explicitPort) {
+    process.stdout.write(
+      `agentproto daemon ${verb}: no daemon recorded for ${currentHome} on port ${explicitPort}; nothing to stop.\n`,
+    )
+    return 0
+  }
+  if (!target) {
+    process.stdout.write(
+      `agentproto daemon ${verb}: no daemon recorded for ${currentHome}; nothing to stop.\n`,
+    )
+    return 0
+  }
+  await (deps.appendTrace ?? appendStopTrace)({
+    verb,
+    stateDir,
+    currentHome,
+    target: `pid ${target.pid} (port ${target.port})`,
+  })
+  const stats = await (deps.gather ?? gatherStopStats)(target.url).catch(() => null)
+  const kill = deps.kill ?? ((pid, signal) => process.kill(pid, signal))
+  try {
+    kill(target.pid, "SIGTERM")
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === "ESRCH") {
+      process.stdout.write(`agentproto daemon ${verb}: pid ${target.pid} already gone\n`)
+      return 0
+    }
+    process.stderr.write(
+      `agentproto daemon ${verb}: failed to signal pid ${target.pid}: ${err instanceof Error ? err.message : String(err)}\n`,
+    )
+    return 1
+  }
+  process.stdout.write(
+    `agentproto daemon: SIGTERM sent to pid ${target.pid} (port ${target.port})\n` +
+      renderStopStats(stats),
+  )
+  return 0
 }
 
 export interface Paths {
@@ -639,13 +896,13 @@ export interface FetchHealthDeps {
   fetchImpl?: typeof fetch
 }
 
-export async function fetchHealth(deps: FetchHealthDeps = {}): Promise<DaemonHealthInfo | null> {
-  const cfg = deps.config ?? (await loadConfig())
-  const doFetch = deps.fetchImpl ?? fetch
-  const port = cfg.daemon?.port ?? 18790
-  const bind = cfg.daemon?.bind ?? "127.0.0.1"
-  const host = bind === "0.0.0.0" || bind === "::" ? "127.0.0.1" : bind
-  const url = `http://${host}:${port}`
+/** One `/health` attempt against `url` (a `http://host:port` base) — null
+ *  when unreachable. Shared by {@link fetchHealth} and the stop summary of a
+ *  daemon addressed by its registry URL. */
+async function fetchHealthAt(
+  url: string,
+  doFetch: typeof fetch = fetch,
+): Promise<DaemonHealthInfo | null> {
   try {
     const res = await doFetch(`${url}/health`, { signal: AbortSignal.timeout(800) })
     if (!res.ok) return null
@@ -654,6 +911,15 @@ export async function fetchHealth(deps: FetchHealthDeps = {}): Promise<DaemonHea
   } catch {
     return null
   }
+}
+
+export async function fetchHealth(deps: FetchHealthDeps = {}): Promise<DaemonHealthInfo | null> {
+  const cfg = deps.config ?? (await loadConfig())
+  const doFetch = deps.fetchImpl ?? fetch
+  const port = cfg.daemon?.port ?? 18790
+  const bind = cfg.daemon?.bind ?? "127.0.0.1"
+  const host = bind === "0.0.0.0" || bind === "::" ? "127.0.0.1" : bind
+  return fetchHealthAt(`http://${host}:${port}`, doFetch)
 }
 
 export async function waitForHealth(
@@ -1228,9 +1494,11 @@ export type StopStatsFn = () => Promise<DaemonStopStats | null>
 
 /** `/health` for uptime/version, then `/usage/rollup` over exactly the
  *  daemon's own uptime window — sessions with activity + token totals +
- *  the local spend estimate for THIS daemon run, not all history. */
-export async function gatherStopStats(): Promise<DaemonStopStats | null> {
-  const health = await fetchHealth()
+ *  the local spend estimate for THIS daemon run, not all history. When
+ *  `endpointUrl` is given (a daemon addressed by its registry entry), stats
+ *  come from THAT daemon; otherwise from this HOME's configured one. */
+export async function gatherStopStats(endpointUrl?: string): Promise<DaemonStopStats | null> {
+  const health = endpointUrl ? await fetchHealthAt(endpointUrl) : await fetchHealth()
   if (!health) return null
   const stats: DaemonStopStats = {
     ...(health.uptimeMs !== undefined ? { uptimeMs: health.uptimeMs } : {}),
@@ -1238,13 +1506,17 @@ export async function gatherStopStats(): Promise<DaemonStopStats | null> {
     ...(health.sandboxSessions?.attached ? { sandboxDetached: health.sandboxSessions.attached } : {}),
   }
   try {
-    const report = await discoverDaemon()
-    if (report.found) {
+    let baseUrl = endpointUrl ?? null
+    if (!baseUrl) {
+      const report = await discoverDaemon()
+      if (report.found) baseUrl = report.found.url
+    }
+    if (baseUrl) {
       const windowS = Math.max(1, Math.ceil((health.uptimeMs ?? 0) / 1000))
       const rollup = await httpGetJson<{
         total: { spentUsd: number; tokensIn: number; tokensOut: number; unpricedTokens: number }
         sessionsConsidered: number
-      }>(`${report.found.url}/usage/rollup?window=${windowS}s`)
+      }>(`${baseUrl}/usage/rollup?window=${windowS}s`)
       stats.sessions = rollup.sessionsConsidered
       stats.tokensIn = rollup.total.tokensIn
       stats.tokensOut = rollup.total.tokensOut
@@ -1535,6 +1807,7 @@ import {
   runWinStatus,
   runWinStop,
   runWinUninstall,
+  SCHTASKS_TASK_NAME,
   schtasksTaskScriptPath,
 } from "./daemon/windows.js"
 export {
@@ -1585,6 +1858,7 @@ import {
   runLinuxStop,
   runLinuxUninstall,
   spawnDetachedServe,
+  SYSTEMD_UNIT_NAME,
   systemdUnitPath,
   type ServeSpawnFn,
 } from "./daemon/linux.js"

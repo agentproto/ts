@@ -5,7 +5,7 @@ agentproto daemon install [--dry-run]   register service + start it (macOS launc
 agentproto daemon uninstall             stop + deregister service
 agentproto daemon start                 start the service (idempotent; never kills healthy)
 agentproto daemon restart               kill + relaunch
-agentproto daemon stop                  stop the service
+agentproto daemon stop                  stop the daemon (registered service when this HOME owns it, else this HOME's daemon by pid)
 agentproto daemon status                installed? running? /health reachable?
 agentproto daemon logs [--lines <N>]    tail daemon.log
 ```
@@ -160,6 +160,15 @@ daemon (if any) and relaunches it — the clean replacement for manually
 killing the port. Crash-only `KeepAlive` means launchd only respawns the
 daemon when it exits non-zero; `daemon stop` sends a single SIGTERM and
 exits.
+
+`stop`/`restart`/`uninstall` address ONE per-user service. When the current
+HOME (or `AGENTPROTO_HOME`) is not the HOME the service was installed under
+(the plist/unit's `EnvironmentVariables.HOME`), they leave the service alone
+and stop only this HOME's own daemon, by pid (from
+`~/.agentproto/daemons/<port>.json`); `--force-service` cannot cross HOMEs.
+Within the service's HOME, a port mismatch still refuses unless
+`--force-service` is passed. Every stop is traced in `daemon.log` with the
+requesting pid, its parent command and the targeted HOME.
 
 **Sandbox sessions survive a restart.** A session running in a provider box
 (`agent_start.sandbox` / `sessions start --sandbox`, e2b/Box/…) is *detached*,
