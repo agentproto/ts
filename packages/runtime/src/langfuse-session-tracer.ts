@@ -11,7 +11,15 @@
  * the call site (the tracer is only attached when a session opts in), and
  * additionally scrubbable here.
  *
+ * Trace labels (docs/operations/langfuse-session-traces.md): the session's
+ * `setSessionMetadata` payload is written onto the trace when `recordPrompt`
+ * first opens it — `metadata` keeps the raw descriptor values and `tags`
+ * carries `origin:<origin>` and `harness:<harness>`. Absent fields are omitted
+ * (never `"unknown"`); `origin` is a naming convention, not a new persisted
+ * descriptor field.
+ *
  * Mapping:
+ *   setSessionMetadata  → stash origin/harness/model/account/parent for the trace
  *   recordPrompt        → open the trace once (input = prompt) + a generation for the turn
  *   recordEvent text-delta   → accumulate the generation's output
  *   recordEvent tool-call    → span-create (input = tool args), nested under the generation
@@ -36,7 +44,7 @@ import {
   type RedactorSpec,
 } from "@agentproto/processor"
 
-import type { SessionObserver } from "./sessions/observer.js"
+import type { SessionObserver, SessionTraceMetadata } from "./sessions/observer.js"
 import type { AgentStreamEvent } from "./sessions/types.js"
 import type { SessionUsage } from "./accounts/usage.js"
 
@@ -55,9 +63,37 @@ export interface LangfuseSessionTracerConfig {
   readonly now?: () => string
 }
 
+/** Per-session descriptive metadata carried on the trace (alias of the
+ *  observer seam's shape). */
+export type LangfuseSessionMetadata = SessionTraceMetadata
+
 /** A session tracer sink — a {@link SessionObserver} with a manual `flush`. */
 export interface LangfuseSessionTracer extends SessionObserver {
+  /** Stash the session's descriptive metadata; written onto the trace when
+   *  `recordPrompt` opens it. Missing fields stay omitted. */
+  setSessionMetadata(sessionId: string, meta: SessionTraceMetadata): void
   flush(): Promise<FlushResult>
+}
+
+/** Coarse origin type derived for usage rollups (and future tag dimensions). */
+export type SessionOriginType = "ci" | "sandbox" | "local"
+
+/**
+ * Derive the coarse origin type from a descriptor's existing fields:
+ * `origin` starting with `ci:` → `"ci"`, `sandbox:` → `"sandbox"`, any
+ * present `sandbox*` field → `"sandbox"`, otherwise `"local"`. Pure and
+ * exported so a future rollup "type" dimension can reuse it; the raw lane
+ * stays in the trace metadata under `origin` (e.g. `"ci:pr-review"`).
+ */
+export function sessionOriginType(desc: object): SessionOriginType {
+  const rawOrigin = "origin" in desc ? (desc as { origin?: unknown }).origin : undefined
+  const origin = typeof rawOrigin === "string" ? rawOrigin : undefined
+  if (origin?.startsWith("ci:")) return "ci"
+  if (origin?.startsWith("sandbox:")) return "sandbox"
+  for (const [key, value] of Object.entries(desc)) {
+    if (key.startsWith("sandbox") && value !== undefined && value !== null) return "sandbox"
+  }
+  return "local"
 }
 
 /** Per-turn generation state. */
@@ -78,6 +114,8 @@ interface TraceState {
   /** The most recent turn's generation (kept after close so a late usage
    *  snapshot can still attach cost to it). */
   generation: GenerationState | null
+  /** Set by `setSessionMetadata`; applied at trace creation only. */
+  metadata?: SessionTraceMetadata
 }
 
 /**
@@ -137,13 +175,39 @@ export function langfuseSessionTracer(
     })
   }
 
+  /** Non-empty metadata entries only — no invented placeholders. */
+  const metadataEntries = (meta: SessionTraceMetadata | undefined): Record<string, string> | undefined => {
+    if (meta === undefined) return undefined
+    const out: Record<string, string> = {}
+    const keys = ["origin", "harness", "model", "profileRef", "parentSessionId"] as const
+    for (const key of keys) {
+      const value = meta[key]
+      if (typeof value === "string" && value.length > 0) out[key] = value
+    }
+    return Object.keys(out).length > 0 ? out : undefined
+  }
+
+  const metadataTags = (meta: Record<string, string>): string[] => {
+    const tags: string[] = []
+    if (meta.origin !== undefined) tags.push(`origin:${meta.origin}`)
+    if (meta.harness !== undefined) tags.push(`harness:${meta.harness}`)
+    return tags
+  }
+
   return {
+    setSessionMetadata(sessionId: string, meta?: SessionTraceMetadata): void {
+      const state = getState(sessionId)
+      state.metadata = meta !== undefined ? { ...meta } : undefined
+    },
+
     recordPrompt(sessionId: string, message: unknown): void {
       const state = getState(sessionId)
       const at = clock()
       const input = redact(message, "prompt", sessionId)
       if (!state.traceOpened) {
         state.traceOpened = true
+        const metadata = metadataEntries(state.metadata)
+        const tags = metadata !== undefined ? metadataTags(metadata) : []
         client.enqueue({
           id: `${sessionId}#trace-create`,
           type: "trace-create",
@@ -153,6 +217,8 @@ export function langfuseSessionTracer(
             name: "agent-session",
             timestamp: at,
             input,
+            ...(metadata !== undefined ? { metadata } : {}),
+            ...(tags.length > 0 ? { tags } : {}),
           }),
         })
       }

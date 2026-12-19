@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { langfuseSessionTracer } from "../langfuse-session-tracer.js"
+import { langfuseSessionTracer, sessionOriginType } from "../langfuse-session-tracer.js"
 import type { AgentStreamEvent } from "../sessions/sessions.js"
 
 interface PostedItem {
@@ -51,6 +51,8 @@ describe("langfuseSessionTracer", () => {
 
     const trace = byType("trace-create").find((i) => i.id === "s1#trace-create")
     expect(trace?.body).toMatchObject({ id: "s1", name: "agent-session", input: "summarise the doc", environment: "test" })
+    expect(trace?.body).not.toHaveProperty("metadata")
+    expect(trace?.body).not.toHaveProperty("tags")
 
     const gen = byType("generation-create").find((i) => i.id === "s1:turn:1#gen-create")
     expect(gen?.body).toMatchObject({ id: "s1:turn:1", traceId: "s1", name: "turn:1", input: "summarise the doc" })
@@ -69,6 +71,54 @@ describe("langfuseSessionTracer", () => {
       usageDetails: { input: 10, output: 20 },
       costDetails: { total: 0.01 },
     })
+  })
+
+  it("puts session metadata and tags on the trace at creation", async () => {
+    const { tracer, byType } = makeTracer()
+    tracer.setSessionMetadata("s1", {
+      origin: "ci:pr-review",
+      harness: "claude-code",
+      model: "claude-sonnet-4",
+      profileRef: "acct-main",
+      parentSessionId: "sess_parent",
+    })
+    tracer.recordPrompt("s1", "review the PR")
+    await tracer.flush()
+
+    const trace = byType("trace-create").find((i) => i.id === "s1#trace-create")
+    expect(trace?.body).toMatchObject({
+      id: "s1",
+      metadata: {
+        origin: "ci:pr-review",
+        harness: "claude-code",
+        model: "claude-sonnet-4",
+        profileRef: "acct-main",
+        parentSessionId: "sess_parent",
+      },
+      tags: ["origin:ci:pr-review", "harness:claude-code"],
+    })
+  })
+
+  it("omits absent metadata keys and invents no placeholders", async () => {
+    const { tracer, byType } = makeTracer()
+    tracer.setSessionMetadata("s1", { model: "gpt-x" })
+    tracer.recordPrompt("s1", "hi")
+    await tracer.flush()
+
+    const trace = byType("trace-create").find((i) => i.id === "s1#trace-create")
+    expect(trace?.body).toMatchObject({ id: "s1", metadata: { model: "gpt-x" } })
+    expect(trace?.body.metadata).toEqual({ model: "gpt-x" })
+    expect(trace?.body).not.toHaveProperty("tags")
+  })
+
+  it("puts no metadata or tags when setSessionMetadata was never called", async () => {
+    const { tracer, byType } = makeTracer()
+    tracer.recordPrompt("s2", "hi")
+    await tracer.flush()
+
+    const trace = byType("trace-create").find((i) => i.id === "s2#trace-create")
+    expect(trace?.body).not.toHaveProperty("metadata")
+    expect(trace?.body).not.toHaveProperty("tags")
   })
 
   it("redacts secrets in tool args at the egress boundary", async () => {
@@ -146,5 +196,15 @@ describe("langfuseSessionTracer", () => {
     tracer.recordPrompt("s6", "hi")
     expect(() => tracer.recordEvent("s6", ev({ kind: "turn-end", reason: "completed" }))).not.toThrow()
     await expect(tracer.close("s6")).rejects.toThrow() // close awaits, surfaces the error to the caller
+  })
+})
+
+describe("sessionOriginType", () => {
+  it("derives ci, sandbox and local from the descriptor's existing fields", () => {
+    expect(sessionOriginType({ origin: "ci:review" })).toBe("ci")
+    expect(sessionOriginType({ origin: "sandbox:e2b" })).toBe("sandbox")
+    expect(sessionOriginType({ sandboxId: "sbx-1" })).toBe("sandbox")
+    expect(sessionOriginType({ origin: "codex" })).toBe("local")
+    expect(sessionOriginType({})).toBe("local")
   })
 })

@@ -28,6 +28,20 @@ export interface SessionMessageSentRecord {
   text?: string
 }
 
+/** Descriptive metadata attached to a session's observability trace. Every
+ *  field is optional; absent fields are omitted downstream, never synthesized
+ *  as `"unknown"`. */
+export interface SessionTraceMetadata {
+  /** Raw source label as written on the descriptor (`"ci:pr-review"`,
+   *  `"sandbox:..."`, `"review"`, …). Convention, not a persisted new field. */
+  readonly origin?: string
+  readonly harness?: string
+  readonly model?: string
+  /** Billing account (`SessionDescriptor.accessProfile.profileRef`). */
+  readonly profileRef?: string
+  readonly parentSessionId?: string
+}
+
 export interface SessionObserver {
   /** Record the outgoing message that opens a new turn. `opts.source`, when
    *  set, is the prompt's provenance — `agent:<sessionId>` for a prompt
@@ -52,6 +66,10 @@ export interface SessionObserver {
   recordEvent(sessionId: string, evt: AgentStreamEvent): void
   /** Record the durable turn-boundary / exit usage snapshot. */
   recordUsageSnapshot(sessionId: string, usage: SessionUsage): void
+  /** Attach descriptive metadata (origin, harness, model, account, parent
+   *  session) to this session's trace. Optional — observers without a trace
+   *  skip it. Called before the session's first prompt. */
+  setSessionMetadata?(sessionId: string, meta: SessionTraceMetadata): void
   /** Resolve once everything recorded so far for `sessionId` is readable
    *  from the observer's durable store — without closing the stream. Lets a
    *  reader (a checkpoint) see the turn that just ended. Optional: an
@@ -114,6 +132,9 @@ export function composeSessionObservers(
     },
     recordUsageSnapshot(sessionId, usage) {
       forEachSafe((o) => o.recordUsageSnapshot(sessionId, usage))
+    },
+    setSessionMetadata(sessionId, meta) {
+      forEachSafe((o) => o.setSessionMetadata?.(sessionId, meta))
     },
     async drain(sessionId) {
       await closeSafe(async (o) => {
@@ -181,6 +202,14 @@ export function filterSessionObserver(
       if (!shouldObserve(sessionId)) return
       try {
         inner.recordUsageSnapshot(sessionId, usage)
+      } catch {
+        // isolate: a failing observer must not break the turn loop
+      }
+    },
+    setSessionMetadata(sessionId, meta) {
+      if (!shouldObserve(sessionId)) return
+      try {
+        inner.setSessionMetadata?.(sessionId, meta)
       } catch {
         // isolate: a failing observer must not break the turn loop
       }
