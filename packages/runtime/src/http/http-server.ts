@@ -5407,10 +5407,10 @@ export async function startHttpServer(
           // route never redirects, so nothing can drop it.
           const servedAppId = (appId: string): string =>
             resolveInstalledAppId(opts.appRegistry!, appId) ?? appId
-          const appUiShellBlocked = (appId: string): boolean =>
-            !appUiOriginTrusted(req, opts.appRegistry!.getApp(appId) ?? {}) &&
-            !isValidAppEmbedToken(requestEmbedToken(req)) &&
-            guardBrowserOrigin(req, res)
+          const appUiShellBlocked = (appId: string): boolean => { // `link-auth`'s same-origin exemption; Fetch Metadata keeps spoofed forwarded hosts out
+            if (appUiOriginTrusted(req, opts.appRegistry!.getApp(appId) ?? {}) || isValidAppEmbedToken(requestEmbedToken(req)) || (isSameOriginRequest(req) && (req.headers["sec-fetch-site"] === "same-origin" || !req.headers["sec-fetch-mode"]))) return false
+            return guardBrowserOrigin(req, res) ? (console.warn(`[app-ui] shell refused ${JSON.stringify({ appId, route: req.url?.split("?")[0] ?? "/", origin: req.headers.origin ?? null, secFetchDest: req.headers["sec-fetch-dest"] ?? null })}`), true) : false
+          }
           // Checked before the page route: its greedy appId group would
           // otherwise swallow `…/ui/assets` as part of an appId.
           const assetMatch = path.match(APP_UI_ASSET_RE)
