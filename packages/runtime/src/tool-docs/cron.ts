@@ -70,7 +70,7 @@ export const cronToolDoc = defineToolFamilyDoc({
       ],
       returns: "`jobId` and `nextRunAt`.",
       pitfalls: [
-        "The job is persistent: it survives daemon restarts. A recurring `command` / `tool` job whose slot passed while the daemon was down fires once after restart (within 14 days); other jobs are not backfilled.",
+        "The job is persistent: it survives daemon restarts. A recurring `command` / `tool` job whose slot passed while the daemon was down fires once after restart (within 14 days); other jobs are not backfilled unless created with `catchUp: true` (`catchUp: false` opts any job out).",
         "`schedule` is in local time unless `timezone` is set. A session-created job is owned by that session and expires after 7 days unless `expiresAt` is set; an operator job never expires.",
         "A `command` action must be allowlisted (`.agentproto/allowed-commands.json`). A `tool` action may not be a `cron_*` or `create_*` / `delete_*` tool.",
         "A job is paused after `maxConsecutiveFailures` non-productive runs (default 2); resume it with `cron_update { active: true }`.",
@@ -89,6 +89,11 @@ export const cronToolDoc = defineToolFamilyDoc({
           label: "Change the schedule and clear the expiry",
           args: { jobId: "cron_0196a1b2", schedule: "0 8 * * 1-5", expiresAt: null },
           outcome: "`null` clears the expiry: the job never expires.",
+        },
+        {
+          label: "Catch up a missed slot after a restart",
+          args: { jobId: "cron_0196a1b2", catchUp: true },
+          outcome: "A recurring job that missed its slot while the daemon was down fires once on the next tick.",
         },
       ],
       returns: "The updated job record.",

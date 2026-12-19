@@ -117,7 +117,6 @@ export type { CronCreator }
 
 // ── Public types ─────────────────────────────────────────────────────
 
-
 export interface CronJob {
   id: string
   label?: string
@@ -202,7 +201,6 @@ export interface CronJob {
   createdBy?: CronCreator
 }
 
-
 export interface CronUpdate {
   label?: string | null
   schedule?: string
@@ -214,10 +212,11 @@ export interface CronUpdate {
   notify?: CronNotify | null
   maxConsecutiveFailures?: number
   runTimeoutMs?: number
+  /** Force missed-fire catch-up on (`true`) or off (`false`) — see {@link CronJob.catchUp}. */
+  catchUp?: boolean
   /** Set/replace the expiry; `null` clears it (the job never expires). */
   expiresAt?: string | null
 }
-
 
 /**
  * Follows a cron-spawned session until its FIRST turn ends (or a bound
@@ -232,7 +231,6 @@ export type CronTurnObserver = (input: {
   /** Hard bound on the wait — the run records `timeout` past it. */
   timeoutMs: number
 }) => Promise<CronTurnObservation>
-
 
 /**
  * Default `expiresAt` window for an `ownedBy` job created without one. A
@@ -262,6 +260,7 @@ export interface CronScheduler {
     notify?: CronNotify
     maxConsecutiveFailures?: number
     runTimeoutMs?: number
+    catchUp?: boolean
     /** Creating session id — see {@link CronJob.ownedBy}. Defaults the job's
      *  `expiresAt` to `now + DEFAULT_OWNED_JOB_TTL_MS` unless one is given. */
     ownedBy?: string
@@ -1092,7 +1091,6 @@ export function createCronScheduler(opts: {
     }
   }
 
-
   /**
    * Record a finished run in the ledger, emit its outcome event, and apply the
    * health check (consecutive-failure counter → auto-pause + `cron:unhealthy`).
@@ -1300,7 +1298,7 @@ export function createCronScheduler(opts: {
   // ── Public interface ──────────────────────────────────────────────
 
   return {
-    async create({ label, schedule, timezone, recurring = true, action: rawAction, notify: rawNotify, maxConsecutiveFailures, runTimeoutMs, ownedBy, expiresAt, createdBy }) {
+    async create({ label, schedule, timezone, recurring = true, action: rawAction, notify: rawNotify, maxConsecutiveFailures, runTimeoutMs, catchUp, ownedBy, expiresAt, createdBy }) {
       assertCronActionAllowed(rawAction)
       const notify = normalizeCronNotify(rawNotify)
       // Normalizes the `agent:<label>` spelling into the action's `agent`
@@ -1339,6 +1337,7 @@ export function createCronScheduler(opts: {
         nextRunAt: next?.toISOString(),
         ...(maxConsecutiveFailures !== undefined ? { maxConsecutiveFailures } : {}),
         ...(runTimeoutMs !== undefined ? { runTimeoutMs } : {}),
+        ...(catchUp !== undefined ? { catchUp } : {}),
         ...(ownedBy ? { ownedBy } : {}),
         ...(effectiveExpiresAt ? { expiresAt: effectiveExpiresAt } : {}),
         ...(createdBy !== undefined ? { createdBy } : {}),
@@ -1419,6 +1418,7 @@ export function createCronScheduler(opts: {
       if (patch.label !== undefined) job.label = patch.label === null ? undefined : patch.label
       if (patch.maxConsecutiveFailures !== undefined) job.maxConsecutiveFailures = patch.maxConsecutiveFailures
       if (patch.runTimeoutMs !== undefined) job.runTimeoutMs = patch.runTimeoutMs
+      if (patch.catchUp !== undefined) job.catchUp = patch.catchUp
       if (patch.expiresAt !== undefined)
         job.expiresAt = patch.expiresAt === null ? undefined : patch.expiresAt
       job.active = active
