@@ -26,6 +26,7 @@ import {
   type CreditReadableProfile,
   type CreditReadCtx,
 } from "./credits.js"
+import { usageJournalHealth } from "./usage-journal.js"
 
 /**
  * Read every `agent-cli` session's durable usage snapshots and join them with
@@ -345,6 +346,12 @@ export async function enrichWithAccountCredits(
  * api-key profile with a resolvable `credentialRef`. With none present, nothing
  * is fetched and the rollup is byte-identical. `deps` is injectable purely for
  * tests; production passes nothing.
+ *
+ * This is also where the usage JOURNAL's health rides: both surfaces call this
+ * last, so attaching `journalHealth` here means a failing journal is visible
+ * from the same output as spend without a second hook in each surface (the
+ * REST route lives in a file at its line cap). It is a copy of process counters,
+ * free to read — the rollup is otherwise unchanged.
  */
 export async function enrichRollupWithAccountCredits(
   rollup: UsageRollup,
@@ -367,7 +374,7 @@ export async function enrichRollupWithAccountCredits(
       }
     const profiles = await (deps?.loadProfiles ?? (() => listAuthProfiles()))()
     const byId = new Map(profiles.map(p => [p.id, p]))
-    return await enrichWithAccountCredits(rollup, {
+    const enriched = await enrichWithAccountCredits(rollup, {
       reader,
       resolveProfile: ref => {
         const profile = byId.get(ref)
@@ -376,7 +383,9 @@ export async function enrichRollupWithAccountCredits(
       ctx,
       ...(deps?.timeoutMs !== undefined ? { timeoutMs: deps.timeoutMs } : {}),
     })
+    return { ...enriched, journalHealth: usageJournalHealth() }
   } catch {
-    return rollup
+    // A failed balance read must not take the journal's health down with it.
+    return { ...rollup, journalHealth: usageJournalHealth() }
   }
 }

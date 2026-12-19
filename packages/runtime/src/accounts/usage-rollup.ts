@@ -36,6 +36,7 @@
 // the impure enrichment surface layer, never by `rollupUsage` here.
 import type { RemainingQuota } from "./remaining-quota.js"
 import type { AccountCredits } from "./credits.js"
+import type { UsageJournalHealth } from "./usage-journal.js"
 
 /** A single durable `usage_snapshot` record, projected to the fields the
  *  rollup needs. `source` decides priced vs unpriced (see pin 2). Cost/token
@@ -122,6 +123,10 @@ export interface UsageRollup {
   byHarness: Array<{ harness: string } & UsageBucket>
   byType: Array<{ type: SessionType } & UsageBucket>
   sessionsConsidered: number
+  /** How the usage JOURNAL is doing, attached by the impure surface layer —
+   *  the pure `rollupUsage` never sets it. A failing journal has to be visible
+   *  from the surface that reports spend, not just in a log line. */
+  journalHealth?: UsageJournalHealth
 }
 
 const MS_S = 1_000

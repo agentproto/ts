@@ -36,6 +36,8 @@ import type { AgentStreamEvent } from "../sessions/types.js"
 import { extractCommandArgs } from "../tools/tool-call-record.js"
 import { detectShellPrCreate, detectShellWorkflowDispatch } from "../git/provenance.js"
 import { pickUsageDetail, type SessionUsage } from "../accounts/usage.js"
+import { appendUsageJournal } from "../accounts/usage-journal.js"
+import type { SessionDescriptor } from "../sessions/descriptor.js"
 import type { McpAppToolCallRecord } from "../mcp/apps-host.js"
 
 /** Debounce window for flushing a buffered text-delta/thought fragment
@@ -326,7 +328,11 @@ export interface TranscriptWriter extends SessionObserver {
    *  `deriveSessionUsage`. Distinct from the high-frequency `usage_update`
    *  stream: this is the aggregable turn-boundary durable record, so a
    *  daemon restart doesn't lose the session's accumulated usage. */
-  recordUsageSnapshot(sessionId: string, usage: SessionUsage): void
+  /** The optional descriptor supplies the attribution the usage JOURNAL copies
+   *  (parent, depth, account, harness, workspace) — the transcript line itself
+   *  does not carry it. Omit it and the journal record simply has fewer fields;
+   *  nothing is guessed. */
+  recordUsageSnapshot(sessionId: string, usage: SessionUsage, descriptor?: SessionDescriptor): void
   /** Record a `tools/call` an MCP App iframe made through the daemon
    *  (`mcp_app_tool_call`, mcp/apps-host.ts) — a side-channel call the
    *  model didn't make, so it gets its own `kind: "mcp_app_tool_call"`
@@ -438,7 +444,7 @@ export function createTranscriptWriter(opts?: {
     sessionId: string,
     state: WriterState,
     record: Record<string, unknown>
-  ): void => {
+  ): { seq: number; ts: string } => {
     state.seq += 1
     const full = { seq: state.seq, ts: new Date().toISOString(), ...record }
     state.stream.write(JSON.stringify(full) + "\n")
@@ -446,6 +452,7 @@ export function createTranscriptWriter(opts?: {
     if (subs) {
       for (const onRecord of subs) onRecord(full)
     }
+    return { seq: full.seq, ts: full.ts }
   }
 
   const flushTextBuf = (sessionId: string, state: WriterState): void => {
@@ -881,13 +888,13 @@ export function createTranscriptWriter(opts?: {
           break
       }
     },
-    recordUsageSnapshot(sessionId, usage) {
+    recordUsageSnapshot(sessionId, usage, desc) {
       if (sealed) return
       const state = getState(sessionId)
       // Order after any buffered text/thought so on-disk order matches
       // wall-clock order.
       flushBuffers(sessionId, state)
-      writeRecord(sessionId, state, {
+      const written = writeRecord(sessionId, state, {
         kind: "usage_snapshot",
         sessionId,
         // Omit absent fields so a missing value never reads as a measured 0.
@@ -902,6 +909,10 @@ export function createTranscriptWriter(opts?: {
         ...(usage.paidCostUsd !== undefined ? { paidCostUsd: usage.paidCostUsd } : {}),
         source: usage.source,
       })
+      // The journal mirrors this exact line: same `ts`, same transcript `seq`.
+      // Synchronous append — a caller that returns has handed the kernel its
+      // bytes. Failures are counted inside, never thrown at the turn.
+      appendUsageJournal({ sessionId, transcriptSeq: written.seq, ts: written.ts, usage, ...(desc ? { descriptor: desc } : {}) })
     },
     recordMcpAppToolCall(sessionId, record) {
       if (sealed) return

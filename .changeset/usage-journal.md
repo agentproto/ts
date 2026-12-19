@@ -1,0 +1,5 @@
+---
+"@agentproto/runtime": minor
+---
+
+Durable **usage journal**. Every write of a `usage_snapshot` now also appends one record to `<agentproto home>/usage/records-<YYYY-MM-DD>.jsonl`: one file per day of writing, append-only, one JSON object per line, synchronously appended so the bytes are handed to the kernel before the call returns. The record carries `schema: "agentproto/usage/v1"`, an installation-scoped `eventId` (`journalId:sessionId:transcriptSeq`), a dense `seq`, the `ts` and transcript `seq` of the mirrored line, the descriptor's attribution (`sessionId`, `parentSessionId`, `depth`, `account`, `harness`, `workspace`) and the cumulative counters with money as decimal strings. It is built by whitelist, so no prompt text, output text, tool arguments or credentials can reach it. A failed append is counted instead of thrown and surfaces as `journalHealth` on the usage rollup, so a failing journal is visible from the same output as spend. `writeRecord` now returns the line it wrote, and `recordUsageSnapshot` takes an optional descriptor for the journal's attribution.

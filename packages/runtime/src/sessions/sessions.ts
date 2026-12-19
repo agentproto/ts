@@ -4865,7 +4865,7 @@ export function createSessionsRegistry(opts?: {
     rt.desc.usageSource = usage.source
     stampUsage(rt.desc, usage, { cost: true })
     if (usage.source === "none") return
-    transcriptWriter.recordUsageSnapshot(rt.desc.id, usage)
+    transcriptWriter.recordUsageSnapshot(rt.desc.id, usage, rt.desc)
   }
 
   /** Adapter-reader usage: the shape `readUsage` hooks return, modulo the doc
@@ -4989,7 +4989,7 @@ export function createSessionsRegistry(opts?: {
       const snapshot = buildUsageSnapshot(rt)
       if (snapshot.source !== "none") {
         rt.desc.usageSource = snapshot.source
-        transcriptWriter.recordUsageSnapshot(rt.desc.id, snapshot)
+        transcriptWriter.recordUsageSnapshot(rt.desc.id, snapshot, rt.desc)
       }
       schedulePersist()
     }
@@ -6869,7 +6869,7 @@ export function createSessionsRegistry(opts?: {
         rt.desc.costUsd = usage.costUsd
         if (usage.billing !== undefined) rt.desc.billing = usage.billing
         if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
-        transcriptWriter.recordUsageSnapshot(rt.desc.id, usage)
+        transcriptWriter.recordUsageSnapshot(rt.desc.id, usage, rt.desc)
 
         // ── Context-continuity policy evaluation ─────────────────────
         await evaluateContextContinuity(rt, { generation })
@@ -7355,7 +7355,7 @@ export function createSessionsRegistry(opts?: {
     rt.desc.costUsd = usage.costUsd
     if (usage.billing !== undefined) rt.desc.billing = usage.billing
     if (usage.paidCostUsd !== undefined) rt.desc.paidCostUsd = usage.paidCostUsd
-    transcriptWriter.recordUsageSnapshot(rt.desc.id, usage)
+    transcriptWriter.recordUsageSnapshot(rt.desc.id, usage, rt.desc)
     schedulePersist()
     sessionEvents?.emit({
       type: "session:turn-end",
