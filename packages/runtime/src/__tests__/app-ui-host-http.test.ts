@@ -1263,6 +1263,24 @@ describe("standalone app UI host — shell delivery", () => {
     })
   })
 
+  it("assets: a module script from the pair page's own origin passes, a forged or foreign one does not", async () => {
+    await withServer(async port => {
+      const pair = "https://fp.agentproto.cloud"
+      const signed = signPublicBase(`${pair}/d/fp`)
+      for (const path of [page, asset("index-abc123.js")]) {
+        // The daemon signs its public base on the pairing path: that origin is the pair page's.
+        expect((await rawGet(port, path, { origin: pair, [PUBLIC_BASE_HEADER]: signed })).status, path).toBe(200)
+        // Same header, but the browser's Origin is some other page.
+        expect((await rawGet(port, path, { origin: "http://evil.example", [PUBLIC_BASE_HEADER]: signed })).status, path).toBe(403)
+        // The origin alone, or an unsigned header, proves nothing.
+        expect((await rawGet(port, path, { origin: pair })).status, path).toBe(403)
+        expect((await rawGet(port, path, { origin: pair, [PUBLIC_BASE_HEADER]: "e30.AAAA" })).status, path).toBe(403)
+      }
+      // Only the app UI shell: the drive-by guard stays on the session-state routes.
+      expect((await rawGet(port, "/conversations", { origin: pair, [PUBLIC_BASE_HEADER]: signed })).status).toBe(403)
+    })
+  })
+
   it("assets: share the page's tunnel static-shell exemption, and only for a valid file name", async () => {
     await withServer(
       async port => {

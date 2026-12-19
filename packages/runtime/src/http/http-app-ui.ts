@@ -37,6 +37,7 @@ import {
   readInstallIcon,
   servedInstallIcons,
 } from "../apps/ui-install.js"
+import { originIsSignedPublicBase } from "../public-origins.js"
 import { appUiBridgeTarget, parseAppUiPagePath } from "../apps/ui-page-path.js"
 import { renderAppUiBuildingHtml, renderAppUiErrorHtml } from "../apps/ui-placeholder.js"
 import { INSTALLED_STORE_APP_ID, STORE_PANEL_APP_ID, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
@@ -518,6 +519,20 @@ export function requestEmbedToken(req: IncomingMessage): string | null {
   } catch {
     return null
   }
+}
+
+/** The scoped guardBrowserOrigin pass-through for the app UI page and its
+ *  `/ui/assets/*` files: a trusted embedder (`iframeEmbedOriginAllowed`), or the
+ *  pair page's own origin as the daemon signed it onto the request on the
+ *  pairing path. A browser sends `Origin` on a module script, so without the
+ *  second case every JS chunk of a split UI was a 403 over a pairing. The signed
+ *  header is set by the daemon over what the caller sent and carries an HMAC a
+ *  web page cannot produce. */
+export function appUiOriginTrusted(
+  req: IncomingMessage,
+  app: { ui?: { csp?: { frameDomains?: readonly string[] } } },
+): boolean {
+  return originIsSignedPublicBase(req.headers, req.headers.origin) || iframeEmbedOriginAllowed(req, app)
 }
 
 /** The origin half of `iframeEmbedAllowed`, WITHOUT the `sec-fetch-dest`
