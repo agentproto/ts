@@ -449,7 +449,11 @@ describe("agent_start placement ladder", () => {
     expect(res.message).toContain("beta")
     expect(res.message).toContain("sandbox_capacity")
     expect(res.message).toContain("sandbox_overflow_refused")
-    expect(registry.list()).toHaveLength(0)
+    // Only the LAST rung's settled error row survives: an intermediate rung's
+    // reason is recorded on `details.attempts`, not as a phantom error session.
+    const rows = registry.list()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.status).toBe("error")
     expect(receivedStarts).toHaveLength(0)
   })
 

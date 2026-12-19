@@ -154,8 +154,10 @@ describe("spawnAgentSession — device spawn transport retry", () => {
     expect(result.message).toContain("agentproto devices status win-host")
     expect(result.message).toContain("device_unreachable")
     expect(startMock).toHaveBeenCalledTimes(2)
-    // No orphaned local session row.
-    expect(registry.list()).toHaveLength(0)
+    // No orphaned live session: the failed transport retries settle one error row.
+    const rows = registry.list()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.status).toBe("error")
   })
 
   it("does NOT retry a non-transport failure (the host's own agent_start rejection)", async () => {

@@ -15,6 +15,7 @@ import type { SpawnContext } from "./session-spawn/spawn-context.js"
 import { AccessProfileAuthResult, adapterNotResolvedRefusal, resolveAccessProfileAuth, BuildOrchestratorMcp } from "./session-spawn/profile-auth.js"
 import { delegationReachFor, shouldInjectDaemonSelfMount, buildDaemonSelfMountEntry, stampDaemonCallerSessionId, stripSessionTokenHeaders, withSessionToken, mountImports, importFiltersSkipReason, importMountsForToolFilters, resolveMcpCredentialHeaders } from "./session-spawn/mcp-mounts.js"
 import { bootSandboxAgentSession } from "./session-spawn/sandbox-boot.js"
+import { forgetSpentRungRows } from "./session-spawn/ladder-attempt-rows.js"
 import { sandboxAuthFromResolved, resolveEffectiveCommandSandbox } from "./session-spawn/sandbox.js"
 import { recordSpawnRequest } from "../handoff/spawn-request.js"
 import type { AcpMcpServer } from "@agentproto/acp"
@@ -965,12 +966,14 @@ async function spawnWithPlacementLadder(
     ladder,
     async (rung, index) => {
       const hasNextRung = index < ladder.length - 1
+      const beforeIds = new Set(deps.registry.list().map(row => row.id))
       const result = await spawnAgentSessionOnce(deps, {
         ...inherited,
         ...rungOverrides(rung),
         ...(hasNextRung ? { ladderCapacityWaitBudgetMs: rung.agentStartTimeoutMs ?? MAX_AGENT_START_TIMEOUT_MS } : {}),
       })
       if (result.ok) return { ok: true, value: result }
+      if (hasNextRung) forgetSpentRungRows(deps.registry, beforeIds)
       if (ladder.length > 1) {
         console.warn(
           `[placement] rung ${index + 1}/${ladder.length} (${rungProviderLabel(rung)}) cannot place the box: ` +
@@ -1909,21 +1912,17 @@ async function spawnAgentSessionOnce(
         ctx.sandboxPendingId = undefined
         return finish(booted)
       }
-      // Belt and braces for a kill that landed between the boot's final
-      // cancellation check and this point: never adopt a row that is no
-      // longer `starting`, and never leave its box running.
+      // Belt and braces for a kill landing between the boot's final cancellation
+      // check and this point: never adopt a row that is no longer `starting`.
       const liveRow = registry.get(mintedSessionId)
       if (bootAbort.signal.aborted || liveRow === undefined || liveRow.status !== "starting") {
         await booted.agentSession.close().catch(() => undefined)
-        registry.forget(mintedSessionId)
+        // An operator kill already stamped the row `killed` -- forgetting it is
+        // the vanishing row this change fixes; a still-`starting` row is settled.
+        const message = `agent_start: sandbox boot cancelled because session "${mintedSessionId}" was ended while it was still starting`
+        if (liveRow?.status === "starting") registry.settlePendingAgent(liveRow.id, { ok: false, message })
         ctx.sandboxPendingId = undefined
-        return finish({
-          ok: false,
-          code: "sandbox_boot_cancelled",
-          message:
-            `agent_start: sandbox boot cancelled because session "${mintedSessionId}" was ` +
-            "ended while it was still starting",
-        })
+        return finish({ ok: false, code: "sandbox_boot_cancelled", message })
       }
       agentSession = booted.agentSession
       // Remember (in memory only) what auth the box was handed, so a restart
@@ -2353,10 +2352,10 @@ async function spawnAgentSessionOnce(
   } catch (err) {
     ctx.unstageSpawningCaller()
     // A sandbox boot that threw before `spawnAgent` adopted the placeholder
-    // must not leave a `starting` row behind: this is the same shape as the
-    // pre-placeholder failure path (no row at all).
+    // settles it as a visible error row, exactly like a failed boot: no
+    // `starting` row left behind, and the reason stays readable.
     if (ctx.sandboxPendingId !== undefined) {
-      registry.forget(ctx.sandboxPendingId)
+      registry.settlePendingAgent(ctx.sandboxPendingId, { ok: false, message: `agent_start: spawn failed — ${err instanceof Error ? err.message : String(err)}` })
       ctx.sandboxPendingId = undefined
     }
     // A spawn that failed before its row went live must not leave the

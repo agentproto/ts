@@ -4564,7 +4564,11 @@ describe("spawnAgentSession — worktree isolation", () => {
     if (result.ok) throw new Error("expected failure")
     expect(result.code).toBe("sandbox_provider_not_found")
     expect(calls).toHaveLength(0)
-    expect(registry.list()).toHaveLength(0)
+    // The failed boot leaves its settled error row visible, never a live
+    // session: the worktree provisioner was still never consulted.
+    const rows = registry.list()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.status).toBe("error")
   })
 
   // ── WP-H: label+cwd collision refuses (synchronous path) ────────────────

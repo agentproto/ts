@@ -54,7 +54,11 @@ describe("SessionsRegistryAgentHost.spawn — placement ladder", () => {
     expect(resolveSandboxProvider).toHaveBeenCalledWith("computer")
     expect(resolveSandboxProvider).toHaveBeenCalledWith("e2b")
     expect(startSession).not.toHaveBeenCalled()
-    expect(registry.list()).toHaveLength(0)
+    // Only the LAST rung's settled error row survives (the earlier rungs'
+    // reasons ride `details.attempts`), and never a live session.
+    const rows = registry.list()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.status).toBe("error")
   })
 
   it("refuses a spawn carrying both sandbox and placement (placement_invalid)", async () => {

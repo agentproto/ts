@@ -8291,7 +8291,7 @@ export function createSessionsRegistry(opts?: {
         rt.desc.lastError = outcome.message
         rt.desc.endedAt = new Date().toISOString()
         rt.emitter.emit("status", rt.desc.status)
-        registry.recordNotice(rt.desc.id, `[error] ${outcome.message}`)
+        registry.recordNotice(rt.desc.id, `[error] ${outcome.message}`, "stderr")
         schedulePersist()
         emitExited(rt)
         return
@@ -10660,10 +10660,10 @@ export function createSessionsRegistry(opts?: {
       schedulePersist()
       return true
     },
-    recordNotice(id, text) {
+    recordNotice(id, text, stream = "stdout") {
       const rt = sessions.get(id)
       if (!rt || rt.desc.kind !== "agent-cli") return false
-      appendLine(rt, text, "stdout")
+      appendLine(rt, text, stream)
       transcriptWriter.recordEvent(rt.desc.id, { kind: "notice", text })
       return true
     },
