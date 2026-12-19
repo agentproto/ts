@@ -113,6 +113,12 @@ export function buildDaemonTunnelServerOptions(
     httpForwardTimeoutMs: DEFAULT_HTTP_FORWARD_TIMEOUT_MS,
     wsDialTimeoutMs: DEFAULT_WS_DIAL_TIMEOUT_MS,
     httpStreamIdleTimeoutMs: 120_000,
+    // One line per forwarded request (path only, no query): lets an operator see
+    // what crossed the channel when it drops, instead of guessing.
+    onHttpLog: e =>
+      console.log(
+        `[tunnel-http] ${e.method} ${e.path} status=${e.status} bytes=${e.bytes} ms=${e.durationMs} early=${e.early ? "yes" : "no"}`,
+      ),
     // WS forwarding: the daemon dials its local gateway's WS endpoints
     // (/sessions/:id/pty, …) and pipes frames back through the tunnel.
     dialUpstreamWs: async ({ url, protocols, headers, signal }) => {

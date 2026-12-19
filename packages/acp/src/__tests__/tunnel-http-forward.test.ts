@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest"
-import { createTunnelServer } from "../tunnel/server.js"
+import { createTunnelServer, type TunnelHttpLogEntry } from "../tunnel/server.js"
 import { decodeData } from "../tunnel/node-data.js"
 import type { FrameSink } from "../tunnel/transport.js"
 import type { TunnelFrame } from "../tunnel/frames.js"
@@ -274,5 +274,61 @@ describe("tunnel HTTP forward bounds", () => {
     await wait(30)
     expect(sent.filter(f => f.t === "http_response" || f.t === "error")).toEqual([])
   })
-})
 
+  describe("onHttpLog", () => {
+    it("reports one entry per request: method, path without query, status, bytes, duration", async () => {
+      const { sink, push } = pairedSink()
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => bufferedResponse(200, "application/json", '{"ok":true}')),
+      )
+      const logs: TunnelHttpLogEntry[] = []
+      createTunnelServer({
+        sink,
+        authorize: r => r,
+        httpUpstream: "http://127.0.0.1:18790",
+        onHttpLog: e => logs.push(e),
+      })
+
+      push({ t: "http_request", reqId: "l1", method: "GET", path: "/data?token=secret&x=1" })
+      await wait(20)
+
+      expect(logs).toHaveLength(1)
+      expect(logs[0]).toMatchObject({ method: "GET", path: "/data", status: 200, bytes: 11, early: false })
+      expect(logs[0]!.durationMs).toBeGreaterThanOrEqual(0)
+      expect(JSON.stringify(logs[0])).not.toContain("secret")
+    })
+
+    it("flags a request cancelled by the peer as early", async () => {
+      const { sink, push } = pairedSink()
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(
+          (_url: string, init?: RequestInit) =>
+            new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener("abort", () => {
+                const e = new Error("aborted")
+                e.name = "AbortError"
+                reject(e)
+              })
+            }),
+        ),
+      )
+      const logs: TunnelHttpLogEntry[] = []
+      createTunnelServer({
+        sink,
+        authorize: r => r,
+        httpUpstream: "http://127.0.0.1:18790",
+        onHttpLog: e => logs.push(e),
+      })
+
+      push({ t: "http_request", reqId: "l2", method: "GET", path: "/slow" })
+      await wait(10)
+      push({ t: "http_cancel", reqId: "l2" })
+      await wait(20)
+
+      expect(logs).toHaveLength(1)
+      expect(logs[0]).toMatchObject({ path: "/slow", early: true })
+    })
+  })
+})
