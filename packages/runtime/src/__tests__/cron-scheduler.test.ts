@@ -1707,7 +1707,9 @@ describe("CronScheduler — run health", () => {
   it("does not count an operator stop as a failure and never auto-pauses on it", async () => {
     let obs: CronTurnObservation = { outcome: "errored", error: "boom" }
     const observeTurn = vi.fn<CronTurnObserver>(async () => obs)
-    const { scheduler } = makeAgentScheduler(observeTurn)
+    const { scheduler, sessionEvents } = makeAgentScheduler(observeTurn)
+    const failed: string[] = []
+    sessionEvents.on("cron:failed", ev => failed.push(ev.jobId))
     try {
       const job = await scheduler.create({
         schedule: "0 0 1 1 *",
@@ -1716,6 +1718,7 @@ describe("CronScheduler — run health", () => {
       })
       await scheduler.run(job.id)
       expect(scheduler.get(job.id)?.consecutiveFailures).toBe(1)
+      expect(failed).toHaveLength(1)
 
       obs = {
         outcome: "errored",
@@ -1729,6 +1732,8 @@ describe("CronScheduler — run health", () => {
       expect(after.consecutiveFailures).toBe(1)
       expect(after.active).toBe(true)
       expect(after.pausedReason).toBeUndefined()
+      // A stop is not reported as a failure: only the real failure emitted.
+      expect(failed).toHaveLength(1)
       // Each stop is still recorded, with its reason.
       const runs = scheduler.runs({ jobId: job.id }).runs
       expect(runs).toHaveLength(3)

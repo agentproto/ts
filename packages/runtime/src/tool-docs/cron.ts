@@ -152,6 +152,7 @@ export const cronToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "It really runs the action: a `command` or `agent` job does its work.",
         "A one-shot job (`recurring: false`) is consumed by a manual fire, exactly as if its schedule had come round.",
+        "An operator stop is recorded as `reason: \"stopped\"` (`lastOutcome: \"errored\"`, `ok: false`) but is not counted as a job failure, cannot auto-pause the job, and emits no `cron:failed` event.",
       ],
     },
     cron_runs: {

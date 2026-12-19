@@ -1131,18 +1131,19 @@ export function createCronScheduler(opts: {
       ...(obs.reason ? { reason: obs.reason } : {}),
       ...(runError ? { error: runError } : {}),
     })
+    // An operator stop is deliberate: it is still recorded below, but it is
+    // not reported as a job failure (no `cron:failed` event), and it neither
+    // increments the counter nor can trip the auto-pause.
+    const stopped = obs.reason === "stopped"
     if (productive) {
       sessionEvents.emit({ type: "cron:succeeded", jobId: job.id, label: job.label, summary, ts: endedAt })
-    } else {
+    } else if (!stopped) {
       sessionEvents.emit({ type: "cron:failed", jobId: job.id, label: job.label, error: runError ?? summary, ts: endedAt })
     }
     job.lastResult = { ok: productive, summary }
     job.lastOutcome = outcome
 
     const max = job.maxConsecutiveFailures ?? DEFAULT_MAX_CONSECUTIVE_FAILURES
-    // An operator stop is not a failure of the job: it is recorded (above) but
-    // neither increments the counter nor can trip the auto-pause.
-    const stopped = obs.reason === "stopped"
     if (productive) {
       job.consecutiveFailures = 0
     } else if (!stopped) {
