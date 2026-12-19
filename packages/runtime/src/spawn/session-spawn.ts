@@ -1902,10 +1902,10 @@ async function spawnAgentSessionOnce(
           : {}),
       })
       if (!booted.ok) {
-        // The boot never produced a session: remove the placeholder so the
-        // failure path looks exactly like it did before the placeholder
-        // existed (no orphaned `starting` row).
-        registry.forget(pendingSandbox.id)
+        // The boot never produced a session: settle it as a VISIBLE error
+        // instead of forgetting it (`.forgotten` hides it from every listing,
+        // cold history included) -- status "error", lastError, transcript line.
+        registry.settlePendingAgent(pendingSandbox.id, { ok: false, message: booted.message })
         ctx.sandboxPendingId = undefined
         return finish(booted)
       }

@@ -8291,7 +8291,7 @@ export function createSessionsRegistry(opts?: {
         rt.desc.lastError = outcome.message
         rt.desc.endedAt = new Date().toISOString()
         rt.emitter.emit("status", rt.desc.status)
-        appendLine(rt, `[error] ${outcome.message}`, "stderr")
+        registry.recordNotice(rt.desc.id, `[error] ${outcome.message}`)
         schedulePersist()
         emitExited(rt)
         return
