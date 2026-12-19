@@ -1320,10 +1320,10 @@ export interface SessionDescriptor {
    *  parent instructions move ahead of child wakes. Index 0 is next to
    *  dispatch. A plain queued item is appended to the back; a
    *  `force`-queued one is inserted at the front, jumping everything
-   *  already waiting WITHOUT cancelling the live turn (that's what
-   *  `interrupt` is for). Drained one item at a time, in this order, by
-   *  `dispatchQueuedPrompt` at the end of every `runAgentTurn` — never
-   *  by the caller that queued it, which already returned. Always
+   *  already waiting WITHOUT cancelling the live turn (that's `interrupt`).
+   *  Drained in this order by `dispatchQueuedPrompt` at the end of every
+   *  `runAgentTurn`, never by the queued caller: a same-source run of plain
+   *  prompts is ONE turn (`planDrainBatch`), an envelope with its run. Always
    *  replaced with a NEW array reference on every mutation (push, drain,
    *  removal), never mutated in place — the VS Code webview's
    *  `sessionDescriptorsEqual` diff is a shallow `!==` per field, so an

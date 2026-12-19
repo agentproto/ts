@@ -14,9 +14,10 @@
  *     immediately, `queue`/`force` never get a look-in.
  *   - `queue`/`force` are no-ops on an IDLE session — falls straight
  *     through to the normal immediate-dispatch path.
- *   - The queue drains one item at a time, in order, at the end of
- *     every `runAgentTurn` (`dispatchQueuedPrompt`) — no caller blocks
- *     on it.
+ *   - The queue drains in order at the end of every `runAgentTurn`
+ *     (`dispatchQueuedPrompt`) — no caller blocks on it. A run of
+ *     same-source plain prompts drains as ONE turn (see
+ *     `prompt-merge-drain.test.ts`).
  *   - `removeQueuedPrompt` cancels one not-yet-dispatched item by id.
  */
 
@@ -182,7 +183,7 @@ describe("enqueuePrompt({queue: true}) — FIFO append", () => {
     reg.shutdown()
   })
 
-  it("drains queued prompts one at a time, in FIFO order, once the live turn ends", async () => {
+  it("drains queued prompts in FIFO order, fusing a same-source run into one turn", async () => {
     const reg = createSessionsRegistry({ persist: false })
     const { agent, release, events } = multiTurnAgentSession()
     const desc = reg.spawnAgent({
@@ -200,15 +201,14 @@ describe("enqueuePrompt({queue: true}) — FIFO append", () => {
 
     release()
     await firstPromise
-    await waitUntil(() => events.length === 3)
+    await waitUntil(() => events.length === 2)
 
     expect(events).toEqual([
       `turn1-start:${wrapped("first")}`,
-      `turn2-start:${wrapped("second")}`,
-      `turn3-start:${wrapped("third")}`,
+      `turn2-start:${wrapped("second\n\nthird")}`,
     ])
     expect(reg.get(desc.id)?.promptQueue).toEqual([])
-    expect(reg.get(desc.id)?.busy).toBe(false)
+    await waitUntil(() => reg.get(desc.id)?.busy === false)
     reg.shutdown()
   })
 })
@@ -235,12 +235,11 @@ describe("enqueuePrompt({queue: true, force: true}) — jump the FIFO", () => {
 
     release()
     await firstPromise
-    await waitUntil(() => events.length === 3)
+    await waitUntil(() => events.length === 2)
 
     expect(events).toEqual([
       `turn1-start:${wrapped("first")}`,
-      `turn2-start:${wrapped("third")}`,
-      `turn3-start:${wrapped("second")}`,
+      `turn2-start:${wrapped("third\n\nsecond")}`,
     ])
     reg.shutdown()
   })

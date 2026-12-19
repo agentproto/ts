@@ -260,11 +260,12 @@ describe("context compaction has one owner", () => {
       await direct
       const isQueued = (p: string) => p.endsWith("queued while compacting")
       await vi.waitFor(() => expect(h.prompts.some(isQueued)).toBe(true), { timeout: 3_000 })
-      expect(h.prompts).toHaveLength(4)
+      // The parked direct prompt is the head; the queued one fuses behind it
+      // into the same turn.
+      expect(h.prompts).toHaveLength(3)
       expect(h.prompts[0]).toBe("work")
       expect(isCompact(h.prompts[1]!)).toBe(true)
-      expect(h.prompts[2]).toMatch(/direct while compacting$/)
-      expect(isQueued(h.prompts[3]!)).toBe(true)
+      expect(h.prompts[2]).toMatch(/direct while compacting\n\nqueued while compacting$/)
       expect(outputOf(id).join("\n")).not.toMatch(/\[auto-compact\] failed/)
     })
   })

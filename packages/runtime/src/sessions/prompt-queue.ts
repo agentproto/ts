@@ -263,6 +263,80 @@ export const PROMPT_DEDUPE_TTL_MS = 86_400_000
  *  `next-turn` (and coalesces with its neighbours at turn-end). */
 export const STEER_MIN_INTERVAL_MS = 10_000
 
+/** Cap on how many queued prompts one drain fuses into a single turn (the
+ *  head item included) — a burst typed while the agent worked should cost
+ *  one turn, but not an unbounded prompt. */
+export const MERGED_PROMPT_MAX_ITEMS = 10
+
+/** Cap on the combined text (in characters) of the prompts one drain fuses
+ *  into a single turn: the context-window check runs at turn admission, so a
+ *  fused turn must stay a reasonable size. */
+export const MERGED_PROMPT_MAX_CHARS = 20_000
+
+/** Compaction slash commands a harness acts on: `/compact` (claude-code,
+ *  opencode, codex) and `/compress` (hermes). Harness-specific aliases
+ *  beyond these are not recognised. */
+const COMPACT_PROMPT_RE = /^\s*\/(?:compact|compress)(?=\s|$)/i
+
+export function isCompactPrompt(message: unknown): boolean {
+  let text: unknown = message
+  if (Array.isArray(text)) text = text[0]
+  if (text && typeof text === "object") text = (text as { text?: unknown }).text
+  return typeof text === "string" && COMPACT_PROMPT_RE.test(text)
+}
+
+/** A queued item the drain may fuse into a plain-prompt turn: no typed
+ *  envelope (it has its own batch rule), not flagged for steering (the
+ *  steer flush owns those), text only, and never a slash command — adapters
+ *  dispatch a leading `/` of the first text block as a command, so gluing
+ *  anything to it would turn it into prose or feed it the wrong arguments. */
+export function isFusablePrompt(item: QueuedPrompt): item is QueuedPrompt & { message: string } {
+  return (
+    !item.envelope &&
+    item.steer !== true &&
+    typeof item.message === "string" &&
+    !item.message.trimStart().startsWith("/")
+  )
+}
+
+/** The run of queued items one drain takes as a single turn: the head, plus
+ *  a typed envelope's sibling envelopes, or a plain prompt's consecutive
+ *  same-source run (same `source`, same `system` slice), bounded by
+ *  {@link MERGED_PROMPT_MAX_ITEMS} / {@link MERGED_PROMPT_MAX_CHARS}. A
+ *  targeted drain (`onlyId`, "Send now") never fuses. */
+export function planDrainBatch(
+  queue: readonly QueuedPrompt[],
+  next: QueuedPrompt,
+  onlyId?: string
+): QueuedPrompt[] {
+  const batch: QueuedPrompt[] = [next]
+  if (onlyId) return batch
+  if (next.envelope) {
+    for (const item of queue.slice(1)) {
+      if (!item.envelope) break
+      batch.push(item)
+    }
+    return batch
+  }
+  if (!isFusablePrompt(next)) return batch
+  let chars = next.message.length
+  for (const item of queue.slice(1)) {
+    if (batch.length >= MERGED_PROMPT_MAX_ITEMS) break
+    if (!isFusablePrompt(item)) break
+    if (item.source !== next.source || item.system !== next.system) break
+    if (chars + item.message.length > MERGED_PROMPT_MAX_CHARS) break
+    batch.push(item)
+    chars += item.message.length
+  }
+  return batch
+}
+
+/** What one drain sends: a fused batch's messages joined in order, else the
+ *  head's own message. */
+export function drainPromptText(batch: readonly QueuedPrompt[]): unknown {
+  return batch.length > 1 ? batch.map(p => p.message as string).join("\n\n") : batch[0]!.message
+}
+
 /** Poll cadence for a live session's usage reader (`armUsageRefresh`).
  *  Hermes' state.db and opencode's broker db refresh continuously while the
  *  CLI works, so a few seconds keeps `session_list` / `session_usage`

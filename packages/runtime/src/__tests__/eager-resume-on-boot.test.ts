@@ -341,7 +341,7 @@ describe("registry.resumeOnBoot (per-row eager resume)", () => {
     reg.shutdown()
   })
 
-  it("drains the prompts parked behind the turn that was running at the restart, oldest first, one turn each", async () => {
+  it("drains the prompts parked behind the turn that was running at the restart, oldest first, as one fused turn", async () => {
     // A row killed mid-turn with two prompts waiting behind it: the queue is
     // persisted with the descriptor, and nothing drains it on its own (the
     // drain happens at turn end, and a resumed row is idle).
@@ -371,12 +371,9 @@ describe("registry.resumeOnBoot (per-row eager resume)", () => {
     const reg = createSessionsRegistry({ persistPath, resumeAgent: resumer })
 
     expect(await reg.resumeOnBoot("parked")).toEqual({ status: "resumed" })
-    await waitFor(() => sent.length >= 2, "the parked prompts to be dispatched")
+    await waitFor(() => sent.length >= 1, "the parked prompts to be dispatched")
 
-    expect(sent).toEqual([
-      { type: "text", text: "first" },
-      { type: "text", text: "second" },
-    ])
+    expect(sent).toEqual([{ type: "text", text: "first\n\nsecond" }])
     expect(reg.get("parked")?.promptQueue ?? []).toEqual([])
     reg.shutdown()
   })

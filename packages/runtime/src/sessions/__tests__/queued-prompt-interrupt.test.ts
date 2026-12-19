@@ -136,13 +136,12 @@ describe("queued prompts survive an interrupt of the turn they wait behind", () 
     await reg.interruptSession(id)
     await first
     await reg.sendPrompt(id, "after stop")
-    await waitUntil(() => events.length === 4)
+    await waitUntil(() => events.length === 3)
 
     expect(events).toEqual([
       `turn1-start:${wrapped("first")}`,
       `turn2-start:${wrapped("after stop")}`,
-      `turn3-start:${wrapped("q1")}`,
-      `turn4-start:${wrapped("q2")}`,
+      `turn3-start:${wrapped("q1\n\nq2")}`,
     ])
     expect(reg.get(id)?.promptQueue).toEqual([])
     reg.shutdown()
