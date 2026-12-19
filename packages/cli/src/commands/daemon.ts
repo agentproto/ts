@@ -974,6 +974,30 @@ export async function waitForHealth(
   return null
 }
 
+/**
+ * Like {@link waitForHealth}, but rejects a `/health` answer carrying
+ * `stalePid`: right after a kickstart the outgoing daemon still answers for a
+ * few seconds while it drains, and its pid must not be mistaken for the boot
+ * we asked for. `stalePid` null (nothing answered before) accepts any daemon;
+ * a daemon that predates the `pid` field is accepted too (nothing to compare).
+ */
+export async function waitForFreshHealth(
+  health: HealthFetchFn,
+  attempts: number,
+  delayMs: number,
+  stalePid: number | null,
+  sleep: SleepFn = defaultSleep,
+): Promise<DaemonHealthInfo | null> {
+  for (let i = 0; i < attempts; i++) {
+    const info = await health()
+    if (info && (stalePid === null || info.pid === undefined || info.pid !== stalePid)) {
+      return info
+    }
+    if (i < attempts - 1) await sleep(delayMs)
+  }
+  return null
+}
+
 function tilde(p: string | null | undefined): string {
   if (!p) return "?"
   const home = homedir()
@@ -1186,11 +1210,32 @@ export function extractPlistPathValue(xml: string): string | null {
 }
 
 const LAUNCHCTL_TRANSIENT_BUSY_CODE = 37
+/** launchd's "Input/output error" while a just-booted-out job is still being
+ *  torn down: bootstrap lands before launchd finished the removal. Same
+ *  transient family as 37, just a different errno. */
+const LAUNCHCTL_TRANSIENT_IO_CODE = 5
 const LAUNCHCTL_MISSING_JOB_CODE = 113
 const LAUNCHCTL_JOB_REMOVAL_POLL_MS = 250
 const LAUNCHCTL_JOB_REMOVAL_TIMEOUT_MS = 10_000
+/** Total bootstrap/kickstart attempts on a transient code (5 or 37). */
+const LAUNCHCTL_TRANSIENT_ATTEMPTS = 5
+/** Back-off multiplier between transient attempts: 250ms, 500ms, 1s, 2s. */
+const LAUNCHCTL_TRANSIENT_BACKOFF = 2
 
 type SleepFn = (ms: number) => Promise<void>
+
+const defaultSleep: SleepFn = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
+
+/** launchd codes that mean "try again in a moment", not "this will never load":
+ *  37 = operation already in progress, 5 = I/O error during a removal. */
+function isTransientLaunchctlCode(code: number): boolean {
+  return code === LAUNCHCTL_TRANSIENT_BUSY_CODE || code === LAUNCHCTL_TRANSIENT_IO_CODE
+}
+
+/** Delay before the retry following `attempt` (1-based), growing by `factor`. */
+function transientRetryDelay(attempt: number, factor: number): number {
+  return LAUNCHCTL_JOB_REMOVAL_POLL_MS * factor ** (attempt - 1)
+}
 
 function isMissingLaunchdJob(result: LaunchctlResult): boolean {
   return (
@@ -1206,7 +1251,7 @@ async function waitForLaunchdJobAbsent(opts: {
   now?: () => number
   timeoutMs?: number
 }): Promise<boolean> {
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)))
+  const sleep = opts.sleep ?? defaultSleep
   const now = opts.now ?? Date.now
   const deadline = now() + (opts.timeoutMs ?? LAUNCHCTL_JOB_REMOVAL_TIMEOUT_MS)
   while (true) {
@@ -1238,6 +1283,10 @@ interface RefreshPlistPathOpts {
   sleep?: SleepFn
   /** Test seam for the removal deadline. */
   now?: () => number
+  /** Test seam for the transient retry back-off factor (default 2). */
+  retryBackoff?: number
+  /** Test seam for the number of bootstrap attempts on transient codes. */
+  retryAttempts?: number
 }
 
 /**
@@ -1311,22 +1360,32 @@ export async function refreshPlistPathIfNeeded(opts: RefreshPlistPathOpts): Prom
     )
   }
 
-  let boot = await opts.run(["bootstrap", `gui/${uid}`, opts.plistPath])
-  if (boot.code === LAUNCHCTL_TRANSIENT_BUSY_CODE) {
-    const gone = await waitForLaunchdJobAbsent({
-      run: opts.run,
-      target,
-      sleep: opts.sleep,
-      now: opts.now,
-    })
-    if (!gone) {
-      writeErr(
-        `agentproto daemon: launchctl bootstrap is still blocked by an in-progress removal for ${target} after ${LAUNCHCTL_JOB_REMOVAL_TIMEOUT_MS / 1000}s\n${boot.stderr || boot.stdout}`.trimEnd() +
-          "\n",
-      )
-      return false
+  // `bootstrap` can race the tail of the bootout: launchd answers 37 (busy) or
+  // 5 (I/O error) until the old job is really gone. Retry both with a growing
+  // delay, bounded; a definitive failure is still reported below.
+  const sleep = opts.sleep ?? defaultSleep
+  const retryBackoff = opts.retryBackoff ?? LAUNCHCTL_TRANSIENT_BACKOFF
+  const retryAttempts = opts.retryAttempts ?? LAUNCHCTL_TRANSIENT_ATTEMPTS
+  const bootstrap = () => opts.run(["bootstrap", `gui/${uid}`, opts.plistPath])
+  let boot = await bootstrap()
+  for (let attempt = 1; isTransientLaunchctlCode(boot.code) && attempt < retryAttempts; attempt++) {
+    if (boot.code === LAUNCHCTL_TRANSIENT_BUSY_CODE) {
+      const gone = await waitForLaunchdJobAbsent({
+        run: opts.run,
+        target,
+        sleep: opts.sleep,
+        now: opts.now,
+      })
+      if (!gone) {
+        writeErr(
+          `agentproto daemon: launchctl bootstrap is still blocked by an in-progress removal for ${target} after ${LAUNCHCTL_JOB_REMOVAL_TIMEOUT_MS / 1000}s\n${boot.stderr || boot.stdout}`.trimEnd() +
+            "\n",
+        )
+        return false
+      }
     }
-    boot = await opts.run(["bootstrap", `gui/${uid}`, opts.plistPath])
+    await sleep(transientRetryDelay(attempt, retryBackoff))
+    boot = await bootstrap()
   }
   if (boot.code !== 0) {
     writeErr(
@@ -1382,9 +1441,9 @@ function formatKickstartFailure(verb: "start" | "restart", out: LaunchctlResult)
         `  Run \`agentproto daemon install\` first.\n`
     )
   }
-  if (out.code === LAUNCHCTL_TRANSIENT_BUSY_CODE) {
+  if (isTransientLaunchctlCode(out.code)) {
     return (
-      `agentproto daemon ${verb}: launchd reported a transient busy state (exit ${out.code})\n${detail}\n` +
+      `agentproto daemon ${verb}: launchd reported a transient state (exit ${out.code})\n${detail}\n` +
       `  Try again in a moment. If it persists, run \`agentproto daemon install\`.\n`
     )
   }
@@ -1403,7 +1462,7 @@ async function kickstartLaunchdService(opts: {
 }): Promise<LaunchctlResult> {
   const uid = process.getuid?.() ?? 0
   const args = opts.force ? ["kickstart", "-k", opts.target] : ["kickstart", opts.target]
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)))
+  const sleep = opts.sleep ?? defaultSleep
 
   let out = await opts.run(args)
 
@@ -1423,8 +1482,10 @@ async function kickstartLaunchdService(opts: {
     }
   }
 
-  if (out.code === LAUNCHCTL_TRANSIENT_BUSY_CODE) {
-    await sleep(LAUNCHCTL_JOB_REMOVAL_POLL_MS)
+  // Same transient family as the bootstrap retry above (37 busy, 5 I/O):
+  // back off and try again, bounded.
+  for (let attempt = 1; isTransientLaunchctlCode(out.code) && attempt < LAUNCHCTL_TRANSIENT_ATTEMPTS; attempt++) {
+    await sleep(transientRetryDelay(attempt, LAUNCHCTL_TRANSIENT_BACKOFF))
     out = await opts.run(args)
   }
 
@@ -1449,8 +1510,25 @@ export async function runStart(
 ): Promise<number> {
   const nodeRefusal = await guardNode()
   if (nodeRefusal !== null) return nodeRefusal
-  await syncPath(run).catch(() => false)
+  // A reload kills the daemon: whatever answers afterwards is on its way out,
+  // so its pid must not count as the boot we are about to ask for.
+  const reloaded = await syncPath(run).catch(() => false)
   const target = `gui/${process.getuid?.() ?? 0}/${LABEL}`
+
+  // What answers BEFORE the kickstart? If it is the launchd job's own process,
+  // the daemon is already healthy: `start` is idempotent and must leave it
+  // alone (no kick, no kill). A daemon that answers but is NOT that process is
+  // a leftover (e.g. still draining after SIGTERM) and its pid proves nothing.
+  const before = await health().catch(() => null)
+  const beforePid = before?.pid ?? null
+  if (!reloaded && beforePid !== null) {
+    const jobPid = parseLaunchdJobPid((await run(["print", target])).stdout)
+    if (jobPid === beforePid) {
+      printLifecycleInfo("already running", before)
+      return 0
+    }
+  }
+
   const out = await kickstartLaunchdService({
     run,
     target,
@@ -1462,7 +1540,18 @@ export async function runStart(
     process.stderr.write(formatKickstartFailure("start", out))
     return out.code
   }
-  printLifecycleInfo("started", await waitForHealth(health, probeAttempts, 300))
+  const booted = await waitForFreshHealth(health, probeAttempts, 300, beforePid, sleep)
+  if (!booted && beforePid !== null) {
+    // The old daemon kept answering and no fresh one took over: do not print
+    // its info as a successful start (it may be shutting down).
+    process.stderr.write(
+      `agentproto daemon start: no new daemon answered /health after kickstart ` +
+        `(stale pid ${beforePid}${before?.uptimeMs !== undefined ? `, up ${humaniseUptime(before.uptimeMs)}` : ""} still answering)\n` +
+        `  It may be shutting down. Check \`agentproto daemon status\` or \`agentproto daemon logs\`.\n`,
+    )
+    return 1
+  }
+  printLifecycleInfo("started", booted)
   return 0
 }
 
@@ -1616,6 +1705,13 @@ export async function runStop(
   return 0
 }
 
+/** The `pid = N` line of `launchctl print` output, or null (job not running,
+ *  not loaded, or an output format we don't recognise). */
+export function parseLaunchdJobPid(stdout: string): number | null {
+  const m = stdout.match(/^\s*pid\s*=\s*(\d+)/m)
+  return m ? Number(m[1]) : null
+}
+
 async function runStatus(): Promise<number> {
   const p = paths()
   const cfg = await loadConfig()
@@ -1637,7 +1733,7 @@ async function runStatus(): Promise<number> {
   const loaded = printOut.code === 0
   // Extract pid (or state) from the print output — best-effort regex
   // so a launchctl output format change doesn't crash us.
-  const pidMatch = printOut.stdout.match(/^\s*pid\s*=\s*(\d+)/m)
+  const jobPid = parseLaunchdJobPid(printOut.stdout)
   const stateMatch = printOut.stdout.match(/^\s*state\s*=\s*(\w+)/m)
 
   // 3. /health probe.
@@ -1676,7 +1772,7 @@ async function runStatus(): Promise<number> {
     `agentproto daemon status\n` +
       `  plist:     ${plistOk ? "installed" : "not installed"} (${p.plist})\n` +
       `  launchd:   ${loaded ? "loaded" : "not loaded"}` +
-      (pidMatch ? ` · pid=${pidMatch[1]}` : "") +
+      (jobPid !== null ? ` · pid=${jobPid}` : "") +
       (stateMatch ? ` · state=${stateMatch[1]}` : "") +
       `\n` +
       `  /health:   ${health}  (http://${bind}:${port})\n` +
