@@ -9,7 +9,7 @@ export const browserToolDoc = defineToolFamilyDoc({
   family: "browser",
   title: "Web pages and the browser relay",
   summary:
-    "Read a public page over plain HTTP, or drive a real browser tab (navigate, read, click, fill, scroll, screenshot, record) through the external browser server.",
+    "Read a public page over plain HTTP, or drive a real browser tab (navigate, read, click, fill, select, scroll, screenshot, record) through the external browser server.",
   whenToUse: [
     "Read a public web page as clean text: start with `fetch_page`, which needs no browser.",
     "Handle a page that is anti-bot gated, needs JavaScript or needs clicks and typing: use a browser tab.",
@@ -18,7 +18,7 @@ export const browserToolDoc = defineToolFamilyDoc({
   workflow: [
     "Call `fetch_page` with the URL. When `blocked` is true or the text is empty because the page needs JavaScript, switch to a browser tab.",
     "Call `browser_navigate` to open the URL in this session's own tab, then `browser_extract_text` to read it.",
-    "Use `browser_get_dom` to find a CSS selector, then `browser_click`, `browser_fill`, `browser_press_key` or `browser_scroll` to interact.",
+    "Use `browser_get_dom` to find a CSS selector, then `browser_click`, `browser_fill`, `browser_select`, `browser_press_key` or `browser_scroll` to interact.",
     "Call `browser_screenshot` to see the page, or `browser_screencast_start`, `browser_screencast_frame` and `browser_screencast_stop` to record it.",
   ],
   cliCommands: [],
@@ -126,6 +126,29 @@ export const browserToolDoc = defineToolFamilyDoc({
       ],
       returns: "The browser server's result.",
       pitfalls: ["`selector` must designate an input or textarea element; an error from the browser server is returned unchanged."],
+    },
+    browser_select: {
+      effect: "external",
+      examples: [
+        {
+          label: "Choose a country in a native select",
+          args: { selector: "select[name=country]", label: "France" },
+          outcome:
+            "Selects the matching option and returns `{ selector, kind: \"select\", label, value, index, method, verified: true }`.",
+        },
+        {
+          label: "Pick an ARIA combobox option with more time",
+          args: { selector: "#city", label: "Lyon", match: "contains", timeoutMs: 5000 },
+          outcome: "Waits up to 5 seconds for the option to appear, selects it and verifies the chosen value.",
+        },
+      ],
+      returns:
+        "`{ selector, kind, label, value, index, method, verified: true }`: `kind` is `select` or `combobox`, and `method` is `native`, `keyboard` or `click`.",
+      pitfalls: [
+        "Pass exactly one of `label`, `value` or `index`: the daemon forwards all three and Bureau refuses any other count (none or several).",
+        "Bureau re-reads the selection after choosing and answers `browser:select_mismatch` if it did not stick; other typical errors are `browser:option_not_found`, `browser:not_selectable` and `browser:select_timeout`.",
+        "Use `browser_evaluate` to read page state, not to choose an option: this tool waits for the option and verifies the selection.",
+      ],
     },
     browser_evaluate: {
       effect: "external",

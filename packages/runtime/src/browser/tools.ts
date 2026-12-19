@@ -10,6 +10,7 @@
  *   browser_get_dom         -> Bureau browser_get_dom
  *   browser_click           -> Bureau browser_click
  *   browser_fill            -> Bureau browser_fill
+ *   browser_select          -> Bureau browser_select
  *   browser_evaluate        -> Bureau browser_evaluate
  *   browser_press_key       -> Bureau browser_press_key
  *   browser_list_tabs       -> Bureau browser_list_owned_tabs
@@ -19,9 +20,9 @@
  *
  * `defaults.browser.builtin: "off"` registers `fetch_page` alone.
  *
- * Retired from the daemon: `browser_select`, `browser_wait_for`,
- * `browser_upload_file`, `browser_new_tab`, `start_browser`, `stop_browser`,
- * `browser_status`, `browser_adapter_list`. Bureau itself DOES have
+ * Retired from the daemon: `browser_wait_for`, `browser_upload_file`,
+ * `browser_new_tab`, `start_browser`, `stop_browser`, `browser_status`,
+ * `browser_adapter_list`. Bureau itself DOES have
  * `browser_new_tab` and `browser_upload_file` (call them on the `bureau` MCP
  * server, or through `mcp_imported_call`); the daemon just does not relay them.
  * Bureau gives every caller session its own tab on first use, so
@@ -421,6 +422,28 @@ export function registerBrowserTools(
       clear: z.boolean().optional().describe("Clear the existing value first. Default true."),
     },
     relay("browser_fill")
+  )
+
+  // ── browser_select ────────────────────────────────────────────────────────────
+  server.tool(
+    "browser_select",
+    deprecatedRelayPrefix("browser_select") +
+      "Choose an option in a native `<select>` or an ARIA combobox on this session's own Bureau tab, " +
+      "verifying the selection. Pass exactly one of `label`, `value` or `index`: Bureau refuses any " +
+      "other count." +
+      BUREAU_NOTE,
+    {
+      sessionId: sessionIdField,
+      tabId: tabIdField,
+      instance: instanceField,
+      selector: z.string().min(1).describe("CSS selector of the native <select> or ARIA combobox."),
+      label: z.string().optional().describe("Option label to choose. Exactly one of label, value or index."),
+      value: z.string().optional().describe("Option value to choose. Exactly one of label, value or index."),
+      index: z.number().int().min(0).optional().describe("Zero-based option index to choose. Exactly one of label, value or index."),
+      match: z.enum(["exact", "contains"]).optional().describe("How the option text is matched (default exact)."),
+      timeoutMs: z.number().int().positive().optional().describe("How long Bureau waits for the option, in milliseconds."),
+    },
+    relay("browser_select")
   )
 
   // ── browser_evaluate ───────────────────────────────────────────────────────────
