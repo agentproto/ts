@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createServer } from "node:net"
@@ -25,6 +25,7 @@ import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import type { OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
 import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 import { restartAgentSession } from "../lifecycle/restart-core.js"
+import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -279,7 +280,9 @@ describe("agent_start sandbox — boot box + proxy session", () => {
     expect(result.ok).toBe(false)
     if (result.ok) return
     expect(result.code).toBe("sandbox_boot_cancelled")
-    expect(registry.get(id)).toBeUndefined()
+    // The operator's kill is the row's terminal state: it stays visible as
+    // "killed" instead of vanishing from the registry.
+    expect(registry.get(id)?.status).toBe("killed")
     expect(stopSpy).toHaveBeenCalled()
   })
 
@@ -463,7 +466,12 @@ describe("agent_start sandbox — boot box + proxy session", () => {
     expect(result.ok).toBe(false)
     if (result.ok) return
     expect(result.code).toBe("sandbox_provider_not_found")
-    expect(registry.list()).toHaveLength(0)
+    // The failed spawn stays visible as an error row rather than being
+    // silently forgotten.
+    const rows = registry.list()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.status).toBe("error")
+    expect(rows[0]?.lastError).toContain("does-not-exist")
   })
 
   it("returns sandbox_provider_not_found when no resolver is wired at all", async () => {
@@ -506,6 +514,57 @@ describe("agent_start sandbox — boot box + proxy session", () => {
     if (result.ok) return
     expect(result.code).toBe("sandbox_boot_failed")
     expect(result.message).toContain("box never came up")
+  })
+
+  it("keeps a failed sandbox boot visible as an error session instead of forgetting it", async () => {
+    // A failed boot used to call registry.forget(): the row was retired and its
+    // transcript marked `.forgotten`, so the session disappeared from every
+    // listing -- cold history included -- exactly when someone needed to read
+    // the failure. It must end as a readable "error" row instead.
+    const failingProvider: SandboxProvider = {
+      async boot() {
+        throw new Error("box never came up")
+      },
+    }
+    const failingResolver = vi.fn(async (slug: string): Promise<SandboxProviderHandle | null> => {
+      if (slug !== "fake-fail") return null
+      return {
+        provider: failingProvider,
+        slug: "fake-fail",
+        name: "Fake (fails)",
+        version: "test",
+        description: "always fails to boot",
+        requiresSetup: false,
+        capabilities: { networkEgress: false, mounts: false, lifecyclePause: false, readOnly: false },
+        async check() {
+          return true
+        },
+      }
+    })
+
+    const result = await spawnAgentSession(
+      { ...deps, resolveSandboxProvider: failingResolver },
+      { adapter: "fake-cli", cwd: workspace, sandbox: "fake-fail" },
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.code).toBe("sandbox_boot_failed")
+
+    const rows = registry.list({ includeArchived: true })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.status).toBe("error")
+    expect(rows[0]?.lastError).toContain("box never came up")
+    // The durable transcript carries the failure too, so a later reader sees
+    // WHY the session ended, not just that it did.
+    const transcriptPath = sessionEventsPath(rows[0]!.id, join(workspace, "transcripts"))
+    await vi.waitFor(
+      async () => {
+        const transcript = await readFile(transcriptPath, "utf8").catch(() => "")
+        expect(transcript).toContain("[error]")
+        expect(transcript).toContain("box never came up")
+      },
+      { timeout: 2000 },
+    )
   })
 
   it("returns sandbox_proxy_failed when the box's own agent_start rejects the adapter", async () => {

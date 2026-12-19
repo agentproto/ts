@@ -1280,8 +1280,9 @@ export interface SessionsRegistry {
    *  it does NOT touch `promptQueue`, the inbox, or `busy`, so it can never
    *  enqueue a prompt, wake an idle session into a turn, or interrupt a busy
    *  one. Returns false (no-op) for an unknown id or a non-`agent-cli`
-   *  session. */
-  recordNotice(id: string, text: string): boolean
+   *  session. `stream` picks the ring-buffer line's stream (default
+   *  `"stdout"`); pass `"stderr"` for an `[error]` line. */
+  recordNotice(id: string, text: string, stream?: "stdout" | "stderr"): boolean
   /** Stamp a sandbox session's teardown delivery outcome onto its descriptor
    *  and transcript (`notice`). Returns false for an unknown id or a
    *  non-`agent-cli` session. */

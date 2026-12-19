@@ -74,9 +74,11 @@ describe("SessionsRegistryAgentHost.spawn — sandbox branch", () => {
     ).rejects.toThrow(/sandbox spawn failed \(sandbox_provider_not_found\)/)
 
     // The sandbox branch skips local adapter resolution entirely, and the
-    // failure must not leak a host session.
+    // failure must not leak a host session: the only row is the settled error.
     expect(startSession).not.toHaveBeenCalled()
-    expect(registry.list()).toHaveLength(0)
+    const rows = registry.list()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.status).toBe("error")
     expect(host.resolveByLabel("review")).toBeUndefined()
   })
 
@@ -98,7 +100,9 @@ describe("SessionsRegistryAgentHost.spawn — sandbox branch", () => {
 
     expect(resolveSandboxProvider).toHaveBeenCalledWith("e2b")
     expect(startSession).not.toHaveBeenCalled()
-    expect(registry.list()).toHaveLength(0)
+    const rows = registry.list()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.status).toBe("error")
   })
 
   it("host spawn path (no sandbox) is unchanged — resolves the adapter locally", async () => {

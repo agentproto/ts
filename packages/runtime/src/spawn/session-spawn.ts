@@ -15,6 +15,7 @@ import type { SpawnContext } from "./session-spawn/spawn-context.js"
 import { AccessProfileAuthResult, adapterNotResolvedRefusal, resolveAccessProfileAuth, BuildOrchestratorMcp } from "./session-spawn/profile-auth.js"
 import { delegationReachFor, shouldInjectDaemonSelfMount, buildDaemonSelfMountEntry, stampDaemonCallerSessionId, stripSessionTokenHeaders, withSessionToken, mountImports, importFiltersSkipReason, importMountsForToolFilters, resolveMcpCredentialHeaders } from "./session-spawn/mcp-mounts.js"
 import { bootSandboxAgentSession } from "./session-spawn/sandbox-boot.js"
+import { rungRowCleanup } from "./session-spawn/rung-rows.js"
 import { sandboxAuthFromResolved, resolveEffectiveCommandSandbox } from "./session-spawn/sandbox.js"
 import { recordSpawnRequest } from "../handoff/spawn-request.js"
 import type { AcpMcpServer } from "@agentproto/acp"
@@ -961,9 +962,12 @@ async function spawnWithPlacementLadder(
     const problem = placementRungProblem(rung, index)
     if (problem) return invalid(`agent_start: ${problem}`)
   }
+  const spentRungRows = rungRowCleanup(deps.registry)
   const walk = await walkPlacementLadder(
     ladder,
     async (rung, index) => {
+      // Only a rung the walk actually REACHED drops the previous rung's row.
+      spentRungRows.dropSpent()
       const hasNextRung = index < ladder.length - 1
       const result = await spawnAgentSessionOnce(deps, {
         ...inherited,
@@ -971,6 +975,7 @@ async function spawnWithPlacementLadder(
         ...(hasNextRung ? { ladderCapacityWaitBudgetMs: rung.agentStartTimeoutMs ?? MAX_AGENT_START_TIMEOUT_MS } : {}),
       })
       if (result.ok) return { ok: true, value: result }
+      spentRungRows.track(result)
       if (ladder.length > 1) {
         console.warn(
           `[placement] rung ${index + 1}/${ladder.length} (${rungProviderLabel(rung)}) cannot place the box: ` +
@@ -1902,28 +1907,23 @@ async function spawnAgentSessionOnce(
           : {}),
       })
       if (!booted.ok) {
-        // The boot never produced a session: remove the placeholder so the
-        // failure path looks exactly like it did before the placeholder
-        // existed (no orphaned `starting` row).
-        registry.forget(pendingSandbox.id)
+        // The boot never produced a session: settle it as a VISIBLE error instead of
+        // forgetting it (`.forgotten` hides it from every listing). Never live, so no credential kept.
+        registry.settlePendingAgent(pendingSandbox.id, { ok: false, message: booted.message })
         ctx.sandboxPendingId = undefined
-        return finish(booted)
+        revokeSessionTokens(mintedSessionId)
+        void releaseSecretSession(mintedSessionId)
+        return finish({ ...booted, details: { ...booted.details, errorRowId: pendingSandbox.id } })
       }
-      // Belt and braces for a kill that landed between the boot's final
-      // cancellation check and this point: never adopt a row that is no
-      // longer `starting`, and never leave its box running.
+      // A kill landing right after the boot's own cancellation check: never adopt it.
       const liveRow = registry.get(mintedSessionId)
       if (bootAbort.signal.aborted || liveRow === undefined || liveRow.status !== "starting") {
         await booted.agentSession.close().catch(() => undefined)
-        registry.forget(mintedSessionId)
+        // An operator kill already stamped `killed`; a still-`starting` row settles.
+        const message = `agent_start: sandbox boot cancelled because session "${mintedSessionId}" was ended while it was still starting`
+        if (liveRow?.status === "starting") registry.settlePendingAgent(liveRow.id, { ok: false, message })
         ctx.sandboxPendingId = undefined
-        return finish({
-          ok: false,
-          code: "sandbox_boot_cancelled",
-          message:
-            `agent_start: sandbox boot cancelled because session "${mintedSessionId}" was ` +
-            "ended while it was still starting",
-        })
+        return finish({ ok: false, code: "sandbox_boot_cancelled", message })
       }
       agentSession = booted.agentSession
       // Remember (in memory only) what auth the box was handed, so a restart
@@ -2352,25 +2352,24 @@ async function spawnAgentSessionOnce(
     })
   } catch (err) {
     ctx.unstageSpawningCaller()
-    // A sandbox boot that threw before `spawnAgent` adopted the placeholder
-    // must not leave a `starting` row behind: this is the same shape as the
-    // pre-placeholder failure path (no row at all).
+    // A boot that threw before `spawnAgent` adopted the placeholder settles it too.
+    const failureMessage = `agent_start: spawn failed — ${err instanceof Error ? err.message : String(err)}`
+    let neverWentLive = registry.get(mintedSessionId) === undefined
     if (ctx.sandboxPendingId !== undefined) {
-      registry.forget(ctx.sandboxPendingId)
+      registry.settlePendingAgent(ctx.sandboxPendingId, { ok: false, message: failureMessage })
       ctx.sandboxPendingId = undefined
+      neverWentLive = true
     }
-    // A spawn that failed before its row went live must not leave the
-    // credential minted for it (a live row keeps its own).
-    if (!registry.get(mintedSessionId)) {
+    // A spawn that never went live keeps no credential: a settled error row is
+    // not a live session, so its mere presence must not skip the revocation.
+    if (neverWentLive) {
       revokeSessionTokens(mintedSessionId)
       void releaseSecretSession(mintedSessionId)
     }
     return finish({
       ok: false,
       code: err instanceof SecretSessionOpenError ? "secrets_open_failed" : "agent_spawn_failed",
-      message: `agent_start: spawn failed — ${
-        err instanceof Error ? err.message : String(err)
-      }`,
+      message: failureMessage,
     })
   } finally {
     preparationLink.discardUnbound()

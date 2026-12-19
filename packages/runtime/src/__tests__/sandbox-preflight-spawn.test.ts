@@ -204,7 +204,8 @@ describe("agent_start sandbox preflight", () => {
     expect(stopSpy).toHaveBeenCalledTimes(1)
     expect(pauseSpy).not.toHaveBeenCalled()
     expect(receivedStarts).toHaveLength(0)
-    expect(registry.list()).toHaveLength(0)
+    // The failed spawn stays visible as an error row instead of vanishing.
+    expect(registry.list().map(r => r.status)).toEqual(["error"])
   })
 
   it("ok: the agent starts and the box stays up", async () => {
@@ -481,6 +482,7 @@ describe("agent_start sandbox preflight", () => {
     expect(res.code).toBe("sandbox_egress_all_cooling")
     expect(res.details).toMatchObject({ model: "opencode/big-pickle", slots })
     expect(receivedStarts).toHaveLength(0)
-    expect(registry.list()).toHaveLength(0)
+    // The failed spawn stays visible as an error row instead of vanishing.
+    expect(registry.list().map(r => r.status)).toEqual(["error"])
   })
 })
