@@ -26,11 +26,13 @@ describe("isUiDocumentRequest", () => {
     ["GET", "/apps/@agentik/session-chat/ui/", true],
     ["GET", "/apps/@agentik/session-chat/ui", true],
     ["GET", "/apps/demo/ui/", true],
-    ["GET", "/apps/@agentik/session-chat/ui/?embed=1", true],
+    ["GET", "/apps/@agentik/session-chat/ui/?embed=1", false],
     ["GET", "/apps/@agentik/session-chat/ui/assets/sw.js", false],
     ["GET", "/apps/@agentik/session-chat/tool-call", false],
     ["GET", "/sessions", false],
     ["POST", "/apps/@agentik/session-chat/ui/", false],
+    ["GET", "/apps/demo/ui/?embed=1", false],
+    ["GET", "/apps/demo/ui/?x=1&embed=1", false],
   ])("%s %s -> %s", (method, path, expected) => {
     expect(isUiDocumentRequest(method, path)).toBe(expected)
   })
@@ -206,5 +208,12 @@ describe("stale entries", () => {
     const names = new Set(["agentproto-ui-document:v1:abc", "agentproto-ui-document:v1:old", "other"])
     await pruneUiCaches({ keys: async () => [...names], delete: async n => names.delete(n) }, "abc")
     expect([...names].sort()).toEqual(["agentproto-ui-document:v1:abc", "other"])
+  })
+})
+
+describe("isUiDocumentRequest framing", () => {
+  it("bypasses the cache for iframe loads", () => {
+    expect(isUiDocumentRequest("GET", "/apps/demo/ui/", "iframe")).toBe(false)
+    expect(isUiDocumentRequest("GET", "/apps/demo/ui/", "document")).toBe(true)
   })
 })

@@ -240,7 +240,7 @@ async function proxy(request: Request, daemonPath: string, waitUntil: (work: Pro
     // The client's mapPath maps the request to the daemon: in-scope paths
     // drop the scope prefix; a daemon origin's out-of-scope requests (the
     // daemon's own root routes, see ./route) map verbatim.
-    if (isUiDocumentRequest(request.method, daemonPath) && typeof caches !== "undefined") {
+    if (isUiDocumentRequest(request.method, daemonPath, request.destination) && c.state !== "revoked" && typeof caches !== "undefined") {
       const cache = await openUiCache()
       if (!cache) return await fetchThroughTunnel(c, request)
       return await fetchUiDocument({
@@ -250,7 +250,7 @@ async function proxy(request: Request, daemonPath: string, waitUntil: (work: Pro
         waitUntil,
       })
     }
-    if (isUiAssetRequest(request.method, daemonPath) && typeof caches !== "undefined") {
+    if (isUiAssetRequest(request.method, daemonPath) && c.state !== "revoked" && typeof caches !== "undefined") {
       const cache = await openUiCache()
       if (!cache) return await fetchThroughTunnel(c, request)
       return await fetchUiAsset({

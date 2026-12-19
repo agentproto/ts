@@ -21,8 +21,16 @@ export const UI_CACHE_NAME = "agentproto-ui-document:v1"
  *  slash: the page itself, never its sub-routes or API. */
 const UI_DOCUMENT_PATH = /^\/apps\/(?:@[^/]+\/)?[^/]+\/ui\/?$/
 
-export function isUiDocumentRequest(method: string, daemonPath: string): boolean {
-  return method === "GET" && UI_DOCUMENT_PATH.test(daemonPath.split("?")[0] ?? "")
+/** The daemon varies the document's framing headers (CSP frame-ancestors,
+ *  X-Frame-Options, etag) on Origin / Referer / Sec-Fetch-Dest and on
+ *  `?embed=`: a copy cached for one context must not serve another, so
+ *  embedded loads always go to the daemon. */
+export function isUiDocumentRequest(method: string, daemonPath: string, destination = ""): boolean {
+  if (method !== "GET") return false
+  if (destination === "iframe" || destination === "frame" || destination === "embed" || destination === "object") return false
+  const [path = "", query = ""] = daemonPath.split("?")
+  if (/(^|&)embed(=|&|$)/.test(query)) return false
+  return UI_DOCUMENT_PATH.test(path)
 }
 
 export interface UiCache {
