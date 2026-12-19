@@ -1272,10 +1272,8 @@ export type {
   UsageReadContext,
   UsageReadResult,
 } from "./accounts/usage.js"
-export { deriveSessionType, parseWindow, rollupUsage } from "./accounts/usage-rollup.js"
+export { deriveSessionType, parseWindow, rollupUsage, type SessionType, type SessionTypeSignals } from "./accounts/usage-rollup.js"
 export type {
-  SessionType,
-  SessionTypeSignals,
   UsageSnapshotRecord,
   SessionSnapshots,
   UsageBucket,
