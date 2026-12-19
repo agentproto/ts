@@ -199,6 +199,35 @@ describe("langfuseSessionTracer", () => {
     expect(usageUpd?.body).toMatchObject({ usageDetails: { input: 10, output: 20 } })
   })
 
+  it("omits costDetails at turn-end when a zero-cost usage_update frame came first", async () => {
+    const { tracer, byType } = makeTracer()
+    tracer.setSessionMetadata("s13", { model: "deepseek-v4-1-flash-1017" })
+    tracer.recordPrompt("s13", "hi")
+    // applyUsageRead synthesizes this exact frame from a reader that cannot
+    // price the route (costUsd: 0) — a later update that omits costDetails
+    // would not clear it, so the turn-end update must not set it either.
+    tracer.recordEvent(
+      "s13",
+      ev({ kind: "usage_update", tokensIn: 4703, tokensOut: 1033, cost: { amount: 0, currency: "USD" } }),
+    )
+    tracer.recordEvent("s13", ev({ kind: "turn-end", reason: "completed" }))
+    await tracer.flush()
+
+    const genUpd = byType("generation-update").find((i) => i.id === "s13:turn:1#gen-update")
+    expect(genUpd).toBeDefined()
+    expect(genUpd?.body).not.toHaveProperty("costDetails")
+    expect(genUpd?.body).toMatchObject({ usageDetails: { input: 4703, output: 1033 } })
+  })
+
+  it("enqueues no id-only update for a zero cost with neither tokens nor model", async () => {
+    const { tracer, byType } = makeTracer()
+    tracer.recordPrompt("s14", "hi")
+    tracer.recordUsageSnapshot("s14", { source: "computed", costUsd: 0 })
+    await tracer.flush()
+
+    expect(byType("generation-update").find((i) => i.id === "s14:turn:1#gen-usage")).toBeUndefined()
+  })
+
   it("seeds the generation's model from the session metadata when the usage snapshot has none", async () => {
     const { tracer, byType } = makeTracer()
     tracer.setSessionMetadata("s7", { model: "deepseek-v4-1-flash-1017" })

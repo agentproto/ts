@@ -319,7 +319,14 @@ export function langfuseSessionTracer(
                 ...(gen.tokensIn !== undefined || gen.tokensOut !== undefined
                   ? { usageDetails: { input: gen.tokensIn ?? 0, output: gen.tokensOut ?? 0 } }
                   : {}),
-                ...(gen.costUsd !== undefined ? { costDetails: { total: gen.costUsd } } : {}),
+                // Same rule as recordUsageSnapshot: `usage_update` frames carry
+                // an unpriced route's 0 here (applyUsageRead synthesizes one from
+                // the reader), and an explicit 0 would override Langfuse's model
+                // price — and a later update omitting costDetails cannot clear
+                // it back.
+                ...(gen.costUsd !== undefined && gen.costUsd > 0
+                  ? { costDetails: { total: gen.costUsd } }
+                  : {}),
               }),
             })
           }
@@ -361,7 +368,11 @@ export function langfuseSessionTracer(
       // even when the model IS priced there. Omitted, the cost falls back to
       // Langfuse's model pricing; tokens still travel either way.
       const hasTokens = usage.tokensIn !== undefined || usage.tokensOut !== undefined
-      if (usage.costUsd === undefined && !hasTokens && usage.model === undefined) return
+      const hasCost = usage.costUsd !== undefined && usage.costUsd > 0
+      // A zero cost no longer counts as something to send: once it is omitted,
+      // a snapshot with neither tokens nor a model would only enqueue an
+      // id-only update.
+      if (!hasCost && !hasTokens && usage.model === undefined) return
       client.enqueue({
         id: `${gen.id}#gen-usage`,
         type: "generation-update",
@@ -373,9 +384,7 @@ export function langfuseSessionTracer(
           ...(hasTokens
             ? { usageDetails: { input: usage.tokensIn ?? 0, output: usage.tokensOut ?? 0 } }
             : {}),
-          ...(usage.costUsd !== undefined && usage.costUsd > 0
-            ? { costDetails: { total: usage.costUsd } }
-            : {}),
+          ...(hasCost ? { costDetails: { total: usage.costUsd } } : {}),
         }),
       })
     },
