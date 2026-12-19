@@ -217,3 +217,12 @@ describe("isUiDocumentRequest framing", () => {
     expect(isUiDocumentRequest("GET", "/apps/demo/ui/", "document")).toBe(true)
   })
 })
+
+describe("embed detection on the real worker path", () => {
+  it("sees ?embed= once the search string is appended to the daemon path", () => {
+    const daemonPath = "/apps/@agentik/session-chat/ui/"
+    const search = new URL("https://x.example.test/d/abc/apps/@agentik/session-chat/ui/?embed=1&et=t").search
+    expect(isUiDocumentRequest("GET", `${daemonPath}${search}`, "")).toBe(false)
+    expect(isUiDocumentRequest("GET", `${daemonPath}`, "")).toBe(true)
+  })
+})

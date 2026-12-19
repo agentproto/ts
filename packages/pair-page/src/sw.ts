@@ -205,10 +205,8 @@ function onState(c: TunnelClient, change: StateChange): void {
     offlineTimer = null
   }
   // Both terminal: the client stops retrying, and only a new pairing helps.
-  if (state === "revoked") {
-    void recoveries.delete(id).catch(() => {})
-    void caches.delete(`${UI_CACHE_NAME}:${id}`).catch(() => {})
-  }
+  if (state === "revoked") void recoveries.delete(id).catch(() => {})
+  if (state === "revoked" || state === "outdated") void caches.delete(`${UI_CACHE_NAME}:${id}`).catch(() => {})
   if (state === "revoked" || state === "outdated") void leaveControlCenter(state)
   if (state === "offline" && !offlineTimer) {
     offlineTimer = setTimeout(() => {
@@ -223,6 +221,11 @@ function errorCode(err: unknown): string {
   if (isOutdatedPairingError(err)) return "outdated"
   if (err instanceof TunnelClientError || err instanceof NotPairedError) return err.code
   return "error"
+}
+
+/** A pairing in a terminal state must not be answered from the cache. */
+function cacheUsable(c: TunnelClient): boolean {
+  return c.state !== "revoked" && c.state !== "outdated"
 }
 
 /** Cache Storage can be unavailable (private mode, quota): then go uncached. */
@@ -240,7 +243,7 @@ async function proxy(request: Request, daemonPath: string, waitUntil: (work: Pro
     // The client's mapPath maps the request to the daemon: in-scope paths
     // drop the scope prefix; a daemon origin's out-of-scope requests (the
     // daemon's own root routes, see ./route) map verbatim.
-    if (isUiDocumentRequest(request.method, daemonPath, request.destination) && c.state !== "revoked" && typeof caches !== "undefined") {
+    if (isUiDocumentRequest(request.method, `${daemonPath}${new URL(request.url).search}`, request.destination) && cacheUsable(c) && typeof caches !== "undefined") {
       const cache = await openUiCache()
       if (!cache) return await fetchThroughTunnel(c, request)
       return await fetchUiDocument({
@@ -250,7 +253,7 @@ async function proxy(request: Request, daemonPath: string, waitUntil: (work: Pro
         waitUntil,
       })
     }
-    if (isUiAssetRequest(request.method, daemonPath) && c.state !== "revoked" && typeof caches !== "undefined") {
+    if (isUiAssetRequest(request.method, daemonPath) && cacheUsable(c) && typeof caches !== "undefined") {
       const cache = await openUiCache()
       if (!cache) return await fetchThroughTunnel(c, request)
       return await fetchUiAsset({
