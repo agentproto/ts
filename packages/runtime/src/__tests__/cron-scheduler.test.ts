@@ -1038,7 +1038,7 @@ describe("CronScheduler — create-time adapter check", () => {
     try {
       const job = await scheduler.create({
         schedule: "0 9 * * *",
-        action: { kind: "agent", adapter: "box-only-adapter", sandbox: { provider: "local", config: {} }, prompt: "x" },
+        action: { kind: "agent", adapter: "box-only-adapter", sandbox: { provider: "local", config: {} } as never, prompt: "x" },
       })
       expect(job.id).toMatch(/^cron_/)
       expect(resolveAgentAdapter).not.toHaveBeenCalled()
