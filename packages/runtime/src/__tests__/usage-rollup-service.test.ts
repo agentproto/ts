@@ -28,6 +28,9 @@ type DescStub = {
   accessProfile?: { profileRef: string }
   harness?: string
   adapterSlug?: string
+  origin?: string
+  sandboxId?: string
+  sandboxDeliveryTarget?: unknown
 }
 
 /** Minimal registry exposing only `list()` + `readUsageSnapshots()`, the two
@@ -99,6 +102,22 @@ describe("collectSessionSnapshots", () => {
     const b = out.find(s => s.sessionId === "b")
     expect(a).toMatchObject({ profileRef: "max", harness: "claude-code" })
     expect(b).toMatchObject({ profileRef: undefined, harness: "hermes" })
+  })
+
+  it("derives each entry's type off the descriptor — ci, sandbox, local", async () => {
+    const registry = fakeRegistry(
+      [
+        { id: "ci", kind: "agent-cli", adapterSlug: "claude-code", origin: "ci:pr-review" },
+        { id: "box", kind: "agent-cli", adapterSlug: "claude-code", sandboxId: "sbx_1" },
+        { id: "plain", kind: "agent-cli", adapterSlug: "claude-code" },
+      ],
+      { ci: [snap(1)], box: [snap(2)], plain: [snap(3)] },
+    )
+    const out = await collectSessionSnapshots(registry)
+    const typeOf = (id: string) => out.find(s => s.sessionId === id)?.type
+    expect(typeOf("ci")).toBe("ci")
+    expect(typeOf("box")).toBe("sandbox")
+    expect(typeOf("plain")).toBe("local")
   })
 
   it("tolerates a per-session read failure — treats it as no snapshots", async () => {
