@@ -42,6 +42,7 @@ import { appUiBridgeTarget, parseAppUiPagePath } from "../apps/ui-page-path.js"
 import { renderAppUiBuildingHtml, renderAppUiErrorHtml } from "../apps/ui-placeholder.js"
 import { INSTALLED_STORE_APP_ID, STORE_PANEL_APP_ID, resolveBuiltinPanelUi } from "../apps/builtin-apps.js"
 import { isValidAppEmbedToken } from "../embed-tokens.js"
+import { isSameOriginRequest } from "../apps/link-gate.js"
 import { mimeTypeFor } from "../messaging/outbound-adapters.js"
 import { resolvePublicBase, resolveRequestHttpBaseUrl } from "../public-origins.js"
 
@@ -650,4 +651,38 @@ export async function handleAppExternalBlob(
   const stream = createReadStream(target)
   stream.on("error", () => res.destroy())
   stream.pipe(res)
+}
+
+/** True when a page loads its own shell: the browser reports the same origin
+ *  (`Sec-Fetch-Site: same-origin`, which a page script cannot set — the `Sec-`
+ *  prefix is forbidden to it) AND the request was reached at the origin its
+ *  `Origin` names. Both are required: `X-Forwarded-Host` is NOT a forbidden
+ *  header, so a page that named its own origin in it would pass on that alone. */
+export function appUiShellSameOrigin(req: IncomingMessage): boolean {
+  return req.headers["sec-fetch-site"] === "same-origin" && isSameOriginRequest(req)
+}
+
+/** The origin guard plus its refusal log. `guardBrowserOrigin` writes the 403
+ *  and says nothing, so a shell that cannot load its own files left no trace
+ *  anywhere. Route and Origin only: the page keeps its link token in the URL
+ *  fragment, which never reaches the server, and the query string may carry an
+ *  embed token, so neither is logged. */
+export function guardAppUiShell(
+  req: IncomingMessage,
+  res: ServerResponse,
+  appId: string,
+  guard: (req: IncomingMessage, res: ServerResponse) => boolean,
+): boolean {
+  if (!guard(req, res)) return false
+  console.warn(
+    "[app-ui] shell refused: " +
+      JSON.stringify({
+        app: appId,
+        route: (req.url ?? "").split("?")[0] ?? "/",
+        origin: req.headers.origin ?? null,
+        secFetchDest: req.headers["sec-fetch-dest"] ?? null,
+        secFetchSite: req.headers["sec-fetch-site"] ?? null,
+      }),
+  )
+  return true
 }
