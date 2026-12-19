@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { pruneUiCaches, fetchUiAsset, fetchUiDocument, isUiAssetRequest, isUiDocumentRequest, type UiCache } from "../lib/ui-cache"
+import { bareAssetRequest, pruneUiCaches, fetchUiAsset, fetchUiDocument, isUiAssetRequest, isUiDocumentRequest, type UiCache } from "../lib/ui-cache"
 
 function memoryCache(): UiCache & { store: Map<string, Response> } {
   const store = new Map<string, Response>()
@@ -224,5 +224,25 @@ describe("embed detection on the real worker path", () => {
     const search = new URL("https://x.example.test/d/abc/apps/@agentik/session-chat/ui/?embed=1&et=t").search
     expect(isUiDocumentRequest("GET", `${daemonPath}${search}`, "")).toBe(false)
     expect(isUiDocumentRequest("GET", `${daemonPath}`, "")).toBe(true)
+  })
+})
+
+describe("bareAssetRequest", () => {
+  it("keeps the url and drops the browser-set Origin / Referer / Sec-Fetch headers", () => {
+    const original = new Request("https://x.example.test/d/abc/apps/demo/ui/assets/a.js", {
+      headers: {
+        origin: "https://x.example.test",
+        referer: "https://x.example.test/d/abc/",
+        "sec-fetch-dest": "script",
+        accept: "*/*",
+      },
+    })
+    const bare = bareAssetRequest(original)
+    expect(bare.url).toBe(original.url)
+    expect(bare.method).toBe("GET")
+    expect(bare.headers.get("origin")).toBeNull()
+    expect(bare.headers.get("referer")).toBeNull()
+    expect(bare.headers.get("sec-fetch-dest")).toBeNull()
+    expect(bare.headers.get("accept")).toBe("*/*")
   })
 })

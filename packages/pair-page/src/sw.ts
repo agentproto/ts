@@ -48,6 +48,7 @@ import {
 import { proxyRoute, scopePrefix } from "./lib/route"
 import { fetchThroughTunnel } from "./lib/proxy-fetch"
 import {
+  bareAssetRequest,
   fetchUiAsset,
   fetchUiDocument,
   isUiAssetRequest,
@@ -253,15 +254,21 @@ async function proxy(request: Request, daemonPath: string, waitUntil: (work: Pro
         waitUntil,
       })
     }
-    if (isUiAssetRequest(request.method, daemonPath) && cacheUsable(c) && typeof caches !== "undefined") {
-      const cache = await openUiCache()
-      if (!cache) return await fetchThroughTunnel(c, request)
-      return await fetchUiAsset({
-        cache,
-        request,
-        fetcher: r => fetchThroughTunnel(c, r),
-        waitUntil,
-      })
+    if (isUiAssetRequest(request.method, daemonPath)) {
+      // No Origin on its way to the daemon (see bareAssetRequest).
+      const bare = bareAssetRequest(request)
+      if (cacheUsable(c) && typeof caches !== "undefined") {
+        const cache = await openUiCache()
+        if (cache) {
+          return await fetchUiAsset({
+            cache,
+            request: bare,
+            fetcher: r => fetchThroughTunnel(c, r),
+            waitUntil,
+          })
+        }
+      }
+      return await fetchThroughTunnel(c, bare)
     }
     return await fetchThroughTunnel(c, request)
   } catch (err) {
