@@ -82,7 +82,7 @@ describe("cron prompt-session — agent label target", () => {
       recurring: true,
       action: { kind: "prompt-session", agent: "pm", prompt: "status?" },
     })
-    const result = await scheduler.run(job.id)
+    const { result } = await scheduler.run(job.id)
 
     expect(result?.ok).toBe(true)
     expect(spy).toHaveBeenCalledWith(live.id, "status?", { source: "cron" })
@@ -126,7 +126,7 @@ describe("cron prompt-session — agent label target", () => {
     const second = spawnLabelled(registry, "pm")
     registry.markRetired(first.id, { continuedTo: second.id, cause: "continued" })
 
-    const result = await scheduler.run(job.id)
+    const { result } = await scheduler.run(job.id)
 
     expect(result?.ok).toBe(true)
     expect(spy).toHaveBeenLastCalledWith(second.id, "ping", { source: "cron" })
@@ -150,7 +150,7 @@ describe("cron prompt-session — agent label target", () => {
       schedule: "0 0 1 1 *",
       action: { kind: "prompt-session", agent: "pm", prompt: "ping" },
     })
-    const result = await scheduler.run(job.id)
+    const { result } = await scheduler.run(job.id)
 
     expect(result?.ok).toBe(true)
     expect(spy).toHaveBeenCalledWith(second.id, "ping", { source: "cron" })
@@ -169,7 +169,7 @@ describe("cron prompt-session — agent label target", () => {
       schedule: "0 0 1 1 *",
       action: { kind: "prompt-session", agent: "pm", prompt: "ping" },
     })
-    const result = await scheduler.run(job.id)
+    const { result } = await scheduler.run(job.id)
 
     expect(result?.ok).toBe(true)
     expect(spy).toHaveBeenCalledWith(newer.id, "ping", { source: "cron" })
@@ -186,7 +186,7 @@ describe("cron prompt-session — agent label target", () => {
       schedule: "0 0 1 1 *",
       action: { kind: "prompt-session", agent: "nobody", prompt: "ping" },
     })
-    const result = await scheduler.run(job.id)
+    const { result } = await scheduler.run(job.id)
 
     expect(result?.ok).toBe(false)
     expect(result?.summary).toMatch(/nobody/)
@@ -208,7 +208,7 @@ describe("cron prompt-session — agent label target", () => {
       schedule: "0 0 1 1 *",
       action: { kind: "prompt-session", agent: "pm", prompt: "ping" },
     })
-    const result = await scheduler.run(job.id)
+    const { result } = await scheduler.run(job.id)
 
     expect(result?.ok).toBe(true)
     expect(result?.summary).toMatch(/busy.*tick queued/)
@@ -263,7 +263,7 @@ describe("cron prompt-session — agent label target", () => {
         schedule: "0 0 1 1 *",
         action: { kind: "prompt-session", agent: "pm", prompt: "wake up!" },
       })
-      const result = await scheduler.run(job.id)
+      const { result } = await scheduler.run(job.id)
 
       expect(result?.ok).toBe(true)
       expect(result?.summary).toContain("sess_resumed")
@@ -297,7 +297,7 @@ describe("cron prompt-session — agent label target", () => {
       prompt: "status?",
     })
 
-    const result = await scheduler.run(job.id)
+    const { result } = await scheduler.run(job.id)
     expect(result?.ok).toBe(true)
     expect(result?.summary).toBe(`re-prompted session ${live.id}`)
     expect(spy).toHaveBeenCalledWith(live.id, "status?", { source: "cron" })
@@ -343,7 +343,7 @@ describe("cron prompt-session — target normalization", () => {
     try {
       const job = scheduler.get("cron_persisted")!
       expect(job.action).toEqual({ kind: "prompt-session", agent: "pm", prompt: "ping" })
-      const result = await scheduler.run("cron_persisted")
+      const { result } = await scheduler.run("cron_persisted")
       expect(result?.ok).toBe(true)
       expect(spy).toHaveBeenCalledWith(live.id, "ping", { source: "cron" })
     } finally {

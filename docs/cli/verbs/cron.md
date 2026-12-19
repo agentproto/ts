@@ -103,7 +103,9 @@ Deletes a job via `DELETE /cron/:id`. Accepts `delete` and `rm` as aliases.
 ### `run <id>`
 
 Fires a job **now** via `POST /cron/:id/run`, out of band, and reports the
-result.
+result. The response carries `fired` (`false` when a run is already in
+progress) plus `sessionId` when the action produced one; a manual fire during
+an ongoing observation does not start a second run.
 
 A manual fire is the *same* fire the scheduler would have run, not a rehearsal:
 it records `lastResult`, and on a `--once` job it **consumes the single fire**

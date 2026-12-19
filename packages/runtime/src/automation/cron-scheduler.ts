@@ -71,23 +71,47 @@ import {
   assertCronActionAllowed,
   assertCronAdapterResolvable,
   CRON_AGENT_TARGET_PREFIX,
+  DEFAULT_MAX_CONSECUTIVE_FAILURES,
+  DEFAULT_OBSERVE_TIMEOUT_MS,
   isCronNotify,
+  mergeCronAction,
   normalizeCronAction,
   normalizeCronNotify,
+  parseCronAction,
+  summarizeCronOutcome,
   type CronAction,
+  type CronActionPatch,
   type CronAdapterCheckDeps,
   type CronNotify,
+  type CronRun,
+  type CronRunOutcome,
+  type CronRunsPage,
+  type CronTurnObservation,
 } from "./cron-action.js"
 
 export {
   assertCronActionAllowed,
   assertCronAdapterResolvable,
   CRON_AGENT_TARGET_PREFIX,
+  cronActionSchema,
+  cronJobHealth,
+  DEFAULT_MAX_CONSECUTIVE_FAILURES,
+  DEFAULT_OBSERVE_TIMEOUT_MS,
   isCronNotify,
   isSelfSchedulingTool,
   normalizeCronAction,
 } from "./cron-action.js"
-export type { CronAction, CronAdapterCheckDeps, CronNotify } from "./cron-action.js"
+export type {
+  CronAction,
+  CronActionPatch,
+  CronAdapterCheckDeps,
+  CronJobHealth,
+  CronNotify,
+  CronRun,
+  CronRunOutcome,
+  CronRunsPage,
+  CronTurnObservation,
+} from "./cron-action.js"
 
 export type { CronCreator }
 
@@ -178,29 +202,6 @@ export interface CronJob {
   createdBy?: CronCreator
 }
 
-/** Real outcome of a single cron run, as recorded in the ledger. */
-export type CronRunOutcome = "produced" | "empty" | "errored" | "timeout"
-
-export interface CronRun {
-  runId: string
-  jobId: string
-  startedAt: string
-  endedAt: string
-  ok: boolean
-  sessionId?: string
-  result: string
-  error?: string
-  /**
-   * Real outcome, when the run was observed to completion (or classified from
-   * a known action status). Optional so ledger entries written before this
-   * field existed still parse.
-   */
-  outcome?: CronRunOutcome
-  /** Output tokens the spawned session produced, when reported. */
-  tokensOut?: number
-  /** Wall-clock duration of the observed run, when known. */
-  durationMs?: number
-}
 
 export interface CronUpdate {
   label?: string | null
@@ -208,7 +209,7 @@ export interface CronUpdate {
   timezone?: string | null
   recurring?: boolean
   active?: boolean
-  action?: CronAction
+  action?: CronActionPatch
   /** Set/replace; `null` clears it (back to `always`). */
   notify?: CronNotify | null
   maxConsecutiveFailures?: number
@@ -217,26 +218,6 @@ export interface CronUpdate {
   expiresAt?: string | null
 }
 
-export interface CronRunsPage {
-  runs: CronRun[]
-  nextCursor?: string
-}
-
-/**
- * What an observed session's first turn produced. Mirrors the values stored
- * in `CronRun.outcome` / `CronJob.lastOutcome`.
- */
-export interface CronTurnObservation {
-  outcome: CronRunOutcome
-  /** Output tokens the session reported for the turn, when known. */
-  tokensOut?: number
-  /** The adapter's turn-end `reason` (e.g. `"error"`), when reported. */
-  reason?: string
-  /** Captured in-band error text, when the turn errored. */
-  error?: string
-  /** Wall-clock duration of the observed turn, when known. */
-  durationMs?: number
-}
 
 /**
  * Follows a cron-spawned session until its FIRST turn ends (or a bound
@@ -252,19 +233,6 @@ export type CronTurnObserver = (input: {
   timeoutMs: number
 }) => Promise<CronTurnObservation>
 
-/** Health view surfaced by `cron_list`. */
-export interface CronJobHealth {
-  lastOutcome?: CronRunOutcome
-  consecutiveFailures: number
-  pausedReason?: string
-  maxConsecutiveFailures: number
-}
-
-/** Pause after this many consecutive non-productive runs unless a job overrides it. */
-export const DEFAULT_MAX_CONSECUTIVE_FAILURES = 2
-
-/** Default bound on following a spawned session's first turn (30 min). */
-export const DEFAULT_OBSERVE_TIMEOUT_MS = 30 * 60_000
 
 /**
  * Default `expiresAt` window for an `ownedBy` job created without one. A
@@ -275,16 +243,6 @@ export const DEFAULT_OBSERVE_TIMEOUT_MS = 30 * 60_000
  * 24h would race the very fire the job exists for.
  */
 export const DEFAULT_OWNED_JOB_TTL_MS = 7 * 24 * 60 * 60_000
-
-/** Project a job's health for `cron_list` / callers that don't read the ledger. */
-export function cronJobHealth(job: CronJob): CronJobHealth {
-  return {
-    ...(job.lastOutcome ? { lastOutcome: job.lastOutcome } : {}),
-    consecutiveFailures: job.consecutiveFailures ?? 0,
-    ...(job.pausedReason ? { pausedReason: job.pausedReason } : {}),
-    maxConsecutiveFailures: job.maxConsecutiveFailures ?? DEFAULT_MAX_CONSECUTIVE_FAILURES,
-  }
-}
 
 export interface CronScheduler {
   /**
@@ -350,12 +308,30 @@ export interface CronScheduler {
 
   /**
    * Manually fire a job immediately, bypassing its schedule.
-   * Returns the job's lastResult once the action completes.
+   *
+   * `wait` defaults to true: resolves once the run is finalized and carries
+   * the job's lastResult. With `wait: false` it resolves as soon as the
+   * action is dispatched (the spawn lease is released), leaving the
+   * observation of the spawned session and the ledger write running in the
+   * background.
+   *
+   * `fired` is false when a spawn or an observation is already in progress
+   * for this job: nothing new was started.
    */
-  run(id: string): Promise<CronJob["lastResult"]>
+  run(id: string, opts?: { wait?: boolean }): Promise<CronRunHandle>
 
   /** Clean up: stop the tick interval. */
   shutdown(): void
+}
+
+/** What a manual `run()` started (or refused), and the outcome when it waited. */
+export interface CronRunHandle {
+  fired: boolean
+  /** The session the action produced, or the one already in flight when
+   *  `fired` is false. */
+  sessionId?: string
+  /** The job's lastResult, only when the caller waited for the run to finish. */
+  result?: CronJob["lastResult"]
 }
 
 // ── Internal state ───────────────────────────────────────────────────
@@ -1116,33 +1092,6 @@ export function createCronScheduler(opts: {
     }
   }
 
-  /** Metrics suffix for a run summary, e.g. " (120 output tokens, 4210ms)". */
-  const metricsSuffix = (obs: CronTurnObservation, includeTokens: boolean): string => {
-    const parts: string[] = []
-    if (includeTokens && obs.tokensOut !== undefined) parts.push(`${obs.tokensOut} output tokens`)
-    if (obs.durationMs !== undefined) parts.push(`${obs.durationMs}ms`)
-    return parts.length > 0 ? ` (${parts.join(", ")})` : ""
-  }
-
-  /** Human-readable summary for a completed run's real outcome. */
-  const summarizeOutcome = (
-    outcome: CronRunOutcome,
-    obs: CronTurnObservation,
-    sessionId: string | undefined,
-    fallback?: string,
-  ): string => {
-    const who = sessionId ? `session ${sessionId}` : "run"
-    switch (outcome) {
-      case "produced":
-        return fallback ?? `${who} produced output${metricsSuffix(obs, true)}`
-      case "empty":
-        return `empty: ${who} produced no output${metricsSuffix(obs, true)}`
-      case "timeout":
-        return `timeout: ${who} did not finish its first turn within ${obs.durationMs ?? observeTimeoutMs}ms`
-      case "errored":
-        return `errored: ${who} ${obs.error ?? obs.reason ?? "turn failed"}`
-    }
-  }
 
   /**
    * Record a finished run in the ledger, emit its outcome event, and apply the
@@ -1163,7 +1112,13 @@ export function createCronScheduler(opts: {
     const { job } = state
     const outcome = obs.outcome
     const productive = outcome === "produced"
-    const summary = summarizeOutcome(outcome, obs, sessionId, productive ? fallbackSummary : undefined)
+    const summary = summarizeCronOutcome(
+      outcome,
+      obs,
+      sessionId,
+      observeTimeoutMs,
+      productive ? fallbackSummary : undefined,
+    )
     const runError = outcome === "errored" ? (obs.error ?? spawnError ?? summary) : undefined
     appendRun({
       runId: `run_${randomUUID()}`,
@@ -1176,11 +1131,16 @@ export function createCronScheduler(opts: {
       outcome,
       ...(obs.tokensOut !== undefined ? { tokensOut: obs.tokensOut } : {}),
       ...(obs.durationMs !== undefined ? { durationMs: obs.durationMs } : {}),
+      ...(obs.reason ? { reason: obs.reason } : {}),
       ...(runError ? { error: runError } : {}),
     })
+    // An operator stop is deliberate: it is still recorded below, but it is
+    // not reported as a job failure (no `cron:failed` event), and it neither
+    // increments the counter nor can trip the auto-pause.
+    const stopped = obs.reason === "stopped"
     if (productive) {
       sessionEvents.emit({ type: "cron:succeeded", jobId: job.id, label: job.label, summary, ts: endedAt })
-    } else {
+    } else if (!stopped) {
       sessionEvents.emit({ type: "cron:failed", jobId: job.id, label: job.label, error: runError ?? summary, ts: endedAt })
     }
     job.lastResult = { ok: productive, summary }
@@ -1189,7 +1149,7 @@ export function createCronScheduler(opts: {
     const max = job.maxConsecutiveFailures ?? DEFAULT_MAX_CONSECUTIVE_FAILURES
     if (productive) {
       job.consecutiveFailures = 0
-    } else {
+    } else if (!stopped) {
       job.consecutiveFailures = (job.consecutiveFailures ?? 0) + 1
       if (job.active && job.consecutiveFailures >= max) {
         job.active = false
@@ -1211,13 +1171,20 @@ export function createCronScheduler(opts: {
     persistNow()
   }
 
-  const fireJob = async (state: JobState): Promise<void> => {
-    // `tick()` intentionally does not await fireJob. Without the spawn lease, a
-    // slow agent start leaves nextRunAt in the past and every subsequent tick
-    // starts another identical agent before the first one completes. The
-    // `observing` lease additionally holds off a re-fire while a previous run
-    // is still being followed to its first turn-end.
-    if (state.running || state.observing) return
+  /**
+   * Spawn phase of one run: takes the leases, executes the action, advances
+   * the schedule and starts the observation. Resolves once the action has
+   * been dispatched (or refused); `done` settles when the run is finalized.
+   */
+  const startRun = async (
+    state: JobState,
+  ): Promise<{ fired: boolean; sessionId?: string; done: Promise<void> }> => {
+    // `tick()` intentionally does not await the whole run. Without the spawn
+    // lease, a slow agent start leaves nextRunAt in the past and every
+    // subsequent tick starts another identical agent before the first one
+    // completes. The `observing` lease additionally holds off a re-fire while
+    // a previous run is still being followed to its first turn-end.
+    if (state.running || state.observing) return { fired: false, done: Promise.resolve() }
     state.running = true
 
     const { job } = state
@@ -1263,20 +1230,22 @@ export function createCronScheduler(opts: {
     const observe = result.observe ?? true
     if (!error && sessionId && observeTurn && observe) {
       state.observing = true
-      let obs: CronTurnObservation
-      try {
-        obs = await observeTurn({
-          sessionId,
-          jobId: job.id,
-          timeoutMs: job.runTimeoutMs ?? observeTimeoutMs,
-        })
-      } catch (err) {
-        obs = { outcome: "errored", error: err instanceof Error ? err.message : String(err) }
-      } finally {
-        state.observing = false
-      }
-      finalizeRun(state, startedAt, new Date().toISOString(), obs, sessionId, error)
-      return
+      const done = (async (): Promise<void> => {
+        let obs: CronTurnObservation
+        try {
+          obs = await observeTurn({
+            sessionId,
+            jobId: job.id,
+            timeoutMs: job.runTimeoutMs ?? observeTimeoutMs,
+          })
+        } catch (err) {
+          obs = { outcome: "errored", error: err instanceof Error ? err.message : String(err) }
+        } finally {
+          state.observing = false
+        }
+        finalizeRun(state, startedAt, new Date().toISOString(), obs, sessionId, error)
+      })()
+      return { fired: true, sessionId, done }
     }
 
     // No observer wired (or nothing to follow): the action's own success or
@@ -1292,6 +1261,12 @@ export function createCronScheduler(opts: {
       error,
       result.summary,
     )
+    return { fired: true, ...(sessionId ? { sessionId } : {}), done: Promise.resolve() }
+  }
+
+  /** One complete run, awaited end to end: the tick's fire path. */
+  const fireJob = async (state: JobState): Promise<void> => {
+    await (await startRun(state)).done
   }
 
   // ── Tick loop ─────────────────────────────────────────────────────
@@ -1329,8 +1304,10 @@ export function createCronScheduler(opts: {
       assertCronActionAllowed(rawAction)
       const notify = normalizeCronNotify(rawNotify)
       // Normalizes the `agent:<label>` spelling into the action's `agent`
-      // field and refuses an action that names two (or zero) targets.
-      const action = normalizeCronAction(rawAction)
+      // field, refuses an action that names two (or zero) targets, and
+      // requires every field the action's kind needs (the HTTP create route
+      // casts a body, so the check cannot rely on the MCP schema alone).
+      const action = parseCronAction(normalizeCronAction(rawAction))
       // Validate schedule — throws SyntaxError if invalid.
       const cronInstance = parseCron(schedule, timezone)
       await assertCronAdapterResolvable(action, {
@@ -1415,7 +1392,13 @@ export function createCronScheduler(opts: {
         patch.notify === undefined ? job.notify : (normalizeCronNotify(patch.notify) ?? undefined)
       const schedule = patch.schedule ?? job.schedule
       const timezone = patch.timezone === null ? undefined : (patch.timezone ?? job.timezone)
-      const action = normalizeCronAction(patch.action ?? job.action)
+      // Merge first (a same-kind patch is partial; a different kind replaces
+      // the action), then normalize and require a COMPLETE action: a kind
+      // switch carries no fields from the new variant, so it must supply them
+      // all. The HTTP PATCH route goes through here too.
+      const action = parseCronAction(
+        normalizeCronAction(patch.action ? mergeCronAction(job.action, patch.action) : job.action),
+      )
       if (!schedule) throw new Error("cron schedule must not be empty")
       assertCronActionAllowed(action)
       const cronInstance = parseCron(schedule, timezone)
@@ -1478,11 +1461,33 @@ export function createCronScheduler(opts: {
       persistNow()
     },
 
-    async run(id) {
+    async run(id, runOpts) {
       const state = jobs.get(id)
       if (!state) throw new Error(`cron job not found: ${id}`)
-      await fireJob(state)
-      return state.job.lastResult
+      const wait = runOpts?.wait ?? true
+      const started = await startRun(state)
+      if (!started.fired) {
+        // A spawn or an observation is already in progress: no second run is
+        // started. The in-flight session is reported, and the caller keeps
+        // today's lastResult when it waits.
+        return {
+          fired: false,
+          ...(state.runningSessionId ? { sessionId: state.runningSessionId } : {}),
+          ...(wait && state.job.lastResult ? { result: state.job.lastResult } : {}),
+        }
+      }
+      if (!wait) {
+        // The observation and the ledger write continue in the background;
+        // the outcome is read later with `cron_get` or `cron_runs`.
+        void started.done.catch(() => {})
+        return { fired: true, ...(started.sessionId ? { sessionId: started.sessionId } : {}) }
+      }
+      await started.done
+      return {
+        fired: true,
+        ...(started.sessionId ? { sessionId: started.sessionId } : {}),
+        ...(state.job.lastResult ? { result: state.job.lastResult } : {}),
+      }
     },
 
     shutdown() {

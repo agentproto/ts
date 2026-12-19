@@ -523,7 +523,7 @@ describe("cron prompt-session on a retired session", () => {
         recurring: true,
         action: { kind: "prompt-session", sessionId: "sess_stopped", prompt: "wake" },
       })
-      const result = await scheduler.run(job.id)
+      const { result } = await scheduler.run(job.id)
       expect(result?.ok).toBe(false)
       expect(startSession).not.toHaveBeenCalled()
       expect(reg.list()).toHaveLength(1)
@@ -553,14 +553,14 @@ describe("cron prompt-session on a retired session", () => {
         recurring: true,
         action: { kind: "prompt-session", sessionId: "sess_archived", prompt: "wake" },
       })
-      expect((await scheduler.run(archivedJob.id))?.ok).toBe(false)
+      expect((await scheduler.run(archivedJob.id))?.result?.ok).toBe(false)
       expect(spy).not.toHaveBeenCalled()
       const supersededJob = await scheduler.create({
         schedule: "0 0 1 1 *",
         recurring: true,
         action: { kind: "prompt-session", sessionId: "sess_superseded", prompt: "wake" },
       })
-      expect((await scheduler.run(supersededJob.id))?.ok).toBe(true)
+      expect((await scheduler.run(supersededJob.id))?.result?.ok).toBe(true)
       expect(spy).toHaveBeenCalledWith(head.id, "wake", { source: "cron" })
       expect(startSession).not.toHaveBeenCalled()
     } finally {
@@ -580,7 +580,7 @@ describe("cron prompt-session on a retired session", () => {
         action: { kind: "prompt-session", sessionId: "sess_reused", prompt: "wake" },
       })
       expect(reg.get("sess_reused")?.processAlive).toBe(true)
-      expect((await scheduler.run(job.id))?.ok).toBe(false)
+      expect((await scheduler.run(job.id))?.result?.ok).toBe(false)
       expect(spy).not.toHaveBeenCalled()
     } finally {
       cleanup()

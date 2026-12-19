@@ -92,7 +92,10 @@ export const cronToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "The updated job record.",
-      pitfalls: ["`label`, `timezone` and `notify` accept `null` to clear them."],
+      pitfalls: [
+        "`label`, `timezone` and `notify` accept `null` to clear them.",
+        "A partial `action` is merged onto the stored one when its `kind` matches (nested objects are replaced whole); a different `kind` replaces the action.",
+      ],
     },
     cron_delete: {
       effect: "write",
@@ -135,11 +138,22 @@ export const cronToolDoc = defineToolFamilyDoc({
         {
           label: "Fire a job now to test it",
           args: { jobId: "cron_0196a1b2" },
-          outcome: "Runs the action immediately, bypassing the schedule, and returns `{ jobId, result }`.",
+          outcome: "Runs the action immediately, bypassing the schedule, and returns `{ jobId, fired, result }`.",
+        },
+        {
+          label: "Fire without waiting for the turn",
+          args: { jobId: "cron_0196a1b2", wait: false },
+          outcome:
+            "Returns `{ jobId, fired: true, sessionId }` as soon as the action is dispatched; the observation and the ledger write continue in the background.",
         },
       ],
-      returns: "`result`: the job's last result.",
-      pitfalls: ["It really runs the action: a `command` or `agent` job does its work."],
+      returns:
+        "`fired` (false when a run is already in progress), `sessionId` when one was produced, and `result` (the job's last result) when `wait` is true (the default).",
+      pitfalls: [
+        "It really runs the action: a `command` or `agent` job does its work.",
+        "A one-shot job (`recurring: false`) is consumed by a manual fire, exactly as if its schedule had come round.",
+        "An operator stop is recorded as `reason: \"stopped\"` (`lastOutcome: \"errored\"`, `ok: false`) but is not counted as a job failure, cannot auto-pause the job, and emits no `cron:failed` event.",
+      ],
     },
     cron_runs: {
       effect: "read",

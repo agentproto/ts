@@ -482,11 +482,20 @@ async function runCronRun(args: readonly string[]): Promise<number> {
     )
     return 1
   }
+  if (result["fired"] === false) {
+    const runningSession = typeof result["sessionId"] === "string" ? result["sessionId"] : undefined
+    process.stdout.write(
+      `\u2022 Job ${String(result["jobId"])} is already running` +
+        `${runningSession ? ` (session ${runningSession})` : ""}; no new run was started.\n`,
+    )
+    return 0
+  }
   const lr = result["result"] as Record<string, unknown> | undefined
   const ok      = lr?.["ok"]
   const summary = lr?.["summary"] ?? "(no output)"
+  const sessionId = typeof result["sessionId"] === "string" ? result["sessionId"] : undefined
   process.stdout.write(
-    `${ok ? "\u2713" : "\u2717"} Job ${String(result["jobId"])} fired. Result: ${String(summary)}\n`,
+    `${ok ? "\u2713" : "\u2717"} Job ${String(result["jobId"])} fired${sessionId ? ` (session ${sessionId})` : ""}. Result: ${String(summary)}\n`,
   )
   return 0
 }

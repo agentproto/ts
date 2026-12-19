@@ -62,7 +62,7 @@ function makeFakeCronScheduler(): CronScheduler {
     async run(id) {
       const job = jobs.get(id)
       if (!job) throw new Error(`cron job not found: ${id}`)
-      return job.lastResult
+      return { fired: true, ...(job.lastResult ? { result: job.lastResult } : {}) }
     },
     shutdown() {},
   }

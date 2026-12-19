@@ -97,7 +97,9 @@ export async function handleCron(
     const jobId = decodeURIComponent(runMatch[1] ?? "")
     try {
       const result = await scheduler.run(jobId)
-      json(200, { jobId, result })
+      // Additive: `jobId` and `result` stay, plus whether a run started and
+      // the session it spawned.
+      json(200, { jobId, ...result })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       const status = msg.includes("not found") ? 404 : 500
