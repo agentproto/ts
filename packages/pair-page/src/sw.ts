@@ -47,6 +47,14 @@ import {
 } from "./lib/pair"
 import { proxyRoute, scopePrefix } from "./lib/route"
 import { fetchThroughTunnel } from "./lib/proxy-fetch"
+import {
+  fetchUiAsset,
+  fetchUiDocument,
+  isUiAssetRequest,
+  isUiDocumentRequest,
+  pruneUiCaches,
+  UI_CACHE_NAME,
+} from "./lib/ui-cache"
 
 declare const self: ServiceWorkerGlobalScope
 
@@ -198,6 +206,7 @@ function onState(c: TunnelClient, change: StateChange): void {
   }
   // Both terminal: the client stops retrying, and only a new pairing helps.
   if (state === "revoked") void recoveries.delete(id).catch(() => {})
+  if (state === "revoked" || state === "outdated") void caches.delete(`${UI_CACHE_NAME}:${id}`).catch(() => {})
   if (state === "revoked" || state === "outdated") void leaveControlCenter(state)
   if (state === "offline" && !offlineTimer) {
     offlineTimer = setTimeout(() => {
@@ -214,12 +223,46 @@ function errorCode(err: unknown): string {
   return "error"
 }
 
-async function proxy(request: Request): Promise<Response> {
+/** A pairing in a terminal state must not be answered from the cache. */
+function cacheUsable(c: TunnelClient): boolean {
+  return c.state !== "revoked" && c.state !== "outdated"
+}
+
+/** Cache Storage can be unavailable (private mode, quota): then go uncached. */
+async function openUiCache(): Promise<Cache | null> {
+  try {
+    return await caches.open(`${UI_CACHE_NAME}:${id}`)
+  } catch {
+    return null
+  }
+}
+
+async function proxy(request: Request, daemonPath: string, waitUntil: (work: Promise<unknown>) => void): Promise<Response> {
   try {
     const c = await getClient()
     // The client's mapPath maps the request to the daemon: in-scope paths
     // drop the scope prefix; a daemon origin's out-of-scope requests (the
     // daemon's own root routes, see ./route) map verbatim.
+    if (isUiDocumentRequest(request.method, `${daemonPath}${new URL(request.url).search}`, request.destination) && cacheUsable(c) && typeof caches !== "undefined") {
+      const cache = await openUiCache()
+      if (!cache) return await fetchThroughTunnel(c, request)
+      return await fetchUiDocument({
+        cache,
+        request,
+        fetcher: r => fetchThroughTunnel(c, r),
+        waitUntil,
+      })
+    }
+    if (isUiAssetRequest(request.method, daemonPath) && cacheUsable(c) && typeof caches !== "undefined") {
+      const cache = await openUiCache()
+      if (!cache) return await fetchThroughTunnel(c, request)
+      return await fetchUiAsset({
+        cache,
+        request,
+        fetcher: r => fetchThroughTunnel(c, r),
+        waitUntil,
+      })
+    }
     return await fetchThroughTunnel(c, request)
   } catch (err) {
     // The page went away (or cancelled the request): nobody reads this.
@@ -242,7 +285,13 @@ self.addEventListener("install", () => {
 })
 
 self.addEventListener("activate", event => {
-  event.waitUntil(self.clients.claim())
+  event.waitUntil(
+    Promise.all([
+      self.clients.claim(),
+      // Older cache versions and other pairings' buckets must not linger.
+      pruneUiCaches(caches, id).catch(() => {}),
+    ]),
+  )
 })
 
 self.addEventListener("fetch", event => {
@@ -264,7 +313,7 @@ self.addEventListener("fetch", event => {
     return
   }
   if (route.kind === "network") return
-  event.respondWith(proxy(event.request))
+  event.respondWith(proxy(event.request, route.daemonPath, work => event.waitUntil(work)))
 })
 
 self.addEventListener("message", event => {
@@ -286,6 +335,7 @@ self.addEventListener("message", event => {
       break
     case "agentproto-pair:reset":
       dropClient()
+      event.waitUntil(caches.delete(`${UI_CACHE_NAME}:${id}`).catch(() => false))
       event.waitUntil(getClient().then(reply, reply))
       break
   }
