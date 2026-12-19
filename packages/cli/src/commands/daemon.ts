@@ -1510,17 +1510,19 @@ export async function runStart(
 ): Promise<number> {
   const nodeRefusal = await guardNode()
   if (nodeRefusal !== null) return nodeRefusal
-  // A reload kills the daemon: whatever answers afterwards is on its way out,
-  // so its pid must not count as the boot we are about to ask for.
+  // Probe BEFORE the reload: a reload can already boot the new daemon, and
+  // that new pid must not be mistaken for the outgoing one (it would then be
+  // rejected forever as "stale"). Whatever answered before the reload is the
+  // only pid we know to be old.
+  const before = await health().catch(() => null)
+  const beforePid = before?.pid ?? null
   const reloaded = await syncPath(run).catch(() => false)
   const target = `gui/${process.getuid?.() ?? 0}/${LABEL}`
 
-  // What answers BEFORE the kickstart? If it is the launchd job's own process,
-  // the daemon is already healthy: `start` is idempotent and must leave it
-  // alone (no kick, no kill). A daemon that answers but is NOT that process is
-  // a leftover (e.g. still draining after SIGTERM) and its pid proves nothing.
-  const before = await health().catch(() => null)
-  const beforePid = before?.pid ?? null
+  // If the daemon answering before was the launchd job's own process, it is
+  // already healthy: `start` is idempotent and must leave it alone (no kick,
+  // no kill). A daemon that answers but is NOT that process is a leftover
+  // (e.g. still draining after SIGTERM) and its pid proves nothing.
   if (!reloaded && beforePid !== null) {
     const jobPid = parseLaunchdJobPid((await run(["print", target])).stdout)
     if (jobPid === beforePid) {
@@ -1540,16 +1542,23 @@ export async function runStart(
     process.stderr.write(formatKickstartFailure("start", out))
     return out.code
   }
-  const booted = await waitForFreshHealth(health, probeAttempts, 300, beforePid, sleep)
+  let booted = await waitForFreshHealth(health, probeAttempts, 300, beforePid, sleep)
   if (!booted && beforePid !== null) {
-    // The old daemon kept answering and no fresh one took over: do not print
-    // its info as a successful start (it may be shutting down).
-    process.stderr.write(
-      `agentproto daemon start: no new daemon answered /health after kickstart ` +
-        `(stale pid ${beforePid}${before?.uptimeMs !== undefined ? `, up ${humaniseUptime(before.uptimeMs)}` : ""} still answering)\n` +
-        `  It may be shutting down. Check \`agentproto daemon status\` or \`agentproto daemon logs\`.\n`,
-    )
-    return 1
+    // One last look, so the failure can say WHICH state we are in instead of
+    // always blaming a stale daemon: it may have exited already.
+    const last = await health().catch(() => null)
+    if (last && last.pid !== undefined && last.pid !== beforePid) {
+      booted = last
+    } else {
+      // Do not print the old daemon's info as a successful start.
+      const stale = last?.pid === beforePid ? "still answering" : "is gone"
+      process.stderr.write(
+        `agentproto daemon start: no new daemon answered /health after kickstart ` +
+          `(previous pid ${beforePid}${before?.uptimeMs !== undefined ? `, up ${humaniseUptime(before.uptimeMs)}` : ""} ${stale})\n` +
+          `  Check \`agentproto daemon status\` or \`agentproto daemon logs\`.\n`,
+      )
+      return 1
+    }
   }
   printLifecycleInfo("started", booted)
   return 0
@@ -1575,8 +1584,11 @@ export async function runRestart(
   if (nodeRefusal !== null) return nodeRefusal
   await syncPath(run).catch(() => false)
   const target = `gui/${process.getuid?.() ?? 0}/${LABEL}`
-  // Read BEFORE the kickstart — the old daemon can't answer afterwards.
-  const detaching = (await health().catch(() => null))?.sandboxSessions?.attached ?? 0
+  // Read BEFORE the kickstart — the old daemon can't answer afterwards. Its
+  // pid is what `waitForFreshHealth` must refuse once the kickstart landed.
+  const before = await health().catch(() => null)
+  const beforePid = before?.pid ?? null
+  const detaching = before?.sandboxSessions?.attached ?? 0
   if (detaching > 0) {
     process.stdout.write(
       `agentproto daemon: ${detaching} sandbox session${detaching === 1 ? "" : "s"} will be detached ` +
@@ -1594,7 +1606,7 @@ export async function runRestart(
     process.stderr.write(formatKickstartFailure("restart", out))
     return out.code
   }
-  const booted = await waitForHealth(health, probeAttempts, 300)
+  const booted = await waitForFreshHealth(health, probeAttempts, 300, beforePid, sleep)
   printLifecycleInfo("restarted", booted)
   const reattachLine = await awaitSandboxReattach(
     health,

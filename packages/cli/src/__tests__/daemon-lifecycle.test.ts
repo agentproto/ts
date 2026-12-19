@@ -125,7 +125,12 @@ describe("agentproto daemon start (idempotent) vs restart (force-cycle)", () => 
       return { code: 0, stdout: "", stderr: "" }
     })
     const out = captureStdout()
-    const code = await runRestart(fakeLaunchctl, fakeHealth, 20, noSyncPath)
+    const code = await runRestart(
+      fakeLaunchctl,
+      healthSequence(HEALTH, { ...HEALTH, pid: 42424 }),
+      20,
+      noSyncPath,
+    )
     out.restore()
 
     expect(code).toBe(0)
@@ -242,12 +247,56 @@ describe("agentproto daemon start — fresh pid validation", () => {
       expect(code).toBe(1)
       // The stale daemon is never printed as "started".
       expect(out.chunks.join("")).not.toContain("pid 32273")
-      expect(err.chunks.join("")).toContain("stale pid 32273")
+      expect(err.chunks.join("")).toContain("previous pid 32273")
+      expect(err.chunks.join("")).toContain("still answering")
     } finally {
       out.restore()
       err.restore()
     }
     expect(calls.filter((c) => c[0] === "kickstart")).toHaveLength(1)
+  })
+
+  it("says the previous daemon is gone when it exited without a replacement", async () => {
+    const out = captureStdout()
+    const err = captureStderr()
+    try {
+      const code = await runStart(
+        vi.fn(async () => ({ code: 0, stdout: "", stderr: "" })),
+        healthSequence(OLD, OLD, OLD, OLD, null),
+        3,
+        noSyncPath,
+        undefined,
+        async () => {},
+      )
+      expect(code).toBe(1)
+      expect(out.chunks.join("")).not.toContain("pid 32273")
+      expect(err.chunks.join("")).toContain("previous pid 32273")
+      expect(err.chunks.join("")).toContain("is gone")
+      expect(err.chunks.join("")).not.toContain("still answering")
+    } finally {
+      out.restore()
+      err.restore()
+    }
+  })
+
+  it("restart does not print the outgoing daemon's pid as the restarted daemon", async () => {
+    const out = captureStdout()
+    try {
+      const code = await runRestart(
+        vi.fn(async () => ({ code: 0, stdout: "", stderr: "" })),
+        async () => OLD,
+        2,
+        noSyncPath,
+        1,
+        1,
+        undefined,
+        async () => {},
+      )
+      expect(code).toBe(0)
+      expect(out.chunks.join("")).not.toContain("pid 32273")
+    } finally {
+      out.restore()
+    }
   })
 
   it("accepts a new pid once the old daemon is gone", async () => {
@@ -266,6 +315,29 @@ describe("agentproto daemon start — fresh pid validation", () => {
       expect(text).toContain("started")
       expect(text).toContain("pid 42424")
       expect(text).not.toContain("pid 32273")
+    } finally {
+      out.restore()
+    }
+  })
+
+  it("accepts the pid booted by a plist reload (syncPath true)", async () => {
+    // A reload can boot the new daemon before we look: its pid is NOT stale.
+    const syncPath = vi.fn(async () => true)
+    const out = captureStdout()
+    try {
+      const code = await runStart(
+        vi.fn(async () => ({ code: 0, stdout: "", stderr: "" })),
+        healthSequence(OLD, NEW),
+        3,
+        syncPath,
+        undefined,
+        async () => {},
+      )
+      expect(code).toBe(0)
+      expect(syncPath).toHaveBeenCalled()
+      const text = out.chunks.join("")
+      expect(text).toContain("started")
+      expect(text).toContain("pid 42424")
     } finally {
       out.restore()
     }
