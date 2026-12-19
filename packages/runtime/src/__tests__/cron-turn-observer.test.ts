@@ -124,9 +124,9 @@ describe("createSessionTurnObserver — outcome classification", () => {
 })
 
 describe("createSessionTurnObserver — operator stop", () => {
-  it("classifies a killed session as stopped, keeping tokens and duration", async () => {
+  it("classifies an operator-stopped session as stopped, keeping tokens and duration", async () => {
     const observer = observerFor({
-      s1: desc("s1", { status: "killed", turnsCompleted: 0, tokensOut: 7 }),
+      s1: desc("s1", { status: "killed", turnsCompleted: 0, tokensOut: 7, endedReason: "operator-stopped" }),
     })
     const obs = await observer({ sessionId: "s1", jobId: "cron_1", timeoutMs: 5_000 })
     expect(obs.outcome).toBe("errored")
@@ -154,5 +154,27 @@ describe("createSessionTurnObserver — operator stop", () => {
     expect(obs.reason).toBe("stopped")
     expect(obs.error).toBe("stopped by the operator before completing a turn")
     expect(obs.durationMs).toBeGreaterThanOrEqual(0)
+  })
+})
+
+describe("createSessionTurnObserver — non-operator kill", () => {
+  it("counts a killed session with a non-operator end reason as a failure", async () => {
+    const observer = observerFor({
+      s1: desc("s1", {
+        status: "killed",
+        turnsCompleted: 0,
+        endedReason: "cost-cap-exceeded",
+        outcome: {
+          source: "derived",
+          status: "empty",
+          termination: { status: "killed", reason: "cost-cap-exceeded" },
+          recordedAt: new Date().toISOString(),
+        },
+      }),
+    })
+    const obs = await observer({ sessionId: "s1", jobId: "cron_1", timeoutMs: 5_000 })
+    expect(obs.outcome).toBe("errored")
+    expect(obs.reason).not.toBe("stopped")
+    expect(obs.error).toMatch(/before completing a turn/)
   })
 })

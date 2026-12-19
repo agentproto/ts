@@ -57,13 +57,12 @@ export function createSessionTurnObserver(deps: {
       return { outcome: "timeout", durationMs }
     }
     if (result.event === "exited") {
-      // An operator stop is deliberate, not a crash: classify it separately
-      // (reason "stopped") so the scheduler records it without counting it as
-      // a job failure. The kill status and the descriptor's end reason both
-      // say so; see `lifecycle/end-reason.ts`.
-      const stoppedByOperator =
-        result.status === "killed" ||
-        desc?.outcome?.termination?.reason === "operator-stopped"
+      // Only the explicit operator reason marks a deliberate stop: many
+      // automatic teardowns also end with status "killed" (cost cap, context
+      // hard stop, daemon restart, …), and those are real job failures. See
+      // `lifecycle/end-reason.ts`.
+      const endReason = desc?.endedReason ?? desc?.outcome?.termination?.reason
+      const stoppedByOperator = endReason === "operator-stopped"
       return {
         outcome: "errored",
         ...tokenField,
