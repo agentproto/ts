@@ -160,6 +160,44 @@ describe("langfuseSessionTracer", () => {
     })
   })
 
+  it("seeds the generation's model from the session metadata when the usage snapshot has none", async () => {
+    const { tracer, byType } = makeTracer()
+    tracer.setSessionMetadata("s7", { model: "deepseek-v4-1-flash-1017" })
+    tracer.recordPrompt("s7", "hi")
+    tracer.recordUsageSnapshot("s7", { source: "computed", tokensIn: 3, tokensOut: 4 })
+    await tracer.flush()
+
+    const gen = byType("generation-create").find((i) => i.id === "s7:turn:1#gen-create")
+    expect(gen?.body).toMatchObject({ id: "s7:turn:1", model: "deepseek-v4-1-flash-1017" })
+    // The seeded model rides on creation; the usage update stays model-free.
+    const usageUpd = byType("generation-update").find((i) => i.id === "s7:turn:1#gen-usage")
+    expect(usageUpd?.body).not.toHaveProperty("model")
+    expect(usageUpd?.body).toMatchObject({ usageDetails: { input: 3, output: 4 } })
+  })
+
+  it("lets the usage snapshot's model override the seeded one", async () => {
+    const { tracer, byType } = makeTracer()
+    tracer.setSessionMetadata("s8", { model: "descriptor-model" })
+    tracer.recordPrompt("s8", "hi")
+    tracer.recordUsageSnapshot("s8", { source: "computed", costUsd: 0.02, model: "reported-model" })
+    await tracer.flush()
+
+    const gen = byType("generation-create").find((i) => i.id === "s8:turn:1#gen-create")
+    expect(gen?.body).toMatchObject({ model: "descriptor-model" })
+    const usageUpd = byType("generation-update").find((i) => i.id === "s8:turn:1#gen-usage")
+    expect(usageUpd?.body).toMatchObject({ model: "reported-model" })
+  })
+
+  it("sends no model on the generation when the session metadata carries none", async () => {
+    const { tracer, byType } = makeTracer()
+    tracer.setSessionMetadata("s9", { origin: "local", model: "" })
+    tracer.recordPrompt("s9", "hi")
+    await tracer.flush()
+
+    const gen = byType("generation-create").find((i) => i.id === "s9:turn:1#gen-create")
+    expect(gen?.body).not.toHaveProperty("model")
+  })
+
   it("marks a generation ERROR on an error event", async () => {
     const { tracer, byType } = makeTracer()
     tracer.recordPrompt("s4", "hi")

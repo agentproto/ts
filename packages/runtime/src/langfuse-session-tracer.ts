@@ -21,6 +21,7 @@
  * Mapping:
  *   setSessionMetadata  → stash origin/harness/model/account/parent for the trace
  *   recordPrompt        → open the trace once (input = prompt) + a generation for the turn
+ *                         (model seeded from the session metadata, if known)
  *   recordEvent text-delta   → accumulate the generation's output
  *   recordEvent tool-call    → span-create (input = tool args), nested under the generation
  *   recordEvent tool-result  → span-update (output = result, ERROR level on failure)
@@ -114,7 +115,9 @@ interface TraceState {
   /** The most recent turn's generation (kept after close so a late usage
    *  snapshot can still attach cost to it). */
   generation: GenerationState | null
-  /** Set by `setSessionMetadata`; applied at trace creation only. */
+  /** Set by `setSessionMetadata`; applied at trace creation, and its `model`
+   *  seeds every turn's generation (a usage snapshot that carries a model
+   *  overrides the seeded value). */
   metadata?: SessionTraceMetadata
 }
 
@@ -194,6 +197,13 @@ export function langfuseSessionTracer(
     return tags
   }
 
+  /** The session's known model, for seeding a generation — absent when the
+   *  descriptor carried none, so no placeholder is invented. */
+  const metadataModel = (meta: SessionTraceMetadata | undefined): string | undefined => {
+    const model = meta?.model
+    return typeof model === "string" && model.length > 0 ? model : undefined
+  }
+
   return {
     setSessionMetadata(sessionId: string, meta?: SessionTraceMetadata): void {
       const state = getState(sessionId)
@@ -224,6 +234,11 @@ export function langfuseSessionTracer(
       }
       state.turnIndex += 1
       const genId = `${sessionId}:turn:${state.turnIndex}`
+      // Seed the generation's model from the session descriptor: Langfuse prices
+      // a generation per model, so a generation created without one stays at
+      // cost 0 even when the project defines prices for that model. A later
+      // usage snapshot carrying its own model overrides this value.
+      const seededModel = metadataModel(state.metadata)
       state.generation = { id: genId, output: "", open: true }
       client.enqueue({
         id: `${genId}#gen-create`,
@@ -235,6 +250,7 @@ export function langfuseSessionTracer(
           name: `turn:${state.turnIndex}`,
           startTime: at,
           input,
+          ...(seededModel !== undefined ? { model: seededModel } : {}),
         }),
       })
     },
