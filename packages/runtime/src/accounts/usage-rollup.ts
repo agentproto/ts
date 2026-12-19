@@ -61,13 +61,24 @@ export type UsageSnapshotRecord = {
   source: "adapter" | "computed" | "no-pricing" | "none"
 }
 
+// The classifier itself lives in one leaf module shared with the Langfuse
+// tracer (`sessions/session-type.js`), so the rollup and the tracer can never
+// label the same descriptor differently. Re-exported here to keep this
+// module's public surface unchanged.
+import type { SessionType } from "../sessions/session-type.js"
+export { deriveSessionType } from "../sessions/session-type.js"
+export type { SessionType, SessionTypeSignals } from "../sessions/session-type.js"
+
 /** All snapshots for one session plus the attribution keys the caller resolved
  *  off the session descriptor (`desc.accessProfile?.profileRef`,
- *  `desc.harness ?? desc.adapterSlug`). */
+ *  `desc.harness ?? desc.adapterSlug`, `desc.origin` / sandbox fields). */
 export interface SessionSnapshots {
   sessionId: string
   profileRef?: string
   harness?: string
+  /** Derived from descriptor fields via {@link deriveSessionType}; defaults
+   *  to `local` when omitted. */
+  type?: SessionType
   snapshots: UsageSnapshotRecord[]
 }
 
@@ -109,6 +120,7 @@ export interface UsageRollup {
   >
   byModel: Array<{ model: string } & UsageBucket>
   byHarness: Array<{ harness: string } & UsageBucket>
+  byType: Array<{ type: SessionType } & UsageBucket>
   sessionsConsidered: number
 }
 
@@ -266,6 +278,7 @@ export function rollupUsage(
   const byProfileEntries: Array<{ key: string; bucket: UsageBucket }> = []
   const byModelEntries: Array<{ key: string; bucket: UsageBucket }> = []
   const byHarnessEntries: Array<{ key: string; bucket: UsageBucket }> = []
+  const byTypeEntries: Array<{ key: string; bucket: UsageBucket }> = []
   let sessionsConsidered = 0
 
   for (const session of sessions) {
@@ -319,6 +332,7 @@ export function rollupUsage(
     byProfileEntries.push({ key: session.profileRef ?? "unknown", bucket })
     byHarnessEntries.push({ key: session.harness ?? "unknown", bucket })
     byModelEntries.push({ key: latest.model ?? "unknown", bucket })
+    byTypeEntries.push({ key: session.type ?? "local", bucket })
   }
 
   return {
@@ -331,6 +345,7 @@ export function rollupUsage(
     byProfile: groupBy(byProfileEntries, "profileRef"),
     byModel: groupBy(byModelEntries, "model"),
     byHarness: groupBy(byHarnessEntries, "harness"),
+    byType: groupBy(byTypeEntries, "type") as Array<{ type: SessionType } & UsageBucket>,
     sessionsConsidered,
   }
 }

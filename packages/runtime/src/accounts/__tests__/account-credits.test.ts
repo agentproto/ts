@@ -214,6 +214,7 @@ function rollupWithProfiles(profileRefs: string[]): UsageRollup {
     byProfile: profileRefs.map(profileRef => ({ profileRef, ...emptyBucket() })),
     byModel: [],
     byHarness: [],
+    byType: [],
     sessionsConsidered: profileRefs.length,
   }
 }

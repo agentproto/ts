@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest"
 import {
+  deriveSessionType,
   parseWindow,
   rollupUsage,
   type SessionSnapshots,
   type UsageSnapshotRecord,
 } from "../usage-rollup.js"
+import { deriveSessionType as sharedDeriveSessionType } from "../../sessions/session-type.js"
 
 // A fixed injected clock — no Date.now anywhere. All snapshot timestamps are
 // expressed relative to this instant.
@@ -162,6 +164,34 @@ describe("rollupUsage", () => {
     expect(() => rollupUsage([], { window: "0h", nowMs: NOW })).toThrow(/invalid window/)
   })
 
+  it("(e2) groups by derived session type (byType partitions total like byHarness)", () => {
+    const sessions: SessionSnapshots[] = [
+      { sessionId: "l", type: "local", snapshots: [snap(ago(1), { costUsd: 0.02 })] },
+      { sessionId: "s", type: "sandbox", snapshots: [snap(ago(1), { costUsd: 0.05 })] },
+      { sessionId: "c1", type: "ci", snapshots: [snap(ago(1), { costUsd: 0.03 })] },
+      { sessionId: "c2", type: "ci", snapshots: [snap(ago(1), { costUsd: 0.01 })] },
+    ]
+    const r = rollupUsage(sessions, { window: "5h", nowMs: NOW })
+    expect(r.byType.map(b => b.type)).toEqual(["sandbox", "ci", "local"])
+    expect(r.byType.find(b => b.type === "ci")?.spentUsd).toBeCloseTo(0.04, 10)
+    expect(r.byType.reduce((a, b) => a + b.spentUsd, 0)).toBeCloseTo(r.total.spentUsd, 10)
+  })
+
+  it("(e3) a session without a type defaults to local", () => {
+    const r = rollupUsage(
+      [
+        {
+          sessionId: "s",
+          snapshots: [snap(ago(1), { costUsd: 0.01, tokensIn: 10, tokensOut: 5 })],
+        },
+      ],
+      { window: "5h", nowMs: NOW },
+    )
+    expect(r.byType).toEqual([
+      { type: "local", spentUsd: 0.01, tokensIn: 10, tokensOut: 5, unpricedTokens: 0 },
+    ])
+  })
+
   it("(f) grouping — 2 profiles × 2 models sum correctly; total = Σ of each by* array", () => {
     const sessions: SessionSnapshots[] = [
       {
@@ -216,7 +246,7 @@ describe("rollupUsage", () => {
       tokensOut: arr.reduce((a, b) => a + b.tokensOut, 0),
       unpricedTokens: arr.reduce((a, b) => a + b.unpricedTokens, 0),
     })
-    for (const axis of [r.byProfile, r.byModel, r.byHarness]) {
+    for (const axis of [r.byProfile, r.byModel, r.byHarness, r.byType]) {
       const s = sum(axis)
       expect(s.spentUsd).toBeCloseTo(r.total.spentUsd, 10)
       expect(s.tokensIn).toBe(r.total.tokensIn)
@@ -377,5 +407,20 @@ describe("rollupUsage", () => {
     ]
     const r = rollupUsage(sessions, { window: "5h", nowMs: NOW })
     expect(r.total.cacheReadTokens).toBe(0)
+  })
+})
+
+describe("deriveSessionType re-export", () => {
+  // The rollup's `type` dimension must use the SAME classifier as every other
+  // surface — the canonical rules are pinned once, in
+  // `src/__tests__/session-type.test.ts`. Same function object, not a copy.
+  it("is the one shared classifier, not a local copy", () => {
+    expect(deriveSessionType).toBe(sharedDeriveSessionType)
+  })
+
+  it("still classifies the anchors the byType tests rely on", () => {
+    expect(deriveSessionType({ origin: "ci:pr-review" })).toBe("ci")
+    expect(deriveSessionType({ origin: "sandbox:e2b" })).toBe("sandbox")
+    expect(deriveSessionType({ origin: "codex" })).toBe("local")
   })
 })

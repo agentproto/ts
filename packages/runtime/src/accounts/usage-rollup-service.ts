@@ -11,7 +11,7 @@
  */
 import { KeychainStore, listAuthProfiles, type AuthProfile } from "@agentproto/auth"
 import type { SessionsRegistry } from "../sessions/types.js"
-import type { SessionSnapshots, UsageRollup } from "./usage-rollup.js"
+import { deriveSessionType, type SessionSnapshots, type UsageRollup } from "./usage-rollup.js"
 import {
   AnthropicRemainingQuotaReader,
   type QuotaReadableProfile,
@@ -76,6 +76,9 @@ export async function collectSessionSnapshots(
       sessionId: desc.id,
       profileRef: desc.accessProfile?.profileRef,
       harness: desc.harness ?? desc.adapterSlug,
+      // Where the session ran — derived from the descriptor, never persisted
+      // as its own field (see `deriveSessionType`).
+      type: deriveSessionType(desc),
       snapshots,
     }
     return session

@@ -306,7 +306,26 @@ describe("langfuseSessionTracer", () => {
 })
 
 describe("sessionOriginType", () => {
-  it("derives ci, sandbox and local from the descriptor's existing fields", () => {
+  // Delegation pin, not a second copy of the rules: the canonical cases live in
+  // `session-type.test.ts`. These are the labels the tracer now produces BECAUSE
+  // it routes through the shared classifier — a sandbox descriptor without a
+  // sandboxId, and an origin that needs trimming/casing to match.
+  it("reads any non-null sandbox* field, not just sandboxId", () => {
+    expect(sessionOriginType({ sandboxConfig: { image: "base" } })).toBe("sandbox")
+    expect(sessionOriginType({ sandboxRepoRoot: "/work/repo" })).toBe("sandbox")
+  })
+
+  it("trims and lowercases the origin", () => {
+    expect(sessionOriginType({ origin: " CI:review " })).toBe("ci")
+    expect(sessionOriginType({ origin: "Sandbox:E2B" })).toBe("sandbox")
+  })
+
+  it("keeps a cleared sandbox field local", () => {
+    expect(sessionOriginType({ sandboxDeliveryTarget: null })).toBe("local")
+    expect(sessionOriginType({ sandboxId: "" })).toBe("local")
+  })
+
+  it("still derives ci, sandbox and local from the descriptor's existing fields", () => {
     expect(sessionOriginType({ origin: "ci:review" })).toBe("ci")
     expect(sessionOriginType({ origin: "sandbox:e2b" })).toBe("sandbox")
     expect(sessionOriginType({ sandboxId: "sbx-1" })).toBe("sandbox")
