@@ -6,6 +6,7 @@ import {
   type SessionSnapshots,
   type UsageSnapshotRecord,
 } from "../usage-rollup.js"
+import { deriveSessionType as sharedDeriveSessionType } from "../../sessions/session-type.js"
 
 // A fixed injected clock — no Date.now anywhere. All snapshot timestamps are
 // expressed relative to this instant.
@@ -409,36 +410,17 @@ describe("rollupUsage", () => {
   })
 })
 
-describe("deriveSessionType", () => {
-  it("classifies a ci: origin as ci", () => {
-    expect(deriveSessionType({ origin: "ci:github" })).toBe("ci")
+describe("deriveSessionType re-export", () => {
+  // The rollup's `type` dimension must use the SAME classifier as every other
+  // surface — the canonical rules are pinned once, in
+  // `src/__tests__/session-type.test.ts`. Same function object, not a copy.
+  it("is the one shared classifier, not a local copy", () => {
+    expect(deriveSessionType).toBe(sharedDeriveSessionType)
+  })
+
+  it("still classifies the anchors the byType tests rely on", () => {
     expect(deriveSessionType({ origin: "ci:pr-review" })).toBe("ci")
-    expect(deriveSessionType({ origin: "CI:gitlab" })).toBe("ci")
-  })
-
-  it("classifies a sandbox: origin as sandbox", () => {
-    expect(deriveSessionType({ origin: "sandbox:ovh" })).toBe("sandbox")
     expect(deriveSessionType({ origin: "sandbox:e2b" })).toBe("sandbox")
-  })
-
-  it("classifies a descriptor with only sandboxId as sandbox", () => {
-    expect(deriveSessionType({ sandboxId: "sbx_123" })).toBe("sandbox")
-  })
-
-  it("classifies a descriptor with only sandboxDeliveryTarget as sandbox", () => {
-    expect(deriveSessionType({ sandboxDeliveryTarget: { branch: "work" } })).toBe("sandbox")
-  })
-
-  it("classifies an unknown origin as local", () => {
-    expect(deriveSessionType({ origin: "whatsapp:thread" })).toBe("local")
-  })
-
-  it("classifies absent fields as local", () => {
-    expect(deriveSessionType({})).toBe("local")
-    expect(deriveSessionType({ origin: undefined, sandboxId: "" })).toBe("local")
-  })
-
-  it("ci: wins over a sandboxId when both are present", () => {
-    expect(deriveSessionType({ origin: "ci:github", sandboxId: "sbx_1" })).toBe("ci")
+    expect(deriveSessionType({ origin: "codex" })).toBe("local")
   })
 })

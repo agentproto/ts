@@ -61,42 +61,13 @@ export type UsageSnapshotRecord = {
   source: "adapter" | "computed" | "no-pricing" | "none"
 }
 
-/** Where a session ran. Derived, never persisted as its own field: a
- *  `ci:`-prefixed `origin` is `ci`, a `sandbox:`-prefixed `origin` or a
- *  descriptor carrying sandbox coordinates (`sandboxId` /
- *  `sandboxDeliveryTarget`) is `sandbox`, everything else is `local`. */
-export type SessionType = "local" | "sandbox" | "ci"
-
-/** The descriptor signals {@link deriveSessionType} reads. */
-export interface SessionTypeSignals {
-  origin?: string
-  sandboxId?: string
-  sandboxDeliveryTarget?: unknown
-}
-
-/**
- * Derive `local | sandbox | ci` from descriptor fields that already exist —
- * no new persisted `type` field. Order matters:
- *   1. `origin` starting with `ci:` → `ci`
- *   2. `origin` starting with `sandbox:` → `sandbox`
- *   3. `sandboxId` (non-empty) or `sandboxDeliveryTarget` present → `sandbox`
- *   4. anything else (unknown or absent origin, no sandbox fields) → `local`
- *
- * Historical sessions on disk only carry whatever their sidecar captured; this
- * is an explicit heuristic, documented in the `daemon-status` tool family doc.
- */
-export function deriveSessionType(signals: SessionTypeSignals): SessionType {
-  const origin = typeof signals.origin === "string" ? signals.origin.trim().toLowerCase() : ""
-  if (origin.startsWith("ci:")) return "ci"
-  if (origin.startsWith("sandbox:")) return "sandbox"
-  if (
-    (typeof signals.sandboxId === "string" && signals.sandboxId.length > 0) ||
-    signals.sandboxDeliveryTarget !== undefined
-  ) {
-    return "sandbox"
-  }
-  return "local"
-}
+// The classifier itself lives in one leaf module shared with the Langfuse
+// tracer (`sessions/session-type.js`), so the rollup and the tracer can never
+// label the same descriptor differently. Re-exported here to keep this
+// module's public surface unchanged.
+import type { SessionType } from "../sessions/session-type.js"
+export { deriveSessionType } from "../sessions/session-type.js"
+export type { SessionType, SessionTypeSignals } from "../sessions/session-type.js"
 
 /** All snapshots for one session plus the attribution keys the caller resolved
  *  off the session descriptor (`desc.accessProfile?.profileRef`,

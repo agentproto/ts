@@ -1,0 +1,109 @@
+/**
+ * Surface contract for the `usage_rollup` MCP tool's `type` dimension: the
+ * handler really returns `byType`, and `groupBy` really prunes the axes the
+ * caller did not ask for. Nothing below reaches into the reducer — the tool is
+ * driven through a real MCP client, so this is the contract a caller sees.
+ */
+
+import { afterEach, describe, expect, it } from "vitest"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { createMcpServer } from "@agentproto/mcp-server"
+
+import { registerSessionTools } from "../session-tools.js"
+import type { SessionsRegistry } from "../sessions/sessions.js"
+import type { UsageSnapshotRecord } from "../accounts/usage-rollup.js"
+
+type DescStub = {
+  id: string
+  kind: string
+  harness?: string
+  origin?: string
+}
+
+/** Only `list()` + `readUsageSnapshots()` are touched by the collector; the
+ *  cast keeps the test off the rest of the (large) registry surface. */
+function fakeRegistry(
+  descriptors: DescStub[],
+  snapshots: Record<string, UsageSnapshotRecord[]>,
+): SessionsRegistry {
+  return {
+    list: () => descriptors,
+    readUsageSnapshots: async (id: string) => snapshots[id] ?? [],
+  } as unknown as SessionsRegistry
+}
+
+/** A snapshot inside every window this suite asks for. */
+function snap(iso: string): UsageSnapshotRecord {
+  return { ts: iso, costUsd: 0.25, tokensIn: 100, tokensOut: 40, source: "computed" }
+}
+
+describe("usage_rollup tool, type dimension", () => {
+  const closers: Array<() => Promise<void>> = []
+  afterEach(async () => {
+    while (closers.length) await closers.pop()!()
+  })
+
+  async function callUsageRollup(
+    registry: SessionsRegistry,
+    args: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const { server } = await createMcpServer({ specs: [], name: "test", version: "0" })
+    registerSessionTools(server, { registry, workspace: process.cwd() } as never)
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await server.connect(serverTransport)
+    const client = new Client({ name: "test-client", version: "0" })
+    await client.connect(clientTransport)
+    closers.push(() => client.close())
+
+    const res = (await client.callTool({ name: "usage_rollup", arguments: args })) as {
+      content: Array<{ type: string; text: string }>
+    }
+    const text = res.content[0]?.text
+    expect(text).toBeTypeOf("string")
+    return JSON.parse(text!) as Record<string, unknown>
+  }
+
+  it("returns byType and prunes the axes groupBy did not ask for", async () => {
+    const now = new Date().toISOString()
+    const registry = fakeRegistry(
+      [
+        { id: "s-ci", kind: "agent-cli", harness: "codex", origin: "ci:pr-review" },
+        { id: "s-local", kind: "agent-cli", harness: "codex", origin: "cli" },
+      ],
+      { "s-ci": [snap(now)], "s-local": [snap(now)] },
+    )
+
+    const result = await callUsageRollup(registry, { window: "7d", groupBy: ["type"] })
+
+    expect(result.window).toBe("7d")
+    expect(result.total).toBeDefined()
+    // `byType` is the requested axis and partitions the total: one ci session,
+    // one local one, both at $0.25.
+    expect(result.byType).toEqual([
+      { type: "ci", spentUsd: 0.25, tokensIn: 100, tokensOut: 40, unpricedTokens: 0 },
+      { type: "local", spentUsd: 0.25, tokensIn: 100, tokensOut: 40, unpricedTokens: 0 },
+    ])
+    // The other three axes are elided, not emptied.
+    expect(result).not.toHaveProperty("byProfile")
+    expect(result).not.toHaveProperty("byModel")
+    expect(result).not.toHaveProperty("byHarness")
+  })
+
+  it("returns byType alongside the other axes when groupBy is omitted", async () => {
+    const now = new Date().toISOString()
+    const registry = fakeRegistry(
+      [{ id: "s-ci", kind: "agent-cli", harness: "codex", origin: "CI:pr-review" }],
+      { "s-ci": [snap(now)] },
+    )
+
+    const result = await callUsageRollup(registry, { window: "7d" })
+
+    for (const axis of ["byProfile", "byModel", "byHarness", "byType"]) {
+      expect(result).toHaveProperty(axis)
+    }
+    expect(result.byType).toEqual([
+      { type: "ci", spentUsd: 0.25, tokensIn: 100, tokensOut: 40, unpricedTokens: 0 },
+    ])
+  })
+})
