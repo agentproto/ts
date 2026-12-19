@@ -11,6 +11,7 @@
  */
 import { KeychainStore, listAuthProfiles, type AuthProfile } from "@agentproto/auth"
 import type { SessionsRegistry } from "../sessions/types.js"
+import { coldSessionRows } from "../sessions/cold-list.js"
 import { deriveSessionType, type SessionSnapshots, type UsageRollup } from "./usage-rollup.js"
 import {
   AnthropicRemainingQuotaReader,
@@ -30,10 +31,29 @@ import {
  * Read every `agent-cli` session's durable usage snapshots and join them with
  * the attribution keys resolved off the descriptor.
  *
+ * Sessions come from TWO sources, unioned by id:
+ *
+ *  - the registry (authoritative — it carries the live fields: origin, harness,
+ *    access profile, parent), and
+ *  - the on-disk `<sessions>/<id>/index.json` sidecars the registry is not
+ *    holding: another machine's sessions, rows dropped by the boot-history cap,
+ *    sidecars never re-registered after a restart. Their cost was really spent,
+ *    so leaving them out under-counted every total. The registry row WINS on an
+ *    id collision, so a session seen from both sides counts exactly ONCE.
+ *
+ * The disk side rides on the existing cold-list scan, which caches its one
+ * directory walk for `COLD_TTL_MS` (30 s), so a rollup does not re-read
+ * thousands of sidecars on every call. Snapshots are then read per session
+ * through the SAME `usage_snapshot` reader either way — an index's cumulative
+ * `costUsd` is never substituted for the real snapshots, because it carries no
+ * baseline and would report a session's lifetime spend as in-window.
+ *
  * - `opts.onlyIds` — when set, keep only descriptors whose `id` is in the set
- *   (subtree scoping for a scoped orchestrator).
+ *   (subtree scoping for a scoped orchestrator). Applied to the union, so disk
+ *   rows outside the subtree stay out.
  * - `opts.profileRef` — when set, keep only sessions whose resolved
- *   `profileRef` equals it (one-auth-profile filter).
+ *   `profileRef` equals it (one-auth-profile filter). A disk row without an
+ *   access profile in its sidecar is simply not matched — never guessed.
  *
  * Only `kind === "agent-cli"` sessions ever carry usage_snapshots. Archived
  * sessions are included (they still spent money). Sessions with zero snapshots
@@ -47,9 +67,17 @@ export async function collectSessionSnapshots(
 ): Promise<SessionSnapshots[]> {
   // Archived sessions still spent money → includeArchived. Subtree scoping
   // (onlyIds) is applied against this full list by the caller's collectSubtree.
-  let descriptors = registry
+  const live = registry
     .list({ includeArchived: true })
     .filter(desc => desc.kind === "agent-cli")
+  // Disk-only rows: cached per `COLD_TTL_MS` by `coldSessionRows`, whose own
+  // filter already drops `.forgotten` sidecars (a forgotten session must not
+  // spend again). Same `agent-cli` rule as the registry side.
+  const liveIds = new Set(live.map(desc => desc.id))
+  const durable = coldSessionRows(registry.transcriptBaseDir).filter(
+    desc => desc.kind === "agent-cli" && !liveIds.has(desc.id),
+  )
+  let descriptors = [...live, ...durable]
 
   if (opts?.onlyIds) {
     const ids = opts.onlyIds
