@@ -78,6 +78,15 @@ function verifyPublicBase(value: string | string[] | undefined): PublicBase | un
   return parsed ? makeBase(parsed, "trusted-header") : undefined
 }
 
+/** True when `origin` is the origin of the public base the daemon itself signed
+ *  onto this request (the pairing path: the pair page's own origin). The header
+ *  is signed with a daemon-held key and set by the daemon over whatever the
+ *  caller sent, so a browser page cannot present it. */
+export function originIsSignedPublicBase(headers: IncomingHttpHeaders, origin: string | undefined): boolean {
+  if (!origin) return false
+  return verifyPublicBase(headers[PUBLIC_BASE_HEADER])?.origin === origin
+}
+
 function firstValue(value: string | string[] | undefined): string | undefined {
   return (Array.isArray(value) ? value[0] : value)?.split(",")[0]?.trim() || undefined
 }

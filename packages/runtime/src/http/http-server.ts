@@ -21,6 +21,7 @@
  */
 
 import { resolveInstalledAppId } from "@agentproto/apps"
+import { originIsSignedPublicBase } from "../public-origins.js"
 import { readActionReport, resolveActionGateMode } from "../permissions/action-gate.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import "../sentinel-platform.js"
@@ -5408,6 +5409,9 @@ export async function startHttpServer(
           const servedAppId = (appId: string): string =>
             resolveInstalledAppId(opts.appRegistry!, appId) ?? appId
           const appUiShellBlocked = (appId: string): boolean =>
+            // A module script carries `Origin`: over a pairing that is the pair
+            // page's own origin, which the daemon signed onto the request.
+            !originIsSignedPublicBase(req.headers, req.headers.origin) &&
             !iframeEmbedOriginAllowed(req, opts.appRegistry!.getApp(appId) ?? {}) &&
             !isValidAppEmbedToken(requestEmbedToken(req)) &&
             guardBrowserOrigin(req, res)
