@@ -5409,8 +5409,8 @@ export async function startHttpServer(
             resolveInstalledAppId(opts.appRegistry!, appId) ?? appId
           const appUiShellBlocked = (appId: string): boolean =>
             !appUiOriginTrusted(req, opts.appRegistry!.getApp(appId) ?? {}) &&
-            !isValidAppEmbedToken(requestEmbedToken(req)) &&
-            guardBrowserOrigin(req, res)
+            !isValidAppEmbedToken(requestEmbedToken(req)) && !appUiShellSameOrigin(req) &&
+            guardAppUiShell(req, res, appId, guardBrowserOrigin)
           // Checked before the page route: its greedy appId group would
           // otherwise swallow `…/ui/assets` as part of an appId.
           const assetMatch = path.match(APP_UI_ASSET_RE)
@@ -9147,7 +9147,7 @@ function identityRouteClass(path: string): string {
 
 import { handleNativeInbound, handleProviderInbound, journaledInbound } from "../messaging/http-inbound.js"
 
-import { APP_ICON_RE, APP_MANIFEST_RE, APP_UI_ASSET_RE, INSTALLED_STORE_APP_ID, handleAppExternalBlob, handleAppIcon, handleAppManifest, handleAppUiAsset, handleAppUiPage, appUiOriginTrusted, isAppUiShellRequest, normalizeStoreRedirectUrl, requestEmbedToken, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
+import { APP_ICON_RE, APP_MANIFEST_RE, APP_UI_ASSET_RE, INSTALLED_STORE_APP_ID, appUiShellSameOrigin, guardAppUiShell, handleAppExternalBlob, handleAppIcon, handleAppManifest, handleAppUiAsset, handleAppUiPage, appUiOriginTrusted, isAppUiShellRequest, normalizeStoreRedirectUrl, requestEmbedToken, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 export { INSTALLED_STORE_APP_ID, normalizeStoreRedirectUrl, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 
 /**
