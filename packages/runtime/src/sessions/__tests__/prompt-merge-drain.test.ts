@@ -22,33 +22,37 @@ function wrapped(text: string): string {
   return JSON.stringify({ type: "text", text })
 }
 
-/** First turn hangs until `release()`; every later turn completes the
- *  instant it starts. Each `send()` is recorded in adapter order. */
-function multiTurnAgentSession(): {
+/** Turns listed in `hangTurns` wait for `release(turn)`; every other turn
+ *  completes the instant it starts. Each `send()` is recorded in order. */
+function gatedAgentSession(hangTurns: readonly number[] = [1]): {
   agent: AgentSessionLike
-  release: () => void
+  release: (turn?: number) => void
   events: string[]
 } {
   const events: string[] = []
   let turn = 0
-  let releaseFirst!: () => void
-  const gate = new Promise<void>(resolve => {
-    releaseFirst = resolve
-  })
+  const gates = new Map<number, { promise: Promise<void>; release: () => void }>()
+  for (const t of hangTurns) {
+    let release!: () => void
+    const promise = new Promise<void>(resolve => {
+      release = resolve
+    })
+    gates.set(t, { promise, release })
+  }
   const agent: AgentSessionLike = {
-    sessionId: "multi-turn-session",
+    sessionId: "gated-session",
     async *send(message: unknown) {
       turn++
       events.push(`turn${turn}-start:${JSON.stringify(message)}`)
-      if (turn === 1) await gate
+      if (hangTurns.includes(turn)) await gates.get(turn)!.promise
       yield { kind: "turn-end", reason: "completed" }
     },
     async cancel() {
-      releaseFirst()
+      gates.get(turn)?.release()
     },
     async close() {},
   }
-  return { agent, release: () => releaseFirst(), events }
+  return { agent, release: (t = 1) => gates.get(t)?.release(), events }
 }
 
 async function waitUntil(fn: () => boolean, timeoutMs = 2000): Promise<void> {
@@ -67,9 +71,9 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 10; i++) await new Promise(resolve => setTimeout(resolve, 1))
 }
 
-function spawn() {
+function spawn(hangTurns: readonly number[] = [1]) {
   const reg = createSessionsRegistry({ persist: false })
-  const fake = multiTurnAgentSession()
+  const fake = gatedAgentSession(hangTurns)
   const desc = reg.spawnAgent({
     workspaceSlug: "default",
     cwd: "/tmp",
@@ -114,6 +118,29 @@ describe("drain fusion of same-source plain prompts", () => {
       `turn1-start:${wrapped("first")}`,
       `turn2-start:${wrapped("human note")}`,
       `turn3-start:${wrapped("agent report")}`,
+    ])
+    reg.shutdown()
+  })
+
+  it("never fuses a slash command: a leading `/` stays alone in its turn", async () => {
+    const { reg, id, events, release } = spawn()
+    const first = reg.sendPrompt(id, "first")
+    await Promise.resolve()
+    await reg.enqueuePrompt(id, "before", { queue: true })
+    await reg.enqueuePrompt(id, "/model sonnet", { queue: true })
+    await reg.enqueuePrompt(id, "/help", { queue: true })
+    await reg.enqueuePrompt(id, "after", { queue: true })
+
+    release()
+    await first
+    await waitUntil(() => events.length === 5)
+
+    expect(events).toEqual([
+      `turn1-start:${wrapped("first")}`,
+      `turn2-start:${wrapped("before")}`,
+      `turn3-start:${wrapped("/model sonnet")}`,
+      `turn4-start:${wrapped("/help")}`,
+      `turn5-start:${wrapped("after")}`,
     ])
     reg.shutdown()
   })
@@ -261,6 +288,31 @@ describe("tickets of fused prompts", () => {
     expect(new Set(ended.map(e => (e.type === "ended" ? e.reason : undefined)))).toEqual(
       new Set(["completed"])
     )
+    reg.shutdown()
+  })
+
+  it("a fused ticket is in-flight during the turn, and its cancel interrupts that turn", async () => {
+    const { reg, id, release } = spawn([1, 2])
+    const tickets: PromptTicketEvent[] = []
+    reg.onPromptTicket(ev => tickets.push(ev))
+
+    await reg.enqueuePrompt(id, "head", { promptId: "t_head" })
+    await waitUntil(() => reg.get(id)?.busy === true)
+    await reg.enqueuePrompt(id, "second", { queue: true, promptId: "t_second" })
+    await reg.enqueuePrompt(id, "third", { queue: true, promptId: "t_third" })
+
+    release(1)
+    await waitUntil(
+      () => tickets.some(e => e.promptId === "t_third" && e.type === "started"),
+      5000
+    )
+    // The fused ticket rides the absorbing turn: it is not "unknown".
+    expect(reg.promptTicketState(id, "t_third")).toBe("in-flight")
+    expect(await reg.cancelPromptTicket(id, "t_third")).toEqual({ outcome: "interrupted" })
+    await waitUntil(() => tickets.some(e => e.promptId === "t_third" && e.type === "ended"))
+    expect(
+      tickets.find(e => e.promptId === "t_third" && e.type === "ended")
+    ).toMatchObject({ interrupted: true })
     reg.shutdown()
   })
 })

@@ -287,13 +287,15 @@ export function isCompactPrompt(message: unknown): boolean {
 
 /** A queued item the drain may fuse into a plain-prompt turn: no typed
  *  envelope (it has its own batch rule), not flagged for steering (the
- *  steer flush owns those), text only, and never a compaction command. */
+ *  steer flush owns those), text only, and never a slash command — adapters
+ *  dispatch a leading `/` of the first text block as a command, so gluing
+ *  anything to it would turn it into prose or feed it the wrong arguments. */
 export function isFusablePrompt(item: QueuedPrompt): item is QueuedPrompt & { message: string } {
   return (
     !item.envelope &&
     item.steer !== true &&
     typeof item.message === "string" &&
-    !isCompactPrompt(item.message)
+    !item.message.trimStart().startsWith("/")
   )
 }
 

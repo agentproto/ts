@@ -6257,7 +6257,7 @@ export function createSessionsRegistry(opts?: {
       reattach?: boolean
       /** Prompt ticket this turn serves (`enqueuePrompt`'s `promptId`). */
       promptId?: string
-      /** Tickets fused into this turn by the queue drain: started with it, ended with it. */
+      /** Tickets fused into this turn by the queue drain: they ride it (in-flight) and end with it. */
       mergedPromptIds?: readonly string[]
     }
   ): Promise<void> => {
@@ -6405,7 +6405,7 @@ export function createSessionsRegistry(opts?: {
       if (rt.dispatchingTicket === turnTicket) rt.dispatchingTicket = undefined
       emitTicket({ type: "started", sessionId: rt.desc.id, promptId: turnTicket })
     }
-    for (const id of turnOpts?.mergedPromptIds ?? []) emitTicket({ type: "started", sessionId: rt.desc.id, promptId: id })
+    for (const id of turnOpts?.mergedPromptIds ?? []) { (rt.steeredTickets ??= new Set()).add(id); emitTicket({ type: "started", sessionId: rt.desc.id, promptId: id }) }
     rt.desc.awaitingInput = false  // clear stale awaiting-input flag from prior turn
     rt.desc.awaitingQuestion = undefined
     releaseBlockedOn(rt.desc)      // clear stale blocked-on from prior turn
@@ -6694,7 +6694,7 @@ export function createSessionsRegistry(opts?: {
       rt.interruptRequested = undefined
       // Same reason for the prompt tickets of this turn: a prompt admitted while
       // the awaits below run owns the NEXT turn's slot, never this one's.
-      const endedTickets = [...(rt.activePromptId ? [rt.activePromptId] : []), ...(rt.steeredTickets ?? []), ...(turnOpts?.mergedPromptIds ?? [])]
+      const endedTickets = [...(rt.activePromptId ? [rt.activePromptId] : []), ...(rt.steeredTickets ?? [])]
       rt.activePromptId = undefined
       rt.steeredTickets = undefined
       closeTurnStats(rt)
