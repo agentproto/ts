@@ -29,7 +29,7 @@ Installs from the catalog, a URL or a file go through the running daemon,
 so start it first (`agentproto serve`). Then install by app id:
 
 ```bash
-agentproto app install @agentik/session-chat
+agentproto app install @agentproto/session-chat
 ```
 
 The daemon looks the id up in its catalog and installs the entry's pinned

@@ -31,14 +31,15 @@ re-implementation), then re-checks the step and shows the result.
 | `auth` | Multiselect of discovered, not-imported credentials (all pre-selected). Windows can reuse an existing Claude subscription login or open sign-in. An optional API key uses provider selection and masked input. Prints runnable models per harness | yes / no | `auth profile import` / `auth provider set` |
 | `clients` | Multiselect of detected clients without the MCP server (pre-selected). Wrong port ⇒ update | yes | `install-mcp --agent … --yes` / `install-mcp --update` |
 | `skills` | Missing or stale skill pack ⇒ install it | yes | `install skill/agentproto-pack --force` |
+| `apps` | Multiselect from the public app catalog, with App Store and Control Center preselected and featured apps sorted next. Each app's card shows the first sentence of its description, its license, and what it needs (browser, filesystem, secrets). Installed/available versions and updates are shown, and an app installed under a replaced id is offered its successor. Catalog unavailable ⇒ skipped | yes (App Store, Control Center) | `app install <appId>` |
 | `local-models` ("Inference endpoints") | Checks each configured local/LAN model endpoint (`~/.agentproto/llm-endpoints.json`, plus `forge` from `FORGE_BASE_URL`) answers `/models`, plus its connector's loaded models/context size; also probes the default local ports for a runtime running but not yet configured. A runtime found running but unconfigured ⇒ run `llm endpoints detect` (then `sync-pi`) | yes | `llm endpoints detect` + `llm endpoints sync-pi` |
 | `first-run` | A 20-second test session on your best harness: spawn, one prompt, stream the reply, stop | yes | daemon `/sessions/agent` |
 
 Claude Code can't load a plugin headlessly: after the skills step the
 wizard prints the `/plugin marketplace add …` command to run inside
 Claude Code. It ends with a full doctor run and "Next" hints (the
-Control Center URL, `agentproto remote enable --qr` for your phone,
-`agentproto pair offer`, `agentproto sandbox list`). It never opens a
+Control Center and App Store URLs, `agentproto remote enable --qr` for your
+phone, `agentproto pair offer`, `agentproto sandbox list`). It never opens a
 remote tunnel.
 
 ### Flags
