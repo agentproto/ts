@@ -328,9 +328,11 @@ export async function migrateSandboxSession(
 
   // A free preset's cap can be keyed on the account × model pair, not only on
   // the egress IP (and a fresh box does not guarantee a fresh IP): when the
-  // caller names no account, land the new box on another configured free
-  // account if one exists. An explicit `access` always wins.
+  // caller names no account, land the new box on another eligible configured
+  // free account if one exists. An explicit `access` always wins. The effective
+  // target model (`opts.model ?? prev.model`) decides what "free" means here.
   let targetAccess = opts.access
+  let targetSlot: string | undefined
   if (!targetAccess) {
     const account = await nextFreeAccount(prev, {
       resolveSlot: (ref, slotDeps) =>
@@ -338,11 +340,20 @@ export async function migrateSandboxSession(
           ...slotDeps,
           loadAccountSlots: deps.loadAccountSlots ?? loadAccountSlots,
           ...(deps.getAuthProfile ? { getAuthProfile: deps.getAuthProfile } : {}),
+          ...(deps.accountHealth ? { accountHealth: deps.accountHealth } : {}),
         }),
       loadAccountSlots: deps.loadAccountSlots,
       getAuthProfile: deps.getAuthProfile,
+      accountHealth: deps.accountHealth,
+      model: opts.model ?? prev.model,
     })
-    if (account !== undefined) targetAccess = { profileRef: account }
+    if (account !== undefined) {
+      targetAccess = { profileRef: account.profileRef }
+      // Carry the slot too: the successor records `accessSlot`, so a SECOND
+      // migration (maxMigrations > 1) can still iterate its members instead of
+      // falling back to the profile it happens to bill.
+      targetSlot = account.slot
+    }
   }
 
   const configDefaults = deps.loadDefaultsConfig ? await deps.loadDefaultsConfig() : (await loadConfig()).defaults
@@ -434,6 +445,7 @@ export async function migrateSandboxSession(
         // `resolveTurnRetryPolicy`, which is idempotent on a resolved policy.
         ...(prev.turnRetry ? { turnRetry: prev.turnRetry } : {}),
         ...(prev.modelPolicy ? { modelPolicy: prev.modelPolicy } : {}),
+        ...(targetSlot !== undefined ? { accessSlot: targetSlot } : {}),
       },
     }),
   )

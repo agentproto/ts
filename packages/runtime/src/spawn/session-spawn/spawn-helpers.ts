@@ -316,8 +316,9 @@ export function cleanAgentLines(lines: string[]): string[] {
 export function accessSlotOf(
   echo: { profileRef: string } | undefined,
   slotByProfile: Map<string, string> | undefined,
+  explicit?: string,
 ): { accessSlot?: string } {
-  const slot = echo ? slotByProfile?.get(echo.profileRef) : undefined
+  const slot = explicit ?? (echo ? slotByProfile?.get(echo.profileRef) : undefined)
   return slot ? { accessSlot: slot } : {}
 }
 

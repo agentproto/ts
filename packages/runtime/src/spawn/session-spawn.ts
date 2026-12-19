@@ -285,10 +285,10 @@ export interface SpawnAgentSessionInput {
   /** Host-reserved session id (MCP task projection): the spawn uses it instead of minting one, so the id can be
    *  recorded durably before the session exists. Internal: not part of the `agent_start` tool schema. */
   reservedSessionId?: string
-  /** The session this spawn replaces (a continue-fresh): the new row takes over
-   *  its slug and the replaced row gives it up. See `SpawnAgentInput.replaces`.
-   *  Internal: not part of the `agent_start` tool schema. */
+  /** The session this spawn replaces (a continue-fresh). Internal: not in the `agent_start` schema. */
   replaces?: string
+  /** The account slot this spawn's `access` was picked from: recorded as the descriptor's `accessSlot` even when `access` names the real profile. Internal. */
+  accessSlot?: string
   adapter: string
   /** Canonical harness slug — recorded on the descriptor; defaults to `adapter`. */
   harness?: string
@@ -1387,7 +1387,7 @@ async function spawnAgentSessionOnce(
         ...(descriptorRoute ? { route: descriptorRoute } : {}),
         ...(ctx.input.contextProfile ? { contextProfile: ctx.input.contextProfile } : {}),
         ...(accessProfileEcho ? { accessProfile: accessProfileEcho } : {}),
-        ...(accessSlotOf(accessProfileEcho, accessSlotByProfile)),
+        ...(accessSlotOf(accessProfileEcho, accessSlotByProfile, ctx.input.accessSlot)),
         ...(resumeLabel ? { label: resumeLabel } : {}),
         // CRASH RESUME - the task this session works on: the correlation key
         // a later relaunch names to resume THIS session's checkpoint.
@@ -2100,7 +2100,7 @@ async function spawnAgentSessionOnce(
       ...(descriptorRoute ? { route: descriptorRoute } : {}),
       ...(ctx.input.contextProfile ? { contextProfile: ctx.input.contextProfile } : {}),
       ...(accessProfileEcho ? { accessProfile: accessProfileEcho } : {}),
-      ...(accessSlotOf(accessProfileEcho, accessSlotByProfile)),
+      ...(accessSlotOf(accessProfileEcho, accessSlotByProfile, ctx.input.accessSlot)),
       ...(ctx.input.wait && ctx.effectivePrompt ? {} : ctx.effectivePrompt ? { initialPrompt: ctx.effectivePrompt } : {}),
       ...(initialSystemPrompt ? { initialPromptSystem: initialSystemPrompt } : {}),
       ...(resumeLabel ? { label: resumeLabel } : {}),
