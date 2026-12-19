@@ -13,6 +13,7 @@ import {
   parseServicePort,
   pickHomeDaemon,
   renderStopTrace,
+  resolveCurrentDaemonHome,
   runDaemon,
   stopHomeDaemon,
   type HomeDaemon,
@@ -108,6 +109,27 @@ describe("isServiceHome", () => {
   })
 })
 
+describe("resolveCurrentDaemonHome", () => {
+  it("resolves like agentprotoHome(): $AGENTPROTO_HOME, else the OS home", () => {
+    expect(resolveCurrentDaemonHome(undefined, "/Users/me")).toBe("/Users/me")
+    expect(resolveCurrentDaemonHome("  ", "/Users/me")).toBe("/Users/me")
+    expect(resolveCurrentDaemonHome("/tmp/h", "/Users/me")).toBe("/tmp/h")
+  })
+  it("cannot be moved by $HOME alone (Windows USERPROFILE mismatch)", () => {
+    // The function does not read process.env.HOME at all: on Windows a HOME
+    // override must not route the stop to another registry than the one the
+    // service check inspected.
+    const previous = process.env.HOME
+    process.env.HOME = "/tmp/override"
+    try {
+      expect(resolveCurrentDaemonHome(undefined, "/Users/me")).toBe("/Users/me")
+    } finally {
+      if (previous === undefined) delete process.env.HOME
+      else process.env.HOME = previous
+    }
+  })
+})
+
 describe("parseServicePort", () => {
   it("reads the port from a launchd plist, a systemd unit and a flag=value form", () => {
     expect(parseServicePort("<string>--port</string>\n    <string>18795</string>")).toBe(18795)
@@ -127,6 +149,17 @@ describe("parseServiceHome", () => {
       ),
     ).toBe("/Users/me")
     expect(parseServiceHome('[Service]\nEnvironment="HOME=/home/u"\n')).toBe("/home/u")
+  })
+  it("skips the unit's PATH line and decodes both renderers' escaping", () => {
+    expect(
+      parseServiceHome('Environment=/usr/bin:/bin\nEnvironment="HOME=/home/a b"\n'),
+    ).toBe("/home/a b")
+    expect(
+      parseServiceHome("<key>HOME</key><string>/Users/a&amp;b</string>"),
+    ).toBe("/Users/a&b")
+    expect(
+      parseServiceHome('Environment="HOME=/home/a\\\\b\\"c"\n'),
+    ).toBe('/home/a\\b"c')
   })
   it("returns null when the definition declares no HOME", () => {
     expect(parseServiceHome("@echo off\nnode cli.mjs serve\n")).toBeNull()
@@ -221,6 +254,21 @@ describe("stopHomeDaemon", () => {
     out.restore()
     expect(code).toBe(0)
     expect(out.chunks.join("")).toContain("already gone")
+  })
+
+  it("refuses to signal anything when the state dir is the installed service's HOME", async () => {
+    const killed: number[] = []
+    const err = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
+    const code = await stopHomeDaemon("stop", {
+      currentHome: "/Users/me",
+      stateDir: "/Users/me/.agentproto",
+      serviceHome: "/Users/me",
+      entries: async () => [entry(18790, 999, 1)],
+      kill: pid => killed.push(pid),
+    })
+    err.mockRestore()
+    expect(code).toBe(1)
+    expect(killed).toEqual([])
   })
 })
 

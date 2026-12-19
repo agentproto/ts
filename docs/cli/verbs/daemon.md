@@ -2,9 +2,9 @@
 
 ```text
 agentproto daemon install [--dry-run]   register service + start it (macOS launchd, Linux systemd --user, Windows Task Scheduler)
-agentproto daemon uninstall             stop + deregister service
+agentproto daemon uninstall             stop + deregister service (from another HOME: only stop this HOME's daemon)
 agentproto daemon start                 start the service (idempotent; never kills healthy)
-agentproto daemon restart               kill + relaunch
+agentproto daemon restart               kill + relaunch the service (from another HOME: only stop this HOME's daemon)
 agentproto daemon stop                  stop the daemon (registered service when this HOME owns it, else this HOME's daemon by pid)
 agentproto daemon status                installed? running? /health reachable?
 agentproto daemon logs [--lines <N>]    tail daemon.log
@@ -166,9 +166,11 @@ HOME (or `AGENTPROTO_HOME`) is not the HOME the service was installed under
 (the plist/unit's `EnvironmentVariables.HOME`), they leave the service alone
 and stop only this HOME's own daemon, by pid (from
 `~/.agentproto/daemons/<port>.json`); `--force-service` cannot cross HOMEs.
-Within the service's HOME, a port mismatch still refuses unless
-`--force-service` is passed. Every stop is traced in `daemon.log` with the
-requesting pid, its parent command and the targeted HOME.
+In that case `restart` does not relaunch the isolated daemon and `uninstall`
+deregisters nothing: no service is registered for this HOME. Within the
+service's HOME, a port mismatch still refuses unless `--force-service` is
+passed. Every stop is traced in `daemon.log` with the requesting pid, its
+parent executable and the targeted HOME.
 
 **Sandbox sessions survive a restart.** A session running in a provider box
 (`agent_start.sandbox` / `sessions start --sandbox`, e2b/Box/…) is *detached*,

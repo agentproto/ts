@@ -85,9 +85,9 @@ const USAGE = `agentproto daemon — run agentproto serve as a background servic
 
 Usage:
   agentproto daemon install [--dry-run]   register service + start it (macOS launchd, Linux systemd --user, Windows Task Scheduler)
-  agentproto daemon uninstall             stop + deregister service
+  agentproto daemon uninstall             stop + deregister service (from another HOME: only stop this HOME's daemon)
   agentproto daemon start                 start the service (idempotent; never kills a healthy daemon)
-  agentproto daemon restart               kill + relaunch (replaces \`pnpm killport 18790\`)
+  agentproto daemon restart               kill + relaunch the service (from another HOME: only stop this HOME's daemon)
   agentproto daemon stop                  stop the daemon (the registered service when this
                                           HOME owns it; otherwise only this HOME's daemon, by pid)
   agentproto daemon status                installed? running? /health reachable?
@@ -134,7 +134,7 @@ export async function runDaemon(args: readonly string[]): Promise<number> {
     }
     if (decision.kind === "local") {
       process.stdout.write(decision.message)
-      return stopHomeDaemon(sub)
+      return stopHomeDaemon(sub, { serviceHome: service.home })
     }
     // The service is this HOME's: leave a trace of the request in its log
     // before the kill (the daemon cannot log its own stop afterwards).
@@ -175,8 +175,9 @@ export interface ServiceOwnershipInput {
    *  else `$HOME` (both compared as daemon homes, see {@link isServiceHome}). */
   currentHome: string
   /** HOME declared by the installed service (plist/unit
-   *  `EnvironmentVariables`), or null when no definition could be read. */
-  serviceHome: string | null
+   *  `EnvironmentVariables`). Callers that cannot read a definition pass the
+   *  OS user's home, the directory the service would live under. */
+  serviceHome: string
   /**
    * Port this invocation explicitly targets (`AGENTPROTO_DAEMON_URL` on
    * loopback), or null when none. The `daemon.port` config key is NOT used:
@@ -219,7 +220,7 @@ export function evaluateServiceOwnership(
   verb: string,
   input: ServiceOwnershipInput,
 ): ServiceOwnership {
-  if (input.serviceHome !== null && !isServiceHome(input.currentHome, input.serviceHome)) {
+  if (!isServiceHome(input.currentHome, input.serviceHome)) {
     return {
       kind: "local",
       message:
@@ -254,19 +255,43 @@ export function parseServicePort(definition: string): number | null {
 
 /** HOME declared by a service definition's environment: the plist's
  *  `EnvironmentVariables` `<key>HOME</key>`, or the unit's `Environment=HOME=`.
- *  Null when the definition carries none (e.g. the Windows launcher). */
+ *  Values are decoded the way the renderers escaped them (XML entities;
+ *  systemd's `\"`/`\\` quoting). Null when the definition carries none (e.g.
+ *  the Windows launcher). */
 export function parseServiceHome(definition: string): string | null {
   const plist = /<key>HOME<\/key>\s*<string>([^<]*)<\/string>/.exec(definition)
-  if (plist?.[1]) return plist[1]
-  const unit = /^Environment=(?:"?)HOME=([^"\n]*?)(?:"?)\s*$/m.exec(definition)
-  return unit?.[1] || null
+  if (plist?.[1]) return xmlUnescape(plist[1])
+  // The unit has several Environment= lines (PATH first, then HOME): read
+  // each one, unquote it, keep the HOME one.
+  for (const m of definition.matchAll(/^Environment=(.*)$/gm)) {
+    let raw = (m[1] ?? "").trim()
+    if (raw.startsWith('"') && raw.endsWith('"')) raw = raw.slice(1, -1)
+    if (!raw.startsWith("HOME=")) continue
+    const value = raw
+      .slice("HOME=".length)
+      .replace(/\\(["\\])/g, "$1")
+      .replace(/%%/g, "%")
+    return value || null
+  }
+  return null
 }
 
 /** Where this invocation's daemon home comes from: `$AGENTPROTO_HOME` (the
- *  state dir itself) when set, else `$HOME`. */
+ *  state dir itself) when set, else the OS user's home. `$HOME` is
+ *  deliberately NOT read directly: on Windows it is not where
+ *  `agentprotoHome()` (`os.homedir()` → USERPROFILE) or the service lives, so
+ *  honouring it would route a stop to another HOME's registry while the
+ *  service check saw a mismatch. Pure. */
+export function resolveCurrentDaemonHome(
+  agentprotoHomeEnv: string | undefined,
+  homeDir: string,
+): string {
+  const state = agentprotoHomeEnv?.trim()
+  return state ? resolve(state) : homeDir
+}
+
 function currentDaemonHome(): string {
-  const state = process.env.AGENTPROTO_HOME?.trim()
-  return state ? resolve(state) : process.env.HOME ?? homedir()
+  return resolveCurrentDaemonHome(process.env.AGENTPROTO_HOME, homedir())
 }
 
 /** Port this invocation explicitly targets, or null. */
@@ -395,12 +420,13 @@ export interface StopTrace {
   requesterPid?: number
   /** Parent pid (defaults to this process's parent). */
   parentPid?: number
-  /** Parent command line; `undefined` probes for it, `null` says none. */
+  /** Parent executable (argv[0] only, never its arguments); `undefined`
+   *  probes for it, `null` says none. */
   parentCommand?: string | null
   now?: () => Date
 }
 
-/** The one log line: timestamp, requester (pid + parent command), HOME, target. */
+/** The one log line: timestamp, requester (pid + parent executable), HOME, target. */
 export function renderStopTrace(trace: StopTrace): string {
   const ts = (trace.now?.() ?? new Date()).toISOString()
   const requester = trace.requesterPid ?? process.pid
@@ -409,11 +435,13 @@ export function renderStopTrace(trace: StopTrace): string {
   return `${ts} [cli] daemon ${trace.verb} requested by pid ${requester}, parent ${parentPid}${parent} · home ${trace.currentHome} · target ${trace.target}\n`
 }
 
-/** Command line of `ppid`, best-effort (`ps`; null on Windows or failure). */
+/** Executable name of `ppid`, best-effort (`ps`; null on Windows or failure).
+ *  Only the executable (`comm`), never its arguments: an argv can carry
+ *  tokens or passwords and daemon.log is not private. */
 function parentCommandOf(ppid: number): string | null {
   if (ppid <= 0 || osPlatform() === "win32") return null
   try {
-    const out = execFileSync("ps", ["-o", "command=", "-p", String(ppid)], {
+    const out = execFileSync("ps", ["-o", "comm=", "-p", String(ppid)], {
       encoding: "utf8",
       timeout: 2_000,
     }).trim()
@@ -453,6 +481,10 @@ export interface HomeStopDeps {
   stateDir?: string
   /** HOME shown in messages (defaults to `$AGENTPROTO_HOME`/`$HOME`). */
   currentHome?: string
+  /** The installed service's HOME. When the state dir we would read is that
+   *  service's own, refuse: this path must never signal the registered
+   *  daemon (defense in depth behind the HOME decision). */
+  serviceHome?: string
 }
 
 /**
@@ -463,6 +495,13 @@ export interface HomeStopDeps {
 export async function stopHomeDaemon(verb: string, deps: HomeStopDeps = {}): Promise<number> {
   const currentHome = deps.currentHome ?? currentDaemonHome()
   const stateDir = deps.stateDir ?? agentprotoHome()
+  if (deps.serviceHome && isServiceHome(stateDir, deps.serviceHome)) {
+    process.stderr.write(
+      `agentproto daemon ${verb}: refusing to signal a daemon from ${stateDir}: ` +
+        `that is the installed service's HOME (${deps.serviceHome})\n`,
+    )
+    return 1
+  }
   const entries = await (deps.entries ?? readHomeDaemons)()
   const explicitPort = explicitDaemonPort()
   const preferredPort = deps.preferredPort !== undefined ? deps.preferredPort : await preferredHomePort()
@@ -1129,9 +1168,12 @@ export async function computeFreshDaemonPath(
 
 function xmlUnescape(s: string): string {
   return s
+    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(Number.parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(Number(d)))
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
     .replace(/&amp;/g, "&")
 }
 
