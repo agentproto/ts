@@ -124,8 +124,10 @@ export interface UsageRollup {
   byType: Array<{ type: SessionType } & UsageBucket>
   sessionsConsidered: number
   /** How the usage JOURNAL is doing, attached by the impure surface layer —
-   *  the pure `rollupUsage` never sets it. A failing journal has to be visible
-   *  from the surface that reports spend, not just in a log line. */
+   *  the pure `rollupUsage` never sets it, and a healthy journal is not
+   *  attached at all, so its absence means "nothing was lost". Present only
+   *  when at least one append failed: a failing journal has to be visible from
+   *  the surface that reports spend, not just in a log line. */
   journalHealth?: UsageJournalHealth
 }
 

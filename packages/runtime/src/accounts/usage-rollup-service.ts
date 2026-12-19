@@ -383,9 +383,20 @@ export async function enrichRollupWithAccountCredits(
       ctx,
       ...(deps?.timeoutMs !== undefined ? { timeoutMs: deps.timeoutMs } : {}),
     })
-    return { ...enriched, journalHealth: usageJournalHealth() }
+    return withJournalHealth(enriched)
   } catch {
     // A failed balance read must not take the journal's health down with it.
-    return { ...rollup, journalHealth: usageJournalHealth() }
+    return withJournalHealth(rollup)
   }
+}
+
+/**
+ * Attach the journal's counters ONLY when it has failed something. A healthy
+ * journal leaves the rollup untouched, which is what lets this wrapper keep its
+ * "byte-identical when there is nothing to enrich" contract — the alarm appears
+ * exactly when a line was actually lost.
+ */
+function withJournalHealth(rollup: UsageRollup): UsageRollup {
+  const health = usageJournalHealth()
+  return health.failed > 0 ? { ...rollup, journalHealth: health } : rollup
 }

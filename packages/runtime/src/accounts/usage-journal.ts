@@ -136,6 +136,11 @@ let cachedJournalId: string | undefined
  * `journal-id` beside the records. Two processes racing on a fresh install
  * cannot mint two ids: creation is `wx` (exclusive), and the loser re-reads the
  * winner's file.
+ *
+ * An EMPTY or unreadable `journal-id` file (a crash between create and write, a
+ * truncated copy) is repaired rather than left to poison the journal forever:
+ * `wx` throws `EEXIST` on it, so that path replaces the file's contents in
+ * place instead of rethrowing on every append.
  */
 export function usageJournalId(): string {
   if (cachedJournalId !== undefined) return cachedJournalId
@@ -157,6 +162,12 @@ export function usageJournalId(): string {
     if (winner !== undefined) {
       cachedJournalId = winner
       return winner
+    }
+    // The file exists but carries no id — replace it. Not `wx`: it is there.
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      writeFileSync(path, created + "\n")
+      cachedJournalId = created
+      return created
     }
     throw error
   }
@@ -247,13 +258,18 @@ export function resetUsageJournalState(): void {
 }
 
 /**
- * `1234.567890` — fixed six decimals, plain decimal notation. Six is enough to
- * keep sub-cent token pricing exact at journal scale and fixed notation never
- * produces `1e-7`, which no amount reader accepts. A value that is not a finite
- * number is OMITTED rather than written as `NaN`/`Infinity`.
+ * `18.421` / `0.0000001` — plain decimal notation, twelve decimals of
+ * resolution, trailing zeros trimmed (a decimal point always remains). Twelve
+ * keeps sub-microdollar amounts (a single cheap turn on a small model) from
+ * rounding away to `0`, and fixed notation never produces `1e-7`, which no
+ * amount reader accepts. A value that is not a finite number is OMITTED rather
+ * than written as `NaN`/`Infinity`.
  */
 function decimalString(value: number): string | undefined {
-  return Number.isFinite(value) ? value.toFixed(6) : undefined
+  if (!Number.isFinite(value)) return undefined
+  const fixed = value.toFixed(12)
+  const trimmed = fixed.includes(".") ? fixed.replace(/0+$/, "").replace(/\.$/, ".0") : fixed
+  return trimmed
 }
 
 function usageBlock(usage: SessionUsage): UsageJournalUsage {
@@ -290,10 +306,12 @@ export function appendUsageJournal(input: {
     const dir = usageJournalDir()
     const journalId = usageJournalId()
     if (nextSeq === undefined) nextSeq = seedNextSeq(dir)
+    // Advance `seq` only once the line is ON DISK: a failed append must not
+    // burn a number, or "dense and increasing" would be a lie after any error.
     const seq = nextSeq
-    nextSeq += 1
     const record = buildRecord(input, journalId, seq)
     appendFileSync(usageJournalPath(input.ts), JSON.stringify(record) + "\n", { flag: "a" })
+    nextSeq = seq + 1
     health.written += 1
   } catch (error) {
     health.failed += 1

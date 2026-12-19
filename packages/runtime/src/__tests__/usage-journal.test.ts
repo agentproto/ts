@@ -9,7 +9,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -21,6 +21,8 @@ import {
   usageJournalId,
   usageJournalPath,
 } from "../accounts/usage-journal.js"
+import { enrichRollupWithAccountCredits } from "../accounts/usage-rollup-service.js"
+import { rollupUsage } from "../accounts/usage-rollup.js"
 import { createTranscriptWriter } from "../transcripts/transcript-writer.js"
 import type { SessionUsage } from "../accounts/usage.js"
 
@@ -101,8 +103,8 @@ describe("usage journal", () => {
       billing: "subscription",
       source: "adapter",
       usage: {
-        costUsd: "18.421000",
-        paidCostUsd: "0.000000",
+        costUsd: "18.421",
+        paidCostUsd: "0.0",
         tokensIn: 1_200_000,
         tokensOut: 400_000,
         cacheReadTokens: 90_000,
@@ -110,11 +112,12 @@ describe("usage journal", () => {
     })
   })
 
-  it("writes money as plain decimal strings, never exponent notation", () => {
+  it("writes money as plain decimal strings and keeps sub-microdollar amounts", () => {
+    // A single cheap turn is a real amount: it must not round away to zero.
     appendUsageJournal({ sessionId: "s", transcriptSeq: 1, ts: TS, usage: usage({ costUsd: 1e-7 }) })
 
     const record = JSON.parse(lines()[0]!) as { usage: { costUsd: string } }
-    expect(record.usage.costUsd).toBe("0.000000")
+    expect(record.usage.costUsd).toBe("0.0000001")
     expect(record.usage.costUsd).not.toContain("e")
   })
 
@@ -198,6 +201,55 @@ describe("usage journal", () => {
     expect(health.failed).toBe(1)
     expect(health.lastError).toBeTypeOf("string")
     expect(health.lastErrorAt).toBeTypeOf("string")
+  })
+
+  it("does not burn a seq on a failed append", () => {
+    appendUsageJournal({ sessionId: "a", transcriptSeq: 1, ts: TS, usage: usage() })
+    expect(lines().map(l => (JSON.parse(l) as { seq: number }).seq)).toEqual([1])
+
+    // A day file that cannot be appended to: a directory where the file goes.
+    mkdirSync(join(home, "usage", "records-2026-07-25.jsonl"))
+    appendUsageJournal({
+      sessionId: "b",
+      transcriptSeq: 2,
+      ts: "2026-07-25T00:00:00.000Z",
+      usage: usage(),
+    })
+    expect(usageJournalHealth()).toMatchObject({ written: 1, failed: 1 })
+
+    // The failure consumed no number: the next success is 2, not 3 — "dense"
+    // survives an error.
+    appendUsageJournal({ sessionId: "c", transcriptSeq: 3, ts: TS, usage: usage() })
+    expect(lines().map(l => (JSON.parse(l) as { seq: number }).seq)).toEqual([1, 2])
+  })
+
+  it("repairs an empty journal-id instead of failing every append", () => {
+    mkdirSync(join(home, "usage"), { recursive: true })
+    writeFileSync(join(home, "usage", "journal-id"), "")
+
+    const id = usageJournalId()
+    expect(id).toMatch(/^jrn_/)
+    expect(readFileSync(join(home, "usage", "journal-id"), "utf8").trim()).toBe(id)
+
+    appendUsageJournal({ sessionId: "s", transcriptSeq: 1, ts: TS, usage: usage() })
+    expect(usageJournalHealth()).toMatchObject({ written: 1, failed: 0 })
+  })
+
+  it("surfaces a failed append as journalHealth, and stays silent when healthy", async () => {
+    const base = rollupUsage([], { window: "5h", nowMs: Date.parse(TS) })
+    const deps = { loadProfiles: async () => [] }
+
+    // Healthy journal: the rollup is untouched, byte for byte.
+    const healthy = await enrichRollupWithAccountCredits(base, deps)
+    expect(healthy).toEqual(base)
+    expect(healthy).not.toHaveProperty("journalHealth")
+
+    // One failed append, and the alarm rides on the next rollup.
+    writeFileSync(join(home, "usage"), "not a directory")
+    appendUsageJournal({ sessionId: "s", transcriptSeq: 1, ts: TS, usage: usage() })
+    const alarmed = await enrichRollupWithAccountCredits(base, deps)
+    expect(alarmed.journalHealth).toMatchObject({ failed: 1, written: 0 })
+    expect(alarmed.journalHealth?.lastError).toBeTypeOf("string")
   })
 
   it("mirrors the transcript line the writer just wrote", async () => {
