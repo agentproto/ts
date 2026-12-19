@@ -23,7 +23,8 @@ import { join } from "node:path"
 import { createSandboxAgentSessionHost, isSandboxBootCancelledError, isSandboxEgressAllCoolingError, isSandboxBoxGoneError, renamedSandboxKeyError, resolveLifecyclePolicy, SandboxHostBootFailedError, type SandboxAgentSessionHost, type SandboxSpec } from "@agentproto/sandbox"
 import { boxSpawnEnforcedPosturesOf, createSandboxAgentSessionProxy } from "../../sandbox/agent-session-proxy.js"
 import { projectRemoteUsage, type RemoteUsageSnapshot } from "../../sandbox/usage.js"
-import { defaultPreflightRegistry, preflightFailedResult, runSandboxPreflight, unknownPreflightProbes, type PreflightRegistry } from "../../sandbox/preflight.js"
+import { defaultPreflightRegistry, MODEL_ANSWERS_PROBE_ID, preflightFailedResult, runSandboxPreflight, unknownPreflightProbes, type PreflightRegistry } from "../../sandbox/preflight.js"
+import { isZeroCostModel } from "../../model-list-store.js"
 import { egressHealthLedger, isEgressHealthErrorClass } from "../../egress-health.js"
 import { bootErrorClass } from "../../placement-ladder.js"
 import { isDeviceOfflineError, isDeviceSandboxTarget } from "../../sandbox/providers/device.js"
@@ -749,9 +750,21 @@ export async function bootSandboxAgentSession(opts: {
       // the same way a failed prelaunch does, and let a placement ladder move to the next
       // rung on
       // `sandbox_preflight_failed`. Until that exists, the probe is skipped here.
-      const runnable = opts.auth
-        ? preflightIds.filter(id => (preflightRegistry.get(id)?.phase ?? "prelaunch") === "prelaunch")
-        : preflightIds
+      //
+      // Exception: a FREE preset can answer without a credential, so the
+      // `model-answers` probe runs before the agent starts even on an
+      // authenticated spawn -- exactly the spawn that most needs it, since the
+      // free-tier cap is keyed on the egress IP (and the account × model pair)
+      // and a fresh box does not guarantee a fresh IP. A zero LIST PRICE is only
+      // a hint that the target answers credential-free (a zero-priced router
+      // entry can still be keyed), so an `auth` refusal from this probe is read
+      // as inconclusive, never as a failed placement.
+      const freeTarget = isZeroCostModel(opts.model)
+      const runnable = preflightIds.filter(id => {
+        const phase = preflightRegistry.get(id)?.phase ?? "prelaunch"
+        if (phase === "prelaunch" || !opts.auth) return true
+        return id === MODEL_ANSWERS_PROBE_ID && freeTarget
+      })
       for (const id of preflightIds) {
         if (!runnable.includes(id)) {
           bootWarnings.push(
@@ -787,7 +800,9 @@ export async function bootSandboxAgentSession(opts: {
           source: `preflight:${run.failed.probe}`,
         })
       }
-      if (run.failed) {
+      const authRefusal =
+        opts.auth !== undefined && run.failed?.probe === MODEL_ANSWERS_PROBE_ID && run.failed.errorClass === "auth"
+      if (run.failed && !authRefusal) {
         console.warn(
           `[sandbox] boot: preflight "${run.failed.probe}" failed (${actualProvider} ${host.sandboxId}` +
             `${host.egressIp?.publicIp ? `, egress ${host.egressIp.publicIp}` : ""}): ${run.failed.detail}`,
@@ -810,6 +825,11 @@ export async function bootSandboxAgentSession(opts: {
             sandboxId: host.sandboxId,
             ...(host.egressIp?.publicIp ? { egressIp: host.egressIp.publicIp } : {}),
           },
+        )
+      }
+      if (authRefusal && run.failed) {
+        bootWarnings.push(
+          `agent_start: preflight "${run.failed.probe}" inconclusive on a credentialed spawn: ${run.failed.detail}`,
         )
       }
       if (bootCancelled()) return cancelBoot()

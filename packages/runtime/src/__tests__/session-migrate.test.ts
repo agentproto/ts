@@ -16,6 +16,7 @@ import type { SandboxDeliveryRecord } from "../sandbox/delivery.js"
 import type { SessionDescriptor } from "../sessions/sessions.js"
 import { resolveTurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 import type { WorkspacesConfig } from "../config/workspaces-config.js"
+import { FREE_MODEL } from "./helpers/catalog-models.js"
 
 vi.mock("../spawn/session-spawn.js", async importOriginal => {
   const mod = await importOriginal<typeof import("../spawn/session-spawn.js")>()
@@ -326,6 +327,118 @@ describe("migrateSandboxSession", () => {
     await migrateSandboxSession(deps(), prevRow, { baseDir, access: { profileRef: "slot:claude-primary" } })
     const [, input] = vi.mocked(spawnAgentSession).mock.calls[0]!
     expect(input.access).toEqual({ profileRef: "slot:claude-primary" })
+  })
+
+  it("a free preset lands the new box on another configured free account", async () => {
+    prevRow = makePrev({
+      model: FREE_MODEL,
+      accessProfile: { profileRef: "free-a" } as SessionDescriptor["accessProfile"],
+      accessSlot: "free-accounts",
+    })
+    await migrateSandboxSession(
+      {
+        ...deps(),
+        loadAccountSlots: async () => ({ "free-accounts": ["free-a", "free-b"] }),
+        // Both members exist and are enabled in the profile store.
+        getAuthProfile: async () => ({}),
+      } as SessionMigrateDeps,
+      prevRow,
+      { baseDir },
+    )
+    const [, input] = vi.mocked(spawnAgentSession).mock.calls[0]!
+    // The old box was capped on free-a; the replacement bills free-b, and keeps
+    // the slot so a SECOND migration can still iterate its members.
+    expect(input.access).toEqual({ profileRef: "free-b" })
+    expect((input as { accessSlot?: string }).accessSlot).toBe("free-accounts")
+  })
+
+  it("skips a slot member the slot itself could not bill (disabled, model not allowed, exhausted)", async () => {
+    prevRow = makePrev({
+      model: FREE_MODEL,
+      accessProfile: { profileRef: "free-a" } as SessionDescriptor["accessProfile"],
+      accessSlot: "free-accounts",
+    })
+    await migrateSandboxSession(
+      {
+        ...deps(),
+        loadAccountSlots: async () => ({ "free-accounts": ["free-a", "free-disabled", "free-other-model", "free-spent", "free-ok"] }),
+        getAuthProfile: async (id: string) =>
+          id === "free-disabled"
+            ? { disabled: true }
+            : id === "free-other-model"
+              ? { models: { mode: "allow" as const, ids: ["some-other-model"] } }
+              : {},
+        accountHealth: {
+          get: async (id: string) =>
+            id === "free-spent" ? { profileRef: id, state: "exhausted" as const } : undefined,
+        },
+      } as unknown as SessionMigrateDeps,
+      prevRow,
+      { baseDir },
+    )
+    const [, input] = vi.mocked(spawnAgentSession).mock.calls[0]!
+    // Only the one member that exists, is enabled, allows the model and is healthy.
+    expect(input.access).toEqual({ profileRef: "free-ok" })
+  })
+
+  it("reads the free-account fallback overlay, and judges 'free' on the model the migration will run", async () => {
+    const resolvable = { ...deps(), getAuthProfile: async () => ({}) } as unknown as SessionMigrateDeps
+    prevRow = makePrev({
+      model: "claude-sonnet-5",
+      accessProfile: { profileRef: "paid-a" } as SessionDescriptor["accessProfile"],
+      turnRetry: { action: "migrate", fallback: [{ access: { profileRef: "free-b" } }] } as never,
+    })
+    await migrateSandboxSession(resolvable, prevRow, { baseDir, model: FREE_MODEL })
+    const [, freeInput] = vi.mocked(spawnAgentSession).mock.calls[0]!
+    // The OVERRIDE is the free preset, so the fallback free account is chosen.
+    expect(freeInput.access).toEqual({ profileRef: "free-b" })
+
+    vi.mocked(spawnAgentSession).mockClear()
+    prevRow = makePrev({
+      model: FREE_MODEL,
+      accessProfile: { profileRef: "free-a" } as SessionDescriptor["accessProfile"],
+      turnRetry: { action: "migrate", fallback: [{ access: { profileRef: "free-b" } }] } as never,
+    })
+    await migrateSandboxSession(resolvable, prevRow, { baseDir, model: "claude-sonnet-5" })
+    const [, paidInput] = vi.mocked(spawnAgentSession).mock.calls[0]!
+    // A paid override keeps the account the session already bills.
+    expect(paidInput.access).toEqual({ profileRef: "free-a" })
+  })
+
+  it("an explicit access override wins over the free-account choice", async () => {
+    prevRow = makePrev({
+      model: FREE_MODEL,
+      accessProfile: { profileRef: "free-a" } as SessionDescriptor["accessProfile"],
+      accessSlot: "free-accounts",
+    })
+    await migrateSandboxSession(
+      {
+        ...deps(),
+        loadAccountSlots: async () => ({ "free-accounts": ["free-a", "free-b"] }),
+      } as SessionMigrateDeps,
+      prevRow,
+      { baseDir, access: { profileRef: "work" } },
+    )
+    const [, input] = vi.mocked(spawnAgentSession).mock.calls[0]!
+    expect(input.access).toEqual({ profileRef: "work" })
+  })
+
+  it("a paid model keeps no access override", async () => {
+    prevRow = makePrev({
+      accessProfile: { profileRef: "paid-a" } as SessionDescriptor["accessProfile"],
+      accessSlot: "paid-accounts",
+    })
+    await migrateSandboxSession(
+      {
+        ...deps(),
+        loadAccountSlots: async () => ({ "paid-accounts": ["paid-a", "paid-b"] }),
+      } as SessionMigrateDeps,
+      prevRow,
+      { baseDir },
+    )
+    const [, input] = vi.mocked(spawnAgentSession).mock.calls[0]!
+    // It stays on the account it was already billing, never the slot's next.
+    expect(input.access).toEqual({ profileRef: "paid-a" })
   })
 
   it("restores 'none' for a clean final checkpoint", async () => {

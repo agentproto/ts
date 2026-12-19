@@ -625,7 +625,11 @@ in-band error (`lastTurnErrorMessage`), or from the stall watchdog:
   not recover with backoff, so there is NO same-config retry. The session goes
   straight to `rotate` (when configured), then the `fallback` chain; with
   `"action": "migrate"` on a sandbox session it first moves to a fresh box,
-  because a new box is a new IP and OpenCode's free tier is capped per IP.
+  because a new box is a new IP and OpenCode's free tier is capped per IP. On a
+  free preset the new box also lands on another configured free account when
+  one exists (a slot's next member, or a `fallback` access target): the cap is
+  keyed on the account × model pair too, and a fresh box does not guarantee a
+  fresh IP.
   With none of those available it gives up (`skipped`), as before. The capped
   model joins the daemon-wide cooldown map, `rotateOn` includes it by default
   once `on` lists it, and each divert books one `turnRetryAttempts`. On a
@@ -676,7 +680,9 @@ in-memory: a daemon restart drops them.
   session after backoff;
 - `"migrate"` — on a SANDBOX session, move it to a fresh box (new IP, same
   work branch, transcript carried over) and re-prompt "continue" there,
-  capped by `maxMigrations` consecutive migrations.
+  capped by `maxMigrations` consecutive migrations. A free preset's migration
+  bills another configured free account when one exists (see `usage-limit`
+  above).
 
 The migration cap is counted on the descriptor's `turnMigrations`: it resets
 on the same clean turn that resets `turnRetryAttempts`, and it is carried
@@ -1160,6 +1166,12 @@ Each probe answers `ok`, `ko` or `unknown`:
 The probe runs before the box's credentials arrive (they reach the box through
 its own `agent_start`, not its environment), so a spawn that carries `auth` is
 not probed: it is skipped with a warning rather than judged unauthenticated.
+The exception is a free preset (a zero-cost model): it can answer without a
+credential, so `model-answers` still runs for an authenticated spawn on one.
+Zero list price is only a hint, though -- a zero-priced route can still be
+keyed -- so an `auth` refusal from that probe is reported as inconclusive on a
+credentialed spawn (the spawn proceeds, with a warning) instead of failing the
+placement. The usage-limit and rate-limit classes it exists for stay fatal.
 Credentials already in the box environment (`env.passthrough`) are visible to
 it. Duplicate ids run once. Each probe command is bounded by the probe's
 budget, and once a probe is over (timeout included) the box refuses further

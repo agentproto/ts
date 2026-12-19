@@ -27,7 +27,7 @@ import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 import { commandPreflightProbe, defaultPreflightRegistry, type PreflightProbe } from "../sandbox/preflight.js"
 import { egressHealthLedger } from "../egress-health.js"
-import { FREE_MODEL } from "./helpers/catalog-models.js"
+import { FREE_MODEL, PAID_MODEL } from "./helpers/catalog-models.js"
 
 const CI_USAGE_LIMIT =
   "Free usage limit reached. Free models work in OpenCode (https://opencode.ai); subscribe to OpenCode Go to keep going: https://opencode.ai/go"
@@ -234,11 +234,11 @@ describe("agent_start sandbox preflight", () => {
     expect(res.warnings?.some(w => w.includes('preflight "model-answers" inconclusive'))).toBe(true)
   })
 
-  it("a credentialed spawn skips a postlaunch probe (model-answers): it cannot present the credential before the agent starts", async () => {
+  it("a credentialed spawn on a PAID model skips a postlaunch probe (model-answers): it cannot present the credential before the agent starts", async () => {
     execImpl = async () => result({ exitCode: 1, stdout: "", stderr: CI_USAGE_LIMIT })
     const res = await spawnAgentSession(makeDeps(), {
       adapter: "opencode",
-      model: FREE_MODEL,
+      model: PAID_MODEL,
       sandbox: "fake",
       auth: { mode: "api-key", apiKey: "sk-test-credential-1234567890" },
       preflight: ["model-answers"],
@@ -249,6 +249,50 @@ describe("agent_start sandbox preflight", () => {
     expect(stopSpy).not.toHaveBeenCalled()
     expect(receivedStarts).toHaveLength(1)
     expect(res.warnings?.some(w => w.includes("preflight model-answers skipped") && w.includes("credentials") && w.includes("postlaunch"))).toBe(true)
+  })
+
+  it("a credentialed spawn on a FREE preset runs model-answers: a free model needs no credential to answer", async () => {
+    // The free-tier cap is keyed on the egress IP and the account × model
+    // pair, and a fresh box does not guarantee a fresh IP: this is exactly the
+    // spawn that must probe before starting the agent.
+    execImpl = async () => result({ exitCode: 1, stdout: "", stderr: CI_USAGE_LIMIT })
+    const res = await spawnAgentSession(makeDeps(), {
+      adapter: "opencode",
+      model: FREE_MODEL,
+      sandbox: "fake",
+      auth: { mode: "api-key", apiKey: "sk-test-credential-1234567890" },
+      preflight: ["model-answers"],
+    })
+    expect(res.ok).toBe(false)
+    if (res.ok) return
+    expect(res.code).toBe("sandbox_preflight_failed")
+    expect(res.details).toMatchObject({ probe: "model-answers", errorClass: "usage-limit" })
+    // The probe ran before the agent started, and the credential never
+    // reached its command line.
+    expect(execCalls.map(c => c.command)).toEqual([`opencode run -m '${FREE_MODEL}' 'reply ok' < /dev/null`])
+    expect(JSON.stringify(execCalls)).not.toContain("sk-test-credential")
+    expect(receivedStarts).toHaveLength(0)
+    expect(stopSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it("a credentialed spawn on a FREE preset treats an auth refusal from model-answers as inconclusive, not a failed placement", async () => {
+    // A zero PRICE does not prove the target answers credential-free: a
+    // zero-priced route can still be keyed, and this probe runs before the
+    // box's credentials arrive. An auth refusal must not tear down a healthy
+    // placement.
+    execImpl = async () => result({ exitCode: 1, stdout: "", stderr: "Error: 401 Unauthorized (missing api key)" })
+    const res = await spawnAgentSession(makeDeps(), {
+      adapter: "opencode",
+      model: FREE_MODEL,
+      sandbox: "fake",
+      auth: { mode: "api-key", apiKey: "sk-test-credential-1234567890" },
+      preflight: ["model-answers"],
+    })
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.warnings?.some(w => w.includes("preflight \"model-answers\" inconclusive") && w.includes("credentialed spawn"))).toBe(true)
+    expect(receivedStarts).toHaveLength(1)
+    expect(stopSpy).not.toHaveBeenCalled()
   })
 
   it("a credentialed spawn runs an explicitly prelaunch probe, and its ko fails the spawn", async () => {

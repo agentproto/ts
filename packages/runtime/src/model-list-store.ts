@@ -235,6 +235,19 @@ export function isInModelList(
   }
 }
 
+/**
+ * True iff `model` is a member of the immutable `zero-cost` seed list. A
+ * "free preset" is a preset whose model is zero-cost: free is a catalog fact
+ * (price 0), never a naming convention. Fail-closed like {@link isInModelList}:
+ * an unknown list or a cycle reads as not free.
+ */
+export function isZeroCostModel(
+  model: string | undefined,
+  src: ModelListSource = getModelListSource(),
+): boolean {
+  return model !== undefined && isInModelList(model, ZERO_COST_LIST_ID, src)
+}
+
 function referencesList(list: ModelList, id: string): boolean {
   return [...(list.include ?? []), ...(list.exclude ?? [])].some(
     selector => selector.kind === "list" && selector.id === id,
