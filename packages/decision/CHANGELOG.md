@@ -1,5 +1,13 @@
 # @agentproto/decision
 
+## 0.4.0
+
+### Minor Changes
+
+- 7f2b97e: Add a per-judge circuit breaker, the latency budget check and the `configuration-error` abstention reason to the decision ladder.
+
+  Distinguish judge configuration failures from outages and retain circuit causes, rule identities, and pack provenance in decision records.
+
 ## 0.3.0
 
 ### Minor Changes
