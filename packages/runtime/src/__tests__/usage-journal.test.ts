@@ -262,7 +262,7 @@ describe("usage journal", () => {
     // measurement. The journal line is already on disk (synchronous append);
     // the transcript has to finish its own stream first.
     const record = JSON.parse(onlyJournalLines()[0]!) as { ts: string; transcriptSeq: number }
-    await writer.drain("sess_w")
+    await writer.drain?.("sess_w")
     const transcript = readFileSync(join(transcripts, "sess_w", "events.jsonl"), "utf8")
       .split("\n")
       .filter(l => l.includes("usage_snapshot"))
