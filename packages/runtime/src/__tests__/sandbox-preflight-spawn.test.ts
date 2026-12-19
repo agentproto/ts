@@ -274,6 +274,26 @@ describe("agent_start sandbox preflight", () => {
     expect(stopSpy).toHaveBeenCalledTimes(1)
   })
 
+  it("a credentialed spawn on a FREE preset treats an auth refusal from model-answers as inconclusive, not a failed placement", async () => {
+    // A zero PRICE does not prove the target answers credential-free: a
+    // zero-priced route can still be keyed, and this probe runs before the
+    // box's credentials arrive. An auth refusal must not tear down a healthy
+    // placement.
+    execImpl = async () => result({ exitCode: 1, stdout: "", stderr: "Error: 401 Unauthorized (missing api key)" })
+    const res = await spawnAgentSession(makeDeps(), {
+      adapter: "opencode",
+      model: FREE_MODEL,
+      sandbox: "fake",
+      auth: { mode: "api-key", apiKey: "sk-test-credential-1234567890" },
+      preflight: ["model-answers"],
+    })
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.warnings?.some(w => w.includes("preflight \"model-answers\" inconclusive") && w.includes("credentialed spawn"))).toBe(true)
+    expect(receivedStarts).toHaveLength(1)
+    expect(stopSpy).not.toHaveBeenCalled()
+  })
+
   it("a credentialed spawn runs an explicitly prelaunch probe, and its ko fails the spawn", async () => {
     registerProbe(
       commandPreflightProbe({

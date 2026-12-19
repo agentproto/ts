@@ -1166,8 +1166,12 @@ Each probe answers `ok`, `ko` or `unknown`:
 The probe runs before the box's credentials arrive (they reach the box through
 its own `agent_start`, not its environment), so a spawn that carries `auth` is
 not probed: it is skipped with a warning rather than judged unauthenticated.
-The exception is a free preset (a zero-cost model): it needs no credential to
-answer, so `model-answers` still runs for an authenticated spawn on one.
+The exception is a free preset (a zero-cost model): it can answer without a
+credential, so `model-answers` still runs for an authenticated spawn on one.
+Zero list price is only a hint, though -- a zero-priced route can still be
+keyed -- so an `auth` refusal from that probe is reported as inconclusive on a
+credentialed spawn (the spawn proceeds, with a warning) instead of failing the
+placement. The usage-limit and rate-limit classes it exists for stay fatal.
 Credentials already in the box environment (`env.passthrough`) are visible to
 it. Duplicate ids run once. Each probe command is bounded by the probe's
 budget, and once a probe is over (timeout included) the box refuses further

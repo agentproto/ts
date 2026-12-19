@@ -751,11 +751,14 @@ export async function bootSandboxAgentSession(opts: {
       // rung on
       // `sandbox_preflight_failed`. Until that exists, the probe is skipped here.
       //
-      // Exception: a FREE preset needs no credential to answer, so the
-      // `model-answers` probe can run before the agent starts even on an
-      // authenticated spawn. That is exactly the spawn that most needs it: the
-      // free-tier cap is keyed on the egress IP (and the account × model pair),
-      // and a fresh box does not guarantee a fresh IP.
+      // Exception: a FREE preset can answer without a credential, so the
+      // `model-answers` probe runs before the agent starts even on an
+      // authenticated spawn -- exactly the spawn that most needs it, since the
+      // free-tier cap is keyed on the egress IP (and the account × model pair)
+      // and a fresh box does not guarantee a fresh IP. A zero LIST PRICE is only
+      // a hint that the target answers credential-free (a zero-priced router
+      // entry can still be keyed), so an `auth` refusal from this probe is read
+      // as inconclusive, never as a failed placement.
       const freeTarget = isZeroCostModel(opts.model)
       const runnable = preflightIds.filter(id => {
         const phase = preflightRegistry.get(id)?.phase ?? "prelaunch"
@@ -797,7 +800,9 @@ export async function bootSandboxAgentSession(opts: {
           source: `preflight:${run.failed.probe}`,
         })
       }
-      if (run.failed) {
+      const authRefusal =
+        opts.auth !== undefined && run.failed?.probe === MODEL_ANSWERS_PROBE_ID && run.failed.errorClass === "auth"
+      if (run.failed && !authRefusal) {
         console.warn(
           `[sandbox] boot: preflight "${run.failed.probe}" failed (${actualProvider} ${host.sandboxId}` +
             `${host.egressIp?.publicIp ? `, egress ${host.egressIp.publicIp}` : ""}): ${run.failed.detail}`,
@@ -820,6 +825,11 @@ export async function bootSandboxAgentSession(opts: {
             sandboxId: host.sandboxId,
             ...(host.egressIp?.publicIp ? { egressIp: host.egressIp.publicIp } : {}),
           },
+        )
+      }
+      if (authRefusal && run.failed) {
+        bootWarnings.push(
+          `agent_start: preflight "${run.failed.probe}" inconclusive on a credentialed spawn: ${run.failed.detail}`,
         )
       }
       if (bootCancelled()) return cancelBoot()
