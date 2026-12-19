@@ -69,6 +69,20 @@ export const DEFAULT_WS_DIAL_TIMEOUT_MS = 10_000
  */
 export const DEFAULT_HTTP_FORWARD_TIMEOUT_MS = 30_000
 
+/** One forwarded HTTP request, as reported to `onHttpLog`. */
+export interface TunnelHttpLogEntry {
+  method: string
+  /** The path only: no query string (it can carry tokens). */
+  path: string
+  /** Upstream status, or the synthesized one (502/504) when it failed; 0 if none was sent. */
+  status: number
+  /** Response body bytes handed to the tunnel (after any tunnel gzip). */
+  bytes: number
+  durationMs: number
+  /** The request ended before its response did: cancelled by the peer or the channel closed. */
+  early: boolean
+}
+
 export interface TunnelServerOptions {
   sink: FrameSink
   /**
@@ -115,6 +129,13 @@ export interface TunnelServerOptions {
    * idle bound (current behaviour); set it to guard against silent stalls.
    */
   httpStreamIdleTimeoutMs?: number
+  /**
+   * Called once per forwarded `http_request` when it ends, for an operator who
+   * needs to see what crossed the tunnel (a dropped channel, a slow link).
+   * Never receives the query string, headers or body. Errors it throws are
+   * swallowed. Omitted ⇒ nothing is reported.
+   */
+  onHttpLog?: (entry: TunnelHttpLogEntry) => void
   /** User-friendly label sent in the hello frame. */
   label?: string
   /**
@@ -290,13 +311,17 @@ function concatBytes(parts: readonly Uint8Array[], size?: number): Uint8Array {
 interface HttpInflight {
   abort: AbortController
   cancelled: boolean
+  /** What `onHttpLog` reports; filled as response frames go out. */
+  status?: number
+  bytes?: number
   /** The streamed body's reader, once a stream response is being relayed —
    *  cancelled directly too, since an upstream body need not honour the
    *  fetch signal. */
   reader?: ReadableStreamDefaultReader<Uint8Array>
 }
 
-export function createTunnelServer(opts: TunnelServerOptions): TunnelServer {
+export function createTunnelServer(options: TunnelServerOptions): TunnelServer {
+  let opts = options
   const children = new Map<string, ChildProcess>()
   // PTY-backed processes keyed by execId (separate from pipe-based children).
   const ptyProcs = new Map<string, PtyProcess>()
@@ -307,6 +332,33 @@ export function createTunnelServer(opts: TunnelServerOptions): TunnelServer {
   // In-flight `http_request` forwards by reqId, so an `http_cancel` (or the
   // tunnel closing) can abort the upstream call and stop a streamed body.
   const httpInflight = new Map<string, HttpInflight>()
+  if (options.onHttpLog) {
+    // Count what leaves for each request, without touching the call sites.
+    const real = options.sink
+    const decoded = (b64: string): number => Math.floor((b64.length * 3) / 4) - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0)
+    opts = {
+      ...options,
+      sink: new Proxy(real, {
+        get(target, prop) {
+          if (prop === "send") {
+            return (frame: TunnelFrame): void => {
+              if (frame.t === "http_response" || frame.t === "http_response_head" || frame.t === "http_response_chunk") {
+                const inflight = httpInflight.get(frame.reqId)
+                if (inflight) {
+                  if (frame.t === "http_response" || frame.t === "http_response_head") inflight.status = frame.status
+                  const data = frame.t === "http_response" ? frame.body : frame.t === "http_response_chunk" ? frame.data : undefined
+                  if (typeof data === "string") inflight.bytes = (inflight.bytes ?? 0) + decoded(data)
+                }
+              }
+              target.send(frame)
+            }
+          }
+          const value: unknown = Reflect.get(target, prop)
+          return typeof value === "function" ? value.bind(target) : value
+        },
+      }),
+    }
+  }
   // Requests whose body is still arriving as `http_request_chunk` frames.
   const httpBodies = new Map<string, { frame: HttpRequestFrame; parts: Uint8Array[]; size: number }>()
   // Host→daemon WS messages still arriving as fragments (`more`), by reqId.
@@ -1001,6 +1053,7 @@ export function createTunnelServer(opts: TunnelServerOptions): TunnelServer {
     const controller = new AbortController()
     const inflight: HttpInflight = { abort: controller, cancelled: false }
     httpInflight.set(req.reqId, inflight)
+    const startedAt = Date.now()
     const timeoutMs =
       req.timeoutMs ??
       opts.httpForwardTimeoutMs ??
@@ -1212,6 +1265,20 @@ export function createTunnelServer(opts: TunnelServerOptions): TunnelServer {
     } finally {
       clearTimer()
       if (httpInflight.get(req.reqId) === inflight) httpInflight.delete(req.reqId)
+      if (options.onHttpLog) {
+        try {
+          options.onHttpLog({
+            method: req.method,
+            path: req.path.split("?")[0] ?? req.path,
+            status: inflight.status ?? 0,
+            bytes: inflight.bytes ?? 0,
+            durationMs: Date.now() - startedAt,
+            early: inflight.cancelled || !opts.sink.isOpen,
+          })
+        } catch {
+          /* a log hook never breaks the tunnel */
+        }
+      }
     }
   }
 
