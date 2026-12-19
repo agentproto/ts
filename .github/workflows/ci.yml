@@ -1506,11 +1506,14 @@ jobs:
           computer-access-client-secret: ${{ secrets.COMPUTER_ACCESS_CLIENT_SECRET }}
           # Langfuse session tracing for the reviewer (HOST daemon emits — it
           # owns the proxied sandbox session). All-or-nothing: missing secrets
-          # ⇒ tracing silently skipped, never a red review.
-          langfuse-public-key: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
-          langfuse-secret-key: ${{ secrets.LANGFUSE_SECRET_KEY }}
-          langfuse-base-url: ${{ secrets.LANGFUSE_BASE_URL }}
-          langfuse-project: ${{ secrets.LANGFUSE_PROJECT }}
+          # ⇒ tracing silently skipped, never a red review. The AGENTPROTO_*
+          # names are preferred, LANGFUSE_* stays as a fallback: the originals
+          # point at an instance that stopped answering, and a secret cannot be
+          # read back, so they are left alone rather than overwritten.
+          langfuse-public-key: ${{ secrets.LANGFUSE_AGENTPROTO_PUBLIC_KEY || secrets.LANGFUSE_PUBLIC_KEY }}
+          langfuse-secret-key: ${{ secrets.LANGFUSE_AGENTPROTO_SECRET_KEY || secrets.LANGFUSE_SECRET_KEY }}
+          langfuse-base-url: ${{ secrets.LANGFUSE_AGENTPROTO_BASE_URL || secrets.LANGFUSE_BASE_URL }}
+          langfuse-project: ${{ secrets.LANGFUSE_AGENTPROTO_PROJECT || secrets.LANGFUSE_PROJECT }}
           # ONE supervised run. Without the opt-in (`autofix` input below) it is a
           # single review: no fixer, no re-review. With it: review -> (changes
           # requested) fix -> re-review, bounded by maxFixIterations. The `supervisor` input spawns the
@@ -1731,10 +1734,12 @@ jobs:
           computer-tenant-id: ${{ secrets.COMPUTER_CI_TENANT }}
           computer-access-client-id: ${{ secrets.COMPUTER_ACCESS_CLIENT_ID }}
           computer-access-client-secret: ${{ secrets.COMPUTER_ACCESS_CLIENT_SECRET }}
-          langfuse-public-key: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
-          langfuse-secret-key: ${{ secrets.LANGFUSE_SECRET_KEY }}
-          langfuse-base-url: ${{ secrets.LANGFUSE_BASE_URL }}
-          langfuse-project: ${{ secrets.LANGFUSE_PROJECT }}
+          # Langfuse tracing, same secret fallback as the primary lane step:
+          # AGENTPROTO_* preferred, LANGFUSE_* when it is absent.
+          langfuse-public-key: ${{ secrets.LANGFUSE_AGENTPROTO_PUBLIC_KEY || secrets.LANGFUSE_PUBLIC_KEY }}
+          langfuse-secret-key: ${{ secrets.LANGFUSE_AGENTPROTO_SECRET_KEY || secrets.LANGFUSE_SECRET_KEY }}
+          langfuse-base-url: ${{ secrets.LANGFUSE_AGENTPROTO_BASE_URL || secrets.LANGFUSE_BASE_URL }}
+          langfuse-project: ${{ secrets.LANGFUSE_AGENTPROTO_PROJECT || secrets.LANGFUSE_PROJECT }}
           workflow-path: .github/agentproto-workflows/pr-review/WORKFLOW.md
           cli-source: ${{ steps.cliver.outputs.cli-source }}
           cli-version: ${{ steps.cliver.outputs.cli-version }}
@@ -1961,10 +1966,12 @@ jobs:
           computer-tenant-id: ${{ secrets.COMPUTER_CI_TENANT }}
           computer-access-client-id: ${{ secrets.COMPUTER_ACCESS_CLIENT_ID }}
           computer-access-client-secret: ${{ secrets.COMPUTER_ACCESS_CLIENT_SECRET }}
-          langfuse-public-key: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
-          langfuse-secret-key: ${{ secrets.LANGFUSE_SECRET_KEY }}
-          langfuse-base-url: ${{ secrets.LANGFUSE_BASE_URL }}
-          langfuse-project: ${{ secrets.LANGFUSE_PROJECT }}
+          # Langfuse tracing, same secret fallback as the primary lane step:
+          # AGENTPROTO_* preferred, LANGFUSE_* when it is absent.
+          langfuse-public-key: ${{ secrets.LANGFUSE_AGENTPROTO_PUBLIC_KEY || secrets.LANGFUSE_PUBLIC_KEY }}
+          langfuse-secret-key: ${{ secrets.LANGFUSE_AGENTPROTO_SECRET_KEY || secrets.LANGFUSE_SECRET_KEY }}
+          langfuse-base-url: ${{ secrets.LANGFUSE_AGENTPROTO_BASE_URL || secrets.LANGFUSE_BASE_URL }}
+          langfuse-project: ${{ secrets.LANGFUSE_AGENTPROTO_PROJECT || secrets.LANGFUSE_PROJECT }}
           workflow-path: .github/agentproto-workflows/pr-review/WORKFLOW.md
           cli-source: ${{ steps.cliver.outputs.cli-source }}
           cli-version: ${{ steps.cliver.outputs.cli-version }}
