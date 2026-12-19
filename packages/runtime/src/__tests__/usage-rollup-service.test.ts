@@ -8,6 +8,8 @@
  * off the descriptor.
  */
 import { describe, expect, it } from "vitest"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import type { SessionsRegistry } from "../sessions/sessions.js"
 import type { UsageRollup, UsageSnapshotRecord } from "../accounts/usage-rollup.js"
 import { collectSessionSnapshots, enrichWithRemainingQuota } from "../accounts/usage-rollup-service.js"
@@ -33,9 +35,17 @@ type DescStub = {
   sandboxDeliveryTarget?: unknown
 }
 
-/** Minimal registry exposing only `list()` + `readUsageSnapshots()`, the two
- *  methods `collectSessionSnapshots` touches. Cast through unknown so we don't
- *  have to satisfy the whole (large) SessionsRegistry surface. */
+/** A path holding no session sidecars. `collectSessionSnapshots` unions the
+ *  registry with the on-disk store, so a stub WITHOUT `transcriptBaseDir` would
+ *  fall back to the default one and scan the host's real sessions — extra rows
+ *  on a developer machine, and exact-array assertions failing there while
+ *  passing in a clean CI container. */
+const EMPTY_SESSIONS_DIR = join(tmpdir(), "agentproto-usage-rollup-no-sessions")
+
+/** Minimal registry exposing only the members `collectSessionSnapshots`
+ *  touches, plus an empty transcript dir so the disk half of that union finds
+ *  nothing. Cast through unknown so we don't have to satisfy the whole (large)
+ *  SessionsRegistry surface. */
 function fakeRegistry(
   descriptors: DescStub[],
   snapshots: Record<string, UsageSnapshotRecord[]>,
@@ -43,6 +53,7 @@ function fakeRegistry(
   return {
     list: () => descriptors,
     readUsageSnapshots: async (id: string) => snapshots[id] ?? [],
+    transcriptBaseDir: EMPTY_SESSIONS_DIR,
   } as unknown as SessionsRegistry
 }
 
@@ -130,6 +141,7 @@ describe("collectSessionSnapshots", () => {
         if (id === "boom") throw new Error("corrupt transcript")
         return [snap(1)]
       },
+      transcriptBaseDir: EMPTY_SESSIONS_DIR,
     } as unknown as SessionsRegistry
     const out = await collectSessionSnapshots(registry)
     expect(out.map(s => s.sessionId)).toEqual(["a"])
@@ -150,6 +162,7 @@ describe("collectSessionSnapshots", () => {
         inFlight--
         return [snap(1)]
       },
+      transcriptBaseDir: EMPTY_SESSIONS_DIR,
     } as unknown as SessionsRegistry
     const out = await collectSessionSnapshots(registry)
     expect(out.map(s => s.sessionId)).toEqual(ids)
@@ -168,6 +181,7 @@ describe("collectSessionSnapshots", () => {
         read.push(id)
         return [snap(1)]
       },
+      transcriptBaseDir: EMPTY_SESSIONS_DIR,
     } as unknown as SessionsRegistry
     const out = await collectSessionSnapshots(registry, { profileRef: "max" })
     expect(out.map(s => s.sessionId)).toEqual(["mine"])
