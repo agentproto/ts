@@ -178,7 +178,12 @@ describe("rollupUsage", () => {
 
   it("(e3) a session without a type defaults to local", () => {
     const r = rollupUsage(
-      [{ sessionId: "s", snapshots: [snap(ago(1), { costUsd: 0.01 })] }],
+      [
+        {
+          sessionId: "s",
+          snapshots: [snap(ago(1), { costUsd: 0.01, tokensIn: 10, tokensOut: 5 })],
+        },
+      ],
       { window: "5h", nowMs: NOW },
     )
     expect(r.byType).toEqual([
@@ -407,11 +412,13 @@ describe("rollupUsage", () => {
 describe("deriveSessionType", () => {
   it("classifies a ci: origin as ci", () => {
     expect(deriveSessionType({ origin: "ci:github" })).toBe("ci")
+    expect(deriveSessionType({ origin: "ci:pr-review" })).toBe("ci")
     expect(deriveSessionType({ origin: "CI:gitlab" })).toBe("ci")
   })
 
   it("classifies a sandbox: origin as sandbox", () => {
     expect(deriveSessionType({ origin: "sandbox:ovh" })).toBe("sandbox")
+    expect(deriveSessionType({ origin: "sandbox:e2b" })).toBe("sandbox")
   })
 
   it("classifies a descriptor with only sandboxId as sandbox", () => {
