@@ -158,33 +158,37 @@ inputs:
     default: ''
   langfuse-public-key:
     description: >
-      Langfuse public key (pk-lf-…). Preferred name:
-      secrets.LANGFUSE_AGENTPROTO_PUBLIC_KEY; falls back to
-      secrets.LANGFUSE_PUBLIC_KEY. All of public-key + secret-key + base-url
-      must be set to enable session tracing on the daemon this action boots;
-      any missing ⇒ tracing is skipped silently (never fails the run).
+      Langfuse public key (pk-lf-…). The calling workflow resolves the secret
+      name — preferring secrets.LANGFUSE_AGENTPROTO_PUBLIC_KEY, falling back
+      to secrets.LANGFUSE_PUBLIC_KEY — and passes the value in; this action
+      does no name resolution itself. All of public-key + secret-key +
+      base-url must be set to enable session tracing on the daemon this
+      action boots; any missing ⇒ tracing is skipped silently (never fails
+      the run).
     required: false
     default: ''
   langfuse-secret-key:
     description: >
-      Langfuse secret key (sk-lf-…). Preferred name:
-      secrets.LANGFUSE_AGENTPROTO_SECRET_KEY; falls back to
-      secrets.LANGFUSE_SECRET_KEY. Masked.
+      Langfuse secret key (sk-lf-…). The calling workflow resolves the secret
+      name — preferring secrets.LANGFUSE_AGENTPROTO_SECRET_KEY, falling back
+      to secrets.LANGFUSE_SECRET_KEY — and passes the value in. Masked.
     required: false
     default: ''
   langfuse-base-url:
     description: >
-      Langfuse base URL (self-hosted host:port or cloud URL). Preferred name:
-      secrets.LANGFUSE_AGENTPROTO_BASE_URL; falls back to
-      secrets.LANGFUSE_BASE_URL.
+      Langfuse base URL (self-hosted host:port or cloud URL), whose secret
+      name the calling workflow resolves — preferring
+      secrets.LANGFUSE_AGENTPROTO_BASE_URL, falling back to
+      secrets.LANGFUSE_BASE_URL — before passing the value in.
     required: false
     default: ''
   langfuse-project:
     description: >
       Informational project label — stamped as the Langfuse `environment` tag
       on traces (sanitized). The project itself is selected by the key pair.
-      Preferred name: secrets.LANGFUSE_AGENTPROTO_PROJECT; falls back to
-      secrets.LANGFUSE_PROJECT.
+      Its secret name is resolved by the calling workflow — preferring
+      secrets.LANGFUSE_AGENTPROTO_PROJECT, falling back to
+      secrets.LANGFUSE_PROJECT — before being passed in.
     required: false
     default: ''
   cli-source:
