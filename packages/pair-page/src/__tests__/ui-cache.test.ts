@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { fetchUiAsset, fetchUiDocument, isUiAssetRequest, isUiDocumentRequest, type UiCache } from "../lib/ui-cache"
+import { pruneUiCaches, fetchUiAsset, fetchUiDocument, isUiAssetRequest, isUiDocumentRequest, type UiCache } from "../lib/ui-cache"
 
 function memoryCache(): UiCache & { store: Map<string, Response> } {
   const store = new Map<string, Response>()
@@ -149,7 +149,7 @@ describe("fetchUiAsset", () => {
 
   it("stores a 200 and serves it without touching the tunnel afterwards", async () => {
     const cache = memoryCache()
-    const fetcher = vi.fn(async () => new Response("js", { status: 200 }))
+    const fetcher = vi.fn(async () => new Response("js", { status: 200, headers: { "cache-control": "public, max-age=31536000, immutable" } }))
     const work: Promise<unknown>[] = []
     const call = () =>
       fetchUiAsset({ cache, request: new Request(URL_ASSET), fetcher, waitUntil: p => work.push(p) })
@@ -157,6 +157,19 @@ describe("fetchUiAsset", () => {
     await Promise.all(work)
     expect(await (await call()).text()).toBe("js")
     expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not keep a no-cache file such as sw.js", async () => {
+    const cache = memoryCache()
+    const work: Promise<unknown>[] = []
+    await fetchUiAsset({
+      cache,
+      request: new Request(URL_ASSET.replace("pdfjs-1.mjs", "sw.js")),
+      fetcher: async () => new Response("sw", { status: 200, headers: { "cache-control": "no-cache" } }),
+      waitUntil: p => work.push(p),
+    })
+    await Promise.all(work)
+    expect(cache.store.size).toBe(0)
   })
 
   it("does not store an error", async () => {
@@ -170,5 +183,28 @@ describe("fetchUiAsset", () => {
     })
     await Promise.all(work)
     expect(cache.store.size).toBe(0)
+  })
+})
+
+describe("stale entries", () => {
+  it("evicts the document when the refresh says it is gone", async () => {
+    const cache = Object.assign(memoryCache(), {})
+    cache.delete = async req => cache.store.delete(req.url)
+    cache.store.set(URL_UI, new Response("old", { headers: { etag: '"v1"' } }))
+    const work: Promise<unknown>[] = []
+    await fetchUiDocument({
+      cache,
+      request: new Request(URL_UI),
+      fetcher: async () => new Response("gone", { status: 404 }),
+      waitUntil: p => work.push(p),
+    })
+    await Promise.all(work)
+    expect(cache.store.size).toBe(0)
+  })
+
+  it("prunes other buckets and keeps the current pairing's", async () => {
+    const names = new Set(["agentproto-ui-document:v1:abc", "agentproto-ui-document:v1:old", "other"])
+    await pruneUiCaches({ keys: async () => [...names], delete: async n => names.delete(n) }, "abc")
+    expect([...names].sort()).toEqual(["agentproto-ui-document:v1:abc", "other"])
   })
 })

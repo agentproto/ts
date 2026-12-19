@@ -52,6 +52,7 @@ import {
   fetchUiDocument,
   isUiAssetRequest,
   isUiDocumentRequest,
+  pruneUiCaches,
   UI_CACHE_NAME,
 } from "./lib/ui-cache"
 
@@ -204,7 +205,10 @@ function onState(c: TunnelClient, change: StateChange): void {
     offlineTimer = null
   }
   // Both terminal: the client stops retrying, and only a new pairing helps.
-  if (state === "revoked") void recoveries.delete(id).catch(() => {})
+  if (state === "revoked") {
+    void recoveries.delete(id).catch(() => {})
+    void caches.delete(`${UI_CACHE_NAME}:${id}`).catch(() => {})
+  }
   if (state === "revoked" || state === "outdated") void leaveControlCenter(state)
   if (state === "offline" && !offlineTimer) {
     offlineTimer = setTimeout(() => {
@@ -221,6 +225,15 @@ function errorCode(err: unknown): string {
   return "error"
 }
 
+/** Cache Storage can be unavailable (private mode, quota): then go uncached. */
+async function openUiCache(): Promise<Cache | null> {
+  try {
+    return await caches.open(`${UI_CACHE_NAME}:${id}`)
+  } catch {
+    return null
+  }
+}
+
 async function proxy(request: Request, daemonPath: string, waitUntil: (work: Promise<unknown>) => void): Promise<Response> {
   try {
     const c = await getClient()
@@ -228,7 +241,8 @@ async function proxy(request: Request, daemonPath: string, waitUntil: (work: Pro
     // drop the scope prefix; a daemon origin's out-of-scope requests (the
     // daemon's own root routes, see ./route) map verbatim.
     if (isUiDocumentRequest(request.method, daemonPath) && typeof caches !== "undefined") {
-      const cache = await caches.open(`${UI_CACHE_NAME}:${id}`)
+      const cache = await openUiCache()
+      if (!cache) return await fetchThroughTunnel(c, request)
       return await fetchUiDocument({
         cache,
         request,
@@ -237,7 +251,8 @@ async function proxy(request: Request, daemonPath: string, waitUntil: (work: Pro
       })
     }
     if (isUiAssetRequest(request.method, daemonPath) && typeof caches !== "undefined") {
-      const cache = await caches.open(`${UI_CACHE_NAME}:${id}`)
+      const cache = await openUiCache()
+      if (!cache) return await fetchThroughTunnel(c, request)
       return await fetchUiAsset({
         cache,
         request,
@@ -267,7 +282,13 @@ self.addEventListener("install", () => {
 })
 
 self.addEventListener("activate", event => {
-  event.waitUntil(self.clients.claim())
+  event.waitUntil(
+    Promise.all([
+      self.clients.claim(),
+      // Older cache versions and other pairings' buckets must not linger.
+      pruneUiCaches(caches, id).catch(() => {}),
+    ]),
+  )
 })
 
 self.addEventListener("fetch", event => {
@@ -311,6 +332,7 @@ self.addEventListener("message", event => {
       break
     case "agentproto-pair:reset":
       dropClient()
+      event.waitUntil(caches.delete(`${UI_CACHE_NAME}:${id}`).catch(() => false))
       event.waitUntil(getClient().then(reply, reply))
       break
   }

@@ -28,6 +28,7 @@ export function isUiDocumentRequest(method: string, daemonPath: string): boolean
 export interface UiCache {
   match(request: Request): Promise<Response | undefined>
   put(request: Request, response: Response): Promise<void>
+  delete?(request: Request): Promise<boolean>
 }
 
 function storable(res: Response): boolean {
@@ -64,6 +65,8 @@ export async function fetchUiDocument(opts: {
       // the refresh.
       const res = await fetcher(new Request(request.url, { headers }))
       if (storable(res)) await cache.put(key, res)
+      // The app is gone, or the page lost its ETag: do not keep serving it.
+      else if (res.status === 404 || res.status === 410 || res.status === 200) await cache.delete?.(key)
     })().catch(() => {}),
   )
   return hit
@@ -92,6 +95,16 @@ export async function fetchUiAsset(opts: {
   const hit = await cache.match(key).catch(() => undefined)
   if (hit) return hit
   const res = await fetcher(request)
-  if (res.status === 200) waitUntil(cache.put(key, res.clone()).catch(() => {}))
+  // `sw.js` and manifests are served `no-cache` (not hashed): only a response
+  // the daemon marks immutable is kept without a check.
+  if (res.status === 200 && /\bimmutable\b/i.test(res.headers.get("cache-control") ?? "")) waitUntil(cache.put(key, res.clone()).catch(() => {}))
   return res
+}
+
+/** Drop every stored UI document/asset except the bucket of `keepId`. */
+export async function pruneUiCaches(store: { keys(): Promise<string[]>; delete(name: string): Promise<boolean> }, keepId: string | null): Promise<void> {
+  const keep = keepId === null ? null : `${UI_CACHE_NAME}:${keepId}`
+  for (const name of await store.keys()) {
+    if (name.startsWith("agentproto-ui-document:") && name !== keep) await store.delete(name)
+  }
 }
