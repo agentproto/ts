@@ -869,4 +869,42 @@ describe("cron_run wait and cron_update action merge", () => {
       access: { profileRef: "claude-team" },
     })
   })
+
+  it("cron_update accepts a partial command patch and a prompt-only prompt-session patch", async () => {
+    const { scheduler } = makeScheduler()
+    const client = await buildClient(scheduler)
+
+    const cmd = await call(client, "cron_create", {
+      schedule: "0 9 * * 1-5",
+      action: { kind: "command", command: "echo" },
+    })
+    const { jobId: cmdId } = JSON.parse(cmd.text) as { jobId: string }
+    const patchedCmd = await call(client, "cron_update", {
+      jobId: cmdId,
+      action: { kind: "command", args: ["-v"], cwd: "/repo" },
+    })
+    expect(patchedCmd.isError).toBe(false)
+    expect((JSON.parse(patchedCmd.text) as CronJob).action).toEqual({
+      kind: "command",
+      command: "echo",
+      args: ["-v"],
+      cwd: "/repo",
+    })
+
+    const prompt = await call(client, "cron_create", {
+      schedule: "0 9 * * 1-5",
+      action: { kind: "prompt-session", sessionId: "sess_1", prompt: "old" },
+    })
+    const { jobId: promptId } = JSON.parse(prompt.text) as { jobId: string }
+    const patchedPrompt = await call(client, "cron_update", {
+      jobId: promptId,
+      action: { kind: "prompt-session", prompt: "new" },
+    })
+    expect(patchedPrompt.isError).toBe(false)
+    expect((JSON.parse(patchedPrompt.text) as CronJob).action).toEqual({
+      kind: "prompt-session",
+      sessionId: "sess_1",
+      prompt: "new",
+    })
+  })
 })

@@ -161,17 +161,56 @@ export function normalizeCronAction(action: CronAction): CronAction {
 }
 
 /**
+ * A partial action patch for `cron_update`: only `kind` is required, every
+ * other field is optional. Merged onto the stored action by
+ * {@link mergeCronAction}, then normalized and validated as a whole.
+ */
+export type CronActionPatch =
+  | {
+      kind: "command"
+      command?: string
+      args?: string[]
+      cwd?: string
+      timeoutMs?: number
+    }
+  | ({ kind: "agent" } & Partial<DetachedAgentStartInput>)
+  | {
+      kind: "prompt-session"
+      sessionId?: string
+      agent?: string
+      prompt?: string
+    }
+  | {
+      kind: "tool"
+      tool?: string
+      inputs?: Record<string, unknown>
+    }
+
+/**
  * Merge an action patch onto the stored action.
  *
  * Same `kind`: a shallow partial update — the keys present in `patch` replace
  * theirs, every other key is kept. Nested objects (e.g. `access`, `sandbox`)
- * are replaced whole, never merged recursively.
+ * are replaced whole, never merged recursively. For a `prompt-session`
+ * action, a patch naming one target replaces the target flavour: the
+ * counterpart (`sessionId` or `agent`) is cleared, so a job can switch
+ * between them in place.
  *
  * Different `kind`: the whole action is replaced by the patch.
  */
-export function mergeCronAction(existing: CronAction, patch: CronAction): CronAction {
-  if (existing.kind !== patch.kind) return patch
-  return { ...existing, ...patch } as CronAction
+export function mergeCronAction(existing: CronAction, patch: CronActionPatch): CronAction {
+  if (existing.kind !== patch.kind) return patch as CronAction
+  const carried = Object.fromEntries(
+    Object.entries(patch).filter(([, value]) => value !== undefined),
+  )
+  if (existing.kind === "prompt-session" && patch.kind === "prompt-session") {
+    const merged = { ...existing, ...carried }
+    // A patch naming one target replaces the flavour: clear the counterpart.
+    if (patch.sessionId !== undefined && patch.agent === undefined) delete merged.agent
+    if (patch.agent !== undefined && patch.sessionId === undefined) delete merged.sessionId
+    return merged
+  }
+  return { ...existing, ...carried } as CronAction
 }
 
 /**

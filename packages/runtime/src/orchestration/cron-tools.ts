@@ -274,6 +274,36 @@ export function registerCronTools(
     transformers: [catchErrors()],
   })
 
+  // The update action is a PATCH: only `kind` is required. The scheduler
+  // merges it onto the stored action (when the kind matches), then normalizes
+  // and validates the result, so per-variant completeness is checked there.
+  const cronActionPatchSchema = z.union([
+    z.object({
+      kind: z.literal("command"),
+      command: z.string().min(1).optional(),
+      args: z.array(z.string()).optional(),
+      cwd: z.string().optional(),
+      timeoutMs: z.number().int().positive().optional(),
+    }),
+    detachedAgentStartSchema.partial().extend({ kind: z.literal("agent") }),
+    z.object({
+      kind: z.literal("prompt-session"),
+      sessionId: z.string().min(1).optional(),
+      agent: z.string().min(1).optional(),
+      prompt: z.string().min(1).optional(),
+    }),
+    z.object({
+      kind: z.literal("tool"),
+      tool: z.string().min(1)
+        .refine(t => !isSelfSchedulingTool(t), {
+          message:
+            "cron jobs may not dispatch cron_* (self-scheduling) or create_*/delete_* authoring tools (unattended tool/agent minting)",
+        })
+        .optional(),
+      inputs: z.record(z.string(), z.unknown()).optional(),
+    }),
+  ])
+
   server.tool(
     "cron_update",
     "Edit a cron job's schedule, label, timezone, recurrence, action, or active state. Set active false to pause and true to resume. " +
@@ -285,7 +315,7 @@ export function registerCronTools(
       timezone: z.string().nullable().optional(),
       recurring: z.boolean().optional(),
       active: z.boolean().optional(),
-      action: cronActionSchema.optional(),
+      action: cronActionPatchSchema.optional(),
       notify: z.enum(["always", "onFailure"]).nullable().optional().describe(
         "How loudly a successful command run is heard: `always`, `onFailure`, or `null` to clear it.",
       ),
@@ -301,7 +331,7 @@ export function registerCronTools(
     },
     async input => {
       try {
-        if (input.action?.kind === "tool" && opts.toolSubset && !opts.toolSubset.has(input.action.tool)) {
+        if (input.action?.kind === "tool" && input.action.tool && opts.toolSubset && !opts.toolSubset.has(input.action.tool)) {
           throw new Error(`cron action kind "tool" cannot dispatch '${input.action.tool}': not in this server's tool subset`)
         }
         const { jobId, ...patch } = input

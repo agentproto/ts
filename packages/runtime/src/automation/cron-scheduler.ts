@@ -79,6 +79,7 @@ import {
   normalizeCronNotify,
   summarizeCronOutcome,
   type CronAction,
+  type CronActionPatch,
   type CronAdapterCheckDeps,
   type CronNotify,
   type CronRun,
@@ -100,6 +101,7 @@ export {
 } from "./cron-action.js"
 export type {
   CronAction,
+  CronActionPatch,
   CronAdapterCheckDeps,
   CronJobHealth,
   CronNotify,
@@ -205,7 +207,7 @@ export interface CronUpdate {
   timezone?: string | null
   recurring?: boolean
   active?: boolean
-  action?: CronAction
+  action?: CronActionPatch
   /** Set/replace; `null` clears it (back to `always`). */
   notify?: CronNotify | null
   maxConsecutiveFailures?: number

@@ -1651,6 +1651,59 @@ describe("CronScheduler — run health", () => {
     }
   })
 
+  it("patches every action kind partially and switches a prompt-session target in place", async () => {
+    const { scheduler } = makeAgentScheduler(staticObserver({ outcome: "produced" }))
+    try {
+      // command: only args/cwd in the patch, the command itself is kept.
+      const cmd = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action: { kind: "command", command: "echo", timeoutMs: 1000 },
+      })
+      const patchedCmd = await scheduler.update(cmd.id, {
+        action: { kind: "command", args: ["-v"], cwd: "/repo" },
+      })
+      expect(patchedCmd.action).toEqual({
+        kind: "command",
+        command: "echo",
+        timeoutMs: 1000,
+        args: ["-v"],
+        cwd: "/repo",
+      })
+
+      // tool: only inputs in the patch, the tool name is kept.
+      const tool = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action: { kind: "tool", tool: "worktree_gc" },
+      })
+      const patchedTool = await scheduler.update(tool.id, {
+        action: { kind: "tool", inputs: { dryRun: true } },
+      })
+      expect(patchedTool.action).toEqual({ kind: "tool", tool: "worktree_gc", inputs: { dryRun: true } })
+
+      // prompt-session: a prompt-only patch keeps the target.
+      const prompt = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action: { kind: "prompt-session", sessionId: "sess_1", prompt: "old" },
+      })
+      const patchedPrompt = await scheduler.update(prompt.id, {
+        action: { kind: "prompt-session", prompt: "new" },
+      })
+      expect(patchedPrompt.action).toEqual({ kind: "prompt-session", sessionId: "sess_1", prompt: "new" })
+
+      // Naming the other target replaces the flavour: the counterpart clears.
+      const toAgent = await scheduler.update(prompt.id, {
+        action: { kind: "prompt-session", agent: "ops" },
+      })
+      expect(toAgent.action).toEqual({ kind: "prompt-session", agent: "ops", prompt: "new" })
+      const toSession = await scheduler.update(prompt.id, {
+        action: { kind: "prompt-session", sessionId: "sess_2" },
+      })
+      expect(toSession.action).toEqual({ kind: "prompt-session", sessionId: "sess_2", prompt: "new" })
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
   it("does not count an operator stop as a failure and never auto-pauses on it", async () => {
     let obs: CronTurnObservation = { outcome: "errored", error: "boom" }
     const observeTurn = vi.fn<CronTurnObserver>(async () => obs)
