@@ -1559,6 +1559,54 @@ describe("createSessionsRegistry", () => {
       reg.shutdown()
     })
 
+    it("passes descriptor metadata to the tracer before the first prompt, traced sessions only", () => {
+      const metas: Array<{ id: string; meta: unknown }> = []
+      const fakeTracer = {
+        recordPrompt() {},
+        recordEvent() {},
+        recordUsageSnapshot() {},
+        setSessionMetadata(id: string, meta: unknown) {
+          metas.push({ id, meta })
+        },
+        async close() {},
+        async closeAll() {},
+      }
+      const reg = createSessionsRegistry({ persistPath, langfuseTracer: fakeTracer })
+      const traced = reg.spawnAgent({
+        workspaceSlug: "default",
+        cwd: "/tmp",
+        agentSession: fakeTracingAgent(),
+        adapterSlug: "fake",
+        harness: "claude-code",
+        model: "claude-sonnet-4",
+        origin: "ci:pr-review",
+        parentSessionId: "sess_parent",
+        accessProfile: { profileRef: "acct-main", endpoint: "x", method: "api-key" },
+        trace: true,
+      })
+      const untraced = reg.spawnAgent({
+        workspaceSlug: "default",
+        cwd: "/tmp",
+        agentSession: fakeTracingAgent(),
+        adapterSlug: "fake",
+      })
+
+      expect(metas).toEqual([
+        {
+          id: traced.id,
+          meta: {
+            origin: "ci:pr-review",
+            harness: "claude-code",
+            model: "claude-sonnet-4",
+            profileRef: "acct-main",
+            parentSessionId: "sess_parent",
+          },
+        },
+      ])
+      expect(metas.some((m) => m.id === untraced.id)).toBe(false)
+      reg.shutdown()
+    })
+
     it("defaults to `langfuseTracingDefault` when `trace` is omitted", async () => {
       const seen: string[] = []
       const fakeTracer = {

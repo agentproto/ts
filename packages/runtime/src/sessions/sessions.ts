@@ -19,7 +19,6 @@
  *   - CLI `agentproto sessions` (TUI navigation + attach)
  *   - acme-web Active tab (session cards + terminal viewer)
  */
-
 import { agentprotoHome } from "../agentproto-home.js"
 import type {
   AcpMcpServer,
@@ -136,6 +135,7 @@ import {
   filterSessionObserver,
   type SessionObserver,
 } from "./observer.js"
+import { markSessionTraced } from "./trace-metadata.js"
 import { artifactMarkerLines, formatToolCall, formatToolResult } from "../tools/tool-presenter.js"
 import { createTranscriptWriter, sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { createColdHistory, historyLineageIds, readHistorySnapshot } from "./history-snapshot.js"
@@ -7903,7 +7903,7 @@ export function createSessionsRegistry(opts?: {
       // the catalog doesn't know.
       resetContextWindowForModel(desc, desc.model)
       if (input.trace ?? opts?.langfuseTracingDefault ?? false) {
-        tracedSessions.add(id)
+        markSessionTraced(tracedSessions, transcriptWriter, opts?.langfuseTracer, id, desc)
       }
       // ADOPT a pre-registered placeholder of the SAME id. A sandbox spawn
       // registers a `starting` row BEFORE it boots the box (so the row is
@@ -8153,7 +8153,7 @@ export function createSessionsRegistry(opts?: {
       // the catalog doesn't know.
       resetContextWindowForModel(desc, desc.model)
       if (input.trace ?? opts?.langfuseTracingDefault ?? false) {
-        tracedSessions.add(id)
+        markSessionTraced(tracedSessions, transcriptWriter, opts?.langfuseTracer, id, desc)
       }
       const rt: SessionRuntime = {
         desc,
