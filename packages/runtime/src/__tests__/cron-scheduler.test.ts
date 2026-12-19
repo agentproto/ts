@@ -1610,6 +1610,44 @@ describe("CronScheduler — run health", () => {
     }
   })
 
+  it("replays a scheduled slot that lands during a manual run's observation, once it ends", async () => {
+    vi.useFakeTimers()
+    let resolveObs: (obs: CronTurnObservation) => void = () => {}
+    const observeTurn = vi.fn<CronTurnObserver>(
+      () =>
+        new Promise<CronTurnObservation>(resolve => {
+          resolveObs = resolve
+        }),
+    )
+    const { scheduler, dispatchTool } = makeAgentScheduler(observeTurn)
+    try {
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        recurring: true,
+        action: { kind: "agent", adapter: "mock", prompt: "work" },
+      })
+      await scheduler.run(job.id, { wait: false })
+      expect(dispatchTool).toHaveBeenCalledTimes(1)
+
+      // The scheduled slot comes due while the manual run is still observed:
+      // no second spawn, and the slot stays due (it is not consumed).
+      const slot = new Date(Date.now() - 1).toISOString()
+      job.nextRunAt = slot
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(dispatchTool).toHaveBeenCalledTimes(1)
+      expect(scheduler.get(job.id)?.nextRunAt).toBe(slot)
+
+      // The manual run ends: the next tick fires the pending slot once.
+      resolveObs({ outcome: "produced" })
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(dispatchTool).toHaveBeenCalledTimes(2)
+      expect(new Date(scheduler.get(job.id)!.nextRunAt!).getTime()).toBeGreaterThan(Date.now())
+    } finally {
+      scheduler.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
   it("merges a partial action patch when the kind is unchanged, and replaces the action on a kind change", async () => {
     const { scheduler } = makeAgentScheduler(staticObserver({ outcome: "produced" }))
     try {
