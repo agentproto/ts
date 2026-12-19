@@ -47,6 +47,13 @@ import {
 } from "./lib/pair"
 import { proxyRoute, scopePrefix } from "./lib/route"
 import { fetchThroughTunnel } from "./lib/proxy-fetch"
+import {
+  fetchUiAsset,
+  fetchUiDocument,
+  isUiAssetRequest,
+  isUiDocumentRequest,
+  UI_CACHE_NAME,
+} from "./lib/ui-cache"
 
 declare const self: ServiceWorkerGlobalScope
 
@@ -214,12 +221,30 @@ function errorCode(err: unknown): string {
   return "error"
 }
 
-async function proxy(request: Request): Promise<Response> {
+async function proxy(request: Request, daemonPath: string, waitUntil: (work: Promise<unknown>) => void): Promise<Response> {
   try {
     const c = await getClient()
     // The client's mapPath maps the request to the daemon: in-scope paths
     // drop the scope prefix; a daemon origin's out-of-scope requests (the
     // daemon's own root routes, see ./route) map verbatim.
+    if (isUiDocumentRequest(request.method, daemonPath) && typeof caches !== "undefined") {
+      const cache = await caches.open(`${UI_CACHE_NAME}:${id}`)
+      return await fetchUiDocument({
+        cache,
+        request,
+        fetcher: r => fetchThroughTunnel(c, r),
+        waitUntil,
+      })
+    }
+    if (isUiAssetRequest(request.method, daemonPath) && typeof caches !== "undefined") {
+      const cache = await caches.open(`${UI_CACHE_NAME}:${id}`)
+      return await fetchUiAsset({
+        cache,
+        request,
+        fetcher: r => fetchThroughTunnel(c, r),
+        waitUntil,
+      })
+    }
     return await fetchThroughTunnel(c, request)
   } catch (err) {
     // The page went away (or cancelled the request): nobody reads this.
@@ -264,7 +289,7 @@ self.addEventListener("fetch", event => {
     return
   }
   if (route.kind === "network") return
-  event.respondWith(proxy(event.request))
+  event.respondWith(proxy(event.request, route.daemonPath, work => event.waitUntil(work)))
 })
 
 self.addEventListener("message", event => {
