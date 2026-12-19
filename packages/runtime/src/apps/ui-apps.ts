@@ -425,6 +425,15 @@ export function injectStandaloneAppBridge(
  *  prefix), but each `/d/<id>` relay prefix is its own base, so the variants
  *  per file are capped (`maxBaseVariants`, least recently used out). A
  *  concurrent miss shares one in-flight read instead of reading per caller. */
+/** `<dir>/index.html` -> `<dir>/index.mcp.html`: a single-file build of the
+ *  same UI for the `ui://` resource. A host renders that resource in a sandbox
+ *  with no way to fetch sibling files, so an app whose web page is a small shell
+ *  plus hashed assets ships this self-contained copy next to it; the web page
+ *  (`GET /apps/:id/ui`) keeps serving `ui.path`. */
+export function mcpUiSibling(uiPath: string): string {
+  return uiPath.replace(/(\.html?)$/i, ".mcp$1")
+}
+
 export function createUiHtmlCache(
   opts: { injectBase?: (html: string, baseUrl: string) => string; maxBaseVariants?: number } = {},
 ): UiHtmlCache {
@@ -433,11 +442,13 @@ export function createUiHtmlCache(
   const cache = new Map<string, { stamp: string; html: Promise<string>; variants: Map<string, string> }>()
   return {
     async get(path, version, baseUrl) {
-      const st = await stat(path)
-      const stamp = `${version}:${st.mtimeMs}:${st.size}`
+      const mcpPath = mcpUiSibling(path)
+      const source = mcpPath !== path && existsSync(mcpPath) ? mcpPath : path
+      const st = await stat(source)
+      const stamp = `${version}:${source}:${st.mtimeMs}:${st.size}`
       let entry = cache.get(path)
       if (!entry || entry.stamp !== stamp) {
-        const html = readFile(path, "utf8").then(raw => injectMcpAppBridge(raw))
+        const html = readFile(source, "utf8").then(raw => injectMcpAppBridge(raw))
         const fresh = { stamp, html, variants: new Map<string, string>() }
         entry = fresh
         cache.set(path, fresh)

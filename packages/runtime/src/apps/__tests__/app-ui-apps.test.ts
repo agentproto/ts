@@ -86,6 +86,23 @@ describe("makeInstalledAppUiApps", () => {
     expect(initData).toEqual({ appId: "@test/ui-app", tools: ["read_file"] })
   })
 
+  it("serves the single-file index.mcp.html to the ui:// resource when one sits next to ui.path", async () => {
+    const uiPath = join(dir, "index.html")
+    await writeFile(uiPath, "<html><head></head><body>SHELL</body></html>", "utf8")
+    await writeFile(join(dir, "index.mcp.html"), "<html><head></head><body>ALL-IN-ONE</body></html>", "utf8")
+    appRegistry.upsertApp({
+      appId: "@test/ui-app",
+      dir,
+      agents: [],
+      workflows: [],
+      unvalidatedAgentTools: [],
+      ui: { path: uiPath, tools: [] },
+    })
+    const apps = await makeInstalledAppUiApps(appRegistry, createUiHtmlCache(), new Set())
+    expect(apps[0]!.html).toContain("ALL-IN-ONE")
+    expect(apps[0]!.html).not.toContain("SHELL")
+  })
+
   it("bakes the request's public base (prefix included) into each panel's html, per call", async () => {
     const uiPath = join(dir, "index.html")
     await writeFile(uiPath, "<html><head></head><body>Panel</body></html>", "utf8")
