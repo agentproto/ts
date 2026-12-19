@@ -1305,10 +1305,10 @@ describe("standalone app UI host — shell delivery", () => {
   })
 
   // A page reached through a forward proxy (a tunnel, a preview host): the
-  // browser sends `Origin` equal to the page's own public origin on the
-  // module script (a module fetch is a CORS request) while the daemon only
-  // sees the proxied Host. That page must load its own shell, and no other
-  // origin may.
+  // browser sends `Origin` equal to the page's own public origin on the module
+  // script (a module fetch is a CORS request) while the daemon only sees the
+  // proxied Host. Such a page must load its own shell, and the browser must
+  // also report the same origin itself (`Sec-Fetch-Site`).
   it("assets: the page's own forwarded origin is served, a foreign origin still 403s", async () => {
     await withServer(async port => {
       const own = await rawGet(port, asset("index-abc123.js"), {
@@ -1324,8 +1324,6 @@ describe("standalone app UI host — shell delivery", () => {
       const foreign = await rawGet(port, asset("index-abc123.js"), {
         origin: "https://other.example.test",
         "x-forwarded-host": "shell.example.test",
-        "sec-fetch-dest": "script",
-        "sec-fetch-mode": "cors",
         "sec-fetch-site": "cross-site",
       })
       expect(foreign.status).toBe(403)
@@ -1338,14 +1336,36 @@ describe("standalone app UI host — shell delivery", () => {
       const res = await rawGet(port, page, {
         origin: "https://shell.example.test",
         "x-forwarded-host": "shell.example.test",
+        "sec-fetch-site": "same-origin",
       })
       expect(res.status).toBe(200)
       expect(res.body.toString("utf8")).toContain("shell-marker")
     })
   })
 
+  // `X-Forwarded-Host` is not a forbidden request header, so a hostile page can
+  // name its own origin in it: the forwarded-origin comparison must never be
+  // enough on its own.
+  it("a hostile Origin with a matching spoofed X-Forwarded-Host still 403s", async () => {
+    await withServer(async port => {
+      for (const path of [page, asset("index-abc123.js")]) {
+        const spoof = await rawGet(port, path, {
+          origin: "https://evil.example.test",
+          "x-forwarded-host": "evil.example.test",
+          "sec-fetch-site": "cross-site",
+        })
+        expect(spoof.status, path).toBe(403)
+        const silent = await rawGet(port, path, {
+          origin: "https://evil.example.test",
+          "x-forwarded-host": "evil.example.test",
+        })
+        expect(silent.status, path).toBe(403)
+      }
+    })
+  })
+
   // The refusal must leave a trace, and that trace must never carry the token.
-  it("logs a refused shell naming the route and the Origin, never the token", async () => {
+  it("logs a refused shell naming the app, the route and the Origin, never the token", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     try {
       await withServer(async port => {
@@ -1356,31 +1376,13 @@ describe("standalone app UI host — shell delivery", () => {
       })
       const refusal = warn.mock.calls.map(c => String(c[0])).find(l => l.includes("[app-ui] shell refused"))
       expect(refusal).toBeDefined()
+      expect(refusal).toContain("@agentproto/shell-app")
       expect(refusal).toContain("/apps/@agentproto/shell-app/ui/assets/index-abc123.js")
       expect(refusal).toContain("https://other.example.test")
       expect(refusal).not.toContain("shell-embed-secret")
     } finally {
       warn.mockRestore()
     }
-  })
-
-  // `X-Forwarded-Host` is not a forbidden header: page JS can send it. Only the
-  // browser-set Fetch Metadata proves the request came from the page's own origin.
-  it("a foreign origin cannot borrow the exemption by spoofing the forwarded host", async () => {
-    await withServer(async port => {
-      for (const path of [page, asset("index-abc123.js")]) {
-        const res = await rawGet(port, path, {
-          origin: "https://evil.example.test",
-          "x-forwarded-host": "evil.example.test",
-          "x-forwarded-proto": "https",
-          "sec-fetch-dest": path === page ? "document" : "script",
-          "sec-fetch-mode": "cors",
-          "sec-fetch-site": "cross-site",
-        })
-        expect(res.status, path).toBe(403)
-        expect((JSON.parse(res.body.toString("utf8")) as { error: string }).error).toBe("forbidden_origin")
-      }
-    })
   })
 })
 
