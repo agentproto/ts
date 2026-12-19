@@ -21,7 +21,6 @@
  */
 
 import { resolveInstalledAppId } from "@agentproto/apps"
-import { originIsSignedPublicBase } from "../public-origins.js"
 import { readActionReport, resolveActionGateMode } from "../permissions/action-gate.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import "../sentinel-platform.js"
@@ -5409,10 +5408,7 @@ export async function startHttpServer(
           const servedAppId = (appId: string): string =>
             resolveInstalledAppId(opts.appRegistry!, appId) ?? appId
           const appUiShellBlocked = (appId: string): boolean =>
-            // A module script carries `Origin`: over a pairing that is the pair
-            // page's own origin, which the daemon signed onto the request.
-            !originIsSignedPublicBase(req.headers, req.headers.origin) &&
-            !iframeEmbedOriginAllowed(req, opts.appRegistry!.getApp(appId) ?? {}) &&
+            !appUiOriginTrusted(req, opts.appRegistry!.getApp(appId) ?? {}) &&
             !isValidAppEmbedToken(requestEmbedToken(req)) &&
             guardBrowserOrigin(req, res)
           // Checked before the page route: its greedy appId group would
@@ -9151,7 +9147,7 @@ function identityRouteClass(path: string): string {
 
 import { handleNativeInbound, handleProviderInbound, journaledInbound } from "../messaging/http-inbound.js"
 
-import { APP_ICON_RE, APP_MANIFEST_RE, APP_UI_ASSET_RE, INSTALLED_STORE_APP_ID, handleAppExternalBlob, handleAppIcon, handleAppManifest, handleAppUiAsset, handleAppUiPage, iframeEmbedOriginAllowed, isAppUiShellRequest, normalizeStoreRedirectUrl, requestEmbedToken, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
+import { APP_ICON_RE, APP_MANIFEST_RE, APP_UI_ASSET_RE, INSTALLED_STORE_APP_ID, handleAppExternalBlob, handleAppIcon, handleAppManifest, handleAppUiAsset, handleAppUiPage, appUiOriginTrusted, isAppUiShellRequest, normalizeStoreRedirectUrl, requestEmbedToken, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 export { INSTALLED_STORE_APP_ID, normalizeStoreRedirectUrl, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 
 /**
