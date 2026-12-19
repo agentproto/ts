@@ -1,5 +1,30 @@
 # @agentproto/cli
 
+## 1.48.1
+
+### Patch Changes
+
+- 0b89c46: `cron_run` gains `wait` (default `true`): `wait: false` returns once the action is dispatched with `fired` and `sessionId`, leaving the observation and the ledger write in the background, and `fired: false` reports a run already in progress. An operator-stopped session is recorded with `reason: "stopped"` without counting as a job failure or auto-pausing. `cron_update` merges a partial action patch when its kind is unchanged. `POST /cron/:id/run` now also returns `fired` and `sessionId`, and `agentproto cron run` reports an already-running job instead of a stale result.
+- 5fc930a: Handle transient launchd busy errors during daemon service reload and recover missing or busy launchd jobs on start/restart instead of reporting a false success or a misleading reinstall hint.
+- eee4912: The tunnel server can report one entry per forwarded HTTP request (`onHttpLog`: method, path without query string, status, response bytes, duration, and whether it ended early), and the daemon writes it as one `[tunnel-http]` log line. It makes a dropped or slow pairing channel observable instead of guessed. No headers, query string or body are ever included.
+- Updated dependencies [14fd16d]
+- Updated dependencies [15775c0]
+- Updated dependencies [92c7ad7]
+- Updated dependencies [e0ae1b2]
+- Updated dependencies [aa12bb3]
+- Updated dependencies [eee4912]
+  - @agentproto/model-catalog@0.21.0
+  - @agentproto/auth@2.2.1
+  - @agentproto/pairing-host@0.6.7
+  - @agentproto/acp@0.17.5
+  - @agentproto/inference-endpoint@1.0.20
+  - @agentproto/secrets@2.6.1
+  - @agentproto/harness@4.5.6
+  - @agentproto/sandbox-box@0.2.58
+  - @agentproto/sandbox-computer@0.9.8
+  - @agentproto/sandbox-e2b@0.12.9
+  - @agentproto/sandbox-instabox@0.2.25
+
 ## 1.48.0
 
 ### Minor Changes

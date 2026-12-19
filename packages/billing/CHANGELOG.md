@@ -1,5 +1,12 @@
 # @agentproto/billing
 
+## 1.0.2
+
+### Patch Changes
+
+- Updated dependencies [156cf0a]
+  - @agentproto/wallet@0.5.2
+
 ## 1.0.1
 
 ### Patch Changes

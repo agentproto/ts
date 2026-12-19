@@ -1,5 +1,15 @@
 # @agentproto/adapter-mastracode
 
+## 0.4.26
+
+### Patch Changes
+
+- 68e50d3: Bump the pinned mastracode harness to 0.52.2. The 0.52.1 release shipped a mismatched @mastra/libsql/@mastra/core pair (missing `TABLE_VAULT_GRANTS` export), which broke fresh installs and the mastracode conformance lane.
+- Updated dependencies [14fd16d]
+- Updated dependencies [92c7ad7]
+  - @agentproto/model-catalog@0.21.0
+  - @agentproto/harness@4.5.6
+
 ## 0.4.25
 
 ### Patch Changes

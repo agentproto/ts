@@ -1,5 +1,15 @@
 # @agentproto/model-catalog
 
+## 0.21.0
+
+### Minor Changes
+
+- 92c7ad7: Add per-provider OpenRouter endpoint pricing metadata, including cache multipliers, quantization and availability, while keeping existing route-level pricing fields unchanged.
+
+### Patch Changes
+
+- 14fd16d: Sync generated catalog data from the pinned provider sources.
+
 ## 0.20.0
 
 ### Minor Changes

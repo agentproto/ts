@@ -1,5 +1,13 @@
 # @agentproto/harness
 
+## 4.5.6
+
+### Patch Changes
+
+- Updated dependencies [aa12bb3]
+- Updated dependencies [eee4912]
+  - @agentproto/acp@0.17.5
+
 ## 4.5.5
 
 ### Patch Changes

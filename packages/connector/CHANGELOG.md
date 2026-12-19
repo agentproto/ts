@@ -1,5 +1,11 @@
 # @agentproto/connector
 
+## 0.1.36
+
+### Patch Changes
+
+- @agentproto/secrets@2.6.1
+
 ## 0.1.35
 
 ### Patch Changes

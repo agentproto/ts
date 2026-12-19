@@ -1,5 +1,52 @@
 # @agentproto/runtime
 
+## 6.20.0
+
+### Minor Changes
+
+- b4d7764: Seed sandbox box workspaces with the versioned command allowlist canonical: the workspace setup copies `allowed-commands.repo.json` into `<home>/<workspaceSlug>/.agentproto/allowed-commands.json` when the clone carries it, and the command tool family doc documents the canonical, its derivation via `scripts/agentproto/allowed-commands.mjs`, and the box seeding.
+- 1054eaa: Add `cron_get`: read one scheduled job's complete record with its `health` projection and live run state (`running`, `runningSessionId`). `GET /cron/:id` now reports the same `health` and run state alongside the job.
+- 0b89c46: `cron_run` gains `wait` (default `true`): `wait: false` returns once the action is dispatched with `fired` and `sessionId`, leaving the observation and the ledger write in the background, and `fired: false` reports a run already in progress. An operator-stopped session is recorded with `reason: "stopped"` without counting as a job failure or auto-pausing. `cron_update` merges a partial action patch when its kind is unchanged. `POST /cron/:id/run` now also returns `fired` and `sessionId`, and `agentproto cron run` reports an already-running job instead of a stale result.
+- db56689: Label Langfuse session traces with origin, harness, model, account and parent session metadata/tags.
+- 18803eb: Fuse same-source plain prompts at queue drain: consecutive queued prompts from the same source dispatch as ONE turn (bounded to `MERGED_PROMPT_MAX_ITEMS` messages / `MERGED_PROMPT_MAX_CHARS` characters, same `system` slice), while a "Send now" delivery (`onlyId`) still runs exactly one item. The tickets of fused prompts start and end with the turn that absorbed them, so blocking senders and the AIP-78 task projection see the turn's own outcome.
+
+### Patch Changes
+
+- a02fa34: An installed app's UI page and its `/ui/assets/*` files now accept a request whose `Origin` is the pair page's own origin, as signed by the daemon onto the request on the pairing path. A browser sends `Origin` on a module script, so every JS chunk of a split UI was refused with `403 forbidden_origin` over a pairing while the stylesheet (no `Origin`) loaded. The check is the signed public-base header, which a web page cannot forge; the browser drive-by guard is unchanged for every other route and origin.
+- 7b3de55: Harden automatic compaction: fall back to the embedded model catalog when adapter context size is missing/zero; use catalog window for percentage scaling when adapter size is much smaller than the real model window while keeping the adapter cap; add explicit auto-compaction settings (`autoCompactEnabled`, `autoCompactAtPct`, `autoCompactMinPct`) with window-relative defaults (no fixed 150k floor); skip agentproto auto-compaction by default for harnesses that compact natively (claude-code, codex, opencode, antigravity, mistral-vibe) unless explicitly enabled; surface one-time disabled notices/status; and avoid retrying/counting floor compaction when no tokens are freed.
+- 72bd07d: Honor `AGENTPROTO_E2B_TEMPLATE` in auto overflow template parity and pricing checks so per-account e2b template overrides are recognized consistently and fail closed for unknown custom templates.
+- 94c59f2: session_follow no longer re-delivers the same pr-opened / pr-merged event: deliveries are de-duplicated durably per (follower, session, PR, type) and survive a daemon restart, and a PR already watched by an active sentinel of the same follower is not also reported by the follow.
+- 23d1036: Free-tier quota handling: a free preset's migration now lands on another configured free account when one exists, and the `model-answers` sandbox preflight runs for authenticated spawns on free presets too.
+- f51ee7a: The `ui://` resource of an installed app now serves `index.mcp.html` when it sits next to `ui.path`. An app whose web page is a small shell plus hashed asset files ships that self-contained copy for MCP hosts, which render the resource in a sandbox that cannot fetch sibling files; the web page (`GET /apps/:id/ui`) is unchanged.
+- e0ae1b2: Keep app installation links, launch URLs, and scopes within the public gateway prefix. Retry paired browser reads once when the tunnel disconnects.
+
+  Re-arm idle pairing listeners at the minimum delay after a normal park timeout and count those timeouts in daemon diagnostics.
+
+- e309db2: Keep permanent sessions and the ownership lineage of live or restarting children available after daemon startup, even when a workspace exceeds its ordinary session history limit.
+
+  Resolve older sessions by ID from durable history and carry ownership and prompt grants through named permanent-session handoffs.
+
+- 43d82f7: A failed sandbox boot is kept as a visible error session (status, lastError and an `[error]` transcript line) instead of being forgotten and disappearing from every listing.
+- Updated dependencies [14fd16d]
+- Updated dependencies [7f2b97e]
+- Updated dependencies [15775c0]
+- Updated dependencies [92c7ad7]
+- Updated dependencies [e0ae1b2]
+- Updated dependencies [aa12bb3]
+- Updated dependencies [eee4912]
+  - @agentproto/model-catalog@0.21.0
+  - @agentproto/decision@0.4.0
+  - @agentproto/auth@2.2.1
+  - @agentproto/pairing-host@0.6.7
+  - @agentproto/acp@0.17.5
+  - @agentproto/providers-store@0.4.21
+  - @agentproto/inference-endpoint@1.0.20
+  - @agentproto/secrets@2.6.1
+  - @agentproto/harness@4.5.6
+  - @agentproto/billing@1.0.2
+  - @agentproto/sandbox@1.0.17
+  - @agentproto/secrets-broker-local@0.2.3
+
 ## 6.19.0
 
 ### Minor Changes

@@ -1,5 +1,11 @@
 # @agentproto/wallet
 
+## 0.5.2
+
+### Patch Changes
+
+- 156cf0a: `selectLotsForSpend` no longer treats a lot whose partition has no spec as spendable on the asset's `spendableOn`; such a lot is excluded from spend plans.
+
 ## 0.5.1
 
 ### Patch Changes
