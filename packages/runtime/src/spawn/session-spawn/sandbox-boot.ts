@@ -23,7 +23,8 @@ import { join } from "node:path"
 import { createSandboxAgentSessionHost, isSandboxBootCancelledError, isSandboxEgressAllCoolingError, isSandboxBoxGoneError, renamedSandboxKeyError, resolveLifecyclePolicy, SandboxHostBootFailedError, type SandboxAgentSessionHost, type SandboxSpec } from "@agentproto/sandbox"
 import { boxSpawnEnforcedPosturesOf, createSandboxAgentSessionProxy } from "../../sandbox/agent-session-proxy.js"
 import { projectRemoteUsage, type RemoteUsageSnapshot } from "../../sandbox/usage.js"
-import { defaultPreflightRegistry, preflightFailedResult, runSandboxPreflight, unknownPreflightProbes, type PreflightRegistry } from "../../sandbox/preflight.js"
+import { defaultPreflightRegistry, MODEL_ANSWERS_PROBE_ID, preflightFailedResult, runSandboxPreflight, unknownPreflightProbes, type PreflightRegistry } from "../../sandbox/preflight.js"
+import { isZeroCostModel } from "../../model-list-store.js"
 import { egressHealthLedger, isEgressHealthErrorClass } from "../../egress-health.js"
 import { bootErrorClass } from "../../placement-ladder.js"
 import { isDeviceOfflineError, isDeviceSandboxTarget } from "../../sandbox/providers/device.js"
@@ -749,9 +750,18 @@ export async function bootSandboxAgentSession(opts: {
       // the same way a failed prelaunch does, and let a placement ladder move to the next
       // rung on
       // `sandbox_preflight_failed`. Until that exists, the probe is skipped here.
-      const runnable = opts.auth
-        ? preflightIds.filter(id => (preflightRegistry.get(id)?.phase ?? "prelaunch") === "prelaunch")
-        : preflightIds
+      //
+      // Exception: a FREE preset needs no credential to answer, so the
+      // `model-answers` probe can run before the agent starts even on an
+      // authenticated spawn. That is exactly the spawn that most needs it: the
+      // free-tier cap is keyed on the egress IP (and the account × model pair),
+      // and a fresh box does not guarantee a fresh IP.
+      const freeTarget = isZeroCostModel(opts.model)
+      const runnable = preflightIds.filter(id => {
+        const phase = preflightRegistry.get(id)?.phase ?? "prelaunch"
+        if (phase === "prelaunch" || !opts.auth) return true
+        return id === MODEL_ANSWERS_PROBE_ID && freeTarget
+      })
       for (const id of preflightIds) {
         if (!runnable.includes(id)) {
           bootWarnings.push(

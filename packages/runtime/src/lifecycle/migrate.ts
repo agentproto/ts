@@ -15,7 +15,10 @@
  *      `worktree` laid over it: the same adapter/model/profile boots a new box
  *      from the workspace remote, `restoreCheckpointSteps` puts the work back
  *      (commits as commits, uncommitted files left uncommitted) and the context
- *      checkpoint carries the transcript over as the first prompt.
+ *      checkpoint carries the transcript over as the first prompt. A free
+ *      preset (zero-cost model) lands on another configured free account when
+ *      one exists and the caller named none: the free-tier cap is keyed on the
+ *      account × model pair as well as on the egress IP.
  *   4. hand the old session's host orchestrator scope to the new one (its
  *      live children were re-parented by the continuation), then retire the
  *      old session, killing its box if it is still alive. A failed spawn
@@ -52,6 +55,8 @@ import type { SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
 import type { SessionDescriptor } from "../sessions/types.js"
 import { sessionTranscriptDir } from "../transcripts/transcript-writer.js"
 import { findWorkspace, loadWorkspacesConfig, type WorkspaceRemote, type WorkspacesConfig } from "../config/workspaces-config.js"
+import { loadAccountSlots, resolveProfileRef, type AccountSlots } from "../accounts/slots.js"
+import { nextFreeAccount } from "../accounts/free-account.js"
 
 export type SessionMigrateErrorCode =
   /** The session did not run in a sandbox box. */
@@ -214,6 +219,12 @@ export interface SessionMigrateDeps extends SpawnAgentSessionDeps {
   loadWorkspaces?: () => Promise<WorkspacesConfig>
   /** Final checkpoint of the old box. Default: attach via the provider's exec. */
   finalCheckpoint?: FinalCheckpoint
+  /** Account slot map reader for the free-preset account choice.
+   *  Default: `~/.agentproto/config.json`'s `accountSlots`. */
+  loadAccountSlots?: () => Promise<AccountSlots>
+  /** Auth-profile lookup for the free-preset account choice. Default: the
+   *  real profile store. */
+  getAuthProfile?: (id: string) => Promise<{ disabled?: boolean } | undefined>
 }
 
 export interface MigrateSandboxSessionOptions {
@@ -315,6 +326,25 @@ export async function migrateSandboxSession(
   if (!assessed.ok) throw assessed.error
   const { plan } = assessed
 
+  // A free preset's cap can be keyed on the account × model pair, not only on
+  // the egress IP (and a fresh box does not guarantee a fresh IP): when the
+  // caller names no account, land the new box on another configured free
+  // account if one exists. An explicit `access` always wins.
+  let targetAccess = opts.access
+  if (!targetAccess) {
+    const account = await nextFreeAccount(prev, {
+      resolveSlot: (ref, slotDeps) =>
+        resolveProfileRef(ref, {
+          ...slotDeps,
+          loadAccountSlots: deps.loadAccountSlots ?? loadAccountSlots,
+          ...(deps.getAuthProfile ? { getAuthProfile: deps.getAuthProfile } : {}),
+        }),
+      loadAccountSlots: deps.loadAccountSlots,
+      getAuthProfile: deps.getAuthProfile,
+    })
+    if (account !== undefined) targetAccess = { profileRef: account }
+  }
+
   const configDefaults = deps.loadDefaultsConfig ? await deps.loadDefaultsConfig() : (await loadConfig()).defaults
   const config = resolveSandboxCheckpointConfig(configDefaults?.sandbox?.checkpoint, prev.sandboxCheckpointOverride)
 
@@ -379,7 +409,7 @@ export async function migrateSandboxSession(
       stampHandoff: false,
       notes: migrationNotes(plan, config, opts.notes),
       ...(opts.model ? { model: opts.model } : {}),
-      ...(opts.access ? { access: opts.access } : {}),
+      ...(targetAccess ? { access: targetAccess } : {}),
       ...(opts.baseDir ? { baseDir: opts.baseDir } : {}),
       ...(opts.sources ? { sources: opts.sources } : {}),
       spawn: {
