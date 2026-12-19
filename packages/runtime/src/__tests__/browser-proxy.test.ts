@@ -17,6 +17,7 @@ import {
   LEGACY_BUILTIN_ON_WARNING,
   buildScrollExpression,
   isProxiedBrowserTool,
+  refusedBrowserProxyFields,
   resolveBrowserBuiltin,
   resolveBrowserProxyImport,
 } from "../browser/proxy.js"
@@ -92,7 +93,6 @@ function textOf(result: unknown): string | undefined {
 }
 
 const REMOVED_TOOLS = [
-  "browser_select",
   "browser_wait_for",
   "browser_upload_file",
   "browser_new_tab",
@@ -111,6 +111,7 @@ const RELAYED_TOOLS = [
   "browser_get_dom",
   "browser_click",
   "browser_fill",
+  "browser_select",
   "browser_evaluate",
   "browser_scroll",
   "browser_press_key",
@@ -258,6 +259,28 @@ describe("relayed tools forward to Bureau with the caller identity", () => {
       expectedNotes: ['ignored "sessionId": Bureau identifies the caller session itself'],
     },
     {
+      tool: "browser_select",
+      input: {
+        sessionId: "s",
+        tabId: "t1",
+        instance: "inst-1",
+        selector: "#country",
+        label: "France",
+        match: "exact",
+        timeoutMs: 5000,
+      },
+      target: "browser_select",
+      expectedArgs: {
+        selector: "#country",
+        label: "France",
+        match: "exact",
+        timeoutMs: 5000,
+        tabId: "t1",
+        instance: "inst-1",
+      },
+      expectedNotes: ['ignored "sessionId": Bureau identifies the caller session itself'],
+    },
+    {
       tool: "browser_evaluate",
       input: {
         sessionId: "s",
@@ -349,6 +372,45 @@ describe("relayed tools forward to Bureau with the caller identity", () => {
     })
   }
 
+  it("browser_select forwards every contract field and refuses none", async () => {
+    const { client, proxy, cleanup } = await makeSetup({})
+    try {
+      const input = {
+        sessionId: "s",
+        selector: "#country",
+        label: "France",
+        value: "fr",
+        index: 2,
+        match: "contains",
+        timeoutMs: 2500,
+        tabId: "t1",
+        instance: "inst-1",
+      }
+      expect(refusedBrowserProxyFields("browser_select", input)).toEqual([])
+      const res = await client.callTool({ name: "browser_select", arguments: input })
+      expect(res.isError).toBeFalsy()
+      expect(proxy?.callTool).toHaveBeenCalledTimes(1)
+      expect(proxy?.callTool).toHaveBeenCalledWith(
+        "bureau",
+        "browser_select",
+        {
+          selector: "#country",
+          label: "France",
+          value: "fr",
+          index: 2,
+          match: "contains",
+          timeoutMs: 2500,
+          tabId: "t1",
+          instance: "inst-1",
+        },
+        { callerSessionId: CALLER },
+      )
+      expect((res.structuredContent as { notes?: string[] }).notes).toEqual([SESSION_NOTE])
+    } finally {
+      await cleanup()
+    }
+  })
+
   const screencastCases: Array<{
     tool: string
     input: Record<string, unknown>
@@ -432,6 +494,7 @@ describe("relayed tools forward to Bureau with the caller identity", () => {
       browser_get_dom: {},
       browser_click: { selector: "#go" },
       browser_fill: { selector: "#q", value: "x" },
+      browser_select: { selector: "#country", label: "France" },
       browser_evaluate: { expression: "1" },
       browser_scroll: { y: 10 },
       browser_press_key: { key: "Enter" },
@@ -739,6 +802,29 @@ describe("browser proxy - error passthrough", () => {
       expect(res.isError).toBe(true)
       expect(res.structuredContent).toBeUndefined()
       expect(res.content).toEqual([{ type: "text", text: "browser:not_owner" }])
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it("returns a browser_select Bureau error unchanged (no deprecated marker added)", async () => {
+    const bureauError = {
+      content: [{ type: "text" as const, text: "browser:select_mismatch" }],
+      isError: true,
+    }
+    const { client, cleanup } = await makeSetup({
+      proxyImport: "bureau",
+      proxy: fakeProxy(bureauError),
+    })
+    try {
+      const res = await client.callTool({
+        name: "browser_select",
+        arguments: { selector: "#country", label: "France" },
+      })
+      expect(res.isError).toBe(true)
+      expect(res.structuredContent).toBeUndefined()
+      expect(res.content).toEqual(bureauError.content)
+      expect(res._meta).toBeUndefined()
     } finally {
       await cleanup()
     }

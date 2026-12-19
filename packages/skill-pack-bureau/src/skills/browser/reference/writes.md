@@ -45,6 +45,15 @@ sizeBytes }] }`, never the bytes.
 - Verify after: re-read the page for the file name the form shows, then submit
   only with the user's go.
 
+## Choose an option in a form
+
+`browser_select({selector, label | value | index, match?, timeoutMs?, tabId?, instance?})`
+chooses an option in a native `<select>` or an ARIA combobox, with exactly one
+of `label`, `value` or `index` given, and returns `{ selector, kind, label,
+value, index, method, verified: true }` after re-reading the selection. A
+missing option answers `browser:option_not_found`, and an unverified choice
+answers `browser:select_mismatch`.
+
 ## Rate and safety
 
 - **Rate-limit and space writes like a human.** Bursts get flagged, and some

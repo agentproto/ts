@@ -105,6 +105,7 @@ export type ProxiedBrowserToolName =
   | "browser_navigate"
   | "browser_click"
   | "browser_fill"
+  | "browser_select"
   | "browser_evaluate"
   | "browser_get_dom"
   | "browser_screenshot"
@@ -137,6 +138,7 @@ interface BrowserToolMapping {
  *   browser_navigate   { url, tabId?, instance?, waitUntil?, timeoutMs?, session? } → url/tabId/instance
  *   browser_click      { selector, tabId?, instance?, button?, clickCount?, trusted? }
  *   browser_fill       { selector, value, tabId?, instance?, clear? }
+ *   browser_select     { selector, label?, value?, index?, match?, timeoutMs?, tabId?, instance? }
  *   browser_evaluate   { expression, tabId?, instance?, awaitPromise?, returnByValue?, maxResultBytes?, session? }
  *   browser_get_dom    { tabId?, instance?, selector?, path? }
  *   browser_screenshot { tabId?, instance?, format?, quality?, fullPage?, selector?, path?, session? }
@@ -163,6 +165,12 @@ const MAPPINGS: Record<ProxiedBrowserToolName, BrowserToolMapping> = {
   browser_fill: {
     target: "browser_fill",
     forward: ["selector", "value", "clear", "tabId", "instance"],
+    consumed: ["sessionId"],
+    dropped: [],
+  },
+  browser_select: {
+    target: "browser_select",
+    forward: ["selector", "label", "value", "index", "match", "timeoutMs", "tabId", "instance"],
     consumed: ["sessionId"],
     dropped: [],
   },

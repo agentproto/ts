@@ -97,6 +97,7 @@ const DAEMON_TOOL_NAME_LIST = [
   "browser_screencast_stop",
   "browser_screenshot",
   "browser_scroll",
+  "browser_select",
   "bundle_create",
   "bundle_delete",
   "bundle_list",
