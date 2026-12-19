@@ -1038,7 +1038,7 @@ describe("CronScheduler — create-time adapter check", () => {
     try {
       const job = await scheduler.create({
         schedule: "0 9 * * *",
-        action: { kind: "agent", adapter: "box-only-adapter", sandbox: { provider: "docker" }, prompt: "x" } as never,
+        action: { kind: "agent", adapter: "box-only-adapter", sandbox: { provider: "local", config: {} }, prompt: "x" },
       })
       expect(job.id).toMatch(/^cron_/)
       expect(resolveAgentAdapter).not.toHaveBeenCalled()
@@ -1598,8 +1598,9 @@ describe("CronScheduler — run health", () => {
       })
       await scheduler.run(job.id, { wait: false })
       await started
-      expect(await scheduler.run(job.id, { wait: false })).toEqual({ fired: false })
-      expect(await scheduler.run(job.id)).toEqual({ fired: false })
+      // The refused fire names the session already in flight.
+      expect(await scheduler.run(job.id, { wait: false })).toEqual({ fired: false, sessionId: "sess_obs" })
+      expect(await scheduler.run(job.id)).toEqual({ fired: false, sessionId: "sess_obs" })
       expect(dispatchTool).toHaveBeenCalledOnce()
 
       resolveObs({ outcome: "produced" })
@@ -1699,6 +1700,41 @@ describe("CronScheduler — run health", () => {
         action: { kind: "prompt-session", sessionId: "sess_2" },
       })
       expect(toSession.action).toEqual({ kind: "prompt-session", sessionId: "sess_2", prompt: "new" })
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
+  it("rejects an incomplete kind-changing action patch instead of persisting it", async () => {
+    const { scheduler } = makeAgentScheduler(staticObserver({ outcome: "produced" }))
+    try {
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action: { kind: "command", command: "echo" },
+      })
+      await expect(scheduler.update(job.id, { action: { kind: "tool" } })).rejects.toThrow(
+        /invalid cron action: tool:/,
+      )
+      await expect(
+        scheduler.update(job.id, { action: { kind: "prompt-session", sessionId: "sess_1" } }),
+      ).rejects.toThrow(/invalid cron action: prompt:/)
+      // Nothing was persisted: the job keeps its previous action.
+      expect(scheduler.get(job.id)?.action).toEqual({ kind: "command", command: "echo" })
+
+      const tool = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action: { kind: "tool", tool: "worktree_gc" },
+      })
+      await expect(scheduler.update(tool.id, { action: { kind: "command" } })).rejects.toThrow(
+        /invalid cron action: command:/,
+      )
+      expect(scheduler.get(tool.id)?.action).toEqual({ kind: "tool", tool: "worktree_gc" })
+
+      // A COMPLETE kind switch still succeeds.
+      const switched = await scheduler.update(job.id, {
+        action: { kind: "tool", tool: "worktree_gc", inputs: { dryRun: true } },
+      })
+      expect(switched.action).toEqual({ kind: "tool", tool: "worktree_gc", inputs: { dryRun: true } })
     } finally {
       scheduler.shutdown()
     }

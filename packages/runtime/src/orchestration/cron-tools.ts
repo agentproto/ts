@@ -12,6 +12,7 @@ import { registerBuiltinTool } from "@agentproto/mcp-server"
 import { catchErrors, paginated } from "@agentproto/tool"
 import { cronCreatorOf } from "../automation/cron-creator.js"
 import {
+  cronActionSchema,
   cronJobHealth,
   isSelfSchedulingTool,
   type CronJob,
@@ -42,49 +43,6 @@ export function registerCronTools(
   // NOT in DEFAULT_ORCHESTRATOR_TOOLS: installing host-level recurring jobs is a
   // materially bigger privilege than session/policy tools. Opt-in only via explicit
   // orchestrator.tools allowlist.
-  const cronActionSchema = z.union([
-    z.object({
-      kind: z.literal("command"),
-      command: z.string().min(1).describe("Executable basename (must be allowlisted in .agentproto/allowed-commands.json)."),
-      args: z.array(z.string()).optional().describe("Argv array passed verbatim."),
-      cwd: z.string().optional().describe("Working directory. Defaults to workspace root."),
-      timeoutMs: z.number().int().positive().optional().describe("Hard kill timeout in ms. Default 60 000."),
-    }),
-    // The full `agent_start` shape (minus `wait`), shared with the tool
-    // itself and routine `target.agent` — the job fires as a real
-    // `agent_start` call, so any field agent_start gains works here too.
-    detachedAgentStartSchema.extend({ kind: z.literal("agent") }),
-    z.object({
-      kind: z.literal("prompt-session"),
-      sessionId: z.string().min(1).optional().describe(
-        "Id of an existing, already-running session (from agent_start or agent_sessions_list) to re-prompt. " +
-          "Mutually exclusive with `agent`. The spelling 'agent:<label>' is accepted here too and is " +
-          "normalized to the `agent` field.",
-      ),
-      agent: z.string().min(1).optional().describe(
-        "Agent label to re-prompt, resolved at FIRE time to the live session carrying that label " +
-          "(exact, case-insensitive; the newest live one wins). Use this instead of `sessionId` " +
-          "when the target agent gets relaunched under a new id — the label survives the relaunch. " +
-          "Mutually exclusive with `sessionId`.",
-      ),
-      prompt: z.string().min(1).describe("Prompt to send to the existing session."),
-    }).refine(a => (a.sessionId ? 1 : 0) + (a.agent ? 1 : 0) === 1, {
-      message: "a prompt-session action needs exactly one target: `sessionId` or `agent` (agent:<label>)",
-    }),
-    z.object({
-      kind: z.literal("tool"),
-      tool: z.string().min(1)
-        .refine(t => !isSelfSchedulingTool(t), {
-          message:
-            "cron jobs may not dispatch cron_* (self-scheduling) or create_*/delete_* authoring tools (unattended tool/agent minting)",
-        })
-        .describe(
-          "Registered daemon MCP tool name to call in-process, e.g. 'worktree_gc'. cron_* (self-scheduling) and create_*/delete_* (authoring) tools are refused.",
-        ),
-      inputs: z.record(z.string(), z.unknown()).optional().describe("Arguments passed to the tool verbatim."),
-    }),
-  ])
-
   server.tool(
     "cron_create",
     "Schedule a recurring or one-shot cron job on the daemon. " +
@@ -276,7 +234,7 @@ export function registerCronTools(
 
   // The update action is a PATCH: only `kind` is required. The scheduler
   // merges it onto the stored action (when the kind matches), then normalizes
-  // and validates the result, so per-variant completeness is checked there.
+  // it and checks the result is a COMPLETE action of its kind (parseCronAction).
   const cronActionPatchSchema = z.union([
     z.object({
       kind: z.literal("command"),

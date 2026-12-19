@@ -48,12 +48,14 @@ describe("agentproto cron run output", () => {
     httpPostJson.mockResolvedValue({
       jobId: "job_1",
       fired: false,
+      sessionId: "sess_running",
       result: { ok: true, summary: "stale summary" },
     })
     const code = await runCron(["run", "job_1"])
     expect(code).toBe(0)
     const out = stdout.join("")
     expect(out).toContain("already running")
+    expect(out).toContain("sess_running")
     expect(out).not.toContain("stale summary")
   })
 

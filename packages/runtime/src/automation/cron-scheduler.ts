@@ -77,6 +77,7 @@ import {
   mergeCronAction,
   normalizeCronAction,
   normalizeCronNotify,
+  parseCronAction,
   summarizeCronOutcome,
   type CronAction,
   type CronActionPatch,
@@ -92,6 +93,7 @@ export {
   assertCronActionAllowed,
   assertCronAdapterResolvable,
   CRON_AGENT_TARGET_PREFIX,
+  cronActionSchema,
   cronJobHealth,
   DEFAULT_MAX_CONSECUTIVE_FAILURES,
   DEFAULT_OBSERVE_TIMEOUT_MS,
@@ -325,7 +327,8 @@ export interface CronScheduler {
 /** What a manual `run()` started (or refused), and the outcome when it waited. */
 export interface CronRunHandle {
   fired: boolean
-  /** Session the action produced, when it produced one. */
+  /** The session the action produced, or the one already in flight when
+   *  `fired` is false. */
   sessionId?: string
   /** The job's lastResult, only when the caller waited for the run to finish. */
   result?: CronJob["lastResult"]
@@ -1301,8 +1304,10 @@ export function createCronScheduler(opts: {
       assertCronActionAllowed(rawAction)
       const notify = normalizeCronNotify(rawNotify)
       // Normalizes the `agent:<label>` spelling into the action's `agent`
-      // field and refuses an action that names two (or zero) targets.
-      const action = normalizeCronAction(rawAction)
+      // field, refuses an action that names two (or zero) targets, and
+      // requires every field the action's kind needs (the HTTP create route
+      // casts a body, so the check cannot rely on the MCP schema alone).
+      const action = parseCronAction(normalizeCronAction(rawAction))
       // Validate schedule — throws SyntaxError if invalid.
       const cronInstance = parseCron(schedule, timezone)
       await assertCronAdapterResolvable(action, {
@@ -1387,11 +1392,12 @@ export function createCronScheduler(opts: {
         patch.notify === undefined ? job.notify : (normalizeCronNotify(patch.notify) ?? undefined)
       const schedule = patch.schedule ?? job.schedule
       const timezone = patch.timezone === null ? undefined : (patch.timezone ?? job.timezone)
-      // A partial action patch is merged onto the stored action when the kind
-      // is unchanged (shallow: nested objects are replaced whole); a different
-      // kind replaces the action whole. Validation below runs on the result.
-      const action = normalizeCronAction(
-        patch.action ? mergeCronAction(job.action, patch.action) : job.action,
+      // Merge first (a same-kind patch is partial; a different kind replaces
+      // the action), then normalize and require a COMPLETE action: a kind
+      // switch carries no fields from the new variant, so it must supply them
+      // all. The HTTP PATCH route goes through here too.
+      const action = parseCronAction(
+        normalizeCronAction(patch.action ? mergeCronAction(job.action, patch.action) : job.action),
       )
       if (!schedule) throw new Error("cron schedule must not be empty")
       assertCronActionAllowed(action)
@@ -1462,9 +1468,11 @@ export function createCronScheduler(opts: {
       const started = await startRun(state)
       if (!started.fired) {
         // A spawn or an observation is already in progress: no second run is
-        // started, and the caller keeps today's lastResult when it waits.
+        // started. The in-flight session is reported, and the caller keeps
+        // today's lastResult when it waits.
         return {
           fired: false,
+          ...(state.runningSessionId ? { sessionId: state.runningSessionId } : {}),
           ...(wait && state.job.lastResult ? { result: state.job.lastResult } : {}),
         }
       }

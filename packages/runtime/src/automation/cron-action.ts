@@ -16,9 +16,11 @@
  * paths keep working.
  */
 
+import { z } from "zod"
+import { z } from "zod"
 import type { AgentAdapterLister, AgentAdapterResolver } from "../http/http-adapter-types.js"
 import { authProfileAsHarnessHint, type AuthProfileLookup } from "../harness-slug-hint.js"
-import type { DetachedAgentStartInput } from "../spawn/agent-start-schema.js"
+import { detachedAgentStartSchema, type DetachedAgentStartInput } from "../spawn/agent-start-schema.js"
 
 /** How loudly a job's SUCCESS is heard by its followers. Absent means
  *  `always` (the pre-existing behaviour). `onFailure` downgrades a successful
@@ -93,13 +95,100 @@ export type CronAction =
  * refused at create time AND at fire time (a hand-edited cron-jobs.json can't
  * sneak one in). New tools can only be created from a live, gated turn.
  */
-export function isSelfSchedulingTool(tool: string): boolean {
+export function isSelfSchedulingTool(tool: string | undefined): boolean {
+  // A partial patch may not carry the tool name yet; completeness is
+  // checked separately (`parseCronAction`).
+  if (!tool) return false
   return (
     tool.startsWith("cron_") ||
     tool.startsWith("create_") ||
     tool.startsWith("delete_")
   )
 }
+
+// ── Complete-action schema (shared with the MCP tool surface) ─────────
+//
+// The update path accepts a PARTIAL patch, but a patch that changes the
+// action's kind carries no fields from the new variant: it must be a complete
+// action. This union is that validator, and `cron_create` reuses it.
+
+const cronCommandActionSchema = z.object({
+  kind: z.literal("command"),
+  command: z.string().min(1).describe("Executable basename (must be allowlisted in .agentproto/allowed-commands.json)."),
+  args: z.array(z.string()).optional().describe("Argv array passed verbatim."),
+  cwd: z.string().optional().describe("Working directory. Defaults to workspace root."),
+  timeoutMs: z.number().int().positive().optional().describe("Hard kill timeout in ms. Default 60 000."),
+})
+
+// The full `agent_start` shape (minus `wait`), shared with the tool
+// itself and routine `target.agent` — the job fires as a real
+// `agent_start` call, so any field agent_start gains works here too.
+const cronAgentActionSchema = detachedAgentStartSchema.extend({ kind: z.literal("agent") })
+
+const cronPromptSessionActionSchema = z.object({
+  kind: z.literal("prompt-session"),
+  sessionId: z.string().min(1).optional().describe(
+    "Id of an existing, already-running session (from agent_start or agent_sessions_list) to re-prompt. " +
+      "Mutually exclusive with `agent`. The spelling 'agent:<label>' is accepted here too and is " +
+      "normalized to the `agent` field.",
+  ),
+  agent: z.string().min(1).optional().describe(
+    "Agent label to re-prompt, resolved at FIRE time to the live session carrying that label " +
+      "(exact, case-insensitive; the newest live one wins). Use this instead of `sessionId` " +
+      "when the target agent gets relaunched under a new id — the label survives the relaunch. " +
+      "Mutually exclusive with `sessionId`.",
+  ),
+  prompt: z.string().min(1).describe("Prompt to send to the existing session."),
+}).refine(a => (a.sessionId ? 1 : 0) + (a.agent ? 1 : 0) === 1, {
+  message: "a prompt-session action needs exactly one target: `sessionId` or `agent` (agent:<label>)",
+})
+
+const cronToolActionSchema = z.object({
+  kind: z.literal("tool"),
+  tool: z.string().min(1)
+    .refine(t => !isSelfSchedulingTool(t), {
+      message:
+        "cron jobs may not dispatch cron_* (self-scheduling) or create_*/delete_* authoring tools (unattended tool/agent minting)",
+    })
+    .describe(
+      "Registered daemon MCP tool name to call in-process, e.g. 'worktree_gc'. cron_* (self-scheduling) and create_*/delete_* (authoring) tools are refused.",
+    ),
+  inputs: z.record(z.string(), z.unknown()).optional().describe("Arguments passed to the tool verbatim."),
+})
+
+/** A COMPLETE action: what `cron_create` accepts, and what a kind-changing
+ *  `cron_update` patch must satisfy. */
+export const cronActionSchema = z.union([
+  cronCommandActionSchema,
+  cronAgentActionSchema,
+  cronPromptSessionActionSchema,
+  cronToolActionSchema,
+])
+
+/**
+ * Parse a complete action, throwing a clear error naming the variant's own
+ * problem when it is incomplete or malformed. Picking the variant by `kind`
+ * first keeps the message specific instead of a union's generic "invalid
+ * input".
+ */
+export function parseCronAction(action: unknown): CronAction {
+  const kind = (action as { kind?: unknown } | undefined)?.kind
+  const variant =
+    kind === "command" ? cronCommandActionSchema
+    : kind === "agent" ? cronAgentActionSchema
+    : kind === "prompt-session" ? cronPromptSessionActionSchema
+    : kind === "tool" ? cronToolActionSchema
+    : cronActionSchema
+  const parsed = variant.safeParse(action)
+  if (!parsed.success) {
+    const detail = parsed.error.issues
+      .map(issue => `${issue.path.join(".") || "action"}: ${issue.message}`)
+      .join("; ")
+    throw new Error(`invalid cron action: ${detail}`)
+  }
+  return parsed.data as CronAction
+}
+
 
 /** Throws when `action` is one the scheduler refuses to hold. */
 export function assertCronActionAllowed(action: CronAction): void {
