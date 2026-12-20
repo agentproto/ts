@@ -4,7 +4,7 @@
  * the native, imported and app sites all call the same `decide`.
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -209,13 +209,13 @@ describe("journal and report", () => {
   beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "action-gate-"))))
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-  it("writes JSONL that the report reads back", () => {
+  it("writes JSONL that the report reads back", async () => {
     const path = join(dir, "action-decisions.jsonl")
     const gate = createActionGate({ mode: "observe", journal: createFileActionJournal(path) })
     gate.decide({ site: "imported", tool: "mail/send" })
     gate.decide({ site: "native", tool: "agentproto/cron_create" })
     expect(readFileSync(path, "utf8").trim().split("\n")).toHaveLength(2)
-    const report = readActionReport(60_000, { path })
+    const report = await readActionReport(60_000, { path })
     expect(report.total).toBe(2)
     expect(report.byKind).toEqual({ would_deny: 2 })
     expect(report.byTool["mail/send"]).toBe(1)
@@ -228,7 +228,7 @@ describe("journal and report", () => {
     expect(readFileSync(path, "utf8").trim().split("\n")).toHaveLength(1)
   })
 
-  it("rotates to .1 at the size limit, keeps one generation, and the report reads both", () => {
+  it("rotates to .1 at the size limit, keeps one generation, and the report reads both", async () => {
     const path = join(dir, "rot.jsonl")
     const j = createFileActionJournal(path, { maxBytes: 400, dedupeMs: 0 })
     const gate = createActionGate({ mode: "observe", journal: j })
@@ -238,11 +238,53 @@ describe("journal and report", () => {
     const live = readFileSync(path, "utf8").trim().split("\n").length
     expect(live).toBeGreaterThan(0)
     expect(readFileSync(path, "utf8").length).toBeLessThanOrEqual(400)
-    const report = readActionReport(60_000, { path })
+    const report = await readActionReport(60_000, { path })
     expect(report.total).toBe(live + readFileSync(`${path}.1`, "utf8").trim().split("\n").length)
     expect(report.total).toBeGreaterThan(live)
     // still writing after a rotation: the newest tool is in the report
     expect(report.byTool["mail/send11"]).toBe(1)
+  })
+
+  it("streams a large journal in chunks and keeps bounded recent", async () => {
+    const path = join(dir, "large.jsonl")
+    const now = Date.now()
+    const lines: string[] = []
+    for (let i = 0; i < 1500; i++) {
+      lines.push(JSON.stringify({ t: new Date(now - 1000 + i).toISOString(), kind: "would_deny", site: "imported", tool: `mail/send${i % 3}`, reason: "r" }))
+    }
+    // a line larger than one read chunk (64 KiB) so a chunk boundary falls inside it
+    const bigReason = "x".repeat(70 * 1024)
+    lines.push(JSON.stringify({ t: new Date(now - 10).toISOString(), kind: "deny", site: "native", tool: "agentproto/big", reason: bigReason }))
+    writeFileSync(path, lines.join("\n") + "\n")
+    const report = await readActionReport(60_000, { path, now })
+    expect(report.total).toBe(1501)
+    expect(report.byKind).toEqual({ would_deny: 1500, deny: 1 })
+    expect(report.bySite).toEqual({ imported: 1500, native: 1 })
+    expect(report.byTool["mail/send0"]).toBe(500)
+    expect(report.byTool["mail/send1"]).toBe(500)
+    expect(report.byTool["mail/send2"]).toBe(500)
+    expect(report.byTool["agentproto/big"]).toBe(1)
+    expect(report.recent).toHaveLength(50)
+    expect(report.recent[report.recent.length - 1]?.tool).toBe("agentproto/big")
+  })
+
+  it("returns an empty report when the journal and its rotation are absent", async () => {
+    const path = join(dir, "missing.jsonl")
+    const report = await readActionReport(60_000, { path })
+    expect(report).toEqual({ windowMs: 60_000, total: 0, byKind: {}, bySite: {}, byTool: {}, recent: [] })
+  })
+
+  it("ignores torn/malformed lines and entries outside the window when reading files", async () => {
+    const path = join(dir, "torn.jsonl")
+    const now = Date.now()
+    const old = JSON.stringify({ t: "2000-01-01T00:00:00Z", kind: "would_deny", site: "app", tool: "old", reason: "" })
+    const good = JSON.stringify({ t: new Date(now - 10).toISOString(), kind: "would_deny", site: "app", tool: "new", reason: "" })
+    const noTool = JSON.stringify({ t: new Date(now - 10).toISOString(), kind: "would_deny", site: "app", reason: "" })
+    writeFileSync(path, `${old}\n{torn\n${noTool}\n${good}\n`)
+    const report = await readActionReport(60_000, { path, now })
+    expect(report.total).toBe(1)
+    expect(report.byTool).toEqual({ new: 1 })
+    expect(report.recent.map((e) => e.tool)).toEqual(["new"])
   })
 
   it("skips torn lines and entries outside the window", () => {

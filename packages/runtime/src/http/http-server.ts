@@ -5253,7 +5253,7 @@ export async function startHttpServer(
           const asked = Number(qs.get("windowMs") ?? 24 * 3600 * 1000)
           const windowMs = Number.isFinite(asked) && asked > 0 ? asked : 24 * 3600 * 1000
           res.writeHead(200, { "content-type": "application/json" })
-          res.end(JSON.stringify({ mode: resolveActionGateMode(), ...readActionReport(windowMs) }))
+          res.end(JSON.stringify({ mode: resolveActionGateMode(), ...(await readActionReport(windowMs)) }))
           return
         }
 
