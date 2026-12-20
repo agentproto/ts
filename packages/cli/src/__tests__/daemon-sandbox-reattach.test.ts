@@ -35,8 +35,10 @@ const base: DaemonHealthInfo = {
 const withSandbox = (
   attached: number,
   reattach: Partial<NonNullable<DaemonHealthInfo["sandboxSessions"]>["reattach"]> = {},
+  pid = 1,
 ): DaemonHealthInfo => ({
   ...base,
+  pid,
   sandboxSessions: {
     attached,
     reattach: { detachedAtBoot: 0, reattached: 0, gone: 0, failed: 0, pending: 0, ...reattach },
@@ -70,10 +72,11 @@ describe("daemon restart — sandbox sessions", () => {
         order.push("pre-health")
         return withSandbox(2)
       }
-      // Post-boot: first answer still has the pass running, the next has it settled.
+      // Post-boot: a NEW pid (the kickstart -k replaced the old daemon), the
+      // first answer still has the pass running, the next has it settled.
       return calls === 2
-        ? withSandbox(0, { detachedAtBoot: 2, pending: 2 })
-        : withSandbox(2, { detachedAtBoot: 2, reattached: 1, gone: 1, pending: 0 })
+        ? withSandbox(0, { detachedAtBoot: 2, pending: 2 }, 2)
+        : withSandbox(2, { detachedAtBoot: 2, reattached: 1, gone: 1, pending: 0 }, 2)
     })
     const out = captureStdout()
     const code = await runRestart(launchctl, health, 5, noSyncPath, 1)
@@ -112,7 +115,7 @@ describe("daemon restart — sandbox sessions", () => {
       // another workspace, so this daemon's pass has nothing to resolve.
       return calls === 1
         ? withSandbox(0)
-        : withSandbox(0, { detachedAtBoot: 3, unserved: 3, pending: 0 })
+        : withSandbox(0, { detachedAtBoot: 3, unserved: 3, pending: 0 }, 2)
     })
     const out = captureStdout()
     const code = await runRestart(okLaunchctl, health, 3, noSyncPath, 1)
