@@ -4,7 +4,7 @@ import { dirname, join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { evaluate } from "../evaluate.js"
 import { loadPack, type RulesPack } from "../pack.js"
-import { computeSignals } from "../signals.js"
+import { computeSignals, findPatternExcerpt, LIMITS } from "../signals.js"
 
 function packWith(
   patterns: Array<{ name: string; patterns: string[]; directives?: string[] }>,
@@ -272,5 +272,63 @@ describe("regex-from validation", () => {
       text: "Je vais TOUT VÉRIFIER.",
       facts: { claim_forms: forms },
     })["form.claim"]).toBe(true)
+  })
+})
+
+describe("regex-from projection bounds", () => {
+  const directiveOnly = () => packWith([{
+    name: "claim",
+    directives: ["#! regex-from: claim_forms"],
+    patterns: [],
+  }])
+
+  it("compiles only the projected fact entries and ignores dropped facts", () => {
+    const pack = directiveOnly()
+    const overLimit = Array.from({ length: LIMITS.factItems + 1 }, (_, index) =>
+      index === LIMITS.factItems ? 7 : forms[0]!,
+    )
+    const signals = computeSignals(pack, {
+      text: "I will verify.",
+      facts: { claim_forms: overLimit as unknown as string[] },
+    })
+    expect(signals["form.claim"]).toBe(true)
+    expect(signals["form.claim.count"]).toBe(1)
+    expect(() => computeSignals(pack, {
+      text: "",
+      facts: { claim_forms: [7, ...forms] as unknown as string[] },
+    })).toThrow(/claim_forms.*entry 0.*expected a string/)
+
+    const manyFacts: Record<string, string[]> = {}
+    for (let index = 0; index < LIMITS.factKeys; index++) manyFacts[`unused_${index}`] = []
+    manyFacts.claim_forms = forms
+    expect(computeSignals(pack, { text: "I will verify.", facts: manyFacts })["form.claim"]).toBe(false)
+  })
+
+  it("findPatternExcerpt uses the same raw facts and bounds as computeSignals", () => {
+    const pack = directiveOnly()
+    const overLimit = Array.from({ length: LIMITS.factItems + 1 }, (_, index) =>
+      index === LIMITS.factItems ? 7 : forms[0]!,
+    )
+    expect(findPatternExcerpt(pack, {
+      text: "I will verify.",
+      facts: { claim_forms: overLimit as unknown as string[] },
+    })).toBe("I will verify.")
+    expect(() => findPatternExcerpt(pack, {
+      text: "",
+      facts: { claim_forms: [7] as unknown as string[] },
+    })).toThrow(/claim_forms.*entry 0.*expected a string/)
+  })
+
+  it("rejects non-object facts by naming the fact instead of throwing a TypeError", async () => {
+    const pack = directiveOnly()
+    const badFacts = null as unknown as Record<string, string[]>
+    expect(() => computeSignals(pack, { text: "", facts: badFacts })).toThrow(/claim_forms.*requires projection\.facts to be an object/)
+
+    const dir = await writeTree({ "manifest.yaml": manifest, ...patternFiles })
+    const loaded = await loadPack(dir, { text: "", facts: badFacts })
+    expect(loaded.ok).toBe(false)
+    if (!loaded.ok) {
+      expect(loaded.errors.join("\n")).toMatch(/claim_forms.*requires projection\.facts to be an object/)
+    }
   })
 })

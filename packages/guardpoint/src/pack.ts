@@ -4,7 +4,7 @@ import { basename, extname, isAbsolute, join, posix, relative, resolve, sep } fr
 import { parseWhen, type DecisionWhen } from "@agentproto/decision"
 import { parse } from "yaml"
 import { rulesDigest } from "./digest.js"
-import { parsePatternDirective, validateRegexPattern } from "./signals.js"
+import { parsePatternDirective, project, resolveRegexFromFact, validateRegexPattern } from "./signals.js"
 import type { Projection } from "./signals.js"
 import type { AbstainPolicy, Disposition } from "./dispositions.js"
 
@@ -716,6 +716,7 @@ function parsePatterns(
   bytes: Uint8Array,
   errors: string[],
   projection: Projection,
+  boundedFacts: Projection["facts"],
 ): LoadedPatternFileWithPath {
   const name = basename(path, extname(path))
   const lines = Buffer.from(bytes).toString("utf8").split(/\r?\n/)
@@ -789,22 +790,12 @@ function parsePatterns(
   }
   const file: LoadedPatternFileWithPath = { name, patterns, directives, path }
   if (regexFromFact !== undefined) {
-    const facts = projection.facts
-    if (facts !== undefined && regexFromFact in facts) {
-      const entries = facts[regexFromFact]
-      if (!Array.isArray(entries)) {
-        errors.push(`${path}: regex-from fact "${regexFromFact}" must be an array of strings`)
-      } else {
-        for (const [index, entry] of entries.entries()) {
-          if (typeof entry !== "string") {
-            errors.push(`${path}: regex-from fact "${regexFromFact}" entry ${index}: expected a string`)
-            continue
-          }
-          const problem = validateRegexPattern(entry)
-          if (problem !== undefined) {
-            errors.push(`${path}: regex-from fact "${regexFromFact}" entry ${index}: "${entry}": ${problem}`)
-          }
-        }
+    const resolved = resolveRegexFromFact(path, regexFromFact, projection.facts, boundedFacts)
+    errors.push(...resolved.errors)
+    for (const [index, line] of resolved.lines.entries()) {
+      const problem = validateRegexPattern(line)
+      if (problem !== undefined) {
+        errors.push(`${path}: regex-from fact "${regexFromFact}" entry ${index}: "${line}": ${problem}`)
       }
     }
   }
@@ -817,6 +808,7 @@ async function loadPatterns(
   errors: string[],
   loadedFiles: Map<string, Uint8Array>,
   projection: Projection,
+  boundedFacts: Projection["facts"],
 ): Promise<{ patterns: LoadedPatternFile[] }> {
   const normalized = normalizeRelativePath(relDir, "patterns", errors)
   if (normalized === null) return { patterns: [] }
@@ -827,7 +819,7 @@ async function loadPatterns(
   for (const path of paths) {
     const bytes = await readPackFileOnce(root, path, "patterns", errors, loadedFiles)
     if (bytes === null) continue
-    patterns.push(parsePatterns(path, bytes, errors, projection))
+    patterns.push(parsePatterns(path, bytes, errors, projection, boundedFacts))
   }
   const names = new Map<string, string>()
   for (const file of patterns) {
@@ -917,7 +909,8 @@ export async function loadPack(dir: string, projection: Projection = { text: "" 
 
   let patterns: LoadedPatternFile[] = []
   if (parsed.patterns !== null) {
-    const loaded = await loadPatterns(root, parsed.patterns, errors, loadedFiles, projection)
+    const boundedFacts = project(projection).facts
+    const loaded = await loadPatterns(root, parsed.patterns, errors, loadedFiles, projection, boundedFacts)
     patterns = loaded.patterns
   }
 

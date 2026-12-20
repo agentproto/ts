@@ -328,6 +328,37 @@ function stringFactList(
   return wordList(facts[fact])
 }
 
+/**
+ * Type-check the raw fact but compile only what projection kept: raw entries are
+ * checked up to `LIMITS.factItems`, and facts dropped by projection are ignored.
+ */
+export function resolveRegexFromFact(
+  label: string,
+  fact: string,
+  rawFacts: unknown,
+  boundedFacts: Projection["facts"],
+): { lines: string[]; errors: string[] } {
+  const empty = { lines: [], errors: [] as string[] }
+  if (rawFacts !== undefined && !isRecord(rawFacts)) {
+    return { lines: [], errors: [`${label}: regex-from fact "${fact}" requires projection.facts to be an object`] }
+  }
+  if (!isRecord(rawFacts) || !(fact in rawFacts)) return empty
+  const entries = rawFacts[fact]
+  if (!Array.isArray(entries)) {
+    return { lines: [], errors: [`${label}: regex-from fact "${fact}" must be an array of strings`] }
+  }
+  const bounded = isRecord(boundedFacts) ? boundedFacts[fact] : undefined
+  if (!Array.isArray(bounded)) return empty
+  const errors: string[] = []
+  const count = Math.min(entries.length, LIMITS.factItems)
+  for (let index = 0; index < count; index++) {
+    if (typeof entries[index] !== "string") {
+      errors.push(`${label}: regex-from fact "${fact}" entry ${index}: expected a string`)
+    }
+  }
+  return { lines: bounded as string[], errors }
+}
+
 function bodyHasQuantifier(body: string): boolean {
   let inClass = false
   for (let i = 0; i < body.length; i++) {
@@ -662,23 +693,14 @@ function validatePackDeclarations(
     let regexFromLines: string[] | undefined
     const regexFromFact = regexFromFactOf(file)
     if (regexFromFact !== undefined) {
-      if (rawFacts !== undefined && regexFromFact in rawFacts) {
-        const entries = rawFacts[regexFromFact]
-        if (!Array.isArray(entries)) {
-          throw new Error(`pattern file ${file.name}: regex-from fact "${regexFromFact}" must be an array of strings`)
-        }
-        regexFromLines = []
-        for (const [index, entry] of entries.entries()) {
-          if (typeof entry !== "string") {
-            throw new Error(`pattern file ${file.name}: regex-from fact "${regexFromFact}" entry ${index}: expected a string`)
-          }
-          const problem = validateRegexPattern(entry)
-          if (problem !== undefined) {
-            throw new Error(`pattern file ${file.name}: regex-from fact "${regexFromFact}" entry ${index}: "${entry}": ${problem}`)
-          }
-          regexFromLines.push(entry)
-        }
-      }
+      const resolved = resolveRegexFromFact(
+        `pattern file ${file.name}`,
+        regexFromFact,
+        rawFacts,
+        projected.facts,
+      )
+      if (resolved.errors.length > 0) throw new Error(resolved.errors[0])
+      regexFromLines = resolved.lines
     }
     const entry = compilePatternFile(file, regexFromLines)
     compiled.push(entry)
@@ -704,9 +726,9 @@ function validatePackDeclarations(
   return compiled
 }
 
-export function findPatternExcerpt(pack: RulesPack, projected: Projection): string | undefined {
-  const bounded = project(projected)
-  const compiled = validatePackDeclarations(pack, bounded)
+export function findPatternExcerpt(pack: RulesPack, projection: Projection): string | undefined {
+  const bounded = project(projection)
+  const compiled = validatePackDeclarations(pack, bounded, projection.facts)
   for (const file of compiled) {
     const match = countsForFile(bounded, file).find(entry => entry.hits > 0)
     if (match !== undefined) return match.sentence.trim().slice(0, 280)
