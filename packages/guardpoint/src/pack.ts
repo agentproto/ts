@@ -4,7 +4,13 @@ import { basename, extname, isAbsolute, join, posix, relative, resolve, sep } fr
 import { parseWhen, type DecisionWhen } from "@agentproto/decision"
 import { parse } from "yaml"
 import { rulesDigest } from "./digest.js"
-import { parsePatternDirective, project, resolveRegexFromFact, validateRegexPattern } from "./signals.js"
+import {
+  parsePatternDirective,
+  project,
+  resolveRegexFromFact,
+  resolveStringFactList,
+  validateRegexPattern,
+} from "./signals.js"
 import type { Projection } from "./signals.js"
 import type { AbstainPolicy, Disposition } from "./dispositions.js"
 
@@ -728,6 +734,8 @@ function parsePatterns(
   const directives: string[] = []
   let seenPattern = false
   let requireWordsFact: string | undefined
+  let requirePhrasesFact: string | undefined
+  let unlessListedFact: string | undefined
   let regexFromFact: string | undefined
   let aloneCompanion: string | undefined
   for (const line of lines) {
@@ -744,11 +752,37 @@ function parsePatterns(
         continue
       }
       if (directive.kind === "require-words") {
+        if (requirePhrasesFact !== undefined || unlessListedFact !== undefined) {
+          errors.push(`${path}: require-words cannot be combined with #! require-phrases or #! unless-listed`)
+          continue
+        }
         if (requireWordsFact !== undefined && requireWordsFact !== directive.fact) {
           errors.push(`${path}: conflicting require-words facts "${requireWordsFact}" and "${directive.fact}"`)
           continue
         }
         requireWordsFact = directive.fact
+      }
+      if (directive.kind === "require-phrases") {
+        if (requireWordsFact !== undefined || regexFromFact !== undefined || unlessListedFact !== undefined) {
+          errors.push(`${path}: require-phrases cannot be combined with #! require-words, #! regex-from or #! unless-listed`)
+          continue
+        }
+        if (requirePhrasesFact !== undefined && requirePhrasesFact !== directive.fact) {
+          errors.push(`${path}: conflicting require-phrases facts "${requirePhrasesFact}" and "${directive.fact}"`)
+          continue
+        }
+        requirePhrasesFact = directive.fact
+      }
+      if (directive.kind === "unless-listed") {
+        if (requireWordsFact !== undefined || regexFromFact !== undefined || requirePhrasesFact !== undefined) {
+          errors.push(`${path}: unless-listed cannot be combined with #! require-words, #! regex-from or #! require-phrases`)
+          continue
+        }
+        if (unlessListedFact !== undefined && unlessListedFact !== directive.fact) {
+          errors.push(`${path}: conflicting unless-listed facts "${unlessListedFact}" and "${directive.fact}"`)
+          continue
+        }
+        unlessListedFact = directive.fact
       }
       if (directive.kind === "regex-from") {
         if (regexFromFact !== undefined && regexFromFact !== directive.fact) {
@@ -780,6 +814,12 @@ function parsePatterns(
   if (requireWordsFact !== undefined && patterns.length > 0) {
     errors.push(`${path}: require-words pattern files must not contain pattern lines`)
   }
+  if (requirePhrasesFact !== undefined && patterns.length > 0) {
+    errors.push(`${path}: require-phrases pattern files must not contain pattern lines`)
+  }
+  if (unlessListedFact !== undefined && patterns.length === 0) {
+    errors.push(`${path}: unless-listed pattern files must contain pattern lines`)
+  }
   if (regexFromFact !== undefined && patterns.length > 0) {
     errors.push(`${path}: regex-from pattern files must not contain pattern lines`)
   }
@@ -791,6 +831,12 @@ function parsePatterns(
   }
   if (regexFromFact !== undefined && requireWordsFact !== undefined) {
     errors.push(`${path}: regex-from cannot be combined with #! require-words: ${requireWordsFact}`)
+  }
+  if (regexFromFact !== undefined && requirePhrasesFact !== undefined) {
+    errors.push(`${path}: regex-from cannot be combined with #! require-phrases: ${requirePhrasesFact}`)
+  }
+  if (regexFromFact !== undefined && unlessListedFact !== undefined) {
+    errors.push(`${path}: regex-from cannot be combined with #! unless-listed: ${unlessListedFact}`)
   }
   const file: LoadedPatternFileWithPath = { name, patterns, directives, path }
   if (regexFromFact !== undefined) {
@@ -805,6 +851,18 @@ function parsePatterns(
         }
       }
     }
+  }
+  // Like regex-from: validate a supplied fact at load, but let an absent fact
+  // through so packs stay loadable and replay can supply facts per case.
+  if (requirePhrasesFact !== undefined) {
+    const rawFacts = isRecord(projection) ? projection.facts : undefined
+    const resolved = resolveStringFactList(path, "require-phrases", requirePhrasesFact, rawFacts, boundedFacts)
+    errors.push(...resolved.errors)
+  }
+  if (unlessListedFact !== undefined) {
+    const rawFacts = isRecord(projection) ? projection.facts : undefined
+    const resolved = resolveStringFactList(path, "unless-listed", unlessListedFact, rawFacts, boundedFacts)
+    errors.push(...resolved.errors)
   }
   return file
 }
