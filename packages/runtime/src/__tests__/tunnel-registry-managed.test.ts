@@ -386,7 +386,8 @@ describe("gateway guard: never publish the daemon itself without authentication"
   it("does not retry an errored tunnel that is not autostart", async () => {
     const rec: Recorder = { calls: [], starts: [] }
     const reg = guardedRegistry(rec, () => true)
-    const desc = await reg.create({ provider: "cloudflare-provisioned", targetPort: 4871, public: true })
+    const desc = await reg.create({ provider: "cloudflare-provisioned", targetPort: 4871, public: true, autostart: false })
+    expect(desc.autostart).toBe(false)
     await reg.shutdown()
     const startsBefore = rec.starts.length
     const reg2 = guardedRegistry(rec, () => true)

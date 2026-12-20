@@ -528,7 +528,7 @@ describe("TunnelRegistry", () => {
     expect(mock.startCalled).toBe(0)
   })
 
-  it("restoreOnBoot leaves non-autostart tunnels stopped", async () => {
+  it("restoreOnBoot leaves explicitly opted-out (autostart:false) tunnels stopped", async () => {
     const persistPath = join(tmp, "tunnels.json")
     writeFileSync(
       persistPath,
@@ -546,6 +546,7 @@ describe("TunnelRegistry", () => {
             createdAt: "2026-01-01T00:00:00Z",
             hostname: "h.example.com",
             tunnelId: "h",
+            autostart: false,
           },
         ],
       }),

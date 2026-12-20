@@ -3,6 +3,7 @@
  *                            [--label <text>] [--host <host>] [--ttl <dur>]
  *                            [--public] [--json]`
  * `agentproto tunnel list [--active] [--json]`
+ * `agentproto tunnel start <id-or-name> [--json]`    (alias: restart)
  * `agentproto tunnel stop <id-or-name> [--json]`     (alias: delete, rm)
  * `agentproto tunnel purge <id-or-name> [--json]`
  * `agentproto tunnel login <provider> [--logout] [--no-wait] [--json]`
@@ -35,11 +36,12 @@ const USAGE = `agentproto tunnel — manage public cloudflared tunnels
 
 Usage:
   agentproto tunnel create --port <n> [--provider <slug>] [--name <slug>]
-                           [--label <text>] [--host <host>] [--autostart]
+                           [--label <text>] [--host <host>] [--autostart|--no-autostart]
                            [--hostname <fqdn>] [--root <domain>] [--tunnel-id <id>]
                            [--credentials-file <path>] [--ttl <1h|24h|7d>]
                            [--public] [--json]
   agentproto tunnel list   [--active] [--json]
+  agentproto tunnel start  <id-or-name> [--json]       (alias: restart)
   agentproto tunnel stop   <id-or-name> [--json]       (alias: delete, rm)
   agentproto tunnel purge  <id-or-name> [--json]
   agentproto tunnel login  <provider> [--logout] [--no-wait] [--json]
@@ -67,8 +69,9 @@ Providers (built-in; legacy aliases quick/named accepted):
                    *.trycloudflare.com URL (changes every run).
   cloudflare-named A tunnel you provisioned once with the cloudflared CLI,
                    bound to a STABLE hostname that survives restarts. Needs
-                   --hostname and --tunnel-id. Add --autostart to relaunch
-                   it automatically when the daemon boots.
+                   --hostname and --tunnel-id. Stable providers relaunch
+                   automatically when the daemon boots (--no-autostart opts
+                   out).
   cloudflare-managed
                    The daemon creates the Cloudflare tunnel, its ingress and
                    a proxied CNAME through the Cloudflare API, and deletes
@@ -100,6 +103,7 @@ Examples:
   agentproto tunnel create --port 4000 --provider cloudflare-provisioned \\
     --root agentproto.cloud
   agentproto tunnel list --active
+  agentproto tunnel start vite-preview
   agentproto tunnel stop vite-preview
   agentproto tunnel status vite-preview
 `
@@ -113,6 +117,7 @@ export async function runTunnel(args: readonly string[]): Promise<number> {
   const sub = args[0]
   if (sub === "create") return runCreate(args.slice(1))
   if (sub === "list") return runList(args.slice(1))
+  if (sub === "start" || sub === "restart") return runStart(args.slice(1))
   if (sub === "stop" || sub === "delete" || sub === "rm") return runStop(args.slice(1))
   if (sub === "purge") return runPurge(args.slice(1))
   if (sub === "login") return runLogin(args.slice(1))
@@ -128,7 +133,7 @@ export async function runTunnel(args: readonly string[]): Promise<number> {
   }
   process.stderr.write(
     `agentproto tunnel: unknown subcommand "${sub}"\n` +
-      `  Known: create | list | stop | purge | login | add-hostname | remove-hostname | revoke | status | access-health\n`,
+      `  Known: create | list | start | restart | stop | purge | login | add-hostname | remove-hostname | revoke | status | access-health\n`,
   )
   return 2
 }
@@ -147,6 +152,7 @@ async function runCreate(args: readonly string[]): Promise<number> {
       label: { type: "string" },
       host: { type: "string" },
       autostart: { type: "boolean" },
+      "no-autostart": { type: "boolean" },
       hostname: { type: "string" },
       root: { type: "string" },
       "tunnel-id": { type: "string" },
@@ -203,6 +209,7 @@ async function runCreate(args: readonly string[]): Promise<number> {
   if (values.label) body.label = values.label
   if (values.host) body.targetHost = values.host
   if (values.autostart) body.autostart = true
+  else if (values["no-autostart"]) body.autostart = false
   if (values.hostname) body.hostname = values.hostname
   if (values.root) body.root = values.root
   if (values["tunnel-id"]) body.tunnelId = values["tunnel-id"]
@@ -294,6 +301,61 @@ async function runList(args: readonly string[]): Promise<number> {
     )
   }
   return 0
+}
+
+// ── start / restart ───────────────────────────────────────────────────
+
+async function runStart(args: readonly string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    strict: true,
+    options: {
+      json: { type: "boolean" },
+    },
+  })
+
+  const id = positionals[0]
+  if (!id) {
+    process.stderr.write(
+      "agentproto tunnel start: missing id or name.\n" +
+        "  Try: agentproto tunnel start <id-or-name>  (find ids with `agentproto tunnel list`)\n",
+    )
+    return 2
+  }
+
+  const report = await discoverDaemon()
+  if (!report.found) {
+    printNoDaemonError(report, "agentproto tunnel start")
+    return 2
+  }
+  const endpoint = report.found
+
+  try {
+    const desc = await httpPostJson<TunnelDescriptor>(
+      `${endpoint.url}/tunnels/${encodeURIComponent(id)}/start`,
+      {},
+      endpoint.token,
+    )
+    if (values.json) {
+      process.stdout.write(JSON.stringify(desc, null, 2) + "\n")
+    } else {
+      process.stdout.write(
+        `tunnel started  id=${desc.id}${desc.name ? `  name=${desc.name}` : ""}\n` +
+          `  url    ${desc.url ?? desc.publicUrl}\n` +
+          `  status ${desc.status}\n`,
+      )
+    }
+    return 0
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (/HTTP 404/.test(msg)) {
+      process.stderr.write(`agentproto tunnel start: no tunnel "${id}" — try \`agentproto tunnel list\`\n`)
+      return 2
+    }
+    process.stderr.write(`agentproto tunnel start: ${describeDaemonError(msg)}\n`)
+    return 1
+  }
 }
 
 // ── stop ──────────────────────────────────────────────────────────────

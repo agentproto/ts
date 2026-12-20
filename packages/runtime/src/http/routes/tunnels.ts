@@ -14,6 +14,7 @@ import { readJsonBody } from "../http-request-body.js"
  *   DELETE /tunnels/:id          → { ok, tunnelId }  (stop)
  *   DELETE /tunnels/:id?purge=true → { ok, tunnelId, deleted } (stop + delete remote state)
  *   POST   /tunnels/:id/revoke   → TunnelDescriptor (fresh signed link, tunnel stays up)
+ *   POST   /tunnels/:id/start    → TunnelDescriptor (start/restart an existing tunnel in place)
  *   POST   /tunnels/login        { slug, logout? } → device-login prompt / state (no token)
  *   GET    /tunnels/login?slug=  → login state, never starts a login
  *   PUT    /tunnels/providers/:slug  { …fields } → setup_tunnel_provider over HTTP
@@ -75,7 +76,7 @@ export async function handleTunnels(
         ...(typeof b.name === "string" ? { name: b.name } : {}),
         ...(typeof b.label === "string" ? { label: b.label } : {}),
         ...(typeof b.targetHost === "string" ? { targetHost: b.targetHost } : {}),
-        ...(b.autostart === true ? { autostart: true } : {}),
+        ...(typeof b.autostart === "boolean" ? { autostart: b.autostart } : {}),
         ...(b.role === "ingress" ? { role: "ingress" as const } : {}),
         ...(typeof b.hostname === "string" ? { hostname: b.hostname } : {}),
         ...(typeof b.root === "string" ? { root: b.root } : {}),
@@ -140,6 +141,24 @@ export async function handleTunnels(
     for (const [k, v] of Object.entries(body ?? {})) if (typeof v === "string") fields[k] = v
     const result = await setupTunnelProvider(slug, fields)
     json(result.ok ? 200 : 400, result)
+    return true
+  }
+
+  const startMatch = path.match(/^\/tunnels\/([^/]+)\/start$/)
+  if (startMatch && req.method === "POST") {
+    const rawIdOrName = decodeURIComponent(startMatch[1] ?? "")
+    try {
+      json(200, await registry.start(rawIdOrName))
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      if (/no tunnel\b/.test(message)) {
+        json(404, { error: "tunnel_not_found", id: rawIdOrName, message })
+      } else if (/already active/.test(message)) {
+        json(409, { error: "tunnel_already_active", message })
+      } else {
+        json(500, { error: "start_failed", message })
+      }
+    }
     return true
   }
 

@@ -28,6 +28,11 @@ export const tunnelsToolDoc = defineToolFamilyDoc({
     },
     {
       verb: "tunnel",
+      command: "agentproto tunnel start vite-preview",
+      note: "Start/restart an existing stopped or errored tunnel in place (`restart` is an alias); never creates a second tunnel or changes its stable URL/provider identity.",
+    },
+    {
+      verb: "tunnel",
       command: "agentproto tunnel purge wa-relay",
       note: "Same as `tunnel_delete` (the CLI `stop` alias `delete` is a plain stop).",
     },
@@ -57,7 +62,7 @@ export const tunnelsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "`cloudflare-named` requires `hostname` and `tunnelId`; `cloudflare-managed` requires `hostname`; `root` is for `cloudflare-provisioned` only. `role: \"ingress\"` marks the one tunnel webhooks are pointed at; two connectors on one hostname are a conflict, not load balancing.",
         "`ttl` is clamped to 1 minute to 30 days and ignored with `public: true`.",
-        "A relaunched quick tunnel gets a new URL, so `autostart` is only useful for stable-hostname providers.",
+        "Stable providers (`cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned`) autostart by default; pass `autostart: false` to opt out. A relaunched quick tunnel gets a new URL, so `autostart` is only useful for stable-hostname providers.",
         "`public: true` exposes the target to anyone who finds the URL. Use it only for content that is meant to be public.",
         "`targetHost` defaults to `127.0.0.1`; use `localhost` only for an IPv6-bound target.",
       ],
