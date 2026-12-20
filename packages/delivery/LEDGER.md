@@ -9,6 +9,13 @@ after the outcome is known** - never a pre-write completed later.
 The format is JSON Lines: one UTF-8 JSON object followed by `\n`, mode `0600`.
 A failed write is swallowed: recording must never alter delivery.
 
+The live file is rotated when it would exceed the size limit
+(`DELIVERY_LEDGER_MAX_BYTES`, 16 MiB by default): the live file is renamed to
+`delivery-ledger.jsonl.1` (one generation kept, the previous `.1` is replaced)
+and a new live file is started. A history reader that needs the full window
+reads `.1` (older) then the live file. A single line larger than the limit is
+still written.
+
 ## Schema
 
 ```jsonc
