@@ -48,7 +48,8 @@ function modeOf(pack: RulesPack, ruleId: string): Mode {
 
 /**
  * A rule fires when its condition matched and it asks for something other than
- * `pass`, whatever its mode: a shadow rule is measured as well.
+ * `pass`, whatever its mode: a shadow rule is measured as well. Outcome is
+ * carried by the verdict (same as evaluate): an `ok` match is a pass, not a fire.
  */
 function fired(verdict: GuardVerdict, ruleId: string): boolean {
   return verdict.matches.some(match => match.ruleId === ruleId && match.would !== "pass")
