@@ -1239,26 +1239,33 @@ the underlying code in the message.
 
 ## agent
 
-The ONE agent reference for this spawn: an AIP-42 agent id
-(`<cwd>/.agents/<id>/AGENT.md`), an explicit `AGENT.md` path (a value
-containing `/` or `\`, or ending in `.md`), or a role name (`executor`,
-`supervisor`, or a pack role from `role_list`). A path becomes `agentPath`; an
-AGENT.md on disk wins over a role of the same name and becomes `agentId`;
-otherwise a known role becomes `role`. `agentId`, `agentPath` and `role` keep
-working as aliases; pass only one of `agent`, `agentId` or `agentPath`.
-`role` is deprecated in favour of `agent` and will be removed in
+The ONE agent reference for this spawn: an AIP-42 agent id, an explicit
+`AGENT.md` path (a value containing `/` or `\`, or ending in `.md`), or a
+role name (`executor`, `supervisor`, or a pack role from `role_list`). A path
+becomes `agentPath`. A bare id is looked up in the spawn `cwd` first
+(`<cwd>/.agents/<id>/AGENT.md`, then `<cwd>/.agentproto/agents/<id>/AGENT.md`)
+and then in the daemon workspace catalog — the workspaces registered in
+`workspaces.json`, active first, using the same two layouts — so a caller
+whose `cwd` is an unrelated monorepo still finds a catalog agent. A valid
+repo-local manifest wins over the catalog and over a role of the same name;
+when a repo-local manifest cannot be loaded, a bare `agent` retries the next
+catalog candidate and then falls back to a role of that name when one exists
+(an explicit `agentId`/`agentPath` still fails loudly). `agentId`, `agentPath`
+and `role` keep working as aliases; pass only one of `agent`, `agentId` or
+`agentPath`. `role` is deprecated in favour of `agent` and will be removed in
 `@agentproto/runtime` 6.0.0; a caller that passes it still gets the same
 behaviour plus a deprecation warning.
 
 ## agentId
 
 Alias of `agent`. AIP-42 agent by logical id. The daemon loads
-`<cwd>/.agents/<agentId>/AGENT.md` and applies its prompt, persona, model,
-skills and tools as spawn DEFAULTS; a field you pass on the call always wins.
-The by-id twin of `agentPath`; when both are set, `agentPath` wins. This is
-the same field `POST /sessions/agent` already takes. A manifest that cannot be
-found or read fails the spawn with `agent_manifest_unresolved` /
-`agent_manifest_unreadable`.
+`<cwd>/.agents/<agentId>/AGENT.md`, then
+`<cwd>/.agentproto/agents/<agentId>/AGENT.md` when the first layout is absent,
+and applies its prompt, persona, model, skills and tools as spawn DEFAULTS; a
+field you pass on the call always wins. The by-id twin of `agentPath`; when
+both are set, `agentPath` wins. This is the same field `POST /sessions/agent`
+already takes. A manifest that cannot be found or read fails the spawn with
+`agent_manifest_unresolved` / `agent_manifest_unreadable`.
 
 ## agentPath
 
