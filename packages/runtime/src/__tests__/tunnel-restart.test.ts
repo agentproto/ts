@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { TunnelRegistry, type TunnelDescriptor } from "../tunnels/registry.js"
+import { commandLineMatchesProvider } from "../tunnels/process-identity.js"
 import type { ProviderStartOptions, RemoteProvider } from "../remote-providers/types.js"
 
 interface Rec {
@@ -194,6 +195,7 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
       rec,
       {
         isProcessAlive: pid => pid === 987654321,
+        isConnectorProcess: pid => pid === 987654321,
         killProcess: pid => void kills.push(pid),
       },
       persistPath,
@@ -235,6 +237,7 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
       rec,
       {
         isProcessAlive: () => true,
+        isConnectorProcess: () => true,
         killProcess: (pid, signal) => void kills.push({ pid, signal }),
       },
       persistPath,
@@ -268,6 +271,7 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
       rec,
       {
         isProcessAlive: pid => pid === 987654321,
+        isConnectorProcess: pid => pid === 987654321,
         killProcess: pid => void kills.push(pid),
       },
       persistPath,
@@ -299,6 +303,7 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
       rec,
       {
         isProcessAlive: pid => pid === 987654321,
+        isConnectorProcess: pid => pid === 987654321,
         killProcess: pid => void kills.push(pid),
         gatewayGuard: { port: 4000, isProtected: () => false },
       },
@@ -321,6 +326,7 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
       rec,
       {
         isProcessAlive: pid => pid === 987654321,
+        isConnectorProcess: pid => pid === 987654321,
         killProcess: pid => void kills.push(pid),
         gatewayGuard: { port: 4000, isProtected: () => true },
       },
@@ -365,6 +371,7 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
       rec,
       {
         isProcessAlive: () => true,
+        isConnectorProcess: () => true,
         killProcess: (pid, signal) => void kills.push({ pid, signal } as never),
       },
       persistPath,
@@ -393,6 +400,7 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
       rec,
       {
         isProcessAlive: () => true,
+        isConnectorProcess: () => true,
         killProcess: (pid, signal) => void kills.push({ pid, signal } as never),
       },
       persistPath,
@@ -402,6 +410,155 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
     await reg.shutdown()
 
     expect(kills).toEqual([{ pid: 987654321, signal: "SIGTERM" }])
+  })
+})
+
+describe("connector process identity", () => {
+  it("matches provider-specific executables for legacy descriptors without a token", () => {
+    expect(commandLineMatchesProvider(["/usr/local/bin/ngrok", "http", "7000"], "ngrok")).toBe(true)
+    expect(commandLineMatchesProvider(["/opt/bin/cloudflared", "tunnel", "run"], "ngrok")).toBe(false)
+    expect(
+      commandLineMatchesProvider(["cloudflared", "--config", "x.yml", "tunnel"], "cloudflare-provisioned"),
+    ).toBe(true)
+    expect(
+      commandLineMatchesProvider(["node", "/usr/lib/agentproto-adapter-relay/bin.js"], "@scope/agentproto-adapter-relay"),
+    ).toBe(true)
+  })
+
+  it("adopts a live non-cloudflare orphan through the provider-aware probe", async () => {
+    const persistPath = join(tmp, "ngrok-orphan.json")
+    writeTunnels(persistPath, [
+      provisionedFixture({
+        id: "tun_ngrok",
+        name: "ngrok-test",
+        provider: "ngrok",
+        autostart: true,
+        hostname: "demo.ngrok-free.app",
+        publicUrl: "https://demo.ngrok-free.app",
+        hostnames: undefined,
+        tunnelId: undefined,
+        pid: 987654321,
+      }),
+    ])
+    const rec: Rec = { starts: [], stops: 0 }
+    const kills: number[] = []
+    const reg = makeRegistry(
+      rec,
+      {
+        isProcessAlive: pid => pid === 987654321,
+        isConnectorProcess: (pid, provider) => pid === 987654321 && provider === "ngrok",
+        killProcess: pid => void kills.push(pid),
+      },
+      persistPath,
+    )
+    await reg.restoreOnBoot()
+
+    expect(rec.starts).toHaveLength(0)
+    expect(kills).toEqual([])
+    expect(reg.get("tun_ngrok")).toMatchObject({
+      status: "active",
+      provider: "ngrok",
+      pid: 987654321,
+      publicUrl: "https://demo.ngrok-free.app",
+    })
+  })
+
+  it("requires the persisted fingerprint to match before adopting a pid", async () => {
+    const persistPath = join(tmp, "fingerprint.json")
+    writeTunnels(persistPath, [
+      provisionedFixture({ pid: 987654321, pidIdentity: "fp-original" }),
+    ])
+    const rec: Rec = { starts: [], stops: 0 }
+    const kills: number[] = []
+    const reg = makeRegistry(
+      rec,
+      {
+        isProcessAlive: () => true,
+        readProcessFingerprint: () => "fp-reused",
+        killProcess: pid => void kills.push(pid),
+      },
+      persistPath,
+    )
+    await reg.restoreOnBoot()
+
+    // A different process now owns the pid: neither adopt nor kill it.
+    expect(kills).toEqual([])
+    expect(rec.starts).toHaveLength(1)
+    expect(reg.get("tun_legacy")).toMatchObject({ status: "active", pid: 4242 })
+  })
+
+  it("adopts when the persisted fingerprint matches and pins it to the live pid", async () => {
+    const persistPath = join(tmp, "fingerprint-ok.json")
+    writeTunnels(persistPath, [
+      provisionedFixture({ pid: 987654321, pidIdentity: "fp-original" }),
+    ])
+    const rec: Rec = { starts: [], stops: 0 }
+    const reg = makeRegistry(
+      rec,
+      {
+        isProcessAlive: () => true,
+        readProcessFingerprint: () => "fp-original",
+        killProcess: () => {},
+      },
+      persistPath,
+    )
+    await reg.restoreOnBoot()
+
+    expect(rec.starts).toHaveLength(0)
+    expect(reg.get("tun_legacy")).toMatchObject({
+      status: "active",
+      pid: 987654321,
+      pidIdentity: "fp-original",
+    })
+  })
+
+  it("re-verifies identity before an adopted provider stop signals the pid", async () => {
+    const persistPath = join(tmp, "adopted-stop.json")
+    writeTunnels(persistPath, [
+      provisionedFixture({ pid: 987654321, pidIdentity: "fp-original" }),
+    ])
+    const rec: Rec = { starts: [], stops: 0 }
+    const kills: number[] = []
+    let live = true
+    let fingerprint = "fp-original"
+    const reg = makeRegistry(
+      rec,
+      {
+        isProcessAlive: () => live,
+        readProcessFingerprint: () => fingerprint,
+        killProcess: (pid, signal) => void kills.push(pid, signal as never),
+      },
+      persistPath,
+    )
+    await reg.restoreOnBoot()
+    expect(reg.get("tun_legacy")?.status).toBe("active")
+    expect(kills).toEqual([])
+
+    // The connector died and the OS reused its pid for another process.
+    fingerprint = "fp-reused"
+    await reg.stop("tun_legacy")
+    expect(kills).toEqual([])
+    expect(reg.get("tun_legacy")?.status).toBe("stopped")
+
+    // Same check applies when shutdown stops an adopted connector.
+    writeTunnels(persistPath, [
+      provisionedFixture({ id: "tun_shutdown", pid: 987654321, pidIdentity: "fp-original" }),
+    ])
+    fingerprint = "fp-original"
+    live = true
+    const reg2 = makeRegistry(
+      rec,
+      {
+        isProcessAlive: () => live,
+        readProcessFingerprint: () => fingerprint,
+        killProcess: (pid, signal) => void kills.push(pid, signal as never),
+      },
+      persistPath,
+    )
+    await reg2.restoreOnBoot()
+    live = false
+    await reg2.shutdown()
+    expect(kills).toEqual([])
   })
 })
 

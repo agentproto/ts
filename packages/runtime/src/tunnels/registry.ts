@@ -26,9 +26,16 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "n
 import { mkdir } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { homedir } from "node:os"
+import { CLOUDFLARE_QUICK_SLUG } from "../remote-providers/quick.js"
 import { CLOUDFLARE_NAMED_SLUG } from "../remote-providers/named.js"
 import { CLOUDFLARE_MANAGED_SLUG } from "../remote-providers/cloudflare-managed.js"
 import { CLOUDFLARE_PROVISIONED_SLUG } from "../remote-providers/cloudflare-provisioned.js"
+import {
+  fingerprintProcess,
+  isPidAlive,
+  killPid,
+  processMatchesProvider,
+} from "./process-identity.js"
 
 /** Providers whose descriptor tracks a `hostnames` list (swap-capable). */
 const HOSTNAME_LIST_SLUGS = new Set([CLOUDFLARE_MANAGED_SLUG, CLOUDFLARE_PROVISIONED_SLUG])
@@ -70,6 +77,12 @@ export interface TunnelDescriptor {
   publicUrl: string
   status: TunnelStatus
   pid: number | null
+  /**
+   * Opaque hash of the active connector's command line and OS start time,
+   * persisted so boot verifies a reused pid still belongs to this tunnel
+   * before adopting or signalling it. Never carries the raw command line.
+   */
+  pidIdentity?: string
   createdAt: string
   stoppedAt?: string
   lastError?: string
@@ -176,6 +189,8 @@ interface TunnelEntry {
    * adopts it instead of spawning a second cloudflared.
    */
   orphanPid?: number
+  /** Persisted process fingerprint belonging to `orphanPid`. */
+  orphanIdentity?: string
   /** Credential values scrubbed from provider log lines / errors. */
   secrets?: string[]
 }
@@ -256,15 +271,12 @@ export interface TunnelRegistryOptions {
    * sessions, MCP and commands to anyone with the URL.
    */
   gatewayGuard?: { port: number; isProtected: () => boolean }
-  /**
-   * Process liveness probe (tests). By default a persisted pid is trusted
-   * only when it is alive AND its command line identifies the connector
-   * binary (Linux `/proc/<pid>/cmdline`), so a recycled pid is never adopted
-   * or signalled. Supplying this alone bypasses the cmdline check (test seam).
-   */
+  /** Process liveness probe (tests). Defaults to `process.kill(pid, 0)`. */
   isProcessAlive?: (pid: number) => boolean
-  /** Process-identity probe (tests). Combined with `isProcessAlive` when set. */
-  isConnectorProcess?: (pid: number) => boolean
+  /** Process-identity probe (tests); overrides fingerprint/binary checks. */
+  isConnectorProcess?: (pid: number, provider: string) => boolean
+  /** Process fingerprint reader (tests); defaults to cmdline+start-time hash. */
+  readProcessFingerprint?: (pid: number) => string | null
   /** Signal seam (tests). Defaults to `process.kill(pid, signal)`. */
   killProcess?: (pid: number, signal?: NodeJS.Signals) => void
 }
@@ -289,6 +301,8 @@ export class TunnelRegistry {
     | undefined
   private readonly gatewayGuard: TunnelRegistryOptions["gatewayGuard"]
   private readonly isProcessAlive: (pid: number) => boolean
+  private readonly isConnectorProcess?: TunnelRegistryOptions["isConnectorProcess"]
+  private readonly readProcessFingerprint: (pid: number) => string | null
   private readonly killProcess: (pid: number, signal?: NodeJS.Signals) => void
   private persistTimer: ReturnType<typeof setTimeout> | null = null
   private readonly changeListeners = new Set<() => void>()
@@ -303,13 +317,10 @@ export class TunnelRegistry {
     this.onLog = opts.onLog
     this.readCreds = opts.readCreds
     this.gatewayGuard = opts.gatewayGuard
+    this.isProcessAlive = opts.isProcessAlive ?? isPidAlive
+    this.isConnectorProcess = opts.isConnectorProcess
+    this.readProcessFingerprint = opts.readProcessFingerprint ?? fingerprintProcess
     this.killProcess = opts.killProcess ?? killPid
-    const liveProbe = opts.isProcessAlive ?? isPidAlive
-    this.isProcessAlive = opts.isConnectorProcess
-      ? pid => liveProbe(pid) && opts.isConnectorProcess!(pid)
-      : opts.isProcessAlive
-        ? opts.isProcessAlive
-        : pid => liveProbe(pid) && isConnectorProcess(pid)
 
     this.loadFromDisk()
   }
@@ -674,6 +685,11 @@ export class TunnelRegistry {
     entry.guard = guard
     desc.publicUrl = result.publicUrl
     desc.pid = result.pid
+    delete desc.pidIdentity
+    if (result.pid) {
+      const pidIdentity = this.readProcessFingerprint(result.pid)
+      if (pidIdentity) desc.pidIdentity = pidIdentity
+    }
     if (result.tunnelId) desc.tunnelId = result.tunnelId
     if (result.hostnames && result.hostnames.length > 0) {
       desc.hostnames = [...result.hostnames]
@@ -688,6 +704,7 @@ export class TunnelRegistry {
   private markStopped(desc: TunnelDescriptor): void {
     desc.status = "stopped"
     desc.stoppedAt = new Date().toISOString()
+    delete desc.pidIdentity
     delete desc.lastError
     this.schedulePersist()
   }
@@ -731,7 +748,13 @@ export class TunnelRegistry {
       // for a test-injected mock that carries no capabilities. Third-party
       // providers (caps unknown here) are attempted.
       const caps = builtinProviderCapabilities(entry.desc.provider)
-      if (caps && caps.stableUrl === false) {
+      // Only quick tunnels are inherently ephemeral. ngrok's built-in handle
+      // advertises stableUrl:false without creds, but a reserved domain makes
+      // an explicitly autostart tunnel stable across restarts.
+      const ephemeral =
+        normalizeProviderSlug(entry.desc.provider) === CLOUDFLARE_QUICK_SLUG ||
+        (caps?.stableUrl === false && normalizeProviderSlug(entry.desc.provider) !== "ngrok")
+      if (ephemeral) {
         this.reapOrphan(entry)
         this.onLog?.(
           `[tunnel] skipping autostart for ephemeral-URL tunnel ${entry.desc.name ?? entry.desc.id} ` +
@@ -788,12 +811,14 @@ export class TunnelRegistry {
    */
   private async adoptExistingProcess(entry: TunnelEntry): Promise<boolean> {
     const pid = entry.orphanPid
+    const identity = entry.orphanIdentity
     entry.orphanPid = undefined
+    entry.orphanIdentity = undefined
     if (!pid || pid <= 0) return false
-    if (!this.isProcessAlive(pid)) return false
     const { desc } = entry
+    if (!this.ownsProcess(pid, desc.provider, identity)) return false
     if (desc.access !== "public") {
-      this.reapOrphanPid(pid)
+      this.reapOrphanPid(pid, desc.provider, identity)
       return false
     }
     // Adoption marks the tunnel active without going through `startEntry`,
@@ -807,9 +832,11 @@ export class TunnelRegistry {
         this.assertHostnameNotSplit(hostname, desc.targetHost, desc.targetPort, access, desc.id)
       }
     } catch {
-      this.reapOrphanPid(pid)
+      this.reapOrphanPid(pid, desc.provider, identity)
       return false
     }
+    const liveIdentity = this.readProcessFingerprint(pid) ?? identity
+    if (liveIdentity) desc.pidIdentity = liveIdentity
     desc.pid = pid
     desc.status = "active"
     delete desc.stoppedAt
@@ -817,7 +844,11 @@ export class TunnelRegistry {
     delete desc.health
     desc.url = desc.publicUrl
     entry.guard = undefined
-    entry.provider = makeAdoptedProvider(pid, this.killProcess)
+    entry.provider = makeAdoptedProvider(
+      pid,
+      () => this.ownsProcess(pid, desc.provider, desc.pidIdentity),
+      this.killProcess,
+    )
     this.onLog?.(
       `[tunnel] reusing running connector process for ${desc.name ?? desc.id} (pid ${pid})`,
     )
@@ -901,6 +932,7 @@ export class TunnelRegistry {
     entry.desc.status = "stopped"
     entry.desc.stoppedAt = new Date().toISOString()
     delete entry.desc.health
+    delete entry.desc.pidIdentity
     this.schedulePersist()
     return true
   }
@@ -1064,9 +1096,21 @@ export class TunnelRegistry {
     }
   }
 
-  /** Stop a persisted orphan pid through the injectable kill seam. */
-  private reapOrphanPid(pid: number): void {
-    if (pid <= 0 || !this.isProcessAlive(pid)) return
+  /**
+   * Whether `pid` is alive AND still the connector this tunnel started:
+   * persisted fingerprint match when available, else the provider-aware
+   * binary check, else the test probe. Reused for adoption and every signal.
+   */
+  private ownsProcess(pid: number, provider: string, identity?: string): boolean {
+    if (pid <= 0 || !this.isProcessAlive(pid)) return false
+    if (this.isConnectorProcess) return this.isConnectorProcess(pid, provider)
+    if (identity !== undefined) return this.readProcessFingerprint(pid) === identity
+    return processMatchesProvider(pid, provider)
+  }
+
+  /** Stop a verified orphan pid through the injectable kill seam. */
+  private reapOrphanPid(pid: number, provider: string, identity?: string): void {
+    if (!this.ownsProcess(pid, provider, identity)) return
     try {
       this.killProcess(pid, "SIGTERM")
     } catch {
@@ -1076,8 +1120,10 @@ export class TunnelRegistry {
 
   private reapOrphan(entry: TunnelEntry): void {
     const pid = entry.orphanPid
+    const identity = entry.orphanIdentity
     entry.orphanPid = undefined
-    if (pid !== undefined) this.reapOrphanPid(pid)
+    entry.orphanIdentity = undefined
+    if (pid !== undefined) this.reapOrphanPid(pid, entry.desc.provider, identity)
   }
 
   /** Secret-looking stored cred values for one provider slug. */
@@ -1302,7 +1348,7 @@ export class TunnelRegistry {
       // Tunnels that were "starting" or "active" at last save are dead
       // now — the child process is gone. Mark them stopped (GHOST pattern).
       // Health is live state — never restore a stale probe result.
-      const { health: _health, ...persisted } = desc
+      const { health: _health, pidIdentity, ...persisted } = desc
       const wasLive = desc.status === "starting" || desc.status === "active"
       const ghosted: TunnelDescriptor = {
         ...persisted,
@@ -1320,10 +1366,11 @@ export class TunnelRegistry {
         wasLive && typeof desc.pid === "number" && desc.pid > 0
           ? desc.pid
           : undefined
+      const orphanIdentity = orphanPid !== undefined ? pidIdentity : undefined
       this.tunnels.set(desc.id, {
         desc: ghosted,
         provider: makeStubProvider(),
-        ...(orphanPid !== undefined ? { orphanPid } : {}),
+        ...(orphanPid !== undefined ? { orphanPid, orphanIdentity } : {}),
       })
     }
   }
@@ -1401,38 +1448,7 @@ function makeStubProvider(): RemoteProvider {
   }
 }
 
-function isPidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM"
-  }
-}
 
-/**
- * Guard against pid reuse after a crash/reboot: on Linux the persisted pid
- * must still be a cloudflared connector, not an unrelated process that now
- * owns the same number. Other platforms cannot inspect argv synchronously
- * without an extra process; liveness is the best available check there.
- */
-function isConnectorProcess(pid: number): boolean {
-  if (process.platform !== "linux") return true
-  try {
-    const cmdline = readFileSync(`/proc/${pid}/cmdline`, "utf8")
-    return cmdline.split("\0").some(part => /(^|\/)cloudflared$/.test(part))
-  } catch {
-    return false
-  }
-}
-
-function killPid(pid: number, signal: NodeJS.Signals = "SIGTERM"): void {
-  try {
-    process.kill(pid, signal)
-  } catch {
-    // already gone / permission denied — nothing to do
-  }
-}
 
 function redactSecrets(line: string, secrets: readonly string[]): string {
   let out = line
@@ -1442,9 +1458,10 @@ function redactSecrets(line: string, secrets: readonly string[]): string {
   return out
 }
 
-/** Provider shell for an adopted connector process: never spawns, stops by pid. */
+/** Provider shell for an adopted connector process: never spawns, stops by verified pid. */
 function makeAdoptedProvider(
   pid: number,
+  owns: () => boolean,
   kill: (pid: number, signal?: NodeJS.Signals) => void,
 ): RemoteProvider {
   return {
@@ -1453,6 +1470,9 @@ function makeAdoptedProvider(
       throw new Error("adopted connector process is already running")
     },
     async stop() {
+      // Re-verify right before signalling: the pid may have died and been
+      // reused since adoption.
+      if (!owns()) return
       try {
         kill(pid, "SIGTERM")
       } catch {
