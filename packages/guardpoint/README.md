@@ -177,7 +177,8 @@ A pack is a directory:
   Directives must appear before the first pattern. Supported directives:
   `#! ignore-quotes: true` (remove quoted spans and lines starting with `>`),
   `#! regex: true` (each line is a regular expression in the accepted safe
-  subset), `#! source: attachments[:kind]` (match attachment text instead of the
+  subset), `#! regex-from: <fact>` (take the regex lines from an array-of-strings
+  fact supplied in the projection, using the same safe subset), `#! source: attachments[:kind]` (match attachment text instead of the
   message text), `#! require-words: <fact>` (match when a sentence shares a word
   with an array-of-strings fact supplied in the projection), and
   `#! alone: <companion>` (expose `form.<stem>.alone` when a sentence matches

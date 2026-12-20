@@ -4,7 +4,8 @@ import { basename, extname, isAbsolute, join, posix, relative, resolve, sep } fr
 import { parseWhen, type DecisionWhen } from "@agentproto/decision"
 import { parse } from "yaml"
 import { rulesDigest } from "./digest.js"
-import { parsePatternDirective, validateRegexPattern } from "./signals.js"
+import { parsePatternDirective, project, resolveRegexFromFact, validateRegexPattern } from "./signals.js"
+import type { Projection } from "./signals.js"
 import type { AbstainPolicy, Disposition } from "./dispositions.js"
 
 export type RuleFamily = "structural" | "semantic"
@@ -74,6 +75,10 @@ const ABSTAIN_BEHAVIORS: readonly AbstainPolicy[] = ["pass-counted", "escalate",
 const MODES: readonly Mode[] = ["off", "shadow", "warn", "enforce"]
 const FAMILIES: readonly RuleFamily[] = ["structural", "semantic"]
 const OUTCOMES: readonly RuleOutcome[] = ["fault", "ok"]
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
 
 const MANIFEST_KEYS = new Set([
   "id",
@@ -710,13 +715,20 @@ function patternMeta(file: LoadedPatternFile): PatternLoadMeta {
 
 type LoadedPatternFileWithPath = LoadedPatternFile & { path: string }
 
-function parsePatterns(path: string, bytes: Uint8Array, errors: string[]): LoadedPatternFileWithPath {
+function parsePatterns(
+  path: string,
+  bytes: Uint8Array,
+  errors: string[],
+  projection: Projection,
+  boundedFacts: Projection["facts"],
+): LoadedPatternFileWithPath {
   const name = basename(path, extname(path))
   const lines = Buffer.from(bytes).toString("utf8").split(/\r?\n/)
   const patterns: string[] = []
   const directives: string[] = []
   let seenPattern = false
   let requireWordsFact: string | undefined
+  let regexFromFact: string | undefined
   let aloneCompanion: string | undefined
   for (const line of lines) {
     const value = line.trim()
@@ -737,6 +749,13 @@ function parsePatterns(path: string, bytes: Uint8Array, errors: string[]): Loade
           continue
         }
         requireWordsFact = directive.fact
+      }
+      if (directive.kind === "regex-from") {
+        if (regexFromFact !== undefined && regexFromFact !== directive.fact) {
+          errors.push(`${path}: conflicting regex-from facts "${regexFromFact}" and "${directive.fact}"`)
+          continue
+        }
+        regexFromFact = directive.fact
       }
       if (directive.kind === "alone") {
         if (aloneCompanion !== undefined && aloneCompanion !== directive.companion) {
@@ -761,7 +780,33 @@ function parsePatterns(path: string, bytes: Uint8Array, errors: string[]): Loade
   if (requireWordsFact !== undefined && patterns.length > 0) {
     errors.push(`${path}: require-words pattern files must not contain pattern lines`)
   }
-  return { name, patterns, directives, path }
+  if (regexFromFact !== undefined && patterns.length > 0) {
+    errors.push(`${path}: regex-from pattern files must not contain pattern lines`)
+  }
+  if (
+    regexFromFact !== undefined &&
+    directives.some(d => parsePatternDirective(d)?.kind === "regex")
+  ) {
+    errors.push(`${path}: regex-from cannot be combined with #! regex: true`)
+  }
+  if (regexFromFact !== undefined && requireWordsFact !== undefined) {
+    errors.push(`${path}: regex-from cannot be combined with #! require-words: ${requireWordsFact}`)
+  }
+  const file: LoadedPatternFileWithPath = { name, patterns, directives, path }
+  if (regexFromFact !== undefined) {
+    const rawFacts = isRecord(projection) ? projection.facts : undefined
+    const resolved = resolveRegexFromFact(path, regexFromFact, rawFacts, boundedFacts)
+    errors.push(...resolved.errors)
+    if (resolved.errors.length === 0) {
+      for (const [index, line] of resolved.lines.entries()) {
+        const problem = validateRegexPattern(line)
+        if (problem !== undefined) {
+          errors.push(`${path}: regex-from fact "${regexFromFact}" entry ${index}: "${line}": ${problem}`)
+        }
+      }
+    }
+  }
+  return file
 }
 
 async function loadPatterns(
@@ -769,6 +814,8 @@ async function loadPatterns(
   relDir: string,
   errors: string[],
   loadedFiles: Map<string, Uint8Array>,
+  projection: Projection,
+  boundedFacts: Projection["facts"],
 ): Promise<{ patterns: LoadedPatternFile[] }> {
   const normalized = normalizeRelativePath(relDir, "patterns", errors)
   if (normalized === null) return { patterns: [] }
@@ -779,7 +826,7 @@ async function loadPatterns(
   for (const path of paths) {
     const bytes = await readPackFileOnce(root, path, "patterns", errors, loadedFiles)
     if (bytes === null) continue
-    patterns.push(parsePatterns(path, bytes, errors))
+    patterns.push(parsePatterns(path, bytes, errors, projection, boundedFacts))
   }
   const names = new Map<string, string>()
   for (const file of patterns) {
@@ -839,7 +886,7 @@ async function loadCases(
   return { cases }
 }
 
-export async function loadPack(dir: string): Promise<LoadResult> {
+export async function loadPack(dir: string, projection: Projection = { text: "" }): Promise<LoadResult> {
   const errors: string[] = []
   let root: string
   try {
@@ -869,7 +916,8 @@ export async function loadPack(dir: string): Promise<LoadResult> {
 
   let patterns: LoadedPatternFile[] = []
   if (parsed.patterns !== null) {
-    const loaded = await loadPatterns(root, parsed.patterns, errors, loadedFiles)
+    const boundedFacts = project(projection).facts
+    const loaded = await loadPatterns(root, parsed.patterns, errors, loadedFiles, projection, boundedFacts)
     patterns = loaded.patterns
   }
 

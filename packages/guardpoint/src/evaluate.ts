@@ -435,7 +435,7 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
 
   let excerpt: string | undefined
   if (decidingRule !== undefined) {
-    excerpt = findPatternExcerpt(pack, projected)
+    excerpt = findPatternExcerpt(pack, projection)
   }
 
   return {
