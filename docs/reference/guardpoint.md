@@ -64,10 +64,63 @@ lines and lines starting with `#` are ignored, except `#!` directive lines.
 A pattern file loads as `{ name, patterns, directives }`, where `name` is the
 file stem.
 
-The only directive is `#! ignore-quotes: true`, which must appear before the
-first pattern. It removes quoted spans (`«…»`, `“…”`, `"…"`, replaced by a
-space) and lines starting with `>` before matching. Unknown or misplaced
-directives are load errors.
+Directives are `#!` lines that must appear before the first pattern; each is
+optional and they combine. Unknown or misplaced directives are load errors.
+
+| Directive | Effect |
+| --- | --- |
+| `#! ignore-quotes: true` | Removes quoted spans (`«…»`, `“…”`, `"…"`, replaced by a space) and lines starting with `>` before matching. |
+| `#! regex: true` | Each pattern line is a regular expression instead of a literal substring. |
+| `#! source: attachments` or `#! source: attachments:<kind>` | Matches the text of the projection's attachments (all kinds, or only `attachment.kind === <kind>`) instead of `projection.text` / `sentences`. Each attachment is split into sentences. |
+
+Without `#! regex: true` a file keeps its literal semantics unchanged: each line
+is a substring, folded with `fold`, with a letter boundary at its letter ends.
+A pack that uses none of the directives above keeps its digest (the digest is
+over file bytes) and its verdicts.
+
+#### Regex patterns
+
+With `#! regex: true`, each line is compiled as an ECMAScript regular expression
+with the `u` flag and tested against the folded sentence (see `fold`: lowercase,
+no accents or ligatures, collapsed whitespace). The source line is **not**
+folded, so write it in folded form (`verifier`, not `Vérifier`) and escapes such
+as `\S` keep their meaning. No letter-boundary rule is applied; add your own
+(`(?:^|[^\p{L}])verifier`). Matching is per sentence, so an expression cannot
+cross a sentence end, and a bounded gap such as `[^.]{0,40}` stays inside one
+sentence.
+
+Accepted subset, checked at load time and again when signals are computed:
+
+- lookahead (`(?=…)`, `(?!…)`), bounded quantifiers (`{0,40}`), classes, groups
+  and alternation are accepted;
+- **lookbehind (`(?<=…)`, `(?<!…)`) is rejected**, and so are backreferences;
+- a group that holds a quantifier, or that contains top-level alternation, and
+  is itself repeated without an upper bound (`(a+)+`, `(a|aa)+`) is rejected,
+  because it can backtrack catastrophically on a non-matching input;
+- a line longer than 512 characters, an invalid expression, or an expression
+  that matches the empty string is rejected.
+
+The subset is a guard against obvious catastrophic cases, not a proof that every
+accepted pattern runs in linear time. Matching is synchronous and runs on each
+sentence, so keep patterns bounded and specific.
+
+Idiom replacing a lookbehind: put the forbidden context in a second pattern
+file and combine the two signals in a structural rule. "`verifier` not preceded
+by `ne pas`" becomes `patterns/verify.txt` (`(?:^|[^\p{L}])verifier`) plus
+`patterns/negated.txt` (`ne pas verifier`) and the condition
+`form.verify` true and `form.negated` false. When both forms can occur in
+different sentences of one text, keep each form in its own file and use
+`.count`, or accept the sentence-level approximation.
+
+#### Content facts
+
+`facts` stay booleans, numbers and arrays of strings (an array becomes its
+length as a signal); a plain string fact is still dropped by `project`. A
+signal that depends on the content of a tool result is supplied through
+attachments: the caller adds `{ kind: "tool-result", name, text }` to
+`projection.attachments` (`text` is bounded by `LIMITS.attachmentChars`), and a
+pattern file declares `#! source: attachments:tool-result`. Existing
+projections without such a file are unaffected.
 
 ### Cases
 
@@ -115,8 +168,25 @@ file, each loaded pattern file, and each loaded case file.
   - `form.<file stem>` — true when at least one pattern in that pattern file
     matches a sentence;
   - `form.<file stem>.count` — the number of matching sentences;
+  - `form.<file stem>.together`: true when at least one sentence matches two or
+    more distinct patterns (distinct lines) of that file. It works for literal
+    and regex files; the same pattern matching twice does not count;
   - each fact copied under its own name: booleans and numbers as is, arrays of
     strings as their length.
+
+### Migrating a TypeScript form to a pattern file
+
+To move a form out of calling code: put its expressions in a file with
+`#! regex: true` (add `#! ignore-quotes: true` to ignore citations), put every
+form of the conflict in the **same** file so that `.together` expresses "both in
+one sentence", and write the rule as a `when` over `form.<stem>` and
+`form.<stem>.together` (for example a rule that faults when the form is present
+but two required patterns do not appear in the same sentence). The test
+`signals-regex.test.ts` shows a complete two-pattern pack.
+
+Deliberately outside the engine: lookbehind and backreferences, per-sentence
+logic beyond "two distinct patterns together" (for example ordering of the two
+matches), a signal over the text of a plain string fact, and any model call.
 
 ## Compilation and evaluation
 
