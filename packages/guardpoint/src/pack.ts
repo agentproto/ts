@@ -76,6 +76,10 @@ const MODES: readonly Mode[] = ["off", "shadow", "warn", "enforce"]
 const FAMILIES: readonly RuleFamily[] = ["structural", "semantic"]
 const OUTCOMES: readonly RuleOutcome[] = ["fault", "ok"]
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
 const MANIFEST_KEYS = new Set([
   "id",
   "version",
@@ -790,12 +794,15 @@ function parsePatterns(
   }
   const file: LoadedPatternFileWithPath = { name, patterns, directives, path }
   if (regexFromFact !== undefined) {
-    const resolved = resolveRegexFromFact(path, regexFromFact, projection.facts, boundedFacts)
+    const rawFacts = isRecord(projection) ? projection.facts : undefined
+    const resolved = resolveRegexFromFact(path, regexFromFact, rawFacts, boundedFacts)
     errors.push(...resolved.errors)
-    for (const [index, line] of resolved.lines.entries()) {
-      const problem = validateRegexPattern(line)
-      if (problem !== undefined) {
-        errors.push(`${path}: regex-from fact "${regexFromFact}" entry ${index}: "${line}": ${problem}`)
+    if (resolved.errors.length === 0) {
+      for (const [index, line] of resolved.lines.entries()) {
+        const problem = validateRegexPattern(line)
+        if (problem !== undefined) {
+          errors.push(`${path}: regex-from fact "${regexFromFact}" entry ${index}: "${line}": ${problem}`)
+        }
       }
     }
   }

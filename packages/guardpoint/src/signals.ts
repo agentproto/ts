@@ -728,7 +728,8 @@ function validatePackDeclarations(
 
 export function findPatternExcerpt(pack: RulesPack, projection: Projection): string | undefined {
   const bounded = project(projection)
-  const compiled = validatePackDeclarations(pack, bounded, projection.facts)
+  const rawFacts = isRecord(projection) ? projection.facts : undefined
+  const compiled = validatePackDeclarations(pack, bounded, rawFacts)
   for (const file of compiled) {
     const match = countsForFile(bounded, file).find(entry => entry.hits > 0)
     if (match !== undefined) return match.sentence.trim().slice(0, 280)
@@ -753,7 +754,8 @@ export function computeSignals(pack: RulesPack, projection: Projection): Record<
     }
   }
 
-  const compiled = validatePackDeclarations(pack, projected, projection.facts)
+  const rawFacts = isRecord(projection) ? projection.facts : undefined
+  const compiled = validatePackDeclarations(pack, projected, rawFacts)
   const countsByName = new Map<string, Array<{ sentence: string; hits: number }>>()
   for (const file of compiled) {
     const counts = countsForFile(projected, file)

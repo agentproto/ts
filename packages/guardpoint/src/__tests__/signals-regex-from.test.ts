@@ -4,7 +4,7 @@ import { dirname, join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { evaluate } from "../evaluate.js"
 import { loadPack, type RulesPack } from "../pack.js"
-import { computeSignals, findPatternExcerpt, LIMITS } from "../signals.js"
+import { computeSignals, findPatternExcerpt, LIMITS, type Projection } from "../signals.js"
 
 function packWith(
   patterns: Array<{ name: string; patterns: string[]; directives?: string[] }>,
@@ -330,5 +330,36 @@ describe("regex-from projection bounds", () => {
     if (!loaded.ok) {
       expect(loaded.errors.join("\n")).toMatch(/claim_forms.*requires projection\.facts to be an object/)
     }
+  })
+})
+
+describe("regex-from malformed entries", () => {
+  it("tolerates a non-object projection in loadPack, computeSignals and findPatternExcerpt", async () => {
+    const plain = packWith([{ name: "claim", directives: [], patterns: ["neutral"] }])
+    const missing = null as unknown as Projection
+    expect(computeSignals(plain, missing)["form.claim"]).toBe(false)
+    expect(findPatternExcerpt(plain, missing)).toBeUndefined()
+
+    const dir = await writeTree({ "manifest.yaml": manifest, ...patternFiles })
+    const loaded = await loadPack(dir, missing)
+    expect(loaded.ok).toBe(true)
+  })
+
+  it("reports a sparse fact array as an error instead of crashing", async () => {
+    const dir = await writeTree({ "manifest.yaml": manifest, ...patternFiles })
+    const holed = new Array<string>(2)
+    holed[0] = forms[0]!
+    const loaded = await loadPack(dir, { text: "", facts: { claim_forms: holed } })
+    expect(loaded.ok).toBe(false)
+    if (!loaded.ok) {
+      expect(loaded.errors.join("\n")).toMatch(/claim_forms.*entry 1.*expected a string/)
+    }
+    const pack = packWith([{
+      name: "claim",
+      directives: ["#! regex-from: claim_forms"],
+      patterns: [],
+    }])
+    expect(() => computeSignals(pack, { text: "", facts: { claim_forms: holed } }))
+      .toThrow(/claim_forms.*entry 1.*expected a string/)
   })
 })
