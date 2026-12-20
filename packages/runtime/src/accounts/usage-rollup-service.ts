@@ -27,6 +27,7 @@ import {
   type CreditReadCtx,
 } from "./credits.js"
 import { usageJournalHealth } from "./usage-journal.js"
+import { flushUsageSnapshotCache } from "./usage-snapshot-log.js"
 
 /**
  * Read every `agent-cli` session's durable usage snapshots and join them with
@@ -112,6 +113,11 @@ export async function collectSessionSnapshots(
     }
     return session
   })
+
+  // Persist the freshly advanced incremental projections before returning so
+  // the next daemon process starts warm instead of re-streaming every
+  // unchanged transcript. Best-effort: never fails the rollup.
+  await flushUsageSnapshotCache().catch(() => {})
 
   return collected.filter(
     (s): s is SessionSnapshots => s !== undefined,
