@@ -74,6 +74,8 @@ optional and they combine. Unknown or misplaced directives are load errors.
 | `#! regex-from: <fact>` | Takes the regular-expression lines from the named runtime fact (an array of strings supplied through projection) instead of the file body. The lines use the same safe-regex validator, folding and compilation as `#! regex: true`; the file must contain no static pattern lines and must not combine with `#! regex: true`. |
 | `#! source: attachments` or `#! source: attachments:<kind>` | Matches the text of the projection's attachments (all kinds, or only `attachment.kind === <kind>`) instead of `projection.text` / `sentences`. Each attachment is split into sentences. |
 | `#! require-words: <fact>` | Accepts a sentence only when it shares at least one word with an entry of the named projection fact. The fact must be an array of strings supplied by the caller at evaluation time (for example tool call inputs of a turn, or a list of known names). Words are compared with the same fold as literal patterns, words shorter than 3 characters are ignored, and matching is whole-word (not substring). A file with this directive must not contain pattern lines, and `form.<stem>.together` is always false for it. |
+| `#! require-phrases: <fact>` | Accepts a sentence only when its folded words contain, contiguously and in order, the word sequence of one entry of the named string-array fact. An entry shorter than 3 characters after folding is ignored. A file with this directive must not contain pattern lines, and `form.<stem>.together` is always false for it. |
+| `#! unless-listed: <fact>` | Exposes `form.<stem>.unlisted`: true when at least one pattern occurrence is not covered by any entry of the named string-array fact. The file must carry static pattern lines or `#! regex: true`; it cannot combine with `#! require-words`, `#! require-phrases` or `#! regex-from`. |
 | `#! alone: <companion>` | Exposes `form.<stem>.alone`: true when at least one sentence matches this file and matches no pattern of the named companion file. The companion is another pattern file name (file stem) in the same pack, and it must use the same `source` and `ignore-quotes` settings as this file. |
 
 Without `#! regex: true` a file keeps its literal semantics unchanged: each line
@@ -196,6 +198,9 @@ file, each loaded pattern file, and each loaded case file.
   - `form.<file stem>.alone` — true when the file declares `#! alone: <companion>`
     and at least one sentence matches this file but matches no pattern of the
     companion file. Sentences are compared by position in the same source.
+  - `form.<file stem>.unlisted` — true when the file declares
+    `#! unless-listed: <fact>` and at least one pattern occurrence is not
+    covered by the fact's string list. It is false when the file does not match.
   - each fact copied under its own name: booleans and numbers as is, arrays of
     strings as their length.
 
@@ -211,6 +216,42 @@ strings, is a load/evaluation error with an explicit message.
 
 This keeps the engine generic: the caller owns how the list is built; the engine
 only compares words.
+
+### Runtime contiguous phrases (`require-phrases`)
+
+A pattern file with `#! require-phrases: <fact>` has no pattern lines. The caller
+supplies `projection.facts.<fact>` as an array of strings. Each entry is folded,
+and entries shorter than 3 characters after folding are ignored; the remaining
+entries are split into words on `/[\p{L}\p{N}]+/`. A sentence matches when its
+own folded word sequence contains, contiguously and in order, the word sequence
+of one entry. A single shared word is not enough, and words in a different order
+do not match. An empty list matches nothing.
+
+This is the contiguous counterpart of `require-words` and feeds exactly the same
+signals: `form.<stem>`, `form.<stem>.count`, `form.<stem>.alone` (with `#! alone:
+<companion>`), and `form.<stem>.together`, which is always `false`. It composes
+with `#! ignore-quotes` and `#! source: attachments` the same way. A missing
+fact, a fact that is not an array of strings, pattern lines in the file, two
+different facts in one file, and combinations with the other fact directives are
+load/evaluation errors that name the fact.
+
+### Per-occurrence allowlist (`unless-listed`)
+
+A pattern file with `#! unless-listed: <fact>` carries static pattern lines or
+`#! regex: true` and exposes `form.<stem>.unlisted`. One occurrence is each
+matched literal (with the usual letter boundaries) or each matched substring of
+a regex, taken from the folded sentence. An occurrence is covered when it equals
+an entry of `projection.facts.<fact>` or is contained in an entry as a substring;
+both sides are folded. `.unlisted` is `true` when at least one occurrence is not
+covered, and `false` when the file does not match at all. An empty list covers
+nothing, so every occurrence is unlisted. A missing fact is a load error naming
+it; a non-array fact, a sparse or non-string entry, and a non-object
+`projection.facts` fail closed. The usual file signals keep their meaning:
+`form.<stem>`, `form.<stem>.count`, `form.<stem>.together` and
+`form.<stem>.alone`.
+
+The directive cannot be combined with `#! require-words`, `#! require-phrases` or
+`#! regex-from`, and a file with no pattern lines is rejected.
 
 ### Per-sentence exclusion (`alone`)
 
@@ -233,10 +274,12 @@ but two required patterns do not appear in the same sentence). The test
 `signals-regex.test.ts` shows a complete two-pattern pack.
 
 Migration note: existing packs need no change. Packs that do not use
-`require-words` or `alone` keep the same digest and the same verdicts. To adopt
-the new capabilities, add the directive to a pattern file and reference the new
-signals (`form.<stem>`, `form.<stem>.count`, `form.<stem>.alone`) from rules;
-for `require-words`, also supply the named string-array fact in the projection.
+`require-words`, `require-phrases`, `unless-listed` or `alone` keep the same
+digest and the same verdicts. To adopt the new capabilities, add the directive to
+a pattern file and reference the new signals (`form.<stem>`, `form.<stem>.count`,
+`form.<stem>.alone`, `form.<stem>.unlisted`) from rules; for `require-words`,
+`require-phrases` and `unless-listed`, also supply the named string-array fact in
+the projection.
 
 Deliberately outside the engine: lookbehind and backreferences, per-sentence
 logic beyond "two distinct patterns together" and "matches this file but no

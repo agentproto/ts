@@ -35,6 +35,8 @@ const DIRECTIVE_REGEX = "#! regex: true"
 const DIRECTIVE_REGEX_FROM = /^#! regex-from:\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*$/
 const DIRECTIVE_SOURCE = /^#! source: attachments(?::([a-z0-9][a-z0-9._-]*))?$/
 const DIRECTIVE_REQUIRE_WORDS = /^#! require-words:\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*$/
+const DIRECTIVE_REQUIRE_PHRASES = /^#! require-phrases:\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*$/
+const DIRECTIVE_UNLESS_LISTED = /^#! unless-listed:\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*$/
 const DIRECTIVE_ALONE = /^#! alone:\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*$/
 const MAX_REGEX_CHARS = 512
 const LETTER = /\p{L}/u
@@ -234,6 +236,8 @@ export type PatternDirective =
   | { kind: "regex-from"; fact: string }
   | { kind: "source"; attachmentKind?: string }
   | { kind: "require-words"; fact: string }
+  | { kind: "require-phrases"; fact: string }
+  | { kind: "unless-listed"; fact: string }
   | { kind: "alone"; companion: string }
 
 /** Parse one `#!` line; undefined when the directive is not supported. */
@@ -251,6 +255,10 @@ export function parsePatternDirective(line: string): PatternDirective | undefine
   }
   const requireWords = DIRECTIVE_REQUIRE_WORDS.exec(value)
   if (requireWords !== null) return { kind: "require-words", fact: requireWords[1]! }
+  const requirePhrases = DIRECTIVE_REQUIRE_PHRASES.exec(value)
+  if (requirePhrases !== null) return { kind: "require-phrases", fact: requirePhrases[1]! }
+  const unlessListed = DIRECTIVE_UNLESS_LISTED.exec(value)
+  if (unlessListed !== null) return { kind: "unless-listed", fact: unlessListed[1]! }
   const alone = DIRECTIVE_ALONE.exec(value)
   if (alone !== null) return { kind: "alone", companion: alone[1]! }
   return undefined
@@ -326,6 +334,42 @@ function stringFactList(
 ): string[] | undefined {
   if (facts === undefined) return undefined
   return wordList(facts[fact])
+}
+
+/**
+ * Type-check a raw string-array fact but use only what projection kept: raw
+ * entries are checked up to `LIMITS.factItems`, and facts dropped by projection
+ * are ignored. An absent fact is reported by the caller that requires it.
+ */
+export function resolveStringFactList(
+  label: string,
+  directive: string,
+  fact: string,
+  rawFacts: Projection["facts"],
+  boundedFacts: Projection["facts"],
+): { list: string[]; errors: string[] } {
+  const empty = { list: [], errors: [] as string[] }
+  if (rawFacts !== undefined && !isRecord(rawFacts)) {
+    return {
+      list: [],
+      errors: [`${label}: ${directive} fact "${fact}" requires projection.facts to be an object`],
+    }
+  }
+  if (!isRecord(rawFacts) || !(fact in rawFacts)) return empty
+  const entries = rawFacts[fact]
+  if (!Array.isArray(entries)) {
+    return { list: [], errors: [`${label}: ${directive} fact "${fact}" must be an array of strings`] }
+  }
+  const bounded = isRecord(boundedFacts) ? boundedFacts[fact] : undefined
+  if (!Array.isArray(bounded)) return empty
+  const errors: string[] = []
+  const count = Math.min(entries.length, LIMITS.factItems)
+  for (let index = 0; index < count; index++) {
+    if (typeof entries[index] !== "string") {
+      errors.push(`${label}: ${directive} fact "${fact}" entry ${index}: expected a string`)
+    }
+  }
+  return { list: bounded as string[], errors }
 }
 
 /**
@@ -481,6 +525,8 @@ interface CompiledPatternFile {
   source: "text" | "attachments"
   attachmentKind?: string
   requireWordsFact?: string
+  requirePhrasesFact?: string
+  unlessListedFact?: string
   aloneCompanion?: string
 }
 
@@ -492,6 +538,8 @@ function compilePatternFile(file: PatternFileShape, regexFromLines?: string[]): 
   let source: "text" | "attachments" = "text"
   let attachmentKind: string | undefined
   let requireWordsFact: string | undefined
+  let requirePhrasesFact: string | undefined
+  let unlessListedFact: string | undefined
   let aloneCompanion: string | undefined
   const apply = (line: string): void => {
     const directive = parsePatternDirective(line)
@@ -509,6 +557,12 @@ function compilePatternFile(file: PatternFileShape, regexFromLines?: string[]): 
       if (requireWordsFact !== undefined) {
         throw new Error(`pattern file ${file.name}: regex-from cannot be combined with #! require-words: ${requireWordsFact}`)
       }
+      if (requirePhrasesFact !== undefined) {
+        throw new Error(`pattern file ${file.name}: regex-from cannot be combined with #! require-phrases: ${requirePhrasesFact}`)
+      }
+      if (unlessListedFact !== undefined) {
+        throw new Error(`pattern file ${file.name}: regex-from cannot be combined with #! unless-listed: ${unlessListedFact}`)
+      }
       regexFromFact = directive.fact
       regex = true
     } else if (directive.kind === "source") {
@@ -518,10 +572,32 @@ function compilePatternFile(file: PatternFileShape, regexFromLines?: string[]): 
       if (regexFromFact !== undefined) {
         throw new Error(`pattern file ${file.name}: regex-from cannot be combined with #! require-words: ${directive.fact}`)
       }
+      if (requirePhrasesFact !== undefined || unlessListedFact !== undefined) {
+        throw new Error(`pattern file ${file.name}: require-words cannot be combined with #! require-phrases or #! unless-listed`)
+      }
       if (requireWordsFact !== undefined && requireWordsFact !== directive.fact) {
         throw new Error(`pattern file ${file.name}: conflicting require-words facts "${requireWordsFact}" and "${directive.fact}"`)
       }
       requireWordsFact = directive.fact
+    } else if (directive.kind === "require-phrases") {
+      if (regexFromFact !== undefined || requireWordsFact !== undefined) {
+        throw new Error(`pattern file ${file.name}: require-phrases cannot be combined with #! regex-from or #! require-words`)
+      }
+      if (unlessListedFact !== undefined) {
+        throw new Error(`pattern file ${file.name}: unless-listed cannot be combined with #! require-phrases`)
+      }
+      if (requirePhrasesFact !== undefined && requirePhrasesFact !== directive.fact) {
+        throw new Error(`pattern file ${file.name}: conflicting require-phrases facts "${requirePhrasesFact}" and "${directive.fact}"`)
+      }
+      requirePhrasesFact = directive.fact
+    } else if (directive.kind === "unless-listed") {
+      if (requireWordsFact !== undefined || regexFromFact !== undefined || requirePhrasesFact !== undefined) {
+        throw new Error(`pattern file ${file.name}: unless-listed cannot be combined with #! require-words, #! regex-from or #! require-phrases`)
+      }
+      if (unlessListedFact !== undefined && unlessListedFact !== directive.fact) {
+        throw new Error(`pattern file ${file.name}: conflicting unless-listed facts "${unlessListedFact}" and "${directive.fact}"`)
+      }
+      unlessListedFact = directive.fact
     } else {
       if (aloneCompanion !== undefined && aloneCompanion !== directive.companion) {
         throw new Error(`pattern file ${file.name}: conflicting alone companions "${aloneCompanion}" and "${directive.companion}"`)
@@ -571,6 +647,12 @@ function compilePatternFile(file: PatternFileShape, regexFromLines?: string[]): 
   if (requireWordsFact !== undefined && patterns.length > 0) {
     throw new Error(`pattern file ${file.name}: require-words pattern files must not contain pattern lines`)
   }
+  if (requirePhrasesFact !== undefined && patterns.length > 0) {
+    throw new Error(`pattern file ${file.name}: require-phrases pattern files must not contain pattern lines`)
+  }
+  if (unlessListedFact !== undefined && patterns.length === 0) {
+    throw new Error(`pattern file ${file.name}: unless-listed pattern files must contain pattern lines`)
+  }
   const compiled: CompiledPatternFile = {
     name: file.name,
     patterns,
@@ -582,6 +664,8 @@ function compilePatternFile(file: PatternFileShape, regexFromLines?: string[]): 
   if (regexFromFact !== undefined) compiled.regexFromFact = regexFromFact
   if (attachmentKind !== undefined) compiled.attachmentKind = attachmentKind
   if (requireWordsFact !== undefined) compiled.requireWordsFact = requireWordsFact
+  if (requirePhrasesFact !== undefined) compiled.requirePhrasesFact = requirePhrasesFact
+  if (unlessListedFact !== undefined) compiled.unlessListedFact = unlessListedFact
   if (aloneCompanion !== undefined) compiled.aloneCompanion = aloneCompanion
   return compiled
 }
@@ -652,6 +736,61 @@ function matchesRequireWordsSentence(foldedSentence: string, words: ReadonlySet<
   return false
 }
 
+function extractWordSequence(text: string): string[] {
+  const out: string[] = []
+  for (const match of fold(text).matchAll(WORD)) out.push(match[0])
+  return out
+}
+
+function containsWordSequence(words: readonly string[], phrase: readonly string[]): boolean {
+  if (phrase.length === 0 || phrase.length > words.length) return false
+  outer: for (let start = 0; start <= words.length - phrase.length; start++) {
+    for (let offset = 0; offset < phrase.length; offset++) {
+      if (words[start + offset] !== phrase[offset]) continue outer
+    }
+    return true
+  }
+  return false
+}
+
+function resolveRequirePhrases(file: CompiledPatternFile, projected: Projection): string[][] {
+  const fact = file.requirePhrasesFact
+  if (fact === undefined) return []
+  const facts = projected.facts
+  if (facts === undefined || !(fact in facts)) {
+    throw new Error(`pattern file ${file.name}: require-phrases fact "${fact}" is missing from projection.facts`)
+  }
+  const list = stringFactList(facts, fact)
+  if (list === undefined) {
+    throw new Error(`pattern file ${file.name}: require-phrases fact "${fact}" must be an array of strings`)
+  }
+  const phrases: string[][] = []
+  for (const item of list) {
+    if (fold(item).length < MIN_WORD_LENGTH) continue
+    const phrase = extractWordSequence(item)
+    if (phrase.length > 0) phrases.push(phrase)
+  }
+  return phrases
+}
+
+function matchesRequirePhrasesSentence(foldedSentence: string, phrases: readonly string[][]): boolean {
+  const words = extractWordSequence(foldedSentence)
+  return phrases.some(phrase => containsWordSequence(words, phrase))
+}
+
+function requirePhrasesCounts(
+  projected: Projection,
+  file: CompiledPatternFile,
+): Array<{ sentence: string; hits: number }> {
+  const phrases = resolveRequirePhrases(file, projected)
+  const out: Array<{ sentence: string; hits: number }> = []
+  for (const sentence of sourceSentences(projected, file)) {
+    const folded = fold(sentence)
+    out.push({ sentence, hits: matchesRequirePhrasesSentence(folded, phrases) ? 1 : 0 })
+  }
+  return out
+}
+
 function requireWordsCounts(
   projected: Projection,
   file: CompiledPatternFile,
@@ -665,20 +804,84 @@ function requireWordsCounts(
   return out
 }
 
+function resolveUnlessListed(file: CompiledPatternFile, projected: Projection): string[] {
+  const fact = file.unlessListedFact
+  if (fact === undefined) return []
+  assertStringFactArray("unless-listed", file.name, fact, projected.facts)
+  const list = stringFactList(projected.facts, fact)
+  if (list === undefined) {
+    throw new Error(`pattern file ${file.name}: unless-listed fact "${fact}" must be an array of strings`)
+  }
+  return list.map(fold)
+}
+
+function matchOccurrences(foldedSentence: string, file: CompiledPatternFile): string[] {
+  const out: string[] = []
+  if (file.regex) {
+    for (const regex of file.regexes) {
+      const global = new RegExp(regex.source, regex.flags.includes("g") ? regex.flags : `${regex.flags}g`)
+      let match: RegExpExecArray | null
+      while ((match = global.exec(foldedSentence)) !== null) {
+        const value = match[0]
+        if (value !== "") out.push(value)
+        else global.lastIndex++
+      }
+    }
+    return out
+  }
+  for (const pattern of file.patterns) {
+    const patternChars = [...pattern]
+    const startsWithLetter = LETTER.test(patternChars[0] ?? "")
+    const endsWithLetter = LETTER.test(patternChars.at(-1) ?? "")
+    let from = 0
+    while (from <= foldedSentence.length - pattern.length) {
+      const index = foldedSentence.indexOf(pattern, from)
+      if (index === -1) break
+      const before = index === 0 ? "" : ([...foldedSentence.slice(0, index)].at(-1) ?? "")
+      const afterIndex = index + pattern.length
+      const after = afterIndex >= foldedSentence.length ? "" : ([...foldedSentence.slice(afterIndex)][0] ?? "")
+      if (
+        (!startsWithLetter || before === "" || !LETTER.test(before)) &&
+        (!endsWithLetter || after === "" || !LETTER.test(after))
+      ) {
+        out.push(pattern)
+      }
+      from = index + 1
+    }
+  }
+  return out
+}
+
+function unlessListedValue(projected: Projection, file: CompiledPatternFile): boolean {
+  const list = resolveUnlessListed(file, projected)
+  for (const sentence of sourceSentences(projected, file)) {
+    for (const occurrence of matchOccurrences(fold(sentence), file)) {
+      if (!list.some(element => element === occurrence || element.includes(occurrence))) return true
+    }
+  }
+  return false
+}
+
 function countsForFile(
   projected: Projection,
   file: CompiledPatternFile,
 ): Array<{ sentence: string; hits: number }> {
   if (file.requireWordsFact !== undefined) return requireWordsCounts(projected, file)
+  if (file.requirePhrasesFact !== undefined) return requirePhrasesCounts(projected, file)
   return matchCounts(projected, file)
 }
 
-function assertStringFactArray(fileName: string, factName: string, facts: Record<string, SignalValue | string[]> | undefined): void {
+function assertStringFactArray(
+  directive: string,
+  fileName: string,
+  factName: string,
+  facts: Record<string, SignalValue | string[]> | undefined,
+): void {
   if (facts === undefined || !(factName in facts)) {
-    throw new Error(`pattern file ${fileName}: require-words fact "${factName}" is missing from projection.facts`)
+    throw new Error(`pattern file ${fileName}: ${directive} fact "${factName}" is missing from projection.facts`)
   }
   if (stringFactList(facts, factName) === undefined) {
-    throw new Error(`pattern file ${fileName}: require-words fact "${factName}" must be an array of strings`)
+    throw new Error(`pattern file ${fileName}: ${directive} fact "${factName}" must be an array of strings`)
   }
 }
 
@@ -709,7 +912,29 @@ function validatePackDeclarations(
   }
   for (const file of compiledByName.values()) {
     if (file.requireWordsFact !== undefined) {
-      assertStringFactArray(file.name, file.requireWordsFact, projected.facts)
+      assertStringFactArray("require-words", file.name, file.requireWordsFact, projected.facts)
+    }
+    if (file.requirePhrasesFact !== undefined) {
+      const resolved = resolveStringFactList(
+        `pattern file ${file.name}`,
+        "require-phrases",
+        file.requirePhrasesFact,
+        rawFacts,
+        projected.facts,
+      )
+      if (resolved.errors.length > 0) throw new Error(resolved.errors[0])
+      assertStringFactArray("require-phrases", file.name, file.requirePhrasesFact, projected.facts)
+    }
+    if (file.unlessListedFact !== undefined) {
+      const resolved = resolveStringFactList(
+        `pattern file ${file.name}`,
+        "unless-listed",
+        file.unlessListedFact,
+        rawFacts,
+        projected.facts,
+      )
+      if (resolved.errors.length > 0) throw new Error(resolved.errors[0])
+      assertStringFactArray("unless-listed", file.name, file.unlessListedFact, projected.facts)
     }
     if (file.aloneCompanion !== undefined) {
       const companion = compiledByName.get(file.aloneCompanion)
@@ -764,6 +989,9 @@ export function computeSignals(pack: RulesPack, projection: Projection): Record<
     signals[`form.${file.name}`] = count > 0
     signals[`form.${file.name}.count`] = count
     signals[`form.${file.name}.together`] = counts.some(entry => entry.hits >= 2)
+    if (file.unlessListedFact !== undefined) {
+      signals[`form.${file.name}.unlisted`] = unlessListedValue(projected, file)
+    }
   }
 
   for (const file of compiled) {
