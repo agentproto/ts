@@ -69,6 +69,10 @@ one. `.unlisted` is true when at least one occurrence is not covered. An empty
 list covers nothing. The directive cannot be combined with `require-words`,
 `require-phrases` or `regex-from`.
 
+For both directives, a supplied fact is validated at load like `regex-from`, but
+an absent fact is an evaluation error naming it, not a load error, so
+`loadPack(dir)` and `guardpoint replay` work with facts supplied per case.
+
 ## Compilation and evaluation
 
 - `compilePack(pack, digest)` compiles a loaded pack into an AIP-65 decision

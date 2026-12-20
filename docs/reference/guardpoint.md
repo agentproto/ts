@@ -230,10 +230,12 @@ do not match. An empty list matches nothing.
 This is the contiguous counterpart of `require-words` and feeds exactly the same
 signals: `form.<stem>`, `form.<stem>.count`, `form.<stem>.alone` (with `#! alone:
 <companion>`), and `form.<stem>.together`, which is always `false`. It composes
-with `#! ignore-quotes` and `#! source: attachments` the same way. A missing
-fact, a fact that is not an array of strings, pattern lines in the file, two
+with `#! ignore-quotes` and `#! source: attachments` the same way. As with
+`regex-from`, a supplied fact is validated at load; an absent fact is reported
+at evaluation, naming the fact, so `loadPack(dir)` and `guardpoint replay` can
+load the pack before case facts are available. Pattern lines in the file, two
 different facts in one file, and combinations with the other fact directives are
-load/evaluation errors that name the fact.
+load errors.
 
 ### Per-occurrence allowlist (`unless-listed`)
 
@@ -244,8 +246,11 @@ a regex, taken from the folded sentence. An occurrence is covered when it equals
 an entry of `projection.facts.<fact>` or is contained in an entry as a substring;
 both sides are folded. `.unlisted` is `true` when at least one occurrence is not
 covered, and `false` when the file does not match at all. An empty list covers
-nothing, so every occurrence is unlisted. A missing fact is a load error naming
-it; a non-array fact, a sparse or non-string entry, and a non-object
+nothing, so every occurrence is unlisted. As with `regex-from`, a supplied fact
+is validated at load (type, non-string entries, holes and bounds); an absent
+fact is an evaluation error naming it, not a load error, which keeps
+`loadPack(dir)` and `guardpoint replay` working with case-supplied facts. A
+non-array fact, a sparse or non-string entry, and a non-object
 `projection.facts` fail closed. The usual file signals keep their meaning:
 `form.<stem>`, `form.<stem>.count`, `form.<stem>.together` and
 `form.<stem>.alone`.

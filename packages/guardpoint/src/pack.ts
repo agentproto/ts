@@ -852,16 +852,17 @@ function parsePatterns(
       }
     }
   }
+  // Like regex-from: validate a supplied fact at load, but let an absent fact
+  // through so packs stay loadable and replay can supply facts per case.
+  if (requirePhrasesFact !== undefined) {
+    const rawFacts = isRecord(projection) ? projection.facts : undefined
+    const resolved = resolveStringFactList(path, "require-phrases", requirePhrasesFact, rawFacts, boundedFacts)
+    errors.push(...resolved.errors)
+  }
   if (unlessListedFact !== undefined) {
     const rawFacts = isRecord(projection) ? projection.facts : undefined
     const resolved = resolveStringFactList(path, "unless-listed", unlessListedFact, rawFacts, boundedFacts)
     errors.push(...resolved.errors)
-    if (
-      resolved.errors.length === 0 &&
-      (!isRecord(rawFacts) || !(unlessListedFact in rawFacts))
-    ) {
-      errors.push(`${path}: unless-listed fact "${unlessListedFact}" is missing from projection.facts`)
-    }
   }
   return file
 }

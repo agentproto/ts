@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
+import { main } from "../cli.js"
 import { rulesDigest } from "../digest.js"
 import { evaluate } from "../evaluate.js"
 import { loadPack, type RulesPack } from "../pack.js"
@@ -162,36 +163,92 @@ describe("#! require-phrases: <fact>", () => {
     )
   })
 
-  it("rejects pattern lines and conflicting facts at load and compute time", async () => {
-    const mixed = await writeTree({
+  it("validates the fact at load when supplied and ignores its absence", async () => {
+    const dir = await writeTree({
       "manifest.yaml": manifest,
-      "patterns/bad.txt": "#! require-phrases: tool_inputs\nhello\n",
+      "patterns/toolref.txt": "#! require-phrases: tool_inputs\n",
     })
-    const loadedMixed = await loadPack(mixed)
-    expect(loadedMixed.ok).toBe(false)
-    if (!loadedMixed.ok) {
-      expect(loadedMixed.errors.join("\n")).toMatch(/require-phrases pattern files must not contain pattern lines/)
-    }
-    expect(() => computeSignals(packWith([{
-      name: "toolref",
-      directives: ["#! require-phrases: tool_inputs"],
-      patterns: ["hello"],
-    }]), { text: "hello", facts: { tool_inputs: ["hello"] } })).toThrow(/must not contain pattern lines/)
+    expect((await loadPack(dir)).ok).toBe(true)
+    expect((await loadPack(dir, { text: "", facts: { tool_inputs: [] } })).ok).toBe(true)
 
-    const conflict = await writeTree({
-      "manifest.yaml": manifest,
-      "patterns/bad.txt": "#! require-phrases: one\n#! require-phrases: two\n",
+    const badType = await loadPack(dir, { text: "", facts: { tool_inputs: 3 as unknown as string[] } })
+    expect(badType.ok).toBe(false)
+    if (!badType.ok) expect(badType.errors.join("\n")).toMatch(/tool_inputs.*must be an array of strings/)
+
+    const sparse = new Array<string>(2)
+    sparse[0] = "run migration"
+    const sparseLoad = await loadPack(dir, { text: "", facts: { tool_inputs: sparse } })
+    expect(sparseLoad.ok).toBe(false)
+    if (!sparseLoad.ok) expect(sparseLoad.errors.join("\n")).toMatch(/tool_inputs.*entry 1.*expected a string/)
+
+    const overLimit = Array.from({ length: LIMITS.factItems + 1 }, (_, index) =>
+      index === LIMITS.factItems - 1 ? 7 : phrases[0]!,
+    )
+    const bounded = await loadPack(dir, {
+      text: "",
+      facts: { tool_inputs: overLimit as unknown as string[] },
     })
-    const loadedConflict = await loadPack(conflict)
-    expect(loadedConflict.ok).toBe(false)
-    if (!loadedConflict.ok) {
-      expect(loadedConflict.errors.join("\n")).toMatch(/conflicting require-phrases facts "one" and "two"/)
+    expect(bounded.ok).toBe(false)
+    if (!bounded.ok) expect(bounded.errors.join("\n")).toMatch(/tool_inputs.*entry 511.*expected a string/)
+
+    const nonObject = await loadPack(dir, { text: "", facts: null as unknown as Record<string, string[]> })
+    expect(nonObject.ok).toBe(false)
+    if (!nonObject.ok) expect(nonObject.errors.join("\n")).toMatch(/tool_inputs.*requires projection\.facts to be an object/)
+  })
+
+  it("rejects pattern lines and conflicting or incompatible directives at load and compute time", async () => {
+    const cases: Array<{
+      name: string
+      directives: string[]
+      patterns: string[]
+      facts: Record<string, string[]>
+      expected: RegExp
+    }> = [
+      {
+        name: "pattern lines",
+        directives: ["#! require-phrases: tool_inputs"],
+        patterns: ["hello"],
+        facts: { tool_inputs: ["hello"] },
+        expected: /require-phrases pattern files must not contain pattern lines/,
+      },
+      {
+        name: "two different facts",
+        directives: ["#! require-phrases: one", "#! require-phrases: two"],
+        patterns: [],
+        facts: { one: ["one"], two: ["two"] },
+        expected: /conflicting require-phrases facts "one" and "two"/,
+      },
+      {
+        name: "regex-from",
+        directives: ["#! require-phrases: phrases", "#! regex-from: forms"],
+        patterns: [],
+        facts: { phrases: ["run migration"], forms: ["migration"] },
+        expected: /cannot be combined with #! (?:regex-from|require-phrases)/,
+      },
+      {
+        name: "unless-listed",
+        directives: ["#! require-phrases: phrases", "#! unless-listed: known"],
+        patterns: ["migration"],
+        facts: { phrases: ["run migration"], known: [] },
+        expected: /unless-listed cannot be combined with #! require-words, #! regex-from or #! require-phrases/,
+      },
+    ]
+
+    for (const entry of cases) {
+      const dir = await writeTree({
+        "manifest.yaml": manifest,
+        "patterns/bad.txt": [...entry.directives, ...entry.patterns].join("\n") + "\n",
+      })
+      const loaded = await loadPack(dir, { text: "", facts: { ...entry.facts } })
+      expect(loaded.ok, entry.name).toBe(false)
+      if (!loaded.ok) expect(loaded.errors.join("\n"), entry.name).toMatch(entry.expected)
+
+      expect(() => computeSignals(packWith([{
+        name: "toolref",
+        directives: [...entry.directives],
+        patterns: [...entry.patterns],
+      }]), { text: "hello migration", facts: { ...entry.facts } }), entry.name).toThrow(entry.expected)
     }
-    expect(() => computeSignals(packWith([{
-      name: "toolref",
-      directives: ["#! require-phrases: one", "#! require-phrases: two"],
-      patterns: [],
-    }]), { text: "one two", facts: { one: ["one"], two: ["two"] } })).toThrow(/conflicting require-phrases facts/)
   })
 
   it("applies the raw string-array guards: sparse arrays, non-object facts and projection bounds", () => {
@@ -323,7 +380,7 @@ describe("#! unless-listed: <fact>", () => {
     expect(listed["form.claims.unlisted"]).toBe(false)
   })
 
-  it("is a load error when the fact is absent, and fails closed at compute time", async () => {
+  it("loads without the fact and fails closed only at evaluation", async () => {
     const dir = await writeTree({ "manifest.yaml": manifest, "patterns/claims.txt": "migration\n#! unless-listed: known\n" })
     const misplaced = await loadPack(dir)
     expect(misplaced.ok).toBe(false)
@@ -331,8 +388,15 @@ describe("#! unless-listed: <fact>", () => {
 
     const withoutFact = await writeTree({ "manifest.yaml": manifest, "patterns/claims.txt": "#! unless-listed: known\nmigration\n" })
     const loaded = await loadPack(withoutFact)
-    expect(loaded.ok).toBe(false)
-    if (!loaded.ok) expect(loaded.errors.join("\n")).toMatch(/unless-listed fact "known" is missing from projection\.facts/)
+    expect(loaded.ok).toBe(true)
+    if (loaded.ok) {
+      expect(loaded.pack.patterns[0]?.directives).toContain("#! unless-listed: known")
+      await expect(evaluate({
+        seam: { canRewrite: true, canHold: true, canAnnotate: true, budgetMs: 1_000 },
+        pack: loaded.pack,
+        projection: { text: "migration" },
+      })).rejects.toThrow(/unless-listed fact "known" is missing from projection\.facts/)
+    }
     expect(() => computeSignals(staticPack, { text: "migration" })).toThrow(
       /unless-listed fact "known" is missing from projection\.facts/,
     )
@@ -399,6 +463,68 @@ describe("#! unless-listed: <fact>", () => {
       directives: ["#! unless-listed: one", "#! unless-listed: two"],
       patterns: ["migration"],
     }]), { text: "migration", facts: { one: [], two: [] } })).toThrow(/conflicting unless-listed facts "one" and "two"/)
+  })
+
+  it("loads through guardpoint replay with facts supplied per case", async () => {
+    const dir = await writeTree({
+      "manifest.yaml": [
+        "id: p",
+        "version: 1.0.0",
+        "rules:",
+        "  - ./rules/claims.yaml",
+        "patterns: ./patterns",
+        "cases: ./cases",
+        "maxFpRateUpper95: 1",
+        "",
+      ].join("\n"),
+      "rules/claims.yaml": [
+        "id: claims-unlisted",
+        "version: 1.0.0",
+        "family: structural",
+        "when:",
+        "  field: form.claims.unlisted",
+        "  eq: true",
+        "dispositions:",
+        "  - block",
+        "",
+      ].join("\n"),
+      "patterns/claims.txt": "#! unless-listed: known\nmigration\n",
+      "cases/covered.yaml": [
+        "id: covered",
+        "projection:",
+        "  text: run migration",
+        "  facts:",
+        "    known:",
+        "      - run migration",
+        "expected:",
+        "  claims-unlisted: pass",
+        "origin: test",
+        "",
+      ].join("\n"),
+      "cases/unlisted.yaml": [
+        "id: unlisted",
+        "projection:",
+        "  text: run migration",
+        "  facts:",
+        "    known: []",
+        "expected:",
+        "  claims-unlisted: fire",
+        "origin: test",
+        "",
+      ].join("\n"),
+    })
+    expect((await loadPack(dir)).ok).toBe(true)
+
+    const out: string[] = []
+    const err: string[] = []
+    const io = { out: (line: string) => out.push(line), err: (line: string) => err.push(line) }
+    const code = await main(["replay", dir, "--json"], io)
+
+    expect(err).toEqual([])
+    expect(code).toBe(0)
+    const report = JSON.parse(out.join("\n"))
+    expect(report.gates.ok).toBe(true)
+    expect(report.perRule["claims-unlisted"]).toMatchObject({ tp: 1, tn: 1, fp: 0, fn: 0 })
   })
 })
 
