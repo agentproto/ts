@@ -11,7 +11,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import type { AcpMcpServer } from "@agentproto/acp"
 
 // Control the providers.json api-key lookup deterministically (the resolver's
@@ -172,6 +172,24 @@ function fakeAgentSession(): AgentSessionLike {
     async cancel() {},
     async close() {},
   }
+}
+
+function writeTestAgentManifest(path: string, id: string): void {
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(
+    path,
+    [
+      "---",
+      "schema: agent/v1",
+      `id: ${id}`,
+      "description: test agent",
+      "model: test-model",
+      "---",
+      "",
+      `You are ${id}.`,
+    ].join("\n") + "\n",
+    "utf8",
+  )
 }
 
 function makeResolver(startSession: (...args: any[]) => Promise<AgentSessionLike>): AgentAdapterResolver {
@@ -1967,6 +1985,186 @@ describe("spawnAgentSession — role gate (spawn-role-profiles)", () => {
       }
     } finally {
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  for (const layout of [".agents", ".agentproto/agents"] as const) {
+    it(`\`agent: "executor"\` from a monorepo cwd resolves the daemon workspace catalog (${layout})`, async () => {
+      const previous = wsConfigState.value
+      const monorepo = mkdtempSync(join(tmpdir(), "agp-monorepo-"))
+      const catalog = mkdtempSync(join(tmpdir(), "agp-catalog-"))
+      try {
+        const manifestPath = join(catalog, layout, "executor", "AGENT.md")
+        writeTestAgentManifest(manifestPath, "executor")
+        wsConfigState.value = {
+          version: 1,
+          active: "daemon-workspace",
+          workspaces: [
+            {
+              slug: "daemon-workspace",
+              path: catalog,
+              addedAt: "2026-01-01T00:00:00.000Z",
+              updatedAt: "2026-01-01T00:00:00.000Z",
+            },
+          ],
+        }
+        const { deps } = baseDeps()
+        const result = await spawnAgentSession(deps, {
+          adapter: "mock",
+          cwd: monorepo,
+          agent: "executor",
+        })
+        expect(result.ok).toBe(true)
+        if (result.ok) {
+          expect(result.descriptor.meta?.agentId).toBe("executor")
+          expect(result.descriptor.meta?.agentManifestPath).toBe(manifestPath)
+        }
+      } finally {
+        wsConfigState.value = previous
+        rmSync(monorepo, { recursive: true, force: true })
+        rmSync(catalog, { recursive: true, force: true })
+      }
+    })
+  }
+
+  it("a valid repo-local AGENT.md still wins over a same-named catalog manifest", async () => {
+    const previous = wsConfigState.value
+    const monorepo = mkdtempSync(join(tmpdir(), "agp-monorepo-"))
+    const catalog = mkdtempSync(join(tmpdir(), "agp-catalog-"))
+    try {
+      const localPath = join(monorepo, ".agents", "helper", "AGENT.md")
+      writeTestAgentManifest(localPath, "helper")
+      writeTestAgentManifest(join(catalog, ".agents", "helper", "AGENT.md"), "helper")
+      wsConfigState.value = {
+        version: 1,
+        active: "daemon-workspace",
+        workspaces: [
+          {
+            slug: "daemon-workspace",
+            path: catalog,
+            addedAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+      }
+      const { deps } = baseDeps()
+      const result = await spawnAgentSession(deps, {
+        adapter: "mock",
+        cwd: monorepo,
+        agent: "helper",
+      })
+      expect(result.ok).toBe(true)
+      if (result.ok) {
+        expect(result.descriptor.meta?.agentId).toBe("helper")
+        expect(result.descriptor.meta?.agentManifestPath).toBe(localPath)
+      }
+    } finally {
+      wsConfigState.value = previous
+      rmSync(monorepo, { recursive: true, force: true })
+      rmSync(catalog, { recursive: true, force: true })
+    }
+  })
+
+  it("a broken repo-local AGENT.md falls through to the daemon workspace catalog for `executor`", async () => {
+    const previous = wsConfigState.value
+    const monorepo = mkdtempSync(join(tmpdir(), "agp-monorepo-"))
+    const catalog = mkdtempSync(join(tmpdir(), "agp-catalog-"))
+    try {
+      const localPath = join(monorepo, ".agents", "executor", "AGENT.md")
+      mkdirSync(dirname(localPath), { recursive: true })
+      writeFileSync(localPath, "not a valid manifest\n", "utf8")
+      const catalogPath = join(catalog, ".agentproto", "agents", "executor", "AGENT.md")
+      writeTestAgentManifest(catalogPath, "executor")
+      wsConfigState.value = {
+        version: 1,
+        active: "daemon-workspace",
+        workspaces: [
+          {
+            slug: "daemon-workspace",
+            path: catalog,
+            addedAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+      }
+      const { deps } = baseDeps()
+      const result = await spawnAgentSession(deps, {
+        adapter: "mock",
+        cwd: monorepo,
+        agent: "executor",
+      })
+      expect(result.ok).toBe(true)
+      if (result.ok) {
+        expect(result.descriptor.meta?.agentId).toBe("executor")
+        expect(result.descriptor.meta?.agentManifestPath).toBe(catalogPath)
+        expect(result.warnings?.join("\n")).toContain("trying the next catalog candidate")
+      }
+    } finally {
+      wsConfigState.value = previous
+      rmSync(monorepo, { recursive: true, force: true })
+      rmSync(catalog, { recursive: true, force: true })
+    }
+  })
+
+  it("a broken repo-local AGENT.md named like a role falls back to the built-in role when no catalog manifest exists", async () => {
+    const previous = wsConfigState.value
+    const monorepo = mkdtempSync(join(tmpdir(), "agp-monorepo-"))
+    try {
+      const localPath = join(monorepo, ".agents", "executor", "AGENT.md")
+      mkdirSync(dirname(localPath), { recursive: true })
+      writeFileSync(localPath, "not a valid manifest\n", "utf8")
+      wsConfigState.value = { version: 1, workspaces: [] }
+      const { deps } = baseDeps()
+      const result = await spawnAgentSession(deps, {
+        adapter: "mock",
+        cwd: monorepo,
+        agent: "executor",
+      })
+      expect(result.ok).toBe(true)
+      if (result.ok) {
+        expect(result.descriptor.meta?.role).toBe("executor")
+        expect(result.descriptor.meta?.agentId).toBeUndefined()
+        expect(result.warnings?.join("\n")).toContain('falling back to role "executor"')
+      }
+    } finally {
+      wsConfigState.value = previous
+      rmSync(monorepo, { recursive: true, force: true })
+    }
+  })
+
+  it("an unknown agent still fails clearly even with a populated workspace catalog", async () => {
+    const previous = wsConfigState.value
+    const monorepo = mkdtempSync(join(tmpdir(), "agp-monorepo-"))
+    const catalog = mkdtempSync(join(tmpdir(), "agp-catalog-"))
+    try {
+      writeTestAgentManifest(join(catalog, ".agents", "executor", "AGENT.md"), "executor")
+      wsConfigState.value = {
+        version: 1,
+        active: "daemon-workspace",
+        workspaces: [
+          {
+            slug: "daemon-workspace",
+            path: catalog,
+            addedAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+      }
+      const { deps } = baseDeps()
+      const result = await spawnAgentSession(deps, {
+        adapter: "mock",
+        cwd: monorepo,
+        agent: "ghost",
+      })
+      expect(result).toMatchObject({ ok: false, code: "invalid_agent" })
+      if (!result.ok) {
+        expect(result.message).toContain('no agent "ghost"')
+        expect(result.message).toContain(".agentproto/agents/<id>/AGENT.md")
+      }
+    } finally {
+      wsConfigState.value = previous
+      rmSync(monorepo, { recursive: true, force: true })
+      rmSync(catalog, { recursive: true, force: true })
     }
   })
 

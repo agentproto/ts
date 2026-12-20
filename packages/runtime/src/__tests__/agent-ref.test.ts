@@ -78,6 +78,47 @@ describe("resolveAgentRef", () => {
     ).toEqual({ ok: true, agentId: "executor" })
   })
 
+
+  it("resolves a daemon workspace catalog agent through .agents/<id>/AGENT.md", () => {
+    const catalog = "/catalog-workspace"
+    const manifestExists = (path: string) =>
+      path === join(catalog, ".agents", "executor", "AGENT.md")
+    expect(
+      resolveAgentRef(
+        { agent: "executor" },
+        { cwd: CWD, roleNames: ["executor", "supervisor"], catalogRoots: [catalog], manifestExists },
+      ),
+    ).toEqual({ ok: true, agentPath: join(catalog, ".agents", "executor", "AGENT.md") })
+  })
+
+  it("resolves an app-emitted .agentproto/agents/<id>/AGENT.md in the cwd or catalog", () => {
+    const catalog = "/catalog-workspace"
+    const manifestExists = (path: string) =>
+      path === join(catalog, ".agentproto", "agents", "executor", "AGENT.md")
+    expect(
+      resolveAgentRef(
+        { agent: "executor" },
+        { cwd: CWD, roleNames: ["executor"], catalogRoots: [catalog], manifestExists },
+      ),
+    ).toEqual({
+      ok: true,
+      agentPath: join(catalog, ".agentproto", "agents", "executor", "AGENT.md"),
+    })
+  })
+
+  it("prefers a valid repo-local manifest over the workspace catalog", () => {
+    const catalog = "/catalog-workspace"
+    const manifestExists = (path: string) =>
+      path === join(CWD, ".agents", "helper", "AGENT.md") ||
+      path === join(catalog, ".agents", "helper", "AGENT.md")
+    expect(
+      resolveAgentRef(
+        { agent: "helper" },
+        { cwd: CWD, roleNames: [], catalogRoots: [catalog], manifestExists },
+      ),
+    ).toEqual({ ok: true, agentId: "helper" })
+  })
+
   it("rule e: a known role name becomes `role`", () => {
     expect(
       resolveAgentRef(
@@ -119,7 +160,7 @@ describe("resolveAgentRef", () => {
       ok: false,
       code: "invalid_agent",
       message:
-        'agent_start: no agent "nope": no .agents/<id>/AGENT.md under the working directory and no role of that name (known: executor, supervisor).',
+        'agent_start: no agent "nope": no .agents/<id>/AGENT.md or .agentproto/agents/<id>/AGENT.md under the working directory or registered workspaces and no role of that name (known: executor, supervisor).',
     })
   })
 

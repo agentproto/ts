@@ -72,6 +72,25 @@ describe("resolveAgentManifestPath", () => {
     expect(out).toEqual({ ok: true, path: join("/ws", "./b/AGENT.md") })
   })
 
+  it("resolves agentId to the app-emitted .agentproto/agents layout when .agents is absent", async () => {
+    const root = await mktmp()
+    const dir = join(root, ".agentproto", "agents", "reviewer")
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, "AGENT.md"), "---\nschema: agent/v1\nid: reviewer\ndescription: r\n---\n", "utf8")
+    const out = resolveAgentManifestPath({ agentId: "reviewer" }, root)
+    expect(out).toEqual({ ok: true, path: join(dir, "AGENT.md") })
+  })
+
+  it("keeps the canonical .agents layout when both layouts exist", async () => {
+    const root = await mktmp()
+    await writeAgent(root, "reviewer")
+    const emittedDir = join(root, ".agentproto", "agents", "reviewer")
+    await mkdir(emittedDir, { recursive: true })
+    await writeFile(join(emittedDir, "AGENT.md"), "---\nschema: agent/v1\nid: reviewer\ndescription: r\n---\n", "utf8")
+    const out = resolveAgentManifestPath({ agentId: "reviewer" }, root)
+    expect(out).toEqual({ ok: true, path: join(root, ".agents", "reviewer", "AGENT.md") })
+  })
+
   it("errors clearly when agentId has no root", () => {
     const out = resolveAgentManifestPath({ agentId: "a" }, undefined)
     expect(out.ok).toBe(false)
