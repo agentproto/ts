@@ -115,6 +115,50 @@ describe("/cron REST route", () => {
     })
   })
 
+  it("POST /cron accepts catchUp, and PATCH {\"catchUp\":true} is no longer refused", async () => {
+    await withServer(async (base, scheduler) => {
+      const create = await fetch(`${base}/cron`, {
+        method: "POST",
+        headers: authed,
+        body: JSON.stringify({
+          schedule: "0 4 * * *",
+          action: { kind: "prompt-session", sessionId: "sess_x", prompt: "hi" },
+          catchUp: true,
+        }),
+      })
+      expect(create.status).toBe(201)
+      const created = (await create.json()) as { id: string; catchUp?: boolean }
+      expect(created.catchUp).toBe(true)
+
+      const patch = await fetch(`${base}/cron/${created.id}`, {
+        method: "PATCH",
+        headers: authed,
+        body: JSON.stringify({ catchUp: false }),
+      })
+      expect(patch.status).toBe(200)
+      expect(scheduler.get(created.id)?.catchUp).toBe(false)
+
+      const patchOn = await fetch(`${base}/cron/${created.id}`, {
+        method: "PATCH",
+        headers: authed,
+        body: JSON.stringify({ catchUp: true }),
+      })
+      expect(patchOn.status).toBe(200)
+      const read = await fetch(`${base}/cron/${created.id}`)
+      expect(read.status).toBe(200)
+      const readBody = (await read.json()) as { catchUp?: boolean }
+      expect(readBody.catchUp).toBe(true)
+      expect(scheduler.get(created.id)?.catchUp).toBe(true)
+
+      const bad = await fetch(`${base}/cron/${created.id}`, {
+        method: "PATCH",
+        headers: authed,
+        body: JSON.stringify({ catchUp: "yes" }),
+      })
+      expect(bad.status).toBe(400)
+    })
+  })
+
   it("refuses unauthenticated writes (no token) and leaves the scheduler untouched", async () => {
     await withServer(async (base, scheduler) => {
       const seed = await scheduler.create({

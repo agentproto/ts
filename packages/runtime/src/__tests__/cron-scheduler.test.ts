@@ -422,6 +422,49 @@ describe("CronScheduler", () => {
     }
   })
 
+  it("persists catchUp — created with it, then flipped by update, and it survives a reload", async () => {
+    const workspace = makeTmpWorkspace()
+    tmpDirs.push(workspace)
+    const persistPath = join(workspace, "cron-jobs.json")
+    const { sessionEvents: ev1, registry: r1 } = makeDeps(workspace)
+    const s1 = createCronScheduler({
+      sessionEvents: ev1, registry: r1, workspace, persistPath, persist: true,
+    })
+
+    const job = await s1.create({
+      schedule: "0 4 * * *",
+      label: "catch-up-job",
+      recurring: true,
+      action: { kind: "prompt-session", sessionId: "sess_x", prompt: "hi" },
+      catchUp: true,
+    })
+    expect(job.catchUp).toBe(true)
+    expect(s1.get(job.id)?.catchUp).toBe(true)
+
+    const off = await s1.update(job.id, { catchUp: false })
+    expect(off.catchUp).toBe(false)
+    // Updating another field must not clear an unrelated one.
+    const renamed = await s1.update(job.id, { label: "renamed" })
+    expect(renamed.catchUp).toBe(false)
+    await s1.update(job.id, { catchUp: true })
+    s1.shutdown()
+
+    const stored = JSON.parse(readFileSync(persistPath, "utf8")) as CronJob[]
+    expect(stored.find(j => j.id === job.id)?.catchUp).toBe(true)
+
+    const { sessionEvents: ev2, registry: r2 } = makeDeps(workspace)
+    const s2 = createCronScheduler({
+      sessionEvents: ev2, registry: r2, workspace, persistPath, persist: true,
+    })
+    try {
+      const reloaded = s2.get(job.id)
+      expect(reloaded?.catchUp).toBe(true)
+      expect(reloaded?.label).toBe("renamed")
+    } finally {
+      s2.shutdown()
+    }
+  })
+
   it("cron:fired / cron:succeeded events are emitted on run()", async () => {
     const workspace = makeTmpWorkspace()
     tmpDirs.push(workspace)

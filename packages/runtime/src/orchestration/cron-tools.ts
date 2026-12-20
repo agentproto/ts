@@ -84,6 +84,11 @@ export function registerCronTools(
       runTimeoutMs: z.number().int().positive().optional().describe(
         "Bound (ms) on following a spawned session's first turn before recording `timeout`. Default 30 min.",
       ),
+      catchUp: z.boolean().optional().describe(
+        "Missed-fire catch-up for a recurring job whose slot passed while the daemon was down: " +
+          "unset means on for `command` / `tool` actions, off for agent-spawning actions; " +
+          "`true` / `false` force it.",
+      ),
       expiresAt: z.iso.datetime().optional().describe(
         "ISO timestamp after which the job stops firing (deactivated on the next tick). " +
         "A job created from a session is `ownedBy` that session and defaults to 7 days; " +
@@ -117,6 +122,7 @@ export function registerCronTools(
             ? { maxConsecutiveFailures: input.maxConsecutiveFailures }
             : {}),
           ...(input.runTimeoutMs !== undefined ? { runTimeoutMs: input.runTimeoutMs } : {}),
+          ...(input.catchUp !== undefined ? { catchUp: input.catchUp } : {}),
           // The job belongs to the calling session (from `?callerSessionId=`),
           // so a dead owner's re-arms are retired with it — absent for a
           // human/root call, whose jobs live until deleted or expired.
@@ -282,6 +288,9 @@ export function registerCronTools(
       ),
       runTimeoutMs: z.number().int().positive().optional().describe(
         "Bound (ms) on following a spawned session's first turn before recording `timeout`.",
+      ),
+      catchUp: z.boolean().optional().describe(
+        "Force missed-fire catch-up on (`true`) or off (`false`) for a recurring job.",
       ),
       expiresAt: z.iso.datetime().nullable().optional().describe(
         "Set/replace the job's expiry (deactivated on the next tick); `null` clears it (never expires).",

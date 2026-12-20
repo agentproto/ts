@@ -65,6 +65,10 @@ export async function handleCron(
       json(400, { error: "invalid_body", message: 'notify must be "always" or "onFailure"' })
       return true
     }
+    if (b.catchUp !== undefined && typeof b.catchUp !== "boolean") {
+      json(400, { error: "invalid_body", message: "catchUp must be a boolean" })
+      return true
+    }
     try {
       const job = await scheduler.create({
         label: typeof b.label === "string" ? b.label : undefined,
@@ -72,6 +76,7 @@ export async function handleCron(
         timezone: typeof b.timezone === "string" ? b.timezone : undefined,
         recurring: typeof b.recurring === "boolean" ? b.recurring : true,
         action: action as import("../../automation/cron-scheduler.js").CronAction,
+        ...(typeof b.catchUp === "boolean" ? { catchUp: b.catchUp } : {}),
         ...(b.notify !== undefined
           ? { notify: b.notify as import("../../automation/cron-scheduler.js").CronNotify }
           : {}),
@@ -143,13 +148,14 @@ export async function handleCron(
       return true
     }
     const b = body as Record<string, unknown>
-    const allowed = new Set(["schedule", "label", "timezone", "recurring", "active", "action", "notify"])
+    const allowed = new Set(["schedule", "label", "timezone", "recurring", "active", "action", "notify", "catchUp"])
     if (Object.keys(b).some(key => !allowed.has(key)) ||
         (b.schedule !== undefined && (typeof b.schedule !== "string" || !b.schedule)) ||
         (b.label !== undefined && b.label !== null && typeof b.label !== "string") ||
         (b.timezone !== undefined && b.timezone !== null && typeof b.timezone !== "string") ||
         (b.recurring !== undefined && typeof b.recurring !== "boolean") ||
         (b.active !== undefined && typeof b.active !== "boolean") ||
+        (b.catchUp !== undefined && typeof b.catchUp !== "boolean") ||
         (b.notify !== undefined && b.notify !== null && b.notify !== "always" && b.notify !== "onFailure") ||
         (b.action !== undefined && (!b.action || typeof b.action !== "object" || Array.isArray(b.action)))) {
       json(400, { error: "invalid_body" })
