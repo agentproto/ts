@@ -44,7 +44,8 @@ if (result.ok) {
     or more distinct patterns of that file;
   - `form.<file stem>.alone` is `true` when the file declares
     `#! alone: <companion>` and a sentence matches this file but no pattern of
-    the companion file;
+    the companion file (the companion must exist and use the same source and
+    quote-handling settings);
   - each fact is copied under its name: a boolean or number as is, and an array
     of strings becomes its length.
 - `LIMITS` holds the projection bounds: `textChars`, `sentences`,

@@ -73,7 +73,7 @@ optional and they combine. Unknown or misplaced directives are load errors.
 | `#! regex: true` | Each pattern line is a regular expression instead of a literal substring. |
 | `#! source: attachments` or `#! source: attachments:<kind>` | Matches the text of the projection's attachments (all kinds, or only `attachment.kind === <kind>`) instead of `projection.text` / `sentences`. Each attachment is split into sentences. |
 | `#! require-words: <fact>` | Accepts a sentence only when it shares at least one word with an entry of the named projection fact. The fact must be an array of strings supplied by the caller at evaluation time (for example tool call inputs of a turn, or a list of known names). Words are compared with the same fold as literal patterns, and words shorter than 3 characters are ignored. A file with this directive must not contain pattern lines. |
-| `#! alone: <companion>` | Exposes `form.<stem>.alone`: true when at least one sentence matches this file and matches no pattern of the named companion file. The companion is another pattern file name (file stem) in the same pack. |
+| `#! alone: <companion>` | Exposes `form.<stem>.alone`: true when at least one sentence matches this file and matches no pattern of the named companion file. The companion is another pattern file name (file stem) in the same pack, and it must use the same `source` and `ignore-quotes` settings as this file. |
 
 Without `#! regex: true` a file keeps its literal semantics unchanged: each line
 is a substring, folded with `fold`, with a letter boundary at its letter ends.
@@ -198,7 +198,9 @@ A pattern file with `#! alone: <companion>` exposes `form.<stem>.alone`. It is
 true when at least one sentence matches this file and matches no pattern of the
 companion file (the companion is referenced by file stem, in the same pack).
 This expresses "this sentence matches A but not B" and lets a structural rule
-ignore a sentence that is neutralized by the companion.
+ignore a sentence that is neutralized by the companion. The companion must exist
+and use the same source selection and quote handling as the file that references
+it; mismatches are load errors.
 
 ### Migrating a TypeScript form to a pattern file
 

@@ -71,6 +71,38 @@ describe("require-words", () => {
     expect(signals["form.toolref"]).toBe(false)
   })
 
+  it("does not match when a fact word is only a numeric/letter prefix of a sentence word", () => {
+    const pack = packWith([
+      { name: "toolref", directives: ["#! require-words: tool_inputs"], patterns: [] },
+    ])
+    expect(
+      computeSignals(pack, { text: "Check api20 now.", facts: { tool_inputs: ["api2"] } })[
+        "form.toolref"
+      ],
+    ).toBe(false)
+    expect(
+      computeSignals(pack, { text: "sha256sum is present.", facts: { tool_inputs: ["sha256"] } })[
+        "form.toolref"
+      ],
+    ).toBe(false)
+    expect(
+      computeSignals(pack, { text: "value 120245.", facts: { tool_inputs: ["2024"] } })[
+        "form.toolref"
+      ],
+    ).toBe(false)
+  })
+
+  it("matches when the whole folded word is shared, including digits", () => {
+    const pack = packWith([
+      { name: "toolref", directives: ["#! require-words: tool_inputs"], patterns: [] },
+    ])
+    expect(
+      computeSignals(pack, { text: "Use api2 endpoint.", facts: { tool_inputs: ["api2"] } })[
+        "form.toolref"
+      ],
+    ).toBe(true)
+  })
+
   it("uses folded word comparison", () => {
     const pack = packWith([
       { name: "toolref", directives: ["#! require-words: tool_inputs"], patterns: [] },
@@ -149,6 +181,64 @@ describe("require-words", () => {
     const loaded = await loadPack(dir)
     expect(loaded.ok).toBe(false)
     if (!loaded.ok) expect(loaded.errors.join("\n")).toMatch(/must not contain pattern lines/)
+  })
+
+  it("is rejected at load time on conflicting require-words directives", async () => {
+    const dir = await writeTree({
+      "manifest.yaml": "id: p\nversion: 1.0.0\nrules: []\npatterns: ./patterns\n",
+      "patterns/bad.txt": "#! require-words: one\n#! require-words: two\n",
+    })
+    const loaded = await loadPack(dir)
+    expect(loaded.ok).toBe(false)
+    if (!loaded.ok) expect(loaded.errors.join("\n")).toMatch(/conflicting require-words facts/)
+  })
+
+  it("findPatternExcerpt works for a require-words file", async () => {
+    const { findPatternExcerpt } = await import("../signals.js")
+    const pack = packWith([
+      { name: "toolref", directives: ["#! require-words: tool_inputs"], patterns: [] },
+    ])
+    const excerpt = findPatternExcerpt(pack, {
+      text: "Nothing relevant. The migration completed.",
+      facts: { tool_inputs: ["migration"] },
+    })
+    expect(excerpt).toBe("The migration completed.")
+  })
+})
+
+describe("alone load-time validation", () => {
+  it("rejects conflicting alone directives", async () => {
+    const dir = await writeTree({
+      "manifest.yaml": "id: p\nversion: 1.0.0\nrules: []\npatterns: ./patterns\n",
+      "patterns/a.txt": "hello\n",
+      "patterns/b.txt": "world\n",
+      "patterns/open.txt": "#! alone: a\n#! alone: b\nwhy\n",
+    })
+    const loaded = await loadPack(dir)
+    expect(loaded.ok).toBe(false)
+    if (!loaded.ok) expect(loaded.errors.join("\n")).toMatch(/conflicting alone companions/)
+  })
+
+  it("rejects a companion with mismatched source settings at load time", async () => {
+    const dir = await writeTree({
+      "manifest.yaml": "id: p\nversion: 1.0.0\nrules: []\npatterns: ./patterns\n",
+      "patterns/answer.txt": "#! source: attachments:tool-result\nbecause\n",
+      "patterns/open.txt": "#! alone: answer\nwhy\n",
+    })
+    const loaded = await loadPack(dir)
+    expect(loaded.ok).toBe(false)
+    if (!loaded.ok)
+      expect(loaded.errors.join("\n")).toMatch(/must use the same source and ignore-quotes settings/)
+  })
+
+  it("keeps loading legacy packs that contain duplicate pattern file stems", async () => {
+    const dir = await writeTree({
+      "manifest.yaml": "id: p\nversion: 1.0.0\nrules: []\npatterns: ./patterns\n",
+      "patterns/foo.txt": "hello\n",
+      "patterns/foo.md": "world\n",
+    })
+    const loaded = await loadPack(dir)
+    expect(loaded.ok).toBe(true)
   })
 })
 

@@ -531,9 +531,9 @@ function matchingSentences(projected: Projection, file: CompiledPatternFile): st
     .map(entry => entry.sentence)
 }
 
-function resolveRequireWords(file: CompiledPatternFile, projected: Projection): string[] {
+function resolveRequireWords(file: CompiledPatternFile, projected: Projection): Set<string> {
   const fact = file.requireWordsFact
-  if (fact === undefined) return []
+  if (fact === undefined) return new Set()
   const facts = projected.facts
   if (facts === undefined || !(fact in facts)) {
     throw new Error(`pattern file ${file.name}: require-words fact "${fact}" is missing from projection.facts`)
@@ -546,12 +546,15 @@ function resolveRequireWords(file: CompiledPatternFile, projected: Projection): 
   for (const item of list) {
     for (const word of extractWords(item)) words.add(word)
   }
-  return [...words]
+  return words
 }
 
-function matchesRequireWordsSentence(foldedSentence: string, words: readonly string[]): boolean {
-  if (words.length === 0) return false
-  return words.some(word => containsPattern(foldedSentence, word))
+function matchesRequireWordsSentence(foldedSentence: string, words: ReadonlySet<string>): boolean {
+  if (words.size === 0) return false
+  for (const word of extractWords(foldedSentence)) {
+    if (words.has(word)) return true
+  }
+  return false
 }
 
 function requireWordsCounts(
@@ -584,14 +587,14 @@ function assertStringFactArray(fileName: string, factName: string, facts: Record
   }
 }
 
-function validatePackDeclarations(pack: RulesPack, projected: Projection): Map<string, CompiledPatternFile> {
+function validatePackDeclarations(pack: RulesPack, projected: Projection): CompiledPatternFile[] {
+  const compiled: CompiledPatternFile[] = []
   const compiledByName = new Map<string, CompiledPatternFile>()
   for (const file of pack.patterns ?? []) {
-    const compiled = compilePatternFile(file)
-    if (compiledByName.has(compiled.name)) {
-      throw new Error(`duplicate pattern file name "${compiled.name}"`)
-    }
-    compiledByName.set(compiled.name, compiled)
+    const entry = compilePatternFile(file)
+    compiled.push(entry)
+    // Last occurrence wins for name-based lookups.
+    compiledByName.set(entry.name, entry)
   }
   for (const file of compiledByName.values()) {
     if (file.requireWordsFact !== undefined) {
@@ -609,16 +612,14 @@ function validatePackDeclarations(pack: RulesPack, projected: Projection): Map<s
       }
     }
   }
-  return compiledByName
+  return compiled
 }
 
 export function findPatternExcerpt(pack: RulesPack, projected: Projection): string | undefined {
   const bounded = project(projected)
-  const compiledByName = validatePackDeclarations(pack, bounded)
-  for (const file of pack.patterns) {
-    const compiled = compiledByName.get(file.name)
-    if (compiled === undefined) continue
-    const match = countsForFile(bounded, compiled).find(entry => entry.hits > 0)
+  const compiled = validatePackDeclarations(pack, bounded)
+  for (const file of compiled) {
+    const match = countsForFile(bounded, file).find(entry => entry.hits > 0)
     if (match !== undefined) return match.sentence.trim().slice(0, 280)
   }
   return undefined
@@ -641,23 +642,21 @@ export function computeSignals(pack: RulesPack, projection: Projection): Record<
     }
   }
 
-  const compiledByName = validatePackDeclarations(pack, projected)
+  const compiled = validatePackDeclarations(pack, projected)
   const countsByName = new Map<string, Array<{ sentence: string; hits: number }>>()
-  for (const file of pack.patterns ?? []) {
-    const compiled = compiledByName.get(file.name)!
-    const counts = countsForFile(projected, compiled)
-    countsByName.set(compiled.name, counts)
+  for (const file of compiled) {
+    const counts = countsForFile(projected, file)
+    countsByName.set(file.name, counts)
     const count = counts.filter(entry => entry.hits > 0).length
-    signals[`form.${compiled.name}`] = count > 0
-    signals[`form.${compiled.name}.count`] = count
-    signals[`form.${compiled.name}.together`] = counts.some(entry => entry.hits >= 2)
+    signals[`form.${file.name}`] = count > 0
+    signals[`form.${file.name}.count`] = count
+    signals[`form.${file.name}.together`] = counts.some(entry => entry.hits >= 2)
   }
 
-  for (const file of pack.patterns ?? []) {
-    const compiled = compiledByName.get(file.name)!
-    if (compiled.aloneCompanion === undefined) continue
-    const self = countsByName.get(compiled.name) ?? []
-    const other = countsByName.get(compiled.aloneCompanion) ?? []
+  for (const file of compiled) {
+    if (file.aloneCompanion === undefined) continue
+    const self = countsByName.get(file.name) ?? []
+    const other = countsByName.get(file.aloneCompanion) ?? []
     let alone = false
     for (let i = 0; i < self.length; i++) {
       if ((self[i]?.hits ?? 0) > 0 && (other[i]?.hits ?? 0) === 0) {
@@ -665,7 +664,7 @@ export function computeSignals(pack: RulesPack, projection: Projection): Record<
         break
       }
     }
-    signals[`form.${compiled.name}.alone`] = alone
+    signals[`form.${file.name}.alone`] = alone
   }
 
   return signals

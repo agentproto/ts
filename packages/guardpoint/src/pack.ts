@@ -684,6 +684,30 @@ async function loadRules(
   return { rules }
 }
 
+interface PatternLoadMeta {
+  name: string
+  source: "text" | "attachments"
+  attachmentKind?: string
+  ignoreQuotes: boolean
+}
+
+function patternMeta(file: LoadedPatternFile): PatternLoadMeta {
+  let source: "text" | "attachments" = "text"
+  let attachmentKind: string | undefined
+  let ignoreQuotes = false
+  for (const raw of file.directives ?? []) {
+    const directive = parsePatternDirective(raw)
+    if (directive?.kind === "ignore-quotes") ignoreQuotes = true
+    if (directive?.kind === "source") {
+      source = "attachments"
+      attachmentKind = directive.attachmentKind
+    }
+  }
+  const meta: PatternLoadMeta = { name: file.name, source, ignoreQuotes }
+  if (attachmentKind !== undefined) meta.attachmentKind = attachmentKind
+  return meta
+}
+
 function parsePatterns(path: string, bytes: Uint8Array, errors: string[]): LoadedPatternFile {
   const name = basename(path, extname(path))
   const lines = Buffer.from(bytes).toString("utf8").split(/\r?\n/)
@@ -757,14 +781,31 @@ async function loadPatterns(
   }
   const names = new Set<string>()
   for (const file of patterns) {
-    if (names.has(file.name)) errors.push(`patterns/${file.name}: duplicate pattern file name "${file.name}"`)
     names.add(file.name)
+  }
+  const byName = new Map<string, PatternLoadMeta>()
+  for (const file of patterns) {
+    // Last occurrence wins for signal computation; keep that for static checks too.
+    byName.set(file.name, patternMeta(file))
   }
   for (const file of patterns) {
     for (const raw of file.directives ?? []) {
       const directive = parsePatternDirective(raw)
-      if (directive?.kind === "alone" && !names.has(directive.companion)) {
+      if (directive?.kind !== "alone") continue
+      const companion = byName.get(directive.companion)
+      if (companion === undefined) {
         errors.push(`patterns/${file.name}: alone companion "${directive.companion}" does not exist`)
+        continue
+      }
+      const self = byName.get(file.name)!
+      if (
+        self.source !== companion.source ||
+        self.attachmentKind !== companion.attachmentKind ||
+        self.ignoreQuotes !== companion.ignoreQuotes
+      ) {
+        errors.push(
+          `patterns/${file.name}: alone companion "${directive.companion}" must use the same source and ignore-quotes settings`,
+        )
       }
     }
   }
