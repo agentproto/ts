@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { stripOwnCallerStamp } from "../lifecycle/continue-fresh.js"
+import { stampDaemonCallerSessionId } from "../spawn/session-spawn/mcp-mounts.js"
 import { CALLER_SESSION_ID_HEADER, type SessionDescriptor } from "../sessions/sessions.js"
 
 type Servers = NonNullable<SessionDescriptor["mcpServers"]>
@@ -61,6 +62,27 @@ describe("stripOwnCallerStamp", () => {
     const out = stripOwnCallerStamp(mount({ ref: `${BASE}?callerSessionId=${PREV}` }), PREV)!
     expect(out[0]!.ref).toBe(BASE)
     expect(out[0]!.headers).toBeUndefined()
+  })
+
+  it("strips a path-carried identity stamp and preserves the rest of the query, then re-stamps for a new session", () => {
+    const out = stripOwnCallerStamp(
+      mount({
+        ref: `${BASE}/caller/${PREV}?callerSessionId=${PREV}&deferred=1`,
+        headers: { [CALLER_SESSION_ID_HEADER]: PREV },
+      }),
+      PREV,
+    )!
+    expect(out[0]!.ref).toBe(`${BASE}?deferred=1`)
+    expect(out[0]!.headers).toBeUndefined()
+
+    const restamped = stampDaemonCallerSessionId(out, {
+      daemonMcpUrl: BASE,
+      callerSessionId: "sess_next",
+    })!
+    expect(restamped[0]!.ref).toContain("/mcp/caller/sess_next")
+    expect(restamped[0]!.ref).toContain("callerSessionId=sess_next")
+    expect(restamped[0]!.ref).toContain("deferred=1")
+    expect(restamped[0]!.headers?.[CALLER_SESSION_ID_HEADER]).toBe("sess_next")
   })
 
   it("strips the header even when the ref is not a parseable URL", () => {

@@ -1363,7 +1363,7 @@ export async function startHttpServer(
     try {
       if (!opts.identity) return undefined
       // The raw claim, whatever its trust: the point is to count claims.
-      const claim = parseCallerSessionIdQuery(req.url ?? "") ?? parseCallerSessionIdHeader(req)
+      const claim = parseCallerSessionIdQuery(req.url ?? "") ?? callerSessionIdFromMcpPath(req.url ?? "") ?? parseCallerSessionIdHeader(req)
       const rawHeader = req.headers[SESSION_TOKEN_HEADER]
       const token = (Array.isArray(rawHeader) ? rawHeader[0] : rawHeader)?.trim() || undefined
       const mode = await opts.identity.mode()
@@ -1527,7 +1527,7 @@ export async function startHttpServer(
       attestationLog(
         classifyAttestation({
           header: Array.isArray(rawHeader) ? rawHeader[0] : rawHeader,
-          query: parseCallerSessionIdQuery(req.url ?? ""),
+          query: parseCallerSessionIdQuery(req.url ?? "") ?? callerSessionIdFromMcpPath(req.url ?? ""),
           shared: SHARED_CLAUDE_DESKTOP_ID,
           trusted: externalClaimTrusted(req),
         }),
