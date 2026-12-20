@@ -6,16 +6,37 @@
  * command line plus its OS start time. At the next boot the same hash must
  * match before the persisted pid is adopted or signalled. Descriptors saved
  * before those fingerprints existed fall back to a provider-aware executable
- * check (`cloudflared` for the Cloudflare providers, `ngrok` for ngrok, the
- * provider slug for adapters). Neither path keeps raw command lines on disk.
+ * check (`cloudflared` for the Cloudflare providers, `ngrok` for ngrok, an
+ * adapter package path segment for adapters). Neither path keeps raw command
+ * lines on disk. If the OS process data cannot be read, the checks fail
+ * closed (no adoption, no signal) rather than trusting a bare liveness probe.
  */
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 
-interface ProcessInfo {
+export interface ProcessInfo {
   argv: string[]
   started: string
+}
+
+export type ProcessInfoReader = (pid: number) => ProcessInfo | null
+
+function splitWindowsCommandLine(line: string): string[] {
+  const argv: string[] = []
+  let current = ""
+  let quoted = false
+  for (const ch of line) {
+    if (ch === '"') quoted = !quoted
+    else if (/\s/.test(ch) && !quoted) {
+      if (current) {
+        argv.push(current)
+        current = ""
+      }
+    } else current += ch
+  }
+  if (current) argv.push(current)
+  return argv
 }
 
 function readProcessInfo(pid: number): ProcessInfo | null {
@@ -34,9 +55,28 @@ function readProcessInfo(pid: number): ProcessInfo | null {
       return null
     }
   }
+  if (process.platform === "win32") {
+    try {
+      // CommandLine + CreationDate from CIM; stable process start time.
+      const script =
+        `$p = Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}"; ` +
+        `if ($p -and $p.CommandLine) { [Console]::Out.Write("$($p.CreationDate.ToFileTimeUtc())|$($p.CommandLine)") }`
+      const out = execFileSync(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-Command", script],
+        { encoding: "utf8", timeout: 3_000, stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
+      ).trim()
+      const bar = out.indexOf("|")
+      if (bar <= 0) return null
+      const argv = splitWindowsCommandLine(out.slice(bar + 1))
+      return argv.length > 0 ? { argv, started: out.slice(0, bar) } : null
+    } catch {
+      return null
+    }
+  }
   try {
-    // Fallback for non-/proc platforms: lstart is stable for the process
-    // lifetime, unlike etime.
+    // POSIX fallback without /proc (macOS/BSD): lstart is stable for the
+    // process lifetime, unlike etime.
     const out = execFileSync("ps", ["-p", String(pid), "-o", "lstart=", "-o", "args="], {
       encoding: "utf8",
       timeout: 1_000,
@@ -51,32 +91,52 @@ function readProcessInfo(pid: number): ProcessInfo | null {
   }
 }
 
-/** Provider-aware executable name for legacy descriptors without a fingerprint. */
-export function expectedConnectorExecutable(provider: string): string {
+function providerParts(provider: string): { expected: string; adapter: boolean } {
   const raw = provider.trim().toLowerCase()
+  const hasAdapterPrefix = /(?:^|[/\\@])agentproto-(?:adapter|harness)-/.test(raw)
   const tail = (raw.split("/").pop() ?? raw).replace(/^agentproto-(?:adapter|harness)-/, "")
-  if (tail === "quick" || tail === "named" || tail.startsWith("cloudflare-")) return "cloudflared"
-  if (tail === "ngrok") return "ngrok"
-  return tail
+  if (tail === "quick" || tail === "named" || tail.startsWith("cloudflare-")) {
+    return { expected: "cloudflared", adapter: false }
+  }
+  if (tail === "ngrok") return { expected: "ngrok", adapter: false }
+  return { expected: tail, adapter: hasAdapterPrefix || !raw.includes("cloudflare") }
 }
 
-function basename(token: string): string {
-  return token.split(/[\\/]/).pop()?.toLowerCase() ?? ""
+/** Provider-aware executable name for legacy descriptors without a fingerprint. */
+export function expectedConnectorExecutable(provider: string): string {
+  return providerParts(provider).expected
+}
+
+function matchesExecutable(name: string, expected: string): boolean {
+  return name === expected || name === `${expected}.exe`
 }
 
 /** Pure argv matcher, exported for tests. */
 export function commandLineMatchesProvider(argv: readonly string[], provider: string): boolean {
-  const expected = expectedConnectorExecutable(provider)
+  const { expected, adapter } = providerParts(provider)
   if (!expected) return false
   return argv.some(arg => {
-    const lower = arg.toLowerCase()
-    return basename(lower) === expected || lower.includes(expected)
+    const segments = arg.toLowerCase().split(/[\\/]+/).filter(Boolean)
+    const base = segments[segments.length - 1] ?? ""
+    if (matchesExecutable(base, expected)) return true
+    if (!adapter) return false
+    // Adapter packages may run through node; require an adapter package path
+    // segment, never a bare substring or a random file name containing the slug.
+    return segments.some(seg =>
+      seg === `agentproto-adapter-${expected}` ||
+      seg === `agentproto-harness-${expected}` ||
+      seg.startsWith(`agentproto-adapter-${expected}@`) ||
+      seg.startsWith(`agentproto-harness-${expected}@`),
+    )
   })
 }
 
 /** Hash of command line + process start time; null when unreadable. */
-export function fingerprintProcess(pid: number): string | null {
-  const info = readProcessInfo(pid)
+export function fingerprintProcess(
+  pid: number,
+  readInfo: ProcessInfoReader = readProcessInfo,
+): string | null {
+  const info = readInfo(pid)
   if (!info) return null
   return createHash("sha256")
     .update(info.argv.join("\0"))
@@ -87,8 +147,12 @@ export function fingerprintProcess(pid: number): string | null {
 }
 
 /** Whether a live pid's command line identifies the expected provider. */
-export function processMatchesProvider(pid: number, provider: string): boolean {
-  const info = readProcessInfo(pid)
+export function processMatchesProvider(
+  pid: number,
+  provider: string,
+  readInfo: ProcessInfoReader = readProcessInfo,
+): boolean {
+  const info = readInfo(pid)
   return info ? commandLineMatchesProvider(info.argv, provider) : false
 }
 

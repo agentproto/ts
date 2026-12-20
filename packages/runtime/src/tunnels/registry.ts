@@ -30,11 +30,13 @@ import { CLOUDFLARE_QUICK_SLUG } from "../remote-providers/quick.js"
 import { CLOUDFLARE_NAMED_SLUG } from "../remote-providers/named.js"
 import { CLOUDFLARE_MANAGED_SLUG } from "../remote-providers/cloudflare-managed.js"
 import { CLOUDFLARE_PROVISIONED_SLUG } from "../remote-providers/cloudflare-provisioned.js"
+import { NGROK_SLUG } from "../remote-providers/ngrok.js"
 import {
   fingerprintProcess,
   isPidAlive,
   killPid,
   processMatchesProvider,
+  type ProcessInfoReader,
 } from "./process-identity.js"
 
 /** Providers whose descriptor tracks a `hostnames` list (swap-capable). */
@@ -277,6 +279,8 @@ export interface TunnelRegistryOptions {
   isConnectorProcess?: (pid: number, provider: string) => boolean
   /** Process fingerprint reader (tests); defaults to cmdline+start-time hash. */
   readProcessFingerprint?: (pid: number) => string | null
+  /** Process-info reader (tests) feeding fingerprint + provider fallback. */
+  readProcessInfo?: ProcessInfoReader
   /** Signal seam (tests). Defaults to `process.kill(pid, signal)`. */
   killProcess?: (pid: number, signal?: NodeJS.Signals) => void
 }
@@ -302,6 +306,7 @@ export class TunnelRegistry {
   private readonly gatewayGuard: TunnelRegistryOptions["gatewayGuard"]
   private readonly isProcessAlive: (pid: number) => boolean
   private readonly isConnectorProcess?: TunnelRegistryOptions["isConnectorProcess"]
+  private readonly readProcessInfo?: ProcessInfoReader
   private readonly readProcessFingerprint: (pid: number) => string | null
   private readonly killProcess: (pid: number, signal?: NodeJS.Signals) => void
   private persistTimer: ReturnType<typeof setTimeout> | null = null
@@ -319,7 +324,10 @@ export class TunnelRegistry {
     this.gatewayGuard = opts.gatewayGuard
     this.isProcessAlive = opts.isProcessAlive ?? isPidAlive
     this.isConnectorProcess = opts.isConnectorProcess
-    this.readProcessFingerprint = opts.readProcessFingerprint ?? fingerprintProcess
+    this.readProcessInfo = opts.readProcessInfo
+    this.readProcessFingerprint =
+      opts.readProcessFingerprint ??
+      (opts.readProcessInfo ? pid => fingerprintProcess(pid, opts.readProcessInfo) : fingerprintProcess)
     this.killProcess = opts.killProcess ?? killPid
 
     this.loadFromDisk()
@@ -748,12 +756,12 @@ export class TunnelRegistry {
       // for a test-injected mock that carries no capabilities. Third-party
       // providers (caps unknown here) are attempted.
       const caps = builtinProviderCapabilities(entry.desc.provider)
-      // Only quick tunnels are inherently ephemeral. ngrok's built-in handle
-      // advertises stableUrl:false without creds, but a reserved domain makes
-      // an explicitly autostart tunnel stable across restarts.
+      const slug = normalizeProviderSlug(entry.desc.provider)
+      // Only quick tunnels are inherently ephemeral. An explicitly autostart
+      // ngrok tunnel opts into relaunch even without a reserved domain (new
+      // URL), while its reserved-domain form stays stable across restarts.
       const ephemeral =
-        normalizeProviderSlug(entry.desc.provider) === CLOUDFLARE_QUICK_SLUG ||
-        (caps?.stableUrl === false && normalizeProviderSlug(entry.desc.provider) !== "ngrok")
+        slug === CLOUDFLARE_QUICK_SLUG || (caps?.stableUrl === false && slug !== NGROK_SLUG)
       if (ephemeral) {
         this.reapOrphan(entry)
         this.onLog?.(
@@ -1105,7 +1113,7 @@ export class TunnelRegistry {
     if (pid <= 0 || !this.isProcessAlive(pid)) return false
     if (this.isConnectorProcess) return this.isConnectorProcess(pid, provider)
     if (identity !== undefined) return this.readProcessFingerprint(pid) === identity
-    return processMatchesProvider(pid, provider)
+    return processMatchesProvider(pid, provider, this.readProcessInfo)
   }
 
   /** Stop a verified orphan pid through the injectable kill seam. */

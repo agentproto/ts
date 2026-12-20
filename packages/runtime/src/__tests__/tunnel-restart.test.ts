@@ -9,7 +9,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { TunnelRegistry, type TunnelDescriptor } from "../tunnels/registry.js"
-import { commandLineMatchesProvider } from "../tunnels/process-identity.js"
+import {
+  commandLineMatchesProvider,
+  fingerprintProcess,
+  processMatchesProvider,
+} from "../tunnels/process-identity.js"
 import type { ProviderStartOptions, RemoteProvider } from "../remote-providers/types.js"
 
 interface Rec {
@@ -414,7 +418,7 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
 })
 
 describe("connector process identity", () => {
-  it("matches provider-specific executables for legacy descriptors without a token", () => {
+  it("matches only the executable token or adapter package path, never a substring", () => {
     expect(commandLineMatchesProvider(["/usr/local/bin/ngrok", "http", "7000"], "ngrok")).toBe(true)
     expect(commandLineMatchesProvider(["/opt/bin/cloudflared", "tunnel", "run"], "ngrok")).toBe(false)
     expect(
@@ -423,9 +427,20 @@ describe("connector process identity", () => {
     expect(
       commandLineMatchesProvider(["node", "/usr/lib/agentproto-adapter-relay/bin.js"], "@scope/agentproto-adapter-relay"),
     ).toBe(true)
+    // Negative cases: token in an argument or filename must not pass.
+    expect(
+      commandLineMatchesProvider(["vim", "/home/u/cloudflared.yml"], "cloudflare-provisioned"),
+    ).toBe(false)
+    expect(
+      commandLineMatchesProvider(["vim", "/home/u/cloudflared.log"], "cloudflare-provisioned"),
+    ).toBe(false)
+    expect(
+      commandLineMatchesProvider(["node", "/tmp/relay-notes.js"], "@scope/agentproto-adapter-relay"),
+    ).toBe(false)
+    expect(commandLineMatchesProvider(["curl", "https://ngrok.example.test"], "ngrok")).toBe(false)
   })
 
-  it("adopts a live non-cloudflare orphan through the provider-aware probe", async () => {
+  it("adopts a live non-cloudflare orphan through the real provider-aware fallback", async () => {
     const persistPath = join(tmp, "ngrok-orphan.json")
     writeTunnels(persistPath, [
       provisionedFixture({
@@ -446,7 +461,10 @@ describe("connector process identity", () => {
       rec,
       {
         isProcessAlive: pid => pid === 987654321,
-        isConnectorProcess: (pid, provider) => pid === 987654321 && provider === "ngrok",
+        readProcessInfo: pid =>
+          pid === 987654321
+            ? { argv: ["/usr/local/bin/ngrok", "http", "4000"], started: "12345" }
+            : null,
         killProcess: pid => void kills.push(pid),
       },
       persistPath,
@@ -461,6 +479,51 @@ describe("connector process identity", () => {
       pid: 987654321,
       publicUrl: "https://demo.ngrok-free.app",
     })
+    expect(reg.get("tun_ngrok")?.pidIdentity).toMatch(/^[0-9a-f]{32}$/)
+  })
+
+  it("does not adopt or signal a legacy pid whose process only mentions the binary in an argument", async () => {
+    const persistPath = join(tmp, "substring-pid.json")
+    writeTunnels(persistPath, [provisionedFixture({ pid: 987654321 })])
+    const rec: Rec = { starts: [], stops: 0 }
+    const kills: number[] = []
+    const reg = makeRegistry(
+      rec,
+      {
+        isProcessAlive: () => true,
+        readProcessInfo: () => ({ argv: ["vim", "/home/u/cloudflared.yml"], started: "1" }),
+        killProcess: pid => void kills.push(pid),
+      },
+      persistPath,
+    )
+    await reg.restoreOnBoot()
+
+    expect(kills).toEqual([])
+    expect(rec.starts).toHaveLength(1)
+    expect(reg.get("tun_legacy")).toMatchObject({ status: "active", pid: 4242 })
+  })
+
+  it("fails closed when OS process info is unavailable", async () => {
+    const readInfo = () => null
+    expect(fingerprintProcess(1234, readInfo)).toBeNull()
+    expect(processMatchesProvider(1234, "cloudflare-provisioned", readInfo)).toBe(false)
+
+    const persistPath = join(tmp, "no-info.json")
+    writeTunnels(persistPath, [provisionedFixture({ pid: 987654321 })])
+    const rec: Rec = { starts: [], stops: 0 }
+    const kills: number[] = []
+    const reg = makeRegistry(
+      rec,
+      {
+        isProcessAlive: () => true,
+        readProcessInfo: readInfo,
+        killProcess: pid => void kills.push(pid),
+      },
+      persistPath,
+    )
+    await reg.restoreOnBoot()
+    expect(kills).toEqual([])
+    expect(rec.starts).toHaveLength(1)
   })
 
   it("requires the persisted fingerprint to match before adopting a pid", async () => {
