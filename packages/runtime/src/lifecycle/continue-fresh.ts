@@ -189,8 +189,25 @@ export function stripOwnCallerStamp(
     } catch {
       return next
     }
-    if (url.searchParams.get("callerSessionId") !== prevId) return next
-    url.searchParams.delete("callerSessionId")
+    const pathPrefix = "/mcp/caller/"
+    const pathHasPrev =
+      url.pathname.startsWith(pathPrefix) &&
+      (() => {
+        try {
+          return decodeURIComponent(url.pathname.slice(pathPrefix.length)) === prevId
+        } catch {
+          return url.pathname.slice(pathPrefix.length) === prevId
+        }
+      })()
+    const queryHasPrev = url.searchParams.get("callerSessionId") === prevId
+    if (!pathHasPrev && !queryHasPrev) return next
+    if (queryHasPrev) url.searchParams.delete("callerSessionId")
+    if (pathHasPrev) {
+      // Drop the trailing `/caller/<prevId>` segment so a fresh stamp can
+      // re-inject the successor's identity.
+      const idx = url.pathname.indexOf(pathPrefix)
+      url.pathname = idx >= 0 ? url.pathname.slice(0, idx) : "/mcp"
+    }
     return { ...next, ref: url.toString() }
   })
 }

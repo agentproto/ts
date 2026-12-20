@@ -37,8 +37,7 @@ export function delegationReachFor(
     const ref = typeof entry.ref === "string" ? entry.ref : ""
     if (ref.includes("/mcp/orchestrator")) continue
     const targetsDaemon =
-      (opts.daemonMcpUrl !== undefined &&
-        (ref === opts.daemonMcpUrl || ref.startsWith(`${opts.daemonMcpUrl}?`))) ||
+      (opts.daemonMcpUrl !== undefined && targetsDaemonGateway(ref, opts.daemonMcpUrl)) ||
       entry.name === "agentproto"
     if (!targetsDaemon) continue
     const query = new URLSearchParams(ref.includes("?") ? ref.slice(ref.indexOf("?") + 1) : "")
@@ -86,6 +85,44 @@ export function shouldInjectDaemonSelfMount(
  * 1), and an explicit `agent_start.daemonMount: true` opt-in, so the URL
  * logic lives in exactly one place.
  */
+/**
+ * Encode the caller session id into the daemon MCP gateway path
+ * (`/mcp/caller/<sessionId>`). A path segment survives clients that rebuild
+ * the mount URL and drop the query string (the identity then remains in the
+ * endpoint itself). The query and header carriers are still added by callers.
+ */
+export function daemonMcpUrlWithCallerPath(daemonMcpUrl: string, callerSessionId: string): string {
+  try {
+    const u = new URL(daemonMcpUrl)
+    const base = u.pathname.replace(/\/+$/, "")
+    u.pathname = `${base}/caller/${encodeURIComponent(callerSessionId)}`
+    return u.toString()
+  } catch {
+    const qIdx = daemonMcpUrl.indexOf("?")
+    const head = qIdx === -1 ? daemonMcpUrl : daemonMcpUrl.slice(0, qIdx)
+    const tail = qIdx === -1 ? "" : daemonMcpUrl.slice(qIdx)
+    return `${head.replace(/\/+$/, "")}/caller/${encodeURIComponent(callerSessionId)}${tail}`
+  }
+}
+
+
+/** Inject `/caller/<id>` into a daemon /mcp gateway ref's path (idempotent).
+ *  Only touches the plain `/mcp` gateway path; orchestrator/imported routes are
+ *  left alone. */
+export function injectCallerPathIntoRef(ref: string, callerSessionId: string): string {
+  try {
+    const u = new URL(ref)
+    const base = u.pathname.replace(/\/+$/, "")
+    const suffix = `/caller/${encodeURIComponent(callerSessionId)}`
+    if (base.endsWith(suffix)) return ref
+    if (!base.endsWith("/mcp")) return ref
+    u.pathname = `${base}${suffix}`
+    return u.toString()
+  } catch {
+    return ref
+  }
+}
+
 export function buildDaemonSelfMountEntry(
   daemonMcpUrl: string,
   opts: {
@@ -104,9 +141,12 @@ export function buildDaemonSelfMountEntry(
     toolProfile?: string
   },
 ): AcpMcpServer {
+  // Carry the identity in the path so it survives URL normalization that
+  // drops the query string; query + header below remain as redundant carriers.
+  const base = daemonMcpUrlWithCallerPath(daemonMcpUrl, opts.callerSessionId)
   let ref = opts.delegationDenied
-    ? `${daemonMcpUrl}${daemonMcpUrl.includes("?") ? "&" : "?"}denyTools=${DELEGATION_TOOL_NAMES.join(",")}`
-    : daemonMcpUrl
+    ? `${base}${base.includes("?") ? "&" : "?"}denyTools=${DELEGATION_TOOL_NAMES.join(",")}`
+    : base
   if (opts.allowTools !== undefined && opts.allowTools.length > 0) {
     ref += `${ref.includes("?") ? "&" : "?"}allowTools=${encodeURIComponent(opts.allowTools.join(","))}&deferred=0`
   } else if (opts.deferredToolsOverride !== undefined) {
@@ -116,12 +156,11 @@ export function buildDaemonSelfMountEntry(
     ref += `${ref.includes("?") ? "&" : "?"}profile=${encodeURIComponent(opts.toolProfile)}`
   }
   ref += `${ref.includes("?") ? "&" : "?"}callerSessionId=${encodeURIComponent(opts.callerSessionId)}`
-  // The identity travels BOTH ways: the query above (the historical carrier,
-  // read by the `?callerSessionId=` trust checks) AND a dedicated header
-  // (the robust carrier: a client that rebuilds or normalizes the mount URL
-  // drops the query, and an anonymous session means `message_parent` can
-  // neither identify its caller nor report up, and every spawn it makes
-  // lands as a depth-0 orphan). See `CALLER_SESSION_ID_HEADER`.
+  // The identity travels THREE ways: the path above (survives query-string
+  // stripping), the query above (historical carrier, read by trust checks),
+  // and a dedicated header (survives URL rebuilds that keep headers). A
+  // client that drops any one of them still identifies its caller. See
+  // `CALLER_SESSION_ID_HEADER`.
   return {
     name: "agentproto",
     transport: "http",
@@ -163,7 +202,10 @@ export function targetsDaemonGateway(ref: string, daemonMcpUrl: string): boolean
   if (!sameDaemonOrigin(target, daemon)) return false
   const targetPath = target.pathname.replace(/\/+$/, "")
   const daemonPath = daemon.pathname.replace(/\/+$/, "")
-  return targetPath === daemonPath
+  // Exact match, or the path-carried caller identity form
+  // (`/mcp/caller/<sessionId>`), which keeps identity in the URL path for
+  // clients that drop query strings.
+  return targetPath === daemonPath || targetPath.startsWith(`${daemonPath}/caller/`)
 }
 
 /** Is `ref` on the daemon's imported-MCP passthrough (`<daemon /mcp>/imported/<id>`)?
@@ -260,15 +302,41 @@ export function stampDaemonCallerSessionId(
     // An entry that already carries a caller identity (an explicit pin, or
     // one left over from a prior stamp) is respected and never overwritten.
     let next = entry
-    if (!entry.ref.includes("callerSessionId=") && !hasHeader(entry.headers, CALLER_SESSION_ID_HEADER)) {
-      const sep = entry.ref.includes("?") ? "&" : "?"
+    const query = queryCallerSessionId(entry.ref)
+    const header = headerValue(entry.headers, CALLER_SESSION_ID_HEADER)
+    const pathId = pathCallerSessionId(entry.ref)
+    const hasAnyIdentity = query !== null || header !== undefined || pathId !== null
+    const conflicts =
+      (query !== null && query !== opts.callerSessionId) ||
+      (header !== undefined && header !== opts.callerSessionId) ||
+      (pathId !== null && pathId !== opts.callerSessionId)
+    if (!hasAnyIdentity) {
+      // No identity at all — stamp query + path + header.
+      const refWithPath = injectCallerPathIntoRef(entry.ref, opts.callerSessionId)
+      const sep = refWithPath.includes("?") ? "&" : "?"
       next = {
         ...entry,
-        ref: `${entry.ref}${sep}callerSessionId=${encodeURIComponent(opts.callerSessionId)}`,
+        ref: `${refWithPath}${sep}callerSessionId=${encodeURIComponent(opts.callerSessionId)}`,
         headers: {
           ...entry.headers,
           [CALLER_SESSION_ID_HEADER]: opts.callerSessionId,
         },
+      }
+    } else if (!conflicts) {
+      // Identity already names this caller but may lack a carrier (e.g. an
+      // older mount stamped with only query+header, or a path-only mount).
+      // Fill missing carriers so the identity survives clients that drop the
+      // query string or do not forward custom headers.
+      let ref = next.ref ?? ""
+      const refWithPath = injectCallerPathIntoRef(ref, opts.callerSessionId)
+      if (refWithPath !== ref) ref = refWithPath
+      if (queryCallerSessionId(ref) === null) {
+        const sep = ref.includes("?") ? "&" : "?"
+        ref = `${ref}${sep}callerSessionId=${encodeURIComponent(opts.callerSessionId)}`
+      }
+      if (ref !== next.ref) next = { ...next, ref }
+      if (!hasHeader(next.headers, CALLER_SESSION_ID_HEADER)) {
+        next = { ...next, headers: { ...next.headers, [CALLER_SESSION_ID_HEADER]: opts.callerSessionId } }
       }
     }
     if (
@@ -332,6 +400,33 @@ export function queryCallerSessionId(ref: string): string | null {
   }
 }
 
+/** The `callerSessionId` carried in the `/mcp/caller/<id>` path form, or null. */
+export function pathCallerSessionId(ref: string): string | null {
+  try {
+    const url = new URL(ref)
+    const m = url.pathname.match(/\/mcp\/caller\/([^/]+)$/)
+    if (!m) return null
+    const decoded = decodeURIComponent(m[1]!)
+    return /^[A-Za-z0-9._:-]{1,128}$/.test(decoded) ? decoded : null
+  } catch {
+    return null
+  }
+}
+
+/** Parse the caller session id carried in a `/mcp/caller/<id>` request path.
+ *  Returns undefined when the path is not that form or the id is invalid. */
+export function callerSessionIdFromMcpPath(urlOrPath: string): string | undefined {
+  const raw = (urlOrPath.split("?")[0] ?? "").replace(/\/+$/, "")
+  let path = raw
+  if (!raw.startsWith("/")) {
+    try { path = new URL(raw).pathname.replace(/\/+$/, "") } catch { path = raw }
+  }
+  const prefix = "/mcp/caller/"
+  if (!path.startsWith(prefix)) return undefined
+  let decoded: string
+  try { decoded = decodeURIComponent(path.slice(prefix.length)) } catch { return undefined }
+  return /^[A-Za-z0-9._:-]{1,128}$/.test(decoded) ? decoded : undefined
+}
 /** The value of header `name`, matched case-insensitively. */
 export function headerValue(
   headers: Record<string, string> | undefined,
@@ -349,7 +444,7 @@ export function hasHeader(headers: Record<string, string> | undefined, name: str
   return Object.keys(headers).some(k => k.toLowerCase() === name)
 }
 
-/** Does every caller identity this mount carries (query and header) name
+/** Does every caller identity this mount carries (query, path and header) name
  *  `sessionId`? A mount pinned to another session must not carry this
  *  session's token. */
 export function speaksAs(entry: AcpMcpServer, sessionId: string): boolean {
@@ -360,6 +455,8 @@ export function speaksAs(entry: AcpMcpServer, sessionId: string): boolean {
     return false
   }
   if (query !== null && query !== sessionId) return false
+  const pathId = pathCallerSessionId(entry.ref ?? "")
+  if (pathId !== null && pathId !== sessionId) return false
   for (const [k, v] of Object.entries(entry.headers ?? {})) {
     if (k.toLowerCase() === CALLER_SESSION_ID_HEADER && v !== sessionId) return false
   }

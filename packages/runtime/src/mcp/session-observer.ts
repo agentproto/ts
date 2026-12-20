@@ -219,7 +219,18 @@ export function isDaemonMountFor(
   if (entry.transport !== "http" || typeof entry.ref !== "string") return false
   try {
     const url = new URL(entry.ref)
-    return url.pathname === "/mcp" && url.searchParams.get("callerSessionId") === sessionId
+    if (url.searchParams.get("callerSessionId") === sessionId) {
+      return url.pathname === "/mcp" || url.pathname === `/mcp/caller/${encodeURIComponent(sessionId)}`
+    }
+    // Path-carried identity form (`/mcp/caller/<id>`), which survives clients
+    // that drop the query string.
+    const prefix = "/mcp/caller/"
+    if (url.pathname.startsWith(prefix)) {
+      const raw = url.pathname.slice(prefix.length)
+      const decoded = (() => { try { return decodeURIComponent(raw) } catch { return raw } })()
+      return decoded === sessionId
+    }
+    return false
   } catch {
     return false
   }

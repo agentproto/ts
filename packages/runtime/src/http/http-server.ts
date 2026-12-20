@@ -76,6 +76,7 @@ import { worktreeGcJobs, worktreeGcBackgroundView, worktreeGcJobView } from "../
 import type { BackgroundJobProgress } from "../automation/background-jobs.js"
 import { resolveCodexThreadClaim } from "../codex-caller-claim.js"
 import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, retiredErrorWire, CALLER_SESSION_ID_HEADER } from "../sessions/sessions.js"
+import { callerSessionIdFromMcpPath } from "../spawn/session-spawn/mcp-mounts.js"
 import { createSessionScreencastReader, serveSessionScreencast } from "../browser/session-screencast.js"
 import { createSessionLiveRelay } from "../sessions/live-relay.js"
 import { classifyAttestation, createAttestationLogGate } from "../claude-session-attest-log.js"
@@ -1271,10 +1272,9 @@ export async function startHttpServer(
     return value && /^[A-Za-z0-9._-]{1,128}$/.test(value) ? value : undefined
   }
 
-  /** The caller's session id for this request: the trusted query claim, else
-   *  the identity header (same trust rules; see `externalClaimTrusted`). */
+  /** Caller session id: trusted query/path claim, else identity header (same trust rules). */
   function resolveCallerSessionId(req: IncomingMessage): string | undefined {
-    const fromQuery = parseCallerSessionIdQuery(req.url ?? "")
+    const fromQuery = parseCallerSessionIdQuery(req.url ?? "") ?? callerSessionIdFromMcpPath(req.url ?? "")
     // The bridge's attested Claude Code session wins over the shared
     // `claude-desktop` identity (and over no identity): the call is then the
     // real `cc:<id>` row, the same one the hooks touch. Any other claimed
@@ -2551,7 +2551,7 @@ export async function startHttpServer(
           await handleImportedMcp(req, res, importId)
           return
         }
-        if (path === "/mcp") {
+        if (path === "/mcp" || path.startsWith("/mcp/caller/")) {
           await handleMcp(req, res)
           return
         }

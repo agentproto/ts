@@ -34,6 +34,7 @@ import {
   stampDaemonCallerSessionId,
   stripSessionTokenHeaders,
 } from "../spawn/session-spawn.js"
+import { callerSessionIdFromMcpPath } from "../spawn/session-spawn/mcp-mounts.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
@@ -75,16 +76,32 @@ function noopHeartbeat(): HeartbeatRunner {
 }
 
 describe("caller identity on a daemon mount", () => {
-  it("the claude-code self-mount carries the session identity BOTH in the query and in a header", () => {
+  it("the claude-code self-mount carries the session identity in the path, query and header", () => {
     // The mount the daemon hands a claude-code (ACP) session: the identity
-    // must survive a client that rebuilds the URL, so it travels in a header
-    // as well as in the query.
+    // must survive a client that rebuilds the URL or drops the query string,
+    // so it travels in the path and a header as well as in the query.
     const entry = buildDaemonSelfMountEntry("http://127.0.0.1:18790/mcp", {
       delegationDenied: false,
       callerSessionId: "sess_abc",
     })
+    expect(entry.ref).toContain("/mcp/caller/sess_abc")
     expect(entry.ref).toContain("callerSessionId=sess_abc")
     expect(entry.headers?.[CALLER_IDENTITY_HEADER]).toBe("sess_abc")
+  })
+
+  it("an ACP harness mount that drops the query string still carries identity in the path", () => {
+    // ACP harnesses receive the MCP server as {type:"http", url, headers}.
+    // Some clients rebuild the URL and drop its query string; the path-carried
+    // identity keeps the caller session attached (query-string loss).
+    const entry = buildDaemonSelfMountEntry("http://127.0.0.1:18790/mcp", {
+      delegationDenied: false,
+      callerSessionId: "sess_acp_child",
+    })
+    const url = new URL(entry.ref!)
+    // Simulate a client that strips query params but keeps the path.
+    url.search = ""
+    expect(url.pathname).toBe("/mcp/caller/sess_acp_child")
+    expect(callerSessionIdFromMcpPath(url.toString())).toBe("sess_acp_child")
   })
 
   it("stamps a mount that spells this daemon's endpoint differently (localhost vs 127.0.0.1)", () => {
@@ -95,10 +112,24 @@ describe("caller identity on a daemon mount", () => {
       [{ name: "agentproto", transport: "http", ref: "http://localhost:18790/mcp" }],
       { daemonMcpUrl: "http://127.0.0.1:18790/mcp", callerSessionId: "sess_child" },
     )
-    expect(stamped?.[0]?.ref).toBe(
-      "http://localhost:18790/mcp?callerSessionId=sess_child",
-    )
+    // Identity is carried three ways (path survives query stripping, query is
+    // the historical carrier, header survives URL rebuilds).
+    expect(stamped?.[0]?.ref).toContain("/mcp/caller/sess_child")
+    expect(stamped?.[0]?.ref).toContain("callerSessionId=sess_child")
+    expect(stamped?.[0]?.ref?.startsWith("http://localhost:18790/mcp/caller/sess_child")).toBe(true)
     expect(stamped?.[0]?.headers?.[CALLER_IDENTITY_HEADER]).toBe("sess_child")
+  })
+
+  it("upgrades an existing query+header mount to also carry the path identity", () => {
+    // Older mounts carried identity in query+header only. Upgrading adds the
+    // path carrier so query-string-dropping clients can still identify.
+    const stamped = stampDaemonCallerSessionId(
+      [{ name: "agentproto", transport: "http", ref: "http://127.0.0.1:18790/mcp?callerSessionId=sess_old", headers: { [CALLER_IDENTITY_HEADER]: "sess_old" } }],
+      { daemonMcpUrl: "http://127.0.0.1:18790/mcp", callerSessionId: "sess_old" },
+    )!
+    expect(stamped[0]?.ref).toContain("/mcp/caller/sess_old")
+    expect(stamped[0]?.ref).toContain("callerSessionId=sess_old")
+    expect(stamped[0]?.headers?.[CALLER_IDENTITY_HEADER]).toBe("sess_old")
   })
 
   it("leaves a foreign endpoint and the scoped orchestrator sub-gateway untouched", () => {
@@ -150,6 +181,45 @@ describe("caller identity on a daemon mount", () => {
       await client.listTools()
       await client.close()
       expect(seen).toContain("sess_header_only")
+    } finally {
+      await http.stop()
+    }
+  })
+
+  it("the gateway resolves the caller from the path when the query is dropped and no header is sent", async () => {
+    // A client that rebuilds the mount URL and keeps only the path (drops the
+    // query string and does not forward custom headers) — a client symptom where the caller identity must still reach the gateway.
+    const seen: (string | undefined)[] = []
+    const mcpServerFactory = async (
+      _denyTools?: ReadonlySet<string>,
+      callerSessionId?: string,
+    ) => {
+      seen.push(callerSessionId)
+      const { server } = await createMcpServer({ specs: [], name: "main", version: "0" })
+      server.tool("probe", "probe", {}, async () => ({
+        content: [{ type: "text" as const, text: "ok" }],
+      }))
+      return server
+    }
+    const port = await freePort()
+    const http = await startHttpServer({
+      port,
+      auth: { mode: "none" },
+      mcpServerFactory,
+      conversations: noopConversations(),
+      events: createRuntimeEvents(),
+      heartbeat: noopHeartbeat(),
+      meta: { workspace: process.cwd(), registered: [] },
+    })
+    try {
+      const client = new Client({ name: "identity-path-test", version: "0.0.1" })
+      // Connect to the PATH form, no query, no identity header.
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp/caller/sess_path_only`)),
+      )
+      await client.listTools()
+      await client.close()
+      expect(seen).toContain("sess_path_only")
     } finally {
       await http.stop()
     }
