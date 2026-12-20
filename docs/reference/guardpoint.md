@@ -72,11 +72,13 @@ optional and they combine. Unknown or misplaced directives are load errors.
 | `#! ignore-quotes: true` | Removes quoted spans (`«…»`, `“…”`, `"…"`, replaced by a space) and lines starting with `>` before matching. |
 | `#! regex: true` | Each pattern line is a regular expression instead of a literal substring. |
 | `#! source: attachments` or `#! source: attachments:<kind>` | Matches the text of the projection's attachments (all kinds, or only `attachment.kind === <kind>`) instead of `projection.text` / `sentences`. Each attachment is split into sentences. |
+| `#! require-words: <fact>` | Accepts a sentence only when it shares at least one word with an entry of the named projection fact. The fact must be an array of strings supplied by the caller at evaluation time (for example tool call inputs of a turn, or a list of known names). Words are compared with the same fold as literal patterns, and words shorter than 3 characters are ignored. A file with this directive must not contain pattern lines. |
+| `#! alone: <companion>` | Exposes `form.<stem>.alone`: true when at least one sentence matches this file and matches no pattern of the named companion file. The companion is another pattern file name (file stem) in the same pack. |
 
 Without `#! regex: true` a file keeps its literal semantics unchanged: each line
 is a substring, folded with `fold`, with a letter boundary at its letter ends.
-A pack that uses none of the directives above keeps its digest (the digest is
-over file bytes) and its verdicts.
+A pack that uses none of the directives keeps its digest (the digest is over file
+bytes) and its verdicts.
 
 #### Regex patterns
 
@@ -168,11 +170,35 @@ file, each loaded pattern file, and each loaded case file.
   - `form.<file stem>` — true when at least one pattern in that pattern file
     matches a sentence;
   - `form.<file stem>.count` — the number of matching sentences;
-  - `form.<file stem>.together`: true when at least one sentence matches two or
+  - `form.<file stem>.together` — true when at least one sentence matches two or
     more distinct patterns (distinct lines) of that file. It works for literal
     and regex files; the same pattern matching twice does not count;
+  - `form.<file stem>.alone` — true when the file declares `#! alone: <companion>`
+    and at least one sentence matches this file but matches no pattern of the
+    companion file. Sentences are compared by position in the same source.
   - each fact copied under its own name: booleans and numbers as is, arrays of
     strings as their length.
+
+### Runtime word overlap (`require-words`)
+
+A pattern file with `#! require-words: <fact>` has no pattern lines. At
+evaluation time the caller supplies `projection.facts.<fact>` as an array of
+strings (for example tool call inputs collected for the turn, or a list of known
+names). A sentence matches when its folded words share at least one word with
+any folded word from those entries. Words shorter than 3 characters are ignored.
+An empty list matches nothing. A missing fact, or a fact that is not an array of
+strings, is a load/evaluation error with an explicit message.
+
+This keeps the engine generic: the caller owns how the list is built; the engine
+only compares words.
+
+### Per-sentence exclusion (`alone`)
+
+A pattern file with `#! alone: <companion>` exposes `form.<stem>.alone`. It is
+true when at least one sentence matches this file and matches no pattern of the
+companion file (the companion is referenced by file stem, in the same pack).
+This expresses "this sentence matches A but not B" and lets a structural rule
+ignore a sentence that is neutralized by the companion.
 
 ### Migrating a TypeScript form to a pattern file
 
@@ -184,9 +210,18 @@ one sentence", and write the rule as a `when` over `form.<stem>` and
 but two required patterns do not appear in the same sentence). The test
 `signals-regex.test.ts` shows a complete two-pattern pack.
 
+Migration note: existing packs need no change. Packs that do not use
+`require-words` or `alone` keep the same digest and the same verdicts. To adopt
+the new capabilities, add the directive to a pattern file and reference the new
+signals (`form.<stem>`, `form.<stem>.count`, `form.<stem>.alone`) from rules;
+for `require-words`, also supply the named string-array fact in the projection.
+
 Deliberately outside the engine: lookbehind and backreferences, per-sentence
-logic beyond "two distinct patterns together" (for example ordering of the two
-matches), a signal over the text of a plain string fact, and any model call.
+logic beyond "two distinct patterns together" and "matches this file but no
+pattern of one named companion" (for example ordering of two matches, or
+multi-companion boolean composition beyond rules), semantic word matching
+(stemming, embeddings), a signal over the text of a plain string fact, and any
+model call.
 
 ## Compilation and evaluation
 

@@ -33,8 +33,12 @@ export const LIMITS = {
 const DIRECTIVE_IGNORE_QUOTES = "#! ignore-quotes: true"
 const DIRECTIVE_REGEX = "#! regex: true"
 const DIRECTIVE_SOURCE = /^#! source: attachments(?::([a-z0-9][a-z0-9._-]*))?$/
+const DIRECTIVE_REQUIRE_WORDS = /^#! require-words:\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*$/
+const DIRECTIVE_ALONE = /^#! alone:\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*$/
 const MAX_REGEX_CHARS = 512
 const LETTER = /\p{L}/u
+const WORD = /[\p{L}\p{N}]+/gu
+const MIN_WORD_LENGTH = 3
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -227,6 +231,8 @@ export type PatternDirective =
   | { kind: "ignore-quotes" }
   | { kind: "regex" }
   | { kind: "source"; attachmentKind?: string }
+  | { kind: "require-words"; fact: string }
+  | { kind: "alone"; companion: string }
 
 /** Parse one `#!` line; undefined when the directive is not supported. */
 export function parsePatternDirective(line: string): PatternDirective | undefined {
@@ -239,7 +245,38 @@ export function parsePatternDirective(line: string): PatternDirective | undefine
       ? { kind: "source" }
       : { kind: "source", attachmentKind: source[1] }
   }
+  const requireWords = DIRECTIVE_REQUIRE_WORDS.exec(value)
+  if (requireWords !== null) return { kind: "require-words", fact: requireWords[1]! }
+  const alone = DIRECTIVE_ALONE.exec(value)
+  if (alone !== null) return { kind: "alone", companion: alone[1]! }
   return undefined
+}
+
+function extractWords(text: string): Set<string> {
+  const out = new Set<string>()
+  for (const match of fold(text).matchAll(WORD)) {
+    const word = match[0]
+    if (word.length >= MIN_WORD_LENGTH) out.add(word)
+  }
+  return out
+}
+
+function wordList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const out: string[] = []
+  for (const item of value) {
+    if (typeof item !== "string") return undefined
+    out.push(item)
+  }
+  return out
+}
+
+function stringFactList(
+  facts: Record<string, SignalValue | string[]> | undefined,
+  fact: string,
+): string[] | undefined {
+  if (facts === undefined) return undefined
+  return wordList(facts[fact])
 }
 
 function bodyHasQuantifier(body: string): boolean {
@@ -362,6 +399,8 @@ interface CompiledPatternFile {
   ignoreQuotes: boolean
   source: "text" | "attachments"
   attachmentKind?: string
+  requireWordsFact?: string
+  aloneCompanion?: string
 }
 
 function compilePatternFile(file: {
@@ -373,6 +412,8 @@ function compilePatternFile(file: {
   let regex = false
   let source: "text" | "attachments" = "text"
   let attachmentKind: string | undefined
+  let requireWordsFact: string | undefined
+  let aloneCompanion: string | undefined
   const apply = (line: string): void => {
     const directive = parsePatternDirective(line)
     if (directive === undefined) {
@@ -380,9 +421,19 @@ function compilePatternFile(file: {
     }
     if (directive.kind === "ignore-quotes") ignoreQuotes = true
     else if (directive.kind === "regex") regex = true
-    else {
+    else if (directive.kind === "source") {
       source = "attachments"
       attachmentKind = directive.attachmentKind
+    } else if (directive.kind === "require-words") {
+      if (requireWordsFact !== undefined && requireWordsFact !== directive.fact) {
+        throw new Error(`pattern file ${file.name}: conflicting require-words facts "${requireWordsFact}" and "${directive.fact}"`)
+      }
+      requireWordsFact = directive.fact
+    } else {
+      if (aloneCompanion !== undefined && aloneCompanion !== directive.companion) {
+        throw new Error(`pattern file ${file.name}: conflicting alone companions "${aloneCompanion}" and "${directive.companion}"`)
+      }
+      aloneCompanion = directive.companion
     }
   }
   for (const rawDirective of file.directives ?? []) {
@@ -435,6 +486,8 @@ function compilePatternFile(file: {
     source,
   }
   if (attachmentKind !== undefined) compiled.attachmentKind = attachmentKind
+  if (requireWordsFact !== undefined) compiled.requireWordsFact = requireWordsFact
+  if (aloneCompanion !== undefined) compiled.aloneCompanion = aloneCompanion
   return compiled
 }
 
@@ -478,10 +531,95 @@ function matchingSentences(projected: Projection, file: CompiledPatternFile): st
     .map(entry => entry.sentence)
 }
 
+function resolveRequireWords(file: CompiledPatternFile, projected: Projection): string[] {
+  const fact = file.requireWordsFact
+  if (fact === undefined) return []
+  const facts = projected.facts
+  if (facts === undefined || !(fact in facts)) {
+    throw new Error(`pattern file ${file.name}: require-words fact "${fact}" is missing from projection.facts`)
+  }
+  const list = stringFactList(facts, fact)
+  if (list === undefined) {
+    throw new Error(`pattern file ${file.name}: require-words fact "${fact}" must be an array of strings`)
+  }
+  const words = new Set<string>()
+  for (const item of list) {
+    for (const word of extractWords(item)) words.add(word)
+  }
+  return [...words]
+}
+
+function matchesRequireWordsSentence(foldedSentence: string, words: readonly string[]): boolean {
+  if (words.length === 0) return false
+  return words.some(word => containsPattern(foldedSentence, word))
+}
+
+function requireWordsCounts(
+  projected: Projection,
+  file: CompiledPatternFile,
+): Array<{ sentence: string; hits: number }> {
+  const words = resolveRequireWords(file, projected)
+  const out: Array<{ sentence: string; hits: number }> = []
+  for (const sentence of sourceSentences(projected, file)) {
+    const folded = fold(sentence)
+    out.push({ sentence, hits: matchesRequireWordsSentence(folded, words) ? 1 : 0 })
+  }
+  return out
+}
+
+function countsForFile(
+  projected: Projection,
+  file: CompiledPatternFile,
+): Array<{ sentence: string; hits: number }> {
+  if (file.requireWordsFact !== undefined) return requireWordsCounts(projected, file)
+  return matchCounts(projected, file)
+}
+
+function assertStringFactArray(fileName: string, factName: string, facts: Record<string, SignalValue | string[]> | undefined): void {
+  if (facts === undefined || !(factName in facts)) {
+    throw new Error(`pattern file ${fileName}: require-words fact "${factName}" is missing from projection.facts`)
+  }
+  if (stringFactList(facts, factName) === undefined) {
+    throw new Error(`pattern file ${fileName}: require-words fact "${factName}" must be an array of strings`)
+  }
+}
+
+function validatePackDeclarations(pack: RulesPack, projected: Projection): Map<string, CompiledPatternFile> {
+  const compiledByName = new Map<string, CompiledPatternFile>()
+  for (const file of pack.patterns ?? []) {
+    const compiled = compilePatternFile(file)
+    if (compiledByName.has(compiled.name)) {
+      throw new Error(`duplicate pattern file name "${compiled.name}"`)
+    }
+    compiledByName.set(compiled.name, compiled)
+  }
+  for (const file of compiledByName.values()) {
+    if (file.requireWordsFact !== undefined) {
+      assertStringFactArray(file.name, file.requireWordsFact, projected.facts)
+    }
+    if (file.aloneCompanion !== undefined) {
+      const companion = compiledByName.get(file.aloneCompanion)
+      if (companion === undefined) {
+        throw new Error(`pattern file ${file.name}: alone companion "${file.aloneCompanion}" does not exist`)
+      }
+      if (file.source !== companion.source || file.attachmentKind !== companion.attachmentKind || file.ignoreQuotes !== companion.ignoreQuotes) {
+        throw new Error(
+          `pattern file ${file.name}: alone companion "${file.aloneCompanion}" must use the same source and ignore-quotes settings`,
+        )
+      }
+    }
+  }
+  return compiledByName
+}
+
 export function findPatternExcerpt(pack: RulesPack, projected: Projection): string | undefined {
+  const bounded = project(projected)
+  const compiledByName = validatePackDeclarations(pack, bounded)
   for (const file of pack.patterns) {
-    const match = matchingSentences(projected, compilePatternFile(file))[0]
-    if (match !== undefined) return match.trim().slice(0, 280)
+    const compiled = compiledByName.get(file.name)
+    if (compiled === undefined) continue
+    const match = countsForFile(bounded, compiled).find(entry => entry.hits > 0)
+    if (match !== undefined) return match.sentence.trim().slice(0, 280)
   }
   return undefined
 }
@@ -503,13 +641,31 @@ export function computeSignals(pack: RulesPack, projection: Projection): Record<
     }
   }
 
+  const compiledByName = validatePackDeclarations(pack, projected)
+  const countsByName = new Map<string, Array<{ sentence: string; hits: number }>>()
   for (const file of pack.patterns ?? []) {
-    const compiled = compilePatternFile(file)
-    const counts = matchCounts(projected, compiled)
+    const compiled = compiledByName.get(file.name)!
+    const counts = countsForFile(projected, compiled)
+    countsByName.set(compiled.name, counts)
     const count = counts.filter(entry => entry.hits > 0).length
     signals[`form.${compiled.name}`] = count > 0
     signals[`form.${compiled.name}.count`] = count
     signals[`form.${compiled.name}.together`] = counts.some(entry => entry.hits >= 2)
+  }
+
+  for (const file of pack.patterns ?? []) {
+    const compiled = compiledByName.get(file.name)!
+    if (compiled.aloneCompanion === undefined) continue
+    const self = countsByName.get(compiled.name) ?? []
+    const other = countsByName.get(compiled.aloneCompanion) ?? []
+    let alone = false
+    for (let i = 0; i < self.length; i++) {
+      if ((self[i]?.hits ?? 0) > 0 && (other[i]?.hits ?? 0) === 0) {
+        alone = true
+        break
+      }
+    }
+    signals[`form.${compiled.name}.alone`] = alone
   }
 
   return signals

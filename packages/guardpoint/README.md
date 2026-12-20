@@ -40,6 +40,11 @@ if (result.ok) {
   - `form.<file stem>` is `true` when at least one pattern in that pattern file
     matches a sentence;
   - `form.<file stem>.count` is the number of matching sentences;
+  - `form.<file stem>.together` is `true` when at least one sentence matches two
+    or more distinct patterns of that file;
+  - `form.<file stem>.alone` is `true` when the file declares
+    `#! alone: <companion>` and a sentence matches this file but no pattern of
+    the companion file;
   - each fact is copied under its name: a boolean or number as is, and an array
     of strings becomes its length.
 - `LIMITS` holds the projection bounds: `textChars`, `sentences`,
@@ -168,10 +173,15 @@ A pack is a directory:
 - Each file under `patterns` is a text file with one pattern per line; blank
   lines and lines starting with `#` are ignored, except `#!` directive lines. It
   loads as `{ name: <file stem>, patterns: string[], directives: string[] }`.
-  The only directive is `#! ignore-quotes: true`, which must appear before the
-  first pattern; it removes quoted spans (`«…»`, `“…”`, `"…"`, replaced by a
-  space) and lines starting with `>` before matching. Unknown or misplaced
-  directives are load errors.
+  Directives must appear before the first pattern. Supported directives:
+  `#! ignore-quotes: true` (remove quoted spans and lines starting with `>`),
+  `#! regex: true` (each line is a regular expression in the accepted safe
+  subset), `#! source: attachments[:kind]` (match attachment text instead of the
+  message text), `#! require-words: <fact>` (match when a sentence shares a word
+  with an array-of-strings fact supplied in the projection), and
+  `#! alone: <companion>` (expose `form.<stem>.alone` when a sentence matches
+  this file but not the named companion file). Unknown or misplaced directives
+  are load errors.
 - Every file under `cases` loads as `{ path, bytes }`, where `path` is relative
   to the pack directory in POSIX form and `bytes` are the raw file bytes.
 

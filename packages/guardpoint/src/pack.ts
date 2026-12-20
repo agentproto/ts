@@ -690,17 +690,36 @@ function parsePatterns(path: string, bytes: Uint8Array, errors: string[]): Loade
   const patterns: string[] = []
   const directives: string[] = []
   let seenPattern = false
+  let requireWordsFact: string | undefined
+  let aloneCompanion: string | undefined
   for (const line of lines) {
     const value = line.trim()
     if (value === "") continue
     if (value.startsWith("#!")) {
       if (seenPattern) {
         errors.push(`${path}: directive "${value}" must appear before the first pattern`)
-      } else if (parsePatternDirective(value) === undefined) {
-        errors.push(`${path}: unknown directive "${value}"`)
-      } else {
-        directives.push(value)
+        continue
       }
+      const directive = parsePatternDirective(value)
+      if (directive === undefined) {
+        errors.push(`${path}: unknown directive "${value}"`)
+        continue
+      }
+      if (directive.kind === "require-words") {
+        if (requireWordsFact !== undefined && requireWordsFact !== directive.fact) {
+          errors.push(`${path}: conflicting require-words facts "${requireWordsFact}" and "${directive.fact}"`)
+          continue
+        }
+        requireWordsFact = directive.fact
+      }
+      if (directive.kind === "alone") {
+        if (aloneCompanion !== undefined && aloneCompanion !== directive.companion) {
+          errors.push(`${path}: conflicting alone companions "${aloneCompanion}" and "${directive.companion}"`)
+          continue
+        }
+        aloneCompanion = directive.companion
+      }
+      directives.push(value)
       continue
     }
     if (value.startsWith("#")) continue
@@ -712,6 +731,9 @@ function parsePatterns(path: string, bytes: Uint8Array, errors: string[]): Loade
       const problem = validateRegexPattern(pattern)
       if (problem !== undefined) errors.push(`${path}: pattern "${pattern}": ${problem}`)
     }
+  }
+  if (requireWordsFact !== undefined && patterns.length > 0) {
+    errors.push(`${path}: require-words pattern files must not contain pattern lines`)
   }
   return { name, patterns, directives }
 }
@@ -732,6 +754,19 @@ async function loadPatterns(
     const bytes = await readPackFileOnce(root, path, "patterns", errors, loadedFiles)
     if (bytes === null) continue
     patterns.push(parsePatterns(path, bytes, errors))
+  }
+  const names = new Set<string>()
+  for (const file of patterns) {
+    if (names.has(file.name)) errors.push(`patterns/${file.name}: duplicate pattern file name "${file.name}"`)
+    names.add(file.name)
+  }
+  for (const file of patterns) {
+    for (const raw of file.directives ?? []) {
+      const directive = parsePatternDirective(raw)
+      if (directive?.kind === "alone" && !names.has(directive.companion)) {
+        errors.push(`patterns/${file.name}: alone companion "${directive.companion}" does not exist`)
+      }
+    }
   }
   return { patterns }
 }
