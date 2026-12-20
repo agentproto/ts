@@ -334,7 +334,7 @@ export function validateRegexPattern(source: string): string | undefined {
       const open = stack.pop()
       if (open === undefined) break
       const rest = source.slice(i + 1)
-      const repeated = /^(?:[*+]|\\{\d+,\\})/.test(rest)
+      const repeated = /^(?:[*+]|\{\d+,\})/.test(rest)
       const body = source.slice(open + 1, i).replace(/^\?[:=!>]/, "").replace(/^\?<[^>]+>/, "")
       if (repeated && bodyHasQuantifier(body)) {
         return "a group holding a quantifier may not be repeated without an upper bound"
@@ -447,7 +447,7 @@ function sourceSentences(projected: Projection, file: CompiledPatternFile): stri
       if (file.attachmentKind !== undefined && attachment.kind !== file.attachmentKind) continue
       if (typeof attachment.text !== "string") continue
       for (const sentence of splitSentences(clean(attachment.text))) {
-        if (out.length >= LIMITS.sentences || chars >= LIMITS.attachments * LIMITS.attachmentChars) {
+        if (out.length >= LIMITS.sentences || chars >= LIMITS.textChars) {
           return out
         }
         out.push(sentence)

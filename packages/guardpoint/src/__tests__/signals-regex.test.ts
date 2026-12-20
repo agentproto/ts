@@ -99,6 +99,8 @@ describe("#! regex: true", () => {
     expect(validateRegexPattern("(?:a|b*)*c")).toMatch(/upper bound/)
     expect(validateRegexPattern("(a|aa)+b")).toMatch(/upper bound/)
     expect(validateRegexPattern("(a|a)*c")).toMatch(/upper bound/)
+    expect(validateRegexPattern("(a+){2,}")).toMatch(/upper bound/)
+    expect(validateRegexPattern("(a|aa){2,}")).toMatch(/upper bound/)
     expect(validateRegexPattern("a*")).toMatch(/empty string/)
     expect(validateRegexPattern("(")).toMatch(/invalid regex/)
     expect(validateRegexPattern("a".repeat(600))).toMatch(/longer/)
@@ -110,6 +112,8 @@ describe("#! regex: true", () => {
     expect(validateRegexPattern("((?:ab))+")).toBeUndefined()
     expect(validateRegexPattern("([+*])+")).toBeUndefined()
     expect(validateRegexPattern("([a+])+")).toBeUndefined()
+    // Bounded repetition is safe.
+    expect(validateRegexPattern("(ab){2,5}")).toBeUndefined()
   })
 
   it("replaces lookbehind with a bounded pattern plus a negative signal", () => {
