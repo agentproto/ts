@@ -71,6 +71,7 @@ optional and they combine. Unknown or misplaced directives are load errors.
 | --- | --- |
 | `#! ignore-quotes: true` | Removes quoted spans (`«…»`, `“…”`, `"…"`, replaced by a space) and lines starting with `>` before matching. |
 | `#! regex: true` | Each pattern line is a regular expression instead of a literal substring. |
+| `#! regex-from: <fact>` | Takes the regular-expression lines from the named runtime fact (an array of strings supplied through projection) instead of the file body. The lines use the same safe-regex validator, folding and compilation as `#! regex: true`; the file must contain no static pattern lines and must not combine with `#! regex: true`. |
 | `#! source: attachments` or `#! source: attachments:<kind>` | Matches the text of the projection's attachments (all kinds, or only `attachment.kind === <kind>`) instead of `projection.text` / `sentences`. Each attachment is split into sentences. |
 | `#! require-words: <fact>` | Accepts a sentence only when it shares at least one word with an entry of the named projection fact. The fact must be an array of strings supplied by the caller at evaluation time (for example tool call inputs of a turn, or a list of known names). Words are compared with the same fold as literal patterns, words shorter than 3 characters are ignored, and matching is whole-word (not substring). A file with this directive must not contain pattern lines, and `form.<stem>.together` is always false for it. |
 | `#! alone: <companion>` | Exposes `form.<stem>.alone`: true when at least one sentence matches this file and matches no pattern of the named companion file. The companion is another pattern file name (file stem) in the same pack, and it must use the same `source` and `ignore-quotes` settings as this file. |
@@ -105,6 +106,25 @@ Accepted subset, checked at load time and again when signals are computed:
 The subset is a guard against obvious catastrophic cases, not a proof that every
 accepted pattern runs in linear time. Matching is synchronous and runs on each
 sentence, so keep patterns bounded and specific.
+
+#### Regex patterns from a fact
+
+A file with `#! regex-from: <fact>` takes its expression lines from
+`projection.facts.<fact>` at runtime instead of from its own body. The fact must
+be an array of strings; each entry is validated with the same safe-regex subset
+as `#! regex: true` (source entries are not folded; they are tested against the
+folded sentence), compiled the same way, and contributes
+`form.<stem>`, `form.<stem>.count`, `form.<stem>.together` and `form.<stem>.alone`
+like an equivalent static regex file. It composes with `#! ignore-quotes` and
+`#! alone`, but cannot contain static pattern lines or combine with
+`#! regex: true`.
+
+Validation is fail closed. An invalid entry is a pack-load error naming the fact
+and its zero-based entry index when the fact is supplied to `loadPack(dir,
+projection)`; the same check runs again when signals are computed. An absent
+fact or an empty array contributes no patterns and no error. The file body bytes
+still determine the pack digest, so a pack that does not use this directive keeps
+its digest and verdicts.
 
 Idiom replacing a lookbehind: put the forbidden context in a second pattern
 file and combine the two signals in a structural rule. "`verifier` not preceded

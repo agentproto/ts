@@ -32,6 +32,7 @@ export const LIMITS = {
 
 const DIRECTIVE_IGNORE_QUOTES = "#! ignore-quotes: true"
 const DIRECTIVE_REGEX = "#! regex: true"
+const DIRECTIVE_REGEX_FROM = /^#! regex-from:\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*$/
 const DIRECTIVE_SOURCE = /^#! source: attachments(?::([a-z0-9][a-z0-9._-]*))?$/
 const DIRECTIVE_REQUIRE_WORDS = /^#! require-words:\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*$/
 const DIRECTIVE_ALONE = /^#! alone:\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s*$/
@@ -230,6 +231,7 @@ function containsPattern(sentence: string, pattern: string): boolean {
 export type PatternDirective =
   | { kind: "ignore-quotes" }
   | { kind: "regex" }
+  | { kind: "regex-from"; fact: string }
   | { kind: "source"; attachmentKind?: string }
   | { kind: "require-words"; fact: string }
   | { kind: "alone"; companion: string }
@@ -239,6 +241,8 @@ export function parsePatternDirective(line: string): PatternDirective | undefine
   const value = line.trim()
   if (value === DIRECTIVE_IGNORE_QUOTES) return { kind: "ignore-quotes" }
   if (value === DIRECTIVE_REGEX) return { kind: "regex" }
+  const regexFrom = DIRECTIVE_REGEX_FROM.exec(value)
+  if (regexFrom !== null) return { kind: "regex-from", fact: regexFrom[1]! }
   const source = DIRECTIVE_SOURCE.exec(value)
   if (source !== null) {
     return source[1] === undefined
@@ -396,6 +400,7 @@ interface CompiledPatternFile {
   patterns: string[]
   regexes: RegExp[]
   regex: boolean
+  regexFromFact?: string
   ignoreQuotes: boolean
   source: "text" | "attachments"
   attachmentKind?: string
@@ -403,13 +408,18 @@ interface CompiledPatternFile {
   aloneCompanion?: string
 }
 
-function compilePatternFile(file: {
-  name: string
-  patterns: string[]
-  directives?: string[]
-}): CompiledPatternFile {
+function compilePatternFile(
+  file: {
+    name: string
+    patterns: string[]
+    directives?: string[]
+  },
+  regexFromLines?: string[],
+): CompiledPatternFile {
   let ignoreQuotes = false
   let regex = false
+  let staticRegex = false
+  let regexFromFact: string | undefined
   let source: "text" | "attachments" = "text"
   let attachmentKind: string | undefined
   let requireWordsFact: string | undefined
@@ -420,8 +430,16 @@ function compilePatternFile(file: {
       throw new Error(`pattern file ${file.name}: unsupported directive "${line}"`)
     }
     if (directive.kind === "ignore-quotes") ignoreQuotes = true
-    else if (directive.kind === "regex") regex = true
-    else if (directive.kind === "source") {
+    else if (directive.kind === "regex") {
+      regex = true
+      staticRegex = true
+    } else if (directive.kind === "regex-from") {
+      if (staticRegex || regexFromFact !== undefined) {
+        throw new Error(`pattern file ${file.name}: regex-from cannot be combined with static patterns or another regex-from fact`)
+      }
+      regexFromFact = directive.fact
+      regex = true
+    } else if (directive.kind === "source") {
       source = "attachments"
       attachmentKind = directive.attachmentKind
     } else if (directive.kind === "require-words") {
@@ -441,6 +459,9 @@ function compilePatternFile(file: {
     if (line === "") continue
     apply(line)
   }
+  if (regexFromFact !== undefined && staticRegex) {
+    throw new Error(`pattern file ${file.name}: regex-from cannot be combined with #! regex: true`)
+  }
   let seenPattern = false
   const lines: string[] = []
   for (const rawLine of file.patterns) {
@@ -457,14 +478,23 @@ function compilePatternFile(file: {
     seenPattern = true
     lines.push(line)
   }
+  if (regexFromFact !== undefined) {
+    if (lines.length > 0) {
+      throw new Error(`pattern file ${file.name}: regex-from pattern files must not contain pattern lines`)
+    }
+    lines.push(...(regexFromLines ?? []))
+  }
   const patterns: string[] = []
   const regexes: RegExp[] = []
   const seen = new Set<string>()
-  for (const line of lines) {
-    if (regex) {
+  for (const [index, line] of lines.entries()) {
+    if (regex || regexFromFact !== undefined) {
       const problem = validateRegexPattern(line)
       if (problem !== undefined) {
-        throw new Error(`pattern file ${file.name}: pattern "${line}": ${problem}`)
+        const detail = regexFromFact !== undefined
+          ? `fact "${regexFromFact}" entry ${index}: pattern "${line}": ${problem}`
+          : `pattern "${line}": ${problem}`
+        throw new Error(`pattern file ${file.name}: ${detail}`)
       }
       if (seen.has(line)) continue
       seen.add(line)
@@ -488,6 +518,7 @@ function compilePatternFile(file: {
     ignoreQuotes,
     source,
   }
+  if (regexFromFact !== undefined) compiled.regexFromFact = regexFromFact
   if (attachmentKind !== undefined) compiled.attachmentKind = attachmentKind
   if (requireWordsFact !== undefined) compiled.requireWordsFact = requireWordsFact
   if (aloneCompanion !== undefined) compiled.aloneCompanion = aloneCompanion
@@ -594,7 +625,29 @@ function validatePackDeclarations(pack: RulesPack, projected: Projection): Compi
   const compiled: CompiledPatternFile[] = []
   const compiledByName = new Map<string, CompiledPatternFile>()
   for (const file of pack.patterns ?? []) {
-    const entry = compilePatternFile(file)
+    let regexFromLines: string[] | undefined
+    const regexFromFact = file.regexFromFact
+    if (regexFromFact !== undefined) {
+      const facts = projected.facts
+      if (facts !== undefined && regexFromFact in facts) {
+        const entries = facts[regexFromFact]
+        if (!Array.isArray(entries)) {
+          throw new Error(`pattern file ${file.name}: regex-from fact "${regexFromFact}" must be an array of strings`)
+        }
+        regexFromLines = []
+        for (const [index, entry] of entries.entries()) {
+          if (typeof entry !== "string") {
+            throw new Error(`pattern file ${file.name}: regex-from fact "${regexFromFact}" entry ${index}: expected a string`)
+          }
+          const problem = validateRegexPattern(entry)
+          if (problem !== undefined) {
+            throw new Error(`pattern file ${file.name}: regex-from fact "${regexFromFact}" entry ${index}: "${entry}": ${problem}`)
+          }
+          regexFromLines.push(entry)
+        }
+      }
+    }
+    const entry = compilePatternFile(file, regexFromLines)
     compiled.push(entry)
     // Last occurrence wins for name-based lookups.
     compiledByName.set(entry.name, entry)
