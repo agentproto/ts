@@ -317,14 +317,15 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
       return rule.mode === "enforce" && min !== undefined && (semanticCounts[rule.id] ?? 0) >= min
     })
     if (matched !== undefined) {
-      const wanted: Disposition = matched.dispositions[0] ?? "rewrite"
+      const outcome = packRuleById.get(matched.id)?.outcome ?? "fault"
+      const wanted: Disposition = outcome === "ok" ? "pass" : (matched.dispositions[0] ?? "rewrite")
       ruleId = matched.id
       ruleVersion = matched.version
-      if (matched.correction !== undefined) correction = matched.correction
+      if (wanted !== "pass" && matched.correction !== undefined) correction = matched.correction
       decidingRule = matched
       disposition = wanted
     } else {
-      disposition = "rewrite"
+      disposition = decision.result?.value === "ok" ? "pass" : "rewrite"
     }
   } else if (decision.status === "decided" && decision.decidedBy === "model") {
     disposition = decision.result?.value === "ok" ? "pass" : "rewrite"
@@ -371,7 +372,10 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
   for (const rule of semanticActive) {
     const min = firesMin(rule)
     if (rule.mode === "enforce" || min === undefined || (semanticCounts[rule.id] ?? 0) < min) continue
-    advisoryMatches.push({ rule, wanted: rule.dispositions[0] ?? "rewrite" })
+    const wanted = packRuleById.get(rule.id)?.outcome === "ok"
+      ? "pass"
+      : (rule.dispositions[0] ?? "rewrite")
+    advisoryMatches.push({ rule, wanted })
   }
   const shadow = advisoryMatches.find(({ rule }) => rule.mode === "shadow")
   if (observed === undefined && shadow !== undefined) {
@@ -398,7 +402,10 @@ export async function evaluate(input: EvaluateInput): Promise<GuardVerdict> {
   for (const rule of semanticActive) {
     const min = firesMin(rule)
     if (min === undefined || (semanticCounts[rule.id] ?? 0) < min) continue
-    matches.push({ ruleId: rule.id, mode: rule.mode, would: rule.dispositions[0] ?? "rewrite" })
+    const would: Disposition = packRuleById.get(rule.id)?.outcome === "ok"
+      ? "pass"
+      : (rule.dispositions[0] ?? "rewrite")
+    matches.push({ ruleId: rule.id, mode: rule.mode, would })
   }
 
   // An undecided choice never authorizes the operation. Annotation alone

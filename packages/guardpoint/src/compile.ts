@@ -106,7 +106,7 @@ export function compilePack(pack: RulesPack, digest: string): CompiledPack {
         version: rule.version,
         family: rule.family,
         when: { field: `signals.${semanticSignalKey(rule.id)}`, gte: rule.fires.min },
-        choose: "fault",
+        choose: rule.outcome ?? "fault",
       })
     }
     const compiled: CompiledRule = {

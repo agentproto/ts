@@ -47,9 +47,15 @@ Each rule file is YAML with required `id`, `version` (strict semver), and
 - A **structural** rule MUST carry `when`: an AIP-65 decision condition
   (`allOf`, `anyOf`, `not`, or a field comparison with `eq`, `neq`, `gte`,
   `lte`, `lt`, `gt`, `contains`) over the signals, copied facts or
-  `projection.truncated`. Its optional `outcome` is `fault` (default) or `ok`.
+  `projection.truncated`.
 - A **semantic** rule must not carry `when`. It fires when at least
   `fires.min` of its `fires.signals` are true.
+
+Either family may declare `outcome`. The default is `fault` (a matching rule
+applies its first disposition and is counted as a fire). `outcome: ok` is an
+explicit exemption: a matching rule decides/records `pass` instead, so it is
+not counted as a fire by evaluation or replay. Use `ok` for a rule that
+recognizes an allowed case and should never be reported as a fault.
 
 Other optional fields are `fires` (object with integer `min >= 1` and a string
 array `signals`), `dispositions` (array of `pass`, `annotate`, `rewrite`,
@@ -394,9 +400,11 @@ missing required fields and duplicate case ids are errors.
 
 `replay(pack, baseline, corpus, opts)` evaluates the pack on every case with a
 seam that can rewrite, hold and annotate (`budgetMs: 3000`). A rule fires when
-the verdict names it and the disposition is not `pass`; a shadow rule's
-observed `pass` also counts as fire. A rule absent from the verdict counts as
-`pass`; rules in mode `off` are ignored.
+its match in the verdict has a non-`pass` disposition (`would !== "pass"`),
+whatever its mode; a shadow rule is measured as well. Outcome is applied the
+same way as in live evaluation: `outcome: ok` produces a `pass` match (an
+exemption), so it is not counted as a fire. A rule absent from the verdict
+counts as `pass`; rules in mode `off` are ignored.
 
 The report contains:
 
