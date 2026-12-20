@@ -155,11 +155,16 @@ agentproto daemon stop     # launchctl kill SIGTERM
 
 `start` is idempotent: it asks launchd to start the service if it isn't
 running and is a no-op if a healthy daemon already is. It never kills the
-incumbent. `restart` is the force-cycle: `kickstart -k` kills the running
-daemon (if any) and relaunches it — the clean replacement for manually
-killing the port. Crash-only `KeepAlive` means launchd only respawns the
-daemon when it exits non-zero; `daemon stop` sends a single SIGTERM and
-exits.
+incumbent. `restart` is the force-cycle: it stops the running daemon through
+launchd and starts a fresh one — the clean replacement for manually killing
+the port. On macOS the launchd stop/start sequence runs in a detached helper
+reparented to launchd, so the restart still completes when the command was
+launched from inside a daemon session (whose process tree is torn down when
+the daemon stops). From a regular terminal `restart` waits for the helper and
+reports the new daemon pid; from inside a daemon session it prints a handoff
+notice and exits so the session can be stopped cleanly. Crash-only `KeepAlive`
+means launchd only respawns the daemon when it exits non-zero; `daemon stop`
+sends a single SIGTERM and exits.
 
 `stop`/`restart`/`uninstall` address ONE per-user service. When the current
 HOME (or `AGENTPROTO_HOME`) is not the HOME the service was installed under

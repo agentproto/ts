@@ -142,6 +142,87 @@ describe("agentproto daemon start (idempotent) vs restart (force-cycle)", () => 
     expect(out.chunks.join("")).toContain("restarted")
   })
 
+  it("restart reads the old pid before the plist reload and skips kickstart when reloaded", async () => {
+    const calls: string[][] = []
+    const fakeLaunchctl = vi.fn(async (args: string[]) => {
+      calls.push(args)
+      return { code: 1, stdout: "", stderr: `unexpected launchctl call: ${args.join(" ")}` }
+    })
+    const OLD: DaemonHealthInfo = { ...HEALTH, pid: 32273 }
+    const NEW: DaemonHealthInfo = { ...HEALTH, pid: 42424 }
+    const seenBeforePid: Array<number | null | undefined> = []
+    const syncPath = vi.fn(async (_run: unknown, opts?: { beforePid?: number | null }) => {
+      seenBeforePid.push(opts?.beforePid)
+      return true
+    })
+    const out = captureStdout()
+    try {
+      const code = await runRestart(
+        fakeLaunchctl,
+        healthSequence(OLD, NEW),
+        5,
+        syncPath as PathSyncFn,
+        1,
+        1,
+        undefined,
+        async () => {},
+      )
+      expect(code).toBe(0)
+      const text = out.chunks.join("")
+      expect(text).toContain("restarted")
+      expect(text).toContain("pid 42424")
+      expect(text).not.toContain("pid 32273")
+    } finally {
+      out.restore()
+    }
+    // The reload (bootout -> bootstrap) already started the replacement; a
+    // kickstart -k afterwards would kill it again.
+    expect(calls).toHaveLength(0)
+    expect(seenBeforePid).toEqual([32273])
+  })
+
+  it("restart waits for the reload/bootstrap to finish before reporting", async () => {
+    let finishBootstrap!: () => void
+    const bootstrapGate = new Promise<void>((resolve) => {
+      finishBootstrap = resolve
+    })
+    const events: string[] = []
+    const syncPath: PathSyncFn = async () => {
+      events.push("bootout")
+      await bootstrapGate
+      events.push("bootstrap")
+      return true
+    }
+    const OLD: DaemonHealthInfo = { ...HEALTH, pid: 32273 }
+    const NEW: DaemonHealthInfo = { ...HEALTH, pid: 42424 }
+    const out = captureStdout()
+    let resolved = false
+    try {
+      const run = runRestart(
+        async () => ({ code: 0, stdout: "", stderr: "" }),
+        healthSequence(OLD, NEW),
+        5,
+        syncPath,
+        1,
+        1,
+        undefined,
+        async () => {},
+      ).then((code) => {
+        resolved = true
+        events.push("resolved")
+        return code
+      })
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      expect(events).toEqual(["bootout"])
+      expect(resolved).toBe(false)
+      finishBootstrap()
+      expect(await run).toBe(0)
+      expect(events).toEqual(["bootout", "bootstrap", "resolved"])
+    } finally {
+      out.restore()
+    }
+  })
+
   it("start surfaces a non-zero launchctl exit with an install hint", async () => {
     const fakeLaunchctl = vi.fn(async () => ({
       code: 5,
