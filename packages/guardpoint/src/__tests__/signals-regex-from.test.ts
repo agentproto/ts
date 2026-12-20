@@ -7,7 +7,7 @@ import { loadPack, type RulesPack } from "../pack.js"
 import { computeSignals } from "../signals.js"
 
 function packWith(
-  patterns: Array<{ name: string; patterns: string[]; directives?: string[]; regexFromFact?: string }>,
+  patterns: Array<{ name: string; patterns: string[]; directives?: string[] }>,
   rules: RulesPack["rules"] = [],
 ): RulesPack {
   return {
@@ -44,7 +44,6 @@ describe("#! regex-from: <fact>", () => {
       name: "claim",
       directives: ["#! regex-from: claim_forms"],
       patterns: [],
-      regexFromFact: "claim_forms",
     }])
     const staticPack = packWith([{ name: "claim", directives: ["#! regex: true"], patterns: forms }])
     for (const projection of [
@@ -57,12 +56,27 @@ describe("#! regex-from: <fact>", () => {
     }
   })
 
+  it("resolves the fact from directives alone in a hand-built pack", () => {
+    const pack = packWith([{
+      name: "claim",
+      directives: ["#! regex-from: claim_forms"],
+      patterns: [],
+    }])
+    expect(computeSignals(pack, {
+      text: "I will delegate to the reviewer.",
+      facts: { claim_forms: forms },
+    })["form.claim"]).toBe(true)
+    expect(() => computeSignals(pack, {
+      text: "",
+      facts: { claim_forms: ["(?<!a)b"] },
+    })).toThrow(/claim_forms.*entry 0.*lookbehind/)
+  })
+
   it("folds entries and compiles them once like static regex patterns", () => {
     const pack = packWith([{
       name: "claim",
       directives: ["#! regex-from: claim_forms"],
       patterns: [],
-      regexFromFact: "claim_forms",
     }])
     const signals = computeSignals(pack, {
       text: "I will delegate to the reviewer.",
@@ -77,7 +91,6 @@ describe("#! regex-from: <fact>", () => {
       name: "claim",
       directives: ["#! regex-from: claim_forms", "#! ignore-quotes: true", "#! alone: companion"],
       patterns: [],
-      regexFromFact: "claim_forms",
     }
     const companion = { name: "companion", directives: ["#! ignore-quotes: true"], patterns: ["neutral"] }
     const pack = packWith([claim, companion])
@@ -141,7 +154,6 @@ describe("#! regex-from: <fact>", () => {
       name: "claim",
       directives: ["#! regex-from: claim_forms"],
       patterns: [],
-      regexFromFact: "claim_forms",
     }], [rule, okRule])
     const seam = { canRewrite: true, canHold: true, canAnnotate: true, budgetMs: 1_000 }
     const verdict = await evaluate({
@@ -164,7 +176,6 @@ describe("#! regex-from: <fact>", () => {
       name: "claim",
       directives: ["#! regex-from: claim_forms"],
       patterns: [],
-      regexFromFact: "claim_forms",
     }])
     expect(computeSignals(pack, { text: "Je vais verifier." })["form.claim"]).toBe(false)
     expect(computeSignals(pack, { text: "Je vais verifier.", facts: { claim_forms: [] } })).toEqual({
@@ -197,12 +208,50 @@ describe("regex-from validation", () => {
     if (!loaded.ok) expect(loaded.errors.join("\n")).toMatch(/regex-from cannot be combined/)
   })
 
+  it("rejects a present non-array regex-from fact at load time", async () => {
+    const dir = await writeTree({ "manifest.yaml": manifest, ...patternFiles })
+    const loaded = await loadPack(dir, {
+      text: "",
+      facts: { claim_forms: "not-an-array" as unknown as string[] },
+    })
+    expect(loaded.ok).toBe(false)
+    if (!loaded.ok) expect(loaded.errors.join("\n")).toMatch(/claim_forms.*must be an array of strings/)
+  })
+
+  it("rejects regex-from combined with require-words", async () => {
+    const dir = await writeTree({
+      "manifest.yaml": manifest,
+      "patterns/mixed.txt": "#! regex-from: claim_forms\n#! require-words: words\n",
+    })
+    const loaded = await loadPack(dir)
+    expect(loaded.ok).toBe(false)
+    if (!loaded.ok) expect(loaded.errors.join("\n")).toMatch(/regex-from cannot be combined with #! require-words/)
+
+    const pack = packWith([{
+      name: "claim",
+      directives: ["#! regex-from: claim_forms", "#! require-words: words"],
+      patterns: [],
+    }])
+    expect(() => computeSignals(pack, {
+      text: "",
+      facts: { claim_forms: forms, words: ["reviewer"] },
+    })).toThrow(/regex-from cannot be combined with #! require-words/)
+  })
+
   it("fails closed with the fact name and entry index for an invalid runtime entry", async () => {
     const dir = await writeTree({ "manifest.yaml": manifest, ...patternFiles })
     const loaded = await loadPack(dir, { text: "", facts: { claim_forms: [forms[0]!, "(a+)+$"] } })
     expect(loaded.ok).toBe(false)
     if (!loaded.ok) {
       expect(loaded.errors.join("\n")).toMatch(/claim_forms.*entry 1.*upper bound/)
+    }
+    const nonString = await loadPack(dir, {
+      text: "",
+      facts: { claim_forms: [forms[0]!, 7] as unknown as string[] },
+    })
+    expect(nonString.ok).toBe(false)
+    if (!nonString.ok) {
+      expect(nonString.errors.join("\n")).toMatch(/claim_forms.*entry 1.*expected a string/)
     }
   })
 
@@ -211,7 +260,6 @@ describe("regex-from validation", () => {
       name: "claim",
       directives: ["#! regex-from: claim_forms"],
       patterns: [],
-      regexFromFact: "claim_forms",
     }])
     expect(() => computeSignals(pack, { text: "", facts: { claim_forms: ["(?<!a)b"] } })).toThrow(/claim_forms.*entry 0.*lookbehind/)
   })

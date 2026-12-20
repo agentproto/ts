@@ -256,6 +256,51 @@ export function parsePatternDirective(line: string): PatternDirective | undefine
   return undefined
 }
 
+interface PatternFileShape {
+  name: string
+  patterns: string[]
+  directives?: string[]
+}
+
+/** Directives are the single source of truth, whether supplied in `directives` or inline. */
+function patternDirectiveLines(file: PatternFileShape): string[] {
+  const lines: string[] = []
+  for (const raw of file.directives ?? []) {
+    const line = raw.trim()
+    if (line === "") continue
+    if (parsePatternDirective(line) === undefined) {
+      throw new Error(`pattern file ${file.name}: unsupported directive "${line}"`)
+    }
+    lines.push(line)
+  }
+  let seenPattern = false
+  for (const raw of file.patterns) {
+    const line = raw.trim()
+    if (line === "") continue
+    if (line.startsWith("#!")) {
+      if (seenPattern) {
+        throw new Error(`pattern file ${file.name}: unsupported directive "${line}"`)
+      }
+      if (parsePatternDirective(line) === undefined) {
+        throw new Error(`pattern file ${file.name}: unsupported directive "${line}"`)
+      }
+      lines.push(line)
+      continue
+    }
+    if (line.startsWith("#")) continue
+    seenPattern = true
+  }
+  return lines
+}
+
+function regexFromFactOf(file: PatternFileShape): string | undefined {
+  for (const line of patternDirectiveLines(file)) {
+    const directive = parsePatternDirective(line)
+    if (directive?.kind === "regex-from") return directive.fact
+  }
+  return undefined
+}
+
 function extractWords(text: string): Set<string> {
   const out = new Set<string>()
   for (const match of fold(text).matchAll(WORD)) {
@@ -408,14 +453,7 @@ interface CompiledPatternFile {
   aloneCompanion?: string
 }
 
-function compilePatternFile(
-  file: {
-    name: string
-    patterns: string[]
-    directives?: string[]
-  },
-  regexFromLines?: string[],
-): CompiledPatternFile {
+function compilePatternFile(file: PatternFileShape, regexFromLines?: string[]): CompiledPatternFile {
   let ignoreQuotes = false
   let regex = false
   let staticRegex = false
@@ -437,12 +475,18 @@ function compilePatternFile(
       if (staticRegex || regexFromFact !== undefined) {
         throw new Error(`pattern file ${file.name}: regex-from cannot be combined with static patterns or another regex-from fact`)
       }
+      if (requireWordsFact !== undefined) {
+        throw new Error(`pattern file ${file.name}: regex-from cannot be combined with #! require-words: ${requireWordsFact}`)
+      }
       regexFromFact = directive.fact
       regex = true
     } else if (directive.kind === "source") {
       source = "attachments"
       attachmentKind = directive.attachmentKind
     } else if (directive.kind === "require-words") {
+      if (regexFromFact !== undefined) {
+        throw new Error(`pattern file ${file.name}: regex-from cannot be combined with #! require-words: ${directive.fact}`)
+      }
       if (requireWordsFact !== undefined && requireWordsFact !== directive.fact) {
         throw new Error(`pattern file ${file.name}: conflicting require-words facts "${requireWordsFact}" and "${directive.fact}"`)
       }
@@ -454,28 +498,14 @@ function compilePatternFile(
       aloneCompanion = directive.companion
     }
   }
-  for (const rawDirective of file.directives ?? []) {
-    const line = rawDirective.trim()
-    if (line === "") continue
-    apply(line)
-  }
+  for (const line of patternDirectiveLines(file)) apply(line)
   if (regexFromFact !== undefined && staticRegex) {
     throw new Error(`pattern file ${file.name}: regex-from cannot be combined with #! regex: true`)
   }
-  let seenPattern = false
   const lines: string[] = []
   for (const rawLine of file.patterns) {
     const line = rawLine.trim()
-    if (line === "") continue
-    if (line.startsWith("#!")) {
-      if (seenPattern) {
-        throw new Error(`pattern file ${file.name}: unsupported directive "${line}"`)
-      }
-      apply(line)
-      continue
-    }
-    if (line.startsWith("#")) continue
-    seenPattern = true
+    if (line === "" || line.startsWith("#")) continue
     lines.push(line)
   }
   if (regexFromFact !== undefined) {
@@ -621,16 +651,19 @@ function assertStringFactArray(fileName: string, factName: string, facts: Record
   }
 }
 
-function validatePackDeclarations(pack: RulesPack, projected: Projection): CompiledPatternFile[] {
+function validatePackDeclarations(
+  pack: RulesPack,
+  projected: Projection,
+  rawFacts: Projection["facts"] = projected.facts,
+): CompiledPatternFile[] {
   const compiled: CompiledPatternFile[] = []
   const compiledByName = new Map<string, CompiledPatternFile>()
   for (const file of pack.patterns ?? []) {
     let regexFromLines: string[] | undefined
-    const regexFromFact = file.regexFromFact
+    const regexFromFact = regexFromFactOf(file)
     if (regexFromFact !== undefined) {
-      const facts = projected.facts
-      if (facts !== undefined && regexFromFact in facts) {
-        const entries = facts[regexFromFact]
+      if (rawFacts !== undefined && regexFromFact in rawFacts) {
+        const entries = rawFacts[regexFromFact]
         if (!Array.isArray(entries)) {
           throw new Error(`pattern file ${file.name}: regex-from fact "${regexFromFact}" must be an array of strings`)
         }
@@ -698,7 +731,7 @@ export function computeSignals(pack: RulesPack, projection: Projection): Record<
     }
   }
 
-  const compiled = validatePackDeclarations(pack, projected)
+  const compiled = validatePackDeclarations(pack, projected, projection.facts)
   const countsByName = new Map<string, Array<{ sentence: string; hits: number }>>()
   for (const file of compiled) {
     const counts = countsForFile(projected, file)
