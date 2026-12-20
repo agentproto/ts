@@ -31,6 +31,9 @@ export const LIMITS = {
 }
 
 const DIRECTIVE_IGNORE_QUOTES = "#! ignore-quotes: true"
+const DIRECTIVE_REGEX = "#! regex: true"
+const DIRECTIVE_SOURCE = /^#! source: attachments(?::([a-z0-9][a-z0-9._-]*))?$/
+const MAX_REGEX_CHARS = 512
 const LETTER = /\p{L}/u
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -220,10 +223,88 @@ function containsPattern(sentence: string, pattern: string): boolean {
   return false
 }
 
+export type PatternDirective =
+  | { kind: "ignore-quotes" }
+  | { kind: "regex" }
+  | { kind: "source"; attachmentKind?: string }
+
+/** Parse one `#!` line; undefined when the directive is not supported. */
+export function parsePatternDirective(line: string): PatternDirective | undefined {
+  const value = line.trim()
+  if (value === DIRECTIVE_IGNORE_QUOTES) return { kind: "ignore-quotes" }
+  if (value === DIRECTIVE_REGEX) return { kind: "regex" }
+  const source = DIRECTIVE_SOURCE.exec(value)
+  if (source !== null) {
+    return source[1] === undefined
+      ? { kind: "source" }
+      : { kind: "source", attachmentKind: source[1] }
+  }
+  return undefined
+}
+
+function hasAnyQuantifier(body: string): boolean {
+  return /(?<!\\)(?:[*+?]|\{\d+(?:,\d*)?\})/.test(body)
+}
+
+/**
+ * Check a regex pattern for the engine's safe subset. Returns an error message,
+ * or undefined when the pattern is accepted.
+ *
+ * Rejected: lookbehind (`(?<=`, `(?<!`), backreferences, a group that holds a
+ * quantifier and is itself repeated without an upper bound (`(a+)+`), a pattern
+ * longer than 512 characters, an invalid expression and an expression that
+ * matches the empty string.
+ */
+export function validateRegexPattern(source: string): string | undefined {
+  if (source.length > MAX_REGEX_CHARS) return `regex longer than ${MAX_REGEX_CHARS} characters`
+  if (/\(\?<[=!]/.test(source)) {
+    return "lookbehind is not supported (use a bounded pattern and a negative signal)"
+  }
+  if (/\\[1-9]|\\k</.test(source)) return "backreferences are not supported"
+  // Walk the groups: a repeated-without-bound group may not contain a quantifier.
+  const stack: number[] = []
+  let inClass = false
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i]
+    if (ch === "\\") {
+      i++
+      continue
+    }
+    if (inClass) {
+      if (ch === "]") inClass = false
+      continue
+    }
+    if (ch === "[") inClass = true
+    else if (ch === "(") stack.push(i)
+    else if (ch === ")") {
+      const open = stack.pop()
+      if (open === undefined) break
+      const rest = source.slice(i + 1)
+      const repeated = /^(?:[*+]|\{\d+,\})/.test(rest)
+      const body = source.slice(open + 1, i)
+      if (repeated && hasAnyQuantifier(body.replace(/^\?[:=!]/, ""))) {
+        return "a group holding a quantifier may not be repeated without an upper bound"
+      }
+    }
+  }
+  let compiled: RegExp
+  try {
+    compiled = new RegExp(source, "u")
+  } catch (error) {
+    return `invalid regex: ${error instanceof Error ? error.message : String(error)}`
+  }
+  if (compiled.test("")) return "regex matches the empty string"
+  return undefined
+}
+
 interface CompiledPatternFile {
   name: string
   patterns: string[]
+  regexes: RegExp[]
+  regex: boolean
   ignoreQuotes: boolean
+  source: "text" | "attachments"
+  attachmentKind?: string
 }
 
 function compilePatternFile(file: {
@@ -232,41 +313,100 @@ function compilePatternFile(file: {
   directives?: string[]
 }): CompiledPatternFile {
   let ignoreQuotes = false
+  let regex = false
+  let source: "text" | "attachments" = "text"
+  let attachmentKind: string | undefined
+  const apply = (line: string): void => {
+    const directive = parsePatternDirective(line)
+    if (directive === undefined) {
+      throw new Error(`pattern file ${file.name}: unsupported directive "${line}"`)
+    }
+    if (directive.kind === "ignore-quotes") ignoreQuotes = true
+    else if (directive.kind === "regex") regex = true
+    else {
+      source = "attachments"
+      attachmentKind = directive.attachmentKind
+    }
+  }
   for (const rawDirective of file.directives ?? []) {
     const line = rawDirective.trim()
     if (line === "") continue
-    if (line !== DIRECTIVE_IGNORE_QUOTES) {
-      throw new Error(`pattern file ${file.name}: unsupported directive "${line}"`)
-    }
-    ignoreQuotes = true
+    apply(line)
   }
   let seenPattern = false
-  const patterns: string[] = []
+  const lines: string[] = []
   for (const rawLine of file.patterns) {
     const line = rawLine.trim()
     if (line === "") continue
     if (line.startsWith("#!")) {
-      if (seenPattern || line !== DIRECTIVE_IGNORE_QUOTES) {
+      if (seenPattern) {
         throw new Error(`pattern file ${file.name}: unsupported directive "${line}"`)
       }
-      ignoreQuotes = true
+      apply(line)
       continue
     }
     if (line.startsWith("#")) continue
     seenPattern = true
+    lines.push(line)
+  }
+  const patterns: string[] = []
+  const regexes: RegExp[] = []
+  for (const line of lines) {
+    if (regex) {
+      const problem = validateRegexPattern(line)
+      if (problem !== undefined) {
+        throw new Error(`pattern file ${file.name}: pattern "${line}": ${problem}`)
+      }
+      patterns.push(line)
+      regexes.push(new RegExp(line, "u"))
+      continue
+    }
     const folded = fold(line)
     if (folded !== "") patterns.push(folded)
   }
-  return { name: file.name, patterns, ignoreQuotes }
+  const compiled: CompiledPatternFile = {
+    name: file.name,
+    patterns,
+    regexes,
+    regex,
+    ignoreQuotes,
+    source,
+  }
+  if (attachmentKind !== undefined) compiled.attachmentKind = attachmentKind
+  return compiled
+}
+
+function sourceSentences(projected: Projection, file: CompiledPatternFile): string[] {
+  const clean = file.ignoreQuotes ? removeQuotations : (text: string) => text
+  if (file.source === "attachments") {
+    const out: string[] = []
+    for (const attachment of projected.attachments ?? []) {
+      if (file.attachmentKind !== undefined && attachment.kind !== file.attachmentKind) continue
+      if (typeof attachment.text !== "string") continue
+      out.push(...splitSentences(clean(attachment.text)))
+    }
+    return out
+  }
+  return projected.sentences?.map(clean) ?? splitSentences(clean(projected.text))
+}
+
+/** For each sentence, how many distinct patterns of the file it matches. */
+function matchCounts(projected: Projection, file: CompiledPatternFile): Array<{ sentence: string; hits: number }> {
+  const out: Array<{ sentence: string; hits: number }> = []
+  for (const sentence of sourceSentences(projected, file)) {
+    const folded = fold(sentence)
+    const hits = file.regex
+      ? file.regexes.filter(re => re.test(folded)).length
+      : file.patterns.filter(pattern => containsPattern(folded, pattern)).length
+    out.push({ sentence, hits })
+  }
+  return out
 }
 
 function matchingSentences(projected: Projection, file: CompiledPatternFile): string[] {
-  const clean = file.ignoreQuotes ? removeQuotations : (text: string) => text
-  const sentences = projected.sentences?.map(clean) ?? splitSentences(clean(projected.text))
-  return sentences.filter(sentence => {
-    const folded = fold(sentence)
-    return file.patterns.some(pattern => containsPattern(folded, pattern))
-  })
+  return matchCounts(projected, file)
+    .filter(entry => entry.hits > 0)
+    .map(entry => entry.sentence)
 }
 
 export function findPatternExcerpt(pack: RulesPack, projected: Projection): string | undefined {
@@ -296,9 +436,11 @@ export function computeSignals(pack: RulesPack, projection: Projection): Record<
 
   for (const file of pack.patterns ?? []) {
     const compiled = compilePatternFile(file)
-    const count = matchingSentences(projected, compiled).length
+    const counts = matchCounts(projected, compiled)
+    const count = counts.filter(entry => entry.hits > 0).length
     signals[`form.${compiled.name}`] = count > 0
     signals[`form.${compiled.name}.count`] = count
+    signals[`form.${compiled.name}.together`] = counts.some(entry => entry.hits >= 2)
   }
 
   return signals

@@ -4,6 +4,7 @@ import { basename, extname, isAbsolute, join, posix, relative, resolve, sep } fr
 import { parseWhen, type DecisionWhen } from "@agentproto/decision"
 import { parse } from "yaml"
 import { rulesDigest } from "./digest.js"
+import { parsePatternDirective, validateRegexPattern } from "./signals.js"
 import type { AbstainPolicy, Disposition } from "./dispositions.js"
 
 export type RuleFamily = "structural" | "semantic"
@@ -695,7 +696,7 @@ function parsePatterns(path: string, bytes: Uint8Array, errors: string[]): Loade
     if (value.startsWith("#!")) {
       if (seenPattern) {
         errors.push(`${path}: directive "${value}" must appear before the first pattern`)
-      } else if (value !== "#! ignore-quotes: true") {
+      } else if (parsePatternDirective(value) === undefined) {
         errors.push(`${path}: unknown directive "${value}"`)
       } else {
         directives.push(value)
@@ -705,6 +706,12 @@ function parsePatterns(path: string, bytes: Uint8Array, errors: string[]): Loade
     if (value.startsWith("#")) continue
     seenPattern = true
     patterns.push(value)
+  }
+  if (directives.some(d => parsePatternDirective(d)?.kind === "regex")) {
+    for (const pattern of patterns) {
+      const problem = validateRegexPattern(pattern)
+      if (problem !== undefined) errors.push(`${path}: pattern "${pattern}": ${problem}`)
+    }
   }
   return { name, patterns, directives }
 }
