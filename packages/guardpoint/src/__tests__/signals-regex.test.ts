@@ -97,6 +97,8 @@ describe("#! regex: true", () => {
     expect(validateRegexPattern("(a)\\1")).toMatch(/backreference/)
     expect(validateRegexPattern("(a+)+b")).toMatch(/upper bound/)
     expect(validateRegexPattern("(?:a|b*)*c")).toMatch(/upper bound/)
+    expect(validateRegexPattern("(a|aa)+b")).toMatch(/upper bound/)
+    expect(validateRegexPattern("(a|a)*c")).toMatch(/upper bound/)
     expect(validateRegexPattern("a*")).toMatch(/empty string/)
     expect(validateRegexPattern("(")).toMatch(/invalid regex/)
     expect(validateRegexPattern("a".repeat(600))).toMatch(/longer/)
@@ -104,6 +106,10 @@ describe("#! regex: true", () => {
     expect(validateRegexPattern("(?:je vais|i will)[^.]{0,40}verif")).toBeUndefined()
     expect(validateRegexPattern("a(?!b)c")).toBeUndefined()
     expect(validateRegexPattern("[(+*]x")).toBeUndefined()
+    // Safe patterns that were false positives before: class chars and group prefixes are not quantifiers.
+    expect(validateRegexPattern("((?:ab))+")).toBeUndefined()
+    expect(validateRegexPattern("([+*])+")).toBeUndefined()
+    expect(validateRegexPattern("([a+])+")).toBeUndefined()
   })
 
   it("replaces lookbehind with a bounded pattern plus a negative signal", () => {
@@ -149,6 +155,32 @@ describe("form.<stem>.together", () => {
     expect(computeSignals(pack, { text: "I promise to delegate." })["form.pair.together"]).toBe(true)
     // The same pattern twice is not two distinct patterns.
     expect(computeSignals(pack, { text: "promise promise." })["form.pair.together"]).toBe(false)
+  })
+
+  it("treats duplicate literal lines (same folded form) as one pattern", () => {
+    const pack = packWith([{ name: "dup", patterns: ["verify", "VÉRIFIER"] }])
+    const signals = computeSignals(pack, { text: "I verify it." })
+    expect(signals["form.dup"]).toBe(true)
+    expect(signals["form.dup.together"]).toBe(false)
+  })
+
+  it("works for regex files and for attachment sources", () => {
+    const regexPack = packWith([
+      { name: "pair", directives: ["#! regex: true"], patterns: ["promis", "delegat"] },
+    ])
+    expect(computeSignals(regexPack, { text: "I promise. I delegate." })["form.pair.together"]).toBe(false)
+    expect(computeSignals(regexPack, { text: "I promise to delegate." })["form.pair.together"]).toBe(true)
+
+    const attPack = packWith([
+      { name: "res", directives: ["#! source: attachments:tool-result", "#! regex: true"], patterns: ["error", "fatal"] },
+    ])
+    const projection = {
+      text: "",
+      attachments: [{ kind: "tool-result", text: "Fatal error on line 1." }],
+    }
+    expect(computeSignals(attPack, projection)["form.res.together"]).toBe(true)
+    const split = { text: "", attachments: [{ kind: "tool-result", text: "Fatal. Error." }] }
+    expect(computeSignals(attPack, split)["form.res.together"]).toBe(false)
   })
 })
 

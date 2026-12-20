@@ -242,8 +242,61 @@ export function parsePatternDirective(line: string): PatternDirective | undefine
   return undefined
 }
 
-function hasAnyQuantifier(body: string): boolean {
-  return /(?<!\\)(?:[*+?]|\{\d+(?:,\d*)?\})/.test(body)
+function bodyHasQuantifier(body: string): boolean {
+  let inClass = false
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i]
+    if (ch === "\\") {
+      i++
+      continue
+    }
+    if (inClass) {
+      if (ch === "]") inClass = false
+      continue
+    }
+    if (ch === "[") {
+      inClass = true
+      continue
+    }
+    if (ch === "(") {
+      // Skip group prefix like ?: ?= ?! ?<name>
+      if (body[i + 1] === "?") {
+        i++
+        continue
+      }
+      continue
+    }
+    if (ch === "*" || ch === "+") return true
+    if (ch === "?") return true
+    if (ch === "{") {
+      if (/^\{\d+(?:,\d*)?\}/.test(body.slice(i))) return true
+    }
+  }
+  return false
+}
+
+function bodyHasTopLevelAlternation(body: string): boolean {
+  let depth = 0
+  let inClass = false
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i]
+    if (ch === "\\") {
+      i++
+      continue
+    }
+    if (inClass) {
+      if (ch === "]") inClass = false
+      continue
+    }
+    if (ch === "[") {
+      inClass = true
+      continue
+    }
+    if (ch === "(") depth++
+    else if (ch === ")") depth = Math.max(0, depth - 1)
+    else if (ch === "|" && depth === 0) return true
+  }
+  return false
 }
 
 /**
@@ -251,9 +304,9 @@ function hasAnyQuantifier(body: string): boolean {
  * or undefined when the pattern is accepted.
  *
  * Rejected: lookbehind (`(?<=`, `(?<!`), backreferences, a group that holds a
- * quantifier and is itself repeated without an upper bound (`(a+)+`), a pattern
- * longer than 512 characters, an invalid expression and an expression that
- * matches the empty string.
+ * quantifier or a top-level alternation and is itself repeated without an upper
+ * bound (`(a+)+`, `(a|aa)+`), a pattern longer than 512 characters, an invalid
+ * expression and an expression that matches the empty string.
  */
 export function validateRegexPattern(source: string): string | undefined {
   if (source.length > MAX_REGEX_CHARS) return `regex longer than ${MAX_REGEX_CHARS} characters`
@@ -261,7 +314,8 @@ export function validateRegexPattern(source: string): string | undefined {
     return "lookbehind is not supported (use a bounded pattern and a negative signal)"
   }
   if (/\\[1-9]|\\k</.test(source)) return "backreferences are not supported"
-  // Walk the groups: a repeated-without-bound group may not contain a quantifier.
+  // Walk the groups: a repeated-without-bound group may not contain a quantifier
+  // or top-level alternation (both can backtrack catastrophically on mismatch).
   const stack: number[] = []
   let inClass = false
   for (let i = 0; i < source.length; i++) {
@@ -280,10 +334,13 @@ export function validateRegexPattern(source: string): string | undefined {
       const open = stack.pop()
       if (open === undefined) break
       const rest = source.slice(i + 1)
-      const repeated = /^(?:[*+]|\{\d+,\})/.test(rest)
-      const body = source.slice(open + 1, i)
-      if (repeated && hasAnyQuantifier(body.replace(/^\?[:=!]/, ""))) {
+      const repeated = /^(?:[*+]|\\{\d+,\\})/.test(rest)
+      const body = source.slice(open + 1, i).replace(/^\?[:=!>]/, "").replace(/^\?<[^>]+>/, "")
+      if (repeated && bodyHasQuantifier(body)) {
         return "a group holding a quantifier may not be repeated without an upper bound"
+      }
+      if (repeated && bodyHasTopLevelAlternation(body)) {
+        return "a group containing top-level alternation may not be repeated without an upper bound"
       }
     }
   }
@@ -351,18 +408,23 @@ function compilePatternFile(file: {
   }
   const patterns: string[] = []
   const regexes: RegExp[] = []
+  const seen = new Set<string>()
   for (const line of lines) {
     if (regex) {
       const problem = validateRegexPattern(line)
       if (problem !== undefined) {
         throw new Error(`pattern file ${file.name}: pattern "${line}": ${problem}`)
       }
+      if (seen.has(line)) continue
+      seen.add(line)
       patterns.push(line)
       regexes.push(new RegExp(line, "u"))
       continue
     }
     const folded = fold(line)
-    if (folded !== "") patterns.push(folded)
+    if (folded === "" || seen.has(folded)) continue
+    seen.add(folded)
+    patterns.push(folded)
   }
   const compiled: CompiledPatternFile = {
     name: file.name,
@@ -380,10 +442,17 @@ function sourceSentences(projected: Projection, file: CompiledPatternFile): stri
   const clean = file.ignoreQuotes ? removeQuotations : (text: string) => text
   if (file.source === "attachments") {
     const out: string[] = []
+    let chars = 0
     for (const attachment of projected.attachments ?? []) {
       if (file.attachmentKind !== undefined && attachment.kind !== file.attachmentKind) continue
       if (typeof attachment.text !== "string") continue
-      out.push(...splitSentences(clean(attachment.text)))
+      for (const sentence of splitSentences(clean(attachment.text))) {
+        if (out.length >= LIMITS.sentences || chars >= LIMITS.attachments * LIMITS.attachmentChars) {
+          return out
+        }
+        out.push(sentence)
+        chars += sentence.length
+      }
     }
     return out
   }

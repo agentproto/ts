@@ -94,10 +94,15 @@ Accepted subset, checked at load time and again when signals are computed:
 - lookahead (`(?=…)`, `(?!…)`), bounded quantifiers (`{0,40}`), classes, groups
   and alternation are accepted;
 - **lookbehind (`(?<=…)`, `(?<!…)`) is rejected**, and so are backreferences;
-- a group that holds a quantifier and is itself repeated without an upper bound
-  (`(a+)+`, `(?:a|b*)*`) is rejected, because it can backtrack catastrophically;
+- a group that holds a quantifier, or that contains top-level alternation, and
+  is itself repeated without an upper bound (`(a+)+`, `(a|aa)+`) is rejected,
+  because it can backtrack catastrophically on a non-matching input;
 - a line longer than 512 characters, an invalid expression, or an expression
   that matches the empty string is rejected.
+
+The subset is a guard against obvious catastrophic cases, not a proof that every
+accepted pattern runs in linear time. Matching is synchronous and runs on each
+sentence, so keep patterns bounded and specific.
 
 Idiom replacing a lookbehind: put the forbidden context in a second pattern
 file and combine the two signals in a structural rule. "`verifier` not preceded
