@@ -220,13 +220,15 @@ export function isDaemonMountFor(
   try {
     const url = new URL(entry.ref)
     if (url.searchParams.get("callerSessionId") === sessionId) {
-      return url.pathname === "/mcp" || url.pathname === `/mcp/caller/${encodeURIComponent(sessionId)}`
+      const p = url.pathname.replace(/\/+$/, "")
+      return p === "/mcp" || p === `/mcp/caller/${encodeURIComponent(sessionId)}` || p.endsWith(`/caller/${encodeURIComponent(sessionId)}`)
     }
-    // Path-carried identity form (`/mcp/caller/<id>`), which survives clients
+    // Path-carried identity form (`.../caller/<id>`), which survives clients
     // that drop the query string.
-    const prefix = "/mcp/caller/"
-    if (url.pathname.startsWith(prefix)) {
-      const raw = url.pathname.slice(prefix.length)
+    const marker = "/caller/"
+    const idx = url.pathname.lastIndexOf(marker)
+    if (idx >= 0) {
+      const raw = url.pathname.slice(idx + marker.length).replace(/\/+$/, "")
       const decoded = (() => { try { return decodeURIComponent(raw) } catch { return raw } })()
       return decoded === sessionId
     }

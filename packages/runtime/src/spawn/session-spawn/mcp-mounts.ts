@@ -107,15 +107,16 @@ export function daemonMcpUrlWithCallerPath(daemonMcpUrl: string, callerSessionId
 
 
 /** Inject `/caller/<id>` into a daemon /mcp gateway ref's path (idempotent).
- *  Only touches the plain `/mcp` gateway path; orchestrator/imported routes are
- *  left alone. */
+ *  Only touches a plain daemon MCP gateway path (not /mcp/orchestrator or
+ *  /mcp/imported/*). */
 export function injectCallerPathIntoRef(ref: string, callerSessionId: string): string {
   try {
     const u = new URL(ref)
     const base = u.pathname.replace(/\/+$/, "")
     const suffix = `/caller/${encodeURIComponent(callerSessionId)}`
     if (base.endsWith(suffix)) return ref
-    if (!base.endsWith("/mcp")) return ref
+    // Never touch orchestrator/imported sub-routes.
+    if (base.includes("/mcp/orchestrator") || base.includes("/mcp/imported/")) return ref
     u.pathname = `${base}${suffix}`
     return u.toString()
   } catch {
@@ -400,11 +401,11 @@ export function queryCallerSessionId(ref: string): string | null {
   }
 }
 
-/** The `callerSessionId` carried in the `/mcp/caller/<id>` path form, or null. */
+/** The `callerSessionId` carried in the `/.../caller/<id>` path form, or null. */
 export function pathCallerSessionId(ref: string): string | null {
   try {
     const url = new URL(ref)
-    const m = url.pathname.match(/\/mcp\/caller\/([^/]+)$/)
+    const m = url.pathname.match(/\/caller\/([^/]+)$/)
     if (!m) return null
     const decoded = decodeURIComponent(m[1]!)
     return /^[A-Za-z0-9._:-]{1,128}$/.test(decoded) ? decoded : null
@@ -413,7 +414,7 @@ export function pathCallerSessionId(ref: string): string | null {
   }
 }
 
-/** Parse the caller session id carried in a `/mcp/caller/<id>` request path.
+/** Parse the caller session id carried in a `/.../caller/<id>` request path.
  *  Returns undefined when the path is not that form or the id is invalid. */
 export function callerSessionIdFromMcpPath(urlOrPath: string): string | undefined {
   const raw = (urlOrPath.split("?")[0] ?? "").replace(/\/+$/, "")
@@ -421,10 +422,11 @@ export function callerSessionIdFromMcpPath(urlOrPath: string): string | undefine
   if (!raw.startsWith("/")) {
     try { path = new URL(raw).pathname.replace(/\/+$/, "") } catch { path = raw }
   }
-  const prefix = "/mcp/caller/"
-  if (!path.startsWith(prefix)) return undefined
+  const marker = "/caller/"
+  const idx = path.lastIndexOf(marker)
+  if (idx < 0) return undefined
   let decoded: string
-  try { decoded = decodeURIComponent(path.slice(prefix.length)) } catch { return undefined }
+  try { decoded = decodeURIComponent(path.slice(idx + marker.length)) } catch { return undefined }
   return /^[A-Za-z0-9._:-]{1,128}$/.test(decoded) ? decoded : undefined
 }
 /** The value of header `name`, matched case-insensitively. */

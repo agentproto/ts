@@ -189,15 +189,13 @@ export function stripOwnCallerStamp(
     } catch {
       return next
     }
-    const pathPrefix = "/mcp/caller/"
+    const marker = "/caller/"
+    const idx = url.pathname.lastIndexOf(marker)
     const pathHasPrev =
-      url.pathname.startsWith(pathPrefix) &&
+      idx >= 0 &&
       (() => {
-        try {
-          return decodeURIComponent(url.pathname.slice(pathPrefix.length)) === prevId
-        } catch {
-          return url.pathname.slice(pathPrefix.length) === prevId
-        }
+        const tail = url.pathname.slice(idx + marker.length)
+        try { return decodeURIComponent(tail) === prevId } catch { return tail === prevId }
       })()
     const queryHasPrev = url.searchParams.get("callerSessionId") === prevId
     if (!pathHasPrev && !queryHasPrev) return next
@@ -205,8 +203,7 @@ export function stripOwnCallerStamp(
     if (pathHasPrev) {
       // Drop the trailing `/caller/<prevId>` segment so a fresh stamp can
       // re-inject the successor's identity.
-      const idx = url.pathname.indexOf(pathPrefix)
-      url.pathname = idx >= 0 ? url.pathname.slice(0, idx) : "/mcp"
+      url.pathname = idx > 0 ? url.pathname.slice(0, idx) : "/"
     }
     return { ...next, ref: url.toString() }
   })
