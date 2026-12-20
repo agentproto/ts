@@ -91,14 +91,15 @@ export function registerTunnelTools(
       "no API key, ephemeral *.trycloudflare.com URL; `cloudflare-named` " +
       "(alias `named`) = a cloudflared tunnel you provisioned once " +
       "(`cloudflared tunnel create` + `route dns`), bound to a STABLE " +
-      "hostname — pass `hostname` + `tunnelId`, set `autostart:true` to " +
-      "relaunch on boot; `ngrok` = ngrok tunnel (configure its authtoken via " +
+      "hostname — pass `hostname` + `tunnelId` (stable providers relaunch on " +
+      "boot by default; `autostart:false` opts out); `ngrok` = ngrok tunnel " +
+      "(configure its authtoken via " +
       "`setup_tunnel_provider` first); `cloudflare-managed` = the daemon " +
       "CREATES the Cloudflare tunnel, its ingress and a proxied CNAME through " +
       "the Cloudflare API (zones + token refs configured once via " +
       "`setup_tunnel_provider`) — pass `hostname` (e.g. relay.example.com, " +
-      "one label under a configured zone unless its maxLabels allows more) " +
-      "and usually `autostart:true`; `tunnel_status` then reports `health` " +
+      "one label under a configured zone unless its maxLabels allows more); " +
+      "`tunnel_status` then reports `health` " +
       "(active | degraded | error + reason), `tunnel_add_hostname` / " +
       "`tunnel_remove_hostname` swap hostnames with overlap, `tunnel_delete` " +
       "removes the tunnel and its DNS; `cloudflare-provisioned` = a remote " +

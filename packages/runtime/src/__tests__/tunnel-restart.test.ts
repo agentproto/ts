@@ -189,7 +189,15 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
     const persistPath = join(tmp, "adopt.json")
     writeTunnels(persistPath, [provisionedFixture({ pid: 987654321 })])
     const rec: Rec = { starts: [], stops: 0 }
-    const reg = makeRegistry(rec, { isProcessAlive: pid => pid === 987654321 }, persistPath)
+    const kills: number[] = []
+    const reg = makeRegistry(
+      rec,
+      {
+        isProcessAlive: pid => pid === 987654321,
+        killProcess: pid => void kills.push(pid),
+      },
+      persistPath,
+    )
 
     expect(reg.get("tun_legacy")?.status).toBe("stopped")
     await reg.restoreOnBoot()
@@ -202,6 +210,7 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
       url: "https://legacy.example.test",
     })
     expect(reg.list()).toHaveLength(1)
+    expect(kills).toEqual([])
   })
 
   it("spawns a fresh connector when the persisted pid is gone", async () => {
@@ -221,9 +230,18 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
       provisionedFixture({ access: "private", pid: 987654321 }),
     ])
     const rec: Rec = { starts: [], stops: 0 }
-    const reg = makeRegistry(rec, { isProcessAlive: () => true }, persistPath)
+    const kills: Array<{ pid: number; signal?: string }> = []
+    const reg = makeRegistry(
+      rec,
+      {
+        isProcessAlive: () => true,
+        killProcess: (pid, signal) => void kills.push({ pid, signal }),
+      },
+      persistPath,
+    )
     await reg.restoreOnBoot()
 
+    expect(kills).toEqual([{ pid: 987654321, signal: "SIGTERM" }])
     expect(rec.starts).toHaveLength(1)
     expect(reg.get("tun_legacy")).toMatchObject({
       status: "active",
@@ -245,7 +263,15 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
       }),
     ])
     const rec: Rec = { starts: [], stops: 0 }
-    const reg = makeRegistry(rec, { isProcessAlive: pid => pid === 987654321 }, persistPath)
+    const kills: number[] = []
+    const reg = makeRegistry(
+      rec,
+      {
+        isProcessAlive: pid => pid === 987654321,
+        killProcess: pid => void kills.push(pid),
+      },
+      persistPath,
+    )
 
     const desc = await reg.ensureKeyed({
       key: "app.demo.svc.12345678",
@@ -254,6 +280,7 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
       public: true,
     })
     expect(rec.starts).toHaveLength(0)
+    expect(kills).toEqual([])
     expect(desc).toMatchObject({
       id: "tun_keyed",
       status: "active",
@@ -261,6 +288,120 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
       publicUrl: "https://legacy.example.test",
     })
     expect(reg.list()).toHaveLength(1)
+  })
+
+  it("refuses to adopt when the gateway exposure guard trips, reaps the orphan and errors", async () => {
+    const persistPath = join(tmp, "guard.json")
+    writeTunnels(persistPath, [provisionedFixture({ pid: 987654321 })])
+    const rec: Rec = { starts: [], stops: 0 }
+    const kills: number[] = []
+    const reg = makeRegistry(
+      rec,
+      {
+        isProcessAlive: pid => pid === 987654321,
+        killProcess: pid => void kills.push(pid),
+        gatewayGuard: { port: 4000, isProtected: () => false },
+      },
+      persistPath,
+    )
+    await reg.restoreOnBoot()
+
+    expect(kills).toEqual([987654321])
+    expect(rec.starts).toHaveLength(0)
+    expect(reg.get("tun_legacy")?.status).toBe("error")
+    expect(reg.get("tun_legacy")?.lastError).toMatch(/refusing a public tunnel/)
+  })
+
+  it("adopts behind the exposure guard when the daemon port is protected", async () => {
+    const persistPath = join(tmp, "guard-ok.json")
+    writeTunnels(persistPath, [provisionedFixture({ pid: 987654321 })])
+    const rec: Rec = { starts: [], stops: 0 }
+    const kills: number[] = []
+    const reg = makeRegistry(
+      rec,
+      {
+        isProcessAlive: pid => pid === 987654321,
+        killProcess: pid => void kills.push(pid),
+        gatewayGuard: { port: 4000, isProtected: () => true },
+      },
+      persistPath,
+    )
+    await reg.restoreOnBoot()
+
+    expect(kills).toEqual([])
+    expect(rec.starts).toHaveLength(0)
+    expect(reg.get("tun_legacy")?.status).toBe("active")
+  })
+
+  it("never adopts or signals a live pid that is not the connector binary", async () => {
+    const persistPath = join(tmp, "pid-reuse.json")
+    writeTunnels(persistPath, [provisionedFixture({ pid: 987654321 })])
+    const rec: Rec = { starts: [], stops: 0 }
+    const kills: number[] = []
+    const reg = makeRegistry(
+      rec,
+      {
+        isProcessAlive: () => true,
+        isConnectorProcess: () => false,
+        killProcess: pid => void kills.push(pid),
+      },
+      persistPath,
+    )
+    await reg.restoreOnBoot()
+
+    expect(kills).toEqual([])
+    expect(rec.starts).toHaveLength(1)
+    expect(reg.get("tun_legacy")).toMatchObject({ status: "active", pid: 4242 })
+  })
+
+  it("reaps an orphan at boot when autostart was explicitly disabled", async () => {
+    const persistPath = join(tmp, "optout-orphan.json")
+    writeTunnels(persistPath, [
+      provisionedFixture({ autostart: false, pid: 987654321 }),
+    ])
+    const rec: Rec = { starts: [], stops: 0 }
+    const kills: number[] = []
+    const reg = makeRegistry(
+      rec,
+      {
+        isProcessAlive: () => true,
+        killProcess: (pid, signal) => void kills.push({ pid, signal } as never),
+      },
+      persistPath,
+    )
+    await reg.restoreOnBoot()
+
+    expect(rec.starts).toHaveLength(0)
+    expect(kills).toEqual([{ pid: 987654321, signal: "SIGTERM" }])
+    expect(reg.get("tun_legacy")?.status).toBe("stopped")
+  })
+
+  it("reaps an unclaimed keyed orphan on shutdown instead of leaking it", async () => {
+    const persistPath = join(tmp, "keyed-orphan.json")
+    writeTunnels(persistPath, [
+      provisionedFixture({
+        id: "tun_keyed",
+        name: undefined,
+        key: "app.demo.svc.12345678",
+        owner: { appId: "@demo/app", service: "svc" },
+        pid: 987654321,
+      }),
+    ])
+    const rec: Rec = { starts: [], stops: 0 }
+    const kills: number[] = []
+    const reg = makeRegistry(
+      rec,
+      {
+        isProcessAlive: () => true,
+        killProcess: (pid, signal) => void kills.push({ pid, signal } as never),
+      },
+      persistPath,
+    )
+    await reg.restoreOnBoot()
+    expect(kills).toEqual([])
+    await reg.shutdown()
+
+    expect(kills).toEqual([{ pid: 987654321, signal: "SIGTERM" }])
   })
 })
 

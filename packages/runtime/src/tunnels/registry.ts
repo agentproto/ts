@@ -256,8 +256,17 @@ export interface TunnelRegistryOptions {
    * sessions, MCP and commands to anyone with the URL.
    */
   gatewayGuard?: { port: number; isProtected: () => boolean }
-  /** Process liveness probe (tests). Defaults to `process.kill(pid, 0)`. */
+  /**
+   * Process liveness probe (tests). By default a persisted pid is trusted
+   * only when it is alive AND its command line identifies the connector
+   * binary (Linux `/proc/<pid>/cmdline`), so a recycled pid is never adopted
+   * or signalled. Supplying this alone bypasses the cmdline check (test seam).
+   */
   isProcessAlive?: (pid: number) => boolean
+  /** Process-identity probe (tests). Combined with `isProcessAlive` when set. */
+  isConnectorProcess?: (pid: number) => boolean
+  /** Signal seam (tests). Defaults to `process.kill(pid, signal)`. */
+  killProcess?: (pid: number, signal?: NodeJS.Signals) => void
 }
 
 const TUNNELS_FILE_PATH = (): string =>
@@ -280,6 +289,7 @@ export class TunnelRegistry {
     | undefined
   private readonly gatewayGuard: TunnelRegistryOptions["gatewayGuard"]
   private readonly isProcessAlive: (pid: number) => boolean
+  private readonly killProcess: (pid: number, signal?: NodeJS.Signals) => void
   private persistTimer: ReturnType<typeof setTimeout> | null = null
   private readonly changeListeners = new Set<() => void>()
   private closed = false
@@ -293,7 +303,13 @@ export class TunnelRegistry {
     this.onLog = opts.onLog
     this.readCreds = opts.readCreds
     this.gatewayGuard = opts.gatewayGuard
-    this.isProcessAlive = opts.isProcessAlive ?? isPidAlive
+    this.killProcess = opts.killProcess ?? killPid
+    const liveProbe = opts.isProcessAlive ?? isPidAlive
+    this.isProcessAlive = opts.isConnectorProcess
+      ? pid => liveProbe(pid) && opts.isConnectorProcess!(pid)
+      : opts.isProcessAlive
+        ? opts.isProcessAlive
+        : pid => liveProbe(pid) && isConnectorProcess(pid)
 
     this.loadFromDisk()
   }
@@ -690,7 +706,21 @@ export class TunnelRegistry {
    */
   async restoreOnBoot(): Promise<void> {
     if (this.closed) return
-    const toStart = Array.from(this.tunnels.values()).filter(
+    const entries = Array.from(this.tunnels.values())
+    // Reap ghosts that boot will not restore (explicit opt-out, quick, or a
+    // private keyed connector that cannot be adopted without its old guard).
+    // A public keyed orphan stays available for its owner's `ensureKeyed`
+    // adoption pass; `shutdown()` reaps it if nobody claims it.
+    for (const entry of entries) {
+      if (entry.orphanPid === undefined) continue
+      const restorable =
+        this.shouldRestoreOnBoot(entry.desc) &&
+        (entry.desc.status === "stopped" || entry.desc.status === "error")
+      if (restorable) continue
+      if (entry.desc.key !== undefined && entry.desc.access === "public") continue
+      this.reapOrphan(entry)
+    }
+    const toStart = entries.filter(
       e => this.shouldRestoreOnBoot(e.desc) &&
         (e.desc.status === "stopped" || e.desc.status === "error"),
     )
@@ -702,6 +732,7 @@ export class TunnelRegistry {
       // providers (caps unknown here) are attempted.
       const caps = builtinProviderCapabilities(entry.desc.provider)
       if (caps && caps.stableUrl === false) {
+        this.reapOrphan(entry)
         this.onLog?.(
           `[tunnel] skipping autostart for ephemeral-URL tunnel ${entry.desc.name ?? entry.desc.id} ` +
             `(URL would change on relaunch — use a stable-URL provider)`,
@@ -762,11 +793,21 @@ export class TunnelRegistry {
     if (!this.isProcessAlive(pid)) return false
     const { desc } = entry
     if (desc.access !== "public") {
-      try {
-        process.kill(pid, "SIGTERM")
-      } catch {
-        // already gone
+      this.reapOrphanPid(pid)
+      return false
+    }
+    // Adoption marks the tunnel active without going through `startEntry`,
+    // so re-run the same safety checks a normal start performs: never expose
+    // an unprotected gateway, never split a hostname across targets. On
+    // refusal reap the old child and let the caller surface the error.
+    try {
+      this.assertGatewayNotExposed(desc)
+      const access = desc.access ?? "private"
+      for (const hostname of [...(desc.hostnames ?? []), ...(desc.hostname ? [desc.hostname] : [])]) {
+        this.assertHostnameNotSplit(hostname, desc.targetHost, desc.targetPort, access, desc.id)
       }
+    } catch {
+      this.reapOrphanPid(pid)
       return false
     }
     desc.pid = pid
@@ -776,7 +817,7 @@ export class TunnelRegistry {
     delete desc.health
     desc.url = desc.publicUrl
     entry.guard = undefined
-    entry.provider = makeAdoptedProvider(pid)
+    entry.provider = makeAdoptedProvider(pid, this.killProcess)
     this.onLog?.(
       `[tunnel] reusing running connector process for ${desc.name ?? desc.id} (pid ${pid})`,
     )
@@ -842,15 +883,7 @@ export class TunnelRegistry {
   async stop(idOrName: string): Promise<boolean> {
     const entry = this.findEntryByIdOrName(idOrName)
     if (!entry) return false
-    const orphanPid = entry.orphanPid
-    entry.orphanPid = undefined
-    if (orphanPid && this.isProcessAlive(orphanPid)) {
-      try {
-        process.kill(orphanPid, "SIGTERM")
-      } catch {
-        // already gone
-      }
-    }
+    this.reapOrphan(entry)
     if (entry.desc.status === "stopped") return true
 
     try {
@@ -997,10 +1030,17 @@ export class TunnelRegistry {
   async shutdown(): Promise<void> {
     this.closed = true
     const active = Array.from(this.tunnels.values()).filter(
-      e => e.desc.status === "starting" || e.desc.status === "active",
+      e =>
+        e.desc.status === "starting" ||
+        e.desc.status === "active" ||
+        e.orphanPid !== undefined,
     )
     await Promise.allSettled(
       active.map(async e => {
+        if (e.desc.status !== "starting" && e.desc.status !== "active") {
+          this.reapOrphan(e)
+          return
+        }
         try {
           await e.provider.stop()
         } catch {
@@ -1022,6 +1062,22 @@ export class TunnelRegistry {
       this.persistTimer = null
       this.persistNow()
     }
+  }
+
+  /** Stop a persisted orphan pid through the injectable kill seam. */
+  private reapOrphanPid(pid: number): void {
+    if (pid <= 0 || !this.isProcessAlive(pid)) return
+    try {
+      this.killProcess(pid, "SIGTERM")
+    } catch {
+      // already gone
+    }
+  }
+
+  private reapOrphan(entry: TunnelEntry): void {
+    const pid = entry.orphanPid
+    entry.orphanPid = undefined
+    if (pid !== undefined) this.reapOrphanPid(pid)
   }
 
   /** Secret-looking stored cred values for one provider slug. */
@@ -1354,6 +1410,30 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
+/**
+ * Guard against pid reuse after a crash/reboot: on Linux the persisted pid
+ * must still be a cloudflared connector, not an unrelated process that now
+ * owns the same number. Other platforms cannot inspect argv synchronously
+ * without an extra process; liveness is the best available check there.
+ */
+function isConnectorProcess(pid: number): boolean {
+  if (process.platform !== "linux") return true
+  try {
+    const cmdline = readFileSync(`/proc/${pid}/cmdline`, "utf8")
+    return cmdline.split("\0").some(part => /(^|\/)cloudflared$/.test(part))
+  } catch {
+    return false
+  }
+}
+
+function killPid(pid: number, signal: NodeJS.Signals = "SIGTERM"): void {
+  try {
+    process.kill(pid, signal)
+  } catch {
+    // already gone / permission denied — nothing to do
+  }
+}
+
 function redactSecrets(line: string, secrets: readonly string[]): string {
   let out = line
   for (const secret of secrets) {
@@ -1363,15 +1443,18 @@ function redactSecrets(line: string, secrets: readonly string[]): string {
 }
 
 /** Provider shell for an adopted connector process: never spawns, stops by pid. */
-function makeAdoptedProvider(pid: number): RemoteProvider {
+function makeAdoptedProvider(
+  pid: number,
+  kill: (pid: number, signal?: NodeJS.Signals) => void,
+): RemoteProvider {
   return {
     id: "adopted",
     async start() {
-      throw new Error("adopted cloudflared process is already running")
+      throw new Error("adopted connector process is already running")
     },
     async stop() {
       try {
-        process.kill(pid, "SIGTERM")
+        kill(pid, "SIGTERM")
       } catch {
         // already gone — nothing to stop
       }
