@@ -684,23 +684,68 @@ async function loadRules(
   return { rules }
 }
 
-function parsePatterns(path: string, bytes: Uint8Array, errors: string[]): LoadedPatternFile {
+interface PatternLoadMeta {
+  name: string
+  source: "text" | "attachments"
+  attachmentKind?: string
+  ignoreQuotes: boolean
+}
+
+function patternMeta(file: LoadedPatternFile): PatternLoadMeta {
+  let source: "text" | "attachments" = "text"
+  let attachmentKind: string | undefined
+  let ignoreQuotes = false
+  for (const raw of file.directives ?? []) {
+    const directive = parsePatternDirective(raw)
+    if (directive?.kind === "ignore-quotes") ignoreQuotes = true
+    if (directive?.kind === "source") {
+      source = "attachments"
+      attachmentKind = directive.attachmentKind
+    }
+  }
+  const meta: PatternLoadMeta = { name: file.name, source, ignoreQuotes }
+  if (attachmentKind !== undefined) meta.attachmentKind = attachmentKind
+  return meta
+}
+
+type LoadedPatternFileWithPath = LoadedPatternFile & { path: string }
+
+function parsePatterns(path: string, bytes: Uint8Array, errors: string[]): LoadedPatternFileWithPath {
   const name = basename(path, extname(path))
   const lines = Buffer.from(bytes).toString("utf8").split(/\r?\n/)
   const patterns: string[] = []
   const directives: string[] = []
   let seenPattern = false
+  let requireWordsFact: string | undefined
+  let aloneCompanion: string | undefined
   for (const line of lines) {
     const value = line.trim()
     if (value === "") continue
     if (value.startsWith("#!")) {
       if (seenPattern) {
         errors.push(`${path}: directive "${value}" must appear before the first pattern`)
-      } else if (parsePatternDirective(value) === undefined) {
-        errors.push(`${path}: unknown directive "${value}"`)
-      } else {
-        directives.push(value)
+        continue
       }
+      const directive = parsePatternDirective(value)
+      if (directive === undefined) {
+        errors.push(`${path}: unknown directive "${value}"`)
+        continue
+      }
+      if (directive.kind === "require-words") {
+        if (requireWordsFact !== undefined && requireWordsFact !== directive.fact) {
+          errors.push(`${path}: conflicting require-words facts "${requireWordsFact}" and "${directive.fact}"`)
+          continue
+        }
+        requireWordsFact = directive.fact
+      }
+      if (directive.kind === "alone") {
+        if (aloneCompanion !== undefined && aloneCompanion !== directive.companion) {
+          errors.push(`${path}: conflicting alone companions "${aloneCompanion}" and "${directive.companion}"`)
+          continue
+        }
+        aloneCompanion = directive.companion
+      }
+      directives.push(value)
       continue
     }
     if (value.startsWith("#")) continue
@@ -713,7 +758,10 @@ function parsePatterns(path: string, bytes: Uint8Array, errors: string[]): Loade
       if (problem !== undefined) errors.push(`${path}: pattern "${pattern}": ${problem}`)
     }
   }
-  return { name, patterns, directives }
+  if (requireWordsFact !== undefined && patterns.length > 0) {
+    errors.push(`${path}: require-words pattern files must not contain pattern lines`)
+  }
+  return { name, patterns, directives, path }
 }
 
 async function loadPatterns(
@@ -727,13 +775,48 @@ async function loadPatterns(
   const target = await resolvePackDirectory(root, normalized, "patterns", errors)
   if (target === null) return { patterns: [] }
   const paths = await walkFiles(target, normalized, "patterns", errors)
-  const patterns: LoadedPatternFile[] = []
+  const patterns: LoadedPatternFileWithPath[] = []
   for (const path of paths) {
     const bytes = await readPackFileOnce(root, path, "patterns", errors, loadedFiles)
     if (bytes === null) continue
     patterns.push(parsePatterns(path, bytes, errors))
   }
-  return { patterns }
+  const names = new Map<string, string>()
+  for (const file of patterns) {
+    const previous = names.get(file.name)
+    if (previous !== undefined) {
+      errors.push(`${file.path}: duplicate pattern file name "${file.name}" (also defined in ${previous})`)
+    } else {
+      names.set(file.name, file.path)
+    }
+  }
+  const byName = new Map<string, { meta: PatternLoadMeta; path: string }>()
+  for (const file of patterns) {
+    // Last occurrence wins for signal computation; keep that for static checks too.
+    byName.set(file.name, { meta: patternMeta(file), path: file.path })
+  }
+  for (const file of patterns) {
+    for (const raw of file.directives ?? []) {
+      const directive = parsePatternDirective(raw)
+      if (directive?.kind !== "alone") continue
+      const companion = byName.get(directive.companion)
+      if (companion === undefined) {
+        errors.push(`${file.path}: alone companion "${directive.companion}" does not exist`)
+        continue
+      }
+      const self = byName.get(file.name)!.meta
+      if (
+        self.source !== companion.meta.source ||
+        self.attachmentKind !== companion.meta.attachmentKind ||
+        self.ignoreQuotes !== companion.meta.ignoreQuotes
+      ) {
+        errors.push(
+          `${file.path}: alone companion "${directive.companion}" must use the same source and ignore-quotes settings`,
+        )
+      }
+    }
+  }
+  return { patterns: patterns.map(({ path: _path, ...file }) => file) }
 }
 
 async function loadCases(
