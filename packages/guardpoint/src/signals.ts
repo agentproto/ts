@@ -477,6 +477,9 @@ function compilePatternFile(file: {
     seen.add(folded)
     patterns.push(folded)
   }
+  if (requireWordsFact !== undefined && patterns.length > 0) {
+    throw new Error(`pattern file ${file.name}: require-words pattern files must not contain pattern lines`)
+  }
   const compiled: CompiledPatternFile = {
     name: file.name,
     patterns,

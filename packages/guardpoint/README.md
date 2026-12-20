@@ -41,7 +41,7 @@ if (result.ok) {
     matches a sentence;
   - `form.<file stem>.count` is the number of matching sentences;
   - `form.<file stem>.together` is `true` when at least one sentence matches two
-    or more distinct patterns of that file;
+    or more distinct patterns of that file (always `false` for a `require-words` file);
   - `form.<file stem>.alone` is `true` when the file declares
     `#! alone: <companion>` and a sentence matches this file but no pattern of
     the companion file (the companion must exist and use the same source and

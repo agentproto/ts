@@ -86,9 +86,15 @@ describe("require-words", () => {
       ],
     ).toBe(false)
     expect(
-      computeSignals(pack, { text: "value 120245.", facts: { tool_inputs: ["2024"] } })[
+      computeSignals(pack, { text: "value 12024.", facts: { tool_inputs: ["2024"] } })[
         "form.toolref"
       ],
+    ).toBe(false)
+    expect(
+      computeSignals(pack, { text: "abc1234", facts: { tool_inputs: ["abc123"] } })["form.toolref"],
+    ).toBe(false)
+    expect(
+      computeSignals(pack, { text: "version2", facts: { tool_inputs: ["version"] } })["form.toolref"],
     ).toBe(false)
   })
 
@@ -183,6 +189,15 @@ describe("require-words", () => {
     if (!loaded.ok) expect(loaded.errors.join("\n")).toMatch(/must not contain pattern lines/)
   })
 
+  it("rejects pattern lines in a hand-constructed require-words file during signal computation", () => {
+    const pack = packWith([
+      { name: "toolref", directives: ["#! require-words: tool_inputs"], patterns: ["hello"] },
+    ])
+    expect(() => computeSignals(pack, { text: "hello", facts: { tool_inputs: ["hello"] } })).toThrow(
+      /must not contain pattern lines/,
+    )
+  })
+
   it("is rejected at load time on conflicting require-words directives", async () => {
     const dir = await writeTree({
       "manifest.yaml": "id: p\nversion: 1.0.0\nrules: []\npatterns: ./patterns\n",
@@ -231,15 +246,33 @@ describe("alone load-time validation", () => {
       expect(loaded.errors.join("\n")).toMatch(/must use the same source and ignore-quotes settings/)
   })
 
-  it("keeps loading legacy packs that contain duplicate pattern file stems", async () => {
+  it("reports duplicate pattern stems with the real relative path", async () => {
     const dir = await writeTree({
       "manifest.yaml": "id: p\nversion: 1.0.0\nrules: []\npatterns: ./patterns\n",
-      "patterns/foo.txt": "hello\n",
-      "patterns/foo.md": "world\n",
+      "patterns/a/open.txt": "hello\n",
+      "patterns/b/open.txt": "world\n",
     })
     const loaded = await loadPack(dir)
-    expect(loaded.ok).toBe(true)
+    expect(loaded.ok).toBe(false)
+    if (!loaded.ok) {
+      expect(loaded.errors.join("\n")).toMatch(/patterns\/b\/open\.txt: duplicate pattern file name "open"/)
+      expect(loaded.errors.join("\n")).toMatch(/also defined in patterns\/a\/open\.txt/)
+    }
   })
+
+  it("rejects a companion with mismatched ignore-quotes settings at load time", async () => {
+    const dir = await writeTree({
+      "manifest.yaml": "id: p\nversion: 1.0.0\nrules: []\npatterns: ./patterns\n",
+      "patterns/answer.txt": "#! ignore-quotes: true\nbecause\n",
+      "patterns/open.txt": "#! alone: answer\nwhy\n",
+    })
+    const loaded = await loadPack(dir)
+    expect(loaded.ok).toBe(false)
+    if (!loaded.ok)
+      expect(loaded.errors.join("\n")).toMatch(/must use the same source and ignore-quotes settings/)
+  })
+
+
 })
 
 describe("alone", () => {

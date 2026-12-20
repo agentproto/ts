@@ -708,7 +708,9 @@ function patternMeta(file: LoadedPatternFile): PatternLoadMeta {
   return meta
 }
 
-function parsePatterns(path: string, bytes: Uint8Array, errors: string[]): LoadedPatternFile {
+type LoadedPatternFileWithPath = LoadedPatternFile & { path: string }
+
+function parsePatterns(path: string, bytes: Uint8Array, errors: string[]): LoadedPatternFileWithPath {
   const name = basename(path, extname(path))
   const lines = Buffer.from(bytes).toString("utf8").split(/\r?\n/)
   const patterns: string[] = []
@@ -759,7 +761,7 @@ function parsePatterns(path: string, bytes: Uint8Array, errors: string[]): Loade
   if (requireWordsFact !== undefined && patterns.length > 0) {
     errors.push(`${path}: require-words pattern files must not contain pattern lines`)
   }
-  return { name, patterns, directives }
+  return { name, patterns, directives, path }
 }
 
 async function loadPatterns(
@@ -773,20 +775,25 @@ async function loadPatterns(
   const target = await resolvePackDirectory(root, normalized, "patterns", errors)
   if (target === null) return { patterns: [] }
   const paths = await walkFiles(target, normalized, "patterns", errors)
-  const patterns: LoadedPatternFile[] = []
+  const patterns: LoadedPatternFileWithPath[] = []
   for (const path of paths) {
     const bytes = await readPackFileOnce(root, path, "patterns", errors, loadedFiles)
     if (bytes === null) continue
     patterns.push(parsePatterns(path, bytes, errors))
   }
-  const names = new Set<string>()
+  const names = new Map<string, string>()
   for (const file of patterns) {
-    names.add(file.name)
+    const previous = names.get(file.name)
+    if (previous !== undefined) {
+      errors.push(`${file.path}: duplicate pattern file name "${file.name}" (also defined in ${previous})`)
+    } else {
+      names.set(file.name, file.path)
+    }
   }
-  const byName = new Map<string, PatternLoadMeta>()
+  const byName = new Map<string, { meta: PatternLoadMeta; path: string }>()
   for (const file of patterns) {
     // Last occurrence wins for signal computation; keep that for static checks too.
-    byName.set(file.name, patternMeta(file))
+    byName.set(file.name, { meta: patternMeta(file), path: file.path })
   }
   for (const file of patterns) {
     for (const raw of file.directives ?? []) {
@@ -794,22 +801,22 @@ async function loadPatterns(
       if (directive?.kind !== "alone") continue
       const companion = byName.get(directive.companion)
       if (companion === undefined) {
-        errors.push(`patterns/${file.name}: alone companion "${directive.companion}" does not exist`)
+        errors.push(`${file.path}: alone companion "${directive.companion}" does not exist`)
         continue
       }
-      const self = byName.get(file.name)!
+      const self = byName.get(file.name)!.meta
       if (
-        self.source !== companion.source ||
-        self.attachmentKind !== companion.attachmentKind ||
-        self.ignoreQuotes !== companion.ignoreQuotes
+        self.source !== companion.meta.source ||
+        self.attachmentKind !== companion.meta.attachmentKind ||
+        self.ignoreQuotes !== companion.meta.ignoreQuotes
       ) {
         errors.push(
-          `patterns/${file.name}: alone companion "${directive.companion}" must use the same source and ignore-quotes settings`,
+          `${file.path}: alone companion "${directive.companion}" must use the same source and ignore-quotes settings`,
         )
       }
     }
   }
-  return { patterns }
+  return { patterns: patterns.map(({ path: _path, ...file }) => file) }
 }
 
 async function loadCases(
