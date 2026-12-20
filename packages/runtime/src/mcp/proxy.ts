@@ -62,6 +62,9 @@ interface ProxyClient {
   /** Live MCP client. Null while a connect is in-flight or after a
    *  connection error — the next call retries. */
   client: Client | null
+  /** In-flight connect + first list, so concurrent callers on a missing or
+   *  just-dropped handle share one open instead of racing N processes. */
+  connecting?: Promise<void> | null
   /** Tools list cached after the first successful fetch. Cleared on
    *  disconnect, a `tools/list_changed` notification, an expired HTTP TTL,
    *  an unknown-tool reply, or an explicit `invalidate`. */
@@ -338,56 +341,128 @@ export class McpProxyRegistry {
     options?: { refresh?: boolean }
   ): Promise<ProxyClient | null> {
     await this.ensureCurrent()
-    const handle = this.findByAlias(alias)
+    let handle = this.findByAlias(alias)
     if (!handle) return null
     if (!handle.client) {
-      let client: Client | null = null
-      try {
-        const opened = await openClient(handle.entry)
-        client = opened.client
-        handle.stale = opened.stale
-        handle.originName = opened.originName
-        // Before the first `tools/list`: a server may emit an event while the
-        // connection is still being set up, and the SDK drops a notification
-        // that has no handler yet.
-        const appId = handle.entry.appId
-        if (appId !== undefined) {
-          client.setNotificationHandler?.(AppEventNotificationSchema, n => {
-            this.appEventSink?.(appId, n.params)
-          })
-        }
-        // Eagerly fetch tools so listTools doesn't pay the round-trip
-        // on next call. Cheap (single tools/list request). Publish the
-        // client only once the list is in, so a concurrent caller never
-        // sees a connected client with a null cache and starts a second
-        // `tools/list` at connect time.
-        const t = await client.listTools()
-        handle.client = client
-        handle.tools = t.tools.map(toDescriptor)
-        handle.readOnlyTools = readOnlyNames(t.tools)
-        handle.toolsFetchedAt = this.now()
-        handle.lastError = null
-        // A server that advertises `tools.listChanged` (or sends it anyway)
-        // invalidates our cache; the next read re-lists. Registered after the
-        // first list so a racing notification cannot be overwritten by it.
-        client.setNotificationHandler?.(ToolListChangedNotificationSchema, () => {
-          handle.tools = null
-          handle.toolsFetchedAt = 0
-        })
-        return handle
-      } catch (err) {
-        await safeClose(client)
-        handle.client = null
-        handle.tools = null
-        handle.toolsFetchedAt = 0
-        handle.lastError = err instanceof Error ? err.message : String(err)
-        return handle
-      }
+      await this.connectOnce(handle)
+      // `ensureCurrent` may have replaced the import's handle while the
+      // connect was in flight; use whichever handle is live now.
+      handle = this.findByAlias(alias) ?? handle
+      if (!handle.client) return handle
     }
     if (options?.refresh || handle.tools === null || this.toolsStale(handle)) {
       await this.refreshTools(handle)
     }
     return handle
+  }
+
+  /** Coalesce concurrent connects of one handle into a single open+list. */
+  private async connectOnce(handle: ProxyClient): Promise<void> {
+    if (handle.connecting) return handle.connecting
+    const attempt = this.openHandle(handle)
+    handle.connecting = attempt
+    try {
+      await attempt
+    } finally {
+      if (handle.connecting === attempt) handle.connecting = null
+    }
+  }
+
+  /** Open the transport, list tools, and publish the live client on `handle`.
+   *  A failure leaves `lastError` and a null client so the next call retries. */
+  private async openHandle(handle: ProxyClient): Promise<void> {
+    let client: Client | null = null
+    try {
+      const opened = await openClient(handle.entry)
+      client = opened.client
+      handle.stale = opened.stale
+      handle.originName = opened.originName
+      // A transport that closes on its own (stdio process killed, socket
+      // gone) calls `onclose` before any call can throw `Not connected`.
+      // Drop the handle then, so status stops reporting `connected` and the
+      // next read reconnects. Preserve the opener's handler (stdio pid).
+      const previousOnClose = client.onclose
+      let closed = false
+      client.onclose = () => {
+        closed = true
+        previousOnClose?.()
+        if (handle.client === client) {
+          handle.client = null
+          handle.tools = null
+          handle.readOnlyTools = undefined
+          handle.toolsFetchedAt = 0
+          handle.lastError = "connection closed"
+        }
+      }
+      // Before the first `tools/list`: a server may emit an event while the
+      // connection is still being set up, and the SDK drops a notification
+      // that has no handler yet.
+      const appId = handle.entry.appId
+      if (appId !== undefined) {
+        client.setNotificationHandler?.(AppEventNotificationSchema, n => {
+          this.appEventSink?.(appId, n.params)
+        })
+      }
+      // Eagerly fetch tools so listTools doesn't pay the round-trip
+      // on next call. Cheap (single tools/list request). Publish the
+      // client only once the list is in, so a concurrent caller never
+      // sees a connected client with a null cache and starts a second
+      // `tools/list` at connect time.
+      const t = await client.listTools()
+      if (closed) throw new Error("Not connected")
+      // The import may have been removed, re-imported or invalidated while
+      // this connect was in flight; never publish onto a detached handle.
+      if (this.clients.get(handle.entry.id) !== handle) {
+        await safeClose(client)
+        return
+      }
+      handle.client = client
+      handle.tools = t.tools.map(toDescriptor)
+      handle.readOnlyTools = readOnlyNames(t.tools)
+      handle.toolsFetchedAt = this.now()
+      handle.lastError = null
+      // A server that advertises `tools.listChanged` (or sends it anyway)
+      // invalidates our cache; the next read re-lists. Registered after the
+      // first list so a racing notification cannot be overwritten by it.
+      client.setNotificationHandler?.(ToolListChangedNotificationSchema, () => {
+        handle.tools = null
+        handle.readOnlyTools = undefined
+        handle.toolsFetchedAt = 0
+      })
+    } catch (err) {
+      await safeClose(client)
+      handle.client = null
+      handle.tools = null
+      handle.readOnlyTools = undefined
+      handle.toolsFetchedAt = 0
+      handle.lastError = err instanceof Error ? err.message : String(err)
+    }
+  }
+
+  /** Forget `client` only if it is still the handle's live client, so a late
+   *  failure or close from an old connection never discards a newer one. */
+  private forgetClient(
+    handle: ProxyClient,
+    client: Client | null,
+    error?: string
+  ): void {
+    if (client === null || handle.client !== client) return
+    handle.client = null
+    handle.tools = null
+    handle.readOnlyTools = undefined
+    handle.toolsFetchedAt = 0
+    if (error !== undefined) handle.lastError = error
+  }
+
+  /** Close and drop `client` if it is still the handle's live connection. */
+  private async dropClient(
+    handle: ProxyClient,
+    client: Client,
+    error: string
+  ): Promise<void> {
+    const isCurrent = handle.client === client
+    if (isCurrent) this.forgetClient(handle, client, error)
+    await safeClose(client)
   }
 
   /** Re-list one connection's tools, coalescing concurrent callers. A failed
@@ -408,14 +483,9 @@ export class McpProxyRegistry {
         handle.lastError = null
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
-        handle.lastError = msg
+        if (handle.client === client) handle.lastError = msg
         if (DEAD_CONNECTION_RE.test(msg)) {
-          await safeClose(client)
-          if (handle.client === client) {
-            handle.client = null
-            handle.tools = null
-            handle.toolsFetchedAt = 0
-          }
+          await this.dropClient(handle, client, msg)
         }
       }
     })().finally(() => {
@@ -563,6 +633,15 @@ export class McpProxyRegistry {
     if (handle.tools && !handle.tools.some(t => t.name === toolName)) {
       await this.refreshTools(handle)
     }
+    // The refresh above may have dropped a dead connection; re-check before
+    // capturing the client for the call.
+    const client = handle.client
+    if (!client) {
+      return {
+        ok: false,
+        error: handle.lastError ?? "client not connected",
+      }
+    }
     const hint = handle.tools
       ?.find(t => t.name === toolName)
       ?._meta?.["x-client-resolve"] as
@@ -570,7 +649,6 @@ export class McpProxyRegistry {
       | undefined
     const resolved = await applyClientResolve(hint, args)
     try {
-      const client = handle.client
       const params = {
         name: toolName,
         arguments:
@@ -598,6 +676,7 @@ export class McpProxyRegistry {
       // a thrown error; either way, drop the cache so the next read re-lists.
       if (resultIsUnknownTool(result)) {
         handle.tools = null
+        handle.readOnlyTools = undefined
         handle.toolsFetchedAt = 0
         await this.refreshTools(handle)
       }
@@ -623,14 +702,11 @@ export class McpProxyRegistry {
       const msg = err instanceof Error ? err.message : String(err)
       if (isUnknownToolError(msg)) {
         handle.tools = null
+        handle.readOnlyTools = undefined
         handle.toolsFetchedAt = 0
         await this.refreshTools(handle)
       } else if (DEAD_CONNECTION_RE.test(msg)) {
-        await safeClose(handle.client)
-        handle.client = null
-        handle.tools = null
-        handle.toolsFetchedAt = 0
-        handle.lastError = msg
+        await this.dropClient(handle, client, msg)
       }
       return { ok: false, error: msg }
     }
@@ -653,13 +729,7 @@ export class McpProxyRegistry {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       if (DEAD_CONNECTION_RE.test(msg)) {
-        await safeClose(client)
-        if (handle.client === client) {
-          handle.client = null
-          handle.tools = null
-          handle.toolsFetchedAt = 0
-          handle.lastError = msg
-        }
+        await this.dropClient(handle, client, msg)
       }
       return { ok: false, error: msg }
     }
