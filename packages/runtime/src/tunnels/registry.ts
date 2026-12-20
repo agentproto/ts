@@ -74,10 +74,11 @@ export interface TunnelDescriptor {
   stoppedAt?: string
   lastError?: string
   /**
-   * When true, the tunnel is relaunched on daemon boot (see
-   * `restoreOnBoot`). Only meaningful for `named` tunnels — a relaunched
-   * `quick` tunnel gets a fresh random URL, so autostart for it merely
-   * keeps *a* tunnel up, not a stable URL.
+   * Whether the tunnel is relaunched on daemon boot (see `restoreOnBoot`).
+   * Unset defaults to the provider's `capabilities.autostart` for keyed-off
+   * stable providers (so stable named/provisioned/managed tunnels come back
+   * by default); explicit `false` opts out. Quick/ephemeral-URL tunnels are
+   * never default-autostarted (a relaunch gets a fresh random URL).
    */
   autostart?: boolean
   // ── named-provider fields (unset for quick) ──────────────────────
@@ -168,6 +169,15 @@ interface TunnelEntry {
   desc: TunnelDescriptor
   provider: RemoteProvider
   guard?: LinkGuard
+  /**
+   * PID read from a persisted `active`/`starting` descriptor before
+   * `loadFromDisk` ghosts it. If the process is still alive at boot (the
+   * daemon crashed or was killed without stopping its child), restore/start
+   * adopts it instead of spawning a second cloudflared.
+   */
+  orphanPid?: number
+  /** Credential values scrubbed from provider log lines / errors. */
+  secrets?: string[]
 }
 
 const PUBLIC_ACCESS_WARNING =
@@ -193,7 +203,8 @@ export interface CreateTunnelInput {
   name?: string
   label?: string
   targetHost?: string
-  /** Relaunch this tunnel on daemon boot. See `TunnelDescriptor.autostart`. */
+  /** Relaunch this tunnel on daemon boot. Defaults to the provider's
+   *  `capabilities.autostart` for stable providers; `false` opts out. */
   autostart?: boolean
   // ── required when provider === "named" ───────────────────────────
   /** Stable public hostname (e.g. app.example.com). */
@@ -245,6 +256,8 @@ export interface TunnelRegistryOptions {
    * sessions, MCP and commands to anyone with the URL.
    */
   gatewayGuard?: { port: number; isProtected: () => boolean }
+  /** Process liveness probe (tests). Defaults to `process.kill(pid, 0)`. */
+  isProcessAlive?: (pid: number) => boolean
 }
 
 const TUNNELS_FILE_PATH = (): string =>
@@ -266,6 +279,7 @@ export class TunnelRegistry {
     | ((slug: string) => Promise<TunnelCreds | null>)
     | undefined
   private readonly gatewayGuard: TunnelRegistryOptions["gatewayGuard"]
+  private readonly isProcessAlive: (pid: number) => boolean
   private persistTimer: ReturnType<typeof setTimeout> | null = null
   private readonly changeListeners = new Set<() => void>()
   private closed = false
@@ -279,6 +293,7 @@ export class TunnelRegistry {
     this.onLog = opts.onLog
     this.readCreds = opts.readCreds
     this.gatewayGuard = opts.gatewayGuard
+    this.isProcessAlive = opts.isProcessAlive ?? isPidAlive
 
     this.loadFromDisk()
   }
@@ -369,6 +384,10 @@ export class TunnelRegistry {
       }
     }
 
+    const autostart =
+      input.key !== undefined
+        ? undefined
+        : input.autostart ?? defaultAutostartForProvider(provider)
     const desc: TunnelDescriptor = {
       id,
       provider,
@@ -380,7 +399,8 @@ export class TunnelRegistry {
       createdAt: new Date().toISOString(),
       ...(input.name ? { name: input.name } : {}),
       ...(input.label ? { label: input.label } : {}),
-      ...(input.autostart ? { autostart: true } : {}),
+      ...(autostart === true ? { autostart: true } : {}),
+      ...(autostart === false ? { autostart: false } : {}),
       ...(input.role ? { role: input.role } : {}),
       ...(hostname ? { hostname } : {}),
       ...(hostname && HOSTNAME_LIST_SLUGS.has(normalizeProviderSlug(provider))
@@ -463,6 +483,8 @@ export class TunnelRegistry {
     if (live && !changed) return { ...desc }
     this.assertHostnameNotSplit(request, targetHost, input.targetPort, access, desc.id)
     if (live) await this.stop(desc.id)
+    else if (changed) await this.stop(desc.id)
+    if (!changed && (await this.adoptExistingProcess(entry))) return { ...desc }
 
     desc.targetPort = input.targetPort
     desc.targetHost = targetHost
@@ -550,6 +572,8 @@ export class TunnelRegistry {
     desc.status = "starting"
     delete desc.lastError
     delete desc.health
+    entry.secrets = await this.credentialSecrets(desc)
+    const redact = (line: string): string => redactSecrets(line, entry.secrets ?? [])
     this.schedulePersist()
 
     const workspaceDir = this.workspace
@@ -583,12 +607,14 @@ export class TunnelRegistry {
       result = await provider.start({
         target,
         workspace: workspaceDir,
-        onLog: line => this.onLog?.(line),
+        onLog: line => this.onLog?.(redact(line)),
         tunnel: identityOf(desc),
         onHealth: health => {
           // Ignore late probes landing after a stop.
           if (desc.status !== "active" && desc.status !== "starting") return
-          desc.health = health
+          desc.health = health.reason
+            ? { ...health, reason: redact(health.reason) }
+            : health
           this.schedulePersist()
         },
       })
@@ -603,10 +629,11 @@ export class TunnelRegistry {
         this.markStopped(desc)
         return
       }
+      const message = redact(err instanceof Error ? err.message : String(err))
       desc.status = "error"
-      desc.lastError = err instanceof Error ? err.message : String(err)
+      desc.lastError = message
       this.schedulePersist()
-      throw err
+      throw new Error(message)
     }
 
     // The registry was shut down while this start was still in flight
@@ -664,8 +691,7 @@ export class TunnelRegistry {
   async restoreOnBoot(): Promise<void> {
     if (this.closed) return
     const toStart = Array.from(this.tunnels.values()).filter(
-      e =>
-        e.desc.autostart === true &&
+      e => this.shouldRestoreOnBoot(e.desc) &&
         (e.desc.status === "stopped" || e.desc.status === "error"),
     )
     for (const entry of toStart) {
@@ -686,17 +712,113 @@ export class TunnelRegistry {
         `[tunnel] autostart: relaunching ${entry.desc.name ?? entry.desc.id} → ${entry.desc.hostname ?? "?"}`,
       )
       try {
+        // A child that survived an abrupt daemon exit is reused in place —
+        // never spawn a duplicate cloudflared for the same tunnel.
+        entry.secrets = await this.credentialSecrets(entry.desc)
+        if (await this.adoptExistingProcess(entry)) continue
         // loadFromDisk left a stub here; build the real provider now (async —
         // may dynamic-import a third-party package or read creds).
         entry.provider = await this.pickProviderForTest(entry.desc.provider, entry.desc)
         await this.startEntry(entry)
       } catch (err) {
+        const message = redactSecrets(
+          err instanceof Error ? err.message : String(err),
+          entry.secrets ?? [],
+        )
         this.onLog?.(
-          `[tunnel] autostart failed for ${entry.desc.name ?? entry.desc.id}: ` +
-            `${err instanceof Error ? err.message : String(err)}`,
+          `[tunnel] autostart failed for ${entry.desc.name ?? entry.desc.id}: ${message}`,
         )
       }
     }
+  }
+
+  /**
+   * Autostart eligibility: explicit flag wins, otherwise the provider's
+   * declared capability decides (stable named/managed/provisioned tunnels
+   * come back even when their descriptor predates the flag). Keyed tunnels
+   * are owned by their caller's boot pass (app services re-ensure them), so
+   * they are never autostarted here.
+   */
+  private shouldRestoreOnBoot(desc: TunnelDescriptor): boolean {
+    if (desc.key !== undefined) return false
+    if (desc.autostart === false) return false
+    if (desc.autostart === true) return true
+    return defaultAutostartForProvider(desc.provider)
+  }
+
+  /**
+   * Reuse a still-running cloudflared left by a previous daemon process
+   * instead of spawning a second connector for the same tunnel. The
+   * persisted process id is only trusted when it belonged to an
+   * active/starting descriptor and still answers a liveness probe. Private
+   * tunnels cannot be adopted: their in-process access guard died with the
+   * previous daemon, so the old connector is stopped and a fresh one starts
+   * behind a new guard. The same holds for an unknown access mode.
+   */
+  private async adoptExistingProcess(entry: TunnelEntry): Promise<boolean> {
+    const pid = entry.orphanPid
+    entry.orphanPid = undefined
+    if (!pid || pid <= 0) return false
+    if (!this.isProcessAlive(pid)) return false
+    const { desc } = entry
+    if (desc.access !== "public") {
+      try {
+        process.kill(pid, "SIGTERM")
+      } catch {
+        // already gone
+      }
+      return false
+    }
+    desc.pid = pid
+    desc.status = "active"
+    delete desc.stoppedAt
+    delete desc.lastError
+    delete desc.health
+    desc.url = desc.publicUrl
+    entry.guard = undefined
+    entry.provider = makeAdoptedProvider(pid)
+    this.onLog?.(
+      `[tunnel] reusing running connector process for ${desc.name ?? desc.id} (pid ${pid})`,
+    )
+    this.schedulePersist()
+    return true
+  }
+
+  /**
+   * Start or restart an existing tunnel in place (same id, same provider
+   * identity/hostname/credentials, no new descriptor). Refuses a tunnel
+   * that is already active or starting, and an unknown id/name. A live
+   * child from a previous daemon run is reused rather than duplicated.
+   */
+  async start(idOrName: string): Promise<TunnelDescriptor> {
+    const entry = this.findEntryByIdOrName(idOrName)
+    if (!entry) {
+      throw new Error(`no tunnel "${idOrName}" — use tunnel_list to see current ids`)
+    }
+    if (entry.desc.status === "active" || entry.desc.status === "starting") {
+      throw new Error(`tunnel "${idOrName}" is already active`)
+    }
+    if (this.closed) throw new Error("tunnel registry is shut down")
+    // Claim the slot before the first await so a concurrent start/restore
+    // sees it as starting instead of spawning a second connector.
+    entry.desc.status = "starting"
+    entry.secrets = await this.credentialSecrets(entry.desc)
+    if (await this.adoptExistingProcess(entry)) return { ...entry.desc }
+    try {
+      entry.provider = await this.pickProviderForTest(entry.desc.provider, entry.desc)
+      await this.startEntry(entry)
+    } catch (err) {
+      const message = redactSecrets(
+        err instanceof Error ? err.message : String(err),
+        entry.secrets ?? [],
+      )
+      const redacted = new Error(message)
+      entry.desc.status = "error"
+      entry.desc.lastError = message
+      this.schedulePersist()
+      throw redacted
+    }
+    return { ...entry.desc }
   }
 
   list(): TunnelDescriptor[] {
@@ -720,6 +842,15 @@ export class TunnelRegistry {
   async stop(idOrName: string): Promise<boolean> {
     const entry = this.findEntryByIdOrName(idOrName)
     if (!entry) return false
+    const orphanPid = entry.orphanPid
+    entry.orphanPid = undefined
+    if (orphanPid && this.isProcessAlive(orphanPid)) {
+      try {
+        process.kill(orphanPid, "SIGTERM")
+      } catch {
+        // already gone
+      }
+    }
     if (entry.desc.status === "stopped") return true
 
     try {
@@ -891,6 +1022,24 @@ export class TunnelRegistry {
       this.persistTimer = null
       this.persistNow()
     }
+  }
+
+  /** Secret-looking stored cred values for one provider slug. */
+  private async credentialSecrets(desc: TunnelDescriptor): Promise<string[]> {
+    if (!this.readCreds) return []
+    let stored: TunnelCreds | null = null
+    try {
+      stored = await this.readCreds(normalizeProviderSlug(desc.provider))
+    } catch {
+      return []
+    }
+    if (!stored) return []
+    const secrets: string[] = []
+    for (const [key, value] of Object.entries(stored)) {
+      if (typeof value !== "string" || value.length < 4) continue
+      if (/(key|token|secret|password|credential)/i.test(key)) secrets.push(value)
+    }
+    return secrets
   }
 
   // ── test seam ─────────────────────────────────────────────────────
@@ -1098,22 +1247,28 @@ export class TunnelRegistry {
       // now — the child process is gone. Mark them stopped (GHOST pattern).
       // Health is live state — never restore a stale probe result.
       const { health: _health, ...persisted } = desc
+      const wasLive = desc.status === "starting" || desc.status === "active"
       const ghosted: TunnelDescriptor = {
         ...persisted,
-        status:
-          desc.status === "starting" || desc.status === "active"
-            ? "stopped"
-            : desc.status,
+        status: wasLive ? "stopped" : desc.status,
         pid: null,
-        ...((desc.status === "starting" || desc.status === "active")
-          ? { stoppedAt: new Date().toISOString() }
-          : {}),
+        ...(wasLive ? { stoppedAt: new Date().toISOString() } : {}),
       }
       // Every loaded entry starts stubbed — its child process is gone. The
-      // real provider is built lazily (async) by `restoreOnBoot` for autostart
-      // entries; non-autostart entries are kept only for history and never
-      // start, so the stub (which throws on start) is correct for them.
-      this.tunnels.set(desc.id, { desc: ghosted, provider: makeStubProvider() })
+      // real provider is built lazily (async) by `restoreOnBoot`/`start` for
+      // entries that come back; other entries are kept only for history.
+      // Remember a live descriptor's pid privately so restore/start can adopt
+      // a child that survived an abrupt daemon exit without persisting it on
+      // the public descriptor (which stays GHOSTed to pid: null).
+      const orphanPid =
+        wasLive && typeof desc.pid === "number" && desc.pid > 0
+          ? desc.pid
+          : undefined
+      this.tunnels.set(desc.id, {
+        desc: ghosted,
+        provider: makeStubProvider(),
+        ...(orphanPid !== undefined ? { orphanPid } : {}),
+      })
     }
   }
 }
@@ -1173,6 +1328,11 @@ function withHost(url: string, hostname: string): string {
   }
 }
 
+function defaultAutostartForProvider(provider: TunnelProvider): boolean {
+  const caps = builtinProviderCapabilities(provider)
+  return caps?.autostart === true && caps.stableUrl !== false
+}
+
 function makeStubProvider(): RemoteProvider {
   return {
     id: "stub",
@@ -1181,6 +1341,40 @@ function makeStubProvider(): RemoteProvider {
     },
     async stop() {
       // no-op — nothing to kill
+    },
+  }
+}
+
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM"
+  }
+}
+
+function redactSecrets(line: string, secrets: readonly string[]): string {
+  let out = line
+  for (const secret of secrets) {
+    if (secret && out.includes(secret)) out = out.split(secret).join("[redacted]")
+  }
+  return out
+}
+
+/** Provider shell for an adopted connector process: never spawns, stops by pid. */
+function makeAdoptedProvider(pid: number): RemoteProvider {
+  return {
+    id: "adopted",
+    async start() {
+      throw new Error("adopted cloudflared process is already running")
+    },
+    async stop() {
+      try {
+        process.kill(pid, "SIGTERM")
+      } catch {
+        // already gone — nothing to stop
+      }
     },
   }
 }

@@ -161,8 +161,10 @@ export function registerTunnelTools(
         .boolean()
         .optional()
         .describe(
-          "Relaunch this tunnel automatically on daemon boot. Only useful " +
-            "for `named` tunnels (a relaunched quick tunnel gets a new URL).",
+          "Relaunch this tunnel automatically on daemon boot. Defaults to " +
+            "true for stable providers (`cloudflare-named`, " +
+            "`cloudflare-managed`, `cloudflare-provisioned`); false opts " +
+            "out. Ignored for quick tunnels (new URL on relaunch).",
         ),
       role: z
         .literal("ingress")
@@ -231,7 +233,7 @@ export function registerTunnelTools(
           ...(input.name ? { name: input.name } : {}),
           ...(input.label ? { label: input.label } : {}),
           ...(input.targetHost ? { targetHost: input.targetHost } : {}),
-          ...(input.autostart ? { autostart: true } : {}),
+          ...(typeof input.autostart === "boolean" ? { autostart: input.autostart } : {}),
           ...(input.role ? { role: input.role } : {}),
           ...(input.hostname ? { hostname: input.hostname } : {}),
           ...(input.root !== undefined ? { root: input.root } : {}),

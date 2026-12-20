@@ -58,9 +58,14 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-async function withServer(fn: (base: string) => Promise<void>): Promise<void> {
+async function withServer(
+  fn: (base: string) => Promise<void>,
+  providedTunnels?: TunnelRegistry,
+): Promise<void> {
   const sessions = createSessionsRegistry({ persist: false })
-  const tunnels = new TunnelRegistry({ persistPath: join(dir, "tunnels.json"), workspace: dir })
+  const tunnels =
+    providedTunnels ??
+    new TunnelRegistry({ persistPath: join(dir, "tunnels.json"), workspace: dir })
   const port = await freePort()
   const opts: RuntimeHttpServerOptions = {
     port,
@@ -127,6 +132,67 @@ describe("tunnel HTTP routes", () => {
       expect(state.status).toBe(200)
       expect(await state.json()).toEqual({ status: "logged_out" })
     })
+  })
+
+  it("POST /tunnels/:id/start restarts an existing tunnel in place, refuses active, 404 unknown", async () => {
+    const starts: Array<{ key?: string; targetPort?: number }> = []
+    const tunnels = new (class extends TunnelRegistry {
+      protected override async pickProviderForTest(): Promise<never> {
+        return {
+          id: "mock",
+          async start(opts: { tunnel?: { key: string; hostnames: string[] } }) {
+            starts.push({ key: opts.tunnel?.key, targetPort: 0 })
+            const host = opts.tunnel?.hostnames[0] ?? "relay.example.test"
+            return { publicUrl: `https://${host}`, pid: 5150, hostnames: [host] }
+          },
+          async stop() {},
+        } as never
+      }
+    })({ persistPath: join(dir, "tunnels.json"), workspace: dir })
+
+    const created = await tunnels.create({
+      provider: "cloudflare-provisioned",
+      targetPort: 4000,
+      name: "relay",
+      hostname: "relay.example.test",
+      public: true,
+    })
+    await tunnels.stop(created.id)
+    expect(tunnels.list()).toHaveLength(1)
+
+    await withServer(async base => {
+      const res = await fetch(`${base}/tunnels/relay/start`, {
+        method: "POST",
+        headers: json,
+        body: "{}",
+      })
+      expect(res.status).toBe(200)
+      const desc = (await res.json()) as Record<string, unknown>
+      expect(desc).toMatchObject({
+        id: created.id,
+        status: "active",
+        publicUrl: "https://relay.example.test",
+      })
+      expect(starts).toHaveLength(2)
+      expect(starts[0]!.key).toBe(starts[1]!.key)
+      expect(tunnels.list()).toHaveLength(1)
+
+      const active = await fetch(`${base}/tunnels/${created.id}/start`, {
+        method: "POST",
+        headers: json,
+        body: "{}",
+      })
+      expect(active.status).toBe(409)
+      expect(((await active.json()) as { error: string }).error).toBe("tunnel_already_active")
+
+      const missing = await fetch(`${base}/tunnels/nope/start`, {
+        method: "POST",
+        headers: json,
+        body: "{}",
+      })
+      expect(missing.status).toBe(404)
+      expect(((await missing.json()) as { error: string }).error).toBe("tunnel_not_found")
+    }, tunnels)
   })
 
   it("the credential-writing route is behind the tunnel bearer gate for forwarded requests", async () => {
