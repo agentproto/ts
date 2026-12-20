@@ -947,7 +947,7 @@ describe("spawnAgentSession", () => {
       {
         name: "agentproto",
         transport: "http",
-        ref: `${daemonMcpUrl}?deferred=0&callerSessionId=${ownId}`,
+        ref: `${daemonMcpUrl}/caller/${ownId}?deferred=0&callerSessionId=${ownId}`,
         // Shadow-mode session token (the default): on the ADAPTER's copy
         // only, see session-credentials.test.ts.
         headers: { [CALLER_SESSION_ID_HEADER]: ownId, "x-agentproto-session-token": expect.stringMatching(/^apst_/) },
@@ -1019,7 +1019,7 @@ describe("spawnAgentSession", () => {
       {
         name: "agentproto",
         transport: "http",
-        ref: `${daemonMcpUrl}?deferred=0&callerSessionId=${ownId}`,
+        ref: `${daemonMcpUrl}/caller/${ownId}?deferred=0&callerSessionId=${ownId}`,
         // Shadow-mode session token (the default): on the ADAPTER's copy
         // only, see session-credentials.test.ts.
         headers: { [CALLER_SESSION_ID_HEADER]: ownId, "x-agentproto-session-token": expect.stringMatching(/^apst_/) },
@@ -1092,7 +1092,7 @@ describe("spawnAgentSession", () => {
       {
         name: "agentproto",
         transport: "http",
-        ref: `${daemonMcpUrl}?callerSessionId=${ownId}`,
+        ref: `${daemonMcpUrl}/caller/${ownId}?callerSessionId=${ownId}`,
         // Shadow-mode session token (the default): on the ADAPTER's copy
         // only, see session-credentials.test.ts.
         headers: { [CALLER_SESSION_ID_HEADER]: ownId, "x-agentproto-session-token": expect.stringMatching(/^apst_/) },
@@ -2200,7 +2200,7 @@ describe("spawnAgentSession — role gate (spawn-role-profiles)", () => {
         {
           name: "agentproto",
           transport: "http",
-          ref: `http://127.0.0.1:18790/mcp?denyTools=agent_start,agent_prompt&deferred=0&callerSessionId=${result.descriptor.id}`,
+          ref: `http://127.0.0.1:18790/mcp/caller/${result.descriptor.id}?denyTools=agent_start,agent_prompt&deferred=0&callerSessionId=${result.descriptor.id}`,
           headers: { [CALLER_SESSION_ID_HEADER]: result.descriptor.id },
         },
       ])
@@ -2224,7 +2224,7 @@ describe("spawnAgentSession — role gate (spawn-role-profiles)", () => {
         {
           name: "agentproto",
           transport: "http",
-          ref: `http://127.0.0.1:18790/mcp?denyTools=agent_start,agent_prompt&deferred=0&callerSessionId=${result.descriptor.id}`,
+          ref: `http://127.0.0.1:18790/mcp/caller/${result.descriptor.id}?denyTools=agent_start,agent_prompt&deferred=0&callerSessionId=${result.descriptor.id}`,
           headers: { [CALLER_SESSION_ID_HEADER]: result.descriptor.id },
         },
       ])
@@ -2245,7 +2245,7 @@ describe("spawnAgentSession — role gate (spawn-role-profiles)", () => {
         {
           name: "agentproto",
           transport: "http",
-          ref: `http://127.0.0.1:18790/mcp?deferred=0&callerSessionId=${result.descriptor.id}`,
+          ref: `http://127.0.0.1:18790/mcp/caller/${result.descriptor.id}?deferred=0&callerSessionId=${result.descriptor.id}`,
           headers: { [CALLER_SESSION_ID_HEADER]: result.descriptor.id },
         },
       ])
@@ -2267,7 +2267,7 @@ describe("spawnAgentSession — role gate (spawn-role-profiles)", () => {
         {
           name: "agentproto",
           transport: "http",
-          ref: `http://127.0.0.1:18790/mcp?denyTools=agent_start,agent_prompt&deferred=0&callerSessionId=${result.descriptor.id}`,
+          ref: `http://127.0.0.1:18790/mcp/caller/${result.descriptor.id}?denyTools=agent_start,agent_prompt&deferred=0&callerSessionId=${result.descriptor.id}`,
           headers: { [CALLER_SESSION_ID_HEADER]: result.descriptor.id },
         },
       ])
@@ -2289,7 +2289,7 @@ describe("spawnAgentSession — role gate (spawn-role-profiles)", () => {
         {
           name: "agentproto",
           transport: "http",
-          ref: `http://127.0.0.1:18790/mcp?deferred=1&callerSessionId=${result.descriptor.id}`,
+          ref: `http://127.0.0.1:18790/mcp/caller/${result.descriptor.id}?deferred=1&callerSessionId=${result.descriptor.id}`,
           headers: { [CALLER_SESSION_ID_HEADER]: result.descriptor.id },
         },
       ])

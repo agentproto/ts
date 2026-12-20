@@ -1664,7 +1664,9 @@ describe("app_run: the AGENT.md reaches every harness (AIP-42 projection)", () =
     // The gateway is mounted for opencode (no default self-mount) and
     // scoped to the declared tools, deferred loading off.
     const gateway = spawnArgs.mcpServers?.find(m => m.name === "agentproto")
-    expect(gateway?.ref).toContain(`${DAEMON_MCP}?allowTools=file_write%2Cfile_read&deferred=0`)
+    expect(gateway?.ref).toContain(`/mcp/caller/`)
+    expect(gateway?.ref).toContain(`allowTools=file_write%2Cfile_read&deferred=0`)
+    expect(gateway?.ref).toContain(`callerSessionId=`)
     // Body + boundaries lead the first prompt, the caller's ask after them.
     await waitFor(() => prompts.length > 0)
     const first = JSON.stringify(prompts[0])

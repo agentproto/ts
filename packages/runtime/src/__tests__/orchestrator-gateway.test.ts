@@ -215,7 +215,7 @@ describe("orchestrator sub-gateway — scoped tool subset", () => {
       {
         name: "agentproto",
         transport: "http",
-        ref: `${daemonMcpUrl}?denyTools=agent_start,agent_prompt&deferred=0&callerSessionId=${desc.id}`,
+        ref: `${daemonMcpUrl}/caller/${desc.id}?denyTools=agent_start,agent_prompt&deferred=0&callerSessionId=${desc.id}`,
         headers: { "x-agentproto-caller-session-id": desc.id },
       },
     ]
@@ -286,7 +286,7 @@ describe("orchestrator sub-gateway — scoped tool subset", () => {
       {
         name: "agentproto",
         transport: "http",
-        ref: `${daemonMcpUrl}?deferred=0&callerSessionId=${desc.id}`,
+        ref: `${daemonMcpUrl}/caller/${desc.id}?deferred=0&callerSessionId=${desc.id}`,
         headers: { "x-agentproto-caller-session-id": desc.id },
       },
     ]
