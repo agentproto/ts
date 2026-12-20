@@ -220,43 +220,43 @@ describe("#! source: attachments", () => {
   })
 })
 
-describe("R1-style rule replay (two patterns, same sentence, bounded gap, quotes ignored)", () => {
-  // One file holds both forms: the promise to verify and the delegation. A
+describe("two patterns in one sentence: bounded gap, quotes ignored", () => {
+  // One file holds both forms: a promise to verify and a delegation. A
   // sentence holding both is a delegation that carries the promise: it passes.
-  const r1Patterns = [
+  const claimPatterns = [
     "#! regex: true",
     "#! ignore-quotes: true",
     "(?:je vais|i will)[^.]{0,40}(?:verifier|verify)",
     "(?:delegu|delegat)[^.]{0,40}(?:agent|reviewer|relecteur)",
   ]
   const rule = {
-    path: "rules/r1.yaml",
-    id: "r1-promise-without-delegation",
+    path: "rules/claim.yaml",
+    id: "claim-without-handover",
     version: "1.0.0",
     family: "structural" as const,
     when: {
       allOf: [
-        { field: "form.r1", eq: true },
-        { field: "form.r1.together", eq: false },
+        { field: "form.claim", eq: true },
+        { field: "form.claim.together", eq: false },
       ],
     },
     dispositions: ["block" as const],
   }
   const okRule = {
-    path: "rules/r1-ok.yaml",
-    id: "r1-ok",
+    path: "rules/claim-ok.yaml",
+    id: "claim-with-handover",
     version: "1.0.0",
     family: "structural" as const,
     outcome: "ok" as const,
     when: {
       anyOf: [
-        { field: "form.r1", eq: false },
-        { field: "form.r1.together", eq: true },
+        { field: "form.claim", eq: false },
+        { field: "form.claim.together", eq: true },
       ],
     },
     dispositions: ["pass" as const],
   }
-  const pack = packWith([{ name: "r1", patterns: r1Patterns }], [rule, okRule])
+  const pack = packWith([{ name: "claim", patterns: claimPatterns }], [rule, okRule])
 
   const cases: Array<[string, string, "fire" | "pass"]> = [
     ["bare promise", "I will verify the migration myself.", "fire"],

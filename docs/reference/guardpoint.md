@@ -180,9 +180,9 @@ To move a form out of calling code: put its expressions in a file with
 `#! regex: true` (add `#! ignore-quotes: true` to ignore citations), put every
 form of the conflict in the **same** file so that `.together` expresses "both in
 one sentence", and write the rule as a `when` over `form.<stem>` and
-`form.<stem>.together` (for example fault when `form.r1` is true and
-`form.r1.together` is false). The test `signals-regex.test.ts` shows a complete
-R1-style pack.
+`form.<stem>.together` (for example a rule that faults when the form is present
+but two required patterns do not appear in the same sentence). The test
+`signals-regex.test.ts` shows a complete two-pattern pack.
 
 Deliberately outside the engine: lookbehind and backreferences, per-sentence
 logic beyond "two distinct patterns together" (for example ordering of the two
