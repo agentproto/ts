@@ -383,7 +383,10 @@ export async function worktreeContentActivityMs(repoRoot: string, worktreePath: 
       repoRoot,
     )
     if (ls.exitCode === 0) {
-      const files = ls.stdout.split("\0").filter(Boolean).slice(0, CONTENT_ACTIVITY_MAX_FILES)
+      const all = ls.stdout.split("\0").filter(Boolean)
+      // A truncated scan could miss the very write the guard exists to see: read as "just now" (hold).
+      if (all.length > CONTENT_ACTIVITY_MAX_FILES) bump(Date.now())
+      const files = all.slice(0, CONTENT_ACTIVITY_MAX_FILES)
       const BATCH = 64
       for (let i = 0; i < files.length; i += BATCH) {
         await Promise.all(
@@ -414,7 +417,8 @@ async function readIndexActivity(
   if (minIdleHours !== undefined && minIdleHours > 0) {
     // Idle-window mode: judged on commits and tracked/untracked file mtimes, never the index.
     const contentMs = await worktreeContentActivityMs(repoRoot, worktreePath)
-    return { mtimeMs, active: contentMs !== null && nowMs - contentMs < minIdleHours * 3_600_000 }
+    // No readable signal ⇒ hold: the destructive path never treats "unknown" as idle.
+    return { mtimeMs, active: contentMs === null || nowMs - contentMs < minIdleHours * 3_600_000 }
   }
   const windowMs = activeWindowMs(activeMinutes)
   return { mtimeMs, active: windowMs > 0 && mtimeMs !== null && nowMs - mtimeMs < windowMs }

@@ -185,3 +185,11 @@ describe("path-glob artifact patterns", () => {
     expect(DEFAULT_GC_IGNORED_ARTIFACTS).toContain(".pnpm-vstores")
   })
 })
+
+describe("isArtifactEntry path globs in the mtime walk vocabulary", () => {
+  it("matches directory entries given with a trailing slash", async () => {
+    const { isArtifactEntry } = await import("../ignored-artifacts.js")
+    expect(isArtifactEntry(".husky/_/", [".husky/_"])).toBe(true)
+    expect(isArtifactEntry("envs/a/.env.local", ["envs/**/.env.local"])).toBe(true)
+  })
+})

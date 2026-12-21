@@ -124,7 +124,17 @@ export function isArtifactEntry(entry: string, patterns: readonly string[]): boo
   return false
 }
 
+const pathGlobCache = new Map<string, RegExp>()
+
 function pathGlobToRegExp(pattern: string): RegExp {
+  const cached = pathGlobCache.get(pattern)
+  if (cached) return cached
+  const compiled = compilePathGlob(pattern)
+  pathGlobCache.set(pattern, compiled)
+  return compiled
+}
+
+function compilePathGlob(pattern: string): RegExp {
   const trimmed = pattern.replace(/^\.\//, "").replace(/\/+$/, "")
   let out = ""
   for (let i = 0; i < trimmed.length; i++) {

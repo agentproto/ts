@@ -90,9 +90,7 @@ import {
   type WorktreeStatusEntry,
   type GcPlanEntry,
   type GcApplyOutcome,
-  loadConfigFromBase,
-  loadGlobalGcRules,
-  resolveGcRules,
+  resolveRepoGcRules,
 } from "@agentproto/worktree"
 import {
   toWorktreeStatusView,
@@ -759,30 +757,6 @@ function fromGcPlanEntryView(view: WorktreeGcPlanEntryView): GcPlanEntry {
     ...(view.orphan ? { orphan: true } : {}),
     ...(view.prunable ? { prunable: true } : {}),
   }
-}
-
-/**
- * Effective gc rules for `repoRoot`: built-in defaults → host `gc-rules.json`
- * → the repo's `worktree.gc` (read from the committed base ref). An unreadable
- * layer is reported and skipped rather than aborting the gc. Explicit caller
- * inputs still win over what this returns.
- */
-async function resolveRepoGcRules(
-  repoRoot: string,
-  defaultBranchRef: string,
-): Promise<{ ignoredArtifacts: string[]; activeMinutes: number | undefined; minIdleHours: number | undefined }> {
-  const [globalRules, config] = await Promise.all([
-    loadGlobalGcRules().catch((err: unknown) => {
-      process.stderr.write(`worktree gc: ignoring global gc-rules.json: ${err instanceof Error ? err.message : String(err)}\n`)
-      return null
-    }),
-    loadConfigFromBase(repoRoot, defaultBranchRef).catch((err: unknown) => {
-      process.stderr.write(`worktree gc: ignoring workspace agentproto.json: ${err instanceof Error ? err.message : String(err)}\n`)
-      return null
-    }),
-  ])
-  const rules = resolveGcRules([globalRules, config?.worktree?.gc])
-  return { ignoredArtifacts: rules.ignoredArtifacts, activeMinutes: rules.activeMinutes, minIdleHours: rules.minIdleHours }
 }
 
 /**
@@ -1540,7 +1514,13 @@ async function runGc(args: readonly string[]): Promise<number> {
   const includeDetached = Boolean(values["include-detached"])
   const salvageDirty = Boolean(values["salvage-dirty"])
   const defaultBranchRef = `origin/${defaultBranch}`
-  const layered = await resolveRepoGcRules(repoRoot, defaultBranchRef)
+  let layered
+  try {
+    layered = await resolveRepoGcRules(repoRoot, defaultBranchRef)
+  } catch (err) {
+    process.stderr.write(`agentproto worktree gc: invalid gc rules layer, refusing to run: ${err instanceof Error ? err.message : String(err)}\n`)
+    return 2
+  }
   ignoredArtifacts ??= layered.ignoredArtifacts
   const minIdleHours = activeMinutes !== undefined ? undefined : layered.minIdleHours
   activeMinutes ??= layered.activeMinutes

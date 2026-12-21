@@ -12,7 +12,7 @@
  *     discards everything below it and starts from its own list (`[]` + replace
  *     = "every ignored file is precious").
  *   - `minIdleHours` and `activeMinutes` are scalars: the last layer that sets
- *     them wins. `minIdleHours` (when set) drives the idle window, judged on commits and tracked/untracked file mtimes — never the git index; an explicit per-call `activeMinutes` overrides it.
+ *     them wins. `minIdleHours` and `activeMinutes` are alternative guards: a layer setting either replaces the lower layers' choice. `minIdleHours` (when set) drives the idle window, judged on commits and tracked/untracked file mtimes — never the git index; an explicit per-call `activeMinutes` overrides it.
  *
  * Explicit per-call inputs (`--ignored-artifacts`, `worktree_gc` params) still
  * take precedence over all layers; the layers only replace the defaults.
@@ -32,7 +32,7 @@ export const gcRulesSchema = z.object({
   replaceIgnoredArtifacts: z.boolean().optional(),
   /** Hours a worktree must have been idle before gc may touch it. */
   minIdleHours: z.number().nonnegative().optional(),
-  /** Same guard in minutes; wins over `minIdleHours` when both are set. */
+  /** Legacy index-mtime guard in minutes. Within one layer `minIdleHours` wins if both are set; a higher layer that sets either one replaces the lower layers' choice. */
   activeMinutes: z.number().int().nonnegative().optional(),
 })
 
@@ -52,8 +52,13 @@ export function mergeGcRules(base: ResolvedGcRules, overlay: GcRules | null | un
     ? [...new Set(added)]
     : [...new Set([...base.ignoredArtifacts, ...added])]
   const merged: ResolvedGcRules = { ignoredArtifacts }
-  const minIdleHours = overlay.minIdleHours ?? base.minIdleHours
-  const activeMinutes = overlay.activeMinutes ?? base.activeMinutes
+  // The two scalars are alternative idle guards: a layer that sets one takes the
+  // decision from the layers below (it clears the other); a layer that sets both
+  // gets `minIdleHours` (the content-based window) as the effective guard.
+  const setsIdle = overlay.minIdleHours !== undefined
+  const setsActive = overlay.activeMinutes !== undefined
+  const minIdleHours = setsIdle ? overlay.minIdleHours : setsActive ? undefined : base.minIdleHours
+  const activeMinutes = setsActive ? overlay.activeMinutes : setsIdle ? undefined : base.activeMinutes
   if (minIdleHours !== undefined) merged.minIdleHours = minIdleHours
   if (activeMinutes !== undefined) merged.activeMinutes = activeMinutes
   return merged

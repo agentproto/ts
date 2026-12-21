@@ -48,3 +48,17 @@ describe("global + workspace sources", () => {
     expect(cfg.worktree?.gc).toEqual({ ignoredArtifacts: ["x/*"], minIdleHours: 48 })
   })
 })
+
+describe("cross-layer precedence of the idle guards", () => {
+  it("a higher layer setting one guard replaces the other from lower layers", () => {
+    const a = resolveGcRules([{ minIdleHours: 48 }, { activeMinutes: 30 }])
+    expect(a.activeMinutes).toBe(30)
+    expect(a.minIdleHours).toBeUndefined()
+    const b = resolveGcRules([{ activeMinutes: 30 }, { minIdleHours: 48 }])
+    expect(b.minIdleHours).toBe(48)
+    expect(b.activeMinutes).toBeUndefined()
+  })
+  it("a layer setting neither keeps the lower choice", () => {
+    expect(resolveGcRules([{ minIdleHours: 48 }, { ignoredArtifacts: ["x"] }]).minIdleHours).toBe(48)
+  })
+})

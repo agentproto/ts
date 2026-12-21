@@ -271,6 +271,7 @@ export {
   type GcRules,
   type ResolvedGcRules,
 } from "./gc-rules.js"
+export { resolveRepoGcRules } from "./gc-rules-resolve.js"
 export {
   DEFAULT_GC_IGNORED_ARTIFACTS,
   isArtifactBasename,
