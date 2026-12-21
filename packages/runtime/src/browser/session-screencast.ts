@@ -61,12 +61,22 @@ export type SessionScreencastOutcome =
   | { ok: true; bytes: Buffer; mimeType: string }
   | { ok: false; reason: SessionScreencastMissReason }
 
+export interface SessionScreencastFrame {
+  bytes: Buffer
+  mimeType: string
+  /** The owned tab this frame was a screenshot of (the newest open tab). */
+  targetId: string
+  instance?: string
+}
+
 export interface SessionScreencastReader {
   read(sessionId: string): Promise<SessionScreencastOutcome>
   /** The cached frame of `sessionId` when it is younger than
    *  {@link FRAME_FRESH_MS}, else null. Never captures: the browser list's
-   *  open-tab thumbnail reuses this cache instead of starting a capture. */
-  peek(sessionId: string): { bytes: Buffer; mimeType: string } | null
+   *  open-tab thumbnail reuses this cache instead of starting a capture.
+   *  The frame names the tab it belongs to, so another open tab is not
+   *  served this tab's pixels. */
+  peek(sessionId: string): SessionScreencastFrame | null
 }
 
 export interface SessionScreencastReaderOptions {
@@ -191,6 +201,8 @@ interface CachedFrame {
   at: number
   bytes: Buffer
   mimeType: string
+  targetId: string
+  instance?: string
 }
 
 export function createSessionScreencastReader(
@@ -295,7 +307,7 @@ export function createSessionScreencastReader(
               bureauError = true
             } else {
               const image = parseImage(result)
-              if (image) return image
+              if (image) return { image, tab }
               badResult = true
             }
           } catch {
@@ -309,15 +321,25 @@ export function createSessionScreencastReader(
       const cached = tabCache.get(sessionId)
       const fresh = cached !== undefined && now() - cached.at < TAB_CACHE_TTL_MS
       let tabs = fresh ? cached.tabs : await list()
-      let image = tabs.length > 0 ? await firstFrame(tabs) : null
-      if (!image && fresh) {
+      let first = tabs.length > 0 ? await firstFrame(tabs) : null
+      if (!first && fresh) {
         tabs = await list()
-        image = tabs.length > 0 ? await firstFrame(tabs) : null
+        first = tabs.length > 0 ? await firstFrame(tabs) : null
       }
-      if (image) {
+      if (first) {
         expireFrames()
-        setBounded(frameCache, sessionId, { at: now(), ...image }, FRAME_CACHE_CAP)
-        return { ok: true, ...image }
+        setBounded(
+          frameCache,
+          sessionId,
+          {
+            at: now(),
+            ...first.image,
+            targetId: first.tab.targetId,
+            ...(first.tab.instance ? { instance: first.tab.instance } : {}),
+          },
+          FRAME_CACHE_CAP,
+        )
+        return { ok: true, ...first.image }
       }
       if (badResult) return miss(sessionId, "bad_result")
       if (bureauError) return miss(sessionId, "bureau_error")
@@ -331,7 +353,12 @@ export function createSessionScreencastReader(
     peek(sessionId) {
       const frame = frameCache.get(sessionId)
       if (!frame || now() - frame.at >= FRAME_FRESH_MS) return null
-      return { bytes: frame.bytes, mimeType: frame.mimeType }
+      return {
+        bytes: frame.bytes,
+        mimeType: frame.mimeType,
+        targetId: frame.targetId,
+        ...(frame.instance ? { instance: frame.instance } : {}),
+      }
     },
 
     async read(sessionId) {

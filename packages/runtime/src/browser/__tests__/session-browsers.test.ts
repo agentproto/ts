@@ -15,6 +15,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 import {
   createSessionBrowsersReader,
   parseBrowsersQuery,
+  serveSessionBrowserThumbnail,
   type SessionBrowsersReaderOptions,
   type SessionBrowsersPage,
 } from "../session-browsers.js"
@@ -89,6 +90,7 @@ interface FakeBureau {
   recordings: unknown
   recordingsStatus: number
   frames: Map<string, Buffer>
+  frameTypes: Map<string, string>
   videos: Map<string, Buffer>
   thumbHits: Map<string, number>
   ranges: (string | undefined)[]
@@ -103,6 +105,7 @@ async function startFakeBureau(): Promise<FakeBureau> {
     recordings: { recordings: [] },
     recordingsStatus: 200,
     frames: new Map(),
+    frameTypes: new Map(),
     videos: new Map(),
     thumbHits: new Map(),
     ranges: [],
@@ -132,7 +135,10 @@ async function startFakeBureau(): Promise<FakeBureau> {
         res.end()
         return
       }
-      res.writeHead(200, { "content-type": "image/jpeg", "x-bureau-secret": "SECRET_BUREAU_HEADER" })
+      res.writeHead(200, {
+        "content-type": state.frameTypes.get(id) ?? "image/jpeg",
+        "x-bureau-secret": "SECRET_BUREAU_HEADER",
+      })
       res.end(bytes)
       return
     }
@@ -481,6 +487,50 @@ describe("session browsers reader", () => {
     ])
   })
 
+  it("attaches a recording without instance to an open tab that names one", async () => {
+    bureau.recordings = {
+      recordings: [
+        recording({
+          recordingId: "rec_noinst",
+          targetId: "tab_1",
+          endedAt: "2026-11-09T10:05:00Z",
+        }),
+      ],
+    }
+    const handler: Handler = () =>
+      tabList([
+        { targetId: "tab_1", instance: "chrome-a", openedAt: "2026-11-09T10:00:00Z" },
+      ])
+    const { reader } = makeReader(handler, { listKept: () => [] })
+    const page = await reader.list("sess_a")
+    expect(page.browsers.map(b => [b.state, b.targetId, b.recording?.recordingId ?? null])).toEqual([
+      ["open", "tab_1", "rec_noinst"],
+    ])
+  })
+
+  it("keeps a recording with a different instance closed instead of attaching it", async () => {
+    bureau.recordings = {
+      recordings: [
+        recording({
+          recordingId: "rec_other_inst",
+          targetId: "tab_1",
+          instance: "chrome-b",
+          endedAt: "2026-11-09T10:05:00Z",
+        }),
+      ],
+    }
+    const handler: Handler = () =>
+      tabList([
+        { targetId: "tab_1", instance: "chrome-a", openedAt: "2026-11-09T10:00:00Z" },
+      ])
+    const { reader } = makeReader(handler, { listKept: () => [] })
+    const page = await reader.list("sess_a")
+    expect(page.browsers.map(b => [b.state, b.targetId, b.recording?.recordingId ?? null])).toEqual([
+      ["open", "tab_1", null],
+      ["closed", "tab_1", "rec_other_inst"],
+    ])
+  })
+
   it("is partial, never an error, when Bureau or the recordings source fails", async () => {
     const noLink = makeReader(null, { getRecordingsUrl: () => undefined, listKept: () => [] })
     const down = await noLink.reader.list("sess_a")
@@ -570,10 +620,15 @@ describe("session browsers reader", () => {
 
   it("serves an open tab's thumbnail only from the shared screencast frame cache", async () => {
     bureau.recordings = { recordings: [] }
-    let frame: { bytes: Buffer; mimeType: string } | null = null
+    let frame: { bytes: Buffer; mimeType: string; targetId: string; instance?: string } | null =
+      null
     let peeks = 0
     const { reader } = makeReader(
-      () => tabList([{ targetId: "tab_1", openedAt: "2026-11-09T09:00:00Z" }]),
+      () =>
+        tabList([
+          { targetId: "tab_1", instance: "chrome-a", openedAt: "2026-11-09T10:00:00Z" },
+          { targetId: "tab_2", instance: "chrome-a", openedAt: "2026-11-09T09:00:00Z" },
+        ]),
       {
         listKept: () => [],
         screencast: {
@@ -585,16 +640,65 @@ describe("session browsers reader", () => {
       },
     )
     const page = await reader.list("sess_a")
-    const id = page.browsers[0]?.id as string
-    expect(await reader.readThumbnail("sess_a", id)).toEqual({ ok: false, reason: "no_frame" })
-    frame = { bytes: FRAME, mimeType: "image/jpeg" }
-    expect(await reader.readThumbnail("sess_a", id)).toEqual({
+    const id1 = page.browsers[0]?.id as string
+    const id2 = page.browsers[1]?.id as string
+    expect(await reader.readThumbnail("sess_a", id1)).toEqual({ ok: false, reason: "no_frame" })
+    frame = {
+      bytes: FRAME,
+      mimeType: "image/jpeg",
+      targetId: "tab_1",
+      instance: "chrome-a",
+    }
+    expect(await reader.readThumbnail("sess_a", id1)).toEqual({
       ok: true,
       bytes: FRAME,
       mimeType: "image/jpeg",
     })
-    expect(peeks).toBe(2)
+    // The cached frame belongs to tab_1; tab_2 is not served another tab's pixels.
+    expect(await reader.readThumbnail("sess_a", id2)).toEqual({
+      ok: false,
+      reason: "no_frame",
+    })
+    expect(peeks).toBe(3)
     expect(bureau.paths.filter(p => p.includes("/frames/"))).toEqual([])
+  })
+
+  it("serves only raster thumbnail types with no-sniff/no-referrer headers", async () => {
+    bureau.recordings = {
+      recordings: [recording({ recordingId: "rec_svg", targetId: "tab_svg" })],
+    }
+    const svg = Buffer.from("<svg/>")
+    bureau.frames.set("rec_svg", svg)
+    bureau.frameTypes.set("rec_svg", "image/svg+xml")
+    const { reader } = makeReader(() => emptyTabs(), { listKept: () => [] })
+    const id = idsOf(await reader.list("sess_a")).get("rec_svg") as string
+    expect(await reader.readThumbnail("sess_a", id)).toEqual({
+      ok: true,
+      bytes: svg,
+      mimeType: "image/jpeg",
+    })
+
+    const out: {
+      status?: number
+      headers?: Record<string, string>
+      body?: Buffer
+    } = {}
+    const res = {
+      writeHead(status: number, headers: Record<string, string>) {
+        out.status = status
+        out.headers = headers
+      },
+      end(body?: Buffer | string) {
+        if (body) out.body = Buffer.from(body)
+      },
+    } as unknown as ServerResponse
+    await serveSessionBrowserThumbnail(res, reader, "sess_a", id)
+    expect(out.status).toBe(200)
+    expect(out.headers?.["content-type"]).toBe("image/jpeg")
+    expect(out.headers?.["x-content-type-options"]).toBe("nosniff")
+    expect(out.headers?.["referrer-policy"]).toBe("no-referrer")
+    expect(out.headers?.["cache-control"]).toBe("private, max-age=60")
+    expect(out.body?.equals(svg)).toBe(true)
   })
 
   it("caches a closed recording's first frame for 60 s and skips kept live videos", async () => {
@@ -978,6 +1082,35 @@ describe("session browser routes", () => {
         expect(screenshots).toBe(1)
       },
       { sessionScreencast: screencast },
+    )
+  })
+
+  it("serves a kept live video whose streamId is the maximum 128 chars", async () => {
+    const streamId = "s".repeat(128)
+    const recordingId = `live-${streamId}`
+    bureau.videos.set(recordingId, VIDEO)
+    const { reader } = makeReader(() => emptyTabs(), {
+      listKept: () => [{ streamId, at: Date.parse("2026-11-09T12:00:00Z") }],
+    })
+    await withServer(
+      () => emptyTabs(),
+      async ({ base, sessionId }) => {
+        const list = await fetch(`${base}/sessions/${sessionId}/browsers`, { headers: bearer })
+        const page = (await list.json()) as SessionBrowsersPage
+        expect(page.browsers).toHaveLength(1)
+        const entry = page.browsers[0]
+        expect(entry?.recording?.recordingId).toBe(recordingId)
+        expect(entry?.recording?.url).toBe(
+          `/sessions/${sessionId}/browsers/${entry?.id}/recording.mp4`,
+        )
+        const mp4 = await fetch(
+          `${base}/sessions/${sessionId}/browsers/${entry?.id}/recording.mp4`,
+          { headers: bearer },
+        )
+        expect(mp4.status).toBe(200)
+        expect(Buffer.from(await mp4.arrayBuffer()).equals(VIDEO)).toBe(true)
+      },
+      { sessionBrowsers: reader },
     )
   })
 

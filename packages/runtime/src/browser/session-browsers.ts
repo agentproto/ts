@@ -73,7 +73,25 @@ const MAX_RECORDINGS = 500
 const MAX_TITLE = 300
 const MAX_HOST = 253
 const RECORDING_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
+/** A kept live video `live-<streamId>` may reach 5 + 128 chars; `STREAM_ID_RE`
+ *  allows stream ids up to 128 chars. */
+const LIVE_RECORDING_ID_RE = /^live-[A-Za-z0-9_-]{1,128}$/
 const BROWSER_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
+const RASTER_MIME_RE = /^image\/(?:jpeg|png|webp|gif|avif)$/
+
+function isSafeRecordingId(recordingId: string): boolean {
+  return RECORDING_ID_RE.test(recordingId) || LIVE_RECORDING_ID_RE.test(recordingId)
+}
+
+/** Only raster images are served from a thumbnail route; anything else
+ *  (including SVG with script) falls back to JPEG. */
+function rasterMimeType(raw: unknown): string {
+  if (typeof raw === "string") {
+    const base = raw.split(";")[0]?.trim().toLowerCase() ?? ""
+    if (RASTER_MIME_RE.test(base)) return base
+  }
+  return "image/jpeg"
+}
 
 type CallImportedTool = (
   alias: string,
@@ -294,6 +312,17 @@ export function parseBrowsersQuery(
 
 function tabKey(instance: string | undefined, targetId: string): string {
   return `${instance ?? ""}\u0000${targetId}`
+}
+
+/** A recording belongs to an open tab when the target ids match and neither
+ *  side names a different instance. A manifest may omit `instance`; the open
+ *  tab may name one. */
+function recordingMatchesTab(rec: RawRecording, tab: OpenTab): boolean {
+  return (
+    rec.targetId !== null &&
+    rec.targetId === tab.targetId &&
+    (rec.instance === undefined || tab.instance === undefined || rec.instance === tab.instance)
+  )
 }
 
 function parseOpenTabs(result: unknown, sessionId: string): OpenTab[] | null {
@@ -621,7 +650,7 @@ export function createSessionBrowsersReader(
   }
 
   const assetUrl = (base: URL, recordingId: string, tail: string): URL | null => {
-    if (!RECORDING_ID_RE.test(recordingId)) return null
+    if (!isSafeRecordingId(recordingId)) return null
     const url = new URL(base.toString())
     url.pathname = `/recordings/${encodeURIComponent(recordingId)}/${tail}`
     // Keep the link's query (the pinned `callerSessionId`, and any token a
@@ -689,26 +718,12 @@ export function createSessionBrowsersReader(
     const usedRecordings = new Set<string>()
     const openEntries: ResolvedBrowser[] = []
 
-    const recordingsByTarget = new Map<string, RawRecording[]>()
-    const unattributed: RawRecording[] = []
-    for (const rec of recordings) {
-      if (rec.targetId !== null) {
-        const key = tabKey(rec.instance, rec.targetId)
-        const list = recordingsByTarget.get(key)
-        if (list) list.push(rec)
-        else recordingsByTarget.set(key, [rec])
-      } else {
-        unattributed.push(rec)
-      }
-    }
+    const unattributed = recordings.filter(r => r.targetId === null)
 
     // Newest tabs first, so an ambiguous time-overlap recording lands on the
     // tab that was most recently opened.
     for (const tab of openTabs) {
-      let candidates = recordingsByTarget.get(tabKey(tab.instance, tab.targetId)) ?? []
-      if (candidates.length === 0 && tab.instance === undefined) {
-        candidates = recordings.filter(r => r.targetId === tab.targetId)
-      }
+      const candidates = recordings.filter(r => recordingMatchesTab(r, tab))
       let best = latestByStart(candidates.filter(r => !usedRecordings.has(r.recordingId)))
       if (!best) {
         const overlapping = unattributed.filter(
@@ -749,11 +764,7 @@ export function createSessionBrowsersReader(
       if (usedRecordings.has(rec.recordingId)) continue
       if (rec.targetId !== null) {
         const key = tabKey(rec.instance, rec.targetId)
-        const stillOpen = openTabs.some(
-          tab =>
-            tab.targetId === rec.targetId &&
-            (rec.instance === undefined || tab.instance === undefined || rec.instance === tab.instance),
-        )
+        const stillOpen = openTabs.some(tab => recordingMatchesTab(rec, tab))
         if (stillOpen) continue
         const prev = closedTargets.get(key)
         const closedAt = closedAtOf(rec)
@@ -915,7 +926,14 @@ export function createSessionBrowsersReader(
 
       if (found.entry.state === "open") {
         const frame = opts.screencast?.peek(sessionId)
-        return frame ? { ok: true, ...frame } : { ok: false, reason: "no_frame" }
+        const sameTab =
+          frame !== undefined &&
+          frame !== null &&
+          frame.targetId === found.entry.targetId &&
+          (frame.instance ?? null) === found.entry.instance
+        return sameTab
+          ? { ok: true, bytes: frame.bytes, mimeType: frame.mimeType }
+          : { ok: false, reason: "no_frame" }
       }
 
       if (!found.recordingId || found.liveVideo) return { ok: false, reason: "no_thumbnail" }
@@ -931,11 +949,7 @@ export function createSessionBrowsersReader(
       if (!res || res.status !== 200 || res.body.length === 0) {
         return { ok: false, reason: "no_thumbnail" }
       }
-      const rawType = res.headers["content-type"]
-      const mimeType =
-        typeof rawType === "string" && /^image\/[a-z0-9.+-]+/i.test(rawType)
-          ? (rawType.split(";")[0] as string).trim()
-          : "image/jpeg"
+      const mimeType = rasterMimeType(res.headers["content-type"])
       setBounded(
         thumbnailCache,
         key,
@@ -1047,7 +1061,8 @@ export async function serveSessionBrowserThumbnail(
   }
   if (outcome.ok) {
     res.writeHead(200, {
-      "content-type": outcome.mimeType,
+      ...SAFE_HEADERS,
+      "content-type": rasterMimeType(outcome.mimeType),
       "cache-control": "private, max-age=60",
       "content-length": outcome.bytes.length,
     })
