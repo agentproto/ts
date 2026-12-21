@@ -58,7 +58,7 @@ const CACHE_VERSION = 1
 /** Coalesce direct-reader writes; a long-lived daemon keeps the file warm. */
 const PERSIST_DEBOUNCE_MS = 150
 /** Ignore an absurd persisted file rather than loading it into heap. */
-const MAX_PERSISTED_CACHE_BYTES = 32 * 1024 * 1024
+const MAX_PERSISTED_CACHE_BYTES = 128 * 1024 * 1024
 /** Prefix sample kept to reject a replaced file that happens to reuse the
  *  inode and grew past the cached offset. */
 const FINGERPRINT_BYTES = 64
