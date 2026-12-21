@@ -303,6 +303,7 @@ import {
   AuthProfileValidationError,
   type CostBudget,
 } from "@agentproto/auth"
+import { decodeCursor, encodeCursor } from "@agentproto/tool"
 import { publicSessionDescriptor } from "../sessions/descriptor-public.js"
 
 import {
@@ -6064,7 +6065,25 @@ async function handleSessions(
     if (narrowed || params.get("includeCold") === "true") rows = sortNewestActivityFirst(rows)
     if (collapseLineage) rows = collapseLineageChains(rows)
     const total = rows.length
-    if (limit !== undefined && sinceParam === null) rows = rows.slice(0, limit)
+    // Cursor paging (same opaque token as the `session_list` MCP tool, so
+    // `pageAll` walks it): `?limit=N` answers the first N rows plus a
+    // `nextCursor` when more remain; `?cursor=<token>` resumes after it. The
+    // token pins the next row's id, so a row inserted or archived between
+    // pages shifts the window instead of repeating/skipping the boundary row.
+    let nextCursor: string | undefined
+    if (limit !== undefined && sinceParam === null) {
+      let start = 0
+      const cursorParam = params.get("cursor")
+      const decoded = cursorParam ? decodeCursor(cursorParam) : null
+      if (decoded) {
+        const byId = typeof decoded.k === "string" ? rows.findIndex(s => s.id === decoded.k) : -1
+        start = byId >= 0 ? byId : Math.min(decoded.i, rows.length)
+      }
+      const end = start + limit
+      const after = rows[end]
+      if (after) nextCursor = encodeCursor({ k: after.id, i: end })
+      rows = rows.slice(start, end)
+    }
 
     let body: unknown
     if (sinceParam !== null) {
@@ -6106,6 +6125,7 @@ async function handleSessions(
       body = {
         sessions: rows.map(s => projectSessionForHttp(s, fields)),
         ...(narrowed ? { total } : {}),
+        ...(nextCursor ? { nextCursor } : {}),
       }
     }
 
@@ -6121,8 +6141,9 @@ async function handleSessions(
       res.end()
       return true
     }
-    res.writeHead(200, { etag, "content-type": "application/json" })
-    res.end(serialized)
+    // Compressed per accept-encoding (br, then gzip): the list is the largest
+    // routine response and is highly repetitive JSON.
+    await sendJsonNegotiated(req, res, 200, body, { serialized, headers: { etag } })
     return true
   }
 
