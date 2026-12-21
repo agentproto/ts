@@ -1,6 +1,53 @@
 {
   "data": [
     {
+      "id": "bytedance/seedance-2.6",
+      "canonical_slug": "bytedance/seedance-2.6-20261218",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "ByteDance: Seedance 2.6",
+      "created": 1797613136,
+      "description": "Seedance 2.6 is a video generation model from ByteDance that creates 4 to 30 second clips at 720p, 1080p, or 4K with optional synchronized audio. It supports text prompts, first...",
+      "context_length": 0,
+      "architecture": {
+        "modality": "text+image+audio+video->video",
+        "input_modalities": [
+          "text",
+          "image",
+          "video",
+          "audio"
+        ],
+        "output_modalities": [
+          "video"
+        ],
+        "tokenizer": "Media",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0",
+        "completion": "0"
+      },
+      "top_provider": {
+        "context_length": 0,
+        "max_completion_tokens": 0,
+        "is_moderated": false
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "frequency_penalty"
+      ],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/bytedance/seedance-2.6-20261218/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/videos"
+      ]
+    },
+    {
       "id": "meta/muse-video-2",
       "canonical_slug": "meta/muse-video-2-20261216",
       "hugging_face_id": null,
@@ -1700,7 +1747,7 @@
       ]
     }
   ],
-  "total_count": 34,
+  "total_count": 35,
   "links": {
     "next": null
   }

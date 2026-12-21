@@ -903,3 +903,27 @@ for that.
 
 ### llm:mistral
 - Added: mistral-5-0-flash, mistral-5-0-nano, mistral-5-flash, mistral-5-nano
+
+## 2026-12-21
+
+### llm:openrouter
+- Added: amazon/ergo-1.0:batch, deepseek/deepseek-v4.1-flash-1214:tee, google/gemini-helium, google/gemini-helium:batch, meta/muse-glimmer-1.5, moonshotai/kimi-k3:tee, nex-agi/nex-ic, prime-intellect/intellect-4, qwen/qwen4-35b-a3b:batch, ~google/gemini-helium-latest, ~moonshotai/kimi-latest:tee
+- Removed: meta/muse-spark-1.2-contributor, meta/muse-spark-1.3-contributor, z-ai/glm-4.5, z-ai/glm-4.5v, z-ai/glm-5-turbo, ~google/gemini-hydrogen-latest
+
+### llm:requesty
+- Added: azure/gpt-6-astra, azure/gpt-6-luna, azure/gpt-6-sol, azure/gpt-6.1-sol, azure/gpt-6.1-terra, azure/gpt-6.2-astra, azure/gpt-6.2-sol, azure/gpt-6.3-astra, bedrock/gpt-6-astra, bedrock/gpt-6-luna, bedrock/gpt-6-sol, bedrock/gpt-6.1-sol, bedrock/gpt-6.1-terra, bedrock/gpt-6.2-astra, bedrock/gpt-6.2-sol, bedrock/gpt-6.3-astra, scaleway/deepseek-v4.1-flash-1214, vertex/gemini-helium, vertex/gemini-helium@us
+- Removed: tensorx/deepseek-v4-pro-0813, tensorx/minimax-m3.1-flash, tensorx/qwen3.8
+
+### llm:opencode-go
+- Added: opencode-go/glm-5.3-fast, opencode-go/kimi-k3.1-pro-fast
+
+### llm:opencode-zen
+- Added: opencode/gemini-helium, opencode/glm-5.3-fast, opencode/hy4, opencode/kimi-k3.1-pro-fast, opencode/minimax-m3.1-flash, opencode/muse-ember-1.1, opencode/nemotron-3.5-super-vl
+- Removed: opencode/tidepool-alpha-free
+
+### llm:huggingface
+- Added: PrimeIntellect/INTELLECT-4, meta-llama/Llama-3.2-3B-Instruct, meta-models/Muse-Glimmer-1.5-30B, mistralai/NemoChonk-Flash-422B-A24B-Preview, mistralai/NemoChonk-Nano-95B-A7B-Preview
+
+### llm:copilot
+- Added: gemini-helium
+- Removed: kimi-k3, mai-code-1.1-flash
