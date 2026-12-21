@@ -263,6 +263,15 @@ export {
   type DirtyNoWorkProof,
 } from "./dirty-no-work.js"
 export {
+  GC_RULES_FILENAME,
+  gcRulesSchema,
+  mergeGcRules,
+  resolveGcRules,
+  loadGlobalGcRules,
+  type GcRules,
+  type ResolvedGcRules,
+} from "./gc-rules.js"
+export {
   DEFAULT_GC_IGNORED_ARTIFACTS,
   isArtifactBasename,
   isArtifactEntry,
