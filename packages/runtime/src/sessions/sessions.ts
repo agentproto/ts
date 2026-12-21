@@ -6390,7 +6390,7 @@ export function createSessionsRegistry(opts?: {
     const generation = rt.contextDecisionGeneration = (rt.contextDecisionGeneration ?? 0) + 1
     rt.busy = true
     rt.desc.busy = true             // mirror onto the public descriptor for session_monitor
-    rt.emitter.emit("busy", true)
+    rt.emitter.emit("busy", true); sessionEvents?.emit({ type: "session:turn-start", sessionId: rt.desc.id, ts: new Date().toISOString() })
     const reservedTicket = firstTurnTickets.get(rt.desc.id)
     firstTurnTickets.delete(rt.desc.id)
     const turnTicket =
@@ -7290,7 +7290,7 @@ export function createSessionsRegistry(opts?: {
     rt.contextDecisionGeneration = (rt.contextDecisionGeneration ?? 0) + 1
     rt.busy = true
     rt.desc.busy = true
-    rt.emitter.emit("busy", true)
+    rt.emitter.emit("busy", true); sessionEvents?.emit({ type: "session:turn-start", sessionId: rt.desc.id, ts: new Date().toISOString() })
     rt.desc.awaitingInput = false
     rt.desc.awaitingQuestion = undefined
     releaseBlockedOn(rt.desc)

@@ -153,6 +153,63 @@ describe("GET /sessions/:id/events", () => {
     })
   })
 
+  it("?tail=N returns the last N records oldest first, with hasMore and nextSeq", { timeout: 15_000 }, async () => {
+    writeEvents(Array.from({ length: 6 }, (_, i) => ({ kind: "text-delta", sessionId: SESSION_ID, text: String(i) })))
+    await withServer(async (port, registry) => {
+      vi.spyOn(registry, "findByIdOrName").mockReturnValue({ id: SESSION_ID } as SessionDescriptor)
+      const base = `http://127.0.0.1:${port}/sessions/${SESSION_ID}/events`
+      const body = (await (await fetch(`${base}?tail=2`)).json()) as {
+        sessionId: string
+        events: Array<{ seq: number }>
+        nextSeq: number
+        complete: boolean
+        hasMore: boolean
+      }
+      expect(body.sessionId).toBe(SESSION_ID)
+      expect(body.events.map(e => e.seq)).toEqual([5, 6])
+      expect(body.nextSeq).toBe(6)
+      expect(body.complete).toBe(true)
+      expect(body.hasMore).toBe(true)
+
+      const all = (await (await fetch(`${base}?tail=100`)).json()) as { events: unknown[]; hasMore: boolean }
+      expect(all.events).toHaveLength(6)
+      expect(all.hasMore).toBe(false)
+
+      // `since` is ignored once `tail` is present, even when malformed.
+      const ignored = await fetch(`${base}?tail=1&since=nope`)
+      expect(ignored.status).toBe(200)
+    })
+  })
+
+  it("?tail clamps to 2000 records", { timeout: 15_000 }, async () => {
+    writeEvents(Array.from({ length: 2005 }, () => ({ kind: "text-delta", sessionId: SESSION_ID, text: "x" })))
+    await withServer(async (port, registry) => {
+      vi.spyOn(registry, "findByIdOrName").mockReturnValue({ id: SESSION_ID } as SessionDescriptor)
+      const body = (await (await fetch(`http://127.0.0.1:${port}/sessions/${SESSION_ID}/events?tail=2001`)).json()) as {
+        events: Array<{ seq: number }>
+        hasMore: boolean
+      }
+      expect(body.events).toHaveLength(2000)
+      expect(body.events[0]?.seq).toBe(6)
+      expect(body.hasMore).toBe(true)
+    })
+  })
+
+  it("?tail rejects a non-positive or malformed value and 404s without a transcript", { timeout: 15_000 }, async () => {
+    await withServer(async (port, registry) => {
+      vi.spyOn(registry, "findByIdOrName").mockReturnValue({ id: SESSION_ID } as SessionDescriptor)
+      const base = `http://127.0.0.1:${port}/sessions/${SESSION_ID}/events`
+      for (const bad of ["0", "-3", "abc"]) {
+        const res = await fetch(`${base}?tail=${bad}`)
+        expect(res.status).toBe(400)
+        expect(((await res.json()) as { error: string }).error).toBe("invalid_tail")
+      }
+      const missing = await fetch(`${base}?tail=3`)
+      expect(missing.status).toBe(404)
+      expect(((await missing.json()) as { error: string }).error).toBe("no_transcript")
+    })
+  })
+
   it("windows with since/limit for incremental polling", { timeout: 15_000 }, async () => {
     writeEvents([
       { kind: "user-prompt", sessionId: SESSION_ID, text: "1" },

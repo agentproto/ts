@@ -1611,6 +1611,7 @@ strategy reads (see
 |-------------|---------|-------|
 | `since` | `0` | Only return records with `seq` greater than this cursor. Must be a non-negative integer or the route 400s (`invalid_since`). |
 | `limit` | `500` | Max records per call, clamped to `[1, 2000]`. |
+| `tail` | unset | Return the LAST N records (oldest first, N clamped to `2000`), read from the end of the file; `since` and `limit` are ignored. The response adds `hasMore` (older records exist) and `complete` is `true`. Must be a positive integer or the route 400s (`invalid_tail`). Carry on with `since=nextSeq` or `/events/stream`. |
 
 Response: `{sessionId, events, nextSeq, complete}` — `events` is the
 raw parsed JSONL objects (`seq > since`, capped at `limit`); `nextSeq`
@@ -1659,3 +1660,19 @@ agentproto sessions export ses_abc12 -o transcript.md
 - [Roles](../concepts/roles.md) — the spawn-time delegation gate
   behind `agent_start`'s `role` field, the privilege lattice, and the
   `role_list` introspection tool
+
+## Push frames on `GET /events`
+
+Besides `boot`, `heartbeat-*`, `conv-turn-appended`, `remote-log` and
+`config:changed`, the `/events` SSE stream carries session and approval
+frames, so a client can react instead of re-reading `GET /sessions`. Each is
+a JSON object with an `at` timestamp and only the ids and the changed state;
+read the row with `GET /sessions/:id` for the rest.
+
+| `type` | Fields | When |
+|---|---|---|
+| `session.created` | `sessionId`, `parentSessionId?`, `label?` | a session is spawned |
+| `session.state` | `sessionId`, `busy`, `awaitingInput?` | `busy: true` when a prompt starts a turn, `busy: false` (with `awaitingInput`) when it ends; a queued prompt emits nothing |
+| `session.ended` | `sessionId`, `status`, `exitCode?`, `reason?` | the session exits, is killed or errors |
+| `approval.requested` | `approvalId`, `kind`, `taskId?` | an approval becomes pending |
+| `approval.resolved` | `approvalId`, `outcome`, `taskId?` | `outcome` is `approved`, `denied`, `expired` or `cancelled` |
