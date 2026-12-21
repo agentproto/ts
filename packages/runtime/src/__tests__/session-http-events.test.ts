@@ -181,6 +181,20 @@ describe("GET /sessions/:id/events", () => {
     })
   })
 
+  it("?tail clamps to 2000 records", { timeout: 15_000 }, async () => {
+    writeEvents(Array.from({ length: 2005 }, () => ({ kind: "text-delta", sessionId: SESSION_ID, text: "x" })))
+    await withServer(async (port, registry) => {
+      vi.spyOn(registry, "findByIdOrName").mockReturnValue({ id: SESSION_ID } as SessionDescriptor)
+      const body = (await (await fetch(`http://127.0.0.1:${port}/sessions/${SESSION_ID}/events?tail=2001`)).json()) as {
+        events: Array<{ seq: number }>
+        hasMore: boolean
+      }
+      expect(body.events).toHaveLength(2000)
+      expect(body.events[0]?.seq).toBe(6)
+      expect(body.hasMore).toBe(true)
+    })
+  })
+
   it("?tail rejects a non-positive or malformed value and 404s without a transcript", { timeout: 15_000 }, async () => {
     await withServer(async (port, registry) => {
       vi.spyOn(registry, "findByIdOrName").mockReturnValue({ id: SESSION_ID } as SessionDescriptor)
