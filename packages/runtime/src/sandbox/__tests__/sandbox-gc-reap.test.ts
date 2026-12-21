@@ -426,6 +426,108 @@ describe("runSandboxGcPass — the automatic dead-session pass", () => {
     expect(summary).toEqual({ ran: true, candidates: 0, stopped: 0, paused: 0, kept: 0, failures: 0 })
     expect(remove).not.toHaveBeenCalled()
   })
+
+  it("skips a dead-session row whose provider cannot be resolved (no stamp, no failure, no log)", async () => {
+    const ledger = await tmpLedgerPath()
+    await seedLedger(ledger, [
+      entryOf({ sandboxId: "bx_ghost", state: "connected", originSessionId: "sess_dead", provider: "gone-provider" }),
+    ])
+    const summary = await runSandboxGcPass(
+      {
+        fetchSessionStatuses: () => new Map([["sess_dead", "exited"]]),
+        resolveProvider: async () => null,
+        ledgerPath: ledger,
+      },
+      line => lines.push(line),
+    )
+    expect(summary.ran).toBe(true)
+    expect(summary.candidates).toBe(1)
+    expect(summary.stopped).toBe(0)
+    expect(summary.paused).toBe(0)
+    expect(summary.kept).toBe(0)
+    expect(summary.failures).toBe(0)
+    expect(summary.unavailable).toBe(1)
+    expect(lines.some(line => line.includes("sandbox gc: failed"))).toBe(false)
+    // Row is left untouched (no stopped/gone stamp) so it stays visible.
+    const rows = JSON.parse(readFileSync(ledger, "utf8")).sandboxes as SandboxLedgerEntry[]
+    expect(rows.find(r => r.sandboxId === "bx_ghost")?.state).toBe("connected")
+  })
+
+  it("reaps a resolvable provider and skips an unresolvable one in the same pass", async () => {
+    const ledger = await tmpLedgerPath()
+    await seedLedger(ledger, [
+      entryOf({ sandboxId: "bx_ghost", state: "connected", originSessionId: "sess_dead", provider: "gone-provider" }),
+      entryOf({ sandboxId: "bx_real", state: "connected", originSessionId: "sess_dead", provider: "real" }),
+    ])
+    const remove = vi.fn(async (_id: string) => {})
+    const summary = await runSandboxGcPass(
+      {
+        fetchSessionStatuses: () => new Map([["sess_dead", "killed"]]),
+        resolveProvider: async (slug) => (slug === "real" ? handleFor({ remove }) : null),
+        ledgerPath: ledger,
+      },
+      line => lines.push(line),
+    )
+    expect(summary).toEqual({
+      ran: true,
+      candidates: 2,
+      stopped: 1,
+      paused: 0,
+      kept: 0,
+      failures: 0,
+      unavailable: 1,
+    })
+    expect(remove).toHaveBeenCalledTimes(1)
+    expect(remove).toHaveBeenCalledWith("bx_real", { force: true })
+    expect(lines.some(line => line.includes("sandbox gc: failed"))).toBe(false)
+    const rows = JSON.parse(readFileSync(ledger, "utf8")).sandboxes as SandboxLedgerEntry[]
+    expect(rows.find(r => r.sandboxId === "bx_real")?.state).toBe("stopped")
+    expect(rows.find(r => r.sandboxId === "bx_ghost")?.state).toBe("connected")
+  })
+
+  it("counts a throwing resolveProvider as a failure (transient, not a silent skip)", async () => {
+    const ledger = await tmpLedgerPath()
+    await seedLedger(ledger, [
+      entryOf({ sandboxId: "bx_broken", state: "connected", originSessionId: "sess_dead", provider: "broken" }),
+    ])
+    const summary = await runSandboxGcPass(
+      {
+        fetchSessionStatuses: () => new Map([["sess_dead", "error"]]),
+        resolveProvider: async () => { throw new Error("transient registry failure") },
+        ledgerPath: ledger,
+      },
+      line => lines.push(line),
+    )
+    expect(summary.failures).toBe(1)
+    expect(summary.unavailable).toBeUndefined()
+    expect(lines.some(line => line.includes("sandbox gc: failed for bx_broken"))).toBe(true)
+    expect(lines.some(line => line.includes("transient registry failure"))).toBe(true)
+    const rows = JSON.parse(readFileSync(ledger, "utf8")).sandboxes as SandboxLedgerEntry[]
+    expect(rows.find(r => r.sandboxId === "bx_broken")?.state).toBe("connected")
+  })
+
+  it("skips an unresolvable provider for an already-paused row without logging", async () => {
+    const ledger = await tmpLedgerPath()
+    await seedLedger(ledger, [
+      entryOf({ sandboxId: "bx_paused_ghost", state: "paused", originSessionId: "sess_dead", provider: "gone-provider" }),
+    ])
+    const summary = await runSandboxGcPass(
+      {
+        fetchSessionStatuses: () => new Map([["sess_dead", "exited"]]),
+        fetchSessionLineage: () => new Map([["sess_dead", { sandboxTeardown: "pause" }]]),
+        resolveProvider: async () => null,
+        ledgerPath: ledger,
+        pausedMaxAgeMs: Number.POSITIVE_INFINITY,
+      },
+      line => lines.push(line),
+    )
+    expect(summary.failures).toBe(0)
+    expect(summary.kept).toBe(0)
+    expect(summary.unavailable).toBe(1)
+    expect(lines).toEqual([])
+    const rows = JSON.parse(readFileSync(ledger, "utf8")).sandboxes as SandboxLedgerEntry[]
+    expect(rows.find(r => r.sandboxId === "bx_paused_ghost")?.state).toBe("paused")
+  })
 })
 
 const lines: string[] = []
@@ -626,6 +728,27 @@ describe("startSandboxGcTimer — wiring shape", () => {
     })
     await vi.advanceTimersByTimeAsync(2 * 60_000)
     expect(warns.some(line => line.includes("pass failed — daemon unreachable"))).toBe(true)
+    timer.stop()
+    vi.useRealTimers()
+  })
+
+  it("logs no summary when the only candidates have an unresolvable provider", async () => {
+    vi.useFakeTimers()
+    const logs: string[] = []
+    const ledger = await tmpLedgerPath()
+    await seedLedger(ledger, [
+      entryOf({ sandboxId: "bx_ghost", state: "connected", originSessionId: "sess_dead", provider: "gone-provider" }),
+    ])
+    const timer = startSandboxGcTimer({
+      fetchSessionStatuses: () => new Map([["sess_dead", "exited"]]),
+      resolveProvider: async () => null,
+      ledgerPath: ledger,
+      intervalMs: 60_000,
+      log: (line) => { logs.push(String(line)) },
+    })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(logs.some(line => line.includes("sandbox gc: failed"))).toBe(false)
+    expect(logs.some(line => line.includes("dead-session box(es)"))).toBe(false)
     timer.stop()
     vi.useRealTimers()
   })
