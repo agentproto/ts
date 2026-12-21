@@ -9,9 +9,12 @@
  * side-effect-free fold. Surfaces call `collectSessionSnapshots` to build the
  * `SessionSnapshots[]` and hand that straight to `rollupUsage`.
  */
+import { readdir, stat } from "node:fs/promises"
 import { KeychainStore, listAuthProfiles, type AuthProfile } from "@agentproto/auth"
-import type { SessionsRegistry } from "../sessions/types.js"
-import { coldSessionRows } from "../sessions/cold-list.js"
+import type { SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
+import { coldSessionRows, isForgottenSession, sessionDescriptorFromIndexEntry } from "../sessions/cold-list.js"
+import { deriveIndexFromTranscript, readSessionIndex } from "../sessions/index-store.js"
+import { defaultTranscriptBaseDir, sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { deriveSessionType, type SessionSnapshots, type UsageRollup } from "./usage-rollup.js"
 import {
   AnthropicRemainingQuotaReader,
@@ -43,9 +46,12 @@ import { flushUsageSnapshotCache } from "./usage-snapshot-log.js"
  *    so leaving them out under-counted every total. The registry row WINS on an
  *    id collision, so a session seen from both sides counts exactly ONCE.
  *
- * The disk side rides on the existing cold-list scan, which caches its one
- * directory walk for `COLD_TTL_MS` (30 s), so a rollup does not re-read
- * thousands of sidecars on every call. Snapshots are then read per session
+ * The disk side depends on the caller. Without `sinceMs` (the supervisor cost
+ * gate) it rides on the cold-list scan, which caches its one directory walk
+ * for `COLD_TTL_MS` (30 s). With `sinceMs` (`usage_rollup` and
+ * `GET /usage/rollup`, which pass their window start) it bypasses that scan: one
+ * `readdir` plus one `stat` of each transcript per call, and only the sidecars
+ * of recently modified sessions are parsed. Snapshots are then read per session
  * through the SAME `usage_snapshot` reader either way — an index's cumulative
  * `costUsd` is never substituted for the real snapshots, because it carries no
  * baseline and would report a session's lifetime spend as in-window.
@@ -53,6 +59,10 @@ import { flushUsageSnapshotCache } from "./usage-snapshot-log.js"
  * - `opts.onlyIds` — when set, keep only descriptors whose `id` is in the set
  *   (subtree scoping for a scoped orchestrator). Applied to the union, so disk
  *   rows outside the subtree stay out.
+ * - `opts.sinceMs` — when set, skip sessions whose transcript was not modified
+ *   at/after this epoch-ms instant (pass the rollup's window start: such a
+ *   session has no in-window snapshot, so it cannot affect the result). Avoids
+ *   reading every sidecar and transcript on the host for a short window.
  * - `opts.profileRef` — when set, keep only sessions whose resolved
  *   `profileRef` equals it (one-auth-profile filter). A disk row without an
  *   access profile in its sidecar is simply not matched — never guessed.
@@ -65,20 +75,34 @@ import { flushUsageSnapshotCache } from "./usage-snapshot-log.js"
  */
 export async function collectSessionSnapshots(
   registry: SessionsRegistry,
-  opts?: { onlyIds?: Set<string>; profileRef?: string },
+  opts?: { onlyIds?: Set<string>; profileRef?: string; sinceMs?: number },
 ): Promise<SessionSnapshots[]> {
   // Archived sessions still spent money → includeArchived. Subtree scoping
   // (onlyIds) is applied against this full list by the caller's collectSubtree.
-  const live = registry
+  let live = registry
     .list({ includeArchived: true })
     .filter(desc => desc.kind === "agent-cli")
-  // Disk-only rows: cached per `COLD_TTL_MS` by `coldSessionRows`, whose own
-  // filter already drops `.forgotten` sidecars (a forgotten session must not
-  // spend again). Same `agent-cli` rule as the registry side.
   const liveIds = new Set(live.map(desc => desc.id))
-  const durable = coldSessionRows(registry.transcriptBaseDir).filter(
-    desc => desc.kind === "agent-cli" && !liveIds.has(desc.id),
-  )
+  let durable: SessionDescriptor[]
+  if (opts?.sinceMs !== undefined) {
+    // Windowed read: a transcript not appended to since the window start holds
+    // no in-window snapshot, so it cannot change the rollup. One `stat` per
+    // session replaces reading every sidecar on the host.
+    const baseDir = registry.transcriptBaseDir ?? defaultTranscriptBaseDir()
+    const since = opts.sinceMs
+    const touched = await mapWithConcurrency(live, STAT_CONCURRENCY, desc =>
+      touchedSince(sessionEventsPath(desc.id, baseDir), since),
+    )
+    live = live.filter((_, i) => touched[i])
+    durable = await recentDiskDescriptors(baseDir, liveIds, since)
+  } else {
+    // Disk-only rows: cached per `COLD_TTL_MS` by `coldSessionRows`, whose own
+    // filter already drops `.forgotten` sidecars (a forgotten session must not
+    // spend again). Same `agent-cli` rule as the registry side.
+    durable = coldSessionRows(registry.transcriptBaseDir).filter(
+      desc => desc.kind === "agent-cli" && !liveIds.has(desc.id),
+    )
+  }
   let descriptors = [...live, ...durable]
 
   if (opts?.onlyIds) {
@@ -122,6 +146,49 @@ export async function collectSessionSnapshots(
   return collected.filter(
     (s): s is SessionSnapshots => s !== undefined,
   )
+}
+
+/** `stat` calls in flight while filtering transcripts by modification time. */
+const STAT_CONCURRENCY = 64
+
+/** Was the file modified at or after `sinceMs`? A missing file is "no". */
+async function touchedSince(path: string, sinceMs: number): Promise<boolean> {
+  try {
+    return (await stat(path)).mtimeMs >= sinceMs
+  } catch {
+    return false
+  }
+}
+
+/** The `agent-cli` sessions on disk, not held by the registry, whose transcript
+ *  was appended to at or after `sinceMs`. Lists the base directory and stats
+ *  each transcript; only the few that pass have their sidecar read (a missing
+ *  or corrupt one is recovered from the transcript tail, like the full scan).
+ *  `.forgotten` sessions are dropped. */
+async function recentDiskDescriptors(
+  baseDir: string,
+  liveIds: ReadonlySet<string>,
+  sinceMs: number,
+): Promise<SessionDescriptor[]> {
+  let names: string[]
+  try {
+    names = (await readdir(baseDir, { withFileTypes: true })).filter(e => e.isDirectory()).map(e => e.name)
+  } catch {
+    return []
+  }
+  const candidates = names.filter(id => !liveIds.has(id))
+  const recent = await mapWithConcurrency(candidates, STAT_CONCURRENCY, id =>
+    touchedSince(sessionEventsPath(id, baseDir), sinceMs),
+  )
+  const out: SessionDescriptor[] = []
+  candidates.forEach((id, i) => {
+    if (!recent[i] || isForgottenSession(id, baseDir)) return
+    const entry = readSessionIndex(id, baseDir) ?? deriveIndexFromTranscript(id, baseDir)
+    if (!entry) return
+    const desc = sessionDescriptorFromIndexEntry(entry)
+    if (desc.kind === "agent-cli") out.push(desc)
+  })
+  return out
 }
 
 /** Transcripts `collectSessionSnapshots` reads at the same time. */

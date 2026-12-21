@@ -6228,7 +6228,7 @@ async function handleSessions(
     }
     const sessions = await collectSessionSnapshots(
       registry,
-      profileRef ? { profileRef } : {},
+      { ...(profileRef ? { profileRef } : {}), sinceMs: Date.now() - parsed.ms },
     )
     const baseRollup = rollupUsage(sessions, { window, nowMs: Date.now() })
     // Best-effort per-provider "remaining quota" enrichment — never fatal:

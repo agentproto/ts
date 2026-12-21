@@ -8,6 +8,7 @@
  * off the descriptor.
  */
 import { describe, expect, it } from "vitest"
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { SessionsRegistry } from "../sessions/sessions.js"
@@ -283,5 +284,77 @@ describe("enrichWithRemainingQuota", () => {
       window: "5h",
     })
     expect(out.byProfile[0]?.remaining).toBeUndefined()
+  })
+})
+
+
+describe("collectSessionSnapshots — sinceMs (windowed read)", () => {
+  const NOW = Date.now()
+  const HOUR = 3_600_000
+
+  /** A transcript dir per id, events.jsonl last modified `ageMs` ago; a sidecar
+   *  only for ids listed in `sidecars`. */
+  function transcripts(files: Record<string, number>, sidecars: string[] = []): string {
+    const base = mkdtempSync(join(tmpdir(), "usage-since-"))
+    for (const [id, ageMs] of Object.entries(files)) {
+      const dir = join(base, id)
+      mkdirSync(dir, { recursive: true })
+      const events = join(dir, "events.jsonl")
+      writeFileSync(events, "")
+      const when = new Date(NOW - ageMs)
+      utimesSync(events, when, when)
+      if (sidecars.includes(id)) {
+        writeFileSync(
+          join(dir, "index.json"),
+          JSON.stringify({ id, kind: "agent-cli", status: "exited", alive: false, startedAt: new Date(NOW - ageMs).toISOString() }),
+        )
+      }
+    }
+    return base
+  }
+
+  function registryOver(base: string, live: string[], snapshots: Record<string, UsageSnapshotRecord[]>): SessionsRegistry {
+    return {
+      list: () => live.map(id => ({ id, kind: "agent-cli", adapterSlug: "claude-code" })),
+      readUsageSnapshots: async (id: string) => snapshots[id] ?? [],
+      transcriptBaseDir: base,
+    } as unknown as SessionsRegistry
+  }
+
+  it("skips live sessions whose transcript predates the window and keeps the recent ones", async () => {
+    const base = transcripts({ fresh: HOUR, stale: 10 * HOUR })
+    try {
+      const registry = registryOver(base, ["fresh", "stale"], { fresh: [snap(1)], stale: [snap(2)] })
+      const out = await collectSessionSnapshots(registry, { sinceMs: NOW - 5 * HOUR })
+      expect(out.map(s => s.sessionId)).toEqual(["fresh"])
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  it("finds recent disk-only sessions without scanning the old ones, and honours .forgotten", async () => {
+    const base = transcripts(
+      { diskRecent: HOUR, diskOld: 10 * HOUR, forgotten: HOUR },
+      ["diskRecent", "diskOld", "forgotten"],
+    )
+    writeFileSync(join(base, "forgotten", ".forgotten"), "")
+    try {
+      const registry = registryOver(base, [], { diskRecent: [snap(1)], diskOld: [snap(2)], forgotten: [snap(3)] })
+      const out = await collectSessionSnapshots(registry, { sinceMs: NOW - 5 * HOUR })
+      expect(out.map(s => s.sessionId)).toEqual(["diskRecent"])
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  it("without sinceMs the whole store is still read", async () => {
+    const base = transcripts({ a: HOUR, b: 10 * HOUR })
+    try {
+      const registry = registryOver(base, ["a", "b"], { a: [snap(1)], b: [snap(2)] })
+      const out = await collectSessionSnapshots(registry)
+      expect(out.map(s => s.sessionId).sort()).toEqual(["a", "b"])
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
   })
 })

@@ -107,6 +107,7 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
       const sessions = await collectSessionSnapshots(registry, {
         ...(onlyIds ? { onlyIds } : {}),
         ...(input.profileRef ? { profileRef: input.profileRef } : {}),
+        sinceMs: Date.now() - parsed.ms,
       })
       const baseRollup = rollupUsage(sessions, { window: input.window, nowMs: Date.now(),
         ...(input.groupBy?.includes("day") ? { byDay: true } : {}),
