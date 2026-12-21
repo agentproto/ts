@@ -9,8 +9,16 @@ export type {
   RulesPack,
 } from "./pack.js"
 export { rulesDigest } from "./digest.js"
-export { computeSignals, fold, LIMITS, project, splitSentences } from "./signals.js"
-export type { Attachment, Projection, SignalValue } from "./signals.js"
+export {
+  computeSignals,
+  fold,
+  LIMITS,
+  parsePatternDirective,
+  project,
+  splitSentences,
+  validateRegexPattern,
+} from "./signals.js"
+export type { Attachment, PatternDirective, Projection, SignalValue } from "./signals.js"
 export { compilePack } from "./compile.js"
 export type { CompiledPack, CompiledRule } from "./compile.js"
 export { allowedDisposition } from "./dispositions.js"

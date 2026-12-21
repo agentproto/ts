@@ -1263,6 +1263,24 @@ describe("standalone app UI host — shell delivery", () => {
     })
   })
 
+  it("assets: a module script from the pair page's own origin passes, a forged or foreign one does not", async () => {
+    await withServer(async port => {
+      const pair = "https://fp.agentproto.cloud"
+      const signed = signPublicBase(`${pair}/d/fp`)
+      for (const path of [page, asset("index-abc123.js")]) {
+        // The daemon signs its public base on the pairing path: that origin is the pair page's.
+        expect((await rawGet(port, path, { origin: pair, [PUBLIC_BASE_HEADER]: signed })).status, path).toBe(200)
+        // Same header, but the browser's Origin is some other page.
+        expect((await rawGet(port, path, { origin: "http://evil.example", [PUBLIC_BASE_HEADER]: signed })).status, path).toBe(403)
+        // The origin alone, or an unsigned header, proves nothing.
+        expect((await rawGet(port, path, { origin: pair })).status, path).toBe(403)
+        expect((await rawGet(port, path, { origin: pair, [PUBLIC_BASE_HEADER]: "e30.AAAA" })).status, path).toBe(403)
+      }
+      // Only the app UI shell: the drive-by guard stays on the session-state routes.
+      expect((await rawGet(port, "/conversations", { origin: pair, [PUBLIC_BASE_HEADER]: signed })).status).toBe(403)
+    })
+  })
+
   it("assets: share the page's tunnel static-shell exemption, and only for a valid file name", async () => {
     await withServer(
       async port => {
@@ -1284,6 +1302,87 @@ describe("standalone app UI host — shell delivery", () => {
       expect((await rawGet(port, `/apps/${encodeURIComponent(workBoardApp.id!)}/ui/assets/index-abc123.js`, {})).status).toBe(404)
       expect((await rawGet(port, `/apps/@nope/nope/ui/assets/index-abc123.js`, {})).status).toBe(404)
     })
+  })
+
+  // A page reached through a forward proxy (a tunnel, a preview host): the
+  // browser sends `Origin` equal to the page's own public origin on the module
+  // script (a module fetch is a CORS request) while the daemon only sees the
+  // proxied Host. Such a page must load its own shell, and the browser must
+  // also report the same origin itself (`Sec-Fetch-Site`).
+  it("assets: the page's own forwarded origin is served, a foreign origin still 403s", async () => {
+    await withServer(async port => {
+      const own = await rawGet(port, asset("index-abc123.js"), {
+        origin: "https://shell.example.test",
+        "x-forwarded-host": "shell.example.test",
+        "sec-fetch-dest": "script",
+        "sec-fetch-mode": "cors",
+        "sec-fetch-site": "same-origin",
+      })
+      expect(own.status).toBe(200)
+      expect(own.body.toString("utf8")).toContain("asset-marker")
+
+      const foreign = await rawGet(port, asset("index-abc123.js"), {
+        origin: "https://other.example.test",
+        "x-forwarded-host": "shell.example.test",
+        "sec-fetch-site": "cross-site",
+      })
+      expect(foreign.status).toBe(403)
+      expect((JSON.parse(foreign.body.toString("utf8")) as { error: string }).error).toBe("forbidden_origin")
+    })
+  })
+
+  it("page: the same forwarded origin is served too", async () => {
+    await withServer(async port => {
+      const res = await rawGet(port, page, {
+        origin: "https://shell.example.test",
+        "x-forwarded-host": "shell.example.test",
+        "sec-fetch-site": "same-origin",
+      })
+      expect(res.status).toBe(200)
+      expect(res.body.toString("utf8")).toContain("shell-marker")
+    })
+  })
+
+  // `X-Forwarded-Host` is not a forbidden request header, so a hostile page can
+  // name its own origin in it: the forwarded-origin comparison must never be
+  // enough on its own.
+  it("a hostile Origin with a matching spoofed X-Forwarded-Host still 403s", async () => {
+    await withServer(async port => {
+      for (const path of [page, asset("index-abc123.js")]) {
+        const spoof = await rawGet(port, path, {
+          origin: "https://evil.example.test",
+          "x-forwarded-host": "evil.example.test",
+          "sec-fetch-site": "cross-site",
+        })
+        expect(spoof.status, path).toBe(403)
+        const silent = await rawGet(port, path, {
+          origin: "https://evil.example.test",
+          "x-forwarded-host": "evil.example.test",
+        })
+        expect(silent.status, path).toBe(403)
+      }
+    })
+  })
+
+  // The refusal must leave a trace, and that trace must never carry the token.
+  it("logs a refused shell naming the app, the route and the Origin, never the token", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      await withServer(async port => {
+        const res = await rawGet(port, `${asset("index-abc123.js")}?et=shell-embed-secret`, {
+          origin: "https://other.example.test",
+        })
+        expect(res.status).toBe(403)
+      })
+      const refusal = warn.mock.calls.map(c => String(c[0])).find(l => l.includes("[app-ui] shell refused"))
+      expect(refusal).toBeDefined()
+      expect(refusal).toContain("@agentproto/shell-app")
+      expect(refusal).toContain("/apps/@agentproto/shell-app/ui/assets/index-abc123.js")
+      expect(refusal).toContain("https://other.example.test")
+      expect(refusal).not.toContain("shell-embed-secret")
+    } finally {
+      warn.mockRestore()
+    }
   })
 })
 

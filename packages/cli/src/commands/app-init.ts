@@ -54,6 +54,10 @@ const VERIFY_TIMEOUT_MS = 10 * 60 * 1000
  * is `DAEMON_TOOL_NAMES`, generated from a real gateway's `tools/list` and
  * kept exact by a runtime test (`daemon-tool-names.test.ts`), so it follows
  * the daemon instead of a hand-kept subset.
+ *
+ * Bundled AIP-14 tools shipped by the app itself (`.agentproto/tools/<id>/TOOL.md`)
+ * are also valid — `collectAppFindings` accepts them by checking the loaded
+ * handle's tool ids (the runtime does the same in dispatchAllowlistedAppTool G1).
  */
 const DAEMON_TOOL_SET: ReadonlySet<string> = new Set(DAEMON_TOOL_NAMES)
 
@@ -355,9 +359,11 @@ export async function collectAppFindings(appDir: string): Promise<{
   // 1. The app loader is authoritative for APP.md + agents + workflows +
   //    the defineApp attachment invariant.
   let appLoaded = false
+  let bundledToolIds: ReadonlySet<string> = new Set()
   try {
-    await loadAppHandle(appDir)
+    const handle = await loadAppHandle(appDir)
     appLoaded = true
+    bundledToolIds = new Set(handle.tools.map((tool) => tool.id))
   } catch (err) {
     findings.push({
       scope: "app",
@@ -417,16 +423,19 @@ export async function collectAppFindings(appDir: string): Promise<{
       }
     }
 
-    // 3. ui.tools entries must be known daemon tools or app_*.
+    // 3. ui.tools entries must be known daemon tools, app_* tools, or an
+    //    AIP-14 bundled tool the app itself ships (.agentproto/tools/<id>/TOOL.md).
+    //    The runtime accepts the same surface (see dispatchAllowlistedAppTool G1).
     if (fm.uiTools !== undefined) {
       for (const tool of fm.uiTools) {
-        if (!isKnownUiTool(tool)) {
+        if (!isKnownUiTool(tool) && !bundledToolIds.has(tool)) {
           findings.push({
             scope: "ui.tools",
             level: "error",
             message:
-              `unknown tool '${tool}': ui.tools entries must be app_* tools or ` +
-              `tools the agentproto daemon registers (${DAEMON_TOOL_NAMES.length} known ` +
+              `unknown tool '${tool}': ui.tools entries must be app_* tools, ` +
+              `a bundled app tool id (.agentproto/tools/<id>/TOOL.md), or a tool ` +
+              `the agentproto daemon registers (${DAEMON_TOOL_NAMES.length} known ` +
               `to this CLI version; a newer daemon tool needs a newer CLI).`,
           })
         }

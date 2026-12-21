@@ -8,6 +8,11 @@ import type { SessionEventBus, PolicyFailedEvent, PolicyPassedEvent } from "../s
 import type { SessionsRegistry, SessionDescriptor } from "../sessions/sessions.js"
 import type { UsageSnapshotRecord } from "../accounts/usage-rollup.js"
 
+// A path holding no session sidecars: `collectSessionSnapshots` unions the
+// registry with the on-disk store, so the stub must name an empty directory or
+// the rollup would also pick up the host's real sessions.
+const EMPTY_SESSIONS_DIR = join(tmpdir(), "agentproto-supervisor-cost-gate-no-sessions")
+
 // A registry seeded with per-session usage snapshots so the cost gate can roll
 // up a windowed spend without touching disk. Only the members the cost gate +
 // collectSessionSnapshots touch are real; the rest throw if unexpectedly hit.
@@ -22,6 +27,7 @@ function makeSeededRegistry(
     get: vi.fn((id: string) => byId.get(id)?.desc),
     list: vi.fn(() => sessions.map(s => s.desc)),
     readUsageSnapshots: vi.fn(async (id: string) => byId.get(id)?.snapshots ?? []),
+    transcriptBaseDir: EMPTY_SESSIONS_DIR,
     findByIdOrName: vi.fn(),
     spawn: vi.fn(),
     register: vi.fn(),

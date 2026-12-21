@@ -2,11 +2,12 @@
 
 ```text
 agentproto tunnel create --port <n> [--provider <slug>] [--name <slug>]
-                         [--label <text>] [--host <host>] [--autostart]
+                         [--label <text>] [--host <host>] [--autostart|--no-autostart]
                          [--hostname <fqdn>] [--tunnel-id <id>]
                          [--credentials-file <path>] [--ttl <1h|24h|7d>]
                          [--public] [--json]
 agentproto tunnel list   [--active] [--json]
+agentproto tunnel start  <id-or-name> [--json]        (alias: restart)
 agentproto tunnel stop   <id-or-name> [--json]        (alias: delete, rm)
 agentproto tunnel purge  <id-or-name> [--json]
 agentproto tunnel login  <provider> [--logout] [--no-wait] [--json]
@@ -194,7 +195,8 @@ Creates a tunnel via `POST /tunnels`.
 | `--name <slug>` | — | Stable name for referencing the tunnel. |
 | `--label <text>` | — | Human-readable label. |
 | `--host <host>` | `127.0.0.1` | Target host to forward to. |
-| `--autostart` | `false` | Relaunch the tunnel automatically when the daemon boots. |
+| `--autostart` | stable providers: `true` | Relaunch the tunnel automatically when the daemon boots (`cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned` default to on). |
+| `--no-autostart` | — | Explicitly opt out of relaunching on daemon boot. |
 | `--hostname <fqdn>` | — | (Named, managed) Stable FQDN for the tunnel. |
 | `--root <domain>` | — | (Provisioned) Domain the service assigns the hostname under, e.g. `agentproto.cloud`. Refused by other providers. |
 | `--tunnel-id <id>` | — | (Named) Pre-provisioned Cloudflare tunnel id. |
@@ -215,6 +217,19 @@ Lists tunnels known to the daemon via `GET /tunnels`.
 |------|---------|-------------|
 | `--active` | `false` | Show only active tunnels. |
 | `--json` | `false` | Emit an array of tunnel descriptors. |
+
+### `start <id-or-name>`
+
+Starts or restarts an existing stopped or errored tunnel in place via
+`POST /tunnels/:id/start`. Accepts `restart` as an alias. It keeps the same
+tunnel id, stable URL, provider identity and credentials — it never creates
+a new descriptor/tunnel. Refuses an already active or starting tunnel. If a
+`cloudflared` process from a previous daemon run is still alive, it is
+reused instead of spawning a duplicate.
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--json` | `false` | Emit the updated tunnel descriptor as JSON. |
 
 ### `stop <id-or-name>`
 
@@ -305,15 +320,14 @@ agentproto tunnel create --port 3000
 # Quick tunnel with a name for later reference
 agentproto tunnel create --port 5173 --name vite-preview --json
 
-# Named Cloudflare tunnel (pre-provisioned, stable hostname, autostart)
+# Named Cloudflare tunnel (pre-provisioned, stable hostname, autostart by default)
 agentproto tunnel create --port 3040 --name prod-preview \
   --provider cloudflare-named \
-  --hostname preview.example.com --tunnel-id my-tunnel \
-  --autostart
+  --hostname preview.example.com --tunnel-id my-tunnel
 
 # Managed Cloudflare tunnel — created through the API, survives restarts
 agentproto tunnel create --port 8081 --name wa-relay \
-  --provider cloudflare-managed --hostname wa.example.com --autostart --public
+  --provider cloudflare-managed --hostname wa.example.com --public
 
 # Move it to another hostname with an overlap window, then retire the old one
 agentproto tunnel add-hostname wa-relay wa.example.dev
@@ -330,6 +344,9 @@ agentproto tunnel create --port 4000 --public
 
 # Rotate a leaked link without stopping the tunnel
 agentproto tunnel revoke vite-preview
+
+# Start/restart an existing stopped tunnel in place
+agentproto tunnel start prod-preview
 
 # Inspect one
 agentproto tunnel status prod-preview

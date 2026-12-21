@@ -122,7 +122,7 @@ What the decision does:
 - one `wake` is enough to wake - and then the digest carries ONLY the `wake`
   events plus a `[session-follow] N other event(s) in info` counter;
 - every triaged event is appended to the shared delivery ledger
-  (`~/.agentproto/delivery-ledger.jsonl`) with `producer: "follow"` - one line
+  (`~/.agentproto/delivery-ledger.jsonl`, rotated to `.1` at the size cap) with `producer: "follow"` - one line
   per digest entry, written after the digest's delivery outcome is known. The
   lines carry the decision's `level`, `rule`, `repeatKey` and `messageId`; see
   `packages/delivery/LEDGER.md` for the schema. `follow-triage.jsonl` is no

@@ -309,6 +309,170 @@ describe("refreshPlistPathIfNeeded — reload when rendered plist differs", () =
     expect(messages.join("")).toContain("reloaded launchd job")
   })
 
+  it("retries bootstrap through 5 (I/O error) then 37 (busy) before succeeding", async () => {
+    const calls: string[][] = []
+    let bootstrapCalls = 0
+    const run = async (args: string[]) => {
+      calls.push(args)
+      if (args[0] === "bootout") return { code: 0, stdout: "", stderr: "" }
+      if (args[0] === "bootstrap") {
+        bootstrapCalls++
+        if (bootstrapCalls === 1) {
+          return { code: 5, stdout: "", stderr: "Input/output error" }
+        }
+        if (bootstrapCalls === 2) {
+          return { code: 37, stdout: "", stderr: "Operation already in progress" }
+        }
+        return { code: 0, stdout: "", stderr: "" }
+      }
+      if (args[0] === "print") return { code: 113, stdout: "", stderr: "Could not find service" }
+      return { code: 1, stdout: "", stderr: `unexpected: ${args.join(" ")}` }
+    }
+    const delays: number[] = []
+    const messages: string[] = []
+    const changed = await refreshPlistPathIfNeeded({
+      plistPath: "/home/u/Library/LaunchAgents/sh.agentproto.plist",
+      currentXml: xmlWithPath("/usr/bin"),
+      fullArgv,
+      logPath,
+      freshPath: "/usr/bin:/Users/u/.local/bin",
+      workingDirectory,
+      run,
+      writeFile: async () => {},
+      write: (text) => {
+        messages.push(text)
+      },
+      // No real waiting; the recorded delays show the back-off grows.
+      sleep: async (ms) => {
+        delays.push(ms)
+      },
+      retryBackoff: 2,
+    })
+
+    expect(changed).toBe(true)
+    expect(bootstrapCalls).toBe(3)
+    expect(calls.map((c) => c[0])).toEqual([
+      "bootout",
+      "bootstrap",
+      "bootstrap",
+      "print",
+      "bootstrap",
+    ])
+    expect(delays).toEqual([250, 500])
+    expect(messages.join("")).toContain("reloaded launchd job")
+  })
+
+  it("waits for the outgoing daemon pid to exit before bootstrapping a slow shutdown", async () => {
+    const timeline: string[] = []
+    const delays: number[] = []
+    let aliveChecks = 0
+    const run = async (args: string[]) => {
+      timeline.push(`launchctl:${args[0]}`)
+      if (args[0] === "bootout") return { code: 0, stdout: "", stderr: "" }
+      if (args[0] === "bootstrap") return { code: 0, stdout: "", stderr: "" }
+      return { code: 113, stdout: "", stderr: "Could not find service" }
+    }
+    const changed = await refreshPlistPathIfNeeded({
+      plistPath: "/home/u/Library/LaunchAgents/sh.agentproto.plist",
+      currentXml: xmlWithPath("/usr/bin"),
+      fullArgv,
+      logPath,
+      freshPath: "/usr/bin:/Users/u/.local/bin",
+      workingDirectory,
+      run,
+      writeFile: async () => {},
+      write: () => {},
+      oldPid: 4321,
+      isPidAlive: (pid) => {
+        expect(pid).toBe(4321)
+        const alive = aliveChecks++ < 2
+        timeline.push(`alive:${alive}`)
+        return alive
+      },
+      sleep: async (ms) => {
+        delays.push(ms)
+        timeline.push(`sleep:${ms}`)
+      },
+    })
+
+    expect(changed).toBe(true)
+    expect(timeline).toEqual([
+      "launchctl:bootout",
+      "alive:true",
+      "sleep:250",
+      "alive:true",
+      "sleep:250",
+      "alive:false",
+      "launchctl:bootstrap",
+    ])
+    expect(delays).toEqual([250, 250])
+  })
+
+  it("still bootstraps after the outgoing-pid wait expires", async () => {
+    const calls: string[][] = []
+    const run = async (args: string[]) => {
+      calls.push(args)
+      if (args[0] === "bootout") return { code: 0, stdout: "", stderr: "" }
+      if (args[0] === "bootstrap") return { code: 0, stdout: "", stderr: "" }
+      return { code: 1, stdout: "", stderr: "unexpected" }
+    }
+    const changed = await refreshPlistPathIfNeeded({
+      plistPath: "/home/u/Library/LaunchAgents/sh.agentproto.plist",
+      currentXml: xmlWithPath("/usr/bin"),
+      fullArgv,
+      logPath,
+      freshPath: "/usr/bin:/Users/u/.local/bin",
+      workingDirectory,
+      run,
+      writeFile: async () => {},
+      write: () => {},
+      oldPid: 4321,
+      isPidAlive: () => true,
+      oldPidWaitTimeoutMs: 0,
+      sleep: async () => {},
+    })
+    expect(changed).toBe(true)
+    expect(calls.map((c) => c[0])).toEqual(["bootout", "bootstrap"])
+  })
+
+  it("gives up after a bounded number of transient bootstrap attempts", async () => {
+    let bootstrapCalls = 0
+    const run = async (args: string[]) => {
+      if (args[0] === "bootout") return { code: 0, stdout: "", stderr: "" }
+      if (args[0] === "bootstrap") {
+        bootstrapCalls++
+        return { code: 5, stdout: "", stderr: "Input/output error" }
+      }
+      return { code: 1, stdout: "", stderr: "unexpected" }
+    }
+    const err = { text: "" }
+    const origErr = process.stderr.write.bind(process.stderr)
+    process.stderr.write = ((chunk: unknown) => {
+      err.text += String(chunk)
+      return true
+    }) as typeof process.stderr.write
+    try {
+      const changed = await refreshPlistPathIfNeeded({
+        plistPath: "/home/u/Library/LaunchAgents/sh.agentproto.plist",
+        currentXml: xmlWithPath("/usr/bin"),
+        fullArgv,
+        logPath,
+        freshPath: "/usr/bin:/Users/u/.local/bin",
+        workingDirectory,
+        run,
+        writeFile: async () => {},
+        sleep: async () => {},
+        retryAttempts: 3,
+      })
+      expect(changed).toBe(false)
+    } finally {
+      process.stderr.write = origErr
+    }
+    expect(bootstrapCalls).toBe(3)
+    expect(err.text).toContain("bootstrap failed")
+    expect(err.text).toContain("exit 5")
+  })
+
   it("waits for bootout removal when bootout returns 37, then bootstraps", async () => {
     const calls: string[][] = []
     const run = async (args: string[]) => {

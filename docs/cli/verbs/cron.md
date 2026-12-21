@@ -107,6 +107,12 @@ result. The response carries `fired` (`false` when a run is already in
 progress) plus `sessionId` when the action produced one; a manual fire during
 an ongoing observation does not start a second run.
 
+The reverse holds too: a scheduled slot that comes due while a run (manual or
+scheduled) is still being observed does not start a second run and is not
+lost. The slot stays due, so the first tick after the observation ends fires it
+once, late. Several slots missed during one long observation collapse into that
+single fire.
+
 A manual fire is the *same* fire the scheduler would have run, not a rehearsal:
 it records `lastResult`, and on a `--once` job it **consumes the single fire**
 — the job deactivates just as if its schedule had come round. A recurring job's

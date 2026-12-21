@@ -422,6 +422,49 @@ describe("CronScheduler", () => {
     }
   })
 
+  it("persists catchUp — created with it, then flipped by update, and it survives a reload", async () => {
+    const workspace = makeTmpWorkspace()
+    tmpDirs.push(workspace)
+    const persistPath = join(workspace, "cron-jobs.json")
+    const { sessionEvents: ev1, registry: r1 } = makeDeps(workspace)
+    const s1 = createCronScheduler({
+      sessionEvents: ev1, registry: r1, workspace, persistPath, persist: true,
+    })
+
+    const job = await s1.create({
+      schedule: "0 4 * * *",
+      label: "catch-up-job",
+      recurring: true,
+      action: { kind: "prompt-session", sessionId: "sess_x", prompt: "hi" },
+      catchUp: true,
+    })
+    expect(job.catchUp).toBe(true)
+    expect(s1.get(job.id)?.catchUp).toBe(true)
+
+    const off = await s1.update(job.id, { catchUp: false })
+    expect(off.catchUp).toBe(false)
+    // Updating another field must not clear an unrelated one.
+    const renamed = await s1.update(job.id, { label: "renamed" })
+    expect(renamed.catchUp).toBe(false)
+    await s1.update(job.id, { catchUp: true })
+    s1.shutdown()
+
+    const stored = JSON.parse(readFileSync(persistPath, "utf8")) as CronJob[]
+    expect(stored.find(j => j.id === job.id)?.catchUp).toBe(true)
+
+    const { sessionEvents: ev2, registry: r2 } = makeDeps(workspace)
+    const s2 = createCronScheduler({
+      sessionEvents: ev2, registry: r2, workspace, persistPath, persist: true,
+    })
+    try {
+      const reloaded = s2.get(job.id)
+      expect(reloaded?.catchUp).toBe(true)
+      expect(reloaded?.label).toBe("renamed")
+    } finally {
+      s2.shutdown()
+    }
+  })
+
   it("cron:fired / cron:succeeded events are emitted on run()", async () => {
     const workspace = makeTmpWorkspace()
     tmpDirs.push(workspace)
@@ -1607,6 +1650,44 @@ describe("CronScheduler — run health", () => {
       await pollUntil(async () => scheduler.runs({ jobId: job.id }).runs[0] ?? null)
     } finally {
       scheduler.shutdown()
+    }
+  })
+
+  it("replays a scheduled slot that lands during a manual run's observation, once it ends", async () => {
+    vi.useFakeTimers()
+    let resolveObs: (obs: CronTurnObservation) => void = () => {}
+    const observeTurn = vi.fn<CronTurnObserver>(
+      () =>
+        new Promise<CronTurnObservation>(resolve => {
+          resolveObs = resolve
+        }),
+    )
+    const { scheduler, dispatchTool } = makeAgentScheduler(observeTurn)
+    try {
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        recurring: true,
+        action: { kind: "agent", adapter: "mock", prompt: "work" },
+      })
+      await scheduler.run(job.id, { wait: false })
+      expect(dispatchTool).toHaveBeenCalledTimes(1)
+
+      // The scheduled slot comes due while the manual run is still observed:
+      // no second spawn, and the slot stays due (it is not consumed).
+      const slot = new Date(Date.now() - 1).toISOString()
+      job.nextRunAt = slot
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(dispatchTool).toHaveBeenCalledTimes(1)
+      expect(scheduler.get(job.id)?.nextRunAt).toBe(slot)
+
+      // The manual run ends: the next tick fires the pending slot once.
+      resolveObs({ outcome: "produced" })
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(dispatchTool).toHaveBeenCalledTimes(2)
+      expect(new Date(scheduler.get(job.id)!.nextRunAt!).getTime()).toBeGreaterThan(Date.now())
+    } finally {
+      scheduler.shutdown()
+      vi.useRealTimers()
     }
   })
 

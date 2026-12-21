@@ -156,6 +156,7 @@ Usage:
   agentproto tunnel    create --port <n> [--provider quick] [--name <slug>]
                               [--label <text>] [--host <host>] [--json]
   agentproto tunnel    list   [--active] [--json]
+  agentproto tunnel    start  <id-or-name> [--json]   (alias: restart)
   agentproto tunnel    stop   <id-or-name> [--json]
   agentproto tunnel    status <id-or-name> [--json]
   agentproto sentinel  watch pr <url> [--session <id>] [--urgency <u>] [--until closed] [--json]

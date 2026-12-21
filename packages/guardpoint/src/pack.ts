@@ -4,6 +4,14 @@ import { basename, extname, isAbsolute, join, posix, relative, resolve, sep } fr
 import { parseWhen, type DecisionWhen } from "@agentproto/decision"
 import { parse } from "yaml"
 import { rulesDigest } from "./digest.js"
+import {
+  parsePatternDirective,
+  project,
+  resolveRegexFromFact,
+  resolveStringFactList,
+  validateRegexPattern,
+} from "./signals.js"
+import type { Projection } from "./signals.js"
 import type { AbstainPolicy, Disposition } from "./dispositions.js"
 
 export type RuleFamily = "structural" | "semantic"
@@ -73,6 +81,10 @@ const ABSTAIN_BEHAVIORS: readonly AbstainPolicy[] = ["pass-counted", "escalate",
 const MODES: readonly Mode[] = ["off", "shadow", "warn", "enforce"]
 const FAMILIES: readonly RuleFamily[] = ["structural", "semantic"]
 const OUTCOMES: readonly RuleOutcome[] = ["fault", "ok"]
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
 
 const MANIFEST_KEYS = new Set([
   "id",
@@ -683,30 +695,176 @@ async function loadRules(
   return { rules }
 }
 
-function parsePatterns(path: string, bytes: Uint8Array, errors: string[]): LoadedPatternFile {
+interface PatternLoadMeta {
+  name: string
+  source: "text" | "attachments"
+  attachmentKind?: string
+  ignoreQuotes: boolean
+}
+
+function patternMeta(file: LoadedPatternFile): PatternLoadMeta {
+  let source: "text" | "attachments" = "text"
+  let attachmentKind: string | undefined
+  let ignoreQuotes = false
+  for (const raw of file.directives ?? []) {
+    const directive = parsePatternDirective(raw)
+    if (directive?.kind === "ignore-quotes") ignoreQuotes = true
+    if (directive?.kind === "source") {
+      source = "attachments"
+      attachmentKind = directive.attachmentKind
+    }
+  }
+  const meta: PatternLoadMeta = { name: file.name, source, ignoreQuotes }
+  if (attachmentKind !== undefined) meta.attachmentKind = attachmentKind
+  return meta
+}
+
+type LoadedPatternFileWithPath = LoadedPatternFile & { path: string }
+
+function parsePatterns(
+  path: string,
+  bytes: Uint8Array,
+  errors: string[],
+  projection: Projection,
+  boundedFacts: Projection["facts"],
+): LoadedPatternFileWithPath {
   const name = basename(path, extname(path))
   const lines = Buffer.from(bytes).toString("utf8").split(/\r?\n/)
   const patterns: string[] = []
   const directives: string[] = []
   let seenPattern = false
+  let requireWordsFact: string | undefined
+  let requirePhrasesFact: string | undefined
+  let unlessListedFact: string | undefined
+  let regexFromFact: string | undefined
+  let aloneCompanion: string | undefined
   for (const line of lines) {
     const value = line.trim()
     if (value === "") continue
     if (value.startsWith("#!")) {
       if (seenPattern) {
         errors.push(`${path}: directive "${value}" must appear before the first pattern`)
-      } else if (value !== "#! ignore-quotes: true") {
-        errors.push(`${path}: unknown directive "${value}"`)
-      } else {
-        directives.push(value)
+        continue
       }
+      const directive = parsePatternDirective(value)
+      if (directive === undefined) {
+        errors.push(`${path}: unknown directive "${value}"`)
+        continue
+      }
+      if (directive.kind === "require-words") {
+        if (requirePhrasesFact !== undefined || unlessListedFact !== undefined) {
+          errors.push(`${path}: require-words cannot be combined with #! require-phrases or #! unless-listed`)
+          continue
+        }
+        if (requireWordsFact !== undefined && requireWordsFact !== directive.fact) {
+          errors.push(`${path}: conflicting require-words facts "${requireWordsFact}" and "${directive.fact}"`)
+          continue
+        }
+        requireWordsFact = directive.fact
+      }
+      if (directive.kind === "require-phrases") {
+        if (requireWordsFact !== undefined || regexFromFact !== undefined || unlessListedFact !== undefined) {
+          errors.push(`${path}: require-phrases cannot be combined with #! require-words, #! regex-from or #! unless-listed`)
+          continue
+        }
+        if (requirePhrasesFact !== undefined && requirePhrasesFact !== directive.fact) {
+          errors.push(`${path}: conflicting require-phrases facts "${requirePhrasesFact}" and "${directive.fact}"`)
+          continue
+        }
+        requirePhrasesFact = directive.fact
+      }
+      if (directive.kind === "unless-listed") {
+        if (requireWordsFact !== undefined || regexFromFact !== undefined || requirePhrasesFact !== undefined) {
+          errors.push(`${path}: unless-listed cannot be combined with #! require-words, #! regex-from or #! require-phrases`)
+          continue
+        }
+        if (unlessListedFact !== undefined && unlessListedFact !== directive.fact) {
+          errors.push(`${path}: conflicting unless-listed facts "${unlessListedFact}" and "${directive.fact}"`)
+          continue
+        }
+        unlessListedFact = directive.fact
+      }
+      if (directive.kind === "regex-from") {
+        if (regexFromFact !== undefined && regexFromFact !== directive.fact) {
+          errors.push(`${path}: conflicting regex-from facts "${regexFromFact}" and "${directive.fact}"`)
+          continue
+        }
+        regexFromFact = directive.fact
+      }
+      if (directive.kind === "alone") {
+        if (aloneCompanion !== undefined && aloneCompanion !== directive.companion) {
+          errors.push(`${path}: conflicting alone companions "${aloneCompanion}" and "${directive.companion}"`)
+          continue
+        }
+        aloneCompanion = directive.companion
+      }
+      directives.push(value)
       continue
     }
     if (value.startsWith("#")) continue
     seenPattern = true
     patterns.push(value)
   }
-  return { name, patterns, directives }
+  if (directives.some(d => parsePatternDirective(d)?.kind === "regex")) {
+    for (const pattern of patterns) {
+      const problem = validateRegexPattern(pattern)
+      if (problem !== undefined) errors.push(`${path}: pattern "${pattern}": ${problem}`)
+    }
+  }
+  if (requireWordsFact !== undefined && patterns.length > 0) {
+    errors.push(`${path}: require-words pattern files must not contain pattern lines`)
+  }
+  if (requirePhrasesFact !== undefined && patterns.length > 0) {
+    errors.push(`${path}: require-phrases pattern files must not contain pattern lines`)
+  }
+  if (unlessListedFact !== undefined && patterns.length === 0) {
+    errors.push(`${path}: unless-listed pattern files must contain pattern lines`)
+  }
+  if (regexFromFact !== undefined && patterns.length > 0) {
+    errors.push(`${path}: regex-from pattern files must not contain pattern lines`)
+  }
+  if (
+    regexFromFact !== undefined &&
+    directives.some(d => parsePatternDirective(d)?.kind === "regex")
+  ) {
+    errors.push(`${path}: regex-from cannot be combined with #! regex: true`)
+  }
+  if (regexFromFact !== undefined && requireWordsFact !== undefined) {
+    errors.push(`${path}: regex-from cannot be combined with #! require-words: ${requireWordsFact}`)
+  }
+  if (regexFromFact !== undefined && requirePhrasesFact !== undefined) {
+    errors.push(`${path}: regex-from cannot be combined with #! require-phrases: ${requirePhrasesFact}`)
+  }
+  if (regexFromFact !== undefined && unlessListedFact !== undefined) {
+    errors.push(`${path}: regex-from cannot be combined with #! unless-listed: ${unlessListedFact}`)
+  }
+  const file: LoadedPatternFileWithPath = { name, patterns, directives, path }
+  if (regexFromFact !== undefined) {
+    const rawFacts = isRecord(projection) ? projection.facts : undefined
+    const resolved = resolveRegexFromFact(path, regexFromFact, rawFacts, boundedFacts)
+    errors.push(...resolved.errors)
+    if (resolved.errors.length === 0) {
+      for (const [index, line] of resolved.lines.entries()) {
+        const problem = validateRegexPattern(line)
+        if (problem !== undefined) {
+          errors.push(`${path}: regex-from fact "${regexFromFact}" entry ${index}: "${line}": ${problem}`)
+        }
+      }
+    }
+  }
+  // Like regex-from: validate a supplied fact at load, but let an absent fact
+  // through so packs stay loadable and replay can supply facts per case.
+  if (requirePhrasesFact !== undefined) {
+    const rawFacts = isRecord(projection) ? projection.facts : undefined
+    const resolved = resolveStringFactList(path, "require-phrases", requirePhrasesFact, rawFacts, boundedFacts)
+    errors.push(...resolved.errors)
+  }
+  if (unlessListedFact !== undefined) {
+    const rawFacts = isRecord(projection) ? projection.facts : undefined
+    const resolved = resolveStringFactList(path, "unless-listed", unlessListedFact, rawFacts, boundedFacts)
+    errors.push(...resolved.errors)
+  }
+  return file
 }
 
 async function loadPatterns(
@@ -714,19 +872,56 @@ async function loadPatterns(
   relDir: string,
   errors: string[],
   loadedFiles: Map<string, Uint8Array>,
+  projection: Projection,
+  boundedFacts: Projection["facts"],
 ): Promise<{ patterns: LoadedPatternFile[] }> {
   const normalized = normalizeRelativePath(relDir, "patterns", errors)
   if (normalized === null) return { patterns: [] }
   const target = await resolvePackDirectory(root, normalized, "patterns", errors)
   if (target === null) return { patterns: [] }
   const paths = await walkFiles(target, normalized, "patterns", errors)
-  const patterns: LoadedPatternFile[] = []
+  const patterns: LoadedPatternFileWithPath[] = []
   for (const path of paths) {
     const bytes = await readPackFileOnce(root, path, "patterns", errors, loadedFiles)
     if (bytes === null) continue
-    patterns.push(parsePatterns(path, bytes, errors))
+    patterns.push(parsePatterns(path, bytes, errors, projection, boundedFacts))
   }
-  return { patterns }
+  const names = new Map<string, string>()
+  for (const file of patterns) {
+    const previous = names.get(file.name)
+    if (previous !== undefined) {
+      errors.push(`${file.path}: duplicate pattern file name "${file.name}" (also defined in ${previous})`)
+    } else {
+      names.set(file.name, file.path)
+    }
+  }
+  const byName = new Map<string, { meta: PatternLoadMeta; path: string }>()
+  for (const file of patterns) {
+    // Last occurrence wins for signal computation; keep that for static checks too.
+    byName.set(file.name, { meta: patternMeta(file), path: file.path })
+  }
+  for (const file of patterns) {
+    for (const raw of file.directives ?? []) {
+      const directive = parsePatternDirective(raw)
+      if (directive?.kind !== "alone") continue
+      const companion = byName.get(directive.companion)
+      if (companion === undefined) {
+        errors.push(`${file.path}: alone companion "${directive.companion}" does not exist`)
+        continue
+      }
+      const self = byName.get(file.name)!.meta
+      if (
+        self.source !== companion.meta.source ||
+        self.attachmentKind !== companion.meta.attachmentKind ||
+        self.ignoreQuotes !== companion.meta.ignoreQuotes
+      ) {
+        errors.push(
+          `${file.path}: alone companion "${directive.companion}" must use the same source and ignore-quotes settings`,
+        )
+      }
+    }
+  }
+  return { patterns: patterns.map(({ path: _path, ...file }) => file) }
 }
 
 async function loadCases(
@@ -749,7 +944,7 @@ async function loadCases(
   return { cases }
 }
 
-export async function loadPack(dir: string): Promise<LoadResult> {
+export async function loadPack(dir: string, projection: Projection = { text: "" }): Promise<LoadResult> {
   const errors: string[] = []
   let root: string
   try {
@@ -779,7 +974,8 @@ export async function loadPack(dir: string): Promise<LoadResult> {
 
   let patterns: LoadedPatternFile[] = []
   if (parsed.patterns !== null) {
-    const loaded = await loadPatterns(root, parsed.patterns, errors, loadedFiles)
+    const boundedFacts = project(projection).facts
+    const loaded = await loadPatterns(root, parsed.patterns, errors, loadedFiles, projection, boundedFacts)
     patterns = loaded.patterns
   }
 

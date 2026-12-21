@@ -265,7 +265,7 @@ export function isGoneError(err: unknown): boolean {
 
 export type SandboxGcReapResult =
   | { ok: true; action: "paused" | "stopped" }
-  | { ok: false; error: string }
+  | { ok: false; unavailable?: true; error: string }
 
 /**
  * Tear one ledger entry's box down on its provider and stamp the ledger.
@@ -277,20 +277,24 @@ export type SandboxGcReapResult =
  */
 export async function reapGcEntry(
   entry: SandboxLedgerEntry,
-  opts: { pause?: boolean } & SandboxGcReapDeps,
+  opts: { pause?: boolean; handle?: SandboxGcProviderHandle | null } & SandboxGcReapDeps,
 ): Promise<SandboxGcReapResult> {
   let handle: SandboxGcProviderHandle | null
-  try {
-    handle = await opts.resolveProvider(entry.provider)
-  } catch (err) {
-    return {
-      ok: false,
-      error: `provider "${entry.provider}" could not be resolved — ${
-        err instanceof Error ? err.message : String(err)
-      }`,
+  if (opts.handle !== undefined) {
+    handle = opts.handle
+  } else {
+    try {
+      handle = await opts.resolveProvider(entry.provider)
+    } catch (err) {
+      return {
+        ok: false,
+        error: `provider "${entry.provider}" could not be resolved — ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      }
     }
   }
-  if (!handle) return { ok: false, error: `provider "${entry.provider}" not found.` }
+  if (!handle) return { ok: false, unavailable: true, error: `provider "${entry.provider}" not found.` }
   // CAPACITY-FREE TEARDOWN: when the provider can destroy the box straight
   // on its control plane, never `connect()` first — connecting to a
   // suspended computer RESUMES it (RAM), requiring the capacity gc is meant
@@ -406,6 +410,9 @@ export interface SandboxGcPassSummary {
   /** Rows already paused on the ledger: skipped with no provider call. */
   kept: number
   failures: number
+  /** Ledger rows whose provider is not resolvable (unknown/removed slug).
+   *  Skipped without stamping or logging; present only when > 0. */
+  unavailable?: number
   /** Dead sessions whose slot on a box that stays in use was released.
    *  Present only when at least one was. */
   released?: number
@@ -440,7 +447,47 @@ export async function runSandboxGcPass(
     kept: 0,
     failures: 0,
   }
+  // Cache provider resolution per slug for this pass: a single unknown or
+  // removed slug can back dozens of ghost rows, and resolving it repeatedly
+  // would repeat the same work (and, for dynamic providers, the same miss).
+  const providerCache = new Map<string, { handle: SandboxGcProviderHandle | null } | { error: string }>()
+  const resolveCached = async (
+    slug: string,
+  ): Promise<{ handle: SandboxGcProviderHandle | null } | { error: string }> => {
+    const cached = providerCache.get(slug)
+    if (cached) return cached
+    try {
+      const resolved = { handle: await deps.resolveProvider(slug) }
+      providerCache.set(slug, resolved)
+      return resolved
+    } catch (err) {
+      const resolved = {
+        error: `provider "${slug}" could not be resolved — ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      }
+      providerCache.set(slug, resolved)
+      return resolved
+    }
+  }
   for (const candidate of candidates) {
+    const resolved = await resolveCached(candidate.entry.provider)
+    if ("error" in resolved) {
+      // A throwing resolver is a broken/transient provider — a real failure,
+      // never a silent skip (the row stays for the next pass to retry).
+      summary.failures++
+      log(`sandbox gc: failed for ${candidate.entry.sandboxId} — ${resolved.error}`)
+      continue
+    }
+    if (resolved.handle === null) {
+      // The provider slug is no longer resolvable (unknown/removed/test).
+      // The row names no box this daemon can reach, so there is nothing to
+      // reap: skip it quietly. No failure count, no stopped/gone stamp — the
+      // row stays visible in `sandbox list` and can be dropped with
+      // `sandbox rm`.
+      summary.unavailable = (summary.unavailable ?? 0) + 1
+      continue
+    }
     // Honour the session's recorded teardown: a `pause` teardown keeps the
     // box pausable, never deletes it (2026-10-23: the row asked for pause and
     // the pass deleted it). A kill/unset teardown still deletes, as before.
@@ -473,6 +520,7 @@ export async function runSandboxGcPass(
     const res = await reapGcEntry(candidate.entry, {
       ...(pause && !expiredPaused ? { pause: true } : {}),
       resolveProvider: deps.resolveProvider,
+      handle: resolved.handle,
       ...(deps.ledgerPath !== undefined ? { ledgerPath: deps.ledgerPath } : {}),
     })
     if (res.ok) {
@@ -481,6 +529,12 @@ export async function runSandboxGcPass(
       log(
         `sandbox gc: ${candidate.entry.sandboxId} ${res.action} (session ${candidate.entry.originSessionId} ${candidate.sessionStatus})`,
       )
+    } else if (res.unavailable) {
+      // Defensive: reapGcEntry only reports unavailable when it resolves the
+      // provider itself (no handle passed). The pass pre-resolves above, so
+      // this branch is unreachable in practice; keep it so the two stay
+      // consistent if called independently.
+      summary.unavailable = (summary.unavailable ?? 0) + 1
     } else {
       summary.failures++
       log(`sandbox gc: failed for ${candidate.entry.sandboxId} — ${res.error}`)
@@ -525,9 +579,12 @@ async function releaseDeadAttachers(
     } catch {
       continue
     }
+    // An unknown/removed provider slug means this daemon cannot reach the
+    // box's control plane; skip without logging or mutating the ledger row.
+    if (handle === null) continue
     for (const sessionId of dead) {
       try {
-        await handle?.provider.releaseSession?.(entry.sandboxId, sessionId)
+        await handle.provider.releaseSession?.(entry.sandboxId, sessionId)
       } catch (err) {
         log(
           `sandbox gc: could not release ${sessionId}'s slot on ${entry.sandboxId} — ` +
@@ -590,7 +647,11 @@ export function startSandboxGcTimer(
     void (async () => {
       try {
         const summary = await runSandboxGcPass(deps, log)
-        if (summary.candidates > 0) {
+        // Only emit the pass summary when the pass actually did something or
+        // hit a real failure. Ghost rows whose provider slug no longer
+        // resolves are skipped silently (counted as `unavailable`, not as
+        // failures), so an unavailable-only pass produces no log noise.
+        if (summary.stopped > 0 || summary.paused > 0 || summary.kept > 0 || summary.failures > 0) {
           log(
             `sandbox gc: ${summary.candidates} dead-session box(es) — ` +
               `${summary.stopped} stopped, ${summary.paused} paused, ${summary.kept} kept, ${summary.failures} failed`,

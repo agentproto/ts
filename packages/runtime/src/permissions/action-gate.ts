@@ -30,7 +30,7 @@
  * and rotates at 10 MB (renamed to `.1`, one generation; the report reads both).
  */
 
-import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs"
+import { appendFileSync, createReadStream, mkdirSync, renameSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 import { agentprotoHome } from "../agentproto-home.js"
@@ -296,39 +296,74 @@ export interface ActionReport {
   recent: ActionJournalEntry[]
 }
 
+const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
+function ingestActionLine(line: string, windowMs: number, now: number, report: ActionReport): void {
+  if (!line) return
+  let e: ActionJournalEntry
+  try {
+    e = JSON.parse(line) as ActionJournalEntry
+  } catch {
+    return
+  }
+  const at = Date.parse(e.t)
+  if (typeof e.tool !== "string" || typeof e.kind !== "string" || !Number.isFinite(at) || at < now - windowMs) return
+  report.total++
+  report.byKind[e.kind] = (report.byKind[e.kind] ?? 0) + 1
+  report.bySite[e.site] = (report.bySite[e.site] ?? 0) + 1
+  report.byTool[e.tool] = (report.byTool[e.tool] ?? 0) + 1
+  report.recent.push(e)
+  if (report.recent.length > 50) report.recent.shift()
+}
+
 /** Fold the journal's lines of the last `windowMs` into a report. Tolerant of torn lines. */
 export function aggregateActionJournal(text: string, windowMs: number, now = Date.now()): ActionReport {
   const report: ActionReport = { windowMs, total: 0, byKind: {}, bySite: {}, byTool: {}, recent: [] }
   for (const line of text.split("\n")) {
-    if (!line) continue
-    let e: ActionJournalEntry
-    try {
-      e = JSON.parse(line) as ActionJournalEntry
-    } catch {
-      continue
-    }
-    const at = Date.parse(e.t)
-    if (typeof e.tool !== "string" || typeof e.kind !== "string" || !Number.isFinite(at) || at < now - windowMs) continue
-    report.total++
-    report.byKind[e.kind] = (report.byKind[e.kind] ?? 0) + 1
-    report.bySite[e.site] = (report.bySite[e.site] ?? 0) + 1
-    report.byTool[e.tool] = (report.byTool[e.tool] ?? 0) + 1
-    report.recent.push(e)
+    ingestActionLine(line, windowMs, now, report)
   }
-  report.recent = report.recent.slice(-50)
   return report
 }
 
-export function readActionReport(windowMs: number, opts: { path?: string; now?: number } = {}): ActionReport {
-  const path = opts.path ?? defaultActionJournalPath()
-  let text = ""
-  // The rotated generation first (older), then the live file; either may be absent.
-  for (const f of [`${path}.1`, path]) {
-    try {
-      text += `${readFileSync(f, "utf8")}\n`
-    } catch {
-      // no journal yet
-    }
+async function foldActionJournalFile(path: string, windowMs: number, now: number, report: ActionReport): Promise<void> {
+  let stream: ReturnType<typeof createReadStream> | undefined
+  try {
+    stream = createReadStream(path, { encoding: "utf8", highWaterMark: 64 * 1024 })
+  } catch {
+    return
   }
-  return aggregateActionJournal(text, windowMs, opts.now)
+  let carry = ""
+  let sinceYield = 0
+  try {
+    for await (const chunk of stream as AsyncIterable<string>) {
+      const text = carry + chunk
+      const parts = text.split("\n")
+      carry = parts.pop() ?? ""
+      for (const line of parts) {
+        ingestActionLine(line, windowMs, now, report)
+      }
+      sinceYield += parts.length
+      if (sinceYield >= 1024) {
+        sinceYield = 0
+        await yieldToEventLoop()
+      }
+    }
+    if (carry) ingestActionLine(carry, windowMs, now, report)
+  } catch {
+    // tolerate read errors (missing, mid-read) like before
+  } finally {
+    stream.destroy()
+  }
+}
+
+/** Read the rotated generation (`.1`, older) then the live journal and fold them into a report.
+ *  Streams the files in chunks so a large journal never blocks the event loop or sits in memory whole. */
+export async function readActionReport(windowMs: number, opts: { path?: string; now?: number } = {}): Promise<ActionReport> {
+  const path = opts.path ?? defaultActionJournalPath()
+  const now = opts.now ?? Date.now()
+  const report: ActionReport = { windowMs, total: 0, byKind: {}, bySite: {}, byTool: {}, recent: [] }
+  for (const file of [`${path}.1`, path]) {
+    await foldActionJournalFile(file, windowMs, now, report)
+  }
+  return report
 }

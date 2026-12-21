@@ -51,11 +51,13 @@
  *   logs        tail daemon.log (10 lines by default, --lines <N>)
  */
 
-import { spawn } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import { promises as fs } from "node:fs"
-import { homedir, platform as osPlatform, userInfo } from "node:os"
-import { dirname, join, posix as pathPosix, win32 as pathWin32 } from "node:path"
+import { homedir, platform as osPlatform, tmpdir, userInfo } from "node:os"
+import { dirname, join, posix as pathPosix, resolve, win32 as pathWin32 } from "node:path"
 import { parseArgs } from "node:util"
+import { readDaemonRegistry } from "@agentproto/runtime"
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import {
   compareVersions,
   runReleaseCheck,
@@ -68,7 +70,7 @@ import {
   type AgentprotoConfig,
 } from "@agentproto/runtime/config"
 
-import { discoverDaemon, httpGetJson } from "./_daemon-helpers.js"
+import { discoverDaemon, httpGetJson, isPidAlive } from "./_daemon-helpers.js"
 import { renderServiceTarget } from "../registry/install-source.js"
 import {
   extractPlistNodeBinary,
@@ -83,14 +85,15 @@ const USAGE = `agentproto daemon — run agentproto serve as a background servic
 
 Usage:
   agentproto daemon install [--dry-run]   register service + start it (macOS launchd, Linux systemd --user, Windows Task Scheduler)
-  agentproto daemon uninstall             stop + deregister service
+  agentproto daemon uninstall             stop + deregister service (from another HOME: only stop this HOME's daemon)
   agentproto daemon start                 start the service (idempotent; never kills a healthy daemon)
-  agentproto daemon restart               kill + relaunch (replaces \`pnpm killport 18790\`)
-  agentproto daemon stop                  stop the service
+  agentproto daemon restart               kill + relaunch the service (from another HOME: only stop this HOME's daemon)
+  agentproto daemon stop                  stop the daemon (the registered service when this
+                                          HOME owns it; otherwise only this HOME's daemon, by pid)
   agentproto daemon status                installed? running? /health reachable?
-                                          stop, restart and uninstall refuse to act when the current HOME or
-                                          port differs from the registered service's; pass --force-service
-                                          to target the service anyway
+                                          stop, restart and uninstall never act on the registered
+                                          service from another HOME; within its HOME, a port
+                                          mismatch still refuses unless --force-service is passed
   agentproto daemon logs [--lines <N>]    tail daemon.log
 
 Configure defaults via \`agentproto config set\` before \`install\`:
@@ -99,7 +102,18 @@ Configure defaults via \`agentproto config set\` before \`install\`:
   agentproto config set daemon.allowedOrigins https://example.com
 `
 
+/** Internal sub-verbs used to run the macOS restart sequence outside the
+ *  daemon's process tree. Not part of the public CLI surface. */
+const RESTART_LAUNCHER_VERB = "__restart-launcher"
+const RESTART_WORKER_VERB = "__restart-worker"
+
 export async function runDaemon(args: readonly string[]): Promise<number> {
+  if (args[0] === RESTART_LAUNCHER_VERB) {
+    return args[1] ? runRestartLauncher(args[1]) : 2
+  }
+  if (args[0] === RESTART_WORKER_VERB) {
+    return args[1] ? runRestartWorker(args[1]) : 2
+  }
   if (args.includes("--help") || args.includes("-h") || args.length === 0) {
     process.stdout.write(USAGE)
     return args.length === 0 ? 2 : 0
@@ -113,13 +127,34 @@ export async function runDaemon(args: readonly string[]): Promise<number> {
   }
   const sub = args[0]
   const guarded = sub === "stop" || sub === "restart" || sub === "uninstall"
+  const forceService = guarded && args.includes("--force-service")
   const rest = guarded ? args.slice(1).filter(a => a !== "--force-service") : args.slice(1)
-  if (guarded && !args.includes("--force-service")) {
-    const refusal = await checkServiceOwnership(sub)
-    if (refusal) {
-      process.stderr.write(refusal)
+  if (guarded) {
+    const service = await inspectService()
+    const currentHome = currentDaemonHome()
+    const decision = evaluateServiceOwnership(sub, {
+      currentHome,
+      serviceHome: service.home,
+      currentPort: explicitDaemonPort(),
+      servicePort: service.port,
+      forceService,
+    })
+    if (decision.kind === "refuse") {
+      process.stderr.write(decision.message)
       return 1
     }
+    if (decision.kind === "local") {
+      process.stdout.write(decision.message)
+      return stopHomeDaemon(sub, { serviceHome: service.home })
+    }
+    // The service is this HOME's: leave a trace of the request in its log
+    // before the kill (the daemon cannot log its own stop afterwards).
+    await appendStopTrace({
+      verb: sub,
+      stateDir: join(service.home, ".agentproto"),
+      currentHome,
+      target: serviceTargetName(),
+    })
   }
   const win = osPlatform() === "win32"
   const linux = osPlatform() === "linux"
@@ -131,7 +166,7 @@ export async function runDaemon(args: readonly string[]): Promise<number> {
     case "start":
       return win ? runWinStart() : linux ? runLinuxStart() : runStart()
     case "restart":
-      return win ? runWinRestart() : linux ? runLinuxRestart() : runRestart()
+      return win ? runWinRestart() : linux ? runLinuxRestart() : runRestartDetached()
     case "stop":
       return win ? runWinStop() : linux ? runLinuxStop() : runStop()
     case "status":
@@ -147,9 +182,12 @@ export async function runDaemon(args: readonly string[]): Promise<number> {
 }
 
 export interface ServiceOwnershipInput {
-  /** HOME this process runs under (`$HOME`, which a test daemon overrides). */
+  /** The home this invocation runs under: `$AGENTPROTO_HOME` when set,
+   *  else `$HOME` (both compared as daemon homes, see {@link isServiceHome}). */
   currentHome: string
-  /** Home directory of the OS user — where the registered service lives. */
+  /** HOME declared by the installed service (plist/unit
+   *  `EnvironmentVariables`). Callers that cannot read a definition pass the
+   *  OS user's home, the directory the service would live under. */
   serviceHome: string
   /**
    * Port this invocation explicitly targets (`AGENTPROTO_DAEMON_URL` on
@@ -160,41 +198,64 @@ export interface ServiceOwnershipInput {
   currentPort: number | null
   /** Port the registered service was installed with, or null when unknown. */
   servicePort: number | null
+  /** `--force-service`: overrides a PORT mismatch, never a HOME mismatch. */
+  forceService?: boolean
+}
+
+export type ServiceOwnership =
+  /** The registered service is this HOME's: the launchd/systemd/task verb may run. */
+  | { kind: "service" }
+  /** Another HOME: leave the service alone, stop only this HOME's daemon by pid. */
+  | { kind: "local"; message: string }
+  /** Same HOME, wrong port, and no `--force-service`. */
+  | { kind: "refuse"; message: string }
+
+/** True when `currentHome` denotes the daemon home of `serviceHome`: the
+ *  same directory, or its `~/.agentproto` state dir (the form
+ *  `$AGENTPROTO_HOME` takes). Anything else belongs to another daemon. */
+export function isServiceHome(currentHome: string, serviceHome: string): boolean {
+  const current = resolve(currentHome)
+  const service = resolve(serviceHome)
+  return current === service || current === resolve(join(service, ".agentproto"))
 }
 
 /**
  * `daemon stop|restart|uninstall` act on ONE per-user service, whatever
- * `HOME` or port the calling process uses. From an isolated test daemon
- * (its own HOME / port) that would take down the real service, so refuse
- * unless the caller is the service's own HOME and port. Returns the refusal
- * message, or null when the call may proceed. Pure: no I/O.
+ * HOME the calling process uses. From an isolated test daemon (its own
+ * HOME / port) that would take down the real service, so a different HOME
+ * routes to this HOME's own daemon by pid instead — `--force-service`
+ * cannot cross that line. Within the service's HOME, a different port
+ * still refuses unless `--force-service` is passed. Pure: no I/O.
  */
 export function evaluateServiceOwnership(
   verb: string,
   input: ServiceOwnershipInput,
-): string | null {
-  const homeDiffers = input.currentHome !== input.serviceHome
+): ServiceOwnership {
+  if (!isServiceHome(input.currentHome, input.serviceHome)) {
+    return {
+      kind: "local",
+      message:
+        `agentproto daemon ${verb}: ${input.currentHome} is not the HOME of the installed service ` +
+        `(${input.serviceHome})${input.forceService ? " — --force-service cannot cross HOMEs" : ""}.\n` +
+        "Leaving the service alone; stopping only this HOME's daemon by pid.\n",
+    }
+  }
   // An unknown side (no explicit target, or no readable service definition,
   // e.g. the Windows task or the Linux pidfile fallback) is never a mismatch.
   const portDiffers =
     input.currentPort !== null &&
     input.servicePort !== null &&
     input.currentPort !== input.servicePort
-  if (!homeDiffers && !portDiffers) return null
-  const what = [
-    homeDiffers ? `HOME ${input.currentHome} (service: ${input.serviceHome})` : null,
-    portDiffers ? `port ${input.currentPort} (service: ${input.servicePort})` : null,
-  ]
-    .filter(Boolean)
-    .join(" and ")
-  return (
-    `agentproto daemon ${verb}: refusing — this is not the daemon of this ${
-      homeDiffers && portDiffers ? "HOME/port" : homeDiffers ? "HOME" : "port"
-    }: ${what}.\n` +
-    "The service is per-user, so this would stop the registered service, not a daemon you " +
-    "started under a different HOME or port. Stop that one by its pid or with " +
-    `\`pkill -f "serve --port ${portDiffers ? input.currentPort : "<port>"}"\`, or pass --force-service to target the service anyway.\n`
-  )
+  if (!portDiffers || input.forceService) return { kind: "service" }
+  return {
+    kind: "refuse",
+    message:
+      `agentproto daemon ${verb}: refusing — this is not the daemon of this port: ` +
+      `port ${input.currentPort} (service: ${input.servicePort}).\n` +
+      "The service is per-user, so this would stop the registered service, not a daemon you " +
+      "started under a different port. Stop that one by its pid or with " +
+      `\`pkill -f "serve --port ${input.currentPort}"\`, or pass --force-service to target the service anyway.\n`,
+  }
 }
 
 /** Port in a service definition's `serve … --port N` argv (plist, unit, task). */
@@ -203,51 +264,297 @@ export function parseServicePort(definition: string): number | null {
   return m ? Number(m[1]) : null
 }
 
-async function checkServiceOwnership(verb: string): Promise<string | null> {
-  let serviceHome = homedir()
+/** HOME declared by a service definition's environment: the plist's
+ *  `EnvironmentVariables` `<key>HOME</key>`, or the unit's `Environment=HOME=`.
+ *  Values are decoded the way the renderers escaped them (XML entities;
+ *  systemd's `\"`/`\\` quoting). Null when the definition carries none (e.g.
+ *  the Windows launcher). */
+export function parseServiceHome(definition: string): string | null {
+  const plist = /<key>HOME<\/key>\s*<string>([^<]*)<\/string>/.exec(definition)
+  if (plist?.[1]) return xmlUnescape(plist[1])
+  // The unit has several Environment= lines (PATH first, then HOME): read
+  // each one, unquote it, keep the HOME one.
+  for (const m of definition.matchAll(/^Environment=(.*)$/gm)) {
+    let raw = (m[1] ?? "").trim()
+    if (raw.startsWith('"') && raw.endsWith('"')) raw = raw.slice(1, -1)
+    if (!raw.startsWith("HOME=")) continue
+    const value = raw
+      .slice("HOME=".length)
+      .replace(/\\(["\\])/g, "$1")
+      .replace(/%%/g, "%")
+    return value || null
+  }
+  return null
+}
+
+/** Where this invocation's daemon home comes from: `$AGENTPROTO_HOME` (the
+ *  state dir itself) when set, else the OS user's home. `$HOME` is
+ *  deliberately NOT read directly: on Windows it is not where
+ *  `agentprotoHome()` (`os.homedir()` → USERPROFILE) or the service lives, so
+ *  honouring it would route a stop to another HOME's registry while the
+ *  service check saw a mismatch. Pure. */
+export function resolveCurrentDaemonHome(
+  agentprotoHomeEnv: string | undefined,
+  homeDir: string,
+): string {
+  const state = agentprotoHomeEnv?.trim()
+  return state ? resolve(state) : homeDir
+}
+
+function currentDaemonHome(): string {
+  return resolveCurrentDaemonHome(process.env.AGENTPROTO_HOME, homedir())
+}
+
+/** Port this invocation explicitly targets, or null. */
+function explicitDaemonPort(): number | null {
+  const url = process.env.AGENTPROTO_DAEMON_URL
+  if (!url) return null
   try {
-    serviceHome = userInfo().homedir || serviceHome
+    const u = new URL(url)
+    if (["127.0.0.1", "localhost", "[::1]"].includes(u.hostname) && u.port) {
+      return Number(u.port)
+    }
+  } catch {
+    /* ignore a malformed URL; discovery reports it elsewhere */
+  }
+  return null
+}
+
+interface ServiceInspection {
+  /** HOME the service was installed under. */
+  home: string
+  /** Port baked into its definition, when readable. */
+  port: number | null
+}
+
+/** Read the registered service's definition (plist, unit or task script). */
+async function inspectService(): Promise<ServiceInspection> {
+  let fallbackHome = homedir()
+  try {
+    fallbackHome = userInfo().homedir || fallbackHome
   } catch {
     /* no passwd entry (containers): fall back to the current home */
   }
-  // An `AGENTPROTO_HOME` pointing away from the service's state directory is
-  // the documented isolation override, same as a different HOME.
-  const stateDir = process.env.AGENTPROTO_HOME
-  const currentHome =
-    stateDir && stateDir !== join(serviceHome, ".agentproto") ? stateDir : homedir()
   const definition = osPlatform() === "darwin"
-    ? launchdPlistPath(serviceHome)
+    ? launchdPlistPath(fallbackHome)
     : osPlatform() === "linux"
-      ? systemdUnitPath(serviceHome)
+      ? systemdUnitPath(fallbackHome)
       : osPlatform() === "win32"
-        ? schtasksTaskScriptPath(serviceHome)
+        ? schtasksTaskScriptPath(fallbackHome)
         : null
-  let servicePort: number | null = null
+  let text: string | null = null
   if (definition) {
     try {
-      servicePort = parseServicePort(await fs.readFile(definition, "utf8"))
+      text = await fs.readFile(definition, "utf8")
     } catch {
-      /* no readable definition (e.g. Linux pidfile fallback): port unknown */
+      /* not installed */
     }
   }
-  let currentPort: number | null = null
-  const url = process.env.AGENTPROTO_DAEMON_URL
-  if (url) {
-    try {
-      const u = new URL(url)
-      if (["127.0.0.1", "localhost", "[::1]"].includes(u.hostname) && u.port) {
-        currentPort = Number(u.port)
-      }
-    } catch {
-      /* ignore a malformed URL; discovery reports it elsewhere */
-    }
+  return {
+    home: (text ? parseServiceHome(text) : null) ?? fallbackHome,
+    port: text ? parseServicePort(text) : null,
   }
-  return evaluateServiceOwnership(verb, {
-    currentHome,
-    serviceHome,
-    currentPort,
-    servicePort,
+}
+
+/** Human name of the registered service for one trace line. */
+function serviceTargetName(): string {
+  if (osPlatform() === "darwin") return `launchd ${LABEL}`
+  if (osPlatform() === "linux") return `systemd --user ${SYSTEMD_UNIT_NAME}`
+  return `Task Scheduler ${SCHTASKS_TASK_NAME}`
+}
+
+/** One live daemon recorded under this HOME's central registry. */
+export interface HomeDaemon {
+  url: string
+  pid: number
+  port: number
+  /** Registry file that recorded it. */
+  path: string
+  mtimeMs: number
+}
+
+/** Pick the daemon a stop from this HOME should signal: the preferred port
+ *  when one is known and recorded, else the most recently started. Entries
+ *  must arrive newest-first. */
+export function pickHomeDaemon(
+  entries: readonly HomeDaemon[],
+  preferredPort: number | null = null,
+): HomeDaemon | null {
+  if (entries.length === 0) return null
+  if (preferredPort !== null) {
+    const match = entries.find(e => e.port === preferredPort)
+    if (match) return match
+  }
+  return entries[0] ?? null
+}
+
+/** Live daemons from this HOME's central registry
+ *  (`$AGENTPROTO_HOME/daemons/<port>.json`), newest first. */
+async function readHomeDaemons(): Promise<HomeDaemon[]> {
+  const registry = await readDaemonRegistry().catch(() => [])
+  const out: HomeDaemon[] = []
+  for (const entry of registry) {
+    const port = typeof entry.meta.port === "number" ? entry.meta.port : null
+    const pid = typeof entry.meta.pid === "number" ? entry.meta.pid : null
+    if (port === null || pid === null || !isPidAlive(pid)) continue
+    const bind = typeof entry.meta.bind === "string" ? entry.meta.bind : "127.0.0.1"
+    out.push({
+      url: `http://${bind === "0.0.0.0" || bind === "::" ? "127.0.0.1" : bind}:${port}`,
+      pid,
+      port,
+      path: entry.path,
+      mtimeMs: entry.mtime.getTime(),
+    })
+  }
+  return out.sort((a, b) => b.mtimeMs - a.mtimeMs)
+}
+
+/** Port a stop from this HOME prefers: an explicit `AGENTPROTO_DAEMON_URL`
+ *  target, else `daemon.port` from this HOME's config. Null when neither. */
+async function preferredHomePort(): Promise<number | null> {
+  const explicit = explicitDaemonPort()
+  if (explicit !== null) return explicit
+  const cfg = await loadConfig().catch(() => null)
+  return cfg?.daemon?.port ?? null
+}
+
+/** What a stop request logs into daemon.log: who asked, for which HOME. */
+export interface StopTrace {
+  verb: string
+  /** `<stateDir>/daemon.log` receives the line. */
+  stateDir: string
+  /** HOME this invocation runs under. */
+  currentHome: string
+  /** What the request aimed at: `launchd sh.agentproto`, `pid 1234 (port 18799)`. */
+  target: string
+  /** Requester pid (defaults to this process). */
+  requesterPid?: number
+  /** Parent pid (defaults to this process's parent). */
+  parentPid?: number
+  /** Parent executable (argv[0] only, never its arguments); `undefined`
+   *  probes for it, `null` says none. */
+  parentCommand?: string | null
+  now?: () => Date
+}
+
+/** The one log line: timestamp, requester (pid + parent executable), HOME, target. */
+export function renderStopTrace(trace: StopTrace): string {
+  const ts = (trace.now?.() ?? new Date()).toISOString()
+  const requester = trace.requesterPid ?? process.pid
+  const parentPid = trace.parentPid ?? process.ppid
+  const parent = trace.parentCommand ? ` (${trace.parentCommand})` : ""
+  return `${ts} [cli] daemon ${trace.verb} requested by pid ${requester}, parent ${parentPid}${parent} · home ${trace.currentHome} · target ${trace.target}\n`
+}
+
+/** Executable name of `ppid`, best-effort (`ps`; null on Windows or failure).
+ *  Only the executable (`comm`), never its arguments: an argv can carry
+ *  tokens or passwords and daemon.log is not private. */
+function parentCommandOf(ppid: number): string | null {
+  if (ppid <= 0 || osPlatform() === "win32") return null
+  try {
+    const out = execFileSync("ps", ["-o", "comm=", "-p", String(ppid)], {
+      encoding: "utf8",
+      timeout: 2_000,
+    }).trim()
+    return out || null
+  } catch {
+    return null
+  }
+}
+
+/** Append a stop trace to `stateDir/daemon.log`. Best-effort: a trace must
+ *  never block or fail the stop itself. */
+export async function appendStopTrace(trace: StopTrace): Promise<void> {
+  const line = renderStopTrace({
+    ...trace,
+    parentCommand:
+      trace.parentCommand !== undefined
+        ? trace.parentCommand
+        : parentCommandOf(trace.parentPid ?? process.ppid),
   })
+  try {
+    await fs.mkdir(trace.stateDir, { recursive: true })
+    await fs.appendFile(join(trace.stateDir, "daemon.log"), line, "utf8")
+  } catch {
+    /* best-effort */
+  }
+}
+
+export interface HomeStopDeps {
+  /** Live daemons of this HOME, newest first. Defaults to the registry. */
+  entries?: () => Promise<HomeDaemon[]>
+  /** Port to prefer; `undefined` derives it from the env/config. */
+  preferredPort?: number | null
+  kill?: (pid: number, signal: NodeJS.Signals) => void
+  gather?: (endpointUrl?: string) => Promise<DaemonStopStats | null>
+  appendTrace?: (trace: StopTrace) => Promise<void>
+  /** State dir receiving the trace (defaults to `$AGENTPROTO_HOME|~/.agentproto`). */
+  stateDir?: string
+  /** HOME shown in messages (defaults to `$AGENTPROTO_HOME`/`$HOME`). */
+  currentHome?: string
+  /** The installed service's HOME. When the state dir we would read is that
+   *  service's own, refuse: this path must never signal the registered
+   *  daemon (defense in depth behind the HOME decision). */
+  serviceHome?: string
+}
+
+/**
+ * Another HOME's `stop`: the launchd/systemd service is not ours to touch,
+ * so signal only this HOME's daemon by pid (the registry it wrote at boot).
+ * Idempotent: no daemon recorded is a success with a note.
+ */
+export async function stopHomeDaemon(verb: string, deps: HomeStopDeps = {}): Promise<number> {
+  const currentHome = deps.currentHome ?? currentDaemonHome()
+  const stateDir = deps.stateDir ?? agentprotoHome()
+  if (deps.serviceHome && isServiceHome(stateDir, deps.serviceHome)) {
+    process.stderr.write(
+      `agentproto daemon ${verb}: refusing to signal a daemon from ${stateDir}: ` +
+        `that is the installed service's HOME (${deps.serviceHome})\n`,
+    )
+    return 1
+  }
+  const entries = await (deps.entries ?? readHomeDaemons)()
+  const explicitPort = explicitDaemonPort()
+  const preferredPort = deps.preferredPort !== undefined ? deps.preferredPort : await preferredHomePort()
+  const target = pickHomeDaemon(entries, preferredPort)
+  if (target && explicitPort !== null && target.port !== explicitPort) {
+    process.stdout.write(
+      `agentproto daemon ${verb}: no daemon recorded for ${currentHome} on port ${explicitPort}; nothing to stop.\n`,
+    )
+    return 0
+  }
+  if (!target) {
+    process.stdout.write(
+      `agentproto daemon ${verb}: no daemon recorded for ${currentHome}; nothing to stop.\n`,
+    )
+    return 0
+  }
+  await (deps.appendTrace ?? appendStopTrace)({
+    verb,
+    stateDir,
+    currentHome,
+    target: `pid ${target.pid} (port ${target.port})`,
+  })
+  const stats = await (deps.gather ?? gatherStopStats)(target.url).catch(() => null)
+  const kill = deps.kill ?? ((pid, signal) => process.kill(pid, signal))
+  try {
+    kill(target.pid, "SIGTERM")
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === "ESRCH") {
+      process.stdout.write(`agentproto daemon ${verb}: pid ${target.pid} already gone\n`)
+      return 0
+    }
+    process.stderr.write(
+      `agentproto daemon ${verb}: failed to signal pid ${target.pid}: ${err instanceof Error ? err.message : String(err)}\n`,
+    )
+    return 1
+  }
+  process.stdout.write(
+    `agentproto daemon: SIGTERM sent to pid ${target.pid} (port ${target.port})\n` +
+      renderStopStats(stats),
+  )
+  return 0
 }
 
 export interface Paths {
@@ -639,13 +946,13 @@ export interface FetchHealthDeps {
   fetchImpl?: typeof fetch
 }
 
-export async function fetchHealth(deps: FetchHealthDeps = {}): Promise<DaemonHealthInfo | null> {
-  const cfg = deps.config ?? (await loadConfig())
-  const doFetch = deps.fetchImpl ?? fetch
-  const port = cfg.daemon?.port ?? 18790
-  const bind = cfg.daemon?.bind ?? "127.0.0.1"
-  const host = bind === "0.0.0.0" || bind === "::" ? "127.0.0.1" : bind
-  const url = `http://${host}:${port}`
+/** One `/health` attempt against `url` (a `http://host:port` base) — null
+ *  when unreachable. Shared by {@link fetchHealth} and the stop summary of a
+ *  daemon addressed by its registry URL. */
+async function fetchHealthAt(
+  url: string,
+  doFetch: typeof fetch = fetch,
+): Promise<DaemonHealthInfo | null> {
   try {
     const res = await doFetch(`${url}/health`, { signal: AbortSignal.timeout(800) })
     if (!res.ok) return null
@@ -654,6 +961,15 @@ export async function fetchHealth(deps: FetchHealthDeps = {}): Promise<DaemonHea
   } catch {
     return null
   }
+}
+
+export async function fetchHealth(deps: FetchHealthDeps = {}): Promise<DaemonHealthInfo | null> {
+  const cfg = deps.config ?? (await loadConfig())
+  const doFetch = deps.fetchImpl ?? fetch
+  const port = cfg.daemon?.port ?? 18790
+  const bind = cfg.daemon?.bind ?? "127.0.0.1"
+  const host = bind === "0.0.0.0" || bind === "::" ? "127.0.0.1" : bind
+  return fetchHealthAt(`http://${host}:${port}`, doFetch)
 }
 
 export async function waitForHealth(
@@ -665,6 +981,30 @@ export async function waitForHealth(
     const info = await health()
     if (info) return info
     if (i < attempts - 1) await new Promise(r => setTimeout(r, delayMs))
+  }
+  return null
+}
+
+/**
+ * Like {@link waitForHealth}, but rejects a `/health` answer carrying
+ * `stalePid`: right after a kickstart the outgoing daemon still answers for a
+ * few seconds while it drains, and its pid must not be mistaken for the boot
+ * we asked for. `stalePid` null (nothing answered before) accepts any daemon;
+ * a daemon that predates the `pid` field is accepted too (nothing to compare).
+ */
+export async function waitForFreshHealth(
+  health: HealthFetchFn,
+  attempts: number,
+  delayMs: number,
+  stalePid: number | null,
+  sleep: SleepFn = defaultSleep,
+): Promise<DaemonHealthInfo | null> {
+  for (let i = 0; i < attempts; i++) {
+    const info = await health()
+    if (info && (stalePid === null || info.pid === undefined || info.pid !== stalePid)) {
+      return info
+    }
+    if (i < attempts - 1) await sleep(delayMs)
   }
   return null
 }
@@ -863,9 +1203,12 @@ export async function computeFreshDaemonPath(
 
 function xmlUnescape(s: string): string {
   return s
+    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(Number.parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(Number(d)))
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
     .replace(/&amp;/g, "&")
 }
 
@@ -878,11 +1221,32 @@ export function extractPlistPathValue(xml: string): string | null {
 }
 
 const LAUNCHCTL_TRANSIENT_BUSY_CODE = 37
+/** launchd's "Input/output error" while a just-booted-out job is still being
+ *  torn down: bootstrap lands before launchd finished the removal. Same
+ *  transient family as 37, just a different errno. */
+const LAUNCHCTL_TRANSIENT_IO_CODE = 5
 const LAUNCHCTL_MISSING_JOB_CODE = 113
 const LAUNCHCTL_JOB_REMOVAL_POLL_MS = 250
 const LAUNCHCTL_JOB_REMOVAL_TIMEOUT_MS = 10_000
+/** Total bootstrap/kickstart attempts on a transient code (5 or 37). */
+const LAUNCHCTL_TRANSIENT_ATTEMPTS = 5
+/** Back-off multiplier between transient attempts: 250ms, 500ms, 1s, 2s. */
+const LAUNCHCTL_TRANSIENT_BACKOFF = 2
 
 type SleepFn = (ms: number) => Promise<void>
+
+const defaultSleep: SleepFn = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
+
+/** launchd codes that mean "try again in a moment", not "this will never load":
+ *  37 = operation already in progress, 5 = I/O error during a removal. */
+function isTransientLaunchctlCode(code: number): boolean {
+  return code === LAUNCHCTL_TRANSIENT_BUSY_CODE || code === LAUNCHCTL_TRANSIENT_IO_CODE
+}
+
+/** Delay before the retry following `attempt` (1-based), growing by `factor`. */
+function transientRetryDelay(attempt: number, factor: number): number {
+  return LAUNCHCTL_JOB_REMOVAL_POLL_MS * factor ** (attempt - 1)
+}
 
 function isMissingLaunchdJob(result: LaunchctlResult): boolean {
   return (
@@ -898,7 +1262,7 @@ async function waitForLaunchdJobAbsent(opts: {
   now?: () => number
   timeoutMs?: number
 }): Promise<boolean> {
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)))
+  const sleep = opts.sleep ?? defaultSleep
   const now = opts.now ?? Date.now
   const deadline = now() + (opts.timeoutMs ?? LAUNCHCTL_JOB_REMOVAL_TIMEOUT_MS)
   while (true) {
@@ -930,6 +1294,18 @@ interface RefreshPlistPathOpts {
   sleep?: SleepFn
   /** Test seam for the removal deadline. */
   now?: () => number
+  /** Test seam for the transient retry back-off factor (default 2). */
+  retryBackoff?: number
+  /** Test seam for the number of bootstrap attempts on transient codes. */
+  retryAttempts?: number
+  /** Outgoing daemon pid: after `bootout`, wait for this process to finish
+   *  its clean shutdown before bootstrapping the replacement job. A slow
+   *  daemon still tearing down sessions must not cause bootstrap to fail. */
+  oldPid?: number | null
+  /** Test seam for checking whether the outgoing daemon is still alive. */
+  isPidAlive?: (pid: number) => boolean
+  /** Test seam for the outgoing-pid wait deadline. */
+  oldPidWaitTimeoutMs?: number
 }
 
 /**
@@ -1003,22 +1379,45 @@ export async function refreshPlistPathIfNeeded(opts: RefreshPlistPathOpts): Prom
     )
   }
 
-  let boot = await opts.run(["bootstrap", `gui/${uid}`, opts.plistPath])
-  if (boot.code === LAUNCHCTL_TRANSIENT_BUSY_CODE) {
-    const gone = await waitForLaunchdJobAbsent({
-      run: opts.run,
-      target,
-      sleep: opts.sleep,
-      now: opts.now,
-    })
-    if (!gone) {
-      writeErr(
-        `agentproto daemon: launchctl bootstrap is still blocked by an in-progress removal for ${target} after ${LAUNCHCTL_JOB_REMOVAL_TIMEOUT_MS / 1000}s\n${boot.stderr || boot.stdout}`.trimEnd() +
-          "\n",
-      )
-      return false
+  const sleep = opts.sleep ?? defaultSleep
+  const now = opts.now ?? Date.now
+  // `bootout` only asks launchd to stop the old job; the daemon process can
+  // still be finishing its synchronous session teardown. Wait (bounded) for
+  // the old pid to disappear so `bootstrap` doesn't race a process still
+  // holding the port, then fall through to the transient bootstrap retries.
+  if (typeof opts.oldPid === "number" && opts.oldPid > 1) {
+    const alive = opts.isPidAlive ?? isPidAlive
+    const deadline = now() + (opts.oldPidWaitTimeoutMs ?? LAUNCHCTL_JOB_REMOVAL_TIMEOUT_MS)
+    while (alive(opts.oldPid) && now() < deadline) {
+      await sleep(LAUNCHCTL_JOB_REMOVAL_POLL_MS)
     }
-    boot = await opts.run(["bootstrap", `gui/${uid}`, opts.plistPath])
+  }
+
+  // `bootstrap` can race the tail of the bootout: launchd answers 37 (busy) or
+  // 5 (I/O error) until the old job is really gone. Retry both with a growing
+  // delay, bounded; a definitive failure is still reported below.
+  const retryBackoff = opts.retryBackoff ?? LAUNCHCTL_TRANSIENT_BACKOFF
+  const retryAttempts = opts.retryAttempts ?? LAUNCHCTL_TRANSIENT_ATTEMPTS
+  const bootstrap = () => opts.run(["bootstrap", `gui/${uid}`, opts.plistPath])
+  let boot = await bootstrap()
+  for (let attempt = 1; isTransientLaunchctlCode(boot.code) && attempt < retryAttempts; attempt++) {
+    if (boot.code === LAUNCHCTL_TRANSIENT_BUSY_CODE) {
+      const gone = await waitForLaunchdJobAbsent({
+        run: opts.run,
+        target,
+        sleep: opts.sleep,
+        now: opts.now,
+      })
+      if (!gone) {
+        writeErr(
+          `agentproto daemon: launchctl bootstrap is still blocked by an in-progress removal for ${target} after ${LAUNCHCTL_JOB_REMOVAL_TIMEOUT_MS / 1000}s\n${boot.stderr || boot.stdout}`.trimEnd() +
+            "\n",
+        )
+        return false
+      }
+    }
+    await sleep(transientRetryDelay(attempt, retryBackoff))
+    boot = await bootstrap()
   }
   if (boot.code !== 0) {
     writeErr(
@@ -1035,7 +1434,10 @@ export async function refreshPlistPathIfNeeded(opts: RefreshPlistPathOpts): Prom
 /** Real wiring for {@link refreshPlistPathIfNeeded}: reads the actual plist
  *  off disk, probes a real login shell, reloads config for the argv. Never
  *  throws — this is best-effort and must never block a `start`/`restart`. */
-async function selfHealDaemonPath(run: LaunchctlFn): Promise<boolean> {
+async function selfHealDaemonPath(
+  run: LaunchctlFn,
+  opts: { beforePid?: number | null } = {},
+): Promise<boolean> {
   try {
     const p = paths()
     let currentXml: string | null
@@ -1056,6 +1458,7 @@ async function selfHealDaemonPath(run: LaunchctlFn): Promise<boolean> {
       run,
       workingDirectory: cfg.daemon?.workspace ?? (process.env.HOME ?? homedir()),
       env: undefined,
+      oldPid: opts.beforePid ?? null,
     })
   } catch {
     return false
@@ -1063,8 +1466,11 @@ async function selfHealDaemonPath(run: LaunchctlFn): Promise<boolean> {
 }
 
 /** Injectable sync step ahead of `kickstart` — see the PATH self-heal
- *  section above. */
-export type PathSyncFn = (run: LaunchctlFn) => Promise<boolean>
+ *  section above. `beforePid` is the outgoing daemon's pid when known. */
+export type PathSyncFn = (
+  run: LaunchctlFn,
+  opts?: { beforePid?: number | null },
+) => Promise<boolean>
 
 function formatKickstartFailure(verb: "start" | "restart", out: LaunchctlResult): string {
   const detail = out.stderr || out.stdout || `launchctl exited ${out.code}`
@@ -1074,9 +1480,9 @@ function formatKickstartFailure(verb: "start" | "restart", out: LaunchctlResult)
         `  Run \`agentproto daemon install\` first.\n`
     )
   }
-  if (out.code === LAUNCHCTL_TRANSIENT_BUSY_CODE) {
+  if (isTransientLaunchctlCode(out.code)) {
     return (
-      `agentproto daemon ${verb}: launchd reported a transient busy state (exit ${out.code})\n${detail}\n` +
+      `agentproto daemon ${verb}: launchd reported a transient state (exit ${out.code})\n${detail}\n` +
       `  Try again in a moment. If it persists, run \`agentproto daemon install\`.\n`
     )
   }
@@ -1095,7 +1501,7 @@ async function kickstartLaunchdService(opts: {
 }): Promise<LaunchctlResult> {
   const uid = process.getuid?.() ?? 0
   const args = opts.force ? ["kickstart", "-k", opts.target] : ["kickstart", opts.target]
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)))
+  const sleep = opts.sleep ?? defaultSleep
 
   let out = await opts.run(args)
 
@@ -1115,8 +1521,10 @@ async function kickstartLaunchdService(opts: {
     }
   }
 
-  if (out.code === LAUNCHCTL_TRANSIENT_BUSY_CODE) {
-    await sleep(LAUNCHCTL_JOB_REMOVAL_POLL_MS)
+  // Same transient family as the bootstrap retry above (37 busy, 5 I/O):
+  // back off and try again, bounded.
+  for (let attempt = 1; isTransientLaunchctlCode(out.code) && attempt < LAUNCHCTL_TRANSIENT_ATTEMPTS; attempt++) {
+    await sleep(transientRetryDelay(attempt, LAUNCHCTL_TRANSIENT_BACKOFF))
     out = await opts.run(args)
   }
 
@@ -1141,8 +1549,27 @@ export async function runStart(
 ): Promise<number> {
   const nodeRefusal = await guardNode()
   if (nodeRefusal !== null) return nodeRefusal
-  await syncPath(run).catch(() => false)
+  // Probe BEFORE the reload: a reload can already boot the new daemon, and
+  // that new pid must not be mistaken for the outgoing one (it would then be
+  // rejected forever as "stale"). Whatever answered before the reload is the
+  // only pid we know to be old.
+  const before = await health().catch(() => null)
+  const beforePid = before?.pid ?? null
+  const reloaded = await syncPath(run, { beforePid }).catch(() => false)
   const target = `gui/${process.getuid?.() ?? 0}/${LABEL}`
+
+  // If the daemon answering before was the launchd job's own process, it is
+  // already healthy: `start` is idempotent and must leave it alone (no kick,
+  // no kill). A daemon that answers but is NOT that process is a leftover
+  // (e.g. still draining after SIGTERM) and its pid proves nothing.
+  if (!reloaded && beforePid !== null) {
+    const jobPid = parseLaunchdJobPid((await run(["print", target])).stdout)
+    if (jobPid === beforePid) {
+      printLifecycleInfo("already running", before)
+      return 0
+    }
+  }
+
   const out = await kickstartLaunchdService({
     run,
     target,
@@ -1154,7 +1581,25 @@ export async function runStart(
     process.stderr.write(formatKickstartFailure("start", out))
     return out.code
   }
-  printLifecycleInfo("started", await waitForHealth(health, probeAttempts, 300))
+  let booted = await waitForFreshHealth(health, probeAttempts, 300, beforePid, sleep)
+  if (!booted && beforePid !== null) {
+    // One last look, so the failure can say WHICH state we are in instead of
+    // always blaming a stale daemon: it may have exited already.
+    const last = await health().catch(() => null)
+    if (last && last.pid !== undefined && last.pid !== beforePid) {
+      booted = last
+    } else {
+      // Do not print the old daemon's info as a successful start.
+      const stale = last?.pid === beforePid ? "still answering" : "is gone"
+      process.stderr.write(
+        `agentproto daemon start: no new daemon answered /health after kickstart ` +
+          `(previous pid ${beforePid}${before?.uptimeMs !== undefined ? `, up ${humaniseUptime(before.uptimeMs)}` : ""} ${stale})\n` +
+          `  Check \`agentproto daemon status\` or \`agentproto daemon logs\`.\n`,
+      )
+      return 1
+    }
+  }
+  printLifecycleInfo("started", booted)
   return 0
 }
 
@@ -1176,28 +1621,38 @@ export async function runRestart(
 ): Promise<number> {
   const nodeRefusal = await guardNode()
   if (nodeRefusal !== null) return nodeRefusal
-  await syncPath(run).catch(() => false)
-  const target = `gui/${process.getuid?.() ?? 0}/${LABEL}`
-  // Read BEFORE the kickstart — the old daemon can't answer afterwards.
-  const detaching = (await health().catch(() => null))?.sandboxSessions?.attached ?? 0
+  // Read BEFORE the plist reload / kickstart — the outgoing daemon can't
+  // answer afterwards. Its pid is both what the reload waits to disappear
+  // before bootstrapping and what `waitForFreshHealth` must refuse once it
+  // landed.
+  const before = await health().catch(() => null)
+  const beforePid = before?.pid ?? null
+  const detaching = before?.sandboxSessions?.attached ?? 0
   if (detaching > 0) {
     process.stdout.write(
       `agentproto daemon: ${detaching} sandbox session${detaching === 1 ? "" : "s"} will be detached ` +
         `(box + agent keep running — not killed) and re-attached after boot\n`,
     )
   }
-  const out = await kickstartLaunchdService({
-    run,
-    target,
-    plistPath: paths().plist,
-    force: true,
-    sleep,
-  })
-  if (out.code !== 0) {
-    process.stderr.write(formatKickstartFailure("restart", out))
-    return out.code
+  const reloaded = await syncPath(run, { beforePid }).catch(() => false)
+  const target = `gui/${process.getuid?.() ?? 0}/${LABEL}`
+  // A successful plist reload already did bootout -> bootstrap and started the
+  // replacement job; kickstarting it with -k would immediately kill that fresh
+  // daemon. Only the no-reload path needs the force-cycle kickstart.
+  if (!reloaded) {
+    const out = await kickstartLaunchdService({
+      run,
+      target,
+      plistPath: paths().plist,
+      force: true,
+      sleep,
+    })
+    if (out.code !== 0) {
+      process.stderr.write(formatKickstartFailure("restart", out))
+      return out.code
+    }
   }
-  const booted = await waitForHealth(health, probeAttempts, 300)
+  const booted = await waitForFreshHealth(health, probeAttempts, 300, beforePid, sleep)
   printLifecycleInfo("restarted", booted)
   const reattachLine = await awaitSandboxReattach(
     health,
@@ -1208,6 +1663,435 @@ export async function runRestart(
   )
   if (reattachLine) process.stdout.write(reattachLine)
   return 0
+}
+
+// ---------------------------------------------------------------------------
+// Detached restart handoff (macOS)
+//
+// `launchctl bootout` / `kickstart -k` stop the daemon, and the daemon's
+// shutdown tears down every session child tree. When `agentproto daemon
+// restart` runs inside one of those sessions, the CLI is itself a descendant
+// of the daemon: it is SIGTERM/SIGKILLed after `bootout` and before
+// `bootstrap`, leaving the launchd job unloaded. Node's SIGTERM handler then
+// also tries `ResetStdio()` on a pty/pipe whose peer just closed, tripping
+// `node::ResetStdio()`'s fcntl assertion.
+//
+// The handoff runs the whole restart in a double-spawned process that is
+// reparented to launchd/init, in its own session, with `stdio: "ignore"` and
+// without the session markers. In a daemon session the foreground CLI waits
+// for the worker to be armed and then exits cleanly so the daemon can stop
+// it; the worker waits for that exit, then performs the restart and writes
+// its output to daemon.log. From a regular terminal the CLI stays and waits
+// for the worker's result (printed + exit code) until bootstrap and the new
+// daemon pid have completed.
+// ---------------------------------------------------------------------------
+
+const SESSION_ID_ENV = "AGENTPROTO_SESSION_ID"
+const PARENT_SESSION_ID_ENV = "AGENTPROTO_PARENT_SESSION_ID"
+const RESTART_HANDOFF_POLL_MS = 50
+const RESTART_HANDOFF_READY_TIMEOUT_MS = 15_000
+const RESTART_HANDOFF_RESULT_TIMEOUT_MS = 180_000
+const RESTART_PARENT_EXIT_TIMEOUT_MS = 10_000
+
+export interface RestartHandoffTask {
+  mode: "wait" | "detached"
+  parentPid: number
+  readyPath: string
+  resultPath: string
+  logPath: string
+}
+
+export interface RestartHandoffResult {
+  code: number
+  stdout: string
+  stderr: string
+}
+
+/** Environment for the detached helper: keep HOME/PATH/config, drop the
+ *  session identity so neither the daemon's process sweep nor anything
+ *  attributing work to the ended session touches it. */
+export function detachedRestartEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out = { ...env }
+  delete out[SESSION_ID_ENV]
+  delete out[PARENT_SESSION_ID_ENV]
+  return out
+}
+
+/** Spawn options for both hops of the detached helper. Exported so tests can
+ *  pin the contract: no inherited stdio (the old pty may be closing), own
+ *  session (`detached`), sanitized env. */
+export function buildRestartHelperSpawnOptions(
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): {
+  cwd: string
+  detached: true
+  stdio: "ignore"
+  env: NodeJS.ProcessEnv
+  windowsHide: true
+} {
+  return {
+    cwd,
+    detached: true,
+    stdio: "ignore",
+    env: detachedRestartEnv(env),
+    windowsHide: true,
+  }
+}
+
+/** A CLI that carries a daemon session marker is inside the tree the restart
+ *  will tear down, so it hands off and exits instead of waiting on a result
+ *  that can never reach it. */
+export function restartHandoffMode(env: NodeJS.ProcessEnv = process.env): "wait" | "detached" {
+  return env[SESSION_ID_ENV] || env[PARENT_SESSION_ID_ENV] ? "detached" : "wait"
+}
+
+export interface RestartLauncherDeps {
+  env?: NodeJS.ProcessEnv
+  cwd?: string
+  entry?: string
+  execPath?: string
+  spawn?: typeof spawn
+}
+
+/** Hidden sub-verb: middle hop. Spawns the actual worker detached and exits,
+ *  so the worker is reparented to launchd/init before it does anything. */
+export async function runRestartLauncher(
+  taskPath: string,
+  deps: RestartLauncherDeps = {},
+): Promise<number> {
+  const entry = deps.entry ?? process.argv[1]
+  if (!entry) return 2
+  const spawnFn = deps.spawn ?? spawn
+  const options = buildRestartHelperSpawnOptions(deps.env ?? process.env, deps.cwd ?? process.cwd())
+  return await new Promise<number>(resolve => {
+    let child: ReturnType<typeof spawn>
+    try {
+      child = spawnFn(
+        deps.execPath ?? process.execPath,
+        [entry, "daemon", RESTART_WORKER_VERB, taskPath],
+        options,
+      )
+    } catch {
+      resolve(1)
+      return
+    }
+    let settled = false
+    child.once("error", () => {
+      if (settled) return
+      settled = true
+      resolve(1)
+    })
+    child.once("spawn", () => {
+      if (settled) return
+      settled = true
+      child.unref()
+      resolve(typeof child.pid === "number" ? 0 : 1)
+    })
+  })
+}
+
+export interface RestartWorkerDeps {
+  /** Injectable restart body; defaults to the real {@link runRestart}. */
+  runRestart?: () => Promise<number>
+  /** Test seams for the two process-lifecycle waits. */
+  waitForReparent?: () => Promise<void>
+  waitForParentExit?: (pid: number) => Promise<void>
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise<void>(resolve => setTimeout(resolve, ms))
+}
+
+async function defaultWaitForReparent(): Promise<void> {
+  const deadline = Date.now() + 5_000
+  while (process.ppid !== 1 && Date.now() < deadline) await delay(10)
+}
+
+async function defaultWaitForParentExit(pid: number): Promise<void> {
+  const deadline = Date.now() + RESTART_PARENT_EXIT_TIMEOUT_MS
+  while (isPidAlive(pid) && Date.now() < deadline) await delay(10)
+}
+
+function captureProcessOutput(): {
+  stdout: string[]
+  stderr: string[]
+  restore: () => void
+} {
+  const stdout: string[] = []
+  const stderr: string[] = []
+  const origOut = process.stdout.write
+  const origErr = process.stderr.write
+  const makeWriter = (chunks: string[]): typeof process.stdout.write =>
+    ((chunk: string | Uint8Array, encodingOrCallback?: unknown, callback?: unknown) => {
+      chunks.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"))
+      const cb = typeof encodingOrCallback === "function" ? encodingOrCallback : callback
+      if (typeof cb === "function") (cb as () => void)()
+      return true
+    }) as typeof process.stdout.write
+  process.stdout.write = makeWriter(stdout)
+  process.stderr.write = makeWriter(stderr)
+  return {
+    stdout,
+    stderr,
+    restore: () => {
+      process.stdout.write = origOut
+      process.stderr.write = origErr
+    },
+  }
+}
+
+/** Hidden sub-verb: final worker hop. Reparented to launchd/init and detached
+ *  from all session stdio, it executes the full restart and reports back. */
+export async function runRestartWorker(
+  taskPath: string,
+  deps: RestartWorkerDeps = {},
+): Promise<number> {
+  let task: RestartHandoffTask
+  try {
+    task = JSON.parse(await fs.readFile(taskPath, "utf8")) as RestartHandoffTask
+  } catch {
+    return 1
+  }
+  const appendLog = async (text: string): Promise<void> => {
+    if (!text) return
+    try {
+      await fs.mkdir(dirname(task.logPath), { recursive: true })
+      await fs.appendFile(task.logPath, text, "utf8")
+    } catch {
+      /* best-effort */
+    }
+  }
+
+  try {
+    await (deps.waitForReparent ?? defaultWaitForReparent)()
+    await fs.writeFile(task.readyPath, String(process.pid), { mode: 0o600 })
+    if (task.mode === "detached") {
+      // Let the in-session CLI finish exiting cleanly before the daemon
+      // starts tearing down its children. It is no longer in our tree once
+      // its pid is gone, and we are already reparented to launchd/init.
+      await (deps.waitForParentExit ?? defaultWaitForParentExit)(task.parentPid)
+    }
+
+    const captured = captureProcessOutput()
+    let code: number
+    try {
+      code = await (deps.runRestart ?? (() => runRestart()))()
+    } catch (err) {
+      captured.stderr.push(
+        `agentproto daemon restart: detached worker failed: ${
+          err instanceof Error ? err.stack ?? err.message : String(err)
+        }\n`,
+      )
+      code = 1
+    } finally {
+      captured.restore()
+    }
+    const stdout = captured.stdout.join("")
+    const stderr = captured.stderr.join("")
+    if (task.mode === "detached") {
+      await appendLog(stdout + stderr)
+      if (code !== 0 && !stderr && !stdout) {
+        await appendLog(`agentproto daemon restart: detached worker exited ${code}\n`)
+      }
+      await fs.rm(dirname(taskPath), { recursive: true, force: true }).catch(() => undefined)
+    } else {
+      const payload: RestartHandoffResult = { code, stdout, stderr }
+      const tmp = `${task.resultPath}.tmp`
+      await fs.writeFile(tmp, JSON.stringify(payload), { mode: 0o600 })
+      await fs.rename(tmp, task.resultPath)
+    }
+    return 0
+  } catch (err) {
+    if (task.mode === "detached") {
+      await appendLog(
+        `agentproto daemon restart: detached worker failed: ${
+          err instanceof Error ? err.stack ?? err.message : String(err)
+        }\n`,
+      )
+    }
+    return 1
+  }
+}
+
+export interface RestartDetachedDeps {
+  env?: NodeJS.ProcessEnv
+  cwd?: string
+  entry?: string
+  guardNode?: NodeGuardFn
+  /** Injectable launcher spawner; default spawns the hidden launcher verb. */
+  spawnLauncher?: (taskPath: string) => Promise<number>
+  sleep?: SleepFn
+  now?: () => number
+  pollMs?: number
+  readyTimeoutMs?: number
+  resultTimeoutMs?: number
+  logPath?: string
+  tmpDirRoot?: string
+}
+
+async function defaultSpawnRestartLauncher(
+  taskPath: string,
+  env: NodeJS.ProcessEnv,
+  entry: string,
+  cwd: string,
+): Promise<number> {
+  return await new Promise<number>((resolve, reject) => {
+    let child: ReturnType<typeof spawn>
+    try {
+      child = spawn(
+        process.execPath,
+        [entry, "daemon", RESTART_LAUNCHER_VERB, taskPath],
+        buildRestartHelperSpawnOptions(env, cwd),
+      )
+    } catch (err) {
+      reject(err)
+      return
+    }
+    let settled = false
+    child.once("error", (err: Error) => {
+      if (settled) return
+      settled = true
+      reject(err)
+    })
+    child.once("spawn", () => {
+      if (settled) return
+      settled = true
+      const pid = child.pid
+      child.unref()
+      if (typeof pid !== "number") reject(new Error("restart launcher did not spawn"))
+      else resolve(pid)
+    })
+  })
+}
+
+async function waitForFile(path: string, opts: {
+  timeoutMs: number
+  pollMs: number
+  sleep: SleepFn
+  now: () => number
+}): Promise<boolean> {
+  const deadline = opts.now() + opts.timeoutMs
+  while (true) {
+    try {
+      await fs.access(path)
+      return true
+    } catch {
+      /* not yet */
+    }
+    if (opts.now() >= deadline) return false
+    await opts.sleep(opts.pollMs)
+  }
+}
+
+async function waitForResultFile(path: string, opts: {
+  timeoutMs: number
+  pollMs: number
+  sleep: SleepFn
+  now: () => number
+}): Promise<RestartHandoffResult | null> {
+  const deadline = opts.now() + opts.timeoutMs
+  while (true) {
+    try {
+      const raw = await fs.readFile(path, "utf8")
+      const parsed = JSON.parse(raw) as RestartHandoffResult
+      if (
+        typeof parsed?.code === "number" &&
+        typeof parsed.stdout === "string" &&
+        typeof parsed.stderr === "string"
+      ) {
+        return parsed
+      }
+    } catch {
+      /* not complete yet */
+    }
+    if (opts.now() >= deadline) return null
+    await opts.sleep(opts.pollMs)
+  }
+}
+
+/** Foreground `daemon restart` entry for launchd. Hands the sequence to the
+ *  detached worker and either waits for its result (regular terminal) or
+ *  exits cleanly before the daemon tears down its session (in-session). */
+export async function runRestartDetached(opts: RestartDetachedDeps = {}): Promise<number> {
+  const env = opts.env ?? process.env
+  const nodeRefusal = await (opts.guardNode ?? guardInstalledLaunchdNode)()
+  if (nodeRefusal !== null) return nodeRefusal
+
+  const mode = restartHandoffMode(env)
+  const sleep = opts.sleep ?? defaultSleep
+  const now = opts.now ?? Date.now
+  const pollMs = opts.pollMs ?? RESTART_HANDOFF_POLL_MS
+  const readyTimeoutMs = opts.readyTimeoutMs ?? RESTART_HANDOFF_READY_TIMEOUT_MS
+  const resultTimeoutMs = opts.resultTimeoutMs ?? RESTART_HANDOFF_RESULT_TIMEOUT_MS
+  const cwd = opts.cwd ?? process.cwd()
+  const entry = opts.entry ?? process.argv[1] ?? ""
+
+  const dir = await fs.mkdtemp(join(opts.tmpDirRoot ?? tmpdir(), "agentproto-restart-"))
+  const taskPath = join(dir, "task.json")
+  const readyPath = join(dir, "ready")
+  const resultPath = join(dir, "result.json")
+  const task: RestartHandoffTask = {
+    mode,
+    parentPid: process.pid,
+    readyPath,
+    resultPath,
+    logPath: opts.logPath ?? paths().log,
+  }
+  await fs.writeFile(taskPath, JSON.stringify(task), { mode: 0o600 })
+
+  const spawnLauncher =
+    opts.spawnLauncher ??
+    ((path: string) => defaultSpawnRestartLauncher(path, env, entry, cwd))
+  try {
+    await spawnLauncher(taskPath)
+  } catch (err) {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    process.stderr.write(
+      `agentproto daemon restart: failed to spawn detached restart helper: ${
+        err instanceof Error ? err.message : String(err)
+      }\n`,
+    )
+    return 1
+  }
+
+  const ready = await waitForFile(readyPath, {
+    timeoutMs: readyTimeoutMs,
+    pollMs,
+    sleep,
+    now,
+  })
+  if (!ready) {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    process.stderr.write(
+      "agentproto daemon restart: detached restart helper did not become ready\n",
+    )
+    return 1
+  }
+
+  if (mode === "detached") {
+    // The worker is armed and reparented. Exit cleanly now; it waits for our
+    // pid to disappear before booting out/kickstarting the daemon.
+    process.stdout.write(
+      "agentproto daemon: restart handed off to a detached process; this session will be stopped by the restart\n",
+    )
+    return 0
+  }
+
+  const result = await waitForResultFile(resultPath, {
+    timeoutMs: resultTimeoutMs,
+    pollMs,
+    sleep,
+    now,
+  })
+  await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined)
+  if (!result) {
+    process.stderr.write("agentproto daemon restart: detached restart helper timed out\n")
+    return 1
+  }
+  if (result.stdout) process.stdout.write(result.stdout)
+  if (result.stderr) process.stderr.write(result.stderr)
+  return result.code
 }
 
 /** The lifetime summary printed on `stop` — gathered BEFORE the SIGTERM
@@ -1228,9 +2112,11 @@ export type StopStatsFn = () => Promise<DaemonStopStats | null>
 
 /** `/health` for uptime/version, then `/usage/rollup` over exactly the
  *  daemon's own uptime window — sessions with activity + token totals +
- *  the local spend estimate for THIS daemon run, not all history. */
-export async function gatherStopStats(): Promise<DaemonStopStats | null> {
-  const health = await fetchHealth()
+ *  the local spend estimate for THIS daemon run, not all history. When
+ *  `endpointUrl` is given (a daemon addressed by its registry entry), stats
+ *  come from THAT daemon; otherwise from this HOME's configured one. */
+export async function gatherStopStats(endpointUrl?: string): Promise<DaemonStopStats | null> {
+  const health = endpointUrl ? await fetchHealthAt(endpointUrl) : await fetchHealth()
   if (!health) return null
   const stats: DaemonStopStats = {
     ...(health.uptimeMs !== undefined ? { uptimeMs: health.uptimeMs } : {}),
@@ -1238,13 +2124,17 @@ export async function gatherStopStats(): Promise<DaemonStopStats | null> {
     ...(health.sandboxSessions?.attached ? { sandboxDetached: health.sandboxSessions.attached } : {}),
   }
   try {
-    const report = await discoverDaemon()
-    if (report.found) {
+    let baseUrl = endpointUrl ?? null
+    if (!baseUrl) {
+      const report = await discoverDaemon()
+      if (report.found) baseUrl = report.found.url
+    }
+    if (baseUrl) {
       const windowS = Math.max(1, Math.ceil((health.uptimeMs ?? 0) / 1000))
       const rollup = await httpGetJson<{
         total: { spentUsd: number; tokensIn: number; tokensOut: number; unpricedTokens: number }
         sessionsConsidered: number
-      }>(`${report.found.url}/usage/rollup?window=${windowS}s`)
+      }>(`${baseUrl}/usage/rollup?window=${windowS}s`)
       stats.sessions = rollup.sessionsConsidered
       stats.tokensIn = rollup.total.tokensIn
       stats.tokensOut = rollup.total.tokensOut
@@ -1302,6 +2192,13 @@ export async function runStop(
   return 0
 }
 
+/** The `pid = N` line of `launchctl print` output, or null (job not running,
+ *  not loaded, or an output format we don't recognise). */
+export function parseLaunchdJobPid(stdout: string): number | null {
+  const m = stdout.match(/^\s*pid\s*=\s*(\d+)/m)
+  return m ? Number(m[1]) : null
+}
+
 async function runStatus(): Promise<number> {
   const p = paths()
   const cfg = await loadConfig()
@@ -1323,7 +2220,7 @@ async function runStatus(): Promise<number> {
   const loaded = printOut.code === 0
   // Extract pid (or state) from the print output — best-effort regex
   // so a launchctl output format change doesn't crash us.
-  const pidMatch = printOut.stdout.match(/^\s*pid\s*=\s*(\d+)/m)
+  const jobPid = parseLaunchdJobPid(printOut.stdout)
   const stateMatch = printOut.stdout.match(/^\s*state\s*=\s*(\w+)/m)
 
   // 3. /health probe.
@@ -1362,7 +2259,7 @@ async function runStatus(): Promise<number> {
     `agentproto daemon status\n` +
       `  plist:     ${plistOk ? "installed" : "not installed"} (${p.plist})\n` +
       `  launchd:   ${loaded ? "loaded" : "not loaded"}` +
-      (pidMatch ? ` · pid=${pidMatch[1]}` : "") +
+      (jobPid !== null ? ` · pid=${jobPid}` : "") +
       (stateMatch ? ` · state=${stateMatch[1]}` : "") +
       `\n` +
       `  /health:   ${health}  (http://${bind}:${port})\n` +
@@ -1535,6 +2432,7 @@ import {
   runWinStatus,
   runWinStop,
   runWinUninstall,
+  SCHTASKS_TASK_NAME,
   schtasksTaskScriptPath,
 } from "./daemon/windows.js"
 export {
@@ -1585,6 +2483,7 @@ import {
   runLinuxStop,
   runLinuxUninstall,
   spawnDetachedServe,
+  SYSTEMD_UNIT_NAME,
   systemdUnitPath,
   type ServeSpawnFn,
 } from "./daemon/linux.js"

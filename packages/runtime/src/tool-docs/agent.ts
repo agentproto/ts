@@ -118,7 +118,7 @@ export const agentToolDoc = defineToolFamilyDoc({
         "`wait: true` blocks for the child's whole first turn (about 40 to 90 seconds or more), and several of them in one turn run one after another; spawn with `wait: false` and wait separately.",
         "`worktree` is honoured for a root spawn only, is ignored with `sandbox`, and the worktree is not removed when the session ends (`agentproto worktree rm|archive|gc`).",
         "`sandbox` is a separate machine; `commandSandbox` confines this host's own process. They are independent.",
-        "`cwd` wins over `workspaceSlug`, except for a `sandbox` spawn that names a `workspaceSlug`: the workspace is cloned into the box and a host path in `cwd` is ignored with a warning.",
+        "`cwd` wins over `workspaceSlug`, except for a `sandbox` spawn that names a `workspaceSlug`: the workspace is cloned into the box and a host path in `cwd` is ignored with a warning. A bare `agent` id is checked in the spawn `cwd` first, then the daemon workspace catalog (registered workspaces, active first), trying `.agents/<id>/AGENT.md` then `.agentproto/agents/<id>/AGENT.md`; a broken repo-local manifest falls through to the catalog or the role of that name, while an explicit `agentId`/`agentPath` fails loudly.",
       ],
       aip: [42],
     },

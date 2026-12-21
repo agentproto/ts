@@ -336,11 +336,18 @@ const defaultOpener: McpClientOpener = (config, label) =>
     expandHeaders: true,
   })
 
-/** Message shapes that mean the connection itself died mid-call, or that
- *  the upstream rejected our credentials (401/403: a rotated token) — the
- *  same set `McpProxyRegistry.callTool` treats as "reconnect next time". */
+/** Message shapes that mean the connection itself died (or was never
+ *  attached), or that the upstream rejected our credentials (401/403: a
+ *  rotated token) — the same set `McpProxyRegistry.callTool` treats as
+ *  "reconnect next time".
+ *
+ *  `Not connected` is the MCP SDK's exact message when a request is issued
+ *  after its transport went away (`Protocol.request`: `if (!this._transport)`).
+ *  It does not contain "closed"/"disconnect", so a dead stdio client used to
+ *  keep its handle forever and every later call failed with that same message.
+ *  The other entries are the neighbouring stream/socket failure shapes. */
 export const DEAD_CONNECTION_RE =
-  /closed|disconnect|EPIPE|ECONNRESET|\b40[13]\b|unauthorized|forbidden/i
+  /closed|disconnect|EPIPE|ECONNRESET|ECONNREFUSED|ERR_STREAM_DESTROYED|socket hang up|\bnot connected\b|\b40[13]\b|unauthorized|forbidden/i
 
 /** How long a network (`http`/`sse`) `tools/list` stays fresh. A stateless
  *  streamable-HTTP server keeps no session, so a restart is never observed as
@@ -438,8 +445,21 @@ export class PooledMcpClient {
     if (!this.connecting) {
       this.connecting = (async () => {
         const client = await this.opener(this.config, this.label)
+        // A transport that closes on its own (stdio process killed, socket
+        // gone) never reaches a call that could classify the failure: drop
+        // the cached client/list as soon as the SDK reports the close, so the
+        // next read reconnects instead of serving a dead handle. Preserve the
+        // opener's handler (stdio pid unregistration).
+        const previousOnClose = client.onclose
+        let closed = false
+        client.onclose = () => {
+          closed = true
+          previousOnClose?.()
+          if (this.client === client) this.forgetClient(client)
+        }
         try {
           const tools = await listAllTools(client)
+          if (closed) throw new Error("Not connected")
           this.client = client
           this.tools = tools
           this.index = null
@@ -452,6 +472,7 @@ export class PooledMcpClient {
           })
           return client
         } catch (err) {
+          if (this.client === client) this.forgetClient(client)
           await safeClose(client)
           throw err
         }
@@ -480,7 +501,7 @@ export class PooledMcpClient {
         this.lastRefreshError = null
       } catch (err) {
         this.lastRefreshError = err
-        await this.dropIfDead(err)
+        await this.dropIfDead(err, client)
       }
     })().finally(() => {
       this.refreshing = null
@@ -514,7 +535,7 @@ export class PooledMcpClient {
     try {
       return await client.readResource({ uri })
     } catch (err) {
-      await this.dropIfDead(err)
+      await this.dropIfDead(err, client)
       throw err
     }
   }
@@ -546,7 +567,7 @@ export class PooledMcpClient {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       if (isUnknownToolError(msg)) this.invalidateTools()
-      else await this.dropIfDead(err)
+      else await this.dropIfDead(err, client)
       throw err
     }
   }
@@ -554,10 +575,7 @@ export class PooledMcpClient {
   /** Forget the connection (and with it the tool list + index). */
   async reset(): Promise<void> {
     const client = this.client
-    this.client = null
-    this.tools = null
-    this.index = null
-    this.toolsFetchedAt = 0
+    this.forgetClient(client)
     await safeClose(client)
   }
 
@@ -568,14 +586,22 @@ export class PooledMcpClient {
     this.lastRefreshError = null
   }
 
+  /** Drop `client` only if it is still the live one, so a late error or
+   *  close from an old connection never discards a newer one. */
+  private forgetClient(client: Client | null): void {
+    if (client === null || this.client !== client) return
+    this.client = null
+    this.invalidateTools()
+  }
+
   private toolsStale(): boolean {
     if (!this.isNetwork || this.tools === null) return false
     return this.now() - this.toolsFetchedAt > this.ttlMs
   }
 
-  private async dropIfDead(err: unknown): Promise<void> {
+  private async dropIfDead(err: unknown, client: Client): Promise<void> {
     const msg = err instanceof Error ? err.message : String(err)
-    if (DEAD_CONNECTION_RE.test(msg)) await this.reset()
+    if (DEAD_CONNECTION_RE.test(msg) && this.client === client) await this.reset()
   }
 }
 

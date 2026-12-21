@@ -387,6 +387,54 @@ describe("agentproto app validate", () => {
     expect(report.findings.some((f) => f.scope === "ui.tools")).toBe(false)
   })
 
+  it("accepts a bundled app tool id declared in ui.tools", async () => {
+    const appDir = await scaffoldTrame("bundled-tool-ui")
+    await mkdir(join(appDir, ".agentproto", "tools", "sample-echo"), { recursive: true })
+    await writeFile(
+      join(appDir, ".agentproto", "tools", "sample-echo", "TOOL.md"),
+      [
+        "---",
+        "schema: agentproto/tool/v1",
+        "id: sample-echo",
+        "name: Sample Echo",
+        "description: Echoes input for validation testing.",
+        "version: 1.0.0",
+        "inputs:",
+        "  type: object",
+        "  properties:",
+        "    value:",
+        "      type: string",
+        "outputs:",
+        "  type: object",
+        "  properties:",
+        "    value:",
+        "      type: string",
+        "---",
+        "",
+      ].join("\n"),
+      "utf8",
+    )
+
+    const appMdPath = join(appDir, ".agentproto", "APP.md")
+    const appMd = await readFile(appMdPath, "utf8")
+    await writeFile(
+      appMdPath,
+      appMd.replace(
+        "    - app_state_list\n",
+        "    - app_state_list\n    - sample-echo\n",
+      ),
+      "utf8",
+    )
+
+    const { code, stdout } = await captureJson(() =>
+      runAppValidate([appDir, "--json"]),
+    )
+    const report = parseReport(stdout)
+    expect(report.findings.filter((f) => f.scope === "ui.tools")).toEqual([])
+    expect(code).toBe(0)
+    expect(report.ok).toBe(true)
+  })
+
   it("fails when ui.tools declares an unknown tool", async () => {
     const appDir = await scaffoldTrame("unknown-tool")
     const appMdPath = join(appDir, ".agentproto", "APP.md")

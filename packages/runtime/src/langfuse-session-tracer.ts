@@ -21,6 +21,7 @@
  * Mapping:
  *   setSessionMetadata  → stash origin/harness/model/account/parent for the trace
  *   recordPrompt        → open the trace once (input = prompt) + a generation for the turn
+ *                         (model seeded from the session metadata, if known)
  *   recordEvent text-delta   → accumulate the generation's output
  *   recordEvent tool-call    → span-create (input = tool args), nested under the generation
  *   recordEvent tool-result  → span-update (output = result, ERROR level on failure)
@@ -46,6 +47,7 @@ import {
 
 import type { SessionObserver, SessionTraceMetadata } from "./sessions/observer.js"
 import type { AgentStreamEvent } from "./sessions/types.js"
+import { deriveSessionType, type SessionType } from "./sessions/session-type.js"
 import type { SessionUsage } from "./accounts/usage.js"
 
 /** Configuration for {@link langfuseSessionTracer}. */
@@ -76,24 +78,21 @@ export interface LangfuseSessionTracer extends SessionObserver {
 }
 
 /** Coarse origin type derived for usage rollups (and future tag dimensions). */
-export type SessionOriginType = "ci" | "sandbox" | "local"
+export type SessionOriginType = SessionType
 
 /**
- * Derive the coarse origin type from a descriptor's existing fields:
- * `origin` starting with `ci:` → `"ci"`, `sandbox:` → `"sandbox"`, any
- * present `sandbox*` field → `"sandbox"`, otherwise `"local"`. Pure and
- * exported so a future rollup "type" dimension can reuse it; the raw lane
- * stays in the trace metadata under `origin` (e.g. `"ci:pr-review"`).
+ * Derive the coarse origin type from a descriptor's existing fields. This is a
+ * thin alias over the ONE shared classifier
+ * (`sessions/session-type.js#deriveSessionType`), which owns the rules —
+ * trimmed/lowercased `origin` starting `ci:` → `"ci"`, `sandbox:` →
+ * `"sandbox"`, any present non-null `sandbox*` field → `"sandbox"`, otherwise
+ * `"local"`. The raw lane stays in the trace metadata under `origin` (e.g.
+ * `"ci:pr-review"`). Takes `object` for the same reason the shared classifier
+ * does: descriptors are interfaces, which do not satisfy an index-signature
+ * parameter.
  */
 export function sessionOriginType(desc: object): SessionOriginType {
-  const rawOrigin = "origin" in desc ? (desc as { origin?: unknown }).origin : undefined
-  const origin = typeof rawOrigin === "string" ? rawOrigin : undefined
-  if (origin?.startsWith("ci:")) return "ci"
-  if (origin?.startsWith("sandbox:")) return "sandbox"
-  for (const [key, value] of Object.entries(desc)) {
-    if (key.startsWith("sandbox") && value !== undefined && value !== null) return "sandbox"
-  }
-  return "local"
+  return deriveSessionType(desc)
 }
 
 /** Per-turn generation state. */
@@ -114,7 +113,9 @@ interface TraceState {
   /** The most recent turn's generation (kept after close so a late usage
    *  snapshot can still attach cost to it). */
   generation: GenerationState | null
-  /** Set by `setSessionMetadata`; applied at trace creation only. */
+  /** Set by `setSessionMetadata`; applied at trace creation, and its `model`
+   *  seeds every turn's generation (a usage snapshot that carries a model
+   *  overrides the seeded value). */
   metadata?: SessionTraceMetadata
 }
 
@@ -194,6 +195,13 @@ export function langfuseSessionTracer(
     return tags
   }
 
+  /** The session's known model, for seeding a generation — absent when the
+   *  descriptor carried none, so no placeholder is invented. */
+  const metadataModel = (meta: SessionTraceMetadata | undefined): string | undefined => {
+    const model = meta?.model
+    return typeof model === "string" && model.length > 0 ? model : undefined
+  }
+
   return {
     setSessionMetadata(sessionId: string, meta?: SessionTraceMetadata): void {
       const state = getState(sessionId)
@@ -224,6 +232,11 @@ export function langfuseSessionTracer(
       }
       state.turnIndex += 1
       const genId = `${sessionId}:turn:${state.turnIndex}`
+      // Seed the generation's model from the session descriptor: Langfuse prices
+      // a generation per model, so a generation created without one stays at
+      // cost 0 even when the project defines prices for that model. A later
+      // usage snapshot carrying its own model overrides this value.
+      const seededModel = metadataModel(state.metadata)
       state.generation = { id: genId, output: "", open: true }
       client.enqueue({
         id: `${genId}#gen-create`,
@@ -235,6 +248,7 @@ export function langfuseSessionTracer(
           name: `turn:${state.turnIndex}`,
           startTime: at,
           input,
+          ...(seededModel !== undefined ? { model: seededModel } : {}),
         }),
       })
     },
@@ -303,7 +317,14 @@ export function langfuseSessionTracer(
                 ...(gen.tokensIn !== undefined || gen.tokensOut !== undefined
                   ? { usageDetails: { input: gen.tokensIn ?? 0, output: gen.tokensOut ?? 0 } }
                   : {}),
-                ...(gen.costUsd !== undefined ? { costDetails: { total: gen.costUsd } } : {}),
+                // Same rule as recordUsageSnapshot: `usage_update` frames carry
+                // an unpriced route's 0 here (applyUsageRead synthesizes one from
+                // the reader), and an explicit 0 would override Langfuse's model
+                // price — and a later update omitting costDetails cannot clear
+                // it back.
+                ...(gen.costUsd !== undefined && gen.costUsd > 0
+                  ? { costDetails: { total: gen.costUsd } }
+                  : {}),
               }),
             })
           }
@@ -339,8 +360,17 @@ export function langfuseSessionTracer(
       const at = clock()
       // Authoritative cost/tokens from the runtime's own pricing (usage.ts) —
       // merged onto the turn's generation so Langfuse cost == the billing ledger.
+      // Only a POSITIVE cost is authoritative: usage.ts reports 0 for routes it
+      // cannot price (opencode-go, opencode zen), and an explicit 0 overrides
+      // Langfuse's own per-model price table, pinning the generation to cost 0
+      // even when the model IS priced there. Omitted, the cost falls back to
+      // Langfuse's model pricing; tokens still travel either way.
       const hasTokens = usage.tokensIn !== undefined || usage.tokensOut !== undefined
-      if (usage.costUsd === undefined && !hasTokens && usage.model === undefined) return
+      const hasCost = usage.costUsd !== undefined && usage.costUsd > 0
+      // A zero cost no longer counts as something to send: once it is omitted,
+      // a snapshot with neither tokens nor a model would only enqueue an
+      // id-only update.
+      if (!hasCost && !hasTokens && usage.model === undefined) return
       client.enqueue({
         id: `${gen.id}#gen-usage`,
         type: "generation-update",
@@ -352,7 +382,7 @@ export function langfuseSessionTracer(
           ...(hasTokens
             ? { usageDetails: { input: usage.tokensIn ?? 0, output: usage.tokensOut ?? 0 } }
             : {}),
-          ...(usage.costUsd !== undefined ? { costDetails: { total: usage.costUsd } } : {}),
+          ...(hasCost ? { costDetails: { total: usage.costUsd } } : {}),
         }),
       })
     },

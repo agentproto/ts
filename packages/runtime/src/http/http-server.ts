@@ -76,6 +76,7 @@ import { worktreeGcJobs, worktreeGcBackgroundView, worktreeGcJobView } from "../
 import type { BackgroundJobProgress } from "../automation/background-jobs.js"
 import { resolveCodexThreadClaim } from "../codex-caller-claim.js"
 import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, retiredErrorWire, CALLER_SESSION_ID_HEADER } from "../sessions/sessions.js"
+import { callerSessionIdFromMcpPath } from "../spawn/session-spawn/mcp-mounts.js"
 import { createSessionScreencastReader, serveSessionScreencast } from "../browser/session-screencast.js"
 import { createSessionLiveRelay } from "../sessions/live-relay.js"
 import { classifyAttestation, createAttestationLogGate } from "../claude-session-attest-log.js"
@@ -1271,10 +1272,9 @@ export async function startHttpServer(
     return value && /^[A-Za-z0-9._-]{1,128}$/.test(value) ? value : undefined
   }
 
-  /** The caller's session id for this request: the trusted query claim, else
-   *  the identity header (same trust rules; see `externalClaimTrusted`). */
+  /** Caller session id: trusted query/path claim, else identity header (same trust rules). */
   function resolveCallerSessionId(req: IncomingMessage): string | undefined {
-    const fromQuery = parseCallerSessionIdQuery(req.url ?? "")
+    const fromQuery = parseCallerSessionIdQuery(req.url ?? "") ?? callerSessionIdFromMcpPath(req.url ?? "")
     // The bridge's attested Claude Code session wins over the shared
     // `claude-desktop` identity (and over no identity): the call is then the
     // real `cc:<id>` row, the same one the hooks touch. Any other claimed
@@ -1363,7 +1363,7 @@ export async function startHttpServer(
     try {
       if (!opts.identity) return undefined
       // The raw claim, whatever its trust: the point is to count claims.
-      const claim = parseCallerSessionIdQuery(req.url ?? "") ?? parseCallerSessionIdHeader(req)
+      const claim = parseCallerSessionIdQuery(req.url ?? "") ?? callerSessionIdFromMcpPath(req.url ?? "") ?? parseCallerSessionIdHeader(req)
       const rawHeader = req.headers[SESSION_TOKEN_HEADER]
       const token = (Array.isArray(rawHeader) ? rawHeader[0] : rawHeader)?.trim() || undefined
       const mode = await opts.identity.mode()
@@ -1527,7 +1527,7 @@ export async function startHttpServer(
       attestationLog(
         classifyAttestation({
           header: Array.isArray(rawHeader) ? rawHeader[0] : rawHeader,
-          query: parseCallerSessionIdQuery(req.url ?? ""),
+          query: parseCallerSessionIdQuery(req.url ?? "") ?? callerSessionIdFromMcpPath(req.url ?? ""),
           shared: SHARED_CLAUDE_DESKTOP_ID,
           trusted: externalClaimTrusted(req),
         }),
@@ -2551,7 +2551,7 @@ export async function startHttpServer(
           await handleImportedMcp(req, res, importId)
           return
         }
-        if (path === "/mcp") {
+        if (path === "/mcp" || path.startsWith("/mcp/caller/")) {
           await handleMcp(req, res)
           return
         }
@@ -5253,7 +5253,7 @@ export async function startHttpServer(
           const asked = Number(qs.get("windowMs") ?? 24 * 3600 * 1000)
           const windowMs = Number.isFinite(asked) && asked > 0 ? asked : 24 * 3600 * 1000
           res.writeHead(200, { "content-type": "application/json" })
-          res.end(JSON.stringify({ mode: resolveActionGateMode(), ...readActionReport(windowMs) }))
+          res.end(JSON.stringify({ mode: resolveActionGateMode(), ...(await readActionReport(windowMs)) }))
           return
         }
 
@@ -5408,9 +5408,9 @@ export async function startHttpServer(
           const servedAppId = (appId: string): string =>
             resolveInstalledAppId(opts.appRegistry!, appId) ?? appId
           const appUiShellBlocked = (appId: string): boolean =>
-            !iframeEmbedOriginAllowed(req, opts.appRegistry!.getApp(appId) ?? {}) &&
-            !isValidAppEmbedToken(requestEmbedToken(req)) &&
-            guardBrowserOrigin(req, res)
+            !appUiOriginTrusted(req, opts.appRegistry!.getApp(appId) ?? {}) &&
+            !isValidAppEmbedToken(requestEmbedToken(req)) && !appUiShellSameOrigin(req) &&
+            guardAppUiShell(req, res, appId, guardBrowserOrigin)
           // Checked before the page route: its greedy appId group would
           // otherwise swallow `…/ui/assets` as part of an appId.
           const assetMatch = path.match(APP_UI_ASSET_RE)
@@ -9147,7 +9147,7 @@ function identityRouteClass(path: string): string {
 
 import { handleNativeInbound, handleProviderInbound, journaledInbound } from "../messaging/http-inbound.js"
 
-import { APP_ICON_RE, APP_MANIFEST_RE, APP_UI_ASSET_RE, INSTALLED_STORE_APP_ID, handleAppExternalBlob, handleAppIcon, handleAppManifest, handleAppUiAsset, handleAppUiPage, iframeEmbedOriginAllowed, isAppUiShellRequest, normalizeStoreRedirectUrl, requestEmbedToken, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
+import { APP_ICON_RE, APP_MANIFEST_RE, APP_UI_ASSET_RE, INSTALLED_STORE_APP_ID, appUiShellSameOrigin, guardAppUiShell, handleAppExternalBlob, handleAppIcon, handleAppManifest, handleAppUiAsset, handleAppUiPage, appUiOriginTrusted, isAppUiShellRequest, normalizeStoreRedirectUrl, requestEmbedToken, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 export { INSTALLED_STORE_APP_ID, normalizeStoreRedirectUrl, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 
 /**

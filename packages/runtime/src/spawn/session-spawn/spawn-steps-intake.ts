@@ -34,7 +34,7 @@ import { reactionSpawnStamp } from "../../action-hooks/reaction-context.js"
 import { prefixPrompt } from "../../agent-projection.js"
 import { stripOwner } from "@agentproto/app"
 import { loadAgentManifestDefaults, resolveAgentManifestPath } from "../agent-manifest.js"
-import { resolveAgentRef } from "../../agent-ref.js"
+import { agentManifestCandidates, resolveAgentRef } from "../../agent-ref.js"
 import { parseAgentClerkHook } from "@agentproto/clerk"
 import { fingerprintAgentRole } from "../../orchestration/agent-role-refresh.js"
 import { currentSecretSessionProvider } from "../../secret-session.js"
@@ -1030,10 +1030,32 @@ export async function resolveSpawnWorktreeAndAgent(ctx: SpawnContext): Promise<S
   // ONE `agent` reference (an AGENT.md path, an agent id or a role name)
   // resolved into the three legacy spellings below. The resolution must run
   // before the manifest block (it may set `agentId`/`agentPath`) and before
-  // `resolveRole(input.role, ...)`.
+  // `resolveRole(input.role, ...)`. A bare id is searched in the spawn cwd
+  // first (a legitimate repo-local agent), then in the daemon workspace
+  // catalog — registered workspaces, active first, both the `.agents/<id>` and
+  // `.agentproto/agents/<id>` layouts — so the caller's cwd cannot hide a
+  // catalog agent or a built-in role.
+  const requestedAgent = ctx.input.agent
+  const roleNames = Object.keys(mergeRoleRegistry(roleRegistry))
+  let catalogRoots: readonly string[] = []
+  if (requestedAgent !== undefined) {
+    try {
+      const wsConfig = await loadWorkspacesConfig()
+      const active = getActiveWorkspace(wsConfig)
+      catalogRoots = [
+        ...new Set([
+          ...(active ? [active.path] : []),
+          ...wsConfig.workspaces.map(w => w.path),
+        ]),
+      ]
+    } catch {
+      // Unreadable workspaces config: cwd-local resolution + roles still work.
+    }
+  }
   const agentRef = resolveAgentRef(ctx.input, {
     cwd: ctx.cwd,
-    roleNames: Object.keys(mergeRoleRegistry(roleRegistry)),
+    roleNames,
+    catalogRoots,
   })
   if (!agentRef.ok) {
     return { ok: false, code: agentRef.code, message: agentRef.message }
@@ -1045,9 +1067,10 @@ export async function resolveSpawnWorktreeAndAgent(ctx: SpawnContext): Promise<S
   // AIP-42 manifest defaults (agentId / agentPath): load the AGENT.md and fold
   // its model/instructions/skills/tools into the spawn, WITHOUT overriding
   // anything the caller pinned. Resolved here — after `cwd` is final (agentId
-  // is rooted at it), before the model/auth/prompt consumers below. An
-  // unreadable manifest fails the spawn loudly rather than degrading to an
-  // unconfigured one.
+  // is rooted at it), before the model/auth/prompt consumers below. For a bare
+  // `agent` id, a broken/legacy repo-local manifest is retried against the
+  // next catalog candidate and then the role of the same name; an explicit
+  // agentId/agentPath still fails loudly on an unreadable manifest.
   if (ctx.input.agentId !== undefined || ctx.input.agentPath !== undefined) {
     const resolvedPath = resolveAgentManifestPath(
       {
@@ -1059,59 +1082,107 @@ export async function resolveSpawnWorktreeAndAgent(ctx: SpawnContext): Promise<S
     if (!resolvedPath.ok) {
       return { ok: false, code: resolvedPath.code, message: resolvedPath.message }
     }
-    const manifest = await loadAgentManifestDefaults(resolvedPath.path, {
-      adapter: ctx.input.harness ?? ctx.input.adapter,
-      resolveAgentAdapter,
-      ...(ctx.input.model !== undefined ? { modelOverride: ctx.input.model } : {}),
-    })
-    if (!manifest.ok) {
-      return { ok: false, code: manifest.code, message: manifest.message }
+    const explicitManifest = requestedAgent === undefined
+    const candidatePaths = explicitManifest
+      ? [resolvedPath.path]
+      : [
+          resolvedPath.path,
+          ...agentManifestCandidates(requestedAgent, { cwd: ctx.cwd, catalogRoots }).filter(
+            path => path !== resolvedPath.path,
+          ),
+        ]
+    let manifest: Extract<
+      Awaited<ReturnType<typeof loadAgentManifestDefaults>>,
+      { ok: true }
+    > | undefined
+    let firstFailure: Extract<
+      Awaited<ReturnType<typeof loadAgentManifestDefaults>>,
+      { ok: false }
+    > | undefined
+    for (const [index, candidatePath] of candidatePaths.entries()) {
+      const attempt = await loadAgentManifestDefaults(candidatePath, {
+        adapter: ctx.input.harness ?? ctx.input.adapter,
+        resolveAgentAdapter,
+        ...(ctx.input.model !== undefined ? { modelOverride: ctx.input.model } : {}),
+      })
+      if (attempt.ok) {
+        manifest = attempt
+        break
+      }
+      firstFailure ??= attempt
+      if (index + 1 < candidatePaths.length) {
+        spawnWarnings.push(
+          `agent_start: could not load AGENT.md "${candidatePath}"; trying the next catalog candidate.`,
+        )
+      }
     }
-    const d = manifest.defaults
-    callerAgentManifestPath = d.path
-    callerAgentId = stripOwner(d.id)
-    const roleFingerprint = fingerprintAgentRole(d)
-    callerAgentRoleHash = roleFingerprint.roleHash
-    callerAgentToolsHash = roleFingerprint.toolsHash
-    callerToolDenyGrants = d.toolDenyGrants
-    callerExposedToolOptIn = d.exposedToolOptIn
-    callerAgentDelegates = d.delegatesTo
-    callerAgentMemory = d.memory
-    const callerPrompt = typeof ctx.input.prompt === "string" ? ctx.input.prompt : undefined
-    const manifestPrompt =
-      d.instructions !== undefined ? prefixPrompt(d.instructions, callerPrompt) : callerPrompt
-    const mergedSystemPrompt =
-      ctx.input.appendSystemPrompt !== undefined && d.systemPrompt !== undefined
-        ? `${ctx.input.appendSystemPrompt}\n\n${d.systemPrompt}`
-        : (ctx.input.appendSystemPrompt ?? d.systemPrompt)
-    ctx.input = {
-      ...ctx.input,
-      ...(d.model !== undefined ? { model: d.model } : {}),
-      // A block/array prompt (an attachment turn) is never string-prefixed;
-      // leave it untouched, exactly as the daemon's own preamble does.
-      ...(typeof ctx.input.prompt === "string" && manifestPrompt !== undefined
-        ? { prompt: manifestPrompt }
-        : {}),
-      ...(mergedSystemPrompt !== undefined ? { appendSystemPrompt: mergedSystemPrompt } : {}),
-      // Manifest-native adapters (caps.agentManifestOption) project an
-      // `options` map pointing the adapter at the AGENT.md path instead of
-      // instructions — forwarded exactly as `app_run` does.
-      ...(ctx.input.options === undefined && d.options !== undefined ? { options: d.options } : {}),
-      ...(ctx.input.skills === undefined && d.skills !== undefined ? { skills: d.skills } : {}),
-      ...(ctx.input.allowTools === undefined && d.tools !== undefined ? { allowTools: d.tools } : {}),
-      ...(ctx.input.importToolFilters === undefined && d.importToolFilters !== undefined
-        ? { importToolFilters: d.importToolFilters }
-        : {}),
-      // The manifest's AGENT-level clerk hook (`metadata.hooks.clerk`),
-      // unless the caller stated one explicitly - the explicit
-      // `agent_start.hooks.clerk` option wins.
-      ...(ctx.input.hooks === undefined && d.hooks !== undefined ? { hooks: d.hooks } : {}),
-    }
-    if (d.warnings.length > 0) spawnWarnings.push(...d.warnings)
-    if (callerAgentDelegates?.kind === "unresolved") {
+    if (manifest === undefined) {
+      // A bare `agent` naming a known role must not be bricked by a broken
+      // repo-local manifest shadowing that role: fall back to the role when no
+      // readable manifest won. Explicit agentId/agentPath still fails loudly.
+      const roleFallback =
+        !explicitManifest &&
+        requestedAgent !== undefined &&
+        roleNames.includes(requestedAgent) &&
+        (ctx.input.role === undefined || ctx.input.role === requestedAgent)
+          ? requestedAgent
+          : undefined
+      if (roleFallback === undefined) {
+        return { ok: false, code: firstFailure!.code, message: firstFailure!.message }
+      }
+      delete ctx.input.agentId
+      delete ctx.input.agentPath
+      ctx.input.role = roleFallback
       spawnWarnings.push(
-        `agent_start: manifest delegates_to entry ${callerAgentDelegates.entry} cannot be resolved to an agent identity yet (only agent ids and role names are); the delegation gate treats this agent as declaring no delegatesTo.`,
+        `agent_start: could not load AGENT.md "${resolvedPath.path}"; falling back to role "${roleFallback}".`,
       )
+    } else {
+      const d = manifest.defaults
+      callerAgentManifestPath = d.path
+      callerAgentId = stripOwner(d.id)
+      const roleFingerprint = fingerprintAgentRole(d)
+      callerAgentRoleHash = roleFingerprint.roleHash
+      callerAgentToolsHash = roleFingerprint.toolsHash
+      callerToolDenyGrants = d.toolDenyGrants
+      callerExposedToolOptIn = d.exposedToolOptIn
+      callerAgentDelegates = d.delegatesTo
+      callerAgentMemory = d.memory
+      const callerPrompt = typeof ctx.input.prompt === "string" ? ctx.input.prompt : undefined
+      const manifestPrompt =
+        d.instructions !== undefined ? prefixPrompt(d.instructions, callerPrompt) : callerPrompt
+      const mergedSystemPrompt =
+        ctx.input.appendSystemPrompt !== undefined && d.systemPrompt !== undefined
+          ? `${ctx.input.appendSystemPrompt}\n\n${d.systemPrompt}`
+          : (ctx.input.appendSystemPrompt ?? d.systemPrompt)
+      ctx.input = {
+        ...ctx.input,
+        ...(d.model !== undefined ? { model: d.model } : {}),
+        // A block/array prompt (an attachment turn) is never string-prefixed;
+        // leave it untouched, exactly as the daemon's own preamble does.
+        ...(typeof ctx.input.prompt === "string" && manifestPrompt !== undefined
+          ? { prompt: manifestPrompt }
+          : {}),
+        ...(mergedSystemPrompt !== undefined ? { appendSystemPrompt: mergedSystemPrompt } : {}),
+        // Manifest-native adapters (caps.agentManifestOption) project an
+        // `options` map pointing the adapter at the AGENT.md path instead of
+        // instructions — forwarded exactly as `app_run` does.
+        ...(ctx.input.options === undefined && d.options !== undefined ? { options: d.options } : {}),
+        ...(ctx.input.skills === undefined && d.skills !== undefined ? { skills: d.skills } : {}),
+        ...(ctx.input.allowTools === undefined && d.tools !== undefined ? { allowTools: d.tools } : {}),
+        ...(ctx.input.importToolFilters === undefined && d.importToolFilters !== undefined
+          ? { importToolFilters: d.importToolFilters }
+          : {}),
+        // The manifest's AGENT-level clerk hook (`metadata.hooks.clerk`),
+        // unless the caller stated one explicitly - the explicit
+        // `agent_start.hooks.clerk` option wins.
+        ...(ctx.input.hooks === undefined && d.hooks !== undefined ? { hooks: d.hooks } : {}),
+      }
+      if (d.warnings.length > 0) spawnWarnings.push(...d.warnings)
+      if (callerAgentDelegates?.kind === "unresolved") {
+        spawnWarnings.push(
+          `agent_start: manifest delegates_to entry ${callerAgentDelegates.entry} cannot be resolved to an agent identity yet (only agent ids and role names are); the delegation gate treats this agent as declaring no delegatesTo.`,
+        )
+      }
     }
   } else if (ctx.input.carriedAgentIdentity) {
     // The identity a prior session's spawn froze, NOT a re-read of its

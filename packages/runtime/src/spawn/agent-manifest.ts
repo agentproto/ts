@@ -11,14 +11,17 @@
  * spawned by `app_run` for a bundled `reviewer` agent. `agentId` resolves to
  * `<workspace>/.agents/<id>/AGENT.md` (the canonical hand-written layout; an
  * `@owner/` prefix is stripped for the directory, matching
- * `renderAgentManifest`); `agentPath` is an explicit AGENT.md path. When BOTH
- * are given, `agentPath` wins.
+ * `renderAgentManifest`), then to the app-emitted
+ * `<workspace>/.agentproto/agents/<id>/AGENT.md` when the first layout is
+ * absent; `agentPath` is an explicit AGENT.md path. When BOTH are given,
+ * `agentPath` wins.
  *
  * Caller-supplied fields always win: the manifest only fills a slot the
  * caller left unspecified.
  */
 
 import { isAbsolute, join, resolve as resolvePath } from "node:path"
+import { existsSync } from "node:fs"
 import { loadAgent } from "@agentproto/agent"
 import { exposedToolOptIn, toolDenyGrants } from "@agentproto/operator"
 import type { Grant } from "@agentproto/policy"
@@ -31,7 +34,8 @@ import { parseAgentMemoryBinding, type AgentMemoryBinding } from "../memory/stor
 import { resolveManifestDelegatesTo, type ManifestDelegates } from "../permissions/delegation-gate.js"
 
 export interface AgentManifestRef {
-  /** Logical agent id, resolved under `<root>/.agents/<id>/AGENT.md`. */
+  /** Logical agent id, resolved under `<root>/.agents/<id>/AGENT.md` or
+   *  `<root>/.agentproto/agents/<id>/AGENT.md`. */
   readonly agentId?: string
   /** Explicit AGENT.md path (absolute, or relative to `root`). Wins over `agentId`. */
   readonly agentPath?: string
@@ -49,9 +53,11 @@ export interface AgentManifestRefError {
 }
 
 /**
- * Resolve an `agentId`/`agentPath` pair to an absolute AGENT.md path. Pure —
- * no filesystem access. `root` is the session's resolved workspace/cwd; an
- * `agentId` needs it (an explicit `agentPath` does not).
+ * Resolve an `agentId`/`agentPath` pair to an absolute AGENT.md path. `root`
+ * is the session's resolved workspace/cwd; an `agentId` needs it (an explicit
+ * `agentPath` does not). For an id, prefers the hand-authored `.agents`
+ * layout and falls back to the app-emitted `.agentproto/agents` layout when
+ * present.
  */
 export function resolveAgentManifestPath(
   ref: AgentManifestRef,
@@ -71,9 +77,12 @@ export function resolveAgentManifestPath(
           "`<workspace>/.agents/<id>/AGENT.md` — pass `cwd` (or `workspaceSlug`).",
       }
     }
+    const id = stripOwner(ref.agentId.trim())
+    const canonical = join(root, ".agents", id, "AGENT.md")
+    const emitted = join(root, ".agentproto", "agents", id, "AGENT.md")
     return {
       ok: true,
-      path: join(root, ".agents", stripOwner(ref.agentId.trim()), "AGENT.md"),
+      path: existsSync(canonical) || !existsSync(emitted) ? canonical : emitted,
     }
   }
   return { ok: false, code: "no_agent_ref", message: "agent_start: no agentId/agentPath given." }

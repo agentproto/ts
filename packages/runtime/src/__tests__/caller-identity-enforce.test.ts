@@ -317,6 +317,24 @@ describe("identity enforce mode", () => {
     }
   })
 
+  it("enforce: path-carried caller claim is enforced (mismatch and delivered claim-only)", async () => {
+    const f = await fixture()
+    const srv = await startServer("enforce", f.registry)
+    try {
+      // Token of A, path claim naming B -> mismatch.
+      const mismatch = await mcp(srv.base, `/caller/${f.claude2}`, { [TOKEN_HEADER]: f.claudeToken })
+      expect(mismatch.status).toBe(403)
+      expect(mismatch.json?.error).toBe("identity_mismatch")
+
+      // No token, path claim naming a delivered session -> unverified (claim-only).
+      const claimOnly = await mcp(srv.base, `/caller/${f.claude}`)
+      expect(claimOnly.status).toBe(403)
+      expect(claimOnly.json?.error).toBe("identity_unverified")
+    } finally {
+      await srv.stop()
+    }
+  })
+
   it("T5 enforce: an external identifier without token passes (rule 7)", async () => {
     const f = await fixture()
     const srv = await startServer("enforce", f.registry)

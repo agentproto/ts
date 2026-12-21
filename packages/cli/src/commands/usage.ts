@@ -168,12 +168,17 @@ function printHuman(rollup: UsageRollup): void {
   )
   lines.push(`TOTAL  ${bucketLine(rollup.total)}`)
 
+  // `rows` is typed non-optional by `UsageRollup`, but `httpGetJson` validates
+  // nothing: a daemon older than this CLI answers with a rollup that predates
+  // the newest axes (`byType`), so an absent array must print nothing rather
+  // than throw on `.length`. Every axis goes through here, so all of them are
+  // covered by the same guard.
   const section = <T extends UsageBucket>(
     title: string,
-    rows: T[],
+    rows: T[] | undefined,
     label: (row: T) => string,
   ): void => {
-    if (rows.length === 0) return
+    if (!rows || rows.length === 0) return
     lines.push("", title)
     for (const row of rows) {
       lines.push(`  ${label(row)}  ${bucketLine(row)}`)
@@ -185,6 +190,7 @@ function printHuman(rollup: UsageRollup): void {
   )
   section("by model", rollup.byModel, r => r.model)
   section("by harness", rollup.byHarness, r => r.harness)
+  section("by type", rollup.byType, r => r.type)
 
   process.stdout.write(lines.join("\n") + "\n")
 }

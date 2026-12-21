@@ -90,6 +90,21 @@ export function isUiAssetRequest(method: string, daemonPath: string): boolean {
   return method === "GET" && UI_ASSET_PATH.test(daemonPath.split("?")[0] ?? "")
 }
 
+/** The request the daemon should see for a static asset: a bare GET with no
+ *  browser-set headers. A browser sends `Origin` on a module script (it is a
+ *  CORS-mode fetch), and the daemon's browser drive-by guard refuses an Origin
+ *  that is not on its allowlist: the pair page's own origin is not, so every
+ *  chunk of a split UI came back 403 while the stylesheet (no Origin) loaded.
+ *  Built in script, the new Request carries none of them; the tunnel is already
+ *  authenticated, and a hashed build file holds no session state. */
+export function bareAssetRequest(request: Request): Request {
+  return new Request(request.url, {
+    method: "GET",
+    headers: { accept: request.headers.get("accept") ?? "*/*" },
+    signal: request.signal,
+  })
+}
+
 /** Cache-first, no revalidation. A body cut by a dropped channel rejects `put`
  *  and stores nothing, so the next try starts that one file again, not the page. */
 export async function fetchUiAsset(opts: {

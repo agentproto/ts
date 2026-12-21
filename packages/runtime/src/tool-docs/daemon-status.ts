@@ -117,7 +117,7 @@ export const daemonStatusToolDoc = defineToolFamilyDoc({
         {
           label: "Spend over the last 7 days",
           args: { window: "7d" },
-          outcome: "Returns `total`, `byProfile`, `byModel`, `byHarness`, `sessionsConsidered` and `basis: \"local-estimate\"`.",
+          outcome: "Returns `total`, `byProfile`, `byModel`, `byHarness`, `byType`, `sessionsConsidered` and `basis: \"local-estimate\"`.",
         },
         {
           label: "One profile, by model only",
@@ -125,14 +125,19 @@ export const daemonStatusToolDoc = defineToolFamilyDoc({
           outcome: "Returns `total` and `byModel` for that profile over the last 5 hours.",
         },
         {
+          label: "Spend by execution place",
+          args: { window: "7d", groupBy: ["type"] },
+          outcome: "Returns `total` and `byType` with `local`, `sandbox` and `ci` buckets.",
+        },
+        {
           label: "Who spends GitHub API calls",
           args: { window: "1h", githubEgress: true },
           outcome: "Adds `githubEgress`: `total`, `byBucket`, `top` callers per bucket and, per bucket, the `unattributed` share the daemon did not make; `sessionJournal` adds, per session id, the calls the sessions' own `gh` made when the opt-in counting shim (`AGENTPROTO_GH_COUNT=1` on the daemon) is on.",
         },
       ],
-      returns: "Buckets with cost, token counts and `unpricedTokens`; cache and reasoning token counts only when some session reports them.",
+      returns: "Buckets with cost, token counts and `unpricedTokens`; cache and reasoning token counts only when some session reports them. Breakdowns are `byProfile`, `byModel`, `byHarness` and `byType` (`local` / `sandbox` / `ci`).",
       pitfalls: [
-        "It is a local estimate from per-session usage snapshots, not the provider's bill; tokens of a model with no catalog price are counted in `unpricedTokens`, never as zero cost.",
+        "It is a local estimate from per-session usage snapshots, not the provider's bill; tokens of a model with no catalog price are counted in `unpricedTokens`, never as zero cost. `byType` is a derived heuristic too, not a persisted field, and the same classifier labels the Langfuse trace: `origin`, trimmed and lowercased, starting `ci:` is `ci`; starting `sandbox:` is `sandbox`; otherwise any `sandbox*` field (`sandboxId`, `sandboxDeliveryTarget`, `sandboxConfig`, `sandboxRepoRoot`, …) that is present and non-null is `sandbox`; everything else (including an unknown or absent origin, or a null/empty sandbox field) is `local`. Historical sessions whose sidecar predates the sandbox fields are classified from whatever was captured (usually `origin` only).",
         "`window` is `<int><s|m|h|d|w>` such as `30m` or `2w`, or an ISO-8601 duration such as `P7D`; anything else returns an `invalid_window` error.",
         "`probe: true` makes one small live call per Anthropic OAuth profile to refresh `remaining`, which spends a little of that profile's own rate limit; the default reads the last-seen value only.",
         "A scoped orchestrator only sees the sessions of its own subtree.",

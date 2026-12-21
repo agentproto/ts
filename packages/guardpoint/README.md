@@ -40,11 +40,38 @@ if (result.ok) {
   - `form.<file stem>` is `true` when at least one pattern in that pattern file
     matches a sentence;
   - `form.<file stem>.count` is the number of matching sentences;
+  - `form.<file stem>.together` is `true` when at least one sentence matches two
+    or more distinct patterns of that file (always `false` for a `require-words`
+    or `require-phrases` file);
+  - `form.<file stem>.alone` is `true` when the file declares
+    `#! alone: <companion>` and a sentence matches this file but no pattern of
+    the companion file (the companion must exist and use the same source and
+    quote-handling settings);
+  - `form.<file stem>.unlisted` is `true` when the file declares
+    `#! unless-listed: <fact>` and at least one pattern occurrence is not covered
+    by the named string-array fact (false when the file does not match);
   - each fact is copied under its name: a boolean or number as is, and an array
     of strings becomes its length.
 - `LIMITS` holds the projection bounds: `textChars`, `sentences`,
   `attachments`, `attachmentChars`, `factKeys`, `factItems` and
   `factStringChars`.
+
+`#! require-phrases: <fact>` is the contiguous counterpart of `require-words`:
+each fact entry is folded and split into words, and a sentence matches when its
+own folded words contain that sequence in order. Entries shorter than 3
+characters after folding are ignored. It feeds the same signals as
+`require-words`, including `.alone`, and keeps `.together` false.
+
+`#! unless-listed: <fact>` applies to a file with static patterns or
+`#! regex: true`. An occurrence is a matched literal or regex substring in the
+folded sentence; it is covered when it equals a fact entry or is contained in
+one. `.unlisted` is true when at least one occurrence is not covered. An empty
+list covers nothing. The directive cannot be combined with `require-words`,
+`require-phrases` or `regex-from`.
+
+For both directives, a supplied fact is validated at load like `regex-from`, but
+an absent fact is an evaluation error naming it, not a load error, so
+`loadPack(dir)` and `guardpoint replay` work with facts supplied per case.
 
 ## Compilation and evaluation
 
@@ -168,10 +195,19 @@ A pack is a directory:
 - Each file under `patterns` is a text file with one pattern per line; blank
   lines and lines starting with `#` are ignored, except `#!` directive lines. It
   loads as `{ name: <file stem>, patterns: string[], directives: string[] }`.
-  The only directive is `#! ignore-quotes: true`, which must appear before the
-  first pattern; it removes quoted spans (`«…»`, `“…”`, `"…"`, replaced by a
-  space) and lines starting with `>` before matching. Unknown or misplaced
-  directives are load errors.
+  Directives must appear before the first pattern. Supported directives:
+  `#! ignore-quotes: true` (remove quoted spans and lines starting with `>`),
+  `#! regex: true` (each line is a regular expression in the accepted safe
+  subset), `#! regex-from: <fact>` (take the regex lines from an array-of-strings
+  fact supplied in the projection, using the same safe subset), `#! source: attachments[:kind]` (match attachment text instead of the
+  message text), `#! require-words: <fact>` (match when a sentence shares a word
+  with an array-of-strings fact supplied in the projection),
+  `#! require-phrases: <fact>` (match when a sentence contains, contiguously and
+  in order, the word sequence of one fact entry), `#! unless-listed: <fact>`
+  (expose `form.<stem>.unlisted` when a pattern occurrence is not covered by the
+  fact's string list), and `#! alone: <companion>` (expose `form.<stem>.alone`
+  when a sentence matches this file but not the named companion file). Unknown
+  or misplaced directives are load errors.
 - Every file under `cases` loads as `{ path, bytes }`, where `path` is relative
   to the pack directory in POSIX form and `bytes` are the raw file bytes.
 

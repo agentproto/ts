@@ -7,6 +7,7 @@ import type { DecisionWhen } from "@agentproto/decision"
 import { isDirectInvocation, main } from "../cli.js"
 import { loadCorpus, type CorpusCase } from "../corpus.js"
 import type { LoadedRule, RulesPack } from "../pack.js"
+import { evaluate } from "../evaluate.js"
 import { replay } from "../replay.js"
 
 function makeRule(
@@ -20,6 +21,7 @@ function makePack(
   opts: {
     modes?: RulesPack["manifest"]["modes"]
     maxFpRateUpper95?: number
+    patterns?: RulesPack["patterns"]
   } = {},
 ): RulesPack {
   return {
@@ -33,7 +35,7 @@ function makePack(
         : {}),
     },
     rules,
-    patterns: [],
+    patterns: opts.patterns ?? [],
     cases: [],
   }
 }
@@ -225,6 +227,34 @@ describe("replay counts", () => {
     const corpus = [corpusCase("flag-on", true, { "allow-flag": "pass" })]
     const report = await replay(makePack([okRule]), undefined, corpus)
     expect(report.perRule["allow-flag"]).toMatchObject({ fp: 0, tn: 1 })
+  })
+
+  it("applies outcome ok to a semantic rule the same way in evaluate and replay", async () => {
+    const rule = makeRule({
+      id: "allow-hit",
+      family: "semantic",
+      outcome: "ok",
+      fires: { min: 1, signals: ["form.hit"] },
+      dispositions: ["block"],
+    })
+    const pack = makePack([rule], { patterns: [{ name: "hit", patterns: ["hit"] }] })
+    const projection = { text: "this is a hit" }
+    const verdict = await evaluate({
+      seam: { canRewrite: true, canHold: true, canAnnotate: true, budgetMs: 3_000 },
+      pack,
+      projection,
+    })
+    expect(verdict.disposition).toBe("pass")
+    expect(verdict.matches).toEqual([{ ruleId: "allow-hit", mode: "enforce", would: "pass" }])
+
+    const report = await replay(
+      pack,
+      undefined,
+      [{ id: "hit", projection, expected: { "allow-hit": "pass" }, origin: "test" }],
+      { maxFpRateUpper95: 1 },
+    )
+    expect(report.perRule["allow-hit"]).toMatchObject({ fp: 0, tn: 1, tp: 0, fn: 0 })
+    expect(report.gates.ok).toBe(true)
   })
 
   it("sees every matching rule, not only the deciding one", async () => {

@@ -166,7 +166,7 @@ describe("spawnAgentSession — capability bundles (PLAN D phase 1)", () => {
       {
         name: "agentproto",
         transport: "http",
-        ref: `${daemonUrl}?deferred=0&callerSessionId=${ownId}`,
+        ref: `${daemonUrl}/caller/${ownId}?deferred=0&callerSessionId=${ownId}`,
         headers: { "x-agentproto-caller-session-id": ownId },
       },
       {
@@ -605,7 +605,7 @@ describe("spawnAgentSession — native default mounts (P2)", () => {
       {
         name: "agentproto",
         transport: "http",
-        ref: `${daemonUrl}?deferred=0&callerSessionId=${ownId}`,
+        ref: `${daemonUrl}/caller/${ownId}?deferred=0&callerSessionId=${ownId}`,
         // Shadow-mode session token (the default), adapter copy only.
         headers: { "x-agentproto-caller-session-id": ownId, "x-agentproto-session-token": expect.stringMatching(/^apst_/) },
       },

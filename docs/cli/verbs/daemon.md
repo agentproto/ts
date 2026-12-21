@@ -2,10 +2,10 @@
 
 ```text
 agentproto daemon install [--dry-run]   register service + start it (macOS launchd, Linux systemd --user, Windows Task Scheduler)
-agentproto daemon uninstall             stop + deregister service
+agentproto daemon uninstall             stop + deregister service (from another HOME: only stop this HOME's daemon)
 agentproto daemon start                 start the service (idempotent; never kills healthy)
-agentproto daemon restart               kill + relaunch
-agentproto daemon stop                  stop the service
+agentproto daemon restart               kill + relaunch the service (from another HOME: only stop this HOME's daemon)
+agentproto daemon stop                  stop the daemon (registered service when this HOME owns it, else this HOME's daemon by pid)
 agentproto daemon status                installed? running? /health reachable?
 agentproto daemon logs [--lines <N>]    tail daemon.log
 ```
@@ -155,11 +155,27 @@ agentproto daemon stop     # launchctl kill SIGTERM
 
 `start` is idempotent: it asks launchd to start the service if it isn't
 running and is a no-op if a healthy daemon already is. It never kills the
-incumbent. `restart` is the force-cycle: `kickstart -k` kills the running
-daemon (if any) and relaunches it — the clean replacement for manually
-killing the port. Crash-only `KeepAlive` means launchd only respawns the
-daemon when it exits non-zero; `daemon stop` sends a single SIGTERM and
-exits.
+incumbent. `restart` is the force-cycle: it stops the running daemon through
+launchd and starts a fresh one — the clean replacement for manually killing
+the port. On macOS the launchd stop/start sequence runs in a detached helper
+reparented to launchd, so the restart still completes when the command was
+launched from inside a daemon session (whose process tree is torn down when
+the daemon stops). From a regular terminal `restart` waits for the helper and
+reports the new daemon pid; from inside a daemon session it prints a handoff
+notice and exits so the session can be stopped cleanly. Crash-only `KeepAlive`
+means launchd only respawns the daemon when it exits non-zero; `daemon stop`
+sends a single SIGTERM and exits.
+
+`stop`/`restart`/`uninstall` address ONE per-user service. When the current
+HOME (or `AGENTPROTO_HOME`) is not the HOME the service was installed under
+(the plist/unit's `EnvironmentVariables.HOME`), they leave the service alone
+and stop only this HOME's own daemon, by pid (from
+`~/.agentproto/daemons/<port>.json`); `--force-service` cannot cross HOMEs.
+In that case `restart` does not relaunch the isolated daemon and `uninstall`
+deregisters nothing: no service is registered for this HOME. Within the
+service's HOME, a port mismatch still refuses unless `--force-service` is
+passed. Every stop is traced in `daemon.log` with the requesting pid, its
+parent executable and the targeted HOME.
 
 **Sandbox sessions survive a restart.** A session running in a provider box
 (`agent_start.sandbox` / `sessions start --sandbox`, e2b/Box/…) is *detached*,

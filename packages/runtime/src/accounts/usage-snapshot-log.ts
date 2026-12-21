@@ -6,9 +6,9 @@
  * (every turn-end and at exit, via the buffered per-session append stream) —
  * this module only reads them back. It converges on the same per-id path an
  * agent-cli session's structured transcript uses
- * (`sessionEventsPath(sessionId, baseDir)`), streams the JSONL line by line,
- * keeps only the `usage_snapshot` lines, and projects each to a
- * `UsageSnapshotRecord` (the pure rollup module's input shape).
+ * (`sessionEventsPath(sessionId, baseDir)`), keeps only the `usage_snapshot`
+ * lines, and projects each to a `UsageSnapshotRecord` (the pure rollup module's
+ * input shape).
  *
  * Streamed, never read whole: a transcript can be hundreds of MB, and
  * `collectSessionSnapshots` reads every agent-cli session's. Reading each one
@@ -16,44 +16,330 @@
  * the sum of the transcripts in heap (E99). A line that does not mention
  * `usage_snapshot` is skipped before any parse.
  *
+ * Incremental per session: the parsed projection is cached keyed by the
+ * transcript path, together with the byte offset already consumed and any
+ * trailing newline-less fragment. A later rollup stats each file and reads
+ * ONLY the appended tail — a session whose transcript has not grown costs one
+ * `stat` and no disk read at all (the rollup used to re-stream every transcript
+ * in the window on every call, 50 s on 24 h). The cache is invalidated when the
+ * file is replaced (dev/ino), shrunk/truncated, or rewritten in place at the
+ * same size (mtime/ctime change); a freshly appended snapshot is therefore
+ * visible to the very next rollup. A per-path lock keeps concurrent rollups
+ * from reading the same tail twice.
+ *
+ * The cache is also persisted, versioned, to
+ * `<transcriptBaseDir>/.usage-snapshot-cache.json` (atomic tmp+rename), so a
+ * daemon restarted nightly does not have to re-read every unchanged transcript
+ * on the first rollup: a cold process loads the file and
+ * still validates each entry against the live `stat` before trusting it
+ * (same dev/ino/size/mtime/ctime checks). A missing, corrupt or
+ * version-mismatched file simply falls back to a full read.
+ *
  * "Absence is not an error", same convention as `readCommandLogEntry` /
  * `readToolCallRecords`: a missing/unreadable file returns `[]`, a read that
  * fails mid-stream returns the records parsed so far, and a single malformed
  * line is skipped rather than aborting the read.
  */
 
-import { open } from "node:fs/promises"
-import { createInterface } from "node:readline"
-import { sessionEventsPath } from "../transcripts/transcript-writer.js"
+import { randomBytes } from "node:crypto"
+import { mkdir, open, readFile, rename, stat, unlink, writeFile, type FileHandle } from "node:fs/promises"
+import { join, resolve, sep } from "node:path"
+import { defaultTranscriptBaseDir, sessionEventsPath } from "../transcripts/transcript-writer.js"
 import type { UsageSnapshotRecord } from "./usage-rollup.js"
+
+/** Bytes per read when consuming a new tail. */
+const READ_CHUNK_BYTES = 1024 * 1024
+/** ASCII needle present on every `usage_snapshot` line. */
+const USAGE_SNAPSHOT_BYTES = Buffer.from("usage_snapshot")
+/** File (inside the transcript base dir) holding the persisted entry cache. */
+export const USAGE_SNAPSHOT_CACHE_FILE = ".usage-snapshot-cache.json"
+/** Bump when the persisted entry shape or projection changes. */
+const CACHE_VERSION = 1
+/** Coalesce direct-reader writes; a long-lived daemon keeps the file warm. */
+const PERSIST_DEBOUNCE_MS = 150
+/** Ignore an absurd persisted file rather than loading it into heap. */
+const MAX_PERSISTED_CACHE_BYTES = 32 * 1024 * 1024
+/** Prefix sample kept to reject a replaced file that happens to reuse the
+ *  inode and grew past the cached offset. */
+const FINGERPRINT_BYTES = 64
+
+interface SnapshotFileCache {
+  dev: number
+  ino: number
+  /** File size last observed (bytes `[0, readSize)` were consumed). */
+  readSize: number
+  /** Bytes not yet terminated by a newline (the trailing partial line). */
+  pending: Buffer
+  /** Parsed records from the newline-terminated lines only. */
+  records: UsageSnapshotRecord[]
+  /** Last observed mtime, to catch an in-place rewrite of identical size. */
+  mtimeMs: number
+  /** Last observed ctime; a same-size rewrite bumps it even if mtime is forged. */
+  ctimeMs: number
+  /** First bytes of the consumed prefix (identity sample for persisted reuse). */
+  head: Buffer
+  /** Last bytes of the consumed prefix (identity sample for persisted reuse). */
+  tail: Buffer
+  /** True for an entry freshly loaded from disk: verifies the prefix sample
+   *  before trusting an appended tail from a possibly replaced file. */
+  fromDisk?: boolean
+}
+
+interface PersistedSnapshotEntry {
+  dev: number
+  ino: number
+  readSize: number
+  mtimeMs: number
+  ctimeMs: number
+  /** Base64 of `pending` (the unterminated trailing line, if any). */
+  pending: string
+  /** Base64 identity samples of `[0, readSize)`. */
+  head: string
+  tail: string
+  records: UsageSnapshotRecord[]
+}
+
+interface PersistedCacheFile {
+  version: number
+  entries: Record<string, PersistedSnapshotEntry>
+}
+
+const cache = new Map<string, SnapshotFileCache>()
+const pathLocks = new Map<string, Promise<void>>()
+const loadedBaseDirs = new Set<string>()
+const loadPromises = new Map<string, Promise<void>>()
+const dirtyBaseDirs = new Set<string>()
+const persistTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const persistChains = new Map<string, Promise<void>>()
+
+/** Drop the in-memory incremental cache. The persisted cache on disk is NOT
+ *  deleted, so the next read in this process behaves like a fresh process:
+ *  it reloads the persisted entries (and validates each against its file).
+ *  Tests, and a caller that just rewrote or deleted the store. */
+export function resetUsageSnapshotCache(): void {
+  cache.clear()
+  loadedBaseDirs.clear()
+  loadPromises.clear()
+  dirtyBaseDirs.clear()
+  for (const timer of persistTimers.values()) clearTimeout(timer)
+  persistTimers.clear()
+}
+
+/** Resolve `baseDir` once so cache keys and file lookup use one spelling. */
+function resolvedBaseDir(baseDir?: string): string {
+  return resolve(baseDir ?? defaultTranscriptBaseDir())
+}
+
+/** Persisted cache path under the daemon's data directory. */
+export function usageSnapshotCachePath(baseDir?: string): string {
+  return join(resolvedBaseDir(baseDir), USAGE_SNAPSHOT_CACHE_FILE)
+}
 
 /** Read back every `usage_snapshot` line from one session's events.jsonl, in
  *  on-disk order. Returns `[]` when the file is missing/unreadable or has no
- *  such lines; skips any malformed or non-`usage_snapshot` line. Never throws. */
+ *  such lines; skips any malformed or non-`usage_snapshot` line. Never throws.
+ *  Only bytes appended since the previous read are re-read. */
 export async function readUsageSnapshots(
   sessionId: string,
   baseDir?: string,
 ): Promise<UsageSnapshotRecord[]> {
-  let handle: Awaited<ReturnType<typeof open>>
+  const base = resolvedBaseDir(baseDir)
+  const path = sessionEventsPath(sessionId, base)
+  return withPathLock(path, async () => {
+    await ensurePersistedCacheLoaded(base)
+    return readIncremental(path, base)
+  })
+}
+
+/** Flush any pending persisted cache writes now (best-effort, never throws).
+ *  `collectSessionSnapshots` awaits this at the end of a rollup so a
+ *  short-lived process still leaves the warm cache behind for the next one. */
+export async function flushUsageSnapshotCache(): Promise<void> {
+  const dirs = [...dirtyBaseDirs]
+  for (const dir of dirs) {
+    const timer = persistTimers.get(dir)
+    if (timer) clearTimeout(timer)
+    persistTimers.delete(dir)
+  }
+  await Promise.all(dirs.map(dir => persistCache(dir)))
+}
+
+/** Serialize reads of the same transcript so two concurrent rollups cannot both
+ *  consume (and record) the same appended tail. Files stay concurrent with each
+ *  other. */
+async function withPathLock<T>(path: string, fn: () => Promise<T>): Promise<T> {
+  const previous = pathLocks.get(path) ?? Promise.resolve()
+  const run = previous.then(fn, fn)
+  const settled = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  pathLocks.set(path, settled)
   try {
-    handle = await open(sessionEventsPath(sessionId, baseDir), "r")
+    return await run
+  } finally {
+    if (pathLocks.get(path) === settled) pathLocks.delete(path)
+  }
+}
+
+async function readIncremental(path: string, base: string): Promise<UsageSnapshotRecord[]> {
+  let handle: FileHandle
+  try {
+    handle = await open(path, "r")
   } catch {
+    if (cache.delete(path)) markCacheDirty(base)
     return []
   }
-  const out: UsageSnapshotRecord[] = []
-  const lines = createInterface({ input: handle.createReadStream({ encoding: "utf8", autoClose: false }), crlfDelay: Infinity })
   try {
-    for await (const line of lines) {
-      if (!line.includes("usage_snapshot")) continue
-      const record = parseUsageSnapshotLine(line)
-      if (record) out.push(record)
+    const stat = await handle.stat()
+    let entry = cache.get(path)
+    if (entry && !isReusable(entry, stat)) {
+      cache.delete(path)
+      markCacheDirty(base)
+      entry = undefined
     }
+    if (entry?.fromDisk) {
+      // Same identity + size was enough for a persisted entry; an appended
+      // tail must also match the sampled prefix, since a replaced file could
+      // reuse the inode while being larger than the cached offset.
+      const prefixOk =
+        stat.size === entry.readSize ? true : await prefixMatches(handle, entry)
+      if (prefixOk) {
+        entry.fromDisk = false
+      } else {
+        cache.delete(path)
+        markCacheDirty(base)
+        entry = undefined
+      }
+    }
+    if (!entry) {
+      entry = {
+        dev: stat.dev,
+        ino: stat.ino,
+        readSize: 0,
+        pending: Buffer.alloc(0),
+        records: [],
+        mtimeMs: stat.mtimeMs,
+        ctimeMs: stat.ctimeMs,
+        head: Buffer.alloc(0),
+        tail: Buffer.alloc(0),
+      }
+      cache.set(path, entry)
+      markCacheDirty(base)
+    }
+    if (stat.size > entry.readSize) {
+      await consumeTail(handle, entry, stat.size, stat.mtimeMs, stat.ctimeMs)
+      markCacheDirty(base)
+    } else if (stat.size === entry.readSize) {
+      entry.mtimeMs = stat.mtimeMs
+      entry.ctimeMs = stat.ctimeMs
+    }
+    return snapshotResult(entry)
   } catch {
-    // A read that fails mid-stream keeps what was already parsed.
-    return out
+    // A failure opening/stat-ing/reading must not sink the rollup: return what
+    // the cache already holds (empty on a first read), same as the old reader's
+    // "records parsed so far".
+    const entry = cache.get(path)
+    return entry ? snapshotResult(entry) : []
   } finally {
-    lines.close()
     await handle.close().catch(() => {})
+  }
+}
+
+/** An append-only transcript stays valid as long as it is the same file and
+ *  has not shrunk; a same-size mtime/ctime change can only be an in-place
+ *  rewrite, so re-read that from zero rather than trust the projection. */
+function isReusable(
+  entry: SnapshotFileCache,
+  stat: { dev: number; ino: number; size: number; mtimeMs: number; ctimeMs: number },
+): boolean {
+  if (entry.dev !== stat.dev || entry.ino !== stat.ino) return false
+  if (stat.size < entry.readSize) return false
+  if (stat.size === entry.readSize && (stat.mtimeMs !== entry.mtimeMs || stat.ctimeMs !== entry.ctimeMs)) {
+    return false
+  }
+  return true
+}
+
+/** Verify that a persisted entry's consumed prefix still matches the file on
+ *  disk before appending to it (guards against an inode-reusing replacement
+ *  that is larger than the cached offset). A read error is "no match" so the
+ *  caller falls back to a full read. */
+async function prefixMatches(handle: FileHandle, entry: SnapshotFileCache): Promise<boolean> {
+  try {
+    const len = Math.min(FINGERPRINT_BYTES, entry.readSize)
+    if (len === 0) return true
+    const head = Buffer.alloc(len)
+    const { bytesRead: headRead } = await handle.read(head, 0, len, 0)
+    if (headRead !== len || !head.equals(entry.head)) return false
+    if (entry.readSize <= FINGERPRINT_BYTES) return true
+    const tail = Buffer.alloc(len)
+    const { bytesRead: tailRead } = await handle.read(tail, 0, len, entry.readSize - len)
+    return tailRead === len && tail.equals(entry.tail)
+  } catch {
+    return false
+  }
+}
+
+/** Read `[entry.readSize, targetSize)` in chunks, split complete lines out of
+ *  the carry, and advance the cache after each chunk (so a mid-stream error
+ *  keeps every complete line already parsed and never double-counts on retry). */
+async function consumeTail(
+  handle: FileHandle,
+  entry: SnapshotFileCache,
+  targetSize: number,
+  mtimeMs: number,
+  ctimeMs: number,
+): Promise<void> {
+  const chunk = Buffer.allocUnsafe(READ_CHUNK_BYTES)
+  let carry = entry.pending
+  let position = entry.readSize
+  while (position < targetSize) {
+    const want = Math.min(READ_CHUNK_BYTES, targetSize - position)
+    const { bytesRead } = await handle.read(chunk, 0, want, position)
+    if (bytesRead <= 0) break
+    position += bytesRead
+    const fresh = chunk.subarray(0, bytesRead)
+    // Update identity samples over the bytes actually consumed.
+    if (entry.head.length < FINGERPRINT_BYTES) {
+      const need = FINGERPRINT_BYTES - entry.head.length
+      const slice = fresh.subarray(0, Math.min(need, fresh.length))
+      entry.head = Buffer.concat([entry.head, slice])
+    }
+    const tailJoined = entry.tail.length > 0 ? Buffer.concat([entry.tail, fresh]) : fresh
+    entry.tail =
+      tailJoined.length > FINGERPRINT_BYTES
+        ? Buffer.from(tailJoined.subarray(tailJoined.length - FINGERPRINT_BYTES))
+        : Buffer.from(tailJoined)
+    const data = carry.length > 0 ? Buffer.concat([carry, fresh]) : fresh
+    let start = 0
+    let newline = data.indexOf(0x0a, start)
+    while (newline !== -1) {
+      const line = data.subarray(start, newline)
+      if (line.indexOf(USAGE_SNAPSHOT_BYTES) !== -1) {
+        const record = parseUsageSnapshotLine(line.toString("utf8"))
+        if (record) entry.records.push(record)
+      }
+      start = newline + 1
+      newline = data.indexOf(0x0a, start)
+    }
+    carry = start < data.length ? Buffer.from(data.subarray(start)) : Buffer.alloc(0)
+    entry.pending = carry
+    entry.readSize = position
+  }
+  entry.mtimeMs = mtimeMs
+  entry.ctimeMs = ctimeMs
+}
+
+/** Complete-line records plus (without committing) a trailing line that lacks a
+ *  newline — matches the old reader, which also parsed a final unterminated
+ *  line, while leaving the bytes pending so a later append completes it once. */
+function snapshotResult(entry: SnapshotFileCache): UsageSnapshotRecord[] {
+  if (entry.pending.length === 0) return entry.records.slice()
+  const out = entry.records.slice()
+  if (entry.pending.indexOf(USAGE_SNAPSHOT_BYTES) !== -1) {
+    const record = parseUsageSnapshotLine(entry.pending.toString("utf8"))
+    if (record) out.push(record)
   }
   return out
 }
@@ -68,6 +354,14 @@ function parseUsageSnapshotLine(line: string): UsageSnapshotRecord | undefined {
     return undefined
   }
   if (rec.kind !== "usage_snapshot") return undefined
+  return projectUsageSnapshotRecord(rec)
+}
+
+/** Validate + project one parsed record (transcript line or persisted entry)
+ *  down to the reducer's input shape. Shared so a persisted record is held to
+ *  exactly the same schema as a freshly read one. */
+function projectUsageSnapshotRecord(rec: Record<string, unknown>): UsageSnapshotRecord | undefined {
+  if (rec === null || typeof rec !== "object") return undefined
   // `ts` is stamped by writeRecord; a snapshot missing it can't be windowed,
   // so skip it rather than emit an un-orderable record.
   if (typeof rec.ts !== "string") return undefined
@@ -101,4 +395,178 @@ function parseUsageSnapshotLine(line: string): UsageSnapshotRecord | undefined {
   }
   if (typeof rec.paidCostUsd === "number") record.paidCostUsd = rec.paidCostUsd
   return record
+}
+
+// ---------------------------------------------------------------------------
+// Persisted incremental cache
+// ---------------------------------------------------------------------------
+
+/** Load the persisted entries for `baseDir` once per process (or once after a
+ *  reset). Unreadable, oversized, corrupt or wrong-version files are ignored:
+ *  the caller then falls back to a full read, never to a wrong projection. */
+async function ensurePersistedCacheLoaded(baseDir: string): Promise<void> {
+  if (loadedBaseDirs.has(baseDir)) return
+  const inFlight = loadPromises.get(baseDir)
+  if (inFlight) {
+    await inFlight
+    return
+  }
+  const load = loadPersistedCache(baseDir).finally(() => {
+    loadPromises.delete(baseDir)
+  })
+  loadPromises.set(baseDir, load)
+  await load
+}
+
+async function loadPersistedCache(baseDir: string): Promise<void> {
+  try {
+    const path = usageSnapshotCachePath(baseDir)
+    // Size-check before reading so a corrupt/huge file cannot sink the daemon.
+    if ((await stat(path)).size > MAX_PERSISTED_CACHE_BYTES) return
+    const raw = await readFile(path, "utf8")
+    if (Buffer.byteLength(raw) > MAX_PERSISTED_CACHE_BYTES) return
+    const parsed = JSON.parse(raw) as Partial<PersistedCacheFile> | null
+    if (
+      parsed === null ||
+      typeof parsed !== "object" ||
+      parsed.version !== CACHE_VERSION ||
+      parsed.entries === null ||
+      typeof parsed.entries !== "object" ||
+      Array.isArray(parsed.entries)
+    ) {
+      return
+    }
+    const prefix = baseDir.endsWith(sep) ? baseDir : baseDir + sep
+    const decoded: Array<[string, SnapshotFileCache]> = []
+    for (const [path, rawEntry] of Object.entries(parsed.entries)) {
+      // Any malformed entry condemns the file: a corrupt cache must never be
+      // partially trusted, and one clean full read rebuilds it.
+      if (!path.startsWith(prefix)) return
+      const entry = decodePersistedEntry(rawEntry)
+      if (!entry) return
+      decoded.push([path, entry])
+    }
+    for (const [path, entry] of decoded) {
+      if (!cache.has(path)) cache.set(path, entry)
+    }
+  } catch {
+    // Absent/corrupt cache → cold read. Never throws.
+  } finally {
+    loadedBaseDirs.add(baseDir)
+  }
+}
+
+function decodePersistedEntry(raw: unknown): SnapshotFileCache | undefined {
+  if (raw === null || typeof raw !== "object") return undefined
+  const e = raw as Record<string, unknown>
+  const dev = e.dev
+  const ino = e.ino
+  const readSize = e.readSize
+  const mtimeMs = e.mtimeMs
+  const ctimeMs = e.ctimeMs
+  if (
+    typeof dev !== "number" || !Number.isFinite(dev) ||
+    typeof ino !== "number" || !Number.isFinite(ino) ||
+    typeof readSize !== "number" || !Number.isFinite(readSize) || readSize < 0 ||
+    typeof mtimeMs !== "number" || !Number.isFinite(mtimeMs) ||
+    typeof ctimeMs !== "number" || !Number.isFinite(ctimeMs) ||
+    typeof e.pending !== "string" ||
+    typeof e.head !== "string" ||
+    typeof e.tail !== "string" ||
+    !Array.isArray(e.records)
+  ) {
+    return undefined
+  }
+  let pending: Buffer
+  try {
+    pending = Buffer.from(e.pending, "base64")
+  } catch {
+    return undefined
+  }
+  // Trailing carry is, by construction, newline-free and within the consumed
+  // prefix; anything else is a corrupt entry.
+  if (pending.length > readSize || pending.indexOf(0x0a) !== -1) return undefined
+  const sampleLen = Math.min(FINGERPRINT_BYTES, readSize)
+  let head: Buffer
+  let tail: Buffer
+  try {
+    head = Buffer.from(e.head, "base64")
+    tail = Buffer.from(e.tail, "base64")
+  } catch {
+    return undefined
+  }
+  if (head.length !== sampleLen || tail.length !== sampleLen) return undefined
+  const records: UsageSnapshotRecord[] = []
+  for (const rawRecord of e.records) {
+    if (rawRecord === null || typeof rawRecord !== "object" || Array.isArray(rawRecord)) {
+      return undefined
+    }
+    const record = projectUsageSnapshotRecord(rawRecord as Record<string, unknown>)
+    if (!record) return undefined
+    records.push(record)
+  }
+  return { dev, ino, readSize, pending, records, mtimeMs, ctimeMs, head, tail, fromDisk: true }
+}
+
+function markCacheDirty(baseDir: string): void {
+  dirtyBaseDirs.add(baseDir)
+  const existing = persistTimers.get(baseDir)
+  if (existing) clearTimeout(existing)
+  const timer = setTimeout(() => {
+    persistTimers.delete(baseDir)
+    void persistCache(baseDir)
+  }, PERSIST_DEBOUNCE_MS)
+  // Never keep a short-lived CLI process alive just to flush the cache.
+  timer.unref?.()
+  persistTimers.set(baseDir, timer)
+}
+
+function persistCache(baseDir: string): Promise<void> {
+  const previous = persistChains.get(baseDir) ?? Promise.resolve()
+  const run = previous.then(
+    () => writePersistedCache(baseDir),
+    () => writePersistedCache(baseDir),
+  )
+  const settled = run
+    .then(
+      () => undefined,
+      () => undefined,
+    )
+    .finally(() => {
+      if (persistChains.get(baseDir) === settled) persistChains.delete(baseDir)
+    })
+  persistChains.set(baseDir, settled)
+  return settled
+}
+
+async function writePersistedCache(baseDir: string): Promise<void> {
+  dirtyBaseDirs.delete(baseDir)
+  const prefix = baseDir.endsWith(sep) ? baseDir : baseDir + sep
+  const entries: Record<string, PersistedSnapshotEntry> = {}
+  for (const [path, entry] of cache) {
+    if (!path.startsWith(prefix)) continue
+    entries[path] = {
+      dev: entry.dev,
+      ino: entry.ino,
+      readSize: entry.readSize,
+      mtimeMs: entry.mtimeMs,
+      ctimeMs: entry.ctimeMs,
+      pending: entry.pending.toString("base64"),
+      head: entry.head.toString("base64"),
+      tail: entry.tail.toString("base64"),
+      records: entry.records,
+    }
+  }
+  const payload = JSON.stringify({ version: CACHE_VERSION, entries } satisfies PersistedCacheFile)
+  if (Buffer.byteLength(payload) > MAX_PERSISTED_CACHE_BYTES) return
+  const target = usageSnapshotCachePath(baseDir)
+  const tmp = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`
+  try {
+    await mkdir(baseDir, { recursive: true })
+    await writeFile(tmp, payload, "utf8")
+    await rename(tmp, target)
+  } catch {
+    await unlink(tmp).catch(() => {})
+    // Best-effort cache: a read-only/unwritable base dir must not fail a rollup.
+  }
 }

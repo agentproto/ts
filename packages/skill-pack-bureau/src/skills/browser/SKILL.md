@@ -77,6 +77,13 @@ session does the same.
 `browser_record_start`,
 `browser_record_frame` and `browser_record_stop` record a video of one of your
 tabs, and `browser_live_view` shows one live in the chat (see `reference/capture.md`).
+`browser_select` (a daemon relay) chooses an option in a native `<select>` or
+an ARIA combobox: pass `selector` and exactly one of `label`, `value` or
+`index`, with optional `match` (`exact` or `contains`), `timeoutMs`, `tabId`
+and `instance`. It returns `{ selector, kind, label, value, index, method,
+verified: true }` after re-reading the selection; a missing option answers
+`browser:option_not_found`, an unselectable target `browser:not_selectable`
+and an unverified choice `browser:select_mismatch`.
 
 Every page tool (`browser_navigate`, `browser_evaluate`, `browser_click`,
 `browser_fill`, `browser_screenshot`, `browser_get_dom`) takes an optional

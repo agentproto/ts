@@ -8,6 +8,8 @@
  * off the descriptor.
  */
 import { describe, expect, it } from "vitest"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import type { SessionsRegistry } from "../sessions/sessions.js"
 import type { UsageRollup, UsageSnapshotRecord } from "../accounts/usage-rollup.js"
 import { collectSessionSnapshots, enrichWithRemainingQuota } from "../accounts/usage-rollup-service.js"
@@ -28,11 +30,22 @@ type DescStub = {
   accessProfile?: { profileRef: string }
   harness?: string
   adapterSlug?: string
+  origin?: string
+  sandboxId?: string
+  sandboxDeliveryTarget?: unknown
 }
 
-/** Minimal registry exposing only `list()` + `readUsageSnapshots()`, the two
- *  methods `collectSessionSnapshots` touches. Cast through unknown so we don't
- *  have to satisfy the whole (large) SessionsRegistry surface. */
+/** A path holding no session sidecars. `collectSessionSnapshots` unions the
+ *  registry with the on-disk store, so a stub WITHOUT `transcriptBaseDir` would
+ *  fall back to the default one and scan the host's real sessions — extra rows
+ *  on a developer machine, and exact-array assertions failing there while
+ *  passing in a clean CI container. */
+const EMPTY_SESSIONS_DIR = join(tmpdir(), "agentproto-usage-rollup-no-sessions")
+
+/** Minimal registry exposing only the members `collectSessionSnapshots`
+ *  touches, plus an empty transcript dir so the disk half of that union finds
+ *  nothing. Cast through unknown so we don't have to satisfy the whole (large)
+ *  SessionsRegistry surface. */
 function fakeRegistry(
   descriptors: DescStub[],
   snapshots: Record<string, UsageSnapshotRecord[]>,
@@ -40,6 +53,7 @@ function fakeRegistry(
   return {
     list: () => descriptors,
     readUsageSnapshots: async (id: string) => snapshots[id] ?? [],
+    transcriptBaseDir: EMPTY_SESSIONS_DIR,
   } as unknown as SessionsRegistry
 }
 
@@ -101,6 +115,22 @@ describe("collectSessionSnapshots", () => {
     expect(b).toMatchObject({ profileRef: undefined, harness: "hermes" })
   })
 
+  it("derives each entry's type off the descriptor — ci, sandbox, local", async () => {
+    const registry = fakeRegistry(
+      [
+        { id: "ci", kind: "agent-cli", adapterSlug: "claude-code", origin: "ci:pr-review" },
+        { id: "box", kind: "agent-cli", adapterSlug: "claude-code", sandboxId: "sbx_1" },
+        { id: "plain", kind: "agent-cli", adapterSlug: "claude-code" },
+      ],
+      { ci: [snap(1)], box: [snap(2)], plain: [snap(3)] },
+    )
+    const out = await collectSessionSnapshots(registry)
+    const typeOf = (id: string) => out.find(s => s.sessionId === id)?.type
+    expect(typeOf("ci")).toBe("ci")
+    expect(typeOf("box")).toBe("sandbox")
+    expect(typeOf("plain")).toBe("local")
+  })
+
   it("tolerates a per-session read failure — treats it as no snapshots", async () => {
     const registry = {
       list: () => [
@@ -111,6 +141,7 @@ describe("collectSessionSnapshots", () => {
         if (id === "boom") throw new Error("corrupt transcript")
         return [snap(1)]
       },
+      transcriptBaseDir: EMPTY_SESSIONS_DIR,
     } as unknown as SessionsRegistry
     const out = await collectSessionSnapshots(registry)
     expect(out.map(s => s.sessionId)).toEqual(["a"])
@@ -131,6 +162,7 @@ describe("collectSessionSnapshots", () => {
         inFlight--
         return [snap(1)]
       },
+      transcriptBaseDir: EMPTY_SESSIONS_DIR,
     } as unknown as SessionsRegistry
     const out = await collectSessionSnapshots(registry)
     expect(out.map(s => s.sessionId)).toEqual(ids)
@@ -149,6 +181,7 @@ describe("collectSessionSnapshots", () => {
         read.push(id)
         return [snap(1)]
       },
+      transcriptBaseDir: EMPTY_SESSIONS_DIR,
     } as unknown as SessionsRegistry
     const out = await collectSessionSnapshots(registry, { profileRef: "max" })
     expect(out.map(s => s.sessionId)).toEqual(["mine"])
@@ -172,6 +205,7 @@ function rollupWithProfiles(profileRefs: string[]): UsageRollup {
     byProfile: profileRefs.map(profileRef => ({ profileRef, ...emptyBucket() })),
     byModel: [],
     byHarness: [],
+    byType: [],
     sessionsConsidered: profileRefs.length,
   }
 }

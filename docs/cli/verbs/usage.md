@@ -51,6 +51,10 @@ by model
 
 by harness
   claude-code  $18.4210 · 1200000 in / 400000 out tok · 5000 unpriced tok
+
+by type
+  ci  $12.2800 · 800000 in / 260000 out tok · 5000 unpriced tok
+  local  $6.1410 · 400000 in / 140000 out tok · 0 unpriced tok
 ```
 
 ## See also
