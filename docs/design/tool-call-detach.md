@@ -28,8 +28,11 @@ things follow from that today:
 2. **Waiting is a loop.** `inbox_wait`, `approval_wait` and `session_monitor`
    cap at 45 to 49 s and return `timedOut`. The agent calls again, and again.
    If the approval never comes, the agent spends its turn doing nothing.
-3. **Every tool solves it alone.** Five tools have a `wait: false` / `waitMs`
-   option and a dedicated `*_status` poll tool. Each new long tool would need
+3. **Every tool solves it alone.** Six tools share the job registry and have
+   a `wait: false` / `waitMs` option with a dedicated `*_status` poll tool
+   (`branch_gc`, `worktree_gc`, `session_gc`, `sandbox_checkpoint_gc`,
+   `session_wrapup_plan`, `session_wrapup_apply`); `review_run` has its own
+   `review_status`. Each new long tool would need
    the same pair, and none of them tells the caller when the work is done.
 
 The target behaviour, for every harness, with no change in the adapters:
@@ -50,7 +53,7 @@ decision lands, which is the behaviour an operator expects.
 | **Registration proxies** in `mcpServerFactory` (`packages/runtime/src/index.ts`): `withToolDenyGate` (`tools/tool-deny-gate.ts`), `withDeferredTools`, `withToolSubset`, `withToolExclusion` | `Proxy` around the per-request `McpServer` that intercepts `server.tool` / `server.registerTool`. Only the deny gate wraps the handler, and it only decides before the call. It never sees a duration or a result. | **Reuse the seam.** The detach wrapper is one more proxy of the same shape. It is not folded into the deny gate, which is a security gate and is absent when the caller is unknown. |
 | **`withBrowserObservers`** (`browser/observers.ts`) | The only wrapper that measures a call and sees its result, for `browser_*` tools only. | Precedent for an after-call wrapper. Not generalised here. |
 | **`docs/design/tool-hooks-enrichers.md`** | Design only. Specifies `withToolHooks` on this same seam, with a module-scope `WeakSet<McpServer>` for install-once. | **Share the seam and the install rule** (section 3.1). Neither design waits for the other. |
-| **Background job registry**, `createBackgroundJobRegistry` (`automation/background-jobs.ts`) | Module-scope job map plus result files on disk, a `waitMs` race (`timedOutWaiting`), `backgroundView` / `progressView`. Used by `branch_gc`, `worktree_gc`, `session_gc`, the wrap-up tools and the sandbox checkpoint gc. Poll only: no caller field, no completion callback, running jobs are lost on a daemon restart. | **Extend it**, do not fork it: add the caller, a settle callback and a durable "running" record (section 4). |
+| **Background job registry**, `createBackgroundJobRegistry` (`automation/background-jobs.ts`) | Module-scope job map plus result files on disk, a `waitMs` race (`timedOutWaiting`), `backgroundView` / `progressView`. Used by six tools (section 0). Poll only: no caller field, no completion callback, a status union of `running`, `done`, `failed`, results kept 1 h, and running jobs lost on a daemon restart. | **Extend it**, do not fork it: add the caller, a settle callback and a durable "running" record (section 4). |
 | **Background-task wake**, `queueBackgroundTaskWake` / `fireBackgroundTaskWake` (`sessions/sessions.ts`), prompt text in `automation/background-task-wake.ts` | When a harness-native background task settles on an idle session, the registry waits a grace window, then calls `enqueuePrompt(..., { source: "background-task", queue: true })`. Private closures, fed by driver events only. | **Reuse the report format and the coalescing idea.** The delivery call is the same one; the trigger is new. |
 | **Approval wake**, `wireApprovalWake` (`approvals/wake.ts`) | On `approval:decided`, sends a notice to the requester, when the request was made with `wake: true`. | **Extend** (section 5.2). This already is "the approval arrives later, prompt me again", with three gaps. |
 | **`session_follow`** (`orchestration/session-follow.ts`, `session-follow-store.ts`) | Durable standing subscription that sends digests and can revive a dead follower. | **Extend with a one-shot form** for `session_monitor` (section 5.3). |
@@ -73,13 +76,18 @@ timeout or a promote-to-background behaviour.
 
 ### 2.2 Resolution
 
-The most specific setting wins:
+**First, the floor.** The hard `never` set of section 6 is evaluated before
+anything else. A call that falls in it is synchronous, and no argument,
+session option or config entry can change that.
+
+For every other call, the most specific setting wins:
 
 1. **The call**: an optional `detach` argument (section 2.4).
 2. **The session**: `detach` in the spawn options, stored on the descriptor.
 3. **The tool**: `tools.detach` in `config.json`, keyed by target id.
-4. **The built-in table**: a small list in code for tools whose contract
-   requires a mode (section 6 for `never`, the wait family in section 5).
+4. **The built-in defaults**: a small table in code that gives a starting
+   mode and threshold to the long-work list and the wait family. It only
+   holds defaults, never a prohibition.
 5. **The host default**: `tools.detachDefault`, `{ mode: "auto", afterMs: 15000 }`.
 
 ```jsonc
@@ -111,14 +119,13 @@ result inside an MCP client's own timeout.
   "jobId": "tj_9f3a1c2e",
   "tool": "mcp_imported_call",
   "startedAt": "2026-12-22T10:04:11.000Z",
-  "report": "wake",
   "hint": "Still running. You will be prompted with the result when it settles. Keep working; do not poll. tool_job_get reads it on demand."
 }
 ```
 
-`report` is `wake` when the daemon will prompt the caller, and `poll` when it
-cannot (section 6). The shape is the same for every tool, so a harness or a
-skill learns it once.
+The shape is the same for every tool, so a harness or a skill learns it once.
+A detached result always means the caller will be prompted: a call with no
+caller session is never detached (section 6).
 
 ### 2.4 The per-call override
 
@@ -128,9 +135,10 @@ to the input schema of the tools it may detach, at registration time. A tool
 resolved to `never` by the built-in table gets no such argument.
 
 To keep `tools/list` small, slice 1 injects the argument only on the tools of
-the built-in table (the long-work list and the wait family). Programmatic
-clients can also send `_meta["io.agentproto/detach"]`, which works on any
-tool. Everything else is steered per tool or per session.
+the built-in defaults table (the long-work list and the wait family). A
+client that identified its session can also send
+`_meta["io.agentproto/detach"]`, which works on any tool outside the floor.
+Everything else is steered per tool or per session.
 
 ### 2.5 The report
 
@@ -143,18 +151,29 @@ Result (first 2 000 characters):
 Full result: tool_job_get { "jobId": "tj_9f3a1c2e" }
 ```
 
-- Delivery is `registry.enqueuePrompt(callerSessionId, text, { queue: true, source: "tool-job:<id>", coalesceKey: "tool-job:<sessionId>" })`.
+- Delivery is `registry.enqueuePrompt(callerSessionId, text, { queue: true, source: "tool-job:<id>", coalesceKey: "tool-job:<sessionId>", merge })`.
+- **Batching is done in two places**, because `coalesceKey` alone replaces
+  the waiting item (newest wins) and only acts on the queue arm:
+  - the report module holds settled jobs of one session for a short window
+    (2 s) and sends one prompt for the batch, so an idle session does not
+    start one turn per job;
+  - the `merge` callback concatenates the report blocks when a batch arrives
+    while an earlier one is still queued behind a busy turn.
 - **Idle** session: a turn starts. **Busy** session: the report waits in the
-  prompt queue and is delivered at turn end. Several jobs settling close
-  together are merged into one prompt through the coalesce key.
+  prompt queue and is delivered at turn end.
 - **Dead or idle-reaped** session: `enqueuePrompt` resumes it. This is the
   reason the report does not go through `sendMessage`.
 - The source is added to `AUTOMATED_SOURCE_RE`
   (`automation/session-retirement.ts`), so a retired session with a successor
   is not revived as if a person had written to it.
-- A session that is **awaiting an answer** to a structured question must not
-  consume the report as that answer. The report is held until the question is
-  answered, the way a child's message already is.
+- A session that is **awaiting an answer** to a structured question needs two
+  new protections; neither exists today. The `tool-job:` source gets the
+  exemption `child:` sources have (`isChildPromptSource`,
+  `sessions/prompt-queue.ts`), so the report is never matched as the answer.
+  That exemption alone is not enough: the prompt would still start a turn,
+  which clears the pending question. The report module therefore **holds**
+  the batch while the session has a pending question and sends it once the
+  question is answered or dropped.
 - Failure and cancellation use the same block with `failed` or `cancelled`
   and the error text.
 
@@ -227,12 +246,18 @@ Three tools, one family doc (`tool-docs/tool-jobs.ts`):
 | `tool_job_list` | The caller's open and recent jobs. |
 | `tool_job_cancel` | Aborts the job's signal and settles it as `cancelled`. |
 
-Results are kept 24 h, with the same sweep as today. A session may hold at
-most 16 open jobs; past that, the call stays synchronous and says why.
+Results are kept 24 h. That is a change: today's retention is 1 h
+(`JOB_RETENTION_MS`). The sweep mechanism is reused, with the longer window
+for this registry only. A session may hold at most 16 open jobs; past that,
+the call stays synchronous and says why.
+
+**Statuses.** `BackgroundJob.status` is `running | done | failed` today. This
+design adds `cancelled` (section 4, `tool_job_cancel`) and `timed-out`
+(section 5), so the registry and its view types are extended for both.
 
 **Session state.** An open job is a new `waitingOn` kind, `tool-job`
 (`sessions/waiting-on.ts`), so the session lists and status views show what a
-quiet session is waiting for. `hasSessionWait` (`sessions/session-waits.ts`)
+quiet session is waiting for. `hasSessionWait` (`automation/idle-reaper.ts`)
 counts it, so the idle reaper spares the session. Without this change a
 session that returned early could be reaped before its report: today the
 reaper ignores follows, the inbox and, outside sandboxes, background tasks.
@@ -291,7 +316,7 @@ seconds, continues, and is prompted on approval, refusal or expiry.
 ### 5.3 `session_monitor`
 
 At the threshold the call registers a **one-shot follow**: the follow store
-gains `once: true` and `expiresAt`. It fires on the first matching event for
+gains `once: true` (it already has `expiresAt`). It fires on the first matching event for
 the watched ids, delivers through the follow path (which already revives a
 dead follower) and removes itself. An expiry settles the job as `timed-out`.
 
@@ -305,11 +330,15 @@ dead follower) and removes itself. An expiry settles the job as `timed-out`.
 
 ## 6. What stays synchronous
 
-Built-in `never`, not overridable by config:
+This is the floor of section 2.2: always synchronous, whatever the call, the
+session or the config says.
 
 - **A call with no caller session**: `dispatchTool`, cron, routines, workflow
-  tool steps, and any client that did not identify a session. Such a client
-  may still ask for `always` through `_meta`; it then gets `report: "poll"`.
+  tool steps, and any client that did not identify a session. The wrapper is
+  not installed for them (section 3.1), so no argument or `_meta` key can
+  detach such a call. A poll-only detach for these clients is left out: it
+  would need the wrapper on the caller-less path, where the in-process
+  dispatcher expects a result.
 - **`agent_start` / `agent_prompt` answered as an MCP task** (AIP-78): the
   result is rewritten by the task layer.
 - **A call answered by the human gate** with an `InputRequiredResult`.
@@ -337,7 +366,7 @@ before anything is allowed to return early.
 1. **Wrapper, tool jobs, report, session state, config**, enabled for the
    long-work list: `mcp_imported_call`, `app_tool_call` and exposed app
    tools, `command_execute`, `review_run`, `cron_run`, `app_call`, and the
-   five tools that have a job registry today. Their `wait` / `waitMs` and
+   six tools that have a job registry today. Their `wait` / `waitMs` and
    `*_status` contracts are untouched; `*_status` becomes an alias of
    `tool_job_get`. Host default is `never` in this slice; the list is `auto`.
 2. **Wait family**: `approval_wait` with the three approval fixes, then
@@ -398,10 +427,10 @@ in a subfolder.
 | `index.ts` | Install the proxy in `mcpServerFactory`; boot sweep. |
 | `automation/background-jobs.ts` | Caller field, settle callback, no result file for a call that never detached. |
 | `config/config-schema.ts` | `tools.detach`, `tools.detachDefault`. |
-| `sessions/waiting-on.ts`, `sessions/session-waits.ts` | The `tool-job` kind; the reaper spares it. |
+| `sessions/waiting-on.ts`, `automation/idle-reaper.ts` | The `tool-job` kind; `hasSessionWait` counts it, so the reaper spares the session. |
 | `automation/session-retirement.ts` | `tool-job:` in `AUTOMATED_SOURCE_RE`. |
 | `approvals/engine.ts`, `approvals/wake.ts` | Late wake target, wake on every terminal state, expiry timer (slice 2). |
-| `orchestration/session-follow-store.ts` | `once`, `expiresAt` (slice 2). |
+| `orchestration/session-follow-store.ts` | `once` (slice 2). |
 | `messaging/message-tools.ts` | `inbox_wait` adapter, `wakeAfterMs` (slice 2). |
 
 ## 10. Tests
@@ -412,12 +441,15 @@ Each one must fail on the code before its slice.
   the wrapper on and off, and leaves no file.
 - A handler that resolves after `afterMs`: the call returns the detached
   shape, the handler is not aborted, the caller receives exactly one report.
-- Two jobs settling inside the coalesce window produce one prompt.
+- Two jobs settling inside the batch window produce one prompt on an idle
+  session, and one merged prompt when queued behind a busy turn.
 - A refused call (deny grant) never creates a job.
 - A call with no caller session stays synchronous under `auto`.
 - A session with an open job is not reaped; it is once the job settles.
 - A running record found at boot is reported as `failed` / `host-restart`.
-- The report is not consumed as the answer of a pending structured question.
+- The report is neither matched as the answer of a pending structured
+  question nor delivered before that question is answered.
+- A config entry cannot detach a call that is in the floor of section 6.
 - Slice 2: an `inbox_wait` detached then cancelled does not swallow the next
   message; an approval that expires with nobody reading it wakes the waiter.
 
