@@ -32,7 +32,7 @@ import {
   type ProvenanceInfo,
   type SessionRef,
 } from "./provenance.js"
-import { isArtifactBasename, listPreciousIgnoredEntries } from "./ignored-artifacts.js"
+import { isArtifactEntry, listPreciousIgnoredEntries } from "./ignored-artifacts.js"
 import { mapWithConcurrency } from "./concurrency.js"
 
 // ── tree axis ─────────────────────────────────────────────────────────
@@ -303,7 +303,7 @@ async function newestIgnoredMtimeMs(
   const deadline = currentExecDeadline()
   let newest: number | null = null
   let visited = 0
-  const walk = async (abs: string): Promise<void> => {
+  const walk = async (abs: string, rel: string): Promise<void> => {
     if (deadline?.aborted) throw deadline.reason instanceof Error ? deadline.reason : new Error("aborted")
     if (++visited > maxEntries) {
       throw new Error(`ignored-entry mtime walk passed ${maxEntries} entries in ${worktreePath}`)
@@ -323,11 +323,18 @@ async function newestIgnoredMtimeMs(
       return
     }
     for (const child of children) {
-      if (isArtifactBasename(child.name, artifacts, { isDirectory: child.isDirectory() })) continue
-      await walk(join(abs, child.name))
+      // Never walk into a `.git` (a nested checkout's object store is hardlinked
+      // with its parent's packs: its mtimes are not this worktree's activity).
+      if (child.name === ".git") continue
+      const childRel = rel ? `${rel}/${child.name}` : child.name
+      if (isArtifactEntry(child.isDirectory() ? `${childRel}/` : childRel, artifacts)) continue
+      await walk(join(abs, child.name), childRel)
     }
   }
-  for (const entry of entries) await walk(resolve(worktreePath, entry.replace(/\/+$/, "")))
+  for (const entry of entries) {
+    const rel = entry.replace(/\/+$/, "")
+    await walk(resolve(worktreePath, rel), rel)
+  }
   return newest
 }
 

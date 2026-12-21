@@ -90,6 +90,7 @@ import {
   type WorktreeStatusEntry,
   type GcPlanEntry,
   type GcApplyOutcome,
+  resolveRepoGcRules,
 } from "@agentproto/worktree"
 import {
   toWorktreeStatusView,
@@ -776,8 +777,8 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
     includeDetached,
     protectedPaths,
     noisePaths,
-    ignoredArtifacts,
-    activeMinutes,
+    ignoredArtifacts: ignoredArtifactsInput,
+    activeMinutes: activeMinutesInput,
     expectedPlan,
     reviewedPaths,
     onProgress,
@@ -796,6 +797,11 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
     const repoName = repoLabel(repoRoot)
     const memo = new FileVerdictMemoStore()
     const defaultBranchRef = `origin/${defaultBranch}`
+    const layered = await resolveRepoGcRules(repoRoot, defaultBranchRef)
+    const ignoredArtifacts = ignoredArtifactsInput ?? layered.ignoredArtifacts
+    const activeMinutes = activeMinutesInput ?? layered.activeMinutes
+    // An explicit per-call window (even 0) overrides the layered idle window.
+    const minIdleHours = activeMinutesInput !== undefined ? undefined : layered.minIdleHours
 
     // Applying a plan an earlier dry run produced: no re-plan, `applyGc` re-checks every
     // entry against it and skips whatever changed since (`skipped-stale`).
@@ -815,6 +821,7 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
             ...(noisePaths ? { noisePaths } : {}),
             ...(ignoredArtifacts ? { ignoredArtifacts } : {}),
             ...(activeMinutes !== undefined ? { activeMinutes } : {}),
+            ...(minIdleHours !== undefined ? { minIdleHours } : {}),
             ...(onProgress ? { onProgress } : {}),
           })
 
@@ -835,6 +842,7 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
       ...(noisePaths ? { noisePaths } : {}),
       ...(ignoredArtifacts ? { ignoredArtifacts } : {}),
       ...(activeMinutes !== undefined ? { activeMinutes } : {}),
+      ...(minIdleHours !== undefined ? { minIdleHours } : {}),
       // Same store and repo key `branch_gc` reads its verdicts from.
       ...(reviewedPaths?.length ? { reviewed: { paths: reviewedPaths, verdicts: new FileBranchVerdictStore() } } : {}),
     })
@@ -1471,7 +1479,7 @@ async function runGc(args: readonly string[]): Promise<number> {
   }
   const noisePaths =
     values.noise === undefined ? undefined : values.noise.split(",").map((p) => p.trim()).filter(Boolean)
-  const ignoredArtifacts =
+  let ignoredArtifacts: string[] | undefined =
     values["ignored-artifacts"] === undefined
       ? undefined
       : values["ignored-artifacts"].split(",").map((p) => p.trim()).filter(Boolean)
@@ -1506,6 +1514,16 @@ async function runGc(args: readonly string[]): Promise<number> {
   const includeDetached = Boolean(values["include-detached"])
   const salvageDirty = Boolean(values["salvage-dirty"])
   const defaultBranchRef = `origin/${defaultBranch}`
+  let layered
+  try {
+    layered = await resolveRepoGcRules(repoRoot, defaultBranchRef)
+  } catch (err) {
+    process.stderr.write(`agentproto worktree gc: invalid gc rules layer, refusing to run: ${err instanceof Error ? err.message : String(err)}\n`)
+    return 2
+  }
+  ignoredArtifacts ??= layered.ignoredArtifacts
+  const minIdleHours = activeMinutes !== undefined ? undefined : layered.minIdleHours
+  activeMinutes ??= layered.activeMinutes
 
   const plan = await planGc({
     repoRoot,
@@ -1521,6 +1539,7 @@ async function runGc(args: readonly string[]): Promise<number> {
     ...(noisePaths ? { noisePaths } : {}),
     ...(ignoredArtifacts !== undefined ? { ignoredArtifacts } : {}),
     ...(activeMinutes !== undefined ? { activeMinutes } : {}),
+    ...(minIdleHours !== undefined ? { minIdleHours } : {}),
   })
 
   if (!values.apply) {
@@ -1540,6 +1559,7 @@ async function runGc(args: readonly string[]): Promise<number> {
     ...(noisePaths ? { noisePaths } : {}),
     ...(ignoredArtifacts !== undefined ? { ignoredArtifacts } : {}),
     ...(activeMinutes !== undefined ? { activeMinutes } : {}),
+    ...(minIdleHours !== undefined ? { minIdleHours } : {}),
   })
   printGcOutcomes(outcomes, Boolean(values.json))
   return outcomes.some((o) => o.result === "failed") ? 1 : 0

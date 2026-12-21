@@ -52,6 +52,8 @@ export const DEFAULT_GC_IGNORED_ARTIFACTS: readonly string[] = [
   ".cache",
   ".parcel-cache",
   ".pnpm-store",
+  ".pnpm-vstores",
+  ".husky/_",
   ".eslintcache",
   ".DS_Store",
   "coverage",
@@ -96,6 +98,59 @@ export function isArtifactBasename(
     const re = new RegExp(`^${pattern.split("*").map(escapeRegExp).join("[^/]*")}$`)
     return re.test(basename)
   })
+}
+
+/**
+ * `true` iff the collapsed ignored `entry` (`a/b/c/` or `a/b/file`) is covered
+ * by one of `patterns`. A pattern without `/` is a basename pattern
+ * ({@link isArtifactBasename}, applied to the entry's last segment). A pattern
+ * WITH a `/` is a path glob matched against the entry's path relative to the
+ * worktree root — `*` stays inside a segment, `**` crosses segments — and also
+ * covers everything under a matching ancestor (`projects/agentproto/*` covers
+ * `projects/agentproto/ts/dist`).
+ */
+export function isArtifactEntry(entry: string, patterns: readonly string[]): boolean {
+  const isDirectory = entry.endsWith("/")
+  const path = entry.replace(/\/+$/, "")
+  const basenamePatterns = patterns.filter((p) => !p.includes("/"))
+  if (isArtifactBasename(entryBasename(entry), basenamePatterns, { isDirectory })) return true
+  const pathPatterns = patterns.filter((p) => p.includes("/"))
+  if (pathPatterns.length === 0) return false
+  const segments = path.split("/")
+  for (let i = 1; i <= segments.length; i++) {
+    const prefix = segments.slice(0, i).join("/")
+    if (pathPatterns.some((p) => pathGlobToRegExp(p).test(prefix))) return true
+  }
+  return false
+}
+
+const pathGlobCache = new Map<string, RegExp>()
+
+function pathGlobToRegExp(pattern: string): RegExp {
+  const cached = pathGlobCache.get(pattern)
+  if (cached) return cached
+  const compiled = compilePathGlob(pattern)
+  pathGlobCache.set(pattern, compiled)
+  return compiled
+}
+
+function compilePathGlob(pattern: string): RegExp {
+  const trimmed = pattern.replace(/^\.\//, "").replace(/\/+$/, "")
+  let out = ""
+  for (let i = 0; i < trimmed.length; i++) {
+    const c = trimmed[i]!
+    if (c === "*" && trimmed[i + 1] === "*") {
+      if (trimmed[i + 2] === "/") {
+        out += "(?:.*/)?"
+        i += 2
+      } else {
+        out += ".*"
+        i += 1
+      }
+    } else if (c === "*") out += "[^/]*"
+    else out += escapeRegExp(c)
+  }
+  return new RegExp(`^${out}$`)
 }
 
 function escapeRegExp(text: string): string {
@@ -166,7 +221,7 @@ export function preciousIgnoredEntries(entries: readonly string[], patterns: rea
   // Deepest first, so a directory is resolved after its descendants.
   const sorted = [...entries].sort((a, b) => b.length - a.length)
   for (const entry of sorted) {
-    if (isArtifactBasename(entryBasename(entry), patterns, { isDirectory: entry.endsWith("/") })) continue
+    if (isArtifactEntry(entry, patterns)) continue
     const prefix = entry.endsWith("/") ? entry : `${entry}/`
     const descendants = sorted.filter((other) => other !== entry && other.startsWith(prefix))
     if (descendants.length === 0 || descendants.some((d) => precious.has(d))) precious.add(entry)
