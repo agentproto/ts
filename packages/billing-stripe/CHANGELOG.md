@@ -1,5 +1,11 @@
 # @agentproto/billing-stripe
 
+## 0.1.8
+
+### Patch Changes
+
+- @agentproto/billing@1.0.2
+
 ## 0.1.7
 
 ### Patch Changes

@@ -1,5 +1,16 @@
 # @agentproto/pair-client
 
+## 1.5.2
+
+### Patch Changes
+
+- cac330d: Count any frame from the daemon as proof the pairing channel is alive, not only a pong. The pong shares one FIFO with response bodies, so on a slow link a multi-MB page in flight held it back past the 10 s deadline: the client dropped the channel mid-transfer and reconnected, and the next attempt did the same. A ping with no frame of any kind for `pongTimeoutMs` still drops the channel.
+- aa12bb3: Compress large text responses (a multi-MB single-file UI) with gzip across the pairing tunnel. The daemon advertises `httpResponseGzip` in its hello; a client that supports it opts in per request, and the daemon re-compresses a buffered text body of 32 KiB or more when that saves at least 10 %. The client inflates it transparently. Older daemons and clients keep the uncompressed path. A phone on a mobile link now receives about a quarter of the bytes before the page can start.
+- Updated dependencies [aa12bb3]
+- Updated dependencies [eee4912]
+  - @agentproto/acp@0.17.5
+  - @agentproto/secrets@2.6.1
+
 ## 1.5.1
 
 ### Patch Changes

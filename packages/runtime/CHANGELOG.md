@@ -1,5 +1,77 @@
 # @agentproto/runtime
 
+## 6.20.0
+
+### Minor Changes
+
+- b4d7764: Seed sandbox box workspaces with the versioned command allowlist canonical: the workspace setup copies `allowed-commands.repo.json` into `<home>/<workspaceSlug>/.agentproto/allowed-commands.json` when the clone carries it, and the command tool family doc documents the canonical, its derivation via `scripts/agentproto/allowed-commands.mjs`, and the box seeding.
+- c380f31: `catchUp` is now writable on cron jobs: `cron_create`, `cron_update`, `POST /cron` and `PATCH /cron/:id` accept it, and `CronScheduler.update()` stores it on the targeted job so missed-fire catch-up can be forced on or off after creation.
+- 1054eaa: Add `cron_get`: read one scheduled job's complete record with its `health` projection and live run state (`running`, `runningSessionId`). `GET /cron/:id` now reports the same `health` and run state alongside the job.
+- 0b89c46: `cron_run` gains `wait` (default `true`): `wait: false` returns once the action is dispatched with `fired` and `sessionId`, leaving the observation and the ledger write in the background, and `fired: false` reports a run already in progress. An operator-stopped session is recorded with `reason: "stopped"` without counting as a job failure or auto-pausing. `cron_update` merges a partial action patch when its kind is unchanged. `POST /cron/:id/run` now also returns `fired` and `sessionId`, and `agentproto cron run` reports an already-running job instead of a stale result.
+- db56689: Label Langfuse session traces with origin, harness, model, account and parent session metadata/tags.
+- 18803eb: Fuse same-source plain prompts at queue drain: consecutive queued prompts from the same source dispatch as ONE turn (bounded to `MERGED_PROMPT_MAX_ITEMS` messages / `MERGED_PROMPT_MAX_CHARS` characters, same `system` slice), while a "Send now" delivery (`onlyId`) still runs exactly one item. The tickets of fused prompts start and end with the turn that absorbed them, so blocking senders and the AIP-78 task projection see the turn's own outcome.
+- 62a526c: Relay `browser_select` to Bureau: choose an option in a native `<select>` or an ARIA combobox by label, value or index, forwarding `match` and `timeoutMs` and returning the verified selection. Document the relayed tool in the browser tool family and the Bureau browser skill.
+- 02daa9b: Restore stable tunnels by default on daemon boot, adopt a still-running connector process instead of spawning a duplicate, and add `agentproto tunnel start <id-or-name>` (alias `restart`) over `POST /tunnels/:id/start` to restart an existing stopped or errored tunnel in place without creating a new one or changing its stable URL or provider identity.
+- ff51158: Durable **usage journal**. Every write of a `usage_snapshot` now also appends one record to `<agentproto home>/usage/records-<YYYY-MM-DD>.jsonl`: one file per day of writing, append-only, one JSON object per line, synchronously appended so the bytes are handed to the kernel before the call returns. The record carries `schema: "agentproto/usage/v1"`, an installation-scoped `eventId` (`journalId:sessionId:transcriptSeq`), a dense `seq`, the `ts` and transcript `seq` of the mirrored line, the descriptor's attribution (`sessionId`, `parentSessionId`, `depth`, `account`, `harness`, `workspace`) and the cumulative counters with money as decimal strings. It is built by whitelist, so no prompt text, output text, tool arguments or credentials can reach it. A failed append is counted instead of thrown and surfaces as `journalHealth` on the usage rollup, so a failing journal is visible from the same output as spend. `writeRecord` now returns the line it wrote, and `recordUsageSnapshot` takes an optional descriptor for the journal's attribution.
+- 531753c: Add a session-type dimension to the usage rollup. A new `SessionType` (`local` | `sandbox` | `ci`) and `deriveSessionType()` classify a session from fields that already exist on its descriptor — an `origin` starting `ci:` is `ci`, one starting `sandbox:` or a descriptor carrying `sandboxId` / `sandboxDeliveryTarget` is `sandbox`, and anything else, including an absent or unknown origin, is `local`. `rollupUsage()` now returns a `byType` breakdown that partitions `total` like the other axes, the `usage_rollup` tool accepts `type` in `groupBy` and returns `byType`, and `agentproto usage` prints a `by type` section.
+
+### Patch Changes
+
+- 43b36b5: Resolve `agent_start` bare agent ids against the daemon workspace catalog when the spawn cwd has no manifest, falling back past an unreadable repo-local manifest to the catalog or a built-in role of the same name.
+- a02fa34: An installed app's UI page and its `/ui/assets/*` files now accept a request whose `Origin` is the pair page's own origin, as signed by the daemon onto the request on the pairing path. A browser sends `Origin` on a module script, so every JS chunk of a split UI was refused with `403 forbidden_origin` over a pairing while the stylesheet (no `Origin`) loaded. The check is the signed public-base header, which a web page cannot forge; the browser drive-by guard is unchanged for every other route and origin.
+- 4cfe05b: Serve an app UI shell and its assets to a page that proves its own origin with
+  Fetch Metadata (`Sec-Fetch-Site: same-origin` plus a matching `Origin`), and warn
+  when a shell request is refused instead of answering 403 silently.
+- 7b3de55: Harden automatic compaction: fall back to the embedded model catalog when adapter context size is missing/zero; use catalog window for percentage scaling when adapter size is much smaller than the real model window while keeping the adapter cap; add explicit auto-compaction settings (`autoCompactEnabled`, `autoCompactAtPct`, `autoCompactMinPct`) with window-relative defaults (no fixed 150k floor); skip agentproto auto-compaction by default for harnesses that compact natively (claude-code, codex, opencode, antigravity, mistral-vibe) unless explicitly enabled; surface one-time disabled notices/status; and avoid retrying/counting floor compaction when no tokens are freed.
+- c037e3e: Sync generated catalog data from the pinned provider sources.
+- 72bd07d: Honor `AGENTPROTO_E2B_TEMPLATE` in auto overflow template parity and pricing checks so per-account e2b template overrides are recognized consistently and fail closed for unknown custom templates.
+- 94c59f2: session_follow no longer re-delivers the same pr-opened / pr-merged event: deliveries are de-duplicated durably per (follower, session, PR, type) and survive a daemon restart, and a PR already watched by an active sentinel of the same follower is not also reported by the follow.
+- 23d1036: Free-tier quota handling: a free preset's migration now lands on another configured free account when one exists, and the `model-answers` sandbox preflight runs for authenticated spawns on free presets too.
+- 8658ebc: Langfuse generations are no longer pinned to cost 0 when a session reports a zero cost. Both egress paths now emit `costDetails` only for a strictly positive cost: `recordUsageSnapshot`, and the `usage_update` → `turn-end` update. The usage reader reports 0 for routes it cannot price (opencode-go, opencode zen) and `applyUsageRead` synthesizes a `usage_update` frame from it, so an explicit 0 was reaching Langfuse, which takes it as authoritative instead of pricing the model; a later update omitting the field cannot clear it back. A positive runtime cost still wins on both paths, token usage is unaffected, and a snapshot whose only content was a zero cost no longer enqueues an id-only update.
+- 30b05bd: The Langfuse session tracer now stamps the model on a turn's generation at creation, taken from the session metadata it already holds (derived from the session descriptor). Previously the generation only got a model when the runtime's usage snapshot reported one, and an adapter that does not report it left the generation with no model at all — Langfuse prices a generation per model, so its cost stayed at 0 even for models the project defines prices for. The usage snapshot keeps priority: a snapshot that carries a model still overwrites the seeded value. When the descriptor carries no model, the field stays absent as before.
+- db386cc: Preserve the caller session identity on daemon MCP mounts when an HTTP MCP client drops the URL query string. The gateway now also accepts the caller identity carried in the mount path, and self-mounts emit the identity in the path, query, and header so child sessions stay attached to their parent.
+- c68462e: Treat the MCP SDK's `Not connected` transport error (and neighbouring socket/stream death shapes) as a dead connection in the imported-MCP proxy and client pool: drop the dead client and its cached tool list, coalesce concurrent reconnects into one open, and invalidate the handle when the transport closes on its own so import status stops reporting `connected`. Business `isError` results still do not reset the connection.
+- f51ee7a: The `ui://` resource of an installed app now serves `index.mcp.html` when it sits next to `ui.path`. An app whose web page is a small shell plus hashed asset files ships that self-contained copy for MCP hosts, which render the resource in a sandbox that cannot fetch sibling files; the web page (`GET /apps/:id/ui`) is unchanged.
+- e0ae1b2: Keep app installation links, launch URLs, and scopes within the public gateway prefix. Retry paired browser reads once when the tunnel disconnects.
+
+  Re-arm idle pairing listeners at the minimum delay after a normal park timeout and count those timeouts in daemon diagnostics.
+
+- d6028b0: Test and document that a scheduled cron slot coming due during an in-flight run's observation stays due and fires once after the observation ends.
+- e309db2: Keep permanent sessions and the ownership lineage of live or restarting children available after daemon startup, even when a workspace exceeds its ordinary session history limit.
+
+  Resolve older sessions by ID from durable history and carry ownership and prompt grants through named permanent-session handoffs.
+
+- 43d82f7: A failed sandbox boot is kept as a visible error session (status, lastError and an `[error]` transcript line) instead of being forgotten and disappearing from every listing.
+- e129f54: Skip sandbox ledger rows whose provider slug cannot be resolved during an automatic sandbox gc pass instead of counting them as reap failures. An unresolvable provider is logged as nothing and the row is left untouched; a provider that throws while resolving remains a counted failure.
+- baca6ef: Stream the action-decision report over the journal files instead of reading them synchronously, and bound `delivery-ledger.jsonl` with a single rotated generation so long-lived daemons do not block the event loop or grow the ledger without limit.
+- e0e1144: The usage rollup now reads the durable store, not just the registry. `collectSessionSnapshots` unions the sessions the daemon holds in memory with the on-disk `<sessions>/<id>/index.json` sidecars it is no longer holding — another machine's sessions, rows dropped by the boot-history cap, sidecars never re-registered after a restart — so spend that was really incurred no longer vanishes from `total`. A session seen from both sides counts once (the registry row wins, it carries the live attribution), `onlyIds`/`profileRef` still apply to the union, and archived rows still count. Snapshots keep coming from the same `usage_snapshot` reader; an index's cumulative `costUsd` is never substituted for them, because it carries no baseline and would report a session's lifetime spend as in-window. The disk side reuses the cold-list scan and its existing `COLD_TTL_MS` (30 s) cache, so a rollup does not re-read thousands of sidecars per call.
+- b802f88: The `usage_rollup` collector no longer re-streams every session transcript on each call. `readUsageSnapshots` keeps each session's projected `usage_snapshot` records and consumed byte offset in memory — invalidated on file replacement, truncation, or a same-size in-place rewrite — and reads only the appended tail on later rollups, scanning raw chunks for `usage_snapshot` lines instead of decoding every line. After warm-up an unchanged transcript costs one `stat` and zero disk reads, while a newly appended snapshot is visible to the next rollup. Totals, filters, and archived/durable sessions are unchanged.
+- 1601e99: The incremental `usage_snapshot` projection used by `usage_rollup` is now persisted to a versioned, atomically written cache file under the transcript base directory. After a daemon restart, the first rollup loads that cache (validating each session's `dev`/`ino`/`size`/`mtime`/`ctime` and a small prefix sample before trusting its offset) and reads only appended tails instead of re-streaming every unchanged transcript. Truncation, same-size in-place rewrites, larger replacements, deletion, malformed input, and an unknown/corrupt cache version all fall back to a full read. Rollup totals, filters, archived/durable sessions and enrichment are unchanged.
+- Updated dependencies [14fd16d]
+- Updated dependencies [c037e3e]
+- Updated dependencies [7f2b97e]
+- Updated dependencies [15775c0]
+- Updated dependencies [92c7ad7]
+- Updated dependencies [e0ae1b2]
+- Updated dependencies [baca6ef]
+- Updated dependencies [aa12bb3]
+- Updated dependencies [eee4912]
+  - @agentproto/model-catalog@0.21.0
+  - @agentproto/decision@0.4.0
+  - @agentproto/auth@2.2.1
+  - @agentproto/pairing-host@0.6.7
+  - @agentproto/delivery@0.3.4
+  - @agentproto/acp@0.17.5
+  - @agentproto/providers-store@0.4.21
+  - @agentproto/inference-endpoint@1.0.20
+  - @agentproto/secrets@2.6.1
+  - @agentproto/delivery-github@0.3.4
+  - @agentproto/sentinel@0.9.4
+  - @agentproto/harness@4.5.6
+  - @agentproto/billing@1.0.2
+  - @agentproto/sandbox@1.0.17
+  - @agentproto/secrets-broker-local@0.2.3
+
 ## 6.19.0
 
 ### Minor Changes

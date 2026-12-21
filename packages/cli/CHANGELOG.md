@@ -1,5 +1,41 @@
 # @agentproto/cli
 
+## 1.49.0
+
+### Minor Changes
+
+- 02daa9b: Restore stable tunnels by default on daemon boot, adopt a still-running connector process instead of spawning a duplicate, and add `agentproto tunnel start <id-or-name>` (alias `restart`) over `POST /tunnels/:id/start` to restart an existing stopped or errored tunnel in place without creating a new one or changing its stable URL or provider identity.
+- 531753c: Add a session-type dimension to the usage rollup. A new `SessionType` (`local` | `sandbox` | `ci`) and `deriveSessionType()` classify a session from fields that already exist on its descriptor — an `origin` starting `ci:` is `ci`, one starting `sandbox:` or a descriptor carrying `sandboxId` / `sandboxDeliveryTarget` is `sandbox`, and anything else, including an absent or unknown origin, is `local`. `rollupUsage()` now returns a `byType` breakdown that partitions `total` like the other axes, the `usage_rollup` tool accepts `type` in `groupBy` and returns `byType`, and `agentproto usage` prints a `by type` section.
+
+### Patch Changes
+
+- bac5076: Accept bundled app tool IDs declared in `.agentproto/tools/` when validating `ui.tools`, matching runtime tool dispatch.
+- 0b89c46: `cron_run` gains `wait` (default `true`): `wait: false` returns once the action is dispatched with `fired` and `sessionId`, leaving the observation and the ledger write in the background, and `fired: false` reports a run already in progress. An operator-stopped session is recorded with `reason: "stopped"` without counting as a job failure or auto-pausing. `cron_update` merges a partial action patch when its kind is unchanged. `POST /cron/:id/run` now also returns `fired` and `sessionId`, and `agentproto cron run` reports an already-running job instead of a stale result.
+- 5fc930a: Handle transient launchd busy errors during daemon service reload and recover missing or busy launchd jobs on start/restart instead of reporting a false success or a misleading reinstall hint.
+- ef2fd95: Run macOS daemon restarts from a detached helper so the launchd stop/start sequence survives the daemon tearing down its own session tree.
+- cc2aa06: Make daemon reloads resilient to launchd's transient `5` (I/O error) as well as `37` (busy) with a bounded, growing back-off, and stop reporting a daemon `start` as successful when the only `/health` answer comes from the outgoing pid.
+- be5c298: `daemon stop|restart|uninstall` no longer act on the registered service from another HOME (including an `AGENTPROTO_HOME` override): they stop only that HOME's own daemon, by pid, and `--force-service` can no longer cross HOMEs (it still overrides a port mismatch within the service's HOME). Each stop is traced in `daemon.log` with the requester (pid and parent command) and the HOME it targeted.
+- eee4912: The tunnel server can report one entry per forwarded HTTP request (`onHttpLog`: method, path without query string, status, response bytes, duration, and whether it ended early), and the daemon writes it as one `[tunnel-http]` log line. It makes a dropped or slow pairing channel observable instead of guessed. No headers, query string or body are ever included.
+- Updated dependencies [14fd16d]
+- Updated dependencies [c037e3e]
+- Updated dependencies [15775c0]
+- Updated dependencies [92c7ad7]
+- Updated dependencies [e0ae1b2]
+- Updated dependencies [aa12bb3]
+- Updated dependencies [eee4912]
+  - @agentproto/model-catalog@0.21.0
+  - @agentproto/auth@2.2.1
+  - @agentproto/pairing-host@0.6.7
+  - @agentproto/acp@0.17.5
+  - @agentproto/inference-endpoint@1.0.20
+  - @agentproto/secrets@2.6.1
+  - @agentproto/sentinel@0.9.4
+  - @agentproto/harness@4.5.6
+  - @agentproto/sandbox-box@0.2.58
+  - @agentproto/sandbox-computer@0.9.8
+  - @agentproto/sandbox-e2b@0.12.9
+  - @agentproto/sandbox-instabox@0.2.25
+
 ## 1.48.0
 
 ### Minor Changes

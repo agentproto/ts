@@ -1,5 +1,12 @@
 # @agentproto/sentinel
 
+## 0.9.4
+
+### Patch Changes
+
+- Updated dependencies [baca6ef]
+  - @agentproto/delivery@0.3.4
+
 ## 0.9.3
 
 ### Patch Changes
