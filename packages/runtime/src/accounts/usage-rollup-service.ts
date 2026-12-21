@@ -46,9 +46,12 @@ import { flushUsageSnapshotCache } from "./usage-snapshot-log.js"
  *    so leaving them out under-counted every total. The registry row WINS on an
  *    id collision, so a session seen from both sides counts exactly ONCE.
  *
- * The disk side rides on the existing cold-list scan, which caches its one
- * directory walk for `COLD_TTL_MS` (30 s), so a rollup does not re-read
- * thousands of sidecars on every call. Snapshots are then read per session
+ * The disk side depends on the caller. Without `sinceMs` (the supervisor cost
+ * gate) it rides on the cold-list scan, which caches its one directory walk
+ * for `COLD_TTL_MS` (30 s). With `sinceMs` (`usage_rollup` and
+ * `GET /usage/rollup`, which pass their window start) it bypasses that scan: one
+ * `readdir` plus one `stat` of each transcript per call, and only the sidecars
+ * of recently modified sessions are parsed. Snapshots are then read per session
  * through the SAME `usage_snapshot` reader either way — an index's cumulative
  * `costUsd` is never substituted for the real snapshots, because it carries no
  * baseline and would report a session's lifetime spend as in-window.

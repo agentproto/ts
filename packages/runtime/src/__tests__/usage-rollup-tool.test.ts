@@ -6,6 +6,9 @@
  */
 
 import { afterEach, describe, expect, it } from "vitest"
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
@@ -21,15 +24,31 @@ type DescStub = {
   origin?: string
 }
 
-/** Only `list()` + `readUsageSnapshots()` are touched by the collector; the
- *  cast keeps the test off the rest of the (large) registry surface. */
+const tmpDirs: string[] = []
+
+/** Only `list()`, `readUsageSnapshots()` and `transcriptBaseDir` are touched by
+ *  the collector; the cast keeps the test off the rest of the (large) registry
+ *  surface. The rollup reads only sessions whose transcript was modified inside
+ *  the window, so each descriptor gets an `events.jsonl` in a temp base dir,
+ *  last modified `ageMs[id]` ago (default: just now). */
 function fakeRegistry(
   descriptors: DescStub[],
   snapshots: Record<string, UsageSnapshotRecord[]>,
+  ageMs: Record<string, number> = {},
 ): SessionsRegistry {
+  const base = mkdtempSync(join(tmpdir(), "usage-rollup-tool-"))
+  tmpDirs.push(base)
+  for (const d of descriptors) {
+    mkdirSync(join(base, d.id), { recursive: true })
+    const events = join(base, d.id, "events.jsonl")
+    writeFileSync(events, "")
+    const when = new Date(Date.now() - (ageMs[d.id] ?? 0))
+    utimesSync(events, when, when)
+  }
   return {
     list: () => descriptors,
     readUsageSnapshots: async (id: string) => snapshots[id] ?? [],
+    transcriptBaseDir: base,
   } as unknown as SessionsRegistry
 }
 
@@ -42,6 +61,7 @@ describe("usage_rollup tool, type dimension", () => {
   const closers: Array<() => Promise<void>> = []
   afterEach(async () => {
     while (closers.length) await closers.pop()!()
+    while (tmpDirs.length) rmSync(tmpDirs.pop()!, { recursive: true, force: true })
   })
 
   async function callUsageRollup(
@@ -104,6 +124,24 @@ describe("usage_rollup tool, type dimension", () => {
     }
     expect(result.byType).toEqual([
       { type: "ci", spentUsd: 0.25, tokensIn: 100, tokensOut: 40, unpricedTokens: 0 },
+    ])
+  })
+
+  it("ignores a session whose transcript predates the window (sinceMs path)", async () => {
+    const now = new Date().toISOString()
+    const registry = fakeRegistry(
+      [
+        { id: "s-fresh", kind: "agent-cli", harness: "codex", origin: "cli" },
+        { id: "s-stale", kind: "agent-cli", harness: "codex", origin: "cli" },
+      ],
+      { "s-fresh": [snap(now)], "s-stale": [snap(now)] },
+      { "s-stale": 30 * 24 * 3_600_000 },
+    )
+
+    const result = await callUsageRollup(registry, { window: "7d", groupBy: ["type"] })
+
+    expect(result.byType).toEqual([
+      { type: "local", spentUsd: 0.25, tokensIn: 100, tokensOut: 40, unpricedTokens: 0 },
     ])
   })
 

@@ -57,7 +57,10 @@ export const USAGE_SNAPSHOT_CACHE_FILE = ".usage-snapshot-cache.json"
 const CACHE_VERSION = 1
 /** Coalesce direct-reader writes; a long-lived daemon keeps the file warm. */
 const PERSIST_DEBOUNCE_MS = 150
-/** Ignore an absurd persisted file rather than loading it into heap. */
+/** Ignore an absurd persisted file rather than loading it into heap. The file
+ *  is read whole and parsed on the first rollup, so this bounds the transient
+ *  heap (about the file size, twice over while parsing); a store whose entries
+ *  outgrow it is neither written nor loaded, and every transcript is re-read. */
 const MAX_PERSISTED_CACHE_BYTES = 128 * 1024 * 1024
 /** Prefix sample kept to reject a replaced file that happens to reuse the
  *  inode and grew past the cached offset. */
