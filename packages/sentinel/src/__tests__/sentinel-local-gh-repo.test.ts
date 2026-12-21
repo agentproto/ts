@@ -22,7 +22,7 @@ interface FakePr {
   headRefName: string
   author: string
   reviews: Array<{ login: string; state: string; submittedAt: string }>
-  checks: Array<{ name: string; conclusion: string | null }>
+  checks: Array<{ name: string; conclusion: string | null; databaseId?: number; workflow?: string }>
 }
 
 const REPO = "acme/widgets"
@@ -95,6 +95,8 @@ function fakeGh(prs: FakePr[], calls?: string[][], runs: FakeRun[] = []): GhRunn
                             name: c.name,
                             status: c.conclusion === null ? "IN_PROGRESS" : "COMPLETED",
                             conclusion: c.conclusion === null ? null : c.conclusion.toUpperCase(),
+                            ...(c.databaseId !== undefined ? { databaseId: c.databaseId } : {}),
+                            ...(c.workflow ? { checkSuite: { workflowRun: { workflow: { name: c.workflow } } } } : {}),
                           })),
                         },
                       },
@@ -252,6 +254,41 @@ describe("local-gh repo scope", () => {
     now += 60_000
     r = await step(provider, handle)
     expect(r.types).toEqual([])
+  })
+
+  it("judges a check by its newest run: a cancelled run superseded on the same head is not a failure", async () => {
+    // A `pull_request` workflow with `cancel-in-progress` runs on `opened`,
+    // then again on the `edited` a bot makes to the PR body: the head carries
+    // one cancelled and one newer run of the same check.
+    let now = Date.parse("2026-10-05T12:00:00Z")
+    const prs: FakePr[] = []
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: fakeGh(prs), nowMs: () => now })
+    let handle = await provider.create(repoSpec(), DELIVERY)
+    handle = (await step(provider, handle)).handle
+
+    now += 60_000
+    prs.push(pr(3, { createdAt: "2026-10-05T12:00:30Z" }))
+    handle = (await step(provider, handle)).handle
+
+    const footer = (databaseId: number, conclusion: string | null) => ({
+      name: "Provenance footer",
+      workflow: "PR provenance footer",
+      databaseId,
+      conclusion,
+    })
+    now += 60_000
+    prs[0]!.checks = [footer(10, "cancelled"), footer(12, null), { name: "Build", workflow: "CI", databaseId: 11, conclusion: "success" }]
+    let r = await step(provider, handle)
+    handle = r.handle
+    expect(r.types).toEqual([])
+
+    now += 60_000
+    prs[0]!.checks = [footer(10, "cancelled"), footer(12, "success"), { name: "Build", workflow: "CI", databaseId: 11, conclusion: "success" }]
+    r = await step(provider, handle)
+    handle = r.handle
+    expect(r.types).toEqual(["github.check_suite.completed#3"])
+    expect(r.events[0]!.data).toMatchObject({ conclusion: "success" })
+    expect(r.events[0]!.data).not.toHaveProperty("failed")
   })
 
   it("does not announce PRs that predate the watch, even when they fall out of the stored set", async () => {

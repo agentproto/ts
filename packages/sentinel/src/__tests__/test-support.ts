@@ -367,14 +367,18 @@ async function fakeFetchPrStatus(
     gh,
     `repos/${pr.repo}/pulls/${pr.number}/reviews?per_page=100`,
   )
-  let checks: Array<{ name: string; conclusion: string | null }> | undefined
+  let checks: Array<{ name: string; conclusion: string | null; id?: number }> | undefined
   if (pull.head?.sha) {
     try {
-      const runs = await ghJson<{ check_runs?: Array<{ name?: string; conclusion?: string | null }> }>(
+      const runs = await ghJson<{ check_runs?: Array<{ id?: number; name?: string; conclusion?: string | null }> }>(
         gh,
         `repos/${pr.repo}/commits/${pull.head.sha}/check-runs?per_page=100`,
       )
-      checks = (runs.check_runs ?? []).map((c) => ({ name: String(c.name ?? ""), conclusion: c.conclusion ?? null }))
+      checks = (runs.check_runs ?? []).map((c) => ({
+        name: String(c.name ?? ""),
+        conclusion: c.conclusion ?? null,
+        ...(typeof c.id === "number" ? { id: c.id } : {}),
+      }))
     } catch {
       checks = undefined
     }

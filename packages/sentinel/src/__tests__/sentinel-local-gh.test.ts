@@ -26,7 +26,7 @@ interface FakeGhState {
   merged: boolean
   headSha: string
   reviews: Array<{ login: string; state: string; submittedAt: string }>
-  checks: Array<{ name: string; conclusion: string | null }>
+  checks: Array<{ name: string; conclusion: string | null; id?: number }>
 }
 
 function makeFakeGh(state: FakeGhState): GhRunner {
@@ -38,7 +38,9 @@ function makeFakeGh(state: FakeGhState): GhRunner {
       )
     }
     if (path.includes("/check-runs")) {
-      return JSON.stringify({ check_runs: state.checks.map(c => ({ name: c.name, conclusion: c.conclusion })) })
+      return JSON.stringify({
+        check_runs: state.checks.map(c => ({ name: c.name, conclusion: c.conclusion, ...(c.id !== undefined ? { id: c.id } : {}) })),
+      })
     }
     if (path.includes("/pulls/")) {
       return JSON.stringify({
@@ -192,6 +194,37 @@ describe("localGhSentinelProvider", () => {
     expect(after.events[0]!.subject).toBe(SUBJECT)
     expect(after.events[0]!.terminal).toBe(false)
     expect(after.events[0]!.data.conclusion).toBe("success")
+  })
+
+  it("a cancelled run superseded by a newer run of the same check is not a failure", async () => {
+    // `cancel-in-progress` on a workflow that fires on `opened` then `edited`:
+    // the head lists the cancelled run AND the newer one.
+    const state: FakeGhState = {
+      number: 42,
+      state: "open",
+      merged: false,
+      headSha: "sha1",
+      reviews: [],
+      checks: [{ name: "Provenance footer", conclusion: null, id: 10 }],
+    }
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
+    let handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
+    handle = { ...handle, cursor: (await provider.poll!(handle, 50)).cursor }
+
+    state.checks = [
+      { name: "Provenance footer", conclusion: "cancelled", id: 10 },
+      { name: "Provenance footer", conclusion: null, id: 12 },
+    ]
+    const running = await provider.poll!(handle, 50)
+    expect(running.events).toEqual([])
+    handle = { ...handle, cursor: running.cursor }
+
+    state.checks = [
+      { name: "Provenance footer", conclusion: "success", id: 12 },
+      { name: "Provenance footer", conclusion: "cancelled", id: 10 },
+    ]
+    const done = await provider.poll!(handle, 50)
+    expect(done.events.map(e => [e.type, e.data.conclusion])).toEqual([["github.check_suite.completed", "success"]])
   })
 
   it("a new review produces one pull_request_review.submitted event", async () => {

@@ -116,11 +116,17 @@ export async function fetchPrStatus(gh: GhRunner, pr: ReviewPrRef, now: () => Da
   let checks: PrStatusSnapshot["checks"]
   if (pull.head?.sha) {
     try {
-      const runs = await ghJson<{ check_runs?: Array<{ name?: string; conclusion?: string | null }> }>(
+      const runs = await ghJson<{ check_runs?: Array<{ id?: number; name?: string; conclusion?: string | null }> }>(
         gh,
         `repos/${pr.repo}/commits/${pull.head.sha}/check-runs?per_page=100`,
       )
-      checks = (runs.check_runs ?? []).map((c) => ({ name: String(c.name ?? ""), conclusion: c.conclusion ?? null }))
+      // `id` orders the runs of one check: a head can carry a cancelled run
+      // and the newer one that superseded it (the sentinel keeps the newest).
+      checks = (runs.check_runs ?? []).map((c) => ({
+        name: String(c.name ?? ""),
+        conclusion: c.conclusion ?? null,
+        ...(typeof c.id === "number" ? { id: c.id } : {}),
+      }))
     } catch {
       checks = undefined
     }

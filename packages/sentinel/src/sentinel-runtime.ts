@@ -1316,6 +1316,16 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
 
   // ── Shared per-event pipeline (poll + push) ─────────────────────────
 
+  /** A replay group that was not sent: free its batch keys and its delivery
+   *  claims, so the next attempt (by this sentinel or another one watching
+   *  the same session) delivers it. */
+  function unholdReplayGroup(items: readonly PreparedDelivery[]): void {
+    for (const item of items) {
+      pendingBatchKeys.delete(batchKey(item.sentinel.id, item.event.id))
+      deliveryDedupe.release(item.targetSessionId, item.event.id, item.sentinel.id)
+    }
+  }
+
   async function processEvents(
     sentinelId: string,
     provider: SentinelProviderHandle,
@@ -1437,6 +1447,14 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
             await bookkeepPrepared(prepared)
             continue
           }
+          if (!deliveryDedupe.claim(prepared.targetSessionId, event.id, current.id)) {
+            // The feed snapshot reaches every watcher of the feed: another
+            // sentinel already delivered (or holds) this event for the same
+            // session. Book it here, without a second copy.
+            writeLedgerFor(prepared, { outcome: "duplicate" })
+            await bookkeepPrepared(prepared)
+            continue
+          }
           pendingBatchKeys.add(batchKey(current.id, event.id))
           replayGroup.push(prepared)
         } catch (err) {
@@ -1477,12 +1495,12 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       } catch (err) {
         // The combined send failed for a reason other than a dead target:
         // nothing was marked seen, so the next attempt delivers them again.
-        for (const item of replayGroup) pendingBatchKeys.delete(batchKey(item.sentinel.id, item.event.id))
+        unholdReplayGroup(replayGroup)
         log(`[sentinel-runtime] ${first.sentinel.id} replayed delivery failed: ${describeError(err)}`)
         haltedOnError = true
       }
     } else {
-      for (const item of replayGroup) pendingBatchKeys.delete(batchKey(item.sentinel.id, item.event.id))
+      unholdReplayGroup(replayGroup)
     }
 
     return { haltedOnError, delivered, stoppedEarly, heldForBatch }
