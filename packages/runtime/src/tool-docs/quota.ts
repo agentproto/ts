@@ -46,6 +46,7 @@ export const quotaToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "`basis: \"probe\"` readings (Anthropic subscriptions) send one tiny request, so each read spends about one token of the subscription.",
         "A reading with a window at 0 and a `resetsAt` closes the account in the health file as a side effect, and headroom reopens it.",
+        "It does not store its figures for `account_health_list`'s `quota` field; that field comes only from a stored live remaining-quota probe.",
         "`refresh` is accepted and ignored: nothing is cached, every call is live.",
         "Only some endpoints have a reader; others return `no_reader`.",
       ],

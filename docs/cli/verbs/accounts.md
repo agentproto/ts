@@ -120,8 +120,12 @@ every account of a slot) with:
   said when, in the error this host received (`resets in 1d 9h`,
   `resets 12pm (Europe/Paris)`, `retry after ...`); `estimated`: nothing was
   said, so a backoff by strike (30 min, 2 h, 6 h, then 24 h);
-- the reason, the strike count, and for an Anthropic profile the last remaining
-  quota a reader stored (no live probe is made, nothing is billed).
+- the reason, the strike count, and, only when a live probe has stored one, for
+  an Anthropic profile the last remaining quota a reader stored (`quota` is
+  omitted otherwise; no live probe is made, nothing is billed). A `quota status`
+  read updates account health but does not store its figures here; a live
+  remaining-quota probe (such as the `usage_rollup` MCP tool with `probe: true`)
+  fills it.
 
 An account returns BY ITSELF once `until` has passed: nothing to unblock after a
 renewal. A clean turn on it clears the entry; the same failure again on the
