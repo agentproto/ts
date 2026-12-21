@@ -201,6 +201,7 @@ import { mimeTypeForExtension, sessionAttachmentsDir, sessionEventsPath } from "
 import { listSessionArtifacts, resolveArtifactPath, resolveSiteFile } from "../sessions/artifacts.js"
 
 import { openEventRecords } from "../transcripts/events-jsonl-reader.js"
+import { sendEventsTail } from "./session-events-tail.js"
 
 import { createTranscriptToUiMapper } from "../chat-stream.js"
 import { monitorSessionWait, type SessionWaitEvent } from "../orchestration/orchestration-tools.js"
@@ -8528,11 +8529,8 @@ code { color: #9ad; }
   }
 
   if (suffix === "/events" && req.method === "GET") {
-    // Raw structured events.jsonl records — the same on-disk capture
-    // /export's daemon-events strategy reads, exposed directly so a web
-    // panel can render rich components instead of the collapsed
-    // markdown/JSON transcript. Read-only GET, no auth gate (same
-    // policy as /export / /preview).
+    // Raw structured events.jsonl records (what /export's daemon-events
+    // strategy reads) for rich panels. Read-only GET, no auth gate, like /export.
     // BOOTSTRAP P7b — sync a device-mirrored session's host turns into
     // events.jsonl BEFORE reading (best-effort; absent ⇒ unchanged).
     if (deviceMirrorSync) {
@@ -8556,14 +8554,16 @@ code { color: #9ad; }
     }
     const since = sinceRaw !== null ? Number.parseInt(sinceRaw, 10) : 0
     const limit = clampInt(qs.get("limit"), 500, 1, 2000)
+    const tailRaw = qs.get("tail")
+    if (tailRaw !== null) {
+      await sendEventsTail(req, res, id, tailRaw)
+      return true
+    }
 
-    // events.jsonl is always keyed by the agentproto session id (same
-    // resolution export's daemon-events strategy relies on) — `id` above
-    // already resolved to that via findByIdOrName, falling back to the
-    // raw path segment when the registry doesn't know it.
-    // Seeks via the cached seq→offset index, skips lines at/below the
-    // cursor without JSON.parse, and stops at the first record past `limit`
-    // (events-jsonl-reader.ts) — a tail read no longer scans the file.
+    // events.jsonl is keyed by the agentproto session id (`id` above, or the
+    // raw path segment when the registry doesn't know it). The read seeks via
+    // the cached seq→offset index and stops one record past `limit`
+    // (events-jsonl-reader.ts), so it never scans the file.
     const filePath = sessionEventsPath(id)
     let records: AsyncGenerator<Record<string, unknown>, void, undefined>
     try {

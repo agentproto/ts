@@ -320,6 +320,7 @@ import { createAppRegistry } from "./apps/registry.js"
 import { appEventName, hostEventRegistrations } from "./action-hooks/event-bindings.js"
 import { makeInstalledAppUiApps, createUiHtmlCache } from "./apps/ui-apps.js"
 import { createSessionEventBus } from "./sessions/event-bus.js"
+import { bridgeSessionEvents } from "./sessions/runtime-event-bridge.js"
 import {
   createActionRegistry,
   createAgentOnScanner,
@@ -2880,10 +2881,9 @@ export async function createGateway(
   // What each session's harness actually loaded from this daemon's `/mcp`
   // mount (fed by `startHttpServer`, read by `session_capabilities`).
   const mcpObservations = createMcpObservationStore()
-  // Wire the ring so every session:* event is buffered for session_events_poll.
-  eventRing.wire(sessionEvents)
-  // Wire the webhook notifier so per-session and global URLs are
-  // notified on turn-end / awaiting-input / exited events.
+  // Buffer every session:* event for session_events_poll; mirror lifecycle onto `/events`.
+  eventRing.wire(sessionEvents); bridgeSessionEvents(sessionEvents, events)
+  // Webhook notifier: per-session and global URLs on turn-end / awaiting-input / exited.
   const webhookNotifier = createWebhookNotifier()
   sessionEvents.onAny(ev => webhookNotifier.onSessionEvent(ev))
   // Unregister per-session URLs on exit so the notifier map doesn't

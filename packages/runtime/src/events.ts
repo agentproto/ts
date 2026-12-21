@@ -66,6 +66,56 @@ export interface ConfigChangedEvent {
   applied: "hot" | "restart-required"
 }
 
+/**
+ * Session and approval frames forwarded from the internal session event bus
+ * (`sessions/runtime-event-bridge.ts`), so a `/events` client can react to
+ * changes instead of re-reading the lists. Frames carry ids and the changed
+ * state only; the full row is one `GET /sessions/:id` away.
+ */
+export interface SessionCreatedEvent {
+  type: "session.created"
+  at: string
+  sessionId: string
+  parentSessionId?: string
+  label?: string
+}
+
+/** `busy` flips true when a prompt starts a turn and false when the turn ends. */
+export interface SessionStateEvent {
+  type: "session.state"
+  at: string
+  sessionId: string
+  busy: boolean
+  awaitingInput?: boolean
+}
+
+export interface SessionEndedEvent {
+  type: "session.ended"
+  at: string
+  sessionId: string
+  status: "exited" | "killed" | "error"
+  exitCode?: number
+  reason?: string
+}
+
+export interface ApprovalRequestedEvent {
+  type: "approval.requested"
+  at: string
+  approvalId: string
+  kind: string
+  taskId?: string
+}
+
+/** `outcome` is the human decision, or `expired` / `cancelled` when the
+ *  request left the pending state without one. */
+export interface ApprovalResolvedEvent {
+  type: "approval.resolved"
+  at: string
+  approvalId: string
+  outcome: "approved" | "denied" | "expired" | "cancelled"
+  taskId?: string
+}
+
 export type RuntimeEvent =
   | BootEvent
   | HeartbeatFiredEvent
@@ -73,6 +123,11 @@ export type RuntimeEvent =
   | ConvTurnEvent
   | RemoteLogEvent
   | ConfigChangedEvent
+  | SessionCreatedEvent
+  | SessionStateEvent
+  | SessionEndedEvent
+  | ApprovalRequestedEvent
+  | ApprovalResolvedEvent
 
 export interface RuntimeEvents {
   on<E extends RuntimeEvent["type"]>(
