@@ -651,6 +651,49 @@ describe("createPrProvenanceReconciler — textual mention lane (C)", () => {
     expect(recorded).toEqual([])
   })
 
+  it("records a comment or checks link as the canonical PR url, once", async () => {
+    // A session pasting `…/pull/N#issuecomment-…` or `…/pull/N/checks`
+    // talks about PR N; recording those raw made one PR several rows.
+    const lines = [
+      JSON.stringify({ kind: "text-delta", text: `Replied on ${PR.url}#issuecomment-7888057352 and see ${PR.url}/checks` }),
+    ]
+    const session = execSession({ eventsPath: writeTranscript(lines) })
+    const { reg, recorded } = fakeRegistry([session, SUPER])
+    const bus = createSessionEventBus()
+    createPrProvenanceReconciler({
+      registry: reg,
+      listToolCalls: async () => [],
+      sessionEvents: bus,
+      resolveOpenPr: async () => null,
+      run: okRun,
+    })
+
+    bus.emit(turnEnd("sess_exec"))
+    await flush()
+    expect(recorded).toEqual([{ sessionId: "sess_exec", number: PR.number, url: PR.url }])
+  })
+
+  it("treats a variant link as already recorded when the descriptor holds the canonical url", async () => {
+    const lines = [JSON.stringify({ kind: "text-delta", text: `Done: ${PR.url}#issuecomment-1` })]
+    const session = execSession({
+      eventsPath: writeTranscript(lines),
+      openedPrs: [{ url: PR.url, number: PR.number }],
+    })
+    const { reg, recorded } = fakeRegistry([session, SUPER])
+    const bus = createSessionEventBus()
+    createPrProvenanceReconciler({
+      registry: reg,
+      listToolCalls: async () => [],
+      sessionEvents: bus,
+      resolveOpenPr: async () => null,
+      run: okRun,
+    })
+
+    bus.emit(turnEnd("sess_exec"))
+    await flush()
+    expect(recorded).toEqual([])
+  })
+
   it("skips lane C entirely when the descriptor has no eventsPath", async () => {
     const session = execSession()
     const { reg, recorded } = fakeRegistry([session, SUPER])

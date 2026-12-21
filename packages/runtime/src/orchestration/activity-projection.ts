@@ -30,6 +30,8 @@
  * emission) lives in `activities.ts`.
  */
 
+import { canonicalPrUrl } from "../review/pr-url.js"
+
 // ── Data model ───────────────────────────────────────────────────────
 
 export const ACTIVITY_STATES = [
@@ -628,6 +630,27 @@ export interface ActivityPrSession {
 export type PrResolvedState = "open" | "merged" | "closed"
 
 /**
+ * A session's opened PRs with each url in canonical form, one row per PR
+ * (first recorded wins). Descriptors written before urls were canonicalized
+ * hold the same PR several times (`…/pull/42`, `…/pull/42#issuecomment-…`,
+ * `…/pull/42/checks`). All of them map to the activity id `pr:<session>:42`;
+ * left as-is, the variant that settles and the ones that never do overwrite
+ * each other in the projector's diff cache on every pass, and each pass
+ * re-announced a PR merged days ago.
+ */
+export function uniqueOpenedPrs<P extends { url: string }>(prs: readonly P[] | undefined): P[] {
+  const seen = new Set<string>()
+  const out: P[] = []
+  for (const pr of prs ?? []) {
+    const url = canonicalPrUrl(pr.url)
+    if (seen.has(url)) continue
+    seen.add(url)
+    out.push(url === pr.url ? pr : { ...pr, url })
+  }
+  return out
+}
+
+/**
  * Project a session's opened PRs. A `pr` activity is `pending` on the forge
  * until a resolved state says otherwise: `merged` → `done`, `closed` →
  * `cancelled` (terminal). The resolved state arrives via the pure
@@ -645,7 +668,7 @@ export function prToActivities(
     resolvedPrMergedAt?: (url: string) => string | undefined
   } = {},
 ): ActivityRecord[] {
-  return (session.openedPrs ?? []).map(pr => {
+  return uniqueOpenedPrs(session.openedPrs).map(pr => {
     const base = (title: string): ActivityRecordBase => ({
       id: `pr:${session.id}:${pr.number}`,
       kind: "pr",

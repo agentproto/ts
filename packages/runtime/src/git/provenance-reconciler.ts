@@ -49,6 +49,7 @@ import { readToolCallRecords } from "../tools/tool-call-log.js"
 import type { ToolCallRecord } from "../tools/tool-call-record.js"
 import { readRecentTurnsSync } from "../sessions/evidence.js"
 import { parsePrUrl } from "../review/pr.js"
+import { canonicalPrUrl } from "../review/pr-url.js"
 import { OUTPUT_SCAN_ADAPTER } from "../sessions/contract.js"
 
 /**
@@ -309,10 +310,12 @@ export function createPrProvenanceReconciler(opts: {
         const re = /https?:\/\/[^\s<>"]+/g
         let m: RegExpExecArray | null
         while ((m = re.exec(turn.text)) !== null) {
-          const url = m[0].replace(/[.,;:)\]]+$/, "")
+          // Canonical form: a link to a PR comment or to its checks tab is the
+          // same PR, never a second one.
+          const url = canonicalPrUrl(m[0].replace(/[.,;:)\]]+$/, ""))
           const parsed = parsePrUrl(url)
           if (!parsed) continue
-          if (desc.openedPrs?.some(known => known.url === url)) continue
+          if (desc.openedPrs?.some(known => canonicalPrUrl(known.url) === url)) continue
           if (scannedPrUrls.has(url)) continue
           scannedPrUrls.add(url)
           try {
