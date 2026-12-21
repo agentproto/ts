@@ -12,7 +12,7 @@
  *     discards everything below it and starts from its own list (`[]` + replace
  *     = "every ignored file is precious").
  *   - `minIdleHours` and `activeMinutes` are scalars: the last layer that sets
- *     them wins. `activeMinutes` (explicit) beats `minIdleHours` (converted ×60).
+ *     them wins. `minIdleHours` (when set) drives the idle window, judged on commits and tracked/untracked file mtimes — never the git index; an explicit per-call `activeMinutes` overrides it.
  *
  * Explicit per-call inputs (`--ignored-artifacts`, `worktree_gc` params) still
  * take precedence over all layers; the layers only replace the defaults.
@@ -62,12 +62,6 @@ export function mergeGcRules(base: ResolvedGcRules, overlay: GcRules | null | un
 /** defaults → each layer in order (typically `[global, workspace]`). */
 export function resolveGcRules(layers: ReadonlyArray<GcRules | null | undefined>): ResolvedGcRules {
   return layers.reduce<ResolvedGcRules>(mergeGcRules, { ignoredArtifacts: [...DEFAULT_GC_IGNORED_ARTIFACTS] })
-}
-
-/** The `activeMinutes` the engine should use: explicit minutes, else idle hours ×60, else `undefined` (engine default). */
-export function effectiveActiveMinutes(rules: ResolvedGcRules): number | undefined {
-  if (rules.activeMinutes !== undefined) return rules.activeMinutes
-  return rules.minIdleHours !== undefined ? Math.round(rules.minIdleHours * 60) : undefined
 }
 
 /**

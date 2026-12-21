@@ -93,7 +93,6 @@ import {
   loadConfigFromBase,
   loadGlobalGcRules,
   resolveGcRules,
-  effectiveActiveMinutes,
 } from "@agentproto/worktree"
 import {
   toWorktreeStatusView,
@@ -771,7 +770,7 @@ function fromGcPlanEntryView(view: WorktreeGcPlanEntryView): GcPlanEntry {
 async function resolveRepoGcRules(
   repoRoot: string,
   defaultBranchRef: string,
-): Promise<{ ignoredArtifacts: string[]; activeMinutes: number | undefined }> {
+): Promise<{ ignoredArtifacts: string[]; activeMinutes: number | undefined; minIdleHours: number | undefined }> {
   const [globalRules, config] = await Promise.all([
     loadGlobalGcRules().catch((err: unknown) => {
       process.stderr.write(`worktree gc: ignoring global gc-rules.json: ${err instanceof Error ? err.message : String(err)}\n`)
@@ -783,7 +782,7 @@ async function resolveRepoGcRules(
     }),
   ])
   const rules = resolveGcRules([globalRules, config?.worktree?.gc])
-  return { ignoredArtifacts: rules.ignoredArtifacts, activeMinutes: effectiveActiveMinutes(rules) }
+  return { ignoredArtifacts: rules.ignoredArtifacts, activeMinutes: rules.activeMinutes, minIdleHours: rules.minIdleHours }
 }
 
 /**
@@ -827,6 +826,8 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
     const layered = await resolveRepoGcRules(repoRoot, defaultBranchRef)
     const ignoredArtifacts = ignoredArtifactsInput ?? layered.ignoredArtifacts
     const activeMinutes = activeMinutesInput ?? layered.activeMinutes
+    // An explicit per-call window (even 0) overrides the layered idle window.
+    const minIdleHours = activeMinutesInput !== undefined ? undefined : layered.minIdleHours
 
     // Applying a plan an earlier dry run produced: no re-plan, `applyGc` re-checks every
     // entry against it and skips whatever changed since (`skipped-stale`).
@@ -846,6 +847,7 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
             ...(noisePaths ? { noisePaths } : {}),
             ...(ignoredArtifacts ? { ignoredArtifacts } : {}),
             ...(activeMinutes !== undefined ? { activeMinutes } : {}),
+            ...(minIdleHours !== undefined ? { minIdleHours } : {}),
             ...(onProgress ? { onProgress } : {}),
           })
 
@@ -866,6 +868,7 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
       ...(noisePaths ? { noisePaths } : {}),
       ...(ignoredArtifacts ? { ignoredArtifacts } : {}),
       ...(activeMinutes !== undefined ? { activeMinutes } : {}),
+      ...(minIdleHours !== undefined ? { minIdleHours } : {}),
       // Same store and repo key `branch_gc` reads its verdicts from.
       ...(reviewedPaths?.length ? { reviewed: { paths: reviewedPaths, verdicts: new FileBranchVerdictStore() } } : {}),
     })
@@ -1539,6 +1542,7 @@ async function runGc(args: readonly string[]): Promise<number> {
   const defaultBranchRef = `origin/${defaultBranch}`
   const layered = await resolveRepoGcRules(repoRoot, defaultBranchRef)
   ignoredArtifacts ??= layered.ignoredArtifacts
+  const minIdleHours = activeMinutes !== undefined ? undefined : layered.minIdleHours
   activeMinutes ??= layered.activeMinutes
 
   const plan = await planGc({
@@ -1555,6 +1559,7 @@ async function runGc(args: readonly string[]): Promise<number> {
     ...(noisePaths ? { noisePaths } : {}),
     ...(ignoredArtifacts !== undefined ? { ignoredArtifacts } : {}),
     ...(activeMinutes !== undefined ? { activeMinutes } : {}),
+    ...(minIdleHours !== undefined ? { minIdleHours } : {}),
   })
 
   if (!values.apply) {
@@ -1574,6 +1579,7 @@ async function runGc(args: readonly string[]): Promise<number> {
     ...(noisePaths ? { noisePaths } : {}),
     ...(ignoredArtifacts !== undefined ? { ignoredArtifacts } : {}),
     ...(activeMinutes !== undefined ? { activeMinutes } : {}),
+    ...(minIdleHours !== undefined ? { minIdleHours } : {}),
   })
   printGcOutcomes(outcomes, Boolean(values.json))
   return outcomes.some((o) => o.result === "failed") ? 1 : 0

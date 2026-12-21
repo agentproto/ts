@@ -3,7 +3,7 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DEFAULT_GC_IGNORED_ARTIFACTS } from "../ignored-artifacts.js"
-import { effectiveActiveMinutes, loadGlobalGcRules, resolveGcRules } from "../gc-rules.js"
+import { loadGlobalGcRules, resolveGcRules } from "../gc-rules.js"
 import { parseConfig } from "../config.js"
 
 describe("resolveGcRules", () => {
@@ -22,11 +22,10 @@ describe("resolveGcRules", () => {
     expect(r.ignoredArtifacts).toEqual(["b"])
   })
 
-  it("scalars: last layer wins; activeMinutes beats minIdleHours", () => {
+  it("scalars: last layer wins", () => {
     expect(resolveGcRules([{ minIdleHours: 1 }, { minIdleHours: 48 }]).minIdleHours).toBe(48)
-    expect(effectiveActiveMinutes(resolveGcRules([{ minIdleHours: 48 }]))).toBe(2880)
-    expect(effectiveActiveMinutes(resolveGcRules([{ minIdleHours: 48, activeMinutes: 10 }]))).toBe(10)
-    expect(effectiveActiveMinutes(resolveGcRules([]))).toBeUndefined()
+    expect(resolveGcRules([{ activeMinutes: 5 }, {}]).activeMinutes).toBe(5)
+    expect(resolveGcRules([]).minIdleHours).toBeUndefined()
   })
 })
 

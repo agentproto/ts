@@ -57,7 +57,7 @@
  */
 
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path"
-import { readFile, readdir, realpath, rm, stat } from "node:fs/promises"
+import { lstat, readFile, readdir, realpath, rm, stat } from "node:fs/promises"
 import { runTool } from "@agentproto/driver"
 import { classifyTipAgainstBase, type BranchVerdictStore } from "./branch-gc.js"
 import { execArgv, execGit, withExecDeadline } from "./exec.js"
@@ -354,13 +354,68 @@ interface IndexActivity {
   active: boolean
 }
 
+/** Upper bound on files stat'ed per worktree by {@link worktreeContentActivityMs}. */
+const CONTENT_ACTIVITY_MAX_FILES = 200_000
+
+/**
+ * Real content activity of a worktree (epoch ms): the newer of its last commit
+ * and the newest mtime among its tracked and untracked-not-ignored files.
+ * Deliberately blind to everything git itself touches — the index, `.git`,
+ * `FETCH_HEAD`, packed refs, a fetch's object writes — and to ignored build
+ * output: only what a person or agent actually committed or edited counts.
+ * `null` when neither signal can be read.
+ */
+export async function worktreeContentActivityMs(repoRoot: string, worktreePath: string): Promise<number | null> {
+  let newest: number | null = null
+  const bump = (ms: number): void => {
+    if (Number.isFinite(ms) && (newest === null || ms > newest)) newest = ms
+  }
+  try {
+    const log = await execArgv("git", ["--no-optional-locks", "-C", worktreePath, "log", "-1", "--format=%ct", "HEAD"], repoRoot)
+    if (log.exitCode === 0) bump(Number(log.stdout.trim()) * 1000)
+  } catch {
+    // vanished mid-sweep: no signal
+  }
+  try {
+    const ls = await execArgv(
+      "git",
+      ["--no-optional-locks", "-C", worktreePath, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+      repoRoot,
+    )
+    if (ls.exitCode === 0) {
+      const files = ls.stdout.split("\0").filter(Boolean).slice(0, CONTENT_ACTIVITY_MAX_FILES)
+      const BATCH = 64
+      for (let i = 0; i < files.length; i += BATCH) {
+        await Promise.all(
+          files.slice(i, i + BATCH).map(async (f) => {
+            try {
+              bump((await lstat(resolve(worktreePath, f))).mtimeMs)
+            } catch {
+              // deleted/renamed since the listing
+            }
+          }),
+        )
+      }
+    }
+  } catch {
+    // no signal
+  }
+  return newest
+}
+
 async function readIndexActivity(
   repoRoot: string,
   worktreePath: string,
   activeMinutes: number | undefined,
   nowMs: number,
+  minIdleHours?: number,
 ): Promise<IndexActivity> {
   const mtimeMs = await worktreeIndexMtimeMs(repoRoot, worktreePath)
+  if (minIdleHours !== undefined && minIdleHours > 0) {
+    // Idle-window mode: judged on commits and tracked/untracked file mtimes, never the index.
+    const contentMs = await worktreeContentActivityMs(repoRoot, worktreePath)
+    return { mtimeMs, active: contentMs !== null && nowMs - contentMs < minIdleHours * 3_600_000 }
+  }
   const windowMs = activeWindowMs(activeMinutes)
   return { mtimeMs, active: windowMs > 0 && mtimeMs !== null && nowMs - mtimeMs < windowMs }
 }
@@ -371,8 +426,13 @@ async function readIndexActivity(
  * on git operations; an editor saving a file moves none of them, so a
  * worktree being edited right now can have an index that is hours old.
  */
-function isDirtyTreeRecentlyWritten(tree: TreeState, activeMinutes: number | undefined, nowMs: number): boolean {
-  const windowMs = activeWindowMs(activeMinutes)
+function isDirtyTreeRecentlyWritten(
+  tree: TreeState,
+  activeMinutes: number | undefined,
+  nowMs: number,
+  minIdleHours?: number,
+): boolean {
+  const windowMs = minIdleHours !== undefined && minIdleHours > 0 ? minIdleHours * 3_600_000 : activeWindowMs(activeMinutes)
   if (!(windowMs > 0) || tree.state !== "dirty" || typeof tree.newestMtimeMs !== "number") return false
   return nowMs - tree.newestMtimeMs < windowMs
 }
@@ -733,6 +793,13 @@ export interface PlanGcInput {
    * `0` disables the guard entirely.
    */
   activeMinutes?: number
+  /**
+   * Hours a worktree must have been idle (see `worktreeContentActivityMs`:
+   * last commit and tracked/untracked file mtimes — never the git index or
+   * anything a fetch touches) before gc may remove it. When set (> 0) it
+   * replaces the index-mtime guard and `activeMinutes`.
+   */
+  minIdleHours?: number
   /**
    * cwds of the sessions the daemon's registry reports alive right now. Fills
    * the liveness axis (`liveness.daemonSessions`, so `sessionCount` reflects
@@ -1160,7 +1227,7 @@ export async function planGc(input: PlanGcInput): Promise<GcPlanEntry[]> {
           // Index mtime FIRST: `computeWorktreeStatus`'s `git status` rewrites the
           // index, so reading it after would report this sweep's own read as
           // recent activity. See the "recent-activity guard" section.
-          const indexActivity = await readIndexActivity(input.repoRoot, worktree.path, input.activeMinutes, nowMs)
+          const indexActivity = await readIndexActivity(input.repoRoot, worktree.path, input.activeMinutes, nowMs, input.minIdleHours)
           const status = await computeWorktreeStatus({
             repoRoot: input.repoRoot,
             repoName: input.repoName,
@@ -1188,7 +1255,7 @@ export async function planGc(input: PlanGcInput): Promise<GcPlanEntry[]> {
             {
               indexMtimeMs: indexActivity.mtimeMs,
               recentlyActive:
-                indexActivity.active || isDirtyTreeRecentlyWritten(status.tree, input.activeMinutes, nowMs),
+                indexActivity.active || isDirtyTreeRecentlyWritten(status.tree, input.activeMinutes, nowMs, input.minIdleHours),
             },
             input.protectedPaths,
           )
@@ -1239,6 +1306,13 @@ export interface ApplyGcOptions {
    * Default `DEFAULT_GC_ACTIVE_MINUTES` (60); `0` disables the guard.
    */
   activeMinutes?: number
+  /**
+   * Hours a worktree must have been idle (see `worktreeContentActivityMs`:
+   * last commit and tracked/untracked file mtimes — never the git index or
+   * anything a fetch touches) before gc may remove it. When set (> 0) it
+   * replaces the index-mtime guard and `activeMinutes`.
+   */
+  minIdleHours?: number
   /** See `PlanGcInput.liveSessionCwds` — re-read at apply time (layer 2) so a session that started after the plan holds the worktree. */
   liveSessionCwds?: readonly string[]
   /**
@@ -1508,7 +1582,7 @@ async function applyOne(entry: GcPlanEntry, options: ApplyGcOptions): Promise<Gc
   // The verdict is applied after `resolveGcClass`, so an entry that
   // reclassified for its own reason still reports that reason first.
   const applyNowMs = options.nowMs ?? Date.now()
-  const indexActivity = await readIndexActivity(options.repoRoot, entry.path, options.activeMinutes, applyNowMs)
+  const indexActivity = await readIndexActivity(options.repoRoot, entry.path, options.activeMinutes, applyNowMs, options.minIdleHours)
   // Layer 2 (PLAN.md §5.2): re-check immediately before touching anything.
   // Re-derive the worktree ref itself, not just its status — a branch can
   // flip between plan and apply (the rendezvous-deploy branch-flip mid-
@@ -1548,7 +1622,7 @@ async function applyOne(entry: GcPlanEntry, options: ApplyGcOptions): Promise<Gc
   // Recent activity beats everything but an already-`hold` verdict: a
   // worktree someone is in right now is never reclaimed OR salvaged, however
   // fresh the plan was when it said otherwise.
-  const recentlyActive = indexActivity.active || isDirtyTreeRecentlyWritten(status.tree, options.activeMinutes, applyNowMs)
+  const recentlyActive = indexActivity.active || isDirtyTreeRecentlyWritten(status.tree, options.activeMinutes, applyNowMs, options.minIdleHours)
   if (recentlyActive && resolved.class !== "hold") {
     return {
       path: entry.path,
@@ -1607,7 +1681,7 @@ async function removeReviewedHold(entry: GcPlanEntry, options: ApplyGcOptions, v
   if (!entry.branch) return skip("detached HEAD: no branch for branch gc to judge")
   const nowMs = options.nowMs ?? Date.now()
   // Index mtime before the status read, as in `applyOne`.
-  const indexActivity = await readIndexActivity(options.repoRoot, entry.path, options.activeMinutes, nowMs)
+  const indexActivity = await readIndexActivity(options.repoRoot, entry.path, options.activeMinutes, nowMs, options.minIdleHours)
   const fresh = await findWorktree(options.repoRoot, entry.path)
   if (!fresh) return { path: entry.path, branch: entry.branch, result: "aborted-vanished" }
   const stale = staleSincePlan(entry, fresh, indexActivity.mtimeMs)
@@ -1723,7 +1797,7 @@ export async function reclaimOneWorktree(
   }
   // Index mtime before the status read below — see "recent-activity guard".
   const reclaimNowMs = options.nowMs ?? Date.now()
-  const indexActivity = await readIndexActivity(options.repoRoot, worktree.path, options.activeMinutes, reclaimNowMs)
+  const indexActivity = await readIndexActivity(options.repoRoot, worktree.path, options.activeMinutes, reclaimNowMs, options.minIdleHours)
   const status = await computeWorktreeStatus({
     repoRoot: options.repoRoot,
     repoName: options.repoName,
@@ -1747,7 +1821,7 @@ export async function reclaimOneWorktree(
     reclaimNowMs,
     {
       indexMtimeMs: indexActivity.mtimeMs,
-      recentlyActive: indexActivity.active || isDirtyTreeRecentlyWritten(status.tree, options.activeMinutes, reclaimNowMs),
+      recentlyActive: indexActivity.active || isDirtyTreeRecentlyWritten(status.tree, options.activeMinutes, reclaimNowMs, options.minIdleHours),
     },
     options.protectedPaths,
   )

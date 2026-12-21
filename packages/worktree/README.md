@@ -327,3 +327,22 @@ worktree whose commits are all mechanical dependency bumps (`chore(deps)` /
 also promoted to `reclaim`. An **open** PR or live-session worktree is always
 **held**, and a **dirty** integrated worktree is only ever archived — never
 discarded — and only when `salvageDirty` is `true`.
+
+## Worktree gc rules (layered)
+
+`agentproto worktree gc`, the `worktree_gc` tool and `POST /worktrees/gc` resolve their rules from three layers, merged in order:
+
+1. built-in defaults (`DEFAULT_GC_IGNORED_ARTIFACTS`);
+2. host-level `$AGENTPROTO_HOME/gc-rules.json` (default `~/.agentproto/gc-rules.json`);
+3. the workspace's `worktree.gc` in `agentproto.json` (read from the committed base ref).
+
+```json
+{ "worktree": { "gc": {
+  "ignoredArtifacts": [".pnpm-vstores", "envs/**/.env.local"],
+  "minIdleHours": 48
+} } }
+```
+
+- `ignoredArtifacts` is additive across layers; set `replaceIgnoredArtifacts: true` to start from that layer's list instead. Entries are basenames (`dist`, `*.log`) or relative path globs (`*` within a segment, `**` across segments).
+- `minIdleHours` (last layer wins): a worktree is only removed once its last commit and its tracked/untracked files are all older than this. The git index, `.git` and anything a fetch touches never count.
+- `activeMinutes` is the legacy index-mtime guard; an explicit per-call value overrides the layered idle window. Explicit per-call `ignoredArtifacts` replace the layers.
