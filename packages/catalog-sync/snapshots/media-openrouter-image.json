@@ -116,14 +116,14 @@
             "arena": "models",
             "category": "image",
             "elo": 1372,
-            "win_rate": 61.7,
+            "win_rate": 61.6,
             "rank": 4
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1387,
-            "win_rate": 67.3,
+            "elo": 1388,
+            "win_rate": 67.1,
             "rank": 1
           }
         ]
@@ -219,7 +219,7 @@
       "default_parameters": {},
       "supported_voices": null,
       "knowledge_cutoff": null,
-      "expiration_date": null,
+      "expiration_date": "2026-12-30",
       "links": {
         "details": "/api/v1/models/recraft/recraft-v2-20261203/endpoints"
       },
@@ -327,15 +327,15 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1377,
+            "elo": 1378,
             "win_rate": 56.9,
             "rank": 3
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1328,
-            "win_rate": 60.9,
+            "elo": 1329,
+            "win_rate": 60.8,
             "rank": 4
           }
         ]
@@ -394,15 +394,15 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1401,
-            "win_rate": 59.9,
+            "elo": 1400,
+            "win_rate": 59.8,
             "rank": 2
           },
           {
             "arena": "models",
             "category": "imageediting",
             "elo": 1344,
-            "win_rate": 63.1,
+            "win_rate": 62.8,
             "rank": 2
           }
         ]
@@ -1706,7 +1706,7 @@
             "arena": "models",
             "category": "image",
             "elo": 1364,
-            "win_rate": 58.1,
+            "win_rate": 58,
             "rank": 5
           },
           {
@@ -1793,7 +1793,7 @@
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1283,
+            "elo": 1282,
             "win_rate": 55.7,
             "rank": 5
           },
@@ -2711,8 +2711,8 @@
         "web_search": "0.014"
       },
       "top_provider": {
-        "context_length": 131072,
-        "max_completion_tokens": 32768,
+        "context_length": 65536,
+        "max_completion_tokens": 58982,
         "is_moderated": false
       },
       "per_request_limits": null,
@@ -2890,7 +2890,7 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1403,
+            "elo": 1404,
             "win_rate": 67.9,
             "rank": 1
           },
@@ -3866,8 +3866,8 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1106,
-            "win_rate": 38.6,
+            "elo": 1107,
+            "win_rate": 38.5,
             "rank": 15
           },
           {
@@ -3880,8 +3880,8 @@
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1083,
-            "win_rate": 38,
+            "elo": 1082,
+            "win_rate": 37.9,
             "rank": 11
           }
         ]
@@ -4054,8 +4054,8 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1242,
-            "win_rate": 54.6,
+            "elo": 1243,
+            "win_rate": 54.5,
             "rank": 10
           },
           {
@@ -4129,7 +4129,7 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1238,
+            "elo": 1239,
             "win_rate": 49,
             "rank": 11
           },
@@ -4330,7 +4330,7 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1228,
+            "elo": 1229,
             "win_rate": 55.6,
             "rank": 13
           },
@@ -4375,7 +4375,7 @@
       },
       "top_provider": {
         "context_length": null,
-        "max_completion_tokens": 128000,
+        "max_completion_tokens": 65536,
         "is_moderated": false
       },
       "per_request_limits": null,
@@ -4450,7 +4450,7 @@
       },
       "top_provider": {
         "context_length": null,
-        "max_completion_tokens": 128000,
+        "max_completion_tokens": 65536,
         "is_moderated": false
       },
       "per_request_limits": null,
@@ -4525,7 +4525,7 @@
       },
       "top_provider": {
         "context_length": null,
-        "max_completion_tokens": 128000,
+        "max_completion_tokens": 65536,
         "is_moderated": false
       },
       "per_request_limits": null,
