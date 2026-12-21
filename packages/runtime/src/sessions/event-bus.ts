@@ -1,11 +1,7 @@
 /**
- * In-process pub/sub bus for session lifecycle events. Separate from
- * RuntimeEvents (global daemon bus) — session events are scoped to
- * individual sessions and fire at turn-level granularity.
- *
- * Consumers: EventRing (session_events_poll cursor), WebhookNotifier
- * (fire-and-forget HTTP), WorkflowRunner (state machine fan-in),
- * and session_monitor MCP tool (long-poll multiplexed).
+ * In-process pub/sub bus for session lifecycle events, at turn-level
+ * granularity. Separate from RuntimeEvents (the global daemon bus).
+ * Consumers: EventRing, WebhookNotifier, WorkflowRunner, session_monitor.
  */
 
 import { EventEmitter } from "node:events"
@@ -16,8 +12,10 @@ import type { AppEventUrgency } from "@agentproto/app"
 import type { SessionConfig } from "../config/session-config.js"
 import type { TaskStatus } from "../orchestration/task-ledger.js"
 import type { SessionEndReason } from "../lifecycle/end-reason.js"
+import type { SessionTurnStartEvent } from "./turn-start-event.js"
 
 export type SessionEventType =
+  | "session:turn-start"
   | "session:turn-end"
   | "session:awaiting-input"
   | "session:awaiting-input-flagged"
@@ -1407,6 +1405,7 @@ export interface AppEvent {
 }
 
 export type SessionEvent =
+  | SessionTurnStartEvent
   | SessionTurnEndEvent
   | SessionAwaitingInputEvent
   | SessionAwaitingInputFlaggedEvent

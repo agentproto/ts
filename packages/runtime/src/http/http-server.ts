@@ -8544,6 +8544,11 @@ code { color: #9ad; }
     const qs = new URLSearchParams(
       reqUrl.includes("?") ? reqUrl.slice(reqUrl.indexOf("?") + 1) : "",
     )
+    const tailRaw = qs.get("tail")
+    if (tailRaw !== null) {
+      await sendEventsTail(req, res, id, tailRaw)
+      return true
+    }
     const sinceRaw = qs.get("since")
     if (sinceRaw !== null && !/^\d+$/.test(sinceRaw)) {
       json(400, {
@@ -8554,11 +8559,6 @@ code { color: #9ad; }
     }
     const since = sinceRaw !== null ? Number.parseInt(sinceRaw, 10) : 0
     const limit = clampInt(qs.get("limit"), 500, 1, 2000)
-    const tailRaw = qs.get("tail")
-    if (tailRaw !== null) {
-      await sendEventsTail(req, res, id, tailRaw)
-      return true
-    }
 
     // events.jsonl is keyed by the agentproto session id (`id` above, or the
     // raw path segment when the registry doesn't know it). The read seeks via

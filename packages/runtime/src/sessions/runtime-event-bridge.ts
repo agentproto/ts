@@ -20,9 +20,8 @@ export function bridgeSessionEvents(bus: SessionEventBus, events: RuntimeEvents)
         ...(ev.label ? { label: ev.label } : {}),
       })
     }),
-    // A queued prompt waits behind the running turn: no state change yet.
-    bus.on("session:prompt", ev => {
-      if (ev.queued) return
+    // Sourced from the turn itself, so every route that starts one is covered.
+    bus.on("session:turn-start", ev => {
       events.emit({ type: "session.state", at: ev.ts, sessionId: ev.sessionId, busy: true })
     }),
     bus.on("session:turn-end", ev => {

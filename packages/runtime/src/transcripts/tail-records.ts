@@ -16,6 +16,7 @@ export async function readTailRecords(
   const fh = await open(path, "r")
   try {
     const { size } = await fh.stat()
+    if (count <= 0) return { records: [], hasMore: size > 0 }
     let pos = size
     let buf = Buffer.alloc(0)
     // Lines needed: `count` records plus one extra newline so the oldest

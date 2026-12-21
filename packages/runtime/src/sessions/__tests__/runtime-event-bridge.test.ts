@@ -19,7 +19,7 @@ describe("bridgeSessionEvents", () => {
   it("maps spawn, busy/idle and exit to session.* frames with minimal fields", () => {
     const { bus, seen } = setup()
     bus.emit({ type: "session:spawned", sessionId: "s1", parentSessionId: "p", label: "L", depth: 1, ts })
-    bus.emit({ type: "session:prompt", sessionId: "s1", caller: "operator", queued: false, ts })
+    bus.emit({ type: "session:turn-start", sessionId: "s1", ts })
     bus.emit({ type: "session:turn-end", sessionId: "s1", awaitingInput: true, ts })
     bus.emit({ type: "session:exited", sessionId: "s1", status: "exited", exitCode: 0, ts })
     expect(seen).toEqual([
@@ -30,9 +30,9 @@ describe("bridgeSessionEvents", () => {
     ])
   })
 
-  it("ignores a queued prompt (no state change yet)", () => {
+  it("does not derive busy from the MCP-only prompt marker", () => {
     const { bus, seen } = setup()
-    bus.emit({ type: "session:prompt", sessionId: "s1", caller: "operator", queued: true, ts })
+    bus.emit({ type: "session:prompt", sessionId: "s1", caller: "operator", queued: false, ts })
     expect(seen).toEqual([])
   })
 

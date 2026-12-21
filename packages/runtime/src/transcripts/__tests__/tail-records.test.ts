@@ -49,6 +49,11 @@ describe("readTailRecords", () => {
     expect(records.map(r => r.seq)).toEqual([1, 2])
   })
 
+  it("returns no records for a non-positive count", async () => {
+    await writeFile(file, lines(3))
+    expect(await readTailRecords(file, 0)).toEqual({ records: [], hasMore: true })
+  })
+
   it("rejects ENOENT for a missing file", async () => {
     await expect(readTailRecords(join(dir, "nope"), 1)).rejects.toMatchObject({ code: "ENOENT" })
   })
