@@ -52,6 +52,7 @@ import { createHash } from "node:crypto"
 import type { GhRunner, PrStatusSnapshot } from "../local-types.js"
 import { sentinelPlatform } from "../platform.js"
 import { GITHUB_DEFAULT_PR_TYPES } from "../sentinel-github-normalize.js"
+import { latestChecks, type CheckRunLike } from "../sentinel-latest-checks.js"
 import { githubFeedCapabilities } from "../sentinel-natural-key.js"
 import type {
   DeliveryPreference,
@@ -408,7 +409,7 @@ function diffSnapshots(
 
 // ── Repo scope (one GraphQL call per repo per tick) ─────────────────────
 
-const REPO_PRS_QUERY = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(first:30,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title url isDraft state merged closedAt createdAt headRefOid headRefName author{login} reviews(last:50){nodes{databaseId author{login} state submittedAt}} commits(last:1){nodes{commit{checkSuites(first:30){nodes{status conclusion app{name} workflowRun{workflow{name}}}} statusCheckRollup{contexts(first:60){nodes{__typename ... on CheckRun{name conclusion status} ... on StatusContext{context state}}}}}}}}}}}`
+const REPO_PRS_QUERY = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(first:30,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title url isDraft state merged closedAt createdAt headRefOid headRefName author{login} reviews(last:50){nodes{databaseId author{login} state submittedAt}} commits(last:1){nodes{commit{checkSuites(first:30){nodes{status conclusion app{name} workflowRun{workflow{name}}}} statusCheckRollup{contexts(first:60){nodes{__typename ... on CheckRun{name conclusion status databaseId checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state}}}}}}}}}}}`
 
 interface RepoPr {
   number: number
@@ -427,6 +428,8 @@ interface GqlContext {
   name?: string
   conclusion?: string | null
   status?: string
+  databaseId?: number | null
+  checkSuite?: { workflowRun?: { workflow?: { name?: string } | null } | null } | null
   context?: string
   state?: string
 }
@@ -454,7 +457,7 @@ interface GqlPr {
   commits?: { nodes?: Array<{ commit?: { checkSuites?: { nodes?: Array<GqlCheckSuite | null> } | null; statusCheckRollup?: { contexts?: { nodes?: Array<GqlContext | null> } } | null } } | null> }
 }
 
-function contextToCheck(c: GqlContext): { name: string; conclusion: string | null } {
+function contextToCheck(c: GqlContext): CheckRunLike {
   if (c.__typename === "StatusContext") {
     const state = (c.state ?? "").toUpperCase()
     return {
@@ -463,7 +466,13 @@ function contextToCheck(c: GqlContext): { name: string; conclusion: string | nul
     }
   }
   const done = (c.status ?? "").toUpperCase() === "COMPLETED"
-  return { name: c.name ?? "", conclusion: done && c.conclusion ? c.conclusion.toLowerCase() : null }
+  const workflow = c.checkSuite?.workflowRun?.workflow?.name
+  return {
+    name: c.name ?? "",
+    conclusion: done && c.conclusion ? c.conclusion.toLowerCase() : null,
+    ...(typeof c.databaseId === "number" ? { id: c.databaseId } : {}),
+    ...(workflow ? { workflow } : {}),
+  }
 }
 
 async function fetchRepoPrs(gh: GhRunner, repo: string, now: () => Date): Promise<RepoPr[]> {
@@ -506,7 +515,9 @@ async function fetchRepoPrs(gh: GhRunner, repo: string, now: () => Date): Promis
               submittedAt: r!.submittedAt ?? "",
               ...(typeof r!.databaseId === "number" ? { id: r!.databaseId } : {}),
             })),
-          checks: contexts.filter((c): c is GqlContext => !!c).map(contextToCheck),
+          // Newest run per check: a run cancelled by a newer one on the same
+          // head (`cancel-in-progress`) is not a failure.
+          checks: latestChecks(contexts.filter((c): c is GqlContext => !!c).map(contextToCheck)),
           ...(n.headRefOid ? { headSha: n.headRefOid } : {}),
           ...(n.headRefName ? { headRefName: n.headRefName } : {}),
           ...(n.closedAt ? { closedAt: n.closedAt } : {}),
@@ -968,6 +979,8 @@ export function localGhSentinelProvider(opts?: LocalGhProviderOptions): Sentinel
         }
       }
 
+      // Same rule as the repo scope: the newest run of each check decides.
+      if (snapshot.checks) snapshot = { ...snapshot, checks: latestChecks(snapshot.checks) }
       const ctx = { repo: identity.repo, number: identity.number, subject }
       const events = diffSnapshots(cursorState.snapshot, snapshot, ctx)
 

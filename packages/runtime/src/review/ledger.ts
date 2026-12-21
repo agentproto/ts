@@ -61,7 +61,8 @@ export interface PrStatusSnapshot {
   fetchedAt: string
   state: "open" | "merged" | "closed"
   reviews: Array<{ login: string; state: string; submittedAt: string }>
-  checks?: Array<{ name: string; conclusion: string | null }>
+  /** `id`: the GitHub check run id (absent from older snapshots). */
+  checks?: Array<{ name: string; conclusion: string | null; id?: number }>
   /** The PR's head commit at fetch time — absent from snapshots taken
    *  before this field existed. */
   headSha?: string

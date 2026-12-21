@@ -83,7 +83,9 @@ export interface PrStatusSnapshot {
   fetchedAt: string
   state: "open" | "merged" | "closed"
   reviews: Array<{ login: string; state: string; submittedAt: string; /** GitHub review database id. */ id?: number }>
-  checks?: Array<{ name: string; conclusion: string | null }>
+  /** `id` (GitHub check run id) lets the sentinel keep only the newest run
+   *  of a check; snapshots store `{ name, conclusion }` only. */
+  checks?: Array<{ name: string; conclusion: string | null; id?: number }>
   headSha?: string
   headRefName?: string
   /** ISO time the PR was closed (repo-scope snapshot only). */

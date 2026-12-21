@@ -201,3 +201,49 @@ describe("sentinel runtime: one copy per (session, event)", () => {
     expect(h.sent).toHaveLength(1)
   })
 })
+
+describe("sentinel runtime: replayed (feed catch-up) events", () => {
+  // The feed fallback poller hands one repo snapshot to every watcher of the
+  // feed, each copy marked `replayed`. Two watches of the same PR for the
+  // same session (auto-link + explicit) used to send it twice: the replay
+  // group went straight to the send without claiming the (session, event).
+  it("two sentinels for the same session deliver a replayed event once", async () => {
+    const h = setup()
+    const auto = watch(h.store, "sess_supervisor", { label: "auto:pr#7" })
+    const explicit = watch(h.store, "sess_supervisor")
+    const e = { ...event("evt_ci_1"), replayed: true }
+
+    await h.runtime.deliverPushed(auto.id, [e])
+    await h.runtime.deliverPushed(explicit.id, [e])
+
+    expect(h.sent).toHaveLength(1)
+    expect(h.store.isSeen(auto.id, "evt_ci_1")).toBe(true)
+    expect(h.store.isSeen(explicit.id, "evt_ci_1")).toBe(true)
+    expect(h.ledger().map(l => l.outcome).sort()).toEqual(["delivered", "duplicate"])
+  })
+
+  it("a replayed copy is a duplicate of the same event already delivered live", async () => {
+    const h = setup()
+    const live = watch(h.store, "sess_supervisor")
+    const fed = watch(h.store, "sess_supervisor")
+    const e = event("evt_ci_1")
+
+    await h.runtime.deliverPushed(live.id, [e])
+    await h.runtime.deliverPushed(fed.id, [{ ...e, replayed: true }])
+
+    expect(h.sent).toHaveLength(1)
+  })
+
+  it("a failed replay send releases the claim so the other sentinel can deliver it", async () => {
+    const h = setup()
+    const a = watch(h.store, "sess_supervisor")
+    const b = watch(h.store, "sess_supervisor")
+    const e = { ...event("evt_ci_1"), replayed: true }
+    h.failNext(1)
+
+    await h.runtime.deliverPushed(a.id, [e])
+    await h.runtime.deliverPushed(b.id, [e])
+
+    expect(h.sent).toHaveLength(1)
+  })
+})
