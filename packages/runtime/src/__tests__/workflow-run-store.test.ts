@@ -312,6 +312,10 @@ describe("per-run files, dirty-only writes", () => {
       await new Promise(res => setTimeout(res, 20))
       await runner.flush()
     }
+    // The terminal file write and its lease removal are queued together on
+    // the write chain, so observing `done` on disk can precede the rm landing.
+    // Drain the chain before asserting the sidecar is gone.
+    await runner.flush()
     expect(mtime(fileB)).toBe(before)
     expect(readRunFull(fileA)?.status).toBe("done")
     // A finished run no longer has a lease sidecar.
