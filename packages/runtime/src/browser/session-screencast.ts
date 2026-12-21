@@ -63,6 +63,10 @@ export type SessionScreencastOutcome =
 
 export interface SessionScreencastReader {
   read(sessionId: string): Promise<SessionScreencastOutcome>
+  /** The cached frame of `sessionId` when it is younger than
+   *  {@link FRAME_FRESH_MS}, else null. Never captures: the browser list's
+   *  open-tab thumbnail reuses this cache instead of starting a capture. */
+  peek(sessionId: string): { bytes: Buffer; mimeType: string } | null
 }
 
 export interface SessionScreencastReaderOptions {
@@ -324,6 +328,12 @@ export function createSessionScreencastReader(
   }
 
   return {
+    peek(sessionId) {
+      const frame = frameCache.get(sessionId)
+      if (!frame || now() - frame.at >= FRAME_FRESH_MS) return null
+      return { bytes: frame.bytes, mimeType: frame.mimeType }
+    },
+
     async read(sessionId) {
       const call = opts.callImportedTool
       if (!call) return miss(sessionId, "not_wired")

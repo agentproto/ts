@@ -40,6 +40,7 @@ import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { SessionFollowDeps } from "../orchestration/session-follow-tools.js"
 import type { SessionLiveRelay } from "../sessions/live-relay.js"
 import type { SessionScreencastReader } from "../browser/session-screencast.js"
+import type { SessionBrowsersReader } from "../browser/session-browsers.js"
 import type { BuildOrchestratorMcp, SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
 import type { SandboxSessionStats, SessionsRegistry } from "../sessions/types.js"
 import type { StdioMountGateMode } from "../permissions/stdio-mount-gate.js"
@@ -646,6 +647,12 @@ export interface RuntimeHttpServerOptions {
    *  (session-live-relay.ts). Omitted -> the server builds its own from
    *  `appToolCallDeps.callImportedTool`. */
   sessionLiveRelay?: SessionLiveRelay
+  /** The reader behind `GET /sessions/:id/browsers`, its thumbnail and its
+   *  recording.mp4 (session-browsers.ts). Omitted -> the server builds its
+   *  own from `appToolCallDeps.callImportedTool`, the shared screencast
+   *  reader, the sessions' `browserRecordings` links and the live relay's
+   *  kept streams. */
+  sessionBrowsers?: SessionBrowsersReader
   /** Optional — backs `POST /apps/:appId/link-auth` (AIP-53 link-token
    *  scoping, app-link-auth.ts): the Telegram bot credential store a
    *  link's `initData` is verified against. Omitted ⇒ the route reports

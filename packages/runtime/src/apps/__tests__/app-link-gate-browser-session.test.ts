@@ -115,4 +115,58 @@ describe("link read gate: browserSessionId claim", () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
+
+  it("grants the browser list and its recorded pixels to either claim, GET for all and HEAD for the recording only", async () => {
+    const claimSets: Record<string, string>[] = [{ sessionId: "sess_a1" }, { browserSessionId: "sess_a1" }]
+    for (const claims of claimSets) {
+      const req = await setup(claims)
+      const paths = [
+        "/sessions/sess_a1/browsers",
+        "/sessions/sess_a1/browsers/brow_1/thumbnail.jpg",
+        "/sessions/sess_a1/browsers/brow_1/recording.mp4",
+      ]
+      for (const p of paths) {
+        expect(appLinkSessionReadAuth(req, p, "GET", keyPath), p).toBeDefined()
+        expect(appLinkTunnelBypass(req, p, "GET", keyPath), p).toBe(true)
+        expect(appLinkSessionReadAuth(req, p, "POST", keyPath), p).toBeUndefined()
+        expect(appLinkTunnelBypass(req, p, "POST", keyPath), p).toBe(false)
+        if (!p.endsWith("/recording.mp4")) {
+          expect(appLinkSessionReadAuth(req, p, "HEAD", keyPath), p).toBeUndefined()
+          expect(appLinkTunnelBypass(req, p, "HEAD", keyPath), p).toBe(false)
+        }
+      }
+      const recording = "/sessions/sess_a1/browsers/brow_1/recording.mp4"
+      expect(appLinkSessionReadAuth(req, recording, "HEAD", keyPath)).toBeDefined()
+      expect(appLinkTunnelBypass(req, recording, "HEAD", keyPath)).toBe(true)
+      for (const p of [
+        "/sessions/sess_a2/browsers",
+        "/sessions/sess_a2/browsers/brow_1/thumbnail.jpg",
+        "/sessions/sess_a2/browsers/brow_1/recording.mp4",
+        "/sessions/sess_a1/browsers/",
+        "/sessions/sess_a1/browsers/brow_1",
+        "/sessions/sess_a1/browsers/brow_1/thumbnail.png",
+        "/sessions/sess_a1/browsers/brow_1/thumbnail.jpg/extra",
+        "/sessions/sess_a1/browsers/brow_1/recording.mp4/extra",
+        "/sessions/sess_a1/browsers/brow_1/recording.MP4",
+      ]) {
+        expect(appLinkSessionReadAuth(req, p, "GET", keyPath), p).toBeUndefined()
+        expect(appLinkTunnelBypass(req, p, "GET", keyPath), p).toBe(false)
+      }
+      expect(appLinkSessionReadAuth(req, "/sessions/sess_a2/browsers/brow_1/recording.mp4", "HEAD", keyPath)).toBeUndefined()
+      resetAppLinkSigningKeyCacheForTests()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("a token without the claim reads no foreign browser list or recorded pixels", async () => {
+    const req = await setup({ approvalId: "a1" })
+    for (const p of [
+      "/sessions/sess_b1/browsers",
+      "/sessions/sess_b1/browsers/brow_1/thumbnail.jpg",
+      "/sessions/sess_b1/browsers/brow_1/recording.mp4",
+    ]) {
+      expect(appLinkSessionReadAuth(req, p, "GET", keyPath), p).toBeUndefined()
+      expect(appLinkSessionReadAuth(req, p, "HEAD", keyPath), p).toBeUndefined()
+    }
+  })
 })

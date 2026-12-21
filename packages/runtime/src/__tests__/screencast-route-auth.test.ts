@@ -119,6 +119,42 @@ describe("chrome-live screencast routes: per-boot token gate", () => {
     })
   })
 
+  it("refuses the browser list, thumbnail and recording routes with no credential", async () => {
+    await withChromeLiveSession(async ({ port, sessionId }) => {
+      const base = `http://127.0.0.1:${port}/sessions/${sessionId}/browsers`
+      for (const [method, url] of [
+        ["GET", base],
+        ["GET", `${base}/browser0000000001/thumbnail.jpg`],
+        ["GET", `${base}/browser0000000001/recording.mp4`],
+        ["HEAD", `${base}/browser0000000001/recording.mp4`],
+      ] as const) {
+        const res = await fetch(url, { method })
+        expect(res.status, `${method} ${url}`).toBe(401)
+        if (method !== "HEAD") {
+          const body = (await res.json()) as { error?: string }
+          expect(body.error).toBe("sessions_unauthorized")
+        } else {
+          await res.text()
+        }
+      }
+    })
+  })
+
+  it("refuses a cross-origin page on the browser list and recorded pixels", async () => {
+    await withChromeLiveSession(async ({ port, sessionId }) => {
+      const base = `http://127.0.0.1:${port}/sessions/${sessionId}/browsers`
+      for (const url of [
+        base,
+        `${base}/browser0000000001/thumbnail.jpg`,
+        `${base}/browser0000000001/recording.mp4`,
+      ]) {
+        const res = await fetch(url, { headers: { origin: "https://evil.example" } })
+        expect(res.status, url).toBe(401)
+        await res.text()
+      }
+    })
+  })
+
   it("serves the latest frame to a bearer caller", async () => {
     await withChromeLiveSession(async ({ port, sessionId }) => {
       const res = await fetch(`http://127.0.0.1:${port}/sessions/${sessionId}/screencast.jpg`, {

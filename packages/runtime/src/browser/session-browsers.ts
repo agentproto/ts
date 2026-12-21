@@ -1,0 +1,1065 @@
+/**
+ * `GET /sessions/:id/browsers` lists every browser tab a session opened,
+ * open ones and closed ones, merged from three sources:
+ *
+ *   1. Bureau `browser_list_owned_tabs` — the tabs open right now, called AS
+ *      the path id (`x-agentproto-caller-session`), so Bureau's own ownership
+ *      decides what is visible;
+ *   2. Bureau `GET /recordings?callerSessionId=<id>` — the recording manifests
+ *      of the session, reached through the link the daemon stored on the
+ *      session (`browserRecordings.url`, AIP-63 M7). A recording of a tab that
+ *      is no longer open is how a closed tab is known;
+ *   3. the daemon live relay's kept videos (`SessionLiveRelay.listKept`), one
+ *      closed entry per stream that was relayed and is kept as
+ *      `recordings/live-<streamId>/video.mp4`.
+ *
+ * The response never carries a Bureau token URL, `urls.loopback`,
+ * `urls.public`, a filesystem path or another session's data. Each entry gets
+ * an opaque id (a hash of session + instance + targetId/recordingId) used by
+ * the two pixel routes:
+ *
+ *   - `GET /sessions/:id/browsers/:browserId/thumbnail.jpg`: an open tab
+ *     reuses the shared screencast reader's frame cache (no new capture; a
+ *     stale/absent frame is `404 no_frame`), a closed recording serves the
+ *     first frame `recordings/<recordingId>/frames/f00000.jpg` from a bounded
+ *     cache (`404 no_thumbnail` otherwise);
+ *   - `GET|HEAD /sessions/:id/browsers/:browserId/recording.mp4`: proxies
+ *     `recordings/<recordingId>/video.mp4` (or
+ *     `recordings/live-<streamId>/video.mp4`), passing `range` through;
+ *     `404 no_recording` when there is no video (frames-only, unknown entry).
+ *
+ * The merged list is cached for 5 s per session with one in-flight fetch. A
+ * source that fails makes the answer `partial: true`; a missing source (no
+ * recordings link yet, no live relay) is simply empty, never an error.
+ *
+ * Who may ask is the HTTP gate's call (bearer, or a link token whose
+ * `sessionId` / `browserSessionId` claim equals `:id`, app-link-gate.ts).
+ */
+
+import { createHash } from "node:crypto"
+import {
+  request as httpRequest,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http"
+import { request as httpsRequest } from "node:https"
+import type { KeptLiveStream } from "../sessions/live-relay.js"
+import {
+  contentBlocks,
+  defaultResolveAlias,
+  isToolError,
+  setBounded,
+  type SessionScreencastReader,
+} from "./session-screencast.js"
+
+export const SESSION_BROWSERS_DEFAULT_LIMIT = 20
+export const SESSION_BROWSERS_MAX_LIMIT = 50
+export const SESSION_BROWSERS_NO_THUMBNAIL_MESSAGE = "No thumbnail for this browser tab."
+export const SESSION_BROWSERS_NO_FRAME_MESSAGE = "No cached frame for this browser tab."
+export const SESSION_BROWSERS_NO_RECORDING_MESSAGE = "No recording for this browser tab."
+
+const CACHE_TTL_MS = 5_000
+const CACHE_CAP = 200
+const THUMBNAIL_CACHE_TTL_MS = 60_000
+const THUMBNAIL_CACHE_CAP = 50
+const LOG_REPEAT_MS = 30_000
+const JSON_TIMEOUT_MS = 5_000
+const JSON_MAX_BYTES = 2 * 1024 * 1024
+const FRAME_MAX_BYTES = 8 * 1024 * 1024
+const UPSTREAM_HEADERS_TIMEOUT_MS = 10_000
+const MAX_TABS = 200
+const MAX_RECORDINGS = 500
+const MAX_TITLE = 300
+const MAX_HOST = 253
+const RECORDING_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
+const BROWSER_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
+
+type CallImportedTool = (
+  alias: string,
+  tool: string,
+  args: Record<string, unknown>,
+  callerSessionId?: string,
+) => Promise<unknown>
+
+export type SessionBrowserState = "open" | "closed"
+export type SessionBrowserRecordingStatus = "complete" | "frames-only" | "interrupted"
+
+export interface SessionBrowserRecording {
+  recordingId: string
+  source: string
+  status: SessionBrowserRecordingStatus
+  durationSec: number
+  frames: number
+  bytes: number
+  /** Daemon-relative mp4 path when the video is servable, else null. */
+  url: string | null
+}
+
+export interface SessionBrowserEntry {
+  /** Opaque hash of session + instance + targetId/recordingId. */
+  id: string
+  kind: "tab"
+  state: SessionBrowserState
+  instance: string | null
+  targetId: string | null
+  openedAt: string
+  closedAt: string | null
+  host: string | null
+  title: string | null
+  live: { available: boolean }
+  /** Daemon-relative thumbnail path, or null when there can be none. */
+  thumbnail: string | null
+  recording: SessionBrowserRecording | null
+}
+
+export interface SessionBrowsersPage {
+  sessionId: string
+  generatedAt: string
+  browsers: SessionBrowserEntry[]
+  nextCursor: string | null
+  partial: boolean
+}
+
+export type SessionBrowsersQuery =
+  | { ok: true; limit: number; offset: number }
+  | { ok: false; error: "invalid_limit" | "invalid_cursor" }
+
+export type SessionBrowserThumbnailOutcome =
+  | { ok: true; bytes: Buffer; mimeType: string }
+  | { ok: false; reason: "no_frame" | "no_thumbnail" }
+
+export interface SessionBrowsersReaderOptions {
+  callImportedTool?: CallImportedTool | undefined
+  /** The imported MCP alias of Bureau. Default: `defaults.browser.proxyImport`. */
+  resolveAlias?: () => Promise<string>
+  now?: () => number
+  log?: (line: string) => void
+  /** The session's recordings link (`browserRecordings.url`). */
+  getRecordingsUrl?: (sessionId: string) => string | undefined
+  /** The daemon's shared screencast reader, for open-tab thumbnails. */
+  screencast?: Pick<SessionScreencastReader, "peek"> | undefined
+  /** The live relay's kept videos. */
+  listKept?: (sessionId: string) => KeptLiveStream[]
+}
+
+export interface SessionBrowsersReader {
+  list(
+    sessionId: string,
+    opts?: { limit?: number; offset?: number },
+  ): Promise<SessionBrowsersPage>
+  readThumbnail(sessionId: string, browserId: string): Promise<SessionBrowserThumbnailOutcome>
+  /** Answer `GET|HEAD /sessions/:id/browsers/:browserId/recording.mp4`. */
+  serveRecording(
+    req: IncomingMessage,
+    res: ServerResponse,
+    sessionId: string,
+    browserId: string,
+  ): Promise<void>
+}
+
+interface OpenTab {
+  targetId: string
+  instance: string | undefined
+  openedAt: number
+  host: string | null
+  title: string | null
+}
+
+interface RawRecording {
+  recordingId: string
+  targetId: string | null
+  instance: string | undefined
+  startedAt: number
+  endedAt: number | null
+  durationMs: number | null
+  statusRaw: string
+  source: string
+  frames: number
+  bytes: number
+  title: string | null
+}
+
+interface ResolvedBrowser {
+  entry: SessionBrowserEntry
+  openedAtMs: number
+  closedAtMs: number | null
+  recordingId: string | null
+  liveVideo: boolean
+}
+
+interface MergedBrowsers {
+  entries: ResolvedBrowser[]
+  partial: boolean
+}
+
+interface CachedThumbnail {
+  at: number
+  bytes: Buffer
+  mimeType: string
+}
+
+function payloadOf(result: unknown): unknown {
+  const structured = (result as { structuredContent?: unknown } | null)?.structuredContent
+  if (structured !== undefined) return structured
+  const text = contentBlocks(result).find(b => b.type === "text" && typeof b.text === "string")
+  if (!text) return undefined
+  try {
+    return JSON.parse(text.text as string)
+  } catch {
+    return undefined
+  }
+}
+
+function parseTime(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value
+  if (typeof value === "string" && value !== "") {
+    const ms = Date.parse(value)
+    if (Number.isFinite(ms)) return ms
+  }
+  return null
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null
+}
+
+function nonNegativeInt(value: unknown): number {
+  const n = finiteNumber(value)
+  return n === null || n < 0 ? 0 : Math.floor(n)
+}
+
+function textOrNull(value: unknown, max: number): string | null {
+  return typeof value === "string" && value !== "" ? value.slice(0, max) : null
+}
+
+function hostOf(value: unknown): string | null {
+  if (typeof value !== "string" || value === "") return null
+  try {
+    const url = new URL(value)
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null
+    return url.host === "" ? null : url.host.slice(0, MAX_HOST)
+  } catch {
+    return null
+  }
+}
+
+function iso(ms: number | null): string | null {
+  if (ms === null || !Number.isFinite(ms)) return null
+  return new Date(ms).toISOString()
+}
+
+function hashId(kind: string, sessionId: string, ...parts: string[]): string {
+  return createHash("sha256")
+    .update([kind, sessionId, ...parts].join("\u0000"))
+    .digest("base64url")
+    .slice(0, 22)
+}
+
+function encodeCursor(offset: number): string {
+  return Buffer.from(JSON.stringify({ o: offset }), "utf8").toString("base64url")
+}
+
+function decodeCursor(raw: string): number | null {
+  if (raw.length === 0 || raw.length > 128 || !/^[A-Za-z0-9_-]+$/.test(raw)) return null
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"))
+    const offset = (parsed as { o?: unknown } | null)?.o
+    return typeof offset === "number" && Number.isInteger(offset) && offset >= 0 ? offset : null
+  } catch {
+    return null
+  }
+}
+
+/** Parse `?limit=` (default 20, max 50, anything else invalid) and
+ *  `?cursor=` (an opaque offset this module minted). */
+export function parseBrowsersQuery(
+  limitRaw: string | null,
+  cursorRaw: string | null,
+): SessionBrowsersQuery {
+  let limit = SESSION_BROWSERS_DEFAULT_LIMIT
+  if (limitRaw !== null && limitRaw !== "") {
+    if (!/^\d{1,3}$/.test(limitRaw)) return { ok: false, error: "invalid_limit" }
+    limit = Number(limitRaw)
+    if (limit < 1 || limit > SESSION_BROWSERS_MAX_LIMIT) return { ok: false, error: "invalid_limit" }
+  }
+  let offset = 0
+  if (cursorRaw !== null && cursorRaw !== "") {
+    const decoded = decodeCursor(cursorRaw)
+    if (decoded === null) return { ok: false, error: "invalid_cursor" }
+    offset = decoded
+  }
+  return { ok: true, limit, offset }
+}
+
+function tabKey(instance: string | undefined, targetId: string): string {
+  return `${instance ?? ""}\u0000${targetId}`
+}
+
+function parseOpenTabs(result: unknown, sessionId: string): OpenTab[] | null {
+  const payload = payloadOf(result)
+  const tabs = (payload as { tabs?: unknown } | null)?.tabs
+  if (!Array.isArray(tabs)) return null
+  const out: OpenTab[] = []
+  for (const raw of tabs) {
+    if (!raw || typeof raw !== "object") continue
+    const t = raw as Record<string, unknown>
+    const caller = t.callerSessionId ?? t.ownerSessionId
+    if (typeof caller === "string" && caller !== sessionId) continue
+    if (typeof t.targetId !== "string" || t.targetId === "") continue
+    out.push({
+      targetId: t.targetId.slice(0, 200),
+      instance: typeof t.instance === "string" && t.instance !== "" ? t.instance.slice(0, 200) : undefined,
+      openedAt: parseTime(t.openedAt) ?? 0,
+      host: hostOf(t.url),
+      title: textOrNull(t.title, MAX_TITLE),
+    })
+  }
+  return out.sort((a, b) => b.openedAt - a.openedAt).slice(0, MAX_TABS)
+}
+
+function parseRecordings(payload: unknown, sessionId: string): RawRecording[] | null {
+  const list = Array.isArray(payload)
+    ? payload
+    : (payload as { recordings?: unknown; items?: unknown; data?: unknown } | null)?.recordings ??
+      (payload as { recordings?: unknown; items?: unknown; data?: unknown } | null)?.items ??
+      (payload as { recordings?: unknown; items?: unknown; data?: unknown } | null)?.data
+  if (!Array.isArray(list)) return null
+  const out: RawRecording[] = []
+  for (const raw of list) {
+    if (!raw || typeof raw !== "object") continue
+    const r = raw as Record<string, unknown>
+    const caller = r.callerSessionId ?? r.ownerSessionId
+    if (typeof caller === "string" && caller !== sessionId) continue
+    const recordingId = r.recordingId ?? r.id
+    if (typeof recordingId !== "string" || !RECORDING_ID_RE.test(recordingId)) continue
+    const targetId =
+      typeof r.targetId === "string" && r.targetId !== ""
+        ? r.targetId.slice(0, 200)
+        : typeof r.tabId === "string" && r.tabId !== ""
+          ? r.tabId.slice(0, 200)
+          : null
+    const startedAt =
+      parseTime(r.startedAt) ?? parseTime(r.startedAtMs) ?? parseTime(r.createdAt) ?? 0
+    const endedAt = parseTime(r.endedAt) ?? parseTime(r.endedAtMs)
+    const durationMs =
+      finiteNumber(r.durationMs) ??
+      (() => {
+        const seconds = finiteNumber(r.durationSec) ?? finiteNumber(r.duration)
+        return seconds !== null ? Math.max(0, seconds * 1000) : null
+      })() ??
+      (endedAt !== null && startedAt > 0 ? Math.max(0, endedAt - startedAt) : null)
+    const statusRaw =
+      typeof r.status === "string" ? r.status.trim().toLowerCase() : ""
+    const source =
+      typeof r.source === "string" && r.source.trim() !== ""
+        ? r.source.trim()
+        : typeof r.mode === "string" && r.mode.trim() !== ""
+          ? r.mode.trim()
+          : "screencast"
+    out.push({
+      recordingId,
+      targetId,
+      instance:
+        typeof r.instance === "string" && r.instance !== ""
+          ? r.instance.slice(0, 200)
+          : typeof r.instanceId === "string" && r.instanceId !== ""
+            ? r.instanceId.slice(0, 200)
+            : undefined,
+      startedAt,
+      endedAt,
+      durationMs,
+      statusRaw,
+      source: source.slice(0, 80),
+      frames: nonNegativeInt(r.frameCount ?? r.frames),
+      bytes: nonNegativeInt(r.bytes ?? r.sizeBytes ?? r.size),
+      title: textOrNull(r.title, MAX_TITLE),
+    })
+  }
+  return out.slice(0, MAX_RECORDINGS)
+}
+
+function mapStatus(raw: string): SessionBrowserRecordingStatus {
+  if (raw === "complete") return "complete"
+  if (raw === "frames-only") return "frames-only"
+  if (raw === "interrupted" || raw === "failed") return "interrupted"
+  // "recording" and anything unknown: frames are being (or were) written,
+  // and no encoded video is promised.
+  return "frames-only"
+}
+
+function closedAtOf(rec: RawRecording): number | null {
+  if (rec.statusRaw === "recording") return null
+  if (rec.endedAt !== null) return rec.endedAt
+  if (rec.durationMs !== null && rec.startedAt > 0) return rec.startedAt + rec.durationMs
+  return rec.startedAt > 0 ? rec.startedAt : null
+}
+
+function durationSecOf(rec: RawRecording): number {
+  if (rec.durationMs !== null) return Math.max(0, Math.round((rec.durationMs / 1000) * 1000) / 1000)
+  if (rec.endedAt !== null && rec.startedAt > 0) {
+    return Math.max(0, Math.round(((rec.endedAt - rec.startedAt) / 1000) * 1000) / 1000)
+  }
+  return 0
+}
+
+function recordingPath(sessionId: string, browserId: string): string {
+  return `/sessions/${encodeURIComponent(sessionId)}/browsers/${browserId}/recording.mp4`
+}
+
+function thumbnailPath(sessionId: string, browserId: string): string {
+  return `/sessions/${encodeURIComponent(sessionId)}/browsers/${browserId}/thumbnail.jpg`
+}
+
+function recordingOf(
+  rec: RawRecording,
+  sessionId: string,
+  browserId: string,
+): SessionBrowserRecording {
+  const status = mapStatus(rec.statusRaw)
+  return {
+    recordingId: rec.recordingId,
+    source: rec.source,
+    status,
+    durationSec: durationSecOf(rec),
+    frames: rec.frames,
+    bytes: rec.bytes,
+    // Only a complete recording promises an encoded video. A frames-only or
+    // interrupted one keeps its frames; the mp4 route answers 404.
+    url: status === "complete" ? recordingPath(sessionId, browserId) : null,
+  }
+}
+
+function overlaps(rec: RawRecording, tab: OpenTab, now: number): boolean {
+  const start = rec.startedAt > 0 ? rec.startedAt : rec.endedAt ?? 0
+  const end = rec.endedAt ?? now
+  const tabStart = tab.openedAt
+  return tabStart <= end && start <= now
+}
+
+function latestByStart(records: RawRecording[]): RawRecording | null {
+  let best: RawRecording | null = null
+  for (const rec of records) {
+    if (!best || rec.startedAt > best.startedAt) best = rec
+  }
+  return best
+}
+
+function sendNoRecording(res: ServerResponse): void {
+  if (res.headersSent) {
+    res.destroy()
+    return
+  }
+  res.writeHead(404, {
+    "content-type": "application/json",
+    "cache-control": "no-store",
+  })
+  res.end(JSON.stringify({ error: "no_recording", message: SESSION_BROWSERS_NO_RECORDING_MESSAGE }))
+}
+
+const SAFE_HEADERS = {
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+} as const
+
+interface OpenedUpstream {
+  upstream: IncomingMessage
+  abort: () => void
+}
+
+function openUpstream(
+  url: URL,
+  method: "GET" | "HEAD",
+  headers: Record<string, string>,
+  clientRes: ServerResponse,
+): Promise<OpenedUpstream | null> {
+  return new Promise(resolve => {
+    let settled = false
+    const request = url.protocol === "https:" ? httpsRequest : httpRequest
+    const upReq = request(
+      {
+        protocol: url.protocol,
+        hostname: url.hostname,
+        port: url.port === "" ? undefined : Number(url.port),
+        path: `${url.pathname}${url.search}`,
+        method,
+        headers,
+        agent: false,
+      },
+      upstream => {
+        clearTimeout(timer)
+        if (settled) {
+          upstream.destroy()
+          return
+        }
+        settled = true
+        resolve({ upstream, abort })
+      },
+    )
+    const abort = (): void => {
+      upReq.destroy()
+    }
+    const finish = (): void => {
+      clearTimeout(timer)
+      if (settled) return
+      settled = true
+      resolve(null)
+    }
+    const timer = setTimeout(() => {
+      upReq.destroy()
+      finish()
+    }, UPSTREAM_HEADERS_TIMEOUT_MS)
+    timer.unref?.()
+    upReq.on("error", finish)
+    clientRes.once("close", () => {
+      upReq.destroy()
+      finish()
+    })
+    upReq.end()
+  })
+}
+
+interface FetchedBuffer {
+  status: number
+  headers: IncomingHttpHeaders
+  body: Buffer
+}
+
+function requestBuffer(
+  url: URL,
+  timeoutMs: number,
+  maxBytes: number,
+): Promise<FetchedBuffer | null> {
+  return new Promise(resolve => {
+    let settled = false
+    const request = url.protocol === "https:" ? httpsRequest : httpRequest
+    const finish = (value: FetchedBuffer | null): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(value)
+    }
+    const req = request(
+      {
+        protocol: url.protocol,
+        hostname: url.hostname,
+        port: url.port === "" ? undefined : Number(url.port),
+        path: `${url.pathname}${url.search}`,
+        method: "GET",
+        agent: false,
+      },
+      res => {
+        const chunks: Buffer[] = []
+        let size = 0
+        res.on("data", (chunk: Buffer) => {
+          size += chunk.length
+          if (size > maxBytes) {
+            req.destroy()
+            finish(null)
+            return
+          }
+          chunks.push(chunk)
+        })
+        res.on("end", () => {
+          finish({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            body: Buffer.concat(chunks),
+          })
+        })
+        res.on("error", () => finish(null))
+      },
+    )
+    const timer = setTimeout(() => {
+      req.destroy()
+      finish(null)
+    }, timeoutMs)
+    timer.unref?.()
+    req.on("error", () => finish(null))
+    req.end()
+  })
+}
+
+export function createSessionBrowsersReader(
+  opts: SessionBrowsersReaderOptions,
+): SessionBrowsersReader {
+  const now = opts.now ?? Date.now
+  const log = opts.log ?? ((line: string) => console.warn(line))
+  const resolveAlias = opts.resolveAlias ?? defaultResolveAlias
+
+  const mergedCache = new Map<string, { at: number; merged: MergedBrowsers }>()
+  const inFlight = new Map<string, Promise<MergedBrowsers>>()
+  const thumbnailCache = new Map<string, CachedThumbnail>()
+  const lastLogged = new Map<string, number>()
+
+  const logPartial = (sessionId: string): void => {
+    const at = now()
+    const prev = lastLogged.get(sessionId)
+    if (prev !== undefined && at - prev < LOG_REPEAT_MS) return
+    setBounded(lastLogged, sessionId, at, CACHE_CAP)
+    log(`[browsers] session ${JSON.stringify(sessionId.slice(0, 80))}: partial`)
+  }
+
+  /** The recordings link of `sessionId`, with its `callerSessionId` pinned
+   *  to the path id. Never returns a URL with credentials or another
+   *  session's caller id. */
+  const recordingsBase = (sessionId: string): URL | null => {
+    const raw = opts.getRecordingsUrl?.(sessionId)
+    if (typeof raw !== "string" || raw === "") return null
+    let url: URL
+    try {
+      url = new URL(raw)
+    } catch {
+      return null
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null
+    if (url.username !== "" || url.password !== "") return null
+    const caller = url.searchParams.get("callerSessionId")
+    if (caller !== null && caller !== sessionId) return null
+    if (caller === null) url.searchParams.set("callerSessionId", sessionId)
+    return url
+  }
+
+  const assetUrl = (base: URL, recordingId: string, tail: string): URL | null => {
+    if (!RECORDING_ID_RE.test(recordingId)) return null
+    const url = new URL(base.toString())
+    url.pathname = `/recordings/${encodeURIComponent(recordingId)}/${tail}`
+    // Keep the link's query (the pinned `callerSessionId`, and any token a
+    // Bureau base URL carries): Bureau sees the request as the path id.
+    url.hash = ""
+    return url
+  }
+
+  const fetchRecordings = async (
+    sessionId: string,
+  ): Promise<{ recordings: RawRecording[]; failed: boolean }> => {
+    const base = recordingsBase(sessionId)
+    if (!base) return { recordings: [], failed: false }
+    const res = await requestBuffer(base, JSON_TIMEOUT_MS, JSON_MAX_BYTES)
+    if (!res || res.status !== 200) return { recordings: [], failed: true }
+    let payload: unknown
+    try {
+      payload = JSON.parse(res.body.toString("utf8"))
+    } catch {
+      return { recordings: [], failed: true }
+    }
+    const recordings = parseRecordings(payload, sessionId)
+    return recordings === null
+      ? { recordings: [], failed: true }
+      : { recordings, failed: false }
+  }
+
+  const fetchMerged = async (sessionId: string): Promise<MergedBrowsers> => {
+    let partial = false
+
+    let tabs: OpenTab[] | null = null
+    const call = opts.callImportedTool
+    if (!call) {
+      partial = true
+    } else {
+      try {
+        const alias = await resolveAlias()
+        const result = await call(alias, "browser_list_owned_tabs", {}, sessionId)
+        if (isToolError(result)) {
+          partial = true
+        } else {
+          tabs = parseOpenTabs(result, sessionId)
+          if (tabs === null) partial = true
+        }
+      } catch {
+        partial = true
+      }
+    }
+    const openTabs = tabs ?? []
+
+    const fetchedRecordings = await fetchRecordings(sessionId)
+    if (fetchedRecordings.failed) partial = true
+    const recordings = fetchedRecordings.recordings
+
+    let kept: KeptLiveStream[] = []
+    try {
+      kept = opts.listKept?.(sessionId) ?? []
+    } catch {
+      partial = true
+    }
+
+    if (partial) logPartial(sessionId)
+
+    const nowMs = now()
+    const usedRecordings = new Set<string>()
+    const openEntries: ResolvedBrowser[] = []
+
+    const recordingsByTarget = new Map<string, RawRecording[]>()
+    const unattributed: RawRecording[] = []
+    for (const rec of recordings) {
+      if (rec.targetId !== null) {
+        const key = tabKey(rec.instance, rec.targetId)
+        const list = recordingsByTarget.get(key)
+        if (list) list.push(rec)
+        else recordingsByTarget.set(key, [rec])
+      } else {
+        unattributed.push(rec)
+      }
+    }
+
+    // Newest tabs first, so an ambiguous time-overlap recording lands on the
+    // tab that was most recently opened.
+    for (const tab of openTabs) {
+      let candidates = recordingsByTarget.get(tabKey(tab.instance, tab.targetId)) ?? []
+      if (candidates.length === 0 && tab.instance === undefined) {
+        candidates = recordings.filter(r => r.targetId === tab.targetId)
+      }
+      let best = latestByStart(candidates.filter(r => !usedRecordings.has(r.recordingId)))
+      if (!best) {
+        const overlapping = unattributed.filter(
+          r => !usedRecordings.has(r.recordingId) && overlaps(r, tab, nowMs),
+        )
+        best = latestByStart(overlapping)
+      }
+      if (best) usedRecordings.add(best.recordingId)
+
+      const id = hashId("tab", sessionId, tab.instance ?? "", tab.targetId)
+      const recording = best ? recordingOf(best, sessionId, id) : null
+      openEntries.push({
+        entry: {
+          id,
+          kind: "tab",
+          state: "open",
+          instance: tab.instance ?? null,
+          targetId: tab.targetId,
+          openedAt: iso(tab.openedAt) ?? new Date(0).toISOString(),
+          closedAt: null,
+          host: tab.host,
+          title: tab.title,
+          live: { available: true },
+          thumbnail: thumbnailPath(sessionId, id),
+          recording,
+        },
+        openedAtMs: tab.openedAt,
+        closedAtMs: null,
+        recordingId: best?.recordingId ?? null,
+        liveVideo: false,
+      })
+    }
+
+    const closedEntries: ResolvedBrowser[] = []
+    const closedTargets = new Map<string, RawRecording>()
+
+    for (const rec of recordings) {
+      if (usedRecordings.has(rec.recordingId)) continue
+      if (rec.targetId !== null) {
+        const key = tabKey(rec.instance, rec.targetId)
+        const stillOpen = openTabs.some(
+          tab =>
+            tab.targetId === rec.targetId &&
+            (rec.instance === undefined || tab.instance === undefined || rec.instance === tab.instance),
+        )
+        if (stillOpen) continue
+        const prev = closedTargets.get(key)
+        const closedAt = closedAtOf(rec)
+        if (closedAt === null) continue
+        if (!prev || (closedAtOf(prev) ?? 0) < closedAt) closedTargets.set(key, rec)
+      } else {
+        if (closedAtOf(rec) === null) continue
+        if (openTabs.some(tab => overlaps(rec, tab, nowMs))) continue
+        closedEntries.push(resolvedClosed(rec, sessionId))
+      }
+    }
+
+    for (const rec of closedTargets.values()) {
+      closedEntries.push(resolvedClosed(rec, sessionId))
+    }
+
+    for (const stream of kept) {
+      const id = hashId("live", sessionId, stream.streamId)
+      const recordingId = `live-${stream.streamId}`
+      closedEntries.push({
+        entry: {
+          id,
+          kind: "tab",
+          state: "closed",
+          instance: null,
+          targetId: null,
+          openedAt: iso(stream.at) ?? new Date(0).toISOString(),
+          closedAt: iso(stream.at),
+          host: null,
+          title: null,
+          live: { available: false },
+          // The frames of a kept live stream are deleted once encoded.
+          thumbnail: null,
+          recording: {
+            recordingId,
+            source: "live",
+            status: "complete",
+            durationSec: 0,
+            frames: 0,
+            bytes: 0,
+            url: recordingPath(sessionId, id),
+          },
+        },
+        openedAtMs: stream.at,
+        closedAtMs: stream.at,
+        recordingId,
+        liveVideo: true,
+      })
+    }
+
+    // A closed entry whose id already exists (a recording and a kept stream
+    // naming the same tab) keeps the first.
+    const seen = new Set(openEntries.map(e => e.entry.id))
+    const uniqueClosed = closedEntries.filter(e => {
+      if (seen.has(e.entry.id)) return false
+      seen.add(e.entry.id)
+      return true
+    })
+
+    openEntries.sort((a, b) => b.openedAtMs - a.openedAtMs)
+    uniqueClosed.sort((a, b) => (b.closedAtMs ?? 0) - (a.closedAtMs ?? 0))
+    return { entries: [...openEntries, ...uniqueClosed], partial }
+  }
+
+  const resolvedClosed = (rec: RawRecording, sessionId: string): ResolvedBrowser => {
+    const closedAt = closedAtOf(rec)
+    const id =
+      rec.targetId !== null
+        ? hashId("tab", sessionId, rec.instance ?? "", rec.targetId)
+        : hashId("rec", sessionId, rec.recordingId)
+    return {
+      entry: {
+        id,
+        kind: "tab",
+        state: "closed",
+        instance: rec.instance ?? null,
+        targetId: rec.targetId,
+        openedAt: iso(rec.startedAt) ?? new Date(0).toISOString(),
+        closedAt: iso(closedAt),
+        host: null,
+        title: rec.title,
+        live: { available: false },
+        thumbnail: thumbnailPath(sessionId, id),
+        recording: recordingOf(rec, sessionId, id),
+      },
+      openedAtMs: rec.startedAt,
+      closedAtMs: closedAt,
+      recordingId: rec.recordingId,
+      liveVideo: false,
+    }
+  }
+
+  const merged = async (sessionId: string): Promise<MergedBrowsers> => {
+    const cached = mergedCache.get(sessionId)
+    if (cached && now() - cached.at < CACHE_TTL_MS) return cached.merged
+    const pending = inFlight.get(sessionId)
+    if (pending) return pending
+
+    const started = fetchMerged(sessionId)
+      .then(value => {
+        setBounded(mergedCache, sessionId, { at: now(), merged: value }, CACHE_CAP)
+        return value
+      })
+      .catch((): MergedBrowsers => {
+        const value: MergedBrowsers = { entries: [], partial: true }
+        setBounded(mergedCache, sessionId, { at: now(), merged: value }, CACHE_CAP)
+        return value
+      })
+    inFlight.set(sessionId, started)
+    void started.finally(() => {
+      if (inFlight.get(sessionId) === started) inFlight.delete(sessionId)
+    })
+    return started
+  }
+
+  const findEntry = async (
+    sessionId: string,
+    browserId: string,
+  ): Promise<ResolvedBrowser | undefined> => {
+    if (!BROWSER_ID_RE.test(browserId)) return undefined
+    const value = await merged(sessionId)
+    return value.entries.find(item => item.entry.id === browserId)
+  }
+
+  const cachedThumbnail = (key: string): CachedThumbnail | null => {
+    const hit = thumbnailCache.get(key)
+    if (!hit) return null
+    if (now() - hit.at >= THUMBNAIL_CACHE_TTL_MS) {
+      thumbnailCache.delete(key)
+      return null
+    }
+    return hit
+  }
+
+  return {
+    async list(sessionId, options = {}) {
+      const value = await merged(sessionId)
+      const requestedLimit = options.limit ?? SESSION_BROWSERS_DEFAULT_LIMIT
+      const limit = Math.min(
+        Math.max(1, Math.floor(Number.isFinite(requestedLimit) ? requestedLimit : SESSION_BROWSERS_DEFAULT_LIMIT)),
+        SESSION_BROWSERS_MAX_LIMIT,
+      )
+      const offset = Math.max(0, Math.floor(options.offset ?? 0))
+      const browsers = value.entries.slice(offset, offset + limit).map(item => item.entry)
+      const nextOffset = offset + browsers.length
+      return {
+        sessionId,
+        generatedAt: new Date(now()).toISOString(),
+        browsers,
+        nextCursor:
+          browsers.length > 0 && nextOffset < value.entries.length ? encodeCursor(nextOffset) : null,
+        partial: value.partial,
+      }
+    },
+
+    async readThumbnail(sessionId, browserId) {
+      const found = await findEntry(sessionId, browserId)
+      if (!found) return { ok: false, reason: "no_thumbnail" }
+
+      if (found.entry.state === "open") {
+        const frame = opts.screencast?.peek(sessionId)
+        return frame ? { ok: true, ...frame } : { ok: false, reason: "no_frame" }
+      }
+
+      if (!found.recordingId || found.liveVideo) return { ok: false, reason: "no_thumbnail" }
+      const key = `${sessionId}\u0000${browserId}`
+      const cached = cachedThumbnail(key)
+      if (cached) return { ok: true, bytes: cached.bytes, mimeType: cached.mimeType }
+
+      const base = recordingsBase(sessionId)
+      if (!base) return { ok: false, reason: "no_thumbnail" }
+      const url = assetUrl(base, found.recordingId, "frames/f00000.jpg")
+      if (!url) return { ok: false, reason: "no_thumbnail" }
+      const res = await requestBuffer(url, JSON_TIMEOUT_MS, FRAME_MAX_BYTES)
+      if (!res || res.status !== 200 || res.body.length === 0) {
+        return { ok: false, reason: "no_thumbnail" }
+      }
+      const rawType = res.headers["content-type"]
+      const mimeType =
+        typeof rawType === "string" && /^image\/[a-z0-9.+-]+/i.test(rawType)
+          ? (rawType.split(";")[0] as string).trim()
+          : "image/jpeg"
+      setBounded(
+        thumbnailCache,
+        key,
+        { at: now(), bytes: res.body, mimeType },
+        THUMBNAIL_CACHE_CAP,
+      )
+      return { ok: true, bytes: res.body, mimeType }
+    },
+
+    async serveRecording(req, res, sessionId, browserId) {
+      const method = req.method === "HEAD" ? "HEAD" : "GET"
+      const found = await findEntry(sessionId, browserId)
+      if (!found?.recordingId || !found.entry.recording?.url) {
+        sendNoRecording(res)
+        return
+      }
+      const base = recordingsBase(sessionId)
+      if (!base) {
+        sendNoRecording(res)
+        return
+      }
+      const url = assetUrl(base, found.recordingId, "video.mp4")
+      if (!url) {
+        sendNoRecording(res)
+        return
+      }
+
+      let closed = false
+      res.once("close", () => {
+        closed = true
+      })
+      const headers: Record<string, string> = {}
+      const range = req.headers.range
+      if (typeof range === "string" && range.length <= 200) headers.range = range
+
+      const opened = await openUpstream(url, method, headers, res)
+      if (!opened) {
+        if (!closed) sendNoRecording(res)
+        return
+      }
+      const { upstream, abort } = opened
+      const status = upstream.statusCode ?? 0
+      if (status !== 200 && status !== 206 && status !== 416) {
+        upstream.resume()
+        abort()
+        sendNoRecording(res)
+        return
+      }
+
+      const out: Record<string, string> = {
+        ...SAFE_HEADERS,
+        "cache-control": "private, max-age=60",
+      }
+      for (const name of ["content-type", "content-length", "content-range", "accept-ranges"] as const) {
+        const value = upstream.headers[name]
+        if (typeof value === "string") out[name] = value
+      }
+      res.writeHead(status, out)
+      if (method === "HEAD") {
+        upstream.resume()
+        abort()
+        res.end()
+        return
+      }
+      res.once("close", abort)
+      upstream.on("error", () => res.destroy())
+      upstream.on("aborted", () => res.destroy())
+      upstream.pipe(res)
+    },
+  }
+}
+
+/** Answer `GET /sessions/:id/browsers`. Always ends `res`. */
+export async function serveSessionBrowsers(
+  res: ServerResponse,
+  reader: SessionBrowsersReader,
+  sessionId: string,
+  query: Extract<SessionBrowsersQuery, { ok: true }>,
+): Promise<void> {
+  let page: SessionBrowsersPage
+  try {
+    page = await reader.list(sessionId, { limit: query.limit, offset: query.offset })
+  } catch {
+    page = {
+      sessionId,
+      generatedAt: new Date().toISOString(),
+      browsers: [],
+      nextCursor: null,
+      partial: true,
+    }
+  }
+  res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" })
+  res.end(JSON.stringify(page))
+}
+
+/** Answer `GET /sessions/:id/browsers/:browserId/thumbnail.jpg`. Always ends
+ *  `res`. */
+export async function serveSessionBrowserThumbnail(
+  res: ServerResponse,
+  reader: SessionBrowsersReader,
+  sessionId: string,
+  browserId: string,
+): Promise<void> {
+  let outcome: SessionBrowserThumbnailOutcome
+  try {
+    outcome = await reader.readThumbnail(sessionId, browserId)
+  } catch {
+    outcome = { ok: false, reason: "no_thumbnail" }
+  }
+  if (outcome.ok) {
+    res.writeHead(200, {
+      "content-type": outcome.mimeType,
+      "cache-control": "private, max-age=60",
+      "content-length": outcome.bytes.length,
+    })
+    res.end(outcome.bytes)
+    return
+  }
+  const noFrame = outcome.reason === "no_frame"
+  res.writeHead(404, { "content-type": "application/json", "cache-control": "no-store" })
+  res.end(
+    JSON.stringify({
+      error: noFrame ? "no_frame" : "no_thumbnail",
+      message: noFrame ? SESSION_BROWSERS_NO_FRAME_MESSAGE : SESSION_BROWSERS_NO_THUMBNAIL_MESSAGE,
+    }),
+  )
+}

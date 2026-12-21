@@ -68,6 +68,15 @@ export type LiveRelayMissReason =
   | "upstream_error"
   | "unknown_stream"
 
+/** One kept live video this relay remembered: the stream id names the
+ *  `recordings/live-<streamId>/video.mp4` Bureau keeps. The replay URL
+ *  itself stays inside this module. */
+export interface KeptLiveStream {
+  streamId: string
+  /** When the stream was first relayed (ms epoch); the best known start. */
+  at: number
+}
+
 export interface SessionLiveRelay {
   /** Answer `GET /sessions/:id/live.mjpeg`. Always ends `res`. */
   serveLive(req: IncomingMessage, res: ServerResponse, sessionId: string): Promise<void>
@@ -75,6 +84,10 @@ export interface SessionLiveRelay {
   serveReplay(req: IncomingMessage, res: ServerResponse, sessionId: string, streamId: string): Promise<void>
   /** Relayed connections open right now (tests, diagnostics). */
   activeCount(sessionId?: string): number
+  /** The kept live videos this relay remembered for `sessionId`, in
+   *  insertion order. Only stream ids and their start time: never a token
+   *  URL. */
+  listKept(sessionId: string): KeptLiveStream[]
 }
 
 export interface SessionLiveRelayOptions {
@@ -346,6 +359,22 @@ export function createSessionLiveRelay(opts: SessionLiveRelayOptions): SessionLi
   return {
     activeCount(sessionId) {
       return sessionId === undefined ? total : (perSession.get(sessionId) ?? 0)
+    },
+
+    listKept(sessionId) {
+      const streams = remembered.get(sessionId)
+      if (!streams) return []
+      const at = now()
+      const out: KeptLiveStream[] = []
+      for (const [streamId, entry] of streams) {
+        if (at - entry.at >= REMEMBER_TTL_MS) {
+          streams.delete(streamId)
+          continue
+        }
+        out.push({ streamId, at: entry.at })
+      }
+      if (streams.size === 0) remembered.delete(sessionId)
+      return out
     },
 
     async serveLive(_req, res, sessionId) {

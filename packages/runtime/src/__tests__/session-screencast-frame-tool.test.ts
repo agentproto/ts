@@ -42,7 +42,7 @@ function fakeReader(outcome: SessionScreencastOutcome | (() => Promise<SessionSc
   const read = vi.fn(async (_id: string): Promise<SessionScreencastOutcome> => {
     return typeof outcome === "function" ? outcome() : outcome
   })
-  return { reader: { read } as SessionScreencastReader, read }
+  return { reader: { read, peek: () => null } as SessionScreencastReader, read }
 }
 
 describe("session_screencast_frame", () => {
