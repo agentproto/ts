@@ -47,13 +47,13 @@ export const FIRST_PARTY_CATALOG_ENTRIES: readonly AppCatalogEntry[] = [
     "description": "A control center for your agentproto daemon's sessions. List every running and recent session across harnesses, start a new one with the harness, model, account and location you choose, follow its conversation live, send follow-up prompts or queue them behind the current turn, approve or refuse permission requests, and restart an ended session. It also shows usage, context and worktree status, subagents, notifications and scheduled jobs, and works from a phone over the daemon's remote tunnel.",
     "source": {
       "kind": "agentapp",
-      "url": "https://github.com/agentproto/apps/releases/download/session-chat%400.1.50/session-chat-0.1.50.agentapp",
-      "sha256": "b69e1bad2642ebbe99195ebab9d4af8ecf48d059a8ffafaa2b7345f2ac8b72fb",
-      "version": "0.1.50",
-      "size": 1770879
+      "url": "https://github.com/agentproto/apps/releases/download/session-chat%400.1.55/session-chat-0.1.55.agentapp",
+      "sha256": "3bedd44be8fc860a56d5336cc364b713d27654d70ed395d02e2ab3ce9bed79e7",
+      "version": "0.1.55",
+      "size": 1771457
     },
-    "icon": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.50/icon.svg",
-    "version": "0.1.50",
+    "icon": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.55/icon.svg",
+    "version": "0.1.55",
     "tier": "bundle",
     "publisher": "agentproto",
     "publisherUrl": "https://agentproto.sh",
@@ -65,37 +65,37 @@ export const FIRST_PARTY_CATALOG_ENTRIES: readonly AppCatalogEntry[] = [
     "longDescription": "Your agents run in many harnesses, terminals and machines, and it is easy to\nlose track of them. Control Center puts every session on your daemon in one chat\nwindow.\n\n## From your phone\n\nControl Center installs as a web app on your phone. Open it over the daemon's\nremote tunnel to read a session, answer the agent or send a new prompt from\nanywhere.\n\n![](screenshots/mobile.png)\n\n## Any harness, one place\n\nStart a session with the harness, model, account and location you pick: this\nmachine or a sandbox. The sidebar follows sessions from every harness, such as\nClaude Code, Codex and OpenCode, so you read them all the same way.\n\n![](screenshots/new-session.png)\n\n## What each session costs\n\nOpen the Stats tab on a session to see its model, cost, turns, tool calls and\nhow much of the context window is used. Token counts show up when the harness\nreports them.\n\n![](screenshots/stats.png)\n\n## Know when work finishes\n\nThe bell lists what happened on your daemon: sessions that finished or failed,\npull requests opened and merged, and push checks that passed or failed. You get\nnotified without keeping a terminal open.\n\n![](screenshots/notifications.png)\n\n## Pick who pays\n\nChoose the account for each session when you start it, so a job runs on the\nsubscription or API key you want it to use.\n\n## And more\n\n- Change posture and effort in the middle of a session.\n- Schedule sessions to run on their own.\n- Queue prompts while the agent is still working.\n- Approve or deny permission requests right in the thread.\n\n## Requirements\n\nControl Center talks to your local agentproto daemon. It works with any harness\ninstalled on it, such as Claude Code, Codex or OpenCode.",
     "screenshots": [
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.50/conversation.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.55/conversation.png",
         "alt": "A finished session as a chat thread, with a reply that has bullet points, inline code and a markdown table, then a Done card and the composer below",
         "width": 1440,
         "height": 900
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.50/mobile.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.55/mobile.png",
         "alt": "The same thread on a phone screen, with a compact header, the reply table, the Done card and the composer at the bottom",
         "width": 780,
         "height": 1688
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.50/new-session.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.55/new-session.png",
         "alt": "The new session dialog with the harness list open, showing Claude Code, OpenCode and other harnesses, above fields for model and account",
         "width": 1440,
         "height": 900
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.50/sessions.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.55/sessions.png",
         "alt": "The sidebar filtered to two finished sessions, one from Claude Code and one from Codex, with recently used harness and model shortcuts above",
         "width": 1440,
         "height": 900
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.50/stats.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.55/stats.png",
         "alt": "The Stats tab beside the thread, listing the session's model, cost, turns, tool calls, duration and context used",
         "width": 1440,
         "height": 900
       },
       {
-        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.50/notifications.png",
+        "url": "https://raw.githubusercontent.com/agentproto/apps/main/media/@agentproto/session-chat/0.1.55/notifications.png",
         "alt": "The notifications bell open over the sidebar, with two entries named after their sessions, \"Export invoices to CSV\" and \"Add VAT and discounts to invoice-cli\", each marked Done with how long ago",
         "width": 1440,
         "height": 900
