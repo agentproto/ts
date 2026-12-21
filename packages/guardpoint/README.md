@@ -8,6 +8,29 @@ evaluates it with seam-aware dispositions and a rewrite ceiling, reports
 whether the guard seam is really counting and evaluating verdicts, and replays
 a corpus with refusal gates.
 
+## Installation
+
+```sh
+npm install @agentproto/guardpoint
+```
+
+## Basic usage
+
+```ts
+import { loadPack } from "@agentproto/guardpoint"
+
+const result = await loadPack("./my-pack")
+if (result.ok) {
+  console.log(result.pack.manifest.id, result.digest)
+}
+```
+
+The package also ships a `guardpoint` CLI for replaying a corpus against a pack:
+
+```sh
+npx guardpoint replay <pack-dir> [--baseline <dir>] [--corpus <dir>]
+```
+
 ## Loading a pack
 
 ```ts
