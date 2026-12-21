@@ -41,6 +41,7 @@ import {
   policyToActivities,
   prToActivities,
   turnToActivities,
+  uniqueOpenedPrs,
   workflowToActivities,
   type ActivityListFilter,
   type ActivityPolicySlice,
@@ -319,7 +320,8 @@ export function createActivityProjector(opts: {
     const urls: string[] = []
     const seen = new Set<string>()
     for (const session of sessions) {
-      for (const pr of session.openedPrs ?? []) {
+      // Canonical urls: the projection looks verdicts up by the same key.
+      for (const pr of uniqueOpenedPrs(session.openedPrs)) {
         const known = prStates.get(pr.url)
         if (known === "merged" || known === "closed") continue
         if (seen.has(pr.url)) continue

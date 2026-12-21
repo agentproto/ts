@@ -35,6 +35,7 @@ import { mkdirSync, writeFileSync, promises as fs, readFileSync, existsSync, wat
 import type { FSWatcher } from "node:fs"
 import { RESUME_STRATEGIES } from "../lifecycle/resume-strategies.js"
 import type { PrFooterState } from "../git/provenance-stamp.js"
+import { canonicalPrUrl } from "../review/pr-url.js"
 import { computeAgentRoleRefresh, renderRoleUpdateNotice } from "../orchestration/agent-role-refresh.js"
 import type { AgentManifestRefError } from "../spawn/agent-manifest.js"
 import { encodeCloudSessionMeta, resolveCloudResumeId } from "@agentproto/cloud-agent"
@@ -8691,14 +8692,13 @@ export function createSessionsRegistry(opts?: {
     recordOpenedPr(sessionId, input) {
       const rt = sessions.get(sessionId)
       if (!rt) return undefined
-
-      // A network reply can be lost after the forge accepted the create.
-      // Repeating the reporting call must not manufacture a second
-      // provenance link for the same PR. Keyed on the url alone: the stamper,
-      // `pr_open` and the reconciler label the same PR with different
-      // adapters, and each new record fires the sentinel auto-link.
+      input = { ...input, url: canonicalPrUrl(input.url) }
+      // A lost network reply must not manufacture a second provenance link for
+      // the same PR. Keyed on the canonical url alone: the stamper, `pr_open` and
+      // the reconciler label one PR with different adapters (and the output scan
+      // sees `#issuecomment-…` links), and each new record fires the auto-link.
       const existing = rt.desc.openedPrs ?? []
-      if (!existing.some(pr => pr.url === input.url)) {
+      if (!existing.some(pr => canonicalPrUrl(pr.url) === input.url)) {
         rt.desc.openedPrs = [
           ...existing,
           {

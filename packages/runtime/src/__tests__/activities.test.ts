@@ -482,6 +482,42 @@ describe("PR settlement via resolvePrState", () => {
     projector.dispose()
   })
 
+  it("one PR recorded under several url variants projects once and stops re-announcing", async () => {
+    // The output scan used to record the url as printed: the same PR came
+    // back as `…/pull/412`, `…/pull/412#issuecomment-…` and `…/pull/412/checks`.
+    // All three map to `pr:sess_a:412`; the canonical one settled `done`, the
+    // variants stayed `pending`, so every pass flipped the cached state and
+    // re-emitted `activity:changed` for a PR merged days ago.
+    const resolved: string[] = []
+    const { bus, seen, projector } = harness({
+      sessions: [
+        agentSession({
+          openedPrs: [
+            { number: 412, url: PR_URL, openedAt: T0 },
+            { number: 412, url: `${PR_URL}#issuecomment-7888057352`, openedAt: T0 },
+            { number: 412, url: `${PR_URL}/checks`, openedAt: T0 },
+          ],
+        }),
+      ],
+      resolvePrState: async url => {
+        resolved.push(url)
+        return url === PR_URL ? "merged" : null
+      },
+    })
+    expect(projector.list({ kind: "pr", includeTerminal: true })).toHaveLength(1)
+    bus.emit(exited("sess_a"))
+    await settleTick()
+    expect(resolved).toEqual([PR_URL])
+    expect(seen.map(ev => [ev.activity.id, ev.activity.state])).toEqual([["pr:sess_a:412", "done"]])
+    seen.length = 0
+    bus.emit(turnEnd("sess_a"))
+    bus.emit(turnEnd("sess_a"))
+    expect(seen).toEqual([])
+    const recs = projector.list({ kind: "pr", includeTerminal: true })
+    expect(recs.map(r => [r.id, r.state, r.sourceRef])).toEqual([["pr:sess_a:412", "done", PR_URL]])
+    projector.dispose()
+  })
+
   it("without the port, session:exited settles nothing (v1 behaviour)", async () => {
     const { bus, seen, projector } = harness({ sessions: [prSession()] })
     bus.emit(exited("sess_a"))
