@@ -232,8 +232,14 @@ export async function sendJsonNegotiated(
   res: ServerResponse,
   status: number,
   body: unknown,
+  opts: {
+    /** Already-serialized `body` (skips a second `JSON.stringify`). */
+    serialized?: string
+    /** Extra response headers, e.g. `etag`. */
+    headers?: Record<string, string>
+  } = {},
 ): Promise<void> {
-  const raw = Buffer.from(JSON.stringify(body), "utf8")
+  const raw = Buffer.from(opts.serialized ?? JSON.stringify(body), "utf8")
   const prior = res.getHeader("vary")
   const priorVary = Array.isArray(prior) ? prior.join(", ") : prior === undefined ? "" : String(prior)
   const vary = /(^|,)\s*accept-encoding\s*(,|$)/i.test(priorVary)
@@ -241,7 +247,7 @@ export async function sendJsonNegotiated(
     : priorVary
       ? `${priorVary}, accept-encoding`
       : "accept-encoding"
-  const headers: Record<string, string> = { "content-type": "application/json", vary }
+  const headers: Record<string, string> = { ...opts.headers, "content-type": "application/json", vary }
   const coding =
     raw.length >= JSON_COMPRESS_MIN_BYTES
       ? negotiateContentEncoding(req.headers["accept-encoding"])

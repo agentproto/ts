@@ -303,6 +303,7 @@ import {
   AuthProfileValidationError,
   type CostBudget,
 } from "@agentproto/auth"
+import { pageSessionRows } from "./session-list-page.js"
 import { publicSessionDescriptor } from "../sessions/descriptor-public.js"
 
 import {
@@ -6064,7 +6065,8 @@ async function handleSessions(
     if (narrowed || params.get("includeCold") === "true") rows = sortNewestActivityFirst(rows)
     if (collapseLineage) rows = collapseLineageChains(rows)
     const total = rows.length
-    if (limit !== undefined && sinceParam === null) rows = rows.slice(0, limit)
+    let nextCursor: string | undefined
+    if (limit !== undefined && sinceParam === null) ({ rows, nextCursor } = pageSessionRows(rows, limit, params.get("cursor")))
 
     let body: unknown
     if (sinceParam !== null) {
@@ -6106,23 +6108,21 @@ async function handleSessions(
       body = {
         sessions: rows.map(s => projectSessionForHttp(s, fields)),
         ...(narrowed ? { total } : {}),
+        ...(nextCursor ? { nextCursor } : {}),
       }
     }
 
-    // Strong etag over the exact serialized body (app-ui-delivery.ts
-    // conventions) — changes whenever any listed session's status, busy,
-    // awaitingInput or lastActivityAt changes, since all four are part of
-    // the serialized descriptor. 304 short-circuits the body entirely on a
-    // match, letting a poller that hasn't changed skip re-sending ~173 KB.
+    // Strong etag over the exact serialized body (app-ui-delivery.ts conventions):
+    // it changes with any listed session's status, busy, awaitingInput or
+    // lastActivityAt, and a 304 lets an unchanged poller skip the body.
     const serialized = JSON.stringify(body)
     const etag = strongEtag(serialized)
     if (ifNoneMatchHits(req.headers["if-none-match"], etag)) {
-      res.writeHead(304, { etag, "content-type": "application/json" })
+      res.writeHead(304, { etag, "content-type": "application/json", vary: "accept-encoding" })
       res.end()
       return true
     }
-    res.writeHead(200, { etag, "content-type": "application/json" })
-    res.end(serialized)
+    await sendJsonNegotiated(req, res, 200, body, { serialized, headers: { etag } })
     return true
   }
 
