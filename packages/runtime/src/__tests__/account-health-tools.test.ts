@@ -13,7 +13,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
 import { createAccountHealthStore, type AccountHealthStore } from "../accounts/health.js"
-import { registerAccountHealthTools, summarizeAccountHealth } from "../accounts/health-tools.js"
+import { registerAccountHealthTools, listAccountHealthRows, summarizeAccountHealth } from "../accounts/health-tools.js"
+import { readProfileQuota, recordProfileQuota } from "../accounts/remaining-quota-store.js"
 import { registerAccountSlotTools } from "../accounts/slot-tools.js"
 import { registerDaemonHealthTools } from "../daemon-health-tools.js"
 import type { AccountSlotPreferPlan, AccountSlots } from "../accounts/slots.js"
@@ -107,6 +108,49 @@ describe("account health MCP tools", () => {
     expect(accounts[1]).toMatchObject({ state: "exhausted", untilBasis: "observed", until: new Date(T0 + 30 * H).toISOString() })
     expect(accounts.find((a: { profileRef: string }) => a.profileRef === "example-acct")).toMatchObject({ state: "ok" })
     expect(accounts.find((a: { profileRef: string }) => a.profileRef === "sub-a").quota.windows["5h"]).toMatchObject({ remaining: 0 })
+  })
+
+  it("account_health_list omits quota until a live probe stored one, then returns it", async () => {
+    const quotaDir = await mkdtemp(join(tmpdir(), "agp-health-tools-quota-"))
+    try {
+      const deps = {
+        store,
+        loadAccountSlots: async () => ({ "claude-primary": "sub-a" }),
+        getAuthProfile: async () => ({ endpoint: "anthropic" }),
+        readQuota: (ref: string) => readProfileQuota(ref, { dir: quotaDir }),
+      }
+      const before = await listAccountHealthRows(deps)
+      expect(before.find(a => a.profileRef === "sub-a")).not.toHaveProperty("quota")
+      await recordProfileQuota(
+        {
+          profileRef: "sub-a",
+          fetchedAt: "2026-11-15T09:00:00.000Z",
+          windows: {
+            "5h": {
+              window: "5h",
+              remaining: 12,
+              resetsAt: "2026-11-15T14:00:00.000Z",
+              basis: "provider",
+            },
+          },
+        },
+        { dir: quotaDir },
+      )
+      const after = await listAccountHealthRows(deps)
+      expect(after.find(a => a.profileRef === "sub-a")?.quota).toEqual({
+        fetchedAt: "2026-11-15T09:00:00.000Z",
+        windows: {
+          "5h": {
+            window: "5h",
+            remaining: 12,
+            resetsAt: "2026-11-15T14:00:00.000Z",
+            basis: "provider",
+          },
+        },
+      })
+    } finally {
+      await rm(quotaDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    }
   })
 
   it("account_health_clear reopens an account and says whether there was an entry; a slot is refused", async () => {

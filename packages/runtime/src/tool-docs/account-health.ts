@@ -35,14 +35,15 @@ export const accountHealthToolDoc = defineToolFamilyDoc({
           label: "List every known account",
           args: {},
           outcome:
-            "Returns `{ accounts }`: every account with a health entry plus every account listed in a slot; each row has `profileRef`, `state` and, when an entry exists, `until`, `untilBasis`, `reason`, `since`, `strikes`; also `slots` and, for an Anthropic profile, the last stored `quota`.",
+            "Returns `{ accounts }`: every account with a health entry plus every account listed in a slot; each row has `profileRef`, `state` and, when an entry exists, `until`, `untilBasis`, `reason`, `since`, `strikes`; also `slots` and, for an Anthropic profile, the last stored `quota` when a live probe has stored one (absent otherwise).",
         },
       ],
       returns:
-        "`accounts[].state` is `ok`, `exhausted` (closed until `until`) or `probing` (`until` passed, eligible again, the next real turn is the trial). `untilBasis` is `provider`, `probe`, `observed` or `estimated`.",
+        "`accounts[].state` is `ok`, `exhausted` (closed until `until`) or `probing` (`until` passed, eligible again, the next real turn is the trial). `untilBasis` is `provider`, `probe`, `observed` or `estimated`. `quota` appears only after a live probe stored a reading; `quota_status` reads live and reconciles account health but does not populate it.",
       pitfalls: [
         "`estimated` means nothing said when the account returns: the daemon applies 30 minutes, 2 hours, 6 hours, then 24 hours by strike.",
-        "`quota` is whatever a reader stored earlier and may be old (see `fetchedAt`); no live probe is made here, so use `quota_status` for a fresh figure.",
+        "`quota` is whatever a live probe stored earlier and may be old (see `fetchedAt`), and it is omitted when no probe has stored one; no live probe is made here, so use `quota_status` for a fresh figure (a `quota_status` read does not store its figures here).",
+        "A live remaining-quota probe fills the store (for example `usage_rollup` with `probe: true`); a `quota_status` reading only updates account health.",
         "An account with no entry is reported `ok` even if its real balance is empty; the daemon learns only from failed turns and quota readings.",
       ],
     },

@@ -4,9 +4,9 @@
  *  - `account_health_list`: every account the daemon knows about (the ones with
  *    a health entry, plus every account listed in `accountSlots`): state
  *    (`ok` / `exhausted` / `probing`), `until`, where `until` came from
- *    (`untilBasis`), the reason, strikes, and for an Anthropic profile the
- *    last remaining-quota figures a reader stored (no live probe, so nothing
- *    is billed).
+ *    (`untilBasis`), the reason, strikes, and—only when a live probe has
+ *    stored one—for an Anthropic profile the last remaining-quota figures a
+ *    reader stored (this call makes no live probe, so nothing is billed).
  *  - `account_health_clear`: forget an account's entry, for the day it is
  *    topped up before its `until`.
  *
@@ -48,7 +48,7 @@ export interface AccountHealthRow {
   strikes?: number
   /** Slots whose slot lists this account. */
   slots?: string[]
-  /** Anthropic profiles: the last remaining-quota figures a reader stored. */
+  /** Anthropic profiles: the last remaining-quota figures a live probe stored, when one has. */
   quota?: { fetchedAt: string; windows: StoredProfileQuota["windows"] }
 }
 
@@ -110,7 +110,8 @@ export function registerAccountHealthTools(server: McpServer, deps: AccountHealt
       "`untilBasis` (AIP-67 `basis` vocabulary): `provider` or `probe` (a quota reader's resetsAt), " +
       "`observed` (the provider's own message said when) or `estimated` (a 30 min, 2 h, 6 h, then 24 h " +
       "backoff by strike). An Anthropic profile also carries the last " +
-      "remaining quota a reader stored (no live probe is made). Clear an entry with account_health_clear.",
+      "remaining quota a live probe stored, when one has been stored; it is omitted otherwise (no live probe " +
+      "is made here). Clear an entry with account_health_clear.",
     inputSchema: listSchema,
     handler: async () => ({ accounts: await listAccountHealthRows(deps) }),
     transformers: [catchErrors()],

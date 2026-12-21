@@ -25,6 +25,12 @@ nothing, is an explicit error — never a fabricated `0%`: `no_reader`,
 `provider_unreachable`, or `reader_returned_nothing` (a response with no usable
 figures). A window the provider did not send (e.g. no `5h`) is simply absent.
 
+A reading updates account health (a window at 0 with a `resetsAt` closes the
+account until then; headroom reopens it), but it does not store its figures for
+`account_health_list`'s `quota` field. That field only appears after a live
+remaining-quota probe stored one (for example the `usage_rollup` MCP tool with
+`probe: true`).
+
 ## `status --profile <ref>`
 
 ```bash
