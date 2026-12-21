@@ -122,6 +122,10 @@ export interface UsageRollup {
   byModel: Array<{ model: string } & UsageBucket>
   byHarness: Array<{ harness: string } & UsageBucket>
   byType: Array<{ type: SessionType } & UsageBucket>
+  /** Per-UTC-calendar-day spend, present ONLY when `rollupUsage` was called
+   *  with `byDay: true`. Sparse (days with no snapshot are absent) and sorted
+   *  by `day` ascending. `day` is `YYYY-MM-DD` in UTC. */
+  byDay?: Array<{ day: string } & UsageBucket>
   sessionsConsidered: number
   /** How the usage JOURNAL is doing, attached by the impure surface layer —
    *  the pure `rollupUsage` never sets it, and a healthy journal is not
@@ -257,6 +261,42 @@ function groupBy<K extends string>(
     .sort((a, b) => b.spentUsd - a.spentUsd || (a[keyField] < b[keyField] ? -1 : a[keyField] > b[keyField] ? 1 : 0))
 }
 
+/** Window value of one snapshot against a baseline snapshot (pins 1 and 2):
+ *  `latest − baseline` per field, priced vs unpriced decided by `latest`. */
+function windowBucket(latest: UsageSnapshotRecord, baseline: UsageSnapshotRecord | undefined): UsageBucket {
+  // Clamp negative deltas to 0: cumulative fields should be monotonic; a
+  // non-monotonic anomaly must never subtract from the total.
+  const costDelta = Math.max(0, num(latest.costUsd) - num(baseline?.costUsd))
+  const tokInDelta = Math.max(0, num(latest.tokensIn) - num(baseline?.tokensIn))
+  const tokOutDelta = Math.max(0, num(latest.tokensOut) - num(baseline?.tokensOut))
+
+  // Priced vs unpriced is decided by whether the LATEST snapshot carries a
+  // real cost number (adapter/computed) — never re-priced here (pin 2).
+  const bucket = emptyBucket()
+  if (typeof latest.costUsd === "number") {
+    bucket.spentUsd = costDelta
+    bucket.tokensIn = tokInDelta
+    bucket.tokensOut = tokOutDelta
+    // Cache split: cumulative like the other counters (pin 1). A snapshot
+    // that doesn't report the field contributes nothing for it — the field
+    // stays absent rather than reading as a measured 0.
+    for (const k of CACHE_KEYS) {
+      const latestValue = latest[k]
+      if (latestValue === undefined) continue
+      bucket[k] = Math.max(0, latestValue - num(baseline?.[k]))
+    }
+  } else {
+    // Unpriced: 0 dollars, tokens accumulate in the separate bucket.
+    bucket.unpricedTokens = tokInDelta + tokOutDelta
+  }
+  return bucket
+}
+
+/** `YYYY-MM-DD` of a timestamp in UTC. */
+function utcDay(tsMs: number): string {
+  return new Date(tsMs).toISOString().slice(0, 10)
+}
+
 /**
  * Roll up per-session cumulative snapshots into a windowed spend estimate.
  *
@@ -271,7 +311,7 @@ function groupBy<K extends string>(
  */
 export function rollupUsage(
   sessions: SessionSnapshots[],
-  opts: { window: string; nowMs: number },
+  opts: { window: string; nowMs: number; byDay?: boolean },
 ): UsageRollup {
   const parsed = parseWindow(opts.window)
   if ("error" in parsed) {
@@ -286,6 +326,7 @@ export function rollupUsage(
   const byModelEntries: Array<{ key: string; bucket: UsageBucket }> = []
   const byHarnessEntries: Array<{ key: string; bucket: UsageBucket }> = []
   const byTypeEntries: Array<{ key: string; bucket: UsageBucket }> = []
+  const byDayEntries: Array<{ key: string; bucket: UsageBucket }> = []
   let sessionsConsidered = 0
 
   for (const session of sessions) {
@@ -307,32 +348,22 @@ export function rollupUsage(
     const beforeWindow = sorted.filter(({ tsMs }) => tsMs < windowStartMs)
     const baseline = beforeWindow[beforeWindow.length - 1]?.s
 
-    // Clamp negative deltas to 0: cumulative fields should be monotonic; a
-    // non-monotonic anomaly must never subtract from the total.
-    const costDelta = Math.max(0, num(latest.costUsd) - num(baseline?.costUsd))
-    const tokInDelta = Math.max(0, num(latest.tokensIn) - num(baseline?.tokensIn))
-    const tokOutDelta = Math.max(0, num(latest.tokensOut) - num(baseline?.tokensOut))
+    const bucket = windowBucket(latest, baseline)
 
-    // Priced vs unpriced is decided by whether the LATEST snapshot carries a
-    // real cost number (adapter/computed) — never re-priced here (pin 2).
-    const priced = typeof latest.costUsd === "number"
-    const bucket = emptyBucket()
-    if (priced) {
-      bucket.spentUsd = costDelta
-      bucket.tokensIn = tokInDelta
-      bucket.tokensOut = tokOutDelta
-      // Cache split: cumulative like the other counters (pin 1), so the
-      // window's value is latest-in-window − baseline. A session whose
-      // latest snapshot doesn't report the field contributes nothing for
-      // it — the field stays absent rather than reading as a measured 0.
-      for (const k of CACHE_KEYS) {
-        const latestValue = latest[k]
-        if (latestValue === undefined) continue
-        bucket[k] = Math.max(0, latestValue - num(baseline?.[k]))
+    if (opts.byDay) {
+      // Walk the in-window snapshots once, closing a day each time the UTC
+      // date changes: the day's value is its last snapshot minus the previous
+      // day's last snapshot (or the pre-window baseline for the first day), so
+      // the days of a session sum to its window value. Spend between two
+      // snapshots lands on the day of the later one.
+      let prev = baseline
+      for (let i = 0; i < inWindow.length; i++) {
+        const cur = inWindow[i]!
+        const next = inWindow[i + 1]
+        if (next && utcDay(next.tsMs) === utcDay(cur.tsMs)) continue
+        byDayEntries.push({ key: utcDay(cur.tsMs), bucket: windowBucket(cur.s, prev) })
+        prev = cur.s
       }
-    } else {
-      // Unpriced: 0 dollars, tokens accumulate in the separate bucket.
-      bucket.unpricedTokens = tokInDelta + tokOutDelta
     }
 
     addInto(total, bucket)
@@ -353,6 +384,9 @@ export function rollupUsage(
     byModel: groupBy(byModelEntries, "model"),
     byHarness: groupBy(byHarnessEntries, "harness"),
     byType: groupBy(byTypeEntries, "type") as Array<{ type: SessionType } & UsageBucket>,
+    ...(opts.byDay
+      ? { byDay: groupBy(byDayEntries, "day").sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0)) }
+      : {}),
     sessionsConsidered,
   }
 }

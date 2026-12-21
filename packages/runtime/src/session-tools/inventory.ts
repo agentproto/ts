@@ -46,11 +46,13 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
             "\"P1DT12H\"). The window is `[now − duration, now]`.",
         ),
       groupBy: z
-        .array(z.enum(["profile", "model", "harness", "type"]))
+        .array(z.enum(["profile", "model", "harness", "type", "day"]))
         .optional()
         .describe(
           "Which breakdowns to return. Omit for all four (profile + model + " +
-            "harness + type). `total` and the window metadata are always returned.",
+            "harness + type). `day` adds `byDay`, one entry per UTC calendar day " +
+            "that has usage (sparse, ascending) — it is opt-in, never part of the default. " +
+            "`total` and the window metadata are always returned.",
         ),
       profileRef: z
         .string()
@@ -106,7 +108,9 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
         ...(onlyIds ? { onlyIds } : {}),
         ...(input.profileRef ? { profileRef: input.profileRef } : {}),
       })
-      const baseRollup = rollupUsage(sessions, { window: input.window, nowMs: Date.now() })
+      const baseRollup = rollupUsage(sessions, { window: input.window, nowMs: Date.now(),
+        ...(input.groupBy?.includes("day") ? { byDay: true } : {}),
+      })
       // Best-effort per-provider "remaining quota" enrichment — never fatal:
       // any failure returns the un-enriched rollup unchanged.
       const rollup = await enrichRollupWithProviderQuota(baseRollup, input.window, {
@@ -125,6 +129,7 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
           byModel: _byModel,
           byHarness: _byHarness,
           byType: _byType,
+          byDay: _byDay,
           ...rest
         } = rollupWithCredits
         result = {
@@ -133,6 +138,7 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
           ...(want.has("model") ? { byModel: rollupWithCredits.byModel } : {}),
           ...(want.has("harness") ? { byHarness: rollupWithCredits.byHarness } : {}),
           ...(want.has("type") ? { byType: rollupWithCredits.byType } : {}),
+          ...(want.has("day") && rollupWithCredits.byDay ? { byDay: rollupWithCredits.byDay } : {}),
         }
       }
       if (input.githubEgress) {
