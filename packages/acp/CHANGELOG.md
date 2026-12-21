@@ -1,5 +1,12 @@
 # @agentproto/acp
 
+## 0.17.5
+
+### Patch Changes
+
+- aa12bb3: Compress large text responses (a multi-MB single-file UI) with gzip across the pairing tunnel. The daemon advertises `httpResponseGzip` in its hello; a client that supports it opts in per request, and the daemon re-compresses a buffered text body of 32 KiB or more when that saves at least 10 %. The client inflates it transparently. Older daemons and clients keep the uncompressed path. A phone on a mobile link now receives about a quarter of the bytes before the page can start.
+- eee4912: The tunnel server can report one entry per forwarded HTTP request (`onHttpLog`: method, path without query string, status, response bytes, duration, and whether it ended early), and the daemon writes it as one `[tunnel-http]` log line. It makes a dropped or slow pairing channel observable instead of guessed. No headers, query string or body are ever included.
+
 ## 0.17.4
 
 ### Patch Changes

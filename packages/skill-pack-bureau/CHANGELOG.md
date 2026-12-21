@@ -1,5 +1,11 @@
 # @agentproto/skill-pack-bureau
 
+## 0.4.2
+
+### Patch Changes
+
+- 62a526c: Relay `browser_select` to Bureau: choose an option in a native `<select>` or an ARIA combobox by label, value or index, forwarding `match` and `timeoutMs` and returning the verified selection. Document the relayed tool in the browser tool family and the Bureau browser skill.
+
 ## 0.4.1
 
 ### Patch Changes

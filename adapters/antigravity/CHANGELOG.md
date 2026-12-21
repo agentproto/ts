@@ -1,5 +1,11 @@
 # @agentproto/adapter-antigravity
 
+## 1.0.12
+
+### Patch Changes
+
+- @agentproto/harness@4.5.6
+
 ## 1.0.11
 
 ### Patch Changes

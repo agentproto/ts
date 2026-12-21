@@ -1,5 +1,18 @@
 # @agentproto/pairing-host
 
+## 0.6.7
+
+### Patch Changes
+
+- e0ae1b2: Keep app installation links, launch URLs, and scopes within the public gateway prefix. Retry paired browser reads once when the tunnel disconnects.
+
+  Re-arm idle pairing listeners at the minimum delay after a normal park timeout and count those timeouts in daemon diagnostics.
+
+- Updated dependencies [aa12bb3]
+- Updated dependencies [eee4912]
+  - @agentproto/acp@0.17.5
+  - @agentproto/secrets@2.6.1
+
 ## 0.6.6
 
 ### Patch Changes
