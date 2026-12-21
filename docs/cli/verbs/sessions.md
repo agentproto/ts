@@ -158,6 +158,13 @@ activity first, and the response carries `total` (the filtered count before
 50 rows plus `truncated`, `total` and `nextCursor` (pass `limit` up to 200 and
 `cursor` to page).
 
+`GET /sessions` pages the same way: `?limit=N` returns the first N rows plus
+`nextCursor` when more remain, and `?cursor=<nextCursor>` resumes (the token is
+the one `session_list` hands out, so `pageAll` can walk either). Without
+`limit` the list is not paged. The response is compressed (br or gzip, per
+`accept-encoding`) and carries one ETag for every encoding; a matching
+`if-none-match` answers 304.
+
 The default `GET /sessions` row omits the live-only `availableCommands` table
 (large, and only useful for a specific session). Add
 `?fields=availableCommands` to the list query when you need it, or read the

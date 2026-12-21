@@ -6137,7 +6137,7 @@ async function handleSessions(
     const serialized = JSON.stringify(body)
     const etag = strongEtag(serialized)
     if (ifNoneMatchHits(req.headers["if-none-match"], etag)) {
-      res.writeHead(304, { etag, "content-type": "application/json" })
+      res.writeHead(304, { etag, "content-type": "application/json", vary: "accept-encoding" })
       res.end()
       return true
     }
