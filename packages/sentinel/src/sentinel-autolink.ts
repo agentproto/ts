@@ -24,10 +24,15 @@
  *
  * Idempotent: `recordOpenedPr` itself only fires this hook once per
  * genuinely NEW PR url (its own dedupe guard), and this module additionally
- * checks the store AND an in-flight claim set for an existing watch on the same
- * `(subject, sessionId)` before creating one. The claim set matters because the
- * store only sees a sentinel after `provider.create` resolves, so two
- * concurrent links would otherwise both pass the store check.
+ * checks the store for an existing watch on the same `(subject, sessionId)`
+ * under the per-pair lock `sentinel_watch` also takes
+ * (`sentinel-watch-join.ts`). The lock matters because the store only sees a
+ * sentinel after `provider.create` resolves: a client hook that runs
+ * `agentproto sentinel watch pr <url>` right after `gh pr create` fires within
+ * milliseconds of this link, and both would otherwise pass the store check
+ * and leave two sentinels delivering every event twice. When an explicit
+ * watch got there first, the link joins it (`mergeIntoExisting`: types
+ * unioned, the more eager urgency wins) instead of adding a row.
  *
  * Strictly best-effort: a missing `gh`, an unavailable provider, or a
  * `create()` failure is logged and swallowed — auto-link must never affect
@@ -69,6 +74,7 @@ import {
 import { autoSelectProviderSlug } from "./sentinel-provider-select.js"
 import type { SentinelPublicUrl } from "./sentinel-public-url.js"
 import { mintSentinelId, type SentinelStore } from "./sentinel-store.js"
+import { findCoveringWatch, mergeIntoExisting, watchLockKey, withWatchLock } from "./sentinel-watch-join.js"
 import type { MessageUrgency } from "./local-types.js"
 import { OUTPUT_SCAN_ADAPTER, type RecordOpenedPrInput } from "./local-types.js"
 
@@ -124,10 +130,10 @@ export interface SentinelAutoLinker {
 export function createSentinelAutoLinker(opts: SentinelAutoLinkOptions): SentinelAutoLinker {
   const log = opts.log ?? ((line: string): void => console.warn(line))
 
-  // `(subject, owner)` pairs whose watch is being created right now. The
-  // store only learns about a sentinel after `provider.create` resolves, so
-  // without this a second concurrent link for the same PR passes
-  // `alreadyWatching` and creates an identical twin.
+  // `(subject, owner)` pairs whose run watch (`linkDispatch`) is being created
+  // right now. The store only learns about a sentinel after `provider.create`
+  // resolves, so without this a second concurrent dispatch passes the store
+  // check and creates an identical twin. PR links use `withWatchLock` instead.
   const inFlight = new Set<string>()
 
   const alreadyWatching = (subject: string, sessionId: string): boolean =>
@@ -154,17 +160,26 @@ export function createSentinelAutoLinker(opts: SentinelAutoLinkOptions): Sentine
     const subject = `github:${parsed.repo}#${parsed.number}`
     const parentId = opts.resolveParentSession?.(sessionId)
     const owners = parentId && parentId !== sessionId ? [sessionId, parentId] : [sessionId]
-    // Check and claim in one synchronous step (no await between them).
-    const pending = owners.filter(
-      owner => !alreadyWatching(subject, owner) && !inFlight.has(`${subject}\u0000${owner}`),
-    )
-    if (pending.length === 0) return
-    const claimed = pending.map(owner => `${subject}\u0000${owner}`)
-    for (const key of claimed) inFlight.add(key)
-    try {
-      await watchPending(subject, parsed.number, pending)
-    } finally {
-      for (const key of claimed) inFlight.delete(key)
+    const urgency = (await opts.autoWatchUrgency?.()) ?? "next-turn"
+    for (const owner of owners) {
+      // Same lock as `sentinel_watch`: the check below and the create run
+      // with no other watch for this pair in between, from either path.
+      await withWatchLock(opts.store, watchLockKey(subject, owner), async () => {
+        const covering = findCoveringWatch(opts.store, subject, owner, undefined)
+        if (covering) {
+          await mergeIntoExisting(opts, covering, {
+            types: [...GITHUB_DEFAULT_PR_TYPES],
+            until: { kind: "subject_terminal" },
+            explicitUntil: false,
+            urgency,
+          })
+          return
+        }
+        // An ended watch (expired, cancelled upstream) still counts: auto-link
+        // never re-arms a PR the session already watched once.
+        if (alreadyWatching(subject, owner)) return
+        await watchOne(subject, parsed.number, owner, urgency)
+      })
     }
   }
 
@@ -228,9 +243,7 @@ export function createSentinelAutoLinker(opts: SentinelAutoLinkOptions): Sentine
     }
   }
 
-  const watchPending = async (subject: string, prNumber: number, pending: string[]): Promise<void> => {
-    const urgency = (await opts.autoWatchUrgency?.()) ?? "next-turn"
-
+  const watchOne = async (subject: string, prNumber: number, owner: string, urgency: MessageUrgency): Promise<void> => {
     // Same order as `sentinel_watch` (agentpush > webhook > local-gh). A
     // best-effort auto-link never leaves a PR unwatched just because the
     // preferred backend is down: on any failure it retries once on local-gh.
@@ -240,33 +253,31 @@ export function createSentinelAutoLinker(opts: SentinelAutoLinkOptions): Sentine
     })
     const candidates = selected === LOCAL_GH_SLUG ? [LOCAL_GH_SLUG] : [selected, LOCAL_GH_SLUG]
 
-    for (const owner of pending) {
-      for (const slug of candidates) {
-        const provider = await opts.resolveProvider(slug)
-        if (!provider) {
-          log(`[sentinel-autolink] provider "${slug}" unavailable — not watching ${subject} via it`)
-          continue
-        }
-        const spec: SentinelSpec = {
-          match: singleMatch(subject, [...GITHUB_DEFAULT_PR_TYPES]),
-          until: { kind: "subject_terminal" },
-          target: { kind: "session", sessionId: owner, urgency },
-          provider: slug,
-          label: `auto:pr#${prNumber}`,
-          group: owner,
-        }
-        const id = mintSentinelId()
-        try {
-          const handle = await provider.create(
-            spec,
-            deliveryPreferenceFor(provider, opts.activeIntervalMs ?? 15_000),
-            { sentinelId: id },
-          )
-          opts.store.create({ id, spec, provider: slug, handle })
-          break
-        } catch (err) {
-          log(`[sentinel-autolink] failed to auto-watch ${subject} via ${slug}: ${err instanceof Error ? err.message : String(err)}`)
-        }
+    for (const slug of candidates) {
+      const provider = await opts.resolveProvider(slug)
+      if (!provider) {
+        log(`[sentinel-autolink] provider "${slug}" unavailable — not watching ${subject} via it`)
+        continue
+      }
+      const spec: SentinelSpec = {
+        match: singleMatch(subject, [...GITHUB_DEFAULT_PR_TYPES]),
+        until: { kind: "subject_terminal" },
+        target: { kind: "session", sessionId: owner, urgency },
+        provider: slug,
+        label: `auto:pr#${prNumber}`,
+        group: owner,
+      }
+      const id = mintSentinelId()
+      try {
+        const handle = await provider.create(
+          spec,
+          deliveryPreferenceFor(provider, opts.activeIntervalMs ?? 15_000),
+          { sentinelId: id },
+        )
+        opts.store.create({ id, spec, provider: slug, handle })
+        break
+      } catch (err) {
+        log(`[sentinel-autolink] failed to auto-watch ${subject} via ${slug}: ${err instanceof Error ? err.message : String(err)}`)
       }
     }
   }
