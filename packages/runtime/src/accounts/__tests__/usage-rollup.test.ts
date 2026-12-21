@@ -424,3 +424,65 @@ describe("deriveSessionType re-export", () => {
     expect(deriveSessionType({ origin: "codex" })).toBe("local")
   })
 })
+
+describe("rollupUsage byDay", () => {
+  // NOW = 2026-07-24T12:00Z. ago(30) = 07-23 06:00Z, ago(20) = 07-23 16:00Z,
+  // ago(5) = 07-24 07:00Z, ago(60) = 07-21 23:00Z (before a 2d window).
+  const session = (snapshots: UsageSnapshotRecord[]): SessionSnapshots => ({ sessionId: "s", snapshots })
+
+  it("is absent unless requested", () => {
+    const r = rollupUsage([session([snap(ago(5), { costUsd: 1 })])], { window: "2d", nowMs: NOW })
+    expect(r.byDay).toBeUndefined()
+  })
+
+  it("splits cumulative snapshots per UTC day against the previous day's last snapshot", () => {
+    const r = rollupUsage(
+      [
+        session([
+          snap(ago(60), { costUsd: 1, tokensIn: 10, tokensOut: 1 }),
+          snap(ago(30), { costUsd: 3, tokensIn: 30, tokensOut: 3 }),
+          snap(ago(20), { costUsd: 4, tokensIn: 40, tokensOut: 4 }),
+          snap(ago(5), { costUsd: 10, tokensIn: 100, tokensOut: 10 }),
+        ]),
+      ],
+      { window: "2d", nowMs: NOW, byDay: true },
+    )
+    expect(r.byDay?.map(d => [d.day, d.spentUsd, d.tokensIn])).toEqual([
+      ["2026-07-23", 3, 30],
+      ["2026-07-24", 6, 60],
+    ])
+    const sum = r.byDay!.reduce((a, d) => a + d.spentUsd, 0)
+    expect(sum).toBeCloseTo(r.total.spentUsd)
+  })
+
+  it("omits days without snapshots instead of inventing zero rows", () => {
+    const r = rollupUsage(
+      [session([snap(ago(70), { costUsd: 1 }), snap(ago(5), { costUsd: 2 })])],
+      { window: "4d", nowMs: NOW, byDay: true },
+    )
+    expect(r.byDay?.map(d => d.day)).toEqual(["2026-07-21", "2026-07-24"])
+  })
+
+  it("merges sessions on the same day and keeps unpriced tokens separate", () => {
+    const r = rollupUsage(
+      [
+        session([snap(ago(5), { costUsd: 2, tokensIn: 5, tokensOut: 5 })]),
+        { sessionId: "u", snapshots: [snap(ago(4), { source: "no-pricing", tokensIn: 7, tokensOut: 3 })] },
+      ],
+      { window: "1d", nowMs: NOW, byDay: true },
+    )
+    expect(r.byDay).toHaveLength(1)
+    expect(r.byDay?.[0]).toMatchObject({ day: "2026-07-24", spentUsd: 2, unpricedTokens: 10 })
+  })
+
+  it("assigns a snapshot just before midnight UTC to the earlier day", () => {
+    const r = rollupUsage(
+      [session([snap("2026-07-23T23:59:59.000Z", { costUsd: 1 }), snap("2026-07-24T00:00:00.000Z", { costUsd: 3 })])],
+      { window: "2d", nowMs: NOW, byDay: true },
+    )
+    expect(r.byDay?.map(d => [d.day, d.spentUsd])).toEqual([
+      ["2026-07-23", 1],
+      ["2026-07-24", 2],
+    ])
+  })
+})

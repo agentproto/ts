@@ -106,4 +106,21 @@ describe("usage_rollup tool, type dimension", () => {
       { type: "ci", spentUsd: 0.25, tokensIn: 100, tokensOut: 40, unpricedTokens: 0 },
     ])
   })
+
+  it("returns byDay only when groupBy asks for day", async () => {
+    const now = new Date().toISOString()
+    const registry = fakeRegistry(
+      [{ id: "s-1", kind: "agent-cli", harness: "codex", origin: "cli" }],
+      { "s-1": [snap(now)] },
+    )
+
+    const withDay = await callUsageRollup(registry, { window: "7d", groupBy: ["day"] })
+    expect(withDay.byDay).toEqual([
+      { day: now.slice(0, 10), spentUsd: 0.25, tokensIn: 100, tokensOut: 40, unpricedTokens: 0 },
+    ])
+    expect(withDay).not.toHaveProperty("byType")
+
+    expect(await callUsageRollup(registry, { window: "7d", groupBy: ["type"] })).not.toHaveProperty("byDay")
+    expect(await callUsageRollup(registry, { window: "7d" })).not.toHaveProperty("byDay")
+  })
 })
