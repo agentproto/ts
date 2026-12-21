@@ -35,8 +35,9 @@ The wizard checks what `agentproto doctor` checks and offers only what is
 missing: it registers the current directory as a workspace, installs and
 starts the daemon as a login service, installs agent adapters, imports the
 logins it finds and can store an API key, registers the agentproto MCP
-server with your coding clients, installs the skill pack, and runs a short
-test session. Use `--skip daemon` if you do not want a login service. See
+server with your coding clients, installs the skill pack, offers apps from
+the public catalog, and runs a short test session. Use `--skip daemon` if
+you do not want a login service. See
 [`verbs/setup.md`](./verbs/setup.md) and [`verbs/doctor.md`](./verbs/doctor.md).
 
 Read step 4 below even if you use the wizard: a login it imports becomes an

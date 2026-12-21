@@ -178,7 +178,7 @@ never runs `ui.build` without `--allow-build`. An existing path always wins;
 an unknown id fails and points at `agentproto app catalog`.
 
 ```bash
-agentproto app install @agentik/session-chat
+agentproto app install @agentproto/session-chat
 ```
 
 ### `resync <appId>`

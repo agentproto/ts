@@ -20,6 +20,7 @@ and changes nothing: no file writes, no process starts, no prompts.
 | `devices` | no | Paired device count (`~/.agentproto/pairings.json`) · any device never seen, or not seen in 30+ days · any registered host whose dial/handshake has been failing recently (prints the re-pair remediation hint) |
 | `rendezvous` | no | Whether the configured (or hosted-default) rendezvous broker is reachable, direct or through an `HTTPS_PROXY` — surfaces proxy-related dial failures that would otherwise only appear deep inside `pair accept`/`devices add` |
 | `skills` | no | Each skill-capable adapter: agentproto skill pack installed and current |
+| `apps` | no | Public app catalog: available and installed versions, update availability, and whether an installed app under a replaced id has a successor entry; skipped when the catalog is unavailable |
 | `local-models` ("Inference endpoints") | no | Each named LLM-gateway endpoint (`~/.agentproto/llm-endpoints.json`, plus `forge` if `FORGE_BASE_URL` is set) answers `GET <baseUrl>/models`; for a reachable one, its connector's own model listing (load state, context size) |
 
 Secrets are never read into the report — `auth` lists only origin, endpoint
