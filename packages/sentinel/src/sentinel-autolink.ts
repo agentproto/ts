@@ -130,12 +130,6 @@ export interface SentinelAutoLinker {
 export function createSentinelAutoLinker(opts: SentinelAutoLinkOptions): SentinelAutoLinker {
   const log = opts.log ?? ((line: string): void => console.warn(line))
 
-  // `(subject, owner)` pairs whose run watch (`linkDispatch`) is being created
-  // right now. The store only learns about a sentinel after `provider.create`
-  // resolves, so without this a second concurrent dispatch passes the store
-  // check and creates an identical twin. PR links use `withWatchLock` instead.
-  const inFlight = new Set<string>()
-
   const alreadyWatching = (subject: string, sessionId: string): boolean =>
     opts.store
       .list()
@@ -167,12 +161,19 @@ export function createSentinelAutoLinker(opts: SentinelAutoLinkOptions): Sentine
       await withWatchLock(opts.store, watchLockKey(subject, owner), async () => {
         const covering = findCoveringWatch(opts.store, subject, owner, undefined)
         if (covering) {
-          await mergeIntoExisting(opts, covering, {
+          const joined = await mergeIntoExisting(opts, covering, {
             types: [...GITHUB_DEFAULT_PR_TYPES],
             until: { kind: "subject_terminal" },
             explicitUntil: false,
             urgency,
           })
+          // Not mergeable (agentpush filters types remotely) or unwatched
+          // meanwhile: keep the session's own watch as is, never add a twin.
+          if (!joined) {
+            log(
+              `[sentinel-autolink] ${subject} for ${owner}: kept existing ${covering.id} (${covering.provider}) unchanged, auto-watch defaults not merged`,
+            )
+          }
           return
         }
         // An ended watch (expired, cancelled upstream) still counts: auto-link
@@ -207,19 +208,19 @@ export function createSentinelAutoLinker(opts: SentinelAutoLinkOptions): Sentine
             s.spec.target.sessionId === owner &&
             s.spec.match.some(m => m.subject === subject),
         )
-    const pending = owners.filter(o => !live(o) && !inFlight.has(`${subject}\u0000${o}`))
-    if (pending.length === 0) return
-    const keys = pending.map(o => `${subject}\u0000${o}`)
-    for (const k of keys) inFlight.add(k)
-    try {
-      const urgency = (await opts.autoWatchUrgency?.()) ?? "next-turn"
-      // Workflow runs outside a PR are only seen by the local-gh repo poll.
-      const provider = await opts.resolveProvider(LOCAL_GH_SLUG)
-      if (!provider) {
-        log(`[sentinel-autolink] provider "${LOCAL_GH_SLUG}" unavailable — not watching runs of ${repo}`)
-        return
-      }
-      for (const owner of pending) {
+    if (owners.every(live)) return
+    const urgency = (await opts.autoWatchUrgency?.()) ?? "next-turn"
+    // Workflow runs outside a PR are only seen by the local-gh repo poll.
+    const provider = await opts.resolveProvider(LOCAL_GH_SLUG)
+    if (!provider) {
+      log(`[sentinel-autolink] provider "${LOCAL_GH_SLUG}" unavailable — not watching runs of ${repo}`)
+      return
+    }
+    for (const owner of owners) {
+      // Same lock as `sentinel_watch`, so an explicit watch on this repo
+      // arriving mid-create joins this sentinel instead of adding a twin.
+      await withWatchLock(opts.store, watchLockKey(subject, owner), async () => {
+        if (live(owner)) return
         const spec: SentinelSpec = {
           match: singleMatch(subject, ["github.workflow_run.completed"]),
           until: { kind: "at", ms: now + (opts.runWatchTtlMs ?? 6 * 60 * 60_000) },
@@ -237,9 +238,7 @@ export function createSentinelAutoLinker(opts: SentinelAutoLinkOptions): Sentine
         } catch (err) {
           log(`[sentinel-autolink] failed to watch runs of ${repo}: ${err instanceof Error ? err.message : String(err)}`)
         }
-      }
-    } finally {
-      for (const k of keys) inFlight.delete(k)
+      })
     }
   }
 

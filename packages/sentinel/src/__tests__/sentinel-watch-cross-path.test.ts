@@ -14,6 +14,7 @@ import { GITHUB_DEFAULT_PR_TYPES } from "../sentinel-github-normalize.js"
 import { createFakeSentinelProvider } from "../sentinel-providers/fake.js"
 import { LOCAL_GH_SLUG } from "../sentinel-providers/local-gh.js"
 import type { SentinelProviderHandle } from "../sentinel-providers/types.js"
+import { singleMatch } from "../sentinel-providers/types.js"
 import { createSentinelStore, type SentinelStore } from "../sentinel-store.js"
 import { createSentinelWatch, type SentinelWatchDeps } from "../sentinel-tools.js"
 import type { MessageUrgency } from "../local-types.js"
@@ -24,6 +25,7 @@ const SESSION = "cc:desktop-session"
 const OPENED: RecordOpenedPrInput = { adapter: "claude-code", number: 7, url: PR_URL }
 
 function setup(opts: { autoUrgency?: MessageUrgency; delayMs?: number } = {}) {
+  const logs: string[] = []
   const store: SentinelStore = createSentinelStore({ persist: false })
   const fake = createFakeSentinelProvider({ slug: LOCAL_GH_SLUG })
   let creates = 0
@@ -49,6 +51,8 @@ function setup(opts: { autoUrgency?: MessageUrgency; delayMs?: number } = {}) {
     autoWatchPrs: async () => true,
     ...(opts.autoUrgency ? { autoWatchUrgency: async () => opts.autoUrgency! } : {}),
     publicUrl: () => undefined,
+    resolveSessionRepo: async () => "example-org/example-repo",
+    log: line => logs.push(line),
   })
   const deps: SentinelWatchDeps = {
     store,
@@ -56,7 +60,7 @@ function setup(opts: { autoUrgency?: MessageUrgency; delayMs?: number } = {}) {
     isSessionAlive: () => true,
     publicUrl: () => undefined,
   }
-  return { store, linker, deps, created: () => creates, firstCreateStarted }
+  return { store, linker, deps, created: () => creates, firstCreateStarted, logs }
 }
 
 describe("one sentinel per (PR, session) across auto-link and sentinel_watch", () => {
@@ -133,5 +137,43 @@ describe("one sentinel per (PR, session) across auto-link and sentinel_watch", (
 
     expect(store.list()).toHaveLength(1)
     expect(store.list()[0]!.spec.target).toMatchObject({ urgency: "interrupt" })
+  })
+
+  it("an auto-link that cannot merge into the existing watch keeps it, adds no twin, and says so", async () => {
+    const { store, linker, logs } = setup()
+    const subject = "github:example-org/example-repo#7"
+    const explicit = store.create({
+      provider: "agentpush",
+      handle: { provider: "agentpush", remoteId: subject, cursor: "0" },
+      spec: {
+        match: singleMatch(subject, ["github.check_suite.completed"]),
+        until: { kind: "subject_terminal" },
+        target: { kind: "session", sessionId: SESSION, urgency: "next-turn" },
+        provider: "agentpush",
+      },
+    })
+
+    await linker.linkNow(SESSION, OPENED, {})
+
+    expect(store.list().map(s => s.id)).toEqual([explicit.id])
+    expect(store.get(explicit.id)!.spec.match[0]!.types).toEqual(["github.check_suite.completed"])
+    expect(logs.some(line => line.includes(explicit.id) && line.includes("not merged"))).toBe(true)
+  })
+
+  it("an explicit repo watch arriving while a dispatch run watch is creating joins it", async () => {
+    const { store, linker, deps, created, firstCreateStarted } = setup()
+
+    const dispatch = linker.linkDispatchNow(SESSION, {}, {})
+    await firstCreateStarted
+    const watch = await createSentinelWatch(deps, {
+      subject: "github:example-org/example-repo",
+      sessionId: SESSION,
+      types: ["github.workflow_run.completed"],
+    })
+    await dispatch
+
+    expect(store.list()).toHaveLength(1)
+    expect(created()).toBe(1)
+    expect(watch.ok && watch.reused).toBe(true)
   })
 })
