@@ -323,6 +323,9 @@ async function newestIgnoredMtimeMs(
       return
     }
     for (const child of children) {
+      // Never walk into a `.git` (a nested checkout's object store is hardlinked
+      // with its parent's packs: its mtimes are not this worktree's activity).
+      if (child.name === ".git") continue
       if (isArtifactBasename(child.name, artifacts, { isDirectory: child.isDirectory() })) continue
       await walk(join(abs, child.name))
     }

@@ -169,3 +169,19 @@ describe("listIgnoredEntries / listPreciousIgnoredEntries (real git)", () => {
     expect(precious.sort()).toEqual(["data/", "weird\nsecret.json"].sort())
   })
 })
+
+describe("path-glob artifact patterns", () => {
+  it("matches relative path globs and everything under a matching ancestor", async () => {
+    const { isArtifactEntry } = await import("../ignored-artifacts.js")
+    expect(isArtifactEntry(".husky/_/", [".husky/_"])).toBe(true)
+    expect(isArtifactEntry("envs/prod/.env.local", ["envs/**/.env.local"])).toBe(true)
+    expect(isArtifactEntry("envs/.env.local", ["envs/**/.env.local"])).toBe(true)
+    expect(isArtifactEntry("projects/agentproto/ts/dist/", ["projects/agentproto/*"])).toBe(true)
+    expect(isArtifactEntry("projects/other/ts/", ["projects/agentproto/*"])).toBe(false)
+    expect(isArtifactEntry("data/", [".husky/_", "envs/**/.env.local"])).toBe(false)
+  })
+
+  it("keeps `.pnpm-vstores` in the default baseline", () => {
+    expect(DEFAULT_GC_IGNORED_ARTIFACTS).toContain(".pnpm-vstores")
+  })
+})

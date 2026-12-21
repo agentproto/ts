@@ -265,6 +265,7 @@ export {
 export {
   DEFAULT_GC_IGNORED_ARTIFACTS,
   isArtifactBasename,
+  isArtifactEntry,
   listIgnoredEntries,
   listPreciousIgnoredEntries,
   preciousIgnoredEntries,

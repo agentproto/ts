@@ -90,6 +90,10 @@ import {
   type WorktreeStatusEntry,
   type GcPlanEntry,
   type GcApplyOutcome,
+  loadConfigFromBase,
+  loadGlobalGcRules,
+  resolveGcRules,
+  effectiveActiveMinutes,
 } from "@agentproto/worktree"
 import {
   toWorktreeStatusView,
@@ -759,6 +763,30 @@ function fromGcPlanEntryView(view: WorktreeGcPlanEntryView): GcPlanEntry {
 }
 
 /**
+ * Effective gc rules for `repoRoot`: built-in defaults → host `gc-rules.json`
+ * → the repo's `worktree.gc` (read from the committed base ref). An unreadable
+ * layer is reported and skipped rather than aborting the gc. Explicit caller
+ * inputs still win over what this returns.
+ */
+async function resolveRepoGcRules(
+  repoRoot: string,
+  defaultBranchRef: string,
+): Promise<{ ignoredArtifacts: string[]; activeMinutes: number | undefined }> {
+  const [globalRules, config] = await Promise.all([
+    loadGlobalGcRules().catch((err: unknown) => {
+      process.stderr.write(`worktree gc: ignoring global gc-rules.json: ${err instanceof Error ? err.message : String(err)}\n`)
+      return null
+    }),
+    loadConfigFromBase(repoRoot, defaultBranchRef).catch((err: unknown) => {
+      process.stderr.write(`worktree gc: ignoring workspace agentproto.json: ${err instanceof Error ? err.message : String(err)}\n`)
+      return null
+    }),
+  ])
+  const rules = resolveGcRules([globalRules, config?.worktree?.gc])
+  return { ignoredArtifacts: rules.ignoredArtifacts, activeMinutes: effectiveActiveMinutes(rules) }
+}
+
+/**
  * Concrete `WorktreeGcRunner` for the daemon — the injected port behind
  * `worktree_gc` and `POST /worktrees/gc`. Lives in the CLI (not the runtime)
  * because it runs the `planGc` / `applyGc` engine over `@agentproto/worktree`,
@@ -776,8 +804,8 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
     includeDetached,
     protectedPaths,
     noisePaths,
-    ignoredArtifacts,
-    activeMinutes,
+    ignoredArtifacts: ignoredArtifactsInput,
+    activeMinutes: activeMinutesInput,
     expectedPlan,
     reviewedPaths,
     onProgress,
@@ -796,6 +824,9 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
     const repoName = repoLabel(repoRoot)
     const memo = new FileVerdictMemoStore()
     const defaultBranchRef = `origin/${defaultBranch}`
+    const layered = await resolveRepoGcRules(repoRoot, defaultBranchRef)
+    const ignoredArtifacts = ignoredArtifactsInput ?? layered.ignoredArtifacts
+    const activeMinutes = activeMinutesInput ?? layered.activeMinutes
 
     // Applying a plan an earlier dry run produced: no re-plan, `applyGc` re-checks every
     // entry against it and skips whatever changed since (`skipped-stale`).
@@ -1471,7 +1502,7 @@ async function runGc(args: readonly string[]): Promise<number> {
   }
   const noisePaths =
     values.noise === undefined ? undefined : values.noise.split(",").map((p) => p.trim()).filter(Boolean)
-  const ignoredArtifacts =
+  let ignoredArtifacts: string[] | undefined =
     values["ignored-artifacts"] === undefined
       ? undefined
       : values["ignored-artifacts"].split(",").map((p) => p.trim()).filter(Boolean)
@@ -1506,6 +1537,9 @@ async function runGc(args: readonly string[]): Promise<number> {
   const includeDetached = Boolean(values["include-detached"])
   const salvageDirty = Boolean(values["salvage-dirty"])
   const defaultBranchRef = `origin/${defaultBranch}`
+  const layered = await resolveRepoGcRules(repoRoot, defaultBranchRef)
+  ignoredArtifacts ??= layered.ignoredArtifacts
+  activeMinutes ??= layered.activeMinutes
 
   const plan = await planGc({
     repoRoot,

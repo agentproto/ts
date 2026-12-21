@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { execArgv } from "./exec.js"
+import { gcRulesSchema } from "./gc-rules.js"
 
 /**
  * `agentproto.json` — the declarative per-repo worktree lifecycle.
@@ -39,6 +40,9 @@ const configSchema = z.object({
        *  reinstall. Same fallback rule as `depsCmd`: an explicit `linkPaths`
        *  tool input wins over this one. */
       linkPaths: z.array(z.string()).optional(),
+      /** Workspace layer of the worktree-gc rules (see `gc-rules.ts`): merged
+       *  over the built-in defaults and the host-level `gc-rules.json`. */
+      gc: gcRulesSchema.optional(),
     })
     .optional(),
   scripts: z.record(z.string(), scriptSchema).optional(),
