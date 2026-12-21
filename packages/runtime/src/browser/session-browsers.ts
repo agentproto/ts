@@ -1063,3 +1063,65 @@ export async function serveSessionBrowserThumbnail(
     }),
   )
 }
+
+/** Dispatch `GET /sessions/:id/browsers`, its thumbnail and its recording.mp4
+ *  (GET|HEAD). Returns true when it answered (including 400/404). The caller
+ *  has already run the route's session gate. */
+export async function handleSessionBrowsersRoute(
+  req: IncomingMessage,
+  res: ServerResponse,
+  path: string,
+  reader: SessionBrowsersReader,
+  sessionExists: (sessionId: string) => boolean,
+): Promise<boolean> {
+  const method = req.method ?? "GET"
+  const sendJson = (status: number, body: unknown): void => {
+    res.writeHead(status, { "content-type": "application/json" })
+    res.end(JSON.stringify(body))
+  }
+  const sessionMissing = (id: string): boolean => {
+    if (sessionExists(id)) return false
+    sendJson(404, { error: "session_not_found", message: "No session with that id." })
+    return true
+  }
+
+  const list = method === "GET" ? /^\/sessions\/([^/]+)\/browsers$/.exec(path) : null
+  if (list) {
+    const id = list[1] as string
+    if (sessionMissing(id)) return true
+    const search = new URL(req.url ?? "/", "http://localhost").searchParams
+    const query = parseBrowsersQuery(search.get("limit"), search.get("cursor"))
+    if (!query.ok) {
+      sendJson(400, {
+        error: query.error,
+        message: `Invalid ${query.error === "invalid_limit" ? "limit" : "cursor"}.`,
+      })
+      return true
+    }
+    await serveSessionBrowsers(res, reader, id, query)
+    return true
+  }
+
+  const thumbnail =
+    method === "GET"
+      ? /^\/sessions\/([^/]+)\/browsers\/([^/]+)\/thumbnail\.jpg$/.exec(path)
+      : null
+  if (thumbnail) {
+    const id = thumbnail[1] as string
+    if (sessionMissing(id)) return true
+    await serveSessionBrowserThumbnail(res, reader, id, thumbnail[2] as string)
+    return true
+  }
+
+  const recording =
+    method === "GET" || method === "HEAD"
+      ? /^\/sessions\/([^/]+)\/browsers\/([^/]+)\/recording\.mp4$/.exec(path)
+      : null
+  if (recording) {
+    const id = recording[1] as string
+    if (sessionMissing(id)) return true
+    await reader.serveRecording(req, res, id, recording[2] as string)
+    return true
+  }
+  return false
+}

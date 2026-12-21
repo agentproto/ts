@@ -79,12 +79,7 @@ import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, ret
 import { callerSessionIdFromMcpPath } from "../spawn/session-spawn/mcp-mounts.js"
 import { createSessionScreencastReader, serveSessionScreencast } from "../browser/session-screencast.js"
 import { createSessionLiveRelay } from "../sessions/live-relay.js"
-import {
-  createSessionBrowsersReader,
-  parseBrowsersQuery,
-  serveSessionBrowserThumbnail,
-  serveSessionBrowsers,
-} from "../browser/session-browsers.js"
+import { createSessionBrowsersReader, handleSessionBrowsersRoute } from "../browser/session-browsers.js"
 import { classifyAttestation, createAttestationLogGate } from "../claude-session-attest-log.js"
 import { retireSession } from "../automation/session-retirement.js"
 import { continueInterruptedSessions } from "../lifecycle/continue-interrupted.js"
@@ -968,11 +963,8 @@ export async function startHttpServer(
 
   // Bureau-backed `.jpg` for a session id that is not a chrome-live browser
   // descriptor (one cache per server, see session-screencast.ts).
-  const sessionScreencast =
-    opts.sessionScreencast ??
-    createSessionScreencastReader({
-      callImportedTool: opts.appToolCallDeps?.callImportedTool,
-    })
+  const sessionScreencast = opts.sessionScreencast ??
+    createSessionScreencastReader({ callImportedTool: opts.appToolCallDeps?.callImportedTool })
 
   /**
    * Returns true when this `path` + `method` is a mutating /sessions/*
@@ -982,36 +974,16 @@ export async function startHttpServer(
    */
   // The daemon live relay of a session's Bureau tab (session-live-relay.ts):
   // one cap and one remembered-streams map per server.
-  const sessionLiveRelay =
-    opts.sessionLiveRelay ??
-    createSessionLiveRelay({
-      callImportedTool: opts.appToolCallDeps?.callImportedTool,
-    })
+  const sessionLiveRelay = opts.sessionLiveRelay ??
+    createSessionLiveRelay({ callImportedTool: opts.appToolCallDeps?.callImportedTool })
 
-  // The browser list and the recorded pixels it points at (one cache per
-  // server, see session-browsers.ts). Open-tab thumbnails reuse the shared
-  // screencast frame cache; kept live videos come from the shared relay.
-  const sessionBrowsers =
-    opts.sessionBrowsers ??
-    createSessionBrowsersReader({
-      callImportedTool: opts.appToolCallDeps?.callImportedTool,
-      screencast: sessionScreencast,
-      getRecordingsUrl: id => opts.sessions?.get(id)?.browserRecordings?.url,
-      listKept: id => sessionLiveRelay.listKept(id),
-    })
+  const sessionBrowsers = opts.sessionBrowsers ?? createSessionBrowsersReader({
+    callImportedTool: opts.appToolCallDeps?.callImportedTool, screencast: sessionScreencast, getRecordingsUrl: id => opts.sessions?.get(id)?.browserRecordings?.url, listKept: id => sessionLiveRelay.listKept(id) })
 
-  const sendBrowsersJson = (res: ServerResponse, status: number, body: unknown): void => {
-    res.writeHead(status, { "content-type": "application/json" })
-    res.end(JSON.stringify(body))
-  }
-
-  /** The screencast spellings, the live relay pair and the browser list +
-   *  its recorded pixels: the `/sessions/:id` reads that carry the pixels of
-   *  a browser tab, so gated like a mutating route whatever the method. */
+  /** The screencast spellings, the live relay pair and the browser list + its
+   *  recorded pixels: gated like a mutating route whatever the method. */
   function isScreencastSessionsRoute(path: string): boolean {
-    return /^\/sessions\/[^/]+\/(?:screencast(?:\.(?:jpg|mjpg))?|live\.mjpeg|live\/[^/]+\/replay\.mp4|browsers(?:\/[^/]+\/(?:thumbnail\.jpg|recording\.mp4))?)$/.test(
-      path,
-    )
+    return /^\/sessions\/[^/]+\/(?:screencast(?:\.(?:jpg|mjpg))?|live\.mjpeg|live\/[^/]+\/replay\.mp4|browsers(?:\/[^/]+\/(?:thumbnail\.jpg|recording\.mp4))?)$/.test(path)
   }
 
   function isMutatingSessionsRoute(method: string, path: string): boolean {
@@ -3250,66 +3222,7 @@ export async function startHttpServer(
             await sessionLiveRelay.serveReplay(req, res, liveReplay[1] as string, liveReplay[2] as string)
             return
           }
-          const browserList =
-            req.method === "GET" ? /^\/sessions\/([^/]+)\/browsers$/.exec(path) : null
-          if (browserList) {
-            const id = browserList[1] as string
-            if (!opts.sessions.get(id)) {
-              sendBrowsersJson(res, 404, {
-                error: "session_not_found",
-                message: "No session with that id.",
-              })
-              return
-            }
-            const search = new URL(req.url ?? "/", "http://localhost").searchParams
-            const query = parseBrowsersQuery(search.get("limit"), search.get("cursor"))
-            if (!query.ok) {
-              sendBrowsersJson(res, 400, {
-                error: query.error,
-                message: `Invalid ${query.error === "invalid_limit" ? "limit" : "cursor"}.`,
-              })
-              return
-            }
-            await serveSessionBrowsers(res, sessionBrowsers, id, query)
-            return
-          }
-          const browserThumbnail =
-            req.method === "GET"
-              ? /^\/sessions\/([^/]+)\/browsers\/([^/]+)\/thumbnail\.jpg$/.exec(path)
-              : null
-          if (browserThumbnail) {
-            const id = browserThumbnail[1] as string
-            if (!opts.sessions.get(id)) {
-              sendBrowsersJson(res, 404, {
-                error: "session_not_found",
-                message: "No session with that id.",
-              })
-              return
-            }
-            await serveSessionBrowserThumbnail(res, sessionBrowsers, id, browserThumbnail[2] as string)
-            return
-          }
-          const browserRecording =
-            req.method === "GET" || req.method === "HEAD"
-              ? /^\/sessions\/([^/]+)\/browsers\/([^/]+)\/recording\.mp4$/.exec(path)
-              : null
-          if (browserRecording) {
-            const id = browserRecording[1] as string
-            if (!opts.sessions.get(id)) {
-              sendBrowsersJson(res, 404, {
-                error: "session_not_found",
-                message: "No session with that id.",
-              })
-              return
-            }
-            await sessionBrowsers.serveRecording(
-              req,
-              res,
-              id,
-              browserRecording[2] as string,
-            )
-            return
-          }
+          if (await handleSessionBrowsersRoute(req, res, path, sessionBrowsers, id => opts.sessions?.get(id) !== undefined)) return
           const bureauScreencast =
             req.method === "GET" ? /^\/sessions\/([^/]+)\/screencast\.jpg$/.exec(path) : null
           if (bureauScreencast) {
