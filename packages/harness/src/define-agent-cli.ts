@@ -14,6 +14,7 @@ import { createPrintSession } from "./protocol/print-arm.js"
 import { createProprietaryProtocolArm } from "./protocol/proprietary.js"
 import { composeSpawn, RuntimeConfigError } from "./manifest/compose.js"
 import { resolveConfinedReadPaths, willConfineAgentCliSpawn, wrapAgentCliSpawn } from "./command-sandbox-wrap.js"
+import { sandboxChromeEnv } from "./sandbox-chrome.js"
 import { CREDENTIAL_DATA_SUBDIR, isolatedCredentialDataHome, prepareIsolatedStateHome } from "./state-home.js"
 import { linkSharedToolCaches, sharedToolCachePaths } from "./shared-tool-caches.js"
 import { recordSessionCachePaths } from "./session-cache-manifest.js"
@@ -908,6 +909,13 @@ export function createAgentCliRuntime(
         (confinedSpawn ??=
           definition.protocol !== "proprietary" &&
           (await willConfineAgentCliSpawn({ mode: opts?.commandSandbox, cwd, zones: opts?.fsZones })))
+      // Never let a Seatbelt-confined agent launch the macOS system Chrome
+      // bundle (it aborts in TransformProcessType under the profile and pops
+      // a crash dialog). Point Chrome consumers at the already-downloaded
+      // chrome-headless-shell and grant its directory read access.
+      const sandboxChrome = sandboxChromeEnv({ confined: await willConfine(), env })
+      if (Object.keys(sandboxChrome.env).length > 0) Object.assign(env, sandboxChrome.env)
+      extraReadPaths.push(...sandboxChrome.readPaths)
       // #3164 (cont.): on a confined spawn, grant the isolated adapter-config
       // dir as a writable bind. Gate on confinement so an unconfined adapter
       // keeps its existing "configDir is ignored" contract. bwrap binds an
