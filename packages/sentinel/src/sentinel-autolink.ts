@@ -167,14 +167,17 @@ export function createSentinelAutoLinker(opts: SentinelAutoLinkOptions): Sentine
             explicitUntil: false,
             urgency,
           })
-          // Not mergeable (agentpush filters types remotely) or unwatched
-          // meanwhile: keep the session's own watch as is, never add a twin.
-          if (!joined) {
+          if (joined) return
+          // Unwatched meanwhile (`sentinel_unwatch` does not take this lock):
+          // nothing covers the PR any more, so fall through and create it.
+          if (opts.store.get(covering.id)) {
+            // Not mergeable (agentpush filters types remotely): keep the
+            // session's own watch as is, never add a twin.
             log(
               `[sentinel-autolink] ${subject} for ${owner}: kept existing ${covering.id} (${covering.provider}) unchanged, auto-watch defaults not merged`,
             )
+            return
           }
-          return
         }
         // An ended watch (expired, cancelled upstream) still counts: auto-link
         // never re-arms a PR the session already watched once.

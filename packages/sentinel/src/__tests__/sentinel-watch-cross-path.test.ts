@@ -176,4 +176,32 @@ describe("one sentinel per (PR, session) across auto-link and sentinel_watch", (
     expect(created()).toBe(1)
     expect(watch.ok && watch.reused).toBe(true)
   })
+
+  it("a covering watch removed while the auto-link merges into it is replaced, not left unwatched", async () => {
+    const { store, deps, logs } = setup()
+    // A raw subject with no types: merging needs the provider's defaults,
+    // the one await during which the sentinel can disappear.
+    const explicit = await createSentinelWatch(deps, { subject: "github:example-org/example-repo#7", sessionId: SESSION })
+    expect(explicit.ok).toBe(true)
+    if (!explicit.ok) return
+    // `sentinel_unwatch` lands while the merge resolves the provider's defaults.
+    const linker = createSentinelAutoLinker({
+      store,
+      resolveProvider: async slug => {
+        store.remove(explicit.sentinel.id)
+        return deps.resolveProvider(slug)
+      },
+      autoWatchPrs: async () => true,
+      publicUrl: () => undefined,
+      log: line => logs.push(line),
+    })
+
+    await linker.linkNow(SESSION, OPENED, {})
+
+    const all = store.list()
+    expect(all).toHaveLength(1)
+    expect(all[0]!.id).not.toBe(explicit.sentinel.id)
+    expect(all[0]!.spec.label).toBe("auto:pr#7")
+    expect(logs.some(line => line.includes("not merged"))).toBe(false)
+  })
 })
