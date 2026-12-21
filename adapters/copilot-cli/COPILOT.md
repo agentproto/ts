@@ -7,7 +7,7 @@ bin: copilot
 bin_args: ["--acp", "--stdio"]
 install:
   - method: npm
-    package: "@github/copilot@1.0.126"
+    package: "@github/copilot@1.0.129"
     global: true
   - method: brew
     package: copilot-cli
@@ -16,7 +16,7 @@ install:
 version_check:
   cmd: copilot --version
   parse: "(\\d+\\.\\d+\\.\\d+)"
-  range: ">=1.0.126"
+  range: ">=1.0.129"
   timeout_ms: 15000
 auth:
   ref: ./SECRETS.md

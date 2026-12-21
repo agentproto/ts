@@ -7,12 +7,12 @@ bin: gemini
 bin_args: ["--acp"]
 install:
   - method: npm
-    package: "@google/gemini-cli@0.73.0"
+    package: "@google/gemini-cli@0.74.1"
     global: true
 version_check:
   cmd: gemini --version
   parse: "(\\d+\\.\\d+\\.\\d+)"
-  range: ">=0.73.0"
+  range: ">=0.74.1"
   timeout_ms: 15000
 auth:
   ref: ./SECRETS.md
@@ -83,7 +83,7 @@ login"** is an explicit, verified, money-safe opt-in.
 ## Install
 
 ```bash
-npm install -g @google/gemini-cli@0.73.0
+npm install -g @google/gemini-cli@0.74.1
 ```
 
 `--acp` starts ACP mode. `--experimental-acp` is a deprecated alias in current
