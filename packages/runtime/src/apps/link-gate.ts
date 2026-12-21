@@ -8,11 +8,14 @@
  *     the token's own session (`GET /sessions/:id`, `/events`,
  *     `/events/stream`, `/capabilities`, `/screencast`, `/screencast.jpg`,
  *     `/screencast.mjpg`, `/live.mjpeg`, `/live/:streamId/replay.mp4`,
+ *     `/browsers`, `/browsers/:browserId/thumbnail.jpg` and
+ *     `/browsers/:browserId/recording.mp4`,
  *     that one sessionId, only when the token carries
  *     a `sessionId` claim; `/screencast.jpg` of that id is a Bureau screenshot
  *     of the session's own newest open tab, fetched as that session, no
  *     recording),
- *     plus the three screencast spellings and the two live relay routes
+ *     plus the three screencast spellings, the two live relay routes and
+ *     the browser list + its recorded pixels
  *     (and only those) of the browser
  *     session named by a `browserSessionId` claim (kept for chrome-live ids,
  *     a retired path), plus the approval routes (`GET /approvals/:id`,
@@ -98,24 +101,31 @@ export function appLinkToolCallAuth(
 /** `/sessions/:id`, `/sessions/:id/events`, `/sessions/:id/events/stream`,
  *  `/sessions/:id/capabilities`: the four GET routes session-chat reads for
  *  one session, plus `/sessions/:id/screencast` and its `.jpg`/`.mjpg`
- *  spellings (the live frames of the session's own browser tab) and the
+ *  spellings (the live frames of the session's own browser tab), the
  *  live relay pair `/live.mjpeg` + `/live/:streamId/replay.mp4` (GET, and
- *  HEAD for the replay). Every other `/sessions/*` route (pty, kill, chat,
- *  prompt, the plain `/stream` line-tail, …) is deliberately excluded: the
- *  HTTP side of a link-session token reads one session, nothing else; its
- *  writes go only through the app's tool-call route and `ui.toolScope`. */
+ *  HEAD for the replay) and the browser list `/browsers` with its
+ *  `/browsers/:browserId/thumbnail.jpg` and
+ *  `/browsers/:browserId/recording.mp4` (GET, and HEAD for the video).
+ *  Every other `/sessions/*` route (pty, kill, chat, prompt, the plain
+ *  `/stream` line-tail, …) is deliberately excluded: the HTTP side of a
+ *  link-session token reads one session, nothing else; its writes go only
+ *  through the app's tool-call route and `ui.toolScope`. */
 export const SESSION_READ_RE =
-  /^\/sessions\/([^/]+)(?:\/events\/stream|\/events|\/capabilities|\/screencast(?:\.jpg|\.mjpg)?|\/live\.mjpeg|\/live\/[^/]+\/replay\.mp4)?$/
+  /^\/sessions\/([^/]+)(?:\/events\/stream|\/events|\/capabilities|\/screencast(?:\.jpg|\.mjpg)?|\/live\.mjpeg|\/live\/[^/]+\/replay\.mp4|\/browsers(?:\/[^/]+\/(?:thumbnail\.jpg|recording\.mp4))?)?$/
 
-/** The three screencast spellings plus the two live relay routes
- *  (`/live.mjpeg`, `/live/:streamId/replay.mp4`, session-live-relay.ts), the
- *  only `/sessions/:id` reads a `browserSessionId` claim unlocks. */
+/** The three screencast spellings, the two live relay routes
+ *  (`/live.mjpeg`, `/live/:streamId/replay.mp4`, session-live-relay.ts) and
+ *  the browser list + its recorded pixels (session-browsers.ts), the only
+ *  `/sessions/:id` reads a `browserSessionId` claim unlocks. */
 const SCREENCAST_PATH_RE =
-  /^\/sessions\/[^/]+\/(?:screencast(?:\.jpg|\.mjpg)?|live\.mjpeg|live\/[^/]+\/replay\.mp4)$/
+  /^\/sessions\/[^/]+\/(?:screencast(?:\.jpg|\.mjpg)?|live\.mjpeg|live\/[^/]+\/replay\.mp4|browsers(?:\/[^/]+\/(?:thumbnail\.jpg|recording\.mp4))?)$/
 
-/** The kept video of a relayed live stream: the one session read a link may
- *  also `HEAD` (a `<video>` probe). */
+/** The kept video of a relayed live stream: one of the two session reads a
+ *  link may also `HEAD` (a `<video>` probe). */
 const LIVE_REPLAY_PATH_RE = /^\/sessions\/[^/]+\/live\/[^/]+\/replay\.mp4$/
+
+/** A recorded browser tab's mp4: the other session read a link may `HEAD`. */
+const BROWSER_RECORDING_PATH_RE = /^\/sessions\/[^/]+\/browsers\/[^/]+\/recording\.mp4$/
 
 export function appLinkSessionReadAuth(
   req: IncomingMessage,
@@ -123,7 +133,12 @@ export function appLinkSessionReadAuth(
   method: string,
   keyPath?: string,
 ): AppLinkSessionAuth | undefined {
-  if (method !== "GET" && !(method === "HEAD" && LIVE_REPLAY_PATH_RE.test(path))) return undefined
+  if (
+    method !== "GET" &&
+    !(method === "HEAD" && (LIVE_REPLAY_PATH_RE.test(path) || BROWSER_RECORDING_PATH_RE.test(path)))
+  ) {
+    return undefined
+  }
   const match = SESSION_READ_RE.exec(path)
   const rawSessionId = match?.[1]
   if (!rawSessionId) return undefined
