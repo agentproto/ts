@@ -132,7 +132,7 @@ caller session is never detached (section 6).
 A model can only set tool arguments, never request `_meta`. The wrapper
 therefore adds one optional argument, `detach: "auto" | "never" | "always"`,
 to the input schema of the tools it may detach, at registration time. A tool
-resolved to `never` by the built-in table gets no such argument.
+in the floor of section 6 gets no such argument.
 
 To keep `tools/list` small, slice 1 injects the argument only on the tools of
 the built-in defaults table (the long-work list and the wait family). A
@@ -412,7 +412,7 @@ in a subfolder.
 
 | File | Contents |
 |---|---|
-| `tool-jobs/detach-config.ts` | Types, resolution order, built-in table. Pure. |
+| `tool-jobs/detach-config.ts` | Types, the floor, resolution order, built-in defaults. Pure. |
 | `tool-jobs/with-tool-detach.ts` | The proxy: schema injection, race, detached result. |
 | `tool-jobs/registry.ts` | The shared registry: caller, settle callback, durable running record, boot sweep. |
 | `tool-jobs/report.ts` | Report text and the `enqueuePrompt` call. Pure text builder plus one delivery function. |
