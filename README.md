@@ -241,7 +241,7 @@ packages/mcp-server/ @agentproto/mcp-server  Per-doctype CRUD MCP tools (create/
 | `mcp_imported_status` / `mcp_imported_tool_list` / `mcp_imported_call` | Proxy imported MCP tools |
 | `skill_import` / `skill_imported_list` / `skill_imported_remove` / `skill_resync` | Curate imported skills (a `SKILL.md` folder is copied into `~/.agentproto/skills/<id>/`) for per-session delivery |
 | `permissions_list` / `permissions_respond` | Held permission requests across permission-hold sessions |
-| `cron_create` / `cron_list` / `cron_delete` / `cron_run` | Recurring daemon jobs (opt-in) |
+| `cron_create` / `cron_list` / `cron_get` / `cron_delete` / `cron_run` | Recurring daemon jobs (opt-in) |
 | `role_list` | Enumerate spawn-time roles and delegation privileges |
 | `daemon_health` | Cheap in-process liveness probe |
 | `agentproto_session_story` / `agentproto_terminal` | Per-session story / live PTY MCP App panels |

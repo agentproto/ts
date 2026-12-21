@@ -72,7 +72,9 @@ const events = await client.fetch("/events", { signal }) // res.body streams chu
 - **Reconnect:** jittered exponential backoff, capped (500 ms → 30 s by
   default). In-flight requests fail with `TunnelClientError{code:"disconnected"}`.
   New requests wait for the reconnect, or fail with `offline` after
-  `requestWaitMs`. A ping/pong keepalive catches half-open sockets.
+  `requestWaitMs`. A ping/pong keepalive catches half-open sockets: any frame
+  from the daemon clears the pong timeout, since the pong shares the FIFO with
+  response bodies and a large in-flight transfer can delay it.
 - **Revocation:** after `agentproto pair revoke` the daemon answers this
   pairing with an authenticated `pairing_revoked` frame inside the E2E channel.
   The client goes to `revoked`, stops retrying, and every call rejects with
