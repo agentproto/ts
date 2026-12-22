@@ -158,6 +158,27 @@ export function readSandboxLedger(path?: string): SandboxLedgerEntry[] {
   }
 }
 
+/** Looks one box up in a ledger read at most once (see {@link sandboxLedgerLookup}). */
+export type SandboxLedgerLookup = (sandboxId: string) => SandboxLedgerEntry | undefined
+
+/**
+ * A lookup for ONE projection pass (a registry `list()`, one `get()`): the
+ * file is read and parsed on the first lookup only, so a pass that stamps N
+ * sandbox rows costs one read instead of N, and a pass with no sandbox row
+ * reads nothing. Never keep one across passes: it does not see later writes.
+ * First match wins, like `readSandboxLedger().find(...)`.
+ */
+export function sandboxLedgerLookup(path?: string): SandboxLedgerLookup {
+  let byId: Map<string, SandboxLedgerEntry> | undefined
+  return sandboxId => {
+    if (!byId) {
+      byId = new Map()
+      for (const e of readSandboxLedger(path)) if (!byId.has(e.sandboxId)) byId.set(e.sandboxId, e)
+    }
+    return byId.get(sandboxId)
+  }
+}
+
 /**
  * Upsert (dedup by `sandboxId`) and persist. Sync + best-effort: the
  * lifecycle hooks that call this run inside teardown/finally paths where
