@@ -13,6 +13,24 @@ export interface SendJsonWithEtagOptions {
    * response itself still serializes `body` unchanged.
    */
   etagBody?: unknown
+  /**
+   * Emit a weak validator (`W/"..."`) when `etagBody` makes the tag cover a
+   * semantic equivalent whose response bytes can still differ (e.g. `ageMs`).
+   * Only weak validators may validate byte-different representations per
+   * RFC 9110 §8.8.1.
+   */
+  weak?: boolean
+}
+
+function varyWithAcceptEncoding(
+  prior: string | number | string[] | undefined,
+): string {
+  const priorVary = Array.isArray(prior) ? prior.join(", ") : prior === undefined ? "" : String(prior)
+  return /(^|,)\s*accept-encoding\s*(,|$)/i.test(priorVary)
+    ? priorVary
+    : priorVary
+      ? `${priorVary}, accept-encoding`
+      : "accept-encoding"
 }
 
 /**
@@ -34,13 +52,14 @@ export async function sendJsonWithEtag(
   const serialized = JSON.stringify(body)
   const etagSource =
     opts.etagBody === undefined ? serialized : (JSON.stringify(opts.etagBody) ?? "undefined")
-  const etag = strongEtag(etagSource)
+  const strong = strongEtag(etagSource)
+  const etag = opts.weak ? `W/${strong}` : strong
   if (ifNoneMatchHits(req.headers["if-none-match"], etag)) {
     res.writeHead(304, {
       ...opts.headers,
       etag,
       "content-type": "application/json",
-      vary: "accept-encoding",
+      vary: varyWithAcceptEncoding(res.getHeader("vary")),
     })
     res.end()
     return

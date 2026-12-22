@@ -97,7 +97,7 @@ export async function handlePermissions(
       req,
       res,
       { permissions },
-      { etagBody: { permissions: stablePermissions } },
+      { etagBody: { permissions: stablePermissions }, weak: true },
     )
     return true
   }

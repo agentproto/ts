@@ -762,7 +762,7 @@ describe("pending-permissions inbox — REST routes", () => {
       const firstRes = await fetch(`${base}/permissions`)
       expect(firstRes.status).toBe(200)
       const etag = firstRes.headers.get("etag")
-      expect(etag).toMatch(/^"[A-Za-z0-9_-]+"$/)
+      expect(etag).toMatch(/^W\/"[A-Za-z0-9_-]+"$/)
       const first = (await firstRes.json()) as { permissions: Array<{ ageMs: number }> }
 
       await new Promise(resolve => setTimeout(resolve, 20))

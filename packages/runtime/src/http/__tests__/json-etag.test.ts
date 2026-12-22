@@ -89,6 +89,53 @@ describe("sendJsonWithEtag", () => {
     )
   })
 
+  it("preserves a pre-set Vary header on both 200 and 304 responses", async () => {
+    await withServer(
+      async (req, res) => {
+        res.setHeader("vary", "Origin")
+        await sendJsonWithEtag(req, res, { ok: true })
+      },
+      async base => {
+        const first = await fetch(base)
+        expect(first.status).toBe(200)
+        expect(first.headers.get("vary")).toBe("Origin, accept-encoding")
+        const etag = first.headers.get("etag")!
+        await first.text()
+
+        const cached = await fetch(base, { headers: { "if-none-match": etag } })
+        expect(cached.status).toBe(304)
+        expect(cached.headers.get("vary")).toBe("Origin, accept-encoding")
+        await cached.text()
+      },
+    )
+  })
+
+  it("supports weak validators that validate semantic equivalents when the body changes", async () => {
+    let ageMs = 1
+    await withServer(
+      async (req, res) => {
+        await sendJsonWithEtag(
+          req,
+          res,
+          { ageMs: ageMs++ },
+          { etagBody: { ageMs: 0 }, weak: true },
+        )
+      },
+      async base => {
+        const first = await fetch(base)
+        expect(first.status).toBe(200)
+        const etag = first.headers.get("etag")
+        expect(etag).toMatch(/^W\/"[A-Za-z0-9_-]+"$/)
+        await first.text()
+
+        const cached = await fetch(base, { headers: { "if-none-match": etag! } })
+        expect(cached.status).toBe(304)
+        expect(cached.headers.get("etag")).toBe(etag)
+        expect(await cached.text()).toBe("")
+      },
+    )
+  })
+
   it("compresses a >1 KB body with br when accepted and leaves small bodies identity", async () => {
     const big = {
       items: Array.from({ length: 80 }, (_, i) => ({
