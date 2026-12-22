@@ -30,6 +30,7 @@
  * before each call — cheap, avoids forcing the HTTP routes to push.
  */
 
+import { currentDetachMode, DETACHABLE_CALL_TIMEOUT_MS } from "../tool-jobs/detach-context.js"
 import { promises as fs } from "node:fs"
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { NotificationSchema, ToolListChangedNotificationSchema, type ReadResourceResult } from "@modelcontextprotocol/sdk/types.js"
@@ -126,6 +127,8 @@ export interface CallError {
 export type ProxyCallOutcome = CallResult | CallError
 
 /** Who is making an imported-MCP call, when the entry point knows. */
+const isDetachable = (mode: string | undefined): boolean => mode === "auto" || mode === "always"
+
 export interface ProxyCallContext {
   callerSessionId?: string
 }
@@ -661,7 +664,10 @@ export class McpProxyRegistry {
       // then the import's `callTimeoutMs`, then the SDK default. It is passed only when set,
       // so the call keeps the exact one-argument shape for every other import and tool.
       const callTimeoutMs =
-        this.toolTimeoutResolver?.(handle.entry?.alias ?? alias, toolName) ?? handle.entry?.callTimeoutMs
+        this.toolTimeoutResolver?.(handle.entry?.alias ?? alias, toolName) ??
+        handle.entry?.callTimeoutMs ??
+        // A call that may detach must outlive the SDK's 60 s default (tool-call detach, 3.3).
+        (isDetachable(currentDetachMode()) ? DETACHABLE_CALL_TIMEOUT_MS : undefined)
       const result = await withCallHeaders(callHeaders, () =>
         callTimeoutMs !== undefined
           ? client.callTool(params, undefined, {

@@ -1,0 +1,201 @@
+import { describe, expect, it } from "vitest"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { z } from "zod"
+
+import { withToolDenyGate } from "../../tools/tool-deny-gate.js"
+import { registerToolJobTools } from "../tools.js"
+import { withToolDetach, type ToolDetachSettings } from "../with-tool-detach.js"
+import type { DetachSetting, ToolJobRegistry } from "../types.js"
+import { createFakeRegistry, fakeResolve } from "./fake-registry.js"
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+const parse = (r: unknown): any => JSON.parse((r as { content: Array<{ text: string }> }).content[0]!.text)
+
+interface Setup {
+  client: Client
+  registry: ReturnType<typeof createFakeRegistry>
+  seen: { args?: unknown; signal?: AbortSignal; extra?: unknown }
+  release: () => void
+}
+
+async function setup(opts: {
+  caller?: string | null
+  config?: Record<string, DetachSetting>
+  wrap?: boolean
+  deny?: boolean
+  injects?: (t: string) => boolean
+  registry?: ToolJobRegistry
+  extraTools?: (s: McpServer) => void
+}): Promise<Setup> {
+  const raw = new McpServer({ name: "t", version: "0" })
+  const registry = createFakeRegistry()
+  const seen: Setup["seen"] = {}
+  let releaseFn: () => void = () => {}
+  const gate = new Promise<void>(r => (releaseFn = r))
+  const caller = opts.caller === null ? undefined : (opts.caller ?? "sess_a")
+  let server: McpServer = opts.deny
+    ? withToolDenyGate(raw, [{ id: "g", effect: "deny", actions: ["tool.invoke"], resources: [{ kind: "tool", name: "slow_tool" }] } as never], caller)
+    : raw
+  const settings: ToolDetachSettings = { config: opts.config }
+  if (opts.wrap !== false && caller) {
+    server = withToolDetach(server, {
+      callerSessionId: caller,
+      registry,
+      resolve: fakeResolve,
+      injectsArgument: opts.injects ?? (t => t === "slow_tool"),
+      loadSettings: () => settings,
+    })
+  }
+  server.tool("slow_tool", "slow", { delay: z.number().optional() }, async (args, extra) => {
+    seen.args = args
+    seen.signal = extra.signal
+    seen.extra = extra
+    if ((args as { delay?: number }).delay === 0) return { content: [{ type: "text" as const, text: "quick" }] }
+    await gate
+    return { content: [{ type: "text" as const, text: "slow-result" }] }
+  })
+  server.tool("other_tool", "other", { x: z.string().optional() }, async args => {
+    seen.args = args
+    return { content: [{ type: "text" as const, text: "other" }] }
+  })
+  server.tool("approval_consume", "floor", {}, async () => ({ content: [{ type: "text" as const, text: "ok" }] }))
+  server.registerTool(
+    "schema_tool",
+    { description: "has output schema", inputSchema: { a: z.string().optional() }, outputSchema: { ok: z.boolean() } },
+    async () => ({ content: [{ type: "text" as const, text: "{}" }], structuredContent: { ok: true } }),
+  )
+  registerToolJobTools(server, { registry, ...(caller ? { callerSessionId: caller } : {}) })
+  opts.extraTools?.(server)
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  await raw.connect(b)
+  const client = new Client({ name: "c", version: "0" })
+  await client.connect(a)
+  return { client, registry, seen, release: releaseFn }
+}
+
+const cfg = (mode: DetachSetting["mode"], afterMs = 40): Record<string, DetachSetting> => ({
+  "agentproto/slow_tool": { mode, afterMs },
+  "agentproto/approval_consume": { mode: "always" },
+  "agentproto/schema_tool": { mode: "always" },
+  "agentproto/tool_job_get": { mode: "always" },
+})
+
+describe("withToolDetach", () => {
+  it("returns the identical result before afterMs, wrapper on and off, and leaves no job", async () => {
+    const on = await setup({ config: cfg("auto", 500) })
+    const off = await setup({ wrap: false })
+    const a = await on.client.callTool({ name: "slow_tool", arguments: { delay: 0 } })
+    const b = await off.client.callTool({ name: "slow_tool", arguments: { delay: 0 } })
+    expect(a).toEqual(b)
+    expect(on.registry.listByCaller("sess_a")).toEqual([])
+    expect(on.registry.dropped.length).toBe(1)
+  })
+
+  it("detaches a slow handler without aborting it, and reports exactly once", async () => {
+    const s = await setup({ config: cfg("auto") })
+    const res = parse(await s.client.callTool({ name: "slow_tool", arguments: {} }))
+    expect(res).toMatchObject({ detached: true, tool: "slow_tool" })
+    expect(res.jobId).toMatch(/^tj_[0-9a-f]{8}$/)
+    await sleep(30)
+    expect(s.seen.signal?.aborted).toBe(false)
+    expect(s.registry.reports).toHaveLength(0)
+    s.release()
+    await sleep(30)
+    expect(s.registry.reports).toHaveLength(1)
+    expect(s.registry.reports[0]).toMatchObject({ status: "done", id: res.jobId })
+    const got = parse(await s.client.callTool({ name: "tool_job_get", arguments: { jobId: res.jobId } }))
+    expect(got.status).toBe("done")
+    expect(got.result.content[0].text).toBe("slow-result")
+  })
+
+  it("always detaches at once", async () => {
+    const s = await setup({ config: cfg("always") })
+    const res = parse(await s.client.callTool({ name: "slow_tool", arguments: {} }))
+    expect(res.detached).toBe(true)
+    s.release()
+  })
+
+  it("never creates a job for a refused call", async () => {
+    const s = await setup({ config: cfg("always"), deny: true })
+    const r = (await s.client.callTool({ name: "slow_tool", arguments: {} })) as { isError?: boolean }
+    expect(r.isError).toBe(true)
+    expect(parse(r).error).toBe("tool_denied")
+    expect(s.registry.listByCaller("sess_a")).toEqual([])
+    expect(s.registry.dropped).toEqual([])
+  })
+
+  it("stays synchronous with no caller session", async () => {
+    const s = await setup({ caller: null, config: cfg("always") })
+    s.release()
+    const r = await s.client.callTool({ name: "slow_tool", arguments: {} })
+    expect(r.content).toEqual([{ type: "text", text: "slow-result" }])
+    const list = await s.client.listTools()
+    expect(JSON.stringify(list.tools.find(t => t.name === "slow_tool")!.inputSchema)).not.toContain("detach")
+  })
+
+  it("a config entry cannot detach floor tools", async () => {
+    const s = await setup({ config: cfg("always") })
+    for (const name of ["approval_consume", "schema_tool"]) {
+      const r = await s.client.callTool({ name, arguments: {} })
+      expect(JSON.stringify(r)).not.toContain("detached")
+    }
+    s.release()
+    const created = parse(await s.client.callTool({ name: "slow_tool", arguments: {} }))
+    const get = (await s.client.callTool({ name: "tool_job_get", arguments: { jobId: created.jobId } })) as { content: unknown[] }
+    expect(JSON.stringify(get)).not.toContain('"detached":true')
+  })
+
+  it("injects `detach` only on defaults-table tools and the handler never receives it", async () => {
+    const s = await setup({ config: cfg("never") })
+    const { tools } = await s.client.listTools()
+    const props = (n: string) => Object.keys((tools.find(t => t.name === n)!.inputSchema as { properties: object }).properties ?? {})
+    expect(props("slow_tool")).toContain("detach")
+    expect(props("other_tool")).not.toContain("detach")
+    expect(props("schema_tool")).not.toContain("detach")
+    s.release()
+    await s.client.callTool({ name: "slow_tool", arguments: { detach: "never", delay: 1 } })
+    expect(s.seen.args).toEqual({ delay: 1 })
+  })
+
+  it("the call argument overrides the config", async () => {
+    const s = await setup({ config: cfg("never") })
+    const res = parse(await s.client.callTool({ name: "slow_tool", arguments: { detach: "always" } }))
+    expect(res.detached).toBe(true)
+    s.release()
+  })
+
+  it("tool_job_cancel aborts the job signal and the job settles cancelled", async () => {
+    const s = await setup({ config: cfg("always") })
+    const res = parse(await s.client.callTool({ name: "slow_tool", arguments: {} }))
+    await sleep(10)
+    const c = parse(await s.client.callTool({ name: "tool_job_cancel", arguments: { jobId: res.jobId } }))
+    expect(c).toMatchObject({ cancelled: true, status: "cancelled" })
+    expect(s.seen.signal?.aborted).toBe(true)
+    s.release()
+  })
+
+  it("tool_job_get refuses another caller's job", async () => {
+    const s = await setup({ config: cfg("always") })
+    const res = parse(await s.client.callTool({ name: "slow_tool", arguments: {} }))
+    const other = new McpServer({ name: "o", version: "0" })
+    registerToolJobTools(other, { registry: s.registry, callerSessionId: "sess_b" })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await other.connect(b)
+    const c2 = new Client({ name: "c2", version: "0" })
+    await c2.connect(a)
+    const r = (await c2.callTool({ name: "tool_job_get", arguments: { jobId: res.jobId } })) as { isError?: boolean }
+    expect(r.isError).toBe(true)
+    expect(parse(r).error).toBe("not_found")
+    // a descendant's owner may read it
+    const parent = new McpServer({ name: "p", version: "0" })
+    registerToolJobTools(parent, { registry: s.registry, callerSessionId: "sess_p", isDescendant: (x, anc) => x === "sess_a" && anc === "sess_p" })
+    const [pa, pb] = InMemoryTransport.createLinkedPair()
+    await parent.connect(pb)
+    const c3 = new Client({ name: "c3", version: "0" })
+    await c3.connect(pa)
+    expect(parse(await c3.callTool({ name: "tool_job_get", arguments: { jobId: res.jobId } })).id).toBe(res.jobId)
+    s.release()
+  })
+})

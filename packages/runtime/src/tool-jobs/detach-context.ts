@@ -1,0 +1,28 @@
+/**
+ * The detach mode a tool call runs under, visible to the handler it calls
+ * (docs/design/tool-call-detach.md, section 3.3).
+ *
+ * The wrapper runs the handler inside `runWithDetachMode`; a tool whose inner
+ * limit would otherwise cut a detached call short (an imported MCP call, which
+ * stops at the SDK default of 60 s) reads `currentDetachMode()` and raises it.
+ * Outside the wrapper (no caller, `never`) the store is empty.
+ */
+
+import { AsyncLocalStorage } from "node:async_hooks"
+
+import type { DetachMode } from "./types.js"
+
+/** Inner call timeout of an imported MCP call that may detach, when the import
+ *  sets none. The timeout counts time without progress, so a live call keeps going. */
+export const DETACHABLE_CALL_TIMEOUT_MS = 30 * 60 * 1_000
+
+const storage = new AsyncLocalStorage<DetachMode>()
+
+export function runWithDetachMode<T>(mode: DetachMode, fn: () => T): T {
+  return storage.run(mode, fn)
+}
+
+/** The resolved mode of the call being served, undefined outside the wrapper. */
+export function currentDetachMode(): DetachMode | undefined {
+  return storage.getStore()
+}

@@ -10,6 +10,7 @@ import { presetsToolDoc } from "./presets.js"
 import { bundlesToolDoc } from "./bundles.js"
 import { configToolDoc } from "./config.js"
 import { toolModesToolDoc } from "./tool-modes.js"
+import { toolJobsToolDoc } from "./tool-jobs.js"
 import { permissionsToolDoc } from "./permissions.js"
 import { providersToolDoc } from "./providers.js"
 import { browserInstancesToolDoc } from "./browser-instances.js"
@@ -79,6 +80,7 @@ export type {
 } from "./types.js"
 
 export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
+  toolJobsToolDoc,
   workspaceBrainToolDoc,
   conversationToolDoc,
   reachToolDoc,

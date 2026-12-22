@@ -1,0 +1,83 @@
+/**
+ * `tool_job_get`, `tool_job_list`, `tool_job_cancel`: the read and cancel
+ * surface of tool jobs (docs/design/tool-call-detach.md, section 4).
+ *
+ * A caller reads and cancels only its own jobs and those of its descendants.
+ * A job that exists but belongs to someone else answers exactly like an
+ * unknown one, so a session cannot probe job ids. A request with no caller
+ * session (the operator) sees every job. All three tools are in the floor:
+ * they are never detached.
+ */
+
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { z } from "zod"
+
+import type { ToolJob, ToolJobRegistry } from "./types.js"
+
+export interface ToolJobToolsDeps {
+  registry: ToolJobRegistry
+  /** The trusted caller of this request; absent for the operator. */
+  callerSessionId?: string
+  /** True when `sessionId` descends from `ancestorId` (parent lineage). */
+  isDescendant?: (sessionId: string, ancestorId: string) => boolean
+}
+
+const JOB_ID = z.string().regex(/^tj_[0-9a-f]{8}$/, "a tool job id looks like tj_9f3a1c2e")
+
+const text = (value: unknown, isError = false) => ({
+  content: [{ type: "text" as const, text: JSON.stringify(value) }],
+  ...(isError ? { isError: true as const } : {}),
+})
+
+const notFound = (jobId: string) => text({ error: "not_found", message: `No tool job ${jobId} for this caller.` }, true)
+
+function summary(job: ToolJob): Record<string, unknown> {
+  const { result, ...rest } = job
+  return { ...rest, ...(result !== undefined ? { hasResult: true } : {}) }
+}
+
+export function registerToolJobTools(server: McpServer, deps: ToolJobToolsDeps): void {
+  const { registry, callerSessionId } = deps
+  const visible = (job: ToolJob): boolean =>
+    callerSessionId === undefined ||
+    job.callerSessionId === callerSessionId ||
+    deps.isDescendant?.(job.callerSessionId, callerSessionId) === true
+
+  server.tool(
+    "tool_job_get",
+    "Read one tool job: status and, once settled, the full result. A tool job is a long tool call that returned a job id; you are prompted when it settles, so call this only to read the result on demand.",
+    { jobId: JOB_ID.describe("Job id returned by a detached call (tj_...).") },
+    async ({ jobId }) => {
+      const job = registry.get(jobId) ?? (await registry.read(jobId))
+      if (!job || !visible(job)) return notFound(jobId)
+      return text(job)
+    },
+  )
+
+  server.tool(
+    "tool_job_list",
+    "List your tool jobs, newest first: the open ones and the settled ones still retained (24 h). Results are left out; read one with tool_job_get.",
+    {
+      openOnly: z.boolean().optional().describe("Only jobs still running."),
+    },
+    async ({ openOnly }) => {
+      if (callerSessionId === undefined) {
+        return text({ error: "caller_required", message: "tool_job_list lists the jobs of the calling session; this request has no caller session." }, true)
+      }
+      const jobs = registry.listByCaller(callerSessionId, openOnly ? { openOnly: true } : undefined)
+      return text({ jobs: jobs.map(summary) })
+    },
+  )
+
+  server.tool(
+    "tool_job_cancel",
+    "Cancel a running tool job: its abort signal fires and the job settles as cancelled. A job that already settled is left as it is.",
+    { jobId: JOB_ID.describe("Job id to cancel (tj_...).") },
+    async ({ jobId }) => {
+      const job = registry.get(jobId)
+      if (!job || !visible(job)) return notFound(jobId)
+      const cancelled = registry.cancel(jobId, "cancelled by tool_job_cancel")
+      return text({ jobId, cancelled, status: registry.get(jobId)?.status ?? job.status })
+    },
+  )
+}
