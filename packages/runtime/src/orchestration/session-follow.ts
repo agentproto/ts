@@ -54,7 +54,7 @@ import {
 
 import type { ActivityRecord } from "./activity-projection.js"
 import type { Sentinel } from "@agentproto/sentinel"
-import { openPrSentJournal, prSignalOf, sentinelCoversPr } from "./follow-pr.js"
+import { allowPrDelivery, openPrSentJournal, prSignalOf } from "./follow-pr.js"
 import { readTranscriptTail } from "../sessions/index-store.js"
 import { createSessionMessage, type SessionMessage } from "../messaging/session-message.js"
 import type { SessionEvent, SessionEventBus } from "../sessions/event-bus.js"
@@ -199,6 +199,8 @@ export interface Signal {
   key?: string
   /** The PR's forge url (pr-* signals only). */
   prUrl?: string
+  /** The PR activity's start time (pr-opened signals only). */
+  prStartedAt?: string
   /** Set on `task-changed` signals: the board whose task moved. Its presence
    *  is what routes a signal through board matching instead of session
    *  matching. */
@@ -1466,14 +1468,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
           continue
         }
         if (alreadyClaimed) continue
-        if ((signal.event === "pr-opened" || signal.event === "pr-merged") && signal.key) {
-          // Keyed by the PR url (activity ids carry no repo).
-          if (!prSent.claim(follow.follower, signal.sessionId, signal.prUrl ?? signal.key, signal.event)) continue
-          // An active sentinel of this follower already reports the PR. The
-          // claim above is kept so the follow stays silent after that
-          // sentinel is removed (its terminal event ends it).
-          if (signal.prUrl && opts.sentinels && sentinelCoversPr(opts.sentinels.list(), follow.follower, signal.prUrl, signal.event)) continue
-        }
+        if (!allowPrDelivery(prSent, signal, follow, registry, opts.sentinels)) continue
         claimed.add(follow.follower)
         enqueue(follow.follower, follow, {
           sessionId: signal.sessionId,
