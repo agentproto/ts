@@ -46,6 +46,11 @@ function mcpTextOf(result: unknown): { text: string; isError: boolean } | undefi
   return { text: texts.join("\n"), isError: (result as { isError?: unknown }).isError === true }
 }
 
+/** `isError: true` on an MCP CallToolResult, whatever its content holds. */
+function isErrorResult(result: unknown): boolean {
+  return typeof result === "object" && result !== null && (result as { isError?: unknown }).isError === true
+}
+
 function resultText(result: unknown): string {
   if (result === undefined) return ""
   if (typeof result === "string") return result
@@ -65,7 +70,7 @@ export function buildReportBlock(job: ToolJob): string {
   const started = Date.parse(job.startedAt)
   const ended = job.endedAt ? Date.parse(job.endedAt) : Date.now()
   const duration = Number.isFinite(started) && Number.isFinite(ended) ? `, ${formatDuration(ended - started)}` : ""
-  const withError = job.status === "done" && mcpTextOf(job.result)?.isError === true
+  const withError = job.status === "done" && isErrorResult(job.result)
   const lines = [`[tool job ${job.id} ${word}${withError ? " with an error" : ""}] ${job.tool}${label}${duration}.`]
   if (job.status === "done") {
     const text = resultText(job.result)

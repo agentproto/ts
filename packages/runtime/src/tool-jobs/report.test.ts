@@ -49,6 +49,12 @@ describe("buildReportBlock", () => {
     expect(block).toContain("Error result:\nno such file")
   })
 
+  it("isError with only non-text content still reads completed with an error", () => {
+    const block = buildReportBlock(job({ result: { content: [{ type: "image", data: "x" }], isError: true } }))
+    expect(block).toContain("[tool job tj_9f3a1c2e completed with an error]")
+    expect(block).toContain("Error result:")
+  })
+
   it("falls back to JSON for a content array without text", () => {
     expect(buildReportBlock(job({ result: { content: [{ type: "image", data: "x" }] } }))).toContain('"type":"image"')
   })
