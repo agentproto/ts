@@ -2982,11 +2982,9 @@ export async function createGateway(
   // unchanged from before this existed.
   const configDefaults = daemonConfig.defaults
   // `config_get`/`config_set` (PR-2) need the config the daemon actually
-  // BOOTED with, captured exactly once here — never re-read at call time —
-  // so a `restart`-class key's `pendingRestart` compares the live file
+  // BOOTED with, captured exactly once here — never re-read at call time — so a `restart`-class key's `pendingRestart` compares the live file
   // against what's really running, not against itself. `bootDaemonKnobs`
-  // carries the four idle-reap/crash-detect/restart-sweep/turn-stall
-  // numbers already resolved (env > config > default) CLI-side before this
+  // carries the four idle-reap/crash-detect/restart-sweep/turn-stall numbers already resolved (env > config > default) CLI-side before this
   // function ever ran — the same values `daemon_health` reports below —
   // rather than re-implementing that resolution here.
   const configToolsDeps: ConfigToolsDeps = {
@@ -3000,16 +2998,12 @@ export async function createGateway(
       "daemon.turnStallAfterMs": turnStallAfterMs,
     },
   }
-  // Per-session transcript root from config (`sessions.eventsDir`). Applied
-  // BEFORE the registry is built so the writers AND every no-`baseDir`
-  // reader (http-server routes, exports, tool-call/usage logs) resolve off
-  // the same configured root. Unset ⇒ no-op (hardcoded default stands).
+  // Per-session transcript root from config (`sessions.eventsDir`). Applied BEFORE the registry is built so the writers AND every no-`baseDir`
+  // reader (http-server routes, exports, tool-call/usage logs) resolve off the same configured root. Unset ⇒ no-op (hardcoded default stands).
   if (daemonConfig.sessions?.eventsDir) {
     setDefaultSessionsBaseDir(daemonConfig.sessions.eventsDir)
   }
-  // Session artifact source allow-list (`sessions.artifactAllowedDirs`).
-  // Applied before the registry/HTTP surfaces start; absent clears it (no
-  // `sourcePath` is admitted until the operator configures a directory).
+  // Session artifact source allow-list (`sessions.artifactAllowedDirs`); read at boot.
   setDefaultArtifactAllowedDirs(daemonConfig.sessions?.artifactAllowedDirs)
   // Default AIP-72 memory store root from config (`memory.root`), read by
   // the memory_* tools and the spawn digest. Unset leaves

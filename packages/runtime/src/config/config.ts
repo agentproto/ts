@@ -898,9 +898,7 @@ export interface SessionsConfig {
    */
   attentionDelaySec?: number
   /**
-   * Root directory the daemon stores per-session transcripts under — each
-   * session's `events.jsonl` lands at `<eventsDir>/<sessionId>/events.jsonl`
-   * (and a terminal session's `terminal.jsonl` alongside it). Every
+   * Root directory the daemon stores per-session transcripts under — each session's `events.jsonl` lands at `<eventsDir>/<sessionId>/events.jsonl` (and a terminal session's `terminal.jsonl` alongside it). Every
    * reader/writer (transcript writer, `/sessions/:id/events` HTTP routes,
    * exports, tool-call/usage logs) resolves through this single knob.
    * Resolution order mirrors every other knob in this file: relative paths
@@ -910,15 +908,7 @@ export interface SessionsConfig {
    * transcripts do NOT move).
    */
   eventsDir?: string
-  /**
-   * Directories `session_artifact_add` / `POST /sessions/:id/artifacts` may
-   * copy a `sourcePath` from. Each entry is a directory (absolute, `~/...`,
-   * or relative to the home directory); symlinks are resolved before the
-   * containment check and a path outside every listed directory is refused.
-   * Empty or unset refuses every `sourcePath` (inline `bytes` still work) —
-   * there are no hardcoded allowed paths. Read at boot by hand-editing the
-   * config (not writable through `config_set`); requires a restart.
-   */
+  /** Directories `sourcePath` imports may come from; empty/unset refuses all. Symlinks resolve first; see `artifact-allowlist-config.ts`. */
   artifactAllowedDirs?: string[]
   /**
    * Who answers the terminal queries a PTY child sends at startup (device
