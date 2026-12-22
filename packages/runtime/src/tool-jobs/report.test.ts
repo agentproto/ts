@@ -35,6 +35,24 @@ describe("buildReportBlock", () => {
     expect(text).not.toContain("x".repeat(2_001))
   })
 
+  it("shows the joined text parts of an MCP tool result, not escaped JSON", () => {
+    const result = { content: [{ type: "text", text: 'line "one"' }, { type: "image", data: "x" }, { type: "text", text: "line two" }] }
+    const block = buildReportBlock(job({ result }))
+    expect(block).toContain('Result:\nline "one"\nline two')
+    expect(block).not.toContain("\\\"")
+    expect(block).toContain("[tool job tj_9f3a1c2e completed]")
+  })
+
+  it("an MCP result with isError stays done but reads as completed with an error", () => {
+    const block = buildReportBlock(job({ result: { content: [{ type: "text", text: "no such file" }], isError: true } }))
+    expect(block).toContain("[tool job tj_9f3a1c2e completed with an error]")
+    expect(block).toContain("Error result:\nno such file")
+  })
+
+  it("falls back to JSON for a content array without text", () => {
+    expect(buildReportBlock(job({ result: { content: [{ type: "image", data: "x" }] } }))).toContain('"type":"image"')
+  })
+
   it("serializes an object result", () => {
     expect(buildReportBlock(job({ result: { a: 1 } }))).toContain('{"a":1}')
   })

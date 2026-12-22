@@ -34,9 +34,23 @@ export function formatDuration(ms: number): string {
   return `${s} s`
 }
 
+/** An MCP CallToolResult: `{ content: [{ type, text }], isError? }`. */
+function mcpTextOf(result: unknown): { text: string; isError: boolean } | undefined {
+  if (typeof result !== "object" || result === null) return undefined
+  const content = (result as { content?: unknown }).content
+  if (!Array.isArray(content)) return undefined
+  const texts = content
+    .filter((p): p is { type: "text"; text: string } => typeof p === "object" && p !== null && (p as { type?: unknown }).type === "text" && typeof (p as { text?: unknown }).text === "string")
+    .map(p => p.text)
+  if (texts.length === 0) return undefined
+  return { text: texts.join("\n"), isError: (result as { isError?: unknown }).isError === true }
+}
+
 function resultText(result: unknown): string {
   if (result === undefined) return ""
   if (typeof result === "string") return result
+  const mcp = mcpTextOf(result)
+  if (mcp) return mcp.text
   try {
     return JSON.stringify(result) ?? ""
   } catch {
@@ -51,15 +65,16 @@ export function buildReportBlock(job: ToolJob): string {
   const started = Date.parse(job.startedAt)
   const ended = job.endedAt ? Date.parse(job.endedAt) : Date.now()
   const duration = Number.isFinite(started) && Number.isFinite(ended) ? `, ${formatDuration(ended - started)}` : ""
-  const lines = [`[tool job ${job.id} ${word}] ${job.tool}${label}${duration}.`]
+  const withError = job.status === "done" && mcpTextOf(job.result)?.isError === true
+  const lines = [`[tool job ${job.id} ${word}${withError ? " with an error" : ""}] ${job.tool}${label}${duration}.`]
   if (job.status === "done") {
     const text = resultText(job.result)
     if (text === "") {
       lines.push("The tool returned no result.")
     } else if (text.length > REPORT_RESULT_MAX_CHARS) {
-      lines.push("Result (first 2 000 characters):", text.slice(0, REPORT_RESULT_MAX_CHARS))
+      lines.push(withError ? "Error result (first 2 000 characters):" : "Result (first 2 000 characters):", text.slice(0, REPORT_RESULT_MAX_CHARS))
     } else {
-      lines.push("Result:", text)
+      lines.push(withError ? "Error result:" : "Result:", text)
     }
   } else {
     const reason = job.failureReason === "host-restart" ? "the daemon restarted while it was running" : undefined

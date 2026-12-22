@@ -101,4 +101,19 @@ describe("lazyFile registry (tool jobs)", () => {
     reg.start(async () => 2)
     expect(reg.get(job.id)).toBeDefined()
   })
+
+  it("a dropped run that settles later leaves no trace: no entry, no file, no callback", async () => {
+    let release!: (v: number) => void
+    const seen: string[] = []
+    const reg = lazy()
+    const { job } = reg.start(() => new Promise<number>(r => (release = r)), { onSettle: j => seen.push(j.status) })
+    reg.drop(job.id)
+    release(1)
+    await tick()
+    expect(reg.list()).toEqual([])
+    expect(reg.get(job.id)).toBeUndefined()
+    expect(reg.settle(job.id, "cancelled")).toBe(false)
+    expect(seen).toEqual([])
+    expect(await readdir(dir).catch(() => [])).toEqual([])
+  })
 })

@@ -131,7 +131,8 @@ export function createBackgroundJobRegistry<T>(opts: BackgroundJobRegistryOption
   const fileBody = opts.fileBody ?? ((job: BackgroundJob<T>): unknown => job.result)
   const jobs = new Map<string, BackgroundJob<T>>()
   const listeners = new Map<string, (job: BackgroundJob<T>) => void>()
-  const dropped = new Set<string>()
+  // Weak: a dropped job's flag dies with the job, so nothing accumulates with call volume.
+  const dropped = new WeakSet<BackgroundJob<T>>()
   const writeJobFile = async (job: BackgroundJob<T>): Promise<void> => {
     const jobsDir = dir()
     const resultPath = join(jobsDir, `${job.id}.json`)
@@ -198,7 +199,7 @@ export function createBackgroundJobRegistry<T>(opts: BackgroundJobRegistryOption
       const finish = (): void => {
         const cb = listeners.get(job.id)
         listeners.delete(job.id)
-        if (cb && !dropped.has(job.id)) cb(job)
+        if (cb && !dropped.has(job)) cb(job)
       }
       const promise = run(progress => {
         if (job.status === "running") job.progress = { ...progress }
@@ -242,7 +243,7 @@ export function createBackgroundJobRegistry<T>(opts: BackgroundJobRegistryOption
         if (opts.lazyFile && job.surfacedAt) await writeJobFile(job)
         const cb = listeners.get(job.id)
         listeners.delete(job.id)
-        if (cb && !dropped.has(job.id)) cb(job)
+        if (cb && !dropped.has(job)) cb(job)
       })()
       return true
     },
@@ -255,7 +256,7 @@ export function createBackgroundJobRegistry<T>(opts: BackgroundJobRegistryOption
     drop(id) {
       const job = jobs.get(id)
       if (!job) return
-      dropped.add(id)
+      dropped.add(job)
       listeners.delete(id)
       jobs.delete(id)
       if (job.resultPath) void unlink(job.resultPath).catch(() => {})
