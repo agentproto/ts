@@ -73,15 +73,15 @@ describe("makeInstalledAppUiApps", () => {
     })
 
     const cache = createUiHtmlCache()
-    const apps = await makeInstalledAppUiApps(appRegistry, cache, new Set())
+    const apps = makeInstalledAppUiApps(appRegistry, cache, new Set())
 
     expect(apps).toHaveLength(1)
     expect(apps[0]!.id).toBe("app_ui_ui_app")
     expect(apps[0]!.title).toBe("Panel")
     // Served html is the source plus the injected McpApp bridge — not a
     // byte-for-byte passthrough of what's on disk.
-    expect(apps[0]!.html).toContain("Panel")
-    expect(apps[0]!.html).toContain("window.McpApp")
+    expect(await apps[0]!.html()).toContain("Panel")
+    expect(await apps[0]!.html()).toContain("window.McpApp")
     const initData = await apps[0]!.execute!({})
     expect(initData).toEqual({ appId: "@test/ui-app", tools: ["read_file"] })
   })
@@ -98,9 +98,9 @@ describe("makeInstalledAppUiApps", () => {
       unvalidatedAgentTools: [],
       ui: { path: uiPath, tools: [] },
     })
-    const apps = await makeInstalledAppUiApps(appRegistry, createUiHtmlCache(), new Set())
-    expect(apps[0]!.html).toContain("ALL-IN-ONE")
-    expect(apps[0]!.html).not.toContain("SHELL")
+    const apps = makeInstalledAppUiApps(appRegistry, createUiHtmlCache(), new Set())
+    expect(await apps[0]!.html()).toContain("ALL-IN-ONE")
+    expect(await apps[0]!.html()).not.toContain("SHELL")
   })
 
   it("bakes the request's public base (prefix included) into each panel's html, per call", async () => {
@@ -116,13 +116,13 @@ describe("makeInstalledAppUiApps", () => {
     })
     const cache = createUiHtmlCache()
     const base = "https://fp.agentproto.cloud/d/fp"
-    const withBase = await makeInstalledAppUiApps(appRegistry, cache, new Set(), base)
-    const other = await makeInstalledAppUiApps(appRegistry, cache, new Set(), "https://abc.trycloudflare.com")
-    const without = await makeInstalledAppUiApps(appRegistry, cache, new Set())
-    expect(withBase[0]!.html).toContain(`window.__AGENTPROTO_BASEURL__=${JSON.stringify(base)}`)
-    expect(other[0]!.html).toContain('window.__AGENTPROTO_BASEURL__="https://abc.trycloudflare.com"')
-    expect(other[0]!.html).not.toContain("fp.agentproto.cloud")
-    expect(without[0]!.html).not.toContain("__AGENTPROTO_BASEURL__")
+    const withBase = makeInstalledAppUiApps(appRegistry, cache, new Set(), base)
+    const other = makeInstalledAppUiApps(appRegistry, cache, new Set(), "https://abc.trycloudflare.com")
+    const without = makeInstalledAppUiApps(appRegistry, cache, new Set())
+    expect(await withBase[0]!.html()).toContain(`window.__AGENTPROTO_BASEURL__=${JSON.stringify(base)}`)
+    expect(await other[0]!.html()).toContain('window.__AGENTPROTO_BASEURL__="https://abc.trycloudflare.com"')
+    expect(await other[0]!.html()).not.toContain("fp.agentproto.cloud")
+    expect(await without[0]!.html()).not.toContain("__AGENTPROTO_BASEURL__")
   })
 
   it("skips an app whose derived tool id collides with an existing tool, with a console.warn", async () => {
@@ -139,7 +139,7 @@ describe("makeInstalledAppUiApps", () => {
 
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
     const cache = createUiHtmlCache()
-    const apps = await makeInstalledAppUiApps(
+    const apps = makeInstalledAppUiApps(
       appRegistry,
       cache,
       new Set([appUiToolId("@test/collide-app")]),
@@ -163,11 +163,11 @@ describe("makeInstalledAppUiApps", () => {
 
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
     const cache = createUiHtmlCache()
-    const apps = await makeInstalledAppUiApps(appRegistry, cache, new Set())
+    const apps = makeInstalledAppUiApps(appRegistry, cache, new Set())
 
     expect(apps).toHaveLength(1)
-    expect(apps[0]!.html).not.toMatch(/^\s*\{"error"/)
-    expect(apps[0]!.html).toContain("unreadable-app")
+    expect(await apps[0]!.html()).not.toMatch(/^\s*\{"error"/)
+    expect(await apps[0]!.html()).toContain("unreadable-app")
     expect(warnSpy).not.toHaveBeenCalled()
     warnSpy.mockRestore()
   })
@@ -187,11 +187,11 @@ describe("makeInstalledAppUiApps", () => {
 
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
     const cache = createUiHtmlCache()
-    const apps = await makeInstalledAppUiApps(appRegistry, cache, new Set())
+    const apps = makeInstalledAppUiApps(appRegistry, cache, new Set())
 
     expect(apps).toHaveLength(1)
-    expect(apps[0]!.html).toContain(goneDir)
-    expect(apps[0]!.html).toContain("no longer exists")
+    expect(await apps[0]!.html()).toContain(goneDir)
+    expect(await apps[0]!.html()).toContain("no longer exists")
     expect(warnSpy).not.toHaveBeenCalled()
     warnSpy.mockRestore()
   })
@@ -212,11 +212,13 @@ describe("makeInstalledAppUiApps", () => {
     })
 
     const cache = createUiHtmlCache()
-    const apps = await makeInstalledAppUiApps(appRegistry, cache, new Set())
+    const apps = makeInstalledAppUiApps(appRegistry, cache, new Set())
 
     expect(apps).toHaveLength(1)
-    expect(apps[0]!.html).toContain('data-agentproto-ui-status="building"')
-    expect(apps[0]!.html).toContain("Slow Build App")
+    // One read: a second one could land after the build finished.
+    const page = await apps[0]!.html()
+    expect(page).toContain('data-agentproto-ui-status="building"')
+    expect(page).toContain("Slow Build App")
   })
 
   it("builds a missing ui.path bundle (per ui.build) before mounting the panel", async () => {
@@ -235,10 +237,10 @@ describe("makeInstalledAppUiApps", () => {
     })
 
     const cache = createUiHtmlCache()
-    const apps = await makeInstalledAppUiApps(appRegistry, cache, new Set())
+    const apps = makeInstalledAppUiApps(appRegistry, cache, new Set())
 
     expect(apps).toHaveLength(1)
-    expect(apps[0]!.html).toContain("Built Panel")
+    expect(await apps[0]!.html()).toContain("Built Panel")
   })
 
   it("still mounts a readable error page (no console.warn) when the bundle is missing and there's no ui.build", async () => {
@@ -253,11 +255,11 @@ describe("makeInstalledAppUiApps", () => {
 
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
     const cache = createUiHtmlCache()
-    const apps = await makeInstalledAppUiApps(appRegistry, cache, new Set())
+    const apps = makeInstalledAppUiApps(appRegistry, cache, new Set())
 
     expect(apps).toHaveLength(1)
-    expect(apps[0]!.html).toContain("still-does-not-exist.html")
-    expect(apps[0]!.html).not.toMatch(/^\s*\{"error"/)
+    expect(await apps[0]!.html()).toContain("still-does-not-exist.html")
+    expect(await apps[0]!.html()).not.toMatch(/^\s*\{"error"/)
     expect(warnSpy).not.toHaveBeenCalled()
     warnSpy.mockRestore()
   })
@@ -325,21 +327,21 @@ describe("makeInstalledAppUiApps", () => {
     const cache = createUiHtmlCache({ injectBase })
     const base = "https://fp.agentproto.cloud/d/fp"
 
-    const builds = await Promise.all(
-      [1, 2, 3].map(() => makeInstalledAppUiApps(appRegistry, cache, new Set(), base)),
+    const pages = await Promise.all(
+      [1, 2, 3].map(() => makeInstalledAppUiApps(appRegistry, cache, new Set(), base)[0]!.html()),
     )
-    for (const apps of builds) expect(apps[0]!.html).toContain(`<!--${base}-->`)
+    for (const page of pages) expect(page).toContain(`<!--${base}-->`)
     expect(injectBase).toHaveBeenCalledTimes(1)
 
-    await makeInstalledAppUiApps(appRegistry, cache, new Set(), "https://abc.trycloudflare.com")
+    await makeInstalledAppUiApps(appRegistry, cache, new Set(), "https://abc.trycloudflare.com")[0]!.html()
     expect(injectBase).toHaveBeenCalledTimes(2)
-    await makeInstalledAppUiApps(appRegistry, cache, new Set())
+    await makeInstalledAppUiApps(appRegistry, cache, new Set())[0]!.html()
     expect(injectBase).toHaveBeenCalledTimes(2)
 
     // An in-place rebuild drops the per-base variants with the old bytes.
     await writeFile(uiPath, "<html><head></head><body>Panel v2 rebuilt</body></html>", "utf8")
-    const rebuilt = await makeInstalledAppUiApps(appRegistry, cache, new Set(), base)
-    expect(rebuilt[0]!.html).toContain("Panel v2 rebuilt")
+    const rebuilt = makeInstalledAppUiApps(appRegistry, cache, new Set(), base)
+    expect(await rebuilt[0]!.html()).toContain("Panel v2 rebuilt")
     expect(injectBase).toHaveBeenCalledTimes(3)
   })
 
@@ -374,7 +376,7 @@ describe("makeInstalledAppUiApps", () => {
     })
 
     const cache = createUiHtmlCache()
-    const apps = await makeInstalledAppUiApps(appRegistry, cache, new Set())
+    const apps = makeInstalledAppUiApps(appRegistry, cache, new Set())
     expect(apps).toHaveLength(1)
     const app = apps[0]!
 

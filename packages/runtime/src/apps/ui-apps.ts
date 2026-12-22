@@ -2,12 +2,15 @@ import { APP_OPERATOR_HEADER, appOperatorUrl } from "./app-operator.js"
 /**
  * Dynamic MCP-app panels for installed `@agentproto/app` apps that ship
  * a `ui` block (`defineApp({ ui: { html, title?, tools?, csp? } })`,
- * `app-tools.ts`'s `performInstall`). Bridges `AppRegistry` → `AgnoMcpApp[]`
+ * `app-tools.ts`'s `performInstall`). Bridges `AppRegistry` → `McpPanelApp[]`
  * so `registerMcpApps` (mcp/apps-adapter.ts) can mount them next to the
  * built-in panels (agentproto_sessions, agents_overview, ...).
  *
  * `mcpServerFactory` (index.ts) rebuilds a fresh McpServer per `/mcp`
- * request, so this module never throws — a bad app record must not take
+ * request, `ping` and `tools/call` included, so listing the panels does no
+ * disk work: the `ui.build` staleness check (a stat of every source file) and
+ * the bundle read happen in each app's `html()`, on `resources/read`. For the
+ * same reason this module never throws — a bad app record must not take
  * down every other request. A collided tool id is still skipped with a
  * `console.warn` (there's nowhere else for a second panel to live). Every
  * OTHER failure — a removed app dir, a missing/unreadable `ui.path`, a
@@ -25,10 +28,10 @@ import { readFile, stat } from "node:fs/promises"
 import { z } from "zod"
 import { RUNNER_SELECT_SCRIPT } from "@agentproto/app-client/runner-select"
 import { DISPLAY_MODE_SCRIPT } from "@agentproto/app-client/display-mode"
-import type { AppRegistry } from "./registry.js"
+import type { AppRegistry, InstalledApp } from "./registry.js"
 import { resolveAppUiBuildState } from "./ui-build.js"
 import { renderAppUiBuildingHtml, renderAppUiErrorHtml } from "./ui-placeholder.js"
-import type { AgnoMcpApp } from "@agentproto/apps"
+import type { McpPanelApp } from "../mcp/apps-adapter.js"
 
 /** Derive the MCP tool id for an installed app's UI panel — strips the
  *  `@owner/` scope (if any) and maps every non `[a-z0-9]` character to `_`. */
@@ -436,9 +439,9 @@ export function injectStandaloneAppBridge(
   return injectAfterStructuralTag(html, script)
 }
 
-/** Per-path HTML cache keyed on the file's own identity — a request rebuilds
- *  the McpServer every time, but re-reading an installed app's `ui.path` off
- *  disk on every `/mcp` call would be wasteful when nothing changed. The
+/** Per-path HTML cache keyed on the file's own identity — re-reading an
+ *  installed app's `ui.path` off disk and re-injecting the bridge each time
+ *  its panel is opened would be wasteful when nothing changed. The
  *  cache lives at gateway scope (created once in index.ts, outside
  *  `mcpServerFactory`) so it actually persists across requests.
  *
@@ -450,12 +453,12 @@ export function injectStandaloneAppBridge(
  *  cache key, so an in-place rewrite invalidates immediately with no
  *  reinstall needed; `version` stays in the key too since a stat is already
  *  paid for and it still catches the reinstall case for free. A stat per
- *  request is cheap compared to the read + bridge injection it usually
+ *  read is cheap compared to the read + bridge injection it usually
  *  saves. The cached value is post-bridge-injection, so injection only runs
  *  once per (path, stamp) rather than on every served request.
  *
  *  The public-base variant is cached too, per (path, stamp, baseUrl): every
- *  McpServer built for the same base gets the SAME string. Injecting it per
+ *  read for the same base gets the SAME string. Injecting it per
  *  build gave each live server a private copy of every installed panel
  *  (~110 MB of duplicated html measured on a daemon with 17 servers). The
  *  bases a daemon is reached at are few (loopback, a tunnel, a relay
@@ -513,17 +516,63 @@ export function createUiHtmlCache(
   }
 }
 
+/** A panel mounted for an installed app: `html()` resolves the build state and
+ *  reads the bundle when the panel is opened, never before. */
+export type InstalledAppPanel = Omit<McpPanelApp, "html"> & { html: () => Promise<string> }
+
+/** The page an installed app's panel shows right now: its bundle (rebuilding it
+ *  first, or in the background, when its sources moved), or a building/error
+ *  page. */
+async function renderInstalledAppPanel(
+  app: InstalledApp,
+  ui: NonNullable<InstalledApp["ui"]>,
+  cache: UiHtmlCache,
+  baseUrl: string | undefined,
+): Promise<string> {
+  const appName = app.name ?? app.appId
+  if (!existsSync(app.dir)) {
+    return renderAppUiErrorHtml({
+      appName,
+      message: `The app's directory "${app.dir}" no longer exists.`,
+      detailPath: app.dir,
+      fix: `Reinstall with \`app_install <dir>\`, or remove the stale install.`,
+    })
+  }
+  const state = await resolveAppUiBuildState({ dir: app.dir, uiPath: ui.path, build: ui.build })
+  if (state.kind === "building") {
+    return renderAppUiBuildingHtml({ appName, startedAt: state.startedAt, logTail: state.logTail })
+  }
+  if (state.kind === "error") {
+    return renderAppUiErrorHtml({
+      appName,
+      message: state.message,
+      detailPath: state.logPath,
+      logTail: state.logTail,
+    })
+  }
+  try {
+    return await cache.get(ui.path, app.updatedAt, baseUrl)
+  } catch (err) {
+    return renderAppUiErrorHtml({
+      appName,
+      message: `Could not read the built ui html at "${ui.path}".`,
+      detailPath: ui.path,
+      logTail: err instanceof Error ? err.message : String(err),
+    })
+  }
+}
+
 /**
- * Build one `AgnoMcpApp` per installed app that has a `ui` block. The only
+ * Build one panel per installed app that has a `ui` block. The only
  * case still SKIPPED (with a `console.warn`) is a derived tool id colliding
  * with `existingToolNames` (built-in panels) or an earlier installed app in
  * this same pass — there's nowhere else for a second panel with the same id
  * to live. Every other failure (removed app dir, missing/unreadable
  * `ui.path`, a failed or still-running `ui.build`) still mounts the panel,
- * with its `html` swapped for a placeholder/error page — see the module
+ * with its `html()` answering a placeholder/error page — see the module
  * doc's rationale and app-ui-placeholder.ts.
  */
-export async function makeInstalledAppUiApps(
+export function makeInstalledAppUiApps(
   appRegistry: AppRegistry,
   cache: UiHtmlCache,
   existingToolNames: Set<string>,
@@ -531,8 +580,8 @@ export async function makeInstalledAppUiApps(
    *  baked into each app's html. Absent: the html is served without one. */
   baseUrl?: string,
   createAppOperatorUrl?: (appId: string) => string | undefined,
-): Promise<AgnoMcpApp<any, any>[]> {
-  const apps: AgnoMcpApp<any, any>[] = []
+): InstalledAppPanel[] {
+  const apps: InstalledAppPanel[] = []
   const seen = new Set<string>(existingToolNames)
 
   for (const app of appRegistry.listApps()) {
@@ -547,39 +596,6 @@ export async function makeInstalledAppUiApps(
       )
       continue
     }
-
-    const appName = app.name ?? app.appId
-    const html = !existsSync(app.dir)
-      ? renderAppUiErrorHtml({
-          appName,
-          message: `The app's directory "${app.dir}" no longer exists.`,
-          detailPath: app.dir,
-          fix: `Reinstall with \`app_install <dir>\`, or remove the stale install.`,
-        })
-      : await (async () => {
-          const state = await resolveAppUiBuildState({ dir: app.dir, uiPath: ui.path, build: ui.build })
-          if (state.kind === "building") {
-            return renderAppUiBuildingHtml({ appName, startedAt: state.startedAt, logTail: state.logTail })
-          }
-          if (state.kind === "error") {
-            return renderAppUiErrorHtml({
-              appName,
-              message: state.message,
-              detailPath: state.logPath,
-              logTail: state.logTail,
-            })
-          }
-          try {
-            return await cache.get(ui.path, app.updatedAt, baseUrl)
-          } catch (err) {
-            return renderAppUiErrorHtml({
-              appName,
-              message: `Could not read the built ui html at "${ui.path}".`,
-              detailPath: ui.path,
-              logTail: err instanceof Error ? err.message : String(err),
-            })
-          }
-        })()
 
     seen.add(toolId)
     apps.push({
@@ -603,7 +619,7 @@ export async function makeInstalledAppUiApps(
           : undefined
         return { appId: app.appId, tools: ui.tools ?? [], view: args?.view, ...(operatorUrl ? { operatorUrl } : {}) }
       },
-      html,
+      html: () => renderInstalledAppPanel(app, ui, cache, baseUrl),
       ...(ui.csp
         ? {
             csp: {
