@@ -18,8 +18,23 @@ function oldIsOpencodeFreeModel(model: string): boolean {
 
 const ROUTERS = ["openrouter", "requesty", "huggingface", "opencode", "opencode-go"] as const
 
-function catalogPricing(): Map<string, { inputPer1M: number; outputPer1M: number } | undefined> {
-  const all = new Map<string, { inputPer1M: number; outputPer1M: number } | undefined>()
+type CatalogPricing = {
+  inputPer1M: number
+  outputPer1M: number
+  variablePricing?: boolean
+}
+
+function isZeroPriced(pricing: CatalogPricing | undefined): boolean {
+  return (
+    pricing !== undefined &&
+    pricing.variablePricing !== true &&
+    pricing.inputPer1M === 0 &&
+    pricing.outputPer1M === 0
+  )
+}
+
+function catalogPricing(): Map<string, CatalogPricing | undefined> {
+  const all = new Map<string, CatalogPricing | undefined>()
   for (const model of listModels({ kind: "llm" })) {
     all.set(model.id, model.kind === "llm" ? model.pricing : undefined)
   }
@@ -46,7 +61,7 @@ describe("zero-cost list equivalence with the old free predicate", () => {
       const newVerdict = inModelList(id, ZERO_COST_LIST_ID, source)
       if (oldVerdict === newVerdict) continue
       differences.push(id)
-      const zero = pricing?.inputPer1M === 0 && pricing?.outputPer1M === 0
+      const zero = isZeroPriced(pricing)
       // A model that used to be free must never stop being zero-cost.
       if (oldVerdict && !zero) regressions.push(id)
       // Every new inclusion must be a zero-priced catalog entry. This adapts
@@ -57,8 +72,7 @@ describe("zero-cost list equivalence with the old free predicate", () => {
     expect(regressions).toEqual([])
     expect(unexplained).toEqual([])
     for (const id of differences) {
-      const pricing = all.get(id)
-      expect(pricing?.inputPer1M === 0 && pricing.outputPer1M === 0, id).toBe(true)
+      expect(isZeroPriced(all.get(id)), id).toBe(true)
     }
   })
 
@@ -88,7 +102,7 @@ describe("zero-cost list equivalence with the old free predicate", () => {
   // sync. When no such id exists the premise is empty, so the case is skipped
   // — the first test above still proves the equivalence over every id.
   const zeroPricedWithoutSuffix = [...catalogPricing()].find(
-    ([id, pricing]) => pricing?.inputPer1M === 0 && pricing.outputPer1M === 0 && !oldIsOpencodeFreeModel(id),
+    ([id, pricing]) => isZeroPriced(pricing) && !oldIsOpencodeFreeModel(id),
   )?.[0]
 
   it.skipIf(zeroPricedWithoutSuffix === undefined)(
