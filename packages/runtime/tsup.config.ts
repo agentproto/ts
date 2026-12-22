@@ -65,6 +65,10 @@ export default createTsupConfig({
   },
   format: ["esm"],
   splitting: false,
+  // esbuild already tree-shakes. tsup's `treeshake` re-parses every output with
+  // Rollup on top, all at once, and here many of the outputs bundle most of the
+  // runtime: that pass took the JS build from under 0.2 GB to over 1 GB of heap.
+  treeshake: false,
   dts: true,
   external: [
     "zod",
