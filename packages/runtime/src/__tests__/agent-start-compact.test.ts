@@ -12,7 +12,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
-import { registerAgentTools } from "../agent-tools.js"
+import { buildAgentStartResponseBody, registerAgentTools } from "../agent-tools.js"
 import { createSessionsRegistry, type SessionDescriptor } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
@@ -178,5 +178,47 @@ describe("agent_start, fields allowlist", () => {
     expect(Object.keys(body).sort()).toEqual(["availableCommands", "availableCommandsCount", "id"])
     expect((body.availableCommands as unknown[]).length).toBe(60)
     expect(body.availableCommandsCount).toBe(60)
+  })
+})
+
+describe("agent_start, the reuse marker", () => {
+  const SHAPES = [
+    ["the default compact answer", {}],
+    ["full: true", { full: true }],
+    ["fields that do not name it", { fields: ["id", "status"] }],
+    ["fields together with full: true", { fields: ["id"], full: true }],
+  ] as const
+
+  const KEYS = [
+    ["explicit", { idempotencyKey: "same-spawn" }],
+    ["implicit", { label: "worker", prompt: "do the thing", dedupe: true }],
+  ] as const
+
+  for (const [shapeName, shape] of SHAPES) {
+    for (const [source, key] of KEYS) {
+      it(`says a session was reused (${source}) in ${shapeName}, and nothing on a real spawn`, async () => {
+        const { client } = await setup()
+        const args = { harness: "claude-code", cwd: "/tmp", ...key, ...shape }
+        const first = parseToolJson(await client.callTool({ name: "agent_start", arguments: args }))
+        const second = parseToolJson(await client.callTool({ name: "agent_start", arguments: args }))
+
+        expect(first).not.toHaveProperty("deduped")
+        expect(first).not.toHaveProperty("dedupeSource")
+        expect(second.id).toBe(first.id)
+        expect(second.deduped).toBe(true)
+        expect(second.dedupeSource).toBe(source)
+      })
+    }
+  }
+
+  it("keeps a worktree-cwd reuse through fields, and still drops every other unnamed field", () => {
+    const descriptor = { id: "sess_existing", kind: "agent-cli", status: "running" } as SessionDescriptor
+    expect(
+      buildAgentStartResponseBody(
+        descriptor,
+        { deduped: true, dedupeSource: "worktree-cwd", output: ["hi"] },
+        { fields: ["status"] },
+      ),
+    ).toEqual({ id: "sess_existing", status: "running", deduped: true, dedupeSource: "worktree-cwd" })
   })
 })

@@ -466,14 +466,16 @@ describe("POST /sessions/agent — orchestrator/mcpServers parity with agent_sta
         })
       const first = await spawn(["sess_first"])
       expect(first.status).toBe(201)
-      const firstBody = (await first.json()) as { id: string; deduped?: boolean }
+      const firstBody = (await first.json()) as { id: string; deduped?: boolean; dedupeSource?: string }
       expect(firstBody.deduped).toBeUndefined()
+      expect(firstBody.dedupeSource).toBeUndefined()
       expect(registry.get(firstBody.id)?.allowPromptFrom).toEqual(["sess_first"])
 
       const second = await spawn(["sess_second"])
       expect(second.status).toBe(201)
-      const secondBody = (await second.json()) as { id: string; deduped?: boolean }
+      const secondBody = (await second.json()) as { id: string; deduped?: boolean; dedupeSource?: string }
       expect(secondBody.deduped).toBe(true)
+      expect(secondBody.dedupeSource).toBe("explicit")
       expect(secondBody.id).toBe(firstBody.id)
       expect(registry.get(firstBody.id)?.allowPromptFrom).toEqual(["sess_first"])
     } finally {
@@ -718,14 +720,16 @@ describe("POST /sessions/agent: operatorLabel (HTTP twin of agent_start)", () =>
     try {
       const first = await spawn({ label: "first-label", idempotencyKey: "req-label-1" })
       expect(first.status).toBe(201)
-      const firstBody = (await first.json()) as { id: string; deduped?: boolean }
+      const firstBody = (await first.json()) as { id: string; deduped?: boolean; dedupeSource?: string }
       expect(firstBody.deduped).toBeUndefined()
+      expect(firstBody.dedupeSource).toBeUndefined()
       expect(registry.get(firstBody.id)?.operatorLabel).toBe("first-label")
 
       const second = await spawn({ label: "second-label", idempotencyKey: "req-label-1" })
       expect(second.status).toBe(201)
-      const secondBody = (await second.json()) as { id: string; deduped?: boolean }
+      const secondBody = (await second.json()) as { id: string; deduped?: boolean; dedupeSource?: string }
       expect(secondBody.deduped).toBe(true)
+      expect(secondBody.dedupeSource).toBe("explicit")
       expect(secondBody.id).toBe(firstBody.id)
       expect(registry.get(firstBody.id)?.operatorLabel).toBe("first-label")
     } finally {
