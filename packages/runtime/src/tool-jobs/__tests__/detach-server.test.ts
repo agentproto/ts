@@ -15,6 +15,7 @@ import { z } from "zod"
 import { withToolSubset } from "../../tools/tool-subset.js"
 import { detachServer, importedTargetOf, isWakeableCaller, registerJobTools, startToolJobs } from "../install.js"
 import { createToolJobRegistry, toolJobRegistry } from "../registry.js"
+import { handlerStopped } from "../with-tool-detach.js"
 import { registerToolJobTools } from "../tools.js"
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -249,6 +250,18 @@ describe("cancel honesty", () => {
     expect(res.detached).toBe(true)
     const cancel = parse(await m.client.callTool({ name: "tool_job_cancel", arguments: { jobId: res.jobId } }))
     expect(cancel).toMatchObject({ cancelled: true, stopped: "unknown" })
+    m.release()
+  }, 15_000)
+
+  it("forgets the handler entry of a cancelled job whose handler ignores its signal", async () => {
+    startToolJobs(fakeSessions({ me: { kind: "agent-cli" } }), fakeEvents())
+    const m = await mount({ caller: "me" })
+    const res = parse((await call(m, "mcp_imported_call", { alias: "ignores-abort", toolName: "t" })).r)
+    expect(res.detached).toBe(true)
+    expect(await handlerStopped(res.jobId, 0)).toBeDefined()
+    await m.client.callTool({ name: "tool_job_cancel", arguments: { jobId: res.jobId } })
+    await sleep(1_300)
+    expect(await handlerStopped(res.jobId, 0)).toBeUndefined()
     m.release()
   }, 15_000)
 

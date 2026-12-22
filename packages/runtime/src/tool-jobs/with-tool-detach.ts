@@ -221,6 +221,9 @@ const STOP_WAIT_MS = 3_000
 
 /** After a job abort: persist whether the handler really stopped (unless a cancel already did). */
 async function recordStopped(registry: ToolJobRegistry, jobId: string): Promise<void> {
+  // A handler that ignores its signal never settles: drop its entry shortly after the wait
+  // (`tool_job_cancel`, which reads it concurrently, has its own reference by then).
+  setTimeout(() => handlers.delete(jobId), STOP_WAIT_MS + 1_000).unref?.()
   const stopped = await handlerStopped(jobId, STOP_WAIT_MS)
   if (stopped === undefined || registry.get(jobId)?.stopped !== undefined) return
   await registry.markStopped(jobId, stopped)

@@ -32,17 +32,17 @@ export const toolJobsToolDoc = defineToolFamilyDoc({
           outcome: "Returns the job: `status` (`running`, `done`, `failed`, `cancelled`, `timed-out`), timing, and once settled the full `result` or the `error` with its `failureReason`.",
         },
       ],
-      returns: "The job record. `result` is the tool's own result, untouched.",
+      returns: "The job record. `result` is the tool's own result, except past 1 000 000 characters, where it is the cut envelope (see the pitfalls).",
       pitfalls: [
         "You read only your own jobs and those of your descendants; any other id answers `not_found`, like an unknown one. A request with no caller session reads nothing (`caller_required`).",
-        "Settled jobs are kept 24 hours. A result over 1 000 000 characters is stored cut: `result` is then `{ truncated: true, originalChars, note, content }` with the first characters as a text part (`isError` is kept), and the job has `resultTruncated: true`.",
+        "Settled jobs are kept 24 hours. A result over 1 000 000 characters is stored cut: `result` is then `{ truncated: true, originalChars, note, content }` with the first characters as a text part (`isError` and `_meta.ui` are kept, `structuredContent` is dropped), and the job has `resultTruncated: true`.",
         "A job found still running after a daemon restart settles `failed` with `failureReason: \"host-restart\"`.",
       ],
     },
     tool_job_list: {
       effect: "read",
       examples: [
-        { label: "Jobs still running", args: { openOnly: true }, outcome: "Your open jobs, newest first, without their results." },
+        { label: "Jobs still running", args: { openOnly: true }, outcome: "Your own open jobs, newest first, without their results. Jobs of sessions you started are not listed here; read or cancel one by id." },
       ],
       returns: "`jobs`: one entry per job with its id, tool, status and timing. Read a result with `tool_job_get`.",
       pitfalls: ["A session holds at most 16 open jobs; past that a call stays synchronous."],

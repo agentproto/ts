@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { buildReportBlock } from "./report.js"
 import { createToolJobRegistry, MAX_STORED_RESULT_CHARS } from "./registry.js"
 import { MAX_OPEN_TOOL_JOBS_PER_SESSION, toolJobWaitingOn, type ToolJob } from "./types.js"
 
@@ -314,5 +315,23 @@ describe("tool-job registry", () => {
     await first.markStopped(job.id, "unknown")
     expect((await stat(file)).mode & 0o777).toBe(0o600)
     expect((await stat(dir)).mode & 0o777).toBe(0o700)
+  })
+
+  it("a cut result keeps _meta.ui so the report still names the UI resource", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const big = {
+      content: [{ type: "text", text: "z".repeat(MAX_STORED_RESULT_CHARS + 5) }],
+      structuredContent: { a: 1 },
+      _meta: { ui: { resourceUri: "ui://x" }, other: "dropped" },
+    }
+    const { job, promise } = reg.start(input(async () => big))
+    await reg.markDetached(job.id)
+    await promise
+    await tick()
+    const got = reg.get(job.id)!
+    const result = got.result as { _meta?: { ui?: unknown; other?: unknown }; structuredContent?: unknown }
+    expect(result._meta).toEqual({ ui: { resourceUri: "ui://x" } })
+    expect(result.structuredContent).toBeUndefined()
+    expect(buildReportBlock(got)).toContain("UI resource")
   })
 })

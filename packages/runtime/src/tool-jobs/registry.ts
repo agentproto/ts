@@ -66,12 +66,16 @@ function cutResult(result: unknown): { result: unknown; truncated: boolean } {
     text = undefined
   }
   if (text === undefined || text.length <= MAX_STORED_RESULT_CHARS) return { result, truncated: false }
-  const note = `The result was larger than ${MAX_STORED_RESULT_CHARS} characters: only its first characters are kept.`
-  const isError = typeof result === "object" && result !== null && (result as { isError?: unknown }).isError === true
+  const note = `The result was larger than ${MAX_STORED_RESULT_CHARS} characters: only its first characters are kept (structuredContent is dropped).`
+  const rec = typeof result === "object" && result !== null ? (result as { isError?: unknown; _meta?: { ui?: unknown } }) : undefined
+  const isError = rec?.isError === true
+  // `_meta.ui` stays so the report still says a UI resource exists; `structuredContent` is dropped.
+  const ui = rec?._meta?.ui
   return {
     truncated: true,
     result: {
       ...(isError ? { isError: true } : {}),
+      ...(ui !== undefined && ui !== null ? { _meta: { ui } } : {}),
       content: [{ type: "text", text: text.slice(0, MAX_STORED_RESULT_CHARS) }],
       truncated: true,
       originalChars: text.length,

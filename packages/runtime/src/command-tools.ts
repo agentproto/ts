@@ -235,7 +235,7 @@ export function registerCommandTools(
 
   server.tool(
     "command_execute",
-    "Run a shell command on the host running the runtime. The command basename must be in `<workspace>/.agentproto/allowed-commands.json`; default-deny otherwise. Captures stdout / stderr / exit code and returns them as JSON. Use this to drive local CLIs (Claude Code, gh, pnpm, …) from a remote agent. This is for SHORT synchronous commands: the subprocess is bound to this RPC and hard-killed at the `timeoutMs` cap, so long-running work (a build, a test gate, a `claude -p` run) belongs in a persistent session that outlives the call — the terminal_start / agent_start MCP tools, or `agentproto sessions start` on the CLI.",
+    "Run a shell command on the host running the runtime. The command basename must be in `<workspace>/.agentproto/allowed-commands.json`; default-deny otherwise. Captures stdout / stderr / exit code and returns them as JSON. Use this to drive local CLIs (Claude Code, gh, pnpm, …) from a remote agent. This is for SHORT synchronous commands: the subprocess is bound to this RPC and hard-killed at the `timeoutMs` cap. For an agent session, a call still running after about 15 s may return a tool job id instead and the command keeps running (read it with tool_job_get; a report prompts you when it ends). Long-running work (a build, a test gate, a `claude -p` run) belongs in a persistent session that outlives the call — the terminal_start / agent_start MCP tools, or `agentproto sessions start` on the CLI.",
     {
       command: z
         .string()
