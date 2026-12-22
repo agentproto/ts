@@ -20,9 +20,11 @@ import type { SessionsRegistry } from "../sessions/types.js"
  * age such as `72h`), `roles` (`user`, `assistant` or `user,assistant`),
  * `cursor` (a previous `nextCursor`), `limit` (1 to 500, default 50).
  *
- * `hasMore` is true only when more can be read now; a page that stops on a
- * running turn says `waitingForOpenTurn: true` instead, with `nextCursor`
- * before that turn. A cursor belongs to the `roles` it was obtained with.
+ * `hasMore` is true only when more CLOSED turns can be read now. A turn still
+ * running is returned last (`open: true`) on the page that ends the read, if
+ * there is room, and the page says `waitingForOpenTurn: true`; `nextCursor` is
+ * before it, so a later call returns it finished. A cursor belongs to the
+ * `roles` it was obtained with.
  *
  * Read-only, same gate as `GET /sessions/:id/export` (the daemon's global
  * auth gate; no per-route owner scope: REST has no caller scope).

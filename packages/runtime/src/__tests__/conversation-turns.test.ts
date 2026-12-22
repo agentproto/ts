@@ -194,11 +194,13 @@ describe("readConversationPage", () => {
     expect(third.turns).toEqual([])
   })
 
-  it("does not read past an open turn into a later session", async () => {
+  it("an open turn does not hide a later session (it comes last, marked open)", async () => {
     const a = writeSession("a", [prompt("q", "2026-12-01T10:00:00Z"), delta("running\n", "2026-12-01T10:00:01Z")], { label: "L", startedAt: "2026-12-01T10:00:00Z", alive: true })
     const b = writeSession("b", [prompt("later", "2026-12-01T11:00:00Z")], { label: "L", startedAt: "2026-12-01T11:00:00Z" })
     const page = await readConversationPage({ sources: [a, b] })
-    expect(page.turns.map(t => t.text)).toEqual(["q", "running"])
+    expect(page.turns.map(t => t.text)).toEqual(["q", "later", "running"])
+    expect(page.turns.map(t => t.open)).toEqual([undefined, undefined, true])
+    expect(page.waitingForOpenTurn).toBe(true)
   })
 
   it("picks up a session that takes the label over between two reads", async () => {
@@ -373,6 +375,63 @@ describe("readConversationPage", () => {
     expect(sources.map(x => x.id).sort()).toEqual(["child", "gone"])
     const page = await readConversationPage({ sources })
     expect(page.turns.map(t => t.text)).toEqual(["from the ancestor", "from the child"])
+  })
+
+  it("case 1: an open turn in an older live session behind the frontier does not hide newer turns", async () => {
+    const a = writeSession("a", [prompt("q", "2026-12-01T10:00:00Z"), delta("a1\n", "2026-12-01T10:00:01Z"), end("2026-12-01T10:00:02Z")], { label: "L", startedAt: "2026-12-01T10:00:00Z", alive: true })
+    const b = writeSession("b", [prompt("q2", "2026-12-02T10:00:00Z"), delta("b1\n", "2026-12-02T10:00:01Z"), end("2026-12-02T10:00:02Z")], { label: "L", startedAt: "2026-12-02T10:00:00Z", alive: true })
+    const first = await readConversationPage({ sources: [a, b] })
+    appendFileSync(a.path, [prompt("again", "2026-12-03T10:00:00Z"), delta("running\n", "2026-12-03T10:00:01Z")].map((r, i) => JSON.stringify({ seq: 4 + i, ...r })).join("\n") + "\n")
+    appendFileSync(b.path, [prompt("b new", "2026-12-03T11:00:00Z"), delta("b answer\n", "2026-12-03T11:00:01Z"), end("2026-12-03T11:00:02Z")].map((r, i) => JSON.stringify({ seq: 4 + i, ...r })).join("\n") + "\n")
+    const second = await readConversationPage({ sources: [a, b], cursor: first.nextCursor! })
+    expect(second.turns.map(t => [t.sessionId, t.text, t.open])).toEqual([
+      ["a", "again", undefined],
+      ["b", "b new", undefined],
+      ["b", "b answer", undefined],
+      ["a", "running", true],
+    ])
+    expect(second.waitingForOpenTurn).toBe(true)
+    appendFileSync(a.path, JSON.stringify({ seq: 6, ts: "2026-12-03T12:00:00Z", kind: "turn-end" }) + "\n")
+    const third = await readConversationPage({ sources: [a, b], cursor: second.nextCursor! })
+    expect(third.turns.map(t => [t.sessionId, t.text, t.open])).toEqual([["a", "running", undefined]])
+    expect(third.turns[0]!.seq).toBe(second.turns[3]!.seq)
+    expect(third.waitingForOpenTurn).toBeUndefined()
+  })
+
+  it("case 2: with no cursor, an open turn in the first session does not hide the next sessions", async () => {
+    const a = writeSession("a", [prompt("q", "2026-12-01T10:00:00Z"), delta("working\n", "2026-12-01T10:00:01Z")], { label: "L", startedAt: "2026-12-01T10:00:00Z", alive: true })
+    const b = writeSession("b", [prompt("q2", "2026-12-02T10:00:00Z"), delta("b1\n", "2026-12-02T10:00:01Z"), end("2026-12-02T10:00:02Z")], { label: "L", startedAt: "2026-12-02T10:00:00Z" })
+    const page = await readConversationPage({ sources: [a, b] })
+    expect(page.turns.map(t => [t.sessionId, t.text, t.open])).toEqual([
+      ["a", "q", undefined],
+      ["b", "q2", undefined],
+      ["b", "b1", undefined],
+      ["a", "working", true],
+    ])
+    // The final cursor leaves the open turn to be read again, and b is not repeated.
+    appendFileSync(a.path, [delta("done\n", "2026-12-01T10:00:02Z"), end("2026-12-01T10:00:03Z")].map((r, i) => JSON.stringify({ seq: 3 + i, ...r })).join("\n") + "\n")
+    const next = await readConversationPage({ sources: [a, b], cursor: page.nextCursor! })
+    expect(next.turns.map(t => [t.sessionId, t.text])).toEqual([["a", "working\ndone"]])
+  })
+
+  it("a hasMore loop with limit 1 terminates, every closed turn exactly once, whatever sits in an older open session", async () => {
+    const a = writeSession("a", [prompt("q", "2026-12-01T10:00:00Z"), delta("running\n", "2026-12-01T10:00:01Z")], { label: "L", startedAt: "2026-12-01T10:00:00Z", alive: true })
+    const recs = []
+    for (let i = 0; i < 3; i++) recs.push(prompt(`n${i}`, `2026-12-02T10:0${i}:00Z`), delta(`r${i}\n`, `2026-12-02T10:0${i}:01Z`), end(`2026-12-02T10:0${i}:02Z`))
+    const b = writeSession("b", recs, { label: "L", startedAt: "2026-12-02T10:00:00Z" })
+    const seen: string[] = []
+    let cursor: string | undefined
+    let pages = 0
+    let page
+    do {
+      page = await readConversationPage({ sources: [a, b], limit: 1, ...(cursor ? { cursor } : {}) })
+      seen.push(...page.turns.map(t => `${t.sessionId}:${t.text}${t.open ? "*" : ""}`))
+      cursor = page.nextCursor
+      pages++
+    } while (page.hasMore && pages < 30)
+    expect(pages).toBeLessThan(30)
+    expect(seen.filter(x => !x.endsWith("*"))).toEqual(["a:q", "b:n0", "b:r0", "b:n1", "b:r1", "b:n2", "b:r2"])
+    expect(page.waitingForOpenTurn).toBe(true)
   })
 
   it("ends a turn of a dead session that never got a turn-end", async () => {

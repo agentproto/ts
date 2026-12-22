@@ -31,10 +31,14 @@
  * position in that order, so a new session taking over the label sorts after
  * the cursor and is picked up by the next read.
  *
- * Open turns: a page never reads past a turn still running (its session is
- * alive and the turn has no end yet). The turn is returned with `open: true`
- * and the cursor stays BEFORE it, so the next read returns it again, finished
- * (same identity), and the final answer is never skipped.
+ * Open turns: a turn still running (its session is alive and the turn has no
+ * end yet) stops reading ITS session only. It is returned with `open: true`,
+ * after the closed turns, on the page that ends the read and only if there is
+ * room (`waitingForOpenTurn` says it is pending either way). Closed turns alone
+ * fill a page and decide `hasMore`, so a `while (hasMore)` loop always makes
+ * progress. The cursor stays BEFORE the open turn (its session is kept in the
+ * cursor), so the next read returns it again, finished (same identity), and the
+ * final answer is never skipped.
  */
 
 import { stat } from "node:fs/promises"
@@ -98,12 +102,13 @@ export interface ConversationPage {
    *  belongs to the `roles` it was obtained with (another roles filter is
    *  refused) and to the window it was read with. */
   nextCursor?: string
-  /** More turns can be read RIGHT NOW with `nextCursor`. False when the page
-   *  stopped on a running turn, so a `while (hasMore)` loop ends. */
+  /** More closed turns can be read RIGHT NOW with `nextCursor`. Running turns
+   *  never count, so a `while (hasMore)` loop ends. */
   hasMore: boolean
-  /** The page stopped on a turn still running: its final answer does not
-   *  exist yet. `nextCursor` is before that turn; call again later and it
-   *  comes back finished, under the same identity. */
+  /** A turn is still running: its final answer does not exist yet. It is
+   *  returned last when there is room (`open: true`). `nextCursor` is before
+   *  it; call again later and it comes back finished, under the same identity.
+   *  Only set on the page that ends the read (`hasMore` false). */
   waitingForOpenTurn?: true
 }
 
@@ -204,8 +209,9 @@ interface Item {
   pos: SessionPos
   /** The session was read to its end (or to the window's end). */
   end?: true
-  /** Nothing may be read past this item (open turn). */
-  stop?: true
+  /** The session's last turn is still running: this is its last item, and
+   *  `pos` is before that turn. */
+  open?: true
 }
 
 interface PendingTurn {
@@ -358,8 +364,8 @@ async function* sessionItems(
       }
       pending = undefined
       const pos = { q: p.firstSeq - 1, u: uMax }
-      if (p.text.trim()) yield { turn: assistantTurn(p, true), pos, stop: true }
-      else yield { pos, stop: true }
+      if (p.text.trim()) yield { turn: assistantTurn(p, true), pos, open: true }
+      else yield { pos, open: true }
       return
     }
     yield closeTurn(lastSeq)
@@ -379,9 +385,11 @@ export async function readConversationPage(opts: ReadConversationOptions): Promi
   if (state.roles !== roles) {
     throw new InvalidConversationCursorError("this cursor was obtained with a different `roles` filter; start again without it")
   }
-  let waiting = false
   const from = state.frontier
   const turns: ConversationTurn[] = []
+  /** Turns still running: held back, they never take a slot of the page. */
+  const running: ConversationTurn[] = []
+  let openSeen = false
   let hasMore = false
   const sources = [...opts.sources].sort(compareSources)
 
@@ -411,6 +419,16 @@ export async function readConversationPage(opts: ReadConversationOptions): Promi
     // unless the row is live (its writer may be about to append).
     if (opts.sinceMs !== undefined && mtime < opts.sinceMs && source.alive !== true) continue
     for await (const item of sessionItems(source, start, opts)) {
+      if (item.open) {
+        // A running turn stops ITS session only. Its pre-turn position is kept
+        // so the turn is read again, finished, under the same identity; the
+        // other sessions go on.
+        openSeen = true
+        state.behind.set(source.id, item.pos)
+        if (!behindFrontier) state.frontier = { t, i: source.id, ...item.pos }
+        if (item.turn) running.push(item.turn)
+        continue
+      }
       if (item.turn) {
         if (turns.length >= limit) {
           hasMore = true
@@ -431,10 +449,18 @@ export async function readConversationPage(opts: ReadConversationOptions): Promi
         }
       }
       if (item.turn) item.turn.cursor = encodeCursor(state)
-      if (item.stop) {
-        waiting = true
-        break outer
-      }
+    }
+  }
+
+  const nextCursor = state.frontier || state.behind.size > 0 ? encodeCursor(state) : undefined
+  // Running turns come last, and only on the page that ends the read (so a
+  // `while (hasMore)` loop always makes progress) and only if there is room.
+  // Their cursor is the page's: the turn is read again from before it.
+  const waiting = openSeen && !hasMore
+  if (waiting) {
+    for (const turn of running.slice(0, limit - turns.length)) {
+      turn.cursor = nextCursor!
+      turns.push(turn)
     }
   }
 
@@ -442,7 +468,7 @@ export async function readConversationPage(opts: ReadConversationOptions): Promi
     turns,
     hasMore,
     ...(waiting ? { waitingForOpenTurn: true as const } : {}),
-    ...(state.frontier || state.behind.size > 0 ? { nextCursor: encodeCursor(state) } : {}),
+    ...(nextCursor !== undefined ? { nextCursor } : {}),
   }
 }
 
