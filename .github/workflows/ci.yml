@@ -230,6 +230,8 @@ jobs:
             pnpm build
           fi
         env:
+          # The CLI TypeScript bundle can exceed Node's default runner heap.
+          NODE_OPTIONS: --max-old-space-size=4096
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
@@ -723,6 +725,9 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
     timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - name: Checkout
         uses: actions/checkout@v5
