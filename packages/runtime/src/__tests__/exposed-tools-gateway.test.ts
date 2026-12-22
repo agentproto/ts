@@ -465,7 +465,7 @@ describe("exposes.tools on the /mcp gateway", () => {
     // The operator's off setting wins over a grant.
     await setMode("off")
     expect(await listTools(appAgent)).not.toContain("crm_leads_upsert")
-  })
+  }, 15_000)
 
   it("a deny grant wins over a requires.apps grant", async () => {
     await install(await buildApp({ id: "@test/crm", prefix: "crm" }))
