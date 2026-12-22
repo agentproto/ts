@@ -113,6 +113,12 @@ describe("lazyFile registry (tool jobs)", () => {
     const { job } = reg.start(() => new Promise<number>(r => (release = r)))
     await reg.surface(job.id)
     release(1)
+    // Let the settle handler run up to its file write (mkdir is real I/O, so
+    // it is still suspended inside the write), then drop the job.
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(job.status).toBe("done")
+    expect(job.resultPath).toBeUndefined()
     reg.drop(job.id)
     await tick()
     await tick()
