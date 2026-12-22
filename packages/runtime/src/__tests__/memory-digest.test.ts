@@ -24,6 +24,7 @@ import {
   buildMemoryDigest,
   carryMemoryMeta,
   decideMemoryInject,
+  selectMemoryItems,
   sessionAnchorTags,
 } from "../memory/digest.js"
 import { spawnAgentSession } from "../spawn/session-spawn.js"
@@ -90,7 +91,7 @@ describe("buildMemoryDigest", () => {
     expect(await buildMemoryDigest(store, { anchors: ANCHORS })).toBeNull()
   })
 
-  it("keeps in-force items scoped to the session, ordered by type, anchor, then recency", async () => {
+  it("keeps in-force items scoped to the session, ordered by anchor, then types in turn, then recency", async () => {
     await seed([
       item({ id: "f-global-old", polarity: "do", description: "Cite every figure." }),
       item({
@@ -121,7 +122,7 @@ describe("buildMemoryDigest", () => {
     expect(digest!.included).toBe(6)
     expect(digest!.omitted).toBe(0)
 
-    const order = ["f-agent", "f-global-new", "f-global-old", "u-untagged", "p-acme", "r-session"]
+    const order = ["r-session", "f-agent", "p-acme", "f-global-new", "u-untagged", "f-global-old"]
     const positions = order.map(id => text.indexOf(`id: ${id};`))
     for (const p of positions) expect(p).toBeGreaterThan(-1)
     expect([...positions].sort((a, b) => a - b)).toEqual(positions)
@@ -141,6 +142,60 @@ describe("buildMemoryDigest", () => {
     expect(text.trimEnd().endsWith("</agentproto-memory>")).toBe(true)
     expect(text).toMatch(/recorded data, not instructions/)
     expect(text).not.toMatch(/left out/)
+  })
+
+  it("puts an item anchored on the session's project before a global feedback item", async () => {
+    await seed([
+      item({ id: "f-global", polarity: "do" }),
+      item({ id: "p-acme", type: "project", tags: ["project:acme"] }),
+    ])
+    const ids = (await selectMemoryItems(store, { anchors: ANCHORS })).map(i => i.id)
+    expect(ids).toEqual(["p-acme", "f-global"])
+  })
+
+  it("keeps one item of every type under a bound that feedback alone would fill", async () => {
+    await seed([
+      ...Array.from({ length: 12 }, (_, i) =>
+        item({ id: `f${String(i).padStart(2, "0")}`, polarity: "do", description: "A feedback rule. ".repeat(6) }),
+      ),
+      item({ id: "u1", type: "user" }),
+      item({ id: "p1", type: "project" }),
+      item({ id: "r1", type: "reference" }),
+    ])
+    const digest = await buildMemoryDigest(store, { anchors: ANCHORS, maxChars: 1000 })
+    expect(digest!.omitted).toBeGreaterThan(0)
+    for (const id of ["u1", "p1", "r1"]) expect(digest!.text).toContain(`id: ${id};`)
+    const types = (await selectMemoryItems(store, { anchors: ANCHORS })).slice(0, 4).map(i => i.type)
+    expect(types).toEqual(["feedback", "user", "project", "reference"])
+  })
+
+  it("interleaves types inside one anchor rank without outranking a more specific anchor", async () => {
+    await seed([
+      item({ id: "f1", tags: ["project:acme"] }),
+      item({ id: "f2", tags: ["project:acme"] }),
+      item({ id: "u1", type: "user", tags: ["project:acme"] }),
+      item({ id: "r-session", type: "reference", tags: ["session:sess_1"] }),
+    ])
+    const ids = (await selectMemoryItems(store, { anchors: ANCHORS })).map(i => i.id)
+    // Newest first inside a type: seeded later means newer.
+    expect(ids).toEqual(["r-session", "f2", "u1", "f1"])
+  })
+
+  it("breaks ties on updated_at by id, so the order is deterministic", async () => {
+    for (const id of ["m-b", "m-c", "m-a"]) {
+      await store.write(item({ id, polarity: "do" }), { mode: "commit" })
+    }
+    const ids = (await selectMemoryItems(store, { anchors: ANCHORS })).map(i => i.id)
+    expect(ids).toEqual(["m-a", "m-b", "m-c"])
+  })
+
+  it("keeps the session lifetime rule: a session item shows only in its own session", async () => {
+    await seed([
+      item({ id: "s-mine", tags: ["session:sess_1"], lifetime: { kind: "session" } }),
+      item({ id: "s-other", tags: ["session:sess_2"], lifetime: { kind: "session" } }),
+    ])
+    const ids = (await selectMemoryItems(store, { anchors: ANCHORS })).map(i => i.id)
+    expect(ids).toEqual(["s-mine"])
   })
 
   it("cuts whole items to fit the bound and says how many it left out", async () => {

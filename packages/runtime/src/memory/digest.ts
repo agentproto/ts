@@ -8,10 +8,12 @@
  * node projection (conditions 2 and 4: `isInNodeProjection`), applied here
  * before ordering and the size bound, so an item outside it never takes a
  * slot and is never counted as left out. Node and operator tags are not
- * flat anchors (condition 3). Order: type (`feedback`, `user`, `project`,
- * `reference`), then the item's most specific matching anchor (session,
- * task, PR, operator, agent, project, node nearest to outermost, global),
- * then `updated_at`, newest first. Each entry carries
+ * flat anchors (condition 3). Order: the item's most specific matching
+ * anchor first (session, task, PR, operator, agent, project, node nearest
+ * to outermost, global), so a scoped item precedes a `global` one whatever
+ * its type; among items of equal anchor the types are interleaved
+ * round-robin (`feedback`, `user`, `project`, `reference`), each type
+ * newest `updated_at` first, ties broken by id. Each entry carries
  * `type`, `id`, `slug`, `title`, `polarity` on feedback, and the
  * description or else the body's first paragraph. The block is bounded:
  * whole items are cut from the tail and the cut is announced with the
@@ -155,8 +157,8 @@ export interface MemoryDigest {
 }
 
 /**
- * The in-force items scoped to a session, in digest order (type, then most
- * specific anchor, then newest). Shared by the system-prompt digest and the
+ * The in-force items scoped to a session, in digest order (most specific
+ * anchor, then types in turn, each newest first). Shared by the system-prompt digest and the
  * native-dir projection, so both channels see the same selection.
  */
 export async function selectMemoryItems(
@@ -187,10 +189,29 @@ export async function selectMemoryItems(
     const parsed = Date.parse(item.updated_at ?? item.written ?? "")
     scoped.push({ item, rank, typeIndex, at: Number.isNaN(parsed) ? 0 : parsed })
   }
+  // Sort each anchor rank by type then recency, so the position of an item
+  // inside its type queue is its index in that run.
   scoped.sort(
     (a, b) =>
-      a.typeIndex - b.typeIndex ||
       a.rank - b.rank ||
+      a.typeIndex - b.typeIndex ||
+      b.at - a.at ||
+      String(a.item.id).localeCompare(String(b.item.id)),
+  )
+  // Round-robin the types inside each anchor rank: the newest of each type,
+  // then the second newest of each, so one numerous type never starves the rest.
+  const turn = new Map<(typeof scoped)[number], number>()
+  let run = 0
+  for (const [i, entry] of scoped.entries()) {
+    const prev = scoped[i - 1]
+    run = prev && prev.rank === entry.rank && prev.typeIndex === entry.typeIndex ? run + 1 : 0
+    turn.set(entry, run)
+  }
+  scoped.sort(
+    (a, b) =>
+      a.rank - b.rank ||
+      turn.get(a)! - turn.get(b)! ||
+      a.typeIndex - b.typeIndex ||
       b.at - a.at ||
       String(a.item.id).localeCompare(String(b.item.id)),
   )
