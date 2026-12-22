@@ -74,7 +74,7 @@ describe("browser tab history", () => {
     }
   })
 
-  it("closes one tab on markClosed and all open tabs on closeSession", () => {
+  it("closes all open tabs on closeSession", () => {
     const history = createBrowserTabHistory({ persist: false })
     history.observeOpenTabs(
       "sess_a",
@@ -84,17 +84,68 @@ describe("browser tab history", () => {
       ],
       1_000,
     )
-    history.markClosed("sess_a", "tab_1", "chrome-a", 1_500)
-    expect(history.list("sess_a").map(r => [r.targetId, r.closedAt])).toEqual([
-      ["tab_1", 1_500],
-      ["tab_2", null],
-    ])
-
     history.closeSession("sess_a", 2_000)
     expect(history.list("sess_a").map(r => [r.targetId, r.closedAt])).toEqual([
-      ["tab_1", 1_500],
+      ["tab_1", 2_000],
       ["tab_2", 2_000],
     ])
+  })
+
+  it("matches omitted instances, preserves and clears them, and never closes on notes", () => {
+    const history = createBrowserTabHistory({ persist: false })
+    history.observeOpenTabs(
+      "sess_a",
+      [{ targetId: "tab_1", instance: "chrome-a", openedAt: 1_000, host: "example.com" }],
+      1_000,
+    )
+    history.observeOpenTabs("sess_a", [{ targetId: "tab_1", title: "No instance" }], 2_000)
+    expect(history.list("sess_a")).toHaveLength(1)
+    expect(history.list("sess_a")[0]).toMatchObject({
+      instance: "chrome-a",
+      host: "example.com",
+      title: "No instance",
+      closedAt: null,
+      lastSeenAt: 2_000,
+    })
+
+    history.observeOpenTabs("sess_a", [{ targetId: "tab_1", instance: null }], 2_500)
+    expect(history.list("sess_a")).toHaveLength(1)
+    expect(history.list("sess_a")[0]).toMatchObject({ instance: null, closedAt: null })
+
+    history.observeOpenTabs("sess_b", [{ targetId: "tab_2", openedAt: 1_000, host: "second.example" }], 1_000)
+    history.observeOpenTabs("sess_b", [{ targetId: "tab_2", instance: "chrome-b", openedAt: 1_000 }], 2_000)
+    expect(history.list("sess_b")).toHaveLength(1)
+    expect(history.list("sess_b")[0]).toMatchObject({
+      instance: "chrome-b",
+      host: "second.example",
+      closedAt: null,
+    })
+
+    history.noteOpenTabs("sess_c", [{ targetId: "tab_3", openedAt: 1_000 }], 1_000)
+    history.noteOpenTabs("sess_c", [{ targetId: "tab_4", openedAt: 2_000 }], 2_000)
+    expect(history.list("sess_c").map(r => [r.targetId, r.closedAt])).toEqual([
+      ["tab_3", null],
+      ["tab_4", null],
+    ])
+  })
+
+  it("persists lastSeenAt-only observations", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "agentproto-tab-history-last-seen-"))
+    try {
+      const filePath = join(dir, "browser-tabs.json")
+      const history = createBrowserTabHistory({ filePath })
+      const tab = {
+        targetId: "tab_1",
+        instance: "chrome-a",
+        openedAt: 1_000,
+        host: "example.com",
+      }
+      history.observeOpenTabs("sess_a", [tab], 1_000)
+      history.observeOpenTabs("sess_a", [tab], 2_000)
+      expect(createBrowserTabHistory({ filePath }).list("sess_a")[0]?.lastSeenAt).toBe(2_000)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it("bounds retained closed tabs and sessions", async () => {
@@ -140,30 +191,44 @@ describe("browser tab history", () => {
     }
   })
 
-  it("observes only successful full tab listings through the result hook", () => {
+  it("observes only Bureau full listings through the result hook", async () => {
     const history = createBrowserTabHistory({ persist: false })
     const seen: string[] = []
-    const hook = withBrowserTabHistoryResultHook(history, call => {
-      seen.push(call.toolName)
-      return call.result
-    })
-    const tabs = {
-      structuredContent: {
-        tabs: [
-          {
-            targetId: "tab_1",
-            instance: "chrome-a",
-            openedAt: "2026-11-09T10:00:00Z",
-            url: "https://hook.example/page?token=SECRET_HOOK_TOKEN",
-            title: "Hook page",
-          },
-        ],
+    const hook = withBrowserTabHistoryResultHook(
+      history,
+      call => {
+        seen.push(call.toolName)
+        return call.result
       },
+      { resolveAlias: async () => "bureau", now: () => 5_000 },
+    )
+    const tabList = (tabs: Record<string, unknown>[]) => ({
+      structuredContent: { tabs },
+    })
+    const tabOne = {
+      targetId: "tab_1",
+      instance: "chrome-a",
+      openedAt: "2026-11-09T10:00:00Z",
+      url: "https://hook.example/page?token=SECRET_HOOK_TOKEN",
+      title: "Hook page",
     }
-    hook({
+    const tabTwo = { targetId: "tab_2", instance: "chrome-b", title: "Second" }
+
+    // A non-Bureau import exposing the same tool name is ignored.
+    await hook({
+      alias: "other",
+      toolName: "browser_list_owned_tabs",
+      args: {},
+      result: tabList([tabOne]),
+      context: { callerSessionId: "sess_a" },
+    })
+    expect(history.list("sess_a")).toEqual([])
+
+    await hook({
       alias: "bureau",
       toolName: "browser_list_owned_tabs",
-      result: tabs,
+      args: {},
+      result: tabList([tabOne]),
       context: { callerSessionId: "sess_a" },
     })
     expect(history.list("sess_a")[0]).toMatchObject({
@@ -175,21 +240,65 @@ describe("browser tab history", () => {
     })
     expect(JSON.stringify(history.list("sess_a"))).not.toContain("SECRET_HOOK_TOKEN")
 
-    // An error result and another tool leave the open record untouched.
-    hook({
+    // A filtered instance listing is partial: it records tab_2 but never
+    // closes tab_1 on another instance.
+    await hook({
       alias: "bureau",
       toolName: "browser_list_owned_tabs",
+      args: { instance: "chrome-b" },
+      result: tabList([tabTwo]),
+      context: { callerSessionId: "sess_a" },
+    })
+    expect(
+      history
+        .list("sess_a")
+        .filter(r => r.closedAt === null)
+        .map(r => r.targetId)
+        .sort(),
+    ).toEqual(["tab_1", "tab_2"])
+
+    // An error result and another tool leave the open records untouched.
+    await hook({
+      alias: "bureau",
+      toolName: "browser_list_owned_tabs",
+      args: {},
       result: { isError: true, content: [{ type: "text", text: "{}" }] },
       context: { callerSessionId: "sess_a" },
     })
-    hook({
+    await hook({
       alias: "bureau",
       toolName: "browser_screenshot",
-      result: { structuredContent: { tabs: [] } },
+      args: {},
+      result: tabList([]),
       context: { callerSessionId: "sess_a" },
     })
-    expect(history.list("sess_a")[0]?.closedAt).toBeNull()
-    expect(seen).toEqual(["browser_list_owned_tabs", "browser_list_owned_tabs", "browser_screenshot"])
+    expect(history.list("sess_a").filter(r => r.closedAt === null)).toHaveLength(2)
+
+    // A later full listing that omits tab_1 closes it.
+    await hook({
+      alias: "bureau",
+      toolName: "browser_list_owned_tabs",
+      args: {},
+      result: tabList([tabTwo]),
+      context: { callerSessionId: "sess_a" },
+    })
+    expect(
+      history
+        .list("sess_a")
+        .map(r => [r.targetId, r.closedAt === null ? "open" : "closed"])
+        .sort(),
+    ).toEqual([
+      ["tab_1", "closed"],
+      ["tab_2", "open"],
+    ])
+    expect(seen).toEqual([
+      "browser_list_owned_tabs",
+      "browser_list_owned_tabs",
+      "browser_list_owned_tabs",
+      "browser_list_owned_tabs",
+      "browser_screenshot",
+      "browser_list_owned_tabs",
+    ])
   })
 
   it("persists nothing when persist is off and starts empty on a corrupt file", async () => {

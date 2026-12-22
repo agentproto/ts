@@ -5,8 +5,9 @@
  * listing only knows tabs that were explicitly recorded. A tab that was never
  * recorded would disappear from `GET /sessions/:id/browsers` the moment it
  * closed. This store keeps the last known snapshot of every tab a session was
- * seen owning: Bureau's `browser_list_owned_tabs` observations call
- * `observeOpenTabs` / `noteOpenTabs`, a session exit closes its open tabs with
+ * seen owning: complete `browser_list_owned_tabs` observations call
+ * `observeOpenTabs`, a filtered listing calls `noteOpenTabs` so it cannot
+ * close unreported tabs, a session exit closes its open tabs with
  * `closeSession`, and the browsers route reads the closed records back.
  *
  * Records are tiny and deliberately contain no Bureau token URL and no full
@@ -95,20 +96,18 @@ export interface BrowserTabHistory {
   /** Record the complete list of tabs open now. Any previously open tab of
    *  this session that is absent is marked closed at `at`. */
   observeOpenTabs(sessionId: string, observations: readonly BrowserTabObservation[], at?: number): void
-  /** Record tabs observed on a possibly partial listing (for example the
-   *  screencast reader's newest-5 list). Never closes tabs. */
+  /** Record tabs observed on a possibly partial or filtered listing. Never
+   *  closes tabs absent from this observation. */
   noteOpenTabs(sessionId: string, observations: readonly BrowserTabObservation[], at?: number): void
   /** Record the last known recording manifest of a tab without changing
    *  whether it is open or closed. */
   attachRecording(
     sessionId: string,
     targetId: string,
-    instance: string | null,
+    instance: string | null | undefined,
     recording: BrowserTabHistoryRecording | null,
     at?: number,
   ): void
-  /** Mark one tab closed when the browser reported it gone (`target_gone`). */
-  markClosed(sessionId: string, targetId: string, instance: string | null, at?: number): void
   /** Close every open tab of a session (the session exited and its Bureau
    *  token was revoked). */
   closeSession(sessionId: string, at?: number): void
@@ -124,6 +123,49 @@ export function defaultBrowserTabHistoryPath(): string {
 
 function tabKey(instance: string | null, targetId: string): string {
   return `${instance ?? ""}\u0000${targetId}`
+}
+
+function normalizeInstance(instance: string | null | undefined): string | null {
+  return typeof instance === "string" && instance !== "" ? instance.slice(0, MAX_ID) : null
+}
+
+/** Find an existing record for an observation. A known instance matches its
+ *  exact key; an omitted instance matches the most recently seen open record
+ *  for the target id (preserving its instance), preferring one keyed without
+ *  an instance. */
+function findTargetRecord(
+  map: Map<string, BrowserTabHistoryRecord>,
+  targetId: string,
+  instance: string | null | undefined,
+): { key: string; record: BrowserTabHistoryRecord } | undefined {
+  if (instance !== undefined) {
+    const key = tabKey(normalizeInstance(instance), targetId)
+    const record = map.get(key)
+    return record ? { key, record } : undefined
+  }
+  const keyedNull = tabKey(null, targetId)
+  const keyedNullRecord = map.get(keyedNull)
+  let best: { key: string; record: BrowserTabHistoryRecord } | undefined =
+    keyedNullRecord?.targetId === targetId ? { key: keyedNull, record: keyedNullRecord } : undefined
+  for (const [key, record] of map) {
+    if (key === keyedNull || record.targetId !== targetId) continue
+    if (!best) {
+      best = { key, record }
+      continue
+    }
+    const bestOpen = best.record.closedAt === null
+    const recordOpen = record.closedAt === null
+    if (
+      (recordOpen && !bestOpen) ||
+      (recordOpen === bestOpen &&
+        (record.lastSeenAt > best.record.lastSeenAt ||
+          (record.lastSeenAt === best.record.lastSeenAt &&
+            record.openedAt > best.record.openedAt)))
+    ) {
+      best = { key, record }
+    }
+  }
+  return best
 }
 
 function finiteNonNegative(value: unknown): number | null {
@@ -330,21 +372,43 @@ export function createBrowserTabHistory(opts: BrowserTabHistoryOptions = {}): Br
     for (const obs of observations) {
       if (typeof obs.targetId !== "string" || obs.targetId === "" || obs.targetId.length > MAX_ID) continue
       const targetId = obs.targetId.slice(0, MAX_ID)
-      const instance = typeof obs.instance === "string" && obs.instance !== "" ? obs.instance.slice(0, MAX_ID) : null
-      const key = tabKey(instance, targetId)
+      const rawInstance = obs.instance === undefined ? undefined : normalizeInstance(obs.instance)
+      let key: string
+      let existing: BrowserTabHistoryRecord | undefined
+      if (rawInstance === undefined) {
+        const match = findTargetRecord(map, targetId, undefined)
+        key = match?.key ?? tabKey(null, targetId)
+        existing = match?.record
+      } else {
+        key = tabKey(rawInstance, targetId)
+        existing = map.get(key)
+        if (!existing && rawInstance !== null) {
+          const unknownKey = tabKey(null, targetId)
+          const unknown = map.get(unknownKey)
+          if (unknown) {
+            map.delete(unknownKey)
+            existing = unknown
+            existing.instance = rawInstance
+            changed = true
+          }
+        } else if (!existing && rawInstance === null) {
+          const match = findTargetRecord(map, targetId, undefined)
+          if (match) {
+            map.delete(match.key)
+            existing = match.record
+            existing.instance = null
+            changed = true
+          }
+        }
+      }
       if (seen.has(key)) continue
       seen.add(key)
-      const existing = map.get(key)
-      const observedOpenedAt =
-        typeof obs.openedAt === "number" && Number.isFinite(obs.openedAt) && obs.openedAt > 0
-          ? obs.openedAt
-          : null
       if (!existing) {
         map.set(key, {
           sessionId,
           targetId,
-          instance,
-          openedAt: observedOpenedAt ?? at,
+          instance: rawInstance ?? null,
+          openedAt: obs.openedAt !== undefined && obs.openedAt > 0 ? obs.openedAt : at,
           closedAt: null,
           lastSeenAt: at,
           host: obs.host === undefined ? null : obs.host,
@@ -356,10 +420,18 @@ export function createBrowserTabHistory(opts: BrowserTabHistoryOptions = {}): Br
         continue
       }
 
+      if (rawInstance !== undefined && existing.instance !== rawInstance) {
+        existing.instance = rawInstance
+        changed = true
+      }
       if (existing.closedAt !== null) {
         existing.closedAt = null
         changed = true
       }
+      const observedOpenedAt =
+        typeof obs.openedAt === "number" && Number.isFinite(obs.openedAt) && obs.openedAt > 0
+          ? obs.openedAt
+          : null
       if (observedOpenedAt !== null && existing.openedAt !== observedOpenedAt) {
         existing.openedAt = observedOpenedAt
         changed = true
@@ -383,7 +455,11 @@ export function createBrowserTabHistory(opts: BrowserTabHistoryOptions = {}): Br
           changed = true
         }
       }
-      existing.lastSeenAt = at
+      if (existing.lastSeenAt !== at) {
+        existing.lastSeenAt = at
+        changed = true
+      }
+      map.set(key, existing)
     }
 
     if (closeMissing) {
@@ -420,25 +496,12 @@ export function createBrowserTabHistory(opts: BrowserTabHistoryOptions = {}): Br
     attachRecording(sessionId, targetId, instance, recording, at = now()) {
       const map = sessions.get(sessionId)
       if (!map) return
-      const record = map.get(tabKey(instance, targetId))
+      const record = findTargetRecord(map, targetId, instance)?.record
       if (!record) return
       const next = recording ? { ...recording } : null
       if (sameRecording(record.recording, next)) return
       record.recording = next
       record.lastSeenAt = at
-      persistNow()
-    },
-
-    markClosed(sessionId, targetId, instance, at = now()) {
-      const map = sessions.get(sessionId)
-      if (!map) return
-      const record = map.get(tabKey(instance, targetId))
-      if (!record || record.closedAt !== null) return
-      record.closedAt = at
-      record.lastSeenAt = at
-      pruneSession(map)
-      if (map.size === 0) sessions.delete(sessionId)
-      else pruneSessions()
       persistNow()
     },
 

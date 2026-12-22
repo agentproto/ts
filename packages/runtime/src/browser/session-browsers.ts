@@ -45,6 +45,7 @@ import {
 } from "node:http"
 import { request as httpsRequest } from "node:https"
 import type { KeptLiveStream } from "../sessions/live-relay.js"
+import type { ProxyResultHook } from "../mcp/proxy.js"
 import {
   createBrowserTabHistory,
   type BrowserTabHistory,
@@ -360,47 +361,46 @@ function parseOpenTabs(result: unknown, sessionId: string): OpenTab[] | null {
 function historyObservationOf(tab: OpenTab): BrowserTabObservation {
   return {
     targetId: tab.targetId,
-    instance: tab.instance ?? null,
+    ...(tab.instance !== undefined ? { instance: tab.instance } : {}),
     ...(tab.openedAt > 0 ? { openedAt: tab.openedAt } : {}),
     host: tab.host,
     title: tab.title,
   }
 }
 
-/** Feed a successful `browser_list_owned_tabs` result into the durable tab
- *  history. Used by the gateway's imported-tool result hook so the shared
- *  screencast/live-relay/tool calls record tabs too, not just the browser
- *  list route. */
-export function observeBrowserTabsFromToolResult(
-  history: BrowserTabHistory | undefined,
-  sessionId: string | undefined,
-  result: unknown,
-  at = Date.now(),
-): void {
-  if (!history || !sessionId || isToolError(result)) return
-  const tabs = parseOpenTabs(result, sessionId)
-  if (tabs === null) return
-  history.observeOpenTabs(sessionId, tabs.map(historyObservationOf), at)
+export type BrowserTabResultHook = ProxyResultHook
+
+export interface BrowserTabHistoryHookOptions {
+  /** Imported MCP alias of Bureau. Default: `defaultResolveAlias`. */
+  resolveAlias?: () => Promise<string>
+  now?: () => number
 }
 
-export type BrowserTabResultHook = (call: {
-  alias: string
-  toolName: string
-  result: unknown
-  context?: { callerSessionId?: string }
-}) => Promise<unknown> | unknown
-
-/** Wrap an imported-MCP result hook so every successful full
- *  `browser_list_owned_tabs` answer is recorded for the calling session before
- *  the wrapped hook runs. A history failure never disturbs the tool result. */
+/** Wrap an imported-MCP result hook so successful Bureau
+ *  `browser_list_owned_tabs` answers are recorded for the calling session
+ *  before the wrapped hook runs. A listing filtered by `instance` is partial
+ *  and never closes the session's other tabs. A history failure never
+ *  disturbs the tool result. */
 export function withBrowserTabHistoryResultHook(
   history: BrowserTabHistory,
-  next: BrowserTabResultHook,
-): BrowserTabResultHook {
-  return call => {
-    if (call.toolName === "browser_list_owned_tabs") {
+  next: ProxyResultHook,
+  opts: BrowserTabHistoryHookOptions = {},
+): ProxyResultHook {
+  const resolveAlias = opts.resolveAlias ?? defaultResolveAlias
+  const now = opts.now ?? Date.now
+  return async call => {
+    if (call.toolName === "browser_list_owned_tabs" && call.context?.callerSessionId) {
       try {
-        observeBrowserTabsFromToolResult(history, call.context?.callerSessionId, call.result)
+        if (call.alias === (await resolveAlias()) && !isToolError(call.result)) {
+          const sessionId = call.context.callerSessionId
+          const tabs = parseOpenTabs(call.result, sessionId)
+          if (tabs !== null) {
+            const observations = tabs.map(historyObservationOf)
+            const filtered = typeof call.args.instance === "string" && call.args.instance !== ""
+            if (filtered) history.noteOpenTabs(sessionId, observations, now())
+            else history.observeOpenTabs(sessionId, observations, now())
+          }
+        }
       } catch {
         // Tab history must never disturb the imported tool result.
       }
@@ -833,7 +833,7 @@ export function createSessionBrowsersReader(
         history.attachRecording(
           sessionId,
           tab.targetId,
-          tab.instance ?? null,
+          tab.instance,
           storedRecordingOf(recording),
           nowMs,
         )
