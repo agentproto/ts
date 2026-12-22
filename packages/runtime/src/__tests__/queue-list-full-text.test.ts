@@ -6,7 +6,7 @@
 
 import { describe, it, expect, vi } from "vitest"
 import { createServer } from "node:http"
-import { AddressInfo } from "node:net"
+import type { AddressInfo } from "node:net"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"

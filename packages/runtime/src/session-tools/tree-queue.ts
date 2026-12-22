@@ -261,7 +261,7 @@ export function registerTreeQueueTools(ctx: SessionToolsContext): void {
 
   // ── session_queue_list ───────────────────────────────────────
   // After-the-fact inspection of a session's prompt FIFO: what's sitting in
-  // the queue RIGHT NOW (origin, preview, queuedAt, position), not just the
+  // the queue RIGHT NOW (origin, preview, text, queuedAt, position), not just the
   // enqueue-time acknowledgment `POST /sessions/:id/prompt` already echoes.
   // Position 0 is next to dispatch. Reads `registry.listQueuedPrompts`, the
   // same projection the HTTP route / GET /sessions/:id/queue serves, so the

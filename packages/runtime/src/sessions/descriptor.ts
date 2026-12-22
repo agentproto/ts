@@ -265,7 +265,7 @@ export interface SessionDescriptor {
    *  list/table/panel rendering ("N queued"), derived at read time from
    *  the live queue. Ephemeral, never persisted (the queue itself is).
    *  0/absent ⇒ nothing waiting. The full per-item detail (origin,
-   *  preview, queuedAt, position) lives behind the `session_queue_list`
+   *  preview, text, queuedAt, position) lives behind the `session_queue_list`
    *  verb / `GET /sessions/:id/queue` — this is just the scalar badge. */
   queuedPrompts?: number
   /** The queued prompts themselves, with age (`PendingPromptView`) — derived

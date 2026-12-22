@@ -513,9 +513,7 @@ import {
   migratePendingChildNotices,
   pendingPromptViews,
   planDrainBatch,
-  previewPrompt,
-  promptOriginLabel,
-  promptText,
+  previewPrompt, promptText, promptOriginLabel,
   recordPromptDedupe,
 } from "./prompt-queue.js"
 import type {
@@ -546,9 +544,7 @@ export {
   isRuntimeAutoCompactSource,
   migratePendingChildNotices,
   pendingPromptViews,
-  previewPrompt,
-  promptOriginLabel,
-  promptText,
+  previewPrompt, promptText, promptOriginLabel,
 } from "./prompt-queue.js"
 export type {
   DigestEntry,

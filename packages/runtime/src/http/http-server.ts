@@ -7718,7 +7718,7 @@ code { color: #9ad; }
   }
 
   // Inspect the queue after the fact — GET /sessions/:id/queue returns the
-  // ordered list (origin, preview, queuedAt, position). 0 = next to dispatch.
+  // ordered list (origin, preview, text, queuedAt, position). 0 = next to dispatch.
   const queueListMatch = path.match(/^\/sessions\/([^/]+)\/queue$/)
   if (queueListMatch && req.method === "GET") {
     const id = queueListMatch[1]

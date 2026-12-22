@@ -209,7 +209,7 @@ describe("session_queue_list pagination (PR-8)", () => {
     const { client, close } = await connect(server => registerSessionTools(server, { registry, workspace: process.cwd() }))
 
     // Default call: the { queue } envelope with COMPACT per-item
-    // projections (id/origin/preview/position; queuedAt behind `full`),
+    // projections (id/origin/preview/text/position; queuedAt behind `full`),
     // no page fields, no sessionId echo.
     const unpaginated = parse(await client.callTool({ name: "session_queue_list", arguments: { sessionId: desc.id } }))
     expect(unpaginated.queue.map((q: { preview: string }) => q.preview)).toEqual(["s1", "s2", "s3"])

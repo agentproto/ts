@@ -73,7 +73,7 @@ export interface QueuedPrompt {
   origin?: string
   /** Set when this item is a typed inter-session message (`message_parent`,
    *  …) rather than a prompt: the daemon-attested envelope. `message` then
-   *  only carries `envelope.text` (for `previewPrompt`); the turn is built
+   *  only carries `envelope.text` (for `previewPrompt` / `promptText`); the turn is built
    *  from the envelope — rendered as an `<agentproto-message>` tag, recorded
    *  as a `session-message` transcript record, and coalesced with any
    *  envelope items queued right behind it (never with a plain prompt). */
