@@ -927,3 +927,30 @@ for that.
 ### llm:copilot
 - Added: gemini-helium
 - Removed: kimi-k3, mai-code-1.1-flash
+
+## 2026-12-22
+
+### llm:openrouter
+- Added: anthropic/claude-opus-5.6, anthropic/claude-sonnet-5.6, moonshotai/kimi-k3.1-pro:tee, openai/gpt-6.2-cyber, subquadratic/subq-savant-1.5, thinkingmachines/inkling-2-small:tee, z-ai/glm-5.3:tee, ~moonshotai/kimi-pro-latest:tee, ~z-ai/glm-latest:tee
+
+### llm:requesty
+- Added: anthropic/claude-opus-5-6, anthropic/claude-sonnet-5-6, bedrock/claude-opus-5-6, bedrock/claude-opus-5-6@us-east-1, bedrock/claude-sonnet-5-6, bedrock/claude-sonnet-5-6@us-east-1, bedrock/claude-sonnet-5-6@us-east-2, bedrock/claude-sonnet-5-6@us-west-2, vertex/claude-opus-5-6, vertex/claude-opus-5-6@eu, vertex/claude-sonnet-5-6, vertex/claude-sonnet-5-6@eu
+- Removed: doubleword/nvidia-nemotron-3-ultra, doubleword/nvidia-nemotron-3-ultra:flex, tensorx/glm-5.2
+
+### llm:opencode-zen
+- Added: opencode/claude-opus-5-6, opencode/claude-sonnet-5-6
+
+### llm:huggingface
+- Added: CohereLabs/c4ai-command-r-08-2024
+
+### llm:context-windows
+- Added: claude-opus-5-6, claude-sonnet-5-6, voxtral-mini-transcribe-3-1, voxtral-mini-transcribe-realtime-3-1, voxtral-mini-tts-3-1, voxtral-small-transcribe-3-1
+
+### llm:anthropic
+- Added: claude-opus-5-6, claude-sonnet-5-6
+
+### llm:copilot
+- Added: claude-opus-5.6, claude-sonnet-5.6
+
+### llm:openai
+- Added: gpt-6.2-cyber
