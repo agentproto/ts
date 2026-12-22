@@ -2,7 +2,7 @@
 
 Date: 2026-12-22
 
-Status: **design, docs only, no code landed yet.**
+Status: **design. Slice 1 foundation landed (registry, detach config, report builder, `tools.detach` config), not wired into the daemon yet.**
 Scope: agentproto daemon (`packages/runtime`), English docs.
 
 **How this was checked.** The "what exists" sections come from reading the

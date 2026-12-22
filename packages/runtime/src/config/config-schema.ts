@@ -24,7 +24,8 @@ import { CatalogProviderSchema } from "@agentproto/model-catalog"
 import { sentinelRoutesSchema, sentinelRoutingModeSchema } from "@agentproto/sentinel"
 import { adapterDeprecation } from "../harness-alias.js"
 import { BUNDLE_VALIDATION_CONFIG_KEYS, bundleValidationConfigSchema } from "./bundle-validation-config.js"
-import { FOLLOWUPS_CONFIG_KEYS, followupsConfigSchema, followupsLauncherSchema } from "../followups/config-schema.js"; export { followupsLauncherSchema }
+import { FOLLOWUPS_CONFIG_KEYS, followupsConfigSchema, followupsLauncherSchema } from "../followups/config-schema.js"
+export { followupsLauncherSchema }
 import { TOOLS_DETACH_CONFIG_KEYS, toolsDetachSchema } from "./tools-detach-schema.js"
 import { APPROVAL_GRANTS_CONFIG_KEYS } from "../approvals/grants-config.js"
 import { APP_DATA_BINDS_CONFIG_KEYS, appDataBindsSchema } from "../apps/data-bindings-config.js"
@@ -58,10 +59,7 @@ import type {
   MaintainNotifyConfig,
 } from "./config.js"
 import type {
-  DefaultsAdapterAuthConfig,
-  DefaultsAdapterConfig,
-  McpDefaultsConfig,
-  SpawnDefaultsConfig,
+  DefaultsAdapterAuthConfig, DefaultsAdapterConfig, McpDefaultsConfig, SpawnDefaultsConfig,
 } from "./spawn-defaults.js"
 import type { DeferredToolsConfig } from "../tools/deferred-tools.js"
 import type { SpawnBrowserMode } from "../browser/mount.js"
@@ -826,7 +824,8 @@ export const agentprotoConfigSchema = z
     defaults: spawnDefaultsConfigSchema.optional(),
     acpAgents: z.record(z.string(), acpAgentConfigEntrySchema).optional(),
     terminalPresets: z.record(z.string(), terminalPresetSchema).optional(),
-    apps: appsConfigSchema.optional(), tools: toolsDetachSchema.optional(),
+    apps: appsConfigSchema.optional(),
+    tools: toolsDetachSchema.optional(),
   })
   .passthrough()
 
