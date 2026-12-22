@@ -89,6 +89,10 @@ export interface DaemonConfig {
   strictOrigins?: boolean
   /** Server label sent in tunnel hello frames. */
   label?: string
+  /** Extra environment variables for the daemon process, written into the
+   *  launchd service definition by `daemon install|start|restart` (macOS).
+   *  `PATH` and `HOME` are ignored: the service manages them. */
+  env?: Record<string, string>
   /** Bearer token gating the gateway at boot (`AuthOptions` with
    *  `mode: "bearer"`). Unlike `remote_enable`'s ephemeral quick-tunnel
    *  token, this one lives in config.json and survives daemon restarts.
