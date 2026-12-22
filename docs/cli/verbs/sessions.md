@@ -1664,8 +1664,8 @@ agentproto sessions export ses_abc12 -o transcript.md
 ## Push frames on `GET /events`
 
 Besides `boot`, `heartbeat-*`, `conv-turn-appended`, `remote-log` and
-`config:changed`, the `/events` SSE stream carries session and approval
-frames, so a client can react instead of re-reading `GET /sessions`. Each is
+`config:changed`, the `/events` SSE stream carries session, approval and
+permission frames, so a client can react instead of re-reading `GET /sessions`. Each is
 a JSON object with an `at` timestamp and only the ids and the changed state;
 read the row with `GET /sessions/:id` for the rest.
 
@@ -1677,4 +1677,4 @@ read the row with `GET /sessions/:id` for the rest.
 | `approval.requested` | `approvalId`, `kind`, `taskId?` | an approval becomes pending |
 | `approval.resolved` | `approvalId`, `outcome`, `taskId?` | `outcome` is `approved`, `denied`, `expired` or `cancelled` |
 | `permission.requested` | `permissionId`, `sessionId`, `toolName?` | a permission request (tool permission or a multi-field question) is parked in the inbox; carries no request text or tool input, read `GET /permissions?sessionId=` for the pending rows |
-| `permission.resolved` | `permissionId`, `sessionId`, `decision` | `decision` is `approve`, `deny` or `cancelled` (including teardown cancellation) |
+| `permission.resolved` | `permissionId`, `sessionId`, `decision` | `decision` is `approve`, `deny` or `cancelled` (including session-teardown cancellation) |
