@@ -222,10 +222,16 @@ export function createCodexDesktopWake({
       return typeof turn?.id === "string" && turn.id.length > 0 && turn.status !== "failed"
         ? "accepted"
         : "uncertain"
-    } catch {
+    } catch (error) {
       // A lost response can mean Desktop started the turn. Keep the inbox
       // entry in either case, and never resend the same notification here.
-      return startSent ? "uncertain" : no("Codex Desktop IPC failed or timed out before the wake was sent")
+      if (startSent) return "uncertain"
+      const code = (error as { code?: unknown } | undefined)?.code
+      return no(
+        code === "ECONNREFUSED"
+          ? `nothing is listening on ${socketPath} (stale socket file: this Codex Desktop build does not serve the IPC the wake needs, or is not running)`
+          : "Codex Desktop IPC failed or timed out before the wake was sent",
+      )
     } finally {
       socket?.destroy()
     }
