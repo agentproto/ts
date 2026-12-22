@@ -5,6 +5,12 @@
  * A client caches data per daemon origin; `startedAt` and `pid` only tell
  * restarts apart, not instances. The id is opaque and survives restarts until
  * the state directory is replaced or removed.
+ *
+ * Deliberately separate from the ingress identity in `ingress-guard.ts`: that
+ * file is only created inside `createGateway` when ingress persistence is on
+ * and pairs the id with a secret `probeKey`, while `/health` is public and
+ * `startHttpServer` can be used without ingress persistence. Do not assume
+ * the two ids are equal or interchange them.
  */
 
 import { randomBytes } from "node:crypto"
