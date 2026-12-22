@@ -1,3 +1,4 @@
+import { appOperatorUrl } from "./app-operator.js"
 /**
  * Dynamic MCP-app panels for installed `@agentproto/app` apps that ship
  * a `ui` block (`defineApp({ ui: { html, title?, tools?, csp? } })`,
@@ -580,4 +581,27 @@ export async function makeInstalledAppUiApps(
   }
 
   return apps
+}
+
+/** Load installed app panels and optionally issue local operator links for a
+ * running session with a verified credential. The runtime keeps these
+ * separate from built-in panels so collisions are checked first. */
+export function makeSessionAppUiApps(
+  appRegistry: AppRegistry,
+  cache: UiHtmlCache,
+  existingToolNames: Set<string>,
+  baseUrl: string | undefined,
+  session: {
+    callerId: string | undefined
+    credentialId: string | undefined
+    running: boolean
+    allowTools: ReadonlySet<string> | undefined
+    denyTools: ReadonlySet<string> | undefined
+  },
+) {
+  const { callerId, credentialId, running, allowTools, denyTools } = session
+  const operatorUrl = callerId && callerId === credentialId && running
+    ? (appId: string) => appOperatorUrl(appId, baseUrl, callerId, allowTools, denyTools)
+    : undefined
+  return makeInstalledAppUiApps(appRegistry, cache, existingToolNames, baseUrl, operatorUrl)
 }

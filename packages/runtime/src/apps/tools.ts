@@ -1,3 +1,4 @@
+import { runBundledAppTool } from "./bundled-tool.js"
 /**
  * MCP tools that install and run `@agentproto/app` apps — a bundle of
  * one or more AIP-42 agents plus the AIP-15 workflows they run, emitted
@@ -21,7 +22,7 @@
 
 import { resolveInstalledAppId } from "@agentproto/apps"
 import { agentprotoHome, expandHomePath } from "../agentproto-home.js"
-import { driverRequestedSecrets, executeWithSecrets, mergeDeclaredSecrets, type AppSecretSource } from "./secret-resolution.js"
+import { executeWithSecrets, type AppSecretSource } from "./secret-resolution.js"
 import { getDeviceAccessStore } from "../devices/access.js"
 import { registerAppLinkMintTool } from "../tunnels/app-link-mint-tool.js"
 import type { AppShareDefaults } from "../tunnels/app-links.js"
@@ -86,7 +87,7 @@ import {
 } from "./services.js"
 import { APP_SERVICE_PUBLIC_URL_ENV, isExposedService, type AppServiceExposer, type AppServiceExposure } from "./service-expose.js"
 import type { SessionsRegistry } from "../sessions/types.js"
-import { APP_CALLER_SESSION_ENV, APP_DATA_DIR_ENV } from "../sessions/contract.js"
+import { APP_DATA_DIR_ENV } from "../sessions/contract.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
 import { createAppRegistry, type AppRegistry, type AppSource, type InstalledApp, type InstalledAppRef } from "./registry.js"
@@ -114,7 +115,7 @@ import {
   swapInStaged,
   type StagedApp,
 } from "./remote-install.js"
-import { APP_DATA_BINDINGS_ENV, checkInstallBindings, resolveServiceBindings, resolveToolBindings, serviceBindingEnvironment, withToolBindings, type AppBindContext } from "./data-bindings.js"
+import { checkInstallBindings, resolveServiceBindings, resolveToolBindings, serviceBindingEnvironment, withToolBindings, type AppBindContext } from "./data-bindings.js"
 import { appDataDir } from "./data.js"
 import { findAppRootFromFile, isInside } from "./path-helpers.js"
 import { appDataPlaneDir, assertAppDataAvailable, auditAppDataAvailability } from "./data.js"
@@ -887,52 +888,6 @@ export const LINK_OWNERSHIP_CHECKED_TOOL_IDS: readonly string[] = Object.freeze(
 
 function parseLinkClaimRef(claimRef: string): string | undefined {
   return claimRef.startsWith("$link.") ? claimRef.slice("$link.".length) : undefined
-}
-
-/**
- * Run one of the app's OWN bundled TOOL.md contracts through its DRIVER.md
- * implementations (AIP-30 `runTool`). `found: false` when the app bundles no
- * such tool. Re-read from disk per call: the compiled handles are not
- * persisted on the InstalledApp record. The registered data dir and the
- * calling session reach the driver (only if it declares the name in
- * sandbox.env.pass): docs/design/app-bundled-tool-data-dir.md.
- */
-async function runBundledAppTool(
-  appDir: string,
-  toolId: string,
-  args: Record<string, unknown>,
-  appDataDir?: string,
-  secrets?: Record<string, string>,
-  callerSessionId?: string,
-  approvalContext?: { appId: string; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource; installed?: InstalledApp },
-): Promise<{ found: false } | { found: true; output: unknown }> {
-  const bundled = await loadAppBundledTools(appDir)
-  const bundledTool = bundled.tools.find(t => t.id === toolId)
-  if (!bundledTool) return { found: false }
-  let approvalId: string | undefined
-  await authorizeAppTool(bundledTool, approvalContext?.appId ?? "", args, {
-    approvals: approvalContext?.approvals, policy: approvalContext?.policy, callerSessionId,
-    signal: approvalContext?.signal, timeoutMs: approvalContext?.timeoutMs,
-    onApproved: id => { approvalId = id },
-  })
-  const mergedSecrets = await mergeDeclaredSecrets({ source: approvalContext?.appSecrets, appId: approvalContext?.appId, appDir, toolId, requested: driverRequestedSecrets(bundled.drivers, toolId), supplied: secrets })
-  const bindings = approvalContext?.installed && await resolveToolBindings(approvalContext.installed, toolId)
-  const hostEnv: Record<string, string> = {
-    ...(bindings ? { [APP_DATA_BINDINGS_ENV]: JSON.stringify(bindings) } : {}),
-    ...(appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: appDataDir } : {}),
-    ...(callerSessionId !== undefined ? { [APP_CALLER_SESSION_ENV]: callerSessionId } : {}),
-    ...(approvalId ? { AGENTPROTO_APP_APPROVAL_ID: approvalId } : {}),
-  }
-  const output = await runTool({
-    tool: bundledTool,
-    candidates: bundled.drivers,
-    input: args,
-    ...(approvalContext?.signal ? { signal: approvalContext.signal } : {}),
-    ...(mergedSecrets !== undefined ? { secrets: mergedSecrets } : {}),
-    ...(bindings ? { appDataBindings: bindings } : {}),
-    ...(Object.keys(hostEnv).length > 0 ? { hostEnv } : {}),
-  })
-  return { found: true, output }
 }
 
 async function dispatchAllowlistedAppTool(

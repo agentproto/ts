@@ -319,8 +319,7 @@ import { APP_STATE_APPEND_TOOL_NAME } from "./apps/state.js"
 import { registerAppExternalTools } from "./apps/external.js"
 import { createAppRegistry } from "./apps/registry.js"
 import { appEventName, hostEventRegistrations } from "./action-hooks/event-bindings.js"
-import { makeInstalledAppUiApps, createUiHtmlCache } from "./apps/ui-apps.js"
-import { appOperatorUrl } from "./apps/app-operator.js"
+import { makeSessionAppUiApps, createUiHtmlCache } from "./apps/ui-apps.js"
 import { createSessionEventBus } from "./sessions/event-bus.js"
 import { bridgeSessionEvents } from "./sessions/runtime-event-bridge.js"
 import {
@@ -5741,20 +5740,10 @@ export async function createGateway(
           ]
         : []),
     ]
-    // Dynamic UI panels for installed `@agentproto/app` apps that ship
-    // a `ui` block (app-ui-apps.ts) — appended after the built-in panels so
-    // their tool ids can be checked for collisions against them. Never
-    // throws: a bad app record is skipped with a `console.warn` instead of
-    // failing the whole `/mcp` request.
-    const installedAppUiApps = await makeInstalledAppUiApps(
-      appRegistry,
-      appUiHtmlCache,
-      new Set(builtinPanelApps.map(app => app.id)),
-      panelHttpBaseUrl,
-      callerSessionId && credentialSessionId === callerSessionId && sessions.get(callerSessionId)?.status === "running"
-        ? appId => appOperatorUrl(appId, panelHttpBaseUrl, callerSessionId, allowTools, denyTools)
-        : undefined,
-    )
+    const installedAppUiApps = await makeSessionAppUiApps(appRegistry, appUiHtmlCache, new Set(builtinPanelApps.map(app => app.id)), panelHttpBaseUrl, {
+      callerId: callerSessionId, credentialId: credentialSessionId,
+      running: !!callerSessionId && sessions.get(callerSessionId)?.status === "running", allowTools, denyTools,
+    })
     registerMcpApps(server, [...builtinPanelApps, ...installedAppUiApps])
     // Installed apps' `exposes.tools` as `<prefix>_<name>`. Registered through
     // the wrapped `server`, so ?denyTools / ?allowTools / the caller's deny

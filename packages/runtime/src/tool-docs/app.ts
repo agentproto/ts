@@ -380,10 +380,9 @@ export const appUiToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "`tool` must be in the app's `ui.tools` allowlist; `app_link_mint` cannot be called this way even if listed.",
         "Bundled tools respect their declared approval class. Calls that need human approval are refused when the approvals engine is unavailable; named policies fail closed until a policy resolver is configured.",
-        "A bundled driver may declare `AGENTPROTO_APP_APPROVAL_ID` in `sandbox.env.pass` to receive the receipt of a consumed approval. The driver can use the receipt to verify the decision with its backend before applying a change.",
         "Approval previews are size-limited and redact fields by name; never place a secret in a field that does not identify it as a secret. The default approval wait is 45 seconds; hosts can set `appToolApprovalTimeoutMs`.",
         "Under a scoped link token the app's `ui.toolScope` entries are the whole allowlist and pin some arguments.",
-        "Called from a session, the session reaches the app: an imported tool receives it as the `x-agentproto-caller-session` header, and a bundled TOOL.md CLI driver as `AGENTPROTO_CALLER_SESSION_ID` when it lists that name in `sandbox.env.pass`.",
+        "Called from a session, the session reaches the app: an imported tool receives it as the `x-agentproto-caller-session` header, and a bundled TOOL.md CLI driver as `AGENTPROTO_CALLER_SESSION_ID` when it lists that name in `sandbox.env.pass`. A driver can also list `AGENTPROTO_APP_APPROVAL_ID` to receive the consumed approval receipt.",
       ],
     },
     app_link_mint: {
