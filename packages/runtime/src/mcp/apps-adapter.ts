@@ -35,28 +35,42 @@ import { stableAppEmbedToken } from "../embed-tokens.js"
 export const EMBED_TOKEN_PLACEHOLDER = '"__AGENPROTO_EMBED_TOKEN__"'
 
 /**
- * Register every AgnoMcpApp on the MCP server:
- *   • A resource at ui://<id>/view serving the HTML panel.
+ * What `registerMcpApps` mounts: an `AgnoMcpApp` whose `html` may also be
+ * produced asynchronously (an installed app's panel reads its bundle off disk
+ * and may trigger a `ui.build`, see apps/ui-apps.ts).
+ */
+export type McpPanelApp = Omit<AgnoMcpApp<any, any>, "html"> & {
+  html: string | ((initData: any) => string | Promise<string>)
+}
+
+/** The page served for one `resources/read` of a panel. Bakes the per-boot
+ *  embed token (see embed-tokens.ts) into panels that iframe the standalone
+ *  app host; panels without the placeholder are served byte-identical. The
+ *  token is the app's boot-stable one: a fresh mint per read would grow the
+ *  token registry without bound. */
+async function renderPanelHtml(app: McpPanelApp): Promise<string> {
+  const html = typeof app.html === "string" ? app.html : await app.html({})
+  if (!html.includes(EMBED_TOKEN_PLACEHOLDER)) return html
+  return html
+    .split(EMBED_TOKEN_PLACEHOLDER)
+    .join(JSON.stringify(stableAppEmbedToken(app.id)))
+}
+
+/**
+ * Register every panel app on the MCP server:
+ *   • A resource at ui://<id>/view serving the HTML panel. The HTML is only
+ *     produced on `resources/read`: the daemon builds a server for every
+ *     `/mcp` request (`ping` and `tools/call` included), so registering must
+ *     stay free of rendering and disk work.
  *   • A tool named <id> that links to the resource via _meta.ui.resourceUri
  *     and optionally returns a JSON snapshot from execute().
  */
 export function registerMcpApps(
   server: McpServer,
-  apps: AgnoMcpApp<any, any>[],
+  apps: readonly McpPanelApp[],
 ): void {
   for (const app of apps) {
     const resourceUri = `ui://${app.id}/view`
-    let html = typeof app.html === "string" ? app.html : app.html({} as never)
-    // Bake the per-boot embed token (see embed-tokens.ts) into panels that
-    // iframe the standalone app host. Panels without the placeholder render
-    // byte-identical to before. This runs for every `/mcp` request (each one
-    // builds a fresh server), so it reuses the app's boot-stable token: a
-    // fresh mint per request grew the token registry without bound.
-    if (html.includes(EMBED_TOKEN_PLACEHOLDER)) {
-      html = html
-        .split(EMBED_TOKEN_PLACEHOLDER)
-        .join(JSON.stringify(stableAppEmbedToken(app.id)))
-    }
 
     // 1. Resource: HTML panel served at ui://<id>/view. registerUiResource
     //    duplicates _meta.ui onto both resources/list and resources/read
@@ -67,7 +81,7 @@ export function registerMcpApps(
     registerUiResource(server, {
       name: app.id,
       uri: resourceUri,
-      html,
+      html: () => renderPanelHtml(app),
       description: app.description,
       csp: app.csp,
       ...(app.openai?.resource !== undefined

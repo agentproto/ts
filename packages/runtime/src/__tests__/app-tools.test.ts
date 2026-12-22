@@ -3954,7 +3954,7 @@ describe("installed-app UI panels — tools/list integration", () => {
     expect(installed.appId).toBe("@test/ui-toolslist-app")
 
     const uiServer = new McpServer({ name: "app-ui-toolslist-test-server", version: "0.0.0" })
-    const uiApps = await makeInstalledAppUiApps(appRegistry, createUiHtmlCache(), new Set())
+    const uiApps = makeInstalledAppUiApps(appRegistry, createUiHtmlCache(), new Set())
     registerMcpApps(uiServer, uiApps)
 
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()

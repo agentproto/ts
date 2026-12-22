@@ -4071,9 +4071,9 @@ export async function createGateway(
   }
 
   // HTML cache for installed apps' `ui.path` panels (app-ui-apps.ts) —
-  // gateway-scope singleton so a `/mcp` request doesn't re-read an
-  // unchanged panel's HTML off disk every time `mcpServerFactory` rebuilds
-  // the server. Keyed by (path, app.updatedAt + the file's own mtime/size),
+  // gateway-scope singleton so opening an unchanged panel again doesn't
+  // re-read its HTML off disk, whichever per-request server serves the
+  // `resources/read`. Keyed by (path, app.updatedAt + the file's own mtime/size),
   // so both a re-install AND an in-place rebuild of the file invalidate it.
   const appUiHtmlCache = createUiHtmlCache()
 
@@ -5740,7 +5740,7 @@ export async function createGateway(
           ]
         : []),
     ]
-    const installedAppUiApps = await makeSessionAppUiApps(appRegistry, appUiHtmlCache, new Set(builtinPanelApps.map(app => app.id)), panelHttpBaseUrl, {
+    const installedAppUiApps = makeSessionAppUiApps(appRegistry, appUiHtmlCache, new Set(builtinPanelApps.map(app => app.id)), panelHttpBaseUrl, {
       callerId: callerSessionId, credentialId: credentialSessionId,
       running: !!callerSessionId && sessions.get(callerSessionId)?.status === "running", allowTools, denyTools,
     })
