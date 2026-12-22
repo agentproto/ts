@@ -495,6 +495,7 @@ export async function startHttpServer(
   opts: RuntimeHttpServerOptions,
 ): Promise<RuntimeHttpServerHandle> {
   const startedAt = opts.meta.startedAt ?? Date.now()
+  const requestTiming = createRequestTiming()
   const mcpSandbox = createMcpAppSandbox(opts.mcpAppSandbox, {
     port: opts.port,
     ...(opts.bind ? { bind: opts.bind } : {}),
@@ -1741,6 +1742,7 @@ export async function startHttpServer(
 
     const isPlainObj = (v: unknown): v is Record<string, unknown> =>
       typeof v === "object" && v !== null && !Array.isArray(v)
+    requestTiming.noteParsedBody(req, parsedBody)
     let routeModern = false
     let metaVersion: string | undefined
     if (isPlainObj(parsedBody)) {
@@ -2371,26 +2373,13 @@ export async function startHttpServer(
   }
 
   const server: Server = createServer((req, res) => {
+    const finishRequestTiming = requestTiming.start(req, res)
+    if (finishRequestTiming) res.once("finish", finishRequestTiming)
     void (async () => {
       try {
         const url = req.url ?? "/"
         const path = url.split("?")[0] ?? "/"
-        // Diagnostic: emit forwarded requests (those carrying XFF) onto
-        // the events stream so /events tailers can see what cloudflared
-        // actually sends. Loopback-only traffic stays quiet to avoid
-        // flooding subscribers during normal local use.
-        if (req.headers["x-forwarded-for"]) {
-          // Redact the query string: it can carry secrets (`?token=`,
-          // `?scope=`) that must not land in the event log / stderr.
-          const loggedUrl = url.includes("?")
-            ? url.slice(0, url.indexOf("?")) + "?<redacted>"
-            : url
-          opts.events.emit({
-            type: "remote-log",
-            at: new Date().toISOString(),
-            line: `[http-in] ${req.method} ${loggedUrl} host=${req.headers.host ?? "?"} xff=${String(req.headers["x-forwarded-for"])}`,
-          })
-        }
+        emitForwardedRequestDiagnostic(req, url, opts.events)
 
         // MCP App sandbox origin (R1/R2): a request addressed to a sandbox
         // host is served by the sandbox handler alone (document-only, no CORS)
@@ -5677,6 +5666,7 @@ export async function startHttpServer(
   return {
     url: `http://${bind}:${opts.port}`,
     async stop() {
+      requestTiming.close()
       if (identityFlushTimer) clearInterval(identityFlushTimer)
       flushIdentityObservations()
       // Per-request transports/servers are torn down on `res.close`,
@@ -9102,6 +9092,7 @@ function parseOperatorKillReason(body: unknown): "operator-completed" | "operato
 }
 
 import { readBoundedJson, readJsonBody } from "./http-request-body.js"
+import { createRequestTiming, emitForwardedRequestDiagnostic } from "./request-timing.js"
 import { isJsonContentType } from "./content-type.js"
 import { handleSudoHttp } from "../sudo/http.js"
 import { handleSandboxes } from "./routes/sandboxes.js"

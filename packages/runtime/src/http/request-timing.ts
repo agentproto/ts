@@ -1,0 +1,493 @@
+/**
+ * Opt-in per-request timing line for the HTTP gateway.
+ *
+ * Enabled with `AGENTPROTO_REQUEST_TIMING=1` (optional
+ * `AGENTPROTO_REQUEST_TIMING_SAMPLE=<0..1>`, default 1). Off by default:
+ * when off, `start()` is a no-op and no timer, listener or log line is
+ * created. When on, at most one line is emitted per sampled request on
+ * `res.finish`:
+ *
+ *   [request-timing] method=GET route=/sessions/:id status=200 duration_ms=12.3 response_bytes=456 loop_p50_ms=1.2 loop_max_ms=8.4
+ *
+ * Route templates keep only known static route words; every other path
+ * segment becomes `:id`, and the query string is always dropped. A parsed
+ * MCP `tools/call` body can name its tool (`mcp:<tool>`) without touching
+ * the request stream.
+ */
+import type { IncomingMessage, ServerResponse } from "node:http"
+import { monitorEventLoopDelay, performance } from "node:perf_hooks"
+
+export const REQUEST_TIMING_ENV = "AGENTPROTO_REQUEST_TIMING"
+export const REQUEST_TIMING_SAMPLE_ENV = "AGENTPROTO_REQUEST_TIMING_SAMPLE"
+
+/**
+ * Static route words that may remain in a route template. Anything else in
+ * a path position is treated as an id/token and rendered as `:id`, so a new
+ * route never leaks an identifier just because its value was not predicted.
+ */
+const STATIC_ROUTE_SEGMENTS: ReadonlySet<string> = new Set([
+  "a2a",
+  "action-decisions",
+  "active",
+  "activities",
+  "adapters",
+  "add",
+  "agent",
+  "alive",
+  "apply",
+  "approvals",
+  "approve",
+  "apps",
+  "archive",
+  "artifacts",
+  "auth",
+  "brain",
+  "branches",
+  "browser",
+  "browsers",
+  "bundles",
+  "call",
+  "caller",
+  "cancel",
+  "capabilities",
+  "catalog",
+  "chat",
+  "completions",
+  "config",
+  "confirm",
+  "continue-interrupted",
+  "conversation",
+  "conversations",
+  "cron",
+  "debug",
+  "decision",
+  "decline",
+  "deliver",
+  "device-inference",
+  "device-prompt",
+  "device-spawn",
+  "devices",
+  "disable",
+  "discovered",
+  "egress-health",
+  "enable",
+  "escalation",
+  "events",
+  "exec",
+  "exec-stream",
+  "explain",
+  "export",
+  "external-blob",
+  "files",
+  "fingerprint",
+  "follows",
+  "gc",
+  "grants",
+  "harnesses",
+  "health",
+  "heap",
+  "heap-snapshot",
+  "heartbeat",
+  "host",
+  "hostnames",
+  "identity",
+  "imported",
+  "imports",
+  "inbound",
+  "inbound-journal",
+  "inbox",
+  "inventory",
+  "jobs",
+  "join-tokens",
+  "json",
+  "kill",
+  "link-auth",
+  "live",
+  "llm-endpoint",
+  "load",
+  "login",
+  "mcp",
+  "mcp-app-sandbox",
+  "mcps",
+  "messages",
+  "migrate",
+  "model",
+  "models",
+  "offer",
+  "orchestrator",
+  "order",
+  "orphans",
+  "output",
+  "pairings",
+  "pending",
+  "permissions",
+  "pin",
+  "pinned",
+  "policies",
+  "posture",
+  "presets",
+  "preview",
+  "probe",
+  "profiles",
+  "prompt-policy",
+  "providers",
+  "proxy",
+  "prs",
+  "pty",
+  "purge-revoked",
+  "query",
+  "queue",
+  "raw",
+  "reactions",
+  "reap",
+  "reconcile",
+  "reconnect",
+  "reload",
+  "remote",
+  "report",
+  "restart",
+  "retire",
+  "rollup",
+  "routes",
+  "routine-defs",
+  "routines",
+  "run",
+  "runs",
+  "sandboxes",
+  "scopes",
+  "screencast",
+  "sentinels",
+  "sessions",
+  "spawn-admission",
+  "start",
+  "stats",
+  "status",
+  "store",
+  "stream",
+  "summaries",
+  "tasks",
+  "terminal",
+  "tick",
+  "tool-call",
+  "touch",
+  "transcripts",
+  "trigger",
+  "tunnels",
+  "turns",
+  "ui",
+  "upload",
+  "usage",
+  "user-presets",
+  "v1",
+  "verdict",
+  "views",
+  "wait",
+  "workflows",
+  "workspaces",
+  "worktrees",
+])
+
+export interface RequestTimingConfig {
+  enabled: boolean
+  sampleRate: number
+}
+
+/** Read the flag and sample rate from the environment (off by default). */
+export function readRequestTimingConfig(
+  env: Record<string, string | undefined> = process.env,
+): RequestTimingConfig {
+  const flag = env[REQUEST_TIMING_ENV]?.trim().toLowerCase()
+  const enabled = flag === "1" || flag === "true"
+  if (!enabled) return { enabled: false, sampleRate: 0 }
+  const raw = env[REQUEST_TIMING_SAMPLE_ENV]?.trim()
+  if (raw === undefined || raw === "") return { enabled: true, sampleRate: 1 }
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed)) return { enabled: true, sampleRate: 1 }
+  return { enabled: true, sampleRate: Math.min(1, Math.max(0, parsed)) }
+}
+
+export function routeTemplate(input: string): string {
+  const path = input.split(/[?#]/, 1)[0] ?? ""
+  if (path === "" || path === "/") return "/"
+  const prefixed = path.startsWith("/") ? path : `/${path}`
+  return (
+    prefixed
+      .split("/")
+      .map((segment, index) => {
+        if (index === 0) return ""
+        if (segment === "") return ""
+        return STATIC_ROUTE_SEGMENTS.has(segment) ? segment : ":id"
+      })
+      .join("/") || "/"
+  )
+}
+
+function sanitizeToken(value: string, maxLength: number): string {
+  return value.replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, maxLength)
+}
+
+function routeForDisplay(route: string): string {
+  if (route.startsWith("mcp:")) {
+    const tool = sanitizeToken(route.slice(4), 80)
+    return tool === "" ? "/mcp" : `mcp:${tool}`
+  }
+  return routeTemplate(route)
+}
+
+function nonNegative(value: number): number {
+  return Number.isFinite(value) && value > 0 ? value : 0
+}
+
+function formatMs(value: number): string {
+  return nonNegative(value).toFixed(1)
+}
+
+export interface RequestTimingRecord {
+  method: string
+  route: string
+  status: number
+  durationMs: number
+  responseBytes: number
+  loopP50Ms: number
+  loopMaxMs: number
+}
+
+/** Pure formatter for one request timing line. */
+export function formatRequestTimingLine(record: RequestTimingRecord): string {
+  const method = sanitizeToken(record.method.toUpperCase(), 16) || "?"
+  const status = Number.isFinite(record.status) ? Math.trunc(record.status) : 0
+  const bytes = Math.round(nonNegative(record.responseBytes))
+  return (
+    `[request-timing] method=${method} route=${routeForDisplay(record.route)}` +
+    ` status=${status} duration_ms=${formatMs(record.durationMs)}` +
+    ` response_bytes=${bytes} loop_p50_ms=${formatMs(record.loopP50Ms)}` +
+    ` loop_max_ms=${formatMs(record.loopMaxMs)}`
+  )
+}
+
+export type RandomSource = () => number
+
+export interface RequestTimingSampler {
+  sample(): boolean
+}
+
+/** Deterministic-injectable Bernoulli sampler (rate clamped to 0..1). */
+export function createRequestTimingSampler(
+  sampleRate: number,
+  random: RandomSource = Math.random,
+): RequestTimingSampler {
+  const rate = Number.isFinite(sampleRate) ? Math.min(1, Math.max(0, sampleRate)) : 0
+  if (rate <= 0) return { sample: () => false }
+  if (rate >= 1) return { sample: () => true }
+  return { sample: () => random() < rate }
+}
+
+export interface EventLoopDelaySample {
+  p50Ms: number
+  maxMs: number
+}
+
+export interface EventLoopDelayReader {
+  read(): EventLoopDelaySample
+  close(): void
+}
+
+export interface EventLoopDelayReaderOptions {
+  /** Sampling resolution passed to `monitorEventLoopDelay` (ms). */
+  resolutionMs?: number
+  /** How often the histogram is snapshotted and reset (ms). */
+  intervalMs?: number
+  nowMs?: () => number
+}
+
+/**
+ * Reads event-loop delay p50/max over a recent interval built on
+ * `perf_hooks.monitorEventLoopDelay`. The histogram is snapshotted and reset
+ * at most once per interval; reads inside that interval reuse the snapshot.
+ */
+export function createEventLoopDelayReader(
+  options: EventLoopDelayReaderOptions = {},
+): EventLoopDelayReader {
+  const histogram = monitorEventLoopDelay({
+    resolution: Math.max(1, options.resolutionMs ?? 10),
+  })
+  histogram.enable()
+  const intervalMs = Math.max(0, options.intervalMs ?? 10_000)
+  const nowMs = options.nowMs ?? (() => performance.now())
+  let lastAt = nowMs()
+  let hasSnapshot = false
+  let closed = false
+  let snapshot: EventLoopDelaySample = { p50Ms: 0, maxMs: 0 }
+
+  const refresh = (): void => {
+    if (histogram.count > 0) {
+      snapshot = {
+        p50Ms: nonNegative(Number(histogram.percentile(50)) / 1e6),
+        maxMs: nonNegative(Number(histogram.max) / 1e6),
+      }
+      histogram.reset()
+    }
+    lastAt = nowMs()
+    hasSnapshot = true
+  }
+
+  return {
+    read() {
+      if (closed) return snapshot
+      if (!hasSnapshot || nowMs() - lastAt >= intervalMs) refresh()
+      return snapshot
+    },
+    close() {
+      if (closed) return
+      closed = true
+      histogram.disable()
+    },
+  }
+}
+
+interface PendingRequest {
+  startedAt: number
+  path: string
+  responseBytes: number
+  mcpTool?: string
+}
+
+export interface RequestTimingOptions {
+  env?: Record<string, string | undefined>
+  log?: (line: string) => void
+  random?: RandomSource
+  nowMs?: () => number
+  eventLoopDelayReader?: EventLoopDelayReader
+}
+
+export interface RequestTiming {
+  /**
+   * Call at request start. Returns a finish callback to attach to
+   * `res.once("finish", …)`, or `undefined` when timing is off/unsampled.
+   */
+  start(req: IncomingMessage, res: ServerResponse): (() => void) | undefined
+  /**
+   * Attach an already-parsed MCP JSON-RPC body (the existing MCP dispatcher
+   * already buffered it) so a `tools/call` can be named `mcp:<tool>`.
+   * Never reads the request stream.
+   */
+  noteParsedBody(req: IncomingMessage, body: unknown): void
+  close(): void
+}
+
+function countChunkBytes(chunk: unknown, encoding: unknown): number {
+  if (typeof chunk === "string") {
+    const enc = typeof encoding === "string" ? (encoding as BufferEncoding) : "utf8"
+    return Buffer.byteLength(chunk, enc)
+  }
+  if (Buffer.isBuffer(chunk)) return chunk.length
+  if (chunk instanceof Uint8Array) return chunk.byteLength
+  return 0
+}
+
+function trackResponseBytes(res: ServerResponse, add: (bytes: number) => void): void {
+  const originalWrite = res.write
+  const originalEnd = res.end
+  res.write = function (this: ServerResponse, ...args: unknown[]): boolean {
+    add(countChunkBytes(args[0], args[1]))
+    return Reflect.apply(originalWrite, this, args) as boolean
+  } as unknown as ServerResponse["write"]
+  res.end = function (this: ServerResponse, ...args: unknown[]): ServerResponse {
+    if (typeof args[0] !== "function") add(countChunkBytes(args[0], args[1]))
+    return Reflect.apply(originalEnd, this, args) as ServerResponse
+  } as unknown as ServerResponse["end"]
+}
+
+export function createRequestTiming(options: RequestTimingOptions = {}): RequestTiming {
+  const config = readRequestTimingConfig(options.env ?? process.env)
+  if (!config.enabled) {
+    return { start: () => undefined, noteParsedBody: () => {}, close: () => {} }
+  }
+
+  const log = options.log ?? ((line: string) => console.error(line))
+  const nowMs = options.nowMs ?? (() => performance.now())
+  const sampler = createRequestTimingSampler(config.sampleRate, options.random ?? Math.random)
+  const delayReader = options.eventLoopDelayReader ?? createEventLoopDelayReader()
+  const pending = new WeakMap<IncomingMessage, PendingRequest>()
+  let closed = false
+
+  return {
+    start(req, res) {
+      if (closed || !sampler.sample()) return undefined
+      const entry: PendingRequest = {
+        startedAt: nowMs(),
+        path: req.url ?? "/",
+        responseBytes: 0,
+      }
+      pending.set(req, entry)
+      trackResponseBytes(res, bytes => {
+        entry.responseBytes += bytes
+      })
+      return () => {
+        const current = pending.get(req)
+        if (!current) return
+        pending.delete(req)
+        const delay = delayReader.read()
+        const route = current.mcpTool ? `mcp:${current.mcpTool}` : current.path
+        log(
+          formatRequestTimingLine({
+            method: req.method ?? "GET",
+            route,
+            status: res.statusCode,
+            durationMs: nowMs() - current.startedAt,
+            responseBytes: current.responseBytes,
+            loopP50Ms: delay.p50Ms,
+            loopMaxMs: delay.maxMs,
+          }),
+        )
+      }
+    },
+    noteParsedBody(req, body) {
+      const entry = pending.get(req)
+      if (!entry) return
+      if (body === null || typeof body !== "object" || Array.isArray(body)) return
+      const message = body as Record<string, unknown>
+      if (message.method !== "tools/call") return
+      const params = message.params
+      if (params === null || typeof params !== "object" || Array.isArray(params)) return
+      const name = (params as Record<string, unknown>).name
+      if (typeof name === "string") {
+        const trimmed = name.trim()
+        if (trimmed !== "") entry.mcpTool = sanitizeToken(trimmed, 80)
+      }
+    },
+    close() {
+      if (closed) return
+      closed = true
+      delayReader.close()
+    },
+  }
+}
+
+export interface ForwardedRequestEvents {
+  emit(event: { type: "remote-log"; at: string; line: string }): void
+}
+
+/**
+ * Diagnostic: emit forwarded requests (those carrying XFF) onto the events
+ * stream so /events tailers can see what cloudflared actually sends.
+ * Loopback-only traffic stays quiet to avoid flooding subscribers during
+ * normal local use. Kept verbatim from `http-server.ts`.
+ */
+export function emitForwardedRequestDiagnostic(
+  req: Pick<IncomingMessage, "headers" | "method">,
+  url: string,
+  events: ForwardedRequestEvents,
+): void {
+  if (!req.headers["x-forwarded-for"]) return
+  // Redact the query string: it can carry secrets (`?token=`,
+  // `?scope=`) that must not land in the event log / stderr.
+  const loggedUrl = url.includes("?")
+    ? url.slice(0, url.indexOf("?")) + "?<redacted>"
+    : url
+  events.emit({
+    type: "remote-log",
+    at: new Date().toISOString(),
+    line: `[http-in] ${req.method} ${loggedUrl} host=${req.headers.host ?? "?"} xff=${String(req.headers["x-forwarded-for"])}`,
+  })
+}
