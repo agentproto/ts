@@ -48,6 +48,21 @@ describe("default (eager) registry: the six existing tools", () => {
   })
 })
 
+describe("drop on an eager registry", () => {
+  it("a job dropped while running writes no file when it settles, and fires no callback", async () => {
+    let release!: (v: number) => void
+    const seen: string[] = []
+    const reg = createBackgroundJobRegistry<number>({ idPrefix: "wgc_", defaultDir: dir })
+    const { job } = reg.start(() => new Promise<number>(r => (release = r)), { onSettle: j => seen.push(j.status) })
+    reg.drop(job.id)
+    release(1)
+    await tick()
+    expect(await readdir(dir).catch(() => [])).toEqual([])
+    expect(seen).toEqual([])
+    expect(reg.get(job.id)).toBeUndefined()
+  })
+})
+
 describe("lazyFile registry (tool jobs)", () => {
   const lazy = (extra: object = {}) =>
     createBackgroundJobRegistry<number>({ idPrefix: "tj_", defaultDir: dir, lazyFile: true, ...extra })

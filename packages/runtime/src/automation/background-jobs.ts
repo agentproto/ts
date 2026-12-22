@@ -206,7 +206,7 @@ export function createBackgroundJobRegistry<T>(opts: BackgroundJobRegistryOption
       })
       void promise.then(
         async result => {
-          if (job.status !== "running") return
+          if (job.status !== "running" || dropped.has(job)) return
           // Held in memory at once (a caller paging the result it was just
           // handed must not race the write below); `status` still flips to
           // `done` only after the file is saved, so a `resultPath` reported by
@@ -214,7 +214,10 @@ export function createBackgroundJobRegistry<T>(opts: BackgroundJobRegistryOption
           job.result = result
           if (!opts.lazyFile) {
             await writeJobFile(job)
-            if (job.status !== "running") return
+            if (job.status !== "running" || dropped.has(job)) {
+              if (dropped.has(job) && job.resultPath) void unlink(job.resultPath).catch(() => {})
+              return
+            }
           }
           job.status = "done"
           job.endedAt = new Date().toISOString()
@@ -223,7 +226,7 @@ export function createBackgroundJobRegistry<T>(opts: BackgroundJobRegistryOption
           finish()
         },
         async err => {
-          if (job.status !== "running") return
+          if (job.status !== "running" || dropped.has(job)) return
           job.status = "failed"
           job.endedAt = new Date().toISOString()
           job.error = err instanceof Error ? err.message : String(err)
