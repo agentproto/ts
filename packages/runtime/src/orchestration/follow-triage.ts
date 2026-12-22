@@ -27,7 +27,8 @@
  * The module is pure: it takes an event, the resolved config, and a small
  * set of FACTS the engine knows (did this session just report up? is it a
  * live session of the follower? did a new turn start? did its cron run
- * finish OK?) and returns a decision. No I/O except the classifier call and
+ * finish OK? was the follower already told about its last turn?) and returns
+ * a decision. No I/O except the classifier call and
  * the optional JSONL ledger, both injected by the caller.
  */
 
@@ -72,6 +73,11 @@ export interface FollowTriageRules {
   /** `exited` for a session whose cron run finished OK → `drop`. The cron
    *  run already reported its own success. */
   cronOk: boolean
+  /** `exited` with a routine idle-retirement reason (`idle-reaped` /
+   *  `guard-reaped`), for a session whose LAST turn-end already went through
+   *  this follower's follow and that started no new turn since → `fyi`. The
+   *  exit says nothing the turn-end did not. */
+  exitAfterTurnEnd: boolean
   /** `turn-end` from a session that reported UP to the follower in the
    *  last `reportWindowMs` → `drop`: the report already arrived, the
    *  turn-end is the echo. */
@@ -89,6 +95,7 @@ export const DEFAULT_FOLLOW_TRIAGE_RULES: FollowTriageRules = {
   ownTaskChanges: true,
   operatorExit: true,
   cronOk: true,
+  exitAfterTurnEnd: true,
   reportedTurnEnd: true,
   emptyTurnEnd: true,
   ownPr: true,
@@ -204,6 +211,10 @@ export interface TriageFacts {
    *  provider can match a command cron by its `cron:<jobId>` label and the
    *  exit time; one-argument providers remain valid. */
   cronOk?: (sessionId: string, event?: TriageEvent) => boolean | undefined
+  /** For an `exited` event: did a `turn-end` of that session already go
+   *  through this follower's follow (delivered, or downgraded / dropped by
+   *  triage), with no new turn of the session started after it? */
+  toldLastTurn?: (event: TriageEvent) => boolean
 }
 
 /** The outcome of classifying one event. `rule` names the rule that fired
@@ -221,6 +232,7 @@ export const TRIAGE_RULES = {
   ownTaskChanges: "own-task-changed",
   operatorExit: "operator-exit",
   cronOk: "cron-ok",
+  exitAfterTurnEnd: "exit-after-turn-end",
   reportedTurnEnd: "reported-turn-end",
   emptyTurnEnd: "empty-turn-end",
   ownPr: "own-pr",
@@ -246,12 +258,26 @@ export function followFloor(event: FollowEvent, awaitingInput?: boolean): Floor 
  *  steward-abandoned exit is an outcome the follower still wants to hear. */
 const OPERATOR_EXIT_REASONS: ReadonlySet<string> = new Set(["operator-stopped", "operator-completed"])
 
+/** Exit reasons that mean "an idle session was retired by routine
+ *  housekeeping": the idle reaper (`idle-reaped`) and the host guard's
+ *  periodic reap (`guard-reaped`). Both only ever apply to a session that is
+ *  NOT mid-turn, leave it resumable, and carry no outcome of their own.
+ *
+ *  An explicit allowlist, deliberately this narrow. Everything else still
+ *  wakes: a failure or a cap (`crashed`, `provider-limit`,
+ *  `cost-cap-exceeded`, `context-hard-stop`, `sandbox_gone`), a verdict the
+ *  follower still wants to hear (`steward-completed`, `steward-abandoned`), a
+ *  teardown decided elsewhere (`daemon-restart`, `restarted`, `parent-exited`,
+ *  `policy-cleanup`, `forgotten`, `sandbox-expired`), and an exit with an
+ *  unknown or missing reason. */
+const IDLE_RETIREMENT_EXIT_REASONS: ReadonlySet<string> = new Set(["idle-reaped", "guard-reaped"])
+
 /**
  * The deterministic rules. Pure: same event + same facts ⇒ same decision.
  *
  * Order matters and is fixed:
  *  1. a floored event (never overridable),
- *  2. the six operator-tunable rules, in declaration order,
+ *  2. the seven operator-tunable rules, in declaration order,
  *  3. default → `wake`.
  */
 export function classifyFollowEvent(
@@ -286,7 +312,22 @@ export function classifyFollowEvent(
     return { decision: "drop", rule: TRIAGE_RULES.cronOk }
   }
 
-  // 5. The turn-end of a session that just reported up: the echo of a
+  // 5. An idle session retired after a turn the follower already heard
+  //    about: the exit repeats the turn-end. Sits AFTER the two other exit
+  //    rules so their verdicts are unchanged (an operator stop stays
+  //    `operator-exit`, a successful cron run is still dropped as `cron-ok`),
+  //    and before the turn-end rules, which never look at an `exited`.
+  if (
+    rules.exitAfterTurnEnd &&
+    event.event === "exited" &&
+    event.reason !== undefined &&
+    IDLE_RETIREMENT_EXIT_REASONS.has(event.reason) &&
+    facts.toldLastTurn?.(event) === true
+  ) {
+    return { decision: "fyi", rule: TRIAGE_RULES.exitAfterTurnEnd }
+  }
+
+  // 6. The turn-end of a session that just reported up: the echo of a
   //    message the follower already has.
   if (
     rules.reportedTurnEnd &&
@@ -296,7 +337,7 @@ export function classifyFollowEvent(
     return { decision: "drop", rule: TRIAGE_RULES.reportedTurnEnd }
   }
 
-  // 6. An empty/cancelled turn-end that a new turn superseded: noise.
+  // 7. An empty/cancelled turn-end that a new turn superseded: noise.
   if (
     rules.emptyTurnEnd &&
     event.event === "turn-end" &&
@@ -306,7 +347,7 @@ export function classifyFollowEvent(
     return { decision: "fyi", rule: TRIAGE_RULES.emptyTurnEnd }
   }
 
-  // 7. A PR opened by one of the follower's OWN live sessions: the
+  // 8. A PR opened by one of the follower's OWN live sessions: the
   //    follower will hear about it from there.
   if (
     rules.ownPr &&

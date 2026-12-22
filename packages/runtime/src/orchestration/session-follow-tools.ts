@@ -72,6 +72,12 @@ export const followTriageSchema = z
       ownTaskChanges: z.boolean().optional().describe("Your own task-board writes → drop."),
       operatorExit: z.boolean().optional().describe("Exits you or the operator asked for → fyi."),
       cronOk: z.boolean().optional().describe("A cron run that finished OK → drop."),
+      exitAfterTurnEnd: z
+        .boolean()
+        .optional()
+        .describe(
+          "An idle session retired (`idle-reaped` / `guard-reaped`) after a turn-end you already got, with no new turn since → fyi.",
+        ),
       reportedTurnEnd: z
         .boolean()
         .optional()

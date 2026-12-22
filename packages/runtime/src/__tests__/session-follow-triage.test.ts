@@ -3,8 +3,9 @@
  *
  * Covered here:
  *  - each rule in isolation (task-changed by the follower, operator exit,
- *    cron exit, reported turn-end, empty turn-end superseded by a new turn,
- *    PR opened by one of the follower's own live sessions),
+ *    cron exit, idle retirement after a turn-end the follower already got,
+ *    reported turn-end, empty turn-end superseded by a new turn, PR opened by
+ *    one of the follower's own live sessions),
  *  - the always-wake invariants (awaiting-input, crashed, a turn-end with a
  *    question),
  *  - the silent digest (every event fyi/drop ⇒ the inbox, never a wake),
@@ -23,7 +24,7 @@ import { createSessionEventBus, type SessionEventBus } from "../sessions/event-b
 import type { SessionMessage } from "../messaging/session-message.js"
 import { createSessionFollowStore, type SessionFollowInput } from "../orchestration/session-follow-store.js"
 import { wireSessionFollow, type SessionFollowHandle } from "../orchestration/session-follow.js"
-import { upsertSessionFollow } from "../orchestration/session-follow-tools.js"
+import { followTriageSchema, upsertSessionFollow } from "../orchestration/session-follow-tools.js"
 import type { SessionDescriptor } from "../sessions/sessions.js"
 import {
   classifyFollowEvent,
@@ -168,6 +169,86 @@ describe("follow-triage", () => {
         cronOk: id => (id === "cron-1" ? true : undefined),
       })
       expect(res).toEqual({ decision: "drop", rule: "cron-ok" })
+    })
+
+    it("fyi's an idle retirement after a turn-end the follower already got", () => {
+      for (const reason of ["idle-reaped", "guard-reaped"]) {
+        const res = classifyFollowEvent({ ...base, event: "exited", reason }, DEFAULT_FOLLOW_TRIAGE_RULES, {
+          toldLastTurn: () => true,
+        })
+        expect(res).toEqual({ decision: "fyi", rule: "exit-after-turn-end" })
+      }
+    })
+
+    it("keeps waking on an exit that is not an idle retirement, whatever the follower was told", () => {
+      const told: TriageFacts = { toldLastTurn: () => true }
+      const clean = classifyFollowEvent({ ...base, event: "exited", reason: "idle-reaped" }, DEFAULT_FOLLOW_TRIAGE_RULES, told)
+      expect(clean.rule).toBe("exit-after-turn-end")
+      const stillWaking = [
+        undefined,
+        "not-a-known-reason",
+        "crashed",
+        "provider-limit",
+        "cost-cap-exceeded",
+        "context-hard-stop",
+        "sandbox_gone",
+        "sandbox-expired",
+        "steward-completed",
+        "steward-abandoned",
+        "daemon-restart",
+        "restarted",
+        "parent-exited",
+        "policy-cleanup",
+        "forgotten",
+      ]
+      for (const reason of stillWaking) {
+        const res = classifyFollowEvent(
+          { ...base, event: "exited", ...(reason ? { reason } : {}) },
+          DEFAULT_FOLLOW_TRIAGE_RULES,
+          told,
+        )
+        expect(res, String(reason)).toEqual({ decision: "wake", rule: "default" })
+      }
+      // The floor is untouched: a crash stays an always-wake event.
+      expect(
+        classifyFollowEvent({ ...base, event: "crashed", reason: "idle-reaped" }, DEFAULT_FOLLOW_TRIAGE_RULES, told),
+      ).toEqual({ decision: "wake", rule: "always-wake" })
+    })
+
+    it("needs the told-last-turn fact: unknown or false keeps the wake", () => {
+      const ev = { ...base, event: "exited", reason: "idle-reaped" } as const
+      expect(classifyFollowEvent(ev, DEFAULT_FOLLOW_TRIAGE_RULES, { toldLastTurn: () => true }).decision).toBe("fyi")
+      expect(classifyFollowEvent(ev, DEFAULT_FOLLOW_TRIAGE_RULES, { toldLastTurn: () => false })).toEqual({
+        decision: "wake",
+        rule: "default",
+      })
+      expect(classifyFollowEvent(ev, DEFAULT_FOLLOW_TRIAGE_RULES)).toEqual({ decision: "wake", rule: "default" })
+    })
+
+    it("lets operator-exit and cron-ok keep their verdicts over exit-after-turn-end", () => {
+      const told: TriageFacts = { toldLastTurn: () => true }
+      expect(DEFAULT_FOLLOW_TRIAGE_RULES.exitAfterTurnEnd).toBe(true)
+      for (const reason of ["operator-stopped", "operator-completed"]) {
+        expect(
+          classifyFollowEvent({ ...base, event: "exited", reason }, DEFAULT_FOLLOW_TRIAGE_RULES, told),
+        ).toEqual({ decision: "fyi", rule: "operator-exit" })
+      }
+      expect(
+        classifyFollowEvent({ ...base, event: "exited", reason: "idle-reaped" }, DEFAULT_FOLLOW_TRIAGE_RULES, {
+          ...told,
+          cronOk: () => true,
+        }),
+      ).toEqual({ decision: "drop", rule: "cron-ok" })
+    })
+
+    it("restores the wake when exit-after-turn-end is switched off", () => {
+      const ev = { ...base, event: "exited", reason: "idle-reaped" } as const
+      const told: TriageFacts = { toldLastTurn: () => true }
+      expect(classifyFollowEvent(ev, DEFAULT_FOLLOW_TRIAGE_RULES, told).rule).toBe("exit-after-turn-end")
+      expect(classifyFollowEvent(ev, { ...DEFAULT_FOLLOW_TRIAGE_RULES, exitAfterTurnEnd: false }, told)).toEqual({
+        decision: "wake",
+        rule: "default",
+      })
     })
 
     it("drops the turn-end of a session that just reported up", () => {
@@ -607,7 +688,215 @@ describe("follow-triage", () => {
     })
   })
 
+  // ── An exit after a turn-end the follower already got ───────────────
+
+  describe("exit after a turn-end the follower already got", () => {
+    const ledger = (): { type: string; subject: string; rule: string; level: number; target: { id: string } }[] =>
+      readFileSync(join(tmp, "delivery-ledger.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map(l => JSON.parse(l) as never)
+    const exitLine = (sessionId: string, follower = "chief") =>
+      ledger().find(l => l.type === "exited" && l.subject === sessionId && l.target.id === follower)
+    const turnStart = (sessionId: string, ts: string): void => {
+      bus.emit({ type: "session:turn-start", sessionId, ts } as never)
+    }
+    const idleExit = (sessionId: string, extra: Record<string, unknown> = {}): void =>
+      exited(sessionId, { status: "killed", reason: "idle-reaped", ts: at(60_000), ...extra })
+
+    it("sends an idle retirement to the inbox once the turn-end was delivered", async () => {
+      const { sent } = setup([running("chief"), running("w"), running("g")], {
+        selector: { sessionIds: ["w", "g"] },
+        triage: { enabled: true },
+      })
+      turnEnd("w")
+      turnEnd("g")
+      await handle!.flush()
+      expect(sent).toHaveLength(1)
+      expect(sent[0]!.urgency).toBe("next-turn")
+      idleExit("w")
+      idleExit("g", { reason: "guard-reaped" })
+      await handle!.flush()
+      expect(sent).toHaveLength(2)
+      expect(sent[1]!.urgency).toBe("fyi")
+      expect(sent[1]!.text).toContain("for your information only")
+      expect(exitLine("w")).toMatchObject({ rule: "exit-after-turn-end", level: 1 })
+      expect(exitLine("g")).toMatchObject({ rule: "exit-after-turn-end", level: 1 })
+    })
+
+    it("downgrades the exit that rides in the same digest as its turn-end", async () => {
+      const { sent } = setup([running("chief"), running("w")], {
+        selector: { sessionIds: ["w"] },
+        triage: { enabled: true },
+      })
+      turnEnd("w")
+      idleExit("w")
+      await handle!.flush()
+      expect(sent).toHaveLength(1)
+      expect(sent[0]!.urgency).toBe("next-turn")
+      expect(sent[0]!.text).toContain("turn-end")
+      expect(sent[0]!.text).toContain("1 other event(s) in info")
+      expect(exitLine("w")).toMatchObject({ rule: "exit-after-turn-end", level: 1 })
+    })
+
+    it("counts a turn-end that triage dropped on purpose", async () => {
+      const { sent } = setup([running("chief"), running("w")], {
+        selector: { sessionIds: ["w"] },
+        triage: { enabled: true },
+      })
+      bus.emit({
+        type: "session:message",
+        sessionId: "chief",
+        messageId: "msg_1",
+        fromSessionId: "w",
+        relation: "child",
+        kind: "report",
+        urgency: "next-turn",
+        ts: at(-5_000),
+      } as never)
+      turnEnd("w") // dropped: reported-turn-end
+      await handle!.flush()
+      expect(sent).toHaveLength(0)
+      idleExit("w")
+      await handle!.flush()
+      expect(sent).toHaveLength(1)
+      expect(sent[0]!.urgency).toBe("fyi")
+      expect(exitLine("w")).toMatchObject({ rule: "exit-after-turn-end", level: 1 })
+    })
+
+    it("still wakes when the exit reason is a failure or an outcome, not an idle retirement", async () => {
+      const reasons = ["steward-abandoned", "steward-completed", "provider-limit", "daemon-restart", undefined]
+      const ids = reasons.map((_, i) => `w${i}`)
+      const { sent } = setup([running("chief"), running("ok"), ...ids.map(id => running(id))], {
+        selector: { sessionIds: ["ok", ...ids] },
+        triage: { enabled: true },
+      })
+      for (const id of ["ok", ...ids]) turnEnd(id)
+      await handle!.flush()
+      idleExit("ok")
+      reasons.forEach((reason, i) =>
+        exited(ids[i]!, { status: "killed", ts: at(60_000), ...(reason ? { reason } : {}) }),
+      )
+      await handle!.flush()
+      expect(sent.at(-1)!.urgency).toBe("next-turn")
+      expect(exitLine("ok")).toMatchObject({ rule: "exit-after-turn-end", level: 1 })
+      for (const id of ids) expect(exitLine(id), id).toMatchObject({ rule: "default", level: 2 })
+    })
+
+    it("still wakes on a crash after a delivered turn-end", async () => {
+      const { sent } = setup([running("chief"), running("ok"), running("w")], {
+        selector: { sessionIds: ["ok", "w"] },
+        triage: { enabled: true },
+      })
+      turnEnd("ok")
+      turnEnd("w")
+      await handle!.flush()
+      idleExit("ok")
+      exited("w", { status: "error", reason: "crashed", ts: at(60_000) })
+      await handle!.flush()
+      expect(sent.at(-1)!.urgency).toBe("next-turn")
+      expect(exitLine("ok")).toMatchObject({ rule: "exit-after-turn-end", level: 1 })
+      expect(ledger().find(l => l.type === "crashed" && l.subject === "w")).toMatchObject({
+        rule: "always-wake",
+        level: 3,
+      })
+    })
+
+    it("still wakes a follower that never saw a turn-end of that session", async () => {
+      const { sent, store } = setup([running("chief"), running("other"), running("w"), running("quiet")], {
+        selector: { sessionIds: ["w", "quiet"] },
+        triage: { enabled: true },
+      })
+      // `other` follows exits only: no turn-end of `w` ever goes through it.
+      store.upsert({
+        key: "exits-only",
+        batchMs: 0,
+        follower: "other",
+        selector: { sessionIds: ["w"] },
+        events: ["exited"],
+        triage: { enabled: true },
+      })
+      turnEnd("w")
+      await handle!.flush()
+      idleExit("w")
+      idleExit("quiet") // no turn-end at all
+      await handle!.flush()
+      expect(exitLine("w", "chief")).toMatchObject({ rule: "exit-after-turn-end", level: 1 })
+      expect(exitLine("w", "other")).toMatchObject({ rule: "default", level: 2 })
+      expect(exitLine("quiet", "chief")).toMatchObject({ rule: "default", level: 2 })
+      expect(sent.filter(m => m.to === "other").map(m => m.urgency)).toEqual(["next-turn"])
+    })
+
+    it("still wakes when the session started a new turn after the turn-end", async () => {
+      const { sent } = setup([running("chief"), running("idle"), running("moved")], {
+        selector: { sessionIds: ["idle", "moved"] },
+        triage: { enabled: true },
+      })
+      turnStart("idle", at(-10_000))
+      turnStart("moved", at(-10_000))
+      turnEnd("idle")
+      turnEnd("moved")
+      await handle!.flush()
+      turnStart("moved", at(5_000)) // a new turn the follower heard nothing about
+      idleExit("idle")
+      idleExit("moved")
+      await handle!.flush()
+      expect(sent.at(-1)!.urgency).toBe("next-turn")
+      expect(exitLine("idle")).toMatchObject({ rule: "exit-after-turn-end", level: 1 })
+      expect(exitLine("moved")).toMatchObject({ rule: "default", level: 2 })
+    })
+
+    it("restores the wake for a follow that switches the rule off", async () => {
+      const { sent, store } = setup(
+        [running("chief"), running("other"), running("w")],
+        { selector: { sessionIds: ["w"] }, triage: { enabled: true, rules: { exitAfterTurnEnd: false } } },
+        { triage: defaultFollowTriageConfig() },
+      )
+      store.upsert({
+        key: "rule-on",
+        batchMs: 0,
+        follower: "other",
+        selector: { sessionIds: ["w"] },
+        triage: { enabled: true },
+      })
+      turnEnd("w")
+      await handle!.flush()
+      idleExit("w")
+      await handle!.flush()
+      expect(exitLine("w", "chief")).toMatchObject({ rule: "default", level: 2 })
+      expect(exitLine("w", "other")).toMatchObject({ rule: "exit-after-turn-end", level: 1 })
+      expect(sent.filter(m => m.to === "chief").map(m => m.urgency)).toEqual(["next-turn", "next-turn"])
+      expect(sent.filter(m => m.to === "other").map(m => m.urgency)).toEqual(["next-turn", "fyi"])
+    })
+
+    it("leaves operator-exit and cron-ok in charge of the exits they already handled", async () => {
+      const { sent } = setup(
+        [running("chief"), running("ok"), running("stopped"), running("cron-1")],
+        { selector: { sessionIds: ["ok", "stopped", "cron-1"] }, triage: { enabled: true } },
+        { triageFacts: { cronOk: id => (id === "cron-1" ? true : undefined) } },
+      )
+      for (const id of ["ok", "stopped", "cron-1"]) turnEnd(id)
+      await handle!.flush()
+      idleExit("ok")
+      exited("stopped", { status: "killed", reason: "operator-stopped", ts: at(60_000) })
+      idleExit("cron-1")
+      await handle!.flush()
+      expect(sent.at(-1)!.urgency).toBe("fyi")
+      expect(exitLine("ok")).toMatchObject({ rule: "exit-after-turn-end", level: 1 })
+      expect(exitLine("stopped")).toMatchObject({ rule: "operator-exit", level: 1 })
+      expect(exitLine("cron-1")).toMatchObject({ rule: "cron-ok", level: 0 })
+    })
+  })
+
   // ── The tool surface ────────────────────────────────────────────────
+
+  it("accepts the exit-after-turn-end switch on the `session_follow` triage block", () => {
+    const parsed = followTriageSchema.parse({ enabled: true, rules: { exitAfterTurnEnd: false } })
+    expect(parsed.rules).toEqual({ exitAfterTurnEnd: false })
+    const resolved = resolveFollowTriageConfig(defaultFollowTriageConfig(), parsed)
+    expect(resolved.rules.exitAfterTurnEnd).toBe(false)
+    expect(defaultFollowTriageConfig().rules.exitAfterTurnEnd).toBe(true)
+  })
 
   it("accepts a triage block on `session_follow` and stores it", () => {
     const store = createSessionFollowStore({ persist: false })
