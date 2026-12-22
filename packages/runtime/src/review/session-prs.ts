@@ -8,19 +8,24 @@
  *     `unknown`), review decision (`approved` / `changes_requested` /
  *     `review_required`, or null);
  *   - CI checks summary: every check's name, status and conclusion, plus a
- *     total;
+ *     total and a `truncated` flag (the query reads at most
+ *     {@link SESSION_PRS_CHECKS_CAP} checks);
  *   - changed files: path, additions and deletions, capped at
  *     {@link SESSION_PRS_FILES_CAP} with the full count and a `truncated`
  *     flag.
  *
  * GitHub is read through the daemon's labelled `gh` runner (the same egress
  * meter every other daemon GitHub call goes through) with one GraphQL call
- * per PR. The merged page is cached per session for 30 s, with one in-flight
- * fetch shared by concurrent callers, so polling clients do not hammer
- * GitHub. If a PR cannot be fetched (gh missing, auth/network error, PR not
- * found) the page still carries the PR's known number and url from
- * `openedPrs` with its GitHub fields null and `state: "unknown"`, and the
- * page is `partial: true` with a `reason`.
+ * per PR, at most {@link SESSION_PRS_CONCURRENCY} calls in parallel and at
+ * most {@link SESSION_PRS_CAP} PRs enriched per page (`truncated` /
+ * `totalOpened` on the page when the session opened more). The merged page
+ * is cached per session for 30 s, with one in-flight fetch shared by
+ * concurrent callers, so polling clients do not hammer GitHub; the cache
+ * entry is keyed by the session's current PR list, so a newly opened PR is
+ * picked up immediately. If a PR cannot be fetched (gh missing, auth/network
+ * error, PR not found) the page still carries the PR's known number and url
+ * from `openedPrs` with its GitHub fields null and `state: "unknown"`, and
+ * the page is `partial: true` with a `reason`.
  *
  * Who may ask is the HTTP gate's call (bearer, or a link token whose
  * `sessionId` claim equals `:id`), mirroring `GET /sessions/:id/browsers`.
@@ -32,11 +37,14 @@ import { parsePrUrl } from "./pr.js"
 import { canonicalPrUrl } from "./pr-url.js"
 
 export const SESSION_PRS_CACHE_TTL_MS = 30_000
+export const SESSION_PRS_CAP = 20
+export const SESSION_PRS_CONCURRENCY = 4
 export const SESSION_PRS_FILES_CAP = 100
+export const SESSION_PRS_CHECKS_CAP = 100
 
 const CACHE_CAP = 200
-const MAX_CHECKS = 100
 const MAX_REASON = 300
+const GH_NAME_RE = /^[A-Za-z0-9_.-]+$/
 const MERGEABLE_STATES = new Set([
   "clean",
   "blocked",
@@ -70,6 +78,7 @@ export interface SessionPrCheck {
 
 export interface SessionPrChecksSummary {
   total: number
+  truncated: boolean
   items: SessionPrCheck[]
 }
 
@@ -105,6 +114,10 @@ export interface SessionPrsPage {
   sessionId: string
   generatedAt: string
   prs: SessionPrEntry[]
+  /** True when the session opened more PRs than {@link SESSION_PRS_CAP}. */
+  truncated: boolean
+  /** Distinct PRs the session recorded before the per-page cap. */
+  totalOpened: number
   partial: boolean
   reason?: string
 }
@@ -158,7 +171,10 @@ interface GqlPr {
     nodes?: Array<{
       commit?: {
         statusCheckRollup?: {
-          contexts?: { nodes?: Array<GqlContext | null> } | null
+          contexts?: {
+            totalCount?: number
+            nodes?: Array<GqlContext | null> | null
+          } | null
         } | null
       } | null
     } | null> | null
@@ -178,16 +194,34 @@ interface GqlResponse {
   errors?: Array<{ message?: string }>
 }
 
-const PR_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){number url title isDraft state merged baseRefName headRefName mergeStateStatus reviewDecision commits(last:1){nodes{commit{statusCheckRollup{contexts(first:${MAX_CHECKS}){nodes{__typename ... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}} files(first:${SESSION_PRS_FILES_CAP}){totalCount nodes{path additions deletions}}}}}`
+const PR_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){number url title isDraft state merged baseRefName headRefName mergeStateStatus reviewDecision commits(last:1){nodes{commit{statusCheckRollup{contexts(first:${SESSION_PRS_CHECKS_CAP}){totalCount nodes{__typename ... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}} files(first:${SESSION_PRS_FILES_CAP}){totalCount nodes{path additions deletions}}}}}`
 
-const defaultGhErrorMapper = (r: RunGhResult, args: readonly string[]): Error => {
+/** Map a failed `gh` call to an Error whose message keeps the failure detail
+ *  visible under {@link MAX_REASON}: the long GraphQL `query=` argument is
+ *  replaced by a short target label (and any other oversized argument is
+ *  clipped) so `reasonOf` never truncates away the actual stderr. */
+export function formatGhFailure(r: RunGhResult, args: readonly string[]): Error {
   if (r.errorCode === "ENOENT") {
     return new Error("the GitHub CLI (`gh`) is not installed or not on the daemon's PATH")
   }
-  return new Error(`gh ${args.join(" ")} failed: ${String(r.stderr || r.errorMessage).trim()}`)
+  const detail = String(r.stderr || r.errorMessage).trim() || `exited with code ${r.exitCode}`
+  const valueOf = (key: string): string | undefined => {
+    const hit = args.find(a => a.startsWith(`${key}=`))
+    return hit ? hit.slice(key.length + 1) : undefined
+  }
+  const owner = valueOf("owner")
+  const name = valueOf("name")
+  const number = valueOf("number")
+  const label =
+    owner && name && number
+      ? `gh api graphql (${owner}/${name}#${number})`
+      : `gh ${args
+          .map(a => (a.startsWith("query=") ? "query=<GraphQL>" : a.length > 80 ? `${a.slice(0, 79)}…` : a))
+          .join(" ")}`
+  return new Error(`${label} failed: ${detail}`)
 }
 
-const defaultGh = createGhRunner("session-prs", defaultGhErrorMapper)
+const defaultGh = createGhRunner("session-prs", formatGhFailure)
 
 function reasonOf(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err)
@@ -204,6 +238,13 @@ function parsePrNodes(prs: readonly OpenedPrLike[] | undefined): Array<{ repo: s
     seen.add(url)
     const parsed = parsePrUrl(url)
     if (!parsed) continue
+    const [owner, name, extra] = parsed.repo.split("/")
+    // Only GitHub-legal owner/repo names may reach `gh -F key=value`; a value
+    // starting with `@` would be read by gh as a local file reference.
+    if (!owner || !name || extra !== undefined) continue
+    if (!GH_NAME_RE.test(owner) || !GH_NAME_RE.test(name)) continue
+    if (owner === "." || owner === ".." || name === "." || name === "..") continue
+    if (!Number.isSafeInteger(parsed.number) || parsed.number <= 0 || parsed.number > 2_147_483_647) continue
     out.push({ repo: parsed.repo, number: parsed.number, url })
   }
   return out
@@ -242,9 +283,10 @@ function mapPr(node: GqlPr, fallback: { number: number; url: string }): SessionP
   const rawReview = typeof node.reviewDecision === "string" ? node.reviewDecision.trim() : ""
   const reviewDecision = rawReview ? rawReview.toLowerCase() : null
 
-  const checks = (node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? [])
-    .filter((c): c is GqlContext => !!c)
-    .map(mapContext)
+  const contexts = node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts
+  const rawChecks = (contexts?.nodes ?? []).filter((c): c is GqlContext => !!c)
+  const checks = rawChecks.slice(0, SESSION_PRS_CHECKS_CAP).map(mapContext)
+  const totalChecks = typeof contexts?.totalCount === "number" ? contexts.totalCount : rawChecks.length
   const rawFiles = (node.files?.nodes ?? []).filter((f): f is GqlFile => !!f)
   const totalFiles =
     typeof node.files?.totalCount === "number" ? node.files.totalCount : rawFiles.length
@@ -264,7 +306,11 @@ function mapPr(node: GqlPr, fallback: { number: number; url: string }): SessionP
     headRef: typeof node.headRefName === "string" ? node.headRefName : null,
     mergeableState,
     reviewDecision,
-    checks: { total: checks.length, items: checks },
+    checks: {
+      total: totalChecks,
+      truncated: totalChecks > checks.length || rawChecks.length > checks.length,
+      items: checks,
+    },
     files: {
       total: totalFiles,
       truncated: totalFiles > files.length || rawFiles.length > files.length,
@@ -315,10 +361,29 @@ function fallbackEntry(ref: { number: number; url: string }, err: unknown): Sess
     headRef: null,
     mergeableState: null,
     reviewDecision: null,
-    checks: { total: 0, items: [] },
+    checks: { total: 0, truncated: false, items: [] },
     files: { total: 0, truncated: false, items: [] },
     error: reasonOf(err),
   }
+}
+
+async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out = new Array<R>(items.length)
+  let next = 0
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const index = next++
+      if (index >= items.length) return
+      out[index] = await fn(items[index] as T)
+    }
+  }
+  const workers = Math.min(limit, items.length)
+  await Promise.all(Array.from({ length: workers }, worker))
+  return out
 }
 
 export function createSessionPrsReader(opts: SessionPrsReaderOptions = {}): SessionPrsReader {
@@ -326,61 +391,81 @@ export function createSessionPrsReader(opts: SessionPrsReaderOptions = {}): Sess
   const now = opts.now ?? (() => Date.now())
   const ttl = opts.cacheTtlMs ?? SESSION_PRS_CACHE_TTL_MS
   const log = opts.log
-  const cache = new Map<string, { expiresAt: number; page: SessionPrsPage }>()
-  const inFlight = new Map<string, Promise<SessionPrsPage>>()
+  const cache = new Map<string, { signature: string; expiresAt: number; page: SessionPrsPage }>()
+  const inFlight = new Map<string, { signature: string; promise: Promise<SessionPrsPage> }>()
 
-  async function load(sessionId: string): Promise<SessionPrsPage> {
-    const refs = parsePrNodes(opts.getOpenedPrs?.(sessionId))
+  async function load(
+    sessionId: string,
+    refs: Array<{ repo: string; number: number; url: string }>,
+  ): Promise<SessionPrsPage> {
     if (refs.length === 0) {
-      return { sessionId, generatedAt: new Date(now()).toISOString(), prs: [], partial: false }
+      return {
+        sessionId,
+        generatedAt: new Date(now()).toISOString(),
+        prs: [],
+        truncated: false,
+        totalOpened: 0,
+        partial: false,
+      }
     }
-    const results = await Promise.all(
-      refs.map(async ref => {
-        try {
-          return await fetchPr(gh, ref)
-        } catch (err) {
-          const reason = reasonOf(err)
-          log?.(`[session-prs] ${sessionId} ${ref.url}: ${reason}`)
-          return fallbackEntry(ref, err)
-        }
-      }),
-    )
+    const enriched = refs.slice(0, SESSION_PRS_CAP)
+    const truncated = refs.length > enriched.length
+    const results = await mapLimit(enriched, SESSION_PRS_CONCURRENCY, async ref => {
+      try {
+        return await fetchPr(gh, ref)
+      } catch (err) {
+        const reason = reasonOf(err)
+        log?.(`[session-prs] ${sessionId} ${ref.url}: ${reason}`)
+        return fallbackEntry(ref, err)
+      }
+    })
     const failures = results.filter(r => r.error)
     const partial = failures.length > 0
-    const page: SessionPrsPage = {
+    return {
       sessionId,
       generatedAt: new Date(now()).toISOString(),
       prs: results,
+      truncated,
+      totalOpened: refs.length,
       partial,
       ...(partial ? { reason: failures[0]!.error! } : {}),
     }
-    return page
   }
 
-  return {
-    async list(sessionId: string): Promise<SessionPrsPage> {
-      const at = now()
-      const cached = cache.get(sessionId)
-      if (cached && at < cached.expiresAt) return cached.page
-      const pending = inFlight.get(sessionId)
-      if (pending) return pending
-      const promise = load(sessionId)
-        .then(page => {
+  async function list(sessionId: string): Promise<SessionPrsPage> {
+    const refs = parsePrNodes(opts.getOpenedPrs?.(sessionId))
+    const signature = refs.map(r => r.url).join("\n")
+    const at = now()
+    const cached = cache.get(sessionId)
+    if (cached && cached.signature === signature && at < cached.expiresAt) return cached.page
+    const pending = inFlight.get(sessionId)
+    if (pending) {
+      if (pending.signature === signature) return pending.promise
+      await pending.promise.catch(() => undefined)
+      return list(sessionId)
+    }
+    const entry = { signature } as { signature: string; promise: Promise<SessionPrsPage> }
+    const promise = load(sessionId, refs)
+      .then(page => {
+        if (refs.length > 0) {
           cache.delete(sessionId)
           if (cache.size >= CACHE_CAP) {
             const oldest = cache.keys().next().value
             if (oldest !== undefined) cache.delete(oldest)
           }
-          cache.set(sessionId, { expiresAt: now() + ttl, page })
-          return page
-        })
-        .finally(() => {
-          inFlight.delete(sessionId)
-        })
-      inFlight.set(sessionId, promise)
-      return promise
-    },
+          cache.set(sessionId, { signature, expiresAt: now() + ttl, page })
+        }
+        return page
+      })
+      .finally(() => {
+        if (inFlight.get(sessionId) === entry) inFlight.delete(sessionId)
+      })
+    entry.promise = promise
+    inFlight.set(sessionId, entry)
+    return promise
   }
+
+  return { list }
 }
 
 /** Answer `GET /sessions/:id/prs`. Always ends `res`. */
@@ -397,6 +482,8 @@ export async function serveSessionPrs(
       sessionId,
       generatedAt: new Date().toISOString(),
       prs: [],
+      truncated: false,
+      totalOpened: 0,
       partial: true,
       reason: reasonOf(err),
     }

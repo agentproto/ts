@@ -13,7 +13,11 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import {
   createSessionPrsReader,
+  formatGhFailure,
   SESSION_PRS_CACHE_TTL_MS,
+  SESSION_PRS_CAP,
+  SESSION_PRS_CHECKS_CAP,
+  SESSION_PRS_CONCURRENCY,
   SESSION_PRS_FILES_CAP,
   type SessionPrsGhRunner,
   type SessionPrsPage,
@@ -171,6 +175,7 @@ describe("session PRs reader", () => {
       reviewDecision: "approved",
     })
     expect(first.checks.total).toBe(3)
+    expect(first.checks.truncated).toBe(false)
     expect(first.checks.items).toEqual([
       { name: "ci", status: "completed", conclusion: "success" },
       { name: "legacy", status: "completed", conclusion: "failure" },
@@ -187,7 +192,7 @@ describe("session PRs reader", () => {
       state: "merged",
       mergeableState: "unstable",
       reviewDecision: "changes_requested",
-      checks: { total: 0, items: [] },
+      checks: { total: 0, truncated: false, items: [] },
     })
     expect(page.prs[2]).toMatchObject({ state: "closed", mergeableState: "dirty", reviewDecision: null })
   })
@@ -266,7 +271,7 @@ describe("session PRs reader", () => {
       headRef: null,
       mergeableState: null,
       reviewDecision: null,
-      checks: { total: 0, items: [] },
+      checks: { total: 0, truncated: false, items: [] },
       files: { total: 0, truncated: false, items: [] },
     })
     expect(page.prs[1]?.error).toContain("HTTP 503")
@@ -282,9 +287,168 @@ describe("session PRs reader", () => {
       getOpenedPrs: () => [],
     })
     const page = await reader.list("sess_a")
-    expect(page).toMatchObject({ sessionId: "sess_a", prs: [], partial: false })
+    expect(page).toMatchObject({
+      sessionId: "sess_a",
+      prs: [],
+      truncated: false,
+      totalOpened: 0,
+      partial: false,
+    })
     expect(page.reason).toBeUndefined()
     expect(calls).toBe(0)
+  })
+
+  it("keeps the real gh failure detail in partial reasons instead of the GraphQL query", async () => {
+    const args = [
+      "api",
+      "graphql",
+      "-F",
+      "owner=acme",
+      "-F",
+      "name=demo",
+      "-F",
+      "number=7",
+      "-f",
+      `query=query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){${"x".repeat(400)}}}`,
+    ]
+    const err = formatGhFailure(
+      {
+        exitCode: 1,
+        stdout: "",
+        stderr: "HTTP 503: Service Unavailable (https://api.github.com/graphql)",
+        errorMessage: `Command failed: gh ${args.join(" ")}`,
+      },
+      args,
+    )
+    expect(err.message).toContain("acme/demo#7")
+    expect(err.message).toContain("HTTP 503")
+    expect(err.message).not.toContain("query($owner")
+    expect(err.message).not.toContain("xxxx")
+
+    const reader = createSessionPrsReader({
+      gh: async () => {
+        throw err
+      },
+      getOpenedPrs: () => [{ url: "https://github.com/acme/demo/pull/7", number: 7 }],
+    })
+    const page = await reader.list("sess_a")
+    expect(page.partial).toBe(true)
+    expect(page.reason).toContain("HTTP 503")
+    expect(page.reason).not.toContain("query($owner")
+    expect(page.reason!.length).toBeLessThanOrEqual(300)
+  })
+
+  it("ignores PR urls whose owner or repo is not a legal GitHub name", async () => {
+    const calls: string[][] = []
+    const gh = fakeGh({ 1: pull(1), 2: pull(2) }, calls)
+    const reader = createSessionPrsReader({
+      gh,
+      getOpenedPrs: () => [
+        { url: "https://github.com/@package.json/x/pull/1", number: 1 },
+        { url: "https://github.com/ac me/demo/pull/1", number: 1 },
+        { url: "https://github.com/acme/demo/pull/2", number: 2 },
+      ],
+    })
+    const page = await reader.list("sess_a")
+    expect(page.prs.map(p => p.number)).toEqual([2])
+    expect(page.totalOpened).toBe(1)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toContain("owner=acme")
+  })
+
+  it("caps checks with totalCount and flags truncation", async () => {
+    const gh = fakeGh({
+      1: pull(1, {
+        commits: {
+          nodes: [
+            {
+              commit: {
+                statusCheckRollup: {
+                  contexts: {
+                    totalCount: SESSION_PRS_CHECKS_CAP + 50,
+                    nodes: [
+                      { __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SUCCESS" },
+                      { __typename: "CheckRun", name: "lint", status: "IN_PROGRESS", conclusion: null },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        },
+      }),
+    })
+    const reader = createSessionPrsReader({
+      gh,
+      getOpenedPrs: () => [{ url: "https://github.com/acme/demo/pull/1", number: 1 }],
+    })
+    const page = await reader.list("sess_a")
+    expect(page.prs[0]?.checks).toMatchObject({
+      total: SESSION_PRS_CHECKS_CAP + 50,
+      truncated: true,
+    })
+    expect(page.prs[0]?.checks.items).toHaveLength(2)
+  })
+
+  it("bounds gh concurrency and caps the number of PRs enriched per page", async () => {
+    const total = SESSION_PRS_CAP + 10
+    let active = 0
+    let maxActive = 0
+    let calls = 0
+    const gh: SessionPrsGhRunner = async args => {
+      calls++
+      active++
+      maxActive = Math.max(maxActive, active)
+      await new Promise(resolve => setTimeout(resolve, 5))
+      active--
+      const number = Number(args.find(a => a.startsWith("number="))?.slice("number=".length))
+      return JSON.stringify({ data: { repository: { pullRequest: pull(number) } } })
+    }
+    const reader = createSessionPrsReader({
+      gh,
+      getOpenedPrs: () =>
+        Array.from({ length: total }, (_, i) => ({
+          url: `https://github.com/acme/demo/pull/${i + 1}`,
+          number: i + 1,
+        })),
+    })
+    const page = await reader.list("sess_a")
+    expect(page.truncated).toBe(true)
+    expect(page.totalOpened).toBe(total)
+    expect(page.prs).toHaveLength(SESSION_PRS_CAP)
+    expect(page.prs.map(p => p.number)).toEqual(
+      Array.from({ length: SESSION_PRS_CAP }, (_, i) => i + 1),
+    )
+    expect(calls).toBe(SESSION_PRS_CAP)
+    expect(maxActive).toBeLessThanOrEqual(SESSION_PRS_CONCURRENCY)
+    expect(maxActive).toBeGreaterThan(1)
+  })
+
+  it("revalidates the cache when the session records a new PR", async () => {
+    let opened: Array<{ url: string; number: number }> = []
+    const calls: string[][] = []
+    const gh = fakeGh({ 1: pull(1), 2: pull(2) }, calls)
+    const reader = createSessionPrsReader({ gh, getOpenedPrs: () => opened })
+
+    const empty = await reader.list("sess_a")
+    expect(empty.prs).toHaveLength(0)
+    expect(calls).toHaveLength(0)
+
+    opened = [{ url: "https://github.com/acme/demo/pull/1", number: 1 }]
+    const first = await reader.list("sess_a")
+    expect(first.prs.map(p => p.number)).toEqual([1])
+    expect(calls).toHaveLength(1)
+
+    opened = [
+      { url: "https://github.com/acme/demo/pull/1", number: 1 },
+      { url: "https://github.com/acme/demo/pull/2", number: 2 },
+    ]
+    const second = await reader.list("sess_a")
+    expect(second.prs.map(p => p.number)).toEqual([1, 2])
+    expect(calls).toHaveLength(3)
+
+    await reader.list("sess_a")
+    expect(calls).toHaveLength(3)
   })
 })
 
@@ -364,8 +528,15 @@ describe("session PRs HTTP route", () => {
       const body = (await res.json()) as SessionPrsPage
       expect(body.sessionId).toBe(sessionId)
       expect(body.partial).toBe(false)
+      expect(body.truncated).toBe(false)
+      expect(body.totalOpened).toBe(1)
       expect(body.prs).toHaveLength(1)
-      expect(body.prs[0]).toMatchObject({ number: 1, state: "open", mergeableState: "clean" })
+      expect(body.prs[0]).toMatchObject({
+        number: 1,
+        state: "open",
+        mergeableState: "clean",
+        checks: { total: 3, truncated: false },
+      })
 
       const unknown = await fetch(`${base}/sessions/sess_unknown/prs`, { headers: bearer })
       expect(unknown.status).toBe(404)

@@ -959,7 +959,8 @@ export async function startHttpServer(
 
   // Bureau-backed `.jpg` for a session id that is not a chrome-live browser
   // descriptor (one cache per server, see session-screencast.ts).
-  const sessionScreencast = opts.sessionScreencast ?? createSessionScreencastReader({ callImportedTool: opts.appToolCallDeps?.callImportedTool })
+  const sessionScreencast = opts.sessionScreencast ??
+    createSessionScreencastReader({ callImportedTool: opts.appToolCallDeps?.callImportedTool })
 
   /**
    * Returns true when this `path` + `method` is a mutating /sessions/*
@@ -969,13 +970,13 @@ export async function startHttpServer(
    */
   // The daemon live relay of a session's Bureau tab (session-live-relay.ts):
   // one cap and one remembered-streams map per server.
-  const sessionLiveRelay = opts.sessionLiveRelay ?? createSessionLiveRelay({ callImportedTool: opts.appToolCallDeps?.callImportedTool })
+  const sessionLiveRelay = opts.sessionLiveRelay ??
+    createSessionLiveRelay({ callImportedTool: opts.appToolCallDeps?.callImportedTool })
 
-  const sessionBrowsers = opts.sessionBrowsers ?? createSessionBrowsersReader({ callImportedTool: opts.appToolCallDeps?.callImportedTool, screencast: sessionScreencast, getRecordingsUrl: id => opts.sessions?.get(id)?.browserRecordings?.url, listKept: id => sessionLiveRelay.listKept(id), history: opts.browserTabHistory })
+  const sessionBrowsers = opts.sessionBrowsers ?? createSessionBrowsersReader({
+    callImportedTool: opts.appToolCallDeps?.callImportedTool, screencast: sessionScreencast, getRecordingsUrl: id => opts.sessions?.get(id)?.browserRecordings?.url, listKept: id => sessionLiveRelay.listKept(id), history: opts.browserTabHistory })
   const sessionPrs = opts.sessionPrs ?? createSessionPrsReader({ getOpenedPrs: id => opts.sessions?.get(id)?.openedPrs })
-
-  /** The screencast spellings, the live relay pair, the browser list + its
-   *  recorded pixels and the PR list: gated like a mutating route. */
+  /** Screencast, live relay, browser list + pixels and PR list: gated like a mutating route. */
   function isScreencastSessionsRoute(path: string): boolean {
     return /^\/sessions\/[^/]+\/(?:screencast(?:\.(?:jpg|mjpg))?|live\.mjpeg|live\/[^/]+\/replay\.mp4|browsers(?:\/[^/]+\/(?:thumbnail\.jpg|recording\.mp4))?|prs)$/.test(path)
   }
@@ -3216,8 +3217,7 @@ export async function startHttpServer(
             await sessionLiveRelay.serveReplay(req, res, liveReplay[1] as string, liveReplay[2] as string)
             return
           }
-          if (await handleSessionBrowsersRoute(req, res, path, sessionBrowsers, id => opts.sessions?.get(id) !== undefined)) return
-          if (await handleSessionPrsRoute(req, res, path, sessionPrs, id => opts.sessions?.get(id) !== undefined)) return
+          if (await handleSessionBrowsersRoute(req, res, path, sessionBrowsers, id => opts.sessions?.get(id) !== undefined) || await handleSessionPrsRoute(req, res, path, sessionPrs, id => opts.sessions?.get(id) !== undefined)) return
           const bureauScreencast =
             req.method === "GET" ? /^\/sessions\/([^/]+)\/screencast\.jpg$/.exec(path) : null
           if (bureauScreencast) {
