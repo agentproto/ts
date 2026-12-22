@@ -114,6 +114,7 @@ export interface SessionWaitRef {
     | "inbox"
     | "restart"
     | "supervisor"
+    | "tool-job"
   /** A navigable target, when there is one. */
   target?: { type: "session" | "url" | "task" | "job" | "approval"; id: string; url?: string }
   /** Short label ready to display. */

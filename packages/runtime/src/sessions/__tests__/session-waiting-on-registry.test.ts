@@ -58,7 +58,7 @@ function fixture(): Fixture {
     watches: [],
     schedules: [],
     approvals: [],
-    calls: { listFollows: 0, listWatches: 0, listScheduledPrompts: 0, listHeldApprovals: 0 },
+    calls: { listFollows: 0, listWatches: 0, listScheduledPrompts: 0, listHeldApprovals: 0, listToolJobs: 0 },
     sources: {},
   }
   f.sources = {

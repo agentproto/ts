@@ -99,6 +99,16 @@ export interface WaitingOnApprovalSource {
   expiresAt?: string
 }
 
+/** An open tool job (a detached tool call still running) that will report to
+ *  `callerSessionId` when it settles. */
+export interface WaitingOnToolJobSource {
+  id: string
+  callerSessionId: string
+  label: string
+  /** ISO 8601, when the job was detached. */
+  since: string
+}
+
 /** Injected providers, all optional. Each is called at most once per
  *  {@link buildWaitingOnIndex} call. */
 export interface WaitingOnSources {
@@ -106,6 +116,9 @@ export interface WaitingOnSources {
   listWatches?: () => Iterable<WaitingOnWatchSource>
   listScheduledPrompts?: () => Iterable<WaitingOnScheduleSource>
   listHeldApprovals?: () => Iterable<WaitingOnApprovalSource>
+  /** Open tool jobs. Receives the known sessions (the registry cannot list
+   *  every open job across callers, only per caller). */
+  listToolJobs?: (sessions: Iterable<WaitingOnSessionInfo>) => Iterable<WaitingOnToolJobSource>
 }
 
 /** The slice of a session row the index reads to name sessions and resolve
@@ -235,6 +248,18 @@ export function buildWaitingOnIndex(sources: WaitingOnSources, ctx: WaitingOnCon
     }
   }
 
+  if (sources.listToolJobs) {
+    for (const j of sources.listToolJobs(infoById.values())) {
+      const since = iso(j.since)
+      push(j.callerSessionId, {
+        kind: "tool-job",
+        target: { type: "job", id: j.id },
+        label: j.label,
+        ...(since ? { since } : {}),
+      })
+    }
+  }
+
   return out
 }
 
@@ -330,6 +355,7 @@ const KIND_ORDER: Readonly<Record<SessionWaitRef["kind"], number>> = {
   follow: 6,
   inbox: 7,
   supervisor: 8,
+  "tool-job": 9,
 }
 
 const precise = (r: SessionWaitRef): boolean => r.target !== undefined || r.until !== undefined

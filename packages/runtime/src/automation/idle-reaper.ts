@@ -47,10 +47,11 @@ export function hasSessionWait(
   now: number,
   holdsApproval?: (id: string) => boolean,
   childrenBusy = desc.childrenBusy ?? 0,
+  holdsToolJob?: (id: string) => boolean,
 ): boolean {
   return desc.busy === true || desc.awaitingInput === true || desc.awaitingPermission === true ||
     childrenBusy > 0 || (desc.humanValidationUntil ?? 0) > now ||
-    holdsApproval?.(desc.id) === true
+    holdsApproval?.(desc.id) === true || holdsToolJob?.(desc.id) === true
 }
 
 /** Tally of one idle-reap sweep, for the periodic log line + tests. */
@@ -169,10 +170,11 @@ function isReapable(
   thresholds: ReapThresholds,
   byId: ReadonlyMap<string, SessionDescriptor>,
   holdsApproval?: (sessionId: string) => boolean,
+  holdsToolJob?: (sessionId: string) => boolean,
 ): boolean {
   if (desc.kind !== "agent-cli") return false
   if (desc.status !== "running") return false
-  if (hasSessionWait(desc, nowMs, holdsApproval)) return false
+  if (hasSessionWait(desc, nowMs, holdsApproval, undefined, holdsToolJob)) return false
   if (desc.archived === true) return false
   if (desc.keepAlive === true) return false
   if (desc.pinned === true) return false
@@ -227,8 +229,11 @@ export function runIdleReapPass(opts: {
    *  and not consumed (`sessionHoldsApproval`). Such a session is never reaped:
    *  its Bureau tab renders the approval card. Omitted ⇒ no session holds one. */
   holdsApproval?: (sessionId: string) => boolean
+  /** True when the session has an open (detached, running) tool job: its
+   *  report will wake it, so it is never reaped (`session-state.ts`). */
+  holdsToolJob?: (sessionId: string) => boolean
 }): IdleReapSummary {
-  const { registry, isServed, holdsApproval } = opts
+  const { registry, isServed, holdsApproval, holdsToolJob } = opts
   const thresholds: ReapThresholds = {
     general: positive(opts.idleReapAfterMs),
     sandbox: positive(opts.sandboxIdleReapAfterMs),
@@ -246,7 +251,7 @@ export function runIdleReapPass(opts: {
   const all = registry.list({ includeArchived: true })
   const byId = new Map<string, SessionDescriptor>(all.map(d => [d.id, d]))
   const candidates = all.filter(
-    d => (isServed?.(d) ?? true) && isReapable(d, nowMs, thresholds, byId, holdsApproval),
+    d => (isServed?.(d) ?? true) && isReapable(d, nowMs, thresholds, byId, holdsApproval, holdsToolJob),
   )
 
   const summary: IdleReapSummary = {

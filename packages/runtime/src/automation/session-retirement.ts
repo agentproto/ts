@@ -52,7 +52,7 @@ export function isExternalInboxOpen(desc: ExternalInboxFields): boolean {
 }
 
 const AUTOMATED_SOURCE_RE =
-  /^(?:session-follow|sentinel|restart|boot|cron|policy|workflow|daemon:|child:|agent:)/
+  /^(?:session-follow|sentinel|restart|boot|cron|policy|workflow|daemon:|child:|agent:|tool-job:)/
 
 /** Prompt sources that are daemon- or agent-driven rather than a human at a
  *  keyboard (UI chat is `http:chat`, channels are `telegram`/…, the default

@@ -94,6 +94,7 @@ export interface SessionWaitRef {
     | "inbox"
     | "restart"
     | "supervisor"
+    | "tool-job"
   target?: { type: "session" | "url" | "task" | "job" | "approval"; id: string; url?: string }
   label?: string
   since?: string

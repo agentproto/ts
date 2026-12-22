@@ -32,6 +32,7 @@ export function noteTurnEnd(desc: SessionDescriptor, assistantText: string | und
 export interface ReapHolds {
   holdsTask?: (desc: SessionDescriptor) => boolean
   holdsApproval?: (id: string) => boolean
+  holdsToolJob?: (id: string) => boolean
 }
 
 /** A direct guard reap must honor outstanding decisions and task reminders. */
@@ -41,5 +42,5 @@ export function sessionMustNotReap(
   busyChildren: number,
 ): boolean {
   return opts?.holdsTask?.(desc) === true ||
-    hasSessionWait(desc, Date.now(), opts?.holdsApproval, busyChildren)
+    hasSessionWait(desc, Date.now(), opts?.holdsApproval, busyChildren, opts?.holdsToolJob)
 }
