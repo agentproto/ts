@@ -1,0 +1,275 @@
+/**
+ * Shared contract of the tool-call detach feature (docs/design/tool-call-detach.md).
+ *
+ * Types and constants only, no behaviour. The pure modules (`detach-config.ts`,
+ * `report.ts`), the registry (`registry.ts`), the session-side wiring and the
+ * MCP wrapper all import from here, so none of them depends on another's
+ * implementation.
+ */
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+/** Lower bound of `afterMs`, in ms. */
+export const AFTER_MS_MIN = 1_000
+/** Upper bound of `afterMs`, in ms. Keeps the detached result inside an MCP
+ *  client's own timeout (about 60 s). */
+export const AFTER_MS_MAX = 45_000
+/** How long a settled tool job and its result file are kept (24 h). */
+export const TOOL_JOB_RETENTION_MS = 24 * 60 * 60 * 1_000
+/** A session may hold at most this many open (running, detached) jobs; past
+ *  that a call stays synchronous (resolution `reason: "job-cap"`). */
+export const MAX_OPEN_TOOL_JOBS_PER_SESSION = 16
+/** Settled jobs of one session are held this long, then sent as one prompt. */
+export const REPORT_BATCH_WINDOW_MS = 2_000
+/** Prefix of every tool job id: `tj_` followed by 8 lowercase hex digits. */
+export const TOOL_JOB_ID_PREFIX = "tj_"
+/** `_meta` key a client that identified its session may send per call. */
+export const DETACH_META_KEY = "io.agentproto/detach"
+/** Prompt `source` of a report: `tool-job:<jobId>`. */
+export const TOOL_JOB_SOURCE_PREFIX = "tool-job:"
+
+// ---------------------------------------------------------------------------
+// Detach modes and resolution
+// ---------------------------------------------------------------------------
+
+/** `auto`: race the tool against `afterMs`, detach if still running.
+ *  `never`: synchronous. `always`: return the detached result at once. */
+export type DetachMode = "auto" | "never" | "always"
+
+export interface DetachSetting {
+  mode: DetachMode
+  /** Threshold in ms, clamped to [AFTER_MS_MIN, AFTER_MS_MAX]. Ignored for
+   *  `never`, and `always` uses 0. Omitted: the next layer's, else the host
+   *  default's. */
+  afterMs?: number
+}
+
+/** Host default of this slice: detach is off unless a layer above opts in.
+ *  (The design's final target is `auto`; that flip is slice 4.) */
+export const HOST_DETACH_DEFAULT: Readonly<Required<DetachSetting>> = Object.freeze({ mode: "never", afterMs: 15_000 })
+
+/** Which layer decided a resolution. `floor` means the call is in the hard
+ *  `never` set (design section 6). */
+export type DetachLayer = "floor" | "call" | "meta" | "session" | "config" | "builtin" | "host"
+
+/** Why a call is held synchronous by the floor (or by a cap). */
+export type DetachFloorReason =
+  | "no-caller"
+  | "tool-job-tool"
+  | "approval-resolution"
+  | "agent-task"
+  | "input-required"
+  | "ui-resource"
+  | "output-schema"
+  | "job-cap"
+
+/** What the wrapper knows about a call when it resolves the mode. */
+export interface DetachResolveInput {
+  /** Canonical target id (`agentproto/<name>`, `<alias>/<tool>`, `app:<id>/<tool>`). */
+  targetId: string
+  /** Bare tool name as registered (`mcp_imported_call`). */
+  tool: string
+  /** The caller session id; absent means nobody can be woken. */
+  callerSessionId?: string
+  /** The call's own `detach` argument (design 2.4). Layer 1. */
+  callArg?: DetachMode
+  /** `_meta["io.agentproto/detach"]` of the request. Same rank as `callArg`,
+   *  consulted after it. */
+  meta?: DetachMode | DetachSetting
+  /** The session's `detach` spawn option. Layer 2. */
+  session?: DetachSetting
+  /** `tools.detach`, keyed by target id, trailing `*` allowed. Layer 3. */
+  config?: Readonly<Record<string, DetachSetting>>
+  /** `tools.detachDefault`. Layer 5. Absent: {@link HOST_DETACH_DEFAULT}. */
+  hostDefault?: DetachSetting
+  /** The call is answered as an MCP task (AIP-78). */
+  answeredAsTask?: boolean
+  /** The tool declares an `outputSchema`. */
+  hasOutputSchema?: boolean
+  /** The result is known to carry `_meta.ui`. Usually checked only after the
+   *  fact; kept for tools that declare a UI resource up front. */
+  hasUiResult?: boolean
+  /** The call is answered by the human gate with an `InputRequiredResult`. */
+  inputRequired?: boolean
+  /** Open jobs the caller already holds (for the 16-job cap). */
+  openJobCount?: number
+}
+
+export interface DetachResolution {
+  mode: DetachMode
+  /** Effective threshold in ms (0 for `always`, ignored for `never`). */
+  afterMs: number
+  layer: DetachLayer
+  /** Set when `layer` is `floor`, or when a cap forced `never`. */
+  reason?: DetachFloorReason
+}
+
+// ---------------------------------------------------------------------------
+// Jobs
+// ---------------------------------------------------------------------------
+
+export type ToolJobStatus = "running" | "done" | "failed" | "cancelled" | "timed-out"
+
+/** Why a job did not end in `done`. `host-restart`: the daemon stopped while
+ *  the job was running (found at boot). `session-killed`: its caller or owner
+ *  was killed. */
+export type ToolJobFailureReason = "error" | "host-restart" | "session-killed" | "cancelled" | "timed-out"
+
+/** The persisted and in-memory record of one tool job. */
+export interface ToolJob<T = unknown> {
+  /** `tj_<8 hex>`. */
+  id: string
+  status: ToolJobStatus
+  callerSessionId: string
+  /** Bare tool name. */
+  tool: string
+  /** Canonical target id. */
+  targetId: string
+  /** Arguments after redaction (secrets scrubbed by the caller of `start`). */
+  args?: Record<string, unknown>
+  /** ISO 8601, when the handler started. */
+  startedAt: string
+  /** ISO 8601, when the call was returned to the caller as detached. Absent
+   *  while the call is still synchronous. */
+  detachedAt?: string
+  /** ISO 8601, when the job settled. */
+  endedAt?: string
+  result?: T
+  error?: string
+  failureReason?: ToolJobFailureReason
+  /** Short display label for the waiting-on views (`mcp_imported_call crm/export`). */
+  label?: string
+}
+
+/** The result a detached call hands back (design 2.3), identical for every tool. */
+export interface DetachedResult {
+  detached: true
+  jobId: string
+  tool: string
+  /** ISO 8601. */
+  startedAt: string
+  hint: string
+}
+
+/** Text of {@link DetachedResult.hint}. */
+export const DETACHED_HINT =
+  "Still running. You will be prompted with the result when it settles. Keep working; do not poll. tool_job_get reads it on demand."
+
+/** Input of `ToolJobRegistry.start`. */
+export interface ToolJobStartInput {
+  callerSessionId: string
+  tool: string
+  targetId: string
+  args?: Record<string, unknown>
+  label?: string
+  /**
+   * The handler. It receives the job's own abort signal (never the request's):
+   * `cancel`, session kill and the boot sweep abort it. It is the job's
+   * promise; the registry does not retry it.
+   */
+  run: (signal: AbortSignal) => Promise<unknown>
+}
+
+/** Listener called once per job, after it settled and its record was stored. */
+export type ToolJobSettleListener = (job: ToolJob) => void
+
+/** What the wrapper (executor C) and the session wiring (executor B) call. */
+export interface ToolJobRegistry {
+  /** Start `run` as a job. The job is in memory only until {@link markDetached}.
+   *  `promise` is the run itself (resolves with its result, rejects with its
+   *  error), so the wrapper can race it against `afterMs`. */
+  start(input: ToolJobStartInput): { job: ToolJob; promise: Promise<unknown> }
+  /** The call was returned as detached: write the durable `running` record at
+   *  `<agentprotoHome>/tool-jobs/<id>.json` and count the job as open. */
+  markDetached(id: string): ToolJob | undefined
+  /** The run finished before detach: forget the job, leave no file, fire no
+   *  settle listener. Safe to call on a job that already detached (no-op). */
+  drop(id: string): void
+  get(id: string): ToolJob | undefined
+  /** Jobs of one caller, newest first. Includes settled jobs still retained. */
+  listByCaller(callerSessionId: string, opts?: { openOnly?: boolean }): ToolJob[]
+  /** Detached jobs of a session that are still `running`. */
+  openJobs(callerSessionId: string): ToolJob[]
+  openCount(callerSessionId: string): number
+  /** Abort the job's signal and settle it `cancelled`. `false` when unknown
+   *  or already settled. */
+  cancel(id: string, reason?: string): boolean
+  /** Abort and settle `session-killed` every open job of a caller. */
+  cancelAllForCaller(callerSessionId: string): number
+  /** Called after a detached job settled (done, failed, cancelled, timed-out)
+   *  and its record was stored. Returns an unsubscribe function. */
+  onSettle(listener: ToolJobSettleListener): () => void
+  /** Boot: every record on disk still `running` is settled `failed` with
+   *  `failureReason: "host-restart"`, then listeners are called (so the
+   *  callers are told). Returns the settled jobs. */
+  sweepAtBoot(): Promise<ToolJob[]>
+  /** Read a retained job from disk when it is no longer in memory. */
+  read(id: string): Promise<ToolJob | undefined>
+}
+
+// ---------------------------------------------------------------------------
+// Report delivery
+// ---------------------------------------------------------------------------
+
+/** Options of one report delivery. Mirrors `registry.enqueuePrompt`'s option
+ *  names (`sessions/registry-interface.ts`). */
+export interface ReportDeliverOptions {
+  /** `tool-job:<jobId>` of the newest job in the batch. */
+  source: string
+  /** `tool-job:<sessionId>`. */
+  coalesceKey: string
+  /** Always true: a busy session parks the report in its prompt queue. */
+  queue: true
+  /**
+   * Called when a batch is parked while an earlier one waits under the same
+   * `coalesceKey`. Receives the text of the waiting item (a string when it
+   * was one, else undefined) and returns the text that replaces it. The port
+   * ADAPTS this to `enqueuePrompt`'s real callback, which receives the whole
+   * `QueuedPrompt` and must return `{ message, digest }`: the adapter reads
+   * `existing.message`, calls this, and fills `digest` with
+   * `{ entries: [], omitted: 0 }`.
+   */
+  merge: (existingText: string | undefined, incomingText: string) => string
+}
+
+/** What the report module needs from the session layer. Implemented by
+ *  executor B on top of the sessions registry. */
+export interface ReportDeliveryPort {
+  deliver(sessionId: string, text: string, opts: ReportDeliverOptions): Promise<void>
+  /** True while the session awaits the answer to a structured question. */
+  hasPendingQuestion(sessionId: string): boolean
+  /** Subscribe to "the session's pending question was answered or dropped".
+   *  Returns an unsubscribe function. The report module flushes a held batch. */
+  onQuestionResolved(listener: (sessionId: string) => void): () => void
+}
+
+// ---------------------------------------------------------------------------
+// Session state
+// ---------------------------------------------------------------------------
+
+/**
+ * Data an open job contributes to the `waitingOn` views. Executor B adds the
+ * kind `tool-job` to `SessionWaitRef` (`sessions/status.ts`) and builds one
+ * entry per open job from this:
+ * `{ kind: "tool-job", target: { type: "job", id }, label, since }`.
+ */
+export interface ToolJobWaitingOnEntry {
+  kind: "tool-job"
+  target: { type: "job"; id: string }
+  /** `ToolJob.label`, else the tool name. */
+  label: string
+  /** `ToolJob.detachedAt`. */
+  since: string
+}
+
+/** Build the waiting-on entry of an open job. */
+export function toolJobWaitingOn(job: ToolJob): ToolJobWaitingOnEntry {
+  return {
+    kind: "tool-job",
+    target: { type: "job", id: job.id },
+    label: job.label ?? job.tool,
+    since: job.detachedAt ?? job.startedAt,
+  }
+}
