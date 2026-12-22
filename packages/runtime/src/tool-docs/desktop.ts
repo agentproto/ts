@@ -121,7 +121,7 @@ export const desktopToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "`delivered.via` (live wake or `inbox`), `desktopWake` (Codex only), `reply` (assistant text or null), `note` when parked or timed out.",
+        "`delivered.via` (live wake or `inbox`), `desktopWake` (Codex only) and `desktopWakeReason` (why the wake was `unavailable`), `reply` (assistant text or null), `note` when parked or timed out.",
       pitfalls: [
         "A reply on Claude needs `daemon.claudeSocketWake` on and a live chat process; otherwise `delivered.via` is `inbox` and `reply` stays null.",
         "On Codex only an `urgency: \"next-turn\"` message to a thread listed in `daemon.codexDesktopWakeThreadIds` starts a turn; everything else is parked.",

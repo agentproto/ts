@@ -348,6 +348,30 @@ describe.skipIf(process.platform === "win32")("Codex Desktop wake through the me
     expect(requests).toHaveLength(3)
   })
 
+  it("names a missing Desktop socket and never runs the Claude socket wake on a Codex row", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {})
+    const emptyDir = mkdtempSync(join(tmpdir(), "ap-cdx-none-"))
+    try {
+      const lone = createSessionsRegistry({
+        persist: false,
+        transcriptDir: join(emptyDir, "transcripts"),
+        claudeSocketWake: { enabled: true },
+        codexDesktopWake: { threadIds: [a], ipcDir: emptyDir, timeoutMs: 200 },
+      })
+      registries.push(lone)
+      const msg = message()
+      lone.touchExternal({ id: msg.to, host: "codex" })
+      await expect(lone.sendMessage(msg)).resolves.toMatchObject({
+        desktopWake: "unavailable",
+        desktopWakeReason: expect.stringContaining("not found"),
+      })
+      expect(info.mock.calls.some(call => String(call[0]).includes("[socket-wake]"))).toBe(false)
+    } finally {
+      info.mockRestore()
+      rmSync(emptyDir, { recursive: true, force: true })
+    }
+  })
+
   it("parks a message when the owner lacks idle-only app input support", async () => {
     ownerSupportsAppInput = false
     const msg = message()

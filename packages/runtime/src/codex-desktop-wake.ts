@@ -116,23 +116,26 @@ export function createCodexDesktopWake({
   }
 
   const reasons = new Map<string, string>()
-  let current = ""
-  const no = (why: string): "unavailable" => {
-    reasons.set(current, why)
-    return "unavailable"
-  }
   const attempt = async (
     threadId: string,
     snapshot: () => WakeEntry[],
     onSubmitted: (entries: WakeEntry[]) => void,
   ): Promise<CodexDesktopWakeOutcome> => {
+    // Keyed by this attempt's thread: concurrent wakes never share a reason.
+    const no = (why: string): "unavailable" => {
+      reasons.set(threadId, why)
+      return "unavailable"
+    }
     if (closed || !CODEX_DESKTOP_THREAD_ID.test(threadId) || !enabled.has(threadId) || snapshot().length === 0) return no("the wake is closed, the thread is not listed, or nothing is pending")
     let socket: Socket | undefined
     let startSent = false
     try {
       const uid = process.getuid?.()
       if (uid === undefined) return no("this platform has no user id for the IPC socket check")
-      const [parent, endpoint] = await Promise.all([lstat(directory), lstat(socketPath)]).catch(() => [undefined, undefined] as const)
+      const [parent, endpoint] = await Promise.all([lstat(directory), lstat(socketPath)]).catch((error: unknown) => {
+        if ((error as { code?: unknown } | undefined)?.code === "ENOENT") return [undefined, undefined] as const
+        throw error
+      })
       if (!parent || !endpoint) return no(`Codex Desktop IPC socket not found at ${socketPath}: is Codex Desktop running?`)
       if (!parent.isDirectory() || parent.uid !== uid || (parent.mode & 0o022) !== 0 ||
           !endpoint.isSocket() || endpoint.uid !== uid || (endpoint.mode & 0o077) !== 0) {
@@ -245,7 +248,6 @@ export function createCodexDesktopWake({
 
     batch.running = true
     let submitted: WakeEntry[] = []
-    current = threadId
     reasons.delete(threadId)
     const outcome = await attempt(threadId, snapshot, entries => {
       submitted = entries
@@ -292,7 +294,10 @@ export function createCodexDesktopWake({
   }
 
   const wake = (threadId: string, message: WakeMessage, pending: () => boolean): Promise<CodexDesktopWakeOutcome> => {
-    if (closed || !enabled.has(threadId)) return Promise.resolve("unavailable")
+    if (closed || !enabled.has(threadId)) {
+      reasons.set(threadId, closed ? "the Codex Desktop wake is shut down" : "the thread id is not in daemon.codexDesktopWakeThreadIds")
+      return Promise.resolve("unavailable")
+    }
     const batch = batches.get(threadId) ?? { running: false, delay: retryMs, entries: new Set<WakeEntry>() }
     batches.set(threadId, batch)
     prune(batch.entries)
