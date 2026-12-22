@@ -52,6 +52,11 @@ const require = __agentprotoCreateRequire(import.meta.url);`,
   },
   format: ["esm"],
   splitting: false,
+  // esbuild already tree-shakes. tsup's `treeshake` re-parses every output with
+  // Rollup on top, all at once, and here several outputs bundle the whole
+  // runtime (cli.mjs alone is ~18 MB): that pass took the build from ~0.7 GB to
+  // over 2 GB of heap, past Node's default limit on CI, to save under 1%.
+  treeshake: false,
   dts: {
     entry: {
       index: "src/index.ts",
