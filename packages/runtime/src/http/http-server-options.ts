@@ -41,6 +41,7 @@ import type { SessionFollowDeps } from "../orchestration/session-follow-tools.js
 import type { SessionLiveRelay } from "../sessions/live-relay.js"
 import type { SessionScreencastReader } from "../browser/session-screencast.js"
 import type { SessionBrowsersReader } from "../browser/session-browsers.js"
+import type { BrowserTabHistory } from "../browser/browser-tab-history.js"
 import type { BuildOrchestratorMcp, SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
 import type { SandboxSessionStats, SessionsRegistry } from "../sessions/types.js"
 import type { StdioMountGateMode } from "../permissions/stdio-mount-gate.js"
@@ -653,6 +654,9 @@ export interface RuntimeHttpServerOptions {
    *  reader, the sessions' `browserRecordings` links and the live relay's
    *  kept streams. */
   sessionBrowsers?: SessionBrowsersReader
+  /** Durable, bounded record of the browser tabs a session owned. Omitted ->
+   *  the server builds its own at `<agentprotoHome>/browser-tabs.json`. */
+  browserTabHistory?: BrowserTabHistory
   /** Optional — backs `POST /apps/:appId/link-auth` (AIP-53 link-token
    *  scoping, app-link-auth.ts): the Telegram bot credential store a
    *  link's `initData` is verified against. Omitted ⇒ the route reports

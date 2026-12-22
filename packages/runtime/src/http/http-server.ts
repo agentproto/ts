@@ -978,7 +978,7 @@ export async function startHttpServer(
     createSessionLiveRelay({ callImportedTool: opts.appToolCallDeps?.callImportedTool })
 
   const sessionBrowsers = opts.sessionBrowsers ?? createSessionBrowsersReader({
-    callImportedTool: opts.appToolCallDeps?.callImportedTool, screencast: sessionScreencast, getRecordingsUrl: id => opts.sessions?.get(id)?.browserRecordings?.url, listKept: id => sessionLiveRelay.listKept(id) })
+    callImportedTool: opts.appToolCallDeps?.callImportedTool, screencast: sessionScreencast, getRecordingsUrl: id => opts.sessions?.get(id)?.browserRecordings?.url, listKept: id => sessionLiveRelay.listKept(id), history: opts.browserTabHistory })
 
   /** The screencast spellings, the live relay pair and the browser list + its
    *  recorded pixels: gated like a mutating route whatever the method. */

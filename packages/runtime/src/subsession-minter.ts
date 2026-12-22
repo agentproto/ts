@@ -310,13 +310,25 @@ export function wireSubsessionLifecycle(o: {
   holdsApproval?: (sessionId: string) => boolean
   /** Looks up the approval's requester to find which session to re-check. */
   approvalSession?: (approvalId: string) => string | undefined
+  /** Runs after a session's token was successfully revoked, which is when
+   *  the server closes the session's browser tabs. */
+  onRevoked?: (sessionId: string) => void
 }): void {
   const revoke = (sessionId: string): void => {
     // A revocation failure never throws into the exit path.
-    void o.subsessions.revokeSession(sessionId).catch(err => {
-      const message = err instanceof Error ? err.message : String(err)
-      console.warn(`[subsessions] revoke for ${sessionId} failed: ${message}`)
-    })
+    void o.subsessions.revokeSession(sessionId).then(
+      () => {
+        try {
+          o.onRevoked?.(sessionId)
+        } catch {
+          // A history failure must never disturb the revoke path.
+        }
+      },
+      err => {
+        const message = err instanceof Error ? err.message : String(err)
+        console.warn(`[subsessions] revoke for ${sessionId} failed: ${message}`)
+      },
+    )
   }
   /** Exited sessions whose revoke waits on an approval. */
   const deferred = new Set<string>()

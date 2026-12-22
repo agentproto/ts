@@ -20,6 +20,7 @@ import {
   type SessionBrowsersPage,
 } from "../session-browsers.js"
 import { createSessionScreencastReader } from "../session-screencast.js"
+import { createBrowserTabHistory } from "../browser-tab-history.js"
 import { startHttpServer, type RuntimeHttpServerOptions } from "../../http/http-server.js"
 import { createSessionsRegistry } from "../../sessions/sessions.js"
 import { createRuntimeEvents } from "../../events.js"
@@ -585,6 +586,149 @@ describe("session browsers reader", () => {
     expect(bureau.paths.filter(p => p.startsWith("/recordings?"))).toHaveLength(2)
   })
 
+  it("keeps a closed tab as a complete row, durably and bounded to its session", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "agentproto-tab-history-"))
+    try {
+      const filePath = join(dir, "browser-tabs.json")
+      let open = true
+      const handler: Handler = () =>
+        open
+          ? tabList([
+              {
+                targetId: "tab_1",
+                instance: "chrome-a",
+                openedAt: "2026-11-09T10:00:00Z",
+                url: "https://example.com/start?token=SECRET_TAB_TOKEN",
+                title: "Example page",
+              },
+            ])
+          : emptyTabs()
+      const { reader, clock } = makeReader(handler, {
+        history: createBrowserTabHistory({ filePath }),
+        listKept: () => [],
+      })
+      const first = await reader.list("sess_a")
+      expect(first.browsers).toHaveLength(1)
+      const openId = first.browsers[0]?.id as string
+      expect(first.browsers[0]).toMatchObject({
+        id: openId,
+        state: "open",
+        host: "example.com",
+        title: "Example page",
+        openedAt: "2026-11-09T10:00:00.000Z",
+        thumbnail: `/sessions/sess_a/browsers/${openId}/thumbnail.jpg`,
+      })
+
+      open = false
+      clock.t += 5_001
+      const closed = await reader.list("sess_a")
+      expect(closed.browsers).toHaveLength(1)
+      expect(closed.browsers[0]).toMatchObject({
+        id: openId,
+        kind: "tab",
+        state: "closed",
+        instance: "chrome-a",
+        targetId: "tab_1",
+        openedAt: "2026-11-09T10:00:00.000Z",
+        closedAt: new Date(clock.t).toISOString(),
+        host: "example.com",
+        title: "Example page",
+        live: { available: false },
+        thumbnail: `/sessions/sess_a/browsers/${openId}/thumbnail.jpg`,
+        recording: null,
+      })
+      expect(JSON.stringify(closed)).not.toContain("SECRET_TAB_TOKEN")
+
+      // A fresh reader and history instance reload the durable closed row.
+      const reloaded = createBrowserTabHistory({ filePath })
+      const { reader: afterRestart } = makeReader(() => emptyTabs(), {
+        history: reloaded,
+        listKept: () => [],
+      })
+      const restarted = await afterRestart.list("sess_a")
+      expect(restarted.browsers).toHaveLength(1)
+      expect(restarted.browsers[0]).toMatchObject({
+        id: openId,
+        state: "closed",
+        instance: "chrome-a",
+        targetId: "tab_1",
+        host: "example.com",
+        title: "Example page",
+        closedAt: new Date(clock.t).toISOString(),
+      })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("keeps a closed tab's recording manifest and pixel paths when recordings disappear", async () => {
+    bureau.recordings = {
+      recordings: [
+        recording({
+          recordingId: "rec_tab",
+          targetId: "tab_1",
+          instance: "chrome-a",
+          startedAt: "2026-11-09T10:00:00Z",
+          endedAt: "2026-11-09T10:00:12Z",
+          durationMs: 12_000,
+          frameCount: 24,
+          bytes: 2048,
+          status: "complete",
+        }),
+      ],
+    }
+    let open = true
+    const handler: Handler = () =>
+      open
+        ? tabList([
+            {
+              targetId: "tab_1",
+              instance: "chrome-a",
+              openedAt: "2026-11-09T10:00:00Z",
+              url: "https://recorded.example/page",
+              title: "Recorded page",
+            },
+          ])
+        : emptyTabs()
+    const { reader, clock } = makeReader(handler, { listKept: () => [] })
+    const first = await reader.list("sess_a")
+    expect(first.browsers).toHaveLength(1)
+    const id = first.browsers[0]?.id as string
+    expect(first.browsers[0]?.recording).toMatchObject({
+      recordingId: "rec_tab",
+      status: "complete",
+      durationSec: 12,
+      frames: 24,
+      bytes: 2048,
+      url: `/sessions/sess_a/browsers/${id}/recording.mp4`,
+    })
+
+    open = false
+    bureau.recordings = { recordings: [] }
+    clock.t += 5_001
+    const closed = await reader.list("sess_a")
+    expect(closed.browsers).toHaveLength(1)
+    expect(closed.browsers[0]).toMatchObject({
+      id,
+      state: "closed",
+      instance: "chrome-a",
+      targetId: "tab_1",
+      host: "recorded.example",
+      title: "Recorded page",
+      closedAt: new Date(clock.t).toISOString(),
+      thumbnail: `/sessions/sess_a/browsers/${id}/thumbnail.jpg`,
+      recording: {
+        recordingId: "rec_tab",
+        source: "screencast",
+        status: "complete",
+        durationSec: 12,
+        frames: 24,
+        bytes: 2048,
+        url: `/sessions/sess_a/browsers/${id}/recording.mp4`,
+      },
+    })
+  })
+
   it("paginates with an opaque cursor and validates limit/cursor", async () => {
     bureau.recordings = {
       recordings: ["rec_1", "rec_2", "rec_3"].map((id, i) =>
@@ -1111,6 +1255,91 @@ describe("session browser routes", () => {
         expect(Buffer.from(await mp4.arrayBuffer()).equals(VIDEO)).toBe(true)
       },
       { sessionBrowsers: reader },
+    )
+  })
+
+  it("route keeps a complete closed row after an unrecorded tab closes", async () => {
+    let open = true
+    const handler: Handler = () =>
+      open
+        ? tabList([
+            {
+              targetId: "tab_route",
+              instance: "chrome-a",
+              openedAt: "2026-11-09T10:00:00Z",
+              url: "https://closed.example/page?token=SECRET_TAB_TOKEN",
+              title: "Closed page",
+            },
+          ])
+        : emptyTabs()
+    const { reader, clock } = makeReader(handler, { listKept: () => [] })
+    await withServer(
+      handler,
+      async ({ base, sessionId }) => {
+        const first = await fetch(`${base}/sessions/${sessionId}/browsers`, { headers: bearer })
+        const openPage = (await first.json()) as SessionBrowsersPage
+        expect(openPage.browsers).toHaveLength(1)
+        const id = openPage.browsers[0]?.id as string
+        expect(openPage.browsers[0]).toMatchObject({ id, state: "open" })
+
+        open = false
+        clock.t += 5_001
+        const second = await fetch(`${base}/sessions/${sessionId}/browsers`, { headers: bearer })
+        const closedPage = (await second.json()) as SessionBrowsersPage
+        expect(closedPage.browsers).toHaveLength(1)
+        expect(closedPage.browsers[0]).toMatchObject({
+          id,
+          kind: "tab",
+          state: "closed",
+          instance: "chrome-a",
+          targetId: "tab_route",
+          openedAt: "2026-11-09T10:00:00.000Z",
+          closedAt: new Date(clock.t).toISOString(),
+          host: "closed.example",
+          title: "Closed page",
+          live: { available: false },
+          thumbnail: `/sessions/${sessionId}/browsers/${id}/thumbnail.jpg`,
+          recording: null,
+        })
+      },
+      { sessionBrowsers: reader },
+    )
+  })
+
+  it("route reads a supplied browserTabHistory for a closed tab", async () => {
+    const history = createBrowserTabHistory({ persist: false })
+    await withServer(
+      () => emptyTabs(),
+      async ({ base, sessionId }) => {
+        history.observeOpenTabs(
+          sessionId,
+          [
+            {
+              targetId: "tab_history",
+              instance: "chrome-a",
+              openedAt: Date.parse("2026-11-09T10:00:00Z"),
+              host: "history.example",
+              title: "History page",
+            },
+          ],
+          1_000,
+        )
+        history.observeOpenTabs(sessionId, [], 2_000)
+        const res = await fetch(`${base}/sessions/${sessionId}/browsers`, { headers: bearer })
+        const page = (await res.json()) as SessionBrowsersPage
+        expect(page.browsers).toHaveLength(1)
+        expect(page.browsers[0]).toMatchObject({
+          state: "closed",
+          instance: "chrome-a",
+          targetId: "tab_history",
+          openedAt: "2026-11-09T10:00:00.000Z",
+          closedAt: new Date(2_000).toISOString(),
+          host: "history.example",
+          title: "History page",
+          recording: null,
+        })
+      },
+      { browserTabHistory: history },
     )
   })
 

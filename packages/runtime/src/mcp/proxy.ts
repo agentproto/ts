@@ -154,6 +154,7 @@ export type ProxyCallGuard = (call: {
 export type ProxyResultHook = (call: {
   alias: string
   toolName: string
+  args: Record<string, unknown>
   result: unknown
   context?: ProxyCallContext
 }) => Promise<unknown> | unknown
@@ -686,6 +687,7 @@ export class McpProxyRegistry {
           finalResult = await this.resultHook({
             alias,
             toolName,
+            args: params.arguments,
             result,
             ...(context ? { context } : {}),
           })

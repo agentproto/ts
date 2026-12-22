@@ -383,6 +383,7 @@ export {
 } from "./tools/tool-profiles.js"
 import { withToolExclusion, withToolSubset } from "./tools/tool-subset.js"
 import { createSessionScreencastReader } from "./browser/session-screencast.js"
+import { createGatewayBrowserTabs } from "./browser/tab-history-wiring.js"
 import { withToolDenyGate } from "./tools/tool-deny-gate.js"
 import { boundaryFromMeta, boundaryRestartOptions } from "./apps/boundary.js"
 import { createAppReadGrantResolver } from "./apps/read-grants.js"
@@ -4449,6 +4450,7 @@ export async function createGateway(
     }
     return { baseUrl, headers: { ...(connection.headers ?? {}) }, key: entry.alias }
   }
+  const browserTabs = createGatewayBrowserTabs({ persist })
   const subsessions = createSubsessionMinter({
     resolve: resolveAip59Target,
     // AIP-63 M7: store the recordings LINK on the session, never a copy.
@@ -4463,7 +4465,7 @@ export async function createGateway(
   // Revoke this session's tokens when it ends, reinstate it when it is revived
   // in place (`session:resumed`).
   wireSubsessionLifecycle({
-    sessionEvents,
+    sessionEvents, onRevoked: browserTabs.closeSession,
     registry: sessions,
     subsessions,
     // A session holding an approval keeps its Bureau tabs (the card lives in one).
@@ -4495,11 +4497,10 @@ export async function createGateway(
     resolveImport: resolveAip59Target,
     operatorOfSession: id => sessions.get(id)?.operator,
   })
-  mcpProxy.setResultHook(call => bureauApprovals.handleToolResult(call))
+  mcpProxy.setResultHook(browserTabs.wrapResultHook(call => bureauApprovals.handleToolResult(call)))
   // An installed app may set a call timeout on a tool of an import it exposes; when
   // several apps do, the longest wins (the safe side for a long job).
   mcpProxy.setToolTimeoutResolver(appToolTimeoutResolver(appRegistry))
-
   // MCP Apps host (mcp/apps-host.ts) — the daemon fetches app UIs for a
   // session's chat. Its own config-keyed client pool: a harness alias is
   // resolved per session (session → project → user → imports), so two
@@ -4515,7 +4516,6 @@ export async function createGateway(
     recordToolCall: (sessionId, record) => sessions.recordMcpAppToolCall(sessionId, record),
     lookupToolCallName: (sessionId, toolCallId) => sessions.findToolCallName(sessionId, toolCallId),
   })
-
   // Same proxy `mcp_imported_call` (session-tools.ts) dispatches through —
   // unwraps `{ok,result}|{ok:false,error}` into a plain return-or-throw for
   // `app_tool_call`'s `imported:<alias>/<toolName>` ids. Hoisted so the MCP
@@ -6405,7 +6405,7 @@ export async function createGateway(
     // /apps/:appId/tool-call twin must run the exact chain the MCP
     // app_tool_call verb runs.
     appToolCallDeps: { dispatchTool, callImportedTool: callImportedAppTool, approvals: approvalsEngine, approvalTimeoutMs: opts.appToolApprovalTimeoutMs, toolApprovalPolicy: defaultToolApprovalPolicy },
-    sessionScreencast,
+    sessionScreencast, browserTabHistory: browserTabs.history,
     // AIP-53 link-token scoping: backs `POST /apps/:appId/link-auth`
     // (app-link-auth.ts) — the same store `telegram_bot_token_set`/
     // `registerTelegramBotTools` above read/write.
