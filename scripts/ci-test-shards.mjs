@@ -5,27 +5,22 @@
  *   node scripts/ci-test-shards.mjs --shard 2 --of 4
  *
  * Prints one `--filter=<package>` argument per line for that shard, ready to
- * splice into `turbo run test …` or `pnpm -r … test`. Every workspace package
- * under packages/** and adapters/** that defines a `test` script lands in
- * exactly one shard, so adding a package needs no CI edit: unknown packages
- * get DEFAULT_WEIGHT and are spread by the same greedy pass.
+ * splice into `turbo run build …`. A shard does two test runs, each with its
+ * own list:
  *
- * Why weights: a handful of packages (runtime, vscode, worktree, cli) hold
- * most of the wall-clock, so an alphabetical split would leave one shard
- * running ten times longer than the rest. Weights are seconds from a local
- * forced `turbo run test` (2026-09-28) — only their relative order matters,
- * and a stale entry costs balance, never correctness.
+ *   --split   the SPLIT packages. They are in EVERY shard; the shard runs only
+ *             its slice of their test files (`--vitest-shard` prints the
+ *             vitest `--shard=k/N` argument to pass along).
+ *   --rest    this shard's share of every other package under packages/** and
+ *             adapters/** that defines a `test` script. Each lands in exactly
+ *             one shard, so adding a package needs no CI edit: unknown
+ *             packages get DEFAULT_WEIGHT and are spread by the same pass.
  *
  *   node scripts/ci-test-shards.mjs --shard 2 --of 4 --extras
  *
  * `--extras` prints the `--filter`s of packages a shard's tests need BUILT but
- * that are not in its dependency graph (see BUILD_EXTRAS) — the old single job
+ * that are not in its dependency graph (see BUILD_EXTRAS): the old single job
  * built the whole workspace, so nothing had to say so out loud.
- *
- *   node scripts/ci-test-shards.mjs --shard 1 --of 5 --vitest-shard
- *
- * `--vitest-shard` prints the vitest `--shard=k/n` argument for a shard that
- * runs one slice of a SPLIT package (see SPLIT), and nothing otherwise.
  */
 
 import { execFileSync } from 'node:child_process'
@@ -33,35 +28,59 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const DEFAULT_WEIGHT = 9 // median test-task duration across the workspace
+/**
+ * Seconds per package on a CI runner (full run of main, 2026-12-22), for the
+ * packages at 20 s or more. Only the relative order matters, and a stale entry
+ * costs balance, never correctness. SPLIT packages have no weight: every shard
+ * carries the same share of them.
+ */
+export const DEFAULT_WEIGHT = 5 // median test-task duration across the workspace
 
 export const WEIGHTS = {
-  '@agentproto/runtime': 324,
-  'agentproto-vscode': 201,
-  '@agentproto/worktree': 189,
-  '@agentproto/cli': 152,
-  '@agentproto/pairing': 77,
-  '@agentproto/corpus-cli': 54,
-  '@agentproto/adapter-mastra-agent': 39,
-  '@agentproto/workflow-mastra': 33,
-  '@agentproto/storage-github': 26,
-  '@agentproto/apps': 26,
-  '@agentproto/harness': 25,
-  '@agentproto/corpus': 23,
-  '@agentproto/workflow-runtime': 22,
+  '@agentproto/worktree': 78,
+  'agentproto-vscode': 73,
+  '@agentproto/harness': 69,
+  '@agentproto/sandbox-instabox': 66,
+  '@agentproto/apps': 64,
+  '@agentproto/pairing': 64,
+  '@agentproto/adapter-mastra-agent': 61,
+  '@agentproto/corpus-cli': 60,
+  '@agentproto/corpus': 58,
+  '@agentproto/acp': 51,
+  '@agentproto/app': 50,
+  '@agentproto/adapter-browser-chrome': 49,
+  '@agentproto/pr-outcome': 45,
+  '@agentproto/collect': 43,
+  '@agentproto/pairing-host': 43,
+  '@agentproto/catalog-sync': 37,
+  '@agentproto/sandbox-computer': 37,
+  '@agentproto/billing': 35,
+  '@agentproto/collect-cli': 35,
+  '@agentproto/model-catalog': 34,
+  '@agentproto/adapter-pi': 28,
+  '@agentproto/review': 28,
+  '@agentproto/voice': 28,
+  '@agentproto/auth': 27,
+  '@agentproto/inference-endpoint': 27,
+  '@agentproto/sentinel': 26,
+  '@agentproto/adapter-opencode': 24,
+  '@agentproto/adapter-knowledge-files': 23,
+  '@agentproto/adapter-mastra-controller': 22,
+  '@agentproto/eval': 22,
+  '@agentproto/guardpoint': 22,
+  '@agentproto/skill-pack-agentproto': 20,
 }
 
 /**
- * Packages too heavy for one shard, split by test FILE with vitest's own
- * `--shard=k/n`. runtime alone set the wall clock of the whole run (tests
- * 345-563 s against at most 274 s for any other shard, 20 runs 2026-11-04):
- * whole-package balancing can never go below its weight. Each slice gets a
- * dedicated shard, taken first (shards 1..k); every other package is spread
- * over the remaining shards. Value = number of slices.
+ * Packages too heavy for one shard, split by test FILE over ALL the shards
+ * with vitest's own `--shard=k/N`. On 2026-12-22 runtime took 1200 to 1440 s
+ * and cli 550 to 590 s, against 160 s of other tests per shard: giving them
+ * dedicated shards made those shards run for 11 to 14 min while the others
+ * finished in 2 to 3. An equal slice in every shard stays balanced as they
+ * grow, and on a PR too, where `--affected` empties most of the rest but keeps
+ * these two (cli depends on runtime, which depends on most of the graph).
  */
-export const SPLIT = {
-  '@agentproto/runtime': 2,
-}
+export const SPLIT = ['@agentproto/cli', '@agentproto/runtime']
 
 /**
  * Packages a tested package's suite loads from `dist/` WITHOUT declaring a
@@ -110,25 +129,20 @@ export function partition(names, count, weights = WEIGHTS) {
 }
 
 /**
- * Full shard plan: the SPLIT slices first, one dedicated shard each, then
- * `partition` of every other package over the shards left. A SPLIT package
- * absent from `names` takes no shard. Needs at least one shard left over for
- * the rest, so `count` must exceed the number of slices.
+ * Full plan: for each shard, the vitest runs it does. First its slice of the
+ * SPLIT packages, then its share of all the others (`partition`), whole. The
+ * two cannot be one command: the `--shard` argument would reach every package.
+ * SPLIT packages absent from `names` are left out.
  *
- * @returns {{ names: string[], vitestShard: string | null }[]}
+ * @returns {{ names: string[], vitestShard: string | null }[][]}
  */
 export function plan(names, count, weights = WEIGHTS, split = SPLIT) {
-  if (!Number.isInteger(count) || count < 1) throw new Error(`shard count must be a positive integer (got ${count})`)
-  const present = new Set(names)
-  const slices = Object.entries(split)
-    .filter(([name]) => present.has(name))
-    .sort(([a], [b]) => a.localeCompare(b))
-    .flatMap(([name, n]) => Array.from({ length: n }, (_, i) => ({ names: [name], vitestShard: `--shard=${i + 1}/${n}` })))
-  if (slices.length > 0 && count <= slices.length) {
-    throw new Error(`shard count ${count} leaves no shard for the unsplit packages (${slices.length} split slices)`)
-  }
-  const rest = partition(names.filter((n) => !(n in split) || !present.has(n)), count - slices.length, weights)
-  return [...slices, ...rest.map((r) => ({ names: r, vitestShard: null }))]
+  const sliced = split.filter((n) => names.includes(n)).sort()
+  const rest = partition(names.filter((n) => !split.includes(n)), count, weights)
+  return rest.map((r, i) => [
+    { names: sliced, vitestShard: `--shard=${i + 1}/${count}` },
+    { names: r, vitestShard: null },
+  ])
 }
 
 /** Workspace packages the CI gate covers (packages/** + adapters/**) that define a `test` script. */
@@ -157,7 +171,7 @@ function main(argv) {
   const shard = arg('--shard')
   const of = arg('--of')
   if (!Number.isInteger(shard) || !Number.isInteger(of) || shard < 1 || shard > of) {
-    console.error('usage: ci-test-shards.mjs --shard <1..N> --of <N>')
+    console.error('usage: ci-test-shards.mjs --shard <1..N> --of <N> [--split | --rest | --vitest-shard | --extras]')
     process.exit(2)
   }
   const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
@@ -166,12 +180,22 @@ function main(argv) {
     console.error('ci-test-shards: found no workspace packages with a test script — refusing to emit an empty shard')
     process.exit(1)
   }
-  const entry = plan(names, of)[shard - 1]
+  const [split, rest] = plan(names, of)[shard - 1]
   if (argv.includes('--vitest-shard')) {
-    if (entry.vitestShard) console.log(entry.vitestShard)
+    console.log(split.vitestShard)
     return
   }
-  const out = argv.includes('--extras') ? buildExtras(entry.names) : entry.names
+  const all = [...split.names, ...rest.names]
+  if (argv.includes('--extras')) {
+    for (const name of buildExtras(all)) console.log(`--filter=${name}`)
+    return
+  }
+  const out = argv.includes('--split') ? split.names : argv.includes('--rest') ? rest.names : all
+  // No filter at all would make the caller run the whole workspace.
+  if (out.length === 0) {
+    console.error('ci-test-shards: empty package list, refusing to emit no filter')
+    process.exit(1)
+  }
   for (const name of out) console.log(`--filter=${name}`)
 }
 
