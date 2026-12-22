@@ -30,6 +30,72 @@ describe("bridgeSessionEvents", () => {
     ])
   })
 
+  it("maps renamed sessions to a session.updated frame with only the keys present on the event", () => {
+    const { bus, seen } = setup()
+    bus.emit({
+      type: "session:renamed",
+      sessionId: "s1",
+      title: "Title",
+      label: "Label",
+      slug: "title",
+      renamedByUser: true,
+      ts,
+    })
+    bus.emit({ type: "session:renamed", sessionId: "s1", title: "Renamed", ts })
+    expect(seen).toEqual([
+      {
+        type: "session.updated",
+        at: ts,
+        sessionId: "s1",
+        patch: { title: "Title", label: "Label", slug: "title", renamedByUser: true },
+      },
+      { type: "session.updated", at: ts, sessionId: "s1", patch: { title: "Renamed" } },
+    ])
+  })
+
+  it("maps pin, wait and resume events to session.updated patches for the list row", () => {
+    const { bus, seen } = setup()
+    bus.emit({ type: "session:pinned-changed", sessionId: "s1", pinned: true, ts })
+    bus.emit({
+      type: "session:awaiting-input",
+      sessionId: "s1",
+      label: "L",
+      question: { text: "Continue?", source: "heuristic" },
+      ts,
+    })
+    bus.emit({
+      type: "session:awaiting-input-flagged",
+      sessionId: "s1",
+      awaitingInput: false,
+      reason: "operator cleared it",
+      label: "L",
+      question: { text: "Done?", source: "structured" },
+      ts,
+    })
+    bus.emit({
+      type: "session:resumed",
+      sessionId: "s1",
+      interrupted: true,
+      resumedFrom: "daemon-restart",
+      ts,
+    })
+    expect(seen).toEqual([
+      { type: "session.updated", at: ts, sessionId: "s1", patch: { pinned: true } },
+      { type: "session.updated", at: ts, sessionId: "s1", patch: { awaitingInput: true } },
+      { type: "session.updated", at: ts, sessionId: "s1", patch: { awaitingInput: false } },
+      { type: "session.updated", at: ts, sessionId: "s1", patch: {} },
+    ])
+    expect(seen[1]).not.toHaveProperty("label")
+    expect(seen[2]?.type === "session.updated" && seen[2].patch).not.toHaveProperty("reason")
+    expect(seen[2]?.type === "session.updated" && seen[2].patch).not.toHaveProperty("question")
+  })
+
+  it("maps pinned reorder to a separate session.reordered frame", () => {
+    const { bus, seen } = setup()
+    bus.emit({ type: "session:pinned-reordered", ids: ["s2", "s1"], ts })
+    expect(seen).toEqual([{ type: "session.reordered", at: ts, ids: ["s2", "s1"] }])
+  })
+
   it("does not derive busy from the MCP-only prompt marker", () => {
     const { bus, seen } = setup()
     bus.emit({ type: "session:prompt", sessionId: "s1", caller: "operator", queued: false, ts })

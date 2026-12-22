@@ -98,6 +98,32 @@ export interface SessionEndedEvent {
   reason?: string
 }
 
+/** Only the list fields that changed on the row; apply to the held row. An
+ *  empty or unknown patch means the client reads
+ *  `GET /sessions/:id?fields=<its fields>`. */
+export interface SessionRowPatch {
+  title?: string
+  label?: string
+  slug?: string
+  renamedByUser?: boolean
+  pinned?: boolean
+  awaitingInput?: boolean
+}
+
+export interface SessionUpdatedEvent {
+  type: "session.updated"
+  at: string
+  sessionId: string
+  patch: SessionRowPatch
+}
+
+/** The new full order of the pinned group. */
+export interface SessionReorderedEvent {
+  type: "session.reordered"
+  at: string
+  ids: string[]
+}
+
 export interface ApprovalRequestedEvent {
   type: "approval.requested"
   at: string
@@ -144,6 +170,8 @@ export type RuntimeEvent =
   | SessionCreatedEvent
   | SessionStateEvent
   | SessionEndedEvent
+  | SessionUpdatedEvent
+  | SessionReorderedEvent
   | ApprovalRequestedEvent
   | ApprovalResolvedEvent
   | PermissionRequestedEvent

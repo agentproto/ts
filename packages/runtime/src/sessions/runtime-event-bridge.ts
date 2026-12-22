@@ -4,11 +4,11 @@ import type { SessionEventBus } from "./event-bus.js"
 /**
  * Forward the session and approval lifecycle from the internal session event
  * bus onto the runtime bus that backs `GET /events`, as `session.created`,
- * `session.state`, `session.ended`, `approval.requested`,
- * `approval.resolved`, `permission.requested` and `permission.resolved`
- * frames (see `events.ts`). The session bus stays the single source: this
- * only maps a handful of its events to minimal frames. Returns the
- * unsubscribe function.
+ * `session.state`, `session.ended`, `session.updated`, `session.reordered`,
+ * `approval.requested`, `approval.resolved`, `permission.requested` and
+ * `permission.resolved` frames (see `events.ts`). The session bus stays the
+ * single source: this only maps a handful of its events to minimal frames.
+ * Returns the unsubscribe function.
  */
 export function bridgeSessionEvents(bus: SessionEventBus, events: RuntimeEvents): () => void {
   const offs = [
@@ -43,6 +43,60 @@ export function bridgeSessionEvents(bus: SessionEventBus, events: RuntimeEvents)
         ...(ev.exitCode !== undefined ? { exitCode: ev.exitCode } : {}),
         ...(ev.reason ? { reason: ev.reason } : {}),
       })
+    }),
+    // Row patches come from the event payload only, never a second registry
+    // read, so the patch cannot disagree with what the event announced.
+    bus.on("session:renamed", ev => {
+      events.emit({
+        type: "session.updated",
+        at: ev.ts,
+        sessionId: ev.sessionId,
+        patch: {
+          ...(ev.title !== undefined ? { title: ev.title } : {}),
+          ...(ev.label !== undefined ? { label: ev.label } : {}),
+          ...(ev.slug !== undefined ? { slug: ev.slug } : {}),
+          ...(ev.renamedByUser !== undefined ? { renamedByUser: ev.renamedByUser } : {}),
+        },
+      })
+    }),
+    bus.on("session:pinned-changed", ev => {
+      events.emit({
+        type: "session.updated",
+        at: ev.ts,
+        sessionId: ev.sessionId,
+        patch: { pinned: ev.pinned },
+      })
+    }),
+    // No boolean on this event: it only fires when the session starts waiting.
+    bus.on("session:awaiting-input", ev => {
+      events.emit({
+        type: "session.updated",
+        at: ev.ts,
+        sessionId: ev.sessionId,
+        patch: { awaitingInput: true },
+      })
+    }),
+    // Never copy `reason` or `question`: only the flag is a list row field.
+    bus.on("session:awaiting-input-flagged", ev => {
+      events.emit({
+        type: "session.updated",
+        at: ev.ts,
+        sessionId: ev.sessionId,
+        patch: { awaitingInput: ev.awaitingInput },
+      })
+    }),
+    // No row field of the list patch changes here; an empty patch tells the
+    // client to read that one row.
+    bus.on("session:resumed", ev => {
+      events.emit({
+        type: "session.updated",
+        at: ev.ts,
+        sessionId: ev.sessionId,
+        patch: {},
+      })
+    }),
+    bus.on("session:pinned-reordered", ev => {
+      events.emit({ type: "session.reordered", at: ev.ts, ids: ev.ids })
     }),
     bus.on("approval:requested", ev => {
       events.emit({

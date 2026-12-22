@@ -1694,7 +1694,15 @@ live. Without an id there is no replay and no gap, as before.
 | `session.created` | `sessionId`, `parentSessionId?`, `label?` | a session is spawned |
 | `session.state` | `sessionId`, `busy`, `awaitingInput?` | `busy: true` when a prompt starts a turn, `busy: false` (with `awaitingInput`) when it ends; a queued prompt emits nothing |
 | `session.ended` | `sessionId`, `status`, `exitCode?`, `reason?` | the session exits, is killed or errors |
+| `session.updated` | `sessionId`, `patch` | a list row changes: rename (`title?`, `label?`, `slug?`, `renamedByUser?`), pin (`pinned`), awaiting input (`awaitingInput`, true on `session:awaiting-input`, the override's value on `session_flag_status`), or resume (empty `patch`, read that one row) |
+| `session.reordered` | `ids` | the pinned group is reordered; `ids` is the new order |
 | `approval.requested` | `approvalId`, `kind`, `taskId?` | an approval becomes pending |
 | `approval.resolved` | `approvalId`, `outcome`, `taskId?` | `outcome` is `approved`, `denied`, `expired` or `cancelled` |
 | `permission.requested` | `permissionId`, `sessionId`, `toolName?` | a permission request (tool permission or a multi-field question) is parked in the inbox; carries no request text or tool input, read `GET /permissions?sessionId=` for the pending rows |
 | `permission.resolved` | `permissionId`, `sessionId`, `decision` | `decision` is `approve`, `deny` or `cancelled` (including session-teardown cancellation) |
+
+A client applies a `session.updated` `patch` to its held row. On an empty
+patch or a key it does not know, it reads that one row with
+`GET /sessions/:id?fields=<its fields>`. Clearing `awaitingInput` is not a
+`session.updated` patch: it arrives on the existing `session.state` frame
+with `busy: false` and `awaitingInput: false`.
