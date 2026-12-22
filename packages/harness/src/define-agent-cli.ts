@@ -929,6 +929,11 @@ export function createAgentCliRuntime(
         }
         extraWritePaths.push(opts.configDir)
       }
+      if (definition.confinedWritePaths?.length && (await willConfine())) {
+        for (const p of resolveConfinedReadPaths(definition.confinedWritePaths, undefined, env)) {
+          if (!extraWritePaths.includes(p)) extraWritePaths.push(p)
+        }
+      }
       if (definition.stateHome && (await willConfine())) {
         const isolated = prepareIsolatedStateHome(definition.stateHome, {
           ...(opts?.configDir ? { configDir: opts.configDir } : {}),

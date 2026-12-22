@@ -176,6 +176,22 @@ describe("createAgentCliRuntime(...).start() — pid + onActivity threading", ()
     }
   })
 
+  it("grants the adapter's declared confined-write paths as writable on a confined spawn", async () => {
+    // A CLI whose state dir lives under the denied $HOME (antigravity's
+    // `~/.gemini`) must be able to read AND write it, or it dies on EPERM at
+    // startup. The grant comes from the manifest, never from the driver.
+    const runtime = createAgentCliRuntime({
+      ...minimalDef,
+      confinedWritePaths: ["/home/op/.state-dir", "$STATE_DIR_ENV/sub"],
+    } as AgentCliDefinition)
+    await runtime.start({
+      cwd: "/repo/apps/child",
+      env: { STATE_DIR_ENV: "/data/state" },
+      fsZones: { readOnly: ["/repo/apps/child"], writable: [], hidden: [] },
+    })
+    expect(capturedSandboxOpts?.extraWritePaths).toEqual(["/home/op/.state-dir", "/data/state/sub"])
+  })
+
   it("adds the adapter's declared confined-read paths alongside exact-file grants", async () => {
     // An agent step on opencode under an app boundary: the sandbox denies
     // $HOME, so the manifest's global config dir must ride the same read

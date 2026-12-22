@@ -3,6 +3,10 @@ import { agentCliFrontmatterSchema } from "@agentproto/harness"
 import { antigravity } from "../index.js"
 
 describe("antigravity adapter manifest", () => {
+  it("declares its state dir as a confined read+write grant", () => {
+    expect(antigravity.confinedWritePaths).toEqual(["~/.gemini"])
+  })
+
   it("is an ACP arm spawned as `agy acp`", () => {
     expect(antigravity.protocol).toBe("acp")
     expect(antigravity.acp).toBe("./antigravity-acp.ACP.md")
