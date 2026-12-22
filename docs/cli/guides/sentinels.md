@@ -63,9 +63,10 @@ To add a provider for another system, see
    activity, slower once a sentinel's been quiet for 10+ minutes), the
    daemon diffs the PR's state over the host's already-authenticated `gh`
    CLI - no credentials to configure, no public URL, no webhook to manage.
-   It produces events for: a check suite completing, a new commit pushed, a
-   review submitted, the PR closing or merging. (It does not poll comments -
-   see [Providers](../verbs/sentinel.md#providers).)
+   It produces events for: the checks of the current head reaching a verdict,
+   a review submitted, the PR closing or merging. A new commit produces no
+   event of its own: the verdict of its checks does. (It does not poll
+   comments - see [Providers](../verbs/sentinel.md#providers).)
 
 4. **CI finishes, or a review lands.** The next poll sees the state change
    and emits a matching event.

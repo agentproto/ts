@@ -1,6 +1,6 @@
 ---
 name: ap-sentinel
-description: "Watch a GitHub PR, a repo or another session through the agentproto daemon and wake a session when something happens: sentinel_watch, sentinel_list, sentinel_routes, sentinel_poll_now, sentinel_unwatch, list_sentinel_adapters, setup_sentinel_provider. Trigger when asked to be woken when CI or a review lands on a PR, to watch a child session finish, to force a check now, to stop a watch, or to set up a sentinel provider."
+description: "Watch a GitHub PR, a repo or another session through the agentproto daemon and wake a session when something happens: sentinel_watch, sentinel_list, sentinel_routes, sentinel_poll_now, sentinel_unwatch, list_sentinel_adapters, setup_sentinel_provider. Trigger when asked to be woken when CI or a review lands on a PR, to follow a PR someone else opened, to watch a child session finish, to check that a watch is really alive, to force a check now, to stop a watch, or to set up a sentinel provider."
 ---
 
 # ap-sentinel
@@ -16,19 +16,113 @@ session narrowed to `core`, `orchestrator` or `apps` they are not in
 A sentinel is a persisted watch: events that match it are delivered as a
 message into a session's inbox, and the watch ends on its own `until`.
 
+## Five rules
+
+1. **Never write `types` from memory.** They are not validated: a name that
+   does not exist (`pr.merged`, `ci.failed`) is stored without an error or a
+   warning and never matches, so the watch stays `active` and silent. For a
+   PR, pass `prUrl` alone and take the default set. To narrow, copy a name
+   from the table below. Matching is exact, or a glob where `*` is the only
+   wildcard.
+2. **Know who is already watched.** A PR is watched automatically for the
+   session that opened it and for that session's live direct parent. Nobody
+   else: a grandparent, a sibling or a session that only read the URL must
+   call `sentinel_watch` itself.
+3. **Read the state once, then trust the watch.** A watch reports changes, not
+   the state it found. After creating one, read the subject once (for a PR:
+   its checks, review decision and state) and act on that; do not conclude
+   "nothing happened" from a silent watch you just created.
+4. **Prove the watch is alive before you rely on it.** See the task below. A
+   watch with `eventCount: 0` after a change you know happened is broken, not
+   quiet.
+5. **Say what will wake you.** When you tell someone you are waiting, name the
+   events that will wake you and the ones that will not. Never write "I am
+   waiting" on a watch you have not checked.
+
 ## Tools
 
 <!-- tools:sentinel -->
+
+## Event types you can ask for
+
+GitHub subject, `local-gh` provider (the default when no push provider is
+ready):
+
+| Type | Sent when | Useful fields in `data` |
+| --- | --- | --- |
+| `github.check_suite.completed` | the checks of the current head reach a verdict: `failure` as soon as one check fails, `success` or `neutral` once all have settled; once per head and verdict | `conclusion`, `head_sha`, `failed` (names of the failed checks) |
+| `github.pull_request_review.submitted` | a review is submitted | `state` (for example `approved`), `actor` |
+| `github.pull_request.closed` | the PR is merged or closed; this is the terminal event | `merged` (true for a merge), `closed_at` |
+| `github.pull_request.opened` | repo watch only: a new PR appears | |
+| `github.pull_request.ready_for_review` | a draft becomes ready | |
+
+Under `local-gh`, three types of the default PR set never arrive: a new
+commit (`github.pull_request.synchronize`), a finished workflow run
+(`github.workflow_run.completed`) and a comment
+(`github.issue_comment.created`). A push therefore wakes nobody; the check
+verdict of the new head does. The `webhook` and `agentpush` providers send all
+of them.
+
+Session subject (`session:<id>`): `session.turn.ended`,
+`session.awaiting_input`, `session.exited` (terminal).
 
 ## Task: be woken when CI or a review lands on a PR
 
 1. Call `sentinel_watch` with `prUrl`. Delivery defaults to the calling
    session, `until` to the PR's close, and `types` to the PR event set.
-2. Keep going with other work; the event arrives as a notice in the inbox at
+
+   ```json
+   {"tool": "sentinel_watch", "args": {"prUrl": "https://github.com/example-org/example-repo/pull/42"}}
+   ```
+
+2. Read the PR's current state once (rule 3).
+3. Keep going with other work; the event arrives as a notice in the inbox at
    the next turn (`urgency` is `next-turn` by default).
-3. If you think an event was missed, call `sentinel_poll_now`, then
-   `sentinel_list` and read `eventCount` and `lastError`.
-4. When you no longer care, call `sentinel_unwatch`.
+4. When you no longer care, call `sentinel_unwatch`. A watch that reaches its
+   terminal event ends on its own.
+
+"Tell me only when it merges": narrow to the terminal type and read
+`data.merged` when it arrives, since a close without a merge sends the same
+type.
+
+```json
+{"tool": "sentinel_watch", "args": {"prUrl": "https://github.com/example-org/example-repo/pull/42", "types": ["github.pull_request.closed"]}}
+```
+
+Always keep `github.pull_request.closed` in a narrowed PR watch. Without it
+the terminal event is filtered out and the watch never ends on the close: it
+lives until `expiresAt`.
+
+## Task: prove a watch is alive
+
+1. Keep the `sentinel.id` that `sentinel_watch` returned and read back its
+   `match`: every type there must come from the table above.
+2. Call `sentinel_poll_now` with that `id`; it echoes the record after the
+   check. `eventCount` counts the events that matched (delivered, queued or
+   parked) and `lastEventTs` is when the last one was handled.
+3. Compare with what you know happened. A review or a check verdict that
+   landed after the watch was created, with `eventCount` still at 0 a few
+   minutes later, means the watch cannot see it: wrong `types`, wrong
+   `subject`, or a provider that does not send that type.
+4. Repair by replacing, not patching: `sentinel_unwatch` the broken one and
+   create a new one with `prUrl` alone. Adding types to an existing watch does
+   work, but events it already filtered out are not sent again.
+
+An empty `lastError` does not prove the provider is healthy: a failing `gh`
+call on the shared repository check is logged by the daemon and not written to
+the record. `sentinel_list` returns every sentinel of the daemon, with no
+filter, and can be very large; prefer `sentinel_poll_now` with an `id` to read
+one record.
+
+## Task: follow PRs opened by sessions you supervise
+
+- You spawned the session that opens the PR: you are its direct parent, so you
+  are watched automatically. Do nothing.
+- The PR was opened one level further down (a child of your child), or by a
+  session you did not spawn: call `sentinel_watch` with `prUrl` yourself.
+- Ask the sessions below you to report on a change of state only. The events
+  already reach you from the watch; a report per turn that says "nothing new"
+  is noise for whoever reads you.
 
 ## Task: wake a supervisor when a child session finishes
 
@@ -37,6 +131,10 @@ to the supervisor. The `session` provider is chosen for you, needs no
 credential, and the watch ends when the child exits. Prefer this to
 `session_follow` for one known target; use `session_follow` for a broad
 selector across many sessions.
+
+```json
+{"tool": "sentinel_watch", "args": {"subject": "session:sess_child456", "sessionId": "sess_supervisor789"}}
+```
 
 ## Task: set up a provider that needs a credential
 
@@ -51,9 +149,28 @@ selector across many sessions.
 
 ## Gotchas
 
-- `local-gh` polls about every 15 to 60 seconds, needs only the host's
-  authenticated `gh`, and does not see issue comments. `webhook` is near
-  real time; `agentpush` queues events while the daemon is down.
+- **Delay under `local-gh`.** One shared check per repository, at most once a
+  minute, within a budget of 120 checks an hour for all repositories together,
+  and 15 minutes of silence after a rate limit. Expect one to a few minutes,
+  not seconds. `webhook` is near real time; `agentpush` queues events while
+  the daemon is down.
+- **Every `local-gh` event carries `replayed: true`.** It only means the event
+  came from that shared check. A watch that joins a repository already being
+  checked can also receive a change that happened shortly before it was
+  created. A watch on a repository nobody was watching starts from a silent
+  baseline: a check that is already red, or a PR already closed, is not
+  reported.
+- **A stopped target is not restarted by a `local-gh` event.** The event is
+  parked and delivered when that session registers again.
+- **Old commits.** With a push provider, a check result for a replaced commit
+  arrives marked `[superseded]`, with `data.stale: true` and
+  `data.current_head_sha`, at `fyi`. Compare `head_sha` with the PR's current
+  head before reacting to a red check.
+- **Urgency.** `fyi` only fills the inbox; `next-turn` starts a turn when the
+  session is idle; `steer` is injected into a running turn; `interrupt` is
+  delivered as `steer` for a sentinel.
+- **`batchMs` delays the first event too.** The window opens on the first
+  event and the burst arrives as one message when it closes.
 - Without `provider`, a GitHub subject picks `agentpush` when set up, else
   `webhook` when a stable public URL exists and it is ready, else `local-gh`.
   An explicit `provider` is never second-guessed and never falls back.
@@ -62,6 +179,7 @@ selector across many sessions.
 - A watch delivering to a session expires after 7 days unless you pass
   `expiresAt`, even with `until: "never"`.
 - `sentinel_poll_now` polls everything; its `id` only picks what is echoed.
+  It does not go below the one minute floor per repository.
 - From the shell, `agentproto sentinel watch ... --session <id>` needs
   `--session`; it has no calling session to default to.
 - `sentinel_routes` explains routing but is shadow only: read its `legacy`
@@ -71,5 +189,6 @@ selector across many sessions.
 
 - ap-reactions: run an action after a session completes (a sentinel wakes a
   session, a reaction acts on its own completion).
+- ap-wait-durable: be notified about sessions without blocking your turn.
 - ap-cron: time-based work; a sentinel is event-based.
 - ap-tunnels: a named tunnel gives the `webhook` provider its public URL.
