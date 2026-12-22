@@ -196,6 +196,36 @@ describe("localGhSentinelProvider", () => {
     expect(after.events[0]!.data.conclusion).toBe("success")
   })
 
+  it("a cancelled check alongside a passing one does not produce a CI failure event", async () => {
+    // A workflow with `concurrency: cancel-in-progress` can leave one check
+    // cancelled while a sibling passes. Cancelled is not a failure: the
+    // verdict is the rollup of the remaining checks.
+    const state: FakeGhState = {
+      number: 42,
+      state: "open",
+      merged: false,
+      headSha: "sha1",
+      reviews: [],
+      checks: [
+        { name: "Provenance footer", conclusion: null, id: 10 },
+        { name: "unit", conclusion: null, id: 11 },
+      ],
+    }
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
+    let handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
+    handle = { ...handle, cursor: (await provider.poll!(handle, 50)).cursor }
+
+    state.checks = [
+      { name: "Provenance footer", conclusion: "cancelled", id: 10 },
+      { name: "unit", conclusion: "success", id: 11 },
+    ]
+    const settled = await provider.poll!(handle, 50)
+    expect(settled.events.map(e => [e.type, e.data.conclusion])).toEqual([
+      ["github.check_suite.completed", "success"],
+    ])
+    expect(settled.events[0]!.data).not.toHaveProperty("failed")
+  })
+
   it("a cancelled run superseded by a newer run of the same check is not a failure", async () => {
     // `cancel-in-progress` on a workflow that fires on `opened` then `edited`:
     // the head lists the cancelled run AND the newer one.

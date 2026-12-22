@@ -191,17 +191,21 @@ function mintLocalGhEventId(parts: readonly string[]): string {
 
 /** Worst-of rollup for a set of check-run conclusions completing in the same
  *  tick, grouped into one `check_suite.completed` event (design §5: "grouped
- *  per tick"). */
+ *  per tick"). A `cancelled` run is not a failure: workflow concurrency
+ *  cancels superseded runs, and GitHub's merge box treats them as neutral.
+ *  Ignore them when deciding whether the rest of the suite passed. */
 function rollupConclusion(conclusions: readonly (string | null)[]): string {
-  if (conclusions.some(c => c === "failure" || c === "timed_out" || c === "cancelled" || c === "action_required")) {
+  if (conclusions.some(c => c === "failure" || c === "timed_out" || c === "action_required")) {
     return "failure"
   }
-  if (conclusions.every(c => c === "success" || c === "skipped" || c === "neutral")) return "success"
+  if (conclusions.every(c => c === "success" || c === "skipped" || c === "neutral" || c === "cancelled")) {
+    return conclusions.some(c => c === "success" || c === "skipped" || c === "neutral") ? "success" : "neutral"
+  }
   return "neutral"
 }
 
 /** Conclusions that make a check count as failing for the CI rollup. */
-const FAILING = new Set(["failure", "timed_out", "cancelled", "action_required"])
+const FAILING = new Set(["failure", "timed_out", "action_required"])
 
 /** Comma-join check names for a summary line, capped at 5 then `+N more`. */
 function checkNamesForSummary(names: readonly string[]): string {

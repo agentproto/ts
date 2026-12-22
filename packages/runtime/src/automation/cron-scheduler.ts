@@ -62,6 +62,7 @@ import { loadAllowlist, runCommand } from "../command-tools.js"
 import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV, mintSessionId, type SessionDescriptor, type SessionsRegistry } from "../sessions/contract.js"
 import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { AgentAdapterLister, AgentAdapterResolver } from "../http/http-adapter-types.js"
+import type { SandboxProviderResolver } from "../sandbox/adapters.js"
 import { restartAgentSession } from "../lifecycle/restart-core.js"
 import { isRetired, resolveSuccessor } from "./session-retirement.js"
 import { toAgentStartCall } from "../spawn/agent-start-schema.js"
@@ -517,6 +518,9 @@ export function createCronScheduler(opts: {
   sessionEvents: SessionEventBus
   registry: SessionsRegistry
   resolveAgentAdapter?: AgentAdapterResolver
+  /** Resolves the sandbox provider when a `prompt-session` cron job revives
+   *  a dead sandbox session (same seam as `RestartAgentSessionOptions`). */
+  resolveSandboxProvider?: SandboxProviderResolver
   /** Daemon's own `/mcp` base URL — threaded into `restartAgentSession` for
    *  the `prompt-session` action's auto-resume of a dead session, so the
    *  revived session's `mcpServers` re-stamps `callerSessionId` with its OWN
@@ -553,7 +557,7 @@ export function createCronScheduler(opts: {
   /** Default bound (ms) on the turn observation. Defaults to 30 min. */
   observeTimeoutMs?: number
 }): CronScheduler {
-  const { sessionEvents, registry, resolveAgentAdapter, daemonMcpUrl, dispatchTool, workspace } = opts
+  const { sessionEvents, registry, resolveAgentAdapter, resolveSandboxProvider, daemonMcpUrl, dispatchTool, workspace } = opts
   const observeTurn = opts.observeTurn
   const observeTimeoutMs = opts.observeTimeoutMs ?? DEFAULT_OBSERVE_TIMEOUT_MS
   const persistPath = opts.persistPath ?? DEFAULT_PERSIST_PATH()
@@ -863,7 +867,11 @@ export function createCronScheduler(opts: {
             registry,
             resolveAgentAdapter,
             target.desc,
-            { forceAgentResume: true, ...(daemonMcpUrl ? { daemonMcpUrl } : {}) },
+            {
+              forceAgentResume: true,
+              ...(resolveSandboxProvider ? { resolveSandboxProvider } : {}),
+              ...(daemonMcpUrl ? { daemonMcpUrl } : {}),
+            },
           )
           await registry.sendPrompt(restarted.desc.id, action.prompt, { source: "cron" })
           return {
@@ -954,6 +962,7 @@ export function createCronScheduler(opts: {
           // claude-code's `claude --resume`) here.
           {
             forceAgentResume: true,
+            ...(resolveSandboxProvider ? { resolveSandboxProvider } : {}),
             ...(daemonMcpUrl ? { daemonMcpUrl } : {}),
           },
         )

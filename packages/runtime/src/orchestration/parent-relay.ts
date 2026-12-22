@@ -41,10 +41,13 @@
  *    boot fails, and by the sweep once either session is dead. Expired
  *    grants are pruned.
  *
- * Reachability (design item 4) is the operator's job: the host's relay URL
- * must be reachable FROM the box (a tunnel / public endpoint). When no relay
- * URL is configured the host forwards NO remote parent, and the box's
- * `message_parent` keeps today's clear "no recorded parent" error.
+ * Reachability (design item 4): the host's relay URL must be reachable FROM
+ * the box. An explicit `AGENTPROTO_PARENT_RELAY_URL` wins; otherwise the
+ * daemon reuses its designated public origin (env `AGENTPROTO_PUBLIC_URL`,
+ * config `ingress.publicUrl`, or the active ingress tunnel) - the same
+ * resolver push sentinels use. When no public address is configured the host
+ * forwards NO remote parent, and the box's `message_parent` keeps today's
+ * clear "no recorded parent" error.
  *
  * The same grant also carries the CREDENTIAL RELAY (`credential-relay.ts`):
  * a box orchestrator spawned by the host operator has no parent session, so
@@ -336,14 +339,41 @@ export function clearCredentialRelays(): void {
   credentialRelaysBySession.clear()
 }
 
-/** The configured host relay base URL, or `undefined` when the operator did
- *  not configure one (⇒ no remote parent is forwarded at all). */
-export function parentRelayUrlFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const raw = env[PARENT_RELAY_URL_ENV]
+function normalizeRelayUrl(raw: string | undefined): string | undefined {
   if (typeof raw !== "string") return undefined
   const trimmed = raw.trim()
   if (!trimmed) return undefined
   return trimmed.replace(/\/+$/, "")
+}
+
+/** A daemon-supplied resolver for the host's public origin (tunnel/config),
+ *  used when no explicit relay URL env is set. The gateway wires this to the
+ *  same designated public-address resolver the push sentinels use, so a
+ *  sandbox box that can reach the daemon's public entry can report up
+ *  without a separate `AGENTPROTO_PARENT_RELAY_URL`. */
+let relayUrlSource: (() => string | undefined) | undefined
+
+export function setParentRelayUrlSource(source: (() => string | undefined) | undefined): void {
+  relayUrlSource = source
+}
+
+/** The configured host relay base URL, or `undefined` when the operator did
+ *  not configure one (⇒ no remote parent is forwarded at all). An explicit
+ *  `AGENTPROTO_PARENT_RELAY_URL` wins, then the daemon's public origin env
+ *  (`AGENTPROTO_PUBLIC_URL` / `AGENTPROTO_PUBLIC_HTTP_ORIGIN`); a tunnel or
+ *  config `ingress.publicUrl` is consulted through {@link setParentRelayUrlSource}. */
+export function parentRelayUrlFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return (
+    normalizeRelayUrl(env[PARENT_RELAY_URL_ENV]) ??
+    normalizeRelayUrl(env.AGENTPROTO_PUBLIC_URL) ??
+    normalizeRelayUrl(env.AGENTPROTO_PUBLIC_HTTP_ORIGIN)
+  )
+}
+
+/** Resolve the relay base URL: explicit env first, then the daemon-wired
+ *  public-origin source. */
+function resolveParentRelayUrl(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return parentRelayUrlFromEnv(env) ?? normalizeRelayUrl(relayUrlSource?.())
 }
 
 /** Drop every grant whose expiry has passed. Called on each mint and on a
@@ -507,7 +537,7 @@ export function mintRemoteParentForBox(
   env: NodeJS.ProcessEnv = process.env,
 ): RemoteParent | undefined {
   if (!parentRelay) return undefined
-  const url = parentRelayUrlFromEnv(env)
+  const url = resolveParentRelayUrl(env)
   if (!url) return undefined
   return mintParentRelayGrant({ ...parentRelay, url })
 }
@@ -527,7 +557,7 @@ export function mintRelayForBox(
   if (!relay) return undefined
   const delegates = (relay.profileRefs ?? []).some(ref => ref !== "")
   if (relay.parentSessionId === undefined && !delegates) return undefined
-  const url = parentRelayUrlFromEnv(env)
+  const url = resolveParentRelayUrl(env)
   if (!url) return undefined
   const minted = mintBoxRelayGrant({ ...relay, url })
   return {

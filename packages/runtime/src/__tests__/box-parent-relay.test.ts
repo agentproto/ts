@@ -70,6 +70,7 @@ import {
   PARENT_RELAY_TOKEN_HEADER,
   pruneExpiredParentRelayGrants,
   resolveParentRelayGrant,
+  setParentRelayUrlSource,
   type ParentRelayRegistry,
 } from "../orchestration/parent-relay.js"
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
@@ -149,6 +150,8 @@ function isError(result: unknown): boolean {
 describe("parent relay: the spawn config carries the relay info", () => {
   let base: string
   const savedEnv = process.env.AGENTPROTO_PARENT_RELAY_URL
+  const savedPublicEnv = process.env.AGENTPROTO_PUBLIC_URL
+  const savedPublicHttpEnv = process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN
 
   beforeEach(() => {
     hostStarts.length = 0
@@ -156,14 +159,22 @@ describe("parent relay: the spawn config carries the relay info", () => {
     base = join(mkdtempSync(join(tmpdir(), "parent-relay-")), "sessions")
     setDefaultSessionsBaseDir(base)
     process.env.AGENTPROTO_PARENT_RELAY_URL = "https://host.example"
+    delete process.env.AGENTPROTO_PUBLIC_URL
+    delete process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN
+    setParentRelayUrlSource(undefined)
     clearParentRelayGrants()
   })
 
   afterEach(() => {
     setDefaultSessionsBaseDir(undefined)
+    setParentRelayUrlSource(undefined)
     clearParentRelayGrants()
     if (savedEnv === undefined) delete process.env.AGENTPROTO_PARENT_RELAY_URL
     else process.env.AGENTPROTO_PARENT_RELAY_URL = savedEnv
+    if (savedPublicEnv === undefined) delete process.env.AGENTPROTO_PUBLIC_URL
+    else process.env.AGENTPROTO_PUBLIC_URL = savedPublicEnv
+    if (savedPublicHttpEnv === undefined) delete process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN
+    else process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN = savedPublicHttpEnv
   })
 
   it("forwards a remote parent (parent id + relay url + token) into the box's own agent_start", async () => {
@@ -184,6 +195,38 @@ describe("parent relay: the spawn config carries the relay info", () => {
     expect(remoteParent?.url).toBe("https://host.example")
     expect(remoteParent?.token).toEqual(expect.any(String))
     expect(remoteParent?.token.length).toBeGreaterThan(8)
+  })
+
+  it("falls back to the daemon's public origin env when no explicit relay URL is set", async () => {
+    delete process.env.AGENTPROTO_PARENT_RELAY_URL
+    process.env.AGENTPROTO_PUBLIC_URL = "https://hooks.example.com/"
+    const booted = await bootSandboxAgentSession({
+      sandbox: "fake",
+      adapter: "fake-cli",
+      cwd: "/tmp",
+      explicitCwd: true,
+      parentRelay: { parentSessionId: "sess_parent", boxSessionId: "sess_box" },
+      resolveSandboxProvider: vi.fn(async () => handle),
+    })
+    expect(booted.ok).toBe(true)
+    const remoteParent = hostStarts[0]?.remoteParent as { url: string } | undefined
+    expect(remoteParent?.url).toBe("https://hooks.example.com")
+  })
+
+  it("falls back to the daemon-wired public origin (config/tunnel) when no env URL is set", async () => {
+    delete process.env.AGENTPROTO_PARENT_RELAY_URL
+    setParentRelayUrlSource(() => "https://tunnel.example.com/")
+    const booted = await bootSandboxAgentSession({
+      sandbox: "fake",
+      adapter: "fake-cli",
+      cwd: "/tmp",
+      explicitCwd: true,
+      parentRelay: { parentSessionId: "sess_parent", boxSessionId: "sess_box" },
+      resolveSandboxProvider: vi.fn(async () => handle),
+    })
+    expect(booted.ok).toBe(true)
+    const remoteParent = hostStarts[0]?.remoteParent as { url: string } | undefined
+    expect(remoteParent?.url).toBe("https://tunnel.example.com")
   })
 
   it("no relay url configured → nothing is forwarded (the box keeps today's clear error)", async () => {

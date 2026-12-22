@@ -99,6 +99,7 @@ afterEach(async () => {
 /** Boot a daemon on a free port with the route's own adapter resolver. */
 async function boot(
   resolveAgentAdapter: (slug: string) => Promise<unknown>,
+  extra: { resolveSandboxProvider?: (slug: string) => Promise<unknown> } = {},
 ): Promise<Harness> {
   const port = await freePort()
   const registry = createSessionsRegistry({
@@ -116,6 +117,9 @@ async function boot(
     heartbeat: noopHeartbeat(),
     sessions: registry,
     resolveAgentAdapter: resolveAgentAdapter as never,
+    ...(extra.resolveSandboxProvider
+      ? { resolveSandboxProvider: extra.resolveSandboxProvider as never }
+      : {}),
     meta: { workspace: process.cwd(), registered: [] },
   })
   teardown = () => http.stop()
@@ -177,5 +181,34 @@ describe("POST /sessions/:id/restart — typed failure payloads", () => {
     expect(body.error?.message).toMatch(/adapter 'nope' not found/)
     expect(body.message).toBe(body.error?.message)
     expect(body.sessionId).toBe(agent.id)
+  })
+
+  it("wires the sandbox provider resolver into a sandbox session restart", async () => {
+    const seen: string[] = []
+    const { registry, restart } = await boot(async () => ({ commandPreview: "fake-cli", startSession: async () => idleAgentSession() }), {
+      resolveSandboxProvider: async slug => {
+        seen.push(slug)
+        return null
+      },
+    })
+    const box = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/home/user",
+      agentSession: idleAgentSession(),
+      adapterSlug: "fake-cli",
+      commandPreview: "sandbox:fake → fake-cli",
+      remote: true,
+      sandboxId: "sbx_restart_http",
+    })
+    registry.kill(box.id)
+
+    const res = await restart(box.id, {})
+    expect(res.status).toBe(500)
+    const body = (await res.json()) as RestartFailureBody
+    expect(body.error?.code).toBe("sandbox_provider_missing")
+    expect(body.error?.reason).toBe(SESSION_RESTART_REASONS.sandbox_provider_missing)
+    expect(body.error?.message).toMatch(/sandbox provider "fake" not found/)
+    expect(body.error?.message).not.toMatch(/no sandbox provider resolver/)
+    expect(seen).toEqual(["fake"])
   })
 })

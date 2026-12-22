@@ -7991,6 +7991,7 @@ code { color: #9ad; }
         forceAgentResume: true,
         overrides,
         ...(listCatalogModels ? { listCatalogModels } : {}),
+        ...(resolveSandboxProvider ? { resolveSandboxProvider } : {}),
         ...(daemonMcpUrl ? { daemonMcpUrl } : {}),
       })
       // Cron re-arm: the restart retired `prev` and continued the same

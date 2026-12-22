@@ -171,12 +171,16 @@ restart of the box session (`session-restart-core.ts`, both the live-box
 re-attach and the fresh-box path) mints a fresh grant for the restarted row
 under the same parent and forwards the remote parent again.
 
-The relay URL is operator-provided (`AGENTPROTO_PARENT_RELAY_URL`) and must be
-reachable FROM the box (item 4): without it nothing is forwarded and the
-box's `message_parent` keeps today's clear "no recorded parent" error. The
-PULL channel (the box queues, the host drains over the provider channel) is
-NOT implemented yet - it is the answer for a box that cannot reach the host
-at all.
+The relay URL is resolved from the daemon's public entry: an explicit
+`AGENTPROTO_PARENT_RELAY_URL` wins, then `AGENTPROTO_PUBLIC_URL` /
+`AGENTPROTO_PUBLIC_HTTP_ORIGIN`, then the daemon's designated public origin
+(`ingress.publicUrl` in the config, else the active ingress tunnel) - the
+same resolver the push sentinels use. It must be reachable FROM the box
+(item 4): without any such public address nothing is forwarded and the box's
+`message_parent` keeps today's clear "no recorded parent" error. The PULL
+channel (the box queues, the host drains over the provider channel) is NOT
+implemented yet - it is the answer for a box that cannot reach the host at
+all.
 
 Until the PULL channel lands, a box session can report to a host parent only
 when the host's relay URL is reachable from the box; the host-side rows are
