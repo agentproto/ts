@@ -118,7 +118,9 @@ export interface SessionUpdatedEvent {
   patch: SessionRowPatch
 }
 
-/** The new full order of the pinned group. */
+/** `ids` is the requested order; pinned sessions not listed keep their
+ *  relative order after the listed ones. Re-read `GET /sessions` for the full
+ *  pinned order. */
 export interface SessionReorderedEvent {
   type: "session.reordered"
   at: string

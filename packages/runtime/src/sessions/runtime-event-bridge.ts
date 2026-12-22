@@ -85,6 +85,16 @@ export function bridgeSessionEvents(bus: SessionEventBus, events: RuntimeEvents)
         patch: { awaitingInput: ev.awaitingInput },
       })
     }),
+    // Answering a structured question clears the flag with no turn start, so
+    // the row changes without a later session.state frame. Copy no answer text.
+    bus.on("session:awaiting-question-answered", ev => {
+      events.emit({
+        type: "session.updated",
+        at: ev.ts,
+        sessionId: ev.sessionId,
+        patch: { awaitingInput: false },
+      })
+    }),
     // No row field of the list patch changes here; an empty patch tells the
     // client to read that one row.
     bus.on("session:resumed", ev => {
@@ -95,6 +105,9 @@ export function bridgeSessionEvents(bus: SessionEventBus, events: RuntimeEvents)
         patch: {},
       })
     }),
+    // `ev.ids` is the requested order, possibly a subset: pinned sessions not
+    // listed keep their relative order after the listed ones. Re-read
+    // `GET /sessions` for the full pinned order.
     bus.on("session:pinned-reordered", ev => {
       events.emit({ type: "session.reordered", at: ev.ts, ids: ev.ids })
     }),

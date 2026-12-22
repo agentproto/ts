@@ -102,6 +102,24 @@ describe("bridgeSessionEvents", () => {
     expect(seen[2]?.type === "session.updated" && seen[2].patch).not.toHaveProperty("question")
   })
 
+  it("clears awaitingInput when a structured question is answered, without copying the answer", () => {
+    const { bus, seen } = setup()
+    bus.emit({
+      type: "session:awaiting-question-answered",
+      sessionId: "s1",
+      answer: "keep-going",
+      question: { text: "Continue?", source: "structured", options: ["keep-going", "stop"] },
+      label: "L",
+      ts,
+    })
+    expect(seen).toEqual([
+      { type: "session.updated", at: ts, sessionId: "s1", patch: { awaitingInput: false } },
+    ])
+    expect(seen[0]).not.toHaveProperty("answer")
+    expect(seen[0]).not.toHaveProperty("question")
+    expect(seen[0]?.type === "session.updated" && seen[0].patch).not.toHaveProperty("answer")
+  })
+
   it("maps pinned reorder to a separate session.reordered frame", () => {
     const { bus, seen } = setup()
     bus.emit({ type: "session:pinned-reordered", ids: ["s2", "s1"], ts })
