@@ -1,0 +1,100 @@
+import { describe, expect, it } from "vitest"
+
+import { builtinDetachSetting, clampAfterMs, floorReason, resolveDetach } from "./detach-config.js"
+import { HOST_DETACH_DEFAULT, type DetachResolveInput } from "./types.js"
+
+const base = (o: Partial<DetachResolveInput> = {}): DetachResolveInput => ({
+  targetId: "agentproto/review_run",
+  tool: "review_run",
+  callerSessionId: "s1",
+  ...o,
+})
+
+describe("resolveDetach", () => {
+  it("the host default of this slice is never", () => {
+    expect(HOST_DETACH_DEFAULT.mode).toBe("never")
+    const r = resolveDetach(base({ targetId: "agentproto/file_read", tool: "file_read" }))
+    expect(r).toMatchObject({ mode: "never", layer: "host", afterMs: 15_000 })
+  })
+
+  it("the long-work list is auto by built-in default", () => {
+    for (const t of ["mcp_imported_call", "app_tool_call", "command_execute", "review_run", "cron_run", "app_call", "branch_gc", "worktree_gc", "session_gc", "sandbox_checkpoint_gc", "session_wrapup_plan", "session_wrapup_apply"]) {
+      expect(resolveDetach(base({ targetId: `agentproto/${t}`, tool: t }))).toMatchObject({ mode: "auto", layer: "builtin" })
+    }
+    expect(builtinDetachSetting("app:crm/export")).toEqual({ mode: "auto" })
+    expect(builtinDetachSetting("crm/export")).toBeUndefined()
+  })
+
+  it("order: call arg, meta, session, config, builtin, host", () => {
+    const config = { "agentproto/review_run": { mode: "never" as const, afterMs: 5_000 } }
+    expect(resolveDetach(base({ config })).layer).toBe("config")
+    expect(resolveDetach(base({ config, session: { mode: "always" } })).layer).toBe("session")
+    expect(resolveDetach(base({ config, session: { mode: "always" }, meta: "never" })).layer).toBe("meta")
+    expect(resolveDetach(base({ config, session: { mode: "always" }, meta: "never", callArg: "auto" }))).toMatchObject({ layer: "call", mode: "auto" })
+  })
+
+  it("a mode-only layer inherits afterMs from the next layer; always is 0; afterMs is clamped", () => {
+    const config = { "agentproto/review_run": { mode: "auto" as const, afterMs: 30_000 } }
+    expect(resolveDetach(base({ config, callArg: "auto" })).afterMs).toBe(30_000)
+    expect(resolveDetach(base({ config, callArg: "always" })).afterMs).toBe(0)
+    expect(resolveDetach(base({ config: { "agentproto/review_run": { mode: "auto", afterMs: 999_999 } } })).afterMs).toBe(45_000)
+    expect(clampAfterMs(10)).toBe(1_000)
+    expect(clampAfterMs(Number.NaN)).toBe(15_000)
+  })
+
+  it("exact config id beats a wildcard; the longest wildcard wins", () => {
+    const config = {
+      "crm/*": { mode: "never" as const },
+      "crm/export*": { mode: "always" as const },
+      "crm/export_all": { mode: "auto" as const },
+    }
+    const r = (t: string) => resolveDetach(base({ targetId: `crm/${t}`, tool: t, config })).mode
+    expect(r("export_all")).toBe("auto")
+    expect(r("export_x")).toBe("always")
+    expect(r("other")).toBe("never")
+  })
+
+  it("an app target wildcard in config applies", () => {
+    const config = { "app:crm/*": { mode: "never" as const } }
+    expect(resolveDetach(base({ targetId: "app:crm/export", tool: "export", config }))).toMatchObject({ mode: "never", layer: "config" })
+  })
+})
+
+describe("the floor", () => {
+  it("no caller session resolves to synchronous whatever the config, call or meta says", () => {
+    const r = resolveDetach(base({ callerSessionId: undefined, callArg: "always", meta: "always", session: { mode: "always" }, config: { "agentproto/review_run": { mode: "always" } }, hostDefault: { mode: "always" } }))
+    expect(r).toMatchObject({ mode: "never", layer: "floor", reason: "no-caller" })
+    expect(resolveDetach(base({ callerSessionId: "" })).reason).toBe("no-caller")
+  })
+
+  it.each([
+    ["tool_job_get", "tool-job-tool"],
+    ["tool_job_list", "tool-job-tool"],
+    ["tool_job_cancel", "tool-job-tool"],
+    ["approval_consume", "approval-resolution"],
+    ["permissions_respond", "approval-resolution"],
+  ])("a config entry (exact or wildcard) cannot detach %s", (tool, reason) => {
+    for (const config of [{ [`agentproto/${tool}`]: { mode: "always" as const } }, { "agentproto/*": { mode: "always" as const } }]) {
+      const r = resolveDetach(base({ targetId: `agentproto/${tool}`, tool, config, callArg: "always", session: { mode: "always" } }))
+      expect(r).toMatchObject({ mode: "never", layer: "floor", reason })
+    }
+  })
+
+  it("agent_start / agent_prompt answered as a task, output schema, ui result, input-required", () => {
+    const a = (o: Partial<DetachResolveInput>) => floorReason(base({ targetId: "agentproto/agent_start", tool: "agent_start", ...o }))
+    expect(a({ answeredAsTask: true })).toBe("agent-task")
+    expect(a({})).toBeUndefined()
+    expect(floorReason(base({ hasOutputSchema: true }))).toBe("output-schema")
+    expect(floorReason(base({ hasUiResult: true }))).toBe("ui-resource")
+    expect(floorReason(base({ inputRequired: true }))).toBe("input-required")
+  })
+
+  it("an imported tool that shares a floor tool's name is not in the floor", () => {
+    expect(floorReason(base({ targetId: "crm/approval_consume", tool: "approval_consume" }))).toBeUndefined()
+  })
+
+  it("the 16-open-jobs cap forces synchronous", () => {
+    expect(resolveDetach(base({ openJobCount: 15 })).mode).toBe("auto")
+    expect(resolveDetach(base({ openJobCount: 16, callArg: "always" }))).toMatchObject({ mode: "never", reason: "job-cap" })
+  })
+})

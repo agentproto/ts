@@ -1,0 +1,283 @@
+/**
+ * The tool-job registry (docs/design/tool-call-detach.md, section 4).
+ *
+ * Built on `createBackgroundJobRegistry` (lazy-file mode): a run that finishes
+ * before it was detached leaves no map entry and no file; a detached job has a
+ * durable `running` record at `<dir>/<id>.json` from the moment the caller is
+ * told its id, rewritten when it settles. Nothing here is wired into the
+ * daemon: the wrapper and the boot sweep call it.
+ */
+
+import { mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+
+import { agentprotoHome } from "../agentproto-home.js"
+import { createBackgroundJobRegistry, type BackgroundJob } from "../automation/background-jobs.js"
+import {
+  TOOL_JOB_ID_PREFIX,
+  TOOL_JOB_RETENTION_MS,
+  type ToolJob,
+  type ToolJobFailureReason,
+  type ToolJobRegistry,
+  type ToolJobSettleListener,
+  type ToolJobStartInput,
+} from "./types.js"
+
+export interface ToolJobRegistryOptions {
+  /** Directory of the job records. Default `<agentprotoHome>/tool-jobs`. */
+  dir?: string
+  /** Retention of a settled job. Default 24 h. */
+  retentionMs?: number
+}
+
+interface Entry {
+  job: ToolJob
+  controller: AbortController
+  /** Set when a settle must not be reported (the caller session was killed). */
+  silent?: boolean
+  reason?: ToolJobFailureReason
+  /** Settled before it was detached: reported as soon as it detaches. */
+  settledBeforeDetach?: boolean
+}
+
+export interface ToolJobRegistryImpl extends ToolJobRegistry {
+  /** Point the registry at another directory (tests). */
+  setDir(dir: string): void
+  dir(): string
+}
+
+const STATUS_REASON: Record<string, ToolJobFailureReason | undefined> = {
+  failed: "error",
+  cancelled: "cancelled",
+  "timed-out": "timed-out",
+}
+
+export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJobRegistryImpl {
+  const entries = new Map<string, Entry>()
+  const listeners = new Set<ToolJobSettleListener>()
+
+  const bg = createBackgroundJobRegistry<unknown>({
+    idPrefix: TOOL_JOB_ID_PREFIX,
+    defaultDir: opts.dir ?? join(agentprotoHome(), "tool-jobs"),
+    retentionMs: opts.retentionMs ?? TOOL_JOB_RETENTION_MS,
+    lazyFile: true,
+    fileBody: bgJob => {
+      const entry = entries.get(bgJob.id)
+      return entry ? sync(entry, bgJob) : bgJob.result
+    },
+  })
+
+  /** Copy the background job's outcome into the tool-job record. */
+  function sync(entry: Entry, bgJob: BackgroundJob<unknown>): ToolJob {
+    const job = entry.job
+    job.status = bgJob.status
+    if (bgJob.endedAt) job.endedAt = bgJob.endedAt
+    if (bgJob.status === "done") job.result = bgJob.result
+    if (bgJob.error !== undefined) job.error = bgJob.error
+    if (bgJob.status !== "running" && bgJob.status !== "done") {
+      job.failureReason = entry.reason ?? STATUS_REASON[bgJob.status]
+    }
+    return job
+  }
+
+  const notify = (job: ToolJob): void => {
+    for (const listener of [...listeners]) {
+      try {
+        listener(job)
+      } catch {
+        // A listener must not break the others or the registry.
+      }
+    }
+  }
+
+  const live = (id: string): Entry | undefined => {
+    const entry = entries.get(id)
+    if (!entry) return undefined
+    const bgJob = bg.get(id)
+    if (!bgJob) {
+      entries.delete(id)
+      return undefined
+    }
+    // The background job flips first and the settle hook runs after the file
+    // write: keep the visible record in step with it.
+    sync(entry, bgJob)
+    return entry
+  }
+
+  const detachedEntries = (caller: string): Entry[] =>
+    [...entries.keys()]
+      .map(live)
+      .filter((e): e is Entry => e !== undefined && e.job.callerSessionId === caller && e.job.detachedAt !== undefined)
+
+  const settleHook = (bgJob: BackgroundJob<unknown>): void => {
+    const entry = entries.get(bgJob.id)
+    if (!entry) return
+    const job = sync(entry, bgJob)
+    if (!job.detachedAt) {
+      // Settled before the wrapper decided: it will `drop` it, or detach it
+      // (then it is reported at that point).
+      entry.settledBeforeDetach = true
+      return
+    }
+    if (!entry.silent) notify(job)
+  }
+
+  const dirOf = (): string => bg.dir()
+
+  return {
+    setDir: d => bg.setDir(d),
+    dir: dirOf,
+
+    start(input: ToolJobStartInput) {
+      for (const id of [...entries.keys()]) live(id)
+      const controller = new AbortController()
+      const { job: bgJob, promise } = bg.start(() => input.run(controller.signal), {
+        callerSessionId: input.callerSessionId,
+        onSettle: settleHook,
+      })
+      const job: ToolJob = {
+        id: bgJob.id,
+        status: "running",
+        callerSessionId: input.callerSessionId,
+        tool: input.tool,
+        targetId: input.targetId,
+        ...(input.args !== undefined ? { args: input.args } : {}),
+        startedAt: bgJob.startedAt,
+        ...(input.label !== undefined ? { label: input.label } : {}),
+      }
+      entries.set(job.id, { job, controller })
+      return { job, promise }
+    },
+
+    async markDetached(id) {
+      const entry = live(id)
+      if (!entry) return undefined
+      if (entry.job.detachedAt) return entry.job
+      entry.job.detachedAt = new Date().toISOString()
+      const bgJob = bg.get(id)!
+      // The record is durable before the caller learns the id. A job that
+      // already settled is written in its final state.
+      await bg.surface(id)
+      if (bgJob.status !== "running" && entry.settledBeforeDetach) {
+        entry.settledBeforeDetach = false
+        sync(entry, bgJob)
+        if (!entry.silent) notify(entry.job)
+      }
+      return entry.job
+    },
+
+    drop(id) {
+      const entry = entries.get(id)
+      if (!entry || entry.job.detachedAt) return
+      entries.delete(id)
+      bg.drop(id)
+    },
+
+    get: id => live(id)?.job,
+
+    listByCaller(caller, o) {
+      return detachedEntries(caller)
+        .map(e => e.job)
+        .filter(j => !o?.openOnly || j.status === "running")
+        .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
+    },
+
+    openJobs: caller => detachedEntries(caller).map(e => e.job).filter(j => j.status === "running"),
+    openCount: caller => detachedEntries(caller).filter(e => e.job.status === "running").length,
+
+    cancel(id, reason) {
+      const entry = live(id)
+      if (!entry || entry.job.status !== "running") return false
+      entry.reason = "cancelled"
+      const ok = bg.settle(id, "cancelled", reason ?? "cancelled")
+      if (ok) entry.controller.abort(new Error(reason ?? "tool job cancelled"))
+      return ok
+    },
+
+    timeOut(id, reason) {
+      const entry = live(id)
+      if (!entry || entry.job.status !== "running") return false
+      entry.reason = "timed-out"
+      const ok = bg.settle(id, "timed-out", reason ?? "timed out")
+      if (ok) entry.controller.abort(new Error(reason ?? "tool job timed out"))
+      return ok
+    },
+
+    cancelAllForCaller(caller) {
+      let n = 0
+      for (const id of [...entries.keys()]) {
+        const entry = live(id)
+        if (!entry || entry.job.callerSessionId !== caller || entry.job.status !== "running") continue
+        entry.silent = true
+        entry.reason = "session-killed"
+        if (bg.settle(entry.job.id, "cancelled", "session killed")) {
+          entry.controller.abort(new Error("session killed"))
+          n++
+        }
+      }
+      return n
+    },
+
+    onSettle(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+
+    async sweepAtBoot() {
+      const settled: ToolJob[] = []
+      let names: string[] = []
+      try {
+        names = await readdir(dirOf())
+      } catch {
+        return settled
+      }
+      const idRe = new RegExp(`^${TOOL_JOB_ID_PREFIX}[0-9a-f]{8}\\.json$`)
+      for (const name of names.filter(n => idRe.test(n))) {
+        const path = join(dirOf(), name)
+        let record: ToolJob
+        try {
+          record = JSON.parse(await readFile(path, "utf8")) as ToolJob
+        } catch {
+          continue
+        }
+        if (record.status !== "running") {
+          const ended = record.endedAt ? Date.parse(record.endedAt) : NaN
+          if (Number.isFinite(ended) && Date.now() - ended >= (opts.retentionMs ?? TOOL_JOB_RETENTION_MS)) {
+            await unlink(path).catch(() => {})
+          }
+          continue
+        }
+        record.status = "failed"
+        record.failureReason = "host-restart"
+        record.error = "The daemon restarted while this job was running; its outcome is unknown."
+        record.endedAt = new Date().toISOString()
+        await writeRecord(record, dirOf())
+        settled.push(record)
+        notify(record)
+      }
+      return settled
+    },
+
+    async read(id) {
+      const mem = live(id)
+      if (mem) return mem.job
+      return (await bg.readResultFile(id)) as ToolJob | undefined
+    },
+  }
+
+  async function writeRecord(job: ToolJob, dir: string = dirOf()): Promise<void> {
+    try {
+      await mkdir(dir, { recursive: true })
+      await writeFile(join(dir, `${job.id}.json`), JSON.stringify(job))
+    } catch {
+      // Best effort: the in-memory record still serves `get`.
+    }
+  }
+}
+
+/** The module-scope registry of the daemon. Created at module scope for the
+ *  same reason as the GC job registries: the daemon builds one MCP server per
+ *  connection, and a job must be visible from another connection. */
+export const toolJobRegistry: ToolJobRegistryImpl = createToolJobRegistry()

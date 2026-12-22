@@ -1,0 +1,158 @@
+import { mkdtemp, readdir, readFile, rm, writeFile, mkdir } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+
+import { createToolJobRegistry } from "./registry.js"
+import { MAX_OPEN_TOOL_JOBS_PER_SESSION, toolJobWaitingOn, type ToolJob } from "./types.js"
+
+let dir: string
+beforeEach(async () => {
+  dir = join(await mkdtemp(join(tmpdir(), "tooljobs-")), "tool-jobs")
+})
+afterEach(async () => {
+  await rm(join(dir, ".."), { recursive: true, force: true })
+})
+
+const tick = (): Promise<void> => new Promise(r => setTimeout(r, 25))
+const input = (run: (s: AbortSignal) => Promise<unknown>, caller = "s1") => ({
+  callerSessionId: caller,
+  tool: "mcp_imported_call",
+  targetId: "agentproto/mcp_imported_call",
+  run,
+})
+const files = async (): Promise<string[]> => readdir(dir).catch(() => [])
+
+describe("tool-job registry", () => {
+  it("a job that settles before detach, then dropped, leaves no file and no entry", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const seen: ToolJob[] = []
+    reg.onSettle(j => seen.push(j))
+    const { job, promise } = reg.start(input(async () => "fast"))
+    await promise
+    await tick()
+    reg.drop(job.id)
+    expect(reg.get(job.id)).toBeUndefined()
+    expect(await files()).toEqual([])
+    expect(seen).toEqual([])
+    expect(reg.openCount("s1")).toBe(0)
+  })
+
+  it("a detached job writes the running record, counts as open, and settles with a report callback", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const seen: ToolJob[] = []
+    reg.onSettle(j => seen.push(j))
+    let release!: (v: unknown) => void
+    const { job } = reg.start({ ...input(() => new Promise(r => (release = r))), label: 'alias "crm"' })
+    expect(await files()).toEqual([])
+    await reg.markDetached(job.id)
+    const onDisk = JSON.parse(await readFile(join(dir, `${job.id}.json`), "utf8")) as ToolJob
+    expect(onDisk).toMatchObject({ id: job.id, status: "running", callerSessionId: "s1", tool: "mcp_imported_call" })
+    expect(onDisk.detachedAt).toBeTruthy()
+    expect(reg.openCount("s1")).toBe(1)
+    expect(toolJobWaitingOn(reg.get(job.id)!)).toMatchObject({ kind: "tool-job", target: { type: "job", id: job.id }, label: 'alias "crm"' })
+    release({ ok: 1 })
+    await tick()
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toMatchObject({ status: "done", result: { ok: 1 } })
+    expect(JSON.parse(await readFile(join(dir, `${job.id}.json`), "utf8"))).toMatchObject({ status: "done", result: { ok: 1 } })
+    expect(reg.openCount("s1")).toBe(0)
+    expect(reg.listByCaller("s1")).toHaveLength(1)
+  })
+
+  it("a failing detached job settles failed with its message", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const seen: ToolJob[] = []
+    reg.onSettle(j => seen.push(j))
+    const { job, promise } = reg.start(input(async () => {
+      throw new Error("kaput")
+    }))
+    await reg.markDetached(job.id)
+    await promise.catch(() => {})
+    await tick()
+    expect(seen[0]).toMatchObject({ status: "failed", error: "kaput", failureReason: "error" })
+  })
+
+  it("a job that settled just before markDetached is still reported once", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const seen: ToolJob[] = []
+    reg.onSettle(j => seen.push(j))
+    const { job, promise } = reg.start(input(async () => 5))
+    await promise
+    await tick()
+    expect(seen).toEqual([])
+    await reg.markDetached(job.id)
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toMatchObject({ status: "done", result: 5 })
+  })
+
+  it("cancel settles cancelled and aborts the job signal, and the run's late result is ignored", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const seen: ToolJob[] = []
+    reg.onSettle(j => seen.push(j))
+    let signal!: AbortSignal
+    let release!: (v: unknown) => void
+    const { job } = reg.start(input(s => {
+      signal = s
+      return new Promise(r => (release = r))
+    }))
+    await reg.markDetached(job.id)
+    expect(signal.aborted).toBe(false)
+    expect(reg.cancel(job.id, "user asked")).toBe(true)
+    expect(signal.aborted).toBe(true)
+    release("late")
+    await tick()
+    expect(reg.get(job.id)).toMatchObject({ status: "cancelled", failureReason: "cancelled" })
+    expect(reg.get(job.id)?.result).toBeUndefined()
+    expect(seen).toHaveLength(1)
+    expect(reg.cancel(job.id)).toBe(false)
+    expect(reg.cancel("tj_00000000")).toBe(false)
+  })
+
+  it("timeOut settles timed-out; cancelAllForCaller settles silently", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const seen: ToolJob[] = []
+    reg.onSettle(j => seen.push(j))
+    const a = reg.start(input(() => new Promise(() => {})))
+    const b = reg.start(input(() => new Promise(() => {})))
+    const c = reg.start(input(() => new Promise(() => {}), "s2"))
+    for (const j of [a, b, c]) await reg.markDetached(j.job.id)
+    expect(reg.timeOut(a.job.id)).toBe(true)
+    expect(reg.cancelAllForCaller("s1")).toBe(1)
+    await tick()
+    expect(reg.get(a.job.id)?.status).toBe("timed-out")
+    expect(reg.get(b.job.id)).toMatchObject({ status: "cancelled", failureReason: "session-killed" })
+    expect(seen.map(j => j.id)).toEqual([a.job.id])
+    expect(reg.openCount("s2")).toBe(1)
+  })
+
+  it("open-job list and count are per session; the cap constant is 16", async () => {
+    const reg = createToolJobRegistry({ dir })
+    expect(MAX_OPEN_TOOL_JOBS_PER_SESSION).toBe(16)
+    for (let i = 0; i < MAX_OPEN_TOOL_JOBS_PER_SESSION; i++) {
+      const { job } = reg.start(input(() => new Promise(() => {})))
+      await reg.markDetached(job.id)
+    }
+    expect(reg.openCount("s1")).toBe(16)
+    expect(reg.openJobs("s1")).toHaveLength(16)
+    expect(reg.openCount("s2")).toBe(0)
+  })
+
+  it("a running record found at boot is settled failed/host-restart and reported", async () => {
+    await mkdir(dir, { recursive: true })
+    const rec: ToolJob = { id: "tj_deadbeef", status: "running", callerSessionId: "s9", tool: "review_run", targetId: "agentproto/review_run", startedAt: new Date(Date.now() - 60_000).toISOString(), detachedAt: new Date().toISOString() }
+    const done: ToolJob = { ...rec, id: "tj_00000001", status: "done", endedAt: new Date().toISOString(), result: 1 }
+    await writeFile(join(dir, "tj_deadbeef.json"), JSON.stringify(rec))
+    await writeFile(join(dir, "tj_00000001.json"), JSON.stringify(done))
+    await writeFile(join(dir, "junk.json"), "not json")
+    const reg = createToolJobRegistry({ dir })
+    const seen: ToolJob[] = []
+    reg.onSettle(j => seen.push(j))
+    const settled = await reg.sweepAtBoot()
+    expect(settled.map(j => j.id)).toEqual(["tj_deadbeef"])
+    expect(seen[0]).toMatchObject({ id: "tj_deadbeef", status: "failed", failureReason: "host-restart", callerSessionId: "s9" })
+    expect(JSON.parse(await readFile(join(dir, "tj_deadbeef.json"), "utf8"))).toMatchObject({ status: "failed", failureReason: "host-restart" })
+    expect(await reg.read("tj_deadbeef")).toMatchObject({ status: "failed" })
+    expect((await reg.sweepAtBoot())).toEqual([])
+  })
+})

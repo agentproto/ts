@@ -1,0 +1,160 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { buildReportBlock, buildReportText, createReportBatcher, formatDuration, mergeReportText } from "./report.js"
+import type { ReportDeliverOptions, ReportDeliveryPort, ToolJob } from "./types.js"
+
+const job = (o: Partial<ToolJob> = {}): ToolJob => ({
+  id: "tj_9f3a1c2e",
+  status: "done",
+  callerSessionId: "s1",
+  tool: "mcp_imported_call",
+  targetId: "agentproto/mcp_imported_call",
+  startedAt: "2026-12-22T10:04:11.000Z",
+  endedAt: "2026-12-22T10:07:23.000Z",
+  result: "hello",
+  label: 'alias "crm", tool "export_contacts"',
+  ...o,
+})
+
+describe("buildReportBlock", () => {
+  it("completed: header, duration, result, tool_job_get hint", () => {
+    expect(buildReportBlock(job())).toBe(
+      [
+        '[tool job tj_9f3a1c2e completed] mcp_imported_call (alias "crm", tool "export_contacts"), 3 min 12 s.',
+        "Result:",
+        "hello",
+        'Full result: tool_job_get {"jobId":"tj_9f3a1c2e"}',
+      ].join("\n"),
+    )
+  })
+
+  it("keeps the first 2 000 characters of a long result", () => {
+    const text = buildReportBlock(job({ result: "x".repeat(5_000) }))
+    expect(text).toContain("Result (first 2 000 characters):")
+    expect(text).toContain("x".repeat(2_000))
+    expect(text).not.toContain("x".repeat(2_001))
+  })
+
+  it("serializes an object result", () => {
+    expect(buildReportBlock(job({ result: { a: 1 } }))).toContain('{"a":1}')
+  })
+
+  it("failed, cancelled, timed out and host restart", () => {
+    expect(buildReportBlock(job({ status: "failed", error: "kaput", result: undefined }))).toContain("[tool job tj_9f3a1c2e failed]")
+    expect(buildReportBlock(job({ status: "failed", error: "kaput" }))).toContain("Error: kaput")
+    expect(buildReportBlock(job({ status: "cancelled", error: "stop" }))).toContain("[tool job tj_9f3a1c2e cancelled]")
+    expect(buildReportBlock(job({ status: "timed-out", error: "late" }))).toContain("[tool job tj_9f3a1c2e timed out]")
+    expect(buildReportBlock(job({ status: "failed", failureReason: "host-restart", error: undefined }))).toContain("the daemon restarted")
+  })
+
+  it("formats durations", () => {
+    expect(formatDuration(12_000)).toBe("12 s")
+    expect(formatDuration(192_000)).toBe("3 min 12 s")
+    expect(formatDuration(3_720_000)).toBe("1 h 02 min")
+  })
+
+  it("merge keeps both blocks once", () => {
+    const a = buildReportText([job({ id: "tj_00000001" })])
+    const b = buildReportText([job({ id: "tj_00000002" })])
+    expect(mergeReportText(undefined, b)).toBe(b)
+    expect(mergeReportText(a, b)).toBe(`${a}\n\n${b}`)
+    expect(mergeReportText(`${a}\n\n${b}`, b)).toBe(`${a}\n\n${b}`)
+  })
+})
+
+describe("report batcher", () => {
+  interface Call {
+    sessionId: string
+    text: string
+    opts: ReportDeliverOptions
+  }
+  let calls: Call[]
+  let pending: Set<string>
+  let resolvedListeners: Array<(id: string) => void>
+  let port: ReportDeliveryPort
+  beforeEach(() => {
+    vi.useFakeTimers()
+    calls = []
+    pending = new Set()
+    resolvedListeners = []
+    port = {
+      deliver: async (sessionId, text, opts) => {
+        calls.push({ sessionId, text, opts })
+      },
+      hasPendingQuestion: id => pending.has(id),
+      onQuestionResolved: l => {
+        resolvedListeners.push(l)
+        return () => {
+          resolvedListeners = resolvedListeners.filter(x => x !== l)
+        }
+      },
+    }
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it("two jobs of one session inside the window produce one delivery with the port options", async () => {
+    const b = createReportBatcher({ port })
+    b.add(job({ id: "tj_00000001" }))
+    await vi.advanceTimersByTimeAsync(1_500)
+    b.add(job({ id: "tj_00000002" }))
+    await vi.advanceTimersByTimeAsync(400)
+    expect(calls).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.text).toContain("tj_00000001")
+    expect(calls[0]!.text).toContain("tj_00000002")
+    expect(calls[0]!.opts).toMatchObject({ source: "tool-job:tj_00000002", coalesceKey: "tool-job:s1", queue: true })
+    expect(calls[0]!.opts.merge("old", "new")).toBe("old\n\nnew")
+  })
+
+  it("jobs of two sessions are delivered separately", async () => {
+    const b = createReportBatcher({ port })
+    b.add(job({ id: "tj_00000001", callerSessionId: "s1" }))
+    b.add(job({ id: "tj_00000002", callerSessionId: "s2" }))
+    await vi.advanceTimersByTimeAsync(2_100)
+    expect(calls.map(c => c.sessionId).sort()).toEqual(["s1", "s2"])
+  })
+
+  it("a later batch uses the merge callback to join one still waiting in the queue", async () => {
+    const b = createReportBatcher({ port })
+    b.add(job({ id: "tj_00000001" }))
+    await vi.advanceTimersByTimeAsync(2_100)
+    b.add(job({ id: "tj_00000002" }))
+    await vi.advanceTimersByTimeAsync(2_100)
+    expect(calls).toHaveLength(2)
+    const merged = calls[1]!.opts.merge(calls[0]!.text, calls[1]!.text)
+    expect(merged).toContain("tj_00000001")
+    expect(merged).toContain("tj_00000002")
+  })
+
+  it("holds while the session has a pending question and delivers once it is answered", async () => {
+    pending.add("s1")
+    const b = createReportBatcher({ port })
+    b.add(job({ id: "tj_00000001" }))
+    await vi.advanceTimersByTimeAsync(2_100)
+    b.add(job({ id: "tj_00000002" }))
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(calls).toHaveLength(0)
+    // Still pending: a resolve event for a new question does not flush.
+    for (const l of resolvedListeners) l("s1")
+    expect(calls).toHaveLength(0)
+    pending.delete("s1")
+    for (const l of resolvedListeners) l("s1")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.text).toContain("tj_00000001")
+    expect(calls[0]!.text).toContain("tj_00000002")
+  })
+
+  it("reports a delivery failure to onError and drops the batch", async () => {
+    const errors: unknown[] = []
+    port.deliver = async () => {
+      throw new Error("down")
+    }
+    const b = createReportBatcher({ port, onError: (_s, e) => errors.push(e) })
+    b.add(job())
+    await vi.advanceTimersByTimeAsync(2_100)
+    expect(errors).toHaveLength(1)
+    expect(b.pending()).toEqual([])
+  })
+})
