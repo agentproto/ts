@@ -19,7 +19,7 @@ it("keeps app delegation on loopback and preserves the session's tool restrictio
   const allowed = new Set(["console_item_create"])
   const denied = new Set(["console_stop_all"])
   const url = new URL(appOperatorUrl(appId, "http://127.0.0.1:18790", id, allowed, denied)!)
-  expect(url.pathname).toBe("/apps/@example/console/ui")
+  expect(url.pathname).toBe("/apps/%40example%2Fconsole/ui")
   expect(url.search).toBe("")
   const token = new URLSearchParams(url.hash.slice(1)).get("operator")!
   expect(resolveAppOperator(appId, token)).toMatchObject({ sessionId: id, allowTools: allowed, denyTools: denied })

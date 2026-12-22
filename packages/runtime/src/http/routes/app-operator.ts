@@ -1,10 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { appOperatorEnabled, appOperatorHeader, resolveAppOperator } from "../../apps/app-operator.js"
+import { APP_OPERATOR_HEADER, appOperatorEnabled, resolveAppOperator } from "../../apps/app-operator.js"
 import { isSameOriginRequest } from "../../apps/link-gate.js"
 
 function verifiedOperator(req: IncomingMessage, appId: string, local: boolean, sessionRunning: (id: string) => boolean) {
   if (!local || !isSameOriginRequest(req)) return undefined
-  const grant = resolveAppOperator(appId, req.headers[appOperatorHeader(appId)])
+  const grant = resolveAppOperator(appId, req.headers[APP_OPERATOR_HEADER])
   return grant && sessionRunning(grant.sessionId) ? grant : undefined
 }
 
@@ -42,6 +42,9 @@ export function resolveAppUiCaller(
   const callerId = scoped ? undefined : requiresOperator ? operator?.sessionId : legacyCaller(req)
   return {
     callerId,
+    anonymousOperator: requiresOperator && !scoped && !operator
+      ? req.headers[APP_OPERATOR_HEADER] === undefined ? "read" as const : "refuse" as const
+      : undefined,
     toolLists: {
       allowTools: operator ? operator.allowTools : parseToolList(req.url ?? "", "allowTools"),
       denyTools: operator ? operator.denyTools : parseToolList(req.url ?? "", "denyTools"),

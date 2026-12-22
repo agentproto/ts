@@ -498,13 +498,13 @@ describe("injectStandaloneAppBridge", () => {
     const html =
       "<html><head><title>t</title></head><body><script>window.McpApp.connect();</script></body></html>"
     const out = injectStandaloneAppBridge(html)
-    expect(out).toContain('fetch("./tool-call"')
+    expect(out).toContain('var toolTarget = "./tool-call"')
     expect(out).toContain('__AGENTPROTO_UI_TRANSPORT__ = "http"')
     // The app html referencing window.McpApp must NOT suppress injection
     // (unlike injectMcpAppBridge's idempotence check) — every bundled UI
     // calls window.McpApp.connect(), and standalone serving still needs
     // the bridge defined first.
-    expect(out.indexOf('fetch("./tool-call"')).toBeLessThan(out.indexOf("window.McpApp.connect()"))
+    expect(out.indexOf('var toolTarget = "./tool-call"')).toBeLessThan(out.indexOf("window.McpApp.connect()"))
   })
 
   it("injects the daemon base URL before the standalone bridge when supplied", () => {
@@ -530,7 +530,7 @@ describe("injectStandaloneAppBridge", () => {
 
   it("falls back to prepending when there is no structural tag at all", () => {
     const out = injectStandaloneAppBridge("Panel")
-    expect(out.indexOf('fetch("./tool-call"')).toBeLessThan(out.indexOf("Panel"))
+    expect(out.indexOf('var toolTarget = "./tool-call"')).toBeLessThan(out.indexOf("Panel"))
   })
 
   it("injects standalone bridge with updateModelContext, openLink, and onTeardown", () => {
@@ -549,7 +549,7 @@ describe("injectStandaloneAppBridge", () => {
     // Matched on the definition, not the bare `AgentprotoUI` name: the
     // bridge itself now reaches for that namespace (installDisplayMode), so
     // the name alone no longer marks where the injected scripts begin.
-    expect(out.indexOf('fetch("./tool-call"')).toBeLessThan(out.indexOf("mountRunnerSelect ="))
+    expect(out.indexOf('var toolTarget = "./tool-call"')).toBeLessThan(out.indexOf("mountRunnerSelect ="))
   })
 
   it("does not re-inject the runner-select script on a second pass", () => {
@@ -981,7 +981,7 @@ describe("display-mode script injection", () => {
   it("ships to standalone-served apps too, so window.McpApp.displayMode is never undefined", () => {
     const out = injectStandaloneAppBridge("<html><body>Panel</body></html>")
     expect(out).toContain("installDisplayMode =")
-    expect(out.indexOf('fetch("./tool-call"')).toBeLessThan(out.indexOf("installDisplayMode ="))
+    expect(out.indexOf('var toolTarget = "./tool-call"')).toBeLessThan(out.indexOf("installDisplayMode ="))
   })
 
   it("injects the installer exactly once on a repeated pass", () => {
@@ -1028,4 +1028,37 @@ describe("MCP_APP_BRIDGE_SCRIPT ui/message and host capabilities", () => {
     expect(msgs[0]?.params).toEqual({ role: "user", content, _meta: { "openai/message": { send: false } } })
     expect(msgs[1]?.params).toEqual({ role: "user", content: [{ type: "text", text: "plain" }] })
   })
+})
+
+it("uses the operator grant through the actual injected standalone bridge", async () => {
+  const token = "x".repeat(43)
+  const location = new URL(`http://127.0.0.1:18790/d/local/apps/%40example%2Fconsole/ui/deep#operator=${token}`)
+  const headersSeen: string[] = []
+  const routes: string[] = []
+  const replaceState = vi.fn()
+  const html = injectStandaloneAppBridge("<html><head></head></html>", undefined, {
+    toolTarget: "../tool-call",
+    operatorEnabled: true,
+  })
+  const script = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g)).map(match => match[1]).find(body => body?.includes("connectOperator"))
+  expect(script).toBeDefined()
+  const window = {} as { McpApp?: { connect: () => Promise<{ operatorSession: boolean; callTool(name: string, args: object): Promise<unknown> }> } }
+  runInNewContext(script!, {
+    window, location, history: { replaceState }, URL, URLSearchParams,
+    fetch: async (target: URL | string, { headers }: RequestInit) => {
+      const path = new URL(target, location).pathname
+      routes.push(path)
+      headersSeen.push(new Headers(headers).get("x-agentproto-app-operator") ?? "")
+      return Response.json(path.endsWith("/operator-session") ? { authenticated: true } : { result: "called" })
+    },
+  })
+  const bridge = await window.McpApp!.connect()
+  expect(bridge.operatorSession).toBe(true)
+  expect(replaceState).toHaveBeenCalledWith(undefined, "", location.pathname)
+  await expect(bridge.callTool("console.write", {})).resolves.toEqual({ result: "called" })
+  expect(routes).toEqual([
+    "/d/local/apps/%40example%2Fconsole/operator-session",
+    "/d/local/apps/%40example%2Fconsole/tool-call",
+  ])
+  expect(headersSeen).toEqual([token, token])
 })

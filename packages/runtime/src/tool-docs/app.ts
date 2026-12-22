@@ -357,7 +357,7 @@ export const appUiToolDoc = defineToolFamilyDoc({
   ],
   workflow: [
     "The panel itself is mounted as a per-app tool `app_ui_<slug>` (one for each installed app that ships a `ui` block); it is generated, not listed here.",
-    "A loopback daemon can enable browser operator sessions for exact app IDs in `AGENTPROTO_OPERATOR_APPS` (comma-separated). From an authenticated running session, request `app_ui_<slug>` with `view: \"operator\"` to open a short-lived URL for that app. The browser sends the fragment token on same-origin requests in `x-agentproto-<slug>-operator` and removes it from the URL. Its tool lists and session grants still apply.",
+    "A loopback daemon can enable browser operator sessions for exact app IDs in `AGENTPROTO_OPERATOR_APPS` (comma-separated). From an authenticated running session, request `app_ui_<slug>` with `view: \"operator\"` to open a short-lived URL for that app. The browser sends the fragment token on same-origin requests in `x-agentproto-app-operator` and removes it from the URL. Its tool lists and session grants still apply.",
     "From a panel or a script, `app_tool_call {appId, tool, args}` runs one allowlisted tool.",
     "To share a panel: a paired device's permanent `/d/<route>/apps/<app>/ui/…` route is the link a person gets (`app_link_mint` returns it as `url`); a tunnel is only the fallback when no device is paired.",
   ],

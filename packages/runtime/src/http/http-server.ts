@@ -5413,7 +5413,7 @@ export async function startHttpServer(
               if (guardBrowserOrigin(req, res)) return
               if (!authorize(req, res)) return
             }
-            const { callerId: toolCallerId, toolLists } = resolveAppUiCaller(req, routeAppId, isLoopback(req), sessionRunning,
+            const { callerId: toolCallerId, toolLists, anonymousOperator } = resolveAppUiCaller(req, routeAppId, isLoopback(req), sessionRunning,
               !!linkAuth || deviceAuth.kind === "ok", resolveCallerSessionId, parseToolListQuery)
             const toolCallerDesc = toolCallerId ? opts.sessions?.get(toolCallerId) : undefined
             await handleAppUiToolCall(
@@ -5441,7 +5441,7 @@ export async function startHttpServer(
                   : {}),
                 toolLists,
               },
-              linkAuth ? linkAuth.claims : undefined,
+              linkAuth?.claims, anonymousOperator,
             )
             return
           }

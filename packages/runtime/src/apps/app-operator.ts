@@ -5,9 +5,7 @@ export function appOperatorEnabled(appId: string): boolean {
   return process.env.AGENTPROTO_OPERATOR_APPS?.split(",").some(id => id.trim() === appId) ?? false
 }
 
-export function appOperatorHeader(appId: string): string {
-  return `x-agentproto-${appId.split("/").at(-1)}-operator`
-}
+export const APP_OPERATOR_HEADER = "x-agentproto-app-operator"
 
 interface Grant {
   appId: string
@@ -29,7 +27,8 @@ export function appOperatorUrl(
   denyTools: ReadonlySet<string> | undefined,
 ): string | undefined {
   if (!base || !appOperatorEnabled(appId) || !hasSessionCredential(sessionId)) return undefined
-  const url = new URL(base)
+  let url: URL
+  try { url = new URL(base) } catch { return undefined }
   if (url.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(url.hostname)) return undefined
   const now = Date.now()
   for (const [token, grant] of grants) {
@@ -38,7 +37,7 @@ export function appOperatorUrl(
   if (grants.size >= maxGrants) return undefined
   const token = randomBytes(32).toString("base64url")
   grants.set(token, { appId, sessionId, expiresAt: now + lifetimeMs, allowTools, denyTools })
-  url.pathname = `/apps/${appId}/ui`
+  url.pathname = `${url.pathname.replace(/\/+$/, "")}/apps/${encodeURIComponent(appId)}/ui`
   url.search = ""
   url.hash = `operator=${token}`
   return url.href

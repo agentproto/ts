@@ -388,7 +388,7 @@ describe("exposes.tools on the /mcp gateway", () => {
     const caller = spawnCaller({ exposedToolOptIn: ["console_leads_upsert"] })
     const base = gateway.url
     const { mintSessionToken, revokeSessionTokens, SESSION_TOKEN_HEADER } = await import("../sessions/credentials.js")
-    const { appOperatorHeader } = await import("../apps/app-operator.js")
+    const { APP_OPERATOR_HEADER } = await import("../apps/app-operator.js")
     const credential = mintSessionToken(caller)
     const open = async () => {
       const client = new Client({ name: "app-operator-fixture", version: "0" }, { capabilities: {} })
@@ -406,7 +406,7 @@ describe("exposes.tools on the /mcp gateway", () => {
       const link = new URL(JSON.parse((await open()).content[0]!.text).operatorUrl)
       const token = new URLSearchParams(link.hash.slice(1)).get("operator")!
       const endpoint = `${base}/apps/@example/console`
-      const headers = { origin: base, [appOperatorHeader("@example/console")]: token, "content-type": "application/json" }
+      const headers = { origin: base, [APP_OPERATOR_HEADER]: token, "content-type": "application/json" }
       expect((await fetch(`${endpoint}/operator-session`, { method: "POST", headers })).status).toBe(200)
       expect((await fetch(`${endpoint}/operator-session`, { method: "POST", headers: { ...headers, origin: "https://unrelated.example" } })).status).toBe(403)
       const run = async (operator: boolean) => {
@@ -416,7 +416,17 @@ describe("exposes.tools on the /mcp gateway", () => {
         })
         return await res.json() as { isError?: boolean; content: Array<{ text: string }> }
       }
-      expect((await run(false)).content[0]?.text).toContain("needs a caller session")
+      expect(await run(false)).toEqual({ error: "app_operator_required" })
+      const read = await fetch(`${endpoint}/tool-call`, {
+        method: "POST", headers: { origin: base, "content-type": "application/json" },
+        body: JSON.stringify({ tool: "console.list", args: { q: "demo" } }),
+      })
+      expect(read.status).toBe(200)
+      const invalid = await fetch(`${endpoint}/tool-call`, {
+        method: "POST", headers: { ...headers, [APP_OPERATOR_HEADER]: "invalid" },
+        body: JSON.stringify({ tool: "console.list", args: { q: "demo" } }),
+      })
+      expect(invalid.status).toBe(403)
       expect(JSON.parse((await run(true)).content[0]!.text)).toEqual({ upserted: true, q: "demo" })
       await setMode("off")
       expect((await run(true)).isError).toBe(true)

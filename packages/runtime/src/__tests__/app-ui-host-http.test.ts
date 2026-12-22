@@ -107,8 +107,8 @@ describe("standalone app UI host — REST routes", () => {
       const html = await res.text()
       expect(html).toContain("media-viewer-marker")
       // Bridge injected before the app's own script, pointing at ./tool-call.
-      expect(html.indexOf('fetch("./tool-call"')).toBeGreaterThan(-1)
-      expect(html.indexOf('fetch("./tool-call"')).toBeLessThan(html.indexOf("media-viewer-marker"))
+      expect(html.indexOf('var toolTarget = "./tool-call"')).toBeGreaterThan(-1)
+      expect(html.indexOf('var toolTarget = "./tool-call"')).toBeLessThan(html.indexOf("media-viewer-marker"))
     })
   })
 
@@ -886,7 +886,7 @@ describe("standalone app UI host — builtin panel fallback", () => {
       expect(res.headers.get("content-type")).toContain("text/html")
       const html = await res.text()
       expect(html).toContain("agentproto work board")
-      expect(html.indexOf('fetch("./tool-call"')).toBeGreaterThan(-1)
+      expect(html.indexOf('var toolTarget = "./tool-call"')).toBeGreaterThan(-1)
     })
   })
 
@@ -1121,7 +1121,7 @@ describe("standalone app UI host — shell delivery", () => {
       expect(Number(br.headers["content-length"])).toBe(br.body.length)
       const html = brotliDecompressSync(br.body).toString("utf8")
       expect(html).toContain("shell-marker")
-      expect(html).toContain('fetch("./tool-call"')
+      expect(html).toContain('var toolTarget = "./tool-call"')
       expect(br.body.length).toBeLessThan(html.length / 4)
 
       const gz = await rawGet(port, page, { "accept-encoding": "gzip, br;q=0" })

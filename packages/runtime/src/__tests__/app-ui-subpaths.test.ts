@@ -183,7 +183,7 @@ describe("app UI sub-paths over HTTP", () => {
       expect(base.status).toBe(200)
       expect(base.body).toContain("page-marker")
       // The page itself is untouched: relative bridge call kept byte for byte.
-      expect(base.body).toContain('fetch("./tool-call"')
+      expect(base.body).toContain('var toolTarget = "./tool-call"')
       for (const path of [`${UI}/i/inst-1/view`, `${UI}/i/inst-1/view/`, `${UI}/a/b/c/d`]) {
         const sub = await raw(port, "GET", path)
         expect(sub.status).toBe(200)
@@ -193,14 +193,14 @@ describe("app UI sub-paths over HTTP", () => {
         }
         // The bridge reaches the app's own route, not `<subpath>/tool-call`,
         // through a relative url (never an absolute one: see the mount-prefix test).
-        expect(sub.body).not.toContain('fetch("./tool-call"')
-        expect(sub.body).not.toContain(`fetch("/apps/${APP}/tool-call"`)
-        expect(sub.body).toMatch(/fetch\("(\.\.\/)+tool-call"/)
+        expect(sub.body).not.toContain('var toolTarget = "./tool-call"')
+        expect(sub.body).not.toContain(`var toolTarget = "/apps/${APP}/tool-call"`)
+        expect(sub.body).toMatch(/var toolTarget = "(\.\.\/)+tool-call"/)
       }
       // /ui/ has a different bridge URL and must have its own cache entry.
       const trailing = await raw(port, "GET", `${UI}/`)
       expect(trailing.status).toBe(200)
-      expect(trailing.body).toContain('fetch("../tool-call"')
+      expect(trailing.body).toContain('var toolTarget = "../tool-call"')
       expect(trailing.headers.etag).not.toBe(base.headers.etag)
       expect((await raw(port, "GET", UI)).headers.etag).toBe(base.headers.etag)
     })
@@ -213,7 +213,7 @@ describe("app UI sub-paths over HTTP", () => {
           for (const slash of ["", "/"]) {
             const path = `/apps/${app}/ui${sub}${slash}`
             const body = (await raw(port, "GET", path)).body
-            const m = /fetch\("([^"]*tool-call)"/.exec(body)
+            const m = /var toolTarget = "([^"]*tool-call)"/.exec(body)
             expect(m, path).not.toBeNull()
             for (const prefix of ["", "/d/abc", "/d/abc/x"]) {
               const page = new URL(`https://host.example${prefix}${path}`)
@@ -230,13 +230,13 @@ describe("app UI sub-paths over HTTP", () => {
     await withServer({ mode: "none" }, async port => {
       const id = encodeURIComponent(workBoardApp.id!)
       const base = (await raw(port, "GET", `/apps/${id}/ui`)).body
-      expect(base).toContain('fetch("./tool-call"')
+      expect(base).toContain('var toolTarget = "./tool-call"')
       const trailing = await raw(port, "GET", `/apps/${id}/ui/`)
       expect(trailing.status).toBe(200)
-      expect(trailing.body).toContain('fetch("../tool-call"')
+      expect(trailing.body).toContain('var toolTarget = "../tool-call"')
       const sub = await raw(port, "GET", `/apps/${id}/ui/i/inst-1/view`)
       expect(sub.status).toBe(200)
-      expect(sub.body).toContain('fetch("../../../tool-call"')
+      expect(sub.body).toContain('var toolTarget = "../../../tool-call"')
       const hit = new URL("../../../tool-call", new URL(`https://host.example/d/abc/apps/${id}/ui/i/inst-1/view`))
       expect(hit.pathname).toBe(`/d/abc/apps/${id}/tool-call`)
     })

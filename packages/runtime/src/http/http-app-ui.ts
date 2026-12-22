@@ -15,6 +15,7 @@ import {
   resolveExternalPath,
 } from "../apps/external.js"
 import type { AppRegistry } from "../apps/registry.js"
+import { appOperatorEnabled } from "../apps/app-operator.js"
 import { injectStandaloneAppBridge } from "../apps/ui-apps.js"
 import { resolveAppUiBuildState } from "../apps/ui-build.js"
 import {
@@ -197,6 +198,7 @@ export async function handleAppUiPage(
   try {
     if (app?.ui) {
       const uiPath = app.ui.path
+      const operatorEnabled = appOperatorEnabled(app.appId)
       const st = await stat(uiPath)
       // Installable UI: tags depend on the request's path prefix and on the
       // app's icon list, so they ride in the cache key.
@@ -204,12 +206,12 @@ export async function handleAppUiPage(
       const base = appBase ? publicInstallBase(req, appBase) : undefined
       const { icons, served } = base ? await servedInstallIcons(app) : { icons: [], served: [] }
       rep = await appUiRepresentations.get(
-        `page\0${uiPath}\0${baseUrl}\0${variant ?? ""}\0${base ?? ""}\0${bridgeTarget ?? ""}\0${JSON.stringify(app.ui.install ?? null)}\0${JSON.stringify(icons)}\0${served.join()}`,
+        `page\0${uiPath}\0${baseUrl}\0${variant ?? ""}\0${base ?? ""}\0${bridgeTarget ?? ""}\0${operatorEnabled}\0${JSON.stringify(app.ui.install ?? null)}\0${JSON.stringify(icons)}\0${served.join()}`,
         `${st.mtimeMs}:${st.size}`,
         async () => {
           const raw = await readFile(uiPath, "utf8")
           const tags = base ? installHeadTags(raw, app, base, appleIconIndex(icons, served)) : ""
-          return appUiPageRepresentation(injectIntoHead(raw, tags), baseUrl, variant, bridgeTarget)
+          return appUiPageRepresentation(injectIntoHead(raw, tags), baseUrl, variant, bridgeTarget, operatorEnabled)
         },
       )
     } else {
@@ -391,15 +393,9 @@ function appUiPageRepresentation(
   baseUrl: string,
   variant: string | undefined,
   bridgeTarget?: string,
+  operatorEnabled?: boolean,
 ): EncodedRepresentation {
-  let html = injectStandaloneAppBridge(raw, baseUrl)
-  // `/ui/` and deeper pages need one or more `../` hops to reach the
-  // app's own route. The relative target preserves the browser's mount prefix.
-  // `/ui` without a trailing slash uses the bridge's default `./tool-call`.
-  if (bridgeTarget !== undefined) {
-    const target = JSON.stringify(bridgeTarget)
-    html = html.replace('fetch("./tool-call"', () => `fetch(${target}`)
-  }
+  const html = injectStandaloneAppBridge(raw, baseUrl, { toolTarget: bridgeTarget, operatorEnabled })
   const body = Buffer.from(html, "utf8")
   return createEncodedRepresentation(body, { compressible: true, etag: strongEtag(body, variant) })
 }
