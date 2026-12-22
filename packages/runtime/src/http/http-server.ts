@@ -305,6 +305,7 @@ import {
   type CostBudget,
 } from "@agentproto/auth"
 import { pageSessionRows } from "./session-list-page.js"
+import { rowChangedSince } from "./session-delta.js"
 import { publicSessionDescriptor } from "../sessions/descriptor-public.js"
 
 import {
@@ -6003,12 +6004,7 @@ async function handleSessions(
       // — the client keeps everything else from its held list. `removed` covers the one way a row leaves the default
       // (`includeArchived=false`) view post-creation: `session_archive`.
       // Rows carry archivedAt (set by archiveSession); only those archived at/after since are reported. Rows archived before the field existed have no timestamp and are always reported.
-      const changed = rows.filter(s => {
-        const ts = Date.parse(s.lastActivityAt ?? s.startedAt)
-        if (Number.isNaN(ts) || ts >= sinceMs) return true
-        const waitTs = s.waitStateChangedAt ? Date.parse(s.waitStateChangedAt) : Number.NaN
-        return !Number.isNaN(waitTs) && waitTs >= sinceMs
-      })
+      const changed = rows.filter(s => rowChangedSince(s, sinceMs))
       const removed = includeArchived
         ? []
         : registry
