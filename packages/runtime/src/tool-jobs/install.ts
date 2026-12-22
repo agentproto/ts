@@ -37,7 +37,9 @@ export function redactJobArgs(_tool: string, args: Record<string, unknown>): Rec
 type LineageRegistry = { get(id: string): { parentSessionId?: string } | undefined }
 
 /** The sessions registry as the wake predicate and the lineage walk read it. */
-type WakeRegistry = DeliveryPortRegistry & { get(id: string): { kind?: string; parentSessionId?: string } | undefined }
+type WakeRegistry = Omit<DeliveryPortRegistry, "get"> & {
+  get(id: string): { status?: string; awaitingInput?: boolean; awaitingQuestion?: unknown; kind?: string; parentSessionId?: string } | undefined
+}
 
 let stopActive: (() => void) | undefined
 let activeSessions: WakeRegistry | undefined
