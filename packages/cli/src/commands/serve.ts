@@ -66,6 +66,7 @@ import {
   makeBranchGcVerdictRecorder,
 } from "./branch.js"
 import { installDaemonLogTimestamps } from "./_log-timestamps.js"
+import { installDaemonLogRotation } from "./_log-rotation.js"
 import { reconcileReactionsAtBoot } from "./serve-boot-reactions.js"
 import { resolveServeFrameAncestors } from "./serve-frame-ancestors.js"
 import { systemPromptCapsFor } from "./system-prompt-caps.js"
@@ -259,6 +260,10 @@ export async function runServe(args: readonly string[]): Promise<number> {
   // pipe), prefix every line with its ISO-8601 write moment so logs
   // correlate across restarts. Interactive runs (TTY) stay unprefixed.
   installDaemonLogTimestamps()
+  // Keep `~/.agentproto/daemon.log` bounded without renaming it out from
+  // under the service manager's open descriptor: rotate in place once before
+  // the server listens, then check the size every 10 minutes.
+  await installDaemonLogRotation({ path: joinPath(agentprotoHome(), "daemon.log") })
   const { values } = parseArgs({
     args: [...args],
     allowPositionals: false,
