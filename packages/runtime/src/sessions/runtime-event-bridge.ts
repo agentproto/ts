@@ -44,17 +44,17 @@ export function bridgeSessionEvents(bus: SessionEventBus, events: RuntimeEvents)
         ...(ev.reason ? { reason: ev.reason } : {}),
       })
     }),
-    // Row patches come from the event payload only, never a second registry
-    // read, so the patch cannot disagree with what the event announced.
+    // The event only carries fields now set on the descriptor, so an absent
+    // title/label/slug is sent as null (cleared) to drop the old value.
     bus.on("session:renamed", ev => {
       events.emit({
         type: "session.updated",
         at: ev.ts,
         sessionId: ev.sessionId,
         patch: {
-          ...(ev.title !== undefined ? { title: ev.title } : {}),
-          ...(ev.label !== undefined ? { label: ev.label } : {}),
-          ...(ev.slug !== undefined ? { slug: ev.slug } : {}),
+          title: ev.title ?? null,
+          label: ev.label ?? null,
+          slug: ev.slug ?? null,
           ...(ev.renamedByUser !== undefined ? { renamedByUser: ev.renamedByUser } : {}),
         },
       })

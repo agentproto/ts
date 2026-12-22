@@ -30,7 +30,7 @@ describe("bridgeSessionEvents", () => {
     ])
   })
 
-  it("maps renamed sessions to a session.updated frame with only the keys present on the event", () => {
+  it("maps renamed sessions to a session.updated frame, with null for cleared fields", () => {
     const { bus, seen } = setup()
     bus.emit({
       type: "session:renamed",
@@ -42,6 +42,7 @@ describe("bridgeSessionEvents", () => {
       ts,
     })
     bus.emit({ type: "session:renamed", sessionId: "s1", title: "Renamed", ts })
+    bus.emit({ type: "session:renamed", sessionId: "s1", ts })
     expect(seen).toEqual([
       {
         type: "session.updated",
@@ -49,7 +50,18 @@ describe("bridgeSessionEvents", () => {
         sessionId: "s1",
         patch: { title: "Title", label: "Label", slug: "title", renamedByUser: true },
       },
-      { type: "session.updated", at: ts, sessionId: "s1", patch: { title: "Renamed" } },
+      {
+        type: "session.updated",
+        at: ts,
+        sessionId: "s1",
+        patch: { title: "Renamed", label: null, slug: null },
+      },
+      {
+        type: "session.updated",
+        at: ts,
+        sessionId: "s1",
+        patch: { title: null, label: null, slug: null },
+      },
     ])
   })
 

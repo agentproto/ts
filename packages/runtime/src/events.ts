@@ -98,13 +98,14 @@ export interface SessionEndedEvent {
   reason?: string
 }
 
-/** Only the list fields that changed on the row; apply to the held row. An
- *  empty or unknown patch means the client reads
+/** Only the list fields that changed on the row; apply to the held row. For
+ *  `title`, `label` and `slug`, `null` means the field was cleared. An empty
+ *  or unknown patch means the client reads
  *  `GET /sessions/:id?fields=<its fields>`. */
 export interface SessionRowPatch {
-  title?: string
-  label?: string
-  slug?: string
+  title?: string | null
+  label?: string | null
+  slug?: string | null
   renamedByUser?: boolean
   pinned?: boolean
   awaitingInput?: boolean

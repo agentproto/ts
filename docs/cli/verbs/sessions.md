@@ -1694,7 +1694,7 @@ live. Without an id there is no replay and no gap, as before.
 | `session.created` | `sessionId`, `parentSessionId?`, `label?` | a session is spawned |
 | `session.state` | `sessionId`, `busy`, `awaitingInput?` | `busy: true` when a prompt starts a turn, `busy: false` (with `awaitingInput`) when it ends; a queued prompt emits nothing |
 | `session.ended` | `sessionId`, `status`, `exitCode?`, `reason?` | the session exits, is killed or errors |
-| `session.updated` | `sessionId`, `patch` | a list row changes: rename (`title?`, `label?`, `slug?`, `renamedByUser?`), pin (`pinned`), awaiting input (`awaitingInput`, true on `session:awaiting-input`, the override's value on `session_flag_status`), or resume (empty `patch`, read that one row) |
+| `session.updated` | `sessionId`, `patch` | a list row changes: rename (`title`, `label`, `slug` with `null` = cleared, plus `renamedByUser?`), pin (`pinned`), awaiting input (`awaitingInput`, true on `session:awaiting-input`, the override's value on `session_flag_status`), or resume (empty `patch`, read that one row) |
 | `session.reordered` | `ids` | the pinned group is reordered; `ids` is the new order |
 | `approval.requested` | `approvalId`, `kind`, `taskId?` | an approval becomes pending |
 | `approval.resolved` | `approvalId`, `outcome`, `taskId?` | `outcome` is `approved`, `denied`, `expired` or `cancelled` |
