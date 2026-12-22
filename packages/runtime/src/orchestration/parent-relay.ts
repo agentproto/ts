@@ -42,12 +42,15 @@
  *    grants are pruned.
  *
  * Reachability (design item 4): the host's relay URL must be reachable FROM
- * the box. An explicit `AGENTPROTO_PARENT_RELAY_URL` wins; otherwise the
- * daemon reuses its designated public origin (env `AGENTPROTO_PUBLIC_URL`,
- * config `ingress.publicUrl`, or the active ingress tunnel) - the same
- * resolver push sentinels use. When no public address is configured the host
- * forwards NO remote parent, and the box's `message_parent` keeps today's
- * clear "no recorded parent" error.
+ * the box. An explicit `AGENTPROTO_PARENT_RELAY_URL` wins; otherwise PARENT
+ * messaging may reuse the daemon's designated public origin (env
+ * `AGENTPROTO_PUBLIC_URL`, config `ingress.publicUrl`, or the active ingress
+ * tunnel) only when it is stable AND proven by the ingress guard to reach
+ * this daemon alone - the same proof the sentinel webhook path requires.
+ * The CREDENTIAL relay is never enabled by that fallback: it requires the
+ * explicit `AGENTPROTO_PARENT_RELAY_URL` opt-in. When no usable relay URL is
+ * configured the host forwards NO remote parent, and the box's
+ * `message_parent` keeps today's clear "no recorded parent" error.
  *
  * The same grant also carries the CREDENTIAL RELAY (`credential-relay.ts`):
  * a box orchestrator spawned by the host operator has no parent session, so
@@ -62,7 +65,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { DELIVERY_LEDGER_FILE, appendLedgerLine } from "@agentproto/delivery/ledger-writer"
 import { type LedgerLine, type LedgerOutcome, type Level, shadowDeliveryGrant } from "@agentproto/delivery"
-import { resolveSentinelPublicUrl } from "@agentproto/sentinel"
+import { getSentinelIngress, publicUrlFromEnv, resolveSentinelPublicUrl } from "@agentproto/sentinel"
 import { decide, type Decision } from "../permissions/permissions.js"
 import {
   createSessionMessage,
@@ -340,6 +343,15 @@ export function clearCredentialRelays(): void {
   credentialRelaysBySession.clear()
 }
 
+/** Is a URL hostname loopback (where plain http never leaves the machine)? */
+function isLoopbackHostname(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, "")
+  return host === "localhost" || host === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+}
+
+/** Validate and normalize a relay base URL to a bare origin. Rejects
+ *  credentials, paths/queries/fragments, non-http(s) schemes, and plain http
+ *  outside loopback (the relay token must never travel in clear text). */
 function normalizeRelayUrl(raw: string | undefined): string | undefined {
   if (typeof raw !== "string") return undefined
   const candidate = raw.trim()
@@ -347,6 +359,7 @@ function normalizeRelayUrl(raw: string | undefined): string | undefined {
   try {
     const url = new URL(candidate)
     if (url.protocol !== "https:" && url.protocol !== "http:") return undefined
+    if (url.protocol === "http:" && !isLoopbackHostname(url.hostname)) return undefined
     if (url.username || url.password || url.search || url.hash) return undefined
     if (url.pathname !== "/" && url.pathname !== "") return undefined
     return url.origin
@@ -355,29 +368,45 @@ function normalizeRelayUrl(raw: string | undefined): string | undefined {
   }
 }
 
-/** The explicitly configured host relay base URL, or `undefined` when no
- *  relay env is set. An explicit `AGENTPROTO_PARENT_RELAY_URL` wins, then
- *  the daemon's public origin env (`AGENTPROTO_PUBLIC_URL` /
- *  `AGENTPROTO_PUBLIC_HTTP_ORIGIN`); a tunnel or config `ingress.publicUrl`
- *  is resolved by {@link resolveParentRelayUrl} via the shared public-URL
- *  resolver. */
-export function parentRelayUrlFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  return (
-    normalizeRelayUrl(env[PARENT_RELAY_URL_ENV]) ??
-    normalizeRelayUrl(env.AGENTPROTO_PUBLIC_URL) ??
-    normalizeRelayUrl(env.AGENTPROTO_PUBLIC_HTTP_ORIGIN)
-  )
+/** The explicit operator opt-in (`AGENTPROTO_PARENT_RELAY_URL`), validated
+ *  to a bare secure origin. This is the ONLY switch that enables the
+ *  credential relay and the only URL accepted without ingress proof. */
+function explicitParentRelayUrlFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return normalizeRelayUrl(env[PARENT_RELAY_URL_ENV])
 }
 
-/** Resolve the relay base URL: explicit env first, then the daemon's
- *  designated public origin (the same resolver push sentinels use). That
- *  process-global resolver is only consulted for the daemon's own
- *  `process.env`; callers passing a custom env (tests, embedded hosts) get
- *  env-only resolution and cannot leak the daemon's address. */
+/** The configured host relay base URL from env, or `undefined` when no
+ *  relay env is set. An explicit `AGENTPROTO_PARENT_RELAY_URL` wins, then
+ *  the daemon's public origin env (`AGENTPROTO_PUBLIC_URL` /
+ *  `AGENTPROTO_PUBLIC_HTTP_ORIGIN`, validated/normalized by the sentinel
+ *  public-URL resolver); a tunnel or config `ingress.publicUrl` is resolved
+ *  by {@link resolveParentRelayUrl} via the shared public-URL resolver. */
+export function parentRelayUrlFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return explicitParentRelayUrlFromEnv(env) ?? normalizeRelayUrl(publicUrlFromEnv(env)?.url)
+}
+
+/** A fallback origin may carry a replayable relay token only after the
+ *  ingress guard has PROVEN it reaches this daemon and nobody else. With no
+ *  ingress view wired (tests/embedders) the fallback is treated as unproven. */
+function publicOriginProven(origin: string): boolean {
+  const view = getSentinelIngress()
+  if (!view) return false
+  const status = view.status()
+  return status.state === "proven" && status.origin === origin
+}
+
+/** Resolve the relay base URL for parent messaging: the explicit env opt-in
+ *  wins; otherwise only a stable, ingress-proven designated public origin of
+ *  the daemon's own process may be used. The process-global resolver/ingress
+ *  view is never consulted for a custom env (tests, embedded hosts). */
 function resolveParentRelayUrl(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const explicit = parentRelayUrlFromEnv(env)
+  const explicit = explicitParentRelayUrlFromEnv(env)
   if (explicit) return explicit
-  return env === process.env ? normalizeRelayUrl(resolveSentinelPublicUrl()?.url) : undefined
+  const pub = env === process.env ? resolveSentinelPublicUrl() : publicUrlFromEnv(env)
+  if (!pub || !pub.stable) return undefined
+  const url = normalizeRelayUrl(pub.url)
+  if (!url || !publicOriginProven(url)) return undefined
+  return url
 }
 
 /** Drop every grant whose expiry has passed. Called on each mint and on a
@@ -559,17 +588,32 @@ export function mintRelayForBox(
   env: NodeJS.ProcessEnv = process.env,
 ): { remoteParent?: RemoteParent; credentialRelay?: CredentialRelay; token: string } | undefined {
   if (!relay) return undefined
+  const parentSessionId = relay.parentSessionId
   const delegates = (relay.profileRefs ?? []).some(ref => ref !== "")
-  if (relay.parentSessionId === undefined && !delegates) return undefined
-  const url = resolveParentRelayUrl(env)
+  if (parentSessionId === undefined && !delegates) return undefined
+
+  // Parent messaging may use the proven public-origin fallback; the
+  // credential relay stays OFF unless the operator explicitly opted in via
+  // AGENTPROTO_PARENT_RELAY_URL.
+  const parentUrl = parentSessionId !== undefined ? resolveParentRelayUrl(env) : undefined
+  const credentialUrl = delegates ? explicitParentRelayUrlFromEnv(env) : undefined
+  const url = parentUrl ?? credentialUrl
   if (!url) return undefined
-  const minted = mintBoxRelayGrant({ ...relay, url })
+  const includeCredential = delegates && credentialUrl !== undefined
+  const minted = mintBoxRelayGrant({
+    ...(parentSessionId !== undefined ? { parentSessionId } : {}),
+    boxSessionId: relay.boxSessionId,
+    url,
+    // Only stamp the allowlist on a grant the operator opted into; a
+    // parent-only fallback grant must not authorize credential reads.
+    ...(includeCredential ? { profileRefs: relay.profileRefs } : {}),
+  })
   return {
     token: minted.token,
-    ...(relay.parentSessionId !== undefined
-      ? { remoteParent: { sessionId: relay.parentSessionId, url: minted.url, token: minted.token } }
+    ...(parentSessionId !== undefined && parentUrl
+      ? { remoteParent: { sessionId: parentSessionId, url: parentUrl, token: minted.token } }
       : {}),
-    ...(delegates ? { credentialRelay: minted } : {}),
+    ...(includeCredential ? { credentialRelay: minted } : {}),
   }
 }
 

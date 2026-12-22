@@ -74,7 +74,15 @@ import {
   type ParentRelayRegistry,
 } from "../orchestration/parent-relay.js"
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
-import { setSentinelPublicUrlSource } from "@agentproto/sentinel"
+import { setSentinelIngress, setSentinelPublicUrlSource } from "@agentproto/sentinel"
+
+/** Wire a fake ingress guard that has proven `origin` reaches this daemon alone. */
+function proveOrigin(origin: string, state: "proven" | "unproven" | "conflict" | "unready" = "proven", provenOrigin = origin): void {
+  setSentinelIngress(() => ({
+    instanceId: "test-ingress",
+    status: () => ({ state, origin: provenOrigin }),
+  }))
+}
 
 const handle = {
   provider: {
@@ -163,12 +171,14 @@ describe("parent relay: the spawn config carries the relay info", () => {
     delete process.env.AGENTPROTO_PUBLIC_URL
     delete process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN
     setSentinelPublicUrlSource(undefined)
+    setSentinelIngress(undefined)
     clearParentRelayGrants()
   })
 
   afterEach(() => {
     setDefaultSessionsBaseDir(undefined)
     setSentinelPublicUrlSource(undefined)
+    setSentinelIngress(undefined)
     clearParentRelayGrants()
     if (savedEnv === undefined) delete process.env.AGENTPROTO_PARENT_RELAY_URL
     else process.env.AGENTPROTO_PARENT_RELAY_URL = savedEnv
@@ -198,9 +208,10 @@ describe("parent relay: the spawn config carries the relay info", () => {
     expect(remoteParent?.token.length).toBeGreaterThan(8)
   })
 
-  it("falls back to the daemon's public origin env when no explicit relay URL is set", async () => {
+  it("falls back to a stable, proven public origin env when no explicit relay URL is set", async () => {
     delete process.env.AGENTPROTO_PARENT_RELAY_URL
     process.env.AGENTPROTO_PUBLIC_URL = "https://hooks.example.com/"
+    proveOrigin("https://hooks.example.com")
     const booted = await bootSandboxAgentSession({
       sandbox: "fake",
       adapter: "fake-cli",
@@ -214,9 +225,10 @@ describe("parent relay: the spawn config carries the relay info", () => {
     expect(remoteParent?.url).toBe("https://hooks.example.com")
   })
 
-  it("falls back to the daemon-wired public origin (config/tunnel) when no env URL is set", async () => {
+  it("falls back to a stable, proven daemon-wired public origin (config/tunnel) when no env URL is set", async () => {
     delete process.env.AGENTPROTO_PARENT_RELAY_URL
     setSentinelPublicUrlSource(() => ({ url: "https://tunnel.example.com", stable: true, source: "tunnel" }))
+    proveOrigin("https://tunnel.example.com")
     const booted = await bootSandboxAgentSession({
       sandbox: "fake",
       adapter: "fake-cli",
@@ -228,6 +240,54 @@ describe("parent relay: the spawn config carries the relay info", () => {
     expect(booted.ok).toBe(true)
     const remoteParent = hostStarts[0]?.remoteParent as { url: string } | undefined
     expect(remoteParent?.url).toBe("https://tunnel.example.com")
+  })
+
+  it.each(["unproven", "conflict", "unready"] as const)(
+    "does not fall back to a public origin whose ingress is %s",
+    async state => {
+      delete process.env.AGENTPROTO_PARENT_RELAY_URL
+      process.env.AGENTPROTO_PUBLIC_URL = "https://hooks.example.com"
+      proveOrigin("https://hooks.example.com", state)
+      const booted = await bootSandboxAgentSession({
+        sandbox: "fake",
+        adapter: "fake-cli",
+        cwd: "/tmp",
+        explicitCwd: true,
+        parentRelay: { parentSessionId: "sess_parent", boxSessionId: "sess_box" },
+        resolveSandboxProvider: vi.fn(async () => handle),
+      })
+      expect(booted.ok).toBe(true)
+      expect(hostStarts[0]?.remoteParent).toBeUndefined()
+    },
+  )
+
+  it("does not fall back when the proven ingress origin is a different address", async () => {
+    delete process.env.AGENTPROTO_PARENT_RELAY_URL
+    process.env.AGENTPROTO_PUBLIC_URL = "https://hooks.example.com"
+    proveOrigin("https://hooks.example.com", "proven", "https://other.example.com")
+    const booted = await bootSandboxAgentSession({
+      sandbox: "fake",
+      adapter: "fake-cli",
+      cwd: "/tmp",
+      explicitCwd: true,
+      parentRelay: { parentSessionId: "sess_parent", boxSessionId: "sess_box" },
+      resolveSandboxProvider: vi.fn(async () => handle),
+    })
+    expect(booted.ok).toBe(true)
+    expect(hostStarts[0]?.remoteParent).toBeUndefined()
+  })
+
+  it("does not fall back to an unstable tunnel origin even when it is proven", () => {
+    delete process.env.AGENTPROTO_PARENT_RELAY_URL
+    setSentinelPublicUrlSource(() => ({
+      url: "https://quick.trycloudflare.com",
+      stable: false,
+      source: "tunnel",
+    }))
+    proveOrigin("https://quick.trycloudflare.com")
+    expect(
+      mintRemoteParentForBox({ parentSessionId: "sess_parent", boxSessionId: "sess_box" }),
+    ).toBeUndefined()
   })
 
   it("ignores a malformed public origin env instead of forwarding it", async () => {
@@ -246,8 +306,42 @@ describe("parent relay: the spawn config carries the relay info", () => {
     expect(hostStarts[0]?.remoteParent).toBeUndefined()
   })
 
-  it("does not consult the daemon-wired source for a custom env", () => {
+  it("rejects a non-loopback http public origin even when proven", async () => {
+    delete process.env.AGENTPROTO_PARENT_RELAY_URL
+    process.env.AGENTPROTO_PUBLIC_URL = "http://hooks.example.com"
+    proveOrigin("http://hooks.example.com")
+    const booted = await bootSandboxAgentSession({
+      sandbox: "fake",
+      adapter: "fake-cli",
+      cwd: "/tmp",
+      explicitCwd: true,
+      parentRelay: { parentSessionId: "sess_parent", boxSessionId: "sess_box" },
+      resolveSandboxProvider: vi.fn(async () => handle),
+    })
+    expect(booted.ok).toBe(true)
+    expect(hostStarts[0]?.remoteParent).toBeUndefined()
+  })
+
+  it("rejects a non-loopback http explicit relay URL", () => {
+    expect(
+      mintRemoteParentForBox(
+        { parentSessionId: "sess_parent", boxSessionId: "sess_box" },
+        { AGENTPROTO_PARENT_RELAY_URL: "http://host.example" },
+      ),
+    ).toBeUndefined()
+  })
+
+  it("accepts a loopback http explicit relay URL and normalizes it to an origin", () => {
+    const remote = mintRemoteParentForBox(
+      { parentSessionId: "sess_parent", boxSessionId: "sess_box" },
+      { AGENTPROTO_PARENT_RELAY_URL: "http://localhost:7777/" },
+    )
+    expect(remote?.url).toBe("http://localhost:7777")
+  })
+
+  it("does not consult the daemon-wired source or ingress view for a custom env", () => {
     setSentinelPublicUrlSource(() => ({ url: "https://tunnel.example.com", stable: true, source: "tunnel" }))
+    proveOrigin("https://tunnel.example.com")
     const remote = mintRemoteParentForBox(
       { parentSessionId: "sess_parent", boxSessionId: "sess_box" },
       {},

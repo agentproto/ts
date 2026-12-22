@@ -175,12 +175,18 @@ The relay URL is resolved from the daemon's public entry: an explicit
 `AGENTPROTO_PARENT_RELAY_URL` wins, then `AGENTPROTO_PUBLIC_URL` /
 `AGENTPROTO_PUBLIC_HTTP_ORIGIN`, then the daemon's designated public origin
 (`ingress.publicUrl` in the config, else the active ingress tunnel) - the
-same resolver the push sentinels use. It must be reachable FROM the box
-(item 4): without any such public address nothing is forwarded and the box's
-`message_parent` keeps today's clear "no recorded parent" error. The PULL
-channel (the box queues, the host drains over the provider channel) is NOT
-implemented yet - it is the answer for a box that cannot reach the host at
-all.
+same resolver the push sentinels use. That fallback applies to PARENT
+messaging only and requires the origin to be stable AND proven by the
+ingress guard to reach this daemon alone (the same proof the webhook sentinel
+requires); otherwise the relay token could be sent to another daemon and
+replayed. The CREDENTIAL relay never uses the fallback: it stays off unless
+the operator explicitly sets `AGENTPROTO_PARENT_RELAY_URL`. A relay URL must
+be https (plain http is allowed only on loopback). It must be reachable FROM
+the box (item 4): without any usable relay URL nothing is forwarded and the
+box's `message_parent` keeps today's clear "no recorded parent" error. The
+PULL channel (the box queues, the host drains over the provider channel) is
+NOT implemented yet - it is the answer for a box that cannot reach the host
+at all.
 
 Until the PULL channel lands, a box session can report to a host parent only
 when the host's relay URL is reachable from the box; the host-side rows are
