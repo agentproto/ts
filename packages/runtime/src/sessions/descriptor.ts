@@ -1045,6 +1045,12 @@ export interface SessionDescriptor {
   cacheReadTokens?: number
   cacheWriteTokens?: number
   reasoningTokens?: number
+  genWallTokens?: number
+  genWallMs?: number
+  textWallTokens?: number
+  textWallMs?: number
+  reasoningWallTokens?: number
+  reasoningWallMs?: number
   /** Tool calls the daemon observed across completed turns (cumulative).
    *  Stamped at the first turn end, so absent = no turn has finished yet. */
   toolCalls?: number

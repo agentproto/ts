@@ -311,6 +311,9 @@ describe("live session usage refresh", () => {
     expect(ended?.costUsd).toBe(0.07241664)
     expect(ended?.tokensIn).toBe(112_016)
 
+    expect(ended?.genWallTokens).toBe(6_453)
+    expect(ended?.genWallMs).toBeGreaterThanOrEqual(0)
+
     registry.shutdown()
   })
 

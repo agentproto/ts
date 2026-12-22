@@ -54,7 +54,7 @@ const USAGE_SNAPSHOT_BYTES = Buffer.from("usage_snapshot")
 /** File (inside the transcript base dir) holding the persisted entry cache. */
 export const USAGE_SNAPSHOT_CACHE_FILE = ".usage-snapshot-cache.json"
 /** Bump when the persisted entry shape or projection changes. */
-const CACHE_VERSION = 1
+const CACHE_VERSION = 2
 /** Coalesce direct-reader writes; a long-lived daemon keeps the file warm. */
 const PERSIST_DEBOUNCE_MS = 150
 /** Ignore an absurd persisted file rather than loading it into heap. The file
@@ -420,6 +420,12 @@ function projectUsageSnapshotRecord(rec: Record<string, unknown>): UsageSnapshot
   if (typeof rec.cacheReadTokens === "number") record.cacheReadTokens = rec.cacheReadTokens
   if (typeof rec.cacheWriteTokens === "number") record.cacheWriteTokens = rec.cacheWriteTokens
   if (typeof rec.reasoningTokens === "number") record.reasoningTokens = rec.reasoningTokens
+  if (typeof rec.genWallTokens === "number") record.genWallTokens = rec.genWallTokens
+  if (typeof rec.genWallMs === "number") record.genWallMs = rec.genWallMs
+  if (typeof rec.textWallTokens === "number") record.textWallTokens = rec.textWallTokens
+  if (typeof rec.textWallMs === "number") record.textWallMs = rec.textWallMs
+  if (typeof rec.reasoningWallTokens === "number") record.reasoningWallTokens = rec.reasoningWallTokens
+  if (typeof rec.reasoningWallMs === "number") record.reasoningWallMs = rec.reasoningWallMs
   if (typeof rec.model === "string") record.model = rec.model
   if (
     rec.billing === "subscription" ||

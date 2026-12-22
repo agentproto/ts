@@ -127,7 +127,7 @@ export const sessionObserveToolDoc = defineToolFamilyDoc({
           outcome: "Returns `{ sessionId, self, subtree, children }` instead.",
         },
       ],
-      returns: "`costUsd` and `source` (`adapter`, `computed`, `no-pricing` or `none`).",
+      returns: "`costUsd` and `source` (`adapter`, `computed`, `no-pricing` or `none`), plus cumulative wall time and matching token counters when measured.",
       pitfalls: ["A `no-pricing` source means the model is not in the catalog: cost is left out, not zero."],
     },
     session_context_status: {

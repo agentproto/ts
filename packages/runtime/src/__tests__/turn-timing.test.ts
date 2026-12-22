@@ -1,0 +1,31 @@
+import { expect, it } from "vitest"
+import { createTurnTiming } from "../sessions/turn-timing.js"
+
+it("pairs usage deltas with stream spans and the union of tool intervals", () => {
+  const turn = createTurnTiming(0, { tokensOut: 10, reasoningTokens: 2 })
+  turn.observe({ kind: "thought", text: "first" }, 5)
+  turn.observe({ kind: "thought", text: "second" }, 10)
+  turn.observe({ kind: "tool-call", toolCallId: "a" }, 15)
+  turn.observe({ kind: "tool-call", toolCallId: "a", isUpdate: true }, 25)
+  turn.observe({ kind: "tool-call", toolCallId: "b" }, 30)
+  turn.observe({ kind: "tool-result", toolCallId: "a" }, 40)
+  turn.observe({ kind: "text-delta", text: "first" }, 50)
+  turn.observe({ kind: "text-delta", text: "second" }, 60)
+  turn.observe({ kind: "turn-end" }, 65)
+  expect(turn.finish(100)).toEqual({
+    turnWallMs: 65, toolWallMs: 25, genWallMs: 40, reasoningWallMs: 5, textWallMs: 10,
+  })
+  const usage = { tokensOut: 30, reasoningTokens: 7, outputIncludesReasoning: true }
+  turn.accumulate(usage, 100)
+  expect(usage).toMatchObject({
+    genWallMs: 40, genWallTokens: 20,
+    reasoningWallMs: 5, reasoningWallTokens: 5,
+    textWallMs: 10, textWallTokens: 15,
+  })
+})
+
+it("leaves counters absent when cumulative usage is missing", () => {
+  const usage = {}
+  createTurnTiming(0, {}).accumulate(usage, 100)
+  expect(usage).toEqual({})
+})

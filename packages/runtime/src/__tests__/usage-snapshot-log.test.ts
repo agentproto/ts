@@ -61,6 +61,8 @@ describe("readUsageSnapshots", () => {
         cacheReadTokens: 20_000,
         cacheWriteTokens: 3_000,
         reasoningTokens: 128,
+        genWallTokens: 200,
+        genWallMs: 125,
         source: "adapter",
       },
     ])
@@ -75,6 +77,8 @@ describe("readUsageSnapshots", () => {
       cacheReadTokens: 20_000,
       cacheWriteTokens: 3_000,
       reasoningTokens: 128,
+      genWallTokens: 200,
+      genWallMs: 125,
       source: "adapter",
     })
   })
@@ -98,6 +102,7 @@ describe("readUsageSnapshots", () => {
     expect(rec.cacheReadTokens).toBeUndefined()
     expect(rec.cacheWriteTokens).toBeUndefined()
     expect(rec.reasoningTokens).toBeUndefined()
+    expect(rec.genWallMs).toBeUndefined()
     expect("cacheReadTokens" in rec).toBe(false)
     expect("reasoningTokens" in rec).toBe(false)
   })

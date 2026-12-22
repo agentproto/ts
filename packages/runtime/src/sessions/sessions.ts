@@ -453,6 +453,7 @@ import {
   selectPermissionOptionId,
   type AgentStreamEvent,
 } from "./stream-event.js"
+import { createTurnTiming } from "./turn-timing.js"
 export { NO_OUTPUT_STALL_TURN_ERROR, type AgentStreamEvent } from "./stream-event.js"
 
 /**
@@ -4840,10 +4841,10 @@ export function createSessionsRegistry(opts?: {
    * descriptor fields. Idempotent per turn (keyed on `turnStartedAtMs`), so
    * the exit recap and the turn's own `finally` can both call it.
    */
-  const closeTurnStats = (rt: SessionRuntime): void => {
+  const closeTurnStats = (rt: SessionRuntime, stoppedAt = Date.now()): void => {
     if (rt.turnStartedAtMs === undefined) return
     rt.desc.durationMs =
-      (rt.desc.durationMs ?? 0) + Math.max(0, Date.now() - rt.turnStartedAtMs)
+      (rt.desc.durationMs ?? 0) + Math.max(0, stoppedAt - rt.turnStartedAtMs)
     rt.desc.toolCalls = (rt.desc.toolCalls ?? 0) + (rt.toolCallsThisTurn ?? 0)
     rt.turnStartedAtMs = undefined
     if (rt.compactionTurn) rt.compactionDropExpected = true
@@ -6413,6 +6414,7 @@ export function createSessionsRegistry(opts?: {
     rt.toolCallIdsThisTurn = new Set()
     rt.toolCallsThisTurn = 0
     rt.turnStartedAtMs = Date.now()
+    const timing = createTurnTiming(rt.turnStartedAtMs, rt.desc)
     rt.compactionTurn = compactionTurn
     rt.turnHadOutput = false
     rt.turnAssistantText = undefined
@@ -6548,6 +6550,7 @@ export function createSessionsRegistry(opts?: {
           ? rt.agentSession.resumeTurn()
           : rt.agentSession.send(wrapped)
       for await (let evt of turnStream) {
+        timing.observe(evt, Date.now())
         // Every event from the turn stream is adapter activity — stamp
         // `lastActivityAt` so the stall watchdog and idle reaper age the
         // silence from the LAST output, not `startedAt` (sandbox proxies
@@ -6685,6 +6688,13 @@ export function createSessionsRegistry(opts?: {
         if (rt.desc.endedReason === "provider-limit") void suggestHandoff(rt, "provider-limit", "exit")
       }
     } finally {
+      const turnStoppedAt = Date.now()
+      // Keep the turn slot until its cumulative usage is paired with its timing.
+      if (turnCompleted) {
+        const usage = await Promise.resolve().then(() => rt.readUsage?.()).catch(() => null)
+        if (usage) applyUsageRead(rt, usage)
+        timing.accumulate(rt.desc, turnStoppedAt)
+      }
       // Captured BEFORE `busy` flips: the awaits further down this block let
       // the interrupting caller start its own turn (and that turn could be
       // interrupted in turn), so reading the flag at the drain would see
@@ -6696,7 +6706,7 @@ export function createSessionsRegistry(opts?: {
       const endedTickets = [...(rt.activePromptId ? [rt.activePromptId] : []), ...(rt.steeredTickets ?? [])]
       rt.activePromptId = undefined
       rt.steeredTickets = undefined
-      closeTurnStats(rt)
+      closeTurnStats(rt, turnStoppedAt)
       // Reserve the next slot across the usage refresh and turn-end hooks.
       const draining = !interruptedBy && !!rt.desc.promptQueue?.length
       if (draining) rt.dispatching = true
@@ -6846,18 +6856,6 @@ export function createSessionsRegistry(opts?: {
             delete rt.desc.lastError
           }
           schedulePersist()
-        }
-
-        // ── Cost refresh (best-effort) ───────────────────────────────
-        // The adapter's own reader (e.g. hermes state.db) is authoritative —
-        // a returned `costUsd` marks the session as adapter-priced.
-        if (rt.readUsage) {
-          try {
-            const usage = await rt.readUsage()
-            if (usage) applyUsageRead(rt, usage)
-          } catch {
-            // best-effort — swallow
-          }
         }
 
         // ── Resolve usage source (adapter / computed / no-pricing / none)
