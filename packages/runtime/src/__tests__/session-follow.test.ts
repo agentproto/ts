@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -69,9 +69,10 @@ describe("session-follow", () => {
     descs: Desc[],
     follow: Partial<SessionFollowInput> & Pick<SessionFollowInput, "selector"> & { follower?: string },
     extra: Partial<Parameters<typeof wireSessionFollow>[0]> = {},
+    storeNowMs: () => number = () => Date.parse(NOW),
   ) {
     const reg = stubRegistry(descs)
-    const store = createSessionFollowStore({ persist: false })
+    const store = createSessionFollowStore({ persist: false, nowMs: storeNowMs })
     const { follower, ...rest } = follow
     store.upsert({ batchMs: 0, ...rest, follower: follower ?? "chief" })
     handle = wireSessionFollow({
@@ -424,6 +425,121 @@ describe("session-follow", () => {
       merged() // re-projection
       await handle!.flush()
       expect(sent).toHaveLength(1)
+    })
+  })
+
+  describe("pr-* lineage inheritance and follow start time", () => {
+    const PR1 = "https://github.com/acme/repo/pull/1"
+    const seedClaim = (follower: string, event = "pr-opened"): void =>
+      writeFileSync(join(tmp, "pr-sent.jsonl"), JSON.stringify([follower, "sess_x", PR1, event]) + "\n")
+
+    const emitPr = (state: "pending" | "done", startedAt: string): void =>
+      bus.emit({
+        type: "activity:changed",
+        ts: NOW,
+        activity: {
+          id: "pr:sess_x:1",
+          kind: "pr",
+          sessionId: "sess_x",
+          state,
+          title: state === "done" ? "PR #1 merged" : "PR #1 open",
+          sourceRef: PR1,
+          source: "code-host",
+          startedAt,
+        },
+      } as never)
+
+    it("a successor follower inherits its predecessor's delivered PR claim after a restart", async () => {
+      seedClaim("sess_a")
+      const { sent } = setup(
+        [running("sess_a"), running("sess_b", { succeeds: "sess_a" }), running("sess_x")],
+        { follower: "sess_b", selector: { sessionIds: ["sess_x"] } },
+      )
+      emitPr("pending", NOW)
+      await handle!.flush()
+      expect(sent).toHaveLength(0)
+      expect(readFileSync(join(tmp, "pr-sent.jsonl"), "utf8")).toContain(
+        JSON.stringify(["sess_b", "sess_x", PR1, "pr-opened"]),
+      )
+    })
+
+    it("a successor still gets pr-merged once when only pr-opened was inherited", async () => {
+      seedClaim("sess_a")
+      const { sent } = setup(
+        [running("sess_a"), running("sess_b", { succeeds: "sess_a" }), running("sess_x")],
+        { follower: "sess_b", selector: { sessionIds: ["sess_x"] } },
+      )
+      emitPr("pending", NOW)
+      await handle!.flush()
+      expect(sent).toHaveLength(0)
+      emitPr("done", NOW)
+      await handle!.flush()
+      expect(sent).toHaveLength(1)
+      expect(sent[0]!.text).toContain("pr-merged")
+      emitPr("done", NOW)
+      await handle!.flush()
+      expect(sent).toHaveLength(1)
+    })
+
+    it("an unrelated follower still gets pr-opened while a successor is blocked", async () => {
+      seedClaim("sess_a")
+      const { sent, store } = setup(
+        [running("sess_a"), running("sess_b", { succeeds: "sess_a" }), running("sess_c"), running("sess_x")],
+        { follower: "sess_b", selector: { sessionIds: ["sess_x"] } },
+      )
+      store.upsert({ batchMs: 0, follower: "sess_c", selector: { sessionIds: ["sess_x"] } })
+      emitPr("pending", "2026-10-05T00:01:00.000Z")
+      await handle!.flush()
+      expect(sent).toHaveLength(1)
+      expect(sent[0]!.to).toBe("sess_c")
+      expect(sent[0]!.text).toContain("pr-opened")
+    })
+
+    it("does not emit pr-opened to a follow created after the PR started, but still emits pr-merged", async () => {
+      const { sent } = setup(
+        [running("sess_c"), running("sess_x")],
+        { follower: "sess_c", selector: { sessionIds: ["sess_x"] } },
+      )
+      emitPr("pending", "2026-10-04T23:00:00.000Z")
+      await handle!.flush()
+      expect(sent).toHaveLength(0)
+      emitPr("done", "2026-10-04T23:00:00.000Z")
+      await handle!.flush()
+      expect(sent).toHaveLength(1)
+      expect(sent[0]!.text).toContain("pr-merged")
+    })
+
+    it("walks a two-hop predecessor chain and stays cycle-safe", async () => {
+      seedClaim("sess_a")
+      const chain = setup(
+        [
+          running("sess_a"),
+          running("sess_b", { succeeds: "sess_a" }),
+          running("sess_c", { succeeds: "sess_b" }),
+          running("sess_x"),
+        ],
+        { follower: "sess_c", selector: { sessionIds: ["sess_x"] } },
+      )
+      emitPr("pending", NOW)
+      await handle!.flush()
+      expect(chain.sent).toHaveLength(0)
+      handle!.dispose()
+      handle = undefined
+      rmSync(join(tmp, "pr-sent.jsonl"), { force: true })
+      seedClaim("sess_a")
+
+      const cycle = setup(
+        [
+          running("sess_a", { succeeds: "sess_c" }),
+          running("sess_b", { succeeds: "sess_a" }),
+          running("sess_c", { succeeds: "sess_b" }),
+          running("sess_x"),
+        ],
+        { follower: "sess_c", selector: { sessionIds: ["sess_x"] } },
+      )
+      emitPr("pending", NOW)
+      await handle!.flush()
+      expect(cycle.sent).toHaveLength(0)
     })
   })
 

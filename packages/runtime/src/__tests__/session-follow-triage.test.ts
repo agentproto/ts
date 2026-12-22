@@ -87,7 +87,7 @@ describe("follow-triage", () => {
     extra: Partial<Parameters<typeof wireSessionFollow>[0]> = {},
   ) {
     const reg = stubRegistry(descs)
-    const store = createSessionFollowStore({ persist: false })
+    const store = createSessionFollowStore({ persist: false, nowMs: () => Date.parse(T0) })
     store.upsert({ batchMs: 0, follower: "chief", ...follow })
     handle = wireSessionFollow({
       registry: reg.registry,
