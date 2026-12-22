@@ -107,6 +107,18 @@ describe("lazyFile registry (tool jobs)", () => {
     expect(reg.progressView(job)).toMatchObject({ status: "cancelled", error: "stop" })
   })
 
+  it("a surfaced job dropped during its settle write leaves no file", async () => {
+    let release!: (v: number) => void
+    const reg = lazy()
+    const { job } = reg.start(() => new Promise<number>(r => (release = r)))
+    await reg.surface(job.id)
+    release(1)
+    reg.drop(job.id)
+    await tick()
+    await tick()
+    expect(await readdir(dir).catch(() => [])).toEqual([])
+  })
+
   it("honours a longer retention", async () => {
     const reg = lazy({ retentionMs: 24 * 3_600_000 })
     const { job, promise } = reg.start(async () => 1)

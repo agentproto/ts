@@ -133,6 +133,13 @@ export function createBackgroundJobRegistry<T>(opts: BackgroundJobRegistryOption
   const listeners = new Map<string, (job: BackgroundJob<T>) => void>()
   // Weak: a dropped job's flag dies with the job, so nothing accumulates with call volume.
   const dropped = new WeakSet<BackgroundJob<T>>()
+  /** Write the file of a surfaced lazy job on settle; a job dropped while the
+   *  write was in flight leaves no file behind. */
+  const rewriteSurfaced = async (job: BackgroundJob<T>): Promise<void> => {
+    if (!opts.lazyFile || !job.surfacedAt) return
+    await writeJobFile(job)
+    if (dropped.has(job) && job.resultPath) void unlink(job.resultPath).catch(() => {})
+  }
   const writeJobFile = async (job: BackgroundJob<T>): Promise<void> => {
     const jobsDir = dir()
     const resultPath = join(jobsDir, `${job.id}.json`)
@@ -222,7 +229,7 @@ export function createBackgroundJobRegistry<T>(opts: BackgroundJobRegistryOption
           job.status = "done"
           job.endedAt = new Date().toISOString()
           // A surfaced lazy job has a `running` record on disk: rewrite it.
-          if (opts.lazyFile && job.surfacedAt) await writeJobFile(job)
+          await rewriteSurfaced(job)
           finish()
         },
         async err => {
@@ -230,7 +237,7 @@ export function createBackgroundJobRegistry<T>(opts: BackgroundJobRegistryOption
           job.status = "failed"
           job.endedAt = new Date().toISOString()
           job.error = err instanceof Error ? err.message : String(err)
-          if (opts.lazyFile && job.surfacedAt) await writeJobFile(job)
+          await rewriteSurfaced(job)
           finish()
         },
       )
@@ -243,7 +250,7 @@ export function createBackgroundJobRegistry<T>(opts: BackgroundJobRegistryOption
       job.endedAt = new Date().toISOString()
       if (error !== undefined) job.error = error
       void (async () => {
-        if (opts.lazyFile && job.surfacedAt) await writeJobFile(job)
+        await rewriteSurfaced(job)
         const cb = listeners.get(job.id)
         listeners.delete(job.id)
         if (cb && !dropped.has(job)) cb(job)
