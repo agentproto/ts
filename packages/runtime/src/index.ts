@@ -382,7 +382,7 @@ export {
   type ToolProfileName,
 } from "./tools/tool-profiles.js"
 import { withToolExclusion, withToolSubset } from "./tools/tool-subset.js"
-import { createSessionScreencastReader } from "./browser/session-screencast.js"
+import { createSessionScreencastReader } from "./browser/session-screencast.js"; import { createBrowserTabHistory } from "./browser/browser-tab-history.js"; import { withBrowserTabHistoryResultHook } from "./browser/session-browsers.js"
 import { withToolDenyGate } from "./tools/tool-deny-gate.js"
 import { boundaryFromMeta, boundaryRestartOptions } from "./apps/boundary.js"
 import { createAppReadGrantResolver } from "./apps/read-grants.js"
@@ -4449,7 +4449,7 @@ export async function createGateway(
     }
     return { baseUrl, headers: { ...(connection.headers ?? {}) }, key: entry.alias }
   }
-  const subsessions = createSubsessionMinter({
+  const browserTabHistory = createBrowserTabHistory({ persist }); const subsessions = createSubsessionMinter({
     resolve: resolveAip59Target,
     // AIP-63 M7: store the recordings LINK on the session, never a copy.
     onMinted: (sessionId, target) => {
@@ -4463,7 +4463,7 @@ export async function createGateway(
   // Revoke this session's tokens when it ends, reinstate it when it is revived
   // in place (`session:resumed`).
   wireSubsessionLifecycle({
-    sessionEvents,
+    sessionEvents, onRevoked: id => browserTabHistory.closeSession(id),
     registry: sessions,
     subsessions,
     // A session holding an approval keeps its Bureau tabs (the card lives in one).
@@ -4495,7 +4495,7 @@ export async function createGateway(
     resolveImport: resolveAip59Target,
     operatorOfSession: id => sessions.get(id)?.operator,
   })
-  mcpProxy.setResultHook(call => bureauApprovals.handleToolResult(call))
+  mcpProxy.setResultHook(withBrowserTabHistoryResultHook(browserTabHistory, call => bureauApprovals.handleToolResult(call)))
   // An installed app may set a call timeout on a tool of an import it exposes; when
   // several apps do, the longest wins (the safe side for a long job).
   mcpProxy.setToolTimeoutResolver(appToolTimeoutResolver(appRegistry))
@@ -6405,7 +6405,7 @@ export async function createGateway(
     // /apps/:appId/tool-call twin must run the exact chain the MCP
     // app_tool_call verb runs.
     appToolCallDeps: { dispatchTool, callImportedTool: callImportedAppTool, approvals: approvalsEngine, approvalTimeoutMs: opts.appToolApprovalTimeoutMs, toolApprovalPolicy: defaultToolApprovalPolicy },
-    sessionScreencast,
+    sessionScreencast, browserTabHistory,
     // AIP-53 link-token scoping: backs `POST /apps/:appId/link-auth`
     // (app-link-auth.ts) — the same store `telegram_bot_token_set`/
     // `registerTelegramBotTools` above read/write.

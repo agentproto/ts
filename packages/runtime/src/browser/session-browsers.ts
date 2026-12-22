@@ -46,6 +46,13 @@ import {
 import { request as httpsRequest } from "node:https"
 import type { KeptLiveStream } from "../sessions/live-relay.js"
 import {
+  createBrowserTabHistory,
+  type BrowserTabHistory,
+  type BrowserTabHistoryRecord,
+  type BrowserTabHistoryRecording,
+  type BrowserTabObservation,
+} from "./browser-tab-history.js"
+import {
   contentBlocks,
   defaultResolveAlias,
   isToolError,
@@ -159,6 +166,9 @@ export interface SessionBrowsersReaderOptions {
   screencast?: Pick<SessionScreencastReader, "peek"> | undefined
   /** The live relay's kept videos. */
   listKept?: (sessionId: string) => KeptLiveStream[]
+  /** Durable, bounded record of the tabs this session owned. Default: a
+   *  store at `<agentprotoHome>/browser-tabs.json`. */
+  history?: BrowserTabHistory | undefined
 }
 
 export interface SessionBrowsersReader {
@@ -345,6 +355,86 @@ function parseOpenTabs(result: unknown, sessionId: string): OpenTab[] | null {
     })
   }
   return out.sort((a, b) => b.openedAt - a.openedAt).slice(0, MAX_TABS)
+}
+
+function historyObservationOf(tab: OpenTab): BrowserTabObservation {
+  return {
+    targetId: tab.targetId,
+    instance: tab.instance ?? null,
+    ...(tab.openedAt > 0 ? { openedAt: tab.openedAt } : {}),
+    host: tab.host,
+    title: tab.title,
+  }
+}
+
+/** Feed a successful `browser_list_owned_tabs` result into the durable tab
+ *  history. Used by the gateway's imported-tool result hook so the shared
+ *  screencast/live-relay/tool calls record tabs too, not just the browser
+ *  list route. */
+export function observeBrowserTabsFromToolResult(
+  history: BrowserTabHistory | undefined,
+  sessionId: string | undefined,
+  result: unknown,
+  at = Date.now(),
+): void {
+  if (!history || !sessionId || isToolError(result)) return
+  const tabs = parseOpenTabs(result, sessionId)
+  if (tabs === null) return
+  history.observeOpenTabs(sessionId, tabs.map(historyObservationOf), at)
+}
+
+export type BrowserTabResultHook = (call: {
+  alias: string
+  toolName: string
+  result: unknown
+  context?: { callerSessionId?: string }
+}) => Promise<unknown> | unknown
+
+/** Wrap an imported-MCP result hook so every successful full
+ *  `browser_list_owned_tabs` answer is recorded for the calling session before
+ *  the wrapped hook runs. A history failure never disturbs the tool result. */
+export function withBrowserTabHistoryResultHook(
+  history: BrowserTabHistory,
+  next: BrowserTabResultHook,
+): BrowserTabResultHook {
+  return call => {
+    if (call.toolName === "browser_list_owned_tabs") {
+      try {
+        observeBrowserTabsFromToolResult(history, call.context?.callerSessionId, call.result)
+      } catch {
+        // Tab history must never disturb the imported tool result.
+      }
+    }
+    return next(call)
+  }
+}
+
+function storedRecordingOf(recording: SessionBrowserRecording): BrowserTabHistoryRecording {
+  return {
+    recordingId: recording.recordingId,
+    source: recording.source,
+    status: recording.status,
+    durationSec: recording.durationSec,
+    frames: recording.frames,
+    bytes: recording.bytes,
+    url: recording.url,
+  }
+}
+
+function recordingOfHistory(
+  stored: BrowserTabHistoryRecording,
+  sessionId: string,
+  browserId: string,
+): SessionBrowserRecording {
+  return {
+    recordingId: stored.recordingId,
+    source: stored.source,
+    status: stored.status,
+    durationSec: stored.durationSec,
+    frames: stored.frames,
+    bytes: stored.bytes,
+    url: stored.status === "complete" ? recordingPath(sessionId, browserId) : null,
+  }
 }
 
 function parseRecordings(payload: unknown, sessionId: string): RawRecording[] | null {
@@ -615,6 +705,7 @@ export function createSessionBrowsersReader(
   const now = opts.now ?? Date.now
   const log = opts.log ?? ((line: string) => console.warn(line))
   const resolveAlias = opts.resolveAlias ?? defaultResolveAlias
+  const history = opts.history ?? createBrowserTabHistory({ log })
 
   const mergedCache = new Map<string, { at: number; merged: MergedBrowsers }>()
   const inFlight = new Map<string, Promise<MergedBrowsers>>()
@@ -680,6 +771,7 @@ export function createSessionBrowsersReader(
 
   const fetchMerged = async (sessionId: string): Promise<MergedBrowsers> => {
     let partial = false
+    const nowMs = now()
 
     let tabs: OpenTab[] | null = null
     const call = opts.callImportedTool
@@ -700,6 +792,9 @@ export function createSessionBrowsersReader(
       }
     }
     const openTabs = tabs ?? []
+    if (tabs !== null) {
+      history.observeOpenTabs(sessionId, tabs.map(historyObservationOf), nowMs)
+    }
 
     const fetchedRecordings = await fetchRecordings(sessionId)
     if (fetchedRecordings.failed) partial = true
@@ -714,7 +809,6 @@ export function createSessionBrowsersReader(
 
     if (partial) logPartial(sessionId)
 
-    const nowMs = now()
     const usedRecordings = new Set<string>()
     const openEntries: ResolvedBrowser[] = []
 
@@ -735,6 +829,15 @@ export function createSessionBrowsersReader(
 
       const id = hashId("tab", sessionId, tab.instance ?? "", tab.targetId)
       const recording = best ? recordingOf(best, sessionId, id) : null
+      if (recording) {
+        history.attachRecording(
+          sessionId,
+          tab.targetId,
+          tab.instance ?? null,
+          storedRecordingOf(recording),
+          nowMs,
+        )
+      }
       openEntries.push({
         entry: {
           id,
@@ -777,8 +880,30 @@ export function createSessionBrowsersReader(
       }
     }
 
+    const historyClosed = history
+      .list(sessionId)
+      .filter(record => record.closedAt !== null)
+      .sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))
+    const matchedHistory = new Map<BrowserTabHistoryRecord, RawRecording>()
+
     for (const rec of closedTargets.values()) {
-      closedEntries.push(resolvedClosed(rec, sessionId))
+      const matched = historyClosed.find(
+        record =>
+          rec.targetId !== null &&
+          record.targetId === rec.targetId &&
+          (rec.instance === undefined ||
+            record.instance === null ||
+            rec.instance === record.instance) &&
+          !matchedHistory.has(record),
+      )
+      if (matched) matchedHistory.set(matched, rec)
+      else closedEntries.push(resolvedClosed(rec, sessionId))
+    }
+
+    for (const record of historyClosed) {
+      closedEntries.push(
+        resolvedHistoryClosed(record, matchedHistory.get(record) ?? null, sessionId, nowMs),
+      )
     }
 
     for (const stream of kept) {
@@ -827,6 +952,50 @@ export function createSessionBrowsersReader(
     openEntries.sort((a, b) => b.openedAtMs - a.openedAtMs)
     uniqueClosed.sort((a, b) => (b.closedAtMs ?? 0) - (a.closedAtMs ?? 0))
     return { entries: [...openEntries, ...uniqueClosed], partial }
+  }
+
+  const resolvedHistoryClosed = (
+    record: BrowserTabHistoryRecord,
+    fresh: RawRecording | null,
+    sessionId: string,
+    at: number,
+  ): ResolvedBrowser => {
+    const id = hashId("tab", sessionId, record.instance ?? "", record.targetId)
+    const recording = fresh
+      ? recordingOf(fresh, sessionId, id)
+      : record.recording
+        ? recordingOfHistory(record.recording, sessionId, id)
+        : null
+    if (fresh && recording) {
+      history.attachRecording(
+        sessionId,
+        record.targetId,
+        record.instance,
+        storedRecordingOf(recording),
+        at,
+      )
+    }
+    const closedAt = record.closedAt ?? record.lastSeenAt
+    return {
+      entry: {
+        id,
+        kind: "tab",
+        state: "closed",
+        instance: record.instance,
+        targetId: record.targetId,
+        openedAt: iso(record.openedAt) ?? new Date(0).toISOString(),
+        closedAt: iso(closedAt),
+        host: record.host,
+        title: record.title ?? fresh?.title ?? null,
+        live: { available: false },
+        thumbnail: thumbnailPath(sessionId, id),
+        recording,
+      },
+      openedAtMs: record.openedAt,
+      closedAtMs: closedAt,
+      recordingId: recording?.recordingId ?? null,
+      liveVideo: false,
+    }
   }
 
   const resolvedClosed = (rec: RawRecording, sessionId: string): ResolvedBrowser => {
