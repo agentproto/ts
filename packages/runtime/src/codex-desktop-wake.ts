@@ -313,6 +313,7 @@ export function createCodexDesktopWake({
 
   function shutdown() {
     closed = true
+    reasons.clear()
     for (const { timer } of batches.values()) {
       if (timer) clearTimeout(timer)
     }
