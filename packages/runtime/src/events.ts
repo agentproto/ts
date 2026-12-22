@@ -116,6 +116,24 @@ export interface ApprovalResolvedEvent {
   taskId?: string
 }
 
+/** Carries no request text or tool input: read `GET /permissions?sessionId=`
+ *  once on this frame for the full pending row. */
+export interface PermissionRequestedEvent {
+  type: "permission.requested"
+  at: string
+  permissionId: string
+  sessionId: string
+  toolName?: string
+}
+
+export interface PermissionResolvedEvent {
+  type: "permission.resolved"
+  at: string
+  permissionId: string
+  sessionId: string
+  decision: "approve" | "deny" | "cancelled"
+}
+
 export type RuntimeEvent =
   | BootEvent
   | HeartbeatFiredEvent
@@ -128,6 +146,8 @@ export type RuntimeEvent =
   | SessionEndedEvent
   | ApprovalRequestedEvent
   | ApprovalResolvedEvent
+  | PermissionRequestedEvent
+  | PermissionResolvedEvent
 
 export interface RuntimeEvents {
   on<E extends RuntimeEvent["type"]>(

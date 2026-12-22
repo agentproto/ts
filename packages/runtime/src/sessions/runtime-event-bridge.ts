@@ -4,10 +4,11 @@ import type { SessionEventBus } from "./event-bus.js"
 /**
  * Forward the session and approval lifecycle from the internal session event
  * bus onto the runtime bus that backs `GET /events`, as `session.created`,
- * `session.state`, `session.ended`, `approval.requested` and
- * `approval.resolved` frames (see `events.ts`). The session bus stays the
- * single source: this only maps a handful of its events to minimal frames.
- * Returns the unsubscribe function.
+ * `session.state`, `session.ended`, `approval.requested`,
+ * `approval.resolved`, `permission.requested` and `permission.resolved`
+ * frames (see `events.ts`). The session bus stays the single source: this
+ * only maps a handful of its events to minimal frames. Returns the
+ * unsubscribe function.
  */
 export function bridgeSessionEvents(bus: SessionEventBus, events: RuntimeEvents): () => void {
   const offs = [
@@ -77,6 +78,26 @@ export function bridgeSessionEvents(bus: SessionEventBus, events: RuntimeEvents)
         approvalId: ev.approvalId,
         outcome: "cancelled",
         ...(ev.taskId ? { taskId: ev.taskId } : {}),
+      })
+    }),
+    // No request text or raw tool input: the client reads
+    // `GET /permissions?sessionId=` once for the pending rows.
+    bus.on("session:permission-request", ev => {
+      events.emit({
+        type: "permission.requested",
+        at: ev.ts,
+        permissionId: ev.permissionId,
+        sessionId: ev.sessionId,
+        ...(ev.toolName ? { toolName: ev.toolName } : {}),
+      })
+    }),
+    bus.on("session:permission-resolved", ev => {
+      events.emit({
+        type: "permission.resolved",
+        at: ev.ts,
+        permissionId: ev.permissionId,
+        sessionId: ev.sessionId,
+        decision: ev.decision,
       })
     }),
   ]

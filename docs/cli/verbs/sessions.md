@@ -1676,3 +1676,5 @@ read the row with `GET /sessions/:id` for the rest.
 | `session.ended` | `sessionId`, `status`, `exitCode?`, `reason?` | the session exits, is killed or errors |
 | `approval.requested` | `approvalId`, `kind`, `taskId?` | an approval becomes pending |
 | `approval.resolved` | `approvalId`, `outcome`, `taskId?` | `outcome` is `approved`, `denied`, `expired` or `cancelled` |
+| `permission.requested` | `permissionId`, `sessionId`, `toolName?` | a permission request (tool permission or a multi-field question) is parked in the inbox; carries no request text or tool input, read `GET /permissions?sessionId=` for the pending rows |
+| `permission.resolved` | `permissionId`, `sessionId`, `decision` | `decision` is `approve`, `deny` or `cancelled` (including teardown cancellation) |

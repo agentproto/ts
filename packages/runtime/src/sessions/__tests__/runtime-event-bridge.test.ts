@@ -50,6 +50,92 @@ describe("bridgeSessionEvents", () => {
     ])
   })
 
+  it("maps permission request and resolve to minimal permission.* frames, without the request text", () => {
+    const { bus, seen } = setup()
+    bus.emit({
+      type: "session:permission-request",
+      sessionId: "s1",
+      permissionId: "perm-1",
+      toolName: "Bash",
+      text: "Run `rm -rf build`?",
+      label: "L",
+      ts,
+    })
+    bus.emit({
+      type: "session:permission-resolved",
+      sessionId: "s1",
+      permissionId: "perm-1",
+      decision: "approve",
+      optionId: "allow_once",
+      label: "L",
+      ts,
+    })
+    bus.emit({
+      type: "session:permission-resolved",
+      sessionId: "s1",
+      permissionId: "perm-2",
+      decision: "deny",
+      ts,
+    })
+    expect(seen).toEqual([
+      { type: "permission.requested", at: ts, permissionId: "perm-1", sessionId: "s1", toolName: "Bash" },
+      { type: "permission.resolved", at: ts, permissionId: "perm-1", sessionId: "s1", decision: "approve" },
+      { type: "permission.resolved", at: ts, permissionId: "perm-2", sessionId: "s1", decision: "deny" },
+    ])
+    expect(seen[0]).not.toHaveProperty("text")
+    expect(seen[0]).not.toHaveProperty("label")
+    expect(seen[1]).not.toHaveProperty("optionId")
+  })
+
+  it("maps a teardown cancellation to permission.resolved with decision cancelled", () => {
+    const { bus, seen } = setup()
+    bus.emit({
+      type: "session:permission-request",
+      sessionId: "s1",
+      permissionId: "perm-teardown",
+      toolName: "Write",
+      text: "Write to config.json?",
+      ts,
+    })
+    bus.emit({
+      type: "session:permission-resolved",
+      sessionId: "s1",
+      permissionId: "perm-teardown",
+      decision: "cancelled",
+      label: "L",
+      ts,
+    })
+    expect(seen).toEqual([
+      { type: "permission.requested", at: ts, permissionId: "perm-teardown", sessionId: "s1", toolName: "Write" },
+      { type: "permission.resolved", at: ts, permissionId: "perm-teardown", sessionId: "s1", decision: "cancelled" },
+    ])
+  })
+
+  it("maps a parked multi-field question (no toolName) to the same permission.* frames", () => {
+    const { bus, seen } = setup()
+    bus.emit({
+      type: "session:permission-request",
+      sessionId: "s1",
+      permissionId: "perm-q",
+      text: "Please answer the following questions.",
+      label: "L",
+      ts,
+    })
+    bus.emit({
+      type: "session:permission-resolved",
+      sessionId: "s1",
+      permissionId: "perm-q",
+      decision: "approve",
+      optionId: "submit",
+      ts,
+    })
+    expect(seen).toEqual([
+      { type: "permission.requested", at: ts, permissionId: "perm-q", sessionId: "s1" },
+      { type: "permission.resolved", at: ts, permissionId: "perm-q", sessionId: "s1", decision: "approve" },
+    ])
+    expect(seen[0]).not.toHaveProperty("toolName")
+  })
+
   it("stops forwarding after the returned unsubscribe", () => {
     const { bus, seen, off } = setup()
     off()
