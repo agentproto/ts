@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest"
-import { AgentSideConnection, ndJsonStream } from "@agentclientprotocol/sdk"
 
 import { ACP_STEER_METHOD, createAcpClient, isSteeringAdvertised } from "../client/index.js"
 import type { StreamEvent } from "../types.js"
+import { startTestAgent } from "./fixtures/test-agent.js"
 
 // ---------------------------------------------------------------------------
 // A real (in-process) ACP agent over the real SDK wire, standing in for
@@ -25,8 +25,6 @@ interface FakeAgent {
 }
 
 function startFakeAgent(opts: { advertise: boolean }) {
-  const toAgent = new TransformStream<Uint8Array, Uint8Array>()
-  const toClient = new TransformStream<Uint8Array, Uint8Array>()
   const releases: Array<() => void> = []
   const agent: FakeAgent = {
     steerCalls: [],
@@ -36,44 +34,37 @@ function startFakeAgent(opts: { advertise: boolean }) {
       for (const release of releases.splice(0)) release()
     },
   }
-  const conn = new AgentSideConnection(
-    () => ({
-      async initialize() {
-        return {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          ...(opts.advertise ? { _meta: { steering: { supported: true }, other: 1 } } : {}),
-        } as never
-      },
-      async newSession() {
-        return { sessionId: SESSION_ID }
-      },
-      async authenticate() {
-        return {}
-      },
-      async prompt(params: { prompt?: unknown }) {
-        agent.promptCalls.push(params.prompt)
-        if (agent.failPrompt) {
-          const err = agent.failPrompt
-          agent.failPrompt = undefined
-          throw err
-        }
-        await new Promise<void>(resolve => {
-          releases.push(resolve)
-        })
-        return { stopReason: "end_turn" }
-      },
-      async cancel() {},
-      async extMethod(method: string, params: Record<string, unknown>) {
-        agent.steerCalls.push({ method, params })
-        if (agent.nextOutcome instanceof Error) throw agent.nextOutcome
-        return { outcome: agent.nextOutcome }
-      },
-    }),
-    ndJsonStream(toClient.writable, toAgent.readable),
-  )
-  void conn
-  return { agent, clientStreams: { output: toAgent.writable, input: toClient.readable } }
+  const clientStreams = startTestAgent(() => ({
+    async initialize() {
+      return {
+        protocolVersion: 1,
+        agentCapabilities: {},
+        ...(opts.advertise ? { _meta: { steering: { supported: true }, other: 1 } } : {}),
+      } as never
+    },
+    async newSession() {
+      return { sessionId: SESSION_ID }
+    },
+    async prompt(params: { prompt?: unknown }) {
+      agent.promptCalls.push(params.prompt)
+      if (agent.failPrompt) {
+        const err = agent.failPrompt
+        agent.failPrompt = undefined
+        throw err
+      }
+      await new Promise<void>(resolve => {
+        releases.push(resolve)
+      })
+      return { stopReason: "end_turn" }
+    },
+    async cancel() {},
+    async extMethod(method: string, params: Record<string, unknown>) {
+      agent.steerCalls.push({ method, params })
+      if (agent.nextOutcome instanceof Error) throw agent.nextOutcome
+      return { outcome: agent.nextOutcome }
+    },
+  }))
+  return { agent, clientStreams }
 }
 
 async function drain(iter: AsyncIterable<StreamEvent>): Promise<void> {

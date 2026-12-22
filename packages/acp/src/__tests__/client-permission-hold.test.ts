@@ -17,22 +17,21 @@ interface CapturedHandlers {
 }
 let capturedHandlersFactory: (() => CapturedHandlers) | undefined
 
-vi.mock("@agentclientprotocol/sdk", () => ({
-  ndJsonStream: () => ({}),
-  ClientSideConnection: vi.fn().mockImplementation((handlersFactory: () => CapturedHandlers) => {
-    capturedHandlersFactory = handlersFactory
-    return {
+vi.mock("@agentclientprotocol/sdk/unstable", async () =>
+  (await import("./fixtures/mock-sdk.js")).mockAcpSdk({
+    rpc: () => ({
       initialize: mockInitialize,
       newSession: mockNewSession,
       loadSession: vi.fn().mockResolvedValue({}),
       setSessionConfigOption: vi.fn().mockResolvedValue({}),
       prompt: mockPrompt,
       cancel: mockCancel,
-      on: vi.fn(),
-      off: vi.fn(),
-    }
+    }),
+    onConnect: handlers => {
+      capturedHandlersFactory = handlers
+    },
   }),
-}))
+)
 
 import { createAcpClient } from "../client/index.js"
 import type { StreamEvent } from "../types.js"

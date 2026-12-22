@@ -984,8 +984,8 @@ importers:
   packages/acp:
     dependencies:
       '@agentclientprotocol/sdk':
-        specifier: ^1.9.0
-        version: 1.9.0(zod@4.6.7)
+        specifier: ^2.16.0
+        version: 2.16.0(@modelcontextprotocol/server@2.3.1)(zod@4.6.7)
       '@agentproto/doctype':
         specifier: workspace:*
         version: link:../doctype
@@ -4942,8 +4942,8 @@ importers:
   packages/sdk:
     dependencies:
       '@agentclientprotocol/sdk':
-        specifier: ^1.9.0
-        version: 1.9.0(zod@4.6.7)
+        specifier: ^2.16.0
+        version: 2.16.0(@modelcontextprotocol/server@2.3.1)(zod@4.6.7)
       '@mastra/core':
         specifier: '>=1.0.0'
         version: 1.87.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
@@ -6110,13 +6110,17 @@ packages:
     peerDependencies:
       zod: ^3.25.0 || ^4.0.0
 
-  '@agentclientprotocol/sdk@1.9.0':
-    resolution: {integrity: sha512-saCOTPYBK1iqWqJFAYHXbg3+zCoFXyZZFoqQAwdTWkbrZZPpAETr80QOnYr2l+dzPwL0jpNhn3eDY8MoEIDbUA==}
-    peerDependencies:
-      zod: ^3.25.0 || ^4.0.0
-
   '@agentclientprotocol/sdk@2.15.0':
     resolution: {integrity: sha512-mB6TH8bRutv8sIO6/nfUzPbTGU+8wYgrK/YCl77CZppBw+LJngYIWVqho5W5ZdkUc7gApjw973HrRIAwfu6Cbg==}
+    peerDependencies:
+      '@modelcontextprotocol/server': '>=2.3.0 <2.4.0'
+      zod: ^3.25.76 || ^4.0.0
+    peerDependenciesMeta:
+      '@modelcontextprotocol/server':
+        optional: true
+
+  '@agentclientprotocol/sdk@2.16.0':
+    resolution: {integrity: sha512-5OZ8Q5YBQDMjaPyn1K6L1VjnJpPMG8x3szl1a66mKMY3a70mKdyOGoyrwZO3pguxkuM6rvIhRuX+Qr91/lF+gA==}
     peerDependencies:
       '@modelcontextprotocol/server': '>=2.3.0 <2.4.0'
       zod: ^3.25.76 || ^4.0.0
@@ -11214,11 +11218,13 @@ snapshots:
     dependencies:
       zod: 4.6.7
 
-  '@agentclientprotocol/sdk@1.9.0(zod@4.6.7)':
+  '@agentclientprotocol/sdk@2.15.0(@modelcontextprotocol/server@2.3.1)(zod@4.6.7)':
     dependencies:
       zod: 4.6.7
+    optionalDependencies:
+      '@modelcontextprotocol/server': 2.3.1
 
-  '@agentclientprotocol/sdk@2.15.0(@modelcontextprotocol/server@2.3.1)(zod@4.6.7)':
+  '@agentclientprotocol/sdk@2.16.0(@modelcontextprotocol/server@2.3.1)(zod@4.6.7)':
     dependencies:
       zod: 4.6.7
     optionalDependencies:

@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest"
-import { AgentSideConnection, ndJsonStream } from "@agentclientprotocol/sdk"
 
 import { createAcpClient } from "../client/index.js"
 import type { StreamEvent } from "../types.js"
+import { startTestAgent } from "./fixtures/test-agent.js"
 
 // ---------------------------------------------------------------------------
 // A real (in-process) ACP agent over the real SDK wire. It advertises two
@@ -26,51 +26,42 @@ function startFakeAgent(): {
   agent: FakeAgent
   clientStreams: { output: WritableStream<Uint8Array>; input: ReadableStream<Uint8Array> }
 } {
-  const toAgent = new TransformStream<Uint8Array, Uint8Array>()
-  const toClient = new TransformStream<Uint8Array, Uint8Array>()
   const agent: FakeAgent = { echoSetMode: true, promptModes: [], sendModeUpdate: async () => {} }
-  const conn = new AgentSideConnection(
-    client => {
-      agent.sendModeUpdate = (modeId: string) =>
-        client.sessionUpdate({
+  const clientStreams = startTestAgent(client => {
+    agent.sendModeUpdate = (modeId: string) =>
+      client.sessionUpdate({
+        sessionId: SESSION_ID,
+        update: { sessionUpdate: "current_mode_update", currentModeId: modeId },
+      })
+    return {
+      async initialize() {
+        return { protocolVersion: 1, agentCapabilities: {} }
+      },
+      async newSession() {
+        return {
           sessionId: SESSION_ID,
-          update: { sessionUpdate: "current_mode_update", currentModeId: modeId },
-        })
-      return {
-        async initialize() {
-          return { protocolVersion: 1, agentCapabilities: {} }
-        },
-        async newSession() {
-          return {
-            sessionId: SESSION_ID,
-            modes: {
-              currentModeId: "default",
-              availableModes: [
-                { id: "default", name: "Default" },
-                { id: "plan", name: "Plan" },
-                { id: "auto", name: "Auto" },
-              ],
-            },
-          }
-        },
-        async setSessionMode(params) {
-          if (agent.echoSetMode) await agent.sendModeUpdate(agent.echoAs ?? params.modeId)
-          return {}
-        },
-        async authenticate() {
-          return {}
-        },
-        async prompt() {
-          for (const modeId of agent.promptModes) await agent.sendModeUpdate(modeId)
-          return { stopReason: "end_turn" }
-        },
-        async cancel() {},
-      }
-    },
-    ndJsonStream(toClient.writable, toAgent.readable),
-  )
-  void conn
-  return { agent, clientStreams: { output: toAgent.writable, input: toClient.readable } }
+          modes: {
+            currentModeId: "default",
+            availableModes: [
+              { id: "default", name: "Default" },
+              { id: "plan", name: "Plan" },
+              { id: "auto", name: "Auto" },
+            ],
+          },
+        }
+      },
+      async setSessionMode(params) {
+        if (agent.echoSetMode) await agent.sendModeUpdate(agent.echoAs ?? params.modeId)
+        return {}
+      },
+      async prompt() {
+        for (const modeId of agent.promptModes) await agent.sendModeUpdate(modeId)
+        return { stopReason: "end_turn" }
+      },
+      async cancel() {},
+    }
+  })
+  return { agent, clientStreams }
 }
 
 async function drain(iter: AsyncIterable<StreamEvent>): Promise<StreamEvent[]> {

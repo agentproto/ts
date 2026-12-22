@@ -142,6 +142,21 @@ test("a missing adapter directory is reported, not thrown", () => {
   }
 })
 
+test("a workspace package row is reported, never bumped", () => {
+  const source = fixtureDir()
+  try {
+    const plan = applyBumps(
+      [{ adapter: "packages/acp", package: "p", pinned: "1.0.0", latest: "1.1.0", drift: "minor", source: "package.json" }],
+      source.dir,
+    )
+    assert.equal(plan.bumped.length, 0)
+    assert.equal(plan.lockfile, false)
+    assert.equal(plan.floorOnly[0].reason, "workspace package, bumped by hand")
+  } finally {
+    source.cleanup()
+  }
+})
+
 test("renderBody names bumped, held-back and floor-only adapters and the credentials", () => {
   const source = fixtureDir()
   try {

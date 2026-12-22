@@ -136,6 +136,10 @@ export function applyBumps(rows, adaptersDir = DEFAULT_ADAPTERS_DIR, { dryRun = 
   const floorOnly = []
   let lockfile = false
   for (const row of candidates) {
+    if (row.adapter.startsWith("packages/")) {
+      floorOnly.push({ ...row, reason: "workspace package, bumped by hand" })
+      continue
+    }
     const dir = join(adaptersDir, row.adapter)
     let files
     try {

@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 // ---------------------------------------------------------------------------
 // Mock the ACP SDK (same pattern as client-effort-graceful.test.ts) so we can
 // drive onActivity without a real subprocess. Captures the handlers-factory
-// passed to `new ClientSideConnection(factory, stream)` so tests can invoke
+// passed to the SDK client app so tests can invoke
 // `sessionUpdate` directly, as the SDK would on an incoming notification.
 // ---------------------------------------------------------------------------
 
@@ -16,22 +16,21 @@ const mockCancel = vi.fn()
 
 let capturedHandlersFactory: (() => { sessionUpdate: (params: unknown) => Promise<void> }) | undefined
 
-vi.mock("@agentclientprotocol/sdk", () => ({
-  ndJsonStream: () => ({}),
-  ClientSideConnection: vi.fn().mockImplementation((handlersFactory: typeof capturedHandlersFactory) => {
-    capturedHandlersFactory = handlersFactory
-    return {
+vi.mock("@agentclientprotocol/sdk/unstable", async () =>
+  (await import("./fixtures/mock-sdk.js")).mockAcpSdk({
+    rpc: () => ({
       initialize: mockInitialize,
       newSession: mockNewSession,
       loadSession: mockLoadSession,
       setSessionConfigOption: mockSetSessionConfigOption,
       prompt: mockPrompt,
       cancel: mockCancel,
-      on: vi.fn(),
-      off: vi.fn(),
-    }
+    }),
+    onConnect: handlers => {
+      capturedHandlersFactory = handlers
+    },
   }),
-}))
+)
 
 import { createAcpClient } from "../client/index.js"
 

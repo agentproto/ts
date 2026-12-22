@@ -1,18 +1,20 @@
 /**
  * AIP-44 ACP server — exposes an AIP-9 operator to ACP-speaking clients.
  *
- * Thin wrapper around `@agentclientprotocol/sdk`'s `AgentSideConnection`.
+ * Thin wrapper around `@agentclientprotocol/sdk`'s `agent()` app.
  * Hosts the connection, maps incoming `session/prompt` requests onto an
  * `onPrompt` handler, and bridges `session/update` notifications to the
  * caller's audit emitter via the per-session context.
  */
 
 import {
-  AgentSideConnection,
+  agent,
+  methods,
   ndJsonStream,
-  type Agent as AcpAgentHandlers,
+  type AgentApp,
+  type AgentConnection,
   type Stream,
-} from "@agentclientprotocol/sdk"
+} from "@agentclientprotocol/sdk/unstable"
 import type { AcpHandle } from "../types.js"
 
 export interface AcpServerOptions {
@@ -37,17 +39,14 @@ export interface AcpServerSessionContext {
 }
 
 export interface AcpServer {
-  readonly connection: AgentSideConnection
+  readonly connection: AgentConnection
   close(): Promise<void>
 }
 
 export function createAcpServer(options: AcpServerOptions): AcpServer {
   const stream: Stream = ndJsonStream(options.output, options.input)
 
-  const connection = new AgentSideConnection(
-    (conn) => buildAgentHandlers(conn, options),
-    stream,
-  )
+  const connection = buildAgentApp(options).connect(stream)
 
   return {
     connection,
@@ -55,54 +54,43 @@ export function createAcpServer(options: AcpServerOptions): AcpServer {
   }
 }
 
-function buildAgentHandlers(
-  conn: AgentSideConnection,
-  options: AcpServerOptions,
-): AcpAgentHandlers {
-  void options.handle
+function buildAgentApp(options: AcpServerOptions): AgentApp {
+  const { session } = methods.agent
+  const notImplemented = (name: string) => () => {
+    throw new Error(`AcpServer.${name}: not yet implemented`)
+  }
 
-  return {
-    async initialize(params) {
-      void params
-      throw new Error("AcpServer.initialize: not yet implemented")
-    },
-    async authenticate(params) {
-      void params
-      throw new Error("AcpServer.authenticate: not yet implemented")
-    },
-    async newSession(params) {
-      void params
-      throw new Error("AcpServer.newSession: not yet implemented")
-    },
-    async loadSession(params) {
-      void params
-      throw new Error("AcpServer.loadSession: not yet implemented")
-    },
-    async cancel(params) {
-      if (options.onCancel) {
-        await options.onCancel(params.sessionId)
-        return
-      }
-    },
-    async prompt(params) {
-      if (!options.onPrompt) {
-        throw new Error("AcpServer.prompt: no onPrompt handler configured")
-      }
-      const sessionId = (params as { sessionId?: string }).sessionId ?? "unknown"
-      const controller = new AbortController()
-      const ctx: AcpServerSessionContext = {
-        sessionId,
-        signal: controller.signal,
-        sendUpdate: async (update) => {
-          await conn.sessionUpdate(update as never)
-        },
-      }
-      try {
-        return (await options.onPrompt(params, ctx)) as never
-      } catch (err) {
-        controller.abort()
-        throw err
-      }
-    },
-  } as AcpAgentHandlers
+  return (
+    agent()
+      // Registered with a params parser on purpose: the parser-less form also
+      // turns on the SDK's "must be initialized first" gate, which would make
+      // `session/prompt` unreachable while `initialize` is not implemented.
+      .onRequest(methods.agent.initialize, (params) => params, notImplemented("initialize"))
+      .onRequest(methods.agent.authenticate, notImplemented("authenticate"))
+      .onRequest(session.new, notImplemented("newSession"))
+      .onRequest(session.load, notImplemented("loadSession"))
+      .onNotification(session.cancel, async ({ params }) => {
+        await options.onCancel?.(params.sessionId)
+      })
+      .onRequest(session.prompt, async ({ params, client }) => {
+        if (!options.onPrompt) {
+          throw new Error("AcpServer.prompt: no onPrompt handler configured")
+        }
+        const { sessionId } = params
+        const controller = new AbortController()
+        const ctx: AcpServerSessionContext = {
+          sessionId,
+          signal: controller.signal,
+          sendUpdate: async (update) => {
+            await client.notify(methods.client.session.update, update as never)
+          },
+        }
+        try {
+          return (await options.onPrompt(params, ctx)) as never
+        } catch (err) {
+          controller.abort()
+          throw err
+        }
+      })
+  )
 }

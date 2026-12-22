@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import {
   buildRows,
   classifyDrift,
+  collectPackagePins,
   collectPins,
   compareSemver,
   lintAdapterSource,
@@ -19,6 +20,7 @@ import {
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const FIXTURES = join(HERE, "__fixtures__", "adapter-pins", "adapters")
+const PACKAGE_FIXTURES = join(HERE, "__fixtures__", "adapter-pins", "packages")
 
 test("splits scoped and unscoped package specs", () => {
   assert.deepEqual(splitPackageSpec("@scope/name@1.2.3"), { name: "@scope/name", version: "1.2.3" })
@@ -106,6 +108,19 @@ test("collects fixture adapters and skips non-npm and local-only pins", () => {
     { adapter: "robust", package: "robust-cli", pinned: "2.3.4" },
   ])
   assert.deepEqual(skipped, ["local", "non-npm"])
+})
+
+test("reports the ACP SDK pin of workspace packages, and nothing else from them", async () => {
+  const pins = collectPackagePins(PACKAGE_FIXTURES)
+  assert.deepEqual(pins, [
+    { adapter: "packages/client", package: "@agentclientprotocol/sdk", pinned: "1.9.0", source: "package.json", spec: "^1.9.0" },
+  ])
+  const [row] = await buildRows(pins, async () => "2.16.0")
+  assert.equal(row.drift, "major")
+})
+
+test("the runtime ACP client is covered by the real scan", () => {
+  assert.ok(collectPackagePins().some((pin) => pin.adapter === "packages/acp"))
 })
 
 test("ignores a commented-out install block", () => {
