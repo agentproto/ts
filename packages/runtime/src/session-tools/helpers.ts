@@ -836,13 +836,15 @@ export const compactProxyTool = (t: ProxyToolDescriptor): ProxyToolCompactItem =
   ...(t.description !== undefined ? { description: t.description } : {}),
 })
 
-/** Default per-item shape for `session_queue_list`: position/origin/preview
- *  + the stable id needed to route `session_queue_promote`/`deliver`/`drop`.
- *  `queuedAt` stays behind `full: true`. */
+/** Default per-item shape for `session_queue_list`: position/origin/preview/
+ *  text + the stable id needed to route `session_queue_promote`/`deliver`/
+ *  `drop`. `text` carries the full prompt so a client can reopen and edit a
+ *  waiting item. `queuedAt` stays behind `full: true`. */
 export interface QueuedPromptCompactItem {
   id: string
   origin: string
   preview: string
+  text: string
   position: number
 }
 
@@ -852,6 +854,7 @@ export const compactQueuedPromptView = (
   id: q.id,
   origin: q.origin,
   preview: q.preview,
+  text: q.text,
   position: q.position,
 })
 

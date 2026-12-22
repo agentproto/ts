@@ -458,9 +458,9 @@ export interface SessionsRegistry {
   recordNoopAck(id: string, acked: readonly SessionMessage[]): void
   /** Snapshot a session's prompt queue for inspection — the after-the-fact
    *  view of what's sitting in `SessionDescriptor.promptQueue` right now.
-   *  Runs the shared preview + origin-label derivation so every consumer
-   *  (the `session_queue_list` MCP tool, `GET /sessions/:id/queue`, the CLI,
-   *  the VS Code panel) sees identical text. `position` is the array index
+   *  Runs the shared preview + full-text + origin-label derivation so every
+   *  consumer (the `session_queue_list` MCP tool, `GET /sessions/:id/queue`,
+   *  the CLI, the VS Code panel) sees identical text. `position` is the array index
    *  (0 = next to dispatch), not stored — derived per call. Returns `null`
    *  when the session is unknown (the caller surfaces 404). */
   listQueuedPrompts(id: string): QueuedPromptView[] | null
