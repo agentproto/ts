@@ -191,9 +191,13 @@ function mintLocalGhEventId(parts: readonly string[]): string {
 
 /** Worst-of rollup for a set of check-run conclusions completing in the same
  *  tick, grouped into one `check_suite.completed` event (design §5: "grouped
- *  per tick"). */
+ *  per tick"). A `cancelled` run is not a failure: workflow concurrency
+ *  cancels superseded runs, so it must not fire a false CI-failure event.
+ *  It is not green either — a cancelled required check still blocks merge on
+ *  GitHub — so any non-superseded `cancelled` check rolls the verdict up to
+ *  `neutral` rather than `success`. */
 function rollupConclusion(conclusions: readonly (string | null)[]): string {
-  if (conclusions.some(c => c === "failure" || c === "timed_out" || c === "cancelled" || c === "action_required")) {
+  if (conclusions.some(c => c === "failure" || c === "timed_out" || c === "action_required")) {
     return "failure"
   }
   if (conclusions.every(c => c === "success" || c === "skipped" || c === "neutral")) return "success"
@@ -201,7 +205,7 @@ function rollupConclusion(conclusions: readonly (string | null)[]): string {
 }
 
 /** Conclusions that make a check count as failing for the CI rollup. */
-const FAILING = new Set(["failure", "timed_out", "cancelled", "action_required"])
+const FAILING = new Set(["failure", "timed_out", "action_required"])
 
 /** Comma-join check names for a summary line, capped at 5 then `+N more`. */
 function checkNamesForSummary(names: readonly string[]): string {
@@ -343,12 +347,20 @@ function diffSnapshots(
   const nowCompleted = (current.checks ?? []).filter(
     c => c.conclusion !== null && (prevChecks.get(c.name) ?? null) === null,
   )
+  // A failure is news the moment it lands, including when a `cancelled`
+  // check is rerun on the same head and this time fails (the previous
+  // conclusion was not `null`, so `nowCompleted` alone would miss it).
+  const prevFailing = new Set(
+    checksBaseline.filter(c => FAILING.has(c.conclusion ?? "")).map(c => c.name),
+  )
+  const all = current.checks ?? []
+  const newlyFailed = all.filter(
+    c => FAILING.has(c.conclusion ?? "") && !prevFailing.has(c.name),
+  )
   // Rollup, not per-check-per-tick: a failure is news the moment it lands
   // (whatever else is still running), and a full pass is news exactly once —
   // when the LAST check of the head settles. Partial passes are silent: a
   // poll that happens to catch one of six checks green is not a verdict.
-  const all = current.checks ?? []
-  const newlyFailed = nowCompleted.filter(c => FAILING.has(c.conclusion ?? ""))
   const allDone = all.length > 0 && all.every(c => c.conclusion !== null)
   const sha = current.headSha ?? ""
   const sha7 = sha.slice(0, 7)

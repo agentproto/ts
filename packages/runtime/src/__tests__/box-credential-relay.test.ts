@@ -62,8 +62,14 @@ import { bootSandboxAgentSession, spawnAgentSession, type SpawnAgentSessionDeps 
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionsRegistry } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
-import { clearCredentialRelays, clearParentRelayGrants, revokeParentRelayGrantsForSession } from "../orchestration/parent-relay.js"
+import {
+  clearCredentialRelays,
+  clearParentRelayGrants,
+  resolveParentRelayGrant,
+  revokeParentRelayGrantsForSession,
+} from "../orchestration/parent-relay.js"
 import { requestRelayedCredential } from "../accounts/credential-relay.js"
+import { setSentinelIngress, setSentinelPublicUrlSource } from "@agentproto/sentinel"
 
 const DESCRIPTOR: AdapterAuthDescriptor = {
   provider: "anthropic",
@@ -382,5 +388,72 @@ describe("box credential relay: the host boot decides what to grant", () => {
     const cr = state.hostStarts[0]?.credentialRelay as { token: string } | undefined
     expect(rp?.token).toBeDefined()
     expect(cr?.token).toBe(rp?.token)
+  })
+})
+
+describe("box relay: the public-origin fallback is parent-only and credential-off", () => {
+  const saved = {
+    parent: process.env.AGENTPROTO_PARENT_RELAY_URL,
+    publicUrl: process.env.AGENTPROTO_PUBLIC_URL,
+    publicHttp: process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN,
+  }
+
+  beforeEach(() => {
+    state.hostStarts.length = 0
+    clearParentRelayGrants()
+    delete process.env.AGENTPROTO_PARENT_RELAY_URL
+    delete process.env.AGENTPROTO_PUBLIC_URL
+    delete process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN
+    setSentinelPublicUrlSource(undefined)
+    setSentinelIngress(undefined)
+  })
+
+  afterEach(() => {
+    clearParentRelayGrants()
+    setSentinelPublicUrlSource(undefined)
+    setSentinelIngress(undefined)
+    if (saved.parent === undefined) delete process.env.AGENTPROTO_PARENT_RELAY_URL
+    else process.env.AGENTPROTO_PARENT_RELAY_URL = saved.parent
+    if (saved.publicUrl === undefined) delete process.env.AGENTPROTO_PUBLIC_URL
+    else process.env.AGENTPROTO_PUBLIC_URL = saved.publicUrl
+    if (saved.publicHttp === undefined) delete process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN
+    else process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN = saved.publicHttp
+  })
+
+  const boot = (parentRelay: Parameters<typeof bootSandboxAgentSession>[0]["parentRelay"]) =>
+    bootSandboxAgentSession({
+      sandbox: "fake",
+      adapter: "fake-cli",
+      cwd: "/tmp",
+      explicitCwd: true,
+      parentRelay,
+      resolveSandboxProvider: vi.fn(async () => sandboxHandle),
+    })
+
+  const provePublicOrigin = (origin: string): void => {
+    process.env.AGENTPROTO_PUBLIC_URL = origin
+    setSentinelIngress(() => ({
+      instanceId: "test-ingress",
+      status: () => ({ state: "proven", origin }),
+    }))
+  }
+
+  it("a proven public origin gives a parent remoteParent but never a credentialRelay without the explicit env", async () => {
+    provePublicOrigin("https://hooks.example.com")
+    expect(
+      (await boot({ parentSessionId: "p", boxSessionId: "b1", profileRefs: ["p1"] })).ok,
+    ).toBe(true)
+    const rp = state.hostStarts[0]?.remoteParent as { url: string; token: string } | undefined
+    expect(rp?.url).toBe("https://hooks.example.com")
+    expect(state.hostStarts[0]?.credentialRelay).toBeUndefined()
+    // The parent grant must not carry the profile allowlist either.
+    expect(resolveParentRelayGrant(rp?.token)?.profileRefs).toBeUndefined()
+  })
+
+  it("a parent-less orchestrator gets no credentialRelay from the public-origin fallback", async () => {
+    provePublicOrigin("https://hooks.example.com")
+    expect((await boot({ boxSessionId: "b1", profileRefs: ["p1"] })).ok).toBe(true)
+    expect(state.hostStarts[0]?.remoteParent).toBeUndefined()
+    expect(state.hostStarts[0]?.credentialRelay).toBeUndefined()
   })
 })

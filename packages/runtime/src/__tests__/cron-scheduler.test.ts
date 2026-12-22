@@ -905,6 +905,53 @@ describe("CronScheduler", () => {
     }
   })
 
+  it("run() — prompt-session auto-resume passes resolveSandboxProvider into restartAgentSession", async () => {
+    const workspace = makeTmpWorkspace()
+    tmpDirs.push(workspace)
+
+    const deadDesc = {
+      id: "sess_dead",
+      processAlive: false,
+      status: "exited",
+      adapterSlug: "fake-cli",
+      cwd: workspace,
+      workspaceSlug: "default",
+      command: "sandbox:fake → fake-cli",
+      remote: true,
+      sandboxId: "sbx_cron",
+    }
+    const mockRegistry = {
+      get: vi.fn().mockReturnValue(deadDesc),
+      sendPrompt: vi.fn().mockResolvedValue(undefined),
+      spawnAgent: vi.fn(),
+      inheritDisplayName: vi.fn(),
+      pulseActivity: vi.fn(),
+      kill: vi.fn(),
+    } as unknown as SessionsRegistry
+    const resolveAgentAdapter = vi.fn().mockResolvedValue({ startSession: vi.fn() })
+    const resolveSandboxProvider = vi.fn().mockResolvedValue(null)
+    const scheduler = createCronScheduler({
+      sessionEvents: createSessionEventBus(),
+      registry: mockRegistry,
+      resolveAgentAdapter,
+      resolveSandboxProvider,
+      workspace,
+    })
+    try {
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action: { kind: "prompt-session", sessionId: "sess_dead", prompt: "wake up!" },
+      })
+      const { result } = await scheduler.run(job.id)
+      expect(result?.ok).toBe(false)
+      expect(result?.summary).toMatch(/sandbox provider "fake" not found/)
+      expect(result?.summary).not.toMatch(/no sandbox provider resolver/)
+      expect(resolveSandboxProvider).toHaveBeenCalledWith("fake")
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
   it("run() — auto-resume reports no continuity when the dead session never captured an adapterSessionId", async () => {
     const workspace = makeTmpWorkspace()
     tmpDirs.push(workspace)

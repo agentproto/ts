@@ -1383,7 +1383,7 @@ import { createWorkspaceFs, type WorkspaceFs } from "./workspace-fs.js"
 import { DELEGATION_TOOL_NAMES } from "./orchestration/role.js"
 
 import { runGh, startGhReconciler } from "./git/runner.js"
-import "./sentinel-platform.js"
+import { clearSentinelUrlSources } from "./sentinel-platform.js"
 
 export type { ConversationStore, ConversationMeta, ConversationTurn } from "./conversations/conversations.js"
 export type { HeartbeatRunner, BuildHeartbeatAgent, HeartbeatAgent } from "./automation/heartbeat.js"
@@ -3845,9 +3845,8 @@ export async function createGateway(
     sessionEvents,
     registry: sessions,
     daemonMcpUrl,
-    ...(opts.resolveAgentAdapter
-      ? { resolveAgentAdapter: opts.resolveAgentAdapter }
-      : {}),
+    ...(opts.resolveAgentAdapter ? { resolveAgentAdapter: opts.resolveAgentAdapter } : {}),
+    resolveSandboxProvider: resolveSandboxProviderResolved,
     ...(opts.listAgentAdapters
       ? { listAgentAdapters: opts.listAgentAdapters }
       : {}),
@@ -7057,6 +7056,7 @@ export async function createGateway(
       // `sessions`).
       sentinelRuntime.stop()
       ingressGuard?.stop()
+      clearSentinelUrlSources()
       deliverySupervision.stop()
       unsubscribeTunnels()
       if (continuityTimer) clearTimeout(continuityTimer)

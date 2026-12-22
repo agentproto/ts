@@ -196,6 +196,96 @@ describe("localGhSentinelProvider", () => {
     expect(after.events[0]!.data.conclusion).toBe("success")
   })
 
+  it("a cancelled check alongside a passing one yields a neutral verdict, not a CI failure event", async () => {
+    // A workflow with `concurrency: cancel-in-progress` can leave one check
+    // cancelled while a sibling passes. Cancelled is not a failure, but it is
+    // not green either: the suite rolls up to neutral.
+    const state: FakeGhState = {
+      number: 42,
+      state: "open",
+      merged: false,
+      headSha: "sha1",
+      reviews: [],
+      checks: [
+        { name: "Provenance footer", conclusion: null, id: 10 },
+        { name: "unit", conclusion: null, id: 11 },
+      ],
+    }
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
+    let handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
+    handle = { ...handle, cursor: (await provider.poll!(handle, 50)).cursor }
+
+    state.checks = [
+      { name: "Provenance footer", conclusion: "cancelled", id: 10 },
+      { name: "unit", conclusion: "success", id: 11 },
+    ]
+    const settled = await provider.poll!(handle, 50)
+    expect(settled.events.map(e => [e.type, e.data.conclusion])).toEqual([
+      ["github.check_suite.completed", "neutral"],
+    ])
+    expect(settled.events[0]!.data).not.toHaveProperty("failed")
+  })
+
+  it("a cancelled check rerun and failing on the same head emits a failure event", async () => {
+    const state: FakeGhState = {
+      number: 42,
+      state: "open",
+      merged: false,
+      headSha: "sha1",
+      reviews: [],
+      checks: [
+        { name: "Provenance footer", conclusion: null, id: 10 },
+        { name: "unit", conclusion: null, id: 11 },
+      ],
+    }
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
+    let handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
+    handle = { ...handle, cursor: (await provider.poll!(handle, 50)).cursor }
+
+    state.checks = [
+      { name: "Provenance footer", conclusion: "cancelled", id: 10 },
+      { name: "unit", conclusion: "success", id: 11 },
+    ]
+    const settled = await provider.poll!(handle, 50)
+    expect(settled.events.map(e => [e.type, e.data.conclusion])).toEqual([
+      ["github.check_suite.completed", "neutral"],
+    ])
+    handle = { ...handle, cursor: settled.cursor }
+
+    state.checks = [
+      { name: "Provenance footer", conclusion: "failure", id: 12 },
+      { name: "Provenance footer", conclusion: "cancelled", id: 10 },
+      { name: "unit", conclusion: "success", id: 11 },
+    ]
+    const failed = await provider.poll!(handle, 50)
+    expect(failed.events.map(e => [e.type, e.data.conclusion])).toEqual([
+      ["github.check_suite.completed", "failure"],
+    ])
+    expect(failed.events[0]!.data.checks).toEqual([
+      { name: "Provenance footer", conclusion: "failure" },
+    ])
+  })
+
+  it("an all-cancelled suite yields a neutral verdict", async () => {
+    const state: FakeGhState = {
+      number: 42,
+      state: "open",
+      merged: false,
+      headSha: "sha1",
+      reviews: [],
+      checks: [{ name: "Provenance footer", conclusion: null, id: 10 }],
+    }
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: makeFakeGh(state), nowMs: () => 1_000 })
+    let handle = await provider.create(watchSpec(), { mode: "poll", intervalMs: 15_000 })
+    handle = { ...handle, cursor: (await provider.poll!(handle, 50)).cursor }
+
+    state.checks = [{ name: "Provenance footer", conclusion: "cancelled", id: 10 }]
+    const settled = await provider.poll!(handle, 50)
+    expect(settled.events.map(e => [e.type, e.data.conclusion])).toEqual([
+      ["github.check_suite.completed", "neutral"],
+    ])
+  })
+
   it("a cancelled run superseded by a newer run of the same check is not a failure", async () => {
     // `cancel-in-progress` on a workflow that fires on `opened` then `edited`:
     // the head lists the cancelled run AND the newer one.

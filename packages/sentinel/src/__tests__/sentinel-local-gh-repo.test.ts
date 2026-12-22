@@ -291,6 +291,39 @@ describe("local-gh repo scope", () => {
     expect(r.events[0]!.data).not.toHaveProperty("failed")
   })
 
+  it("a cancelled check alongside a passing one yields a neutral verdict, not a CI failure", async () => {
+    let now = Date.parse("2026-10-05T12:00:00Z")
+    const prs: FakePr[] = []
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: fakeGh(prs), nowMs: () => now })
+    let handle = await provider.create(repoSpec(), DELIVERY)
+    handle = (await step(provider, handle)).handle
+
+    now += 60_000
+    prs.push(
+      pr(
+        4,
+        {
+          createdAt: "2026-10-05T12:00:30Z",
+          checks: [
+            { name: "Provenance footer", workflow: "PR provenance footer", databaseId: 20, conclusion: null },
+            { name: "Build", workflow: "CI", databaseId: 21, conclusion: null },
+          ],
+        },
+      ),
+    )
+    handle = (await step(provider, handle)).handle
+
+    now += 60_000
+    prs[0]!.checks = [
+      { name: "Provenance footer", workflow: "PR provenance footer", databaseId: 20, conclusion: "cancelled" },
+      { name: "Build", workflow: "CI", databaseId: 21, conclusion: "success" },
+    ]
+    const r = await step(provider, handle)
+    expect(r.types).toEqual(["github.check_suite.completed#4"])
+    expect(r.events[0]!.data).toMatchObject({ conclusion: "neutral" })
+    expect(r.events[0]!.data).not.toHaveProperty("failed")
+  })
+
   it("does not announce PRs that predate the watch, even when they fall out of the stored set", async () => {
     let now = Date.parse("2026-10-05T12:00:00Z")
     const prs: FakePr[] = [pr(1, { createdAt: "2026-09-01T00:00:00Z" })]

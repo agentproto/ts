@@ -201,9 +201,11 @@ export async function bootSandboxAgentSession(opts: {
    *  row id, so the boot can mint a short-lived relay token and forward a
    *  REMOTE parent into the box's own `agent_start` (the parent lives in the
    *  HOST registry; the box row therefore has no local `parentSessionId`).
-   *  The relay URL itself comes from the operator's configuration
-   *  (`AGENTPROTO_PARENT_RELAY_URL`): without it no remote parent is
-   *  forwarded and the box keeps today's clear "no recorded parent" error.
+   *  Parent messaging uses `AGENTPROTO_PARENT_RELAY_URL` or, when unset, a
+   *  stable, ingress-proven designated public origin (env/config/tunnel):
+   *  without a usable relay URL no remote parent is forwarded and the box
+   *  keeps today's clear "no recorded parent" error. The credential relay
+   *  uses the explicit `AGENTPROTO_PARENT_RELAY_URL` opt-in only.
    *  `parentSessionId` is absent when the host operator spawned the session;
    *  `profileRefs` is the allowlist of host profiles its nested spawns may
    *  bill through the credential relay (`credential-relay.ts`).
