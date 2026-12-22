@@ -312,7 +312,30 @@ describe("memory pressure", () => {
 })
 
 describe("queue", () => {
-  const QUEUE = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "30", ...CALM }
+  const QUEUE = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "30", AGENTPROTO_COMMAND_GUARD_HOST_WAIT: "30", ...CALM }
+
+  it("refuses a saturated host after the short host wait, not the long max wait, with the cause and the bypass", () => {
+    armHostGuard("CRIT")
+    const t0 = Date.now()
+    const r = run("pnpm", ["build"], { ...QUEUE, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "480", AGENTPROTO_COMMAND_GUARD_HOST_WAIT: "1" })
+    expect(Date.now() - t0).toBeLessThan(8000)
+    expect(r.status).toBe(1)
+    expect(r.ran).toBe(false)
+    expect(r.stderr).toContain("host-guard CRIT")
+    expect(r.stderr).toContain("Raisons host-guard : test")
+    expect(r.stderr).toContain("swap 10%")
+    expect(r.stderr).toContain("AGENTPROTO_COMMAND_GUARD_ALLOW=<raison>")
+    expect(journal()[0]).toMatchObject({ decision: "deny", reasonCode: "host_pressure" })
+  })
+
+  it("refuses at once on host pressure when host-wait is 0", () => {
+    armHostGuard("CRIT")
+    const t0 = Date.now()
+    const r = run("pnpm", ["build"], { ...QUEUE, AGENTPROTO_COMMAND_GUARD_HOST_WAIT: "0" })
+    expect(Date.now() - t0).toBeLessThan(4000)
+    expect(r.status).toBe(1)
+    expect(journal()[0]).toMatchObject({ decision: "deny", reasonCode: "host_pressure" })
+  })
 
   it("waits on a saturated host and runs once health recovers", async () => {
     armHostGuard("CRIT")
