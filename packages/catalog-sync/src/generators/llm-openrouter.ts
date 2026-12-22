@@ -91,6 +91,8 @@ const ModelSchema = z
     id: z.string(),
     pricing: PricingSchema.optional(),
     created: z.number().optional(),
+    reasoning: z.unknown().optional(),
+    supported_parameters: z.array(z.string()).optional(),
   })
   .passthrough()
 
@@ -182,6 +184,10 @@ interface LLMPricingEndpointEntry {
 interface LLMPricingEntry {
   inputPer1M: number
   outputPer1M: number
+  /** True when the source reports a variable price (`"-1"`); prices are 0 placeholders. */
+  variablePricing?: boolean
+  /** True when the source reports reasoning support for this model. */
+  reasoning?: boolean
   cacheReadMultiplier?: number
   cacheWriteMultiplier?: number
   cacheWrite1hMultiplier?: number
@@ -206,8 +212,25 @@ function round6(n: number): number {
 function per1m(tokenPrice: string | undefined): number | undefined {
   if (tokenPrice === undefined) return undefined
   const n = Number(tokenPrice)
-  if (!Number.isFinite(n)) return undefined
+  if (!Number.isFinite(n) || n < 0) return undefined
   return round6(n * 1_000_000)
+}
+
+/** OpenRouter's `"-1"` sentinel means the route has a variable price. */
+function isVariablePrice(tokenPrice: string | undefined): boolean {
+  if (tokenPrice === undefined) return false
+  const n = Number(tokenPrice)
+  return Number.isFinite(n) && n < 0
+}
+
+/** Whether the source reports reasoning support for a model. */
+function supportsReasoning(model: {
+  reasoning?: unknown
+  supported_parameters?: readonly string[]
+}): boolean {
+  if (model.reasoning === true) return true
+  if (typeof model.reasoning === "object" && model.reasoning !== null) return true
+  return model.supported_parameters?.includes("reasoning") === true
 }
 
 /** Shortest faithful decimal string (matches existing file: 1, 0.5, 0.7448, 1.25). */
@@ -499,6 +522,12 @@ function serializeEntry(e: LLMPricingEntry): string {
     `inputPer1M: ${fmt(e.inputPer1M)}`,
     `outputPer1M: ${fmt(e.outputPer1M)}`,
   ]
+  if (e.variablePricing) {
+    fields.push(`variablePricing: ${e.variablePricing}`)
+  }
+  if (e.reasoning) {
+    fields.push(`reasoning: ${e.reasoning}`)
+  }
   if (e.cacheReadMultiplier !== undefined) {
     fields.push(`cacheReadMultiplier: ${fmt(e.cacheReadMultiplier)}`)
   }
@@ -536,6 +565,9 @@ function serializeFile(entries: Record<string, LLMPricingEntry>): string {
     "// multipliers (cacheReadMultiplier / cacheWriteMultiplier /",
     "// cacheWrite1hMultiplier) derived from the source's input_cache_read /",
     "// input_cache_write / input_cache_write_1h per-token fields when present.",
+    "// variablePricing marks routes whose source price is \"-1\" (variable);",
+    "// their inputPer1M / outputPer1M placeholders are always 0, never negative.",
+    "// reasoning is true when the source reports reasoning support.",
     "// endpoints are the hosting providers' own rates from the per-model",
     "// /endpoints route: inputPer1M / outputPer1M, the same cache multipliers,",
     "// quantization, and availability (status 0 = available).",
@@ -587,20 +619,25 @@ async function generate(ctx: GeneratorContext): Promise<GeneratedFiles> {
   for (const model of parsed.data) {
     const pricing = model.pricing
     if (!pricing) continue
-    const inputPer1M = per1m(pricing.prompt)
-    const outputPer1M = per1m(pricing.completion)
+    const variablePricing =
+      isVariablePrice(pricing.prompt) || isVariablePrice(pricing.completion)
+    const inputPer1M = isVariablePrice(pricing.prompt) ? 0 : per1m(pricing.prompt)
+    const outputPer1M = isVariablePrice(pricing.completion) ? 0 : per1m(pricing.completion)
     if (inputPer1M === undefined || outputPer1M === undefined) continue
-    // Skip unpriced routes (e.g. openrouter/auto, which carries "0" pricing).
-    if (inputPer1M === 0 && outputPer1M === 0) continue
+    // Skip unpriced routes (zero pricing, e.g. free routes) unless the source
+    // explicitly marks the price as variable.
+    if (!variablePricing && inputPer1M === 0 && outputPer1M === 0) continue
 
     const entry: LLMPricingEntry = {
       inputPer1M,
       outputPer1M,
+      ...(variablePricing ? { variablePricing: true } : {}),
+      ...(supportsReasoning(model) ? { reasoning: true } : {}),
       vendor: vendorOf(model.id),
       provider: "openrouter",
     }
 
-    Object.assign(entry, cacheMultipliers(pricing, inputPer1M))
+    if (!variablePricing) Object.assign(entry, cacheMultipliers(pricing, inputPer1M))
     const endpoints = endpointsFor(model.id, endpointsSnapshot)
     if (endpoints) entry.endpoints = endpoints
     const tiers = promptLengthTiers(pricing)

@@ -50,6 +50,17 @@ export interface LLMPricing {
   /** Provider cost: $ per 1M output tokens */
   outputPer1M: number
   /**
+   * True when the source reports a variable price (OpenRouter's `"-1"`
+   * sentinel) instead of a fixed per-token rate. The numeric prices are 0
+   * placeholders in that case and must never be rendered as negative rates.
+   */
+  variablePricing?: boolean
+  /**
+   * True when the source reports that the model supports reasoning. Absent
+   * when the source does not carry reasoning metadata.
+   */
+  reasoning?: boolean
+  /**
    * Strategic per-model centicredit override for input. Bypasses the
    * default `inputPer1M × text-markup / CC_USD_RATE` formula. Use only
    * for explicit loss-leader / promo models — formula path is

@@ -6,6 +6,9 @@
 // multipliers (cacheReadMultiplier / cacheWriteMultiplier /
 // cacheWrite1hMultiplier) derived from the source's input_cache_read /
 // input_cache_write / input_cache_write_1h per-token fields when present.
+// variablePricing marks routes whose source price is "-1" (variable);
+// their inputPer1M / outputPer1M placeholders are always 0, never negative.
+// reasoning is true when the source reports reasoning support.
 // endpoints are the hosting providers' own rates from the per-model
 // /endpoints route: inputPer1M / outputPer1M, the same cache multipliers,
 // quantization, and availability (status 0 = available).
@@ -20,6 +23,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "aion-labs/aion-2.0": {
     inputPer1M: 0.8,
     outputPer1M: 1.6,
+    reasoning: true,
     cacheReadMultiplier: 0.25,
     endpoints: [
       { providerName: "AionLabs", tag: "aion-labs", inputPer1M: 0.8, outputPer1M: 1.6, cacheReadMultiplier: 0.25, quantization: "unknown", available: true, status: 0 },
@@ -31,6 +35,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "aion-labs/aion-3.0": {
     inputPer1M: 3,
     outputPer1M: 6,
+    reasoning: true,
     cacheReadMultiplier: 0.25,
     endpoints: [
       { providerName: "AionLabs", tag: "aion-labs", inputPer1M: 3, outputPer1M: 6, cacheReadMultiplier: 0.25, quantization: "unknown", available: true, status: 0 },
@@ -42,6 +47,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "aion-labs/aion-3.0-mini": {
     inputPer1M: 0.7,
     outputPer1M: 1.4,
+    reasoning: true,
     cacheReadMultiplier: 0.257143,
     endpoints: [
       { providerName: "AionLabs", tag: "aion-labs", inputPer1M: 0.7, outputPer1M: 1.4, cacheReadMultiplier: 0.257143, quantization: "unknown", available: true, status: 0 },
@@ -53,6 +59,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "aion-labs/aion-3.5": {
     inputPer1M: 3,
     outputPer1M: 6,
+    reasoning: true,
     cacheReadMultiplier: 0.25,
     endpoints: [
       { providerName: "AionLabs", tag: "aion-labs", inputPer1M: 3, outputPer1M: 6, cacheReadMultiplier: 0.25, quantization: "unknown", available: true, status: 0 },
@@ -64,6 +71,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "aion-labs/aion-3.5-mini": {
     inputPer1M: 0.7,
     outputPer1M: 1.4,
+    reasoning: true,
     cacheReadMultiplier: 0.257143,
     endpoints: [
       { providerName: "AionLabs", tag: "aion-labs", inputPer1M: 0.7, outputPer1M: 1.4, cacheReadMultiplier: 0.257143, quantization: "unknown", available: true, status: 0 },
@@ -85,6 +93,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "amazon/ergo-1.0": {
     inputPer1M: 1,
     outputPer1M: 3,
+    reasoning: true,
     cacheReadMultiplier: 0.03,
     endpoints: [
       { providerName: "AkashML", tag: "akashml/fp4", inputPer1M: 1, outputPer1M: 3, cacheReadMultiplier: 0.03, quantization: "fp4", available: true, status: 0 },
@@ -107,6 +116,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "amazon/ergo-1.0:batch": {
     inputPer1M: 0.5,
     outputPer1M: 1.5,
+    reasoning: true,
     cacheReadMultiplier: 0.03,
     endpoints: [
       { providerName: "Morph", tag: "morph/fp4", inputPer1M: 0.5, outputPer1M: 1.5, cacheReadMultiplier: 0.03, quantization: "fp4", available: true, status: 0 },
@@ -118,6 +128,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "amazon/ergo-1.0:tee": {
     inputPer1M: 0.85,
     outputPer1M: 2.65,
+    reasoning: true,
     cacheReadMultiplier: 0.0335,
     endpoints: [
       { providerName: "Chutes", tag: "chutes/mxfp4", inputPer1M: 0.85, outputPer1M: 2.65, cacheReadMultiplier: 0.0335, quantization: "mxfp4", available: true, status: 0 },
@@ -129,6 +140,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "amazon/nova-2-lite-v1": {
     inputPer1M: 0.33,
     outputPer1M: 2.75,
+    reasoning: true,
     endpoints: [
       { providerName: "Amazon Bedrock", tag: "amazon-bedrock", inputPer1M: 0.33, outputPer1M: 2.75, quantization: "unknown", available: true, status: 0 },
     ],
@@ -169,6 +181,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-fable-5": {
     inputPer1M: 10,
     outputPer1M: 50,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -185,6 +198,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-fable-5.1": {
     inputPer1M: 10,
     outputPer1M: 50,
+    reasoning: true,
     cacheReadMultiplier: 0.025,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -200,6 +214,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-fable-5.1:batch": {
     inputPer1M: 5,
     outputPer1M: 25,
+    reasoning: true,
     cacheReadMultiplier: 0.025,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -213,6 +228,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-fable-5.2": {
     inputPer1M: 8,
     outputPer1M: 40,
+    reasoning: true,
     cacheReadMultiplier: 0.025,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -229,6 +245,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-fable-5.2:batch": {
     inputPer1M: 4,
     outputPer1M: 20,
+    reasoning: true,
     cacheReadMultiplier: 0.025,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -242,6 +259,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-fable-5:batch": {
     inputPer1M: 5,
     outputPer1M: 25,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -252,6 +270,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-haiku-4.5": {
     inputPer1M: 1,
     outputPer1M: 5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -268,6 +287,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-haiku-4.5:batch": {
     inputPer1M: 0.5,
     outputPer1M: 2.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -278,6 +298,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-haiku-5.5": {
     inputPer1M: 0.1,
     outputPer1M: 0.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -296,6 +317,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-haiku-5.5:batch": {
     inputPer1M: 0.05,
     outputPer1M: 0.25,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -310,6 +332,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-mythos-5": {
     inputPer1M: 10,
     outputPer1M: 50,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -320,6 +343,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-mythos-5.1": {
     inputPer1M: 10,
     outputPer1M: 50,
+    reasoning: true,
     cacheReadMultiplier: 0.025,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -330,6 +354,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-mythos-5.2": {
     inputPer1M: 8,
     outputPer1M: 40,
+    reasoning: true,
     cacheReadMultiplier: 0.025,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -340,6 +365,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-opus-4.1": {
     inputPer1M: 15,
     outputPer1M: 75,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -353,6 +379,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-opus-4.1:batch": {
     inputPer1M: 7.5,
     outputPer1M: 37.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -363,6 +390,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-opus-4.5": {
     inputPer1M: 5,
     outputPer1M: 25,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -380,6 +408,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-opus-4.5:batch": {
     inputPer1M: 2.5,
     outputPer1M: 12.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -390,6 +419,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-opus-4.6": {
     inputPer1M: 5,
     outputPer1M: 25,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -407,6 +437,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-opus-4.6:batch": {
     inputPer1M: 2.5,
     outputPer1M: 12.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -417,6 +448,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-opus-4.7": {
     inputPer1M: 5,
     outputPer1M: 25,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -434,6 +466,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-opus-4.7:batch": {
     inputPer1M: 2.5,
     outputPer1M: 12.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -444,6 +477,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-opus-4.8": {
     inputPer1M: 5,
     outputPer1M: 25,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -461,6 +495,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-opus-4.8:batch": {
     inputPer1M: 2.5,
     outputPer1M: 12.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -471,6 +506,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-opus-5": {
     inputPer1M: 5,
     outputPer1M: 25,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -489,6 +525,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-opus-5.5": {
     inputPer1M: 4,
     outputPer1M: 20,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -507,6 +544,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-opus-5.5:batch": {
     inputPer1M: 2,
     outputPer1M: 10,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -520,6 +558,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-opus-5:batch": {
     inputPer1M: 2.5,
     outputPer1M: 12.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -533,6 +572,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-sonnet-4.5": {
     inputPer1M: 3,
     outputPer1M: 15,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -546,6 +586,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-sonnet-4.6": {
     inputPer1M: 3,
     outputPer1M: 15,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -563,6 +604,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-sonnet-4.6:batch": {
     inputPer1M: 1.5,
     outputPer1M: 7.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -573,6 +615,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-sonnet-5": {
     inputPer1M: 2,
     outputPer1M: 10,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -590,6 +633,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-sonnet-5.5": {
     inputPer1M: 2,
     outputPer1M: 10,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -607,6 +651,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-sonnet-5.5:batch": {
     inputPer1M: 1,
     outputPer1M: 5,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -620,6 +665,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "anthropic/claude-sonnet-5:batch": {
     inputPer1M: 1,
     outputPer1M: 5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -630,6 +676,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "baidu/ernie-5.5-flash-preview": {
     inputPer1M: 0.28,
     outputPer1M: 1.13,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Baidu", tag: "baidu", inputPer1M: 0.28, outputPer1M: 1.13, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -641,6 +688,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "baidu/ernie-light-dt-1.0-intl": {
     inputPer1M: 1.13,
     outputPer1M: 3.94,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Baidu", tag: "baidu", inputPer1M: 1.13, outputPer1M: 3.94, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -652,6 +700,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "bytedance-seed/seed-2-1-turbo": {
     inputPer1M: 0.5,
     outputPer1M: 2.5,
+    reasoning: true,
     endpoints: [
       { providerName: "Seed", tag: "seed/fp8", inputPer1M: 0.5, outputPer1M: 2.5, quantization: "fp8", available: true, status: 0 },
     ],
@@ -662,6 +711,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "bytedance-seed/seed-2.0-lite": {
     inputPer1M: 0.25,
     outputPer1M: 2,
+    reasoning: true,
     endpoints: [
       { providerName: "Seed", tag: "seed/fp8", inputPer1M: 0.25, outputPer1M: 2, quantization: "fp8", available: true, status: 0 },
     ],
@@ -673,6 +723,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "bytedance-seed/seed-2.0-mini": {
     inputPer1M: 0.1,
     outputPer1M: 0.4,
+    reasoning: true,
     endpoints: [
       { providerName: "Seed", tag: "seed/fp8", inputPer1M: 0.1, outputPer1M: 0.4, quantization: "fp8", available: true, status: 0 },
     ],
@@ -715,6 +766,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "cohere/command-a-plus": {
     inputPer1M: 0.3,
     outputPer1M: 1.5,
+    reasoning: true,
     cacheReadMultiplier: 0.5,
     endpoints: [
       { providerName: "Cohere", tag: "cohere/fp8", inputPer1M: 0.3, outputPer1M: 1.5, cacheReadMultiplier: 0.5, quantization: "fp8", available: true, status: 0 },
@@ -779,6 +831,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "deepseek/deepseek-chat-v3.1": {
     inputPer1M: 0.25,
     outputPer1M: 0.95,
+    reasoning: true,
     cacheReadMultiplier: 0.52,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp4", inputPer1M: 0.25, outputPer1M: 0.95, cacheReadMultiplier: 0.52, quantization: "fp4", available: true, status: 0 },
@@ -791,6 +844,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "deepseek/deepseek-r1-0528": {
     inputPer1M: 0.5,
     outputPer1M: 2.15,
+    reasoning: true,
     cacheReadMultiplier: 0.7,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp4", inputPer1M: 0.5, outputPer1M: 2.15, cacheReadMultiplier: 0.7, quantization: "fp4", available: true, status: 0 },
@@ -806,6 +860,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "deepseek/deepseek-v3.1-terminus": {
     inputPer1M: 0.27,
     outputPer1M: 1,
+    reasoning: true,
     endpoints: [
       { providerName: "SiliconFlow", tag: "siliconflow/fp8", inputPer1M: 0.27, outputPer1M: 1, quantization: "fp8", available: true, status: 0 },
     ],
@@ -816,6 +871,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "deepseek/deepseek-v3.2": {
     inputPer1M: 0.26,
     outputPer1M: 0.38,
+    reasoning: true,
     cacheReadMultiplier: 0.5,
     endpoints: [
       { providerName: "Baidu", tag: "baidu/fp8", inputPer1M: 0.28, outputPer1M: 0.42, cacheReadMultiplier: 0.1, quantization: "fp8", available: true, status: 0 },
@@ -830,6 +886,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "deepseek/deepseek-v3.2-exp": {
     inputPer1M: 0.27,
     outputPer1M: 0.41,
+    reasoning: true,
     endpoints: [
       { providerName: "SiliconFlow", tag: "siliconflow/fp8", inputPer1M: 0.27, outputPer1M: 0.41, quantization: "fp8", available: true, status: 0 },
     ],
@@ -840,6 +897,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "deepseek/deepseek-v4-flash": {
     inputPer1M: 0.09,
     outputPer1M: 0.18,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "Azure", tag: "azure/us", inputPer1M: 0.21, outputPer1M: 0.56, cacheReadMultiplier: 0.147619, quantization: "unknown", available: true, status: 0 },
@@ -859,6 +917,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "deepseek/deepseek-v4-flash-0731": {
     inputPer1M: 0.06,
     outputPer1M: 0.18,
+    reasoning: true,
     cacheReadMultiplier: 0.25,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 0.352, outputPer1M: 1.056, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -889,6 +948,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "deepseek/deepseek-v4-flash-0731:batch": {
     inputPer1M: 0.048,
     outputPer1M: 0.144,
+    reasoning: true,
     cacheReadMultiplier: 0.25,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp8", inputPer1M: 0.048, outputPer1M: 0.144, cacheReadMultiplier: 0.25, quantization: "fp8", available: true, status: 0 },
@@ -900,6 +960,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "deepseek/deepseek-v4-flash-vision-exp": {
     inputPer1M: 0.2156,
     outputPer1M: 0.6468,
+    reasoning: true,
     cacheReadMultiplier: 0.031818,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp8", inputPer1M: 0.2156, outputPer1M: 0.6468, cacheReadMultiplier: 0.031818, quantization: "fp8", available: true, status: 0 },
@@ -913,6 +974,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "deepseek/deepseek-v4-pro": {
     inputPer1M: 0.881228,
     outputPer1M: 1.5082,
+    reasoning: true,
     cacheReadMultiplier: 0.226956,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba/fp8", inputPer1M: 1.416, outputPer1M: 2.832, cacheReadMultiplier: 0.083333, quantization: "fp8", available: true, status: 0 },
@@ -933,6 +995,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "deepseek/deepseek-v4-pro-0813": {
     inputPer1M: 1.32,
     outputPer1M: 3.96,
+    reasoning: true,
     cacheReadMultiplier: 0.033333,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 1.452, outputPer1M: 4.356, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -963,6 +1026,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "deepseek/deepseek-v4.1-flash": {
     inputPer1M: 0.13,
     outputPer1M: 0.59,
+    reasoning: true,
     cacheReadMultiplier: 0.015385,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 0.18, outputPer1M: 0.72, cacheReadMultiplier: 0.02, quantization: "unknown", available: true, status: 0 },
@@ -1004,6 +1068,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "deepseek/deepseek-v4.1-flash-1017": {
     inputPer1M: 0.098,
     outputPer1M: 0.294,
+    reasoning: true,
     cacheReadMultiplier: 0.03,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 0.18, outputPer1M: 0.72, cacheReadMultiplier: 0.02, quantization: "unknown", available: true, status: 0 },
@@ -1075,6 +1140,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "deepseek/deepseek-v4.1-flash-1017:batch": {
     inputPer1M: 0.035,
     outputPer1M: 0.149,
+    reasoning: true,
     cacheReadMultiplier: 0.082857,
     endpoints: [
       { providerName: "Ambient", tag: "ambient/fp4", inputPer1M: 0.045, outputPer1M: 0.25, cacheReadMultiplier: 0.055556, quantization: "fp4", available: true, status: 0 },
@@ -1088,6 +1154,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "deepseek/deepseek-v4.1-flash-1017:tee": {
     inputPer1M: 0.3,
     outputPer1M: 1.2,
+    reasoning: true,
     cacheReadMultiplier: 0.02,
     endpoints: [
       { providerName: "Near AI", tag: "near-ai", inputPer1M: 0.3, outputPer1M: 1.2, cacheReadMultiplier: 0.02, quantization: "unknown", available: true, status: 0 },
@@ -1099,6 +1166,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "deepseek/deepseek-v4.1-flash-1214": {
     inputPer1M: 0.034,
     outputPer1M: 0.6,
+    reasoning: true,
     cacheReadMultiplier: 0.485294,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 0.3, outputPer1M: 1.2, cacheReadMultiplier: 0.02, quantization: "unknown", available: true, status: 0 },
@@ -1171,6 +1239,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "deepseek/deepseek-v4.1-flash-1214:batch": {
     inputPer1M: 0.045,
     outputPer1M: 0.164,
+    reasoning: true,
     cacheReadMultiplier: 0.044444,
     endpoints: [
       { providerName: "Morph", tag: "morph/fp8", inputPer1M: 0.045, outputPer1M: 0.164, cacheReadMultiplier: 0.044444, quantization: "fp8", available: true, status: 0 },
@@ -1183,6 +1252,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "deepseek/deepseek-v4.1-flash-1214:tee": {
     inputPer1M: 0.55,
     outputPer1M: 1.4,
+    reasoning: true,
     cacheReadMultiplier: 0.14,
     endpoints: [
       { providerName: "Chutes", tag: "chutes/fp8", inputPer1M: 0.55, outputPer1M: 1.4, cacheReadMultiplier: 0.14, quantization: "fp8", available: true, status: 0 },
@@ -1195,6 +1265,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "deepseek/deepseek-v4.1-flash:batch": {
     inputPer1M: 0.05,
     outputPer1M: 0.15,
+    reasoning: true,
     cacheReadMultiplier: 0.08,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp8", inputPer1M: 0.112, outputPer1M: 0.336, cacheReadMultiplier: 0.03, quantization: "fp8", available: true, status: 0 },
@@ -1208,6 +1279,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "elorian/glimpse": {
     inputPer1M: 0.6,
     outputPer1M: 3,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Together", tag: "together", inputPer1M: 0.6, outputPer1M: 3, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -1219,6 +1291,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "fireworks/ember-1": {
     inputPer1M: 3,
     outputPer1M: 15,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Fireworks", tag: "fireworks", inputPer1M: 3, outputPer1M: 15, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -1242,6 +1315,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-2.5-flash-lite": {
     inputPer1M: 0.1,
     outputPer1M: 0.4,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 0.83333,
     endpoints: [
@@ -1256,6 +1330,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-2.5-pro-preview": {
     inputPer1M: 1.25,
     outputPer1M: 10,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 0.3,
     tiers: [{ aboveInputTokens: 200000, inputPer1M: 2.5, outputPer1M: 15, cacheReadMultiplier: 0.1 }],
@@ -1266,6 +1341,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3-flash-preview": {
     inputPer1M: 0.5,
     outputPer1M: 3,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 0.166666,
     endpoints: [
@@ -1283,6 +1359,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3-flash-preview:batch": {
     inputPer1M: 0.25,
     outputPer1M: 1.5,
+    reasoning: true,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 0.25, outputPer1M: 1.5, quantization: "unknown", available: true, status: 0 },
     ],
@@ -1293,6 +1370,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3-pro-image": {
     inputPer1M: 2,
     outputPer1M: 12,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 0.1875,
     endpoints: [
@@ -1306,6 +1384,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3-pro-image-preview": {
     inputPer1M: 2,
     outputPer1M: 12,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 0.1875,
     endpoints: [
@@ -1319,6 +1398,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.1-flash-image": {
     inputPer1M: 0.5,
     outputPer1M: 3,
+    reasoning: true,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 0.5, outputPer1M: 3, quantization: "unknown", available: true, status: 0 },
       { providerName: "Google AI Studio", tag: "google-ai-studio", inputPer1M: 0.5, outputPer1M: 3, quantization: "unknown", available: true, status: 0 },
@@ -1330,6 +1410,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.1-flash-image-preview": {
     inputPer1M: 0.5,
     outputPer1M: 3,
+    reasoning: true,
     endpoints: [
       { providerName: "Google AI Studio", tag: "google-ai-studio", inputPer1M: 0.5, outputPer1M: 3, quantization: "unknown", available: true, status: 0 },
     ],
@@ -1340,6 +1421,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.1-flash-lite": {
     inputPer1M: 0.25,
     outputPer1M: 1.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 0.333332,
     endpoints: [
@@ -1357,6 +1439,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.1-flash-lite-image": {
     inputPer1M: 0.25,
     outputPer1M: 1.5,
+    reasoning: true,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 0.25, outputPer1M: 1.5, quantization: "unknown", available: true, status: 0 },
       { providerName: "Google AI Studio", tag: "google-ai-studio", inputPer1M: 0.25, outputPer1M: 1.5, quantization: "unknown", available: true, status: 0 },
@@ -1368,6 +1451,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.1-flash-lite-image:batch": {
     inputPer1M: 0.125,
     outputPer1M: 0.75,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Google AI Studio", tag: "google-ai-studio", inputPer1M: 0.125, outputPer1M: 0.75, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -1379,6 +1463,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.1-flash-lite-preview": {
     inputPer1M: 0.25,
     outputPer1M: 1.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 0.333332,
     endpoints: [
@@ -1393,6 +1478,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.1-flash-lite:batch": {
     inputPer1M: 0.125,
     outputPer1M: 0.75,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 0.125, outputPer1M: 0.75, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -1404,6 +1490,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.1-pro-preview": {
     inputPer1M: 2,
     outputPer1M: 12,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 0.1875,
     endpoints: [
@@ -1422,6 +1509,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.1-pro-preview-customtools": {
     inputPer1M: 2,
     outputPer1M: 12,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 0.1875,
     endpoints: [
@@ -1435,6 +1523,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.1-pro-preview:batch": {
     inputPer1M: 1,
     outputPer1M: 6,
+    reasoning: true,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 1, outputPer1M: 6, quantization: "unknown", available: true, status: 0 },
     ],
@@ -1446,6 +1535,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.5-flash": {
     inputPer1M: 1.5,
     outputPer1M: 9,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 0.055555,
     endpoints: [
@@ -1463,6 +1553,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.5-flash-lite": {
     inputPer1M: 0.3,
     outputPer1M: 2.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 0.277777,
     endpoints: [
@@ -1480,6 +1571,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.5-flash-lite:batch": {
     inputPer1M: 0.15,
     outputPer1M: 1.25,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 0.15, outputPer1M: 1.25, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -1491,6 +1583,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.5-flash:batch": {
     inputPer1M: 0.75,
     outputPer1M: 4.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 0.75, outputPer1M: 4.5, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -1502,6 +1595,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.6-flash": {
     inputPer1M: 0.75,
     outputPer1M: 3.75,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 0.055556,
     endpoints: [
@@ -1519,6 +1613,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.6-flash:batch": {
     inputPer1M: 0.375,
     outputPer1M: 1.875,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 0.111112,
     endpoints: [
@@ -1531,6 +1626,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.7-flash": {
     inputPer1M: 0.75,
     outputPer1M: 3.75,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 0.055556,
     endpoints: [
@@ -1548,6 +1644,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.7-flash:batch": {
     inputPer1M: 0.375,
     outputPer1M: 1.875,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 0.111112,
     endpoints: [
@@ -1560,6 +1657,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.8-flash": {
     inputPer1M: 0.825,
     outputPer1M: 4.125,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 0.050505,
     endpoints: [
@@ -1577,6 +1675,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-3.8-flash:batch": {
     inputPer1M: 0.375,
     outputPer1M: 1.875,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 0.111112,
     endpoints: [
@@ -1589,6 +1688,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-4-argon": {
     inputPer1M: 4,
     outputPer1M: 20,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 4, outputPer1M: 20, cacheReadMultiplier: 0.05, quantization: "unknown", available: true, status: 0 },
@@ -1601,6 +1701,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-4-argon:batch": {
     inputPer1M: 2,
     outputPer1M: 10,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 2, outputPer1M: 10, cacheReadMultiplier: 0.05, quantization: "unknown", available: true, status: 0 },
@@ -1612,6 +1713,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-4-carbon": {
     inputPer1M: 4,
     outputPer1M: 20,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 4, outputPer1M: 20, cacheReadMultiplier: 0.05, quantization: "unknown", available: false, status: -2 },
@@ -1627,6 +1729,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-4-carbon:batch": {
     inputPer1M: 2,
     outputPer1M: 10,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 2, outputPer1M: 10, cacheReadMultiplier: 0.05, quantization: "unknown", available: true, status: 0 },
@@ -1638,6 +1741,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-4-hydrogen": {
     inputPer1M: 1.5,
     outputPer1M: 7.5,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 1.5, outputPer1M: 7.5, cacheReadMultiplier: 0.05, quantization: "unknown", available: true, status: 0 },
@@ -1653,6 +1757,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-4-hydrogen:batch": {
     inputPer1M: 0.75,
     outputPer1M: 3.75,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 0.75, outputPer1M: 3.75, cacheReadMultiplier: 0.05, quantization: "unknown", available: true, status: 0 },
@@ -1664,6 +1769,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-4-neon": {
     inputPer1M: 3,
     outputPer1M: 15,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 3, outputPer1M: 15, cacheReadMultiplier: 0.05, quantization: "unknown", available: true, status: 0 },
@@ -1679,6 +1785,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-4-neon:batch": {
     inputPer1M: 1.5,
     outputPer1M: 7.5,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 1.5, outputPer1M: 7.5, cacheReadMultiplier: 0.05, quantization: "unknown", available: true, status: 0 },
@@ -1690,6 +1797,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-helium": {
     inputPer1M: 1.5,
     outputPer1M: 7.5,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 1.5, outputPer1M: 7.5, cacheReadMultiplier: 0.05, quantization: "unknown", available: true, status: 0 },
@@ -1705,6 +1813,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-helium:batch": {
     inputPer1M: 0.75,
     outputPer1M: 3.75,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 0.75, outputPer1M: 3.75, cacheReadMultiplier: 0.05, quantization: "unknown", available: true, status: 0 },
@@ -1716,6 +1825,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-nano-banana-2.1": {
     inputPer1M: 1.5,
     outputPer1M: 7.5,
+    reasoning: true,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 1.5, outputPer1M: 7.5, quantization: "unknown", available: false, status: -5 },
       { providerName: "Google AI Studio", tag: "google-ai-studio", inputPer1M: 1.5, outputPer1M: 7.5, quantization: "unknown", available: true, status: 0 },
@@ -1727,6 +1837,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-nano-banana-2.1:batch": {
     inputPer1M: 0.75,
     outputPer1M: 3.75,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Google AI Studio", tag: "google-ai-studio", inputPer1M: 0.75, outputPer1M: 3.75, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -1738,6 +1849,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-nano-banana-3": {
     inputPer1M: 1.5,
     outputPer1M: 7.5,
+    reasoning: true,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 1.5, outputPer1M: 7.5, quantization: "unknown", available: true, status: 0 },
       { providerName: "Google AI Studio", tag: "google-ai-studio", inputPer1M: 1.5, outputPer1M: 7.5, quantization: "unknown", available: true, status: 0 },
@@ -1749,6 +1861,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-omni-1.1-flash": {
     inputPer1M: 1.5,
     outputPer1M: 9,
+    reasoning: true,
     endpoints: [
       { providerName: "Google AI Studio", tag: "google-ai-studio", inputPer1M: 1.5, outputPer1M: 9, quantization: "unknown", available: true, status: 0 },
     ],
@@ -1759,6 +1872,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemini-omni-1.2-flash": {
     inputPer1M: 1.5,
     outputPer1M: 9,
+    reasoning: true,
     endpoints: [
       { providerName: "Google AI Studio", tag: "google-ai-studio", inputPer1M: 1.5, outputPer1M: 9, quantization: "unknown", available: true, status: 0 },
     ],
@@ -1819,6 +1933,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemma-4-26b-a4b-it": {
     inputPer1M: 0.05625,
     outputPer1M: 0.16875,
+    reasoning: true,
     cacheReadMultiplier: 0.5,
     endpoints: [
       { providerName: "AkashML", tag: "akashml/fp4", inputPer1M: 0.07, outputPer1M: 0.24, cacheReadMultiplier: 0.657143, quantization: "fp4", available: true, status: 0 },
@@ -1845,6 +1960,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemma-4-26b-a4b-it:tee": {
     inputPer1M: 0.032,
     outputPer1M: 0.117,
+    reasoning: true,
     cacheReadMultiplier: 0.27,
     endpoints: [
       { providerName: "Chutes", tag: "chutes/fp4", inputPer1M: 0.04, outputPer1M: 0.146, cacheReadMultiplier: 0.27, quantization: "fp4", available: true, status: 0 },
@@ -1857,6 +1973,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemma-4-31b-it": {
     inputPer1M: 0.2,
     outputPer1M: 0.4,
+    reasoning: true,
     endpoints: [
       { providerName: "AkashML", tag: "akashml/fp4", inputPer1M: 0.2, outputPer1M: 0.335, cacheReadMultiplier: 0.5, quantization: "fp4", available: true, status: 0 },
       { providerName: "Amazon Bedrock", tag: "amazon-bedrock/us-east-2", inputPer1M: 0.14, outputPer1M: 0.4, quantization: "unknown", available: true, status: 0 },
@@ -1889,6 +2006,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "google/gemma-4-31b-it:tee": {
     inputPer1M: 0.096,
     outputPer1M: 0.296,
+    reasoning: true,
     cacheReadMultiplier: 0.59,
     endpoints: [
       { providerName: "Chutes", tag: "chutes/fp4", inputPer1M: 0.12, outputPer1M: 0.37, cacheReadMultiplier: 0.59, quantization: "fp4", available: true, status: 0 },
@@ -1911,6 +2029,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "ibm-granite/granite-4.2-8b": {
     inputPer1M: 0.06,
     outputPer1M: 0.15,
+    reasoning: true,
     cacheReadMultiplier: 0.25,
     endpoints: [
       { providerName: "CoreWeave", tag: "coreweave/bf16", inputPer1M: 0.06, outputPer1M: 0.15, cacheReadMultiplier: 0.25, quantization: "bf16", available: true, status: 0 },
@@ -1922,6 +2041,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "inclusionai/ling-3.0-flash": {
     inputPer1M: 0.021,
     outputPer1M: 0.063,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "Ant Digital", tag: "antdigital/fp8", inputPer1M: 0.021, outputPer1M: 0.063, cacheReadMultiplier: 0.2, quantization: "fp8", available: true, status: 0 },
@@ -1933,6 +2053,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "inclusionai/ling-3.1-flash": {
     inputPer1M: 0.075,
     outputPer1M: 0.225,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "Ant Digital", tag: "antdigital/fp8", inputPer1M: 0.075, outputPer1M: 0.225, cacheReadMultiplier: 0.2, quantization: "fp8", available: true, status: 0 },
@@ -1944,6 +2065,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "inclusionai/ling-3.2-air": {
     inputPer1M: 0.5,
     outputPer1M: 1,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Featherless", tag: "featherless/fp8", inputPer1M: 0.5, outputPer1M: 1, cacheReadMultiplier: 0.1, quantization: "fp8", available: true, status: 0 },
@@ -1955,6 +2077,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "inclusionai/ling-3.2-flash": {
     inputPer1M: 0.3,
     outputPer1M: 0.9,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp4", inputPer1M: 0.3, outputPer1M: 0.9, cacheReadMultiplier: 0.2, quantization: "fp4", available: true, status: 0 },
@@ -1966,6 +2089,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "inclusionai/lingsante-3.1-air-vl": {
     inputPer1M: 0.12,
     outputPer1M: 0.36,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp4", inputPer1M: 0.12, outputPer1M: 0.36, cacheReadMultiplier: 0.2, quantization: "fp4", available: true, status: 0 },
@@ -2011,6 +2135,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "kt/midm-k-3.0-pro": {
     inputPer1M: 0.2,
     outputPer1M: 0.8,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "KT", tag: "kt", inputPer1M: 0.2, outputPer1M: 0.8, cacheReadMultiplier: 0.2, quantization: "unknown", available: true, status: 0 },
@@ -2022,6 +2147,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "liquid/lfm-2.5-24b-a2b": {
     inputPer1M: 0.05,
     outputPer1M: 0.7,
+    reasoning: true,
     cacheReadMultiplier: 0.5,
     endpoints: [
       { providerName: "Liquid", tag: "liquid", inputPer1M: 0.05, outputPer1M: 0.7, cacheReadMultiplier: 0.5, quantization: "unknown", available: true, status: 0 },
@@ -2033,6 +2159,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "liquid/lfm-3-1.7b": {
     inputPer1M: 0.08,
     outputPer1M: 0.2,
+    reasoning: true,
     cacheReadMultiplier: 0.25,
     endpoints: [
       { providerName: "Liquid", tag: "liquid", inputPer1M: 0.08, outputPer1M: 0.2, cacheReadMultiplier: 0.25, quantization: "unknown", available: true, status: 0 },
@@ -2130,6 +2257,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "meta/muse-ember": {
     inputPer1M: 0.1,
     outputPer1M: 0.5,
+    reasoning: true,
     cacheReadMultiplier: 0.04,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 0.1, outputPer1M: 0.5, cacheReadMultiplier: 0.04, quantization: "unknown", available: true, status: 0 },
@@ -2142,6 +2270,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "meta/muse-ember-1.1": {
     inputPer1M: 0.07,
     outputPer1M: 0.35,
+    reasoning: true,
     cacheReadMultiplier: 0.028571,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 0.07, outputPer1M: 0.35, cacheReadMultiplier: 0.028571, quantization: "unknown", available: true, status: 0 },
@@ -2154,6 +2283,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "meta/muse-glimmer-1.5": {
     inputPer1M: 0.3,
     outputPer1M: 1.2,
+    reasoning: true,
     cacheReadMultiplier: 0.133333,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp4", inputPer1M: 0.3, outputPer1M: 1.2, cacheReadMultiplier: 0.133333, quantization: "fp4", available: true, status: 0 },
@@ -2167,6 +2297,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "meta/muse-glimmer-30b": {
     inputPer1M: 0.3,
     outputPer1M: 1.2,
+    reasoning: true,
     cacheReadMultiplier: 0.133333,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/bf16", inputPer1M: 0.3, outputPer1M: 1.2, cacheReadMultiplier: 0.133333, quantization: "bf16", available: true, status: 0 },
@@ -2180,6 +2311,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "meta/muse-glimmer-30b:batch": {
     inputPer1M: 0.24,
     outputPer1M: 0.96,
+    reasoning: true,
     cacheReadMultiplier: 0.133333,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/bf16", inputPer1M: 0.24, outputPer1M: 0.96, cacheReadMultiplier: 0.133333, quantization: "bf16", available: true, status: 0 },
@@ -2191,6 +2323,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "meta/muse-spark-1.1": {
     inputPer1M: 1.25,
     outputPer1M: 4.25,
+    reasoning: true,
     cacheReadMultiplier: 0.12,
     endpoints: [
       { providerName: "Meta", tag: "meta", inputPer1M: 1.25, outputPer1M: 4.25, cacheReadMultiplier: 0.12, quantization: "unknown", available: true, status: 0 },
@@ -2202,6 +2335,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "meta/muse-spark-1.2": {
     inputPer1M: 1.25,
     outputPer1M: 4.25,
+    reasoning: true,
     cacheReadMultiplier: 0.12,
     endpoints: [
       { providerName: "Meta", tag: "meta", inputPer1M: 1.25, outputPer1M: 4.25, cacheReadMultiplier: 0.12, quantization: "unknown", available: true, status: 0 },
@@ -2213,6 +2347,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "meta/muse-spark-1.3": {
     inputPer1M: 1.25,
     outputPer1M: 4.25,
+    reasoning: true,
     cacheReadMultiplier: 0.12,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 1.25, outputPer1M: 4.25, cacheReadMultiplier: 0.12, quantization: "unknown", available: true, status: 0 },
@@ -2225,6 +2360,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "meta/muse-spark-open": {
     inputPer1M: 1.25,
     outputPer1M: 4.25,
+    reasoning: true,
     cacheReadMultiplier: 0.12,
     endpoints: [
       { providerName: "BaseTen", tag: "baseten/fp4", inputPer1M: 1.25, outputPer1M: 4.25, cacheReadMultiplier: 0.12, quantization: "fp4", available: true, status: 0 },
@@ -2240,6 +2376,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "meta/muse-wonder": {
     inputPer1M: 4,
     outputPer1M: 20,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     endpoints: [
       { providerName: "Google", tag: "google-vertex/global", inputPer1M: 4, outputPer1M: 20, cacheReadMultiplier: 0.05, quantization: "unknown", available: true, status: 0 },
@@ -2263,6 +2400,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "minimax/minimax-m2.5": {
     inputPer1M: 0.3,
     outputPer1M: 1.2,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "DigitalOcean", tag: "digitalocean", inputPer1M: 0.3, outputPer1M: 1.2, cacheReadMultiplier: 0.2, quantization: "unknown", available: true, status: 0 },
@@ -2274,6 +2412,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "minimax/minimax-m2.7": {
     inputPer1M: 0.6,
     outputPer1M: 1.8,
+    reasoning: true,
     endpoints: [
       { providerName: "Groq", tag: "groq", inputPer1M: 0.6, outputPer1M: 1.8, quantization: "unknown", available: true, status: 0 },
     ],
@@ -2284,6 +2423,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "minimax/minimax-m3": {
     inputPer1M: 0.3,
     outputPer1M: 1.2,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "CoreWeave", tag: "coreweave/fp4", inputPer1M: 0.23, outputPer1M: 0.96, cacheReadMultiplier: 0.217391, quantization: "fp4", available: true, status: 0 },
@@ -2301,6 +2441,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "minimax/minimax-m3.1-flash": {
     inputPer1M: 0.15,
     outputPer1M: 0.6,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "DigitalOcean", tag: "digitalocean", inputPer1M: 0.15, outputPer1M: 0.6, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -2322,6 +2463,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "minimax/minimax-m3:batch": {
     inputPer1M: 0.224,
     outputPer1M: 0.88,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp8", inputPer1M: 0.224, outputPer1M: 0.88, cacheReadMultiplier: 0.2, quantization: "fp8", available: true, status: 0 },
@@ -2333,6 +2475,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "minimax/minimax-m4": {
     inputPer1M: 0.8,
     outputPer1M: 3.1,
+    reasoning: true,
     cacheReadMultiplier: 0.0625,
     endpoints: [
       { providerName: "Fireworks", tag: "fireworks", inputPer1M: 0.8, outputPer1M: 3.1, cacheReadMultiplier: 0.0625, quantization: "unknown", available: true, status: 0 },
@@ -2412,6 +2555,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "mistralai/mistral-5-flash": {
     inputPer1M: 0.084,
     outputPer1M: 0.24,
+    reasoning: true,
     cacheReadMultiplier: 0.119048,
     endpoints: [
       { providerName: "Mistral", tag: "mistral/contributor", inputPer1M: 0.084, outputPer1M: 0.24, cacheReadMultiplier: 0.119048, quantization: "unknown", available: true, status: 0 },
@@ -2424,6 +2568,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "mistralai/mistral-5-nano": {
     inputPer1M: 0.042,
     outputPer1M: 0.12,
+    reasoning: true,
     cacheReadMultiplier: 0.119048,
     endpoints: [
       { providerName: "Mistral", tag: "mistral/contributor", inputPer1M: 0.042, outputPer1M: 0.12, cacheReadMultiplier: 0.119048, quantization: "unknown", available: true, status: 0 },
@@ -2460,6 +2605,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "mistralai/mistral-large-4-0": {
     inputPer1M: 0.7,
     outputPer1M: 2.1,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Mistral", tag: "mistral/zdr", inputPer1M: 0.7, outputPer1M: 2.1, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -2471,6 +2617,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "mistralai/mistral-medium-3-5": {
     inputPer1M: 1.5,
     outputPer1M: 7.5,
+    reasoning: true,
     endpoints: [
       { providerName: "Mistral", tag: "mistral/zdr", inputPer1M: 1.5, outputPer1M: 7.5, quantization: "unknown", available: true, status: 0 },
     ],
@@ -2481,6 +2628,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "mistralai/mistral-medium-3-5:batch": {
     inputPer1M: 0.75,
     outputPer1M: 3.75,
+    reasoning: true,
     endpoints: [
       { providerName: "Mistral", tag: "mistral", inputPer1M: 0.75, outputPer1M: 3.75, quantization: "unknown", available: true, status: 0 },
     ],
@@ -2516,6 +2664,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "mistralai/mistral-small-2603": {
     inputPer1M: 0.15,
     outputPer1M: 0.6,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Mistral", tag: "mistral/zdr", inputPer1M: 0.15, outputPer1M: 0.6, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -2527,6 +2676,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "mistralai/mistral-small-2603:batch": {
     inputPer1M: 0.075,
     outputPer1M: 0.3,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Mistral", tag: "mistral", inputPer1M: 0.075, outputPer1M: 0.3, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -2582,6 +2732,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "moonshotai/kimi-k2.5": {
     inputPer1M: 0.6,
     outputPer1M: 3,
+    reasoning: true,
     cacheReadMultiplier: 0.166667,
     endpoints: [
       { providerName: "Amazon Bedrock", tag: "amazon-bedrock/us-east-2", inputPer1M: 0.6, outputPer1M: 3, quantization: "unknown", available: true, status: 0 },
@@ -2595,6 +2746,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "moonshotai/kimi-k2.6": {
     inputPer1M: 0.65,
     outputPer1M: 3.41,
+    reasoning: true,
     cacheReadMultiplier: 0.230769,
     endpoints: [
       { providerName: "Azure", tag: "azure", inputPer1M: 0.95, outputPer1M: 4, cacheReadMultiplier: 0.168421, quantization: "unknown", available: true, status: 0 },
@@ -2616,6 +2768,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "moonshotai/kimi-k2.7-code": {
     inputPer1M: 0.63,
     outputPer1M: 3.5,
+    reasoning: true,
     cacheReadMultiplier: 0.238095,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba/fp8", inputPer1M: 0.95, outputPer1M: 4, cacheReadMultiplier: 0.2, quantization: "fp8", available: true, status: 0 },
@@ -2633,6 +2786,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "moonshotai/kimi-k3": {
     inputPer1M: 0.192,
     outputPer1M: 15.9,
+    reasoning: true,
     cacheReadMultiplier: 0.947917,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 3.45, outputPer1M: 17.25, cacheReadMultiplier: 0.1, quantization: "unknown", available: false, status: -2 },
@@ -2674,6 +2828,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "moonshotai/kimi-k3.1-pro": {
     inputPer1M: 0.207,
     outputPer1M: 8.1,
+    reasoning: true,
     cacheReadMultiplier: 0.748792,
     endpoints: [
       { providerName: "AkashML", tag: "akashml/fp4", inputPer1M: 1.75, outputPer1M: 10, cacheReadMultiplier: 0.102857, quantization: "fp4", available: true, status: 0 },
@@ -2729,6 +2884,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "moonshotai/kimi-k3.1-pro:batch": {
     inputPer1M: 0.372,
     outputPer1M: 5.583,
+    reasoning: true,
     cacheReadMultiplier: 0.268817,
     endpoints: [
       { providerName: "Morph", tag: "morph/fp8", inputPer1M: 0.372, outputPer1M: 5.583, cacheReadMultiplier: 0.268817, quantization: "fp8", available: true, status: 0 },
@@ -2741,6 +2897,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "moonshotai/kimi-k3:batch": {
     inputPer1M: 2.28,
     outputPer1M: 11.4,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/bf16", inputPer1M: 2.28, outputPer1M: 11.4, cacheReadMultiplier: 0.1, quantization: "bf16", available: true, status: 0 },
@@ -2752,6 +2909,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "moonshotai/kimi-k3:tee": {
     inputPer1M: 1.85,
     outputPer1M: 9.5,
+    reasoning: true,
     cacheReadMultiplier: 0.0757,
     endpoints: [
       { providerName: "Chutes", tag: "chutes/mxfp4", inputPer1M: 1.85, outputPer1M: 9.5, cacheReadMultiplier: 0.0757, quantization: "mxfp4", available: true, status: 0 },
@@ -2793,6 +2951,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "motif-technologies/motif-3": {
     inputPer1M: 0.3,
     outputPer1M: 1.2,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "KT", tag: "kt", inputPer1M: 0.3, outputPer1M: 1.2, cacheReadMultiplier: 0.2, quantization: "unknown", available: true, status: 0 },
@@ -2804,6 +2963,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "nex-agi/nex-ic": {
     inputPer1M: 0.6,
     outputPer1M: 2.4,
+    reasoning: true,
     cacheReadMultiplier: 0.02,
     endpoints: [
       { providerName: "Nex AGI", tag: "nex-agi/fp8", inputPer1M: 0.6, outputPer1M: 2.4, cacheReadMultiplier: 0.02, quantization: "fp8", available: true, status: 0 },
@@ -2815,6 +2975,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "nousresearch/hermes-4-405b": {
     inputPer1M: 1,
     outputPer1M: 3,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "Nebius", tag: "nebius/fp8", inputPer1M: 1, outputPer1M: 3, cacheReadMultiplier: 0.2, quantization: "fp8", available: true, status: 0 },
@@ -2826,6 +2987,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "nvidia/nemotron-3-nano-30b-a3b": {
     inputPer1M: 0.06,
     outputPer1M: 0.24,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "Nebius", tag: "nebius/fp8", inputPer1M: 0.06, outputPer1M: 0.24, cacheReadMultiplier: 0.2, quantization: "fp8", available: true, status: 0 },
@@ -2837,6 +2999,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "nvidia/nemotron-3-super-120b-a12b": {
     inputPer1M: 0.075,
     outputPer1M: 0.4,
+    reasoning: true,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/bf16", inputPer1M: 0.075, outputPer1M: 0.4, quantization: "bf16", available: true, status: 0 },
       { providerName: "DeepInfra", tag: "deepinfra/bf16/flex", inputPer1M: 0.06, outputPer1M: 0.32, quantization: "bf16", available: true, status: 0 },
@@ -2849,6 +3012,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "nvidia/nemotron-3-ultra-550b-a55b": {
     inputPer1M: 0.3,
     outputPer1M: 1.2,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "BaseTen", tag: "baseten/fp4", inputPer1M: 0.6, outputPer1M: 2.4, cacheReadMultiplier: 0.2, quantization: "fp4", available: true, status: 0 },
@@ -2867,6 +3031,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "nvidia/nemotron-3.5-lightning": {
     inputPer1M: 0.025,
     outputPer1M: 0.1,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "CoreWeave", tag: "coreweave/bf16", inputPer1M: 0.05, outputPer1M: 0.16, cacheReadMultiplier: 0.2, quantization: "bf16", available: true, status: 0 },
@@ -2882,6 +3047,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "nvidia/nemotron-3.5-super-vl": {
     inputPer1M: 0.15,
     outputPer1M: 0.47,
+    reasoning: true,
     cacheReadMultiplier: 0.133333,
     endpoints: [
       { providerName: "BaseTen", tag: "baseten/fp4", inputPer1M: 0.2, outputPer1M: 0.5, cacheReadMultiplier: 0.2, quantization: "fp4", available: true, status: 0 },
@@ -2899,8 +3065,9 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
     provider: "openrouter",
   },
   "nvidia/switchyard": {
-    inputPer1M: -1000000,
-    outputPer1M: -1000000,
+    inputPer1M: 0,
+    outputPer1M: 0,
+    variablePricing: true,
     addedAt: "2026-09-21",
     vendor: "nvidia",
     provider: "openrouter",
@@ -3039,6 +3206,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5": {
     inputPer1M: 1.25,
     outputPer1M: 10,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Azure", tag: "azure", inputPer1M: 1.25, outputPer1M: 10, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -3050,6 +3218,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5-mini": {
     inputPer1M: 0.25,
     outputPer1M: 2,
+    reasoning: true,
     cacheReadMultiplier: 0.12,
     endpoints: [
       { providerName: "Azure", tag: "azure", inputPer1M: 0.25, outputPer1M: 2, cacheReadMultiplier: 0.12, quantization: "unknown", available: true, status: 0 },
@@ -3061,6 +3230,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5-nano": {
     inputPer1M: 0.05,
     outputPer1M: 0.4,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "Azure", tag: "azure", inputPer1M: 0.05, outputPer1M: 0.4, cacheReadMultiplier: 0.2, quantization: "unknown", available: true, status: 0 },
@@ -3072,6 +3242,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.1": {
     inputPer1M: 1.25,
     outputPer1M: 10,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Azure", tag: "azure", inputPer1M: 1.25, outputPer1M: 10, cacheReadMultiplier: 0.104, quantization: "unknown", available: true, status: 0 },
@@ -3086,6 +3257,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.1-codex": {
     inputPer1M: 1.25,
     outputPer1M: 10,
+    reasoning: true,
     cacheReadMultiplier: 0.104,
     endpoints: [
       { providerName: "Azure", tag: "azure", inputPer1M: 1.25, outputPer1M: 10, cacheReadMultiplier: 0.104, quantization: "unknown", available: true, status: 0 },
@@ -3097,6 +3269,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.1-codex-max": {
     inputPer1M: 1.25,
     outputPer1M: 10,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Azure", tag: "azure", inputPer1M: 1.25, outputPer1M: 10, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -3108,6 +3281,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.1-codex-mini": {
     inputPer1M: 0.25,
     outputPer1M: 2,
+    reasoning: true,
     cacheReadMultiplier: 0.12,
     endpoints: [
       { providerName: "Azure", tag: "azure", inputPer1M: 0.25, outputPer1M: 2, cacheReadMultiplier: 0.12, quantization: "unknown", available: true, status: 0 },
@@ -3119,6 +3293,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.1:batch": {
     inputPer1M: 0.625,
     outputPer1M: 5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     addedAt: "2025-11-13",
     vendor: "openai",
@@ -3127,6 +3302,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.2": {
     inputPer1M: 1.75,
     outputPer1M: 14,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Azure", tag: "azure", inputPer1M: 1.75, outputPer1M: 14, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -3149,6 +3325,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.2-codex": {
     inputPer1M: 1.75,
     outputPer1M: 14,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Azure", tag: "azure", inputPer1M: 1.75, outputPer1M: 14, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -3160,6 +3337,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.2-pro": {
     inputPer1M: 21,
     outputPer1M: 168,
+    reasoning: true,
     endpoints: [
       { providerName: "OpenAI", tag: "openai", inputPer1M: 21, outputPer1M: 168, quantization: "unknown", available: true, status: 0 },
     ],
@@ -3170,6 +3348,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.2-pro:batch": {
     inputPer1M: 10.5,
     outputPer1M: 84,
+    reasoning: true,
     addedAt: "2025-12-10",
     vendor: "openai",
     provider: "openrouter",
@@ -3177,6 +3356,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.2:batch": {
     inputPer1M: 0.875,
     outputPer1M: 7,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     addedAt: "2025-12-10",
     vendor: "openai",
@@ -3185,6 +3365,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.3-codex": {
     inputPer1M: 1.75,
     outputPer1M: 14,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Azure", tag: "azure", inputPer1M: 1.75, outputPer1M: 14, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -3198,6 +3379,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.4": {
     inputPer1M: 2.5,
     outputPer1M: 15,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Azure", tag: "azure", inputPer1M: 2.5, outputPer1M: 15, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -3213,6 +3395,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.4-image-2": {
     inputPer1M: 8,
     outputPer1M: 15,
+    reasoning: true,
     cacheReadMultiplier: 0.25,
     endpoints: [
       { providerName: "OpenAI", tag: "openai", inputPer1M: 8, outputPer1M: 15, cacheReadMultiplier: 0.25, quantization: "unknown", available: true, status: 0 },
@@ -3224,6 +3407,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.4-mini": {
     inputPer1M: 0.75,
     outputPer1M: 4.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Azure", tag: "azure", inputPer1M: 0.75, outputPer1M: 4.5, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -3238,6 +3422,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.4-mini:batch": {
     inputPer1M: 0.375,
     outputPer1M: 2.25,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     addedAt: "2026-03-17",
     vendor: "openai",
@@ -3246,6 +3431,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.4-nano": {
     inputPer1M: 0.2,
     outputPer1M: 1.25,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Azure", tag: "azure", inputPer1M: 0.2, outputPer1M: 1.25, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -3259,6 +3445,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.4-nano:batch": {
     inputPer1M: 0.1,
     outputPer1M: 0.625,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     addedAt: "2026-03-17",
     vendor: "openai",
@@ -3267,6 +3454,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.4-pro": {
     inputPer1M: 30,
     outputPer1M: 180,
+    reasoning: true,
     endpoints: [
       { providerName: "Azure", tag: "azure", inputPer1M: 30, outputPer1M: 180, quantization: "unknown", available: true, status: 0 },
       { providerName: "OpenAI", tag: "openai", inputPer1M: 30, outputPer1M: 180, quantization: "unknown", available: true, status: 0 },
@@ -3279,6 +3467,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.4-pro:batch": {
     inputPer1M: 15,
     outputPer1M: 90,
+    reasoning: true,
     tiers: [{ aboveInputTokens: 272000, inputPer1M: 30, outputPer1M: 135 }],
     addedAt: "2026-03-05",
     vendor: "openai",
@@ -3287,6 +3476,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.4:batch": {
     inputPer1M: 1.25,
     outputPer1M: 7.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     tiers: [{ aboveInputTokens: 272000, inputPer1M: 2.5, outputPer1M: 11.25, cacheReadMultiplier: 0.1 }],
     addedAt: "2026-03-05",
@@ -3296,6 +3486,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.5": {
     inputPer1M: 5,
     outputPer1M: 30,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Azure", tag: "azure", inputPer1M: 5, outputPer1M: 30, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -3311,6 +3502,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.5-pro": {
     inputPer1M: 30,
     outputPer1M: 180,
+    reasoning: true,
     endpoints: [
       { providerName: "OpenAI", tag: "openai", inputPer1M: 30, outputPer1M: 180, quantization: "unknown", available: true, status: 0 },
     ],
@@ -3322,6 +3514,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.5-pro:batch": {
     inputPer1M: 15,
     outputPer1M: 90,
+    reasoning: true,
     tiers: [{ aboveInputTokens: 272000, inputPer1M: 30, outputPer1M: 135 }],
     addedAt: "2026-04-24",
     vendor: "openai",
@@ -3330,6 +3523,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.5:batch": {
     inputPer1M: 2.5,
     outputPer1M: 15,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     tiers: [{ aboveInputTokens: 272000, inputPer1M: 5, outputPer1M: 22.5, cacheReadMultiplier: 0.1 }],
     addedAt: "2026-04-24",
@@ -3339,6 +3533,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.6-cyber": {
     inputPer1M: 12.5,
     outputPer1M: 75,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     tiers: [{ aboveInputTokens: 272000, inputPer1M: 25, outputPer1M: 112.5, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25 }],
@@ -3349,6 +3544,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.6-luna": {
     inputPer1M: 0.2,
     outputPer1M: 1.2,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3366,6 +3562,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.6-luna-pro": {
     inputPer1M: 0.2,
     outputPer1M: 1.2,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3382,6 +3579,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.6-luna-pro:batch": {
     inputPer1M: 0.1,
     outputPer1M: 0.6,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3395,6 +3593,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.6-luna:batch": {
     inputPer1M: 0.1,
     outputPer1M: 0.6,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3408,6 +3607,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.6-sol": {
     inputPer1M: 5,
     outputPer1M: 30,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3425,6 +3625,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.6-sol-pro": {
     inputPer1M: 5,
     outputPer1M: 30,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3441,6 +3642,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.6-sol-pro:batch": {
     inputPer1M: 2.5,
     outputPer1M: 15,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3454,6 +3656,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.6-sol:batch": {
     inputPer1M: 2.5,
     outputPer1M: 15,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3467,6 +3670,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.6-terra": {
     inputPer1M: 2,
     outputPer1M: 12,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3483,6 +3687,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.6-terra-pro": {
     inputPer1M: 2,
     outputPer1M: 12,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3499,6 +3704,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.6-terra-pro:batch": {
     inputPer1M: 1,
     outputPer1M: 6,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3512,6 +3718,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-5.6-terra:batch": {
     inputPer1M: 1,
     outputPer1M: 6,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3525,6 +3732,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6-astra": {
     inputPer1M: 10,
     outputPer1M: 50,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3543,6 +3751,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6-astra-pro": {
     inputPer1M: 10,
     outputPer1M: 50,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3560,6 +3769,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6-astra-pro:batch": {
     inputPer1M: 5,
     outputPer1M: 25,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3573,6 +3783,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6-astra:batch": {
     inputPer1M: 5,
     outputPer1M: 25,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3586,6 +3797,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6-luna": {
     inputPer1M: 0.1,
     outputPer1M: 0.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3604,6 +3816,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6-luna-pro": {
     inputPer1M: 0.1,
     outputPer1M: 0.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3620,6 +3833,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6-luna-pro:batch": {
     inputPer1M: 0.05,
     outputPer1M: 0.25,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3633,6 +3847,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6-luna:batch": {
     inputPer1M: 0.05,
     outputPer1M: 0.25,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3646,6 +3861,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6-sol": {
     inputPer1M: 2,
     outputPer1M: 10,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3663,6 +3879,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6-sol-pro": {
     inputPer1M: 2,
     outputPer1M: 10,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3679,6 +3896,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6-sol-pro:batch": {
     inputPer1M: 1,
     outputPer1M: 5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3692,6 +3910,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6-sol:batch": {
     inputPer1M: 1,
     outputPer1M: 5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3705,6 +3924,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6.1-sol": {
     inputPer1M: 2,
     outputPer1M: 10,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3723,6 +3943,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6.1-sol-pro": {
     inputPer1M: 2,
     outputPer1M: 10,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3740,6 +3961,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6.1-sol-pro:batch": {
     inputPer1M: 1,
     outputPer1M: 5,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3753,6 +3975,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6.1-sol:batch": {
     inputPer1M: 1,
     outputPer1M: 5,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3766,6 +3989,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6.1-terra": {
     inputPer1M: 1,
     outputPer1M: 5,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3783,6 +4007,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6.1-terra-pro": {
     inputPer1M: 1,
     outputPer1M: 5,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3799,6 +4024,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6.1-terra-pro:batch": {
     inputPer1M: 0.5,
     outputPer1M: 2.5,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3812,6 +4038,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6.1-terra:batch": {
     inputPer1M: 0.5,
     outputPer1M: 2.5,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3825,6 +4052,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6.2-astra": {
     inputPer1M: 8,
     outputPer1M: 40,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3843,6 +4071,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6.2-astra-pro": {
     inputPer1M: 8,
     outputPer1M: 40,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3859,6 +4088,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6.2-astra-pro:batch": {
     inputPer1M: 4,
     outputPer1M: 20,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3872,6 +4102,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6.2-astra:batch": {
     inputPer1M: 4,
     outputPer1M: 20,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3885,6 +4116,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6.2-sol": {
     inputPer1M: 2,
     outputPer1M: 10,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3903,6 +4135,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6.2-sol-pro": {
     inputPer1M: 2,
     outputPer1M: 10,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3919,6 +4152,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6.2-sol-pro:batch": {
     inputPer1M: 1,
     outputPer1M: 5,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3932,6 +4166,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6.2-sol:batch": {
     inputPer1M: 1,
     outputPer1M: 5,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3945,6 +4180,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6.3-astra": {
     inputPer1M: 8,
     outputPer1M: 40,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -3962,6 +4198,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-6.3-astra:batch": {
     inputPer1M: 4,
     outputPer1M: 20,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -4006,6 +4243,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-oss-120b": {
     inputPer1M: 0.037,
     outputPer1M: 0.17,
+    reasoning: true,
     cacheReadMultiplier: 0.5,
     endpoints: [
       { providerName: "AkashML", tag: "akashml/fp4", inputPer1M: 0.03, outputPer1M: 0.187, cacheReadMultiplier: 1, quantization: "fp4", available: true, status: 0 },
@@ -4035,6 +4273,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-oss-120b:batch": {
     inputPer1M: 0.0296,
     outputPer1M: 0.136,
+    reasoning: true,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/bf16", inputPer1M: 0.0296, outputPer1M: 0.136, quantization: "bf16", available: true, status: 0 },
     ],
@@ -4045,6 +4284,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-oss-20b": {
     inputPer1M: 0.03,
     outputPer1M: 0.13,
+    reasoning: true,
     cacheReadMultiplier: 1,
     endpoints: [
       { providerName: "AkashML", tag: "akashml/fp4", inputPer1M: 0.018, outputPer1M: 0.09, cacheReadMultiplier: 0.5, quantization: "fp4", available: true, status: 0 },
@@ -4066,6 +4306,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-oss-20b:batch": {
     inputPer1M: 0.024,
     outputPer1M: 0.112,
+    reasoning: true,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/bf16", inputPer1M: 0.024, outputPer1M: 0.112, quantization: "bf16", available: true, status: 0 },
     ],
@@ -4076,6 +4317,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "openai/gpt-oss-safeguard-20b": {
     inputPer1M: 0.17,
     outputPer1M: 0.36,
+    reasoning: true,
     cacheReadMultiplier: 0.529412,
     endpoints: [
       { providerName: "Amazon Bedrock", tag: "amazon-bedrock/us-east-2", inputPer1M: 0.07, outputPer1M: 0.2, quantization: "unknown", available: true, status: 0 },
@@ -4086,43 +4328,53 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
     provider: "openrouter",
   },
   "openrouter/auto": {
-    inputPer1M: -1000000,
-    outputPer1M: -1000000,
+    inputPer1M: 0,
+    outputPer1M: 0,
+    variablePricing: true,
+    reasoning: true,
     addedAt: "2023-11-08",
     vendor: "openrouter",
     provider: "openrouter",
   },
   "openrouter/auto-beta": {
-    inputPer1M: -1000000,
-    outputPer1M: -1000000,
+    inputPer1M: 0,
+    outputPer1M: 0,
+    variablePricing: true,
+    reasoning: true,
     addedAt: "2026-07-17",
     vendor: "openrouter",
     provider: "openrouter",
   },
   "openrouter/auto-code": {
-    inputPer1M: -1000000,
-    outputPer1M: -1000000,
+    inputPer1M: 0,
+    outputPer1M: 0,
+    variablePricing: true,
+    reasoning: true,
     addedAt: "2026-11-05",
     vendor: "openrouter",
     provider: "openrouter",
   },
   "openrouter/bodybuilder": {
-    inputPer1M: -1000000,
-    outputPer1M: -1000000,
+    inputPer1M: 0,
+    outputPer1M: 0,
+    variablePricing: true,
     addedAt: "2025-12-05",
     vendor: "openrouter",
     provider: "openrouter",
   },
   "openrouter/fusion": {
-    inputPer1M: -1000000,
-    outputPer1M: -1000000,
+    inputPer1M: 0,
+    outputPer1M: 0,
+    variablePricing: true,
     addedAt: "2026-06-13",
     vendor: "openrouter",
     provider: "openrouter",
   },
   "openrouter/pareto-code": {
-    inputPer1M: -1000000,
-    outputPer1M: -1000000,
+    inputPer1M: 0,
+    outputPer1M: 0,
+    variablePricing: true,
+    reasoning: true,
     addedAt: "2026-04-21",
     vendor: "openrouter",
     provider: "openrouter",
@@ -4130,6 +4382,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "particle-ai/particle-1": {
     inputPer1M: 0.07,
     outputPer1M: 0.5,
+    reasoning: true,
     cacheReadMultiplier: 0.428571,
     endpoints: [
       { providerName: "Particle AI", tag: "particle-ai/fp8", inputPer1M: 0.07, outputPer1M: 0.5, cacheReadMultiplier: 0.428571, quantization: "fp8", available: true, status: 0 },
@@ -4141,6 +4394,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "perceptron/perceptron-mk1": {
     inputPer1M: 0.15,
     outputPer1M: 1.5,
+    reasoning: true,
     endpoints: [
       { providerName: "Perceptron", tag: "perceptron", inputPer1M: 0.15, outputPer1M: 1.5, quantization: "unknown", available: true, status: 0 },
     ],
@@ -4151,6 +4405,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "perceptron/perceptron-mk1.5": {
     inputPer1M: 0.15,
     outputPer1M: 1.5,
+    reasoning: true,
     endpoints: [
       { providerName: "Perceptron", tag: "perceptron", inputPer1M: 0.15, outputPer1M: 1.5, quantization: "unknown", available: true, status: 0 },
     ],
@@ -4171,6 +4426,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "perplexity/sonar-deep-research": {
     inputPer1M: 2,
     outputPer1M: 8,
+    reasoning: true,
     endpoints: [
       { providerName: "Perplexity", tag: "perplexity", inputPer1M: 2, outputPer1M: 8, quantization: "unknown", available: true, status: 0 },
     ],
@@ -4191,6 +4447,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "perplexity/sonar-pro-search": {
     inputPer1M: 3,
     outputPer1M: 15,
+    reasoning: true,
     endpoints: [
       { providerName: "Perplexity", tag: "perplexity", inputPer1M: 3, outputPer1M: 15, quantization: "unknown", available: true, status: 0 },
     ],
@@ -4201,6 +4458,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "perplexity/sonar-reasoning-pro": {
     inputPer1M: 2,
     outputPer1M: 8,
+    reasoning: true,
     endpoints: [
       { providerName: "Perplexity", tag: "perplexity", inputPer1M: 2, outputPer1M: 8, quantization: "unknown", available: true, status: 0 },
     ],
@@ -4211,6 +4469,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "prime-intellect/intellect-4": {
     inputPer1M: 0.1,
     outputPer1M: 0.4,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "PrimeIntellect", tag: "primeintellect/mxfp8", inputPer1M: 0.1, outputPer1M: 0.4, cacheReadMultiplier: 0.1, quantization: "mxfp8", available: true, status: 0 },
@@ -4222,6 +4481,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "prism-ml/ternary-bonsai-2-27b": {
     inputPer1M: 0.075,
     outputPer1M: 0.5,
+    reasoning: true,
     cacheReadMultiplier: 0.5,
     endpoints: [
       { providerName: "Darkbloom", tag: "darkbloom/int4", inputPer1M: 0.075, outputPer1M: 0.5, cacheReadMultiplier: 0.5, quantization: "int4", available: true, status: 0 },
@@ -4233,6 +4493,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "prism-ml/ternary-bonsai-2-9b": {
     inputPer1M: 0.08,
     outputPer1M: 0.13,
+    reasoning: true,
     cacheReadMultiplier: 0.5,
     endpoints: [
       { providerName: "Darkbloom", tag: "darkbloom/int4", inputPer1M: 0.08, outputPer1M: 0.13, cacheReadMultiplier: 0.5, quantization: "int4", available: true, status: 0 },
@@ -4289,6 +4550,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3-14b": {
     inputPer1M: 0.12,
     outputPer1M: 0.24,
+    reasoning: true,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp8", inputPer1M: 0.12, outputPer1M: 0.24, quantization: "fp8", available: true, status: 0 },
       { providerName: "DeepInfra", tag: "deepinfra/fp8/flex", inputPer1M: 0.096, outputPer1M: 0.192, quantization: "fp8", available: true, status: 0 },
@@ -4316,6 +4578,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3-30b-a3b": {
     inputPer1M: 0.12,
     outputPer1M: 0.5,
+    reasoning: true,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp8", inputPer1M: 0.12, outputPer1M: 0.5, quantization: "fp8", available: true, status: 0 },
       { providerName: "DeepInfra", tag: "deepinfra/fp8/flex", inputPer1M: 0.096, outputPer1M: 0.4, quantization: "fp8", available: true, status: 0 },
@@ -4340,6 +4603,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3-32b": {
     inputPer1M: 0.08,
     outputPer1M: 0.28,
+    reasoning: true,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp8", inputPer1M: 0.08, outputPer1M: 0.28, quantization: "fp8", available: true, status: 0 },
       { providerName: "DeepInfra", tag: "deepinfra/fp8/flex", inputPer1M: 0.064, outputPer1M: 0.224, quantization: "fp8", available: true, status: 0 },
@@ -4448,6 +4712,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.5-122b-a10b": {
     inputPer1M: 0.26,
     outputPer1M: 2.08,
+    reasoning: true,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 0.26, outputPer1M: 2.08, quantization: "unknown", available: true, status: 0 },
     ],
@@ -4458,6 +4723,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.5-27b": {
     inputPer1M: 0.26,
     outputPer1M: 2.6,
+    reasoning: true,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 0.195, outputPer1M: 1.56, quantization: "unknown", available: true, status: 0 },
       { providerName: "Chutes", tag: "chutes/fp8", inputPer1M: 0.225, outputPer1M: 1.88, cacheReadMultiplier: 0.25, quantization: "fp8", available: true, status: 0 },
@@ -4473,6 +4739,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.5-27b:tee": {
     inputPer1M: 0.225,
     outputPer1M: 1.88,
+    reasoning: true,
     cacheReadMultiplier: 0.25,
     endpoints: [
       { providerName: "Chutes", tag: "chutes/fp8", inputPer1M: 0.225, outputPer1M: 1.88, cacheReadMultiplier: 0.25, quantization: "fp8", available: true, status: 0 },
@@ -4484,6 +4751,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.5-35b-a3b": {
     inputPer1M: 0.065,
     outputPer1M: 0.75,
+    reasoning: true,
     cacheReadMultiplier: 0.5,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 0.1625, outputPer1M: 1.3, quantization: "unknown", available: true, status: 0 },
@@ -4501,6 +4769,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.5-397b-a17b": {
     inputPer1M: 0.45,
     outputPer1M: 3,
+    reasoning: true,
     cacheReadMultiplier: 0.488889,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 0.39, outputPer1M: 2.34, quantization: "unknown", available: true, status: 0 },
@@ -4517,6 +4786,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.5-9b": {
     inputPer1M: 0.085,
     outputPer1M: 0.125,
+    reasoning: true,
     cacheReadMultiplier: 0.9,
     endpoints: [
       { providerName: "Darkbloom", tag: "darkbloom/fp4", inputPer1M: 0.07644, outputPer1M: 0.11172, cacheReadMultiplier: 0.523286, quantization: "fp4", available: true, status: 0 },
@@ -4537,6 +4807,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.5-flash-02-23": {
     inputPer1M: 0.065,
     outputPer1M: 0.26,
+    reasoning: true,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 0.065, outputPer1M: 0.26, quantization: "unknown", available: true, status: 0 },
     ],
@@ -4547,6 +4818,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.5-plus-02-15": {
     inputPer1M: 0.26,
     outputPer1M: 1.56,
+    reasoning: true,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 0.26, outputPer1M: 1.56, quantization: "unknown", available: true, status: 0 },
     ],
@@ -4558,6 +4830,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.5-plus-20260420": {
     inputPer1M: 0.3,
     outputPer1M: 1.8,
+    reasoning: true,
     cacheWriteMultiplier: 1.25,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 0.3, outputPer1M: 1.8, cacheWriteMultiplier: 1.25, quantization: "unknown", available: true, status: 0 },
@@ -4570,6 +4843,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.6-27b": {
     inputPer1M: 0.45,
     outputPer1M: 3.2,
+    reasoning: true,
     cacheReadMultiplier: 0.222222,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 0.45, outputPer1M: 2.7, quantization: "unknown", available: true, status: 0 },
@@ -4587,6 +4861,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.6-27b:tee": {
     inputPer1M: 0.31,
     outputPer1M: 3.04,
+    reasoning: true,
     cacheReadMultiplier: 0.38,
     endpoints: [
       { providerName: "Chutes", tag: "chutes/fp8", inputPer1M: 0.31, outputPer1M: 3.04, cacheReadMultiplier: 0.38, quantization: "fp8", available: true, status: 0 },
@@ -4598,6 +4873,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.6-35b-a3b": {
     inputPer1M: 0.111,
     outputPer1M: 0.835,
+    reasoning: true,
     cacheReadMultiplier: 0.900901,
     endpoints: [
       { providerName: "AkashML", tag: "akashml/fp8", inputPer1M: 0.1, outputPer1M: 0.9, cacheReadMultiplier: 0.5, quantization: "fp8", available: true, status: 0 },
@@ -4620,6 +4896,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.6-flash": {
     inputPer1M: 0.1875,
     outputPer1M: 1.125,
+    reasoning: true,
     cacheWriteMultiplier: 1.25,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 0.1875, outputPer1M: 1.125, cacheWriteMultiplier: 1.25, quantization: "unknown", available: true, status: 0 },
@@ -4632,6 +4909,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.6-plus": {
     inputPer1M: 0.325,
     outputPer1M: 1.95,
+    reasoning: true,
     cacheWriteMultiplier: 1.25,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 0.325, outputPer1M: 1.95, cacheWriteMultiplier: 1.25, quantization: "unknown", available: true, status: 0 },
@@ -4644,6 +4922,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.7-flash": {
     inputPer1M: 0.03,
     outputPer1M: 0.13,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     cacheWriteMultiplier: 1.266667,
     endpoints: [
@@ -4657,6 +4936,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.7-max": {
     inputPer1M: 1.475,
     outputPer1M: 4.425,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -4669,6 +4949,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.7-plus": {
     inputPer1M: 0.32,
     outputPer1M: 1.28,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -4683,6 +4964,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.7-plus:batch": {
     inputPer1M: 0.23,
     outputPer1M: 0.92,
+    reasoning: true,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 0.23, outputPer1M: 0.92, quantization: "unknown", available: true, status: 0 },
     ],
@@ -4693,6 +4975,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.8-2.4t-a95b": {
     inputPer1M: 2,
     outputPer1M: 6,
+    reasoning: true,
     cacheReadMultiplier: 0.125,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 2, outputPer1M: 6, cacheReadMultiplier: 0.125, cacheWriteMultiplier: 1.25, quantization: "unknown", available: true, status: 0 },
@@ -4706,6 +4989,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.8-27b": {
     inputPer1M: 0.06,
     outputPer1M: 1.96,
+    reasoning: true,
     cacheReadMultiplier: 0.983333,
     endpoints: [
       { providerName: "AkashML", tag: "akashml/fp8", inputPer1M: 0.225, outputPer1M: 1.98, cacheReadMultiplier: 0.222222, quantization: "fp8", available: true, status: 0 },
@@ -4740,6 +5024,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.8-27b:batch": {
     inputPer1M: 0.16,
     outputPer1M: 2,
+    reasoning: true,
     cacheReadMultiplier: 0.25,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/bf16", inputPer1M: 0.16, outputPer1M: 2, cacheReadMultiplier: 0.25, quantization: "bf16", available: true, status: 0 },
@@ -4751,6 +5036,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.8-27b:tee": {
     inputPer1M: 0.075,
     outputPer1M: 1.56,
+    reasoning: true,
     cacheReadMultiplier: 0.272,
     endpoints: [
       { providerName: "Chutes", tag: "chutes/fp8", inputPer1M: 0.075, outputPer1M: 1.56, cacheReadMultiplier: 0.272, quantization: "fp8", available: true, status: 0 },
@@ -4762,6 +5048,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.8-flash": {
     inputPer1M: 0.15,
     outputPer1M: 0.47,
+    reasoning: true,
     cacheReadMultiplier: 0.106667,
     cacheWriteMultiplier: 1.333333,
     endpoints: [
@@ -4775,6 +5062,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.8-max-0902": {
     inputPer1M: 2,
     outputPer1M: 6,
+    reasoning: true,
     cacheReadMultiplier: 0.125,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -4788,6 +5076,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.8-max-0902:batch": {
     inputPer1M: 1.15,
     outputPer1M: 3.45,
+    reasoning: true,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 1.15, outputPer1M: 3.45, quantization: "unknown", available: true, status: 0 },
     ],
@@ -4798,6 +5087,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.8-max-prime": {
     inputPer1M: 4,
     outputPer1M: 12,
+    reasoning: true,
     cacheReadMultiplier: 0.125,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 4, outputPer1M: 12, cacheReadMultiplier: 0.125, quantization: "unknown", available: true, status: 0 },
@@ -4809,6 +5099,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen3.8-omni-flash": {
     inputPer1M: 0.15,
     outputPer1M: 0.47,
+    reasoning: true,
     cacheReadMultiplier: 0.106667,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 0.15, outputPer1M: 0.47, cacheReadMultiplier: 0.106667, quantization: "unknown", available: true, status: 0 },
@@ -4820,6 +5111,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen4-35b-a3b": {
     inputPer1M: 0.02,
     outputPer1M: 0.15,
+    reasoning: true,
     endpoints: [
       { providerName: "AkashML", tag: "akashml/fp8", inputPer1M: 0.06, outputPer1M: 0.36, cacheReadMultiplier: 0.05, quantization: "fp8", available: true, status: 0 },
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 0.06, outputPer1M: 0.36, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25, quantization: "unknown", available: true, status: 0 },
@@ -4847,6 +5139,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen4-35b-a3b:batch": {
     inputPer1M: 0.03,
     outputPer1M: 0.18,
+    reasoning: true,
     cacheReadMultiplier: 0.066667,
     endpoints: [
       { providerName: "Morph", tag: "morph/fp8", inputPer1M: 0.03, outputPer1M: 0.18, cacheReadMultiplier: 0.066667, quantization: "fp8", available: true, status: 0 },
@@ -4858,6 +5151,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen4-35b-a3b:tee": {
     inputPer1M: 0.029,
     outputPer1M: 0.175,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     endpoints: [
       { providerName: "Chutes", tag: "chutes/fp4", inputPer1M: 0.036, outputPer1M: 0.22, cacheReadMultiplier: 0.05, quantization: "fp4", available: true, status: 0 },
@@ -4870,6 +5164,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "qwen/qwen4-max": {
     inputPer1M: 1.425,
     outputPer1M: 4.275,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     endpoints: [
@@ -4883,6 +5178,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "radixark/daisyrose-27b": {
     inputPer1M: 0.2,
     outputPer1M: 2.5,
+    reasoning: true,
     cacheReadMultiplier: 0.25,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp8", inputPer1M: 0.2, outputPer1M: 2.5, cacheReadMultiplier: 0.25, quantization: "fp8", available: true, status: 0 },
@@ -4894,6 +5190,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "reflection/beam-1.0-501b-a23b": {
     inputPer1M: 0.125,
     outputPer1M: 0.4,
+    reasoning: true,
     cacheReadMultiplier: 0.12,
     endpoints: [
       { providerName: "BaseTen", tag: "baseten/fp4", inputPer1M: 0.4, outputPer1M: 1.2, cacheReadMultiplier: 0.1, quantization: "fp4", available: true, status: 0 },
@@ -4910,6 +5207,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "rekaai/reka-edge": {
     inputPer1M: 0.1,
     outputPer1M: 0.1,
+    reasoning: true,
     endpoints: [
       { providerName: "Reka", tag: "reka", inputPer1M: 0.1, outputPer1M: 0.1, quantization: "unknown", available: true, status: 0 },
     ],
@@ -4920,6 +5218,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "rekaai/reka-flash-3": {
     inputPer1M: 0.1,
     outputPer1M: 0.2,
+    reasoning: true,
     endpoints: [
       { providerName: "Reka", tag: "reka", inputPer1M: 0.1, outputPer1M: 0.2, quantization: "unknown", available: true, status: 0 },
     ],
@@ -4950,6 +5249,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "ricursiveai/ripple-65b-preview": {
     inputPer1M: 0.2,
     outputPer1M: 0.6,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Together", tag: "together", inputPer1M: 0.2, outputPer1M: 0.6, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -4961,6 +5261,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "sakana/fugu-max": {
     inputPer1M: 2,
     outputPer1M: 6,
+    reasoning: true,
     cacheReadMultiplier: 0.125,
     endpoints: [
       { providerName: "Sakana AI", tag: "sakana", inputPer1M: 2, outputPer1M: 6, cacheReadMultiplier: 0.125, quantization: "unknown", available: true, status: 0 },
@@ -4972,6 +5273,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "sakana/fugu-ultra": {
     inputPer1M: 5,
     outputPer1M: 30,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Sakana AI", tag: "sakana", inputPer1M: 5, outputPer1M: 30, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -4984,6 +5286,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "sakana/fugu-ultra-v2": {
     inputPer1M: 5,
     outputPer1M: 30,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Sakana AI", tag: "sakana", inputPer1M: 5, outputPer1M: 30, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -4996,6 +5299,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "sakana/sakana-namazu": {
     inputPer1M: 1.9,
     outputPer1M: 6,
+    reasoning: true,
     cacheReadMultiplier: 0.157895,
     endpoints: [
       { providerName: "Sakana AI", tag: "sakana", inputPer1M: 1.9, outputPer1M: 6, cacheReadMultiplier: 0.157895, quantization: "unknown", available: true, status: 0 },
@@ -5037,6 +5341,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "stepfun/step-3.7-flash": {
     inputPer1M: 0.2,
     outputPer1M: 1.15,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "StepFun", tag: "stepfun/fp8", inputPer1M: 0.2, outputPer1M: 1.15, cacheReadMultiplier: 0.2, quantization: "fp8", available: true, status: 0 },
@@ -5048,6 +5353,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "stepfun/step-5": {
     inputPer1M: 1,
     outputPer1M: 2.7,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "StepFun", tag: "stepfun/fp8", inputPer1M: 1, outputPer1M: 2.7, cacheReadMultiplier: 0.1, quantization: "fp8", available: true, status: 0 },
@@ -5090,6 +5396,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "tencent/hy4": {
     inputPer1M: 0.417,
     outputPer1M: 1.2505,
+    reasoning: true,
     cacheReadMultiplier: 0.05036,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp8", inputPer1M: 0.834, outputPer1M: 2.501, cacheReadMultiplier: 0.05036, quantization: "fp8", available: true, status: 0 },
@@ -5103,6 +5410,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "tencent/hy4-flash": {
     inputPer1M: 0.07,
     outputPer1M: 0.281,
+    reasoning: true,
     cacheReadMultiplier: 0.042857,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp8", inputPer1M: 0.07, outputPer1M: 0.281, cacheReadMultiplier: 0.042857, quantization: "fp8", available: true, status: 0 },
@@ -5151,6 +5459,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "thinkingmachines/inkling": {
     inputPer1M: 1.2,
     outputPer1M: 5,
+    reasoning: true,
     cacheReadMultiplier: 0.225,
     endpoints: [
       { providerName: "Modal", tag: "modal/nvfp4", inputPer1M: 1.2, outputPer1M: 5, cacheReadMultiplier: 0.225, quantization: "nvfp4", available: true, status: 0 },
@@ -5162,6 +5471,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "thinkingmachines/inkling-2-mini": {
     inputPer1M: 0.02475,
     outputPer1M: 0.099,
+    reasoning: true,
     cacheReadMultiplier: 0.475152,
     endpoints: [
       { providerName: "Chutes", tag: "chutes/fp4", inputPer1M: 0.06, outputPer1M: 0.24, cacheReadMultiplier: 0.473, quantization: "fp4", available: true, status: 0 },
@@ -5182,6 +5492,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "thinkingmachines/inkling-2-mini:tee": {
     inputPer1M: 0.06,
     outputPer1M: 0.24,
+    reasoning: true,
     cacheReadMultiplier: 0.473,
     endpoints: [
       { providerName: "Chutes", tag: "chutes/fp4", inputPer1M: 0.06, outputPer1M: 0.24, cacheReadMultiplier: 0.473, quantization: "fp4", available: true, status: 0 },
@@ -5193,6 +5504,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "thinkingmachines/inkling-2-small": {
     inputPer1M: 0.15,
     outputPer1M: 0.5,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "Cerebras", tag: "cerebras/fp16", inputPer1M: 0.19, outputPer1M: 1.5, quantization: "fp16", available: true, status: 0 },
@@ -5215,6 +5527,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "thinkingmachines/inkling-small": {
     inputPer1M: 0.45,
     outputPer1M: 1.2,
+    reasoning: true,
     cacheReadMultiplier: 0.222222,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp4", inputPer1M: 0.45, outputPer1M: 1.2, cacheReadMultiplier: 0.222222, quantization: "fp4", available: true, status: 0 },
@@ -5226,6 +5539,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "thinkingmachines/inkling-small:batch": {
     inputPer1M: 0.36,
     outputPer1M: 0.96,
+    reasoning: true,
     cacheReadMultiplier: 0.222222,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp8", inputPer1M: 0.36, outputPer1M: 0.96, cacheReadMultiplier: 0.222222, quantization: "fp8", available: true, status: 0 },
@@ -5237,6 +5551,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "tngtech/deepseek-r1t2-chimera": {
     inputPer1M: 1,
     outputPer1M: 2.625,
+    reasoning: true,
     cacheReadMultiplier: 0.02,
     endpoints: [
       { providerName: "Featherless", tag: "featherless/fp4", inputPer1M: 1, outputPer1M: 2.625, cacheReadMultiplier: 0.02, quantization: "fp4", available: true, status: 0 },
@@ -5246,8 +5561,10 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
     provider: "openrouter",
   },
   "typesafe/jev-router": {
-    inputPer1M: -1000000,
-    outputPer1M: -1000000,
+    inputPer1M: 0,
+    outputPer1M: 0,
+    variablePricing: true,
+    reasoning: true,
     addedAt: "2026-09-25",
     vendor: "typesafe",
     provider: "openrouter",
@@ -5255,6 +5572,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "upstage/solar-mini-4-5": {
     inputPer1M: 0.03,
     outputPer1M: 0.12,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Upstage", tag: "upstage/zdr", inputPer1M: 0.03, outputPer1M: 0.12, cacheReadMultiplier: 0.1, quantization: "unknown", available: true, status: 0 },
@@ -5266,6 +5584,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "upstage/solar-pro-4-contributor": {
     inputPer1M: 0.09,
     outputPer1M: 0.36,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "Upstage", tag: "upstage", inputPer1M: 0.09, outputPer1M: 0.36, cacheReadMultiplier: 0.2, quantization: "unknown", available: true, status: 0 },
@@ -5277,6 +5596,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "upstage/solar-pro4": {
     inputPer1M: 0.15,
     outputPer1M: 0.6,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "KT", tag: "kt", inputPer1M: 0.3, outputPer1M: 1.2, cacheReadMultiplier: 0.2, quantization: "unknown", available: true, status: 0 },
@@ -5299,6 +5619,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "x-ai/grok-4.20": {
     inputPer1M: 1.25,
     outputPer1M: 2.5,
+    reasoning: true,
     cacheReadMultiplier: 0.16,
     endpoints: [
       { providerName: "xAI", tag: "xai", inputPer1M: 1.25, outputPer1M: 2.5, cacheReadMultiplier: 0.16, quantization: "unknown", available: true, status: 0 },
@@ -5314,6 +5635,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "x-ai/grok-4.20-multi-agent": {
     inputPer1M: 1.25,
     outputPer1M: 2.5,
+    reasoning: true,
     cacheReadMultiplier: 0.16,
     endpoints: [
       { providerName: "xAI", tag: "xai", inputPer1M: 1.25, outputPer1M: 2.5, cacheReadMultiplier: 0.16, quantization: "unknown", available: true, status: 0 },
@@ -5329,6 +5651,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "x-ai/grok-4.3": {
     inputPer1M: 1.25,
     outputPer1M: 2.5,
+    reasoning: true,
     cacheReadMultiplier: 0.16,
     endpoints: [
       { providerName: "xAI", tag: "xai", inputPer1M: 1.25, outputPer1M: 2.5, cacheReadMultiplier: 0.16, quantization: "unknown", available: true, status: 0 },
@@ -5344,6 +5667,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "x-ai/grok-4.3:batch": {
     inputPer1M: 1,
     outputPer1M: 2,
+    reasoning: true,
     cacheReadMultiplier: 0.16,
     endpoints: [
       { providerName: "xAI", tag: "xai", inputPer1M: 1, outputPer1M: 2, cacheReadMultiplier: 0.16, quantization: "unknown", available: true, status: 0 },
@@ -5356,6 +5680,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "x-ai/grok-4.5": {
     inputPer1M: 2,
     outputPer1M: 6,
+    reasoning: true,
     cacheReadMultiplier: 0.15,
     endpoints: [
       { providerName: "xAI", tag: "xai", inputPer1M: 2, outputPer1M: 6, cacheReadMultiplier: 0.15, quantization: "unknown", available: true, status: 0 },
@@ -5371,6 +5696,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "x-ai/grok-4.6": {
     inputPer1M: 2,
     outputPer1M: 6,
+    reasoning: true,
     cacheReadMultiplier: 0.25,
     endpoints: [
       { providerName: "xAI", tag: "xai", inputPer1M: 2, outputPer1M: 6, cacheReadMultiplier: 0.25, quantization: "unknown", available: true, status: 0 },
@@ -5386,6 +5712,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "x-ai/grok-4.6:batch": {
     inputPer1M: 1.6,
     outputPer1M: 4.8,
+    reasoning: true,
     cacheReadMultiplier: 0.25,
     endpoints: [
       { providerName: "xAI", tag: "xai", inputPer1M: 1.6, outputPer1M: 4.8, cacheReadMultiplier: 0.25, quantization: "unknown", available: true, status: 0 },
@@ -5398,6 +5725,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "x-ai/grok-4.7": {
     inputPer1M: 2,
     outputPer1M: 6,
+    reasoning: true,
     cacheReadMultiplier: 0.25,
     endpoints: [
       { providerName: "Amazon Bedrock", tag: "amazon-bedrock/global", inputPer1M: 2, outputPer1M: 6, cacheReadMultiplier: 0.25, quantization: "unknown", available: true, status: 0 },
@@ -5415,6 +5743,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "x-ai/grok-4.7:batch": {
     inputPer1M: 1.6,
     outputPer1M: 4.8,
+    reasoning: true,
     cacheReadMultiplier: 0.25,
     endpoints: [
       { providerName: "xAI", tag: "xai", inputPer1M: 1.6, outputPer1M: 4.8, cacheReadMultiplier: 0.25, quantization: "unknown", available: true, status: 0 },
@@ -5427,6 +5756,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "xiaomi/mimo-v2.6-flash": {
     inputPer1M: 0.14,
     outputPer1M: 0.28,
+    reasoning: true,
     cacheReadMultiplier: 0.02,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp8", inputPer1M: 0.14, outputPer1M: 0.28, cacheReadMultiplier: 0.02, quantization: "fp8", available: true, status: 0 },
@@ -5441,6 +5771,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "xiaomi/mimo-v2.6-flash-mopd": {
     inputPer1M: 0.5,
     outputPer1M: 1,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     endpoints: [
       { providerName: "Featherless", tag: "featherless/fp8", inputPer1M: 0.5, outputPer1M: 1, cacheReadMultiplier: 0.1, quantization: "fp8", available: true, status: 0 },
@@ -5452,6 +5783,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "xiaomi/mimo-v2.6-pro": {
     inputPer1M: 0.435,
     outputPer1M: 0.87,
+    reasoning: true,
     cacheReadMultiplier: 0.008276,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp8", inputPer1M: 0.387, outputPer1M: 0.783, cacheReadMultiplier: 0.008372, quantization: "fp8", available: true, status: 0 },
@@ -5465,6 +5797,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "xiaomi/mimo-v2.6-pro-ultraspeed": {
     inputPer1M: 4.35,
     outputPer1M: 8.7,
+    reasoning: true,
     cacheReadMultiplier: 0.008276,
     endpoints: [
       { providerName: "Xiaomi", tag: "xiaomi/fp8", inputPer1M: 4.35, outputPer1M: 8.7, cacheReadMultiplier: 0.008276, quantization: "fp8", available: true, status: 0 },
@@ -5476,6 +5809,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "z-ai/glm-4.5-air": {
     inputPer1M: 0.2,
     outputPer1M: 1.1,
+    reasoning: true,
     cacheReadMultiplier: 0.15,
     endpoints: [
       { providerName: "SiliconFlow", tag: "siliconflow/fp8", inputPer1M: 0.14, outputPer1M: 0.86, quantization: "fp8", available: true, status: 0 },
@@ -5488,6 +5822,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "z-ai/glm-4.6": {
     inputPer1M: 0.5,
     outputPer1M: 2,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp4", inputPer1M: 0.5, outputPer1M: 2, cacheReadMultiplier: 0.2, quantization: "fp4", available: true, status: 0 },
@@ -5500,6 +5835,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "z-ai/glm-4.6v": {
     inputPer1M: 0.3,
     outputPer1M: 0.9,
+    reasoning: true,
     cacheReadMultiplier: 0.166667,
     endpoints: [
       { providerName: "Z.AI", tag: "z-ai/fp8", inputPer1M: 0.3, outputPer1M: 0.9, cacheReadMultiplier: 0.166667, quantization: "fp8", available: true, status: 0 },
@@ -5511,6 +5847,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "z-ai/glm-4.7": {
     inputPer1M: 0.4,
     outputPer1M: 1.75,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp4", inputPer1M: 0.4, outputPer1M: 1.75, cacheReadMultiplier: 0.2, quantization: "fp4", available: true, status: 0 },
@@ -5523,6 +5860,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "z-ai/glm-4.7-flash": {
     inputPer1M: 0.0605,
     outputPer1M: 0.4,
+    reasoning: true,
     endpoints: [
       { providerName: "Cloudflare", tag: "cloudflare", inputPer1M: 0.0605, outputPer1M: 0.4, quantization: "unknown", available: true, status: 0 },
     ],
@@ -5533,6 +5871,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "z-ai/glm-5": {
     inputPer1M: 0.6,
     outputPer1M: 1.92,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "Amazon Bedrock", tag: "amazon-bedrock", inputPer1M: 1, outputPer1M: 3.2, quantization: "unknown", available: true, status: 0 },
@@ -5547,6 +5886,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "z-ai/glm-5.1": {
     inputPer1M: 0.966,
     outputPer1M: 3.036,
+    reasoning: true,
     cacheReadMultiplier: 0.185714,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba/fp8", inputPer1M: 1.33, outputPer1M: 4.18, cacheReadMultiplier: 0.185714, quantization: "fp8", available: true, status: 0 },
@@ -5562,6 +5902,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "z-ai/glm-5.1:tee": {
     inputPer1M: 1.25,
     outputPer1M: 4,
+    reasoning: true,
     cacheReadMultiplier: 0.16,
     endpoints: [
       { providerName: "Chutes", tag: "chutes/fp8", inputPer1M: 1.25, outputPer1M: 4, cacheReadMultiplier: 0.16, quantization: "fp8", available: true, status: 0 },
@@ -5573,6 +5914,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "z-ai/glm-5.2": {
     inputPer1M: 0.62,
     outputPer1M: 2.42,
+    reasoning: true,
     cacheReadMultiplier: 0.225806,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba/fast", inputPer1M: 2.31, outputPer1M: 7.26, cacheReadMultiplier: 0.2, quantization: "fp8", available: true, status: 0 },
@@ -5606,6 +5948,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "z-ai/glm-5.3": {
     inputPer1M: 0.0697,
     outputPer1M: 1.4,
+    reasoning: true,
     cacheReadMultiplier: 0.988522,
     endpoints: [
       { providerName: "AkashML", tag: "akashml/fp4", inputPer1M: 0.19, outputPer1M: 4.4, cacheReadMultiplier: 1, quantization: "fp4", available: true, status: 0 },
@@ -5669,6 +6012,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "z-ai/glm-5.3-flash": {
     inputPer1M: 0.042,
     outputPer1M: 0.184,
+    reasoning: true,
     cacheReadMultiplier: 0.97619,
     endpoints: [
       { providerName: "Baidu", tag: "baidu/fp8", inputPer1M: 0.15, outputPer1M: 0.5, cacheReadMultiplier: 0.2, quantization: "fp8", available: true, status: 0 },
@@ -5725,6 +6069,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "z-ai/glm-5.3-flash:batch": {
     inputPer1M: 0.023,
     outputPer1M: 0.068,
+    reasoning: true,
     cacheReadMultiplier: 0.391304,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp4", inputPer1M: 0.12, outputPer1M: 0.4, cacheReadMultiplier: 0.2, quantization: "fp4", available: true, status: 0 },
@@ -5738,6 +6083,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "z-ai/glm-5.3-flash:tee": {
     inputPer1M: 0.08,
     outputPer1M: 0.5,
+    reasoning: true,
     cacheReadMultiplier: 0.15,
     endpoints: [
       { providerName: "Near AI", tag: "near-ai/fp8", inputPer1M: 0.08, outputPer1M: 0.5, cacheReadMultiplier: 0.15, quantization: "fp8", available: true, status: 0 },
@@ -5749,6 +6095,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "z-ai/glm-5.3-flashx": {
     inputPer1M: 0.37,
     outputPer1M: 1.25,
+    reasoning: true,
     cacheReadMultiplier: 0.202703,
     endpoints: [
       { providerName: "Z.AI", tag: "z-ai/fp8", inputPer1M: 0.37, outputPer1M: 1.25, cacheReadMultiplier: 0.202703, quantization: "fp8", available: true, status: 0 },
@@ -5760,6 +6107,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "z-ai/glm-5.3-flashx-legal": {
     inputPer1M: 0.37,
     outputPer1M: 1.25,
+    reasoning: true,
     cacheReadMultiplier: 0.202703,
     endpoints: [
       { providerName: "Z.AI", tag: "z-ai/fp8", inputPer1M: 0.37, outputPer1M: 1.25, cacheReadMultiplier: 0.202703, quantization: "fp8", available: true, status: 0 },
@@ -5771,6 +6119,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "z-ai/glm-5.3-prime": {
     inputPer1M: 1.68,
     outputPer1M: 5.28,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 1.68, outputPer1M: 5.28, cacheReadMultiplier: 0.2, quantization: "unknown", available: true, status: 0 },
@@ -5782,6 +6131,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "z-ai/glm-5.3:batch": {
     inputPer1M: 0.28,
     outputPer1M: 1.249,
+    reasoning: true,
     cacheReadMultiplier: 0.217857,
     endpoints: [
       { providerName: "DeepInfra", tag: "deepinfra/fp4", inputPer1M: 0.45, outputPer1M: 2, cacheReadMultiplier: 0.222222, quantization: "fp4", available: true, status: 0 },
@@ -5794,6 +6144,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "z-ai/glm-5.4": {
     inputPer1M: 1.4,
     outputPer1M: 4.4,
+    reasoning: true,
     cacheReadMultiplier: 0.185714,
     endpoints: [
       { providerName: "Alibaba", tag: "alibaba", inputPer1M: 1.61, outputPer1M: 5.06, cacheReadMultiplier: 0.2, quantization: "unknown", available: true, status: 0 },
@@ -5816,6 +6167,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "z-ai/glm-5v-turbo": {
     inputPer1M: 1.2,
     outputPer1M: 4,
+    reasoning: true,
     cacheReadMultiplier: 0.2,
     endpoints: [
       { providerName: "Z.AI", tag: "z-ai/fp8", inputPer1M: 1.2, outputPer1M: 4, cacheReadMultiplier: 0.2, quantization: "fp8", available: true, status: 0 },
@@ -5827,6 +6179,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~anthropic/claude-fable-latest": {
     inputPer1M: 8,
     outputPer1M: 40,
+    reasoning: true,
     cacheReadMultiplier: 0.025,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -5837,6 +6190,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~anthropic/claude-haiku-latest": {
     inputPer1M: 0.1,
     outputPer1M: 0.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -5848,6 +6202,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~anthropic/claude-opus-latest": {
     inputPer1M: 4,
     outputPer1M: 20,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -5858,6 +6213,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~anthropic/claude-sonnet-latest": {
     inputPer1M: 2,
     outputPer1M: 10,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     cacheWrite1hMultiplier: 2,
@@ -5868,6 +6224,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~deepseek/deepseek-flash-latest": {
     inputPer1M: 0.034,
     outputPer1M: 0.6,
+    reasoning: true,
     cacheReadMultiplier: 0.485294,
     addedAt: "2026-09-14",
     vendor: "~deepseek",
@@ -5876,6 +6233,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~deepseek/deepseek-flash-latest:tee": {
     inputPer1M: 0.55,
     outputPer1M: 1.4,
+    reasoning: true,
     cacheReadMultiplier: 0.14,
     addedAt: "2026-09-14",
     vendor: "~deepseek",
@@ -5884,6 +6242,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~deepseek/deepseek-pro-latest": {
     inputPer1M: 1.32,
     outputPer1M: 3.96,
+    reasoning: true,
     cacheReadMultiplier: 0.033333,
     addedAt: "2026-09-14",
     vendor: "~deepseek",
@@ -5892,6 +6251,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~deepseek/deepseek-v4-flash-latest": {
     inputPer1M: 0.06,
     outputPer1M: 0.18,
+    reasoning: true,
     cacheReadMultiplier: 0.25,
     addedAt: "2026-08-01",
     vendor: "~deepseek",
@@ -5900,6 +6260,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~google/gemini-carbon-latest": {
     inputPer1M: 4,
     outputPer1M: 20,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     addedAt: "2026-11-30",
     vendor: "~google",
@@ -5908,6 +6269,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~google/gemini-flash-latest": {
     inputPer1M: 1.5,
     outputPer1M: 7.5,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     addedAt: "2026-04-27",
     vendor: "~google",
@@ -5916,6 +6278,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~google/gemini-helium-latest": {
     inputPer1M: 1.5,
     outputPer1M: 7.5,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     addedAt: "2026-12-18",
     vendor: "~google",
@@ -5924,6 +6287,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~google/gemini-neon-latest": {
     inputPer1M: 3,
     outputPer1M: 15,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     addedAt: "2026-11-30",
     vendor: "~google",
@@ -5932,6 +6296,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~google/gemini-pro-latest": {
     inputPer1M: 4,
     outputPer1M: 20,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     addedAt: "2026-04-27",
     vendor: "~google",
@@ -5940,6 +6305,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~moonshotai/kimi-latest": {
     inputPer1M: 0.192,
     outputPer1M: 15.9,
+    reasoning: true,
     cacheReadMultiplier: 0.947917,
     addedAt: "2026-04-27",
     vendor: "~moonshotai",
@@ -5948,6 +6314,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~moonshotai/kimi-latest:tee": {
     inputPer1M: 1.85,
     outputPer1M: 9.5,
+    reasoning: true,
     cacheReadMultiplier: 0.0757,
     addedAt: "2026-04-27",
     vendor: "~moonshotai",
@@ -5956,6 +6323,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~moonshotai/kimi-pro-latest": {
     inputPer1M: 0.207,
     outputPer1M: 8.1,
+    reasoning: true,
     cacheReadMultiplier: 0.748792,
     addedAt: "2026-11-30",
     vendor: "~moonshotai",
@@ -5964,6 +6332,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~openai/gpt-astra-latest": {
     inputPer1M: 8,
     outputPer1M: 40,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     tiers: [{ aboveInputTokens: 272000, inputPer1M: 16, outputPer1M: 60, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25 }],
@@ -5974,6 +6343,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~openai/gpt-luna-latest": {
     inputPer1M: 0.1,
     outputPer1M: 0.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     cacheWriteMultiplier: 1.25,
     tiers: [{ aboveInputTokens: 272000, inputPer1M: 0.2, outputPer1M: 0.75, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25 }],
@@ -5984,6 +6354,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~openai/gpt-mini-latest": {
     inputPer1M: 0.75,
     outputPer1M: 4.5,
+    reasoning: true,
     cacheReadMultiplier: 0.1,
     addedAt: "2026-04-27",
     vendor: "~openai",
@@ -5992,6 +6363,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~openai/gpt-sol-latest": {
     inputPer1M: 2,
     outputPer1M: 10,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     tiers: [{ aboveInputTokens: 272000, inputPer1M: 4, outputPer1M: 15, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25 }],
@@ -6002,6 +6374,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~openai/gpt-terra-latest": {
     inputPer1M: 1,
     outputPer1M: 5,
+    reasoning: true,
     cacheReadMultiplier: 0.05,
     cacheWriteMultiplier: 1.25,
     tiers: [{ aboveInputTokens: 272000, inputPer1M: 2, outputPer1M: 7.5, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25 }],
@@ -6010,8 +6383,9 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
     provider: "openrouter",
   },
   "~unbiased/pareto-latest": {
-    inputPer1M: -1000000,
-    outputPer1M: -1000000,
+    inputPer1M: 0,
+    outputPer1M: 0,
+    variablePricing: true,
     addedAt: "2026-10-13",
     vendor: "~unbiased",
     provider: "openrouter",
@@ -6019,6 +6393,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~x-ai/grok-latest": {
     inputPer1M: 2,
     outputPer1M: 6,
+    reasoning: true,
     cacheReadMultiplier: 0.25,
     tiers: [{ aboveInputTokens: 200000, inputPer1M: 4, outputPer1M: 12, cacheReadMultiplier: 0.25 }],
     addedAt: "2026-07-08",
@@ -6028,6 +6403,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~z-ai/glm-flash-latest": {
     inputPer1M: 0.042,
     outputPer1M: 0.184,
+    reasoning: true,
     cacheReadMultiplier: 0.97619,
     addedAt: "2026-08-27",
     vendor: "~z-ai",
@@ -6036,6 +6412,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~z-ai/glm-flash-latest:tee": {
     inputPer1M: 0.08,
     outputPer1M: 0.5,
+    reasoning: true,
     cacheReadMultiplier: 0.15,
     addedAt: "2026-08-27",
     vendor: "~z-ai",
@@ -6044,6 +6421,7 @@ export const OPENROUTER_ROUTES: Record<string, LLMPricing> = {
   "~z-ai/glm-latest": {
     inputPer1M: 1.4,
     outputPer1M: 4.4,
+    reasoning: true,
     cacheReadMultiplier: 0.185714,
     addedAt: "2026-08-19",
     vendor: "~z-ai",

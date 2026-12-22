@@ -412,6 +412,70 @@ describe("llm:openrouter generator", () => {
     )
   })
 
+  it("maps a -1 price to variablePricing and never emits a negative price", async () => {
+    const main = {
+      data: [
+        {
+          id: "vendor/variable",
+          pricing: { prompt: "-1", completion: "-1", input_cache_read: "-1" },
+          reasoning: { mandatory: true },
+        },
+        {
+          id: "vendor/reasoning-param",
+          pricing: { prompt: "0.000001", completion: "0.000002" },
+          supported_parameters: ["reasoning"],
+        },
+        {
+          id: "vendor/plain",
+          pricing: { prompt: "0.000001", completion: "0.000002" },
+        },
+      ],
+    }
+    const endpoints = {
+      endpoints: {
+        "vendor/variable": [
+          {
+            provider_name: "Host A",
+            pricing: { prompt: "-1", completion: "-1" },
+            status: 0,
+          },
+        ],
+      },
+    }
+    const ctx: GeneratorContext = {
+      refresh: false,
+      async fetchSource(src) {
+        return src.id === "llm-openrouter" ? main : endpoints
+      },
+    }
+    const files = await llmOpenRouterGenerator.generate(ctx)
+    const src = files[OUTPUT_PATH]!
+
+    const variableBlock = entryBlock(src, "vendor/variable")
+    expect(variableBlock).toContain("inputPer1M: 0,")
+    expect(variableBlock).toContain("outputPer1M: 0,")
+    expect(variableBlock).toContain("variablePricing: true,")
+    expect(variableBlock).toContain("reasoning: true,")
+    expect(variableBlock).not.toContain("cacheReadMultiplier")
+    expect(variableBlock).not.toContain("endpoints:")
+    expect(entryBlock(src, "vendor/reasoning-param")).toContain("reasoning: true,")
+    expect(entryBlock(src, "vendor/plain")).not.toContain("reasoning:")
+
+    expect(src).not.toMatch(/(?:inputPer1M|outputPer1M|cache\w*Multiplier):\s*-/)
+  })
+
+  it("never emits a negative price from the committed snapshot and flags every -1 route", async () => {
+    const files = await llmOpenRouterGenerator.generate(offlineCtx())
+    const src = files[OUTPUT_PATH]!
+    expect(src).not.toMatch(/(?:inputPer1M|outputPer1M|cache\w*Multiplier):\s*-/)
+
+    for (const route of await snapshotRoutes()) {
+      if (route.pricing?.prompt === "-1" || route.pricing?.completion === "-1") {
+        expect(entryBlock(src, route.id), route.id).toContain("variablePricing: true,")
+      }
+    }
+  })
+
   it("declares the expected generator metadata", () => {
     expect(llmOpenRouterGenerator.name).toBe("llm:openrouter")
     expect(llmOpenRouterGenerator.modality).toBe("llm")

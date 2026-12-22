@@ -39,6 +39,9 @@ export const LlmPricingSchema = z.object({
   creditOutputPer1M: z.number().nonnegative(),
   cacheReadMultiplier: z.number().nonnegative().optional(),
   cacheWriteMultiplier: z.number().nonnegative().optional(),
+  cacheWrite1hMultiplier: z.number().nonnegative().optional(),
+  variablePricing: z.boolean().optional(),
+  reasoning: z.boolean().optional(),
   // Per-hosting-provider rates from OpenRouter's /endpoints route. Optional:
   // existing rows and consumers keep the flat route-level fields.
   endpoints: z.array(LlmPricingEndpointSchema).optional(),
