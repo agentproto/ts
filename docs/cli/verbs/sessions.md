@@ -1676,8 +1676,21 @@ the parameter every frame is delivered. An unknown entry matches nothing and
 is not an error. Older daemons ignore the parameter and send every frame, so
 clients should keep filtering on their side too.
 
+Every stored frame carries an SSE `id: <epoch>-<seq>` line, where `epoch` is
+the daemon ring creation time in ms and `seq` increments by one per stored
+frame. The JSON payload is unchanged, and `remote-log` diagnostic frames are
+never stored and carry no `id`. The daemon keeps the last 1000 frames or 2 MB
+of serialized frames, whichever comes first. Reconnect with `Last-Event-ID`
+(the standard SSE header) or `?lastEventId=` (for clients that cannot set
+headers); the daemon replays the frames after that id (with `?types=` applied)
+and then goes live, with no drop or duplicate across the switch. If the id is
+from another epoch, unparsable, or evicted, the stream sends one
+`{ type: "gap", at, reason: "restart" | "evicted" }` frame first, then goes
+live. Without an id there is no replay and no gap, as before.
+
 | `type` | Fields | When |
 |---|---|---|
+| `gap` | `at`, `reason` | resume cursor could not be replayed (`restart`: other epoch/unparsable; `evicted`: older than the ring) |
 | `session.created` | `sessionId`, `parentSessionId?`, `label?` | a session is spawned |
 | `session.state` | `sessionId`, `busy`, `awaitingInput?` | `busy: true` when a prompt starts a turn, `busy: false` (with `awaitingInput`) when it ends; a queued prompt emits nothing |
 | `session.ended` | `sessionId`, `status`, `exitCode?`, `reason?` | the session exits, is killed or errors |
