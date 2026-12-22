@@ -1,6 +1,52 @@
 {
   "data": [
     {
+      "id": "tbc/mischief-2",
+      "canonical_slug": "tbc/mischief-2-20261221",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "TBC: mischief 2",
+      "created": 1797871720,
+      "description": "Made with real neurons, TBC mischief 2 is a faster, more affordable variant of MiniMax H3 that gives you the freedom to try every shot, explore every idea and change...",
+      "context_length": 0,
+      "architecture": {
+        "modality": "text+image->video",
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "output_modalities": [
+          "video"
+        ],
+        "tokenizer": "Other",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0",
+        "completion": "0"
+      },
+      "top_provider": {
+        "context_length": 0,
+        "max_completion_tokens": 0,
+        "is_moderated": false
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "max_tokens",
+        "temperature"
+      ],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/tbc/mischief-2-20261221/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/videos"
+      ]
+    },
+    {
       "id": "bytedance/seedance-2.6",
       "canonical_slug": "bytedance/seedance-2.6-20261218",
       "hugging_face_id": null,
@@ -1747,7 +1793,7 @@
       ]
     }
   ],
-  "total_count": 35,
+  "total_count": 36,
   "links": {
     "next": null
   }

@@ -1,7 +1,7 @@
 // GENERATED FILE — do not edit; regenerate with scripts/catalog-sync/sync-copilot.mjs
 // (ids + pricing: github/docs data/tables/copilot/models-and-pricing.yml + the
 // promo footnotes of models-and-pricing.md, i.e. GitHub Copilot's own price list;
-// ids are Copilot's spelling, e.g. dotted "claude-sonnet-5.5". synced 2026-12-21T01:18:20.003Z)
+// ids are Copilot's spelling, e.g. dotted "claude-sonnet-5.5". synced 2026-12-22T11:25:57.612Z)
 // `promo`: the row carries the PROMOTIONAL price; `promo.then` is the standard
 // price from `promo.until` on (see effectivePricing in catalog.ts).
 
@@ -12,10 +12,12 @@ export const COPILOT_GENERATED_PRICING = {
   "claude-haiku-5.5": { inputPer1M: 0.1, outputPer1M: 0.5, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25, tiers: [{ aboveInputTokens: 100000, inputPer1M: 0.5, outputPer1M: 2.5, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25 }], priceSource: "github-copilot", vendor: "anthropic" },
   "claude-opus-4.8": { inputPer1M: 5, outputPer1M: 25, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25, priceSource: "github-copilot", vendor: "anthropic" },
   "claude-opus-5.5": { inputPer1M: 4, outputPer1M: 20, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25, priceSource: "github-copilot", vendor: "anthropic" },
+  "claude-opus-5.6": { inputPer1M: 4, outputPer1M: 20, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25, priceSource: "github-copilot", vendor: "anthropic" },
   "claude-sonnet-4": { inputPer1M: 3, outputPer1M: 15, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25, priceSource: "github-copilot", vendor: "anthropic" },
   "claude-sonnet-4.6": { inputPer1M: 3, outputPer1M: 15, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25, priceSource: "github-copilot", vendor: "anthropic" },
   "claude-sonnet-5": { inputPer1M: 2, outputPer1M: 10, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25, priceSource: "github-copilot", vendor: "anthropic" },
   "claude-sonnet-5.5": { inputPer1M: 2, outputPer1M: 10, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25, priceSource: "github-copilot", vendor: "anthropic" },
+  "claude-sonnet-5.6": { inputPer1M: 2, outputPer1M: 10, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25, priceSource: "github-copilot", vendor: "anthropic" },
   "gemini-4-carbon": { inputPer1M: 4, outputPer1M: 20, cacheReadMultiplier: 0.05, priceSource: "github-copilot", vendor: "google" },
   "gemini-4-hydrogen": { inputPer1M: 1.5, outputPer1M: 7.5, cacheReadMultiplier: 0.05, priceSource: "github-copilot", vendor: "google" },
   "gemini-4-neon": { inputPer1M: 3, outputPer1M: 15, cacheReadMultiplier: 0.05, priceSource: "github-copilot", vendor: "google" },

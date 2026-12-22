@@ -2,36 +2,6 @@
   "object": "list",
   "data": [
     {
-      "id": "allam-2-7b",
-      "object": "model",
-      "created": 1737672203,
-      "owned_by": "SDAIA",
-      "active": true,
-      "context_window": 4096,
-      "public_apps": null,
-      "max_completion_tokens": 4096,
-      "hugging_face_id": "ALLaM-AI/ALLaM-2.0-7B-Instruct",
-      "name": "ALLaM-2-7b",
-      "input_modalities": [
-        "text"
-      ],
-      "output_modalities": [
-        "text"
-      ],
-      "context_length": 4096,
-      "max_output_length": 4096,
-      "supported_sampling_parameters": [
-        "temperature",
-        "top_p",
-        "stop",
-        "seed",
-        "max_tokens"
-      ],
-      "supported_features": [
-        "json_mode"
-      ]
-    },
-    {
       "id": "qwen/qwen3.8-27b",
       "object": "model",
       "created": 1786984846,
@@ -68,6 +38,110 @@
         "tools",
         "json_mode",
         "reasoning"
+      ]
+    },
+    {
+      "id": "meta-llama/llama-prompt-guard-2-22m",
+      "object": "model",
+      "created": 1748632101,
+      "owned_by": "Meta",
+      "active": true,
+      "context_window": 512,
+      "public_apps": null,
+      "max_completion_tokens": 512,
+      "name": "Llama Prompt Guard 2 22M",
+      "input_modalities": [
+        "text"
+      ],
+      "output_modalities": [
+        "text"
+      ],
+      "context_length": 512,
+      "max_output_length": 512,
+      "pricing": {
+        "prompt": "0.00000003",
+        "completion": "0.00000003",
+        "image": "0",
+        "request": "0",
+        "input_cache_read": "0.000000015"
+      },
+      "supported_sampling_parameters": [
+        "temperature",
+        "top_p",
+        "stop",
+        "seed",
+        "max_tokens"
+      ]
+    },
+    {
+      "model_card": "openai/gpt-oss-safeguard-20b",
+      "id": "openai/gpt-oss-safeguard-20b",
+      "object": "model",
+      "created": 1761708789,
+      "owned_by": "OpenAI",
+      "active": true,
+      "context_window": 131072,
+      "public_apps": null,
+      "max_completion_tokens": 65536,
+      "hugging_face_id": "openai/gpt-oss-safeguard-20b",
+      "name": "Safety GPT OSS 20B",
+      "input_modalities": [
+        "text"
+      ],
+      "output_modalities": [
+        "text"
+      ],
+      "context_length": 131072,
+      "max_output_length": 65536,
+      "pricing": {
+        "prompt": "0.00000017",
+        "completion": "0.00000036",
+        "image": "0",
+        "request": "0",
+        "input_cache_read": "0.00000009"
+      },
+      "supported_sampling_parameters": [
+        "temperature",
+        "top_p",
+        "stop",
+        "seed",
+        "max_tokens"
+      ],
+      "supported_features": [
+        "tools",
+        "json_mode",
+        "structured_outputs",
+        "reasoning"
+      ]
+    },
+    {
+      "id": "allam-2-7b",
+      "object": "model",
+      "created": 1737672203,
+      "owned_by": "SDAIA",
+      "active": true,
+      "context_window": 4096,
+      "public_apps": null,
+      "max_completion_tokens": 4096,
+      "hugging_face_id": "ALLaM-AI/ALLaM-2.0-7B-Instruct",
+      "name": "ALLaM-2-7b",
+      "input_modalities": [
+        "text"
+      ],
+      "output_modalities": [
+        "text"
+      ],
+      "context_length": 4096,
+      "max_output_length": 4096,
+      "supported_sampling_parameters": [
+        "temperature",
+        "top_p",
+        "stop",
+        "seed",
+        "max_tokens"
+      ],
+      "supported_features": [
+        "json_mode"
       ]
     },
     {
@@ -112,136 +186,6 @@
       ]
     },
     {
-      "id": "meta-llama/llama-prompt-guard-2-86m",
-      "object": "model",
-      "created": 1748632165,
-      "owned_by": "Meta",
-      "active": true,
-      "context_window": 512,
-      "public_apps": null,
-      "max_completion_tokens": 512,
-      "name": "Prompt Guard 2 86M",
-      "input_modalities": [
-        "text"
-      ],
-      "output_modalities": [
-        "text"
-      ],
-      "context_length": 512,
-      "max_output_length": 512,
-      "pricing": {
-        "prompt": "0.00000004",
-        "completion": "0.00000004",
-        "image": "0",
-        "request": "0",
-        "input_cache_read": "0.00000002"
-      },
-      "supported_sampling_parameters": [
-        "temperature",
-        "top_p",
-        "stop",
-        "seed",
-        "max_tokens"
-      ],
-      "supported_features": [
-        "json_mode"
-      ]
-    },
-    {
-      "id": "whisper-large-v3-turbo",
-      "object": "model",
-      "created": 1728413088,
-      "owned_by": "OpenAI",
-      "active": true,
-      "context_window": 448,
-      "public_apps": null,
-      "max_completion_tokens": 448,
-      "hugging_face_id": "openai/whisper-large-v3-turbo",
-      "name": "Whisper Large V3 Turbo",
-      "input_modalities": [
-        "audio"
-      ],
-      "output_modalities": [
-        "transcription"
-      ],
-      "context_length": 448,
-      "max_output_length": 448
-    },
-    {
-      "model_card": "openai/gpt-oss-safeguard-20b",
-      "id": "openai/gpt-oss-safeguard-20b",
-      "object": "model",
-      "created": 1761708789,
-      "owned_by": "OpenAI",
-      "active": true,
-      "context_window": 131072,
-      "public_apps": null,
-      "max_completion_tokens": 65536,
-      "hugging_face_id": "openai/gpt-oss-safeguard-20b",
-      "name": "Safety GPT OSS 20B",
-      "input_modalities": [
-        "text"
-      ],
-      "output_modalities": [
-        "text"
-      ],
-      "context_length": 131072,
-      "max_output_length": 65536,
-      "pricing": {
-        "prompt": "0.00000017",
-        "completion": "0.00000036",
-        "image": "0",
-        "request": "0",
-        "input_cache_read": "0.00000009"
-      },
-      "supported_sampling_parameters": [
-        "temperature",
-        "top_p",
-        "stop",
-        "seed",
-        "max_tokens"
-      ],
-      "supported_features": [
-        "tools",
-        "json_mode",
-        "structured_outputs",
-        "reasoning"
-      ]
-    },
-    {
-      "id": "meta-llama/llama-prompt-guard-2-22m",
-      "object": "model",
-      "created": 1748632101,
-      "owned_by": "Meta",
-      "active": true,
-      "context_window": 512,
-      "public_apps": null,
-      "max_completion_tokens": 512,
-      "name": "Llama Prompt Guard 2 22M",
-      "input_modalities": [
-        "text"
-      ],
-      "output_modalities": [
-        "text"
-      ],
-      "context_length": 512,
-      "max_output_length": 512,
-      "pricing": {
-        "prompt": "0.00000003",
-        "completion": "0.00000003",
-        "image": "0",
-        "request": "0",
-        "input_cache_read": "0.000000015"
-      },
-      "supported_sampling_parameters": [
-        "temperature",
-        "top_p",
-        "stop",
-        "seed",
-        "max_tokens"
-      ]
-    },
-    {
       "model_card": "https://openai.com/index/gpt-oss-model-card",
       "id": "openai/gpt-oss-20b",
       "object": "model",
@@ -281,6 +225,83 @@
         "structured_outputs",
         "reasoning"
       ]
+    },
+    {
+      "id": "whisper-large-v3-turbo",
+      "object": "model",
+      "created": 1728413088,
+      "owned_by": "OpenAI",
+      "active": true,
+      "context_window": 448,
+      "public_apps": null,
+      "max_completion_tokens": 448,
+      "hugging_face_id": "openai/whisper-large-v3-turbo",
+      "name": "Whisper Large V3 Turbo",
+      "input_modalities": [
+        "audio"
+      ],
+      "output_modalities": [
+        "transcription"
+      ],
+      "context_length": 448,
+      "max_output_length": 448
+    },
+    {
+      "id": "meta-llama/llama-prompt-guard-2-86m",
+      "object": "model",
+      "created": 1748632165,
+      "owned_by": "Meta",
+      "active": true,
+      "context_window": 512,
+      "public_apps": null,
+      "max_completion_tokens": 512,
+      "name": "Prompt Guard 2 86M",
+      "input_modalities": [
+        "text"
+      ],
+      "output_modalities": [
+        "text"
+      ],
+      "context_length": 512,
+      "max_output_length": 512,
+      "pricing": {
+        "prompt": "0.00000004",
+        "completion": "0.00000004",
+        "image": "0",
+        "request": "0",
+        "input_cache_read": "0.00000002"
+      },
+      "supported_sampling_parameters": [
+        "temperature",
+        "top_p",
+        "stop",
+        "seed",
+        "max_tokens"
+      ],
+      "supported_features": [
+        "json_mode"
+      ]
+    },
+    {
+      "model_card": "https://huggingface.co/openai/whisper-large-v3",
+      "id": "whisper-large-v3",
+      "object": "model",
+      "created": 1693721698,
+      "owned_by": "OpenAI",
+      "active": true,
+      "context_window": 448,
+      "public_apps": null,
+      "max_completion_tokens": 448,
+      "hugging_face_id": "openai/whisper-large-v3",
+      "name": "Whisper",
+      "input_modalities": [
+        "audio"
+      ],
+      "output_modalities": [
+        "transcription"
+      ],
+      "context_length": 448,
+      "max_output_length": 448
     },
     {
       "id": "canopylabs/orpheus-v1-english",
@@ -331,27 +352,6 @@
         "request": "0",
         "input_cache_read": "0.00002"
       }
-    },
-    {
-      "model_card": "https://huggingface.co/openai/whisper-large-v3",
-      "id": "whisper-large-v3",
-      "object": "model",
-      "created": 1693721698,
-      "owned_by": "OpenAI",
-      "active": true,
-      "context_window": 448,
-      "public_apps": null,
-      "max_completion_tokens": 448,
-      "hugging_face_id": "openai/whisper-large-v3",
-      "name": "Whisper",
-      "input_modalities": [
-        "audio"
-      ],
-      "output_modalities": [
-        "transcription"
-      ],
-      "context_length": 448,
-      "max_output_length": 448
     },
     {
       "model_card": "https://openai.com/index/gpt-oss-model-card",

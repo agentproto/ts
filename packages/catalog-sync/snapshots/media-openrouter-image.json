@@ -122,8 +122,8 @@
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1388,
-            "win_rate": 67.1,
+            "elo": 1387,
+            "win_rate": 66.9,
             "rank": 1
           }
         ]
@@ -402,7 +402,7 @@
             "arena": "models",
             "category": "imageediting",
             "elo": 1344,
-            "win_rate": 62.8,
+            "win_rate": 62.9,
             "rank": 2
           }
         ]
@@ -1706,13 +1706,13 @@
             "arena": "models",
             "category": "image",
             "elo": 1364,
-            "win_rate": 58,
+            "win_rate": 57.9,
             "rank": 5
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1274,
+            "elo": 1273,
             "win_rate": 51.2,
             "rank": 7
           },
@@ -1786,14 +1786,14 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1349,
+            "elo": 1350,
             "win_rate": 57.1,
             "rank": 6
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1282,
+            "elo": 1283,
             "win_rate": 55.7,
             "rank": 5
           },
@@ -3881,7 +3881,7 @@
             "arena": "models",
             "category": "imageediting",
             "elo": 1082,
-            "win_rate": 37.9,
+            "win_rate": 38,
             "rank": 11
           }
         ]
@@ -4231,7 +4231,7 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1286,
+            "elo": 1287,
             "win_rate": 62.1,
             "rank": 8
           },
