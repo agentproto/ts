@@ -75,7 +75,8 @@ export function registerSessionStateTools(ctx: SessionToolsContext): void {
       "— cost is deliberately omitted, never fabricated), or `none` (nothing " +
       "measured). Also reports `cacheReadTokens` / `cacheWriteTokens` / " +
       "`reasoningTokens` where the adapter exposes them, plus `turns`, " +
-      "`toolCalls`, `durationMs` (time inside turns). Absent fields are " +
+      "`toolCalls`, `durationMs` (time inside turns), and cumulative generation, text, " +
+      "and reasoning wall times with matching token counters when measured. Absent fields are " +
       "omitted rather than zeroed. `includeSubtree: true` returns " +
       "`{ sessionId, self, subtree, children }` instead: `subtree` sums cost + " +
       "tokens (including the cache / reasoning split) over this session and " +

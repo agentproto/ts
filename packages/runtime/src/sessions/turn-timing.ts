@@ -3,7 +3,17 @@ import type { AgentStreamEvent } from "./stream-event.js"
 
 type TokenTotals = Pick<UsageDetail, "reasoningTokens"> & {
   tokensOut?: number
-  outputIncludesReasoning?: boolean
+}
+
+/** Interpret the output counters supplied by the known reader and stream sources. */
+export function turnOutputIncludesReasoning(adapter: string | undefined, readerTokensOut?: number): boolean | undefined {
+  if (readerTokensOut !== undefined) {
+    if (adapter === "opencode") return false
+    if (adapter === "claude-code") return true
+  } else if (adapter === "codex") {
+    return true
+  }
+  return undefined
 }
 
 export function createTurnTiming(start: number, usageAtStart: TokenTotals) {
@@ -28,6 +38,7 @@ export function createTurnTiming(start: number, usageAtStart: TokenTotals) {
       } else if (event.kind === "tool-call") {
         closeSpan(text)
         closeSpan(reasoning)
+        // The last enrichment marks when streamed tool arguments are ready.
         if (!event.isUpdate || pending.has(event.toolCallId)) pending.set(event.toolCallId, now)
       } else if (event.kind === "tool-result") {
         const began = pending.get(event.toolCallId)
@@ -37,6 +48,7 @@ export function createTurnTiming(start: number, usageAtStart: TokenTotals) {
         for (const began of pending.values()) intervals.push([began, now])
         pending.clear()
         const span = event.kind === "thought" ? reasoning : text
+        closeSpan(span === text ? reasoning : text)
         span.first ??= now
         span.last = now
       }
@@ -61,7 +73,7 @@ export function createTurnTiming(start: number, usageAtStart: TokenTotals) {
         reasoningWallMs: reasoning.total,
       }
     },
-    accumulate(target: UsageDetail & TokenTotals, now: number) {
+    accumulate(target: UsageDetail & TokenTotals, now: number, outputIncludesReasoning?: boolean) {
       const walls = this.finish(now)
       const output = Math.max(0, (target.tokensOut ?? 0) - tokensOutAtStart)
       const reasoningDelta = (target.reasoningTokens ?? 0) - reasoningAtStart
@@ -73,8 +85,8 @@ export function createTurnTiming(start: number, usageAtStart: TokenTotals) {
         target.reasoningWallTokens = (target.reasoningWallTokens ?? 0) + reasoningDelta
         target.reasoningWallMs = (target.reasoningWallMs ?? 0) + walls.reasoningWallMs
       }
-      const textTokens = target.outputIncludesReasoning === false ? output
-        : target.outputIncludesReasoning === true && target.reasoningTokens !== undefined
+      const textTokens = outputIncludesReasoning === false ? output
+        : outputIncludesReasoning === true && target.reasoningTokens !== undefined
           ? output - Math.max(0, reasoningDelta) : 0
       if (textTokens > 0 && walls.textWallMs > 0) {
         target.textWallTokens = (target.textWallTokens ?? 0) + textTokens

@@ -15,8 +15,8 @@ it("pairs usage deltas with stream spans and the union of tool intervals", () =>
   expect(turn.finish(100)).toEqual({
     turnWallMs: 65, toolWallMs: 25, genWallMs: 40, reasoningWallMs: 5, textWallMs: 10,
   })
-  const usage = { tokensOut: 30, reasoningTokens: 7, outputIncludesReasoning: true }
-  turn.accumulate(usage, 100)
+  const usage = { tokensOut: 30, reasoningTokens: 7 }
+  turn.accumulate(usage, 100, true)
   expect(usage).toMatchObject({
     genWallMs: 40, genWallTokens: 20,
     reasoningWallMs: 5, reasoningWallTokens: 5,
@@ -28,4 +28,12 @@ it("leaves counters absent when cumulative usage is missing", () => {
   const usage = {}
   createTurnTiming(0, {}).accumulate(usage, 100)
   expect(usage).toEqual({})
+})
+
+it("ends a span when the stream switches between text and reasoning", () => {
+  const turn = createTurnTiming(0, {})
+  for (const [at, kind] of [[5, "text-delta"], [10, "text-delta"], [12, "thought"], [20, "thought"], [25, "text-delta"], [30, "text-delta"]] as const) {
+    turn.observe({ kind, text: "chunk" }, at)
+  }
+  expect(turn.finish(30)).toMatchObject({ textWallMs: 10, reasoningWallMs: 8 })
 })
