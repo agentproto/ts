@@ -13,9 +13,11 @@
  * stale files on every start (a restarted daemon's empty map never evicts a
  * pre-restart file by id).
  *
- * NOTE: every finished run — including an ordinary blocking call — allocates
- * a job entry and writes its result to disk, even though the caller never
- * sees a `jobId`.
+ * NOTE: by default every finished run — including an ordinary blocking call —
+ * allocates a job entry and writes its result to disk, even though the caller
+ * never sees a `jobId`. A registry created with `lazyFile` (the tool-job
+ * registry) writes nothing until the id is surfaced; the six existing tools
+ * keep the eager behaviour on purpose.
  */
 
 import { randomBytes } from "node:crypto"
@@ -23,6 +25,10 @@ import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promi
 import { join } from "node:path"
 
 const JOB_RETENTION_MS = 3_600_000
+/** Statuses a job can hold. `cancelled` and `timed-out` are only reached through
+ *  {@link BackgroundJobRegistry.settle} (tool jobs); the six GC / wrap-up tools
+ *  still only ever see `running`, `done` and `failed`. */
+export type BackgroundJobStatus = "running" | "done" | "failed" | "cancelled" | "timed-out"
 export const JOB_POLL_AFTER_MS = 30_000
 
 /** How far a running job got, as last reported by its run (`start`'s `report`). */
@@ -35,7 +41,7 @@ export interface BackgroundJobProgress {
 
 export interface BackgroundJob<T> {
   id: string
-  status: "running" | "done" | "failed"
+  status: BackgroundJobStatus
   startedAt: string
   startedMs: number
   endedAt?: string
@@ -47,6 +53,38 @@ export interface BackgroundJob<T> {
   error?: string
   /** Latest progress the run reported; absent until it reports any. */
   progress?: BackgroundJobProgress
+  /** Session that started the job (tool jobs); absent for the GC tools. */
+  callerSessionId?: string
+  /** Set once the job id was handed to a caller ({@link BackgroundJobRegistry.surface}).
+   *  Only meaningful for a registry created with `lazyFile`. */
+  surfacedAt?: string
+}
+
+/** Per-run options of {@link BackgroundJobRegistry.start}. */
+export interface BackgroundJobStartOptions<T> {
+  callerSessionId?: string
+  /** Called once, after the job left `running` and its file (if any) was
+   *  written or skipped. */
+  onSettle?: (job: BackgroundJob<T>) => void
+}
+
+/** Registry-level options. */
+export interface BackgroundJobRegistryOptions<T> {
+  idPrefix: string
+  defaultDir: string
+  /** How long a settled job (map entry + file) is kept. Default 1 h. */
+  retentionMs?: number
+  /**
+   * No result file for a run whose id was never handed out. When true, `start`
+   * writes nothing; {@link BackgroundJobRegistry.surface} writes
+   * `fileBody(job)` (so a `running` record can exist), and a settle rewrites
+   * it while the job is surfaced. Default false: every finished run writes its
+   * result file, which the six existing tools rely on (their `wait: false` and
+   * `waitMs`-timeout paths hand out a jobId a later `*_status` poll reads).
+   */
+  lazyFile?: boolean
+  /** Body of the job file. Default: the job's `result`. */
+  fileBody?: (job: BackgroundJob<T>) => unknown
 }
 
 export interface BackgroundJobRegistry<T> {
@@ -57,10 +95,25 @@ export interface BackgroundJobRegistry<T> {
   get(id: string): BackgroundJob<T> | undefined
   /** Register + start `run`; the returned promise is the run itself. `run`
    *  may call `report` as it goes; the latest value shows in `progressView`. */
-  start(run: (report: (progress: BackgroundJobProgress) => void) => Promise<T>): {
+  start(
+    run: (report: (progress: BackgroundJobProgress) => void) => Promise<T>,
+    opts?: BackgroundJobStartOptions<T>,
+  ): {
     job: BackgroundJob<T>
     promise: Promise<T>
   }
+  /** Force a running job into a terminal status other than the run's own
+   *  outcome (`cancelled`, `timed-out`, or `failed` with a reason). The run's
+   *  later settlement is ignored. `false` when unknown or already settled. */
+  settle(id: string, status: Exclude<BackgroundJobStatus, "running">, error?: string): boolean
+  /** The job id was handed to a caller: from now on its file is written
+   *  (`lazyFile` registries), now and on settle. Resolves once written. */
+  surface(id: string): Promise<void>
+  /** Forget a job and its file at once (a call that finished before it was
+   *  surfaced). Settle callbacks do not fire for a dropped job. */
+  drop(id: string): void
+  /** Every job currently in memory. */
+  list(): BackgroundJob<T>[]
   /** Read a finished job's result file. Only a well-formed id may touch the
    *  filesystem, so a crafted id like `../x` can never escape the jobs dir.
    *  `undefined` when the id is malformed or the file is missing. */
@@ -73,8 +126,23 @@ export interface BackgroundJobRegistry<T> {
   progressView(job: BackgroundJob<T>): object
 }
 
-export function createBackgroundJobRegistry<T>(opts: { idPrefix: string; defaultDir: string }): BackgroundJobRegistry<T> {
+export function createBackgroundJobRegistry<T>(opts: BackgroundJobRegistryOptions<T>): BackgroundJobRegistry<T> {
+  const retentionMs = opts.retentionMs ?? JOB_RETENTION_MS
+  const fileBody = opts.fileBody ?? ((job: BackgroundJob<T>): unknown => job.result)
   const jobs = new Map<string, BackgroundJob<T>>()
+  const listeners = new Map<string, (job: BackgroundJob<T>) => void>()
+  const dropped = new Set<string>()
+  const writeJobFile = async (job: BackgroundJob<T>): Promise<void> => {
+    const jobsDir = dir()
+    const resultPath = join(jobsDir, `${job.id}.json`)
+    try {
+      await mkdir(jobsDir, { recursive: true })
+      await writeFile(resultPath, JSON.stringify(fileBody(job)))
+      job.resultPath = resultPath
+    } catch {
+      // Best effort — the in-memory job still carries the result.
+    }
+  }
   let dirOverride: string | undefined
   const dir = (): string => dirOverride ?? opts.defaultDir
   const resultPathFor = (id: string): string => join(dir(), `${id}.json`)
@@ -84,7 +152,7 @@ export function createBackgroundJobRegistry<T>(opts: { idPrefix: string; default
     try {
       const jobsDir = dir()
       const names = await readdir(jobsDir)
-      const cutoff = Date.now() - JOB_RETENTION_MS
+      const cutoff = Date.now() - retentionMs
       await Promise.all(
         names.map(async name => {
           const filePath = join(jobsDir, name)
@@ -109,10 +177,10 @@ export function createBackgroundJobRegistry<T>(opts: { idPrefix: string; default
     dir,
     resultPathFor,
     get: id => jobs.get(id),
-    start(run) {
+    start(run, startOpts) {
       const startedMs = Date.now()
       for (const [k, j] of jobs) {
-        if (j.endedAt && startedMs - Date.parse(j.endedAt) >= JOB_RETENTION_MS) {
+        if (j.endedAt && startedMs - Date.parse(j.endedAt) >= retentionMs) {
           jobs.delete(k)
           if (j.resultPath) void unlink(j.resultPath).catch(() => {})
         }
@@ -123,38 +191,76 @@ export function createBackgroundJobRegistry<T>(opts: { idPrefix: string; default
         status: "running",
         startedAt: new Date(startedMs).toISOString(),
         startedMs,
+        ...(startOpts?.callerSessionId !== undefined ? { callerSessionId: startOpts.callerSessionId } : {}),
       }
       jobs.set(job.id, job)
+      if (startOpts?.onSettle) listeners.set(job.id, startOpts.onSettle)
+      const finish = (): void => {
+        const cb = listeners.get(job.id)
+        listeners.delete(job.id)
+        if (cb && !dropped.has(job.id)) cb(job)
+      }
       const promise = run(progress => {
         if (job.status === "running") job.progress = { ...progress }
       })
       void promise.then(
         async result => {
+          if (job.status !== "running") return
           // Held in memory at once (a caller paging the result it was just
           // handed must not race the write below); `status` still flips to
           // `done` only after the file is saved, so a `resultPath` reported by
           // a status view points at a file that actually exists.
           job.result = result
-          const jobsDir = dir()
-          const resultPath = join(jobsDir, `${job.id}.json`)
-          try {
-            await mkdir(jobsDir, { recursive: true })
-            await writeFile(resultPath, JSON.stringify(result))
-            job.resultPath = resultPath
-          } catch {
-            // Best effort — the in-memory job still carries the result.
+          if (!opts.lazyFile) {
+            await writeJobFile(job)
+            if (job.status !== "running") return
           }
           job.status = "done"
           job.endedAt = new Date().toISOString()
+          // A surfaced lazy job has a `running` record on disk: rewrite it.
+          if (opts.lazyFile && job.surfacedAt) await writeJobFile(job)
+          finish()
         },
-        err => {
+        async err => {
+          if (job.status !== "running") return
           job.status = "failed"
           job.endedAt = new Date().toISOString()
           job.error = err instanceof Error ? err.message : String(err)
+          if (opts.lazyFile && job.surfacedAt) await writeJobFile(job)
+          finish()
         },
       )
       return { job, promise }
     },
+    settle(id, status, error) {
+      const job = jobs.get(id)
+      if (!job || job.status !== "running") return false
+      job.status = status
+      job.endedAt = new Date().toISOString()
+      if (error !== undefined) job.error = error
+      void (async () => {
+        if (opts.lazyFile && job.surfacedAt) await writeJobFile(job)
+        const cb = listeners.get(job.id)
+        listeners.delete(job.id)
+        if (cb && !dropped.has(job.id)) cb(job)
+      })()
+      return true
+    },
+    async surface(id) {
+      const job = jobs.get(id)
+      if (!job || job.surfacedAt) return
+      job.surfacedAt = new Date().toISOString()
+      if (opts.lazyFile) await writeJobFile(job)
+    },
+    drop(id) {
+      const job = jobs.get(id)
+      if (!job) return
+      dropped.add(id)
+      listeners.delete(id)
+      jobs.delete(id)
+      if (job.resultPath) void unlink(job.resultPath).catch(() => {})
+    },
+    list: () => [...jobs.values()],
     async readResultFile(id) {
       if (!idPattern.test(id)) return undefined
       try {
@@ -170,7 +276,7 @@ export function createBackgroundJobRegistry<T>(opts: { idPrefix: string; default
       followUp: { tool: followUp.tool, args: { jobId: job.id }, pollAfterMs: JOB_POLL_AFTER_MS, hint: followUp.hint },
     }),
     progressView: job =>
-      job.status === "failed"
+      job.status !== "running" && job.status !== "done"
         ? { jobId: job.id, status: job.status, endedAt: job.endedAt, error: job.error }
         : {
             jobId: job.id,
