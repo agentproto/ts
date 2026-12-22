@@ -56,6 +56,12 @@ export type UsageSnapshotRecord = {
   reasoningTokens?: number
   outputIncludesReasoning?: boolean
   textTokens?: number
+  genWallTokens?: number
+  genWallMs?: number
+  textWallTokens?: number
+  textWallMs?: number
+  reasoningWallTokens?: number
+  reasoningWallMs?: number
   model?: string
   /** Billing classification recorded with the snapshot, when known. */
   billing?: "subscription" | "api-key" | "free" | "unknown"
