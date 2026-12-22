@@ -1,6 +1,11 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
 import type { RuntimeEvent, RuntimeEvents } from "../../events.js"
 import { writeSseHead } from "../../sse-headers.js"
+import {
+  eventsRingFor,
+  type EventsRingGapReason,
+  type EventsRingLiveFrame,
+} from "../events-ring.js"
 
 /** Keep-alive comment interval on the `/events` bus SSE (as the other SSE
  *  routes: well under every relay's idle cut, e.g. the tunnel's 120s). */
@@ -17,6 +22,13 @@ export interface EventsRouteDeps {
 }
 
 export type EventTypeMatcher = (ev: RuntimeEvent) => boolean
+
+/** Synthetic frame sent before going live when a cursor cannot be resumed. */
+export interface EventsGapFrame {
+  type: "gap"
+  at: string
+  reason: EventsRingGapReason
+}
 
 /**
  * Parse the `types` query parameter into a frame predicate.
@@ -44,10 +56,22 @@ export function parseEventTypesFilter(
     exact.has(ev.type) || prefixes.some(prefix => ev.type.startsWith(prefix))
 }
 
+function readLastEventId(req: IncomingMessage, url: URL): string | null {
+  const rawHeader = req.headers["last-event-id"]
+  const header = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader
+  if (typeof header === "string" && header.trim().length > 0) return header.trim()
+  const query = url.searchParams.get("lastEventId")
+  if (typeof query === "string" && query.trim().length > 0) return query.trim()
+  return null
+}
+
 /**
  * `GET /events` — SSE stream of RuntimeEvents, optionally narrowed by
- * `?types=session.,approval.`. The subscriber plumbing lives here so later
- * stream features (cursor/resume) have a single home.
+ * `?types=session.,approval.`. Every stored frame carries an `id: <epoch>-<seq>`
+ * line and is kept in the shared bounded ring; a reconnect with
+ * `Last-Event-ID` (or `?lastEventId=`) replays the frames after that id, or
+ * emits one `gap` frame first when the cursor is from another epoch or was
+ * evicted. `remote-log` diagnostics are never stored and carry no id.
  */
 export function handleEvents(
   req: IncomingMessage,
@@ -58,12 +82,65 @@ export function handleEvents(
   if (!deps.authorize(req, res)) return
   const url = new URL(req.url ?? "/events", "http://localhost")
   const matches = parseEventTypesFilter(url.searchParams.get("types"))
+  const cursor = readLastEventId(req, url)
+  const ring = eventsRingFor(deps.events)
   writeSseHead(res)
   res.write(`: connected\n\n`)
-  const off = deps.events.onAny((ev: RuntimeEvent) => {
-    if (matches && !matches(ev)) return
-    res.write(`data: ${JSON.stringify(ev)}\n\n`)
+
+  const send = (live: EventsRingLiveFrame): void => {
+    const { event, frame } = live
+    if (matches && !matches(event)) return
+    if (frame) res.write(`id: ${frame.id}\ndata: ${frame.json}\n\n`)
+    else res.write(`data: ${JSON.stringify(event)}\n\n`)
+  }
+
+  // Subscribe before replaying so frames emitted during replay are buffered
+  // (never lost or interleaved), then flushed after replay with seq dedupe.
+  let live = false
+  const pending: EventsRingLiveFrame[] = []
+  const off = ring.subscribe(liveFrame => {
+    if (!live) {
+      pending.push(liveFrame)
+      return
+    }
+    send(liveFrame)
   })
+
+  let lastSentSeq = 0
+  if (cursor !== null) {
+    const resume = ring.since(cursor)
+    if ("gap" in resume) {
+      const gap: EventsGapFrame = {
+        type: "gap",
+        at: new Date().toISOString(),
+        reason: resume.gap,
+      }
+      res.write(`data: ${JSON.stringify(gap)}\n\n`)
+    } else {
+      for (const frame of resume.frames) {
+        lastSentSeq = Math.max(lastSentSeq, frame.seq)
+        if (matches && !matches(frame.event)) continue
+        res.write(`id: ${frame.id}\ndata: ${frame.json}\n\n`)
+      }
+    }
+  }
+
+  // Drain in batches: a write can synchronously emit another event into
+  // `pending`, which the next pass catches before going live.
+  for (;;) {
+    if (pending.length === 0) break
+    const batch = pending.splice(0)
+    for (const liveFrame of batch) {
+      const frame = liveFrame.frame
+      if (frame) {
+        if (frame.seq <= lastSentSeq) continue
+        lastSentSeq = Math.max(lastSentSeq, frame.seq)
+      }
+      send(liveFrame)
+    }
+  }
+  live = true
+
   // Same 25s keep-alive comment as the other SSE routes. The bus can be
   // silent for minutes, and relays cut a quiet stream: the tunnel server's
   // inter-chunk idle bound (120s on `serve --connect` and pairing channels),

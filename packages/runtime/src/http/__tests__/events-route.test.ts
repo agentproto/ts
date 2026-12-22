@@ -6,6 +6,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { startHttpServer } from "../http-server.js"
 import { handleEvents, parseEventTypesFilter } from "../routes/events.js"
+import { eventsRingFor, formatEventsFrameId } from "../events-ring.js"
 import { createRuntimeEvents, type RuntimeEvent, type RuntimeEvents } from "../../events.js"
 import type { ConversationStore } from "../../conversations/conversations.js"
 import type { HeartbeatRunner } from "../../automation/heartbeat.js"
@@ -93,6 +94,20 @@ async function withSse(
     ac.abort()
     await reader.cancel().catch(() => {})
   }
+}
+
+function dataFrames(seen: string): Array<Record<string, unknown>> {
+  return [...seen.matchAll(/^data: (.+)$/gm)].map(m => JSON.parse(m[1]!) as Record<string, unknown>)
+}
+
+function idLines(seen: string): string[] {
+  return [...seen.matchAll(/^id: (.+)$/gm)].map(m => m[1]!)
+}
+
+function firstFrameId(seen: string): string {
+  const match = /^id: (\S+)$/m.exec(seen)
+  if (!match) throw new Error(`no SSE id in ${JSON.stringify(seen)}`)
+  return match[1]!
 }
 
 const remoteLog: RuntimeEvent = { type: "remote-log", at: AT, line: "noise" }
@@ -210,6 +225,205 @@ describe("GET /events?types=", () => {
       })
       expect(res.status).toBe(401)
       expect(await res.json()).toMatchObject({ error: "tunnel_unauthorized" })
+    })
+  })
+})
+
+describe("GET /events cursor resume", () => {
+  it("replays the frames after a known id in order and once, then goes live", async () => {
+    await withServer(async ({ base, events }) => {
+      let cursor = ""
+      let epoch = 0
+      await withSse(base, "/events", async ({ getSeen, readUntil }) => {
+        events.emit({ type: "session.state", at: AT, sessionId: "s0", busy: true })
+        await readUntil(`"sessionId":"s0"`)
+        cursor = firstFrameId(getSeen())
+        epoch = Number(cursor.split("-")[0])
+      })
+
+      events.emit({ type: "session.state", at: AT, sessionId: "s1", busy: true })
+      events.emit(approvalRequested)
+
+      await withSse(
+        base,
+        "/events",
+        async ({ getSeen, readUntil }) => {
+          await readUntil(`"approvalId":"a1"`)
+          events.emit({ type: "session.state", at: AT, sessionId: "s2", busy: false })
+          await readUntil(`"sessionId":"s2"`)
+          const frames = dataFrames(getSeen())
+          expect(
+            frames.map(f => ("sessionId" in f ? f.sessionId : f.approvalId)),
+          ).toEqual(["s1", "a1", "s2"])
+          expect(idLines(getSeen())).toEqual([
+            `${epoch}-2`,
+            `${epoch}-3`,
+            `${epoch}-4`,
+          ])
+          expect(getSeen()).not.toContain(`"sessionId":"s0"`)
+          expect(getSeen()).not.toContain("keep-alive")
+        },
+        { "Last-Event-ID": cursor },
+      )
+    })
+  })
+
+  it("sends a gap frame first when the id is from another epoch", async () => {
+    await withServer(async ({ base, events }) => {
+      let otherEpochId = ""
+      await withSse(base, "/events", async ({ getSeen, readUntil }) => {
+        events.emit({ type: "session.state", at: AT, sessionId: "s0", busy: true })
+        await readUntil(`"sessionId":"s0"`)
+        const id = firstFrameId(getSeen())
+        const [epoch, seq] = id.split("-")
+        otherEpochId = `${Number(epoch) + 1}-${seq}`
+      })
+
+      await withSse(
+        base,
+        "/events",
+        async ({ getSeen, readUntil }) => {
+          await readUntil(`"type":"gap"`)
+          events.emit({ type: "session.state", at: AT, sessionId: "s1", busy: true })
+          await readUntil(`"sessionId":"s1"`)
+          const frames = dataFrames(getSeen())
+          expect(frames[0]).toMatchObject({ type: "gap", reason: "restart" })
+          expect(typeof frames[0]!.at).toBe("string")
+          expect(frames.slice(1).map(f => f.type)).toEqual(["session.state"])
+          const gapBlock = getSeen()
+            .split("\n\n")
+            .find(block => block.includes(`"type":"gap"`))
+          expect(gapBlock).toBeDefined()
+          expect(gapBlock).not.toMatch(/^id:/m)
+          expect(idLines(getSeen())).toHaveLength(1)
+        },
+        { "Last-Event-ID": otherEpochId },
+      )
+    })
+  })
+
+  it("accepts ?lastEventId= for clients that cannot set the header", async () => {
+    await withServer(async ({ base, events }) => {
+      let cursor = ""
+      await withSse(base, "/events", async ({ getSeen, readUntil }) => {
+        events.emit({ type: "session.state", at: AT, sessionId: "s0", busy: true })
+        await readUntil(`"sessionId":"s0"`)
+        cursor = firstFrameId(getSeen())
+      })
+      events.emit({ type: "session.state", at: AT, sessionId: "s1", busy: true })
+      await withSse(
+        base,
+        `/events?lastEventId=${encodeURIComponent(cursor)}`,
+        async ({ getSeen, readUntil }) => {
+          await readUntil(`"sessionId":"s1"`)
+          const frames = dataFrames(getSeen())
+          expect(frames.map(f => f.sessionId)).toEqual(["s1"])
+        },
+      )
+    })
+  })
+
+  it("delivers a frame emitted during replay exactly once, after the replayed frame", () => {
+    const events = createRuntimeEvents()
+    const ring = eventsRingFor(events)
+    const s1: RuntimeEvent = { type: "session.state", at: AT, sessionId: "s1", busy: true }
+    const s2: RuntimeEvent = { type: "session.state", at: AT, sessionId: "s2", busy: true }
+    const s3: RuntimeEvent = { type: "session.state", at: AT, sessionId: "s3", busy: true }
+    const s4: RuntimeEvent = { type: "session.state", at: AT, sessionId: "s4", busy: true }
+    events.emit(s1)
+    events.emit(s2)
+
+    const req = Object.assign(new EventEmitter(), {
+      url: "/events",
+      headers: { "last-event-id": formatEventsFrameId(ring.epoch, 1) },
+    }) as unknown as IncomingMessage
+    const writes: string[] = []
+    let emittedDuringReplay = false
+    const res = {
+      writeHead() {
+        return res
+      },
+      write(chunk: string) {
+        writes.push(chunk)
+        if (!emittedDuringReplay && chunk.includes(`"sessionId":"s2"`)) {
+          emittedDuringReplay = true
+          events.emit(s3)
+        }
+        return true
+      },
+      end() {
+        return res
+      },
+    } as unknown as ServerResponse
+    handleEvents(req, res, {
+      events,
+      guardBrowserOrigin: () => false,
+      authorize: () => true,
+      keepAliveMs: 60_000,
+    })
+    events.emit(s4)
+    req.emit("close")
+
+    expect(emittedDuringReplay).toBe(true)
+    const frames = dataFrames(writes.join(""))
+    expect(frames.map(f => f.sessionId)).toEqual(["s2", "s3", "s4"])
+    expect(frames.filter(f => f.sessionId === "s3")).toHaveLength(1)
+    expect(idLines(writes.join(""))).toEqual([
+      formatEventsFrameId(ring.epoch, 2),
+      formatEventsFrameId(ring.epoch, 3),
+      formatEventsFrameId(ring.epoch, 4),
+    ])
+  })
+
+  it("applies the types filter to replayed frames", async () => {
+    await withServer(async ({ base, events }) => {
+      let cursor = ""
+      await withSse(base, "/events", async ({ getSeen, readUntil }) => {
+        events.emit({ type: "session.state", at: AT, sessionId: "s0", busy: true })
+        await readUntil(`"sessionId":"s0"`)
+        cursor = firstFrameId(getSeen())
+      })
+      events.emit({ type: "session.state", at: AT, sessionId: "s1", busy: true })
+      events.emit(approvalRequested)
+      events.emit({ type: "session.state", at: AT, sessionId: "s2", busy: false })
+      await withSse(
+        base,
+        "/events?types=session.",
+        async ({ getSeen, readUntil }) => {
+          await readUntil(`"sessionId":"s2"`)
+          const frames = dataFrames(getSeen())
+          expect(frames.map(f => f.type)).toEqual(["session.state", "session.state"])
+          expect(frames.map(f => f.sessionId)).toEqual(["s1", "s2"])
+          expect(getSeen()).not.toContain("approval.requested")
+        },
+        { "Last-Event-ID": cursor },
+      )
+    })
+  })
+
+  it("does not store remote-log frames or emit an id line for them", async () => {
+    await withServer(async ({ base, events }) => {
+      let cursor = ""
+      await withSse(base, "/events", async ({ getSeen, readUntil }) => {
+        events.emit({ type: "session.state", at: AT, sessionId: "s0", busy: true })
+        await readUntil(`"sessionId":"s0"`)
+        cursor = firstFrameId(getSeen())
+      })
+      events.emit(remoteLog)
+      events.emit(remoteLog)
+      events.emit({ type: "session.state", at: AT, sessionId: "s1", busy: true })
+      await withSse(
+        base,
+        "/events",
+        async ({ getSeen, readUntil }) => {
+          await readUntil(`"sessionId":"s1"`)
+          const frames = dataFrames(getSeen())
+          expect(frames.map(f => f.type)).toEqual(["session.state"])
+          expect(getSeen()).not.toContain("remote-log")
+          expect(idLines(getSeen())).toEqual([`${cursor.split("-")[0]}-2`])
+        },
+        { "Last-Event-ID": cursor },
+      )
     })
   })
 })
