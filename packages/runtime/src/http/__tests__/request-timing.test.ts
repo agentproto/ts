@@ -113,6 +113,13 @@ describe("routeTemplate", () => {
     expect(routeTemplate("/apps/my.app/ui")).toBe("/apps/:id/ui")
     expect(routeTemplate("/mcp/events/raw-secret-token")).toBe("/mcp/events/:id")
   })
+
+  it("caps an arbitrarily long templated route", () => {
+    const long = `/sessions/${Array.from({ length: 200 }, () => "sess_a/stream").join("/")}`
+    const templated = routeTemplate(long)
+    expect(templated.length).toBeLessThanOrEqual(256)
+    expect(templated).not.toContain("sess_a")
+  })
 })
 
 describe("formatRequestTimingLine", () => {
@@ -265,6 +272,26 @@ describe("request timing server wiring", () => {
     expect(lines[0]).toMatch(/loop_max_ms=\d+\.\d/)
     expect(lines[0]).not.toContain("secret")
     expect(lines[0]).not.toContain("sess_a123")
+  })
+
+  it("counts streamed response bytes across write chunks without double-counting", async () => {
+    const { lines } = await withTimingServer(
+      { env: envOn },
+      (_req, res) => {
+        res.writeHead(200, { "content-type": "text/plain" })
+        res.write("abc")
+        res.write("é", "utf8")
+        res.write(Buffer.from("def"))
+        res.end("!")
+      },
+      async base => {
+        const response = await fetch(`${base}/health`)
+        expect(response.status).toBe(200)
+        expect(await response.text()).toBe("abcédef!")
+      },
+    )
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain("response_bytes=9")
   })
 
   it("logs mcp:<tool> when the parsed body is a tools/call and falls back to /mcp", async () => {

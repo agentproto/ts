@@ -210,7 +210,7 @@ export function routeTemplate(input: string): string {
   const path = input.split(/[?#]/, 1)[0] ?? ""
   if (path === "" || path === "/") return "/"
   const prefixed = path.startsWith("/") ? path : `/${path}`
-  return (
+  const rendered =
     prefixed
       .split("/")
       .map((segment, index) => {
@@ -219,7 +219,7 @@ export function routeTemplate(input: string): string {
         return STATIC_ROUTE_SEGMENTS.has(segment) ? segment : ":id"
       })
       .join("/") || "/"
-  )
+  return rendered.length <= 256 ? rendered : `${rendered.slice(0, 253)}...`
 }
 
 function sanitizeToken(value: string, maxLength: number): string {
