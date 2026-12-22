@@ -107,6 +107,7 @@ describe("cancelJobsOnSessionKill", () => {
     const off = cancelJobsOnSessionKill(reg, { on: (_t, h) => ((handler = h), () => {}) })
     handler({ sessionId: "s1", status: "exited" })
     handler({ sessionId: "s1", status: "killed", reason: "idle-reaped" })
+    handler({ sessionId: "s1", status: "killed", reason: "guard-reaped" })
     expect(reg.openCount("s1")).toBe(1)
     handler({ sessionId: "s1", status: "killed", reason: "operator-stopped" })
     expect(reg.openCount("s1")).toBe(0)

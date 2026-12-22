@@ -17,58 +17,89 @@ const job: ToolJob = {
   result: { ok: true },
 }
 
+/**
+ * The real sessions ordering: the event is emitted FIRST and the question
+ * flags are cleared AFTER it (turn-start), or after an awaited handler
+ * (structured answer, `sessions.ts` answerStructuredQuestion).
+ */
 describe("report batcher over the real delivery port", () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
-  function setup() {
+  function setup(opts: { holdRecheckMs?: number } = {}) {
     const bus = createSessionEventBus()
-    const desc = { status: "running", awaitingInput: true, awaitingQuestion: { text: "q", source: "structured" } as unknown }
+    const desc: { status: string; awaitingInput?: boolean; awaitingQuestion?: unknown } = {
+      status: "running",
+      awaitingInput: true,
+      awaitingQuestion: { text: "q", source: "structured" },
+    }
     const enqueued: Array<{ id: string; message: unknown; opts: any }> = []
     const registry: DeliveryPortRegistry = {
-      enqueuePrompt: async (id, message, opts) => void enqueued.push({ id, message, opts }),
+      enqueuePrompt: async (id, message, o) => void enqueued.push({ id, message, opts: o }),
       get: () => desc,
     }
     const port = createReportDeliveryPort(registry, bus)
-    const batcher = createReportBatcher({ port, windowMs: 2_000 })
-    const answer = (): void => {
+    const batcher = createReportBatcher({ port, windowMs: 2_000, ...opts })
+    const clear = (): void => {
       desc.awaitingInput = false
       desc.awaitingQuestion = undefined
-      bus.emit({
-        type: "session:awaiting-question-answered",
-        sessionId: "s1",
-        answer: "keep-going",
-        question: { text: "q", source: "structured" },
-        ts: new Date().toISOString(),
-      } as never)
     }
-    return { bus, desc, enqueued, batcher, answer }
+    return { bus, desc, enqueued, batcher, clear }
   }
 
-  it("holds the report while a question is pending and sends it once after the answer", async () => {
+  it("a structured answer: event first, flags cleared after an awaited handler", async () => {
     const t = setup()
     t.batcher.add(job)
     await vi.advanceTimersByTimeAsync(5_000)
     expect(t.enqueued).toEqual([])
-    t.answer()
-    await vi.advanceTimersByTimeAsync(0)
+    t.bus.emit({
+      type: "session:awaiting-question-answered",
+      sessionId: "s1",
+      answer: "keep-going",
+      question: { text: "q", source: "structured" },
+      ts: "2026-12-22T00:00:00.000Z",
+    } as never)
+    // The handler clears the flags only after an await.
+    await Promise.resolve()
+    await Promise.resolve()
+    t.clear()
+    await vi.advanceTimersByTimeAsync(2_000)
     expect(t.enqueued).toHaveLength(1)
-    expect(t.enqueued[0]!.id).toBe("s1")
     expect(t.enqueued[0]!.opts).toMatchObject({ source: "tool-job:tj_0000000a", coalesceKey: "tool-job:s1", queue: true })
-    // A later event does not resend.
-    t.answer()
-    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.advanceTimersByTimeAsync(20_000)
     expect(t.enqueued).toHaveLength(1)
     t.batcher.dispose()
   })
 
-  it("stays held when an event arrives but the question is still pending", async () => {
+  it("a normal turn-start: event first, flags cleared synchronously after it", async () => {
+    const t = setup()
+    t.batcher.add(job)
+    await vi.advanceTimersByTimeAsync(5_000)
+    t.bus.emit({ type: "session:turn-start", sessionId: "s1", ts: "2026-12-22T00:00:00.000Z" } as never)
+    t.clear()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(t.enqueued).toHaveLength(1)
+    t.batcher.dispose()
+  })
+
+  it("stays held while the question is still pending after an event", async () => {
     const t = setup()
     t.batcher.add(job)
     await vi.advanceTimersByTimeAsync(2_500)
     t.bus.emit({ type: "session:turn-start", sessionId: "s1", ts: "2026-12-22T00:00:00.000Z" } as never)
-    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(3_000)
     expect(t.enqueued).toEqual([])
+    t.batcher.dispose()
+  })
+
+  it("backstop: a held report is delivered even if no event ever arrives", async () => {
+    const t = setup({ holdRecheckMs: 1_000 })
+    t.batcher.add(job)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(t.enqueued).toEqual([])
+    t.clear()
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(t.enqueued).toHaveLength(1)
     t.batcher.dispose()
   })
 })

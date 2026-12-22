@@ -274,6 +274,7 @@ const WAIT_KIND_FALLBACK_LABEL: Readonly<Record<NonNullable<SessionSummary["wait
   inbox: "inbox",
   restart: "a restart",
   supervisor: "a supervisor",
+  "tool-job": "a tool job",
 }
 
 const WAIT_LABEL_MAX = 60

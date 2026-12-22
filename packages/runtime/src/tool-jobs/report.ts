@@ -110,6 +110,9 @@ export interface ReportBatcherOptions {
   port: ReportDeliveryPort
   /** Batch window in ms. Default {@link REPORT_BATCH_WINDOW_MS}. */
   windowMs?: number
+  /** Backstop: a held batch is re-checked this often (ms), so a missed
+   *  "question resolved" event can never hold a report forever. Default 5 000. */
+  holdRecheckMs?: number
   /** Called when a delivery throws; the batch is then dropped. */
   onError?: (sessionId: string, err: unknown) => void
 }
@@ -133,12 +136,28 @@ interface Batch {
 export function createReportBatcher(opts: ReportBatcherOptions): ReportBatcher {
   const windowMs = opts.windowMs ?? REPORT_BATCH_WINDOW_MS
   const batches = new Map<string, Batch>()
+  const recheckMs = opts.holdRecheckMs ?? 5_000
+  let recheck: ReturnType<typeof setInterval> | undefined
+  const stopRecheck = (): void => {
+    if (recheck) clearInterval(recheck)
+    recheck = undefined
+  }
+  const startRecheck = (): void => {
+    if (recheck) return
+    recheck = setInterval(() => {
+      const held = [...batches.entries()].filter(([, b]) => b.held).map(([id]) => id)
+      if (held.length === 0) return stopRecheck()
+      for (const id of held) send(id)
+    }, recheckMs)
+    recheck.unref?.()
+  }
 
   const send = (sessionId: string): void => {
     const batch = batches.get(sessionId)
     if (!batch || batch.jobs.length === 0) return
     if (opts.port.hasPendingQuestion(sessionId)) {
       batch.held = true
+      startRecheck()
       return
     }
     batches.delete(sessionId)
@@ -182,6 +201,7 @@ export function createReportBatcher(opts: ReportBatcherOptions): ReportBatcher {
     pending: () => [...batches.keys()],
     dispose() {
       unsubscribe()
+      stopRecheck()
       for (const b of batches.values()) if (b.timer) clearTimeout(b.timer)
       batches.clear()
     },

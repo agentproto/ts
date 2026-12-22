@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { QueuedPrompt } from "../sessions/prompt-queue.js"
 import { createReportDeliveryPort, type DeliveryPortRegistry } from "./delivery-port.js"
@@ -16,6 +16,9 @@ function setup(initial: { status?: string; awaitingInput?: boolean; awaitingQues
 }
 
 describe("createReportDeliveryPort", () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
   it("deliver queues with source, coalesceKey and a concatenating merge", async () => {
     const { calls, port } = setup({ status: "running" })
     await port.deliver("s1", "new", {
@@ -32,7 +35,7 @@ describe("createReportDeliveryPort", () => {
     expect(c.opts.merge({ message: { type: "x" } } as unknown as QueuedPrompt).message).toBe("\n\nnew")
   })
 
-  it("tracks a pending question and notifies when it resolves", () => {
+  it("tracks a pending question and notifies when it resolves", async () => {
     const t = setup({ status: "running", awaitingInput: true, awaitingQuestion: { text: "q" } })
     const seen: string[] = []
     const off = t.port.onQuestionResolved(id => seen.push(id))
@@ -40,9 +43,11 @@ describe("createReportDeliveryPort", () => {
     // An unrelated event while the question is still pending does nothing.
     t.emit({ type: "session:turn-end", sessionId: "s1" })
     t.emit({ type: "session:awaiting-input-flagged", sessionId: "s1", awaitingInput: true })
+    await vi.advanceTimersByTimeAsync(5)
     expect(seen).toEqual([])
     t.state.desc = { status: "running", awaitingInput: false }
     t.emit({ type: "session:awaiting-question-answered", sessionId: "s1" })
+    await vi.advanceTimersByTimeAsync(5)
     expect(t.port.hasPendingQuestion("s1")).toBe(false)
     expect(seen).toEqual(["s1"])
     off()

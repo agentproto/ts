@@ -1,5 +1,6 @@
 ---
 "@agentproto/runtime": minor
+"agentproto-vscode": patch
 ---
 
-Session side of tool-call detach: a new `tool-job` waitingOn kind lists each open detached tool job, the idle reaper and the task wake spare a session that holds one (`holdsToolJob`), `tool-job:` report prompts are never matched as the answer to a structured question and count as automated sources, and `tool-jobs/delivery-port.ts` and `tool-jobs/session-state.ts` add the report delivery port and the session adapters.
+Session side of tool-call detach, hooks only: a `tool-job` waitingOn kind, a `holdsToolJob` option on the idle reaper, the reap guard and the task wake, `tool-job:` prompt sources that are never matched as a structured-question answer and count as automated sources, and the report delivery port and session-state adapters under `tool-jobs/`. The daemon does not call them yet; wiring is a separate change. The report batcher also re-checks held batches periodically, and the VS Code sessions view labels the new wait kind.

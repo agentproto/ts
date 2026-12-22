@@ -34,6 +34,9 @@ export interface DeliveryPortEvents {
   onAny(handler: (ev: { type: string; sessionId?: string; awaitingInput?: boolean }) => void): () => void
 }
 
+/** Delays (ms) of the re-reads after a possible resolution event. */
+const RECHECK_DELAYS_MS: readonly number[] = [50, 250, 1_000]
+
 const isLive = (status: string | undefined): boolean => status === "running" || status === "starting"
 
 export function createReportDeliveryPort(
@@ -58,7 +61,24 @@ export function createReportDeliveryPort(
     },
     hasPendingQuestion,
     onQuestionResolved(listener) {
-      return events.onAny(ev => {
+      // The registry emits `turn-start` and `awaiting-question-answered`
+      // BEFORE it clears the question flags (the structured handler clears
+      // them after an await), so the state is re-read after the event, at
+      // growing delays, until the question is gone. The batcher's own
+      // periodic re-check is the backstop.
+      const timers = new Set<ReturnType<typeof setTimeout>>()
+      const check = (sessionId: string, attempt: number): void => {
+        if (!hasPendingQuestion(sessionId)) return void listener(sessionId)
+        const delay = RECHECK_DELAYS_MS[attempt]
+        if (delay === undefined) return
+        const t = setTimeout(() => {
+          timers.delete(t)
+          check(sessionId, attempt + 1)
+        }, delay)
+        t.unref?.()
+        timers.add(t)
+      }
+      const off = events.onAny(ev => {
         if (ev.sessionId === undefined) return
         switch (ev.type) {
           case "session:awaiting-question-answered":
@@ -72,9 +92,20 @@ export function createReportDeliveryPort(
           default:
             return
         }
-        // Only a real resolution: the question is gone (or the session is).
-        if (!hasPendingQuestion(ev.sessionId)) listener(ev.sessionId)
+        const id = ev.sessionId
+        // Not synchronously: let the emitter finish clearing its flags.
+        const t = setTimeout(() => {
+          timers.delete(t)
+          check(id, 0)
+        }, 0)
+        t.unref?.()
+        timers.add(t)
       })
+      return () => {
+        off()
+        for (const t of timers) clearTimeout(t)
+        timers.clear()
+      }
     },
   }
 }
