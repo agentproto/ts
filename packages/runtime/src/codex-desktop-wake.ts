@@ -115,28 +115,35 @@ export function createCodexDesktopWake({
     return session.kind === "external" && session.externalHost === "codex" && id !== undefined && enabled.has(id)
   }
 
+  const reasons = new Map<string, string>()
+  let current = ""
+  const no = (why: string): "unavailable" => {
+    reasons.set(current, why)
+    return "unavailable"
+  }
   const attempt = async (
     threadId: string,
     snapshot: () => WakeEntry[],
     onSubmitted: (entries: WakeEntry[]) => void,
   ): Promise<CodexDesktopWakeOutcome> => {
-    if (closed || !CODEX_DESKTOP_THREAD_ID.test(threadId) || !enabled.has(threadId) || snapshot().length === 0) return "unavailable"
+    if (closed || !CODEX_DESKTOP_THREAD_ID.test(threadId) || !enabled.has(threadId) || snapshot().length === 0) return no("the wake is closed, the thread is not listed, or nothing is pending")
     let socket: Socket | undefined
     let startSent = false
     try {
       const uid = process.getuid?.()
-      if (uid === undefined) return "unavailable"
-      const [parent, endpoint] = await Promise.all([lstat(directory), lstat(socketPath)])
+      if (uid === undefined) return no("this platform has no user id for the IPC socket check")
+      const [parent, endpoint] = await Promise.all([lstat(directory), lstat(socketPath)]).catch(() => [undefined, undefined] as const)
+      if (!parent || !endpoint) return no(`Codex Desktop IPC socket not found at ${socketPath}: is Codex Desktop running?`)
       if (!parent.isDirectory() || parent.uid !== uid || (parent.mode & 0o022) !== 0 ||
           !endpoint.isSocket() || endpoint.uid !== uid || (endpoint.mode & 0o077) !== 0) {
-        return "unavailable"
+        return no(`Codex Desktop IPC socket at ${socketPath} has unsafe ownership or permissions`)
       }
 
       socket = connect(socketPath)
       const connection = new DesktopConnection(socket)
       const init = await connection.request("initialize", 0, { clientType: "agentproto" }, timeoutMs ?? HANDSHAKE_MS)
       const clientId = object(init.result)?.clientId
-      if (init.resultType !== "success" || typeof clientId !== "string" || !clientId) return "unavailable"
+      if (init.resultType !== "success" || typeof clientId !== "string" || !clientId) return no("Codex Desktop IPC handshake was refused")
       connection.sourceClientId = clientId
 
       // Pin delivery to the owner that advertises support for untrusted app input.
@@ -146,13 +153,13 @@ export function createCodexDesktopWake({
       }, timeoutMs ?? HANDSHAKE_MS)
       const ownerId = owner.handledByClientId
       if (owner.resultType !== "success" || typeof ownerId !== "string" || !ownerId ||
-          object(owner.result)?.supportsUntrustedAppInput !== true || closed) return "unavailable"
+          object(owner.result)?.supportsUntrustedAppInput !== true || closed) return no("no Codex Desktop window owns this thread with untrusted-input support (thread not open in Desktop?)")
 
       // Read the live inbox after discovery. There is no await between the
       // snapshot and the write that commits this attempt to the wire.
       const entries = snapshot()
       const first = entries[0]
-      if (!first) return "unavailable"
+      if (!first) return no("nothing pending")
       // Trusted senders (direct threads only) go in the turn text; every other
       // message keeps the untrusted_input path. Too large to inline: demote.
       const policy = resolveTrustedSenders(trustedSenders, trustedSendersByThread, threadId)
@@ -218,7 +225,7 @@ export function createCodexDesktopWake({
     } catch {
       // A lost response can mean Desktop started the turn. Keep the inbox
       // entry in either case, and never resend the same notification here.
-      return startSent ? "uncertain" : "unavailable"
+      return startSent ? "uncertain" : no("Codex Desktop IPC failed or timed out before the wake was sent")
     } finally {
       socket?.destroy()
     }
@@ -232,6 +239,8 @@ export function createCodexDesktopWake({
 
     batch.running = true
     let submitted: WakeEntry[] = []
+    current = threadId
+    reasons.delete(threadId)
     const outcome = await attempt(threadId, snapshot, entries => {
       submitted = entries
       for (const entry of entries) batch.entries.delete(entry)
@@ -299,7 +308,9 @@ export function createCodexDesktopWake({
     batches.clear()
   }
 
-  return { configured, wake, shutdown }
+  /** Why the last wake for a thread answered "unavailable", when known. */
+  const unavailableReason = (threadId: string): string | undefined => reasons.get(threadId)
+  return { configured, wake, shutdown, unavailableReason }
 }
 
 class DesktopConnection {

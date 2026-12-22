@@ -463,6 +463,8 @@ export interface DesktopAskResult {
   delivered: unknown
   /** Codex only: outcome of the Desktop wake (`accepted` | `unavailable` | `busy` | `uncertain`), when attempted. */
   desktopWake?: string
+  /** Codex only: why the wake was `unavailable`, when known. */
+  desktopWakeReason?: string
   /** The assistant text produced after the message arrived, or null. */
   reply: string | null
   note?: string
@@ -519,6 +521,7 @@ export async function askDesktopConversation(
     messageId?: string
     delivered?: unknown
     desktopWake?: string
+    desktopWakeReason?: string
   }
   // A refusal (permissions, no caller identity, ...) is the answer: surfaced as is, nothing is sent.
   if (toolResult.isError || !sent.ok) {
@@ -534,6 +537,7 @@ export async function askDesktopConversation(
     messageId: sent.messageId ?? "",
     delivered: sent.delivered,
     ...(sent.desktopWake ? { desktopWake: sent.desktopWake } : {}),
+    ...(sent.desktopWakeReason ? { desktopWakeReason: sent.desktopWakeReason } : {}),
     reply: null,
   }
   const waitMs = Math.min(Math.max(opts.waitMs ?? 60_000, 0), 300_000)
@@ -605,7 +609,7 @@ export async function askDesktopConversation(
   }
   return {
     ...base,
-    note: parkedNote(opts.app, opts.urgency ?? "next-turn", sent.delivered, sent.desktopWake, waitMs),
+    note: parkedNote(opts.app, opts.urgency ?? "next-turn", sent.delivered, sent.desktopWake, waitMs, sent.desktopWakeReason),
   }
 }
 
@@ -615,12 +619,14 @@ function parkedNote(
   delivered: unknown,
   desktopWake: string | undefined,
   waitMs: number,
+  reason?: string,
 ): string {
   if ((delivered as { via?: string } | null)?.via !== "inbox") return `no finished reply within ${waitMs} ms`
   if (app === "claude") {
     return "parked in the chat's inbox (no live wake): the chat reads it at its next hook poll, no reply yet"
   }
   if (desktopWake === "accepted") return `Codex Desktop accepted the wake but wrote no finished reply within ${waitMs} ms`
+  if (desktopWake === "unavailable" && reason) return `parked in the thread's inbox: Codex Desktop wake unavailable: ${reason}`
   if (desktopWake) return `parked in the thread's inbox: the Codex Desktop wake answered "${desktopWake}", so no turn was started`
   return urgency !== "next-turn"
     ? "parked in the thread's inbox: only a next-turn message can wake Codex Desktop"

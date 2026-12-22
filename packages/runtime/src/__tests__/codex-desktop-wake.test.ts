@@ -351,7 +351,10 @@ describe.skipIf(process.platform === "win32")("Codex Desktop wake through the me
   it("parks a message when the owner lacks idle-only app input support", async () => {
     ownerSupportsAppInput = false
     const msg = message()
-    await expect(registry.sendMessage(msg)).resolves.toMatchObject({ desktopWake: "unavailable" })
+    await expect(registry.sendMessage(msg)).resolves.toMatchObject({
+      desktopWake: "unavailable",
+      desktopWakeReason: expect.stringContaining("untrusted-input support"),
+    })
     expect(registry.listInbox(msg.to)).toMatchObject([{ id: msg.id }])
     expect(requests.map(r => r.method)).toEqual(["initialize", "thread-owner-discovery"])
   })

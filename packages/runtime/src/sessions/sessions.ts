@@ -9118,7 +9118,9 @@ export function createSessionsRegistry(opts?: {
       // receiver) lands in the inbox for the hook / `inbox_list` to pull.
       if (msg.urgency === "fyi" || rt.desc.kind === "external") {
         let wake: ClaudeSocketWakeOutcome | undefined
-        if (rt.desc.kind === "external" && claudeSocketWake?.enabled) {
+        // A Codex Desktop row has no Claude socket: skip that wake instead of
+        // logging a misleading `not-external` before the Codex path runs.
+        if (rt.desc.kind === "external" && rt.desc.externalHost !== "codex" && claudeSocketWake?.enabled) {
           wake = await wakeClaudeSocket({
             sessionId: rt.desc.id,
             text: renderSessionMessage(msg),
@@ -9198,6 +9200,9 @@ export function createSessionsRegistry(opts?: {
           urgencyApplied: msg.urgency,
           ...(wake ? { wake } : {}),
           ...(desktopWake ? { desktopWake } : {}),
+          ...(desktopWake === "unavailable" && wakeThread
+            ? { desktopWakeReason: codexDesktopWake?.unavailableReason(wakeThread) ?? "Codex Desktop wake unavailable" }
+            : {}),
         }
       }
       // A provider TUI in a PTY has no turn loop to enqueue onto: park the
