@@ -1,5 +1,5 @@
 ---
-"@agentproto/harness": patch
+"@agentproto/harness": minor
 "@agentproto/adapter-antigravity": patch
 ---
 

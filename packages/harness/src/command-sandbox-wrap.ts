@@ -113,6 +113,8 @@ export function defaultToolchainReadPaths(): string[] {
  * unset drops the path (there is nothing to grant). Anything else passes
  * through as-is. Purely lexical: a path that does not exist is harmless
  * (Seatbelt ignores a nonexistent subpath allow, bwrap uses `--ro-bind-try`).
+ * For WRITE grants (`confinedWritePaths`) a missing path is NOT harmless under
+ * bwrap (`--bind-try` skips it): the caller creates it first.
  */
 export function resolveConfinedReadPaths(
   paths: readonly string[] | undefined,

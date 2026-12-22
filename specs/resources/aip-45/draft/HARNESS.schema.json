@@ -76,6 +76,11 @@
       "items": { "type": "string", "minLength": 1 },
       "description": "READ-only paths an OS-confined spawn needs to boot (e.g. the CLI's own global config files under $HOME, which the sandbox denies). `~/...` anchors at the operator's home; a leading `$VAR`/`${VAR}` is read from the per-spawn env and dropped when unset. Never grants write access; mutable state belongs in the harness's state home."
     },
+    "confinedWritePaths": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "READ+WRITE paths an OS-confined spawn needs to boot (e.g. a CLI's fixed per-user state directory under $HOME, which the sandbox denies). Same `~`/`$VAR` syntax as confinedReadPaths. Grant the narrowest directory; missing directories are created best-effort."
+    },
     "protocol": {
       "enum": ["acp", "mcp", "proprietary"],
       "description": "Wire protocol discriminator. acp = AIP-44 ACP server; mcp = MCP-over-stdio; proprietary = harness package implements AgentCliClient."

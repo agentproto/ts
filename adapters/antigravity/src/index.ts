@@ -63,11 +63,12 @@ export const antigravity: AgentCliHandle = defineHarness({
   authSubscription: { external: true },
   sandbox: "./SANDBOX.md",
   protocol: "acp",
-  // `agy` keeps its language-server state (installation id, config, builtin
-  // plugins) in a fixed per-user dir and opens it read+write at startup. A
-  // confined spawn denies `$HOME`, so without this grant the language server
+  // `agy` keeps its language-server state (installation id, builtin plugins,
+  // config) in fixed per-user dirs and opens it read+write at startup. A
+  // confined spawn denies `$HOME`, so without these grants (narrower than `~/.gemini`, which also holds the
+  // Gemini CLI login) the language server
   // dies with "operation not permitted" before the ACP handshake.
-  confinedWritePaths: ["~/.gemini"],
+  confinedWritePaths: ["~/.gemini/antigravity-cli", "~/.gemini/config"],
   acp: "./antigravity-acp.ACP.md",
   session: {
     mode: "persistent",

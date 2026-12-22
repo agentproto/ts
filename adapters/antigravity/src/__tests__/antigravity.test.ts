@@ -3,8 +3,11 @@ import { agentCliFrontmatterSchema } from "@agentproto/harness"
 import { antigravity } from "../index.js"
 
 describe("antigravity adapter manifest", () => {
-  it("declares its state dir as a confined read+write grant", () => {
-    expect(antigravity.confinedWritePaths).toEqual(["~/.gemini"])
+  it("declares its state dirs (not the shared Gemini login) as a confined read+write grant", () => {
+    expect(antigravity.confinedWritePaths).toEqual([
+      "~/.gemini/antigravity-cli",
+      "~/.gemini/config",
+    ])
   })
 
   it("is an ACP arm spawned as `agy acp`", () => {
