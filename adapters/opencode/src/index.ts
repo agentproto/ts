@@ -111,7 +111,7 @@ export const opencode: AgentCliHandle = defineHarness({
   name: "opencode",
   id: "opencode",
   description:
-    "anomalyco/opencode — open-source coding agent with first-party ACP mode. Spawned via a version-pinned `npx -y @opencode/cli@2.6.6 acp` and driven over stdio JSON-RPC. Multi-provider (Anthropic / OpenAI / OpenRouter / Groq / OpenCode hosted).",
+    "anomalyco/opencode — open-source coding agent with first-party ACP mode. Spawned via a version-pinned `npx -y @opencode/cli@2.6.7 acp` and driven over stdio JSON-RPC. Multi-provider (Anthropic / OpenAI / OpenRouter / Groq / OpenCode hosted).",
   version: "0.1.0",
   bin: "npx",
   // OpenCode 2 takes these as global flags. ACP reserves stdout for JSON-RPC
@@ -119,9 +119,9 @@ export const opencode: AgentCliHandle = defineHarness({
   // The npx target is version-pinned (like codex/claude-code): unpinned, npx
   // resolves the registry latest at session start, so what runs would drift
   // silently and the weekly pin check could neither move nor smoke-prove it.
-  bin_args: ["-y", "@opencode/cli@2.6.6", "--print-logs", "--log-level", "error", "acp"],
+  bin_args: ["-y", "@opencode/cli@2.6.7", "--print-logs", "--log-level", "error", "acp"],
   install: [
-    { method: "npm", package: "@opencode/cli@2.6.6", global: true },
+    { method: "npm", package: "@opencode/cli@2.6.7", global: true },
     { method: "curl", url: "https://opencode.ai/v2/install" },
   ],
   version_check: {
@@ -130,7 +130,7 @@ export const opencode: AgentCliHandle = defineHarness({
     // `opencode` executable on PATH, and it runs `--version` fully offline.
     cmd: "opencode --version",
     parse: "(\\d+\\.\\d+\\.\\d+)",
-    range: "=2.6.6",
+    range: "=2.6.7",
     timeout_ms: 15_000,
   },
   // `bin_args` pins `@opencode/cli@<x.y.z>`, so `harness outdated` reports the
