@@ -916,7 +916,8 @@ export interface SessionsConfig {
    * or relative to the home directory); symlinks are resolved before the
    * containment check and a path outside every listed directory is refused.
    * Empty or unset refuses every `sourcePath` (inline `bytes` still work) —
-   * there are no hardcoded allowed paths. Read at boot; requires a restart.
+   * there are no hardcoded allowed paths. Read at boot by hand-editing the
+   * config (not writable through `config_set`); requires a restart.
    */
   artifactAllowedDirs?: string[]
   /**

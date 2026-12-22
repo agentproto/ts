@@ -289,6 +289,38 @@ describe("/sessions/:id/artifacts*", () => {
     }
   })
 
+  it("404s a site asset symlink that points outside the artifact store", async () => {
+    setDefaultArtifactAllowedDirs([tmp])
+    const { port, sessionId, stop } = await startServer()
+    try {
+      const outside = join(tmp, "outside-secret.txt")
+      writeFileSync(outside, "secret")
+      const srcDir = join(tmp, "_src-linked-site")
+      mkdirSync(srcDir, { recursive: true })
+      writeFileSync(join(srcDir, "index.html"), "<h1>ok</h1>")
+      symlinkSync(outside, join(srcDir, "leak.txt"))
+
+      const addRes = await fetch(`http://127.0.0.1:${port}/sessions/${sessionId}/artifacts`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ key: "linked-site", kind: "site", sourcePath: srcDir }),
+      })
+      expect(addRes.status).toBe(201)
+
+      const indexRes = await fetch(`http://127.0.0.1:${port}/sessions/${sessionId}/artifacts/linked-site/raw`, {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      })
+      expect(indexRes.status).toBe(200)
+
+      const leakRes = await fetch(`http://127.0.0.1:${port}/sessions/${sessionId}/artifacts/linked-site/raw/leak.txt`, {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      })
+      expect(leakRes.status).toBe(404)
+    } finally {
+      await stop()
+    }
+  })
+
   it("404s an unknown artifact key", async () => {
     const { port, sessionId, stop } = await startServer()
     try {

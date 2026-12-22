@@ -624,7 +624,7 @@ const sessionsConfigSchema: z.ZodType<SessionsConfig> = z
   .object({
     attentionDelaySec: z.number().optional(),
     eventsDir: z.string().optional(),
-    artifactAllowedDirs: z.array(z.string()).optional(),
+    artifactAllowedDirs: z.array(z.string().min(1)).optional(),
     terminalQueries: z.enum(["auto", "off"]).optional(),
     terminalGraphics: z.boolean().optional(),
     terminalCellSize: z.string().regex(TERMINAL_CELL_SIZE_PATTERN).optional(),
@@ -1723,12 +1723,12 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
   },
   {
     path: "sessions.artifactAllowedDirs",
-    schema: strArray,
+    schema: z.array(z.string().min(1)),
     apply: "restart",
-    writable: true,
+    writable: false,
     section: "daemon",
     label: "Session artifact allowed directories",
-    help: "Directories a session artifact `sourcePath` may be copied from. Empty or unset refuses every `sourcePath`; inline `bytes` still work. Symlinks resolve before the check. Read at boot.",
+    help: "Directories a session artifact `sourcePath` may be copied from. Empty or unset refuses every `sourcePath`; inline `bytes` still work. Symlinks resolve before the check. Read at boot; hand-edit only.",
     default: [],
   },
   {

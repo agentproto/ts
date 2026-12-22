@@ -112,7 +112,9 @@ let defaultArtifactAllowedDirs: readonly string[] = []
 /** Point the artifact source check at the configured allow-list. Called
  *  once at daemon boot from the loaded config; `undefined` clears it. */
 export function setDefaultArtifactAllowedDirs(dirs: readonly string[] | undefined): void {
-  defaultArtifactAllowedDirs = dirs ? [...dirs] : []
+  defaultArtifactAllowedDirs = dirs
+    ? dirs.map(d => d.trim()).filter(d => d.length > 0)
+    : []
 }
 
 /** Expand a configured allow-list entry the way `sessions.eventsDir` is
@@ -123,6 +125,7 @@ function resolveConfiguredDir(raw: string): string {
 }
 
 function isPathInside(root: string, target: string): boolean {
+  if (root.endsWith(sep)) return target.startsWith(root)
   return target === root || target.startsWith(root + sep)
 }
 
