@@ -257,7 +257,11 @@ describe("report batcher", () => {
 
   it("a delivery that fails after its session was dropped is not retried", async () => {
     let fail!: (e: Error) => void
-    port.deliver = () => new Promise<void>((_, rej) => (fail = rej))
+    let attempts = 0
+    port.deliver = () => {
+      attempts++
+      return new Promise<void>((_, rej) => (fail = rej))
+    }
     const b = createReportBatcher({ port, retryMs: 5_000 })
     b.add(job())
     await vi.advanceTimersByTimeAsync(2_100)
@@ -265,6 +269,7 @@ describe("report batcher", () => {
     fail(new Error("late"))
     await vi.advanceTimersByTimeAsync(20_000)
     expect(b.pending()).toEqual([])
+    expect(attempts).toBe(1)
   })
 
   it("a question pending at retry time holds the report until it is answered", async () => {
