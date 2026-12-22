@@ -8,10 +8,13 @@
  * therefore needs an unforgeable proof that a frame request descends from a
  * legitimate host rendering of the panel's OWN resource:
  *
- *   1. registerMcpApps mints a per-boot random token and bakes it into the
- *      resource HTML in place of the panel's `__AGENPROTO_EMBED_TOKEN__`
- *      placeholder — only a caller that legitimately read the resource
- *      (MCP-authenticated) ever holds it;
+ *   1. registerMcpApps bakes the app's per-boot random token
+ *      (`stableAppEmbedToken`, one per app id) into the resource HTML in
+ *      place of the panel's `__AGENPROTO_EMBED_TOKEN__` placeholder — only a
+ *      caller that legitimately read the resource (MCP-authenticated) ever
+ *      holds it. It runs on every `/mcp` request (a fresh server each time),
+ *      so minting there grew `embedTokens` by one token per app per request
+ *      for the daemon's lifetime;
  *   2. the panel appends it to the iframe URL it mounts (`?et=…`) —
  *      `GET /apps/:appId/ui` (see panel-bridge.ts `withEmbedToken`);
  *   3. handleAppUiPage drops the anti-framing headers when `et` validates,
@@ -78,6 +81,11 @@ export function stableAppEmbedToken(appId: string): string {
   const token = mintAppEmbedToken(appId)
   stableTokens.set(appId, token)
   return token
+}
+
+/** Live tokens in the registry (heap diagnostics, tests). */
+export function embedTokenCount(): number {
+  return embedTokens.size
 }
 
 /** True when `token` was minted this boot by registerMcpApps. */

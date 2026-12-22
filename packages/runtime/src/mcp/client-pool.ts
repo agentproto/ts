@@ -35,6 +35,7 @@ import { EXTENSION_ID } from "@modelcontextprotocol/ext-apps/server"
 import type { DiscoveredMcp } from "./discovery.js"
 import { createDaemonOAuthProvider, type McpOAuthConfig, type McpOAuthSecretIO } from "./oauth.js"
 import { registerChildPid, unregisterChildPid } from "@agentproto/harness"
+import { createContentKeyedSchemaValidator } from "./schema-validator-cache.js"
 
 /** The connection-relevant slice of a server config — what a transport
  *  needs, nothing about where it was found. `DiscoveredMcp` (and so an
@@ -166,7 +167,13 @@ export async function openMcpClient(
 ): Promise<Client> {
   const client = new Client(
     { name: "agentproto-daemon-proxy", version: "0.1.0" },
-    { capabilities: opts.capabilities ?? {} }
+    {
+      capabilities: opts.capabilities ?? {},
+      // The pool and the proxy keep this client for the daemon's lifetime and
+      // re-list its tools on a TTL: the SDK's default validator would compile
+      // and keep every re-listed outputSchema again (schema-validator-cache.ts).
+      jsonSchemaValidator: createContentKeyedSchemaValidator(),
+    }
   )
   if (config.type === "stdio") {
     if (!config.command) {
