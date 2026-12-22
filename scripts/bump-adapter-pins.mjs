@@ -19,7 +19,9 @@
  *   - an adapter whose only "pin" is a `version_check.range` floor has nothing
  *     that runs to rewrite: bumping the floor would change nothing at runtime,
  *     so the smoke test could prove nothing. Those are reported as
- *     `floor-only`, never edited (check-adapter-pins lints them).
+ *     `floor-only`, never edited (check-adapter-pins lints them);
+ *   - a `packages/<name>` row is a dependency of our own code, bumped by hand:
+ *     it is reported as `workspace`, never edited.
  *
  * Usage:
  *   node scripts/bump-adapter-pins.mjs --report <check.json>
@@ -134,10 +136,11 @@ export function applyBumps(rows, adaptersDir = DEFAULT_ADAPTERS_DIR, { dryRun = 
   const { candidates, heldMajor } = classifyRows(rows)
   const bumped = []
   const floorOnly = []
+  const workspace = []
   let lockfile = false
   for (const row of candidates) {
     if (row.adapter.startsWith("packages/")) {
-      floorOnly.push({ ...row, reason: "workspace package, bumped by hand" })
+      workspace.push({ adapter: row.adapter, package: row.package, from: row.pinned, to: row.latest, drift: row.drift })
       continue
     }
     const dir = join(adaptersDir, row.adapter)
@@ -205,6 +208,7 @@ export function applyBumps(rows, adaptersDir = DEFAULT_ADAPTERS_DIR, { dryRun = 
     repaired,
     lockfile,
     floorOnly,
+    workspace,
     heldMajor: heldMajor.map((row) => ({
       adapter: row.adapter,
       package: row.package,
@@ -269,6 +273,16 @@ export function renderBody(plan, { runUrl = null } = {}) {
       lines.push(`| ${item.adapter} | \`${item.package}\` | ${item.pinned} | ${item.latest} | ${item.reason} |`)
     }
   }
+  if (plan.workspace.length > 0) {
+    lines.push("")
+    lines.push("### Workspace packages, NOT bumped (bump by hand)")
+    lines.push("")
+    lines.push("| package.json | dependency | pinned | latest | drift |")
+    lines.push("|---|---|---|---|---|")
+    for (const item of plan.workspace) {
+      lines.push(`| ${item.adapter} | \`${item.package}\` | ${item.from} | ${item.to} | ${item.drift} |`)
+    }
+  }
   lines.push("")
   lines.push("### Credentials the conformance job can use")
   lines.push("")
@@ -311,7 +325,7 @@ function main() {
   if (args.planOut) writeFileSync(args.planOut, `${JSON.stringify(plan, null, 2)}\n`)
   if (args.bodyOut) writeFileSync(args.bodyOut, renderBody(plan, { runUrl }))
   process.stdout.write(
-    `bumped=${plan.bumped.length} repaired=${plan.repaired.length} lockfile=${plan.lockfile} heldMajor=${plan.heldMajor.length} floorOnly=${plan.floorOnly.length}\n`,
+    `bumped=${plan.bumped.length} repaired=${plan.repaired.length} lockfile=${plan.lockfile} heldMajor=${plan.heldMajor.length} floorOnly=${plan.floorOnly.length} workspace=${plan.workspace.length}\n`,
   )
 }
 

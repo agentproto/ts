@@ -57,17 +57,32 @@ describe("createAcpServer", () => {
     ])
   })
 
-  it("forwards session/cancel and reports what is not implemented as an internal error", async () => {
+  it("forwards session/cancel and reports a missing onPrompt as an internal error", async () => {
     const onCancel = vi.fn(async () => {})
     const server = startServer({ onCancel })
     await server.send({ method: "session/cancel", params: { sessionId: "s1" } })
-    await server.send({ id: 1, method: "initialize", params: { protocolVersion: 1 } })
-    await server.send({ id: 2, method: "session/prompt", params: PROMPT })
-    await vi.waitFor(() => expect(server.received).toHaveLength(2))
+    await server.send({ id: 1, method: "session/prompt", params: PROMPT })
+    await vi.waitFor(() => expect(server.received).toHaveLength(1))
     expect(onCancel.mock.calls).toEqual([["s1"]])
     expect(server.received).toMatchObject([
-      { id: 1, error: { code: -32603, data: { details: "AcpServer.initialize: not yet implemented" } } },
-      { id: 2, error: { code: -32603, data: { details: "AcpServer.prompt: no onPrompt handler configured" } } },
+      { id: 1, error: { code: -32603, data: { details: "AcpServer.prompt: no onPrompt handler configured" } } },
+    ])
+  })
+
+  it.each([
+    ["initialize", { protocolVersion: 1 }],
+    ["authenticate", { methodId: "m" }],
+    ["session/new", { cwd: "/tmp", mcpServers: [] }],
+    ["session/load", { sessionId: "s1", cwd: "/tmp", mcpServers: [] }],
+  ])("answers the unimplemented %s with method not found, and still serves prompts", async (method, params) => {
+    const server = startServer({ onPrompt: async () => ({ stopReason: "end_turn" }) })
+    await server.send({ id: 1, method, params })
+    await vi.waitFor(() => expect(server.received).toHaveLength(1))
+    await server.send({ id: 2, method: "session/prompt", params: PROMPT })
+    await vi.waitFor(() => expect(server.received).toHaveLength(2))
+    expect(server.received).toMatchObject([
+      { id: 1, error: { code: -32601 } },
+      { id: 2, result: { stopReason: "end_turn" } },
     ])
   })
 })

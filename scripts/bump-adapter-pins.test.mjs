@@ -151,7 +151,11 @@ test("a workspace package row is reported, never bumped", () => {
     )
     assert.equal(plan.bumped.length, 0)
     assert.equal(plan.lockfile, false)
-    assert.equal(plan.floorOnly[0].reason, "workspace package, bumped by hand")
+    assert.deepEqual(plan.floorOnly, [])
+    const body = renderBody(plan)
+    assert.match(body, /### Workspace packages, NOT bumped \(bump by hand\)/)
+    assert.match(body, /\| packages\/acp \| `p` \| 1\.0\.0 \| 1\.1\.0 \| minor \|/)
+    assert.doesNotMatch(body, /no explicit spawn pin/)
   } finally {
     source.cleanup()
   }
