@@ -55,6 +55,10 @@
  * `<home>/command-guard/`, then the default); files apply to running sessions:
  *   - mode: `AGENTPROTO_COMMAND_GUARD` / `mode` / `observe`
  *   - slots: `AGENTPROTO_COMMAND_GUARD_SLOTS` / `slots` / {@link COMMAND_GUARD_DEFAULT_SLOTS}
+ *   - host-pressure wait, seconds: `AGENTPROTO_COMMAND_GUARD_HOST_WAIT` /
+ *     `host-wait` / {@link COMMAND_GUARD_DEFAULT_HOST_WAIT_SEC} (0 = refuse at
+ *     once). A saturated host rarely recovers within minutes, so this wait is
+ *     short; only slot queues wait up to the max wait below.
  *   - max wait, seconds: `AGENTPROTO_COMMAND_GUARD_MAX_WAIT` / `max-wait` /
  *     {@link COMMAND_GUARD_DEFAULT_MAX_WAIT_SEC} (0 = refuse at once)
  *   - broad commands: `AGENTPROTO_COMMAND_GUARD_BROAD` / `broad` /
@@ -108,6 +112,10 @@ export const COMMAND_GUARD_MEMORY_ENV = "AGENTPROTO_COMMAND_GUARD_MEMORY"
 export const COMMAND_GUARD_SLOTS_ENV = "AGENTPROTO_COMMAND_GUARD_SLOTS"
 /** Max seconds a heavy command waits before it is refused (env; file `max-wait`). */
 export const COMMAND_GUARD_MAX_WAIT_ENV = "AGENTPROTO_COMMAND_GUARD_MAX_WAIT"
+/** Max seconds a heavy command waits on a saturated host before it is refused (env; file `host-wait`). */
+export const COMMAND_GUARD_HOST_WAIT_ENV = "AGENTPROTO_COMMAND_GUARD_HOST_WAIT"
+/** Short bounded wait on host pressure: the long wait is for slot queues only. */
+export const COMMAND_GUARD_DEFAULT_HOST_WAIT_SEC = 20
 /** Policy for broad (workspace-wide) heavy commands: `deny` or `queue` (env; file `broad`). */
 export const COMMAND_GUARD_BROAD_ENV = "AGENTPROTO_COMMAND_GUARD_BROAD"
 export type CommandGuardBroadPolicy = "deny" | "queue"
@@ -179,6 +187,8 @@ const LOAD_ENV = ${JSON.stringify(COMMAND_GUARD_LOAD_ENV)}
 const MEMORY_ENV = ${JSON.stringify(COMMAND_GUARD_MEMORY_ENV)}
 const SLOTS_ENV = ${JSON.stringify(COMMAND_GUARD_SLOTS_ENV)}
 const MAX_WAIT_ENV = ${JSON.stringify(COMMAND_GUARD_MAX_WAIT_ENV)}
+const HOST_WAIT_ENV = ${JSON.stringify(COMMAND_GUARD_HOST_WAIT_ENV)}
+const DEFAULT_HOST_WAIT_SEC = ${COMMAND_GUARD_DEFAULT_HOST_WAIT_SEC}
 const POLL_MS_ENV = ${JSON.stringify(COMMAND_GUARD_POLL_MS_ENV)}
 const BROAD_ENV = ${JSON.stringify(COMMAND_GUARD_BROAD_ENV)}
 const DEFAULT_BROAD = ${JSON.stringify(COMMAND_GUARD_DEFAULT_BROAD)}
@@ -391,6 +401,30 @@ function hostVerdict(now) {
   return "OK"
 }
 
+// Reasons recorded by the live host-guard marker, [] when none.
+function hostGuardReasons(now) {
+  try {
+    const st = JSON.parse(readFileSync(path.join(home, "host-guard", "state.json"), "utf8"))
+    const exp = Date.parse(st && st.expiresAt)
+    if (st && Array.isArray(st.reasons) && Number.isFinite(exp) && exp > now) return st.reasons.map(String).slice(0, 5)
+  } catch { /* unreadable marker */ }
+  return []
+}
+
+// Top memory consumers ("name pid MB"), best effort, for the refusal message.
+function topConsumers(n) {
+  try {
+    const r = spawnSync("ps", ["-A", "-o", "pid=,rss=,comm="], { encoding: "utf8", timeout: 2000 })
+    const rows = []
+    for (const line of String(r.stdout || "").split("\n")) {
+      const m = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line)
+      if (m) rows.push({ pid: m[1], kb: Number(m[2]), name: path.basename(m[3].trim()) })
+    }
+    rows.sort(function (a, b) { return b.kb - a.kb })
+    return rows.slice(0, n).map(function (x) { return x.name + " (pid " + x.pid + ", " + Math.round(x.kb / 1024) + " Mo)" })
+  } catch { return [] }
+}
+
 function loadFacts() {
   const forced = process.env[LOAD_ENV]
   if (forced) {
@@ -436,12 +470,13 @@ function health(now) {
   const perCore = f.load1 / f.cores
   const mem = memoryFacts()
   const reasons = []
+  const hostReasons = hostGuardReasons(now)
   if (verdict !== "OK") reasons.push("host-guard " + verdict)
   if (perCore > LOAD_PER_CORE) reasons.push("charge " + perCore.toFixed(1) + " par coeur")
   if (mem && memParsers.memoryExhausted(mem.swapPercent, mem.memAvailablePercent, MEM_LIMITS)) {
     reasons.push("mémoire épuisée (swap " + Math.round(mem.swapPercent) + "%, RAM dispo " + mem.memAvailablePercent.toFixed(1) + "%)")
   }
-  return { verdict: verdict, perCore: perCore, mem: mem, reasons: reasons, saturated: reasons.length > 0 }
+  return { verdict: verdict, perCore: perCore, mem: mem, reasons: reasons, hostReasons: hostReasons, saturated: reasons.length > 0 }
 }
 
 // Pids above this process (parent, grandparent...), for nested detection when
@@ -518,6 +553,7 @@ async function admitAndRun() {
       const session = process.env[SESSION_ID_ENV] || null
       const slots = intSetting(SLOTS_ENV, "slots", DEFAULT_SLOTS, 1)
       const maxWaitMs = intSetting(MAX_WAIT_ENV, "max-wait", DEFAULT_MAX_WAIT_SEC, 0) * 1000
+      const hostWaitMs = Math.min(maxWaitMs, intSetting(HOST_WAIT_ENV, "host-wait", DEFAULT_HOST_WAIT_SEC, 0) * 1000)
       const pollMs = intSetting(POLL_MS_ENV, "", DEFAULT_POLL_MS, 10)
       const paths = slotKit.slotPaths(path.join(guardDir, "slot-locks", "slot"), slots)
       const installPaths = [path.join(os.homedir(), ".agentproto-install-admission", "lease")]
@@ -530,6 +566,7 @@ async function admitAndRun() {
       let holders = []
       let waitReason = ""
       let reasonCode = null
+      let limitMs = maxWaitMs
 
       const marker = process.env[ADMITTED_ENV]
       if (nestedInstall || (!install && marker && marker !== "0")) decision = "nested"
@@ -587,18 +624,20 @@ async function admitAndRun() {
         }
         if (reason && !install) { decision = "bypass"; break }
         const waited = elapsedMs() - queuedAt
-        if (waited >= maxWaitMs) { decision = "deny"; break }
+        // Host pressure rarely clears within minutes: wait briefly, then refuse.
+        limitMs = reasonCode === "host_pressure" ? hostWaitMs : maxWaitMs
+        if (waited >= limitMs) { decision = "deny"; break }
         const tick = Math.floor(waited / 30000)
         if (tick !== lastNotice) {
           lastNotice = tick
           process.stderr.write(
             "agentproto command guard: " + command + " en attente : " + waitReason +
             ". Détenteurs : " + (holders.length ? slotKit.describeHolders(holders) : "aucun") +
-            ". Attendu " + Math.round(waited / 1000) + " s sur " + Math.round(maxWaitMs / 1000) + " s max.\n"
+            ". Attendu " + Math.round(waited / 1000) + " s sur " + Math.round(limitMs / 1000) + " s max.\n"
           )
         }
         if (!announcedWait) { announcedWait = true; writeAdmissionStatus("waiting") }
-        const delay = Math.min(pollMs, Math.max(1, maxWaitMs - waited))
+        const delay = Math.min(pollMs, Math.max(1, limitMs - waited))
         if (installWorker) await new Promise(resolve => setTimeout(resolve, delay))
         else sleepMs(delay)
         slept = true
@@ -638,8 +677,19 @@ async function admitAndRun() {
       }
       if (decision === "deny") {
         if (announcedWait) writeAdmissionStatus("done")
-        process.stderr.write(
-          "agentproto command guard: refusé après " + Math.round(maxWaitMs / 1000) + " s d'attente : " + command + " (" + waitReason + "). " +
+        if (reasonCode === "host_pressure" && h) {
+          const top = topConsumers(5)
+          process.stderr.write(
+            "agentproto command guard: refusé après " + Math.round(limitMs / 1000) + " s : " + command + " (" + waitReason + "). " +
+            (h.hostReasons.length ? "Raisons host-guard : " + h.hostReasons.join("; ") + ". " : "") +
+            (h.mem ? "Mémoire : swap " + Math.round(h.mem.swapPercent) + "%, RAM dispo " + h.mem.memAvailablePercent.toFixed(1) + "%. " : "") +
+            (top.length ? "Principaux consommateurs : " + top.join(", ") + ". " : "") +
+            "Libère de la mémoire (ferme des sessions ou des processus orphelins), ou pousse ta branche et lis la CI. " +
+            "Les tests ciblés (--filter <paquet> test, un fichier de test) restent permis. " +
+            "Exception justifiée : " + ALLOW_ENV + "=<raison>.\n"
+          )
+        } else process.stderr.write(
+          "agentproto command guard: refusé après " + Math.round(limitMs / 1000) + " s d'attente : " + command + " (" + waitReason + "). " +
           (h && h.saturated ? "Machine saturée : pousse ta branche et lis la CI. " : "Réessaie plus tard ou pousse ta branche et lis la CI. ") +
           "Les tests ciblés (--filter <paquet> test, un fichier de test) restent permis.\n"
         )
