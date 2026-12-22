@@ -441,6 +441,57 @@ describe("withToolDetach", () => {
     expect(registry.openCount("sess_quick")).toBe(0)
   }, 15_000)
 
+  it("a call kept synchronous by the job cap is not killed by a request abort", async () => {
+    const raw = new McpServer({ name: "t", version: "0" })
+    const registry = createToolJobRegistry({ dir: mkdtempSync(join(tmpdir(), "tj-")) })
+    const server = withToolDetach(raw, {
+      callerSessionId: "sess_f4",
+      registry,
+      resolve: resolveDetach,
+      injectsArgument: () => false,
+      settings: () => ({ config: { "agentproto/slow": { mode: "auto", afterMs: 1000 } } }),
+    })
+    registerToolJobTools(server, { registry, callerSessionId: "sess_f4" })
+    let releaseAll: () => void = () => {}
+    const gateAll = new Promise<void>(r => (releaseAll = r))
+    const observed: boolean[] = []
+    let releaseLast: () => void = () => {}
+    const gateLast = new Promise<void>(r => (releaseLast = r))
+    server.tool("slow", "x", { n: z.number() }, async ({ n }) => {
+      if (n < 16) {
+        await gateAll
+        return { content: [{ type: "text" as const, text: "bg" }] }
+      }
+      await gateLast
+      observed.push(currentDetachContext()?.signal.aborted === true)
+      return { content: [{ type: "text" as const, text: "last" }] }
+    })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await raw.connect(b)
+    const c = new Client({ name: "c", version: "0" })
+    await c.connect(a)
+    // 15 jobs open; then two calls start together while the cap still has one slot: the first to reach
+    // its threshold takes it, the other is kept synchronous by the cap at detach time.
+    const first = Array.from({ length: 15 }, (_, n) => c.callTool({ name: "slow", arguments: { n } }))
+    await sleep(1500)
+    expect(registry.openCount("sess_f4")).toBe(15)
+    const ctl = new AbortController()
+    const takesTheSlot = c.callTool({ name: "slow", arguments: { n: 15 } })
+    const last = c.callTool({ name: "slow", arguments: { n: 16 } }, undefined, { signal: ctl.signal })
+    last.catch(() => undefined)
+    await sleep(1500)
+    expect(registry.openCount("sess_f4")).toBe(16)
+    ctl.abort()
+    await sleep(100)
+    releaseLast()
+    await sleep(100)
+    releaseAll()
+    await Promise.all([...first, takesTheSlot])
+    await sleep(50)
+    // The handler of the capped call kept running and never saw an abort.
+    expect(observed).toEqual([false])
+  }, 20_000)
+
   it("at the job cap, only a call that would have detached gets the cap note", async () => {
     const raw = new McpServer({ name: "t", version: "0" })
     const registry = createToolJobRegistry({ dir: mkdtempSync(join(tmpdir(), "tj-")) })

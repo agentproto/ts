@@ -389,8 +389,10 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
         const capped = registry.openCount(caller) >= MAX_OPEN_TOOL_JOBS_PER_SESSION
         const detachedJob = capped ? undefined : await registry.markDetached(job.id)
         if (!detachedJob) {
-          // The cap is reached, or the registry could not take the job over: stay synchronous.
-          requestSignal?.addEventListener("abort", onRequestAbort, { once: true })
+          // The cap is reached, or the registry could not take the job over: stay synchronous. A call
+          // kept synchronous by the cap no longer follows the request abort (the handler's signal was
+          // detached from it at the timer), like a call that never ran in the detach context.
+          if (!capped) requestSignal?.addEventListener("abort", onRequestAbort, { once: true })
           try {
             const out = await promise
             return capped ? withJobCapNote(out) : out
