@@ -408,3 +408,17 @@ describe("resolveSessionPricing", () => {
     expect(usage.costUsd).toBeCloseTo(resolveLlmModelRoute("opencode-go/kimi-k3")!.pricing.inputPer1M, 10)
   })
 })
+
+it("projects text tokens using the adapter's reasoning inclusion flag", () => {
+  const tokens = { tokensOut: 100, reasoningTokens: 25 }
+  expect(projectSessionUsage({ ...tokens, outputIncludesReasoning: false })).toMatchObject({
+    outputIncludesReasoning: false,
+    textTokens: 100,
+  })
+  expect(projectSessionUsage({ ...tokens, outputIncludesReasoning: true })).toMatchObject({
+    outputIncludesReasoning: true,
+    textTokens: 75,
+  })
+  expect(projectSessionUsage(tokens)).not.toHaveProperty("textTokens")
+  expect(projectSessionUsage({ tokensOut: 100, outputIncludesReasoning: true })).not.toHaveProperty("textTokens")
+})

@@ -117,6 +117,8 @@ export interface UsageReadResult {
   cacheReadTokens?: number
   cacheWriteTokens?: number
   reasoningTokens?: number
+  /** Whether reasoning tokens are included in the output token count. */
+  outputIncludesReasoning?: boolean
   /** Billing mode, when the reader can tell (native-TUI terminals). */
   billing?: UsageBilling
 }
@@ -138,6 +140,7 @@ export interface UsageComputeInput extends UsageDetail {
   adapterCostUsd?: number
   tokensIn?: number
   tokensOut?: number
+  outputIncludesReasoning?: boolean
   contextSize?: number
   contextUsed?: number
   /** When the session auth is a subscription, treat usage as flat-rate
@@ -156,6 +159,9 @@ export interface SessionUsage extends UsageDetail {
   costUsd?: number
   tokensIn?: number
   tokensOut?: number
+  outputIncludesReasoning?: boolean
+  /** Output tokens excluding reasoning, when the split is known. */
+  textTokens?: number
   contextSize?: number
   contextUsed?: number
   source: UsageSource
@@ -271,6 +277,25 @@ function resolveBilling(input: UsageComputeInput): UsageBilling | undefined {
   return undefined
 }
 
+function projectOutputComposition(input: {
+  tokensOut?: number
+  reasoningTokens?: number
+  outputIncludesReasoning?: boolean
+}): Pick<SessionUsage, "outputIncludesReasoning" | "textTokens"> {
+  const { tokensOut, reasoningTokens, outputIncludesReasoning } = input
+  let textTokens: number | undefined
+  if (tokensOut !== undefined) {
+    if (outputIncludesReasoning === false) textTokens = tokensOut
+    if (outputIncludesReasoning === true && reasoningTokens !== undefined && reasoningTokens <= tokensOut) {
+      textTokens = tokensOut - reasoningTokens
+    }
+  }
+  return {
+    ...(outputIncludesReasoning !== undefined ? { outputIncludesReasoning } : {}),
+    ...(textTokens !== undefined ? { textTokens } : {}),
+  }
+}
+
 /**
  * Decide a session's usage snapshot + cost source from the raw signals.
  *
@@ -294,6 +319,7 @@ export function deriveSessionUsage(
     ...(input.tokensIn !== undefined ? { tokensIn: input.tokensIn } : {}),
     ...(input.tokensOut !== undefined ? { tokensOut: input.tokensOut } : {}),
     ...pickUsageDetail(input),
+    ...projectOutputComposition(input),
     ...(input.contextSize !== undefined ? { contextSize: input.contextSize } : {}),
     ...(contextUsed !== undefined ? { contextUsed } : {}),
   }
@@ -355,6 +381,7 @@ export interface UsageDescriptorFields
   costUsd?: number
   tokensIn?: number
   tokensOut?: number
+  outputIncludesReasoning?: boolean
   contextSize?: number
   contextUsed?: number
   usageSource?: UsageSource
@@ -381,6 +408,7 @@ export function projectSessionUsage(desc: UsageDescriptorFields): SessionUsage {
     ...(desc.costUsd !== undefined ? { costUsd: desc.costUsd } : {}),
     ...(desc.tokensIn !== undefined ? { tokensIn: desc.tokensIn } : {}),
     ...(desc.tokensOut !== undefined ? { tokensOut: desc.tokensOut } : {}),
+    ...projectOutputComposition(desc),
     ...pickUsageDetail({ ...desc, turns: desc.turnsCompleted }),
     ...(desc.contextSize !== undefined ? { contextSize: desc.contextSize } : {}),
     ...(contextUsed !== undefined ? { contextUsed } : {}),

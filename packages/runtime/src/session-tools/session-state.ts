@@ -74,7 +74,8 @@ export function registerSessionStateTools(ctx: SessionToolsContext): void {
       "catalog), `no-pricing` (tokens present but the model isn't in the catalog " +
       "— cost is deliberately omitted, never fabricated), or `none` (nothing " +
       "measured). Also reports `cacheReadTokens` / `cacheWriteTokens` / " +
-      "`reasoningTokens` where the adapter exposes them, plus `turns`, " +
+      "`reasoningTokens` where the adapter exposes them, `outputIncludesReasoning` and " +
+      "`textTokens` when known, plus `turns`, " +
       "`toolCalls`, `durationMs` (time inside turns). Absent fields are " +
       "omitted rather than zeroed. `includeSubtree: true` returns " +
       "`{ sessionId, self, subtree, children }` instead: `subtree` sums cost + " +

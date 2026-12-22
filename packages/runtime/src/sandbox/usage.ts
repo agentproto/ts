@@ -36,6 +36,7 @@ export type RemoteUsageSnapshot = {
   cacheReadTokens?: number
   cacheWriteTokens?: number
   reasoningTokens?: number
+  outputIncludesReasoning?: boolean
 }
 
 /**
@@ -52,6 +53,7 @@ export function projectRemoteUsage(snap: RemoteUsageSnapshot): UsageReadResult |
     ...(typeof snap.tokensOut === "number" ? { tokensOut: snap.tokensOut } : {}),
     ...(typeof snap.cacheReadTokens === "number" ? { cacheReadTokens: snap.cacheReadTokens } : {}),
     ...(typeof snap.cacheWriteTokens === "number" ? { cacheWriteTokens: snap.cacheWriteTokens } : {}),
+    ...(typeof snap.outputIncludesReasoning === "boolean" ? { outputIncludesReasoning: snap.outputIncludesReasoning } : {}),
     ...(typeof snap.reasoningTokens === "number" ? { reasoningTokens: snap.reasoningTokens } : {}),
   }
   return Object.keys(usage).length > 0 ? usage : null

@@ -19,6 +19,7 @@ const FIXTURE_TOTALS = {
   model: "claude-opus-5-5",
   tokensIn: 5,
   tokensOut: 200,
+  outputIncludesReasoning: true,
   cacheReadTokens: 41_000,
   cacheWriteTokens: 1_500,
   reasoningTokens: 40,
@@ -34,7 +35,7 @@ describe("parseClaudeCodeTranscriptUsage", () => {
 
   it("omits a field no response reported instead of zero-filling it", () => {
     const text = assistant("m1", { input_tokens: 4, output_tokens: 9 })
-    expect(parseClaudeCodeTranscriptUsage(text)).toEqual({ tokensIn: 4, tokensOut: 9 })
+    expect(parseClaudeCodeTranscriptUsage(text)).toEqual({ tokensIn: 4, tokensOut: 9, outputIncludesReasoning: true })
   })
 
   it("reports the latest response's model, ignoring synthetic placeholders", () => {
@@ -106,17 +107,17 @@ describe("readClaudeCodeUsage", () => {
     const configDir = join(tmp, "cfg")
     const path = join(projectDir(configDir), `${sid}.jsonl`)
     writeFileSync(path, assistant("m1", { input_tokens: 1, output_tokens: 10 }) + "\n")
-    expect(await readClaudeCodeUsage(sid, { cwd, configDir })).toEqual({ tokensIn: 1, tokensOut: 10 })
+    expect(await readClaudeCodeUsage(sid, { cwd, configDir })).toEqual({ tokensIn: 1, tokensOut: 10, outputIncludesReasoning: true })
 
     // A line still being written (no newline yet) is not consumed.
     const next = assistant("m2", { input_tokens: 2, output_tokens: 20 })
     appendFileSync(path, next.slice(0, 25))
-    expect(await readClaudeCodeUsage(sid, { cwd, configDir })).toEqual({ tokensIn: 1, tokensOut: 10 })
+    expect(await readClaudeCodeUsage(sid, { cwd, configDir })).toEqual({ tokensIn: 1, tokensOut: 10, outputIncludesReasoning: true })
 
     appendFileSync(path, next.slice(25) + "\n")
     // Same message id again with a later output count: last one wins.
     appendFileSync(path, assistant("m1", { input_tokens: 1, output_tokens: 15 }) + "\n")
-    expect(await readClaudeCodeUsage(sid, { cwd, configDir })).toEqual({ tokensIn: 3, tokensOut: 35 })
+    expect(await readClaudeCodeUsage(sid, { cwd, configDir })).toEqual({ tokensIn: 3, tokensOut: 35, outputIncludesReasoning: true })
   })
 
   it("re-parses from scratch when the transcript shrinks (rewritten)", async () => {
@@ -129,9 +130,9 @@ describe("readClaudeCodeUsage", () => {
         assistant("m2", { input_tokens: 100, output_tokens: 100 }) +
         "\n",
     )
-    expect(await readClaudeCodeUsage(sid, { cwd, configDir })).toEqual({ tokensIn: 200, tokensOut: 200 })
+    expect(await readClaudeCodeUsage(sid, { cwd, configDir })).toEqual({ tokensIn: 200, tokensOut: 200, outputIncludesReasoning: true })
     writeFileSync(path, assistant("m9", { input_tokens: 1, output_tokens: 1 }) + "\n")
-    expect(await readClaudeCodeUsage(sid, { cwd, configDir })).toEqual({ tokensIn: 1, tokensOut: 1 })
+    expect(await readClaudeCodeUsage(sid, { cwd, configDir })).toEqual({ tokensIn: 1, tokensOut: 1, outputIncludesReasoning: true })
   })
 
   it("returns null (never throws) with no transcript or no cwd", async () => {

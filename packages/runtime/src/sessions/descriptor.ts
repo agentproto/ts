@@ -9,6 +9,7 @@ import type { ClerkHookConfig } from "@agentproto/clerk"
 import type { Grant } from "@agentproto/policy"
 import type { HookCapabilityView } from "@agentproto/provider-kit"
 import type { SandboxProviderChoice } from "@agentproto/sandbox"
+import type { UsageDetail } from "../accounts/usage.js"
 import type { AgentsMdMode } from "../agents-md.js"
 import type { SessionBackgroundTask } from "../automation/background-task-wake.js"
 import type { SessionCheckpointRef } from "../lifecycle/checkpoint-resume.js"
@@ -29,7 +30,7 @@ import type { ResolvedSessionSkill } from "../skill-imports.js"
 import type { TurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 import type { OpenedPullRequest, PendingPromptView, QueuedPrompt, RestartPolicy, SandboxReattachRecord, SessionAccessProfileEcho, SessionAuthEcho, SessionCurrentPhase, SessionHandoff, SessionKind, SessionProvisioning, SessionStatus, SessionWatcherInfo } from "./types.js"
 
-export interface SessionDescriptor {
+export interface SessionDescriptor extends Omit<UsageDetail, "turns"> {
   id: string
   kind: SessionKind
   workspaceSlug: string
@@ -1038,19 +1039,10 @@ export interface SessionDescriptor {
   /** Cumulative input / output token counts (same source + cadence as costUsd). */
   tokensIn?: number
   tokensOut?: number
-  /** Cumulative prompt-cache read / cache-creation / reasoning tokens, from
-   *  the adapter's usage reader (claude-code transcript, hermes state.db,
-   *  opencode.db). Absent when the adapter doesn't expose them — never
-   *  zero-filled. See `UsageDetail` in usage.ts. */
-  cacheReadTokens?: number
-  cacheWriteTokens?: number
-  reasoningTokens?: number
-  /** Tool calls the daemon observed across completed turns (cumulative).
-   *  Stamped at the first turn end, so absent = no turn has finished yet. */
-  toolCalls?: number
-  /** Wall time spent inside turns, cumulative ms. Same cadence as
-   *  `toolCalls`. */
-  durationMs?: number
+  /** Whether tokensOut includes reasoning. Claude Code and OpenCode declare
+   *  this in their usage readers. Codex declares it in its rollout reader;
+   *  the registry sets it for codex-acp output counters. */
+  outputIncludesReasoning?: boolean
   /** Context-window size + tokens-in-context from the latest `usage_update`
    *  event (ACP adapters that report a context window). Refreshed live as
    *  usage_update events arrive, not just at turn-end. */

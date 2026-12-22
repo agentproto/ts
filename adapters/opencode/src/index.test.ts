@@ -299,13 +299,13 @@ describe("readOpenCodeUsage", () => {
   it("reads cost + tokens for a known session id", async () => {
     await seedOpenCodeDb([{ id: "ses_abc123", cost: 0.0456, tokens_input: 9927, tokens_output: 87 }])
     const usage = await readOpenCodeUsage("ses_abc123")
-    expect(usage).toEqual({ costUsd: 0.0456, tokensIn: 9927, tokensOut: 87 })
+    expect(usage).toEqual({ costUsd: 0.0456, tokensIn: 9927, tokensOut: 87, outputIncludesReasoning: false })
   })
 
   it("omits fields that are NULL in the row instead of coercing to 0", async () => {
     await seedOpenCodeDb([{ id: "ses_no_cost_yet", tokens_input: 640, tokens_output: 128 }])
     const usage = await readOpenCodeUsage("ses_no_cost_yet")
-    expect(usage).toEqual({ tokensIn: 640, tokensOut: 128 })
+    expect(usage).toEqual({ tokensIn: 640, tokensOut: 128, outputIncludesReasoning: false })
   })
 
   it("reports the session's model as provider/id from the JSON model column", async () => {
@@ -327,6 +327,7 @@ describe("readOpenCodeUsage", () => {
       costUsd: 0,
       tokensIn: 10,
       tokensOut: 2,
+      outputIncludesReasoning: false,
     })
   })
 
@@ -349,6 +350,7 @@ describe("readOpenCodeUsage", () => {
       costUsd: 0.5,
       tokensIn: 100,
       tokensOut: 20,
+      outputIncludesReasoning: false,
       cacheReadTokens: 3000,
       cacheWriteTokens: 400,
       reasoningTokens: 7,
@@ -375,6 +377,7 @@ describe("readOpenCodeUsage", () => {
       costUsd: 0,
       tokensIn: 140903,
       tokensOut: 5,
+      outputIncludesReasoning: false,
     })
     // No isolated db yet (ambient spawn) ⇒ the global one.
     expect(await readOpenCodeUsage("ses_iso", { configDir: join(tmp, "nope") })).toMatchObject({ costUsd: 9 })
@@ -416,7 +419,7 @@ describe("readOpenCodeUsage", () => {
       "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, cost REAL, tokens_input INTEGER, tokens_output INTEGER);" +
         "INSERT INTO session_v2 VALUES ('ses_v2', 1.25, 500, 60);",
     )
-    expect(await readOpenCodeUsage("ses_v2")).toEqual({ costUsd: 1.25, tokensIn: 500, tokensOut: 60 })
+    expect(await readOpenCodeUsage("ses_v2")).toEqual({ costUsd: 1.25, tokensIn: 500, tokensOut: 60, outputIncludesReasoning: false })
   })
 
   it("in a migrated db (both tables) still reads an id that only remains in the legacy session table", async () => {
@@ -429,8 +432,8 @@ describe("readOpenCodeUsage", () => {
         "INSERT INTO session VALUES ('ses_v1_only', 2, 10, 3);" +
         "INSERT INTO session_v2 VALUES ('ses_v2', 1.25, 500, 60);",
     )
-    expect(await readOpenCodeUsage("ses_v1_only")).toEqual({ costUsd: 2, tokensIn: 10, tokensOut: 3 })
-    expect(await readOpenCodeUsage("ses_both")).toEqual({ costUsd: 4, tokensIn: 100, tokensOut: 20 })
-    expect(await readOpenCodeUsage("ses_v2")).toEqual({ costUsd: 1.25, tokensIn: 500, tokensOut: 60 })
+    expect(await readOpenCodeUsage("ses_v1_only")).toEqual({ costUsd: 2, tokensIn: 10, tokensOut: 3, outputIncludesReasoning: false })
+    expect(await readOpenCodeUsage("ses_both")).toEqual({ costUsd: 4, tokensIn: 100, tokensOut: 20, outputIncludesReasoning: false })
+    expect(await readOpenCodeUsage("ses_v2")).toEqual({ costUsd: 1.25, tokensIn: 500, tokensOut: 60, outputIncludesReasoning: false })
   })
 })

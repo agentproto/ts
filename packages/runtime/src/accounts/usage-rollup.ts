@@ -54,6 +54,8 @@ export type UsageSnapshotRecord = {
   cacheReadTokens?: number
   cacheWriteTokens?: number
   reasoningTokens?: number
+  outputIncludesReasoning?: boolean
+  textTokens?: number
   model?: string
   /** Billing classification recorded with the snapshot, when known. */
   billing?: "subscription" | "api-key" | "free" | "unknown"

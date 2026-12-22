@@ -27,6 +27,7 @@ describe("projectRemoteUsage", () => {
       cacheReadTokens: 20_000,
       cacheWriteTokens: 3_000,
       reasoningTokens: 128,
+      outputIncludesReasoning: false,
     })
     expect(usage).toEqual({
       model: "claude-sonnet-4-5",
@@ -36,6 +37,7 @@ describe("projectRemoteUsage", () => {
       cacheReadTokens: 20_000,
       cacheWriteTokens: 3_000,
       reasoningTokens: 128,
+      outputIncludesReasoning: false,
     })
   })
 
@@ -45,6 +47,7 @@ describe("projectRemoteUsage", () => {
     expect(usage?.cacheReadTokens).toBeUndefined()
     expect(usage?.cacheWriteTokens).toBeUndefined()
     expect(usage?.reasoningTokens).toBeUndefined()
+    expect(usage?.outputIncludesReasoning).toBeUndefined()
     expect("cacheReadTokens" in (usage ?? {})).toBe(false)
   })
 

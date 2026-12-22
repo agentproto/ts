@@ -31,6 +31,7 @@ interface UsageEvent {
   used?: number
   tokensIn?: number
   tokensOut?: number
+  reasoningTokens?: number
   cost?: { amount: number; currency: string }
 }
 
@@ -161,6 +162,38 @@ describe("per-session usage observability (MCP e2e)", () => {
     expect(snap.costUsd).toBeCloseTo(18, 10)
     expect(snap.tokensIn).toBe(1_000_000)
 
+    registry.shutdown()
+  })
+
+  it.each([
+    { adapterSlug: "opencode", includesReasoning: false, textTokens: 100 },
+    { adapterSlug: "claude-code", includesReasoning: true, textTokens: 75 },
+    { adapterSlug: "codex", includesReasoning: true, textTokens: 75 },
+  ])("exposes the output split for $adapterSlug", async ({ adapterSlug, includesReasoning, textTokens }) => {
+    const registry = createSessionsRegistry({ persist: false, transcriptDir })
+    const counters = { tokensOut: 100, reasoningTokens: 25 }
+    const desc = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: usageAgentSession(adapterSlug === "codex" ? counters : {}),
+      adapterSlug,
+      ...(adapterSlug !== "codex"
+        ? { readUsage: async () => ({ ...counters, outputIncludesReasoning: includesReasoning }) }
+        : {}),
+    })
+    await registry.sendPrompt(desc.id, "hi")
+
+    const client = await connectTools(registry)
+    const result = await client.callTool({ name: "session_usage", arguments: { idOrName: desc.id } })
+    expect(parseToolJson(result)).toMatchObject({
+      outputIncludesReasoning: includesReasoning,
+      textTokens,
+    })
+    const snapshots = await readUsageSnapshots(sessionEventsPath(desc.id, transcriptDir))
+    expect(snapshots.at(-1)).toMatchObject({
+      outputIncludesReasoning: includesReasoning,
+      textTokens,
+    })
     registry.shutdown()
   })
 

@@ -33,6 +33,7 @@ export interface ClaudeCodeUsage {
   cacheReadTokens?: number
   cacheWriteTokens?: number
   reasoningTokens?: number
+  outputIncludesReasoning?: true
 }
 
 interface ResponseUsage {
@@ -118,7 +119,7 @@ export function parseClaudeCodeTranscriptUsage(text: string): ClaudeCodeUsage | 
 function sumResponses(states: readonly FileState[]): ClaudeCodeUsage | null {
   const out: ClaudeCodeUsage = {}
   let any = false
-  const add = (k: Exclude<keyof ClaudeCodeUsage, "model">, v: number | undefined): void => {
+  const add = (k: Exclude<keyof ClaudeCodeUsage, "model" | "outputIncludesReasoning">, v: number | undefined): void => {
     if (v === undefined) return
     out[k] = (out[k] ?? 0) + v
   }
@@ -141,6 +142,7 @@ function sumResponses(states: readonly FileState[]): ClaudeCodeUsage | null {
       add("reasoningTokens", r.reasoning)
     }
   }
+  if (out.tokensOut !== undefined) out.outputIncludesReasoning = true
   return any ? out : null
 }
 

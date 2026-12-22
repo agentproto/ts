@@ -74,6 +74,8 @@ export interface UsageJournalUsage {
   cacheReadTokens?: number
   cacheWriteTokens?: number
   reasoningTokens?: number
+  outputIncludesReasoning?: boolean
+  textTokens?: number
 }
 
 /** One journal line. */
@@ -283,6 +285,8 @@ function usageBlock(usage: SessionUsage): UsageJournalUsage {
   if (usage.cacheReadTokens !== undefined) block.cacheReadTokens = usage.cacheReadTokens
   if (usage.cacheWriteTokens !== undefined) block.cacheWriteTokens = usage.cacheWriteTokens
   if (usage.reasoningTokens !== undefined) block.reasoningTokens = usage.reasoningTokens
+  if (usage.outputIncludesReasoning !== undefined) block.outputIncludesReasoning = usage.outputIncludesReasoning
+  if (usage.textTokens !== undefined) block.textTokens = usage.textTokens
   return block
 }
 

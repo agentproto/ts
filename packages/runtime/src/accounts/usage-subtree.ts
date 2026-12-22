@@ -31,11 +31,13 @@ export interface SubtreeUsageTotals {
   /** Reasoning tokens, rolled up like the cache split — omitted when no
    *  session in the subtree reports them. */
   reasoningTokens?: number
+  textTokens?: number
 }
 
 /** One direct child of the root, with that child's OWN usage (its own
  *  descendants roll up into `subtree`, not here). */
 export interface SubtreeChildUsage {
+  outputIncludesReasoning?: boolean
   id: string
   label?: string
   status: SessionDescriptor["status"]
@@ -47,6 +49,7 @@ export interface SubtreeChildUsage {
   cacheReadTokens?: number
   cacheWriteTokens?: number
   reasoningTokens?: number
+  textTokens?: number
 }
 
 export interface SessionUsageWithSubtree {
@@ -62,6 +65,7 @@ const SUMMED_KEYS = [
   "cacheReadTokens",
   "cacheWriteTokens",
   "reasoningTokens",
+  "textTokens",
 ] as const satisfies readonly (keyof SubtreeUsageTotals)[]
 
 /**
@@ -105,6 +109,8 @@ export function rollupSessionSubtree(
         ...(usage.cacheWriteTokens !== undefined
           ? { cacheWriteTokens: usage.cacheWriteTokens }
           : {}),
+        ...(usage.textTokens !== undefined ? { textTokens: usage.textTokens } : {}),
+        ...(usage.outputIncludesReasoning !== undefined ? { outputIncludesReasoning: usage.outputIncludesReasoning } : {}),
         ...(usage.reasoningTokens !== undefined ? { reasoningTokens: usage.reasoningTokens } : {}),
       }
     })

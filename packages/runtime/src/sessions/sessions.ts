@@ -3885,7 +3885,10 @@ export function createSessionsRegistry(opts?: {
           rt.adapterReportedCost = true
         }
         if (typeof evt.tokensIn === "number") rt.desc.tokensIn = evt.tokensIn
-        if (typeof evt.tokensOut === "number") rt.desc.tokensOut = evt.tokensOut
+        if (typeof evt.tokensOut === "number") {
+          rt.desc.tokensOut = evt.tokensOut
+          if (rt.desc.adapterSlug === "codex") rt.desc.outputIncludesReasoning = true
+        }
         if (typeof evt.cacheReadTokens === "number") rt.desc.cacheReadTokens = evt.cacheReadTokens
         if (typeof evt.cacheWriteTokens === "number") rt.desc.cacheWriteTokens = evt.cacheWriteTokens
         if (typeof evt.reasoningTokens === "number") rt.desc.reasoningTokens = evt.reasoningTokens
@@ -4791,6 +4794,7 @@ export function createSessionsRegistry(opts?: {
       ...(rt.desc.tokensIn !== undefined ? { tokensIn: rt.desc.tokensIn } : {}),
       ...(rt.desc.tokensOut !== undefined ? { tokensOut: rt.desc.tokensOut } : {}),
       ...pickUsageDetail({ ...rt.desc, turns: rt.desc.turnsCompleted }),
+      outputIncludesReasoning: rt.desc.outputIncludesReasoning,
       ...(rt.desc.contextSize !== undefined ? { contextSize: rt.desc.contextSize } : {}),
       ...(rt.desc.contextUsed !== undefined ? { contextUsed: rt.desc.contextUsed } : {}),
       ...usageBillingHints(rt.desc),
@@ -4900,6 +4904,7 @@ export function createSessionsRegistry(opts?: {
       usage.cacheReadTokens ?? "",
       usage.cacheWriteTokens ?? "",
       usage.reasoningTokens ?? "",
+      usage.outputIncludesReasoning ?? "",
       usage.billing ?? "",
     ].join("|")
     if (opts?.dedupe && rt.lastUsageReadKey === key) return
@@ -4925,6 +4930,7 @@ export function createSessionsRegistry(opts?: {
     if (usage.cacheReadTokens !== undefined) rt.desc.cacheReadTokens = usage.cacheReadTokens
     if (usage.cacheWriteTokens !== undefined) rt.desc.cacheWriteTokens = usage.cacheWriteTokens
     if (usage.reasoningTokens !== undefined) rt.desc.reasoningTokens = usage.reasoningTokens
+    if (usage.outputIncludesReasoning !== undefined) rt.desc.outputIncludesReasoning = usage.outputIncludesReasoning
     const readerHasTokens =
       usage.tokensIn !== undefined ||
       usage.tokensOut !== undefined ||
@@ -4953,16 +4959,10 @@ export function createSessionsRegistry(opts?: {
       stampUsage(rt.desc, derived)
     }
 
-    // Native-TUI/agent billing: keep `costUsd` as value at API price and
-    // derive what the account actually pays from the billing mode.
     applyUsageBilling(rt.desc, usage.billing)
 
-    // Only when the reader actually returned a signal — never
-    // synthesize a usage event from nothing. Shape is identical to
-    // the ACP-arm's usage_update: size/used default to 0 (this reader
-    // carries no context-window figure, and `projectEvent` guards on
-    // >0 so the 0s never clobber a real size already mirrored onto
-    // the descriptor).
+    // Reader frames use size/used 0 because the reader has no context-window
+    // figure. projectEvent only mirrors positive values onto the descriptor.
     if (usage.costUsd !== undefined || readerHasTokens) {
       const usageEvent: AgentStreamEvent = {
         kind: "usage_update",

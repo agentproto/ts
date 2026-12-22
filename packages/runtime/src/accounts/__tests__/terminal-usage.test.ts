@@ -65,6 +65,7 @@ describe("parseCodexRolloutUsage", () => {
       cacheReadTokens: 13184,
       cacheWriteTokens: 0,
       reasoningTokens: 0,
+      outputIncludesReasoning: true,
     })
   })
 

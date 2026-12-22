@@ -538,6 +538,7 @@ export async function readOpenCodeUsage(
   cacheReadTokens?: number
   cacheWriteTokens?: number
   reasoningTokens?: number
+  outputIncludesReasoning?: false
 } | null> {
   try {
     // An engaged-credential spawn ran with an isolated data home (see
@@ -577,7 +578,7 @@ export async function readOpenCodeUsage(
         ...(model ? { model } : {}),
         ...(row.cost != null ? { costUsd: Number(row.cost) } : {}),
         ...(row.tokens_input != null ? { tokensIn: row.tokens_input } : {}),
-        ...(row.tokens_output != null ? { tokensOut: row.tokens_output } : {}),
+        ...(row.tokens_output != null ? { tokensOut: row.tokens_output, outputIncludesReasoning: false } : {}),
         ...(row.tokens_cache_read != null ? { cacheReadTokens: row.tokens_cache_read } : {}),
         ...(row.tokens_cache_write != null ? { cacheWriteTokens: row.tokens_cache_write } : {}),
         ...(row.tokens_reasoning != null ? { reasoningTokens: row.tokens_reasoning } : {}),
