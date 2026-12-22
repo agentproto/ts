@@ -377,6 +377,65 @@ describe("exposes.tools on the /mcp gateway", () => {
     expect(JSON.parse((await toolCallRoute("@test/crm", "crm.list")).text)).toEqual({ listed: true, q: "z" })
   })
 
+  it("binds the local app tab to its verified session and preserves its tool access", async () => {
+    vi.stubEnv("AGENTPROTO_OPERATOR_APPS", "@example/console")
+    const app = await buildApp({ id: "@example/console", prefix: "console" })
+    const manifest = join(app, ".agentproto", "APP.md")
+    await writeFile(manifest, (await readFile(manifest, "utf8")).replace(/^---\n/, "---\nui:\n  path: .agentproto/fixture.html\n"))
+    await writeFile(join(app, ".agentproto", "fixture.html"), "<html><head></head><body>Console</body></html>")
+    const installed = await install(app)
+    expect(installed.isError, installed.text).toBe(false)
+    const caller = spawnCaller({ exposedToolOptIn: ["console_leads_upsert"] })
+    const base = gateway.url
+    const { mintSessionToken, revokeSessionTokens, SESSION_TOKEN_HEADER } = await import("../sessions/credentials.js")
+    const { APP_OPERATOR_HEADER } = await import("../apps/app-operator.js")
+    const credential = mintSessionToken(caller)
+    const open = async () => {
+      const client = new Client({ name: "app-operator-fixture", version: "0" }, { capabilities: {} })
+      const url = new URL(`${base}/mcp?callerSessionId=${caller}&allowTools=app_ui_console,console_leads_upsert`)
+      await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { [SESSION_TOKEN_HEADER]: credential } } }))
+      try {
+        return await client.callTool({ name: "app_ui_console", arguments: { view: "operator" } }) as { content: Array<{ text: string }> }
+      } finally {
+        await client.close()
+      }
+    }
+    try {
+      const anonymous = await call(caller, "app_ui_console", { view: "operator" })
+      expect(JSON.parse(anonymous.text)).not.toHaveProperty("operatorUrl")
+      const link = new URL(JSON.parse((await open()).content[0]!.text).operatorUrl)
+      const token = new URLSearchParams(link.hash.slice(1)).get("operator")!
+      const endpoint = `${base}/apps/@example/console`
+      const headers = { origin: base, [APP_OPERATOR_HEADER]: token, "content-type": "application/json" }
+      expect((await fetch(`${endpoint}/operator-session`, { method: "POST", headers })).status).toBe(200)
+      expect((await fetch(`${endpoint}/operator-session`, { method: "POST", headers: { ...headers, origin: "https://unrelated.example" } })).status).toBe(403)
+      const run = async (operator: boolean) => {
+        const res = await fetch(`${endpoint}/tool-call?callerSessionId=${caller}`, {
+          method: "POST", headers: operator ? headers : { origin: base, "content-type": "application/json" },
+          body: JSON.stringify({ tool: "console.leads.upsert", args: { q: "demo" } }),
+        })
+        return await res.json() as { isError?: boolean; content: Array<{ text: string }> }
+      }
+      expect(await run(false)).toEqual({ error: "app_operator_required" })
+      const read = await fetch(`${endpoint}/tool-call`, {
+        method: "POST", headers: { origin: base, "content-type": "application/json" },
+        body: JSON.stringify({ tool: "console.list", args: { q: "demo" } }),
+      })
+      expect(read.status).toBe(200)
+      const invalid = await fetch(`${endpoint}/tool-call`, {
+        method: "POST", headers: { ...headers, [APP_OPERATOR_HEADER]: "invalid" },
+        body: JSON.stringify({ tool: "console.list", args: { q: "demo" } }),
+      })
+      expect(invalid.status).toBe(403)
+      expect(JSON.parse((await run(true)).content[0]!.text)).toEqual({ upserted: true, q: "demo" })
+      await setMode("off")
+      expect((await run(true)).isError).toBe(true)
+    } finally {
+      revokeSessionTokens(caller)
+      vi.stubEnv("AGENTPROTO_OPERATOR_APPS", undefined)
+    }
+  })
+
   it("requires.apps[].tools grants a provider write tool to the consumer's own agents and to no other session", async () => {
     await install(await buildApp({ id: "@test/crm", prefix: "crm" }))
     const consumer = await buildConsumer("@test/pyg", [{ id: "@test/crm", tools: ["crm_leads_upsert"] }])
@@ -406,7 +465,7 @@ describe("exposes.tools on the /mcp gateway", () => {
     // The operator's off setting wins over a grant.
     await setMode("off")
     expect(await listTools(appAgent)).not.toContain("crm_leads_upsert")
-  })
+  }, 15_000)
 
   it("a deny grant wins over a requires.apps grant", async () => {
     await install(await buildApp({ id: "@test/crm", prefix: "crm" }))

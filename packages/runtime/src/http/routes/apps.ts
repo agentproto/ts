@@ -39,6 +39,7 @@ export async function handleAppUiToolCall(
    *  appId (`appLinkToolCallAuth`), when the request carried one. See
    *  `performAppToolCall`'s same parameter. */
   linkClaims?: Readonly<Record<string, string>>,
+  anonymousOperator?: "read" | "refuse",
 ): Promise<void> {
   const body = (await readJsonBody(req)) as { tool?: unknown; args?: unknown } | null
   const badRequest = (message: string): void => {
@@ -76,11 +77,17 @@ export async function handleAppUiToolCall(
         ? (inner.args as Record<string, unknown>)
         : {}
   }
+  const installed = appRegistry.getApp(appId)
+  if (anonymousOperator === "refuse" ||
+      (anonymousOperator === "read" && !installed?.exposes?.tools?.some(entry => entry.id === tool && entry.access === "read"))) {
+    res.writeHead(403, { "content-type": "application/json", "cache-control": "no-store" })
+    res.end(JSON.stringify({ error: "app_operator_required" }))
+    return
+  }
   const abort = new AbortController()
   const onClose = () => { if (!res.writableEnded) abort.abort() }
   res.once("close", onClose)
   if (res.destroyed) abort.abort()
-  const installed = appRegistry.getApp(appId)
   const callDeps = { ...deps, signal: abort.signal }
   let result
   try {

@@ -33,6 +33,22 @@ describe("bundled tool approval", () => {
     await expect(authorizeAppTool(tool("always"), "@test/app", {}, { approvals })).rejects.toThrow(/denied/)
     expect(consume).not.toHaveBeenCalled()
   })
+  it("hands the driver a receipt only after the native approval was consumed", async () => {
+    const request = () => ({ id: "apr_key", status: "pending" as const })
+    const wait = async () => ({ id: "apr_key", status: "approved" as const })
+    const consume = vi.fn()
+    const onApproved = vi.fn()
+    const approvals = { request, wait, consume }
+    await authorizeAppTool(tool("policy:access-approve"), "@example/console", {}, { approvals, policy: ask(), onApproved })
+    expect(onApproved).toHaveBeenCalledOnce()
+    expect(onApproved).toHaveBeenCalledWith("apr_key")
+    expect(onApproved.mock.invocationCallOrder[0]).toBeGreaterThan(consume.mock.invocationCallOrder[0]!)
+    onApproved.mockClear()
+    consume.mockImplementationOnce(() => { throw new Error("approval already consumed") })
+    await expect(authorizeAppTool(tool("policy:access-approve"), "@example/console", {}, { approvals, policy: ask(), onApproved })).rejects.toThrow("approval already consumed")
+    expect(onApproved).not.toHaveBeenCalled()
+  })
+
   it("refuses cancellation while waiting without consuming approval", async () => {
     const controller = new AbortController()
     const consume = vi.fn()

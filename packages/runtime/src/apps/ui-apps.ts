@@ -1,3 +1,4 @@
+import { APP_OPERATOR_HEADER, appOperatorUrl } from "./app-operator.js"
 /**
  * Dynamic MCP-app panels for installed `@agentproto/app` apps that ship
  * a `ui` block (`defineApp({ ui: { html, title?, tools?, csp? } })`,
@@ -309,6 +310,36 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
 (function () {
   window.__AGENTPROTO_UI_TRANSPORT__ = "http";
   if (window.McpApp) return;
+  var toolTarget = "./tool-call";
+  var operatorEnabled = /* app operator */ false;
+  var operatorToken = null, operatorTarget = null;
+  function operatorHeaders() {
+    var headers = { "content-type": "application/json" };
+    if (operatorToken) headers[${JSON.stringify(APP_OPERATOR_HEADER)}] = operatorToken;
+    return headers;
+  }
+  function connectOperator() {
+    if (!operatorEnabled || location.protocol !== "http:" || ["127.0.0.1", "localhost"].indexOf(location.hostname) < 0) return Promise.resolve(false);
+    var fragment = new URLSearchParams(location.hash.slice(1));
+    var token = fragment.get("operator");
+    if (!token) return Promise.resolve(false);
+    fragment.delete("operator");
+    history.replaceState(history.state, "", location.pathname + location.search + (fragment.size ? "#" + fragment.toString() : ""));
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return Promise.resolve(false);
+    var target = new URL(toolTarget, location.href);
+    if (target.origin !== location.origin) return Promise.resolve(false);
+    operatorToken = token;
+    operatorTarget = target.href;
+    target.pathname = target.pathname.replace(/tool-call$/, "operator-session");
+    return fetch(target, { method: "POST", headers: operatorHeaders(), redirect: "error", cache: "no-store" })
+      .then(function (res) { return res.ok ? res.json() : {}; })
+      .then(function (data) {
+        if (data.authenticated === true) return true;
+        operatorToken = null;
+        return false;
+      }).catch(function () { operatorToken = null; return false; });
+  }
+  var operatorSession = connectOperator();
   // No host in a standalone tab: inline, nothing else on offer. Fed to the
   // shared display-mode controller so its toggle stays hidden here.
   var hostContext = { displayMode: "inline", availableDisplayModes: [] };
@@ -335,11 +366,13 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
     connect: function (opts) {
       var displayMode = installDisplayMode((opts && opts.displayToggle) ? { toggle: opts.displayToggle } : null);
       window.McpApp.displayMode = displayMode;
-      return Promise.resolve({
+      return operatorSession.then(function (authenticated) { return {
+        operatorSession: authenticated,
         callTool: function (name, args) {
-          return fetch("./tool-call", {
+          return fetch(operatorToken ? operatorTarget : toolTarget, {
             method: "POST",
-            headers: { "content-type": "application/json" },
+            headers: operatorHeaders(),
+            redirect: operatorToken ? "error" : "follow",
             body: JSON.stringify({ tool: name, args: args || {} })
           }).then(function (res) {
             return res.json().catch(function () {
@@ -369,7 +402,7 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
         getToolInput: function () { return null; },
         onToolInput: function () {},
         displayMode: displayMode
-      });
+      }; });
     }
   };
 })();
@@ -389,12 +422,16 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
 export function injectStandaloneAppBridge(
   html: string,
   baseUrl?: string,
+  options?: { toolTarget?: string; operatorEnabled?: boolean },
 ): string {
+  const bridge = STANDALONE_REST_BRIDGE_SCRIPT
+    .replace('var toolTarget = "./tool-call";', () => `var toolTarget = ${JSON.stringify(options?.toolTarget ?? "./tool-call")};`)
+    .replace("/* app operator */ false", String(options?.operatorEnabled === true))
   const hasUiNamespace = /window\.AgentprotoUI\s*=/.test(html)
   const baseUrlScript = baseUrl ? publicBaseScript(baseUrl) : ""
   const script =
     baseUrlScript +
-    STANDALONE_REST_BRIDGE_SCRIPT +
+    bridge +
     (hasUiNamespace ? "" : DISPLAY_MODE_SCRIPT + RUNNER_SELECT_SCRIPT)
   return injectAfterStructuralTag(html, script)
 }
@@ -493,6 +530,7 @@ export async function makeInstalledAppUiApps(
   /** Public base of the request building this server (see `resolvePublicBase`);
    *  baked into each app's html. Absent: the html is served without one. */
   baseUrl?: string,
+  createAppOperatorUrl?: (appId: string) => string | undefined,
 ): Promise<AgnoMcpApp<any, any>[]> {
   const apps: AgnoMcpApp<any, any>[] = []
   const seen = new Set<string>(existingToolNames)
@@ -559,7 +597,12 @@ export async function makeInstalledAppUiApps(
               "which reads location.hash instead.",
           ),
       }),
-      execute: async (args) => ({ appId: app.appId, tools: ui.tools ?? [], view: args?.view }),
+      execute: async (args) => {
+        const operatorUrl = args?.view === "operator"
+          ? createAppOperatorUrl?.(app.appId)
+          : undefined
+        return { appId: app.appId, tools: ui.tools ?? [], view: args?.view, ...(operatorUrl ? { operatorUrl } : {}) }
+      },
       html,
       ...(ui.csp
         ? {
@@ -574,4 +617,27 @@ export async function makeInstalledAppUiApps(
   }
 
   return apps
+}
+
+/** Load installed app panels and optionally issue local operator links for a
+ * running session with a verified credential. The runtime keeps these
+ * separate from built-in panels so collisions are checked first. */
+export function makeSessionAppUiApps(
+  appRegistry: AppRegistry,
+  cache: UiHtmlCache,
+  existingToolNames: Set<string>,
+  baseUrl: string | undefined,
+  session: {
+    callerId: string | undefined
+    credentialId: string | undefined
+    running: boolean
+    allowTools: ReadonlySet<string> | undefined
+    denyTools: ReadonlySet<string> | undefined
+  },
+) {
+  const { callerId, credentialId, running, allowTools, denyTools } = session
+  const operatorUrl = callerId && callerId === credentialId && running
+    ? (appId: string) => appOperatorUrl(appId, baseUrl, callerId, allowTools, denyTools)
+    : undefined
+  return makeInstalledAppUiApps(appRegistry, cache, existingToolNames, baseUrl, operatorUrl)
 }

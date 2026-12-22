@@ -1,0 +1,53 @@
+import { loadAppBundledTools } from "@agentproto/app"
+import { runTool } from "@agentproto/driver"
+import { APP_CALLER_SESSION_ENV, APP_DATA_DIR_ENV } from "../sessions/contract.js"
+import { APP_DATA_BINDINGS_ENV, resolveToolBindings } from "./data-bindings.js"
+import type { InstalledApp } from "./registry.js"
+import { driverRequestedSecrets, mergeDeclaredSecrets, type AppSecretSource } from "./secret-resolution.js"
+import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
+
+/**
+ * Run one of the app's OWN bundled TOOL.md contracts through its DRIVER.md
+ * implementations (AIP-30 `runTool`). `found: false` when the app bundles no
+ * such tool. Re-read from disk per call: the compiled handles are not
+ * persisted on the InstalledApp record. The registered data dir and the
+ * calling session reach the driver (only if it declares the name in
+ * sandbox.env.pass): docs/design/app-bundled-tool-data-dir.md.
+ */
+export async function runBundledAppTool(
+  appDir: string,
+  toolId: string,
+  args: Record<string, unknown>,
+  appDataDir?: string,
+  secrets?: Record<string, string>,
+  callerSessionId?: string,
+  approvalContext?: { appId: string; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource; installed?: InstalledApp },
+): Promise<{ found: false } | { found: true; output: unknown }> {
+  const bundled = await loadAppBundledTools(appDir)
+  const bundledTool = bundled.tools.find(t => t.id === toolId)
+  if (!bundledTool) return { found: false }
+  let approvalId: string | undefined
+  await authorizeAppTool(bundledTool, approvalContext?.appId ?? "", args, {
+    approvals: approvalContext?.approvals, policy: approvalContext?.policy, callerSessionId,
+    signal: approvalContext?.signal, timeoutMs: approvalContext?.timeoutMs,
+    onApproved: id => { approvalId = id },
+  })
+  const mergedSecrets = await mergeDeclaredSecrets({ source: approvalContext?.appSecrets, appId: approvalContext?.appId, appDir, toolId, requested: driverRequestedSecrets(bundled.drivers, toolId), supplied: secrets })
+  const bindings = approvalContext?.installed && await resolveToolBindings(approvalContext.installed, toolId)
+  const hostEnv: Record<string, string> = {
+    ...(bindings ? { [APP_DATA_BINDINGS_ENV]: JSON.stringify(bindings) } : {}),
+    ...(appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: appDataDir } : {}),
+    ...(callerSessionId !== undefined ? { [APP_CALLER_SESSION_ENV]: callerSessionId } : {}),
+    ...(approvalId ? { AGENTPROTO_APP_APPROVAL_ID: approvalId } : {}),
+  }
+  const output = await runTool({
+    tool: bundledTool,
+    candidates: bundled.drivers,
+    input: args,
+    ...(approvalContext?.signal ? { signal: approvalContext.signal } : {}),
+    ...(mergedSecrets !== undefined ? { secrets: mergedSecrets } : {}),
+    ...(bindings ? { appDataBindings: bindings } : {}),
+    ...(Object.keys(hostEnv).length > 0 ? { hostEnv } : {}),
+  })
+  return { found: true, output }
+}

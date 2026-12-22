@@ -74,7 +74,7 @@ export async function authorizeAppTool(
   tool: ToolHandle,
   appId: string,
   args: Record<string, unknown>,
-  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void },
+  opts: { approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; callerSessionId?: string; origin?: ApprovalOrigin; signal?: AbortSignal; timeoutMs?: number; onApproved?: (id: string) => void; actionGate?: ActionGate; mode?: ToolModeResolver; log?: (line: string) => void },
 ): Promise<void> {
   if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
   // A TOOL.md may declare the action it performs; register it (idempotent) so
@@ -157,4 +157,5 @@ export async function authorizeAppTool(
   if (outcome.outcome === "decided" && outcome.status !== "approved") throw new Error(`approval ${outcome.status}; tool was not executed`)
   // Recompute the digest from the arguments about to be passed to the driver.
   opts.approvals.consume(outcome.id, requester, { ...payload, inputHash: payloadSha256(args) })
+  opts.onApproved?.(outcome.id)
 }

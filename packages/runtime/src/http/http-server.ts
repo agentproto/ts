@@ -278,6 +278,7 @@ import { readRegisteredSlugs, DEFAULT_BUCKET } from "../workspace-buckets.js"
 import { writeSseHead } from "../sse-headers.js"
 import { parseStopOutcome } from "../lifecycle/outcome.js"
 import { SESSION_TOKEN_HEADER, verifySessionToken } from "../sessions/credentials.js"
+import { handleAppOperatorSession, resolveAppUiCaller } from "./routes/app-operator.js"
 import {
   SESSION_TOKEN_ADAPTERS,
   type SessionTokenMode,
@@ -5374,6 +5375,8 @@ export async function startHttpServer(
             )
             return
           }
+          const sessionRunning = (id: string) => opts.sessions?.get(id)?.status === "running"
+          if (handleAppOperatorSession(req, res, path, servedAppId, isLoopback(req), sessionRunning)) return
           const toolCallMatch = path.match(/^\/apps\/(.+)\/tool-call$/)
           if (toolCallMatch && req.method === "POST") {
             const requestedAppId = decodeURIComponent(toolCallMatch[1]!)
@@ -5410,11 +5413,8 @@ export async function startHttpServer(
               if (guardBrowserOrigin(req, res)) return
               if (!authorize(req, res)) return
             }
-            // The calling session (same trust rules as the /mcp gateway): it
-            // reaches an imported tool, its AGENT.md opt-in and app grants
-            // decide whether a write/approve exposed tool may run, and its
-            // deny grants refuse one like the gateway does.
-            const toolCallerId = linkAuth || deviceAuth.kind === "ok" ? undefined : resolveCallerSessionId(req)
+            const { callerId: toolCallerId, toolLists, anonymousOperator } = resolveAppUiCaller(req, routeAppId, isLoopback(req), sessionRunning,
+              !!linkAuth || deviceAuth.kind === "ok", resolveCallerSessionId, parseToolListQuery)
             const toolCallerDesc = toolCallerId ? opts.sessions?.get(toolCallerId) : undefined
             await handleAppUiToolCall(
               req,
@@ -5439,13 +5439,9 @@ export async function startHttpServer(
                       },
                     }
                   : {}),
-                // Same `?denyTools=` / `?allowTools=` wire contract as `/mcp`.
-                toolLists: {
-                  denyTools: parseToolListQuery(req.url ?? "", "denyTools"),
-                  allowTools: parseToolListQuery(req.url ?? "", "allowTools"),
-                },
+                toolLists,
               },
-              linkAuth ? linkAuth.claims : undefined,
+              linkAuth?.claims, anonymousOperator,
             )
             return
           }

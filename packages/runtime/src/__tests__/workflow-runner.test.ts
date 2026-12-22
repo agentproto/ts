@@ -721,12 +721,8 @@ describe("WorkflowRunner persistence", () => {
     })
 
     const run = await runner1.start({ workflowId: "reload-test", stages: [{ steps: [{ label: "s", adapter: "mock", prompt: "go" }] }] })
-    const terminal = new Set(["done", "failed", "cancelled"])
-    for (let i = 0; i < 50; i++) {
-      const s = runner1.status(run.runId)
-      if (s && terminal.has(s.status)) break
-      await new Promise(res => setTimeout(res, 10))
-    }
+    await vi.waitFor(() => expect(runner1.status(run.runId)?.status).toBe("done"), { timeout: 3_000 })
+    await runner1.flush()
 
     const runner2 = createRunner({
       registry,

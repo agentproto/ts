@@ -357,6 +357,7 @@ export const appUiToolDoc = defineToolFamilyDoc({
   ],
   workflow: [
     "The panel itself is mounted as a per-app tool `app_ui_<slug>` (one for each installed app that ships a `ui` block); it is generated, not listed here.",
+    "A loopback daemon can enable browser operator sessions for exact app IDs in `AGENTPROTO_OPERATOR_APPS` (comma-separated). From an authenticated running session, request `app_ui_<slug>` with `view: \"operator\"` to open a short-lived URL for that app. The browser sends the fragment token on same-origin requests in `x-agentproto-app-operator` and removes it from the URL. Its tool lists and session grants still apply.",
     "From a panel or a script, `app_tool_call {appId, tool, args}` runs one allowlisted tool.",
     "To share a panel: a paired device's permanent `/d/<route>/apps/<app>/ui/…` route is the link a person gets (`app_link_mint` returns it as `url`); a tunnel is only the fallback when no device is paired.",
   ],
@@ -381,7 +382,7 @@ export const appUiToolDoc = defineToolFamilyDoc({
         "Bundled tools respect their declared approval class. Calls that need human approval are refused when the approvals engine is unavailable; named policies fail closed until a policy resolver is configured.",
         "Approval previews are size-limited and redact fields by name; never place a secret in a field that does not identify it as a secret. The default approval wait is 45 seconds; hosts can set `appToolApprovalTimeoutMs`.",
         "Under a scoped link token the app's `ui.toolScope` entries are the whole allowlist and pin some arguments.",
-        "Called from a session, the session reaches the app: an imported tool receives it as the `x-agentproto-caller-session` header, and a bundled TOOL.md CLI driver as `AGENTPROTO_CALLER_SESSION_ID` when it lists that name in `sandbox.env.pass`.",
+        "Called from a session, the session reaches the app: an imported tool receives it as the `x-agentproto-caller-session` header, and a bundled TOOL.md CLI driver as `AGENTPROTO_CALLER_SESSION_ID` when it lists that name in `sandbox.env.pass`. A driver can also list `AGENTPROTO_APP_APPROVAL_ID` to receive the consumed approval receipt.",
       ],
     },
     app_link_mint: {
