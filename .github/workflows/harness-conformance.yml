@@ -165,6 +165,8 @@ jobs:
         run: pnpm exec turbo run build --filter=@agentproto/cli... --filter="@agentproto/adapter-${ADAPTER}..."
         env:
           ADAPTER: ${{ matrix.adapter }}
+          # The CLI bundle needs more than node's default 2 GB heap (same as ci.yml).
+          NODE_OPTIONS: --max-old-space-size=4096
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
@@ -268,6 +270,8 @@ jobs:
       - name: Build the CLI and the adapters under test
         run: pnpm exec turbo run build --filter=@agentproto/cli... --filter=@agentproto/adapter-claude-code... --filter=@agentproto/adapter-opencode... --filter=@agentproto/adapter-mastracode...
         env:
+          # The CLI bundle needs more than node's default 2 GB heap (same as ci.yml).
+          NODE_OPTIONS: --max-old-space-size=4096
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}

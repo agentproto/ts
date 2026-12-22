@@ -921,9 +921,17 @@ jobs:
     # build-and-test `skipped` (chore-only increment on an already-green
     # build) is handled in review-gate — `skipped` counts as success there
     # (see its "Build + test verdict" step), so the changeset still lands.
+    # The catalog sync PR is generated data with a scripted changeset: an LLM
+    # review has nothing to say about it, so build + test is its only gate and a
+    # human still merges it. review-gate skips with this job.
     if: |
       github.event_name == 'pull_request' &&
-      !startsWith(github.event.pull_request.title, 'chore(release):')
+      !startsWith(github.event.pull_request.title, 'chore(release):') &&
+      !(
+        github.head_ref == 'catalog-sync/auto' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.login == 'ponytail-coder[bot]'
+      )
     # Own concurrency group — must NOT cancel-in-progress.
     # The reviewer pushes a changeset commit back to the PR branch, which
     # re-triggers CI. The workflow-level concurrency cancels every in-flight
