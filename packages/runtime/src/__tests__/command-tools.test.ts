@@ -859,6 +859,120 @@ describe("runCommand — timeouts are honest and reap the whole process group", 
   )
 })
 
+describe("runCommand: an abort signal kills the process group (tool job cancel)", () => {
+  it.skipIf(process.platform === "win32")("kills the child and its grandchild when the signal aborts", async () => {
+    const ctl = new AbortController()
+    const started = Date.now()
+    const run = runCommand({
+      command: "bash",
+      args: ["-c", "sleep 30 & echo $!; wait"],
+      cwd: tmpdir(),
+      timeoutMs: 60_000,
+      signal: ctl.signal,
+    })
+    setTimeout(() => ctl.abort(), 300)
+    const result = await run
+    expect(Date.now() - started).toBeLessThan(10_000)
+    expect(result.timedOut).toBe(false)
+    expect(result.signal).toContain("SIGTERM")
+    const grandchildPid = Number(result.stdout.trim())
+    expect(Number.isInteger(grandchildPid)).toBe(true)
+    expect(await waitForPidGone(grandchildPid, 2_000)).toBe(true)
+  })
+
+  /** Spy on process.kill: a `0` probe of a process group answers `groupAlive`; SIGKILLs are recorded and passed through. */
+  const stubKill = (groupAlive: boolean | (() => boolean)) => {
+    const kills: string[] = []
+    const realKill = process.kill.bind(process)
+    const spy = vi.spyOn(process, "kill").mockImplementation(((pid: number, sig?: string | number) => {
+      if (sig === 0 && pid < 0) {
+        if (typeof groupAlive === "function" ? groupAlive() : groupAlive) return true
+        const err = new Error("kill ESRCH") as NodeJS.ErrnoException
+        err.code = "ESRCH"
+        throw err
+      }
+      if (sig === "SIGKILL") kills.push(String(pid))
+      return realKill(pid, sig as never)
+    }) as typeof process.kill)
+    return { kills, restore: () => spy.mockRestore() }
+  }
+
+  it.skipIf(process.platform === "win32")("sends no SIGKILL to a process group that is already gone", async () => {
+    const stub = stubKill(false)
+    try {
+      const ctl = new AbortController()
+      const run = runCommand({ command: "sleep", args: ["30"], cwd: tmpdir(), timeoutMs: 60_000, signal: ctl.signal })
+      setTimeout(() => ctl.abort(), 200)
+      await run
+      await new Promise(r => setTimeout(r, 2_400))
+      expect(stub.kills).toEqual([])
+    } finally {
+      stub.restore()
+    }
+  }, 10_000)
+
+  it.skipIf(process.platform === "win32")("sends no SIGKILL when the group was alive at close but is gone when the fallback fires", async () => {
+    const t0 = Date.now()
+    const stub = stubKill(() => Date.now() - t0 < 1_500)
+    try {
+      const ctl = new AbortController()
+      const run = runCommand({ command: "sleep", args: ["30"], cwd: tmpdir(), timeoutMs: 60_000, signal: ctl.signal })
+      setTimeout(() => ctl.abort(), 200)
+      await run
+      await new Promise(r => setTimeout(r, 2_400))
+      expect(stub.kills).toEqual([])
+    } finally {
+      stub.restore()
+    }
+  }, 10_000)
+
+  it.skipIf(process.platform === "win32")("still sends the SIGKILL fallback while the process group is alive", async () => {
+    const stub = stubKill(true)
+    try {
+      const ctl = new AbortController()
+      const run = runCommand({ command: "sleep", args: ["30"], cwd: tmpdir(), timeoutMs: 60_000, signal: ctl.signal })
+      setTimeout(() => ctl.abort(), 200)
+      await run
+      await new Promise(r => setTimeout(r, 2_400))
+      expect(stub.kills.length).toBe(1)
+    } finally {
+      stub.restore()
+    }
+  }, 10_000)
+
+  it.skipIf(process.platform === "win32")("still reaps a grandchild that ignores SIGTERM after the direct child closed", async () => {
+    const ctl = new AbortController()
+    const run = runCommand({
+      command: "bash",
+      args: ["-c", "(trap '' TERM; exec sleep 30) >/dev/null 2>&1 & echo $!; wait"],
+      cwd: tmpdir(),
+      timeoutMs: 60_000,
+      signal: ctl.signal,
+    })
+    setTimeout(() => ctl.abort(), 300)
+    const result = await run
+    const grandchildPid = Number(result.stdout.trim())
+    expect(Number.isInteger(grandchildPid)).toBe(true)
+    try {
+      // The direct child is gone, the grandchild ignored SIGTERM; the SIGKILL fallback still fires.
+      expect(await waitForPidGone(grandchildPid, 5_000)).toBe(true)
+    } finally {
+      try {
+        process.kill(grandchildPid, "SIGKILL")
+      } catch {
+        /* already gone */
+      }
+    }
+  }, 15_000)
+
+  it("does not start a process for a signal that is already aborted", async () => {
+    const ctl = new AbortController()
+    ctl.abort()
+    const result = await runCommand({ command: "sleep", args: ["30"], cwd: tmpdir(), timeoutMs: 60_000, signal: ctl.signal })
+    expect(result.signal).toContain("SIGTERM")
+  })
+})
+
 describe("pr_open → target workspace, allowlist + caller scope", () => {
   // `daemon` is the daemon's boot workspace (where the MCP mount lives);
   // `repoB` is a DIFFERENT repo the target session works in.

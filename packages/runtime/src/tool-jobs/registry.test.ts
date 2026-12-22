@@ -1,9 +1,10 @@
-import { mkdtemp, readdir, readFile, rm, writeFile, mkdir } from "node:fs/promises"
+import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile, mkdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { createToolJobRegistry } from "./registry.js"
+import { buildReportBlock } from "./report.js"
+import { createToolJobRegistry, MAX_STORED_RESULT_CHARS } from "./registry.js"
 import { MAX_OPEN_TOOL_JOBS_PER_SESSION, toolJobWaitingOn, type ToolJob } from "./types.js"
 
 let dir: string
@@ -154,5 +155,183 @@ describe("tool-job registry", () => {
     expect(JSON.parse(await readFile(join(dir, "tj_deadbeef.json"), "utf8"))).toMatchObject({ status: "failed", failureReason: "host-restart" })
     expect(await reg.read("tj_deadbeef")).toMatchObject({ status: "failed" })
     expect((await reg.sweepAtBoot())).toEqual([])
+  })
+
+  it("the boot sweep leaves a running job owned by another live daemon process alone", async () => {
+    await mkdir(dir, { recursive: true })
+    const base: ToolJob = { id: "tj_00000a01", status: "running", callerSessionId: "s9", tool: "command_execute", targetId: "agentproto/command_execute", startedAt: new Date().toISOString(), detachedAt: new Date().toISOString() }
+    // process.ppid is alive and is not this process; 2 ** 22 + 1 is above any pid limit used here.
+    await writeFile(join(dir, "tj_00000a01.json"), JSON.stringify({ ...base, ownerPid: process.ppid }))
+    await writeFile(join(dir, "tj_00000a02.json"), JSON.stringify({ ...base, id: "tj_00000a02", ownerPid: 4_194_305 }))
+    await writeFile(join(dir, "tj_00000a03.json"), JSON.stringify({ ...base, id: "tj_00000a03" }))
+    const reg = createToolJobRegistry({ dir })
+    const settled = await reg.sweepAtBoot()
+    expect(settled.map(j => j.id).sort()).toEqual(["tj_00000a02", "tj_00000a03"])
+    expect(JSON.parse(await readFile(join(dir, "tj_00000a01.json"), "utf8")).status).toBe("running")
+  })
+
+  it("a job started by this process carries its pid and is not swept by a second boot", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const { job, promise } = reg.start({ callerSessionId: "s1", tool: "t", targetId: "agentproto/t", run: () => new Promise(() => {}) })
+    await reg.markDetached(job.id)
+    expect(job.ownerPid).toBe(process.pid)
+    expect(await reg.sweepAtBoot()).toEqual([])
+    void promise
+  })
+
+  it("writes job files owner-only (0600)", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const { job } = reg.start(input(async () => "ok"))
+    await reg.markDetached(job.id)
+    await tick()
+    const mode = (await stat(join(dir, `${job.id}.json`))).mode & 0o777
+    expect(mode).toBe(0o600)
+  })
+
+  it("persists `stopped` on a settled job's record", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const { job } = reg.start(input(() => new Promise(() => {})))
+    await reg.markDetached(job.id)
+    reg.cancel(job.id)
+    await tick()
+    await reg.markStopped(job.id, false)
+    expect(reg.get(job.id)?.stopped).toBe(false)
+    expect(JSON.parse(await readFile(join(dir, `${job.id}.json`), "utf8"))).toMatchObject({ status: "cancelled", stopped: false })
+  })
+
+  it("cuts a stored result over the size cap and says so", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const big = { content: [{ type: "text", text: "x".repeat(MAX_STORED_RESULT_CHARS + 10) }] }
+    const { job, promise } = reg.start(input(async () => big))
+    await reg.markDetached(job.id)
+    await promise
+    await tick()
+    const got = reg.get(job.id)!
+    expect(got.resultTruncated).toBe(true)
+    const cut = got.result as { truncated: boolean; content: Array<{ type: string; text: string }> }
+    expect(cut.truncated).toBe(true)
+    expect(cut.content[0]!.text.length).toBe(MAX_STORED_RESULT_CHARS)
+    const onDisk = JSON.parse(await readFile(join(dir, `${job.id}.json`), "utf8"))
+    expect(onDisk.resultTruncated).toBe(true)
+  })
+
+  it("listStored finds a caller's settled jobs on disk, as a restarted daemon would", async () => {
+    const first = createToolJobRegistry({ dir })
+    const a = first.start(input(async () => "one", "s1"))
+    const b = first.start(input(async () => "two", "s2"))
+    await first.markDetached(a.job.id)
+    await first.markDetached(b.job.id)
+    await a.promise
+    await tick()
+    const restarted = createToolJobRegistry({ dir })
+    expect(restarted.listByCaller("s1")).toEqual([])
+    const stored = await restarted.listStored("s1")
+    expect(stored.map(j => j.id)).toEqual([a.job.id])
+    expect(stored[0]).toMatchObject({ status: "done", result: "one" })
+  })
+
+  it("serialises the running write and the settle rewrite of one job", async () => {
+    const reg = createToolJobRegistry({ dir })
+    for (let i = 0; i < 20; i++) {
+      const { job } = reg.start(input(async () => "fast"))
+      const detach = reg.markDetached(job.id)
+      await detach
+    }
+    await tick()
+    await tick()
+    for (const name of await files()) {
+      const rec = JSON.parse(await readFile(join(dir, name), "utf8"))
+      expect(rec.status, name).toBe("done")
+    }
+  })
+
+  it("repeated reads never serialise a settled result again", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const result = { content: [{ type: "text", text: "x".repeat(50_000) }] }
+    const { job, promise } = reg.start(input(async () => result))
+    await reg.markDetached(job.id)
+    await promise
+    await tick()
+    const spy = vi.spyOn(JSON, "stringify")
+    for (let i = 0; i < 50; i++) {
+      reg.get(job.id)
+      reg.openCount("s1")
+      reg.openJobs("s1")
+      reg.listByCaller("s1")
+    }
+    const onResult = spy.mock.calls.filter(c => c[0] === result || (c[0] as { content?: unknown } | undefined)?.content === result.content)
+    spy.mockRestore()
+    expect(onResult).toHaveLength(0)
+  })
+
+  it("keeps the in-memory copy of an oversized result cut, and its isError", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const big = { isError: true, content: [{ type: "text", text: "y".repeat(MAX_STORED_RESULT_CHARS + 5) }] }
+    const { job, promise } = reg.start(input(async () => big))
+    await reg.markDetached(job.id)
+    await promise
+    await tick()
+    const got = reg.get(job.id)!
+    expect(got.resultTruncated).toBe(true)
+    expect((got.result as { isError?: boolean }).isError).toBe(true)
+    expect(JSON.stringify(got.result).length).toBeLessThan(MAX_STORED_RESULT_CHARS + 1_000)
+  })
+
+  it("openCount follows detach, settle, cancel and drop", async () => {
+    const reg = createToolJobRegistry({ dir })
+    let finish!: () => void
+    const a = reg.start(input(() => new Promise<void>(r => (finish = r))))
+    expect(reg.openCount("s1")).toBe(0)
+    const b = reg.start(input(() => new Promise(() => {})))
+    const detaching = reg.markDetached(b.job.id)
+    expect(reg.openCount("s1")).toBe(1)
+    await detaching
+    await reg.markDetached(a.job.id)
+    expect(reg.openCount("s1")).toBe(2)
+    expect(reg.openJobs("s1").map(j => j.id).sort()).toEqual([a.job.id, b.job.id].sort())
+    finish()
+    await a.promise
+    await tick()
+    expect(reg.openCount("s1")).toBe(1)
+    expect(reg.cancel(b.job.id)).toBe(true)
+    expect(reg.openCount("s1")).toBe(0)
+    const c = reg.start(input(() => new Promise(() => {})))
+    reg.drop(c.job.id)
+    expect(reg.openCount("s1")).toBe(0)
+    const d = reg.start(input(() => new Promise(() => {}), "s2"))
+    await reg.markDetached(d.job.id)
+    expect(reg.openCount("s2")).toBe(1)
+    expect(reg.cancelAllForCaller("s2")).toBe(1)
+    expect(reg.openCount("s2")).toBe(0)
+  })
+
+  it("tightens an existing job file and directory when it rewrites them", async () => {
+    const first = createToolJobRegistry({ dir })
+    const { job } = first.start(input(() => new Promise(() => {})))
+    await first.markDetached(job.id)
+    const file = join(dir, `${job.id}.json`)
+    await chmod(file, 0o644)
+    await chmod(dir, 0o755)
+    await first.markStopped(job.id, "unknown")
+    expect((await stat(file)).mode & 0o777).toBe(0o600)
+    expect((await stat(dir)).mode & 0o777).toBe(0o700)
+  })
+
+  it("a cut result keeps _meta.ui so the report still names the UI resource", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const big = {
+      content: [{ type: "text", text: "z".repeat(MAX_STORED_RESULT_CHARS + 5) }],
+      structuredContent: { a: 1 },
+      _meta: { ui: { resourceUri: "ui://x" }, other: "dropped" },
+    }
+    const { job, promise } = reg.start(input(async () => big))
+    await reg.markDetached(job.id)
+    await promise
+    await tick()
+    const got = reg.get(job.id)!
+    const result = got.result as { _meta?: { ui?: unknown; other?: unknown }; structuredContent?: unknown }
+    expect(result._meta).toEqual({ ui: { resourceUri: "ui://x" } })
+    expect(result.structuredContent).toBeUndefined()
+    expect(buildReportBlock(got)).toContain("UI resource")
   })
 })

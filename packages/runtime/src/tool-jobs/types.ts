@@ -64,6 +64,10 @@ export type DetachFloorReason =
   | "ui-resource"
   | "output-schema"
   | "job-cap"
+  /** The caller cannot be woken by a prompt (not an agent session the daemon runs). */
+  | "unwakeable-caller"
+  /** This mount does not expose `tool_job_get` to the caller, so a job id would be unreadable. */
+  | "no-job-tools"
 
 /** What the wrapper knows about a call when it resolves the mode. */
 export interface DetachResolveInput {
@@ -71,6 +75,11 @@ export interface DetachResolveInput {
   targetId: string
   /** Bare tool name as registered (`mcp_imported_call`). */
   tool: string
+  /** The target the call really addresses, for the config layer only: `<alias>/<tool>` for
+   *  `mcp_imported_call`, `app:<appId>/<tool>` for `app_tool_call` and
+   *  for an exposed app tool. Matched before `targetId` by the config layer and the built-in
+   *  table; the floor keeps matching `targetId`. */
+  configTargetId?: string
   /** The caller session id; absent means nobody can be woken. */
   callerSessionId?: string
   /** The call's own `detach` argument (design 2.4). Layer 1. */
@@ -95,6 +104,10 @@ export interface DetachResolveInput {
   inputRequired?: boolean
   /** Open jobs the caller already holds (for the 16-job cap). */
   openJobCount?: number
+  /** The daemon can wake the caller with a prompt. `false` forces synchronous. Absent: assumed. */
+  callerWakeable?: boolean
+  /** The mount exposes `tool_job_get` to the caller. `false` forces synchronous. Absent: assumed. */
+  jobToolsAvailable?: boolean
 }
 
 export interface DetachResolution {
@@ -131,12 +144,22 @@ export interface ToolJob<T = unknown> {
   args?: Record<string, unknown>
   /** ISO 8601, when the handler started. */
   startedAt: string
+  /** Pid of the daemon process that owns a running job, so a boot sweep of another process on the
+   *  same home directory leaves it alone. */
+  ownerPid?: number
   /** ISO 8601, when the call was returned to the caller as detached. Absent
    *  while the call is still synchronous. */
   detachedAt?: string
   /** ISO 8601, when the job settled. */
   endedAt?: string
   result?: T
+  /** Set after a cancel or a session kill: did the handler really end (`true`), or does the tool
+   *  ignore its abort signal and may still be running (`false`)? `"unknown"`: the work runs on an
+   *  upstream server (an imported tool) that only receives an advisory cancel. Absent: not
+   *  cancelled, or not known yet. */
+  stopped?: boolean | "unknown"
+  /** The stored `result` was cut to its first characters (it was over the size cap). */
+  resultTruncated?: boolean
   error?: string
   failureReason?: ToolJobFailureReason
   /** Short display label for the waiting-on views (`mcp_imported_call crm/export`). */
@@ -214,6 +237,10 @@ export interface ToolJobRegistry {
   sweepAtBoot(): Promise<ToolJob[]>
   /** Read a retained job from disk when it is no longer in memory. */
   read(id: string): Promise<ToolJob | undefined>
+  /** The retained jobs of one caller found on disk (settled ones survive a restart), newest first. */
+  listStored(callerSessionId: string): Promise<ToolJob[]>
+  /** Record, and persist, whether a cancelled job's work really stopped. */
+  markStopped(id: string, stopped: boolean | "unknown"): Promise<void>
 }
 
 // ---------------------------------------------------------------------------

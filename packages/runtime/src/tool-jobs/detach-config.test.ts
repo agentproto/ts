@@ -4,10 +4,19 @@ import { builtinDetachSetting, clampAfterMs, floorReason, resolveDetach } from "
 import { HOST_DETACH_DEFAULT, type DetachResolveInput } from "./types.js"
 
 const base = (o: Partial<DetachResolveInput> = {}): DetachResolveInput => ({
-  targetId: "agentproto/review_run",
-  tool: "review_run",
+  targetId: "agentproto/command_execute",
+  tool: "command_execute",
   callerSessionId: "s1",
   ...o,
+})
+
+describe("floor: callers and mounts the daemon cannot serve", () => {
+  it("an unwakeable caller and a mount without tool_job_get stay synchronous whatever is configured", () => {
+    const config = { "agentproto/command_execute": { mode: "always" as const } }
+    expect(resolveDetach(base({ config, callArg: "always", callerWakeable: false }))).toMatchObject({ mode: "never", layer: "floor", reason: "unwakeable-caller" })
+    expect(resolveDetach(base({ config, callArg: "always", jobToolsAvailable: false }))).toMatchObject({ mode: "never", layer: "floor", reason: "no-job-tools" })
+    expect(resolveDetach(base({ config, callerWakeable: true, jobToolsAvailable: true }))).toMatchObject({ mode: "always" })
+  })
 })
 
 describe("resolveDetach", () => {
@@ -17,16 +26,20 @@ describe("resolveDetach", () => {
     expect(r).toMatchObject({ mode: "never", layer: "host", afterMs: 15_000 })
   })
 
-  it("the long-work list is auto by built-in default", () => {
-    for (const t of ["mcp_imported_call", "app_tool_call", "command_execute", "review_run", "cron_run", "app_call", "branch_gc", "worktree_gc", "session_gc", "sandbox_checkpoint_gc", "session_wrapup_plan", "session_wrapup_apply"]) {
+  it("the long-work list is auto by built-in default, and only that list", () => {
+    for (const t of ["mcp_imported_call", "app_tool_call", "command_execute"]) {
       expect(resolveDetach(base({ targetId: `agentproto/${t}`, tool: t }))).toMatchObject({ mode: "auto", layer: "builtin" })
+    }
+    // Tools with their own wait / waitMs / *_status contract or a run id are not in the list.
+    for (const t of ["review_run", "cron_run", "app_call", "branch_gc", "worktree_gc", "session_gc", "sandbox_checkpoint_gc", "session_wrapup_plan", "session_wrapup_apply"]) {
+      expect(resolveDetach(base({ targetId: `agentproto/${t}`, tool: t }))).toMatchObject({ mode: "never", layer: "host" })
     }
     expect(builtinDetachSetting("app:crm/export")).toEqual({ mode: "auto" })
     expect(builtinDetachSetting("crm/export")).toBeUndefined()
   })
 
   it("order: call arg, meta, session, config, builtin, host", () => {
-    const config = { "agentproto/review_run": { mode: "never" as const, afterMs: 5_000 } }
+    const config = { "agentproto/command_execute": { mode: "never" as const, afterMs: 5_000 } }
     expect(resolveDetach(base({ config })).layer).toBe("config")
     expect(resolveDetach(base({ config, session: { mode: "always" } })).layer).toBe("session")
     expect(resolveDetach(base({ config, session: { mode: "always" }, meta: "never" })).layer).toBe("meta")
@@ -34,10 +47,10 @@ describe("resolveDetach", () => {
   })
 
   it("a mode-only layer inherits afterMs from the next layer; always is 0; afterMs is clamped", () => {
-    const config = { "agentproto/review_run": { mode: "auto" as const, afterMs: 30_000 } }
+    const config = { "agentproto/command_execute": { mode: "auto" as const, afterMs: 30_000 } }
     expect(resolveDetach(base({ config, callArg: "auto" })).afterMs).toBe(30_000)
     expect(resolveDetach(base({ config, callArg: "always" })).afterMs).toBe(0)
-    expect(resolveDetach(base({ config: { "agentproto/review_run": { mode: "auto", afterMs: 999_999 } } })).afterMs).toBe(45_000)
+    expect(resolveDetach(base({ config: { "agentproto/command_execute": { mode: "auto", afterMs: 999_999 } } })).afterMs).toBe(45_000)
     expect(clampAfterMs(10)).toBe(1_000)
     expect(clampAfterMs(Number.NaN)).toBe(15_000)
   })
@@ -62,7 +75,7 @@ describe("resolveDetach", () => {
 
 describe("the floor", () => {
   it("no caller session resolves to synchronous whatever the config, call or meta says", () => {
-    const r = resolveDetach(base({ callerSessionId: undefined, callArg: "always", meta: "always", session: { mode: "always" }, config: { "agentproto/review_run": { mode: "always" } }, hostDefault: { mode: "always" } }))
+    const r = resolveDetach(base({ callerSessionId: undefined, callArg: "always", meta: "always", session: { mode: "always" }, config: { "agentproto/command_execute": { mode: "always" } }, hostDefault: { mode: "always" } }))
     expect(r).toMatchObject({ mode: "never", layer: "floor", reason: "no-caller" })
     expect(resolveDetach(base({ callerSessionId: "" })).reason).toBe("no-caller")
   })

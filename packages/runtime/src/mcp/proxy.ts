@@ -30,6 +30,7 @@
  * before each call — cheap, avoids forcing the HTTP routes to push.
  */
 
+import { currentDetachContext, DETACHABLE_CALL_TIMEOUT_MS } from "../tool-jobs/detach-context.js"
 import { promises as fs } from "node:fs"
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { NotificationSchema, ToolListChangedNotificationSchema, type ReadResourceResult } from "@modelcontextprotocol/sdk/types.js"
@@ -660,12 +661,19 @@ export class McpProxyRegistry {
       // Timeout precedence: the tool's own (an installed app's `exposes.tools[].timeoutMs`),
       // then the import's `callTimeoutMs`, then the SDK default. It is passed only when set,
       // so the call keeps the exact one-argument shape for every other import and tool.
+      // Only a call the wrapper may detach (trusted caller, outside the floor) raises it, and it
+      // then carries the wrapper's abort signal so a cancelled job or request stops the upstream call.
+      const detachCtx = currentDetachContext()
       const callTimeoutMs =
-        this.toolTimeoutResolver?.(handle.entry?.alias ?? alias, toolName) ?? handle.entry?.callTimeoutMs
+        this.toolTimeoutResolver?.(handle.entry?.alias ?? alias, toolName) ??
+        handle.entry?.callTimeoutMs ??
+        // A call that may detach must outlive the SDK's 60 s default (tool-call detach, 3.3).
+        (detachCtx ? DETACHABLE_CALL_TIMEOUT_MS : undefined)
       const result = await withCallHeaders(callHeaders, () =>
         callTimeoutMs !== undefined
           ? client.callTool(params, undefined, {
               timeout: callTimeoutMs,
+              ...(detachCtx ? { signal: detachCtx.signal } : {}),
               // The timeout counts time WITHOUT progress (AIP-53 call timeout): a progress
               // notification restarts it. The SDK only honours that with a progress callback.
               resetTimeoutOnProgress: true,

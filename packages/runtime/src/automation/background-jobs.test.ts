@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
+import { chmod, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -148,5 +148,47 @@ describe("lazyFile registry (tool jobs)", () => {
     expect(reg.settle(job.id, "cancelled")).toBe(false)
     expect(seen).toEqual([])
     expect(await readdir(dir).catch(() => [])).toEqual([])
+  })
+
+  it("writes job files owner-only (0600) and the directory 0700", async () => {
+    const reg = lazy()
+    const { job, promise } = reg.start(async () => 1)
+    reg.surface(job.id)
+    await promise
+    await tick()
+    await tick()
+    expect((await stat(join(dir, `${job.id}.json`))).mode & 0o777).toBe(0o600)
+    expect((await stat(dir)).mode & 0o777).toBe(0o700)
+  })
+
+  it("rewrites overlapping writes of one job in order: the last state wins", async () => {
+    const reg = lazy({ fileBody: (j: { status: string }) => ({ status: j.status, note: (j as { note?: string }).note }) })
+    const { job, promise } = reg.start(async () => 1)
+    reg.surface(job.id)
+    await promise
+    for (let i = 0; i < 10; i++) {
+      ;(job as { note?: string }).note = `n${i}`
+      reg.rewrite(job.id)
+    }
+    await tick()
+    await tick()
+    const rec = JSON.parse(await readFile(join(dir, `${job.id}.json`), "utf8"))
+    expect(rec.note).toBe("n9")
+    expect(rec.status).toBe("done")
+  })
+
+  it("tightens a directory and file that an earlier version left world-readable", async () => {
+    const reg = lazy()
+    const { job, promise } = reg.start(async () => 1)
+    reg.surface(job.id)
+    await promise
+    await tick()
+    await tick()
+    const file = join(dir, `${job.id}.json`)
+    await chmod(file, 0o644)
+    await chmod(dir, 0o755)
+    await reg.rewrite(job.id)
+    expect((await stat(file)).mode & 0o777).toBe(0o600)
+    expect((await stat(dir)).mode & 0o777).toBe(0o700)
   })
 })

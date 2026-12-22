@@ -386,6 +386,7 @@ import { withToolExclusion, withToolSubset } from "./tools/tool-subset.js"
 import { createSessionScreencastReader } from "./browser/session-screencast.js"
 import { createGatewayBrowserTabs } from "./browser/tab-history-wiring.js"
 import { withToolDenyGate } from "./tools/tool-deny-gate.js"
+import { detachServer, registerJobTools, startToolJobs, toolJobs } from "./tool-jobs/install.js"
 import { boundaryFromMeta, boundaryRestartOptions } from "./apps/boundary.js"
 import { createAppReadGrantResolver } from "./apps/read-grants.js"
 import { createCompletionPolicySupervisor } from "./orchestration/supervisor.js"
@@ -2372,9 +2373,9 @@ export const DEFAULT_ALWAYS_ON_TOOLS: readonly string[] = [
   "session_events_poll",
   "session_context_status",
   "session_capabilities",
-  "permissions_list",
-  "permissions_respond",
+  "permissions_list", "permissions_respond",
   "app_tool_call",
+  "tool_job_get", // reads the result of a detached call (app_tool_call is always-on)
   "message_parent",
   // Typed messaging (AIP-46 §Session messages): send to a tree neighbour,
   // and the receive side a supervisor loops on instead of ending its turn.
@@ -3284,12 +3285,14 @@ export async function createGateway(
   const waitingOnSources: WaitingOnSources = {
     listFollows: () => sessionFollowStore.list(),
     listWatches: () => sentinelWatchSources(sentinelStore.list()),
+    listToolJobs: toolJobs.waiting,
   }
   const sessions = createSessionsRegistry({
     sessionEvents,
     persist,
     holdsTask: desc => taskWake.holds(desc),
     holdsApproval: id => sessionHoldsApproval(approvalsEngine, id),
+    holdsToolJob: toolJobs.holds,
     waitingOnIndex: ctx => buildWaitingOnIndex(waitingOnSources, ctx),
     orchestratorScopes: {
       reinstate: id => orchestratorScopeHooks?.reinstate(id) ?? (() => {}),
@@ -4312,7 +4315,8 @@ export async function createGateway(
   })
   // An approval a session requested and a human has not decided yet:
   // `waitingOn` kind `approval` (only unexpired `pending` ones are kept).
-  const taskWake = createTaskWake(taskLedger, sessions, id => sessionHoldsApproval(approvalsEngine, id))
+  const taskWake = createTaskWake(taskLedger, sessions, id => sessionHoldsApproval(approvalsEngine, id), undefined, toolJobs.holds)
+  startToolJobs(sessions, sessionEvents)
   waitingOnSources.listHeldApprovals = () => approvalsEngine.list({ status: "pending" })
 
   // Supervisor crash-notification (crash-detect PR-4). Opt-in per child
@@ -4977,15 +4981,8 @@ export async function createGateway(
       name: opts.name ?? "agentproto-runtime",
       version: opts.version ?? "0.1.0-alpha",
     })
-    // AIP-42 manifest authoring: render a valid `agent/v1` AGENT.md into the
-    // caller's workspace `.agents/<id>/AGENT.md` via the shared app
-    // renderer (same path `emitApp` and `agentproto agent create` use).
-    // Call-time deny gate for the tool deny grants an AGENT manifest recorded
-    // on the caller's descriptor at spawn (tool-deny-gate.ts). Applied
-    // innermost, ahead of every `register*` pass below, so every built-in
-    // registered through `tool()`/`registerTool()` is covered, including the
-    // two passes right here. No caller, or a caller with no grants: the raw
-    // server, unchanged.
+    // Deny gate (tool-deny-gate.ts) innermost, the detach wrapper (tool-jobs/) on top: a refusal never
+    // becomes a job. No caller: the raw server.
     // A caller whose driver is still starting has no descriptor yet, but its
     // spawn staged the same fields (spawning-caller-context.ts): its adapter
     // lists these tools once, during that start.
@@ -4993,9 +4990,8 @@ export async function createGateway(
       ? (sessions.get(callerSessionId) ?? spawningCallerContext(callerSessionId))
       : undefined
     const callerDenyGrants = callerContext?.toolDenyGrants
-    const gatedServer = callerSessionId
-      ? withToolDenyGate(rawServer, callerDenyGrants ?? [], callerSessionId, daemonActionGate)
-      : rawServer
+    const gatedServer = detachServer(callerSessionId ? withToolDenyGate(rawServer, callerDenyGrants ?? [], callerSessionId, daemonActionGate) : rawServer, callerSessionId, { grants: callerDenyGrants, imports: mcpProxy })
+    // AIP-42 manifest authoring: renders a valid `agent/v1` AGENT.md into the caller's workspace.
     registerCreateAgentTool(gatedServer, {
       workspace,
       ...(callerSessionId ? { sessionId: callerSessionId } : {}),
@@ -5151,6 +5147,7 @@ export async function createGateway(
     // fetch side of the slimmed-description contract every tool's schema
     // now points at. Always-on (see DEFAULT_ALWAYS_ON_TOOLS) and tiny.
     registerToolHelpTool(server, { activeProfiles })
+    registerJobTools(server, callerSessionId, sessions)
     // Live provider quota for a named auth profile (AIP-67). Always-on (see
     // DEFAULT_ALWAYS_ON_TOOLS). `currentProfileRef` resolves the CALLING
     // session's own access profile from the trusted `callerSessionId`, the
@@ -6570,6 +6567,7 @@ export async function createGateway(
           idleReapAfterMs,
           sandboxIdleReapAfterMs,
           holdsApproval: id => sessionHoldsApproval(approvalsEngine, id),
+          holdsToolJob: toolJobs.holds,
         })
         if (summary.reaped > 0) {
           // One line per sweep that actually reaped something (silent otherwise

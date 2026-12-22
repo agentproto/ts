@@ -21,7 +21,7 @@
  */
 
 import { randomBytes } from "node:crypto"
-import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 const JOB_RETENTION_MS = 3_600_000
@@ -109,6 +109,8 @@ export interface BackgroundJobRegistry<T> {
   /** The job id was handed to a caller: from now on its file is written
    *  (`lazyFile` registries), now and on settle. Resolves once written. */
   surface(id: string): Promise<void>
+  /** Rewrite the file of a surfaced lazy job with its current body (queued behind any write in flight). */
+  rewrite(id: string): Promise<void>
   /** Forget a job and its file at once (a call that finished before it was
    *  surfaced). Settle callbacks do not fire for a dropped job. */
   drop(id: string): void
@@ -140,16 +142,30 @@ export function createBackgroundJobRegistry<T>(opts: BackgroundJobRegistryOption
     await writeJobFile(job)
     if (dropped.has(job) && job.resultPath) void unlink(job.resultPath).catch(() => {})
   }
-  const writeJobFile = async (job: BackgroundJob<T>): Promise<void> => {
-    const jobsDir = dir()
-    const resultPath = join(jobsDir, `${job.id}.json`)
-    try {
-      await mkdir(jobsDir, { recursive: true })
-      await writeFile(resultPath, JSON.stringify(fileBody(job)))
-      job.resultPath = resultPath
-    } catch {
-      // Best effort — the in-memory job still carries the result.
+  // Writes of one job are chained: the `running` record and the settle rewrite can never
+  // interleave on the same path. Files are owner-only (results can hold sensitive output).
+  const writeChains = new Map<string, Promise<void>>()
+  const writeJobFile = (job: BackgroundJob<T>): Promise<void> => {
+    const doWrite = async (): Promise<void> => {
+      const jobsDir = dir()
+      const resultPath = join(jobsDir, `${job.id}.json`)
+      try {
+        await mkdir(jobsDir, { recursive: true, mode: 0o700 })
+        await writeFile(resultPath, JSON.stringify(fileBody(job)), { mode: 0o600 })
+        // `mode` only applies on create: tighten a directory and file left by an earlier version.
+        await chmod(jobsDir, 0o700).catch(() => {})
+        await chmod(resultPath, 0o600).catch(() => {})
+        job.resultPath = resultPath
+      } catch {
+        // Best effort: the in-memory job still carries the result.
+      }
     }
+    const next = (writeChains.get(job.id) ?? Promise.resolve()).then(doWrite)
+    writeChains.set(job.id, next)
+    void next.then(() => {
+      if (writeChains.get(job.id) === next) writeChains.delete(job.id)
+    })
+    return next
   }
   let dirOverride: string | undefined
   const dir = (): string => dirOverride ?? opts.defaultDir
@@ -262,6 +278,11 @@ export function createBackgroundJobRegistry<T>(opts: BackgroundJobRegistryOption
       if (!job || job.surfacedAt) return
       job.surfacedAt = new Date().toISOString()
       if (opts.lazyFile) await writeJobFile(job)
+    },
+    async rewrite(id) {
+      const job = jobs.get(id)
+      if (!job || !opts.lazyFile || !job.surfacedAt || dropped.has(job)) return
+      await writeJobFile(job)
     },
     drop(id) {
       const job = jobs.get(id)

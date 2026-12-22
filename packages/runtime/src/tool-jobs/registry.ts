@@ -8,7 +8,7 @@
  * daemon: the wrapper and the boot sweep call it.
  */
 
-import { mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { agentprotoHome } from "../agentproto-home.js"
@@ -38,6 +38,8 @@ interface Entry {
   reason?: ToolJobFailureReason
   /** Settled before it was detached: reported as soon as it detaches. */
   settledBeforeDetach?: boolean
+  /** The outcome was copied (and the result cut) once: later reads do no work. */
+  final?: boolean
 }
 
 export interface ToolJobRegistryImpl extends ToolJobRegistry {
@@ -52,9 +54,57 @@ const STATUS_REASON: Record<string, ToolJobFailureReason | undefined> = {
   "timed-out": "timed-out",
 }
 
+/** A stored result over this many characters is cut (the file and the memory copy both). */
+export const MAX_STORED_RESULT_CHARS = 1_000_000
+
+/** Serialise once, at the settle transition; keep the original `isError` and a text part when cutting. */
+function cutResult(result: unknown): { result: unknown; truncated: boolean } {
+  let text: string | undefined
+  try {
+    text = JSON.stringify(result)
+  } catch {
+    text = undefined
+  }
+  if (text === undefined || text.length <= MAX_STORED_RESULT_CHARS) return { result, truncated: false }
+  const note = `The result was larger than ${MAX_STORED_RESULT_CHARS} characters: only its first characters are kept (structuredContent is dropped).`
+  const rec = typeof result === "object" && result !== null ? (result as { isError?: unknown; _meta?: { ui?: unknown } }) : undefined
+  const isError = rec?.isError === true
+  // `_meta.ui` stays so the report still says a UI resource exists; `structuredContent` is dropped.
+  const ui = rec?._meta?.ui
+  return {
+    truncated: true,
+    result: {
+      ...(isError ? { isError: true } : {}),
+      ...(ui !== undefined && ui !== null ? { _meta: { ui } } : {}),
+      content: [{ type: "text", text: text.slice(0, MAX_STORED_RESULT_CHARS) }],
+      truncated: true,
+      originalChars: text.length,
+      note,
+    },
+  }
+}
+
+/** True when a process with this pid exists (EPERM means it exists, owned by someone else). */
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM"
+  }
+}
+
 export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJobRegistryImpl {
   const entries = new Map<string, Entry>()
   const listeners = new Set<ToolJobSettleListener>()
+  /** Detached, still running jobs per caller: counted at detach, removed at settle. No scan, no serialisation. */
+  const open = new Map<string, Set<string>>()
+  const closeOpen = (job: ToolJob): void => {
+    const set = open.get(job.callerSessionId)
+    if (!set) return
+    set.delete(job.id)
+    if (set.size === 0) open.delete(job.callerSessionId)
+  }
 
   const bg = createBackgroundJobRegistry<unknown>({
     idPrefix: TOOL_JOB_ID_PREFIX,
@@ -70,12 +120,23 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
   /** Copy the background job's outcome into the tool-job record. */
   function sync(entry: Entry, bgJob: BackgroundJob<unknown>): ToolJob {
     const job = entry.job
+    if (entry.final) return job
     job.status = bgJob.status
     if (bgJob.endedAt) job.endedAt = bgJob.endedAt
-    if (bgJob.status === "done") job.result = bgJob.result
+    if (bgJob.status === "done") {
+      const cut = cutResult(bgJob.result)
+      job.result = cut.result
+      if (cut.truncated) job.resultTruncated = true
+      // The in-memory background copy is cut too: the size cap holds in memory as well as on disk.
+      bgJob.result = cut.result
+    }
     if (bgJob.error !== undefined) job.error = bgJob.error
     if (bgJob.status !== "running" && bgJob.status !== "done") {
       job.failureReason = entry.reason ?? STATUS_REASON[bgJob.status]
+    }
+    if (bgJob.status !== "running") {
+      entry.final = true
+      closeOpen(job)
     }
     return job
   }
@@ -131,7 +192,8 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
     start(input: ToolJobStartInput) {
       for (const id of [...entries.keys()]) live(id)
       const controller = new AbortController()
-      const { job: bgJob, promise } = bg.start(() => input.run(controller.signal), {
+      // A synchronous throw of `run` becomes a rejection, so the job settles instead of staying running.
+      const { job: bgJob, promise } = bg.start(() => new Promise<unknown>(resolve => resolve(input.run(controller.signal))), {
         callerSessionId: input.callerSessionId,
         onSettle: settleHook,
       })
@@ -143,6 +205,7 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
         targetId: input.targetId,
         ...(input.args !== undefined ? { args: input.args } : {}),
         startedAt: bgJob.startedAt,
+        ownerPid: process.pid,
         ...(input.label !== undefined ? { label: input.label } : {}),
       }
       entries.set(job.id, { job, controller })
@@ -154,6 +217,13 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
       if (!entry) return undefined
       if (entry.job.detachedAt) return entry.job
       entry.job.detachedAt = new Date().toISOString()
+      // Counted open from this synchronous moment (before any await), so a cap check just before
+      // the call cannot be passed by a parallel call.
+      if (entry.job.status === "running") {
+        const set = open.get(entry.job.callerSessionId) ?? new Set<string>()
+        set.add(id)
+        open.set(entry.job.callerSessionId, set)
+      }
       const bgJob = bg.get(id)!
       // The record is durable before the caller learns the id. A job that
       // already settled is written in its final state.
@@ -182,15 +252,19 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
         .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
     },
 
-    openJobs: caller => detachedEntries(caller).map(e => e.job).filter(j => j.status === "running"),
-    openCount: caller => detachedEntries(caller).filter(e => e.job.status === "running").length,
+    openJobs: caller =>
+      [...(open.get(caller) ?? [])].map(id => entries.get(id)?.job).filter((j): j is ToolJob => j !== undefined && j.status === "running"),
+    openCount: caller => open.get(caller)?.size ?? 0,
 
     cancel(id, reason) {
       const entry = live(id)
       if (!entry || entry.job.status !== "running") return false
       entry.reason = "cancelled"
       const ok = bg.settle(id, "cancelled", reason ?? "cancelled")
-      if (ok) entry.controller.abort(new Error(reason ?? "tool job cancelled"))
+      if (ok) {
+        live(id)
+        entry.controller.abort(new Error(reason ?? "tool job cancelled"))
+      }
       return ok
     },
 
@@ -199,7 +273,10 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
       if (!entry || entry.job.status !== "running") return false
       entry.reason = "timed-out"
       const ok = bg.settle(id, "timed-out", reason ?? "timed out")
-      if (ok) entry.controller.abort(new Error(reason ?? "tool job timed out"))
+      if (ok) {
+        live(id)
+        entry.controller.abort(new Error(reason ?? "tool job timed out"))
+      }
       return ok
     },
 
@@ -211,6 +288,7 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
         entry.silent = true
         entry.reason = "session-killed"
         if (bg.settle(entry.job.id, "cancelled", "session killed")) {
+          live(entry.job.id)
           entry.controller.abort(new Error("session killed"))
           n++
         }
@@ -249,6 +327,8 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
           }
           continue
         }
+        // Another daemon process on the same home directory may still own this job.
+        if (entries.has(record.id) || (record.ownerPid !== undefined && record.ownerPid !== process.pid && pidAlive(record.ownerPid))) continue
         record.status = "failed"
         record.failureReason = "host-restart"
         record.error = "The daemon restarted while this job was running; its outcome is unknown."
@@ -260,6 +340,34 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
       return settled
     },
 
+    async markStopped(id, stopped) {
+      const entry = live(id)
+      if (!entry) return
+      entry.job.stopped = stopped
+      // A settled job's record is rewritten with the field (queued behind any write in flight).
+      await bg.rewrite(id)
+    },
+
+    async listStored(caller) {
+      let names: string[] = []
+      try {
+        names = await readdir(dirOf())
+      } catch {
+        return []
+      }
+      const idRe = new RegExp(`^${TOOL_JOB_ID_PREFIX}[0-9a-f]{8}\\.json$`)
+      const out: ToolJob[] = []
+      for (const name of names.filter(n => idRe.test(n))) {
+        try {
+          const rec = JSON.parse(await readFile(join(dirOf(), name), "utf8")) as ToolJob
+          if (rec.callerSessionId === caller && rec.detachedAt !== undefined) out.push(rec)
+        } catch {
+          // A torn or foreign file is not a job.
+        }
+      }
+      return out.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
+    },
+
     async read(id) {
       const mem = live(id)
       if (mem) return mem.job
@@ -269,8 +377,10 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
 
   async function writeRecord(job: ToolJob, dir: string = dirOf()): Promise<void> {
     try {
-      await mkdir(dir, { recursive: true })
-      await writeFile(join(dir, `${job.id}.json`), JSON.stringify(job))
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      await writeFile(join(dir, `${job.id}.json`), JSON.stringify(job), { mode: 0o600 })
+      await chmod(dir, 0o700).catch(() => {})
+      await chmod(join(dir, `${job.id}.json`), 0o600).catch(() => {})
     } catch {
       // Best effort: the in-memory record still serves `get`.
     }

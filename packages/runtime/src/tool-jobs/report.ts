@@ -86,6 +86,11 @@ export function buildReportBlock(job: ToolJob): string {
     const detail = [job.error, reason].filter((x): x is string => typeof x === "string" && x !== "").join(" ")
     lines.push(`Error: ${(detail || job.status).slice(0, REPORT_RESULT_MAX_CHARS)}`)
   }
+  const ui = (job.result as { _meta?: { ui?: unknown } } | null | undefined)?._meta?.ui
+  if (job.status === "done" && ui !== undefined && ui !== null) {
+    lines.push("The result carries a UI resource; the panel is not rendered here. Read it with tool_job_get.")
+  }
+  if (job.resultTruncated) lines.push("The stored result was too large and was cut; tool_job_get returns its first part.")
   lines.push(`Full result: tool_job_get ${JSON.stringify({ jobId: job.id })}`)
   return lines.join("\n")
 }
@@ -113,8 +118,10 @@ export interface ReportBatcherOptions {
   /** Backstop: a held batch is re-checked this often (ms), so a missed
    *  "question resolved" event can never hold a report forever. Default 5 000. */
   holdRecheckMs?: number
-  /** Called when a delivery throws; the batch is then dropped. */
-  onError?: (sessionId: string, err: unknown) => void
+  /** A failed delivery is retried once after this delay (ms) before `onError` is called. Default 10 000; 0 disables. */
+  retryMs?: number
+  /** Called when a delivery failed (after the retry); the batch is then dropped. */
+  onError?: (sessionId: string, err: unknown, jobs: readonly ToolJob[]) => void
 }
 
 export interface ReportBatcher {
@@ -122,6 +129,8 @@ export interface ReportBatcher {
   add(job: ToolJob): void
   /** Sessions holding or batching reports (tests, introspection). */
   pending(): string[]
+  /** Forget the reports waiting for one session (it was killed). */
+  drop(sessionId: string): void
   /** Cancel timers and unsubscribe. Held reports are dropped. */
   dispose(): void
 }
@@ -131,12 +140,20 @@ interface Batch {
   timer?: ReturnType<typeof setTimeout>
   /** The window elapsed while a question was pending: waiting for its answer. */
   held: boolean
+  /** Failed deliveries of this batch so far: one retry, then `onError`. */
+  attempt: number
 }
 
 export function createReportBatcher(opts: ReportBatcherOptions): ReportBatcher {
   const windowMs = opts.windowMs ?? REPORT_BATCH_WINDOW_MS
   const batches = new Map<string, Batch>()
   const recheckMs = opts.holdRecheckMs ?? 5_000
+  /** Bumped by `drop` while a delivery of that session is in flight: a delivery that fails after its
+   *  session was dropped is not retried. Entries exist only while a delivery is in flight. */
+  const generations = new Map<string, number>()
+  const inflight = new Map<string, number>()
+  const generation = (sessionId: string): number => generations.get(sessionId) ?? 0
+  let disposed = false
   let recheck: ReturnType<typeof setInterval> | undefined
   const stopRecheck = (): void => {
     if (recheck) clearInterval(recheck)
@@ -164,14 +181,47 @@ export function createReportBatcher(opts: ReportBatcherOptions): ReportBatcher {
     if (batch.timer) clearTimeout(batch.timer)
     const last = batch.jobs[batch.jobs.length - 1]!
     const text = buildReportText(batch.jobs)
-    void opts.port
-      .deliver(sessionId, text, {
+    const deliver = (): Promise<void> =>
+      opts.port.deliver(sessionId, text, {
         source: `${TOOL_JOB_SOURCE_PREFIX}${last.id}`,
         coalesceKey: `${TOOL_JOB_SOURCE_PREFIX}${sessionId}`,
         queue: true,
         merge: mergeReportText,
       })
-      .catch(err => opts.onError?.(sessionId, err))
+    const retryMs = opts.retryMs ?? 10_000
+    const gen = generation(sessionId)
+    inflight.set(sessionId, (inflight.get(sessionId) ?? 0) + 1)
+    const landed = (): void => {
+      const n = (inflight.get(sessionId) ?? 1) - 1
+      if (n > 0) inflight.set(sessionId, n)
+      else {
+        inflight.delete(sessionId)
+        generations.delete(sessionId)
+      }
+    }
+    void deliver().then(landed, err => {
+      const dropped = generation(sessionId) !== gen
+      landed()
+      if (dropped) return
+      if (batch.attempt >= 1 || retryMs <= 0 || disposed) return opts.onError?.(sessionId, err, batch.jobs)
+      // Back through the normal batch path: the retry waits for a pending question like any report,
+      // and `drop(sessionId)` cancels it with the rest of that session's batch.
+      const again = batches.get(sessionId) ?? { jobs: [], held: false, attempt: 1 }
+      again.jobs.unshift(...batch.jobs)
+      again.attempt = 1
+      batches.set(sessionId, again)
+      if (!again.held && !again.timer) arm(sessionId, again, retryMs)
+    })
+  }
+
+  const arm = (sessionId: string, batch: Batch, ms: number): void => {
+    batch.timer = setTimeout(() => {
+      const b = batches.get(sessionId)
+      if (b) b.timer = undefined
+      send(sessionId)
+    }, ms)
+    // Never keep the daemon alive for a report window.
+    batch.timer.unref?.()
   }
 
   const unsubscribe = opts.port.onQuestionResolved(sessionId => {
@@ -184,22 +234,21 @@ export function createReportBatcher(opts: ReportBatcherOptions): ReportBatcher {
       const sessionId = job.callerSessionId
       let batch = batches.get(sessionId)
       if (!batch) {
-        batch = { jobs: [], held: false }
+        batch = { jobs: [], held: false, attempt: 0 }
         batches.set(sessionId, batch)
       }
       batch.jobs.push(job)
-      if (!batch.timer && !batch.held) {
-        batch.timer = setTimeout(() => {
-          const b = batches.get(sessionId)
-          if (b) b.timer = undefined
-          send(sessionId)
-        }, windowMs)
-        // Never keep the daemon alive for a report window.
-        batch.timer.unref?.()
-      }
+      if (!batch.timer && !batch.held) arm(sessionId, batch, windowMs)
     },
     pending: () => [...batches.keys()],
+    drop(sessionId) {
+      const b = batches.get(sessionId)
+      if (b?.timer) clearTimeout(b.timer)
+      batches.delete(sessionId)
+      if (inflight.has(sessionId)) generations.set(sessionId, generation(sessionId) + 1)
+    },
     dispose() {
+      disposed = true
       unsubscribe()
       stopRecheck()
       for (const b of batches.values()) if (b.timer) clearTimeout(b.timer)

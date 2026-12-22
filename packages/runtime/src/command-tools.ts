@@ -72,6 +72,7 @@
  * the host FAIL the call closed rather than run it unconfined.
  */
 
+import { currentDetachContext } from "./tool-jobs/detach-context.js"
 import { spawn, type ChildProcess } from "node:child_process"
 import {
   basename,
@@ -234,7 +235,7 @@ export function registerCommandTools(
 
   server.tool(
     "command_execute",
-    "Run a shell command on the host running the runtime. The command basename must be in `<workspace>/.agentproto/allowed-commands.json`; default-deny otherwise. Captures stdout / stderr / exit code and returns them as JSON. Use this to drive local CLIs (Claude Code, gh, pnpm, …) from a remote agent. This is for SHORT synchronous commands: the subprocess is bound to this RPC and hard-killed at the `timeoutMs` cap, so long-running work (a build, a test gate, a `claude -p` run) belongs in a persistent session that outlives the call — the terminal_start / agent_start MCP tools, or `agentproto sessions start` on the CLI.",
+    "Run a shell command on the host running the runtime. The command basename must be in `<workspace>/.agentproto/allowed-commands.json`; default-deny otherwise. Captures stdout / stderr / exit code and returns them as JSON. Use this to drive local CLIs (Claude Code, gh, pnpm, …) from a remote agent. This is for SHORT synchronous commands: until it detaches, the subprocess is bound to this RPC, and it is hard-killed at the `timeoutMs` cap either way. For an agent session, a call still running after about 15 s may detach: it returns a tool job id and the command keeps running, still subject to `timeoutMs` (read it with tool_job_get; a report prompts you when it ends). Long-running work (a build, a test gate, a `claude -p` run) belongs in a persistent session that outlives the call: the terminal_start / agent_start MCP tools, or `agentproto sessions start` on the CLI.",
     {
       command: z
         .string()
@@ -403,6 +404,10 @@ export function registerCommandTools(
         cwd: resolvedCwd,
         stdin,
         timeoutMs: limit,
+        // Only a call running inside the detach wrapper is killed by an abort (tool_job_cancel, session
+        // kill, an aborted request before it detached). A synchronous call is never bound to the
+        // request's abort signal: a dropped client must not kill a long `git push`.
+        ...(currentDetachContext()?.signal ? { signal: currentDetachContext()!.signal } : {}),
         env: {
           [SESSION_ID_ENV]: commandSessionId,
           [WORKSPACE_SLUG_ENV]: commandWorkspaceSlug,
@@ -805,6 +810,8 @@ export interface RunCommandInput {
   cwd: string
   stdin?: string
   timeoutMs: number
+  /** Aborting kills the process group, like the timeout does. */
+  signal?: AbortSignal
   /** Extra env for the spawned command — today only the daemon's own
    *  session-identity vars (see {@link SESSION_ID_ENV}), merged on top of
    *  `process.env`/`withSanePath`. Not caller-exposed by `command_execute`'s
@@ -849,6 +856,18 @@ export function withSanePath(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const missing = DEFAULT_PATH_DIRS.filter(dir => !existingSet.has(dir))
   if (missing.length === 0) return env
   return { ...env, PATH: [...existing, ...missing].join(":") }
+}
+
+/** True while the child's process group still has a member (kill 0 probes without signalling). */
+function processGroupAlive(child: ChildProcess): boolean {
+  const pid = child.pid
+  if (pid === undefined) return false
+  try {
+    process.kill(-pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM"
+  }
 }
 
 /**
@@ -930,20 +949,45 @@ export async function runCommand(input: RunCommandInput): Promise<ExecuteResult>
     }
     child.stdin?.end()
 
+    // The SIGKILL fallbacks are cleared when the child ends: a stale kill(-pid) must never fire later.
+    const killTimers = new Set<ReturnType<typeof setTimeout>>()
+    const scheduleHardKill = (): void => {
+      const t = setTimeout(() => {
+        killTimers.delete(t)
+        // The group may have emptied since the timer was set: never signal a gone (or reused) group.
+        if (processGroupAlive(child)) killProcessGroup(child, "SIGKILL")
+      }, 2_000)
+      t.unref()
+      killTimers.add(t)
+    }
+    const clearKillTimers = (): void => {
+      for (const t of killTimers) clearTimeout(t)
+      killTimers.clear()
+    }
     const timer = setTimeout(() => {
       timedOut = true
       // SIGTERM the whole group first (not just the direct child — see
       // `killProcessGroup`); the close handler resolves either way.
       killProcessGroup(child, "SIGTERM")
       // Hard kill the group 2s later if it hasn't exited.
-      setTimeout(() => {
-        killProcessGroup(child, "SIGKILL")
-      }, 2_000).unref()
+      scheduleHardKill()
     }, input.timeoutMs)
     timer.unref()
 
+    // Abort (tool_job_cancel, session kill, aborted request): same group kill as a timeout.
+    const onAbort = (): void => {
+      killProcessGroup(child, "SIGTERM")
+      scheduleHardKill()
+    }
+    if (input.signal) {
+      if (input.signal.aborted) onAbort()
+      else input.signal.addEventListener("abort", onAbort, { once: true })
+    }
+
     child.on("error", err => {
+      input.signal?.removeEventListener("abort", onAbort)
       clearTimeout(timer)
+      clearKillTimers()
       // spawn errors (ENOENT, EACCES) become exitCode -1 with the
       // message in stderr — the JSON shape stays consistent.
       resolvePromise({
@@ -957,7 +1001,10 @@ export async function runCommand(input: RunCommandInput): Promise<ExecuteResult>
       })
     })
     child.on("close", (code, signal) => {
+      input.signal?.removeEventListener("abort", onAbort)
       clearTimeout(timer)
+      // The direct child is gone; a grandchild in its group that ignored SIGTERM must still be reaped.
+      if (!processGroupAlive(child)) clearKillTimers()
       // On a timeout, tell the caller — in the human-readable stderr — exactly
       // what killed the run and where long-running work actually belongs. A
       // bare `signal:"SIGTERM-timeout"` (kept for back-compat) is opaque; this
