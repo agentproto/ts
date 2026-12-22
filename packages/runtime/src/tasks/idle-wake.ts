@@ -10,6 +10,7 @@ export function createTaskWake(
   registry: Pick<SessionsRegistry, "get" | "enqueuePrompt">,
   holdsApproval: (id: string) => boolean,
   now = Date.now,
+  holdsToolJob?: (id: string) => boolean,
 ) {
   const reminded = new WeakMap<TaskRecord, number>()
   function due(task: TaskRecord, owner: SessionDescriptor): number | undefined {
@@ -41,7 +42,7 @@ export function createTaskWake(
         const owner = registry.get(task.owner)
         if (!owner) continue
         const deadline = due(task, owner)
-        if (deadline === undefined || deadline > now() || hasSessionWait(owner, now(), holdsApproval)) continue
+        if (deadline === undefined || deadline > now() || hasSessionWait(owner, now(), holdsApproval, undefined, holdsToolJob)) continue
         const rev = task.rev
         reminded.set(task, rev)
         sent.add(owner.id)
@@ -57,7 +58,7 @@ export function createTaskWake(
           // board. Notify only its creator, without forwarding task content.
           const parent = owner.parentSessionId === task.createdBy ? registry.get(task.createdBy) : undefined
           if (parent?.kind === "agent-cli" && parent.status === "running" && !isRetired(parent) &&
-              !sent.has(parent.id) && !hasSessionWait(parent, now(), holdsApproval) && task.rev === rev) {
+              !sent.has(parent.id) && !hasSessionWait(parent, now(), holdsApproval, undefined, holdsToolJob) && task.rev === rev) {
             sent.add(parent.id)
             try {
               await registry.enqueuePrompt(parent.id,

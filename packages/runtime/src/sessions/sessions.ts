@@ -1525,7 +1525,7 @@ export function createSessionsRegistry(opts?: {
    *  the usage reading to drop under `hardStopAtPct` before falling back to
    *  continue-fresh / stop. Default 30s. */
   contextRescueSettleMs?: number
-  holdsTask?: (desc: SessionDescriptor) => boolean; holdsApproval?: (id: string) => boolean
+  holdsTask?: (desc: SessionDescriptor) => boolean; holdsApproval?: (id: string) => boolean; holdsToolJob?: (id: string) => boolean
   /** Builds the cross-session `waitingOn` index (follows, watches, scheduled
    *  prompts, held approvals; see `buildWaitingOnIndex`). Called ONCE per
    *  `list()` / `listSummaries()` / `get()` call, never per row; `ctx`

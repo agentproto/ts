@@ -58,7 +58,7 @@ function fixture(): Fixture {
     watches: [],
     schedules: [],
     approvals: [],
-    calls: { listFollows: 0, listWatches: 0, listScheduledPrompts: 0, listHeldApprovals: 0 },
+    calls: { listFollows: 0, listWatches: 0, listScheduledPrompts: 0, listHeldApprovals: 0, listToolJobs: 0 },
     sources: {},
   }
   f.sources = {
@@ -66,6 +66,7 @@ function fixture(): Fixture {
     listWatches: () => (f.calls.listWatches++, f.watches),
     listScheduledPrompts: () => (f.calls.listScheduledPrompts++, f.schedules),
     listHeldApprovals: () => (f.calls.listHeldApprovals++, f.approvals),
+    listToolJobs: () => (f.calls.listToolJobs++, []),
   }
   return f
 }
@@ -174,11 +175,11 @@ describe("registry waitingOn", () => {
     for (const k of Object.keys(f.calls) as (keyof WaitingOnSources)[]) f.calls[k] = 0
     const rows = r.list()
     expect(rows).toHaveLength(500)
-    expect(f.calls).toEqual({ listFollows: 1, listWatches: 1, listScheduledPrompts: 1, listHeldApprovals: 1 })
+    expect(f.calls).toEqual({ listFollows: 1, listWatches: 1, listScheduledPrompts: 1, listHeldApprovals: 1, listToolJobs: 1 })
     r.listSummaries({ limit: 200 })
-    expect(f.calls).toEqual({ listFollows: 2, listWatches: 2, listScheduledPrompts: 2, listHeldApprovals: 2 })
+    expect(f.calls).toEqual({ listFollows: 2, listWatches: 2, listScheduledPrompts: 2, listHeldApprovals: 2, listToolJobs: 2 })
     r.get(ids[0]!)
-    expect(f.calls).toEqual({ listFollows: 3, listWatches: 3, listScheduledPrompts: 3, listHeldApprovals: 3 })
+    expect(f.calls).toEqual({ listFollows: 3, listWatches: 3, listScheduledPrompts: 3, listHeldApprovals: 3, listToolJobs: 3 })
   })
 
   it("caps the list at 8 entries and counts the rest", () => {

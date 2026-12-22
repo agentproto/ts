@@ -222,12 +222,13 @@ export function promptOriginLabel(item: { source?: string; origin?: string }): s
 }
 
 /** True for a turn a CHILD session authored (`message_parent` report or a
- *  `[child-crashed]` notice — `source:"child:<sessionId>"`). Such a turn is
- *  never matched as the answer to a structured question (only the human
+ *  `[child-crashed]` notice — `source:"child:<sessionId>"`) or a tool-job
+ *  report (`source:"tool-job:<jobId>"`, see `tool-jobs/types.ts`). Such a turn
+ *  is never matched as the answer to a structured question (only the human
  *  answers those) — a child whose report happens to read `keep-going` must
  *  not decide the parent's context-continuity prompt. */
 export function isChildPromptSource(source: string | undefined): boolean {
-  return source?.startsWith("child:") === true
+  return source?.startsWith("child:") === true || source?.startsWith("tool-job:") === true
 }
 
 /**
