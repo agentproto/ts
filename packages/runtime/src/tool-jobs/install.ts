@@ -51,10 +51,41 @@ export function startToolJobs(sessions: DeliveryPortRegistry, events: DeliveryPo
   }
 }
 
-async function loadSettings(): Promise<ToolDetachSettings | undefined> {
+/** Re-read the `tools` config section at most once per `ttlMs` (hot reload within about a second). */
+export function cachedSettings(
+  load: () => Promise<ToolDetachSettings | undefined>,
+  ttlMs = 1_000,
+  now: () => number = Date.now,
+): () => Promise<ToolDetachSettings | undefined> {
+  let at = -Infinity
+  let value: Promise<ToolDetachSettings | undefined> | undefined
+  return () => {
+    const t = now()
+    if (!value || t - at >= ttlMs) {
+      at = t
+      value = load().catch(() => undefined)
+    }
+    return value
+  }
+}
+
+async function readSettings(): Promise<ToolDetachSettings | undefined> {
   const tools = (await loadConfig()).tools as { detach?: Record<string, DetachSetting>; detachDefault?: DetachSetting } | undefined
   if (!tools) return undefined
   return { ...(tools.detach ? { config: tools.detach } : {}), ...(tools.detachDefault ? { hostDefault: tools.detachDefault } : {}) }
+}
+
+const loadSettings = cachedSettings(readSettings)
+
+/** The target a call really addresses, for the `tools.detach` keys of design 2.2. */
+export function configTargetOf(tool: string, args: Record<string, unknown>): string | undefined {
+  if (tool === "mcp_imported_call" && typeof args.alias === "string" && typeof args.toolName === "string") {
+    return `${args.alias}/${args.toolName}`
+  }
+  if (tool === "app_tool_call" && typeof args.appId === "string" && typeof args.tool === "string") {
+    return `app:${args.appId}/${args.tool}`
+  }
+  return undefined
 }
 
 /** Put the detach wrapper on a request's server. No trusted caller: the server, unchanged. */
@@ -66,6 +97,7 @@ export function detachServer(server: McpServer, callerSessionId: string | undefi
     resolve: resolveDetach,
     injectsArgument: tool => BUILTIN_DETACH_NATIVE_TOOLS.includes(tool),
     loadSettings,
+    configTargetOf,
     redactArgs: redactJobArgs,
     labelOf: (tool, args) =>
       tool === "mcp_imported_call" && typeof args.alias === "string" && typeof args.toolName === "string"

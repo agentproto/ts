@@ -12,6 +12,7 @@ import { mkdtempSync, readdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { currentDetachContext } from "../detach-context.js"
+import { configTargetOf } from "../install.js"
 import { resolveDetach } from "../detach-config.js"
 import { createToolJobRegistry } from "../registry.js"
 import type { ToolJob } from "../types.js"
@@ -54,7 +55,7 @@ async function setup(opts: {
       callerSessionId: caller,
       registry,
       resolve: resolveDetach,
-      injectsArgument: opts.injects ?? (t => t === "slow_tool"),
+      injectsArgument: opts.injects ?? (t => t === "slow_tool" || t === "noschema_tool"),
       loadSettings: () => settings,
     })
   }
@@ -69,6 +70,11 @@ async function setup(opts: {
   server.tool("ctx_tool", "ctx", { y: z.string().optional() }, async () => ({
     content: [{ type: "text" as const, text: JSON.stringify({ mode: currentDetachContext()?.mode ?? null }) }],
   }))
+  server.tool("noschema_tool", "no input schema", async extra => {
+    seen.extra = extra
+    await gate
+    return { content: [{ type: "text" as const, text: "ns" }] }
+  })
   server.tool("other_tool", "other", { x: z.string().optional() }, async args => {
     seen.args = args
     return { content: [{ type: "text" as const, text: "other" }] }
@@ -233,5 +239,47 @@ describe("withToolDetach", () => {
     expect(s.seen.signal?.aborted).toBe(true)
     expect(readdirSync(s.dir)).toEqual([])
     s.release()
+  })
+
+  it("a defaults-table tool registered without an input schema still gets (extra) as its first argument", async () => {
+    const s = await setup({ config: { "agentproto/noschema_tool": { mode: "always" } } })
+    const { tools } = await s.client.listTools()
+    const props = Object.keys((tools.find(t => t.name === "noschema_tool")!.inputSchema as { properties?: object }).properties ?? {})
+    expect(props).toContain("detach")
+    const res = parse(await s.client.callTool({ name: "noschema_tool", arguments: { detach: "always" } }))
+    expect(res.detached).toBe(true)
+    await sleep(20)
+    const extra = s.seen.extra as { signal?: AbortSignal; requestId?: unknown }
+    expect(extra.signal).toBeInstanceOf(AbortSignal)
+    expect(extra.requestId).toBeDefined()
+    s.release()
+  })
+
+  it("a tools.detach entry leaves tool_job_get synchronous", async () => {
+    const s = await setup({ config: { "agentproto/tool_job_get": { mode: "always" } } })
+    const r = (await s.client.callTool({ name: "tool_job_get", arguments: { jobId: "tj_00000000" } })) as { isError?: boolean }
+    expect(parse(r).error).toBe("not_found")
+    expect(parse(r).detached).toBeUndefined()
+  })
+
+  it("matches a config key on the imported target of mcp_imported_call", async () => {
+    const raw = new McpServer({ name: "t", version: "0" })
+    const registry = createToolJobRegistry({ dir: mkdtempSync(join(tmpdir(), "tj-")) })
+    const server = withToolDetach(raw, {
+      callerSessionId: "sess_a",
+      registry,
+      resolve: resolveDetach,
+      injectsArgument: t => t === "mcp_imported_call",
+      loadSettings: () => ({ config: { "crm/*": { mode: "always" } } }),
+      configTargetOf,
+    })
+    server.tool("mcp_imported_call", "x", { alias: z.string(), toolName: z.string() }, async () => ({ content: [{ type: "text" as const, text: "r" }] }))
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await raw.connect(b)
+    const c = new Client({ name: "c", version: "0" })
+    await c.connect(a)
+    expect(parse(await c.callTool({ name: "mcp_imported_call", arguments: { alias: "crm", toolName: "export" } })).detached).toBe(true)
+    const other = (await c.callTool({ name: "mcp_imported_call", arguments: { alias: "other", toolName: "export" } })) as { content: Array<{ text: string }> }
+    expect(other.content[0]!.text).toBe("r")
   })
 })

@@ -137,7 +137,9 @@ export function resolveDetach(input: DetachResolveInput): DetachResolution {
   const host: DetachSetting = input.hostDefault && isDetachMode(input.hostDefault.mode) ? input.hostDefault : HOST_DETACH_DEFAULT
   const hostAfter = clampAfterMs(host.afterMs)
   const session = input.session && isDetachMode(input.session.mode) ? input.session : undefined
-  const cfg = configDetachSetting(input.config, input.targetId)
+  const cfg =
+    (input.configTargetId !== undefined ? configDetachSetting(input.config, input.configTargetId) : undefined) ??
+    configDetachSetting(input.config, input.targetId)
   const builtin = builtinDetachSetting(input.targetId)
   const meta: DetachSetting | undefined =
     typeof input.meta === "string"

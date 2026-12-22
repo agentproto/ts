@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest"
+
+import { resolveDetach } from "../detach-config.js"
+import { cachedSettings, configTargetOf } from "../install.js"
+
+describe("configTargetOf", () => {
+  it("derives the imported and the app target of a call", () => {
+    expect(configTargetOf("mcp_imported_call", { alias: "crm", toolName: "export" })).toBe("crm/export")
+    expect(configTargetOf("app_tool_call", { appId: "books", tool: "post-entry" })).toBe("app:books/post-entry")
+    expect(configTargetOf("command_execute", { command: "ls" })).toBeUndefined()
+  })
+})
+
+describe("resolveDetach configTargetId", () => {
+  const base = { targetId: "agentproto/mcp_imported_call", tool: "mcp_imported_call", callerSessionId: "s" }
+  it("matches an `<alias>/*` config key, which beats the built-in", () => {
+    const config = { "crm/*": { mode: "never" as const } }
+    expect(resolveDetach({ ...base, config, configTargetId: "crm/export" })).toMatchObject({ mode: "never", layer: "config" })
+    expect(resolveDetach({ ...base, config })).toMatchObject({ mode: "auto", layer: "builtin" })
+  })
+  it("falls back to the native key, and the floor ignores the config target", () => {
+    const config = { "agentproto/mcp_imported_call": { mode: "never" as const } }
+    expect(resolveDetach({ ...base, config, configTargetId: "crm/export" })).toMatchObject({ mode: "never", layer: "config" })
+    const floor = resolveDetach({
+      targetId: "agentproto/tool_job_get",
+      tool: "tool_job_get",
+      callerSessionId: "s",
+      config: { "agentproto/tool_job_get": { mode: "always" } },
+    })
+    expect(floor).toMatchObject({ mode: "never", layer: "floor" })
+  })
+})
+
+describe("cachedSettings", () => {
+  it("reads once per ttl and again after it", async () => {
+    let t = 0
+    let loads = 0
+    const get = cachedSettings(async () => ({ hostDefault: { mode: "auto" as const, afterMs: ++loads } }), 1000, () => t)
+    await get()
+    await get()
+    t = 999
+    await get()
+    expect(loads).toBe(1)
+    t = 1000
+    expect((await get())?.hostDefault?.afterMs).toBe(2)
+    expect(loads).toBe(2)
+  })
+  it("turns a failed read into no settings", async () => {
+    const get = cachedSettings(async () => {
+      throw new Error("boom")
+    })
+    expect(await get()).toBeUndefined()
+  })
+})

@@ -4981,9 +4981,8 @@ export async function createGateway(
       name: opts.name ?? "agentproto-runtime",
       version: opts.version ?? "0.1.0-alpha",
     })
-    // Deny gate (tool-deny-gate.ts: grants from the caller's AGENT manifest), innermost, so every
-    // built-in registered below is covered; then the detach wrapper on top (tool-jobs/): a refusal
-    // never becomes a job. No caller: the raw server.
+    // Deny gate (tool-deny-gate.ts) innermost, the detach wrapper (tool-jobs/) on top: a refusal never
+    // becomes a job. No caller: the raw server.
     // A caller whose driver is still starting has no descriptor yet, but its
     // spawn staged the same fields (spawning-caller-context.ts): its adapter
     // lists these tools once, during that start.
@@ -4992,6 +4991,7 @@ export async function createGateway(
       : undefined
     const callerDenyGrants = callerContext?.toolDenyGrants
     const gatedServer = detachServer(callerSessionId ? withToolDenyGate(rawServer, callerDenyGrants ?? [], callerSessionId, daemonActionGate) : rawServer, callerSessionId)
+    // AIP-42 manifest authoring: renders a valid `agent/v1` AGENT.md into the caller's workspace.
     registerCreateAgentTool(gatedServer, {
       workspace,
       ...(callerSessionId ? { sessionId: callerSessionId } : {}),

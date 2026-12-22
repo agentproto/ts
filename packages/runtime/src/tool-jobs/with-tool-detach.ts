@@ -62,6 +62,8 @@ export interface ToolDetachOptions {
   /** Scrubs secrets before the arguments are stored on the job. Default: drops
    *  nothing, so a caller that stores arguments must pass one. */
   redactArgs?: (tool: string, args: Record<string, unknown>) => Record<string, unknown>
+  /** The target a call really addresses, for the config layer (`<alias>/<tool>`, `app:<id>/<tool>`). */
+  configTargetOf?: (tool: string, args: Record<string, unknown>) => string | undefined
   /** Short label for the waiting-on views. Default: the tool name. */
   labelOf?: (tool: string, args: Record<string, unknown>) => string | undefined
 }
@@ -102,8 +104,10 @@ type Handler = (...args: unknown[]) => unknown
 
 interface Prepared {
   rest: unknown[]
-  /** The handler was registered with an input schema, so it is called `(args, extra)`. */
+  /** The ORIGINAL handler was registered with an input schema: it takes `(args, extra)`, else `(extra)`. */
   hadSchema: boolean
+  /** The schema the SDK sees has inputs (original or injected): it calls the wrapper `(args, extra)`. */
+  sdkArgs: boolean
   /** The `detach` argument was added to the schema and must be stripped. */
   injected: boolean
   /** The tool declares an outputSchema or a UI resource: pass it through. */
@@ -124,55 +128,59 @@ function prepareTool(rest: unknown[], inject: boolean): Prepared {
     else if (isRecord(v) && annotationsIdx < 0) annotationsIdx = i
   }
   const hadSchema = shapeIdx >= 0
-  if (!inject) return { rest: out, hadSchema, injected: false, bypass: false }
+  if (!inject) return { rest: out, hadSchema, sdkArgs: hadSchema, injected: false, bypass: false }
   if (hadSchema) {
     const shape = middle[shapeIdx] as Record<string, unknown>
-    if (DETACH_ARG in shape) return { rest: out, hadSchema, injected: false, bypass: false }
+    if (DETACH_ARG in shape) return { rest: out, hadSchema, sdkArgs: true, injected: false, bypass: false }
     out[shapeIdx] = { ...shape, [DETACH_ARG]: detachArgSchema() }
-    return { rest: out, hadSchema, injected: true, bypass: false }
+    return { rest: out, hadSchema, sdkArgs: true, injected: true, bypass: false }
   }
   const at = annotationsIdx >= 0 ? annotationsIdx : last
   out.splice(at, 0, { [DETACH_ARG]: detachArgSchema() })
-  return { rest: out, hadSchema: true, injected: true, bypass: false }
+  return { rest: out, hadSchema: false, sdkArgs: true, injected: true, bypass: false }
 }
 
 /** Rewrite the config of `registerTool(name, config, cb)`. */
-function prepareRegister(config: unknown, inject: boolean): { config: unknown; hadSchema: boolean; injected: boolean; bypass: boolean } {
-  if (!isRecord(config)) return { config, hadSchema: false, injected: false, bypass: false }
+function prepareRegister(
+  config: unknown,
+  inject: boolean,
+): { config: unknown; hadSchema: boolean; sdkArgs: boolean; injected: boolean; bypass: boolean } {
+  if (!isRecord(config)) return { config, hadSchema: false, sdkArgs: false, injected: false, bypass: false }
   const meta = config._meta
   const hasUi = isRecord(meta) && "ui" in meta
   if (config.outputSchema !== undefined || hasUi) {
-    return { config, hadSchema: config.inputSchema !== undefined, injected: false, bypass: true }
+    const had = config.inputSchema !== undefined
+    return { config, hadSchema: had, sdkArgs: had, injected: false, bypass: true }
   }
   const input = config.inputSchema
   const hadSchema = input !== undefined
-  if (!inject) return { config, hadSchema, injected: false, bypass: false }
+  if (!inject) return { config, hadSchema, sdkArgs: hadSchema, injected: false, bypass: false }
   if (input === undefined) {
-    return { config: { ...config, inputSchema: { [DETACH_ARG]: detachArgSchema() } }, hadSchema: true, injected: true, bypass: false }
+    return { config: { ...config, inputSchema: { [DETACH_ARG]: detachArgSchema() } }, hadSchema: false, sdkArgs: true, injected: true, bypass: false }
   }
   if (isRawShape(input) && !(DETACH_ARG in input)) {
-    return { config: { ...config, inputSchema: { ...input, [DETACH_ARG]: detachArgSchema() } }, hadSchema, injected: true, bypass: false }
+    return { config: { ...config, inputSchema: { ...input, [DETACH_ARG]: detachArgSchema() } }, hadSchema, sdkArgs: true, injected: true, bypass: false }
   }
   const extend = isRecord(input) ? (input as { extend?: unknown }).extend : undefined
   if (typeof extend === "function") {
     try {
       const extended = (extend as (s: unknown) => unknown).call(input, { [DETACH_ARG]: detachArgSchema() })
-      return { config: { ...config, inputSchema: extended }, hadSchema, injected: true, bypass: false }
+      return { config: { ...config, inputSchema: extended }, hadSchema, sdkArgs: true, injected: true, bypass: false }
     } catch {
       /* not an extendable object schema: leave it alone */
     }
   }
-  return { config, hadSchema, injected: false, bypass: false }
+  return { config, hadSchema, sdkArgs: hadSchema, injected: false, bypass: false }
 }
 
 export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpServer {
   if (installed.has(server)) return server
 
-  const wrapHandler = (name: string, handler: Handler, p: { hadSchema: boolean; injected: boolean }): Handler => {
+  const wrapHandler = (name: string, handler: Handler, p: { hadSchema: boolean; sdkArgs: boolean; injected: boolean }): Handler => {
     const targetId = `agentproto/${name}`
     return async (...a: unknown[]): Promise<unknown> => {
-      const rawArgs = p.hadSchema ? a[0] : undefined
-      const extra = (p.hadSchema ? a[1] : a[0]) as Record<string, unknown> | undefined
+      const rawArgs = p.sdkArgs ? a[0] : undefined
+      const extra = (p.sdkArgs ? a[1] : a[0]) as Record<string, unknown> | undefined
       const argsIn: Record<string, unknown> = isRecord(rawArgs) ? rawArgs : {}
       let callArg: DetachMode | undefined
       let args = argsIn
@@ -193,6 +201,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
       const resolution = opts.resolve({
         targetId,
         tool: name,
+        ...(opts.configTargetOf?.(name, args) ? { configTargetId: opts.configTargetOf(name, args)! } : {}),
         callerSessionId: opts.callerSessionId,
         ...(callArg ? { callArg } : {}),
         ...(meta !== undefined ? { meta } : {}),
