@@ -169,4 +169,27 @@ describe("link read gate: browserSessionId claim", () => {
       expect(appLinkSessionReadAuth(req, p, "HEAD", keyPath), p).toBeUndefined()
     }
   })
+
+  it("grants the PR list to the sessionId claim only, GET only", async () => {
+    const own = await setup({ sessionId: "sess_a1" })
+    expect(appLinkSessionReadAuth(own, "/sessions/sess_a1/prs", "GET", keyPath)?.appId).toBe(APP_ID)
+    expect(appLinkTunnelBypass(own, "/sessions/sess_a1/prs", "GET", keyPath)).toBe(true)
+    expect(appLinkSessionReadAuth(own, "/sessions/sess_a1/prs", "POST", keyPath)).toBeUndefined()
+    expect(appLinkTunnelBypass(own, "/sessions/sess_a1/prs", "POST", keyPath)).toBe(false)
+    expect(appLinkSessionReadAuth(own, "/sessions/sess_a1/prs", "HEAD", keyPath)).toBeUndefined()
+    for (const p of [
+      "/sessions/sess_a2/prs",
+      "/sessions/sess_a1/prs/",
+      "/sessions/sess_a1/prs/extra",
+    ]) {
+      expect(appLinkSessionReadAuth(own, p, "GET", keyPath), p).toBeUndefined()
+      expect(appLinkTunnelBypass(own, p, "GET", keyPath), p).toBe(false)
+    }
+    resetAppLinkSigningKeyCacheForTests()
+    await rm(dir, { recursive: true, force: true })
+
+    const browser = await setup({ browserSessionId: "sess_b1" })
+    expect(appLinkSessionReadAuth(browser, "/sessions/sess_b1/prs", "GET", keyPath)).toBeUndefined()
+    expect(appLinkTunnelBypass(browser, "/sessions/sess_b1/prs", "GET", keyPath)).toBe(false)
+  })
 })

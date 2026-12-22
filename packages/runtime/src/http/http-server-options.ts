@@ -41,6 +41,7 @@ import type { SessionFollowDeps } from "../orchestration/session-follow-tools.js
 import type { SessionLiveRelay } from "../sessions/live-relay.js"
 import type { SessionScreencastReader } from "../browser/session-screencast.js"
 import type { SessionBrowsersReader } from "../browser/session-browsers.js"
+import type { SessionPrsReader } from "../review/session-prs.js"
 import type { BrowserTabHistory } from "../browser/browser-tab-history.js"
 import type { BuildOrchestratorMcp, SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
 import type { SandboxSessionStats, SessionsRegistry } from "../sessions/types.js"
@@ -654,6 +655,10 @@ export interface RuntimeHttpServerOptions {
    *  reader, the sessions' `browserRecordings` links and the live relay's
    *  kept streams. */
   sessionBrowsers?: SessionBrowsersReader
+  /** The reader behind `GET /sessions/:id/prs` (session-prs.ts). Omitted ->
+   *  the server builds its own from the sessions' `openedPrs` and the
+   *  daemon's labelled `gh` runner. */
+  sessionPrs?: SessionPrsReader
   /** Durable, bounded record of the browser tabs a session owned. Omitted ->
    *  the server builds its own at `<agentprotoHome>/browser-tabs.json`. */
   browserTabHistory?: BrowserTabHistory

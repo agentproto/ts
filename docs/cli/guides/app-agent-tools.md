@@ -122,7 +122,8 @@ What a link-SESSION token can reach, and nothing more:
 
 - **Reads over HTTP**, for its own session only (a token with a `sessionId`
   claim): `GET /sessions/:id`, `/sessions/:id/events`,
-  `/sessions/:id/events/stream`, `/sessions/:id/capabilities`, the live
+  `/sessions/:id/events/stream`, `/sessions/:id/capabilities`,
+  `/sessions/:id/prs`, the live
   browser frames `/sessions/:id/screencast`, `/sessions/:id/screencast.jpg`,
   `/sessions/:id/screencast.mjpg`, and the live relay
   `/sessions/:id/live.mjpeg` plus `/sessions/:id/live/:streamId/replay.mp4`
