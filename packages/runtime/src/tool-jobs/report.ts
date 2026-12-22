@@ -1,0 +1,189 @@
+/**
+ * The report a settled tool job sends its caller (docs/design/tool-call-detach.md,
+ * section 2.5): a pure text builder, a merge function for the prompt queue,
+ * and a per-session batcher that holds reports while the session awaits the
+ * answer to a structured question. Delivery goes only through the injected
+ * {@link ReportDeliveryPort}.
+ */
+
+import {
+  REPORT_BATCH_WINDOW_MS,
+  TOOL_JOB_SOURCE_PREFIX,
+  type ReportDeliveryPort,
+  type ToolJob,
+} from "./types.js"
+
+/** Characters of the result shown in a report. */
+export const REPORT_RESULT_MAX_CHARS = 2_000
+
+const STATUS_WORD: Record<string, string> = {
+  done: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+  "timed-out": "timed out",
+}
+
+/** `3 min 12 s`, `12 s`, `1 h 02 min`. */
+export function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1_000))
+  const h = Math.floor(total / 3_600)
+  const m = Math.floor((total % 3_600) / 60)
+  const s = total % 60
+  if (h > 0) return `${h} h ${String(m).padStart(2, "0")} min`
+  if (m > 0) return `${m} min ${s} s`
+  return `${s} s`
+}
+
+/** An MCP CallToolResult: `{ content: [{ type, text }], isError? }`. */
+function mcpTextOf(result: unknown): { text: string; isError: boolean } | undefined {
+  if (typeof result !== "object" || result === null) return undefined
+  const content = (result as { content?: unknown }).content
+  if (!Array.isArray(content)) return undefined
+  const texts = content
+    .filter((p): p is { type: "text"; text: string } => typeof p === "object" && p !== null && (p as { type?: unknown }).type === "text" && typeof (p as { text?: unknown }).text === "string")
+    .map(p => p.text)
+  if (texts.length === 0) return undefined
+  return { text: texts.join("\n"), isError: (result as { isError?: unknown }).isError === true }
+}
+
+/** `isError: true` on an MCP CallToolResult, whatever its content holds. */
+function isErrorResult(result: unknown): boolean {
+  return typeof result === "object" && result !== null && (result as { isError?: unknown }).isError === true
+}
+
+function resultText(result: unknown): string {
+  if (result === undefined) return ""
+  if (typeof result === "string") return result
+  const mcp = mcpTextOf(result)
+  if (mcp) return mcp.text
+  try {
+    return JSON.stringify(result) ?? ""
+  } catch {
+    return String(result)
+  }
+}
+
+/** The report block of one settled job. */
+export function buildReportBlock(job: ToolJob): string {
+  const word = STATUS_WORD[job.status] ?? job.status
+  const label = job.label && job.label !== job.tool ? ` (${job.label})` : ""
+  const started = Date.parse(job.startedAt)
+  const ended = job.endedAt ? Date.parse(job.endedAt) : Date.now()
+  const duration = Number.isFinite(started) && Number.isFinite(ended) ? `, ${formatDuration(ended - started)}` : ""
+  const withError = job.status === "done" && isErrorResult(job.result)
+  const lines = [`[tool job ${job.id} ${word}${withError ? " with an error" : ""}] ${job.tool}${label}${duration}.`]
+  if (job.status === "done") {
+    const text = resultText(job.result)
+    if (text === "") {
+      lines.push("The tool returned no result.")
+    } else if (text.length > REPORT_RESULT_MAX_CHARS) {
+      lines.push(withError ? "Error result (first 2 000 characters):" : "Result (first 2 000 characters):", text.slice(0, REPORT_RESULT_MAX_CHARS))
+    } else {
+      lines.push(withError ? "Error result:" : "Result:", text)
+    }
+  } else {
+    const reason = job.failureReason === "host-restart" ? "the daemon restarted while it was running" : undefined
+    const detail = [job.error, reason].filter((x): x is string => typeof x === "string" && x !== "").join(" ")
+    lines.push(`Error: ${(detail || job.status).slice(0, REPORT_RESULT_MAX_CHARS)}`)
+  }
+  lines.push(`Full result: tool_job_get ${JSON.stringify({ jobId: job.id })}`)
+  return lines.join("\n")
+}
+
+/** Concatenate the blocks of a batch. */
+export function buildReportText(jobs: readonly ToolJob[]): string {
+  return jobs.map(buildReportBlock).join("\n\n")
+}
+
+/**
+ * `merge` of a delivery: a batch arriving while an earlier one waits under the
+ * same coalesce key keeps both. A block already in the waiting text is not
+ * repeated.
+ */
+export function mergeReportText(existingText: string | undefined, incomingText: string): string {
+  if (!existingText) return incomingText
+  if (existingText.includes(incomingText)) return existingText
+  return `${existingText}\n\n${incomingText}`
+}
+
+export interface ReportBatcherOptions {
+  port: ReportDeliveryPort
+  /** Batch window in ms. Default {@link REPORT_BATCH_WINDOW_MS}. */
+  windowMs?: number
+  /** Called when a delivery throws; the batch is then dropped. */
+  onError?: (sessionId: string, err: unknown) => void
+}
+
+export interface ReportBatcher {
+  /** Queue the report of a settled job for its caller. */
+  add(job: ToolJob): void
+  /** Sessions holding or batching reports (tests, introspection). */
+  pending(): string[]
+  /** Cancel timers and unsubscribe. Held reports are dropped. */
+  dispose(): void
+}
+
+interface Batch {
+  jobs: ToolJob[]
+  timer?: ReturnType<typeof setTimeout>
+  /** The window elapsed while a question was pending: waiting for its answer. */
+  held: boolean
+}
+
+export function createReportBatcher(opts: ReportBatcherOptions): ReportBatcher {
+  const windowMs = opts.windowMs ?? REPORT_BATCH_WINDOW_MS
+  const batches = new Map<string, Batch>()
+
+  const send = (sessionId: string): void => {
+    const batch = batches.get(sessionId)
+    if (!batch || batch.jobs.length === 0) return
+    if (opts.port.hasPendingQuestion(sessionId)) {
+      batch.held = true
+      return
+    }
+    batches.delete(sessionId)
+    if (batch.timer) clearTimeout(batch.timer)
+    const last = batch.jobs[batch.jobs.length - 1]!
+    const text = buildReportText(batch.jobs)
+    void opts.port
+      .deliver(sessionId, text, {
+        source: `${TOOL_JOB_SOURCE_PREFIX}${last.id}`,
+        coalesceKey: `${TOOL_JOB_SOURCE_PREFIX}${sessionId}`,
+        queue: true,
+        merge: mergeReportText,
+      })
+      .catch(err => opts.onError?.(sessionId, err))
+  }
+
+  const unsubscribe = opts.port.onQuestionResolved(sessionId => {
+    const batch = batches.get(sessionId)
+    if (batch?.held) send(sessionId)
+  })
+
+  return {
+    add(job) {
+      const sessionId = job.callerSessionId
+      let batch = batches.get(sessionId)
+      if (!batch) {
+        batch = { jobs: [], held: false }
+        batches.set(sessionId, batch)
+      }
+      batch.jobs.push(job)
+      if (!batch.timer && !batch.held) {
+        batch.timer = setTimeout(() => {
+          const b = batches.get(sessionId)
+          if (b) b.timer = undefined
+          send(sessionId)
+        }, windowMs)
+        // Never keep the daemon alive for a report window.
+        batch.timer.unref?.()
+      }
+    },
+    pending: () => [...batches.keys()],
+    dispose() {
+      unsubscribe()
+      for (const b of batches.values()) if (b.timer) clearTimeout(b.timer)
+      batches.clear()
+    },
+  }
+}

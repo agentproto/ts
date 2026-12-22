@@ -1,0 +1,159 @@
+/**
+ * Detach resolution (docs/design/tool-call-detach.md, sections 2.2 and 6).
+ * Pure: no I/O, no session state. The floor is data plus a predicate and is
+ * evaluated before any other layer.
+ */
+
+import { parseTargetId, targetMatches } from "../permissions/target-id.js"
+import {
+  AFTER_MS_MAX,
+  AFTER_MS_MIN,
+  HOST_DETACH_DEFAULT,
+  MAX_OPEN_TOOL_JOBS_PER_SESSION,
+  type DetachFloorReason,
+  type DetachMode,
+  type DetachResolution,
+  type DetachResolveInput,
+  type DetachSetting,
+} from "./types.js"
+
+/** Clamp a threshold to [AFTER_MS_MIN, AFTER_MS_MAX]. Non-finite: the host default's. */
+export function clampAfterMs(value: number | undefined, fallback: number = HOST_DETACH_DEFAULT.afterMs): number {
+  const n = typeof value === "number" && Number.isFinite(value) ? value : fallback
+  return Math.min(AFTER_MS_MAX, Math.max(AFTER_MS_MIN, Math.round(n)))
+}
+
+/** Native tools that are always synchronous, by bare name (floor of section 6). */
+export const FLOOR_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "tool_job_get",
+  "tool_job_list",
+  "tool_job_cancel",
+  "approval_consume",
+  "permissions_respond",
+])
+
+/** Native tools answered as an MCP task when the Tasks extension applies. */
+export const TASK_TOOL_NAMES: ReadonlySet<string> = new Set(["agent_start", "agent_prompt"])
+
+/** Bare tool name of a target id (`agentproto/x` gives `x`; others unchanged). */
+function nativeName(targetId: string): string | undefined {
+  const parsed = parseTargetId(targetId)
+  return parsed?.space === "native" ? parsed.name : undefined
+}
+
+/**
+ * The floor: a reason when the call must stay synchronous whatever any layer
+ * says, else `undefined`. `job-cap` is included because it also forces a
+ * synchronous call, but it is reported with the same shape.
+ */
+export function floorReason(input: DetachResolveInput): DetachFloorReason | undefined {
+  if (input.callerSessionId === undefined || input.callerSessionId === "") return "no-caller"
+  const native = nativeName(input.targetId)
+  if (native !== undefined) {
+    if (native.startsWith("tool_job_")) return "tool-job-tool"
+    if (FLOOR_TOOL_NAMES.has(native)) return "approval-resolution"
+    if (input.answeredAsTask === true && TASK_TOOL_NAMES.has(native)) return "agent-task"
+  }
+  if (input.inputRequired === true) return "input-required"
+  if (input.hasUiResult === true) return "ui-resource"
+  if (input.hasOutputSchema === true) return "output-schema"
+  if ((input.openJobCount ?? 0) >= MAX_OPEN_TOOL_JOBS_PER_SESSION) return "job-cap"
+  return undefined
+}
+
+/** Built-in defaults: the long-work list, set to `auto` (design 7, item 1). */
+export const BUILTIN_DETACH_NATIVE_TOOLS: readonly string[] = [
+  "mcp_imported_call",
+  "app_tool_call",
+  "command_execute",
+  "review_run",
+  "cron_run",
+  "app_call",
+  "branch_gc",
+  "worktree_gc",
+  "session_gc",
+  "sandbox_checkpoint_gc",
+  "session_wrapup_plan",
+  "session_wrapup_apply",
+]
+
+/** Built-in defaults by target-id pattern: exposed app tools (`app:<id>/<tool>`). */
+export const BUILTIN_DETACH_PATTERNS: readonly string[] = ["app:*"]
+
+const BUILTIN_SETTING: Readonly<DetachSetting> = Object.freeze({ mode: "auto" })
+
+/** The built-in setting of a target, or `undefined` when it has none. */
+export function builtinDetachSetting(targetId: string): DetachSetting | undefined {
+  const native = nativeName(targetId)
+  if (native !== undefined && BUILTIN_DETACH_NATIVE_TOOLS.includes(native)) return BUILTIN_SETTING
+  if (BUILTIN_DETACH_PATTERNS.some(p => targetMatches(p, targetId))) return BUILTIN_SETTING
+  return undefined
+}
+
+/** True when `mode` is a known detach mode. */
+export function isDetachMode(value: unknown): value is DetachMode {
+  return value === "auto" || value === "never" || value === "always"
+}
+
+/**
+ * The `tools.detach` entry of a target: the exact id wins, else the longest
+ * matching trailing-`*` prefix.
+ */
+export function configDetachSetting(
+  config: Readonly<Record<string, DetachSetting>> | undefined,
+  targetId: string,
+): DetachSetting | undefined {
+  if (!config) return undefined
+  const exact = config[targetId]
+  if (exact && isDetachMode(exact.mode)) return exact
+  let best: DetachSetting | undefined
+  let bestLen = -1
+  for (const [pattern, setting] of Object.entries(config)) {
+    if (!pattern.endsWith("*") || !isDetachMode(setting?.mode)) continue
+    if (targetMatches(pattern, targetId) && pattern.length > bestLen) {
+      best = setting
+      bestLen = pattern.length
+    }
+  }
+  return best
+}
+
+function finish(mode: DetachMode, afterMs: number | undefined, fallback: number, layer: DetachResolution["layer"]): DetachResolution {
+  if (mode === "never") return { mode, afterMs: clampAfterMs(afterMs, fallback), layer }
+  return { mode, afterMs: mode === "always" ? 0 : clampAfterMs(afterMs, fallback), layer }
+}
+
+/**
+ * Resolve the detach mode of one call. Order: floor, call argument,
+ * `_meta`, session, `tools.detach`, built-in defaults, host default. A layer
+ * that gives only a mode inherits `afterMs` from the next layer that has one.
+ */
+export function resolveDetach(input: DetachResolveInput): DetachResolution {
+  const reason = floorReason(input)
+  if (reason !== undefined) {
+    return { mode: "never", afterMs: clampAfterMs(undefined), layer: "floor", reason }
+  }
+
+  const host: DetachSetting = input.hostDefault && isDetachMode(input.hostDefault.mode) ? input.hostDefault : HOST_DETACH_DEFAULT
+  const hostAfter = clampAfterMs(host.afterMs)
+  const session = input.session && isDetachMode(input.session.mode) ? input.session : undefined
+  const cfg = configDetachSetting(input.config, input.targetId)
+  const builtin = builtinDetachSetting(input.targetId)
+  const meta: DetachSetting | undefined =
+    typeof input.meta === "string"
+      ? isDetachMode(input.meta) ? { mode: input.meta } : undefined
+      : input.meta && isDetachMode(input.meta.mode) ? input.meta : undefined
+
+  // `afterMs` of a mode-only layer: the first lower layer that carries one.
+  const afterFrom = (...settings: Array<DetachSetting | undefined>): number | undefined =>
+    settings.find(s => s?.afterMs !== undefined)?.afterMs
+
+  if (isDetachMode(input.callArg)) {
+    return finish(input.callArg, afterFrom(meta, session, cfg, builtin, host), hostAfter, "call")
+  }
+  if (meta) return finish(meta.mode, afterFrom(meta, session, cfg, builtin, host), hostAfter, "meta")
+  if (session) return finish(session.mode, afterFrom(session, cfg, builtin, host), hostAfter, "session")
+  if (cfg) return finish(cfg.mode, afterFrom(cfg, builtin, host), hostAfter, "config")
+  if (builtin) return finish(builtin.mode, afterFrom(builtin, host), hostAfter, "builtin")
+  return finish(host.mode, host.afterMs, hostAfter, "host")
+}
