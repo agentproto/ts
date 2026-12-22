@@ -89,7 +89,7 @@ describe("request timing config", () => {
         AGENTPROTO_REQUEST_TIMING: "1",
         AGENTPROTO_REQUEST_TIMING_SAMPLE: "not-a-number",
       }).sampleRate,
-    ).toBe(1)
+    ).toBe(0)
   })
 })
 
@@ -211,6 +211,28 @@ describe("request timing server wiring", () => {
       },
       async base => {
         const response = await fetch(`${base}/sessions/sess_a123?token=secret`)
+        expect(response.status).toBe(200)
+        await response.text()
+      },
+    )
+    expect(started).toEqual([false])
+    expect(lines).toEqual([])
+  })
+
+  it("short-circuits a sample rate of 0 without a reader or any line", async () => {
+    const { lines, started } = await withTimingServer(
+      {
+        env: {
+          AGENTPROTO_REQUEST_TIMING: "1",
+          AGENTPROTO_REQUEST_TIMING_SAMPLE: "0",
+        },
+      },
+      (_req, res) => {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ ok: true }))
+      },
+      async base => {
+        const response = await fetch(`${base}/health`)
         expect(response.status).toBe(200)
         await response.text()
       },

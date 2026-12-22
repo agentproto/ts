@@ -202,7 +202,7 @@ export function readRequestTimingConfig(
   const raw = env[REQUEST_TIMING_SAMPLE_ENV]?.trim()
   if (raw === undefined || raw === "") return { enabled: true, sampleRate: 1 }
   const parsed = Number(raw)
-  if (!Number.isFinite(parsed)) return { enabled: true, sampleRate: 1 }
+  if (!Number.isFinite(parsed)) return { enabled: true, sampleRate: 0 }
   return { enabled: true, sampleRate: Math.min(1, Math.max(0, parsed)) }
 }
 
@@ -388,19 +388,19 @@ function countChunkBytes(chunk: unknown, encoding: unknown): number {
 function trackResponseBytes(res: ServerResponse, add: (bytes: number) => void): void {
   const originalWrite = res.write
   const originalEnd = res.end
-  res.write = function (this: ServerResponse, ...args: unknown[]): boolean {
+  Reflect.set(res, "write", function (this: ServerResponse, ...args: unknown[]): boolean {
     add(countChunkBytes(args[0], args[1]))
     return Reflect.apply(originalWrite, this, args) as boolean
-  } as unknown as ServerResponse["write"]
-  res.end = function (this: ServerResponse, ...args: unknown[]): ServerResponse {
+  })
+  Reflect.set(res, "end", function (this: ServerResponse, ...args: unknown[]): ServerResponse {
     if (typeof args[0] !== "function") add(countChunkBytes(args[0], args[1]))
     return Reflect.apply(originalEnd, this, args) as ServerResponse
-  } as unknown as ServerResponse["end"]
+  })
 }
 
 export function createRequestTiming(options: RequestTimingOptions = {}): RequestTiming {
   const config = readRequestTimingConfig(options.env ?? process.env)
-  if (!config.enabled) {
+  if (!config.enabled || config.sampleRate <= 0) {
     return { start: () => undefined, noteParsedBody: () => {}, close: () => {} }
   }
 
