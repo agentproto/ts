@@ -311,6 +311,63 @@ describe("live session usage refresh", () => {
     expect(ended?.costUsd).toBe(0.07241664)
     expect(ended?.tokensIn).toBe(112_016)
 
+    expect(ended?.genWallTokens).toBe(6_453)
+    expect(ended?.genWallMs).toBeGreaterThanOrEqual(0)
+
+    registry.shutdown()
+  })
+
+  it.each([
+    { adapterSlug: "opencode", textWallTokens: 25 },
+    { adapterSlug: "hermes", textWallTokens: 15 },
+    { adapterSlug: "codex", textWallTokens: 15 },
+  ])("holds the turn slot during $adapterSlug usage refresh and writes one snapshot", async ({ adapterSlug, textWallTokens }) => {
+    let readerStarted!: () => void
+    let finishRead!: () => void
+    const reading = new Promise<void>(resolve => { readerStarted = resolve })
+    const gate = new Promise<void>(resolve => { finishRead = resolve })
+    let cancelled = false
+    const registry = createSessionsRegistry({ persist: false, transcriptDir })
+    const desc = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      adapterSlug,
+      agentSession: {
+        ...silentAgent(),
+        async cancel() { cancelled = true },
+        async *send() {
+          yield { kind: "text-delta", text: "first" }
+          await new Promise(resolve => setTimeout(resolve, 10))
+          yield { kind: "text-delta", text: "last" }
+          yield { kind: "turn-end", reason: "completed" }
+        },
+      },
+      readUsage: async () => {
+        readerStarted()
+        await gate
+        return { tokensOut: 25, reasoningTokens: 10 }
+      },
+    })
+    const turn = registry.sendPrompt(desc.id, "measure a turn")
+    await reading
+    expect(registry.get(desc.id)?.busy).toBe(true)
+    await expect(registry.sendPrompt(desc.id, "internal prompt", { source: "runtime:auto-compact" }))
+      .rejects.toThrow("mid-turn")
+    const interrupt = registry.interruptSession(desc.id)
+    finishRead()
+    await turn
+    await interrupt
+    expect(cancelled).toBe(false)
+    const ended = registry.get(desc.id)
+    expect(ended?.textWallTokens).toBe(textWallTokens)
+    expect(ended?.textWallMs).toBeGreaterThan(0)
+    await expect.poll(() => {
+      const file = sessionEventsPath(desc.id, transcriptDir)
+      if (!existsSync(file)) return []
+      return readFileSync(file, "utf8").split("\n").filter(Boolean)
+        .map(line => JSON.parse(line) as Record<string, unknown>)
+        .filter(record => record.kind === "usage_snapshot")
+    }).toEqual([expect.objectContaining({ textWallTokens, textWallMs: ended?.textWallMs })])
     registry.shutdown()
   })
 

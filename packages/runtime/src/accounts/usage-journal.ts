@@ -62,7 +62,7 @@ export interface UsageJournalDescriptor {
   workspaceSlug?: string
 }
 
-/** Cumulative usage counters, exactly as the `usage_snapshot` line carries them
+/** Cumulative cost and volume counters projected from the `usage_snapshot` line
  *  (cumulative, not per-turn — see the rollup's pin 1). Money is a DECIMAL
  *  STRING in the journal: JSON floats lose precision and `1e-7` is not an
  *  amount a ledger reader wants. */

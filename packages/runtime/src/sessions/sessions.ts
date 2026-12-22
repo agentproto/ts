@@ -453,6 +453,7 @@ import {
   selectPermissionOptionId,
   type AgentStreamEvent,
 } from "./stream-event.js"
+import { createTurnTiming, turnOutputIncludesReasoning } from "./turn-timing.js"
 export { NO_OUTPUT_STALL_TURN_ERROR, type AgentStreamEvent } from "./stream-event.js"
 
 /**
@@ -859,6 +860,7 @@ interface SessionRuntime {
   /** Best-effort usage reader called after each turn. The adapter returns
    *  accumulated cost/token counts which are mirrored onto the descriptor. */
   readUsage?: () => Promise<import("../accounts/usage.js").UsageReadResult | null>
+  finalizingUsage?: boolean
   /** Live-usage poll handle while the session runs — see `armUsageRefresh`.
    *  An unref'd interval that self-clears once the descriptor's status stops
    *  being "running". */
@@ -4097,6 +4099,7 @@ export function createSessionsRegistry(opts?: {
     deliverQueueId?: string,
     deliveryOrigin?: string
   ): Promise<void> => {
+    if (rt.finalizingUsage) return waitForTurnSettled(rt, id, caller)
     // A bare stop means stop: a delivery notice armed by an earlier
     // interrupt whose prompt never ran must not ride on the next turn.
     if (deliveryOrigin === undefined) rt.pendingInterruptNotice = undefined
@@ -4844,10 +4847,10 @@ export function createSessionsRegistry(opts?: {
    * descriptor fields. Idempotent per turn (keyed on `turnStartedAtMs`), so
    * the exit recap and the turn's own `finally` can both call it.
    */
-  const closeTurnStats = (rt: SessionRuntime): void => {
+  const closeTurnStats = (rt: SessionRuntime, stoppedAt = Date.now()): void => {
     if (rt.turnStartedAtMs === undefined) return
     rt.desc.durationMs =
-      (rt.desc.durationMs ?? 0) + Math.max(0, Date.now() - rt.turnStartedAtMs)
+      (rt.desc.durationMs ?? 0) + Math.max(0, stoppedAt - rt.turnStartedAtMs)
     rt.desc.toolCalls = (rt.desc.toolCalls ?? 0) + (rt.toolCallsThisTurn ?? 0)
     rt.turnStartedAtMs = undefined
     if (rt.compactionTurn) rt.compactionDropExpected = true
@@ -4893,7 +4896,7 @@ export function createSessionsRegistry(opts?: {
   const applyUsageRead = (
     rt: SessionRuntime,
     usage: AdapterUsageRead,
-    opts?: { dedupe?: boolean },
+    opts?: { dedupe?: boolean; deferSnapshot?: boolean },
   ): void => {
     if (rt.desc.kind !== "agent-cli" && !rt.conversationTerminal) return
     const key = [
@@ -4979,16 +4982,13 @@ export function createSessionsRegistry(opts?: {
           : {}),
       }
       transcriptWriter.recordEvent(rt.desc.id, usageEvent)
-      // Refresh the durable recap too: snapshots are cumulatives and the
-      // rollup sums latest-in-window deltas (usage-rollup pin 1), so an extra
-      // mid-turn row is a delta input, never a double count. This also heals
-      // the "reader beat the adapter's own state-store write at turn-end"
-      // race, which used to strand a `source:"none"` row in the snapshot log
-      // while the live descriptor carried real numbers.
-      const snapshot = buildUsageSnapshot(rt)
-      if (snapshot.source !== "none") {
-        rt.desc.usageSource = snapshot.source
-        transcriptWriter.recordUsageSnapshot(rt.desc.id, snapshot, rt.desc)
+      // Turn-end callers write one recap after pairing usage with timing.
+      if (!opts?.deferSnapshot) {
+        const snapshot = buildUsageSnapshot(rt)
+        if (snapshot.source !== "none") {
+          rt.desc.usageSource = snapshot.source
+          transcriptWriter.recordUsageSnapshot(rt.desc.id, snapshot, rt.desc)
+        }
       }
       schedulePersist()
     }
@@ -5015,13 +5015,13 @@ export function createSessionsRegistry(opts?: {
       stopUsageRefresh(rt)
       return
     }
-    if (!rt.readUsage) return
+    if (!rt.readUsage || rt.finalizingUsage) return
     rt.usageRefreshInFlight = true
     try {
       const usage = await rt.readUsage()
       // Re-check after the await: the session may have been killed or
       // replaced mid-read; a late read must not touch the descriptor.
-      if (usage && rt.desc.status === "running" && sessions.get(rt.desc.id) === rt) {
+      if (usage && !rt.finalizingUsage && rt.desc.status === "running" && sessions.get(rt.desc.id) === rt) {
         applyUsageRead(rt, usage, { dedupe: true })
       }
     } catch {
@@ -6413,6 +6413,7 @@ export function createSessionsRegistry(opts?: {
     rt.toolCallIdsThisTurn = new Set()
     rt.toolCallsThisTurn = 0
     rt.turnStartedAtMs = Date.now()
+    const timing = createTurnTiming(rt.turnStartedAtMs, rt.desc)
     rt.compactionTurn = compactionTurn
     rt.turnHadOutput = false
     rt.turnAssistantText = undefined
@@ -6548,6 +6549,7 @@ export function createSessionsRegistry(opts?: {
           ? rt.agentSession.resumeTurn()
           : rt.agentSession.send(wrapped)
       for await (let evt of turnStream) {
+        timing.observe(evt, Date.now())
         // Every event from the turn stream is adapter activity — stamp
         // `lastActivityAt` so the stall watchdog and idle reaper age the
         // silence from the LAST output, not `startedAt` (sandbox proxies
@@ -6685,18 +6687,22 @@ export function createSessionsRegistry(opts?: {
         if (rt.desc.endedReason === "provider-limit") void suggestHandoff(rt, "provider-limit", "exit")
       }
     } finally {
-      // Captured BEFORE `busy` flips: the awaits further down this block let
-      // the interrupting caller start its own turn (and that turn could be
-      // interrupted in turn), so reading the flag at the drain would see
-      // someone else's.
+      const turnStoppedAt = Date.now()
+      // Claim this turn’s interrupt and tickets before awaiting its usage reader.
       const interruptedBy = rt.interruptRequested
       rt.interruptRequested = undefined
-      // Same reason for the prompt tickets of this turn: a prompt admitted while
-      // the awaits below run owns the NEXT turn's slot, never this one's.
       const endedTickets = [...(rt.activePromptId ? [rt.activePromptId] : []), ...(rt.steeredTickets ?? [])]
       rt.activePromptId = undefined
       rt.steeredTickets = undefined
-      closeTurnStats(rt)
+      closeTurnStats(rt, turnStoppedAt)
+      if (turnCompleted && rt.readUsage) {
+        rt.finalizingUsage = true
+        const read = await Promise.resolve().then(() => rt.readUsage?.()).catch(() => null)
+        rt.finalizingUsage = false
+        if (!isSessionAlive(rt)) turnCompleted = false
+        else if (read) applyUsageRead(rt, read, { deferSnapshot: true })
+      }
+      if (turnCompleted) timing.accumulate(rt.desc, turnStoppedAt, turnOutputIncludesReasoning(rt.desc.adapterSlug))
       // Reserve the next slot across the usage refresh and turn-end hooks.
       const draining = !interruptedBy && !!rt.desc.promptQueue?.length
       if (draining) rt.dispatching = true
@@ -6846,18 +6852,6 @@ export function createSessionsRegistry(opts?: {
             delete rt.desc.lastError
           }
           schedulePersist()
-        }
-
-        // ── Cost refresh (best-effort) ───────────────────────────────
-        // The adapter's own reader (e.g. hermes state.db) is authoritative —
-        // a returned `costUsd` marks the session as adapter-priced.
-        if (rt.readUsage) {
-          try {
-            const usage = await rt.readUsage()
-            if (usage) applyUsageRead(rt, usage)
-          } catch {
-            // best-effort — swallow
-          }
         }
 
         // ── Resolve usage source (adapter / computed / no-pricing / none)

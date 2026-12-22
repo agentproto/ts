@@ -77,6 +77,12 @@ export interface UsageDetail {
   cacheReadTokens?: number
   cacheWriteTokens?: number
   reasoningTokens?: number
+  genWallTokens?: number
+  genWallMs?: number
+  textWallTokens?: number
+  textWallMs?: number
+  reasoningWallTokens?: number
+  reasoningWallMs?: number
   turns?: number
   toolCalls?: number
   durationMs?: number
@@ -90,6 +96,12 @@ export const USAGE_DETAIL_KEYS = [
   "turns",
   "toolCalls",
   "durationMs",
+  "genWallTokens",
+  "genWallMs",
+  "textWallTokens",
+  "textWallMs",
+  "reasoningWallTokens",
+  "reasoningWallMs",
 ] as const satisfies readonly (keyof UsageDetail)[]
 
 /** Copy only the present (`number`) `UsageDetail` fields of `src`. */
