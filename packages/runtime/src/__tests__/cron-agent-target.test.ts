@@ -280,6 +280,54 @@ describe("cron prompt-session — agent label target", () => {
     }
   })
 
+  it("passes resolveSandboxProvider when reviving a labelled sandbox session", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "cron-agent-target-sandbox-restart-"))
+    const deadDesc = {
+      id: "sess_dead",
+      label: "pm",
+      status: "exited",
+      processAlive: false,
+      startedAt: "2026-01-01T00:00:00.000Z",
+      adapterSlug: "fake-cli",
+      cwd: workspace,
+      workspaceSlug: "default",
+      command: "sandbox:fake → fake-cli",
+      remote: true,
+      sandboxId: "sbx_label",
+    }
+    const registry = {
+      get: vi.fn((id: string) => (id === "sess_dead" ? deadDesc : undefined)),
+      list: vi.fn(() => [deadDesc]),
+      sendPrompt: vi.fn().mockResolvedValue(undefined),
+      spawnAgent: vi.fn(),
+      inheritDisplayName: vi.fn(),
+      pulseActivity: vi.fn(),
+      kill: vi.fn(),
+    } as unknown as SessionsRegistry
+    const resolveSandboxProvider = vi.fn().mockResolvedValue(null)
+    const scheduler = createCronScheduler({
+      sessionEvents: createSessionEventBus(),
+      registry,
+      resolveAgentAdapter: vi.fn().mockResolvedValue({ startSession: vi.fn() }),
+      resolveSandboxProvider,
+      workspace,
+    })
+    try {
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action: { kind: "prompt-session", agent: "pm", prompt: "wake up!" },
+      })
+      const { result } = await scheduler.run(job.id)
+      expect(result?.ok).toBe(false)
+      expect(result?.summary).toMatch(/sandbox provider "fake" not found/)
+      expect(result?.summary).not.toMatch(/no sandbox provider resolver/)
+      expect(resolveSandboxProvider).toHaveBeenCalledWith("fake")
+    } finally {
+      scheduler.shutdown()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
   it("a legacy sessionId job is unchanged", async () => {
     const { registry, scheduler, cleanup } = setup()
     cleanups.push(cleanup)

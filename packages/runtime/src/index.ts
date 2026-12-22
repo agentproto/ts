@@ -251,7 +251,6 @@ import { createSentinelStore } from "@agentproto/sentinel"
 import { createSentinelRuntime, getSharedFeedRegistry } from "@agentproto/sentinel"
 import { resolveSentinelProvider, configureSessionSentinelProvider } from "@agentproto/sentinel"
 import { makePublicUrlResolver, setSentinelIngress, setSentinelPublicUrlSource } from "@agentproto/sentinel"
-import { setParentRelayUrlSource } from "./orchestration/parent-relay.js"
 import { bindIngressRefresh, createIngressGuard, createProbeResponder, loadIngressIdentity } from "./ingress-guard.js"
 import { builtinProviderCapabilities } from "./remote-providers/registry.js"
 import { LOCAL_GH_SLUG } from "@agentproto/sentinel"
@@ -2753,10 +2752,6 @@ export async function createGateway(
     configuredUrl: () => ingressConfigUrl,
   })
   setSentinelPublicUrlSource(publicUrlResolver)
-  // Parent/credential relays reach the same daemon-only public entry as push
-  // sentinels: a box that can reach this origin can report up to its host
-  // parent without a separate AGENTPROTO_PARENT_RELAY_URL.
-  setParentRelayUrlSource(() => publicUrlResolver()?.url)
 
   // Ownership of that address: a hook is only pointed at an address proven to
   // reach this daemon alone (connectors() when the provider has it, else the
@@ -3852,8 +3847,7 @@ export async function createGateway(
     daemonMcpUrl,
     ...(opts.resolveAgentAdapter
       ? { resolveAgentAdapter: opts.resolveAgentAdapter }
-      : {}),
-    resolveSandboxProvider: resolveSandboxProviderResolved,
+      : {}), resolveSandboxProvider: resolveSandboxProviderResolved,
     ...(opts.listAgentAdapters
       ? { listAgentAdapters: opts.listAgentAdapters }
       : {}),

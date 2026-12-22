@@ -291,7 +291,7 @@ describe("local-gh repo scope", () => {
     expect(r.events[0]!.data).not.toHaveProperty("failed")
   })
 
-  it("a cancelled check alongside a passing one yields a success verdict, not a CI failure", async () => {
+  it("a cancelled check alongside a passing one yields a neutral verdict, not a CI failure", async () => {
     let now = Date.parse("2026-10-05T12:00:00Z")
     const prs: FakePr[] = []
     const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: fakeGh(prs), nowMs: () => now })
@@ -320,7 +320,7 @@ describe("local-gh repo scope", () => {
     ]
     const r = await step(provider, handle)
     expect(r.types).toEqual(["github.check_suite.completed#4"])
-    expect(r.events[0]!.data).toMatchObject({ conclusion: "success" })
+    expect(r.events[0]!.data).toMatchObject({ conclusion: "neutral" })
     expect(r.events[0]!.data).not.toHaveProperty("failed")
   })
 

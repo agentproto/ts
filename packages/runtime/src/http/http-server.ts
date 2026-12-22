@@ -7991,8 +7991,7 @@ code { color: #9ad; }
         forceAgentResume: true,
         overrides,
         ...(listCatalogModels ? { listCatalogModels } : {}),
-        ...(resolveSandboxProvider ? { resolveSandboxProvider } : {}),
-        ...(daemonMcpUrl ? { daemonMcpUrl } : {}),
+        ...(resolveSandboxProvider ? { resolveSandboxProvider } : {}), ...(daemonMcpUrl ? { daemonMcpUrl } : {}),
       })
       // Cron re-arm: the restart retired `prev` and continued the same
       // conversation under `restarted.desc.id`. A `prompt-session` cron job

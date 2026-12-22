@@ -66,14 +66,15 @@ import {
   clearParentRelayGrants,
   deliverParentRelayMessage,
   mintParentRelayGrant,
+  mintRemoteParentForBox,
   PARENT_RELAY_PATH,
   PARENT_RELAY_TOKEN_HEADER,
   pruneExpiredParentRelayGrants,
   resolveParentRelayGrant,
-  setParentRelayUrlSource,
   type ParentRelayRegistry,
 } from "../orchestration/parent-relay.js"
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
+import { setSentinelPublicUrlSource } from "@agentproto/sentinel"
 
 const handle = {
   provider: {
@@ -161,13 +162,13 @@ describe("parent relay: the spawn config carries the relay info", () => {
     process.env.AGENTPROTO_PARENT_RELAY_URL = "https://host.example"
     delete process.env.AGENTPROTO_PUBLIC_URL
     delete process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN
-    setParentRelayUrlSource(undefined)
+    setSentinelPublicUrlSource(undefined)
     clearParentRelayGrants()
   })
 
   afterEach(() => {
     setDefaultSessionsBaseDir(undefined)
-    setParentRelayUrlSource(undefined)
+    setSentinelPublicUrlSource(undefined)
     clearParentRelayGrants()
     if (savedEnv === undefined) delete process.env.AGENTPROTO_PARENT_RELAY_URL
     else process.env.AGENTPROTO_PARENT_RELAY_URL = savedEnv
@@ -215,7 +216,7 @@ describe("parent relay: the spawn config carries the relay info", () => {
 
   it("falls back to the daemon-wired public origin (config/tunnel) when no env URL is set", async () => {
     delete process.env.AGENTPROTO_PARENT_RELAY_URL
-    setParentRelayUrlSource(() => "https://tunnel.example.com/")
+    setSentinelPublicUrlSource(() => ({ url: "https://tunnel.example.com", stable: true, source: "tunnel" }))
     const booted = await bootSandboxAgentSession({
       sandbox: "fake",
       adapter: "fake-cli",
@@ -227,6 +228,31 @@ describe("parent relay: the spawn config carries the relay info", () => {
     expect(booted.ok).toBe(true)
     const remoteParent = hostStarts[0]?.remoteParent as { url: string } | undefined
     expect(remoteParent?.url).toBe("https://tunnel.example.com")
+  })
+
+  it("ignores a malformed public origin env instead of forwarding it", async () => {
+    delete process.env.AGENTPROTO_PARENT_RELAY_URL
+    process.env.AGENTPROTO_PUBLIC_URL = "https://user:pass@hooks.example.com/path?x=1"
+    const booted = await bootSandboxAgentSession({
+      sandbox: "fake",
+      adapter: "fake-cli",
+      cwd: "/tmp",
+      explicitCwd: true,
+      parentRelay: { parentSessionId: "sess_parent", boxSessionId: "sess_box" },
+      resolveSandboxProvider: vi.fn(async () => handle),
+    })
+    expect(booted.ok).toBe(true)
+    expect(hostStarts).toHaveLength(1)
+    expect(hostStarts[0]?.remoteParent).toBeUndefined()
+  })
+
+  it("does not consult the daemon-wired source for a custom env", () => {
+    setSentinelPublicUrlSource(() => ({ url: "https://tunnel.example.com", stable: true, source: "tunnel" }))
+    const remote = mintRemoteParentForBox(
+      { parentSessionId: "sess_parent", boxSessionId: "sess_box" },
+      {},
+    )
+    expect(remote).toBeUndefined()
   })
 
   it("no relay url configured → nothing is forwarded (the box keeps today's clear error)", async () => {

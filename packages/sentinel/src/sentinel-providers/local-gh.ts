@@ -192,15 +192,15 @@ function mintLocalGhEventId(parts: readonly string[]): string {
 /** Worst-of rollup for a set of check-run conclusions completing in the same
  *  tick, grouped into one `check_suite.completed` event (design §5: "grouped
  *  per tick"). A `cancelled` run is not a failure: workflow concurrency
- *  cancels superseded runs, and GitHub's merge box treats them as neutral.
- *  Ignore them when deciding whether the rest of the suite passed. */
+ *  cancels superseded runs, so it must not fire a false CI-failure event.
+ *  It is not green either — a cancelled required check still blocks merge on
+ *  GitHub — so any non-superseded `cancelled` check rolls the verdict up to
+ *  `neutral` rather than `success`. */
 function rollupConclusion(conclusions: readonly (string | null)[]): string {
   if (conclusions.some(c => c === "failure" || c === "timed_out" || c === "action_required")) {
     return "failure"
   }
-  if (conclusions.every(c => c === "success" || c === "skipped" || c === "neutral" || c === "cancelled")) {
-    return conclusions.some(c => c === "success" || c === "skipped" || c === "neutral") ? "success" : "neutral"
-  }
+  if (conclusions.every(c => c === "success" || c === "skipped" || c === "neutral")) return "success"
   return "neutral"
 }
 

@@ -62,6 +62,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { DELIVERY_LEDGER_FILE, appendLedgerLine } from "@agentproto/delivery/ledger-writer"
 import { type LedgerLine, type LedgerOutcome, type Level, shadowDeliveryGrant } from "@agentproto/delivery"
+import { resolveSentinelPublicUrl } from "@agentproto/sentinel"
 import { decide, type Decision } from "../permissions/permissions.js"
 import {
   createSessionMessage,
@@ -341,27 +342,25 @@ export function clearCredentialRelays(): void {
 
 function normalizeRelayUrl(raw: string | undefined): string | undefined {
   if (typeof raw !== "string") return undefined
-  const trimmed = raw.trim()
-  if (!trimmed) return undefined
-  return trimmed.replace(/\/+$/, "")
+  const candidate = raw.trim()
+  if (!candidate) return undefined
+  try {
+    const url = new URL(candidate)
+    if (url.protocol !== "https:" && url.protocol !== "http:") return undefined
+    if (url.username || url.password || url.search || url.hash) return undefined
+    if (url.pathname !== "/" && url.pathname !== "") return undefined
+    return url.origin
+  } catch {
+    return undefined
+  }
 }
 
-/** A daemon-supplied resolver for the host's public origin (tunnel/config),
- *  used when no explicit relay URL env is set. The gateway wires this to the
- *  same designated public-address resolver the push sentinels use, so a
- *  sandbox box that can reach the daemon's public entry can report up
- *  without a separate `AGENTPROTO_PARENT_RELAY_URL`. */
-let relayUrlSource: (() => string | undefined) | undefined
-
-export function setParentRelayUrlSource(source: (() => string | undefined) | undefined): void {
-  relayUrlSource = source
-}
-
-/** The configured host relay base URL, or `undefined` when the operator did
- *  not configure one (⇒ no remote parent is forwarded at all). An explicit
- *  `AGENTPROTO_PARENT_RELAY_URL` wins, then the daemon's public origin env
- *  (`AGENTPROTO_PUBLIC_URL` / `AGENTPROTO_PUBLIC_HTTP_ORIGIN`); a tunnel or
- *  config `ingress.publicUrl` is consulted through {@link setParentRelayUrlSource}. */
+/** The explicitly configured host relay base URL, or `undefined` when no
+ *  relay env is set. An explicit `AGENTPROTO_PARENT_RELAY_URL` wins, then
+ *  the daemon's public origin env (`AGENTPROTO_PUBLIC_URL` /
+ *  `AGENTPROTO_PUBLIC_HTTP_ORIGIN`); a tunnel or config `ingress.publicUrl`
+ *  is resolved by {@link resolveParentRelayUrl} via the shared public-URL
+ *  resolver. */
 export function parentRelayUrlFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
   return (
     normalizeRelayUrl(env[PARENT_RELAY_URL_ENV]) ??
@@ -370,10 +369,15 @@ export function parentRelayUrlFromEnv(env: NodeJS.ProcessEnv = process.env): str
   )
 }
 
-/** Resolve the relay base URL: explicit env first, then the daemon-wired
- *  public-origin source. */
+/** Resolve the relay base URL: explicit env first, then the daemon's
+ *  designated public origin (the same resolver push sentinels use). That
+ *  process-global resolver is only consulted for the daemon's own
+ *  `process.env`; callers passing a custom env (tests, embedded hosts) get
+ *  env-only resolution and cannot leak the daemon's address. */
 function resolveParentRelayUrl(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  return parentRelayUrlFromEnv(env) ?? normalizeRelayUrl(relayUrlSource?.())
+  const explicit = parentRelayUrlFromEnv(env)
+  if (explicit) return explicit
+  return env === process.env ? normalizeRelayUrl(resolveSentinelPublicUrl()?.url) : undefined
 }
 
 /** Drop every grant whose expiry has passed. Called on each mint and on a

@@ -196,10 +196,10 @@ describe("localGhSentinelProvider", () => {
     expect(after.events[0]!.data.conclusion).toBe("success")
   })
 
-  it("a cancelled check alongside a passing one does not produce a CI failure event", async () => {
+  it("a cancelled check alongside a passing one yields a neutral verdict, not a CI failure event", async () => {
     // A workflow with `concurrency: cancel-in-progress` can leave one check
-    // cancelled while a sibling passes. Cancelled is not a failure: the
-    // verdict is the rollup of the remaining checks.
+    // cancelled while a sibling passes. Cancelled is not a failure, but it is
+    // not green either: the suite rolls up to neutral.
     const state: FakeGhState = {
       number: 42,
       state: "open",
@@ -221,7 +221,7 @@ describe("localGhSentinelProvider", () => {
     ]
     const settled = await provider.poll!(handle, 50)
     expect(settled.events.map(e => [e.type, e.data.conclusion])).toEqual([
-      ["github.check_suite.completed", "success"],
+      ["github.check_suite.completed", "neutral"],
     ])
     expect(settled.events[0]!.data).not.toHaveProperty("failed")
   })
