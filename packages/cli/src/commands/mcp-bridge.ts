@@ -68,6 +68,7 @@ import {
 } from "./mcp-bridge.logic.js"
 import { forwardBridgeTool } from "./mcp-bridge-call.js"
 import { DaemonUpstream, readyTimeoutMs } from "./mcp-bridge-upstream.js"
+import { CachedToolsList, createToolsCacheStore, isToolsListCacheable } from "./mcp-bridge-tools-cache.js"
 import { daemonBaseOf, ensureDaemon } from "./ensure-daemon.js"
 
 /**
@@ -136,12 +137,21 @@ export async function runMcpBridge(args: readonly string[]): Promise<number> {
   // "cannot reach <server>" even though every tool call succeeds.
   const server = new Server(
     { name: "agentproto-mcp-bridge", version: "0.1.0" },
-    { capabilities: { tools: {}, resources: {} } }
+    { capabilities: { tools: { listChanged: true }, resources: {} } }
   )
 
   // Pass-through: forward the daemon's tool list with original JSON schemas
-  // intact so stdio clients see the real parameter names and types.
-  server.setRequestHandler(ListToolsRequestSchema, () => upstream.withClient(c => c.listTools()))
+  // intact so stdio clients see the real parameter names and types. When the
+  // daemon is slow or down, the last list it gave is served instead and
+  // refreshed behind (mcp-bridge-tools-cache.ts).
+  const toolsList = new CachedToolsList({
+    fetchLive: () => upstream.withClient(c => c.listTools()),
+    ...(isToolsListCacheable(url, upstream.headers) ? { store: createToolsCacheStore(url) } : {}),
+    onChanged: () => void server.sendToolListChanged().catch(() => {}),
+    log: line => process.stderr.write(`${line}\n`),
+  })
+  upstream.onTools = list => toolsList.observe(list)
+  server.setRequestHandler(ListToolsRequestSchema, () => toolsList.list())
 
   // Pass-through: forward call-tool requests verbatim to the daemon.
   // Auto-stamp origin: the host announced itself in initialize

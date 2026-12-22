@@ -13,7 +13,7 @@
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js"
+import { ErrorCode, McpError, type ListToolsResult } from "@modelcontextprotocol/sdk/types.js"
 
 /** How long a request waits for the daemon before failing. */
 export const READY_TIMEOUT_MS = 120_000
@@ -40,6 +40,8 @@ function sleep(ms: number): Promise<void> {
 }
 
 export class DaemonUpstream {
+  /** Called with the tool list read at each (re)connection. */
+  onTools: ((list: ListToolsResult) => void) | undefined
   private client: Client | undefined
   private parkResolver: (() => void) | undefined
   private readonly waiters = new Set<() => void>()
@@ -49,7 +51,7 @@ export class DaemonUpstream {
     /** The daemon MCP URL this bridge dials. */
     readonly url: string,
     private readonly logUrl: string,
-    private readonly headers: Record<string, string>,
+    readonly headers: Readonly<Record<string, string>>,
     private readonly readyMs: number,
     private readonly log: (line: string) => void,
     /** `--ensure-daemon`: called once from `start()`; the retry loop carries on regardless. */
@@ -155,10 +157,11 @@ export class DaemonUpstream {
     }
     try {
       await client.connect(transport)
-      const { tools } = await client.listTools()
+      const list = await client.listTools()
       this.client = client
       this.poke()
-      return tools.length
+      this.onTools?.(list)
+      return list.tools.length
     } catch (err) {
       void client.close().catch(() => {})
       throw err

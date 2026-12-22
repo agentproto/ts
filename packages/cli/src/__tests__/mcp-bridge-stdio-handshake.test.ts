@@ -28,11 +28,11 @@
  * (`packages/cli/dist/cli.mjs`), so it needs a prior `pnpm build`.
  */
 
-import { describe, it, expect } from "vitest"
+import { afterAll, describe, it, expect } from "vitest"
 import { spawn, type ChildProcess } from "node:child_process"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { AddressInfo } from "node:net"
-import { existsSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -63,6 +63,10 @@ const UPSTREAM_INIT_DELAY_MS = 40_000
  *  (old and new bridge alike), so the clock below starts at the same point
  *  for both and times only what comes after. */
 const READY_LINE = /claude session header:/
+
+/** State dir of the spawned bridges: their tools cache must not reach the real one. */
+const STATE_DIR = mkdtempSync(join(tmpdir(), "bridge-handshake-"))
+afterAll(() => rmSync(STATE_DIR, { recursive: true, force: true }))
 
 const PROBE_TOOL = { name: "probe", text: "probe-result" }
 const SESSION_ID = "6ea7d115-0000-4000-8000-000000000000"
@@ -130,6 +134,8 @@ function spawnBridge(url: string, extraEnv: Record<string, string> = {}): Spawne
       ...process.env,
       AGENTPROTO_MCP_URL: url,
       HOME: process.env.HOME ?? tmpdir(),
+      AGENTPROTO_HOME: STATE_DIR,
+      CLAUDE_CODE_SESSION_ID: "",
       ...extraEnv,
     },
     stdio: ["pipe", "pipe", "pipe"],
@@ -328,6 +334,35 @@ describe("agentproto mcp-bridge, stdio handshake never blocks on the daemon", ()
       expect(bridge.exitCode()).toBe(null)
     } finally {
       await bridge.close()
+    }
+  }, 30_000)
+
+  it("lists the last known tools at once when a later bridge finds the daemon down", async () => {
+    const port = await deadPort()
+    const url = `http://127.0.0.1:${port}/mcp`
+    const daemon = await startFakeDaemon(port, 0)
+    const first = spawnBridge(url)
+    try {
+      await first.ready
+      await first.client.connect(first.transport)
+      expect((await first.client.listTools()).tools.map(t => t.name)).toContain(PROBE_TOOL.name)
+      await sleep(200)
+    } finally {
+      await first.close()
+      await daemon.stop()
+    }
+
+    const second = spawnBridge(url)
+    try {
+      await second.ready
+      await second.client.connect(second.transport)
+      const startedAt = Date.now()
+      expect((await second.client.listTools()).tools.map(t => t.name)).toContain(PROBE_TOOL.name)
+      // The host's own limit is 60 s; the bridge waits 3 s for the daemon.
+      expect(Date.now() - startedAt).toBeLessThan(8_000)
+      expect(second.client.getServerCapabilities()?.tools?.listChanged).toBe(true)
+    } finally {
+      await second.close()
     }
   }, 30_000)
 
