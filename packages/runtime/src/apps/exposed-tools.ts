@@ -14,6 +14,8 @@
  * URI stays unknown, and `resources/list` only shows the allowlisted ones.
  */
 
+import { appTarget } from "../permissions/target-id.js"
+import { rememberExposedTarget } from "../tool-jobs/exposed-targets.js"
 import { z, type ZodRawShape } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { ReadResourceResult } from "@modelcontextprotocol/sdk/types.js"
@@ -119,6 +121,7 @@ export async function registerExposedAppTools(
     const shape = shapeFromInputs(planned.inputs)
     const meta = await importedUiMeta(entry.id)
     try {
+      rememberExposedTarget(name, appTarget(appId, entry.id))
       server.registerTool(
         name,
         {

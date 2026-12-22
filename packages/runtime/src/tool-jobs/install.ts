@@ -9,6 +9,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { loadConfig } from "../config/config.js"
 import { BUILTIN_DETACH_NATIVE_TOOLS, resolveDetach } from "./detach-config.js"
 import { createReportDeliveryPort, type DeliveryPortEvents, type DeliveryPortRegistry } from "./delivery-port.js"
+import { exposedTargetOf } from "./exposed-targets.js"
 import { toolJobRegistry } from "./registry.js"
 import { createReportBatcher } from "./report.js"
 import { cancelJobsOnSessionKill, holdsOpenToolJob, toolJobWaitingSource, type ToolJobKillEvents } from "./session-state.js"
@@ -79,6 +80,8 @@ const loadSettings = cachedSettings(readSettings)
 
 /** The target a call really addresses, for the `tools.detach` keys of design 2.2. */
 export function configTargetOf(tool: string, args: Record<string, unknown>): string | undefined {
+  const exposed = exposedTargetOf(tool)
+  if (exposed) return exposed
   if (tool === "mcp_imported_call" && typeof args.alias === "string" && typeof args.toolName === "string") {
     return `${args.alias}/${args.toolName}`
   }

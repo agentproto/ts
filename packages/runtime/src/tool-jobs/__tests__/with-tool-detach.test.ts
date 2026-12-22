@@ -12,6 +12,7 @@ import { mkdtempSync, readdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { currentDetachContext } from "../detach-context.js"
+import { rememberExposedTarget } from "../exposed-targets.js"
 import { configTargetOf } from "../install.js"
 import { resolveDetach } from "../detach-config.js"
 import { createToolJobRegistry } from "../registry.js"
@@ -281,5 +282,40 @@ describe("withToolDetach", () => {
     expect(parse(await c.callTool({ name: "mcp_imported_call", arguments: { alias: "crm", toolName: "export" } })).detached).toBe(true)
     const other = (await c.callTool({ name: "mcp_imported_call", arguments: { alias: "other", toolName: "export" } })) as { content: Array<{ text: string }> }
     expect(other.content[0]!.text).toBe("r")
+  })
+
+  it("an exposed app tool detaches under the built-in default; one with _meta.ui does not", async () => {
+    const raw = new McpServer({ name: "t", version: "0" })
+    const registry = createToolJobRegistry({ dir: mkdtempSync(join(tmpdir(), "tj-")) })
+    const server = withToolDetach(raw, {
+      callerSessionId: "sess_a",
+      registry,
+      resolve: resolveDetach,
+      injectsArgument: () => false,
+      // No tools.detach entry: the `app:*` built-in decides; the host default only supplies afterMs.
+      loadSettings: () => ({ hostDefault: { mode: "never", afterMs: 1000 } }),
+      configTargetOf,
+    })
+    rememberExposedTarget("books_post", "app:books/post")
+    rememberExposedTarget("books_panel", "app:books/panel")
+    let release: () => void = () => {}
+    const gate = new Promise<void>(r => (release = r))
+    const handler = async () => {
+      await gate
+      return { content: [{ type: "text" as const, text: "done" }] }
+    }
+    server.registerTool("books_post", { description: "x", inputSchema: { a: z.string().optional() } }, handler)
+    server.registerTool("books_panel", { description: "x", inputSchema: { a: z.string().optional() }, _meta: { ui: { resourceUri: "ui://books" } } }, handler)
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await raw.connect(b)
+    const c = new Client({ name: "c", version: "0" })
+    await c.connect(a)
+    const detached = parse(await c.callTool({ name: "books_post", arguments: {} }))
+    expect(detached.detached).toBe(true)
+    const pending = c.callTool({ name: "books_panel", arguments: {} })
+    await sleep(1300)
+    release()
+    const sync = (await pending) as { content: Array<{ text: string }> }
+    expect(sync.content[0]!.text).toBe("done")
   })
 })

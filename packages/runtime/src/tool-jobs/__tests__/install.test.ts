@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest"
 
 import { resolveDetach } from "../detach-config.js"
+import { rememberExposedTarget } from "../exposed-targets.js"
 import { cachedSettings, configTargetOf } from "../install.js"
 
 describe("configTargetOf", () => {
   it("derives the imported and the app target of a call", () => {
     expect(configTargetOf("mcp_imported_call", { alias: "crm", toolName: "export" })).toBe("crm/export")
     expect(configTargetOf("app_tool_call", { appId: "books", tool: "post-entry" })).toBe("app:books/post-entry")
+    rememberExposedTarget("books_post", "app:books/post")
+    expect(configTargetOf("books_post", {})).toBe("app:books/post")
     expect(configTargetOf("command_execute", { command: "ls" })).toBeUndefined()
   })
 })
@@ -28,6 +31,15 @@ describe("resolveDetach configTargetId", () => {
       config: { "agentproto/tool_job_get": { mode: "always" } },
     })
     expect(floor).toMatchObject({ mode: "never", layer: "floor" })
+  })
+})
+
+describe("resolveDetach on an exposed app tool", () => {
+  const base = { targetId: "agentproto/books_post", tool: "books_post", callerSessionId: "s", configTargetId: "app:books/post" }
+  it("the `app:*` built-in applies, and an `app:<id>/<tool>` config key beats it", () => {
+    expect(resolveDetach(base)).toMatchObject({ mode: "auto", layer: "builtin" })
+    expect(resolveDetach({ ...base, config: { "app:books/*": { mode: "never" } } })).toMatchObject({ mode: "never", layer: "config" })
+    expect(resolveDetach({ ...base, targetId: "agentproto/books_post", configTargetId: undefined })).toMatchObject({ layer: "host" })
   })
 })
 

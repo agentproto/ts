@@ -72,8 +72,9 @@ export interface DetachResolveInput {
   /** Bare tool name as registered (`mcp_imported_call`). */
   tool: string
   /** The target the call really addresses, for the config layer only: `<alias>/<tool>` for
-   *  `mcp_imported_call`, `app:<appId>/<tool>` for `app_tool_call`. Matched before `targetId`;
-   *  the floor and the built-in table keep matching `targetId`. */
+   *  `mcp_imported_call`, `app:<appId>/<tool>` for `app_tool_call` and
+   *  for an exposed app tool. Matched before `targetId` by the config layer and the built-in
+   *  table; the floor keeps matching `targetId`. */
   configTargetId?: string
   /** The caller session id; absent means nobody can be woken. */
   callerSessionId?: string

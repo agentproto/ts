@@ -140,7 +140,9 @@ export function resolveDetach(input: DetachResolveInput): DetachResolution {
   const cfg =
     (input.configTargetId !== undefined ? configDetachSetting(input.config, input.configTargetId) : undefined) ??
     configDetachSetting(input.config, input.targetId)
-  const builtin = builtinDetachSetting(input.targetId)
+  const builtin =
+    (input.configTargetId !== undefined ? builtinDetachSetting(input.configTargetId) : undefined) ??
+    builtinDetachSetting(input.targetId)
   const meta: DetachSetting | undefined =
     typeof input.meta === "string"
       ? isDetachMode(input.meta) ? { mode: input.meta } : undefined
