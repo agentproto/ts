@@ -858,17 +858,6 @@ export function withSanePath(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, PATH: [...existing, ...missing].join(":") }
 }
 
-/**
- * Signal the child's whole process group, falling back to the direct child.
- *
- * On POSIX we spawn `detached`, so the child leads a new process group whose
- * id equals its pid; `process.kill(-pid, sig)` signals every member — the
- * grandchildren a `bash -c "pnpm test"` fans out (pnpm → turbo → vitest) that
- * a plain `child.kill()` would SIGTERM `bash` and orphan. The negative-pid
- * form throws where there's no group to hit (Windows has no process groups;
- * ESRCH once the group is already reaped), so we fall back to killing just the
- * direct child — same behavior as before this function existed.
- */
 /** True while the child's process group still has a member (kill 0 probes without signalling). */
 function processGroupAlive(child: ChildProcess): boolean {
   const pid = child.pid
@@ -881,6 +870,17 @@ function processGroupAlive(child: ChildProcess): boolean {
   }
 }
 
+/**
+ * Signal the child's whole process group, falling back to the direct child.
+ *
+ * On POSIX we spawn `detached`, so the child leads a new process group whose
+ * id equals its pid; `process.kill(-pid, sig)` signals every member — the
+ * grandchildren a `bash -c "pnpm test"` fans out (pnpm → turbo → vitest) that
+ * a plain `child.kill()` would SIGTERM `bash` and orphan. The negative-pid
+ * form throws where there's no group to hit (Windows has no process groups;
+ * ESRCH once the group is already reaped), so we fall back to killing just the
+ * direct child — same behavior as before this function existed.
+ */
 function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals): void {
   const pid = child.pid
   if (pid !== undefined) {
