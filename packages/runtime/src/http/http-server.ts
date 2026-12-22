@@ -62,7 +62,6 @@ import { isValidAppEmbedToken } from "../embed-tokens.js"
 import { checkSuccessorDeclaration, findLiveLabelHolder, findPermanentPredecessor, reserveOperatorLabel, handoverLineage } from "../orchestration/lineage-handover.js"
 import { promptCallerLabel } from "../sessions/owner.js"
 
-import type { RuntimeEvent } from "../events.js"
 import type { SessionsRegistry, SessionDescriptor } from "../sessions/types.js"
 import {
   SessionListFilterError,
@@ -199,6 +198,7 @@ import { listSessionArtifacts, resolveArtifactPath, resolveSiteFile } from "../s
 import { openEventRecords } from "../transcripts/events-jsonl-reader.js"
 import { sendEventsTail } from "./session-events-tail.js"
 import { handleUsageAndTurns } from "./routes/usage-and-turns.js"
+import { handleEvents } from "./routes/events.js"
 
 import { createTranscriptToUiMapper } from "../chat-stream.js"
 import { monitorSessionWait, type SessionWaitEvent } from "../orchestration/orchestration-tools.js"
@@ -433,10 +433,6 @@ const DEFAULT_FRAME_ANCESTORS: readonly string[] = [
  * Cloudflared sets X-Forwarded-For; other proxies set X-Real-IP / Forwarded /
  * CF-* even when they strip XFF, so the bypass keys on the whole family.
  */
-/** Keep-alive comment interval on the `/events` bus SSE (as the other SSE
- *  routes: well under every relay's idle cut, e.g. the tunnel's 120s). */
-const EVENTS_KEEPALIVE_MS = 25_000
-
 const PROXY_FORWARDING_HEADERS: readonly string[] = [
   "x-forwarded-for",
   "forwarded",
@@ -2120,31 +2116,6 @@ export async function startHttpServer(
     )
   }
 
-  function handleEvents(req: IncomingMessage, res: ServerResponse): void {
-    if (guardBrowserOrigin(req, res)) return
-    if (!authorize(req, res)) return
-    writeSseHead(res)
-    res.write(`: connected\n\n`)
-    const off = opts.events.onAny((ev: RuntimeEvent) => {
-      res.write(`data: ${JSON.stringify(ev)}\n\n`)
-    })
-    // Same 25s keep-alive comment as the other SSE routes. The bus can be
-    // silent for minutes, and relays cut a quiet stream: the tunnel server's
-    // inter-chunk idle bound (120s on `serve --connect` and pairing channels),
-    // proxies, and the rendezvous idle timeout.
-    const ping = setInterval(() => {
-      try {
-        res.write(`: keep-alive\n\n`)
-      } catch {
-        clearInterval(ping)
-      }
-    }, EVENTS_KEEPALIVE_MS)
-    req.on("close", () => {
-      clearInterval(ping)
-      off()
-    })
-  }
-
   async function handleListConversations(
     req: IncomingMessage,
     res: ServerResponse,
@@ -2518,7 +2489,7 @@ export async function startHttpServer(
           return
         }
         if (path === "/events" && req.method === "GET") {
-          handleEvents(req, res)
+          handleEvents(req, res, { events: opts.events, guardBrowserOrigin, authorize })
           return
         }
         if (path.startsWith("/mcp/events/")) {

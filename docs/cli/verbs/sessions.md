@@ -1669,6 +1669,13 @@ permission frames, so a client can react instead of re-reading `GET /sessions`. 
 a JSON object with an `at` timestamp and only the ids and the changed state;
 read the row with `GET /sessions/:id` for the rest.
 
+Narrow the stream server-side with `?types=`, a comma-separated list such as
+`GET /events?types=session.,approval.`. An entry ending in `.` or `:` matches
+every type with that prefix; any other entry matches that exact type. Without
+the parameter every frame is delivered. An unknown entry matches nothing and
+is not an error. Older daemons ignore the parameter and send every frame, so
+clients should keep filtering on their side too.
+
 | `type` | Fields | When |
 |---|---|---|
 | `session.created` | `sessionId`, `parentSessionId?`, `label?` | a session is spawned |
