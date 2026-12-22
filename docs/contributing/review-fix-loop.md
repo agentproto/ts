@@ -106,6 +106,10 @@ the PR, but the ruleset only hard-blocks on "Agentic review". To make either (or
 these actually block merge, an admin has to add their context names to the ruleset (see the
 `gh api` example below).
 
+**PRs without a review:** `pr-review` skips the release PR (`chore(release):` title) and the
+bot's own `catalog-sync/auto` PR, which only carries generated data. `review-gate` skips with it,
+and GitHub counts a skipped required check as passing, so build + test is the gate there.
+
 ### Root cause: GITHUB_TOKEN does not re-trigger workflows
 
 GitHub's anti-recursion policy means **a workflow that pushes via `GITHUB_TOKEN` will NOT
