@@ -139,9 +139,9 @@ jobs:
   #                   pieces below, which all `needs` it
   #   typecheck       build + `tsc --noEmit` + the repo-level script gates
   #   test (matrix)   the workspace's test suites in 5 shards
-  #                   (scripts/ci-test-shards.mjs): runtime split in two by
-  #                   test file (vitest --shard), every other package with a
-  #                   test script in exactly one of the 3 weight-balanced rest
+  #                   (scripts/ci-test-shards.mjs): runtime and cli split
+  #                   by test file over all 5 (vitest --shard), every other
+  #                   package with a test script in exactly one shard
   #   storage-pg      the billing storage contract cases on a real Postgres
   #                   service, two connections over one database
   #   build-and-test  a tiny aggregate that KEEPS the name "Build + test" and
@@ -534,24 +534,30 @@ jobs:
       # CPU saturation (see docs/contributing/local-gate.md, "Concurrency caps").
       - name: Run tests
         run: |
-          FILTERS=$(node scripts/ci-test-shards.mjs --shard ${{ matrix.shard }} --of 5)
-          # A runtime slice adds vitest's own `--shard=k/n` (SPLIT in the
-          # script); empty for every other shard.
+          # Two runs per shard: its slice of the test files of the heavy
+          # packages (SPLIT in the script), then its share of the others.
+          SPLIT=$(node scripts/ci-test-shards.mjs --shard ${{ matrix.shard }} --of 5 --split)
           VSHARD=$(node scripts/ci-test-shards.mjs --shard ${{ matrix.shard }} --of 5 --vitest-shard)
-          # --concurrency=4 matches pnpm -r's default workspace concurrency:
-          # turbo's default of 10, times VITEST_MAX_WORKERS, oversubscribes the
-          # 4-vCPU runner and trips vitest's per-test timeouts.
-          # Keep pnpm -r's topological order (no --no-sort): it runs the heavy
-          # top-of-graph packages (cli, vscode, worktree) last, when the other
-          # suites are done and they have the runner to themselves. With
-          # --no-sort, cli ran alongside the rest, took 287 s instead of 142 s
-          # and its process-spawning pack-skill tests hit vitest's 5 s timeout
-          # (main run 46777291325).
+          REST=$(node scripts/ci-test-shards.mjs --shard ${{ matrix.shard }} --of 5 --rest)
+          # The heavy packages run one at a time, with the runner to
+          # themselves: next to other suites, cli's process-spawning
+          # pack-skill tests hit vitest's 5 s timeout (main run 46777291325).
+          # --concurrency=4 for the others matches pnpm -r's default workspace
+          # concurrency: turbo's default of 10, times VITEST_MAX_WORKERS,
+          # oversubscribes the runner and trips vitest's per-test timeouts.
+          # Keep pnpm -r's topological order (no --no-sort): it runs the
+          # top-of-graph packages (vscode, worktree) last, when the other
+          # suites are done.
+          # A failure in the first run must not hide the second one's.
+          STATUS=0
           if [ "${{ github.event_name == 'pull_request' && vars.CI_AFFECTED_ONLY != 'false' }}" = "true" ]; then
-            pnpm exec turbo run test --affected --concurrency=4 $FILTERS ${VSHARD:+-- $VSHARD}
+            pnpm exec turbo run test --affected --concurrency=1 $SPLIT -- $VSHARD || STATUS=$?
+            pnpm exec turbo run test --affected --concurrency=4 $REST || STATUS=$?
           else
-            pnpm -r $FILTERS test ${VSHARD:+$VSHARD}
+            pnpm -r --workspace-concurrency=1 $SPLIT test $VSHARD || STATUS=$?
+            pnpm -r $REST test || STATUS=$?
           fi
+          exit $STATUS
         env:
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
