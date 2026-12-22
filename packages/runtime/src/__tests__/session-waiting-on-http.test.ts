@@ -157,6 +157,21 @@ describe("GET /sessions with waitingOn", () => {
     })
   })
 
+  it("?since re-includes a session that reached a terminal state without new activity", async () => {
+    await withServer(async (port, registry) => {
+      const a = spawn(registry)
+      const b = spawn(registry)
+      await (await fetch(`http://127.0.0.1:${port}/sessions`)).text()
+      const checkpoint = new Date(Date.now() + 5).toISOString()
+      await new Promise(r => setTimeout(r, 10))
+      expect(registry.kill(a)).toBe(true)
+      const res = await fetch(`http://127.0.0.1:${port}/sessions?since=${encodeURIComponent(checkpoint)}`)
+      const ids = ((await res.json()) as { sessions: Array<{ id: string }> }).sessions.map(s => s.id)
+      expect(ids).toContain(a)
+      expect(ids).not.toContain(b)
+    })
+  })
+
   it("?since re-includes an idle session whose waitingOn changed, and only that one", async () => {
     await withServer(async (port, registry, src) => {
       const a = spawn(registry)

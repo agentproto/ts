@@ -6006,6 +6006,11 @@ async function handleSessions(
       const changed = rows.filter(s => {
         const ts = Date.parse(s.lastActivityAt ?? s.startedAt)
         if (Number.isNaN(ts) || ts >= sinceMs) return true
+        // A terminal transition (error, killed, reaped, boot failure) stamps
+        // `endedAt` without necessarily bumping `lastActivityAt`; the row must
+        // still reach a client holding it as non-terminal.
+        const endedTs = s.endedAt ? Date.parse(s.endedAt) : Number.NaN
+        if (!Number.isNaN(endedTs) && endedTs >= sinceMs) return true
         const waitTs = s.waitStateChangedAt ? Date.parse(s.waitStateChangedAt) : Number.NaN
         return !Number.isNaN(waitTs) && waitTs >= sinceMs
       })
