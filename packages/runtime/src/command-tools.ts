@@ -869,6 +869,18 @@ export function withSanePath(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * ESRCH once the group is already reaped), so we fall back to killing just the
  * direct child — same behavior as before this function existed.
  */
+/** True while the child's process group still has a member (kill 0 probes without signalling). */
+function processGroupAlive(child: ChildProcess): boolean {
+  const pid = child.pid
+  if (pid === undefined) return false
+  try {
+    process.kill(-pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM"
+  }
+}
+
 function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals): void {
   const pid = child.pid
   if (pid !== undefined) {
@@ -990,7 +1002,8 @@ export async function runCommand(input: RunCommandInput): Promise<ExecuteResult>
     child.on("close", (code, signal) => {
       input.signal?.removeEventListener("abort", onAbort)
       clearTimeout(timer)
-      clearKillTimers()
+      // The direct child is gone; a grandchild in its group that ignored SIGTERM must still be reaped.
+      if (!processGroupAlive(child)) clearKillTimers()
       // On a timeout, tell the caller — in the human-readable stderr — exactly
       // what killed the run and where long-running work actually belongs. A
       // bare `signal:"SIGTERM-timeout"` (kept for back-compat) is opaque; this

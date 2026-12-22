@@ -85,6 +85,8 @@ interface HandlerState {
   done: boolean
   /** The work runs on an upstream server: a local abort does not prove it stopped. */
   upstream: boolean
+  /** The pending cleanup of this entry after a cancel; cleared when the handler settles. */
+  dropTimer?: ReturnType<typeof setTimeout>
 }
 
 /** Detached handlers by job id, so `tool_job_cancel` can tell whether the work really stopped. */
@@ -223,7 +225,10 @@ const STOP_WAIT_MS = 3_000
 async function recordStopped(registry: ToolJobRegistry, jobId: string): Promise<void> {
   // A handler that ignores its signal never settles: drop its entry shortly after the wait
   // (`tool_job_cancel`, which reads it concurrently, has its own reference by then).
-  setTimeout(() => handlers.delete(jobId), STOP_WAIT_MS + 1_000).unref?.()
+  const state = handlers.get(jobId)
+  const dropTimer = setTimeout(() => handlers.delete(jobId), STOP_WAIT_MS + 1_000)
+  dropTimer.unref?.()
+  if (state) state.dropTimer = dropTimer
   const stopped = await handlerStopped(jobId, STOP_WAIT_MS)
   if (stopped === undefined || registry.get(jobId)?.stopped !== undefined) return
   await registry.markStopped(jobId, stopped)
@@ -342,6 +347,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
           () => undefined,
         ).then(() => {
           state.done = true
+          if (state.dropTimer) clearTimeout(state.dropTimer)
           setTimeout(() => handlers.delete(job.id), 10 * 60_000).unref?.()
         })
         handlers.set(job.id, state)

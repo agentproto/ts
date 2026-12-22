@@ -899,6 +899,31 @@ describe("runCommand: an abort signal kills the process group (tool job cancel)"
     }
   }, 10_000)
 
+  it.skipIf(process.platform === "win32")("still reaps a grandchild that ignores SIGTERM after the direct child closed", async () => {
+    const ctl = new AbortController()
+    const run = runCommand({
+      command: "bash",
+      args: ["-c", "(trap '' TERM; exec sleep 30) >/dev/null 2>&1 & echo $!; wait"],
+      cwd: tmpdir(),
+      timeoutMs: 60_000,
+      signal: ctl.signal,
+    })
+    setTimeout(() => ctl.abort(), 300)
+    const result = await run
+    const grandchildPid = Number(result.stdout.trim())
+    expect(Number.isInteger(grandchildPid)).toBe(true)
+    try {
+      // The direct child is gone, the grandchild ignored SIGTERM; the SIGKILL fallback still fires.
+      expect(await waitForPidGone(grandchildPid, 5_000)).toBe(true)
+    } finally {
+      try {
+        process.kill(grandchildPid, "SIGKILL")
+      } catch {
+        /* already gone */
+      }
+    }
+  }, 15_000)
+
   it("does not start a process for a signal that is already aborted", async () => {
     const ctl = new AbortController()
     ctl.abort()

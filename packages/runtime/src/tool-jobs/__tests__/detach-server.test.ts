@@ -260,8 +260,7 @@ describe("cancel honesty", () => {
     expect(res.detached).toBe(true)
     expect(await handlerStopped(res.jobId, 0)).toBeDefined()
     await m.client.callTool({ name: "tool_job_cancel", arguments: { jobId: res.jobId } })
-    await sleep(1_300)
-    expect(await handlerStopped(res.jobId, 0)).toBeUndefined()
+    await vi.waitFor(async () => expect(await handlerStopped(res.jobId, 0)).toBeUndefined(), { timeout: 15_000, interval: 200 })
     m.release()
   }, 15_000)
 
