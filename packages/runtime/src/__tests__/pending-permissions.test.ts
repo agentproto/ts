@@ -753,6 +753,35 @@ describe("pending-permissions inbox — REST routes", () => {
     registry.shutdown()
   })
 
+  it("GET /permissions serves an ETag that ignores ageMs and 304s on a repeat", async () => {
+    const registry = createSessionsRegistry({ persist: false, transcriptDir })
+    const fake = holdSession("acp-http-etag", "perm-http-etag")
+    await spawnAndPark(registry, fake)
+
+    await withServer(registry, async base => {
+      const firstRes = await fetch(`${base}/permissions`)
+      expect(firstRes.status).toBe(200)
+      const etag = firstRes.headers.get("etag")
+      expect(etag).toMatch(/^"[A-Za-z0-9_-]+"$/)
+      const first = (await firstRes.json()) as { permissions: Array<{ ageMs: number }> }
+
+      await new Promise(resolve => setTimeout(resolve, 20))
+      const secondRes = await fetch(`${base}/permissions`)
+      expect(secondRes.status).toBe(200)
+      const second = (await secondRes.json()) as { permissions: Array<{ ageMs: number }> }
+      expect(second.permissions[0]!.ageMs).toBeGreaterThan(first.permissions[0]!.ageMs)
+      expect(secondRes.headers.get("etag")).toBe(etag)
+
+      const cached = await fetch(`${base}/permissions`, {
+        headers: { "if-none-match": etag! },
+      })
+      expect(cached.status).toBe(304)
+      expect(cached.headers.get("etag")).toBe(etag)
+      expect(await cached.text()).toBe("")
+    })
+    registry.shutdown()
+  })
+
   it("GET /permissions carries the request's _meta and POST forwards feedback", async () => {
     const registry = createSessionsRegistry({ persist: false, transcriptDir })
     const meta = { "mastra-agent/suspendPayload": { plan: "1. do things" } }

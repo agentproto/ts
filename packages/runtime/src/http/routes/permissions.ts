@@ -9,6 +9,7 @@ import { profileReport, type ProfileGateMode, DEFAULT_PROFILE_GATE_MODE } from "
 import { stdioMountReport, type StdioMountGateMode, DEFAULT_STDIO_MOUNT_GATE_MODE } from "../../permissions/stdio-mount-gate.js"
 import type { SpawnDefaultsConfig } from "../../config/spawn-defaults.js"
 import { readJsonBody } from "../http-request-body.js"
+import { sendJsonWithEtag } from "../json-etag.js"
 
 /** `defaults.spawn.delegationGate`, read per call; a missing or malformed config gives observe. */
 export async function resolveDelegationGateMode(
@@ -87,7 +88,17 @@ export async function handlePermissions(
     const permissions = registry
       .listPendingPermissions(sessionId ? { sessionId } : undefined)
       .map(p => enrichPermission(p, registry))
-    json(200, { permissions })
+    // ageMs is derived from Date.now() and would defeat every 304; digest the
+    // list without it while the response body keeps the field unchanged.
+    const stablePermissions = permissions.map(p =>
+      Object.fromEntries(Object.entries(p).filter(([key]) => key !== "ageMs")),
+    )
+    await sendJsonWithEtag(
+      req,
+      res,
+      { permissions },
+      { etagBody: { permissions: stablePermissions } },
+    )
     return true
   }
 

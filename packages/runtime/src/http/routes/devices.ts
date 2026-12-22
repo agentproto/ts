@@ -8,6 +8,7 @@ import type { JoinTokenRegistry } from "../../join-token-registry.js"
 import { createDeviceRegistry, promptDeviceSession, type DevicePromptSessionsLike } from "../../devices/registry.js"
 import { getDeviceAccessStore } from "../../devices/access.js"
 import { readJsonBody } from "../http-request-body.js"
+import { sendJsonWithEtag } from "../json-etag.js"
 
 /**
  * /devices routes — a device view over the pairing registry, plus (PR-C)
@@ -78,7 +79,7 @@ export async function handleDevices(
   if (path === "/devices" && req.method === "GET") {
     const qs = new URLSearchParams((req.url ?? "").split("?")[1] ?? "")
     const includeEnded = ["1", "true"].includes(qs.get("includeEnded") ?? "")
-    json(200, { devices: await devices.list({ includeEnded }) })
+    await sendJsonWithEtag(req, res, { devices: await devices.list({ includeEnded }) })
     return true
   }
 
