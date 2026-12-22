@@ -181,7 +181,9 @@ ingress guard to reach this daemon alone (the same proof the webhook sentinel
 requires); otherwise the relay token could be sent to another daemon and
 replayed. The CREDENTIAL relay never uses the fallback: it stays off unless
 the operator explicitly sets `AGENTPROTO_PARENT_RELAY_URL`. A relay URL must
-be https (plain http is allowed only on loopback). It must be reachable FROM
+be https (plain http is allowed only on loopback); the explicit relay URL may
+carry a base path prefix, while the public-origin fallback must be a bare
+origin. It must be reachable FROM
 the box (item 4): without any usable relay URL nothing is forwarded and the
 box's `message_parent` keeps today's clear "no recorded parent" error. The
 PULL channel (the box queues, the host drains over the provider channel) is

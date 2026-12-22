@@ -349,10 +349,12 @@ function isLoopbackHostname(hostname: string): boolean {
   return host === "localhost" || host === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
 }
 
-/** Validate and normalize a relay base URL to a bare origin. Rejects
- *  credentials, paths/queries/fragments, non-http(s) schemes, and plain http
- *  outside loopback (the relay token must never travel in clear text). */
-function normalizeRelayUrl(raw: string | undefined): string | undefined {
+/** Validate and normalize a relay base URL. Rejects credentials,
+ *  queries/fragments, non-http(s) schemes, and plain http outside loopback
+ *  (the relay token must never travel in clear text). Public-origin
+ *  fallbacks must be bare origins; the explicit relay env may keep a base
+ *  path prefix (e.g. `https://host.example/agentproto`). */
+function normalizeRelayUrl(raw: string | undefined, opts?: { allowPath?: boolean }): string | undefined {
   if (typeof raw !== "string") return undefined
   const candidate = raw.trim()
   if (!candidate) return undefined
@@ -361,18 +363,19 @@ function normalizeRelayUrl(raw: string | undefined): string | undefined {
     if (url.protocol !== "https:" && url.protocol !== "http:") return undefined
     if (url.protocol === "http:" && !isLoopbackHostname(url.hostname)) return undefined
     if (url.username || url.password || url.search || url.hash) return undefined
-    if (url.pathname !== "/" && url.pathname !== "") return undefined
-    return url.origin
+    if (url.pathname !== "/" && url.pathname !== "" && !opts?.allowPath) return undefined
+    const path = url.pathname === "/" ? "" : url.pathname.replace(/\/+$/, "")
+    return `${url.origin}${path}`
   } catch {
     return undefined
   }
 }
 
 /** The explicit operator opt-in (`AGENTPROTO_PARENT_RELAY_URL`), validated
- *  to a bare secure origin. This is the ONLY switch that enables the
+ *  to a secure base URL. This is the ONLY switch that enables the
  *  credential relay and the only URL accepted without ingress proof. */
 function explicitParentRelayUrlFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  return normalizeRelayUrl(env[PARENT_RELAY_URL_ENV])
+  return normalizeRelayUrl(env[PARENT_RELAY_URL_ENV], { allowPath: true })
 }
 
 /** The configured host relay base URL from env, or `undefined` when no
@@ -402,7 +405,10 @@ function publicOriginProven(origin: string): boolean {
 function resolveParentRelayUrl(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const explicit = explicitParentRelayUrlFromEnv(env)
   if (explicit) return explicit
-  const pub = env === process.env ? resolveSentinelPublicUrl() : publicUrlFromEnv(env)
+  // Only the daemon's own process may borrow the process-global public-URL
+  // resolver and ingress proof; a custom env is explicit-env-only.
+  if (env !== process.env) return undefined
+  const pub = resolveSentinelPublicUrl()
   if (!pub || !pub.stable) return undefined
   const url = normalizeRelayUrl(pub.url)
   if (!url || !publicOriginProven(url)) return undefined

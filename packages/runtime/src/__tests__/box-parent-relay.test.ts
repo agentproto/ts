@@ -339,14 +339,49 @@ describe("parent relay: the spawn config carries the relay info", () => {
     expect(remote?.url).toBe("http://localhost:7777")
   })
 
+  it("preserves a base path on an explicit relay URL while rejecting query/hash", () => {
+    const remote = mintRemoteParentForBox(
+      { parentSessionId: "sess_parent", boxSessionId: "sess_box" },
+      { AGENTPROTO_PARENT_RELAY_URL: "https://host.example/agentproto/" },
+    )
+    expect(remote?.url).toBe("https://host.example/agentproto")
+    expect(
+      mintRemoteParentForBox(
+        { parentSessionId: "sess_parent", boxSessionId: "sess_box" },
+        { AGENTPROTO_PARENT_RELAY_URL: "https://host.example/agentproto?x=1" },
+      ),
+    ).toBeUndefined()
+  })
+
+  it("rejects a path on a public origin fallback", async () => {
+    delete process.env.AGENTPROTO_PARENT_RELAY_URL
+    process.env.AGENTPROTO_PUBLIC_URL = "https://hooks.example.com/agentproto"
+    const booted = await bootSandboxAgentSession({
+      sandbox: "fake",
+      adapter: "fake-cli",
+      cwd: "/tmp",
+      explicitCwd: true,
+      parentRelay: { parentSessionId: "sess_parent", boxSessionId: "sess_box" },
+      resolveSandboxProvider: vi.fn(async () => handle),
+    })
+    expect(booted.ok).toBe(true)
+    expect(hostStarts[0]?.remoteParent).toBeUndefined()
+  })
+
   it("does not consult the daemon-wired source or ingress view for a custom env", () => {
     setSentinelPublicUrlSource(() => ({ url: "https://tunnel.example.com", stable: true, source: "tunnel" }))
     proveOrigin("https://tunnel.example.com")
-    const remote = mintRemoteParentForBox(
-      { parentSessionId: "sess_parent", boxSessionId: "sess_box" },
-      {},
-    )
-    expect(remote).toBeUndefined()
+    expect(
+      mintRemoteParentForBox({ parentSessionId: "sess_parent", boxSessionId: "sess_box" }, {}),
+    ).toBeUndefined()
+    // Even a custom env naming the daemon-global proven origin is rejected:
+    // proof comes from the process, not from the caller-supplied env.
+    expect(
+      mintRemoteParentForBox(
+        { parentSessionId: "sess_parent", boxSessionId: "sess_box" },
+        { AGENTPROTO_PUBLIC_URL: "https://tunnel.example.com" },
+      ),
+    ).toBeUndefined()
   })
 
   it("no relay url configured → nothing is forwarded (the box keeps today's clear error)", async () => {

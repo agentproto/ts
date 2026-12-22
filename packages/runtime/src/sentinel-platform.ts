@@ -9,7 +9,7 @@
  * installed here throws `sentinel platform not configured: <port>`.
  */
 
-import { configureSentinelPlatform } from "@agentproto/sentinel"
+import { configureSentinelPlatform, setSentinelIngress, setSentinelPublicUrlSource } from "@agentproto/sentinel"
 import { createGhRunner } from "./git/runner.js"
 import { execGh, ghErrorMapper, fetchPrStatus, prRef, parsePrUrl, PrLookupError } from "./review/pr.js"
 import { sharedAdapterDiscovery, sharedProviderProbe } from "./provider-probes.js"
@@ -43,3 +43,11 @@ configureSentinelPlatform({
   ids: { ulid },
   lifecycle: { isRetired, DELIBERATE_END_REASONS, normalizeExpiresAt, isExpiresAtReached },
 })
+
+/** Detach the process-global public-origin / ingress sources a gateway wired
+ *  at boot, so a stopped gateway cannot leak its resolver to another
+ *  in-process gateway (or to the parent relay fallback). */
+export function clearSentinelUrlSources(): void {
+  setSentinelPublicUrlSource(undefined)
+  setSentinelIngress(undefined)
+}

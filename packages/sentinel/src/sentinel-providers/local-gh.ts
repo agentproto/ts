@@ -347,12 +347,20 @@ function diffSnapshots(
   const nowCompleted = (current.checks ?? []).filter(
     c => c.conclusion !== null && (prevChecks.get(c.name) ?? null) === null,
   )
+  // A failure is news the moment it lands, including when a `cancelled`
+  // check is rerun on the same head and this time fails (the previous
+  // conclusion was not `null`, so `nowCompleted` alone would miss it).
+  const prevFailing = new Set(
+    checksBaseline.filter(c => FAILING.has(c.conclusion ?? "")).map(c => c.name),
+  )
+  const all = current.checks ?? []
+  const newlyFailed = all.filter(
+    c => FAILING.has(c.conclusion ?? "") && !prevFailing.has(c.name),
+  )
   // Rollup, not per-check-per-tick: a failure is news the moment it lands
   // (whatever else is still running), and a full pass is news exactly once —
   // when the LAST check of the head settles. Partial passes are silent: a
   // poll that happens to catch one of six checks green is not a verdict.
-  const all = current.checks ?? []
-  const newlyFailed = nowCompleted.filter(c => FAILING.has(c.conclusion ?? ""))
   const allDone = all.length > 0 && all.every(c => c.conclusion !== null)
   const sha = current.headSha ?? ""
   const sha7 = sha.slice(0, 7)
