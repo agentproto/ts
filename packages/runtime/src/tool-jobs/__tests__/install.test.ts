@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { resolveDetach } from "../detach-config.js"
 import { rememberExposedTarget } from "../exposed-targets.js"
-import { cachedSettings, configTargetOf, redactJobArgs } from "../install.js"
+import { cachedSettings, configTargetOf, isUpstreamCallOf, redactJobArgs } from "../install.js"
 
 describe("configTargetOf", () => {
   it("derives the imported and the app target of a call", () => {
@@ -103,5 +103,16 @@ describe("redactJobArgs", () => {
     expect(out.args.token_url).toBe("[redacted]")
     expect(out.args.note).toBe("use [redacted] please")
     expect(out.args.nested.text).toBe("[redacted]")
+  })
+})
+
+describe("isUpstreamCallOf", () => {
+  it("is true for an exposed app tool backed by an imported tool, false for a local one", () => {
+    rememberExposedTarget("crmapp_export", "app:crmapp/imported:crm/export")
+    rememberExposedTarget("crmapp_local", "app:crmapp/make-report")
+    expect(isUpstreamCallOf("crmapp_export", {})).toBe(true)
+    expect(isUpstreamCallOf("crmapp_local", {})).toBe(false)
+    expect(isUpstreamCallOf("mcp_imported_call", { alias: "crm", toolName: "x" })).toBe(true)
+    expect(isUpstreamCallOf("command_execute", { command: "ls" })).toBe(false)
   })
 })

@@ -1,7 +1,7 @@
 import { mkdtemp, readdir, readFile, rm, stat, writeFile, mkdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createToolJobRegistry, MAX_STORED_RESULT_CHARS } from "./registry.js"
 import { MAX_OPEN_TOOL_JOBS_PER_SESSION, toolJobWaitingOn, type ToolJob } from "./types.js"
@@ -207,8 +207,9 @@ describe("tool-job registry", () => {
     await tick()
     const got = reg.get(job.id)!
     expect(got.resultTruncated).toBe(true)
-    expect((got.result as { truncated: boolean; preview: string }).truncated).toBe(true)
-    expect((got.result as { preview: string }).preview.length).toBe(MAX_STORED_RESULT_CHARS)
+    const cut = got.result as { truncated: boolean; content: Array<{ type: string; text: string }> }
+    expect(cut.truncated).toBe(true)
+    expect(cut.content[0]!.text.length).toBe(MAX_STORED_RESULT_CHARS)
     const onDisk = JSON.parse(await readFile(join(dir, `${job.id}.json`), "utf8"))
     expect(onDisk.resultTruncated).toBe(true)
   })
@@ -241,5 +242,65 @@ describe("tool-job registry", () => {
       const rec = JSON.parse(await readFile(join(dir, name), "utf8"))
       expect(rec.status, name).toBe("done")
     }
+  })
+
+  it("repeated reads never serialise a settled result again", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const result = { content: [{ type: "text", text: "x".repeat(50_000) }] }
+    const { job, promise } = reg.start(input(async () => result))
+    await reg.markDetached(job.id)
+    await promise
+    await tick()
+    const spy = vi.spyOn(JSON, "stringify")
+    for (let i = 0; i < 50; i++) {
+      reg.get(job.id)
+      reg.openCount("s1")
+      reg.openJobs("s1")
+      reg.listByCaller("s1")
+    }
+    const onResult = spy.mock.calls.filter(c => c[0] === result || (c[0] as { content?: unknown } | undefined)?.content === result.content)
+    spy.mockRestore()
+    expect(onResult).toHaveLength(0)
+  })
+
+  it("keeps the in-memory copy of an oversized result cut, and its isError", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const big = { isError: true, content: [{ type: "text", text: "y".repeat(MAX_STORED_RESULT_CHARS + 5) }] }
+    const { job, promise } = reg.start(input(async () => big))
+    await reg.markDetached(job.id)
+    await promise
+    await tick()
+    const got = reg.get(job.id)!
+    expect(got.resultTruncated).toBe(true)
+    expect((got.result as { isError?: boolean }).isError).toBe(true)
+    expect(JSON.stringify(got.result).length).toBeLessThan(MAX_STORED_RESULT_CHARS + 1_000)
+  })
+
+  it("openCount follows detach, settle, cancel and drop", async () => {
+    const reg = createToolJobRegistry({ dir })
+    let finish!: () => void
+    const a = reg.start(input(() => new Promise<void>(r => (finish = r))))
+    expect(reg.openCount("s1")).toBe(0)
+    const b = reg.start(input(() => new Promise(() => {})))
+    const detaching = reg.markDetached(b.job.id)
+    expect(reg.openCount("s1")).toBe(1)
+    await detaching
+    await reg.markDetached(a.job.id)
+    expect(reg.openCount("s1")).toBe(2)
+    expect(reg.openJobs("s1").map(j => j.id).sort()).toEqual([a.job.id, b.job.id].sort())
+    finish()
+    await a.promise
+    await tick()
+    expect(reg.openCount("s1")).toBe(1)
+    expect(reg.cancel(b.job.id)).toBe(true)
+    expect(reg.openCount("s1")).toBe(0)
+    const c = reg.start(input(() => new Promise(() => {})))
+    reg.drop(c.job.id)
+    expect(reg.openCount("s1")).toBe(0)
+    const d = reg.start(input(() => new Promise(() => {}), "s2"))
+    await reg.markDetached(d.job.id)
+    expect(reg.openCount("s2")).toBe(1)
+    expect(reg.cancelAllForCaller("s2")).toBe(1)
+    expect(reg.openCount("s2")).toBe(0)
   })
 })

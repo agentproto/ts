@@ -95,6 +95,10 @@ describe("report block: UI and truncation notes", () => {
     expect(text).toContain("UI resource")
     expect(text).toContain("tool_job_get")
   })
+  it("a cut result that was an error still reports as an error", () => {
+    const text = buildReportBlock(job({ result: { isError: true, truncated: true, content: [{ type: "text", text: "boom" }] }, resultTruncated: true }))
+    expect(text).toContain("completed with an error")
+  })
   it("says a truncated stored result was cut", () => {
     const text = buildReportBlock({
       id: "tj_0000000a", status: "done", callerSessionId: "s", tool: "t", targetId: "agentproto/t",
@@ -232,5 +236,91 @@ describe("report batcher", () => {
     expect(b.pending()).toEqual([])
     await vi.advanceTimersByTimeAsync(3_000)
     expect(calls).toHaveLength(0)
+  })
+
+  it("a kill during the retry window means no later delivery for that session", async () => {
+    let attempts = 0
+    port.deliver = async (sessionId, text, opts) => {
+      attempts++
+      if (attempts === 1) throw new Error("context full")
+      calls.push({ sessionId, text, opts })
+    }
+    const b = createReportBatcher({ port, retryMs: 5_000 })
+    b.add(job())
+    await vi.advanceTimersByTimeAsync(2_100)
+    expect(attempts).toBe(1)
+    b.drop("s1")
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(attempts).toBe(1)
+    expect(calls).toHaveLength(0)
+  })
+
+  it("a delivery that fails after its session was dropped is not retried", async () => {
+    let fail!: (e: Error) => void
+    port.deliver = () => new Promise<void>((_, rej) => (fail = rej))
+    const b = createReportBatcher({ port, retryMs: 5_000 })
+    b.add(job())
+    await vi.advanceTimersByTimeAsync(2_100)
+    b.drop("s1")
+    fail(new Error("late"))
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(b.pending()).toEqual([])
+  })
+
+  it("a question pending at retry time holds the report until it is answered", async () => {
+    let attempts = 0
+    port.deliver = async (sessionId, text, opts) => {
+      attempts++
+      if (attempts === 1) throw new Error("context full")
+      calls.push({ sessionId, text, opts })
+    }
+    const b = createReportBatcher({ port, retryMs: 5_000 })
+    b.add(job())
+    await vi.advanceTimersByTimeAsync(2_100)
+    pending.add("s1")
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(attempts).toBe(1)
+    pending.delete("s1")
+    for (const l of resolvedListeners) l("s1")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(attempts).toBe(2)
+    expect(calls).toHaveLength(1)
+  })
+
+  it("dropping one session leaves another session's retry alone", async () => {
+    const seen: string[] = []
+    const failed = new Set<string>()
+    port.deliver = async (sessionId, text, opts) => {
+      if (!failed.has(sessionId)) {
+        failed.add(sessionId)
+        throw new Error("context full")
+      }
+      seen.push(sessionId)
+      calls.push({ sessionId, text, opts })
+    }
+    const b = createReportBatcher({ port, retryMs: 5_000 })
+    b.add(job({ id: "tj_00000001", callerSessionId: "s1" }))
+    b.add(job({ id: "tj_00000002", callerSessionId: "s2" }))
+    await vi.advanceTimersByTimeAsync(2_100)
+    b.drop("s1")
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(seen).toEqual(["s2"])
+  })
+
+  it("keeps the jobs of the first attempt in the retry batch", async () => {
+    let attempts = 0
+    port.deliver = async (sessionId, text, opts) => {
+      attempts++
+      if (attempts === 1) throw new Error("x")
+      calls.push({ sessionId, text, opts })
+    }
+    const b = createReportBatcher({ port, retryMs: 5_000 })
+    b.add(job({ id: "tj_00000001" }))
+    await vi.advanceTimersByTimeAsync(2_100)
+    b.add(job({ id: "tj_00000002" }))
+    await vi.advanceTimersByTimeAsync(5_100)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.text).toContain("tj_00000001")
+    expect(calls[0]!.text).toContain("tj_00000002")
   })
 })

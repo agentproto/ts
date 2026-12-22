@@ -270,6 +270,21 @@ describe("kill drops pending reports", () => {
     await sleep(2_600)
     expect(sessions.delivered).toEqual([])
   }, 15_000)
+
+  it.each(["daemon-restart", "idle-reaped", "guard-reaped"])("a %s end keeps the pending report", async reason => {
+    const handlers: Array<(ev: any) => void> = []
+    const events = { onAny: () => () => {}, on: (_n: string, h: (ev: any) => void) => (handlers.push(h), () => {}) }
+    const sessions = fakeSessions({ me: { kind: "agent-cli" } })
+    startToolJobs(sessions, events as never)
+    const m = await mount({ caller: "me" })
+    const res = parse((await call(m)).r)
+    expect(res.detached).toBe(true)
+    m.release()
+    await sleep(100)
+    for (const h of handlers) h({ sessionId: "me", status: "killed", reason })
+    await sleep(2_600)
+    expect(sessions.delivered).toHaveLength(1)
+  }, 15_000)
 })
 
 describe("tool_job_list reads the disk", () => {

@@ -87,9 +87,6 @@ interface HandlerState {
   upstream: boolean
 }
 
-/** Calls started and not yet detached or finished, per caller: they count against the job cap, so
- *  parallel calls cannot all pass the check before any of them detaches. */
-const reserved = new Map<string, number>()
 /** Detached handlers by job id, so `tool_job_cancel` can tell whether the work really stopped. */
 const handlers = new Map<string, HandlerState>()
 
@@ -236,7 +233,7 @@ function withJobCapNote(result: unknown): unknown {
     ...result,
     _meta: {
       ...meta,
-      [DETACH_META_KEY]: { detached: false, reason: "job-cap", message: "This call ran synchronously: the session already holds 16 open tool jobs." },
+      [DETACH_META_KEY]: { detached: false, reason: "job-cap", message: `This call ran synchronously: the session already holds ${MAX_OPEN_TOOL_JOBS_PER_SESSION} open tool jobs.` },
     },
   }
 }
@@ -274,7 +271,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
       }
       const meta = metaMode(extra?._meta)
       const caller = opts.callerSessionId
-      const openJobs = (): number => opts.registry.openCount(caller) + (reserved.get(caller) ?? 0)
+      const openJobs = (): number => opts.registry.openCount(caller)
       const resolveWith = (openJobCount: number): DetachResolution =>
         opts.resolve({
           targetId,
@@ -299,23 +296,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
         return resolution.reason === "job-cap" && wouldDetach() ? withJobCapNote(out) : out
       }
       if (opts.staysSynchronous && (await opts.staysSynchronous(name, args))) return invoke(extra)
-      // Re-check the cap after the lookup and reserve the slot with no await in between, so
-      // parallel calls cannot all pass before any of them detaches.
-      if (openJobs() >= MAX_OPEN_TOOL_JOBS_PER_SESSION) return withJobCapNote(await invoke(extra))
-      reserved.set(caller, (reserved.get(caller) ?? 0) + 1)
-      let released = false
-      const release = (): void => {
-        if (released) return
-        released = true
-        const n = (reserved.get(caller) ?? 1) - 1
-        if (n <= 0) reserved.delete(caller)
-        else reserved.set(caller, n)
-      }
-      try {
-        return await detachFlow()
-      } finally {
-        release()
-      }
+      return detachFlow()
 
       async function detachFlow(): Promise<unknown> {
         const registry = opts.registry
@@ -402,12 +383,17 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
         // Timer first. From here the handler follows the job, not the request.
         requestSignal?.removeEventListener("abort", onRequestAbort)
         promise.catch(() => undefined)
-        const detachedJob = await registry.markDetached(job.id)
+        // Only a call that really detaches takes a slot: the check and `markDetached`'s synchronous
+        // start (which counts the job as open) have no await in between, so parallel calls cannot
+        // all pass the cap.
+        const capped = registry.openCount(caller) >= MAX_OPEN_TOOL_JOBS_PER_SESSION
+        const detachedJob = capped ? undefined : await registry.markDetached(job.id)
         if (!detachedJob) {
-          // The registry could not take the job over: stay synchronous.
+          // The cap is reached, or the registry could not take the job over: stay synchronous.
           requestSignal?.addEventListener("abort", onRequestAbort, { once: true })
           try {
-            return await promise
+            const out = await promise
+            return capped ? withJobCapNote(out) : out
           } finally {
             requestSignal?.removeEventListener("abort", onRequestAbort)
             registry.drop(job.id)

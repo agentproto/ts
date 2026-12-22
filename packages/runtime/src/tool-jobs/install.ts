@@ -182,6 +182,15 @@ export function importedTargetOf(tool: string, args: Record<string, unknown>): {
   return undefined
 }
 
+/** The call reaches an upstream (imported) server: a direct imported call, or an exposed app tool
+ *  whose entry is `imported:<alias>/<tool>` (its target id is `app:<appId>/imported:<alias>/<tool>`).
+ *  A local abort then does not prove the work stopped. */
+export function isUpstreamCallOf(tool: string, args: Record<string, unknown>): boolean {
+  if (importedTargetOf(tool, args) !== undefined) return true
+  const exposed = exposedTargetOf(tool)
+  return exposed !== undefined && /^app:[^/]+\/imported:[^/]+\//.test(exposed)
+}
+
 /** An imported tool that lists `_meta.ui` returns a panel: its call stays synchronous. A lookup that
  *  hangs counts as "may return a panel" (3 s), so an unknown tool is never detached blind. */
 export function importedToolHasUi(lister: ImportedToolLister, timeoutMs = 3_000) {
@@ -225,7 +234,7 @@ export function detachServer(server: McpServer, callerSessionId: string | undefi
     jobToolsDenied: () => toolDenyRefusal(opts.grants, "tool_job_get", callerSessionId) !== undefined,
     ...(opts.imports ? { staysSynchronous: importedToolHasUi(opts.imports) } : {}),
     configTargetOf,
-    isUpstreamCall: (tool, args) => importedTargetOf(tool, args) !== undefined,
+    isUpstreamCall: isUpstreamCallOf,
     redactArgs: redactJobArgs,
     labelOf: (tool, args) =>
       tool === "mcp_imported_call" && typeof args.alias === "string" && typeof args.toolName === "string"

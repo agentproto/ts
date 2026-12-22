@@ -411,6 +411,36 @@ describe("withToolDetach", () => {
     for (const r of sync) expect(r._meta?.["io.agentproto/detach"]).toMatchObject({ detached: false, reason: "job-cap" })
   }, 15_000)
 
+  it("quick parallel calls never take a slot: the 17th is not told the session holds 16 jobs", async () => {
+    const raw = new McpServer({ name: "t", version: "0" })
+    const registry = createToolJobRegistry({ dir: mkdtempSync(join(tmpdir(), "tj-")) })
+    const server = withToolDetach(raw, {
+      callerSessionId: "sess_quick",
+      registry,
+      resolve: resolveDetach,
+      injectsArgument: () => false,
+      settings: () => ({ config: { "agentproto/quick": { mode: "auto", afterMs: 1000 } } }),
+    })
+    registerToolJobTools(server, { registry, callerSessionId: "sess_quick" })
+    server.tool("quick", "x", {}, async () => {
+      await sleep(200)
+      return { content: [{ type: "text" as const, text: "finished" }] }
+    })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await raw.connect(b)
+    const c = new Client({ name: "c", version: "0" })
+    await c.connect(a)
+    const results = (await Promise.all(Array.from({ length: 20 }, () => c.callTool({ name: "quick", arguments: {} })))) as Array<{
+      content: Array<{ text: string }>
+      _meta?: Record<string, unknown>
+    }>
+    for (const r of results) {
+      expect(r.content[0]!.text).toBe("finished")
+      expect(r._meta?.["io.agentproto/detach"]).toBeUndefined()
+    }
+    expect(registry.openCount("sess_quick")).toBe(0)
+  }, 15_000)
+
   it("at the job cap, only a call that would have detached gets the cap note", async () => {
     const raw = new McpServer({ name: "t", version: "0" })
     const registry = createToolJobRegistry({ dir: mkdtempSync(join(tmpdir(), "tj-")) })
