@@ -9,7 +9,7 @@
  *     `/events/stream`, `/capabilities`, `/screencast`, `/screencast.jpg`,
  *     `/screencast.mjpg`, `/live.mjpeg`, `/live/:streamId/replay.mp4`,
  *     `/browsers`, `/browsers/:browserId/thumbnail.jpg` and
- *     `/browsers/:browserId/recording.mp4`,
+ *     `/browsers/:browserId/recording.mp4`, `/prs`,
  *     that one sessionId, only when the token carries
  *     a `sessionId` claim; `/screencast.jpg` of that id is a Bureau screenshot
  *     of the session's own newest open tab, fetched as that session, no
@@ -105,13 +105,14 @@ export function appLinkToolCallAuth(
  *  live relay pair `/live.mjpeg` + `/live/:streamId/replay.mp4` (GET, and
  *  HEAD for the replay) and the browser list `/browsers` with its
  *  `/browsers/:browserId/thumbnail.jpg` and
- *  `/browsers/:browserId/recording.mp4` (GET, and HEAD for the video).
- *  Every other `/sessions/*` route (pty, kill, chat, prompt, the plain
- *  `/stream` line-tail, …) is deliberately excluded: the HTTP side of a
- *  link-session token reads one session, nothing else; its writes go only
- *  through the app's tool-call route and `ui.toolScope`. */
+ *  `/browsers/:browserId/recording.mp4` (GET, and HEAD for the video), and
+ *  the PR list `/prs` (GET only). Every other `/sessions/*` route (pty,
+ *  kill, chat, prompt, the plain `/stream` line-tail, …) is deliberately
+ *  excluded: the HTTP side of a link-session token reads one session,
+ *  nothing else; its writes go only through the app's tool-call route and
+ *  `ui.toolScope`. */
 export const SESSION_READ_RE =
-  /^\/sessions\/([^/]+)(?:\/events\/stream|\/events|\/capabilities|\/screencast(?:\.jpg|\.mjpg)?|\/live\.mjpeg|\/live\/[^/]+\/replay\.mp4|\/browsers(?:\/[^/]+\/(?:thumbnail\.jpg|recording\.mp4))?)?$/
+  /^\/sessions\/([^/]+)(?:\/events\/stream|\/events|\/capabilities|\/screencast(?:\.jpg|\.mjpg)?|\/live\.mjpeg|\/live\/[^/]+\/replay\.mp4|\/browsers(?:\/[^/]+\/(?:thumbnail\.jpg|recording\.mp4))?|\/prs)?$/
 
 /** The three screencast spellings, the two live relay routes
  *  (`/live.mjpeg`, `/live/:streamId/replay.mp4`, session-live-relay.ts) and

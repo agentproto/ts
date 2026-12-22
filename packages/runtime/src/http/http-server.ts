@@ -80,6 +80,7 @@ import { callerSessionIdFromMcpPath } from "../spawn/session-spawn/mcp-mounts.js
 import { createSessionScreencastReader, serveSessionScreencast } from "../browser/session-screencast.js"
 import { createSessionLiveRelay } from "../sessions/live-relay.js"
 import { createSessionBrowsersReader, handleSessionBrowsersRoute } from "../browser/session-browsers.js"
+import { createSessionPrsReader, handleSessionPrsRoute } from "../review/session-prs.js"
 import { classifyAttestation, createAttestationLogGate } from "../claude-session-attest-log.js"
 import { retireSession } from "../automation/session-retirement.js"
 import { continueInterruptedSessions } from "../lifecycle/continue-interrupted.js"
@@ -652,7 +653,7 @@ export async function startHttpServer(
    * `/screencast`, `/screencast.jpg`, `/screencast.mjpg`, `/live.mjpeg`,
    * `/live/:streamId/replay.mp4`, `/browsers`,
    * `/browsers/:browserId/thumbnail.jpg`,
-   * `/browsers/:browserId/recording.mp4`), and for
+   * `/browsers/:browserId/recording.mp4`, `/prs`), and for
    * `GET /approvals/:id` + `POST /approvals/:id/decision/telegram`, where
    * the approvals handler enforces the `approvalId` claim and the
    * `approvals.humanTelegramIds` allow-list itself.
@@ -958,8 +959,7 @@ export async function startHttpServer(
 
   // Bureau-backed `.jpg` for a session id that is not a chrome-live browser
   // descriptor (one cache per server, see session-screencast.ts).
-  const sessionScreencast = opts.sessionScreencast ??
-    createSessionScreencastReader({ callImportedTool: opts.appToolCallDeps?.callImportedTool })
+  const sessionScreencast = opts.sessionScreencast ?? createSessionScreencastReader({ callImportedTool: opts.appToolCallDeps?.callImportedTool })
 
   /**
    * Returns true when this `path` + `method` is a mutating /sessions/*
@@ -969,16 +969,15 @@ export async function startHttpServer(
    */
   // The daemon live relay of a session's Bureau tab (session-live-relay.ts):
   // one cap and one remembered-streams map per server.
-  const sessionLiveRelay = opts.sessionLiveRelay ??
-    createSessionLiveRelay({ callImportedTool: opts.appToolCallDeps?.callImportedTool })
+  const sessionLiveRelay = opts.sessionLiveRelay ?? createSessionLiveRelay({ callImportedTool: opts.appToolCallDeps?.callImportedTool })
 
-  const sessionBrowsers = opts.sessionBrowsers ?? createSessionBrowsersReader({
-    callImportedTool: opts.appToolCallDeps?.callImportedTool, screencast: sessionScreencast, getRecordingsUrl: id => opts.sessions?.get(id)?.browserRecordings?.url, listKept: id => sessionLiveRelay.listKept(id), history: opts.browserTabHistory })
+  const sessionBrowsers = opts.sessionBrowsers ?? createSessionBrowsersReader({ callImportedTool: opts.appToolCallDeps?.callImportedTool, screencast: sessionScreencast, getRecordingsUrl: id => opts.sessions?.get(id)?.browserRecordings?.url, listKept: id => sessionLiveRelay.listKept(id), history: opts.browserTabHistory })
+  const sessionPrs = opts.sessionPrs ?? createSessionPrsReader({ getOpenedPrs: id => opts.sessions?.get(id)?.openedPrs })
 
-  /** The screencast spellings, the live relay pair and the browser list + its
-   *  recorded pixels: gated like a mutating route whatever the method. */
+  /** The screencast spellings, the live relay pair, the browser list + its
+   *  recorded pixels and the PR list: gated like a mutating route. */
   function isScreencastSessionsRoute(path: string): boolean {
-    return /^\/sessions\/[^/]+\/(?:screencast(?:\.(?:jpg|mjpg))?|live\.mjpeg|live\/[^/]+\/replay\.mp4|browsers(?:\/[^/]+\/(?:thumbnail\.jpg|recording\.mp4))?)$/.test(path)
+    return /^\/sessions\/[^/]+\/(?:screencast(?:\.(?:jpg|mjpg))?|live\.mjpeg|live\/[^/]+\/replay\.mp4|browsers(?:\/[^/]+\/(?:thumbnail\.jpg|recording\.mp4))?|prs)$/.test(path)
   }
 
   function isMutatingSessionsRoute(method: string, path: string): boolean {
@@ -3218,6 +3217,7 @@ export async function startHttpServer(
             return
           }
           if (await handleSessionBrowsersRoute(req, res, path, sessionBrowsers, id => opts.sessions?.get(id) !== undefined)) return
+          if (await handleSessionPrsRoute(req, res, path, sessionPrs, id => opts.sessions?.get(id) !== undefined)) return
           const bureauScreencast =
             req.method === "GET" ? /^\/sessions\/([^/]+)\/screencast\.jpg$/.exec(path) : null
           if (bureauScreencast) {
