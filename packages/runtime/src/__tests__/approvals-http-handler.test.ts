@@ -44,6 +44,9 @@ function fakeRes(): { res: ServerResponse; out: FakeRes } {
       out.headers = headers
       return res
     },
+    getHeader() {
+      return undefined
+    },
     end(body?: string) {
       out.body = body
     },

@@ -50,6 +50,7 @@ import { join } from "node:path"
 import { isInside, readAttachmentNames, resolveAttachments } from "@agentproto/reach"
 
 import { handleApprovalRouting } from "./routing-http.js"
+import { sendJsonWithEtag } from "../http/json-etag.js"
 
 import {
   appLinkApprovalRefusal,
@@ -450,7 +451,7 @@ export async function handleApprovals(
     const reqUrl = req.url ?? ""
     const qs = new URLSearchParams(reqUrl.includes("?") ? reqUrl.slice(reqUrl.indexOf("?") + 1) : "")
     const status = parseApprovalStatus(qs.get("status"))
-    json(res, 200, { approvals: engine.list(status ? { status } : undefined) })
+    await sendJsonWithEtag(req, res, { approvals: engine.list(status ? { status } : undefined) })
     return true
   }
 
