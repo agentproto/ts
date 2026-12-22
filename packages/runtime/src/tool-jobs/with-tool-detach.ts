@@ -426,7 +426,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
             args = p.rest
             args[last + (p.rest.length - rest.length)] = wrapHandler(name, handler as Handler, p)
           }
-          return (target.tool as unknown as (n: string, ...r: unknown[]) => unknown).call(target, name, ...args)
+          return Reflect.apply(target.tool, target, [name, ...args])
         }
       }
       if (prop === "registerTool") {
@@ -439,7 +439,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
             cfg = p.config
             if (!p.bypass) cb = wrapHandler(name, handler as Handler, p)
           }
-          return (target.registerTool as unknown as (...r: unknown[]) => unknown).call(target, name, cfg, cb, ...more)
+          return Reflect.apply(target.registerTool, target, [name, cfg, cb, ...more])
         }
       }
       const value = Reflect.get(target, prop, receiver)
