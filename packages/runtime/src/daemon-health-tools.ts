@@ -18,6 +18,7 @@ import type { DeliverySupervisionHealth } from "./messaging/delivery-supervision
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { ModelCooldownEntry } from "./model-cooldowns.js"
 import type { SandboxSessionStats } from "./sessions/types.js"
+import { loadInstanceId } from "./http/instance-id.js"
 
 export interface RegisterDaemonHealthToolsOptions {
   workspace: string
@@ -134,12 +135,14 @@ export function registerDaemonHealthTools(
   server: McpServer,
   opts: RegisterDaemonHealthToolsOptions,
 ): void {
+  const instanceId = loadInstanceId()
   server.tool(
     "daemon_health",
     "Cheap, side-effect-free liveness probe for this daemon. Returns the same " +
-      "fields as GET /health but in-process. `alive` is always true when the tool " +
-      "returns successfully; if the daemon is unreachable the failure is observed " +
-      "as a thrown/failed tool call at the transport level, not as a false field.",
+      "fields as GET /health but in-process, including the persisted per-state-dir " +
+      "`instanceId`. `alive` is always true when the tool returns successfully; if " +
+      "the daemon is unreachable the failure is observed as a thrown/failed tool " +
+      "call at the transport level, not as a false field.",
     {},
     async () => {
       const pausedJobs = opts.pausedCronJobs?.() ?? []
@@ -147,6 +150,7 @@ export function registerDaemonHealthTools(
       return text({
         alive: true,
         status: "ok",
+        instanceId,
         workspace: opts.workspace,
         registered: opts.registered,
         uptimeMs: Date.now() - opts.startedAt,

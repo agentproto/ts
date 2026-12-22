@@ -72,6 +72,23 @@ describe("daemon_health", () => {
     await close()
   })
 
+  it("reports the persisted state-dir instanceId", async () => {
+    const prev = process.env.AGENTPROTO_HOME
+    const home = mkdtempSync(join(tmpdir(), "daemon-health-home-"))
+    process.env.AGENTPROTO_HOME = home
+    try {
+      const { client, close } = await buildHarness(workspace, [], startedAt)
+      const body = JSON.parse(textOf(await client.callTool({ name: "daemon_health", arguments: {} })))
+      expect(typeof body.instanceId).toBe("string")
+      expect((body.instanceId as string).length).toBeGreaterThan(0)
+      await close()
+    } finally {
+      if (prev === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = prev
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   it("returns ok, alive, workspace, registered, and a non-negative uptimeMs", async () => {
     const registered = ["spec-a", "spec-b"]
     const { client, close } = await buildHarness(workspace, registered, startedAt)

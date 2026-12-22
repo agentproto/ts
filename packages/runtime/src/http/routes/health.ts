@@ -1,0 +1,64 @@
+import type { IncomingMessage, ServerResponse } from "node:http"
+import type { RuntimeHttpServerOptions } from "../http-server-options.js"
+
+/** Stable fields a handler is built with; the writer never mutates them. */
+export interface HealthRouteContext {
+  startedAt: number
+  instanceId: string
+}
+
+/** Pure `/health` body builder (process reads only, no response side effects). */
+export function buildHealthBody(
+  meta: RuntimeHttpServerOptions["meta"],
+  ctx: HealthRouteContext,
+): Record<string, unknown> {
+  return {
+    status: "ok",
+    instanceId: ctx.instanceId,
+    workspace: meta.workspace,
+    registered: meta.registered,
+    uptimeMs: Date.now() - ctx.startedAt,
+    startedAt: new Date(ctx.startedAt).toISOString(),
+    // What is actually running — version, process, and the exact
+    // node+entry pair launchd (or the shell) exec'd. Lifecycle tooling
+    // (`agentproto daemon start/stop/status`) reports these.
+    version: meta.version ?? null,
+    build: meta.build ?? null,
+    pid: process.pid,
+    node: process.execPath,
+    entry: process.argv[1] ?? null,
+    // The PATH the daemon captured at start (recap B4): doctor compares
+    // it against the login shell's to diagnose "installed in your shell
+    // but not visible to the daemon". Additive — older CLI readers
+    // ignore the field, and it is absent when a daemon predates it.
+    path: process.env["PATH"] ?? null,
+    resumeSessionsOnBoot: meta.resumeSessionsOnBoot === true,
+    memory: process.memoryUsage(),
+    bootResumePolicy: meta.bootResumePolicy ?? "all",
+    resumeServicesOnBoot: meta.resumeServicesOnBoot !== false,
+    continueInterruptedOnBoot: meta.continueInterruptedOnBoot === true,
+    idleReapAfterMs: meta.idleReapAfterMs ?? 0,
+    sandboxIdleReapAfterMs: meta.sandboxIdleReapAfterMs ?? 0,
+    crashDetectIntervalMs: meta.crashDetectIntervalMs ?? 0,
+    restartSweepIntervalMs: meta.restartSweepIntervalMs ?? 0,
+    turnStallAfterMs: meta.turnStallAfterMs ?? 0,
+    warnings: meta.warnings?.() ?? [],
+    appRegistryIssues: meta.appRegistryIssues?.() ?? [],
+    appRegistryRepairs: meta.appRegistryRepairs?.() ?? [],
+    modelCooldowns: meta.modelCooldowns?.() ?? [],
+    ...(meta.ingressHealth ? { ingress: meta.ingressHealth() } : {}),
+    ...(meta.appBackup ? { appBackup: meta.appBackup() } : {}),
+    ...(meta.sandboxSessions ? { sandboxSessions: meta.sandboxSessions() } : {}),
+  }
+}
+
+/** Write the `GET /health` response. */
+export function handleHealth(
+  _req: IncomingMessage,
+  res: ServerResponse,
+  meta: RuntimeHttpServerOptions["meta"],
+  ctx: HealthRouteContext,
+): void {
+  res.writeHead(200, { "content-type": "application/json" })
+  res.end(JSON.stringify(buildHealthBody(meta, ctx)))
+}

@@ -199,6 +199,8 @@ import { openEventRecords } from "../transcripts/events-jsonl-reader.js"
 import { sendEventsTail } from "./session-events-tail.js"
 import { handleUsageAndTurns } from "./routes/usage-and-turns.js"
 import { handleEvents } from "./routes/events.js"
+import { handleHealth } from "./routes/health.js"
+import { loadInstanceId } from "./instance-id.js"
 
 import { createTranscriptToUiMapper } from "../chat-stream.js"
 import { monitorSessionWait, type SessionWaitEvent } from "../orchestration/orchestration-tools.js"
@@ -496,6 +498,7 @@ export async function startHttpServer(
 ): Promise<RuntimeHttpServerHandle> {
   const startedAt = opts.meta.startedAt ?? Date.now()
   const requestTiming = createRequestTiming()
+  const instanceId = loadInstanceId()
   const mcpSandbox = createMcpAppSandbox(opts.mcpAppSandbox, {
     port: opts.port,
     ...(opts.bind ? { bind: opts.bind } : {}),
@@ -2075,49 +2078,6 @@ export async function startHttpServer(
     await serveMcp(req, res, server)
   }
 
-  function handleHealth(_req: IncomingMessage, res: ServerResponse): void {
-    res.writeHead(200, { "content-type": "application/json" })
-    res.end(
-      JSON.stringify({
-        status: "ok",
-        workspace: opts.meta.workspace,
-        registered: opts.meta.registered,
-        uptimeMs: Date.now() - startedAt,
-        startedAt: new Date(startedAt).toISOString(),
-        // What is actually running — version, process, and the exact
-        // node+entry pair launchd (or the shell) exec'd. Lifecycle tooling
-        // (`agentproto daemon start/stop/status`) reports these.
-        version: opts.meta.version ?? null,
-        build: opts.meta.build ?? null,
-        pid: process.pid,
-        node: process.execPath,
-        entry: process.argv[1] ?? null,
-        // The PATH the daemon captured at start (recap B4): doctor compares
-        // it against the login shell's to diagnose "installed in your shell
-        // but not visible to the daemon". Additive — older CLI readers
-        // ignore the field, and it is absent when a daemon predates it.
-        path: process.env["PATH"] ?? null,
-        resumeSessionsOnBoot: opts.meta.resumeSessionsOnBoot === true,
-        memory: process.memoryUsage(),
-        bootResumePolicy: opts.meta.bootResumePolicy ?? "all",
-        resumeServicesOnBoot: opts.meta.resumeServicesOnBoot !== false,
-        continueInterruptedOnBoot: opts.meta.continueInterruptedOnBoot === true,
-        idleReapAfterMs: opts.meta.idleReapAfterMs ?? 0,
-        sandboxIdleReapAfterMs: opts.meta.sandboxIdleReapAfterMs ?? 0,
-        crashDetectIntervalMs: opts.meta.crashDetectIntervalMs ?? 0,
-        restartSweepIntervalMs: opts.meta.restartSweepIntervalMs ?? 0,
-        turnStallAfterMs: opts.meta.turnStallAfterMs ?? 0,
-        warnings: opts.meta.warnings?.() ?? [],
-        appRegistryIssues: opts.meta.appRegistryIssues?.() ?? [],
-        appRegistryRepairs: opts.meta.appRegistryRepairs?.() ?? [],
-        modelCooldowns: opts.meta.modelCooldowns?.() ?? [],
-        ...(opts.meta.ingressHealth ? { ingress: opts.meta.ingressHealth() } : {}),
-        ...(opts.meta.appBackup ? { appBackup: opts.meta.appBackup() } : {}),
-        ...(opts.meta.sandboxSessions ? { sandboxSessions: opts.meta.sandboxSessions() } : {}),
-      }),
-    )
-  }
-
   async function handleListConversations(
     req: IncomingMessage,
     res: ServerResponse,
@@ -2474,7 +2434,7 @@ export async function startHttpServer(
         }
 
         if (path === "/health" && req.method === "GET") {
-          handleHealth(req, res)
+          handleHealth(req, res, opts.meta, { startedAt, instanceId })
           return
         }
         if (path === "/events" && req.method === "GET") {
