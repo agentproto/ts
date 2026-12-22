@@ -2684,6 +2684,8 @@ export interface QueueViewItem {
   id: string
   origin: string
   preview: string
+  /** Full prompt text, preserving line breaks. */
+  text: string
   queuedAt: string
   /** 0 = next to dispatch (the daemon's index); display 1-indexed. */
   position: number

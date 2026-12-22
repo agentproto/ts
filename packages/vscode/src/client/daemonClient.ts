@@ -265,6 +265,8 @@ export interface QueueViewItem {
   origin: string
   /** Short text preview of the queued message. */
   preview: string
+  /** Full prompt text, preserving line breaks. */
+  text: string
   queuedAt: string
   /** 0 = next to dispatch. */
   position: number
@@ -578,7 +580,7 @@ export class DaemonClient {
   }
 
   /** One entry in `GET /sessions/:id/queue` — the after-the-fact view of a
-   *  session's prompt FIFO (origin, preview, queuedAt, position; position 0
+   *  session's prompt FIFO (origin, preview, text, queuedAt, position; position 0
    *  = next to dispatch). Mirrors the runtime `QueuedPromptView`. */
   async getSessionQueue(
     id: string,

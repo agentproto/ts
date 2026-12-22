@@ -513,8 +513,7 @@ import {
   migratePendingChildNotices,
   pendingPromptViews,
   planDrainBatch,
-  previewPrompt,
-  promptOriginLabel,
+  previewPrompt, promptText, promptOriginLabel,
   recordPromptDedupe,
 } from "./prompt-queue.js"
 import type {
@@ -545,8 +544,7 @@ export {
   isRuntimeAutoCompactSource,
   migratePendingChildNotices,
   pendingPromptViews,
-  previewPrompt,
-  promptOriginLabel,
+  previewPrompt, promptText, promptOriginLabel,
 } from "./prompt-queue.js"
 export type {
   DigestEntry,
@@ -9459,6 +9457,7 @@ export function createSessionsRegistry(opts?: {
         id: p.id,
         origin: promptOriginLabel(p),
         preview: previewPrompt(p.message),
+        text: promptText(p.message),
         queuedAt: p.queuedAt,
         position,
         ...(p.coalescedCount !== undefined ? { coalescedCount: p.coalescedCount } : {}),

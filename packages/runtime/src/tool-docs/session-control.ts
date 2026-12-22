@@ -40,7 +40,7 @@ export const sessionControlToolDoc = defineToolFamilyDoc({
         {
           label: "What is waiting behind the current turn",
           args: { sessionId: "sess_abc123" },
-          outcome: "Items with `queueId`, `position` (0 is next), `origin` (user, agent or child) and a `preview`.",
+          outcome: "Items with `queueId`, `position` (0 is next), `origin` (user, agent or child), a short `preview` and the full `text` for editing.",
         },
         {
           label: "With queue times",

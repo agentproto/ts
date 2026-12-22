@@ -261,7 +261,7 @@ export function registerTreeQueueTools(ctx: SessionToolsContext): void {
 
   // ── session_queue_list ───────────────────────────────────────
   // After-the-fact inspection of a session's prompt FIFO: what's sitting in
-  // the queue RIGHT NOW (origin, preview, queuedAt, position), not just the
+  // the queue RIGHT NOW (origin, preview, text, queuedAt, position), not just the
   // enqueue-time acknowledgment `POST /sessions/:id/prompt` already echoes.
   // Position 0 is next to dispatch. Reads `registry.listQueuedPrompts`, the
   // same projection the HTTP route / GET /sessions/:id/queue serves, so the
@@ -278,8 +278,9 @@ export function registerTreeQueueTools(ctx: SessionToolsContext): void {
       "prompts that arrived mid-turn with queueing enabled and are waiting " +
       "to dispatch once the current turn ends). Each entry carries `position` " +
       "(0 = next to dispatch), `origin` (who queued it: \"user\", \"agent " +
-      "<sessionId>\", \"child <sessionId>\"), and `preview` (short text of the " +
-      "message); pass `full: true` to also get `queuedAt`. " +
+      "<sessionId>\", \"child <sessionId>\"), `preview` (short text of the " +
+      "message), and `text` (the full prompt text); pass `full: true` to also " +
+      "get `queuedAt`. " +
       "Pair with `session_queue_promote` (jump an " +
       "item to the front without touching the in-flight turn), " +
       "`session_queue_deliver` (interrupt the current turn and dispatch this " +

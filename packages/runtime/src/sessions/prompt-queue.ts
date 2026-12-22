@@ -73,7 +73,7 @@ export interface QueuedPrompt {
   origin?: string
   /** Set when this item is a typed inter-session message (`message_parent`,
    *  …) rather than a prompt: the daemon-attested envelope. `message` then
-   *  only carries `envelope.text` (for `previewPrompt`); the turn is built
+   *  only carries `envelope.text` (for `previewPrompt` / `promptText`); the turn is built
    *  from the envelope — rendered as an `<agentproto-message>` tag, recorded
    *  as a `session-message` transcript record, and coalesced with any
    *  envelope items queued right behind it (never with a plain prompt). */
@@ -168,15 +168,14 @@ export type PromptTicketEvent =
 export type PromptTicketState = "queued" | "in-flight" | "unknown"
 
 /**
- * Short text preview of a queued `QueuedPrompt.message` (raw string OR an
- * ACP content block / array — the same shape `runAgentTurn`'s `message`
- * accepts). Flattens text out of content-block arrays and truncates to a
- * sane single line so a queue UI can show "what's waiting" without the
- * full payload. Shared by the daemon's `session_queue_list` verb + HTTP
- * route (the single producer), which the CLI and VS Code panel consume —
- * it lives here (not duplicated) so no consumer re-implements it.
+ * Full text of a queued `QueuedPrompt.message` (raw string OR an ACP content
+ * block / array — the same shape `runAgentTurn`'s `message` accepts),
+ * preserving whitespace and line breaks. Flattens text out of content-block
+ * arrays and falls back to `[non-text content]` when there is no text to
+ * show. The queue listing exposes this next to the short `previewPrompt`
+ * so a client can reopen a queued prompt for editing.
  */
-export function previewPrompt(message: unknown, maxLength = 80): string {
+export function promptText(message: unknown): string {
   let text: string
   if (typeof message === "string") {
     text = message
@@ -190,6 +189,21 @@ export function previewPrompt(message: unknown, maxLength = 80): string {
   } else {
     text = ""
   }
+  return text.trim() ? text : "[non-text content]"
+}
+
+/**
+ * Short text preview of a queued `QueuedPrompt.message` (raw string OR an
+ * ACP content block / array — the same shape `runAgentTurn`'s `message`
+ * accepts). Flattens text out of content-block arrays and truncates to a
+ * sane single line so a queue UI can show "what's waiting" without the
+ * full payload. Shared by the daemon's `session_queue_list` verb + HTTP
+ * route (the single producer), which the CLI and VS Code panel consume —
+ * it lives here (not duplicated) so no consumer re-implements it.
+ */
+export function previewPrompt(message: unknown, maxLength = 80): string {
+  const text = promptText(message)
+  if (text === "[non-text content]") return text
   const single = text.replace(/\s+/g, " ").trim()
   if (!single) return "[non-text content]"
   return single.length > maxLength ? `${single.slice(0, maxLength - 1)}…` : single
@@ -434,6 +448,9 @@ export interface QueuedPromptView {
   origin: string
   /** Short single-line text preview of the message. */
   preview: string
+  /** Full prompt text, preserving line breaks — lets a client reopen a
+   *  queued item for editing. */
+  text: string
   /** ISO 8601 timestamp the item was queued. */
   queuedAt: string
   position: number

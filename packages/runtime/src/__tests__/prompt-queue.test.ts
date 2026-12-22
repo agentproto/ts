@@ -35,6 +35,7 @@ import {
   interruptDeliveryNotice,
   previewPrompt,
   promptOriginLabel,
+  promptText,
   type AgentSessionLike,
 } from "../sessions/sessions.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
@@ -633,6 +634,28 @@ describe("HTTP POST /sessions/:id/prompt?wait=false — queue/force wiring", () 
       await http.stop()
     }
     registry.shutdown()
+  })
+})
+
+describe("promptText — full queued prompt text", () => {
+  it("preserves whitespace and line breaks in a plain string", () => {
+    expect(promptText("line one\n\n  line two")).toBe("line one\n\n  line two")
+  })
+
+  it("joins text blocks from an ACP content-block array with newlines", () => {
+    const blocks = [
+      { type: "text", text: "first block" },
+      { type: "tool-use", id: "t1", name: "bash", input: {} },
+      { type: "text", text: "second block" },
+    ]
+    expect(promptText(blocks)).toBe("first block\nsecond block")
+  })
+
+  it("handles a single content-block object and falls back for non-text content", () => {
+    expect(promptText({ type: "text", text: "single\nline", extra: 1 })).toBe("single\nline")
+    expect(promptText({ type: "tool-use", name: "bash", input: {} })).toBe("[non-text content]")
+    expect(promptText("   \n  ")).toBe("[non-text content]")
+    expect(promptText(null)).toBe("[non-text content]")
   })
 })
 
