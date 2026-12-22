@@ -954,7 +954,8 @@ export async function runCommand(input: RunCommandInput): Promise<ExecuteResult>
     const scheduleHardKill = (): void => {
       const t = setTimeout(() => {
         killTimers.delete(t)
-        killProcessGroup(child, "SIGKILL")
+        // The group may have emptied since the timer was set: never signal a gone (or reused) group.
+        if (processGroupAlive(child)) killProcessGroup(child, "SIGKILL")
       }, 2_000)
       t.unref()
       killTimers.add(t)
