@@ -4794,6 +4794,7 @@ export function createSessionsRegistry(opts?: {
       ...(rt.desc.tokensIn !== undefined ? { tokensIn: rt.desc.tokensIn } : {}),
       ...(rt.desc.tokensOut !== undefined ? { tokensOut: rt.desc.tokensOut } : {}),
       ...pickUsageDetail({ ...rt.desc, turns: rt.desc.turnsCompleted }),
+      outputIncludesReasoning: rt.desc.outputIncludesReasoning,
       ...(rt.desc.contextSize !== undefined ? { contextSize: rt.desc.contextSize } : {}),
       ...(rt.desc.contextUsed !== undefined ? { contextUsed: rt.desc.contextUsed } : {}),
       ...usageBillingHints(rt.desc),

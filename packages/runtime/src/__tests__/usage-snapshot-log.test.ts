@@ -61,6 +61,8 @@ describe("readUsageSnapshots", () => {
         cacheReadTokens: 20_000,
         cacheWriteTokens: 3_000,
         reasoningTokens: 128,
+        outputIncludesReasoning: false,
+        textTokens: 500,
         source: "adapter",
       },
     ])
@@ -75,6 +77,8 @@ describe("readUsageSnapshots", () => {
       cacheReadTokens: 20_000,
       cacheWriteTokens: 3_000,
       reasoningTokens: 128,
+      outputIncludesReasoning: false,
+      textTokens: 500,
       source: "adapter",
     })
   })

@@ -419,6 +419,8 @@ function projectUsageSnapshotRecord(rec: Record<string, unknown>): UsageSnapshot
   // snapshot without it keeps the field ABSENT, never a 0.
   if (typeof rec.cacheReadTokens === "number") record.cacheReadTokens = rec.cacheReadTokens
   if (typeof rec.cacheWriteTokens === "number") record.cacheWriteTokens = rec.cacheWriteTokens
+  if (typeof rec.outputIncludesReasoning === "boolean") record.outputIncludesReasoning = rec.outputIncludesReasoning
+  if (typeof rec.textTokens === "number") record.textTokens = rec.textTokens
   if (typeof rec.reasoningTokens === "number") record.reasoningTokens = rec.reasoningTokens
   if (typeof rec.model === "string") record.model = rec.model
   if (

@@ -140,6 +140,7 @@ export interface UsageComputeInput extends UsageDetail {
   adapterCostUsd?: number
   tokensIn?: number
   tokensOut?: number
+  outputIncludesReasoning?: boolean
   contextSize?: number
   contextUsed?: number
   /** When the session auth is a subscription, treat usage as flat-rate
@@ -276,6 +277,25 @@ function resolveBilling(input: UsageComputeInput): UsageBilling | undefined {
   return undefined
 }
 
+function projectOutputComposition(input: {
+  tokensOut?: number
+  reasoningTokens?: number
+  outputIncludesReasoning?: boolean
+}): Pick<SessionUsage, "outputIncludesReasoning" | "textTokens"> {
+  const { tokensOut, reasoningTokens, outputIncludesReasoning } = input
+  let textTokens: number | undefined
+  if (tokensOut !== undefined) {
+    if (outputIncludesReasoning === false) textTokens = tokensOut
+    if (outputIncludesReasoning === true && reasoningTokens !== undefined && reasoningTokens <= tokensOut) {
+      textTokens = tokensOut - reasoningTokens
+    }
+  }
+  return {
+    ...(outputIncludesReasoning !== undefined ? { outputIncludesReasoning } : {}),
+    ...(textTokens !== undefined ? { textTokens } : {}),
+  }
+}
+
 /**
  * Decide a session's usage snapshot + cost source from the raw signals.
  *
@@ -299,6 +319,7 @@ export function deriveSessionUsage(
     ...(input.tokensIn !== undefined ? { tokensIn: input.tokensIn } : {}),
     ...(input.tokensOut !== undefined ? { tokensOut: input.tokensOut } : {}),
     ...pickUsageDetail(input),
+    ...projectOutputComposition(input),
     ...(input.contextSize !== undefined ? { contextSize: input.contextSize } : {}),
     ...(contextUsed !== undefined ? { contextUsed } : {}),
   }
@@ -382,21 +403,12 @@ export function projectSessionUsage(desc: UsageDescriptorFields): SessionUsage {
   // that's already dead never gets a fresh usage_update to self-correct
   // it, so a stale out-of-window value would otherwise surface forever.
   const contextUsed = plausibleContextUsed(desc.contextSize, desc.contextUsed)
-  const { tokensOut, reasoningTokens, outputIncludesReasoning } = desc
-  let textTokens: number | undefined
-  if (tokensOut !== undefined) {
-    if (outputIncludesReasoning === false) textTokens = tokensOut
-    if (outputIncludesReasoning === true && reasoningTokens !== undefined && reasoningTokens <= tokensOut) {
-      textTokens = tokensOut - reasoningTokens
-    }
-  }
   return {
     ...(desc.model !== undefined ? { model: desc.model } : {}),
     ...(desc.costUsd !== undefined ? { costUsd: desc.costUsd } : {}),
     ...(desc.tokensIn !== undefined ? { tokensIn: desc.tokensIn } : {}),
     ...(desc.tokensOut !== undefined ? { tokensOut: desc.tokensOut } : {}),
-    ...(outputIncludesReasoning !== undefined ? { outputIncludesReasoning } : {}),
-    ...(textTokens !== undefined ? { textTokens } : {}),
+    ...projectOutputComposition(desc),
     ...pickUsageDetail({ ...desc, turns: desc.turnsCompleted }),
     ...(desc.contextSize !== undefined ? { contextSize: desc.contextSize } : {}),
     ...(contextUsed !== undefined ? { contextUsed } : {}),

@@ -80,7 +80,10 @@ export function parseCodexRolloutUsage(text: string): UsageReadResult | null {
   if (model) out.model = model
   if (input !== undefined) out.tokensIn = Math.max(0, input - (cached ?? 0))
   const output = num(total.output_tokens)
-  if (output !== undefined) out.tokensOut = output
+  if (output !== undefined) {
+    out.tokensOut = output
+    out.outputIncludesReasoning = true
+  }
   if (cached !== undefined) out.cacheReadTokens = cached
   const cw = num(total.cache_write_input_tokens)
   if (cw !== undefined) out.cacheWriteTokens = cw

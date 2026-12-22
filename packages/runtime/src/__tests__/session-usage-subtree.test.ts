@@ -84,6 +84,7 @@ describe("session_usage detail fields + includeSubtree", () => {
         cacheReadTokens: 1_000,
         cacheWriteTokens: 200,
         reasoningTokens: 7,
+        outputIncludesReasoning: true,
       }),
     })
     const child = registry.spawnAgent({
@@ -94,7 +95,7 @@ describe("session_usage detail fields + includeSubtree", () => {
       label: "child",
       parentSessionId: root.id,
       depth: 1,
-      readUsage: reader({ tokensIn: 10, tokensOut: 5, cacheReadTokens: 300 }),
+      readUsage: reader({ tokensIn: 10, tokensOut: 5, cacheReadTokens: 300, outputIncludesReasoning: false }),
     })
     const grandchild = registry.spawnAgent({
       workspaceSlug: "w",
@@ -205,6 +206,7 @@ describe("session_usage detail fields + includeSubtree", () => {
       cacheReadTokens: 1_300,
       cacheWriteTokens: 200,
       reasoningTokens: 7,
+      textTokens: 48,
     })
 
     expect(res.children.map(c => c.id).sort()).toEqual([child.id, bare.id].sort())
@@ -213,7 +215,7 @@ describe("session_usage detail fields + includeSubtree", () => {
     expect(childRow).toMatchObject({ label: "child", costUsd: 0.5, tokensIn: 10, tokensOut: 5 })
     // The child's own cache split rides along, so a child row carries the
     // same token detail `self` does.
-    expect(childRow.cacheReadTokens).toBe(300)
+    expect(childRow).toMatchObject({ cacheReadTokens: 300, textTokens: 5, outputIncludesReasoning: false })
     // …and the fields the child never reported stay absent, never 0.
     expect("cacheWriteTokens" in childRow).toBe(false)
     expect("reasoningTokens" in childRow).toBe(false)

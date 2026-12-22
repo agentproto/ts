@@ -903,6 +903,8 @@ export function createTranscriptWriter(opts?: {
         ...(usage.tokensIn !== undefined ? { tokensIn: usage.tokensIn } : {}),
         ...(usage.tokensOut !== undefined ? { tokensOut: usage.tokensOut } : {}),
         ...pickUsageDetail(usage),
+        ...(usage.outputIncludesReasoning !== undefined ? { outputIncludesReasoning: usage.outputIncludesReasoning } : {}),
+        ...(usage.textTokens !== undefined ? { textTokens: usage.textTokens } : {}),
         ...(usage.contextSize !== undefined ? { contextSize: usage.contextSize } : {}),
         ...(usage.contextUsed !== undefined ? { contextUsed: usage.contextUsed } : {}),
         ...(usage.billing !== undefined ? { billing: usage.billing } : {}),

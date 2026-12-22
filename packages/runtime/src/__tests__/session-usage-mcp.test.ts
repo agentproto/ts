@@ -189,6 +189,11 @@ describe("per-session usage observability (MCP e2e)", () => {
       outputIncludesReasoning: includesReasoning,
       textTokens,
     })
+    const snapshots = await readUsageSnapshots(sessionEventsPath(desc.id, transcriptDir))
+    expect(snapshots.at(-1)).toMatchObject({
+      outputIncludesReasoning: includesReasoning,
+      textTokens,
+    })
     registry.shutdown()
   })
 
