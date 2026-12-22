@@ -1694,7 +1694,16 @@ live. Without an id there is no replay and no gap, as before.
 | `session.created` | `sessionId`, `parentSessionId?`, `label?` | a session is spawned |
 | `session.state` | `sessionId`, `busy`, `awaitingInput?` | `busy: true` when a prompt starts a turn, `busy: false` (with `awaitingInput`) when it ends; a queued prompt emits nothing |
 | `session.ended` | `sessionId`, `status`, `exitCode?`, `reason?` | the session exits, is killed or errors |
+| `session.updated` | `sessionId`, `patch` | a list row changes: rename (`title`, `label`, `slug` with `null` = cleared, plus `renamedByUser?`), pin (`pinned`; a newly pinned session is appended at the end of the pinned group), awaiting input (`awaitingInput`, true on `session:awaiting-input`, the override's value on `session_flag_status`, false on `session:awaiting-question-answered` or `session:permission-resolved`), or resume (empty `patch`, read that one row) |
+| `session.reordered` | `ids` | the pinned group is reordered; `ids` is the requested order — pinned sessions not listed keep their relative order after the listed ones; re-read `GET /sessions` for the full pinned order |
 | `approval.requested` | `approvalId`, `kind`, `taskId?` | an approval becomes pending |
 | `approval.resolved` | `approvalId`, `outcome`, `taskId?` | `outcome` is `approved`, `denied`, `expired` or `cancelled` |
 | `permission.requested` | `permissionId`, `sessionId`, `toolName?` | a permission request (tool permission or a multi-field question) is parked in the inbox; carries no request text or tool input, read `GET /permissions?sessionId=` for the pending rows |
 | `permission.resolved` | `permissionId`, `sessionId`, `decision` | `decision` is `approve`, `deny` or `cancelled` (including session-teardown cancellation) |
+
+A client applies a `session.updated` `patch` to its held row. On an empty
+patch or a key it does not know, it reads that one row with
+`GET /sessions/:id?fields=<its fields>`. `session.updated` patches carry the
+new `awaitingInput` value (true on `session:awaiting-input`/flag, false on a
+question answer or a permission resolution); it also becomes false whenever a
+`session.state` frame reports `busy: true` or `awaitingInput: false`.

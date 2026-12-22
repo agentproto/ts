@@ -20,6 +20,8 @@ import {
   type SessionDescriptor,
 } from "../sessions.js"
 import { createSessionEventBus, type SessionEvent } from "../event-bus.js"
+import { createRuntimeEvents, type RuntimeEvent } from "../../events.js"
+import { bridgeSessionEvents } from "../runtime-event-bridge.js"
 
 const fakeAgent: AgentSessionLike = {
   sessionId: "acp-pinned-order-test",
@@ -204,6 +206,30 @@ describe("pinnedOrder", () => {
     r.reorderPinned([b.id, a.id])
     const ev = events.find(e => e.type === "session:pinned-reordered")
     expect(ev).toMatchObject({ type: "session:pinned-reordered", ids: [b.id, a.id] })
+    r.shutdown()
+  })
+
+  it("forwards only the requested ids when a pinned session is unlisted, leaving the full order to GET /sessions", () => {
+    const bus = createSessionEventBus()
+    const events = createRuntimeEvents()
+    const frames: RuntimeEvent[] = []
+    events.onAny(ev => frames.push(ev))
+    const off = bridgeSessionEvents(bus, events)
+    const r = reg(bus)
+    const a = spawn(r)
+    const b = spawn(r)
+    const c = spawn(r)
+    r.setPinned(a.id, true)
+    r.setPinned(b.id, true)
+    r.setPinned(c.id, true)
+
+    const reordered = r.reorderPinned([c.id, a.id])
+    expect(reordered.map(d => d.id)).toEqual([c.id, a.id, b.id])
+    const reorderedFrames = frames.filter(f => f.type === "session.reordered")
+    expect(reorderedFrames).toEqual([
+      { type: "session.reordered", at: expect.any(String), ids: [c.id, a.id] },
+    ])
+    off()
     r.shutdown()
   })
 

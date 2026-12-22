@@ -30,6 +30,102 @@ describe("bridgeSessionEvents", () => {
     ])
   })
 
+  it("maps renamed sessions to a session.updated frame, with null for cleared fields", () => {
+    const { bus, seen } = setup()
+    bus.emit({
+      type: "session:renamed",
+      sessionId: "s1",
+      title: "Title",
+      label: "Label",
+      slug: "title",
+      renamedByUser: true,
+      ts,
+    })
+    bus.emit({ type: "session:renamed", sessionId: "s1", title: "Renamed", ts })
+    bus.emit({ type: "session:renamed", sessionId: "s1", ts })
+    expect(seen).toEqual([
+      {
+        type: "session.updated",
+        at: ts,
+        sessionId: "s1",
+        patch: { title: "Title", label: "Label", slug: "title", renamedByUser: true },
+      },
+      {
+        type: "session.updated",
+        at: ts,
+        sessionId: "s1",
+        patch: { title: "Renamed", label: null, slug: null },
+      },
+      {
+        type: "session.updated",
+        at: ts,
+        sessionId: "s1",
+        patch: { title: null, label: null, slug: null },
+      },
+    ])
+  })
+
+  it("maps pin, wait and resume events to session.updated patches for the list row", () => {
+    const { bus, seen } = setup()
+    bus.emit({ type: "session:pinned-changed", sessionId: "s1", pinned: true, ts })
+    bus.emit({
+      type: "session:awaiting-input",
+      sessionId: "s1",
+      label: "L",
+      question: { text: "Continue?", source: "heuristic" },
+      ts,
+    })
+    bus.emit({
+      type: "session:awaiting-input-flagged",
+      sessionId: "s1",
+      awaitingInput: false,
+      reason: "operator cleared it",
+      label: "L",
+      question: { text: "Done?", source: "structured" },
+      ts,
+    })
+    bus.emit({
+      type: "session:resumed",
+      sessionId: "s1",
+      interrupted: true,
+      resumedFrom: "daemon-restart",
+      ts,
+    })
+    expect(seen).toEqual([
+      { type: "session.updated", at: ts, sessionId: "s1", patch: { pinned: true } },
+      { type: "session.updated", at: ts, sessionId: "s1", patch: { awaitingInput: true } },
+      { type: "session.updated", at: ts, sessionId: "s1", patch: { awaitingInput: false } },
+      { type: "session.updated", at: ts, sessionId: "s1", patch: {} },
+    ])
+    expect(seen[1]).not.toHaveProperty("label")
+    expect(seen[2]?.type === "session.updated" && seen[2].patch).not.toHaveProperty("reason")
+    expect(seen[2]?.type === "session.updated" && seen[2].patch).not.toHaveProperty("question")
+  })
+
+  it("clears awaitingInput when a structured question is answered, without copying the answer", () => {
+    const { bus, seen } = setup()
+    bus.emit({
+      type: "session:awaiting-question-answered",
+      sessionId: "s1",
+      answer: "keep-going",
+      question: { text: "Continue?", source: "structured", options: ["keep-going", "stop"] },
+      label: "L",
+      ts,
+    })
+    expect(seen).toEqual([
+      { type: "session.updated", at: ts, sessionId: "s1", patch: { awaitingInput: false } },
+    ])
+    expect(seen[0]).not.toHaveProperty("answer")
+    expect(seen[0]).not.toHaveProperty("question")
+    expect(seen[0]?.type === "session.updated" && seen[0].patch).not.toHaveProperty("answer")
+  })
+
+  it("maps pinned reorder to a separate session.reordered frame", () => {
+    const { bus, seen } = setup()
+    bus.emit({ type: "session:pinned-reordered", ids: ["s2", "s1"], ts })
+    expect(seen).toEqual([{ type: "session.reordered", at: ts, ids: ["s2", "s1"] }])
+  })
+
   it("does not derive busy from the MCP-only prompt marker", () => {
     const { bus, seen } = setup()
     bus.emit({ type: "session:prompt", sessionId: "s1", caller: "operator", queued: false, ts })
@@ -80,11 +176,29 @@ describe("bridgeSessionEvents", () => {
     expect(seen).toEqual([
       { type: "permission.requested", at: ts, permissionId: "perm-1", sessionId: "s1", toolName: "Bash" },
       { type: "permission.resolved", at: ts, permissionId: "perm-1", sessionId: "s1", decision: "approve" },
+      { type: "session.updated", at: ts, sessionId: "s1", patch: { awaitingInput: false } },
       { type: "permission.resolved", at: ts, permissionId: "perm-2", sessionId: "s1", decision: "deny" },
+      { type: "session.updated", at: ts, sessionId: "s1", patch: { awaitingInput: false } },
     ])
     expect(seen[0]).not.toHaveProperty("text")
     expect(seen[0]).not.toHaveProperty("label")
     expect(seen[1]).not.toHaveProperty("optionId")
+  })
+
+  it("emits session.updated clearing awaitingInput after permission.resolved on an approval", () => {
+    const { bus, seen } = setup()
+    bus.emit({
+      type: "session:permission-resolved",
+      sessionId: "s1",
+      permissionId: "perm-1",
+      decision: "approve",
+      optionId: "allow_once",
+      ts,
+    })
+    expect(seen).toEqual([
+      { type: "permission.resolved", at: ts, permissionId: "perm-1", sessionId: "s1", decision: "approve" },
+      { type: "session.updated", at: ts, sessionId: "s1", patch: { awaitingInput: false } },
+    ])
   })
 
   it("maps a teardown cancellation to permission.resolved with decision cancelled", () => {
@@ -132,6 +246,7 @@ describe("bridgeSessionEvents", () => {
     expect(seen).toEqual([
       { type: "permission.requested", at: ts, permissionId: "perm-q", sessionId: "s1" },
       { type: "permission.resolved", at: ts, permissionId: "perm-q", sessionId: "s1", decision: "approve" },
+      { type: "session.updated", at: ts, sessionId: "s1", patch: { awaitingInput: false } },
     ])
     expect(seen[0]).not.toHaveProperty("toolName")
   })

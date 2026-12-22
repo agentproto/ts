@@ -4,11 +4,11 @@ import type { SessionEventBus } from "./event-bus.js"
 /**
  * Forward the session and approval lifecycle from the internal session event
  * bus onto the runtime bus that backs `GET /events`, as `session.created`,
- * `session.state`, `session.ended`, `approval.requested`,
- * `approval.resolved`, `permission.requested` and `permission.resolved`
- * frames (see `events.ts`). The session bus stays the single source: this
- * only maps a handful of its events to minimal frames. Returns the
- * unsubscribe function.
+ * `session.state`, `session.ended`, `session.updated`, `session.reordered`,
+ * `approval.requested`, `approval.resolved`, `permission.requested` and
+ * `permission.resolved` frames (see `events.ts`). The session bus stays the
+ * single source: this only maps a handful of its events to minimal frames.
+ * Returns the unsubscribe function.
  */
 export function bridgeSessionEvents(bus: SessionEventBus, events: RuntimeEvents): () => void {
   const offs = [
@@ -43,6 +43,73 @@ export function bridgeSessionEvents(bus: SessionEventBus, events: RuntimeEvents)
         ...(ev.exitCode !== undefined ? { exitCode: ev.exitCode } : {}),
         ...(ev.reason ? { reason: ev.reason } : {}),
       })
+    }),
+    // The event only carries fields now set on the descriptor, so an absent
+    // title/label/slug is sent as null (cleared) to drop the old value.
+    bus.on("session:renamed", ev => {
+      events.emit({
+        type: "session.updated",
+        at: ev.ts,
+        sessionId: ev.sessionId,
+        patch: {
+          title: ev.title ?? null,
+          label: ev.label ?? null,
+          slug: ev.slug ?? null,
+          ...(ev.renamedByUser !== undefined ? { renamedByUser: ev.renamedByUser } : {}),
+        },
+      })
+    }),
+    bus.on("session:pinned-changed", ev => {
+      events.emit({
+        type: "session.updated",
+        at: ev.ts,
+        sessionId: ev.sessionId,
+        patch: { pinned: ev.pinned },
+      })
+    }),
+    // No boolean on this event: it only fires when the session starts waiting.
+    bus.on("session:awaiting-input", ev => {
+      events.emit({
+        type: "session.updated",
+        at: ev.ts,
+        sessionId: ev.sessionId,
+        patch: { awaitingInput: true },
+      })
+    }),
+    // Never copy `reason` or `question`: only the flag is a list row field.
+    bus.on("session:awaiting-input-flagged", ev => {
+      events.emit({
+        type: "session.updated",
+        at: ev.ts,
+        sessionId: ev.sessionId,
+        patch: { awaitingInput: ev.awaitingInput },
+      })
+    }),
+    // Answering a structured question clears the flag with no turn start, so
+    // the row changes without a later session.state frame. Copy no answer text.
+    bus.on("session:awaiting-question-answered", ev => {
+      events.emit({
+        type: "session.updated",
+        at: ev.ts,
+        sessionId: ev.sessionId,
+        patch: { awaitingInput: false },
+      })
+    }),
+    // No row field of the list patch changes here; an empty patch tells the
+    // client to read that one row.
+    bus.on("session:resumed", ev => {
+      events.emit({
+        type: "session.updated",
+        at: ev.ts,
+        sessionId: ev.sessionId,
+        patch: {},
+      })
+    }),
+    // `ev.ids` is the requested order, possibly a subset: pinned sessions not
+    // listed keep their relative order after the listed ones. Re-read
+    // `GET /sessions` for the full pinned order.
+    bus.on("session:pinned-reordered", ev => {
+      events.emit({ type: "session.reordered", at: ev.ts, ids: ev.ids })
     }),
     bus.on("approval:requested", ev => {
       events.emit({
@@ -99,6 +166,18 @@ export function bridgeSessionEvents(bus: SessionEventBus, events: RuntimeEvents)
         sessionId: ev.sessionId,
         decision: ev.decision,
       })
+      // Approve/deny of a parked permission (and an answered multi-field
+      // question) deletes `awaitingInput`. Teardown/timeout cancellations and
+      // daemon-gate (`gate_`) resolutions only clear `awaitingPermission`, so
+      // they get no row patch.
+      if (ev.decision !== "cancelled" && !ev.permissionId.startsWith("gate_")) {
+        events.emit({
+          type: "session.updated",
+          at: ev.ts,
+          sessionId: ev.sessionId,
+          patch: { awaitingInput: false },
+        })
+      }
     }),
   ]
   return () => {

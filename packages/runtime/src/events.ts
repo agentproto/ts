@@ -98,6 +98,35 @@ export interface SessionEndedEvent {
   reason?: string
 }
 
+/** Only the list fields that changed on the row; apply to the held row. For
+ *  `title`, `label` and `slug`, `null` means the field was cleared. An empty
+ *  or unknown patch means the client reads
+ *  `GET /sessions/:id?fields=<its fields>`. */
+export interface SessionRowPatch {
+  title?: string | null
+  label?: string | null
+  slug?: string | null
+  renamedByUser?: boolean
+  pinned?: boolean
+  awaitingInput?: boolean
+}
+
+export interface SessionUpdatedEvent {
+  type: "session.updated"
+  at: string
+  sessionId: string
+  patch: SessionRowPatch
+}
+
+/** `ids` is the requested order; pinned sessions not listed keep their
+ *  relative order after the listed ones. Re-read `GET /sessions` for the full
+ *  pinned order. */
+export interface SessionReorderedEvent {
+  type: "session.reordered"
+  at: string
+  ids: string[]
+}
+
 export interface ApprovalRequestedEvent {
   type: "approval.requested"
   at: string
@@ -144,6 +173,8 @@ export type RuntimeEvent =
   | SessionCreatedEvent
   | SessionStateEvent
   | SessionEndedEvent
+  | SessionUpdatedEvent
+  | SessionReorderedEvent
   | ApprovalRequestedEvent
   | ApprovalResolvedEvent
   | PermissionRequestedEvent
