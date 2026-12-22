@@ -15,23 +15,37 @@ import { createReportDeliveryPort, type DeliveryPortEvents, type DeliveryPortReg
 import { exposedTargetOf } from "./exposed-targets.js"
 import { toolJobRegistry } from "./registry.js"
 import { createReportBatcher } from "./report.js"
-import { cancelJobsOnSessionKill, holdsOpenToolJob, toolJobWaitingSource, type ToolJobKillEvents } from "./session-state.js"
+import { cancelJobsOnSessionKill, holdsOpenToolJob, KEEP_JOBS_REASONS, toolJobWaitingSource, type ToolJobKillEvents } from "./session-state.js"
 import { registerToolJobTools } from "./tools.js"
 import type { DetachSetting } from "./types.js"
 import { withToolDetach, type ToolDetachSettings } from "./with-tool-detach.js"
 
 const SECRET_KEY = /token|secret|password|passwd|api[-_]?key|authorization|credential|cookie/i
+/** Secret-looking values wherever they sit: bearer / basic credentials, common token shapes. */
+const SECRET_VALUE = /\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}|\b(?:gh[pousr]_|sk-|xox[abprs]-|AKIA)[A-Za-z0-9_-]{8,}|\bauthorization:\s*\S+(?:\s+\S+)?/gi
 
-/** Arguments stored on a job: secret-looking keys scrubbed, depth bounded. */
-export function redactJobArgs(_tool: string, args: Record<string, unknown>): Record<string, unknown> {
+/**
+ * Arguments stored on a job (they land in `tool-jobs/<id>.json`): secret-looking keys and values
+ * scrubbed, depth bounded. `command_execute` keeps its `command` and `cwd` only: its `args` and
+ * `stdin` are replaced by a length marker, since they often carry credentials.
+ */
+export function redactJobArgs(tool: string, args: Record<string, unknown>): Record<string, unknown> {
   const walk = (v: unknown, depth: number): unknown => {
+    if (typeof v === "string") return v.replace(SECRET_VALUE, "[redacted]")
     if (depth > 6 || v === null || typeof v !== "object") return v
     if (Array.isArray(v)) return v.map(x => walk(x, depth + 1))
     return Object.fromEntries(
       Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, SECRET_KEY.test(k) ? "[redacted]" : walk(x, depth + 1)]),
     )
   }
-  return walk(args, 0) as Record<string, unknown>
+  const scrubbed = walk(args, 0) as Record<string, unknown>
+  if (tool !== "command_execute") return scrubbed
+  const { args: argv, stdin, ...rest } = scrubbed
+  return {
+    ...rest,
+    ...(Array.isArray(argv) ? { args: `[${argv.length} arguments, not stored]` } : {}),
+    ...(typeof args.stdin === "string" ? { stdin: `[${(args.stdin as string).length} characters, not stored]` } : {}),
+  }
 }
 
 type LineageRegistry = { get(id: string): { parentSessionId?: string } | undefined }
@@ -57,12 +71,17 @@ export function isWakeableCaller(sessions: Pick<WakeRegistry, "get"> | undefined
 
 /** Boot: delivery port, report batcher, kill hook, then the boot sweep. The registry is module
  *  scope, so a second start (another gateway in the same process) replaces the first. */
-export function startToolJobs(sessions: WakeRegistry, events: DeliveryPortEvents & ToolJobKillEvents): void {
+export function startToolJobs(
+  sessions: WakeRegistry,
+  events: DeliveryPortEvents & ToolJobKillEvents,
+  timing: { windowMs?: number; retryMs?: number } = {},
+): void {
   stopActive?.()
   activeSessions = sessions
   const port = createReportDeliveryPort(sessions, events)
   const batcher = createReportBatcher({
     port,
+    ...timing,
     onError: (sessionId, err, jobs) =>
       console.warn(
         `[tool-jobs] could not deliver the report of ${jobs.map(j => j.id).join(", ")} to session ${sessionId}: ` +
@@ -72,11 +91,16 @@ export function startToolJobs(sessions: WakeRegistry, events: DeliveryPortEvents
   // Subscribe before the sweep so a job found running at boot is reported.
   const offSettle = toolJobRegistry.onSettle(job => batcher.add(job))
   const offKill = cancelJobsOnSessionKill(toolJobRegistry, events)
+  // A killed session is not woken by reports still waiting in the batch.
+  const offDrop = events.on("session:exited", ev => {
+    if (ev.status === "killed" && !(ev.reason !== undefined && KEEP_JOBS_REASONS.has(ev.reason))) batcher.drop(ev.sessionId)
+  })
   void refreshSettings()
   void toolJobRegistry.sweepAtBoot().catch(() => undefined)
   stopActive = () => {
     offSettle()
     offKill()
+    offDrop()
     batcher.dispose()
     if (activeSessions === sessions) activeSessions = undefined
   }
@@ -144,21 +168,36 @@ export interface ImportedToolLister {
   listTools(alias: string): Promise<{ ok: true; tools: ReadonlyArray<{ name: string; _meta?: Record<string, unknown> }> } | { ok: false }>
 }
 
+/** `{alias, toolName}` of the imported tool a call reaches, or undefined: `mcp_imported_call`, or
+ *  `app_tool_call` with an `imported:<alias>/<toolName>` id (the form `performAppToolCall` parses). */
+export function importedTargetOf(tool: string, args: Record<string, unknown>): { alias: string; toolName: string } | undefined {
+  if (tool === "mcp_imported_call" && typeof args.alias === "string" && typeof args.toolName === "string") {
+    return { alias: args.alias, toolName: args.toolName }
+  }
+  if (tool === "app_tool_call" && typeof args.tool === "string" && args.tool.startsWith("imported:")) {
+    const rest = args.tool.slice("imported:".length)
+    const slash = rest.indexOf("/")
+    if (slash > 0) return { alias: rest.slice(0, slash), toolName: rest.slice(slash + 1) }
+  }
+  return undefined
+}
+
 /** An imported tool that lists `_meta.ui` returns a panel: its call stays synchronous. A lookup that
  *  hangs counts as "may return a panel" (3 s), so an unknown tool is never detached blind. */
 export function importedToolHasUi(lister: ImportedToolLister, timeoutMs = 3_000) {
   return async (tool: string, args: Record<string, unknown>): Promise<boolean> => {
-    if (tool !== "mcp_imported_call" || typeof args.alias !== "string" || typeof args.toolName !== "string") return false
+    const target = importedTargetOf(tool, args)
+    if (!target) return false
     let timer: ReturnType<typeof setTimeout> | undefined
     const timeout = new Promise<"timeout">(r => {
       timer = setTimeout(() => r("timeout"), timeoutMs)
       timer.unref?.()
     })
     try {
-      const out = await Promise.race([lister.listTools(args.alias).catch(() => ({ ok: false as const })), timeout])
+      const out = await Promise.race([lister.listTools(target.alias).catch(() => ({ ok: false as const })), timeout])
       if (out === "timeout") return true
       if (!out.ok) return false
-      const ui = out.tools.find(t => t.name === args.toolName)?._meta?.ui
+      const ui = out.tools.find(t => t.name === target.toolName)?._meta?.ui
       return typeof ui === "object" && ui !== null
     } finally {
       if (timer) clearTimeout(timer)
@@ -186,6 +225,7 @@ export function detachServer(server: McpServer, callerSessionId: string | undefi
     jobToolsDenied: () => toolDenyRefusal(opts.grants, "tool_job_get", callerSessionId) !== undefined,
     ...(opts.imports ? { staysSynchronous: importedToolHasUi(opts.imports) } : {}),
     configTargetOf,
+    isUpstreamCall: (tool, args) => importedTargetOf(tool, args) !== undefined,
     redactArgs: redactJobArgs,
     labelOf: (tool, args) =>
       tool === "mcp_imported_call" && typeof args.alias === "string" && typeof args.toolName === "string"

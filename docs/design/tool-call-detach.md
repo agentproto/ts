@@ -341,7 +341,7 @@ dead follower) and removes itself. An expiry settles the job as `timed-out`.
 
 | Call | Today | Slice |
 |---|---|---|
-| `review_run` (waits by default), `cron_run` (waits by default), `app_call`, `task_update` with a verify gate | Block until the run settles. No notice to the caller, or a notice that does not wake. | 1, as plain jobs: the handler promise is the job. |
+| `review_run` (waits by default), `cron_run` (waits by default), `app_call`, `task_update` with a verify gate | Block until the run settles. No notice to the caller, or a notice that does not wake. | Not in slice 1 (see section 7); opt in per tool with `tools.detach`. |
 | `agent_start` / `conversation_run` / `jury_run` with `wait: true`, `device_prompt` with `wait`, `app_run` sequence | Block for a whole turn or run. Nothing tells the caller when it ends. | 3, as plain jobs first, then a subscription where one exists (`notifyParent`, a one-shot follow). |
 | `workflow_start` | Already returns at once. Its outcome notice is `fyi`, so it never wakes. | 3: the notice is raised to `next-turn` when the caller asked for the run. |
 
@@ -421,8 +421,22 @@ before anything is allowed to return early.
    tools, widen the per-call argument if the cost in `tools/list` is
    acceptable.
 
-Slice 4 is the only behaviour change for an unconfigured host, and it comes
-last so the first three can be measured on the tools opted in.
+Slice 1 already changes behaviour for an unconfigured host: the built-in list
+is `auto` at 15 s, so a wakeable agent session that calls `command_execute`,
+`mcp_imported_call`, `app_tool_call` or an exposed app tool and waits past the
+threshold gets a job id and a later report, even with the host default at
+`never`. Callers the daemon cannot wake (external, terminal, command rows,
+unknown ids) and mounts without `tool_job_get` keep today's blocking call.
+Slice 4 flips the host default for every other tool, and comes last so the first
+three can be measured on the tools opted in.
+
+Slice 1 also keeps these records, on purpose: a `stopped` field on a cancelled job
+(`true`, `false`, or `"unknown"` for an imported call, where the upstream server only
+gets an advisory cancel); one retry of a failed report delivery after 10 s; job files
+and the jobs directory are owner-only (0600 / 0700) and job arguments are redacted;
+a stored result over 1 000 000 characters is cut and flagged `resultTruncated`;
+`tool_job_list` also reads the settled records on disk, so it survives a restart;
+pending reports of a killed session are dropped.
 
 ## 8. Does this need an AIP?
 

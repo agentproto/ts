@@ -86,6 +86,24 @@ describe("buildReportBlock", () => {
   })
 })
 
+describe("report block: UI and truncation notes", () => {
+  it("says a UI resource is available through tool_job_get", () => {
+    const text = buildReportBlock({
+      id: "tj_00000009", status: "done", callerSessionId: "s", tool: "mcp_imported_call", targetId: "agentproto/mcp_imported_call",
+      startedAt: new Date().toISOString(), result: { content: [{ type: "text", text: "ok" }], _meta: { ui: { resourceUri: "ui://x" } } },
+    })
+    expect(text).toContain("UI resource")
+    expect(text).toContain("tool_job_get")
+  })
+  it("says a truncated stored result was cut", () => {
+    const text = buildReportBlock({
+      id: "tj_0000000a", status: "done", callerSessionId: "s", tool: "t", targetId: "agentproto/t",
+      startedAt: new Date().toISOString(), result: { truncated: true }, resultTruncated: true,
+    })
+    expect(text).toContain("was cut")
+  })
+})
+
 describe("report batcher", () => {
   interface Call {
     sessionId: string
@@ -175,10 +193,44 @@ describe("report batcher", () => {
     port.deliver = async () => {
       throw new Error("down")
     }
-    const b = createReportBatcher({ port, onError: (_s, e) => errors.push(e) })
+    const b = createReportBatcher({ port, retryMs: 0, onError: (_s, e) => errors.push(e) })
     b.add(job())
     await vi.advanceTimersByTimeAsync(2_100)
     expect(errors).toHaveLength(1)
     expect(b.pending()).toEqual([])
+  })
+
+  it("retries a failed delivery once before reporting it, and reports the jobs", async () => {
+    const errors: Array<{ err: unknown; ids: string[] }> = []
+    let attempts = 0
+    port.deliver = async () => {
+      attempts++
+      if (attempts === 1) throw new Error("context full")
+    }
+    const b = createReportBatcher({ port, retryMs: 5_000, onError: (_s, err, jobs) => errors.push({ err, ids: jobs.map(j => j.id) }) })
+    b.add(job())
+    await vi.advanceTimersByTimeAsync(2_100)
+    expect(attempts).toBe(1)
+    await vi.advanceTimersByTimeAsync(5_100)
+    expect(attempts).toBe(2)
+    expect(errors).toEqual([])
+    // Both attempts fail: onError once, with the job ids.
+    port.deliver = async () => {
+      throw new Error("down")
+    }
+    b.add(job())
+    await vi.advanceTimersByTimeAsync(2_100 + 5_100)
+    expect(errors).toHaveLength(1)
+    expect(errors[0]!.ids.length).toBe(1)
+  })
+
+  it("drop forgets the reports waiting for a killed session", async () => {
+    const b = createReportBatcher({ port })
+    b.add(job())
+    expect(b.pending()).toEqual(["s1"])
+    b.drop("s1")
+    expect(b.pending()).toEqual([])
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(calls).toHaveLength(0)
   })
 })

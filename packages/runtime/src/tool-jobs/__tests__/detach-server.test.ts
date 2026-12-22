@@ -3,7 +3,7 @@
  * mounts that expose tool_job_get, imported tools without a UI), and what a delivered report is.
  */
 
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
@@ -13,8 +13,9 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { z } from "zod"
 
 import { withToolSubset } from "../../tools/tool-subset.js"
-import { detachServer, isWakeableCaller, registerJobTools, startToolJobs } from "../install.js"
-import { toolJobRegistry } from "../registry.js"
+import { detachServer, importedTargetOf, isWakeableCaller, registerJobTools, startToolJobs } from "../install.js"
+import { createToolJobRegistry, toolJobRegistry } from "../registry.js"
+import { registerToolJobTools } from "../tools.js"
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 const parse = (r: unknown): any => JSON.parse((r as { content: Array<{ text: string }> }).content[0]!.text)
@@ -63,7 +64,12 @@ async function mount(opts: {
     await gate
     return { content: [{ type: "text" as const, text: "ran" }] }
   })
-  server.tool("mcp_imported_call", "x", { alias: z.string(), toolName: z.string() }, async () => {
+  server.tool("mcp_imported_call", "x", { alias: z.string(), toolName: z.string() }, async (input, extra) => {
+    if (input.alias === "obey") await new Promise<void>(r => extra.signal.addEventListener("abort", () => r(), { once: true }))
+    else await gate
+    return { content: [{ type: "text" as const, text: "ran" }] }
+  })
+  server.tool("app_tool_call", "x", { appId: z.string(), tool: z.string() }, async () => {
     await gate
     return { content: [{ type: "text" as const, text: "ran" }] }
   })
@@ -134,11 +140,11 @@ describe("detachServer", () => {
   it("logs a failed delivery with the job and session ids, and the job stays readable", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const sessions = fakeSessions({ me: { kind: "agent-cli" } }, true)
-    startToolJobs(sessions, fakeEvents())
+    startToolJobs(sessions, fakeEvents(), { windowMs: 20, retryMs: 50 })
     const m = await mount({ caller: "me" })
     const res = parse((await call(m)).r)
     m.release()
-    await sleep(2_600)
+    await sleep(400)
     const text = warn.mock.calls.map(c => String(c[0])).join("\n")
     expect(text).toContain(res.jobId)
     expect(text).toContain("me")
@@ -184,6 +190,26 @@ describe("detachServer", () => {
     m.release()
   })
 
+  it("keeps an app_tool_call on an imported tool with a UI synchronous too", async () => {
+    startToolJobs(fakeSessions({ me: { kind: "agent-cli" } }), fakeEvents())
+    const imports = {
+      listTools: async () => ({ ok: true as const, tools: [{ name: "panel", _meta: { ui: { resourceUri: "ui://x" } } }, { name: "plain" }] }),
+    }
+    const m = await mount({ caller: "me", imports })
+    const ui = await call(m, "app_tool_call", { appId: "books", tool: "imported:crm/panel" })
+    expect(ui.r).toBe("pending")
+    const plain = await call(m, "app_tool_call", { appId: "books", tool: "imported:crm/plain" })
+    expect(parse(plain.r).detached).toBe(true)
+    m.release()
+  })
+
+  it("importedTargetOf reads both call shapes", () => {
+    expect(importedTargetOf("mcp_imported_call", { alias: "a", toolName: "b" })).toEqual({ alias: "a", toolName: "b" })
+    expect(importedTargetOf("app_tool_call", { appId: "x", tool: "imported:a/b/c" })).toEqual({ alias: "a", toolName: "b/c" })
+    expect(importedTargetOf("app_tool_call", { appId: "x", tool: "plain" })).toBeUndefined()
+    expect(importedTargetOf("command_execute", { alias: "a", toolName: "b" })).toBeUndefined()
+  })
+
   it("stays synchronous when the tool lookup hangs (an unknown tool is never detached blind)", async () => {
     startToolJobs(fakeSessions({ me: { kind: "agent-cli" } }), fakeEvents())
     const { importedToolHasUi } = await import("../install.js")
@@ -199,5 +225,75 @@ describe("tool job records", () => {
     const res = parse((await call(m)).r)
     expect(toolJobRegistry.get(res.jobId)?.ownerPid).toBe(process.pid)
     m.release()
+  })
+})
+
+describe("cancel honesty", () => {
+  it("reports an upstream (imported) call as stopped: unknown, never true", async () => {
+    startToolJobs(fakeSessions({ me: { kind: "agent-cli" } }), fakeEvents())
+    const m = await mount({ caller: "me" })
+    const res = parse((await call(m, "mcp_imported_call", { alias: "obey", toolName: "t" })).r)
+    expect(res.detached).toBe(true)
+    const cancel = parse(await m.client.callTool({ name: "tool_job_cancel", arguments: { jobId: res.jobId } }))
+    expect(cancel).toMatchObject({ cancelled: true, stopped: "unknown" })
+    expect(cancel.note).toMatch(/advisory cancel/)
+    expect(toolJobRegistry.get(res.jobId)?.stopped).toBe("unknown")
+    const onDisk = JSON.parse(readFileSync(join(toolJobRegistry.dir(), `${res.jobId}.json`), "utf8"))
+    expect(onDisk.stopped).toBe("unknown")
+  }, 15_000)
+
+  it("a session kill records whether the work stopped, and persists it", async () => {
+    startToolJobs(fakeSessions({ me: { kind: "agent-cli" } }), fakeEvents())
+    const m = await mount({ caller: "me" })
+    const res = parse((await call(m, "mcp_imported_call", { alias: "obey", toolName: "t" })).r)
+    expect(res.detached).toBe(true)
+    expect(toolJobRegistry.cancelAllForCaller("me")).toBe(1)
+    await sleep(400)
+    expect(toolJobRegistry.get(res.jobId)).toMatchObject({ status: "cancelled", failureReason: "session-killed", stopped: "unknown" })
+    const onDisk = JSON.parse(readFileSync(join(toolJobRegistry.dir(), `${res.jobId}.json`), "utf8"))
+    expect(onDisk.stopped).toBe("unknown")
+  }, 15_000)
+})
+
+describe("kill drops pending reports", () => {
+  it("a killed session is not woken by a report still waiting in the batch", async () => {
+    const handlers: Array<(ev: any) => void> = []
+    const events = { onAny: () => () => {}, on: (_n: string, h: (ev: any) => void) => (handlers.push(h), () => {}) }
+    const sessions = fakeSessions({ me: { kind: "agent-cli" } })
+    startToolJobs(sessions, events as never)
+    const m = await mount({ caller: "me" })
+    const res = parse((await call(m)).r)
+    expect(res.detached).toBe(true)
+    m.release()
+    await sleep(100)
+    for (const h of handlers) h({ sessionId: "me", status: "killed", reason: "operator" })
+    await sleep(2_600)
+    expect(sessions.delivered).toEqual([])
+  }, 15_000)
+})
+
+describe("tool_job_list reads the disk", () => {
+  it("lists a settled job after a restart, from its record", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tj-list-"))
+    const before = createToolJobRegistry({ dir })
+    const { job, promise } = before.start({
+      tool: "command_execute", targetId: "agentproto/command_execute", callerSessionId: "me", args: {},
+      run: async () => "done-text",
+    } as never)
+    await before.markDetached(job.id)
+    await promise
+    await sleep(100)
+    const restarted = createToolJobRegistry({ dir })
+    const server = new McpServer({ name: "t", version: "0" })
+    registerToolJobTools(server, { registry: restarted, callerSessionId: "me" } as never)
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await server.connect(a)
+    const client = new Client({ name: "c", version: "0" })
+    await client.connect(b)
+    const list = parse(await client.callTool({ name: "tool_job_list", arguments: {} }))
+    expect(list.jobs.map((j: { id: string }) => j.id)).toContain(job.id)
+    const open = parse(await client.callTool({ name: "tool_job_list", arguments: { openOnly: true } }))
+    expect(open.jobs).toEqual([])
+    await client.close()
   })
 })

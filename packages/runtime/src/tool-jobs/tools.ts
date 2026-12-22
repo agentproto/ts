@@ -71,14 +71,17 @@ export function registerToolJobTools(server: McpServer, deps: ToolJobToolsDeps):
     },
     async ({ openOnly }) => {
       if (callerSessionId === undefined) return callerRequired()
-      const jobs = registry.listByCaller(callerSessionId, openOnly ? { openOnly: true } : undefined)
-      return text({ jobs: jobs.map(summary) })
+      const live = registry.listByCaller(callerSessionId, openOnly ? { openOnly: true } : undefined)
+      // Settled jobs are retained on disk for 24 h: they survive a daemon restart.
+      const seen = new Set(live.map(j => j.id))
+      const stored = openOnly ? [] : (await registry.listStored(callerSessionId)).filter(j => !seen.has(j.id))
+      return text({ jobs: [...live, ...stored].map(summary) })
     },
   )
 
   server.tool(
     "tool_job_cancel",
-    "Cancel a running tool job: its abort signal fires and the job settles as cancelled. A job that already settled is left as it is. `stopped` says whether the work really ended within 3 s; `stopped: false` means the tool ignores its abort signal and may still be running.",
+    "Cancel a running tool job: its abort signal fires and the job settles as cancelled. A job that already settled is left as it is. `stopped` says whether the work really ended within 3 s: `true`; `false` when the tool ignores its abort signal and may still be running; `unknown` for an imported tool, where the upstream server only receives an advisory cancel.",
     { jobId: JOB_ID.describe("Job id to cancel (tj_...).") },
     async ({ jobId }) => {
       if (callerSessionId === undefined) return callerRequired()
@@ -86,13 +89,16 @@ export function registerToolJobTools(server: McpServer, deps: ToolJobToolsDeps):
       if (!job || !visible(job)) return notFound(jobId)
       const cancelled = registry.cancel(jobId, "cancelled by tool_job_cancel")
       const stopped = cancelled ? await handlerStopped(jobId, deps.stopWaitMs ?? CANCEL_STOP_WAIT_MS) : undefined
-      if (stopped !== undefined) job.stopped = stopped
+      if (stopped !== undefined) await registry.markStopped(jobId, stopped)
       return text({
         jobId,
         cancelled,
         status: registry.get(jobId)?.status ?? job.status,
         ...(stopped !== undefined ? { stopped } : {}),
         ...(stopped === false ? { note: "The work could not be stopped and may still be running." } : {}),
+        ...(stopped === "unknown"
+          ? { note: "The local call was aborted. The upstream server only receives an advisory cancel and may still be running the work." }
+          : {}),
       })
     },
   )

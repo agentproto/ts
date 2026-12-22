@@ -52,6 +52,29 @@ const STATUS_REASON: Record<string, ToolJobFailureReason | undefined> = {
   "timed-out": "timed-out",
 }
 
+/** A stored result over this many characters is cut (the file and the memory copy both). */
+export const MAX_STORED_RESULT_CHARS = 1_000_000
+
+function storeResult(job: ToolJob, result: unknown): void {
+  let text: string | undefined
+  try {
+    text = JSON.stringify(result)
+  } catch {
+    text = undefined
+  }
+  if (text !== undefined && text.length > MAX_STORED_RESULT_CHARS) {
+    job.result = {
+      truncated: true,
+      originalChars: text.length,
+      note: `The result was larger than ${MAX_STORED_RESULT_CHARS} characters: only its first characters are kept.`,
+      preview: text.slice(0, MAX_STORED_RESULT_CHARS),
+    }
+    job.resultTruncated = true
+    return
+  }
+  job.result = result
+}
+
 /** True when a process with this pid exists (EPERM means it exists, owned by someone else). */
 function pidAlive(pid: number): boolean {
   try {
@@ -82,7 +105,7 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
     const job = entry.job
     job.status = bgJob.status
     if (bgJob.endedAt) job.endedAt = bgJob.endedAt
-    if (bgJob.status === "done") job.result = bgJob.result
+    if (bgJob.status === "done") storeResult(job, bgJob.result)
     if (bgJob.error !== undefined) job.error = bgJob.error
     if (bgJob.status !== "running" && bgJob.status !== "done") {
       job.failureReason = entry.reason ?? STATUS_REASON[bgJob.status]
@@ -274,6 +297,34 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
       return settled
     },
 
+    async markStopped(id, stopped) {
+      const entry = live(id)
+      if (!entry) return
+      entry.job.stopped = stopped
+      // A settled job's record is rewritten with the field (queued behind any write in flight).
+      await bg.rewrite(id)
+    },
+
+    async listStored(caller) {
+      let names: string[] = []
+      try {
+        names = await readdir(dirOf())
+      } catch {
+        return []
+      }
+      const idRe = new RegExp(`^${TOOL_JOB_ID_PREFIX}[0-9a-f]{8}\\.json$`)
+      const out: ToolJob[] = []
+      for (const name of names.filter(n => idRe.test(n))) {
+        try {
+          const rec = JSON.parse(await readFile(join(dirOf(), name), "utf8")) as ToolJob
+          if (rec.callerSessionId === caller && rec.detachedAt !== undefined) out.push(rec)
+        } catch {
+          // A torn or foreign file is not a job.
+        }
+      }
+      return out.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
+    },
+
     async read(id) {
       const mem = live(id)
       if (mem) return mem.job
@@ -283,8 +334,8 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
 
   async function writeRecord(job: ToolJob, dir: string = dirOf()): Promise<void> {
     try {
-      await mkdir(dir, { recursive: true })
-      await writeFile(join(dir, `${job.id}.json`), JSON.stringify(job))
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      await writeFile(join(dir, `${job.id}.json`), JSON.stringify(job), { mode: 0o600 })
     } catch {
       // Best effort: the in-memory record still serves `get`.
     }

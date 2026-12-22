@@ -49,7 +49,7 @@ export interface ToolJobKillEvents {
 
 /** Reasons that end a session without the operator or caller meaning to stop
  *  its work: the jobs survive them (a restart resumes the session). */
-const KEEP_JOBS_REASONS: ReadonlySet<string> = new Set(["daemon-restart", "idle-reaped", "guard-reaped"])
+export const KEEP_JOBS_REASONS: ReadonlySet<string> = new Set(["daemon-restart", "idle-reaped", "guard-reaped"])
 
 /**
  * Cancel every open job of a session once it is killed. Returns the

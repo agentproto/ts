@@ -29,6 +29,7 @@ import { currentTurnTaskReservation } from "../lifecycle/turn-task-context.js"
 import {
   DETACHED_HINT,
   DETACH_META_KEY,
+  MAX_OPEN_TOOL_JOBS_PER_SESSION,
   type DetachMode,
   type DetachResolution,
   type DetachResolveInput,
@@ -72,6 +73,9 @@ export interface ToolDetachOptions {
   redactArgs?: (tool: string, args: Record<string, unknown>) => Record<string, unknown>
   /** The target a call really addresses, for the config layer (`<alias>/<tool>`, `app:<id>/<tool>`). */
   configTargetOf?: (tool: string, args: Record<string, unknown>) => string | undefined
+  /** True for a call whose work runs on an upstream MCP server (an imported tool): aborting it only
+   *  cancels the local request, so `stopped` is reported as `"unknown"`, never `true`. */
+  isUpstreamCall?: (tool: string, args: Record<string, unknown>) => boolean
   /** Short label for the waiting-on views. Default: the tool name. */
   labelOf?: (tool: string, args: Record<string, unknown>) => string | undefined
 }
@@ -79,18 +83,25 @@ export interface ToolDetachOptions {
 interface HandlerState {
   settled: Promise<void>
   done: boolean
+  /** The work runs on an upstream server: a local abort does not prove it stopped. */
+  upstream: boolean
 }
+
+/** Calls started and not yet detached or finished, per caller: they count against the job cap, so
+ *  parallel calls cannot all pass the check before any of them detaches. */
+const reserved = new Map<string, number>()
 /** Detached handlers by job id, so `tool_job_cancel` can tell whether the work really stopped. */
 const handlers = new Map<string, HandlerState>()
 
 /**
  * After a cancel: did the handler actually finish within `waitMs`? `undefined` when the job is not
- * one of this wrapper's. A tool that ignores its abort signal keeps running: `false`.
+ * one of this wrapper's. A tool that ignores its abort signal keeps running: `false`. A call whose
+ * work runs upstream (an imported tool) is `"unknown"` even when the local call ended.
  */
-export async function handlerStopped(jobId: string, waitMs: number): Promise<boolean | undefined> {
+export async function handlerStopped(jobId: string, waitMs: number): Promise<boolean | "unknown" | undefined> {
   const h = handlers.get(jobId)
   if (!h) return undefined
-  if (h.done) return true
+  if (h.done) return h.upstream ? "unknown" : true
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<void>(r => {
     timer = setTimeout(r, waitMs)
@@ -98,7 +109,8 @@ export async function handlerStopped(jobId: string, waitMs: number): Promise<boo
   })
   await Promise.race([h.settled, timeout])
   if (timer) clearTimeout(timer)
-  return h.done
+  if (!h.done) return false
+  return h.upstream ? "unknown" : true
 }
 
 /** Servers already wrapped (and the proxies returned for them): install once. */
@@ -206,6 +218,16 @@ function prepareRegister(
   return { config, hadSchema, sdkArgs: hadSchema, injected: false, bypass: false }
 }
 
+/** How long after a job abort the wrapper waits to see whether the handler really ended. */
+const STOP_WAIT_MS = 3_000
+
+/** After a job abort: persist whether the handler really stopped (unless a cancel already did). */
+async function recordStopped(registry: ToolJobRegistry, jobId: string): Promise<void> {
+  const stopped = await handlerStopped(jobId, STOP_WAIT_MS)
+  if (stopped === undefined || registry.get(jobId)?.stopped !== undefined) return
+  await registry.markStopped(jobId, stopped)
+}
+
 /** The call was kept synchronous only because the session holds its maximum of open jobs: say so. */
 function withJobCapNote(result: unknown): unknown {
   if (!isRecord(result)) return result
@@ -251,122 +273,155 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
         settings = undefined
       }
       const meta = metaMode(extra?._meta)
-      const resolution = opts.resolve({
-        targetId,
-        tool: name,
-        ...(opts.configTargetOf?.(name, args) ? { configTargetId: opts.configTargetOf(name, args)! } : {}),
-        callerSessionId: opts.callerSessionId,
-        ...(callArg ? { callArg } : {}),
-        ...(meta !== undefined ? { meta } : {}),
-        ...(settings?.session ? { session: settings.session } : {}),
-        ...(settings?.config ? { config: settings.config } : {}),
-        ...(settings?.hostDefault ? { hostDefault: settings.hostDefault } : {}),
-        answeredAsTask: currentTurnTaskReservation() !== undefined,
-        openJobCount: opts.registry.openCount(opts.callerSessionId),
-        callerWakeable: opts.isCallerWakeable ? opts.isCallerWakeable(opts.callerSessionId) : true,
-        jobToolsAvailable: jobToolSeen && !(opts.jobToolsDenied?.() ?? false),
-      })
+      const caller = opts.callerSessionId
+      const openJobs = (): number => opts.registry.openCount(caller) + (reserved.get(caller) ?? 0)
+      const resolveWith = (openJobCount: number): DetachResolution =>
+        opts.resolve({
+          targetId,
+          tool: name,
+          ...(opts.configTargetOf?.(name, args) ? { configTargetId: opts.configTargetOf(name, args)! } : {}),
+          callerSessionId: caller,
+          ...(callArg ? { callArg } : {}),
+          ...(meta !== undefined ? { meta } : {}),
+          ...(settings?.session ? { session: settings.session } : {}),
+          ...(settings?.config ? { config: settings.config } : {}),
+          ...(settings?.hostDefault ? { hostDefault: settings.hostDefault } : {}),
+          answeredAsTask: currentTurnTaskReservation() !== undefined,
+          openJobCount,
+          callerWakeable: opts.isCallerWakeable ? opts.isCallerWakeable(caller) : true,
+          jobToolsAvailable: jobToolSeen && !(opts.jobToolsDenied?.() ?? false),
+        })
+      const resolution = resolveWith(openJobs())
+      // The note says why a call that WOULD have detached ran synchronously: only then.
+      const wouldDetach = (): boolean => resolveWith(0).mode !== "never"
       if (resolution.mode === "never") {
         const out = await invoke(extra)
-        return resolution.reason === "job-cap" ? withJobCapNote(out) : out
+        return resolution.reason === "job-cap" && wouldDetach() ? withJobCapNote(out) : out
       }
       if (opts.staysSynchronous && (await opts.staysSynchronous(name, args))) return invoke(extra)
-
-      const registry = opts.registry
-      const requestSignal = extra?.signal instanceof AbortSignal ? extra.signal : undefined
-      // The handler's own signal: follows the request until the call detaches,
-      // then follows the job (cancel, session kill, boot sweep).
-      const handlerCtl = new AbortController()
-      const onRequestAbort = (): void => handlerCtl.abort(requestSignal?.reason)
-      if (requestSignal) {
-        if (requestSignal.aborted) onRequestAbort()
-        else requestSignal.addEventListener("abort", onRequestAbort, { once: true })
+      // Re-check the cap after the lookup and reserve the slot with no await in between, so
+      // parallel calls cannot all pass before any of them detaches.
+      if (openJobs() >= MAX_OPEN_TOOL_JOBS_PER_SESSION) return withJobCapNote(await invoke(extra))
+      reserved.set(caller, (reserved.get(caller) ?? 0) + 1)
+      let released = false
+      const release = (): void => {
+        if (released) return
+        released = true
+        const n = (reserved.get(caller) ?? 1) - 1
+        if (n <= 0) reserved.delete(caller)
+        else reserved.set(caller, n)
       }
-      const handlerExtra = { ...(extra ?? {}), signal: handlerCtl.signal }
+      try {
+        return await detachFlow()
+      } finally {
+        release()
+      }
 
-      const { job, promise } = registry.start({
-        callerSessionId: opts.callerSessionId,
-        tool: name,
-        targetId,
-        args: opts.redactArgs ? opts.redactArgs(name, args) : args,
-        ...(opts.labelOf?.(name, args) ? { label: opts.labelOf(name, args)! } : {}),
-        run: async signal => {
-          if (signal.aborted) handlerCtl.abort(signal.reason)
-          else signal.addEventListener("abort", () => handlerCtl.abort(signal.reason), { once: true })
-          return await runWithDetachMode({ mode: resolution.mode, signal: handlerCtl.signal }, () => invoke(handlerExtra))
-        },
-      })
-
-      const state: HandlerState = { done: false, settled: Promise.resolve() }
-      state.settled = promise.then(
-        () => undefined,
-        () => undefined,
-      ).then(() => {
-        state.done = true
-        setTimeout(() => handlers.delete(job.id), 10 * 60_000).unref?.()
-      })
-      handlers.set(job.id, state)
-
-      type Outcome = { kind: "done"; value: unknown } | { kind: "error"; error: unknown } | { kind: "timer" } | { kind: "aborted" }
-      const outcome = await new Promise<Outcome>(resolve => {
-        let timer: ReturnType<typeof setTimeout> | undefined
-        const finish = (o: Outcome): void => {
-          if (timer) clearTimeout(timer)
-          requestSignal?.removeEventListener("abort", onAbort)
-          resolve(o)
+      async function detachFlow(): Promise<unknown> {
+        const registry = opts.registry
+        const requestSignal = extra?.signal instanceof AbortSignal ? extra.signal : undefined
+        // The handler's own signal: follows the request until the call detaches,
+        // then follows the job (cancel, session kill, boot sweep).
+        const handlerCtl = new AbortController()
+        const onRequestAbort = (): void => handlerCtl.abort(requestSignal?.reason)
+        if (requestSignal) {
+          if (requestSignal.aborted) onRequestAbort()
+          else requestSignal.addEventListener("abort", onRequestAbort, { once: true })
         }
-        const onAbort = (): void => finish({ kind: "aborted" })
-        if (resolution.mode === "always") {
-          finish({ kind: "timer" })
-          return
-        }
-        timer = setTimeout(() => finish({ kind: "timer" }), resolution.afterMs)
-        promise.then(
-          value => finish({ kind: "done", value }),
-          error => finish({ kind: "error", error }),
-        )
-        requestSignal?.addEventListener("abort", onAbort, { once: true })
-      })
+        const handlerExtra = { ...(extra ?? {}), signal: handlerCtl.signal }
 
-      if (outcome.kind === "done") {
-        requestSignal?.removeEventListener("abort", onRequestAbort)
-        registry.drop(job.id)
-        return outcome.value
-      }
-      if (outcome.kind === "error") {
-        requestSignal?.removeEventListener("abort", onRequestAbort)
-        registry.drop(job.id)
-        throw outcome.error
-      }
-      if (outcome.kind === "aborted") {
-        // The request is gone and nobody is waiting: stop the work, keep nothing.
-        handlerCtl.abort(requestSignal?.reason)
-        registry.drop(job.id)
-        promise.catch(() => undefined)
-        throw new Error(`${name}: request aborted`)
-      }
-      // Timer first. From here the handler follows the job, not the request.
-      requestSignal?.removeEventListener("abort", onRequestAbort)
-      promise.catch(() => undefined)
-      const detachedJob = await registry.markDetached(job.id)
-      if (!detachedJob) {
-        // The registry could not take the job over: stay synchronous.
-        requestSignal?.addEventListener("abort", onRequestAbort, { once: true })
-        try {
-          return await promise
-        } finally {
+        let jobId: string | undefined
+        const { job, promise } = registry.start({
+          callerSessionId: opts.callerSessionId,
+          tool: name,
+          targetId,
+          args: opts.redactArgs ? opts.redactArgs(name, args) : args,
+          ...(opts.labelOf?.(name, args) ? { label: opts.labelOf(name, args)! } : {}),
+          run: async signal => {
+            // The job's own abort (tool_job_cancel, session kill, boot sweep) stops the handler and
+            // records whether it really ended.
+            const onJobAbort = (): void => {
+              handlerCtl.abort(signal.reason)
+              if (jobId) void recordStopped(opts.registry, jobId)
+            }
+            if (signal.aborted) handlerCtl.abort(signal.reason)
+            else signal.addEventListener("abort", onJobAbort, { once: true })
+            return await runWithDetachMode({ mode: resolution.mode, signal: handlerCtl.signal }, () => invoke(handlerExtra))
+          },
+        })
+
+        jobId = job.id
+        const state: HandlerState = { done: false, settled: Promise.resolve(), upstream: opts.isUpstreamCall?.(name, args) === true }
+        state.settled = promise.then(
+          () => undefined,
+          () => undefined,
+        ).then(() => {
+          state.done = true
+          setTimeout(() => handlers.delete(job.id), 10 * 60_000).unref?.()
+        })
+        handlers.set(job.id, state)
+
+        type Outcome = { kind: "done"; value: unknown } | { kind: "error"; error: unknown } | { kind: "timer" } | { kind: "aborted" }
+        const outcome = await new Promise<Outcome>(resolve => {
+          let timer: ReturnType<typeof setTimeout> | undefined
+          const finish = (o: Outcome): void => {
+            if (timer) clearTimeout(timer)
+            requestSignal?.removeEventListener("abort", onAbort)
+            resolve(o)
+          }
+          const onAbort = (): void => finish({ kind: "aborted" })
+          if (resolution.mode === "always") {
+            finish({ kind: "timer" })
+            return
+          }
+          timer = setTimeout(() => finish({ kind: "timer" }), resolution.afterMs)
+          promise.then(
+            value => finish({ kind: "done", value }),
+            error => finish({ kind: "error", error }),
+          )
+          requestSignal?.addEventListener("abort", onAbort, { once: true })
+        })
+
+        if (outcome.kind === "done") {
           requestSignal?.removeEventListener("abort", onRequestAbort)
           registry.drop(job.id)
+          return outcome.value
         }
+        if (outcome.kind === "error") {
+          requestSignal?.removeEventListener("abort", onRequestAbort)
+          registry.drop(job.id)
+          throw outcome.error
+        }
+        if (outcome.kind === "aborted") {
+          // The request is gone and nobody is waiting: stop the work, keep nothing.
+          handlerCtl.abort(requestSignal?.reason)
+          registry.drop(job.id)
+          promise.catch(() => undefined)
+          throw new Error(`${name}: request aborted`)
+        }
+        // Timer first. From here the handler follows the job, not the request.
+        requestSignal?.removeEventListener("abort", onRequestAbort)
+        promise.catch(() => undefined)
+        const detachedJob = await registry.markDetached(job.id)
+        if (!detachedJob) {
+          // The registry could not take the job over: stay synchronous.
+          requestSignal?.addEventListener("abort", onRequestAbort, { once: true })
+          try {
+            return await promise
+          } finally {
+            requestSignal?.removeEventListener("abort", onRequestAbort)
+            registry.drop(job.id)
+          }
+        }
+        const detached: DetachedResult = {
+          detached: true,
+          jobId: job.id,
+          tool: name,
+          startedAt: job.startedAt,
+          hint: DETACHED_HINT,
+        }
+        return { content: [{ type: "text" as const, text: JSON.stringify(detached) }] }
       }
-      const detached: DetachedResult = {
-        detached: true,
-        jobId: job.id,
-        tool: name,
-        startedAt: job.startedAt,
-        hint: DETACHED_HINT,
-      }
-      return { content: [{ type: "text" as const, text: JSON.stringify(detached) }] }
     }
   }
 

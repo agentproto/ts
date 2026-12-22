@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { resolveDetach } from "../detach-config.js"
 import { rememberExposedTarget } from "../exposed-targets.js"
-import { cachedSettings, configTargetOf } from "../install.js"
+import { cachedSettings, configTargetOf, redactJobArgs } from "../install.js"
 
 describe("configTargetOf", () => {
   it("derives the imported and the app target of a call", () => {
@@ -80,5 +80,28 @@ describe("cachedSettings", () => {
     fail = true
     await c.refresh()
     expect(c.get()?.hostDefault?.mode).toBe("auto")
+  })
+})
+
+describe("redactJobArgs", () => {
+  it("stores command_execute's args and stdin as length markers, keeps the command", () => {
+    const out = redactJobArgs("command_execute", {
+      command: "curl",
+      args: ["-H", "Authorization: Bearer abcdefghijklmnop", "https://x"],
+      stdin: "password=hunter2",
+      cwd: "/w",
+    })
+    expect(out).toEqual({ command: "curl", cwd: "/w", args: "[3 arguments, not stored]", stdin: "[16 characters, not stored]" })
+    expect(JSON.stringify(out)).not.toMatch(/Bearer|hunter2/)
+  })
+  it("scrubs secret-looking keys and values for every tool", () => {
+    const out = redactJobArgs("mcp_imported_call", {
+      alias: "crm",
+      args: { api_key: "k", note: "use Bearer abcdefghijklmnop please", token_url: "x", nested: { text: "ghp_abcdefghijklmnop1234" } },
+    }) as { args: Record<string, any> }
+    expect(out.args.api_key).toBe("[redacted]")
+    expect(out.args.token_url).toBe("[redacted]")
+    expect(out.args.note).toBe("use [redacted] please")
+    expect(out.args.nested.text).toBe("[redacted]")
   })
 })

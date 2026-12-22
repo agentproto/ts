@@ -859,7 +859,7 @@ describe("runCommand — timeouts are honest and reap the whole process group", 
   )
 })
 
-describe("runCommand — an abort signal kills the process group (tool job cancel)", () => {
+describe("runCommand: an abort signal kills the process group (tool job cancel)", () => {
   it.skipIf(process.platform === "win32")("kills the child and its grandchild when the signal aborts", async () => {
     const ctl = new AbortController()
     const started = Date.now()

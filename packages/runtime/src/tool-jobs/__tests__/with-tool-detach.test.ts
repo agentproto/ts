@@ -378,26 +378,71 @@ describe("withToolDetach", () => {
     await sleep(700)
   })
 
-  it("says why a call stayed synchronous when the job cap forced it", async () => {
+  it("parallel calls cannot all pass the job cap before any of them detaches", async () => {
     const raw = new McpServer({ name: "t", version: "0" })
     const registry = createToolJobRegistry({ dir: mkdtempSync(join(tmpdir(), "tj-")) })
     const server = withToolDetach(raw, {
-      callerSessionId: "sess_a",
+      callerSessionId: "sess_race",
       registry,
-      resolve: i => resolveDetach({ ...i, openJobCount: 16 }),
+      resolve: resolveDetach,
       injectsArgument: () => false,
-      settings: () => ({ config: { "agentproto/quick": { mode: "always" } } }),
+      settings: () => ({ config: { "agentproto/slow": { mode: "auto", afterMs: 1000 } } }),
     })
-    registerToolJobTools(server, { registry, callerSessionId: "sess_a" })
-    server.tool("quick", "x", {}, async () => ({ content: [{ type: "text" as const, text: "done" }] }))
+    registerToolJobTools(server, { registry, callerSessionId: "sess_race" })
+    let release: () => void = () => {}
+    const gate = new Promise<void>(r => (release = r))
+    server.tool("slow", "x", {}, async () => {
+      await gate
+      return { content: [{ type: "text" as const, text: "finished" }] }
+    })
     const [a, b] = InMemoryTransport.createLinkedPair()
     await raw.connect(b)
     const c = new Client({ name: "c", version: "0" })
     await c.connect(a)
-    const r = (await c.callTool({ name: "quick", arguments: {} })) as { content: Array<{ text: string }>; _meta?: Record<string, any> }
-    expect(r.content[0]!.text).toBe("done")
-    expect(r._meta?.["io.agentproto/detach"]).toMatchObject({ detached: false, reason: "job-cap" })
-  })
+    const calls = Array.from({ length: 30 }, () => c.callTool({ name: "slow", arguments: {} }))
+    await sleep(1500)
+    expect(registry.openCount("sess_race")).toBe(16)
+    release()
+    const results = (await Promise.all(calls)) as Array<{ content: Array<{ text: string }>; _meta?: Record<string, any> }>
+    const detached = results.filter(r => r.content[0]!.text.includes('"detached":true'))
+    const sync = results.filter(r => r.content[0]!.text === "finished")
+    expect(detached).toHaveLength(16)
+    expect(sync).toHaveLength(14)
+    for (const r of sync) expect(r._meta?.["io.agentproto/detach"]).toMatchObject({ detached: false, reason: "job-cap" })
+  }, 15_000)
+
+  it("at the job cap, only a call that would have detached gets the cap note", async () => {
+    const raw = new McpServer({ name: "t", version: "0" })
+    const registry = createToolJobRegistry({ dir: mkdtempSync(join(tmpdir(), "tj-")) })
+    const server = withToolDetach(raw, {
+      callerSessionId: "sess_cap",
+      registry,
+      resolve: resolveDetach,
+      injectsArgument: t => t === "listed",
+      settings: () => ({ config: { "agentproto/listed": { mode: "always" } } }),
+    })
+    registerToolJobTools(server, { registry, callerSessionId: "sess_cap" })
+    let release: () => void = () => {}
+    const gate = new Promise<void>(r => (release = r))
+    server.tool("listed", "x", { n: z.number().optional() }, async () => {
+      await gate
+      return { content: [{ type: "text" as const, text: "listed-done" }] }
+    })
+    server.tool("unlisted", "x", {}, async () => ({ content: [{ type: "text" as const, text: "unlisted-done" }] }))
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await raw.connect(b)
+    const c = new Client({ name: "c", version: "0" })
+    await c.connect(a)
+    for (let i = 0; i < 16; i++) expect(parse(await c.callTool({ name: "listed", arguments: {} })).detached).toBe(true)
+    expect(registry.openCount("sess_cap")).toBe(16)
+    const note = (r: unknown) => (r as { _meta?: Record<string, unknown> })._meta?.["io.agentproto/detach"]
+    // An unlisted tool and an explicit `never` are untouched.
+    expect(note(await c.callTool({ name: "unlisted", arguments: {} }))).toBeUndefined()
+    release()
+    const never = (await c.callTool({ name: "listed", arguments: { detach: "never" } })) as { content: Array<{ text: string }> }
+    expect(never.content[0]!.text).toBe("listed-done")
+    expect(note(never)).toBeUndefined()
+  }, 15_000)
 
   it("a handler that throws synchronously settles the job instead of leaving it running", async () => {
     const raw = new McpServer({ name: "t", version: "0" })

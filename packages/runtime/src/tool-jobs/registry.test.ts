@@ -1,9 +1,9 @@
-import { mkdtemp, readdir, readFile, rm, writeFile, mkdir } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rm, stat, writeFile, mkdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { createToolJobRegistry } from "./registry.js"
+import { createToolJobRegistry, MAX_STORED_RESULT_CHARS } from "./registry.js"
 import { MAX_OPEN_TOOL_JOBS_PER_SESSION, toolJobWaitingOn, type ToolJob } from "./types.js"
 
 let dir: string
@@ -176,5 +176,70 @@ describe("tool-job registry", () => {
     expect(job.ownerPid).toBe(process.pid)
     expect(await reg.sweepAtBoot()).toEqual([])
     void promise
+  })
+
+  it("writes job files owner-only (0600)", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const { job } = reg.start(input(async () => "ok"))
+    await reg.markDetached(job.id)
+    await tick()
+    const mode = (await stat(join(dir, `${job.id}.json`))).mode & 0o777
+    expect(mode).toBe(0o600)
+  })
+
+  it("persists `stopped` on a settled job's record", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const { job } = reg.start(input(() => new Promise(() => {})))
+    await reg.markDetached(job.id)
+    reg.cancel(job.id)
+    await tick()
+    await reg.markStopped(job.id, false)
+    expect(reg.get(job.id)?.stopped).toBe(false)
+    expect(JSON.parse(await readFile(join(dir, `${job.id}.json`), "utf8"))).toMatchObject({ status: "cancelled", stopped: false })
+  })
+
+  it("cuts a stored result over the size cap and says so", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const big = { content: [{ type: "text", text: "x".repeat(MAX_STORED_RESULT_CHARS + 10) }] }
+    const { job, promise } = reg.start(input(async () => big))
+    await reg.markDetached(job.id)
+    await promise
+    await tick()
+    const got = reg.get(job.id)!
+    expect(got.resultTruncated).toBe(true)
+    expect((got.result as { truncated: boolean; preview: string }).truncated).toBe(true)
+    expect((got.result as { preview: string }).preview.length).toBe(MAX_STORED_RESULT_CHARS)
+    const onDisk = JSON.parse(await readFile(join(dir, `${job.id}.json`), "utf8"))
+    expect(onDisk.resultTruncated).toBe(true)
+  })
+
+  it("listStored finds a caller's settled jobs on disk, as a restarted daemon would", async () => {
+    const first = createToolJobRegistry({ dir })
+    const a = first.start(input(async () => "one", "s1"))
+    const b = first.start(input(async () => "two", "s2"))
+    await first.markDetached(a.job.id)
+    await first.markDetached(b.job.id)
+    await a.promise
+    await tick()
+    const restarted = createToolJobRegistry({ dir })
+    expect(restarted.listByCaller("s1")).toEqual([])
+    const stored = await restarted.listStored("s1")
+    expect(stored.map(j => j.id)).toEqual([a.job.id])
+    expect(stored[0]).toMatchObject({ status: "done", result: "one" })
+  })
+
+  it("serialises the running write and the settle rewrite of one job", async () => {
+    const reg = createToolJobRegistry({ dir })
+    for (let i = 0; i < 20; i++) {
+      const { job } = reg.start(input(async () => "fast"))
+      const detach = reg.markDetached(job.id)
+      await detach
+    }
+    await tick()
+    await tick()
+    for (const name of await files()) {
+      const rec = JSON.parse(await readFile(join(dir, name), "utf8"))
+      expect(rec.status, name).toBe("done")
+    }
   })
 })

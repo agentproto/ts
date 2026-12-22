@@ -72,6 +72,7 @@
  * the host FAIL the call closed rather than run it unconfined.
  */
 
+import { currentDetachContext } from "./tool-jobs/detach-context.js"
 import { spawn, type ChildProcess } from "node:child_process"
 import {
   basename,
@@ -280,7 +281,7 @@ export function registerCommandTools(
             "still labeled.",
         ),
     },
-    async ({ command, args, cwd, stdin, timeoutMs, origin }, extra) => {
+    async ({ command, args, cwd, stdin, timeoutMs, origin }) => {
       const allowlistEntries = await loadAllowlistEntries(opts.workspace)
       const baseName = basename(command)
       if (!isCommandAllowed(allowlistEntries, baseName, args ?? [])) {
@@ -403,8 +404,10 @@ export function registerCommandTools(
         cwd: resolvedCwd,
         stdin,
         timeoutMs: limit,
-        // The call's abort signal: a cancelled tool job (or an aborted request) kills the process group.
-        ...(extra?.signal ? { signal: extra.signal } : {}),
+        // Only a call running inside the detach wrapper is killed by an abort (tool_job_cancel, session
+        // kill, an aborted request before it detached). A synchronous call is never bound to the
+        // request's abort signal: a dropped client must not kill a long `git push`.
+        ...(currentDetachContext()?.signal ? { signal: currentDetachContext()!.signal } : {}),
         env: {
           [SESSION_ID_ENV]: commandSessionId,
           [WORKSPACE_SLUG_ENV]: commandWorkspaceSlug,

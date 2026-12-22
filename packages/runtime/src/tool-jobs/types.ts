@@ -153,9 +153,13 @@ export interface ToolJob<T = unknown> {
   /** ISO 8601, when the job settled. */
   endedAt?: string
   result?: T
-  /** Set after a cancel: did the handler really end (`true`), or does the tool ignore its abort
-   *  signal and may still be running (`false`)? Absent: not cancelled, or not known. */
-  stopped?: boolean
+  /** Set after a cancel or a session kill: did the handler really end (`true`), or does the tool
+   *  ignore its abort signal and may still be running (`false`)? `"unknown"`: the work runs on an
+   *  upstream server (an imported tool) that only receives an advisory cancel. Absent: not
+   *  cancelled, or not known yet. */
+  stopped?: boolean | "unknown"
+  /** The stored `result` was cut to its first characters (it was over the size cap). */
+  resultTruncated?: boolean
   error?: string
   failureReason?: ToolJobFailureReason
   /** Short display label for the waiting-on views (`mcp_imported_call crm/export`). */
@@ -233,6 +237,10 @@ export interface ToolJobRegistry {
   sweepAtBoot(): Promise<ToolJob[]>
   /** Read a retained job from disk when it is no longer in memory. */
   read(id: string): Promise<ToolJob | undefined>
+  /** The retained jobs of one caller found on disk (settled ones survive a restart), newest first. */
+  listStored(callerSessionId: string): Promise<ToolJob[]>
+  /** Record, and persist, whether a cancelled job's work really stopped. */
+  markStopped(id: string, stopped: boolean | "unknown"): Promise<void>
 }
 
 // ---------------------------------------------------------------------------
