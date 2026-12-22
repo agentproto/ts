@@ -370,6 +370,7 @@ jobs:
             pnpm check-types
           fi
         env:
+          NODE_OPTIONS: --max-old-space-size=4096
           TURBO_API: https://turbo-cache.agentik.net
           TURBO_TEAM: agentproto-ts
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
