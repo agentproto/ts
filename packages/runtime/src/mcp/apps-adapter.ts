@@ -22,7 +22,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { AgnoMcpApp } from "@agentproto/apps"
 import { registerUiResource } from "@agentproto/mcp-server"
-import { mintAppEmbedToken } from "../embed-tokens.js"
+import { stableAppEmbedToken } from "../embed-tokens.js"
 
 /**
  * Placeholder the panel HTML carries inside its bridge script
@@ -49,11 +49,13 @@ export function registerMcpApps(
     let html = typeof app.html === "string" ? app.html : app.html({} as never)
     // Bake the per-boot embed token (see embed-tokens.ts) into panels that
     // iframe the standalone app host. Panels without the placeholder render
-    // byte-identical to before.
+    // byte-identical to before. This runs for every `/mcp` request (each one
+    // builds a fresh server), so it reuses the app's boot-stable token: a
+    // fresh mint per request grew the token registry without bound.
     if (html.includes(EMBED_TOKEN_PLACEHOLDER)) {
       html = html
         .split(EMBED_TOKEN_PLACEHOLDER)
-        .join(JSON.stringify(mintAppEmbedToken(app.id)))
+        .join(JSON.stringify(stableAppEmbedToken(app.id)))
     }
 
     // 1. Resource: HTML panel served at ui://<id>/view. registerUiResource

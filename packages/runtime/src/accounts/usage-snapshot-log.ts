@@ -65,6 +65,24 @@ const MAX_PERSISTED_CACHE_BYTES = 128 * 1024 * 1024
 /** Prefix sample kept to reject a replaced file that happens to reuse the
  *  inode and grew past the cached offset. */
 const FINGERPRINT_BYTES = 64
+/** Shared zero-length buffer: never written to, so entries can share it. */
+const EMPTY = Buffer.alloc(0)
+
+/**
+ * Copy `src` into a buffer that owns exactly its bytes. A small
+ * `Buffer.from` / `Buffer.concat` is carved out of Node's shared pool slab
+ * (`Buffer.poolSize`, 64 KiB on Node 24), and the slab stays alive as long as
+ * any slice of it does. Each cache entry keeps three such slices (`head`,
+ * `tail`, `pending`) for the process lifetime, one entry per transcript ever
+ * read: on 2026-12-21 the daemon's 49 112 entries pinned 1 910 slabs, 125 MB,
+ * for well under 10 MB of actual bytes.
+ */
+function ownedBytes(src: Uint8Array): Buffer {
+  if (src.length === 0) return EMPTY
+  const out = Buffer.allocUnsafeSlow(src.length)
+  out.set(src)
+  return out
+}
 
 interface SnapshotFileCache {
   dev: number
@@ -126,6 +144,20 @@ export function resetUsageSnapshotCache(): void {
   dirtyBaseDirs.clear()
   for (const timer of persistTimers.values()) clearTimeout(timer)
   persistTimers.clear()
+}
+
+/** Size of the in-memory cache: entries, parsed records, and the bytes of the
+ *  distinct memory blocks its buffers keep alive (diagnostics, tests). */
+export function usageSnapshotCacheStats(): { entries: number; records: number; bufferBytes: number } {
+  let records = 0
+  const blocks = new Set<ArrayBufferLike>()
+  for (const entry of cache.values()) {
+    records += entry.records.length
+    for (const b of [entry.head, entry.tail, entry.pending]) if (b.length > 0) blocks.add(b.buffer)
+  }
+  let bufferBytes = 0
+  for (const block of blocks) bufferBytes += block.byteLength
+  return { entries: cache.size, records, bufferBytes }
 }
 
 /** Resolve `baseDir` once so cache keys and file lookup use one spelling. */
@@ -220,12 +252,12 @@ async function readIncremental(path: string, base: string): Promise<UsageSnapsho
         dev: stat.dev,
         ino: stat.ino,
         readSize: 0,
-        pending: Buffer.alloc(0),
+        pending: EMPTY,
         records: [],
         mtimeMs: stat.mtimeMs,
         ctimeMs: stat.ctimeMs,
-        head: Buffer.alloc(0),
-        tail: Buffer.alloc(0),
+        head: EMPTY,
+        tail: EMPTY,
       }
       cache.set(path, entry)
       markCacheDirty(base)
@@ -307,13 +339,14 @@ async function consumeTail(
     if (entry.head.length < FINGERPRINT_BYTES) {
       const need = FINGERPRINT_BYTES - entry.head.length
       const slice = fresh.subarray(0, Math.min(need, fresh.length))
-      entry.head = Buffer.concat([entry.head, slice])
+      entry.head = ownedBytes(Buffer.concat([entry.head, slice]))
     }
     const tailJoined = entry.tail.length > 0 ? Buffer.concat([entry.tail, fresh]) : fresh
-    entry.tail =
+    entry.tail = ownedBytes(
       tailJoined.length > FINGERPRINT_BYTES
-        ? Buffer.from(tailJoined.subarray(tailJoined.length - FINGERPRINT_BYTES))
-        : Buffer.from(tailJoined)
+        ? tailJoined.subarray(tailJoined.length - FINGERPRINT_BYTES)
+        : tailJoined,
+    )
     const data = carry.length > 0 ? Buffer.concat([carry, fresh]) : fresh
     let start = 0
     let newline = data.indexOf(0x0a, start)
@@ -326,7 +359,7 @@ async function consumeTail(
       start = newline + 1
       newline = data.indexOf(0x0a, start)
     }
-    carry = start < data.length ? Buffer.from(data.subarray(start)) : Buffer.alloc(0)
+    carry = start < data.length ? ownedBytes(data.subarray(start)) : EMPTY
     entry.pending = carry
     entry.readSize = position
   }
@@ -482,7 +515,7 @@ function decodePersistedEntry(raw: unknown): SnapshotFileCache | undefined {
   }
   let pending: Buffer
   try {
-    pending = Buffer.from(e.pending, "base64")
+    pending = ownedBytes(Buffer.from(e.pending, "base64"))
   } catch {
     return undefined
   }
@@ -493,8 +526,8 @@ function decodePersistedEntry(raw: unknown): SnapshotFileCache | undefined {
   let head: Buffer
   let tail: Buffer
   try {
-    head = Buffer.from(e.head, "base64")
-    tail = Buffer.from(e.tail, "base64")
+    head = ownedBytes(Buffer.from(e.head, "base64"))
+    tail = ownedBytes(Buffer.from(e.tail, "base64"))
   } catch {
     return undefined
   }

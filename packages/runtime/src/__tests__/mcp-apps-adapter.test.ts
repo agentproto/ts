@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { registerMcpApps } from "../mcp/apps-adapter.js"
-import { isValidAppEmbedToken } from "../embed-tokens.js"
+import { embedTokenCount, isValidAppEmbedToken } from "../embed-tokens.js"
 import type { AgnoMcpApp } from "@agentproto/apps"
 
 function fakeServer() {
@@ -55,6 +55,26 @@ describe("registerMcpApps", () => {
     const match = text.match(/__AGENPROTO_EMBED_TOKEN__ = "([^"]+)"/)
     expect(match).not.toBeNull()
     expect(isValidAppEmbedToken(match![1])).toBe(true)
+  })
+
+  it("does not grow the token registry across /mcp requests", async () => {
+    // Every /mcp request builds a fresh server and re-registers the apps.
+    const panel = app({
+      id: "registry_growth_panel",
+      html: () => '<script>window.__AGENPROTO_EMBED_TOKEN__ = "__AGENPROTO_EMBED_TOKEN__";</script>',
+    })
+    const tokens = new Set<string>()
+    const before = embedTokenCount()
+    for (let i = 0; i < 50; i++) {
+      const { server, calls } = fakeServer()
+      registerMcpApps(server, [panel])
+      const read = await calls.resources[0]!.handler()
+      const text = (read as { contents: Array<{ text: string }> }).contents[0]!.text
+      tokens.add(text.match(/__AGENPROTO_EMBED_TOKEN__ = "([^"]+)"/)![1]!)
+    }
+    expect(embedTokenCount() - before).toBeLessThanOrEqual(1)
+    expect(tokens.size).toBe(1)
+    expect(isValidAppEmbedToken([...tokens][0])).toBe(true)
   })
 
   it("leaves panels without the placeholder byte-identical", async () => {
