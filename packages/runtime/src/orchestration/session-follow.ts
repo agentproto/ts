@@ -58,6 +58,7 @@ import { openPrSentJournal, prSignalOf, sentinelCoversPr } from "./follow-pr.js"
 import { readTranscriptTail } from "../sessions/index-store.js"
 import { createSessionMessage, type SessionMessage } from "../messaging/session-message.js"
 import type { SessionEvent, SessionEventBus } from "../sessions/event-bus.js"
+import { createFollowTurnMemory, supersededByNewTurn } from "./follow-turn-memory.js"
 import type { FollowEvent, FollowUrgency, SessionFollow, SessionFollowStore } from "./session-follow-store.js"
 import { SessionNotAliveError, type DigestEntry, type QueuedDigest, type QueuedPrompt, type SessionDescriptor } from "../sessions/contract.js"
 import { isExternalInboxOpen, isRetired, resolveSuccessor } from "../automation/session-retirement.js"
@@ -803,19 +804,9 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
     return descendsFrom(registry, desc, follower)
   }
 
-  /** Was this turn-end followed by a NEW turn of the same session? True
-   *  when a later turn-end of the same session is already in the batch, or
-   *  when the session is busy again (a new turn is in flight). */
-  function supersededByNewTurn(event: TriageEvent, entries: readonly BatchEntry[]): boolean {
-    const evAt = Date.parse(event.ts)
-    for (const entry of entries) {
-      if (entry.sessionId !== event.sessionId) continue
-      if (entry.event !== "turn-end") continue
-      const at = Date.parse(entry.ts)
-      if (Number.isFinite(evAt) && Number.isFinite(at) && at > evAt) return true
-    }
-    return registry.get(event.sessionId)?.busy === true
-  }
+  /** What each follower was told about a session's last turn, and when a
+   *  session's turns started (rule `exit-after-turn-end`). */
+  const turnMemory = createFollowTurnMemory()
 
   /** The facts the triage rules read. Engine-owned ones first, then the
    *  caller's overrides (a cron-status probe, a test seam). */
@@ -823,7 +814,9 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
     return {
       reportedRecently,
       isFollowerSession,
-      supersededByNewTurn: event => supersededByNewTurn(event, entries),
+      supersededByNewTurn: event =>
+        supersededByNewTurn(event, entries, registry.get(event.sessionId)?.busy === true),
+      toldLastTurn: event => turnMemory.toldLastTurn(event, entries),
       ...(opts.triageFacts ?? {}),
     }
   }
@@ -1268,6 +1261,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
           if (fyiEntries.length === 0) {
             // Everything was dropped: nothing to deliver, nothing to wake.
             log(`[session-follow] follower ${followerId}: digest dropped by apply (${entries.length} event(s))`)
+            turnMemory.noteTold(followerId, entries)
             entries.forEach((entry, i) =>
               writeLedgerLine(followerId, entry, resultAt(i), appliedEntries.has(entry), {
                 target: followerId,
@@ -1367,6 +1361,8 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
     const digest = { entries: digestEntriesFor(deliveredEntries), omitted: 0 }
     const p = deliver(followerId, text, batch.followIds, urgency, digest)
       .then(outcome => {
+        // A failed delivery told the follower nothing; a triaged-away entry was set aside on purpose.
+        turnMemory.noteTold(followerId, outcome.outcome === "dropped" ? entries.filter(e => !delivered.has(e)) : entries)
         entries.forEach((entry, i) =>
           writeLedgerLine(
             followerId,
@@ -1509,6 +1505,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
     }
   })
 
+  const unsubscribeTurnStarts = sessionEvents.on("session:turn-start", ev => turnMemory.noteTurnStart(ev.sessionId, ev.ts))
   const unsubscribeReports = sessionEvents.on("session:message", ev => {
     // A child→parent report (`message_parent`): the follower will read it
     // as a message, so the turn-end that follows is its echo.
@@ -1536,6 +1533,8 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
     dispose() {
       unsubscribe()
       unsubscribeReports()
+      unsubscribeTurnStarts()
+      turnMemory.clear()
       reports.clear()
       for (const batch of batches.values()) clearTimer(batch.timer)
       batches.clear()

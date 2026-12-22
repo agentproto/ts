@@ -102,6 +102,7 @@ exactly as before.
       "ownTaskChanges": true,     // your own board writes -> drop
       "operatorExit": true,       // an exit you/the operator asked for -> fyi
       "cronOk": true,             // a cron run that finished OK -> drop
+      "exitAfterTurnEnd": true,   // an idle session retired after a turn-end you already got -> fyi
       "reportedTurnEnd": true,    // a turn-end right after the session reported up -> drop
       "emptyTurnEnd": true,       // an empty/cancelled turn-end a new turn superseded -> fyi
       "ownPr": true               // a PR opened by one of your own live sessions -> fyi
@@ -114,6 +115,15 @@ exactly as before.
 Each rule is a separate switch; the rules are checked in a fixed order and the
 first match wins. **Always wake**: `awaiting-input`, `crashed`, and a turn-end
 that carries a question - no rule (and no classifier) can downgrade those.
+
+`exitAfterTurnEnd` fires only when all of these hold: the exit reason is
+`idle-reaped` or `guard-reaped` (an idle session retired by routine
+housekeeping); a `turn-end` of that session already went through this
+follower's follow, whether it was delivered or downgraded / dropped by triage;
+and the session started no new turn after it. Any other exit reason still
+wakes, including an unknown or missing one. The memory of what a follower was
+told lives in the daemon process: after a daemon restart the first such exit
+wakes again.
 
 What the decision does:
 
