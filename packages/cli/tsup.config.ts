@@ -51,11 +51,18 @@ const require = __agentprotoCreateRequire(import.meta.url);`,
     "util/credentials": "src/util/credentials.ts",
   },
   format: ["esm"],
-  splitting: false,
+  // Entries share the bundled code through chunks. Without splitting, cli,
+  // index and the discovery worker each inline their own copy of the runtime.
+  // Chunks must stay flat in dist/ (tsup's default chunk names): bundled modules
+  // locate the worker, stageboard.js and `../docs` from `import.meta.url`, as if
+  // they were in dist/cli.mjs.
+  // An `import()` of bundled code becomes a file read when the call runs. Code a
+  // running daemon can reach should do it at boot: an upgrade or a rebuild
+  // removes the old hashed chunk from disk.
+  splitting: true,
   // esbuild already tree-shakes. tsup's `treeshake` re-parses every output with
-  // Rollup on top, all at once, and here several outputs bundle the whole
-  // runtime (cli.mjs alone is ~18 MB): that pass took the build from ~0.7 GB to
-  // over 2 GB of heap, past Node's default limit on CI, to save under 1%.
+  // Rollup on top, all at once: with the bundled runtime that pass took the
+  // build past Node's default heap limit on CI, to save under 1%.
   treeshake: false,
   dts: {
     entry: {
@@ -83,7 +90,7 @@ const require = __agentprotoCreateRequire(import.meta.url);`,
     // Loaded via a runtime dynamic import by the bundled runtime's sandbox
     // registry (`import("@agentproto/sandbox-e2b")` / `import("@agentproto/
     // sandbox-box")` / `import("@agentproto/sandbox-computer")` resolves from the CLI package's own node_modules
-    // because the runtime is bundled into cli.mjs) — MUST stay external AND
+    // because the runtime is bundled into dist/) — MUST stay external AND
     // declared under `dependencies`, or `agent_start sandbox:"e2b"`/
     // `agentproto sandbox attach box ...` fails with "provider not found".
     "@agentproto/sandbox-e2b",
@@ -176,7 +183,7 @@ const require = __agentprotoCreateRequire(import.meta.url);`,
       new URL("./src/stageboard/stageboard.js", import.meta.url),
       new URL("./dist/stageboard.js", import.meta.url),
     )
-    // The runtime is bundled into cli.mjs, so tool-help.ts resolves its docs
+    // The runtime is bundled into dist/, so tool-help.ts resolves its docs
     // relative to THIS package's root (`<root>/docs/mcp-tools`, one level above
     // the bundle in dist/). Copy them from the runtime package so the published
     // tarball ships them and `tool_help` / `agentproto help <tool>` find them.
