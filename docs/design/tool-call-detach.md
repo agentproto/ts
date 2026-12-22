@@ -207,9 +207,9 @@ the real result, whether it reached the caller inline or through a job.
 3. Race the handler against `afterMs` (0 for `always`) and against the
    request's abort signal.
 4. Handler first: return its result untouched. The job entry is dropped, so a
-   short call leaves nothing on disk (a change from today's registry, which
-   writes a result file for every run).
-5. Timer first: write the durable "running" record, mark the session as
+   short call leaves nothing on disk (the tool-job registry runs in the
+   `lazyFile` mode; the six existing tools still write a file for every run).
+5. Timer first: write the durable "running" record (`markDetached` is async and resolves once the file is on disk), mark the session as
    waiting on the job, return the detached result.
 6. On settle: store the result, send the report, clear the waiting mark.
 
@@ -425,7 +425,7 @@ in a subfolder.
 | File | Change |
 |---|---|
 | `index.ts` | Install the proxy in `mcpServerFactory`; boot sweep. |
-| `automation/background-jobs.ts` | Caller field, settle callback, no result file for a call that never detached. |
+| `automation/background-jobs.ts` | Caller field, settle callback, `cancelled` / `timed-out` statuses, per-registry retention, and an opt-in `lazyFile` mode: no result file for a call that never detached. The six existing tools keep the eager file (their `wait: false` and `waitMs`-timeout paths hand out a jobId that a later `*_status` poll reads). |
 | `config/config-schema.ts` | `tools.detach`, `tools.detachDefault`. |
 | `sessions/waiting-on.ts`, `automation/idle-reaper.ts` | The `tool-job` kind; `hasSessionWait` counts it, so the reaper spares the session. |
 | `automation/session-retirement.ts` | `tool-job:` in `AUTOMATED_SOURCE_RE`. |
