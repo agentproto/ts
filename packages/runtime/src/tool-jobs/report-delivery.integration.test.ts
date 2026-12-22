@@ -102,4 +102,19 @@ describe("report batcher over the real delivery port", () => {
     expect(t.enqueued).toHaveLength(1)
     t.batcher.dispose()
   })
+
+  it("flushes from the 50/250 ms retry, not the 5 s backstop, when the flags clear late", async () => {
+    const t = setup({ holdRecheckMs: 5_000 })
+    t.batcher.add(job)
+    await vi.advanceTimersByTimeAsync(2_500)
+    t.bus.emit({ type: "session:turn-start", sessionId: "s1", ts: "2026-12-22T00:00:00.000Z" } as never)
+    // The 0 ms re-read still sees the question.
+    await vi.advanceTimersByTimeAsync(10)
+    expect(t.enqueued).toEqual([])
+    await vi.advanceTimersByTimeAsync(90)
+    t.clear()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(t.enqueued).toHaveLength(1)
+    t.batcher.dispose()
+  })
 })

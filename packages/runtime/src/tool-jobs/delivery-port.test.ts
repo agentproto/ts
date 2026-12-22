@@ -58,4 +58,21 @@ describe("createReportDeliveryPort", () => {
     expect(setup({ status: "killed", awaitingInput: true, awaitingQuestion: {} }).port.hasPendingQuestion("s1")).toBe(false)
     expect(setup(undefined).port.hasPendingQuestion("s1")).toBe(false)
   })
+
+  it("coalesces events into one re-check chain and notifies once", async () => {
+    const t = setup({ status: "running", awaitingInput: true, awaitingQuestion: { text: "q" } })
+    const seen: string[] = []
+    t.port.onQuestionResolved(id => seen.push(id))
+    t.emit({ type: "session:turn-start", sessionId: "s1" })
+    t.emit({ type: "session:turn-start", sessionId: "s1" })
+    t.emit({ type: "session:awaiting-question-answered", sessionId: "s1" })
+    await vi.advanceTimersByTimeAsync(10)
+    t.state.desc = { status: "running", awaitingInput: false }
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(seen).toEqual(["s1"])
+    // The chain ended: a later resolution notifies again.
+    t.emit({ type: "session:turn-start", sessionId: "s1" })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(seen).toEqual(["s1", "s1"])
+  })
 })

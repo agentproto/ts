@@ -67,10 +67,19 @@ export function createReportDeliveryPort(
       // growing delays, until the question is gone. The batcher's own
       // periodic re-check is the backstop.
       const timers = new Set<ReturnType<typeof setTimeout>>()
+      // One re-check chain per session: an event while a chain runs starts
+      // no other, so one resolution notifies the listener once.
+      const chains = new Set<string>()
       const check = (sessionId: string, attempt: number): void => {
-        if (!hasPendingQuestion(sessionId)) return void listener(sessionId)
+        if (!hasPendingQuestion(sessionId)) {
+          chains.delete(sessionId)
+          return void listener(sessionId)
+        }
         const delay = RECHECK_DELAYS_MS[attempt]
-        if (delay === undefined) return
+        if (delay === undefined) {
+          chains.delete(sessionId)
+          return
+        }
         const t = setTimeout(() => {
           timers.delete(t)
           check(sessionId, attempt + 1)
@@ -93,6 +102,8 @@ export function createReportDeliveryPort(
             return
         }
         const id = ev.sessionId
+        if (chains.has(id)) return
+        chains.add(id)
         // Not synchronously: let the emitter finish clearing its flags.
         const t = setTimeout(() => {
           timers.delete(t)
@@ -105,6 +116,7 @@ export function createReportDeliveryPort(
         off()
         for (const t of timers) clearTimeout(t)
         timers.clear()
+        chains.clear()
       }
     },
   }
