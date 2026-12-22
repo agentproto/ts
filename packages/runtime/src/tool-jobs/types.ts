@@ -182,8 +182,11 @@ export interface ToolJobRegistry {
    *  error), so the wrapper can race it against `afterMs`. */
   start(input: ToolJobStartInput): { job: ToolJob; promise: Promise<unknown> }
   /** The call was returned as detached: write the durable `running` record at
-   *  `<agentprotoHome>/tool-jobs/<id>.json` and count the job as open. */
-  markDetached(id: string): ToolJob | undefined
+   *  `<agentprotoHome>/tool-jobs/<id>.json` and count the job as open.
+   *  Resolves once the record is on disk, so the id is durable before the
+   *  caller learns it. A job that already settled is written in its final
+   *  state and reported at once. */
+  markDetached(id: string): Promise<ToolJob | undefined>
   /** The run finished before detach: forget the job, leave no file, fire no
    *  settle listener. Safe to call on a job that already detached (no-op). */
   drop(id: string): void
@@ -196,7 +199,11 @@ export interface ToolJobRegistry {
   /** Abort the job's signal and settle it `cancelled`. `false` when unknown
    *  or already settled. */
   cancel(id: string, reason?: string): boolean
-  /** Abort and settle `session-killed` every open job of a caller. */
+  /** Settle a running job `timed-out` and abort its signal (wait family,
+   *  slice 2). `false` when unknown or already settled. */
+  timeOut(id: string, reason?: string): boolean
+  /** Abort a caller's open jobs, settling them `cancelled` with failure reason
+   *  `session-killed`, WITHOUT reporting (the caller is gone). Returns how many were settled. */
   cancelAllForCaller(callerSessionId: string): number
   /** Called after a detached job settled (done, failed, cancelled, timed-out)
    *  and its record was stored. Returns an unsubscribe function. */
