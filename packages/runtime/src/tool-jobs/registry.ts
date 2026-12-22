@@ -52,6 +52,16 @@ const STATUS_REASON: Record<string, ToolJobFailureReason | undefined> = {
   "timed-out": "timed-out",
 }
 
+/** True when a process with this pid exists (EPERM means it exists, owned by someone else). */
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM"
+  }
+}
+
 export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJobRegistryImpl {
   const entries = new Map<string, Entry>()
   const listeners = new Set<ToolJobSettleListener>()
@@ -131,7 +141,8 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
     start(input: ToolJobStartInput) {
       for (const id of [...entries.keys()]) live(id)
       const controller = new AbortController()
-      const { job: bgJob, promise } = bg.start(() => input.run(controller.signal), {
+      // A synchronous throw of `run` becomes a rejection, so the job settles instead of staying running.
+      const { job: bgJob, promise } = bg.start(() => new Promise<unknown>(resolve => resolve(input.run(controller.signal))), {
         callerSessionId: input.callerSessionId,
         onSettle: settleHook,
       })
@@ -143,6 +154,7 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
         targetId: input.targetId,
         ...(input.args !== undefined ? { args: input.args } : {}),
         startedAt: bgJob.startedAt,
+        ownerPid: process.pid,
         ...(input.label !== undefined ? { label: input.label } : {}),
       }
       entries.set(job.id, { job, controller })
@@ -249,6 +261,8 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
           }
           continue
         }
+        // Another daemon process on the same home directory may still own this job.
+        if (entries.has(record.id) || (record.ownerPid !== undefined && record.ownerPid !== process.pid && pidAlive(record.ownerPid))) continue
         record.status = "failed"
         record.failureReason = "host-restart"
         record.error = "The daemon restarted while this job was running; its outcome is unknown."

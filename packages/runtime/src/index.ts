@@ -2371,9 +2371,9 @@ export const DEFAULT_ALWAYS_ON_TOOLS: readonly string[] = [
   "session_events_poll",
   "session_context_status",
   "session_capabilities",
-  "permissions_list",
-  "permissions_respond",
+  "permissions_list", "permissions_respond",
   "app_tool_call",
+  "tool_job_get", // reads the result of a detached call (app_tool_call is always-on)
   "message_parent",
   // Typed messaging (AIP-46 §Session messages): send to a tree neighbour,
   // and the receive side a supervisor loops on instead of ending its turn.
@@ -4990,7 +4990,7 @@ export async function createGateway(
       ? (sessions.get(callerSessionId) ?? spawningCallerContext(callerSessionId))
       : undefined
     const callerDenyGrants = callerContext?.toolDenyGrants
-    const gatedServer = detachServer(callerSessionId ? withToolDenyGate(rawServer, callerDenyGrants ?? [], callerSessionId, daemonActionGate) : rawServer, callerSessionId)
+    const gatedServer = detachServer(callerSessionId ? withToolDenyGate(rawServer, callerDenyGrants ?? [], callerSessionId, daemonActionGate) : rawServer, callerSessionId, { grants: callerDenyGrants, imports: mcpProxy })
     // AIP-42 manifest authoring: renders a valid `agent/v1` AGENT.md into the caller's workspace.
     registerCreateAgentTool(gatedServer, {
       workspace,

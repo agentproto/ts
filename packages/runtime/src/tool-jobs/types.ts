@@ -64,6 +64,10 @@ export type DetachFloorReason =
   | "ui-resource"
   | "output-schema"
   | "job-cap"
+  /** The caller cannot be woken by a prompt (not an agent session the daemon runs). */
+  | "unwakeable-caller"
+  /** This mount does not expose `tool_job_get` to the caller, so a job id would be unreadable. */
+  | "no-job-tools"
 
 /** What the wrapper knows about a call when it resolves the mode. */
 export interface DetachResolveInput {
@@ -100,6 +104,10 @@ export interface DetachResolveInput {
   inputRequired?: boolean
   /** Open jobs the caller already holds (for the 16-job cap). */
   openJobCount?: number
+  /** The daemon can wake the caller with a prompt. `false` forces synchronous. Absent: assumed. */
+  callerWakeable?: boolean
+  /** The mount exposes `tool_job_get` to the caller. `false` forces synchronous. Absent: assumed. */
+  jobToolsAvailable?: boolean
 }
 
 export interface DetachResolution {
@@ -136,12 +144,18 @@ export interface ToolJob<T = unknown> {
   args?: Record<string, unknown>
   /** ISO 8601, when the handler started. */
   startedAt: string
+  /** Pid of the daemon process that owns a running job, so a boot sweep of another process on the
+   *  same home directory leaves it alone. */
+  ownerPid?: number
   /** ISO 8601, when the call was returned to the caller as detached. Absent
    *  while the call is still synchronous. */
   detachedAt?: string
   /** ISO 8601, when the job settled. */
   endedAt?: string
   result?: T
+  /** Set after a cancel: did the handler really end (`true`), or does the tool ignore its abort
+   *  signal and may still be running (`false`)? Absent: not cancelled, or not known. */
+  stopped?: boolean
   error?: string
   failureReason?: ToolJobFailureReason
   /** Short display label for the waiting-on views (`mcp_imported_call crm/export`). */

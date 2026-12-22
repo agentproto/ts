@@ -15,10 +15,10 @@ export const toolJobsToolDoc = defineToolFamilyDoc({
     "Stop a long tool call you no longer need.",
   ],
   workflow: [
-    "Call a long tool as usual. If it is still running after its threshold, the answer is `{ detached: true, jobId, tool, startedAt, hint }` and the work continues.",
+    "Call a long tool as usual (`mcp_imported_call`, `app_tool_call`, `command_execute`, exposed app tools). If it is still running after its threshold, the answer is `{ detached: true, jobId, tool, startedAt, hint }` and the work continues.",
     "Keep working: when the job settles, you are prompted with a report (status, duration, the start of the result).",
     "Call `tool_job_get {jobId}` to read the full result at any time, `tool_job_list` for your jobs, `tool_job_cancel {jobId}` to stop one.",
-    "Pass `detach: \"never\"` on a call to wait for the result, or `detach: \"always\"` to get a job id at once, on the tools that accept the argument.",
+    "Pass `detach: \"never\"` on a call to wait for the result, or `detach: \"always\"` to get a job id at once, on the tools that accept the argument. A caller the daemon cannot wake, or a mount without `tool_job_get`, always waits.",
   ],
   cliCommands: [],
   seeAlso: ["mcp-import", "commands", "review", "cron"],
@@ -34,7 +34,7 @@ export const toolJobsToolDoc = defineToolFamilyDoc({
       ],
       returns: "The job record. `result` is the tool's own result, untouched.",
       pitfalls: [
-        "You read only your own jobs and those of your descendants; any other id answers `not_found`, like an unknown one.",
+        "You read only your own jobs and those of your descendants; any other id answers `not_found`, like an unknown one. A request with no caller session reads nothing (`caller_required`).",
         "Settled jobs are kept 24 hours.",
         "A job found still running after a daemon restart settles `failed` with `failureReason: \"host-restart\"`.",
       ],
@@ -50,11 +50,11 @@ export const toolJobsToolDoc = defineToolFamilyDoc({
     tool_job_cancel: {
       effect: "write",
       examples: [
-        { label: "Stop a job", args: { jobId: "tj_9f3a1c2e" }, outcome: "Aborts the job's signal and settles it `cancelled`; returns `{ jobId, cancelled, status }`." },
+        { label: "Stop a job", args: { jobId: "tj_9f3a1c2e" }, outcome: "Aborts the job's signal and settles it `cancelled`; returns `{ jobId, cancelled, status, stopped }`. `stopped: false` (with a `note`) means the work could not be stopped and may still be running." },
       ],
       returns: "`cancelled` is false when the job already settled; `status` is its current status.",
       pitfalls: [
-        "A tool that ignores its abort signal may keep working in the background after the job reads `cancelled`.",
+        "A tool that ignores its abort signal keeps working after the job reads `cancelled`: the answer then says `stopped: false`. `command_execute` and `mcp_imported_call` do stop.",
         "The tool's own hard limit still applies after a detach (an imported call, `command_execute`'s `timeoutMs`).",
       ],
     },

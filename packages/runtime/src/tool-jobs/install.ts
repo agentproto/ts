@@ -6,7 +6,10 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 
+import type { Grant } from "@agentproto/policy"
+
 import { loadConfig } from "../config/config.js"
+import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
 import { BUILTIN_DETACH_NATIVE_TOOLS, resolveDetach } from "./detach-config.js"
 import { createReportDeliveryPort, type DeliveryPortEvents, type DeliveryPortRegistry } from "./delivery-port.js"
 import { exposedTargetOf } from "./exposed-targets.js"
@@ -33,40 +36,82 @@ export function redactJobArgs(_tool: string, args: Record<string, unknown>): Rec
 
 type LineageRegistry = { get(id: string): { parentSessionId?: string } | undefined }
 
+/** The sessions registry as the wake predicate and the lineage walk read it. */
+type WakeRegistry = DeliveryPortRegistry & { get(id: string): { kind?: string; parentSessionId?: string } | undefined }
+
 let stopActive: (() => void) | undefined
+let activeSessions: WakeRegistry | undefined
+
+/**
+ * Can the daemon wake this caller with a prompt when its job settles? The report goes through
+ * `enqueuePrompt`, whose `validateAgentTurn` accepts only a session row of kind `agent-cli` (an
+ * idle or dead one is resumed). So: a row exists and its kind is `agent-cli`. Everything else (an
+ * external row such as claude-desktop or `cc:<id>`, a terminal, a command, an unknown id) is
+ * unwakeable: its calls stay synchronous. Evaluated at call time, not when the server is built.
+ */
+export function isWakeableCaller(sessions: Pick<WakeRegistry, "get"> | undefined, callerSessionId: string): boolean {
+  return sessions?.get(callerSessionId)?.kind === "agent-cli"
+}
 
 /** Boot: delivery port, report batcher, kill hook, then the boot sweep. The registry is module
  *  scope, so a second start (another gateway in the same process) replaces the first. */
-export function startToolJobs(sessions: DeliveryPortRegistry, events: DeliveryPortEvents & ToolJobKillEvents): void {
+export function startToolJobs(sessions: WakeRegistry, events: DeliveryPortEvents & ToolJobKillEvents): void {
   stopActive?.()
+  activeSessions = sessions
   const port = createReportDeliveryPort(sessions, events)
-  const batcher = createReportBatcher({ port })
+  const batcher = createReportBatcher({
+    port,
+    onError: (sessionId, err, jobs) =>
+      console.warn(
+        `[tool-jobs] could not deliver the report of ${jobs.map(j => j.id).join(", ")} to session ${sessionId}: ` +
+          `${err instanceof Error ? err.message : String(err)}. The job stays readable with tool_job_get.`,
+      ),
+  })
   // Subscribe before the sweep so a job found running at boot is reported.
   const offSettle = toolJobRegistry.onSettle(job => batcher.add(job))
   const offKill = cancelJobsOnSessionKill(toolJobRegistry, events)
+  void refreshSettings()
   void toolJobRegistry.sweepAtBoot().catch(() => undefined)
   stopActive = () => {
     offSettle()
     offKill()
     batcher.dispose()
+    if (activeSessions === sessions) activeSessions = undefined
   }
 }
 
-/** Re-read the `tools` config section at most once per `ttlMs` (hot reload within about a second). */
+/**
+ * The `tools` config section, read without ever blocking a call: `get()` returns the last value at
+ * once and, when it is older than `ttlMs`, refreshes it in the background (hot reload within about
+ * a second). A failed or hung read leaves the previous value in place.
+ */
 export function cachedSettings(
   load: () => Promise<ToolDetachSettings | undefined>,
   ttlMs = 1_000,
   now: () => number = Date.now,
-): () => Promise<ToolDetachSettings | undefined> {
+): { get: () => ToolDetachSettings | undefined; refresh: () => Promise<void> } {
   let at = -Infinity
-  let value: Promise<ToolDetachSettings | undefined> | undefined
-  return () => {
-    const t = now()
-    if (!value || t - at >= ttlMs) {
-      at = t
-      value = load().catch(() => undefined)
-    }
-    return value
+  let value: ToolDetachSettings | undefined
+  let inflight: Promise<void> | undefined
+  const refresh = (): Promise<void> => {
+    at = now()
+    inflight ??= load().then(
+      v => {
+        value = v
+        inflight = undefined
+      },
+      () => {
+        inflight = undefined
+      },
+    )
+    return inflight
+  }
+  return {
+    get() {
+      if (now() - at >= ttlMs) void refresh()
+      return value
+    },
+    refresh,
   }
 }
 
@@ -76,7 +121,8 @@ async function readSettings(): Promise<ToolDetachSettings | undefined> {
   return { ...(tools.detach ? { config: tools.detach } : {}), ...(tools.detachDefault ? { hostDefault: tools.detachDefault } : {}) }
 }
 
-const loadSettings = cachedSettings(readSettings)
+const settingsCache = cachedSettings(readSettings)
+const refreshSettings = settingsCache.refresh
 
 /** The target a call really addresses, for the `tools.detach` keys of design 2.2. */
 export function configTargetOf(tool: string, args: Record<string, unknown>): string | undefined {
@@ -91,15 +137,52 @@ export function configTargetOf(tool: string, args: Record<string, unknown>): str
   return undefined
 }
 
+/** The slice of the import registry the UI check reads. */
+export interface ImportedToolLister {
+  listTools(alias: string): Promise<{ ok: true; tools: ReadonlyArray<{ name: string; _meta?: Record<string, unknown> }> } | { ok: false }>
+}
+
+/** An imported tool that lists `_meta.ui` returns a panel: its call stays synchronous. A lookup that
+ *  hangs counts as "may return a panel" (3 s), so an unknown tool is never detached blind. */
+export function importedToolHasUi(lister: ImportedToolLister, timeoutMs = 3_000) {
+  return async (tool: string, args: Record<string, unknown>): Promise<boolean> => {
+    if (tool !== "mcp_imported_call" || typeof args.alias !== "string" || typeof args.toolName !== "string") return false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<"timeout">(r => {
+      timer = setTimeout(() => r("timeout"), timeoutMs)
+      timer.unref?.()
+    })
+    try {
+      const out = await Promise.race([lister.listTools(args.alias).catch(() => ({ ok: false as const })), timeout])
+      if (out === "timeout") return true
+      if (!out.ok) return false
+      const ui = out.tools.find(t => t.name === args.toolName)?._meta?.ui
+      return typeof ui === "object" && ui !== null
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+}
+
+export interface DetachServerOptions {
+  /** The caller's deny grants: a mount that refuses `tool_job_get` never detaches. */
+  grants?: readonly Grant[]
+  /** Imported-tool lookup for the UI check. */
+  imports?: ImportedToolLister
+}
+
 /** Put the detach wrapper on a request's server. No trusted caller: the server, unchanged. */
-export function detachServer(server: McpServer, callerSessionId: string | undefined): McpServer {
+export function detachServer(server: McpServer, callerSessionId: string | undefined, opts: DetachServerOptions = {}): McpServer {
   if (!callerSessionId) return server
   return withToolDetach(server, {
     callerSessionId,
     registry: toolJobRegistry,
     resolve: resolveDetach,
     injectsArgument: tool => BUILTIN_DETACH_NATIVE_TOOLS.includes(tool),
-    loadSettings,
+    settings: settingsCache.get,
+    isCallerWakeable: id => isWakeableCaller(activeSessions, id),
+    jobToolsDenied: () => toolDenyRefusal(opts.grants, "tool_job_get", callerSessionId) !== undefined,
+    ...(opts.imports ? { staysSynchronous: importedToolHasUi(opts.imports) } : {}),
     configTargetOf,
     redactArgs: redactJobArgs,
     labelOf: (tool, args) =>

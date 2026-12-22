@@ -155,4 +155,26 @@ describe("tool-job registry", () => {
     expect(await reg.read("tj_deadbeef")).toMatchObject({ status: "failed" })
     expect((await reg.sweepAtBoot())).toEqual([])
   })
+
+  it("the boot sweep leaves a running job owned by another live daemon process alone", async () => {
+    await mkdir(dir, { recursive: true })
+    const base: ToolJob = { id: "tj_00000a01", status: "running", callerSessionId: "s9", tool: "command_execute", targetId: "agentproto/command_execute", startedAt: new Date().toISOString(), detachedAt: new Date().toISOString() }
+    // process.ppid is alive and is not this process; 2 ** 22 + 1 is above any pid limit used here.
+    await writeFile(join(dir, "tj_00000a01.json"), JSON.stringify({ ...base, ownerPid: process.ppid }))
+    await writeFile(join(dir, "tj_00000a02.json"), JSON.stringify({ ...base, id: "tj_00000a02", ownerPid: 4_194_305 }))
+    await writeFile(join(dir, "tj_00000a03.json"), JSON.stringify({ ...base, id: "tj_00000a03" }))
+    const reg = createToolJobRegistry({ dir })
+    const settled = await reg.sweepAtBoot()
+    expect(settled.map(j => j.id).sort()).toEqual(["tj_00000a02", "tj_00000a03"])
+    expect(JSON.parse(await readFile(join(dir, "tj_00000a01.json"), "utf8")).status).toBe("running")
+  })
+
+  it("a job started by this process carries its pid and is not swept by a second boot", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const { job, promise } = reg.start({ callerSessionId: "s1", tool: "t", targetId: "agentproto/t", run: () => new Promise(() => {}) })
+    await reg.markDetached(job.id)
+    expect(job.ownerPid).toBe(process.pid)
+    expect(await reg.sweepAtBoot()).toEqual([])
+    void promise
+  })
 })

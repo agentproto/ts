@@ -56,9 +56,17 @@ export interface ToolDetachOptions {
   /** True for the tools of the built-in defaults table: only those get the
    *  optional `detach` argument injected into their input schema. */
   injectsArgument: (tool: string) => boolean
-  /** Fresh read of the config layers, per call (hot, like `tools.modes`). A
-   *  throw is treated as "no settings". */
-  loadSettings?: (tool: string) => Promise<ToolDetachSettings | undefined> | ToolDetachSettings | undefined
+  /** The config layers, read SYNCHRONOUSLY on the hot path (a cached value the host refreshes in
+   *  the background): no config I/O is ever awaited before a handler that resolves to `never`.
+   *  A throw is treated as "no settings". */
+  settings?: () => ToolDetachSettings | undefined
+  /** True when the daemon can wake this caller with a prompt. Evaluated at call time. Absent: yes. */
+  isCallerWakeable?: (callerSessionId: string) => boolean
+  /** True when the caller's deny grants refuse `tool_job_get` on this mount. */
+  jobToolsDenied?: () => boolean
+  /** Called only for a call that would detach: true keeps it synchronous (e.g. an imported tool
+   *  known to return a UI resource). */
+  staysSynchronous?: (tool: string, args: Record<string, unknown>) => Promise<boolean> | boolean
   /** Scrubs secrets before the arguments are stored on the job. Default: drops
    *  nothing, so a caller that stores arguments must pass one. */
   redactArgs?: (tool: string, args: Record<string, unknown>) => Record<string, unknown>
@@ -66,6 +74,31 @@ export interface ToolDetachOptions {
   configTargetOf?: (tool: string, args: Record<string, unknown>) => string | undefined
   /** Short label for the waiting-on views. Default: the tool name. */
   labelOf?: (tool: string, args: Record<string, unknown>) => string | undefined
+}
+
+interface HandlerState {
+  settled: Promise<void>
+  done: boolean
+}
+/** Detached handlers by job id, so `tool_job_cancel` can tell whether the work really stopped. */
+const handlers = new Map<string, HandlerState>()
+
+/**
+ * After a cancel: did the handler actually finish within `waitMs`? `undefined` when the job is not
+ * one of this wrapper's. A tool that ignores its abort signal keeps running: `false`.
+ */
+export async function handlerStopped(jobId: string, waitMs: number): Promise<boolean | undefined> {
+  const h = handlers.get(jobId)
+  if (!h) return undefined
+  if (h.done) return true
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<void>(r => {
+    timer = setTimeout(r, waitMs)
+    timer.unref?.()
+  })
+  await Promise.race([h.settled, timeout])
+  if (timer) clearTimeout(timer)
+  return h.done
 }
 
 /** Servers already wrapped (and the proxies returned for them): install once. */
@@ -173,8 +206,28 @@ function prepareRegister(
   return { config, hadSchema, sdkArgs: hadSchema, injected: false, bypass: false }
 }
 
+/** The call was kept synchronous only because the session holds its maximum of open jobs: say so. */
+function withJobCapNote(result: unknown): unknown {
+  if (!isRecord(result)) return result
+  const meta = isRecord(result._meta) ? result._meta : {}
+  return {
+    ...result,
+    _meta: {
+      ...meta,
+      [DETACH_META_KEY]: { detached: false, reason: "job-cap", message: "This call ran synchronously: the session already holds 16 open tool jobs." },
+    },
+  }
+}
+
 export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpServer {
   if (installed.has(server)) return server
+
+  // Set when `tool_job_get` passes through this proxy: an outer subset / exclusion wrapper that drops
+  // it never lets it reach here, so a mount without the read tool never detaches (design 3.1).
+  let jobToolSeen = false
+  const noteRegistration = (name: string): void => {
+    if (name === "tool_job_get") jobToolSeen = true
+  }
 
   const wrapHandler = (name: string, handler: Handler, p: { hadSchema: boolean; sdkArgs: boolean; injected: boolean }): Handler => {
     const targetId = `agentproto/${name}`
@@ -193,7 +246,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
 
       let settings: ToolDetachSettings | undefined
       try {
-        settings = await opts.loadSettings?.(name)
+        settings = opts.settings?.()
       } catch {
         settings = undefined
       }
@@ -210,8 +263,14 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
         ...(settings?.hostDefault ? { hostDefault: settings.hostDefault } : {}),
         answeredAsTask: currentTurnTaskReservation() !== undefined,
         openJobCount: opts.registry.openCount(opts.callerSessionId),
+        callerWakeable: opts.isCallerWakeable ? opts.isCallerWakeable(opts.callerSessionId) : true,
+        jobToolsAvailable: jobToolSeen && !(opts.jobToolsDenied?.() ?? false),
       })
-      if (resolution.mode === "never") return invoke(extra)
+      if (resolution.mode === "never") {
+        const out = await invoke(extra)
+        return resolution.reason === "job-cap" ? withJobCapNote(out) : out
+      }
+      if (opts.staysSynchronous && (await opts.staysSynchronous(name, args))) return invoke(extra)
 
       const registry = opts.registry
       const requestSignal = extra?.signal instanceof AbortSignal ? extra.signal : undefined
@@ -231,12 +290,22 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
         targetId,
         args: opts.redactArgs ? opts.redactArgs(name, args) : args,
         ...(opts.labelOf?.(name, args) ? { label: opts.labelOf(name, args)! } : {}),
-        run: signal => {
+        run: async signal => {
           if (signal.aborted) handlerCtl.abort(signal.reason)
           else signal.addEventListener("abort", () => handlerCtl.abort(signal.reason), { once: true })
-          return Promise.resolve(runWithDetachMode({ mode: resolution.mode, signal: handlerCtl.signal }, () => invoke(handlerExtra)))
+          return await runWithDetachMode({ mode: resolution.mode, signal: handlerCtl.signal }, () => invoke(handlerExtra))
         },
       })
+
+      const state: HandlerState = { done: false, settled: Promise.resolve() }
+      state.settled = promise.then(
+        () => undefined,
+        () => undefined,
+      ).then(() => {
+        state.done = true
+        setTimeout(() => handlers.delete(job.id), 10 * 60_000).unref?.()
+      })
+      handlers.set(job.id, state)
 
       type Outcome = { kind: "done"; value: unknown } | { kind: "error"; error: unknown } | { kind: "timer" } | { kind: "aborted" }
       const outcome = await new Promise<Outcome>(resolve => {
@@ -305,6 +374,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
     get(target, prop, receiver) {
       if (prop === "tool") {
         return (name: string, ...rest: unknown[]): unknown => {
+          noteRegistration(name)
           const last = rest.length - 1
           const handler = rest[last]
           let args = rest
@@ -318,6 +388,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
       }
       if (prop === "registerTool") {
         return (name: string, config: unknown, handler: unknown, ...more: unknown[]): unknown => {
+          noteRegistration(name)
           let cfg = config
           let cb = handler
           if (typeof handler === "function") {

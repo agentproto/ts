@@ -57,7 +57,7 @@ async function setup(opts: {
       registry,
       resolve: resolveDetach,
       injectsArgument: opts.injects ?? (t => t === "slow_tool" || t === "noschema_tool"),
-      loadSettings: () => settings,
+      settings: () => settings,
     })
   }
   server.tool("slow_tool", "slow", { delay: z.number().optional() }, async (args, extra) => {
@@ -271,9 +271,10 @@ describe("withToolDetach", () => {
       registry,
       resolve: resolveDetach,
       injectsArgument: t => t === "mcp_imported_call",
-      loadSettings: () => ({ config: { "crm/*": { mode: "always" } } }),
+      settings: () => ({ config: { "crm/*": { mode: "always" } } }),
       configTargetOf,
     })
+    registerToolJobTools(server, { registry, callerSessionId: "sess_a" })
     server.tool("mcp_imported_call", "x", { alias: z.string(), toolName: z.string() }, async () => ({ content: [{ type: "text" as const, text: "r" }] }))
     const [a, b] = InMemoryTransport.createLinkedPair()
     await raw.connect(b)
@@ -293,9 +294,10 @@ describe("withToolDetach", () => {
       resolve: resolveDetach,
       injectsArgument: () => false,
       // No tools.detach entry: the `app:*` built-in decides; the host default only supplies afterMs.
-      loadSettings: () => ({ hostDefault: { mode: "never", afterMs: 1000 } }),
+      settings: () => ({ hostDefault: { mode: "never", afterMs: 1000 } }),
       configTargetOf,
     })
+    registerToolJobTools(server, { registry, callerSessionId: "sess_a" })
     rememberExposedTarget("books_post", "app:books/post")
     rememberExposedTarget("books_panel", "app:books/panel")
     let release: () => void = () => {}
@@ -317,5 +319,118 @@ describe("withToolDetach", () => {
     release()
     const sync = (await pending) as { content: Array<{ text: string }> }
     expect(sync.content[0]!.text).toBe("done")
+  })
+
+  it("tool_job_* give a request with no caller session no access at all", async () => {
+    const s = await setup({ config: cfg("always") })
+    const res = parse(await s.client.callTool({ name: "slow_tool", arguments: {} }))
+    const anon = new McpServer({ name: "anon", version: "0" })
+    registerToolJobTools(anon, { registry: s.registry })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await anon.connect(b)
+    const c = new Client({ name: "anon", version: "0" })
+    await c.connect(a)
+    for (const [name, args] of [
+      ["tool_job_get", { jobId: res.jobId }],
+      ["tool_job_cancel", { jobId: res.jobId }],
+      ["tool_job_list", {}],
+    ] as const) {
+      const r = (await c.callTool({ name, arguments: args })) as { isError?: boolean }
+      expect(r.isError, name).toBe(true)
+      expect(parse(r).error, name).toBe("caller_required")
+    }
+    expect(s.registry.get(res.jobId)?.status).toBe("running")
+    s.release()
+  })
+
+  it("tool_job_cancel says whether the work really stopped", async () => {
+    const raw = new McpServer({ name: "t", version: "0" })
+    const registry = createToolJobRegistry({ dir: mkdtempSync(join(tmpdir(), "tj-")) })
+    const server = withToolDetach(raw, {
+      callerSessionId: "sess_a",
+      registry,
+      resolve: resolveDetach,
+      injectsArgument: () => false,
+      settings: () => ({ config: { "agentproto/obeys": { mode: "always" }, "agentproto/ignores": { mode: "always" } } }),
+    })
+    registerToolJobTools(server, { registry, callerSessionId: "sess_a", stopWaitMs: 150 })
+    server.tool("obeys", "x", {}, async (_a, extra) => {
+      await new Promise<void>(r => extra.signal.addEventListener("abort", () => r(), { once: true }))
+      return { content: [{ type: "text" as const, text: "stopped" }] }
+    })
+    server.tool("ignores", "x", {}, async () => {
+      await sleep(600)
+      return { content: [{ type: "text" as const, text: "late" }] }
+    })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await raw.connect(b)
+    const c = new Client({ name: "c", version: "0" })
+    await c.connect(a)
+    const o = parse(await c.callTool({ name: "obeys", arguments: {} }))
+    const i = parse(await c.callTool({ name: "ignores", arguments: {} }))
+    const co = parse(await c.callTool({ name: "tool_job_cancel", arguments: { jobId: o.jobId } }))
+    expect(co).toMatchObject({ cancelled: true, status: "cancelled", stopped: true })
+    expect(co.note).toBeUndefined()
+    const ci = parse(await c.callTool({ name: "tool_job_cancel", arguments: { jobId: i.jobId } }))
+    expect(ci).toMatchObject({ cancelled: true, status: "cancelled", stopped: false })
+    expect(ci.note).toMatch(/could not be stopped/)
+    expect(registry.get(i.jobId)?.stopped).toBe(false)
+    await sleep(700)
+  })
+
+  it("says why a call stayed synchronous when the job cap forced it", async () => {
+    const raw = new McpServer({ name: "t", version: "0" })
+    const registry = createToolJobRegistry({ dir: mkdtempSync(join(tmpdir(), "tj-")) })
+    const server = withToolDetach(raw, {
+      callerSessionId: "sess_a",
+      registry,
+      resolve: i => resolveDetach({ ...i, openJobCount: 16 }),
+      injectsArgument: () => false,
+      settings: () => ({ config: { "agentproto/quick": { mode: "always" } } }),
+    })
+    registerToolJobTools(server, { registry, callerSessionId: "sess_a" })
+    server.tool("quick", "x", {}, async () => ({ content: [{ type: "text" as const, text: "done" }] }))
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await raw.connect(b)
+    const c = new Client({ name: "c", version: "0" })
+    await c.connect(a)
+    const r = (await c.callTool({ name: "quick", arguments: {} })) as { content: Array<{ text: string }>; _meta?: Record<string, any> }
+    expect(r.content[0]!.text).toBe("done")
+    expect(r._meta?.["io.agentproto/detach"]).toMatchObject({ detached: false, reason: "job-cap" })
+  })
+
+  it("a handler that throws synchronously settles the job instead of leaving it running", async () => {
+    const raw = new McpServer({ name: "t", version: "0" })
+    const registry = createToolJobRegistry({ dir: mkdtempSync(join(tmpdir(), "tj-")) })
+    const server = withToolDetach(raw, {
+      callerSessionId: "sess_a",
+      registry,
+      resolve: resolveDetach,
+      injectsArgument: () => false,
+      settings: () => ({ config: { "agentproto/boom": { mode: "always" } } }),
+    })
+    registerToolJobTools(server, { registry, callerSessionId: "sess_a" })
+    server.tool("boom", "x", {}, (() => {
+      throw new Error("sync boom")
+    }) as never)
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await raw.connect(b)
+    const c = new Client({ name: "c", version: "0" })
+    await c.connect(a)
+    const res = parse(await c.callTool({ name: "boom", arguments: {} }))
+    await sleep(50)
+    expect(registry.get(res.jobId)).toMatchObject({ status: "failed" })
+    expect(registry.openCount("sess_a")).toBe(0)
+    // And the registry itself turns a synchronous throw into a rejection.
+    const { job, promise } = registry.start({
+      callerSessionId: "sess_a",
+      tool: "t",
+      targetId: "agentproto/t",
+      run: (() => {
+        throw new Error("sync")
+      }) as never,
+    })
+    await expect(promise).rejects.toThrow("sync")
+    expect(job.id).toMatch(/^tj_/)
   })
 })

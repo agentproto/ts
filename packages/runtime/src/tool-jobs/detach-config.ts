@@ -54,6 +54,8 @@ export function floorReason(input: DetachResolveInput): DetachFloorReason | unde
     if (FLOOR_TOOL_NAMES.has(native)) return "approval-resolution"
     if (input.answeredAsTask === true && TASK_TOOL_NAMES.has(native)) return "agent-task"
   }
+  if (input.callerWakeable === false) return "unwakeable-caller"
+  if (input.jobToolsAvailable === false) return "no-job-tools"
   if (input.inputRequired === true) return "input-required"
   if (input.hasUiResult === true) return "ui-resource"
   if (input.hasOutputSchema === true) return "output-schema"
@@ -61,21 +63,11 @@ export function floorReason(input: DetachResolveInput): DetachFloorReason | unde
   return undefined
 }
 
-/** Built-in defaults: the long-work list, set to `auto` (design 7, item 1). */
-export const BUILTIN_DETACH_NATIVE_TOOLS: readonly string[] = [
-  "mcp_imported_call",
-  "app_tool_call",
-  "command_execute",
-  "review_run",
-  "cron_run",
-  "app_call",
-  "branch_gc",
-  "worktree_gc",
-  "session_gc",
-  "sandbox_checkpoint_gc",
-  "session_wrapup_plan",
-  "session_wrapup_apply",
-]
+/**
+ * Built-in defaults: the long-work list, set to `auto` (design 7, item 1). Tools that already have
+ * their own `wait` / `waitMs` / `*_status` contract or return a run id are NOT here (slice 1).
+ */
+export const BUILTIN_DETACH_NATIVE_TOOLS: readonly string[] = ["mcp_imported_call", "app_tool_call", "command_execute"]
 
 /** Built-in defaults by target-id pattern: exposed app tools (`app:<id>/<tool>`). */
 export const BUILTIN_DETACH_PATTERNS: readonly string[] = ["app:*"]

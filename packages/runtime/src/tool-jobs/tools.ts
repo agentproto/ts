@@ -5,21 +5,27 @@
  * A caller reads and cancels only its own jobs and those of its descendants.
  * A job that exists but belongs to someone else answers exactly like an
  * unknown one, so a session cannot probe job ids. A request with no caller
- * session (the operator) sees every job. All three tools are in the floor:
- * they are never detached.
+ * session reads and cancels nothing (`caller_required`). All three tools are
+ * in the floor: they are never detached.
  */
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
 import type { ToolJob, ToolJobRegistry } from "./types.js"
+import { handlerStopped } from "./with-tool-detach.js"
+
+/** How long `tool_job_cancel` waits to learn whether the work really stopped. */
+const CANCEL_STOP_WAIT_MS = 3_000
 
 export interface ToolJobToolsDeps {
   registry: ToolJobRegistry
-  /** The trusted caller of this request; absent for the operator. */
+  /** The trusted caller of this request; absent: no access. */
   callerSessionId?: string
   /** True when `sessionId` descends from `ancestorId` (parent lineage). */
   isDescendant?: (sessionId: string, ancestorId: string) => boolean
+  /** How long `tool_job_cancel` waits to learn whether the work really stopped (tests shorten it). */
+  stopWaitMs?: number
 }
 
 const JOB_ID = z.string().regex(/^tj_[0-9a-f]{8}$/, "a tool job id looks like tj_9f3a1c2e")
@@ -28,6 +34,9 @@ const text = (value: unknown, isError = false) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value) }],
   ...(isError ? { isError: true as const } : {}),
 })
+
+const callerRequired = () =>
+  text({ error: "caller_required", message: "Tool jobs belong to a session; this request has no caller session." }, true)
 
 const notFound = (jobId: string) => text({ error: "not_found", message: `No tool job ${jobId} for this caller.` }, true)
 
@@ -39,15 +48,15 @@ function summary(job: ToolJob): Record<string, unknown> {
 export function registerToolJobTools(server: McpServer, deps: ToolJobToolsDeps): void {
   const { registry, callerSessionId } = deps
   const visible = (job: ToolJob): boolean =>
-    callerSessionId === undefined ||
-    job.callerSessionId === callerSessionId ||
-    deps.isDescendant?.(job.callerSessionId, callerSessionId) === true
+    callerSessionId !== undefined &&
+    (job.callerSessionId === callerSessionId || deps.isDescendant?.(job.callerSessionId, callerSessionId) === true)
 
   server.tool(
     "tool_job_get",
     "Read one tool job: status and, once settled, the full result. A tool job is a long tool call that returned a job id; you are prompted when it settles, so call this only to read the result on demand.",
     { jobId: JOB_ID.describe("Job id returned by a detached call (tj_...).") },
     async ({ jobId }) => {
+      if (callerSessionId === undefined) return callerRequired()
       const job = registry.get(jobId) ?? (await registry.read(jobId))
       if (!job || !visible(job)) return notFound(jobId)
       return text(job)
@@ -61,9 +70,7 @@ export function registerToolJobTools(server: McpServer, deps: ToolJobToolsDeps):
       openOnly: z.boolean().optional().describe("Only jobs still running."),
     },
     async ({ openOnly }) => {
-      if (callerSessionId === undefined) {
-        return text({ error: "caller_required", message: "tool_job_list lists the jobs of the calling session; this request has no caller session." }, true)
-      }
+      if (callerSessionId === undefined) return callerRequired()
       const jobs = registry.listByCaller(callerSessionId, openOnly ? { openOnly: true } : undefined)
       return text({ jobs: jobs.map(summary) })
     },
@@ -71,13 +78,22 @@ export function registerToolJobTools(server: McpServer, deps: ToolJobToolsDeps):
 
   server.tool(
     "tool_job_cancel",
-    "Cancel a running tool job: its abort signal fires and the job settles as cancelled. A job that already settled is left as it is.",
+    "Cancel a running tool job: its abort signal fires and the job settles as cancelled. A job that already settled is left as it is. `stopped` says whether the work really ended within 3 s; `stopped: false` means the tool ignores its abort signal and may still be running.",
     { jobId: JOB_ID.describe("Job id to cancel (tj_...).") },
     async ({ jobId }) => {
+      if (callerSessionId === undefined) return callerRequired()
       const job = registry.get(jobId)
       if (!job || !visible(job)) return notFound(jobId)
       const cancelled = registry.cancel(jobId, "cancelled by tool_job_cancel")
-      return text({ jobId, cancelled, status: registry.get(jobId)?.status ?? job.status })
+      const stopped = cancelled ? await handlerStopped(jobId, deps.stopWaitMs ?? CANCEL_STOP_WAIT_MS) : undefined
+      if (stopped !== undefined) job.stopped = stopped
+      return text({
+        jobId,
+        cancelled,
+        status: registry.get(jobId)?.status ?? job.status,
+        ...(stopped !== undefined ? { stopped } : {}),
+        ...(stopped === false ? { note: "The work could not be stopped and may still be running." } : {}),
+      })
     },
   )
 }

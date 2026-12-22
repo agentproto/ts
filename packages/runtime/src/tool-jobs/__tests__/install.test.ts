@@ -44,23 +44,41 @@ describe("resolveDetach on an exposed app tool", () => {
 })
 
 describe("cachedSettings", () => {
-  it("reads once per ttl and again after it", async () => {
+  it("returns the last value at once, refreshes in the background once per ttl", async () => {
     let t = 0
     let loads = 0
-    const get = cachedSettings(async () => ({ hostDefault: { mode: "auto" as const, afterMs: ++loads } }), 1000, () => t)
-    await get()
-    await get()
+    const c = cachedSettings(async () => ({ hostDefault: { mode: "auto" as const, afterMs: ++loads } }), 1000, () => t)
+    expect(c.get()).toBeUndefined()
+    await c.refresh()
+    expect(c.get()?.hostDefault?.afterMs).toBe(1)
     t = 999
-    await get()
+    c.get()
     expect(loads).toBe(1)
     t = 1000
-    expect((await get())?.hostDefault?.afterMs).toBe(2)
+    c.get()
+    await c.refresh()
     expect(loads).toBe(2)
+    expect(c.get()?.hostDefault?.afterMs).toBe(2)
   })
-  it("turns a failed read into no settings", async () => {
-    const get = cachedSettings(async () => {
-      throw new Error("boom")
-    })
-    expect(await get()).toBeUndefined()
+  it("a hung read never blocks get(), and does not start a second read", async () => {
+    let loads = 0
+    const c = cachedSettings(() => {
+      loads++
+      return new Promise<never>(() => {})
+    }, 0)
+    expect(c.get()).toBeUndefined()
+    expect(c.get()).toBeUndefined()
+    expect(loads).toBe(1)
+  })
+  it("a failed read keeps the previous value", async () => {
+    let fail = false
+    const c = cachedSettings(async () => {
+      if (fail) throw new Error("boom")
+      return { hostDefault: { mode: "auto" as const } }
+    }, 0)
+    await c.refresh()
+    fail = true
+    await c.refresh()
+    expect(c.get()?.hostDefault?.mode).toBe("auto")
   })
 })

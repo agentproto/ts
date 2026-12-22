@@ -280,7 +280,7 @@ export function registerCommandTools(
             "still labeled.",
         ),
     },
-    async ({ command, args, cwd, stdin, timeoutMs, origin }) => {
+    async ({ command, args, cwd, stdin, timeoutMs, origin }, extra) => {
       const allowlistEntries = await loadAllowlistEntries(opts.workspace)
       const baseName = basename(command)
       if (!isCommandAllowed(allowlistEntries, baseName, args ?? [])) {
@@ -403,6 +403,8 @@ export function registerCommandTools(
         cwd: resolvedCwd,
         stdin,
         timeoutMs: limit,
+        // The call's abort signal: a cancelled tool job (or an aborted request) kills the process group.
+        ...(extra?.signal ? { signal: extra.signal } : {}),
         env: {
           [SESSION_ID_ENV]: commandSessionId,
           [WORKSPACE_SLUG_ENV]: commandWorkspaceSlug,
@@ -805,6 +807,8 @@ export interface RunCommandInput {
   cwd: string
   stdin?: string
   timeoutMs: number
+  /** Aborting kills the process group, like the timeout does. */
+  signal?: AbortSignal
   /** Extra env for the spawned command — today only the daemon's own
    *  session-identity vars (see {@link SESSION_ID_ENV}), merged on top of
    *  `process.env`/`withSanePath`. Not caller-exposed by `command_execute`'s
@@ -942,7 +946,18 @@ export async function runCommand(input: RunCommandInput): Promise<ExecuteResult>
     }, input.timeoutMs)
     timer.unref()
 
+    // Abort (tool_job_cancel, session kill, aborted request): same group kill as a timeout.
+    const onAbort = (): void => {
+      killProcessGroup(child, "SIGTERM")
+      setTimeout(() => killProcessGroup(child, "SIGKILL"), 2_000).unref()
+    }
+    if (input.signal) {
+      if (input.signal.aborted) onAbort()
+      else input.signal.addEventListener("abort", onAbort, { once: true })
+    }
+
     child.on("error", err => {
+      input.signal?.removeEventListener("abort", onAbort)
       clearTimeout(timer)
       // spawn errors (ENOENT, EACCES) become exitCode -1 with the
       // message in stderr — the JSON shape stays consistent.
@@ -957,6 +972,7 @@ export async function runCommand(input: RunCommandInput): Promise<ExecuteResult>
       })
     })
     child.on("close", (code, signal) => {
+      input.signal?.removeEventListener("abort", onAbort)
       clearTimeout(timer)
       // On a timeout, tell the caller — in the human-readable stderr — exactly
       // what killed the run and where long-running work actually belongs. A

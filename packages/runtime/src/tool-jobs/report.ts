@@ -114,7 +114,7 @@ export interface ReportBatcherOptions {
    *  "question resolved" event can never hold a report forever. Default 5 000. */
   holdRecheckMs?: number
   /** Called when a delivery throws; the batch is then dropped. */
-  onError?: (sessionId: string, err: unknown) => void
+  onError?: (sessionId: string, err: unknown, jobs: readonly ToolJob[]) => void
 }
 
 export interface ReportBatcher {
@@ -171,7 +171,7 @@ export function createReportBatcher(opts: ReportBatcherOptions): ReportBatcher {
         queue: true,
         merge: mergeReportText,
       })
-      .catch(err => opts.onError?.(sessionId, err))
+      .catch(err => opts.onError?.(sessionId, err, batch.jobs))
   }
 
   const unsubscribe = opts.port.onQuestionResolved(sessionId => {

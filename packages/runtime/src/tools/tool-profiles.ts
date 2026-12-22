@@ -109,6 +109,9 @@ export const CORE_PROFILE_TOOLS: readonly string[] = [
   "mcp_imported_call",
   "mcp_imported_list",
   "mcp_imported_tool_list",
+  // Read the result of a detached call (command_execute, mcp_imported_call): a mount that
+  // hands out a job id must expose the tool that reads it.
+  "tool_job_get",
   // Installed apps: discover, run, inspect.
   "app_list",
   "app_run",
@@ -205,6 +208,10 @@ export const APPS_PROFILE_TOOLS: readonly string[] = [
   "app_unapply",
   "app_uninstall",
   "app_updates",
+  // Detached app_tool_call jobs: read, list, cancel.
+  "tool_job_cancel",
+  "tool_job_get",
+  "tool_job_list",
 ]
 
 /**

@@ -9,6 +9,7 @@
  * explicitly in `FULL_ONLY_TOOLS`.
  */
 
+import { BUILTIN_DETACH_NATIVE_TOOLS } from "../../tool-jobs/detach-config.js"
 import { describe, expect, it } from "vitest"
 import { DAEMON_TOOL_NAMES } from "../daemon-tool-names.generated.js"
 import {
@@ -40,10 +41,20 @@ function expectAllGenerated(names: readonly string[], label: string): void {
   expect(unknown, `${label} names that are not in daemon-tool-names.generated.ts`).toEqual([])
 }
 
+describe("profiles that expose a detachable tool also expose tool_job_get", () => {
+  it("a job id is never handed out on a surface that cannot read it", () => {
+    for (const [name, tools] of Object.entries(PROFILE_TOOLS)) {
+      if (!BUILTIN_DETACH_NATIVE_TOOLS.some(t => tools.includes(t))) continue
+      expect(tools, `profile ${name}`).toContain("tool_job_get")
+    }
+  })
+})
+
 describe("MCP surface profile budgets", () => {
-  it("keeps core at 30 to 45 tools", () => {
+  it("keeps core at 30 to 46 tools", () => {
     expect(CORE_PROFILE_TOOLS.length).toBeGreaterThanOrEqual(30)
-    expect(CORE_PROFILE_TOOLS.length).toBeLessThanOrEqual(45)
+    // 46, not 45: tool_job_get, so a detached call (command_execute, mcp_imported_call) can be read.
+    expect(CORE_PROFILE_TOOLS.length).toBeLessThanOrEqual(46)
   })
 
   it("keeps orchestrator at 45 tools or fewer", () => {

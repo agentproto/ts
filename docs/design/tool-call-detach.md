@@ -2,7 +2,7 @@
 
 Date: 2026-12-22
 
-Status: **design. Slice 1 foundation landed (registry, detach config, report builder, `tools.detach` config), not wired into the daemon yet.**
+Status: **design. Slice 1 landed in three parts (foundation, session state, wrapper and tools). Host default `never`.**
 Scope: agentproto daemon (`packages/runtime`), English docs.
 
 **How this was checked.** The "what exists" sections come from reading the
@@ -84,6 +84,8 @@ For every other call, the most specific setting wins:
 
 1. **The call**: an optional `detach` argument (section 2.4).
 2. **The session**: `detach` in the spawn options, stored on the descriptor.
+   **Not populated in slice 1**: no spawn option exists yet, so this layer
+   is always empty and the resolver skips it.
 3. **The tool**: `tools.detach` in `config.json`, keyed by target id.
 4. **The built-in defaults**: a small table in code that gives a starting
    mode and threshold to the long-work list and the wait family. It only
@@ -139,6 +141,10 @@ the built-in defaults table (the long-work list and the wait family). A
 client that identified its session can also send
 `_meta["io.agentproto/detach"]`, which works on any tool outside the floor.
 Everything else is steered per tool or per session.
+
+Exposed app tools (`<prefix>_<name>`, section 7) detach by default through the
+`app:*` built-in but get **no** `detach` argument: steer them per tool with a
+`tools.detach` key `app:<appId>/<tool>`.
 
 ### 2.5 The report
 
@@ -251,6 +257,17 @@ Results are kept 24 h. That is a change: today's retention is 1 h
 for this registry only. A session may hold at most 16 open jobs; past that,
 the call stays synchronous and says why.
 
+**Cancel.** `tool_job_cancel` aborts the job's signal and settles the job
+`cancelled`, then waits up to 3 s to see whether the handler really ended. The
+answer carries `stopped`: `true`, or `false` with a note when the tool ignores
+its abort signal and may still be running (the job record gets the same
+`stopped` field). `command_execute` kills its process group on abort,
+`mcp_imported_call` passes the signal to the upstream call.
+
+**Several daemons on one home.** Each running record carries `ownerPid`; the
+boot sweep skips a record whose owner is another live process. A reused pid
+can protect a stale record from the sweep; that is accepted.
+
 **Statuses.** `BackgroundJob.status` is `running | done | failed` today. This
 design adds `cancelled` (section 4, `tool_job_cancel`) and `timed-out`
 (section 5), so the registry and its view types are extended for both.
@@ -333,6 +350,20 @@ dead follower) and removes itself. An expiry settles the job as `timed-out`.
 This is the floor of section 2.2: always synchronous, whatever the call, the
 session or the config says.
 
+- **A caller the daemon cannot wake** (floor reason `unwakeable-caller`): the
+  report is a prompt, and `enqueuePrompt` accepts only a session row of kind
+  `agent-cli` (an idle or dead one is resumed). So a call detaches only when,
+  at call time, a row exists for the caller and its kind is `agent-cli`.
+  External rows (a desktop client, `cc:<id>`, `codex:<id>`), terminals,
+  command sessions and unknown ids stay synchronous. A report that cannot be
+  delivered is logged with its job ids and the session id, and the job stays
+  readable with `tool_job_get`; it is never dropped silently.
+- **A mount that does not expose `tool_job_get` to the caller** (floor reason
+  `no-job-tools`): a job id nobody can read is useless. The wrapper detaches
+  only when `tool_job_get` was registered through it (a profile, `allowTools`
+  or `denyTools` that drops it never lets it reach the wrapper) and the
+  caller's deny grants do not refuse it. The profiles that contain the
+  long-work tools also contain `tool_job_get`.
 - **A call with no caller session**: `dispatchTool`, cron, routines, workflow
   tool steps, and any client that did not identify a session. The wrapper is
   not installed for them (section 3.1), so no argument or `_meta` key can
@@ -343,7 +374,15 @@ session or the config says.
   result is rewritten by the task layer.
 - **A call answered by the human gate** with an `InputRequiredResult`.
 - **A tool whose result carries a UI resource** (`_meta.ui`): the panel needs
-  the real result.
+  the real result. A tool that declares `_meta.ui` at registration is never
+  wrapped. For `mcp_imported_call` the imported tool's listed `_meta.ui` is
+  checked before the call (a lookup that does not answer in 3 s counts as "may
+  have a UI"), and such a call stays synchronous. A UI result that still
+  comes out of a detached call is stored like any result: the report says a
+  UI result is available through `tool_job_get`, and the panel is not
+  rendered.
+- **A call forced synchronous by the 16-job cap** runs normally and its result
+  carries `_meta["io.agentproto/detach"]: { detached: false, reason: "job-cap", message }`.
 - **`approval_consume`, `permissions_respond`** and the `tool_job_*` tools.
 - **A tool declaring an `outputSchema`**, until the detached shape is part of
   its schema.
@@ -364,11 +403,16 @@ Order is fixed by dependency: the report path and the reaper fix must exist
 before anything is allowed to return early.
 
 1. **Wrapper, tool jobs, report, session state, config**, enabled for the
-   long-work list: `mcp_imported_call`, `app_tool_call` and exposed app
-   tools, `command_execute`, `review_run`, `cron_run`, `app_call`, and the
-   six tools that have a job registry today. Their `wait` / `waitMs` and
-   `*_status` contracts are untouched; `*_status` becomes an alias of
-   `tool_job_get`. Host default is `never` in this slice; the list is `auto`.
+   long-work list: `mcp_imported_call`, `app_tool_call`, `command_execute`
+   and exposed app tools (the `app:*` pattern). The tools that already have
+   their own `wait` / `waitMs` / `*_status` contract or return a run id
+   (`review_run`, `cron_run`, `app_call`, `branch_gc`, `worktree_gc`,
+   `session_gc`, `sandbox_checkpoint_gc`, `session_wrapup_plan`,
+   `session_wrapup_apply`) are **not** in the built-in list in slice 1: a
+   caller that waits on them keeps today's blocking contract. They can be
+   opted in per tool with `tools.detach`. Making `*_status` an alias of
+   `tool_job_get` moves to a later slice. Host default is `never` in this
+   slice; the list is `auto`.
 2. **Wait family**: `approval_wait` with the three approval fixes, then
    `inbox_wait`, then `session_monitor` with the one-shot follow.
 3. **Runs that tell nobody**: jury, conversation, `app_run`, `device_prompt`,
