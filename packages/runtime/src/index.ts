@@ -228,6 +228,7 @@ import { resolveTaskDefaults } from "./config/task-defaults.js"
 import { appToolTimeoutResolver } from "./apps/tool-timeout.js"
 import { createAppEventRouter } from "./apps/events.js"
 import { defaultTranscriptBaseDir, sessionEventsPath, setDefaultSessionsBaseDir } from "./transcripts/transcript-writer.js"
+import { setDefaultArtifactAllowedDirs } from "./sessions/artifacts.js"
 import { readLastAssistantTextSync } from "./lifecycle/outcome.js"
 import { backfillSessionIndexesAsync } from "./sessions/index-store.js"
 import {
@@ -1017,6 +1018,7 @@ export {
 } from "./sessions/list-filters.js"
 export { createAppEventRouter, APP_EVENT_NOTIFICATION_METHOD } from "./apps/events.js"
 export { defaultTranscriptBaseDir, sessionEventsPath, sessionTranscriptDir, setDefaultSessionsBaseDir } from "./transcripts/transcript-writer.js"
+export { setDefaultArtifactAllowedDirs } from "./sessions/artifacts.js"
 export {
   INDEX_DEFAULT_LIMIT,
   INDEX_MAX_OUTPUT,
@@ -3005,6 +3007,10 @@ export async function createGateway(
   if (daemonConfig.sessions?.eventsDir) {
     setDefaultSessionsBaseDir(daemonConfig.sessions.eventsDir)
   }
+  // Session artifact source allow-list (`sessions.artifactAllowedDirs`).
+  // Applied before the registry/HTTP surfaces start; absent clears it (no
+  // `sourcePath` is admitted until the operator configures a directory).
+  setDefaultArtifactAllowedDirs(daemonConfig.sessions?.artifactAllowedDirs)
   // Default AIP-72 memory store root from config (`memory.root`), read by
   // the memory_* tools and the spawn digest. Unset leaves
   // `~/.agentproto/memory`.

@@ -16,6 +16,7 @@ import {
   pinSessionArtifact,
   resolveArtifactPath,
   resolveSiteFile,
+  setDefaultArtifactAllowedDirs,
 } from "../artifacts.js"
 
 describe("session-artifacts", () => {
@@ -23,9 +24,11 @@ describe("session-artifacts", () => {
 
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), "session-artifacts-"))
+    setDefaultArtifactAllowedDirs([tmp])
   })
 
   afterEach(() => {
+    setDefaultArtifactAllowedDirs(undefined)
     rmSync(tmp, { recursive: true, force: true })
   })
 
@@ -103,6 +106,23 @@ describe("session-artifacts", () => {
     expect(indexPath).toBeDefined()
     const cssPath = resolveSiteFile("sess_1", version, "assets/app.css", tmp)
     expect(cssPath).toBeDefined()
+  })
+
+  it("refuses a sourcePath outside the configured allowed directories", () => {
+    const allowed = join(tmp, "allowed")
+    const sibling = join(tmp, "allowed-sibling")
+    mkdirSync(allowed, { recursive: true })
+    mkdirSync(sibling, { recursive: true })
+    const inside = join(allowed, "ok.txt")
+    const outside = join(sibling, "no.txt")
+    writeFileSync(inside, "ok")
+    writeFileSync(outside, "no")
+    setDefaultArtifactAllowedDirs([allowed])
+
+    expect(addSessionArtifact("sess_1", { key: "ok", createdBy: "agent", sourcePath: inside }, tmp).added).toBe(true)
+    expect(() =>
+      addSessionArtifact("sess_1", { key: "no", createdBy: "agent", sourcePath: outside }, tmp),
+    ).toThrow(/outside the allowed artifact source directories/)
   })
 
   it("rejects a resolveSiteFile subPath that escapes the version's own directory", () => {

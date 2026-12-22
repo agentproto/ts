@@ -7,7 +7,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
 import { createServer } from "node:http"
 import { AddressInfo } from "node:net"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createMcpServer } from "@agentproto/mcp-server"
@@ -17,6 +17,7 @@ import { createSessionsRegistry } from "../sessions/sessions.js"
 import type { PtyFactory, PtyProcess } from "../sessions/sessions.js"
 import { createRuntimeEvents } from "../events.js"
 import { setDefaultSessionsBaseDir } from "../transcripts/transcript-writer.js"
+import { setDefaultArtifactAllowedDirs } from "../sessions/artifacts.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
@@ -73,6 +74,7 @@ describe("/sessions/:id/artifacts*", () => {
   })
 
   afterEach(() => {
+    setDefaultArtifactAllowedDirs(undefined)
     setDefaultSessionsBaseDir(undefined)
     rmSync(tmp, { recursive: true, force: true })
   })
@@ -192,6 +194,7 @@ describe("/sessions/:id/artifacts*", () => {
   })
 
   it("serves a site directory's index.html by default and a nested asset by subpath", async () => {
+    setDefaultArtifactAllowedDirs([tmp])
     const { port, sessionId, stop } = await startServer()
     try {
       const srcDir = join(tmp, "_src-site")
@@ -217,6 +220,70 @@ describe("/sessions/:id/artifacts*", () => {
       expect(cssRes.status).toBe(200)
       expect(cssRes.headers.get("content-type")).toContain("text/css")
       expect(await cssRes.text()).toBe("body{color:red}")
+    } finally {
+      await stop()
+    }
+  })
+
+  it("refuses a sourcePath outside the configured allow-list and serves one inside it", async () => {
+    const allowedDir = join(tmp, "allowed")
+    const siblingDir = join(tmp, "allowed-other")
+    mkdirSync(allowedDir, { recursive: true })
+    mkdirSync(siblingDir, { recursive: true })
+    const insideFile = join(allowedDir, "inside.txt")
+    const outsideFile = join(siblingDir, "secret.txt")
+    writeFileSync(insideFile, "allowed content")
+    writeFileSync(outsideFile, "secret content")
+    symlinkSync(outsideFile, join(allowedDir, "escape.txt"))
+    setDefaultArtifactAllowedDirs([allowedDir])
+
+    const { port, sessionId, stop } = await startServer()
+    try {
+      const post = (sourcePath: string, key: string) =>
+        fetch(`http://127.0.0.1:${port}/sessions/${sessionId}/artifacts`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+          body: JSON.stringify({ key, sourcePath }),
+        })
+
+      const refusedOutside = await post(outsideFile, "outside")
+      expect(refusedOutside.status).toBe(400)
+      expect(((await refusedOutside.json()) as { error: string }).error).toContain("allowed artifact source directories")
+
+      const refusedSymlink = await post(join(allowedDir, "escape.txt"), "escape")
+      expect(refusedSymlink.status).toBe(400)
+
+      const accepted = await post(insideFile, "inside")
+      expect(accepted.status).toBe(201)
+
+      const rawRes = await fetch(`http://127.0.0.1:${port}/sessions/${sessionId}/artifacts/inside/raw`, {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      })
+      expect(rawRes.status).toBe(200)
+      expect(await rawRes.text()).toBe("allowed content")
+
+      const listRes = await fetch(`http://127.0.0.1:${port}/sessions/${sessionId}/artifacts`, {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      })
+      const { artifacts } = (await listRes.json()) as { artifacts: Array<{ key: string }> }
+      expect(artifacts.map(a => a.key)).toEqual(["inside"])
+    } finally {
+      await stop()
+    }
+  })
+
+  it("refuses every sourcePath when no allowed directories are configured", async () => {
+    const src = join(tmp, "src.txt")
+    writeFileSync(src, "content")
+    const { port, sessionId, stop } = await startServer()
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/sessions/${sessionId}/artifacts`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ key: "unconfigured", sourcePath: src }),
+      })
+      expect(res.status).toBe(400)
+      expect(((await res.json()) as { error: string }).error).toContain("sessions.artifactAllowedDirs")
     } finally {
       await stop()
     }

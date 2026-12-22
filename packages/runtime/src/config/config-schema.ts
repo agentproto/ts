@@ -624,6 +624,7 @@ const sessionsConfigSchema: z.ZodType<SessionsConfig> = z
   .object({
     attentionDelaySec: z.number().optional(),
     eventsDir: z.string().optional(),
+    artifactAllowedDirs: z.array(z.string()).optional(),
     terminalQueries: z.enum(["auto", "off"]).optional(),
     terminalGraphics: z.boolean().optional(),
     terminalCellSize: z.string().regex(TERMINAL_CELL_SIZE_PATTERN).optional(),
@@ -1719,6 +1720,16 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     label: "Sessions events dir",
     help: "Root directory for per-session transcripts. Lockout: existing transcripts do not move when this changes, and a bad path can break every session reader.",
     default: "~/.agentproto/sessions",
+  },
+  {
+    path: "sessions.artifactAllowedDirs",
+    schema: strArray,
+    apply: "restart",
+    writable: true,
+    section: "daemon",
+    label: "Session artifact allowed directories",
+    help: "Directories a session artifact `sourcePath` may be copied from. Empty or unset refuses every `sourcePath`; inline `bytes` still work. Symlinks resolve before the check. Read at boot.",
+    default: [],
   },
   {
     path: "sessions.terminalQueries",

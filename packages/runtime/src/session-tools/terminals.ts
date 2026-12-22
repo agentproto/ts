@@ -98,7 +98,8 @@ export function registerTerminalsTools(ctx: SessionToolsContext): void {
       "session's 'Artifacts' section, kept across restarts (unlike a plain " +
       "chat attachment). Pass EITHER `bytes` (base64, for content the agent " +
       "produced in-memory) OR `sourcePath` (an absolute path to an existing " +
-      "file, or a directory for a `kind: \"site\"` — e.g. a canvakit export). " +
+      "file, or a directory for a `kind: \"site\"` — e.g. a canvakit export; " +
+      "it must sit inside a directory configured in `sessions.artifactAllowedDirs`). " +
       "Re-adding the same `key` with different content records a new version; " +
       "re-adding identical bytes is a no-op (content-addressed dedup).",
     {
@@ -127,8 +128,10 @@ export function registerTerminalsTools(ctx: SessionToolsContext): void {
         .string()
         .optional()
         .describe(
-          "Absolute path to an existing file or directory to copy in. A directory " +
-            "implies `kind: \"site\"` unless overridden. Mutually exclusive with `bytes`.",
+          "Absolute path to an existing file or directory to copy in; it must " +
+            "sit inside a directory configured in `sessions.artifactAllowedDirs`. " +
+            "A directory implies `kind: \"site\"` unless overridden. " +
+            "Mutually exclusive with `bytes`.",
         ),
     },
     async input => {
