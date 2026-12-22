@@ -4,6 +4,16 @@ import { collectSubtree } from "../agent-tools.js"
 import { buildSessionCapabilities } from "../sessions/capabilities.js"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { buildTranscriptChain, clampExcerptChars, clampMaxResults, clampTotalChars, readTranscriptFile, searchTranscriptFile, type TranscriptExcerpt, type TranscriptHit } from "../transcripts/transcript-search.js"
+import {
+  conversationRows,
+  InvalidConversationCursorError,
+  parseTimeBound,
+  readConversationPage,
+  sourcesForLabel,
+  sourcesForSession,
+  type ConversationRole,
+  type ConversationTurn,
+} from "../transcripts/conversation-turns.js"
 import { sessionRefSchema } from "../sessions/ref.js"
 import type { SessionToolsContext } from "./context.js"
 import { compactSessionCommandItem, resolveSessionDesc, sessionCommandItem, sessionRefQuery, type SessionCommandItem, type SessionRefInput } from "./helpers.js"
@@ -48,6 +58,106 @@ export function registerTranscriptsTools(ctx: SessionToolsContext): void {
       return { ...node, path }
     })
     return nodes
+  }
+
+  /**
+   * `transcript_read` in conversation mode: turns of every session that
+   * carried `label` (or of one session and its lineage), through the shared
+   * reader. Same output caps as the excerpt mode; a scoped child only sees
+   * sessions of its own subtree (a parent is out of scope).
+   */
+  const readConversation = async (input: {
+    sessionId?: string
+    idOrName?: string
+    slug?: string
+    id?: string
+    label?: string
+    fromTime?: string
+    untilTime?: string
+    roles?: ConversationRole[]
+    cursor?: string
+    maxRecords?: number
+    excerptChars?: number
+    totalChars?: number
+  }) => {
+    const fail = (error: string) => ({
+      content: [{ type: "text" as const, text: JSON.stringify({ error }) }],
+      isError: true as const,
+    })
+    const now = Date.now()
+    const sinceMs = input.fromTime !== undefined ? parseTimeBound(input.fromTime, now) : undefined
+    const untilMs = input.untilTime !== undefined ? parseTimeBound(input.untilTime, now) : undefined
+    if (input.fromTime !== undefined && sinceMs === undefined) {
+      return fail("`fromTime` must be an ISO date or an age such as 72h, 30m, 7d")
+    }
+    if (input.untilTime !== undefined && untilMs === undefined) {
+      return fail("`untilTime` must be an ISO date or an age such as 72h, 30m, 7d")
+    }
+    const rows = conversationRows(registry)
+    let sources
+    let sessionId: string | undefined
+    if (input.label !== undefined) {
+      sources = sourcesForLabel(rows, input.label, registry.transcriptBaseDir)
+    } else {
+      const target = resolveTranscriptTarget(input)
+      if (!target.desc) return fail(target.error ?? "no session given, pass `label` or `sessionId`")
+      sessionId = target.desc.id
+      sources = sourcesForSession(rows, target.desc.id, registry.transcriptBaseDir)
+    }
+    if (callerScope) {
+      const subtree = collectSubtree(callerScope.ownerSessionId, registry.list({ includeArchived: true }))
+      sources = sources.filter(source => subtree.has(source.id))
+    }
+    const maxRecords = clampMaxResults(input.maxRecords)
+    const excerptChars = clampExcerptChars(input.excerptChars)
+    const totalChars = clampTotalChars(input.totalChars)
+    let page
+    try {
+      page = await readConversationPage({
+        sources,
+        ...(sinceMs !== undefined ? { sinceMs } : {}),
+        ...(untilMs !== undefined ? { untilMs } : {}),
+        ...(input.roles ? { roles: input.roles } : {}),
+        ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
+        limit: maxRecords,
+      })
+    } catch (err) {
+      if (err instanceof InvalidConversationCursorError) return fail("invalid `cursor`")
+      throw err
+    }
+    // The output caps cut the page; the cursor then resumes right after the
+    // last turn returned, never past one that was dropped.
+    const turns: Array<Omit<ConversationTurn, "cursor"> & { textLength: number; truncated?: true }> = []
+    let spent = 0
+    let nextCursor = page.nextCursor
+    let hasMore = page.hasMore
+    let lastReturned: ConversationTurn | undefined
+    for (const turn of page.turns) {
+      const text = turn.text.length > excerptChars ? `${turn.text.slice(0, excerptChars)}…` : turn.text
+      if (spent + text.length > totalChars && turns.length > 0) {
+        nextCursor = lastReturned?.cursor ?? input.cursor
+        hasMore = true
+        break
+      }
+      spent += text.length
+      const { cursor: _cursor, ...rest } = turn
+      turns.push({ ...rest, text, textLength: turn.text.length, ...(text !== turn.text ? { truncated: true as const } : {}) })
+      lastReturned = turn
+    }
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: JSON.stringify({
+            ...(input.label !== undefined ? { label: input.label } : { sessionId }),
+            sessions: sources.map(source => source.id),
+            turns,
+            ...(nextCursor !== undefined ? { nextCursor } : {}),
+            hasMore,
+          }),
+        },
+      ],
+    }
   }
 
   server.tool(
@@ -157,7 +267,11 @@ export function registerTranscriptsTools(ctx: SessionToolsContext): void {
     "Read DATED EXCERPTS from the transcripts of a session and its " +
       "predecessors (the restart / continue-fresh lineage). Bounded: a " +
       "record cap, a per-excerpt cap and a total character cap, never a " +
-      "whole transcript. Optionally filtered by a query.",
+      "whole transcript. Optionally filtered by a query. With `label` (or " +
+      "`fromTime` / `untilTime` / `roles` / `cursor`) it reads the " +
+      "CONVERSATION instead: user prompts and final answers of every session " +
+      "that carried the label over a period, any harness, resumable with " +
+      "`cursor`. Only sessions in your own subtree when you are a scoped child.",
     {
       ...sessionRefSchema(z),
       query: z
@@ -175,13 +289,49 @@ export function registerTranscriptsTools(ctx: SessionToolsContext): void {
             "target session's own transcript (sequence numbers are per file; " +
             "predecessors are read from their start).",
         ),
+      label: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Read the CONVERSATION (user prompts and final answers, in order) of " +
+            "every session that carried this exact label, live, ended or cold, " +
+            "whatever the harness. Replaces the lineage walk. Combine with " +
+            "`fromTime` / `untilTime`, `roles` and `cursor`.",
+        ),
+      fromTime: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Only turns at or after this instant: an ISO date or an age such as " +
+            "`72h`, `30m`, `7d`. (`since` is a sequence number and keeps that meaning.)",
+        ),
+      untilTime: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("Only turns at or before this instant (ISO date or an age such as `2h`)."),
+      roles: z
+        .array(z.enum(["user", "assistant"]))
+        .min(1)
+        .optional()
+        .describe("Conversation mode: keep only these roles (default both)."),
+      cursor: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Conversation mode: the `nextCursor` of a previous call, to read what " +
+            "comes after it. Survives a new session taking over the label.",
+        ),
       maxRecords: z
         .number()
         .int()
         .min(1)
         .max(50)
         .optional()
-        .describe("Maximum excerpts (default 10, max 50)."),
+        .describe("Maximum excerpts or turns (default 10, max 50)."),
       excerptChars: z
         .number()
         .int()
@@ -198,6 +348,13 @@ export function registerTranscriptsTools(ctx: SessionToolsContext): void {
         .describe("Total characters returned (default 20000, max 100000)."),
     },
     async input => {
+      const conversationMode =
+        input.label !== undefined ||
+        input.fromTime !== undefined ||
+        input.untilTime !== undefined ||
+        input.roles !== undefined ||
+        input.cursor !== undefined
+      if (conversationMode) return readConversation(input)
       const target = resolveTranscriptTarget(input)
       if (!target.desc) {
         return {

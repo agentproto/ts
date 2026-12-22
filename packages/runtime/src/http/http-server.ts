@@ -203,6 +203,7 @@ import { listSessionArtifacts, resolveArtifactPath, resolveSiteFile } from "../s
 
 import { openEventRecords } from "../transcripts/events-jsonl-reader.js"
 import { sendEventsTail } from "./session-events-tail.js"
+import { handleConversationTurns } from "./conversation-turns-route.js"
 
 import { createTranscriptToUiMapper } from "../chat-stream.js"
 import { monitorSessionWait, type SessionWaitEvent } from "../orchestration/orchestration-tools.js"
@@ -3183,7 +3184,7 @@ export async function startHttpServer(
         // built with a SessionsRegistry. /sessions, /sessions/:id,
         // /sessions/:id/stream (SSE), POST /sessions/:id/kill,
         // DELETE /sessions/:id (forget after exit).
-        if (opts.sessions && (path.startsWith("/sessions") || path === "/usage/rollup")) {
+        if (opts.sessions && (path.startsWith("/sessions") || path === "/usage/rollup" || path === "/transcripts/turns")) {
           // chrome-live screencast reads stream the pixels of the agent tab
           // inside the user's own Chrome. Unlike the other read-only GETs they
           // are gated like a mutating route (bearer / ?token= / allowlisted
@@ -5781,6 +5782,7 @@ export { deliverRecordsExactlyOnce }
   *                                    record. The unambiguous signal for
   *                                    consumers that must not treat
   *                                    res.ok on /sessions/:id as liveness.
+ *   GET    /transcripts/turns     → full turns of a label (or session), paged; read-only, same gate as /export
  *   GET    /sessions/:id/stream   → SSE stream {line,stream} events
  *   GET    /sessions/:id/export   → ExportAgentSessionResult (transcript as markdown or JSON)
  *   GET    /sessions/:id/events   → raw structured events.jsonl records for a session.
@@ -6204,6 +6206,19 @@ async function handleSessions(
       offset: Number.isNaN(offset) ? undefined : offset,
     })
     json(200, result)
+    return true
+  }
+
+  // GET /transcripts/turns?label=|sessionId=&since=&until=&roles=&cursor=&limit=
+  // The conversation of every session that carried a label, as full turns,
+  // paged (see conversation-turns-route.ts). Read-only, same gate as /export.
+  if (path === "/transcripts/turns" && req.method === "GET") {
+    const reqUrl = req.url ?? ""
+    const out = await handleConversationTurns(
+      registry,
+      new URLSearchParams(reqUrl.includes("?") ? reqUrl.slice(reqUrl.indexOf("?") + 1) : ""),
+    )
+    json(out.status, out.body)
     return true
   }
 

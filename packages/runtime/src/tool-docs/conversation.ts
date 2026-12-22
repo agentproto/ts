@@ -17,6 +17,7 @@ export const conversationToolDoc = defineToolFamilyDoc({
   ],
   workflow: [
     "To find a fact: `transcript_search` with a `query`, then `transcript_read` with a `since` cursor for context around it.",
+    "To follow an agent across restarts and takeovers: `transcript_read` with its `label`, `fromTime` (such as `72h`) and the returned `nextCursor`.",
     "To read the whole native conversation: `conversation_read` (paged with `lastN` and `cursor`).",
     "With only a session id or a file path: `conversation_locate` returns the owner and the native file.",
     "To continue elsewhere: `conversation_export` writes a copy and returns the resume command.",
@@ -50,12 +51,17 @@ export const conversationToolDoc = defineToolFamilyDoc({
       effect: "read",
       examples: [
         { label: "The latest excerpts", args: { sessionId: "<session-id>", maxRecords: 10 }, outcome: "Returns `{ sessionId, chain, excerpts, truncated }`." },
+        { label: "A labelled agent's conversation over three days", args: { label: "my-agent", fromTime: "72h", roles: ["user", "assistant"], maxRecords: 20 }, outcome: "Returns `{ label, sessions, turns, nextCursor, hasMore }`: user prompts and final answers of every session that carried the label, oldest first." },
+        { label: "Carry on from where the last read stopped", args: { label: "my-agent", cursor: "<nextCursor>" }, outcome: "Only the turns after that point, including those of a session that took the label over." },
         { label: "Only what matches, after a cursor", args: { sessionId: "<session-id>", query: "migration", since: 120 }, outcome: "Excerpts containing `migration` from records past sequence 120 of the target's own transcript." },
       ],
-      returns: "`excerpts[]` with sequence numbers to reuse as `since`.",
+      returns: "`excerpts[]` with sequence numbers to reuse as `since`; in conversation mode `turns[]` (sessionId, seq, ts, role, text, label, harness, `source` on a user prompt, `open: true` on a running turn), `sessions`, `nextCursor`, `hasMore`.",
       pitfalls: [
         "Bounded: 10 excerpts by default (max 50), 600 characters each (80 to 4000), 20000 total. Never a whole transcript: use `conversation_read` for that.",
-        "`since` applies only to the target session's own file; predecessors are read from their start.",
+        "`since` applies only to the target session's own file; predecessors are read from their start. It is a sequence number: the time filter is `fromTime` / `untilTime` (ISO date or an age such as `72h`).",
+        "Conversation mode starts with `label`, `fromTime`, `untilTime`, `roles` or `cursor`. It reads the daemon's own events.jsonl for every session that carried the exact label, live, ended or cold, in start order. User turns are the raw prompt (`source` tells a human from an agent or scheduled one); assistant turns are the final answer only (text after the last tool call), never tool calls, thoughts or notices.",
+        "Identity is (sessionId, seq) and is stable. A turn still running comes back with `open: true`; `nextCursor` stays before it, so the next read returns it finished under the same identity. A read never goes past an open turn.",
+        "Conversation mode keeps the caps: text is cut at `excerptChars` (`textLength` and `truncated` say so), `maxRecords` and `totalChars` bound the page, and `nextCursor` resumes right after the last turn returned. A scoped child only sees sessions of its own subtree. Full untruncated turns: `GET /transcripts/turns`.",
       ],
     },
     conversation_read: {
