@@ -166,6 +166,18 @@ export function bridgeSessionEvents(bus: SessionEventBus, events: RuntimeEvents)
         sessionId: ev.sessionId,
         decision: ev.decision,
       })
+      // Approve/deny of a parked permission (and an answered multi-field
+      // question) deletes `awaitingInput`. Teardown/timeout cancellations and
+      // daemon-gate (`gate_`) resolutions only clear `awaitingPermission`, so
+      // they get no row patch.
+      if (ev.decision !== "cancelled" && !ev.permissionId.startsWith("gate_")) {
+        events.emit({
+          type: "session.updated",
+          at: ev.ts,
+          sessionId: ev.sessionId,
+          patch: { awaitingInput: false },
+        })
+      }
     }),
   ]
   return () => {

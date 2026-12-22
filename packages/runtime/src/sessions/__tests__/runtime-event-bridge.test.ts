@@ -176,11 +176,29 @@ describe("bridgeSessionEvents", () => {
     expect(seen).toEqual([
       { type: "permission.requested", at: ts, permissionId: "perm-1", sessionId: "s1", toolName: "Bash" },
       { type: "permission.resolved", at: ts, permissionId: "perm-1", sessionId: "s1", decision: "approve" },
+      { type: "session.updated", at: ts, sessionId: "s1", patch: { awaitingInput: false } },
       { type: "permission.resolved", at: ts, permissionId: "perm-2", sessionId: "s1", decision: "deny" },
+      { type: "session.updated", at: ts, sessionId: "s1", patch: { awaitingInput: false } },
     ])
     expect(seen[0]).not.toHaveProperty("text")
     expect(seen[0]).not.toHaveProperty("label")
     expect(seen[1]).not.toHaveProperty("optionId")
+  })
+
+  it("emits session.updated clearing awaitingInput after permission.resolved on an approval", () => {
+    const { bus, seen } = setup()
+    bus.emit({
+      type: "session:permission-resolved",
+      sessionId: "s1",
+      permissionId: "perm-1",
+      decision: "approve",
+      optionId: "allow_once",
+      ts,
+    })
+    expect(seen).toEqual([
+      { type: "permission.resolved", at: ts, permissionId: "perm-1", sessionId: "s1", decision: "approve" },
+      { type: "session.updated", at: ts, sessionId: "s1", patch: { awaitingInput: false } },
+    ])
   })
 
   it("maps a teardown cancellation to permission.resolved with decision cancelled", () => {
@@ -228,6 +246,7 @@ describe("bridgeSessionEvents", () => {
     expect(seen).toEqual([
       { type: "permission.requested", at: ts, permissionId: "perm-q", sessionId: "s1" },
       { type: "permission.resolved", at: ts, permissionId: "perm-q", sessionId: "s1", decision: "approve" },
+      { type: "session.updated", at: ts, sessionId: "s1", patch: { awaitingInput: false } },
     ])
     expect(seen[0]).not.toHaveProperty("toolName")
   })
