@@ -49,14 +49,14 @@ export const daemonStatusToolDoc = defineToolFamilyDoc({
           label: "Probe the daemon",
           args: {},
           outcome:
-            "Returns `alive`, `status`, `workspace`, `uptimeMs`, `version`, `build`, the effective boot knobs (`resumeSessionsOnBoot`, `idleReapAfterMs`, `crashDetectIntervalMs`, `turnStallAfterMs`, ...), and `warnings`.",
+            "Returns `alive`, `status`, `instanceId`, `workspace`, `uptimeMs`, `version`, `build`, the effective boot knobs (`resumeSessionsOnBoot`, `idleReapAfterMs`, `crashDetectIntervalMs`, `turnStallAfterMs`, ...), and `warnings`.",
         },
       ],
       returns:
         "Besides the settings: `modelCooldowns`, `accountHealth` (closed accounts and when they return), `cron.pausedJobs`, `appRegistryIssues` and `appRegistryRepairs`, `ingress` (push-feed delivery supervision: state per feed, failure rates, recent ingress alerts; a feed on a machine with no public address is shown `poll-only` and never alerts, a lost address degrades it at once, and the history missed during an outage is caught up when the address returns, with an `ingress.gap` alert for any stretch the source could not give back), and `sandboxSessions` when available.",
       pitfalls: [
         "`alive` is always true on a successful return: an unreachable daemon shows up as a failed or timed-out call, never as `alive: false`.",
-        "It is the in-process twin of `GET /health`, with no side effect.",
+        "It is the in-process twin of `GET /health`, with no side effect; both report the same persisted `instanceId`.",
         "Numeric knobs read 0 when the matching feature is off.",
       ],
     },

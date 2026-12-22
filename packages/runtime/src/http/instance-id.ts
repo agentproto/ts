@@ -1,5 +1,6 @@
 /**
- * Stable per-state-directory daemon instance id, surfaced by `GET /health`.
+ * Stable per-state-directory daemon instance id, surfaced by `GET /health`
+ * and the `daemon_health` MCP tool.
  *
  * A client caches data per daemon origin; `startedAt` and `pid` only tell
  * restarts apart, not instances. The id is opaque and survives restarts until
@@ -7,7 +8,7 @@
  */
 
 import { randomBytes } from "node:crypto"
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { chmodSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { agentprotoHome } from "../agentproto-home.js"
 
@@ -24,18 +25,45 @@ export function loadInstanceId(path: string = instanceIdPath()): string {
     }
   }
 
-  const existing = read()
-  if (existing) return existing
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const existing = read()
+    if (existing) return existing
 
-  const fresh = `inst_${randomBytes(16).toString("hex")}`
-  mkdirSync(dirname(path), { recursive: true })
-  const tmp = `${path}.tmp.${process.pid}.${randomBytes(4).toString("hex")}`
-  writeFileSync(tmp, `${fresh}\n`, { mode: 0o600 })
-  chmodSync(tmp, 0o600)
-  renameSync(tmp, path)
-  // Concurrent first boot: another process may have written first; re-read
-  // the file so every handler settles on the persisted value.
-  return read() ?? fresh
+    const fresh = `inst_${randomBytes(16).toString("hex")}`
+    const tmp = `${path}.tmp.${process.pid}.${randomBytes(4).toString("hex")}`
+    try {
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(tmp, `${fresh}\n`, { mode: 0o600 })
+      chmodSync(tmp, 0o600)
+      try {
+        // Atomic, exclusive publish: unlike rename(2), linkSync refuses to
+        // replace an existing path, so concurrent first boots converge on the
+        // winner's id (EEXIST -> re-read below).
+        linkSync(tmp, path)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+          const winner = read()
+          if (winner) return winner
+          // The winner vanished between EEXIST and the read; try again.
+          continue
+        }
+        throw err
+      }
+      return read() ?? fresh
+    } catch {
+      // Persistence is best-effort: an unwritable state dir must not stop the
+      // daemon from serving liveness probes. Fall back to an ephemeral id.
+      return fresh
+    } finally {
+      try {
+        rmSync(tmp, { force: true })
+      } catch {
+        // Best-effort temp cleanup.
+      }
+    }
+  }
+  // The path kept vanishing between publish and read; don't fail liveness.
+  return `inst_${randomBytes(16).toString("hex")}`
 }
 
 export { instanceIdPath }
