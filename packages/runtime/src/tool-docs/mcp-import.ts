@@ -55,8 +55,7 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
         "The id must come from a fresh `mcp_discovered_list`; an unknown id is refused.",
         "Re-importing without `allowTools` keeps the existing list; the pooled connection is dropped so the next read reconnects.",
         "`allowTools` accepts exact names or `*` patterns.",
-        "`callTimeoutMs` raises or lowers that import's per-call timeout (1000 to 3600000 ms, default 60 s); a re-import without it keeps the existing value, and `callTimeoutMs: null` clears it back to the default.",
-        "After a call detaches (it returns a `jobId` and you are prompted later), the import's `callTimeoutMs` still applies; with none set, a call that may detach gets a 30 minute limit that restarts on each progress notification, instead of 60 s.",
+        "`callTimeoutMs` raises or lowers that import's per-call timeout (1000 to 3600000 ms, default 60 s); a re-import without it keeps the existing value, and `callTimeoutMs: null` clears it back to the default. A detached call keeps this limit; with none set, a call that may detach gets 30 minutes (restarted by progress) instead of 60 s.",
       ],
     },
     mcp_imported_list: {

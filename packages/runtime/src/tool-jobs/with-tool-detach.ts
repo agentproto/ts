@@ -225,7 +225,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
         run: signal => {
           if (signal.aborted) handlerCtl.abort(signal.reason)
           else signal.addEventListener("abort", () => handlerCtl.abort(signal.reason), { once: true })
-          return Promise.resolve(runWithDetachMode(resolution.mode, () => invoke(handlerExtra)))
+          return Promise.resolve(runWithDetachMode({ mode: resolution.mode, signal: handlerCtl.signal }, () => invoke(handlerExtra)))
         },
       })
 

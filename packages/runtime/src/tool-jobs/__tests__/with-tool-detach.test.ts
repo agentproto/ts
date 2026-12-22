@@ -8,14 +8,22 @@ import { withToolDenyGate } from "../../tools/tool-deny-gate.js"
 import { registerToolJobTools } from "../tools.js"
 import { withToolDetach, type ToolDetachSettings } from "../with-tool-detach.js"
 import type { DetachSetting, ToolJobRegistry } from "../types.js"
-import { createFakeRegistry, fakeResolve } from "./fake-registry.js"
+import { mkdtempSync, readdirSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { currentDetachContext } from "../detach-context.js"
+import { resolveDetach } from "../detach-config.js"
+import { createToolJobRegistry } from "../registry.js"
+import type { ToolJob } from "../types.js"
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 const parse = (r: unknown): any => JSON.parse((r as { content: Array<{ text: string }> }).content[0]!.text)
 
 interface Setup {
   client: Client
-  registry: ReturnType<typeof createFakeRegistry>
+  registry: ReturnType<typeof createToolJobRegistry>
+  reports: ToolJob[]
+  dir: string
   seen: { args?: unknown; signal?: AbortSignal; extra?: unknown }
   release: () => void
 }
@@ -26,11 +34,13 @@ async function setup(opts: {
   wrap?: boolean
   deny?: boolean
   injects?: (t: string) => boolean
-  registry?: ToolJobRegistry
   extraTools?: (s: McpServer) => void
 }): Promise<Setup> {
   const raw = new McpServer({ name: "t", version: "0" })
-  const registry = createFakeRegistry()
+  const dir = mkdtempSync(join(tmpdir(), "tj-"))
+  const registry = createToolJobRegistry({ dir })
+  const reports: ToolJob[] = []
+  registry.onSettle(j => reports.push(j))
   const seen: Setup["seen"] = {}
   let releaseFn: () => void = () => {}
   const gate = new Promise<void>(r => (releaseFn = r))
@@ -43,7 +53,7 @@ async function setup(opts: {
     server = withToolDetach(server, {
       callerSessionId: caller,
       registry,
-      resolve: fakeResolve,
+      resolve: resolveDetach,
       injectsArgument: opts.injects ?? (t => t === "slow_tool"),
       loadSettings: () => settings,
     })
@@ -56,6 +66,9 @@ async function setup(opts: {
     await gate
     return { content: [{ type: "text" as const, text: "slow-result" }] }
   })
+  server.tool("ctx_tool", "ctx", { y: z.string().optional() }, async () => ({
+    content: [{ type: "text" as const, text: JSON.stringify({ mode: currentDetachContext()?.mode ?? null }) }],
+  }))
   server.tool("other_tool", "other", { x: z.string().optional() }, async args => {
     seen.args = args
     return { content: [{ type: "text" as const, text: "other" }] }
@@ -72,10 +85,10 @@ async function setup(opts: {
   await raw.connect(b)
   const client = new Client({ name: "c", version: "0" })
   await client.connect(a)
-  return { client, registry, seen, release: releaseFn }
+  return { client, registry, reports, dir, seen, release: releaseFn }
 }
 
-const cfg = (mode: DetachSetting["mode"], afterMs = 40): Record<string, DetachSetting> => ({
+const cfg = (mode: DetachSetting["mode"], afterMs = 1000): Record<string, DetachSetting> => ({
   "agentproto/slow_tool": { mode, afterMs },
   "agentproto/approval_consume": { mode: "always" },
   "agentproto/schema_tool": { mode: "always" },
@@ -84,13 +97,13 @@ const cfg = (mode: DetachSetting["mode"], afterMs = 40): Record<string, DetachSe
 
 describe("withToolDetach", () => {
   it("returns the identical result before afterMs, wrapper on and off, and leaves no job", async () => {
-    const on = await setup({ config: cfg("auto", 500) })
+    const on = await setup({ config: cfg("auto", 5000) })
     const off = await setup({ wrap: false })
     const a = await on.client.callTool({ name: "slow_tool", arguments: { delay: 0 } })
     const b = await off.client.callTool({ name: "slow_tool", arguments: { delay: 0 } })
     expect(a).toEqual(b)
     expect(on.registry.listByCaller("sess_a")).toEqual([])
-    expect(on.registry.dropped.length).toBe(1)
+    expect(readdirSync(on.dir)).toEqual([])
   })
 
   it("detaches a slow handler without aborting it, and reports exactly once", async () => {
@@ -98,13 +111,13 @@ describe("withToolDetach", () => {
     const res = parse(await s.client.callTool({ name: "slow_tool", arguments: {} }))
     expect(res).toMatchObject({ detached: true, tool: "slow_tool" })
     expect(res.jobId).toMatch(/^tj_[0-9a-f]{8}$/)
-    await sleep(30)
+    await sleep(100)
     expect(s.seen.signal?.aborted).toBe(false)
-    expect(s.registry.reports).toHaveLength(0)
+    expect(s.reports).toHaveLength(0)
     s.release()
-    await sleep(30)
-    expect(s.registry.reports).toHaveLength(1)
-    expect(s.registry.reports[0]).toMatchObject({ status: "done", id: res.jobId })
+    await sleep(150)
+    expect(s.reports).toHaveLength(1)
+    expect(s.reports[0]).toMatchObject({ status: "done", id: res.jobId })
     const got = parse(await s.client.callTool({ name: "tool_job_get", arguments: { jobId: res.jobId } }))
     expect(got.status).toBe("done")
     expect(got.result.content[0].text).toBe("slow-result")
@@ -123,7 +136,7 @@ describe("withToolDetach", () => {
     expect(r.isError).toBe(true)
     expect(parse(r).error).toBe("tool_denied")
     expect(s.registry.listByCaller("sess_a")).toEqual([])
-    expect(s.registry.dropped).toEqual([])
+    expect(readdirSync(s.dir)).toEqual([])
   })
 
   it("stays synchronous with no caller session", async () => {
@@ -196,6 +209,29 @@ describe("withToolDetach", () => {
     const c3 = new Client({ name: "c3", version: "0" })
     await c3.connect(pa)
     expect(parse(await c3.callTool({ name: "tool_job_get", arguments: { jobId: res.jobId } })).id).toBe(res.jobId)
+    s.release()
+  })
+
+  it("exposes the detach context to the handler only when the call may detach", async () => {
+    const mode = async (config: Record<string, DetachSetting>, caller?: null) => {
+      const s = await setup({ config, ...(caller === null ? { caller: null } : {}) })
+      return parse(await s.client.callTool({ name: "ctx_tool", arguments: {} })).mode
+    }
+    expect(await mode({ "agentproto/ctx_tool": { mode: "auto", afterMs: 5000 } })).toBe("auto")
+    expect(await mode({ "agentproto/ctx_tool": { mode: "never" } })).toBeNull()
+    expect(await mode({ "agentproto/ctx_tool": { mode: "auto" } }, null)).toBeNull()
+  })
+
+  it("aborts the handler when the request is aborted before the call detaches", async () => {
+    const s = await setup({ config: cfg("auto", 5000) })
+    const ctl = new AbortController()
+    const p = s.client.callTool({ name: "slow_tool", arguments: {} }, undefined, { signal: ctl.signal }).catch(() => "aborted")
+    await sleep(50)
+    ctl.abort()
+    expect(await p).toBe("aborted")
+    await sleep(50)
+    expect(s.seen.signal?.aborted).toBe(true)
+    expect(readdirSync(s.dir)).toEqual([])
     s.release()
   })
 })

@@ -16,13 +16,19 @@ import type { DetachMode } from "./types.js"
  *  sets none. The timeout counts time without progress, so a live call keeps going. */
 export const DETACHABLE_CALL_TIMEOUT_MS = 30 * 60 * 1_000
 
-const storage = new AsyncLocalStorage<DetachMode>()
-
-export function runWithDetachMode<T>(mode: DetachMode, fn: () => T): T {
-  return storage.run(mode, fn)
+export interface DetachCallContext {
+  mode: DetachMode
+  /** The handler's own abort signal: the request's until the call detaches, then the job's. */
+  signal: AbortSignal
 }
 
-/** The resolved mode of the call being served, undefined outside the wrapper. */
-export function currentDetachMode(): DetachMode | undefined {
+const storage = new AsyncLocalStorage<DetachCallContext>()
+
+export function runWithDetachMode<T>(ctx: DetachCallContext, fn: () => T): T {
+  return storage.run(ctx, fn)
+}
+
+/** The resolved mode and abort signal of the call being served, undefined outside the wrapper. */
+export function currentDetachContext(): DetachCallContext | undefined {
   return storage.getStore()
 }
