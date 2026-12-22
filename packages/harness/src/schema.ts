@@ -641,6 +641,7 @@ export const agentCliFrontmatterSchema = z
       })).optional(),
     }).strict().optional(),
     confinedReadPaths: z.array(z.string().min(1)).optional(),
+    confinedWritePaths: z.array(z.string().min(1)).optional(),
     smallModel: z.object({
       env: z.string().regex(/^[A-Z][A-Z0-9_]*$/),
       key: z.string().min(1),

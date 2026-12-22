@@ -37,8 +37,15 @@ vi.mock("node:child_process", () => ({
   spawn: vi.fn(() => fakeChild()),
 }))
 
-vi.mock("../command-sandbox-wrap.js", () => ({
-  resolveConfinedReadPaths: (paths: readonly string[] | undefined) => [...(paths ?? [])],
+vi.mock("../command-sandbox-wrap.js", async () => {
+  const { resolveConfinedReadPaths: actualResolveConfinedReadPaths } =
+    await vi.importActual<typeof import("../command-sandbox-wrap.js")>("../command-sandbox-wrap.js")
+  return {
+  resolveConfinedReadPaths: (
+    paths: readonly string[] | undefined,
+    home?: string,
+    env?: Readonly<Record<string, string | undefined>>,
+  ) => actualResolveConfinedReadPaths(paths, home, env),
   willConfineAgentCliSpawn: vi.fn(async (opts: { zones?: unknown; mode?: string }) =>
     Boolean(opts.zones) || opts.mode === "workspace",
   ),
@@ -46,7 +53,8 @@ vi.mock("../command-sandbox-wrap.js", () => ({
     capturedSandboxOpts = opts
     return [bin, args]
   }),
-}))
+  }
+})
 
 // Mock the ACP protocol arm so connect()/send() are fully controlled —
 // captures the options `connect()` receives so the test can assert
@@ -171,6 +179,30 @@ describe("createAgentCliRuntime(...).start() — pid + onActivity threading", ()
       })
       expect(capturedSandboxOpts?.extraWritePaths).toEqual([configDir])
       expect(existsSync(configDir)).toBe(true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("grants the adapter's declared confined-write paths as writable on a confined spawn, creating them", async () => {
+    // A CLI whose state dir lives under the denied $HOME (antigravity's
+    // `~/.gemini/antigravity-cli`) must read AND write it, or it dies on EPERM
+    // at startup. The grant comes from the manifest, never from the driver.
+    // bwrap's --bind-try skips a missing source, so the dir is created.
+    const root = mkdtempSync(join(tmpdir(), "agentproto-confined-write-"))
+    const runtime = createAgentCliRuntime({
+      ...minimalDef,
+      confinedWritePaths: [join(root, "plain"), "$STATE_DIR_ENV/sub"],
+    } as AgentCliDefinition)
+    try {
+      await runtime.start({
+        cwd: "/repo/apps/child",
+        env: { STATE_DIR_ENV: root },
+        fsZones: { readOnly: ["/repo/apps/child"], writable: [], hidden: [] },
+      })
+      expect(capturedSandboxOpts?.extraWritePaths).toEqual([join(root, "plain"), join(root, "sub")])
+      expect(existsSync(join(root, "plain"))).toBe(true)
+      expect(existsSync(join(root, "sub"))).toBe(true)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

@@ -929,6 +929,19 @@ export function createAgentCliRuntime(
         }
         extraWritePaths.push(opts.configDir)
       }
+      if (definition.confinedWritePaths?.length && (await willConfine())) {
+        for (const p of resolveConfinedReadPaths(definition.confinedWritePaths, undefined, env)) {
+          if (extraWritePaths.includes(p)) continue
+          // bwrap binds with --bind-try, which skips a source missing on the
+          // host: create it (best-effort) so the grant never silently vanishes.
+          try {
+            mkdirSync(p, { recursive: true })
+          } catch {
+            // An uncreatable dir just stays unusable.
+          }
+          extraWritePaths.push(p)
+        }
+      }
       if (definition.stateHome && (await willConfine())) {
         const isolated = prepareIsolatedStateHome(definition.stateHome, {
           ...(opts?.configDir ? { configDir: opts.configDir } : {}),

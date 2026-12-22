@@ -983,6 +983,16 @@ export interface AgentCliDefinition {
    */
   confinedReadPaths?: string[]
   /**
+   * READ+WRITE paths the CLI needs when its spawn is OS-confined. A CLI whose
+   * state lives in a fixed per-user directory it must both read and create
+   * files in at startup (antigravity: `~/.gemini`, e.g. its installation id)
+   * dies before the protocol handshake when `$HOME` is denied. Same token
+   * syntax as {@link confinedReadPaths}; merged into `extraWritePaths`.
+   * Grant the narrowest directory; per-session state belongs in
+   * {@link stateHome}.
+   */
+  confinedWritePaths?: string[]
+  /**
    * For a CLI whose own stored login beats an injected env credential
    * (opencode: the console account in `$XDG_DATA_HOME/opencode/opencode.db`
    * re-points its providers at the ACTIVE ORG on every start, ignoring
