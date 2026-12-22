@@ -56,9 +56,10 @@ const require = __agentprotoCreateRequire(import.meta.url);`,
   // Chunks must stay flat in dist/ (tsup's default chunk names): bundled modules
   // locate the worker, stageboard.js and `../docs` from `import.meta.url`, as if
   // they were in dist/cli.mjs.
-  // An `import()` of bundled code becomes a file read when the call runs. Code a
-  // running daemon can reach should do it at boot: an upgrade or a rebuild
-  // removes the old hashed chunk from disk.
+  // An `import()` of bundled code becomes a file read when the call runs, and an
+  // upgrade or a rebuild removes the old hashed chunk from under a running
+  // daemon. Code the daemon loads must do it at boot or not at all, enforced by
+  // src/__tests__/bundle-daemon-lazy-imports.test.ts.
   splitting: true,
   // esbuild already tree-shakes. tsup's `treeshake` re-parses every output with
   // Rollup on top, all at once: with the bundled runtime that pass took the
