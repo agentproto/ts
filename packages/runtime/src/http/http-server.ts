@@ -185,17 +185,11 @@ import {
 } from "../mcp/imports.js"
 import { getMcpCredentialDeps } from "../mcp/credential-deps.js"
 import { exportAgentSession } from "../transcripts/transcript-export.js"
-import { parseWindow, rollupUsage } from "../accounts/usage-rollup.js"
 import { buildSessionReportFromRegistry } from "../sessions/report-service.js"
 import { projectSessionUsage } from "../accounts/usage.js"
 import { rollupSessionSubtree } from "../accounts/usage-subtree.js"
 import { buildSessionCapabilities } from "../sessions/capabilities.js"
 import type { McpObservationStore } from "../mcp/session-observer.js"
-import {
-  collectSessionSnapshots,
-  enrichRollupWithAccountCredits,
-  enrichRollupWithProviderQuota,
-} from "../accounts/usage-rollup-service.js"
 import { readConversation, resolveRestartTarget } from "../conversations/conversation-read.js"
 import { listSessionHistory } from "../sessions/cold-list.js"
 import { mimeTypeForExtension, sessionAttachmentsDir, sessionEventsPath } from "../transcripts/transcript-writer.js"
@@ -203,6 +197,7 @@ import { listSessionArtifacts, resolveArtifactPath, resolveSiteFile } from "../s
 
 import { openEventRecords } from "../transcripts/events-jsonl-reader.js"
 import { sendEventsTail } from "./session-events-tail.js"
+import { handleUsageAndTurns } from "./routes/usage-and-turns.js"
 
 import { createTranscriptToUiMapper } from "../chat-stream.js"
 import { monitorSessionWait, type SessionWaitEvent } from "../orchestration/orchestration-tools.js"
@@ -3183,7 +3178,7 @@ export async function startHttpServer(
         // built with a SessionsRegistry. /sessions, /sessions/:id,
         // /sessions/:id/stream (SSE), POST /sessions/:id/kill,
         // DELETE /sessions/:id (forget after exit).
-        if (opts.sessions && (path.startsWith("/sessions") || path === "/usage/rollup")) {
+        if (opts.sessions && (path.startsWith("/sessions") || path === "/usage/rollup" || path === "/transcripts/turns")) {
           // chrome-live screencast reads stream the pixels of the agent tab
           // inside the user's own Chrome. Unlike the other read-only GETs they
           // are gated like a mutating route (bearer / ?token= / allowlisted
@@ -5781,6 +5776,7 @@ export { deliverRecordsExactlyOnce }
   *                                    record. The unambiguous signal for
   *                                    consumers that must not treat
   *                                    res.ok on /sessions/:id as liveness.
+ *   GET    /transcripts/turns     → full turns of a label (or session), paged; read-only, same gate as /export
  *   GET    /sessions/:id/stream   → SSE stream {line,stream} events
  *   GET    /sessions/:id/export   → ExportAgentSessionResult (transcript as markdown or JSON)
  *   GET    /sessions/:id/events   → raw structured events.jsonl records for a session.
@@ -6207,39 +6203,8 @@ async function handleSessions(
     return true
   }
 
-  // GET /usage/rollup?window=<w>&profileRef=<ref>&probe=<bool> — local-derived,
-  // provider-agnostic spend estimate over a rolling window, aggregated from the
-  // durable per-session usage_snapshot records. Full daemon view (REST has no
-  // callerScope / subtree scoping). Same collector + reducer the `usage_rollup`
-  // MCP tool uses, so the two surfaces can't drift. `probe=true` opts into a
-  // live provider refresh of `byProfile[].remaining` (default: side-effect-free,
-  // last-seen only).
-  if (path === "/usage/rollup" && req.method === "GET") {
-    const reqUrl = req.url ?? ""
-    const queryString = reqUrl.includes("?") ? reqUrl.slice(reqUrl.indexOf("?") + 1) : ""
-    const params = new URLSearchParams(queryString)
-    const window = params.get("window") ?? ""
-    const profileRef = params.get("profileRef") ?? undefined
-    const probe = params.get("probe") === "true"
-    const parsed = parseWindow(window)
-    if ("error" in parsed) {
-      json(400, { error: "invalid_window", message: parsed.error })
-      return true
-    }
-    const sessions = await collectSessionSnapshots(
-      registry,
-      { ...(profileRef ? { profileRef } : {}), sinceMs: Date.now() - parsed.ms },
-    )
-    const baseRollup = rollupUsage(sessions, { window, nowMs: Date.now() })
-    // Best-effort per-provider "remaining quota" enrichment — never fatal:
-    // any failure returns the un-enriched rollup unchanged.
-    const rollup = await enrichRollupWithProviderQuota(baseRollup, window, { probe })
-    // Best-effort per-provider "account credits" (prepaid balance) enrichment —
-    // also never fatal: any failure returns the rollup unchanged.
-    const rollupWithCredits = await enrichRollupWithAccountCredits(rollup)
-    json(200, rollupWithCredits)
-    return true
-  }
+  // GET /usage/rollup and GET /transcripts/turns (see routes/usage-and-turns.ts).
+  if (await handleUsageAndTurns(req, res, path, registry)) return true
 
   // Long-running agent session — spawn via the cli's adapter
   // resolver, hold across multiple turns. Body shape:
