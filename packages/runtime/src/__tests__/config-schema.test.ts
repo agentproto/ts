@@ -323,6 +323,8 @@ describe("secret and lockout classification", () => {
     // secret field, not just flagged for redaction.
     expect(findConfigKey("acpAgents.x.env")).toMatchObject({ secret: true, writable: false })
     expect(findConfigKey("terminalPresets.x.env")).toMatchObject({ secret: true, writable: false })
+    expect(findConfigKey("daemon.env")).toMatchObject({ secret: true, writable: false })
+    expect(redactConfigValue("daemon.env", { A: "value" })).toEqual({ A: { set: true } })
   })
 
   it("marks every acpAgents.*.* and terminalPresets.*.* entry not writable", () => {

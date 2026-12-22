@@ -123,12 +123,15 @@ async function runSet(args: readonly string[]): Promise<number> {
   // Joined back so `set key 1 2 3` (whitespace-split argv) becomes
   // "1 2 3" as a string — caller can quote at the shell to control.
   const raw = valueParts.join(" ")
-  const parsed = parseValue(raw)
+  // An environment variable is always text: `daemon.env.FLAG 1` must not be
+  // stored as a number, which the service definition would then drop.
+  const isEnvVar = key.startsWith("daemon.env.")
+  const parsed = isEnvVar ? raw : parseValue(raw)
 
   // Type-only validation. `writable` (secret / lockout) is a policy for the
   // future MCP/app config_set surface — the CLI is the owner's own escape
   // hatch and is exempt from it entirely; see `validateConfigKeyType`'s doc.
-  const entry = findConfigKey(key)
+  const entry = findConfigKey(isEnvVar ? "daemon.env" : key)
   const validation = validateConfigKeyType(key, parsed)
   if (!validation.ok) {
     process.stderr.write(`agentproto config set: ${validation.error}\n`)

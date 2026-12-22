@@ -630,6 +630,13 @@ export async function guardInstalledSystemdNode(home: string = homedir()): Promi
   }
 }
 
+/** The plist can carry `daemon.env` values, so only its owner may read it.
+ *  `mode` covers a new file, `chmod` one written by an earlier version. */
+async function writePlist(path: string, data: string): Promise<void> {
+  await fs.writeFile(path, data, { encoding: "utf8", mode: 0o600 })
+  await fs.chmod(path, 0o600)
+}
+
 /** `daemon.env` as rendered into the service definition. The config file is
  *  hand-edited, so an entry launchd could not take (malformed name, non-string
  *  value) is dropped here rather than breaking the plist. */
@@ -701,7 +708,7 @@ async function runInstall(args: readonly string[]): Promise<number> {
 
   await fs.mkdir(dirname(p.plist), { recursive: true })
   await fs.mkdir(dirname(p.log), { recursive: true })
-  await fs.writeFile(p.plist, plist, "utf8")
+  await writePlist(p.plist, plist)
   process.stdout.write(`agentproto daemon: wrote ${p.plist}\n`)
   process.stdout.write(
     `agentproto daemon: service will run:\n${renderServiceTarget(p.argv[0], process.argv[1] ?? null)}`,
@@ -1355,7 +1362,7 @@ export async function refreshPlistPathIfNeeded(opts: RefreshPlistPathOpts): Prom
     env: opts.env,
   })
   if (plist === opts.currentXml) return false
-  const writeFile = opts.writeFile ?? (async (path, data) => fs.writeFile(path, data, "utf8"))
+  const writeFile = opts.writeFile ?? writePlist
   await writeFile(opts.plistPath, plist)
 
   // Re-bootstrap so the running launchd job picks up the rewritten plist —
