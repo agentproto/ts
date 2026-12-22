@@ -29,12 +29,14 @@ message into a session's inbox, and the watch ends on its own `until`.
    else: a grandparent, a sibling or a session that only read the URL must
    call `sentinel_watch` itself.
 3. **Read the state once, then trust the watch.** A watch reports changes, not
-   the state it found. After creating one, read the subject once (for a PR:
-   its checks, review decision and state) and act on that; do not conclude
-   "nothing happened" from a silent watch you just created.
+   the state it found. After creating one, read the subject once and act on
+   that: for a PR, one `gh pr view <number> --json
+   state,reviewDecision,statusCheckRollup` (one call, never a loop); for a
+   session, its last output (see ap-read-output). Do not conclude "nothing
+   happened" from a silent watch you just created.
 4. **Prove the watch is alive before you rely on it.** See the task below. A
-   watch with `eventCount: 0` after a change you know happened is broken, not
-   quiet.
+   watch still at `eventCount: 0` several minutes after a change that came
+   after its creation is not quiet: something is wrong, find out what.
 5. **Say what will wake you.** When you tell someone you are waiting, name the
    events that will wake you and the ones that will not. Never write "I am
    waiting" on a watch you have not checked.
@@ -66,6 +68,20 @@ of them.
 Session subject (`session:<id>`): `session.turn.ended`,
 `session.awaiting_input`, `session.exited` (terminal).
 
+Default sets, used when you give no `types`:
+
+- PR (`prUrl`): `github.check_suite.completed`,
+  `github.workflow_run.completed`, `github.pull_request_review.submitted`,
+  `github.pull_request.closed`, `github.pull_request.synchronize`,
+  `github.issue_comment.created`. Three of them are silent under `local-gh`
+  (above); that is expected and harmless.
+- Session: the three session types.
+
+When the person asks for something this host cannot send (a push, a comment),
+say so before creating anything, name what you can watch instead, and do not
+create a watch that only looks like it covers the request. A repository with
+no checks gives no signal at all after a push.
+
 ## Task: be woken when CI or a review lands on a PR
 
 1. Call `sentinel_watch` with `prUrl`. Delivery defaults to the calling
@@ -83,7 +99,8 @@ Session subject (`session:<id>`): `session.turn.ended`,
 
 "Tell me only when it merges": narrow to the terminal type and read
 `data.merged` when it arrives, since a close without a merge sends the same
-type.
+type. If it was closed without a merge, say so in one line: the watch ends
+there and no merge will follow.
 
 ```json
 {"tool": "sentinel_watch", "args": {"prUrl": "https://github.com/example-org/example-repo/pull/42", "types": ["github.pull_request.closed"]}}
@@ -96,17 +113,23 @@ lives until `expiresAt`.
 ## Task: prove a watch is alive
 
 1. Keep the `sentinel.id` that `sentinel_watch` returned and read back its
-   `match`: every type there must come from the table above.
+   `match`: every type there must be a real name, from the table or the
+   default sets above. A name found in neither is the fault.
 2. Call `sentinel_poll_now` with that `id`; it echoes the record after the
    check. `eventCount` counts the events that matched (delivered, queued or
    parked) and `lastEventTs` is when the last one was handled.
 3. Compare with what you know happened. A review or a check verdict that
    landed after the watch was created, with `eventCount` still at 0 a few
-   minutes later, means the watch cannot see it: wrong `types`, wrong
-   `subject`, or a provider that does not send that type.
-4. Repair by replacing, not patching: `sentinel_unwatch` the broken one and
-   create a new one with `prUrl` alone. Adding types to an existing watch does
-   work, but events it already filtered out are not sent again.
+   minutes later, means the watch did not see it. Check in this order: a
+   wrong name in `types`, a wrong `subject`, a type this provider does not
+   send, then the provider itself (a rate limit silences it for 15 minutes; a
+   failing `gh` shows in the daemon log, not in the record).
+4. Repair a wrong watch by replacing it: `sentinel_unwatch`, then a new one
+   with `prUrl` alone. Adding types to an existing watch does work, but events
+   it already filtered out are not sent again.
+5. After a repair, read the subject's state once more (rule 3): the new watch
+   will not report what the broken one missed. Tell the person that your
+   silence so far proved nothing.
 
 An empty `lastError` does not prove the provider is healthy: a failing `gh`
 call on the shared repository check is logged by the daemon and not written to
@@ -139,7 +162,8 @@ selector across many sessions.
 ## Task: set up a provider that needs a credential
 
 1. `list_sentinel_adapters`: read each provider's `status` and
-   `info.readiness.reason`.
+   `info.readiness.reason`. On the `admin` profile, where that tool is absent,
+   `sentinel_routes` with no argument gives each provider's readiness.
 2. For `agentpush`, ask the human for the workspace API key (the gesture is
    theirs: you cannot create one), then call `setup_sentinel_provider`. Never
    write the key in a message, a file or an example.
