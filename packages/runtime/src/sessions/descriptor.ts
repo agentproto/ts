@@ -1045,6 +1045,7 @@ export interface SessionDescriptor {
   cacheReadTokens?: number
   cacheWriteTokens?: number
   reasoningTokens?: number
+  outputIncludesReasoning?: boolean
   /** Tool calls the daemon observed across completed turns (cumulative).
    *  Stamped at the first turn end, so absent = no turn has finished yet. */
   toolCalls?: number

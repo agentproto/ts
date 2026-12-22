@@ -119,7 +119,7 @@ export const sessionObserveToolDoc = defineToolFamilyDoc({
         {
           label: "Cost and tokens of one session",
           args: { sessionId: "sess_abc123" },
-          outcome: "Model, `costUsd` with its `source`, input and output tokens, context size, `turns`, `toolCalls`, `durationMs`; absent fields are omitted.",
+          outcome: "Model, `costUsd` with its `source`, input and output tokens, reasoning inclusion and text tokens when known, context size, `turns`, `toolCalls`, `durationMs`; absent fields are omitted.",
         },
         {
           label: "Including everything it spawned",

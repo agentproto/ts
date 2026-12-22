@@ -117,6 +117,8 @@ export interface UsageReadResult {
   cacheReadTokens?: number
   cacheWriteTokens?: number
   reasoningTokens?: number
+  /** Whether reasoning tokens are included in the output token count. */
+  outputIncludesReasoning?: boolean
   /** Billing mode, when the reader can tell (native-TUI terminals). */
   billing?: UsageBilling
 }
@@ -156,6 +158,9 @@ export interface SessionUsage extends UsageDetail {
   costUsd?: number
   tokensIn?: number
   tokensOut?: number
+  outputIncludesReasoning?: boolean
+  /** Output tokens excluding reasoning, when the split is known. */
+  textTokens?: number
   contextSize?: number
   contextUsed?: number
   source: UsageSource
@@ -355,6 +360,7 @@ export interface UsageDescriptorFields
   costUsd?: number
   tokensIn?: number
   tokensOut?: number
+  outputIncludesReasoning?: boolean
   contextSize?: number
   contextUsed?: number
   usageSource?: UsageSource
@@ -376,11 +382,21 @@ export function projectSessionUsage(desc: UsageDescriptorFields): SessionUsage {
   // that's already dead never gets a fresh usage_update to self-correct
   // it, so a stale out-of-window value would otherwise surface forever.
   const contextUsed = plausibleContextUsed(desc.contextSize, desc.contextUsed)
+  const { tokensOut, reasoningTokens, outputIncludesReasoning } = desc
+  let textTokens: number | undefined
+  if (tokensOut !== undefined) {
+    if (outputIncludesReasoning === false) textTokens = tokensOut
+    if (outputIncludesReasoning === true && reasoningTokens !== undefined && reasoningTokens <= tokensOut) {
+      textTokens = tokensOut - reasoningTokens
+    }
+  }
   return {
     ...(desc.model !== undefined ? { model: desc.model } : {}),
     ...(desc.costUsd !== undefined ? { costUsd: desc.costUsd } : {}),
     ...(desc.tokensIn !== undefined ? { tokensIn: desc.tokensIn } : {}),
     ...(desc.tokensOut !== undefined ? { tokensOut: desc.tokensOut } : {}),
+    ...(outputIncludesReasoning !== undefined ? { outputIncludesReasoning } : {}),
+    ...(textTokens !== undefined ? { textTokens } : {}),
     ...pickUsageDetail({ ...desc, turns: desc.turnsCompleted }),
     ...(desc.contextSize !== undefined ? { contextSize: desc.contextSize } : {}),
     ...(contextUsed !== undefined ? { contextUsed } : {}),
