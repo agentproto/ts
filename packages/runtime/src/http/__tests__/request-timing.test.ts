@@ -1,0 +1,382 @@
+/**
+ * Opt-in HTTP request timing: route templating, sampling, line formatting,
+ * the event-loop delay reader, and the `res.finish` wiring.
+ */
+import { describe, it, expect } from "vitest"
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+import {
+  createEventLoopDelayReader,
+  createRequestTiming,
+  createRequestTimingSampler,
+  emitForwardedRequestDiagnostic,
+  formatRequestTimingLine,
+  readRequestTimingConfig,
+  routeTemplate,
+  type RequestTimingOptions,
+} from "../request-timing.js"
+
+type Env = Record<string, string | undefined>
+
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    return state / 0x100000000
+  }
+}
+
+async function withTimingServer(
+  options: RequestTimingOptions,
+  handler: (req: IncomingMessage, res: ServerResponse, timing: ReturnType<typeof createRequestTiming>) => void,
+  request: (base: string) => Promise<void>,
+): Promise<{ lines: string[]; started: boolean[] }> {
+  const lines: string[] = []
+  const started: boolean[] = []
+  const timing = createRequestTiming({
+    ...options,
+    log: line => lines.push(line),
+  })
+  const server = createServer((req, res) => {
+    const finish = timing.start(req, res)
+    started.push(finish !== undefined)
+    if (finish) res.once("finish", finish)
+    handler(req, res, timing)
+  })
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+  const address = server.address()
+  if (!address || typeof address === "string") throw new Error("expected a TCP address")
+  try {
+    await request(`http://127.0.0.1:${address.port}`)
+    await new Promise<void>(resolve => setImmediate(resolve))
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()))
+    timing.close()
+  }
+  return { lines, started }
+}
+
+describe("request timing config", () => {
+  it("is off by default", () => {
+    expect(readRequestTimingConfig({})).toEqual({ enabled: false, sampleRate: 0 })
+    expect(readRequestTimingConfig({ AGENTPROTO_REQUEST_TIMING: "0" })).toEqual({
+      enabled: false,
+      sampleRate: 0,
+    })
+  })
+
+  it("defaults the sample rate to 1 when the flag is on", () => {
+    expect(readRequestTimingConfig({ AGENTPROTO_REQUEST_TIMING: "1" })).toEqual({
+      enabled: true,
+      sampleRate: 1,
+    })
+  })
+
+  it("reads and clamps a configured sample rate", () => {
+    expect(
+      readRequestTimingConfig({
+        AGENTPROTO_REQUEST_TIMING: "1",
+        AGENTPROTO_REQUEST_TIMING_SAMPLE: "0.1",
+      }),
+    ).toEqual({ enabled: true, sampleRate: 0.1 })
+    expect(
+      readRequestTimingConfig({
+        AGENTPROTO_REQUEST_TIMING: "1",
+        AGENTPROTO_REQUEST_TIMING_SAMPLE: "2",
+      }).sampleRate,
+    ).toBe(1)
+    expect(
+      readRequestTimingConfig({
+        AGENTPROTO_REQUEST_TIMING: "1",
+        AGENTPROTO_REQUEST_TIMING_SAMPLE: "not-a-number",
+      }).sampleRate,
+    ).toBe(0)
+  })
+})
+
+describe("routeTemplate", () => {
+  it("drops the query string and replaces ids with :id", () => {
+    expect(routeTemplate("/sessions/sess_a123/stream?token=secret&x=1")).toBe(
+      "/sessions/:id/stream",
+    )
+    expect(routeTemplate("/health?probe=1")).toBe("/health")
+    expect(routeTemplate("/approvals/s1/decision/telegram")).toBe(
+      "/approvals/:id/decision/:id",
+    )
+    expect(routeTemplate("/mcp/caller/sess_a?callerSessionId=sess_a")).toBe(
+      "/mcp/caller/:id",
+    )
+  })
+
+  it("does not leak an id even when its shape looks like a route word", () => {
+    expect(routeTemplate("/sessions/s1")).toBe("/sessions/:id")
+    expect(routeTemplate("/sessions/abc")).toBe("/sessions/:id")
+    expect(routeTemplate("/apps/my.app/ui")).toBe("/apps/:id/ui")
+    expect(routeTemplate("/mcp/events/raw-secret-token")).toBe("/mcp/events/:id")
+  })
+
+  it("caps an arbitrarily long templated route", () => {
+    const long = `/sessions/${Array.from({ length: 200 }, () => "sess_a/stream").join("/")}`
+    const templated = routeTemplate(long)
+    expect(templated.length).toBeLessThanOrEqual(256)
+    expect(templated).not.toContain("sess_a")
+  })
+})
+
+describe("formatRequestTimingLine", () => {
+  it("prints the sampled fields without a query string or a session id", () => {
+    const line = formatRequestTimingLine({
+      method: "GET",
+      route: "/sessions/sess_a123/stream?token=topsecret",
+      status: 200,
+      durationMs: 12.34,
+      responseBytes: 456,
+      loopP50Ms: 1.24,
+      loopMaxMs: 8.36,
+    })
+    expect(line).toContain("method=GET")
+    expect(line).toContain("route=/sessions/:id/stream")
+    expect(line).toContain("status=200")
+    expect(line).toContain("duration_ms=12.3")
+    expect(line).toContain("response_bytes=456")
+    expect(line).toContain("loop_p50_ms=1.2")
+    expect(line).toContain("loop_max_ms=8.4")
+    expect(line).not.toContain("topsecret")
+    expect(line).not.toContain("token=")
+    expect(line).not.toContain("sess_a123")
+  })
+
+  it("keeps an mcp:<tool> route and sanitizes the tool name", () => {
+    expect(
+      formatRequestTimingLine({
+        method: "POST",
+        route: "mcp:agent_start",
+        status: 200,
+        durationMs: 1,
+        responseBytes: 2,
+        loopP50Ms: 0,
+        loopMaxMs: 0,
+      }),
+    ).toContain("route=mcp:agent_start")
+    const line = formatRequestTimingLine({
+      method: "POST",
+      route: "mcp:bad tool\ninjected",
+      status: 200,
+      durationMs: 1,
+      responseBytes: 2,
+      loopP50Ms: 0,
+      loopMaxMs: 0,
+    })
+    expect(line).not.toContain("\n")
+    expect(line).toContain("route=mcp:bad_tool_injected")
+  })
+})
+
+describe("createRequestTimingSampler", () => {
+  it("returns true at rate 1 and false at rate 0", () => {
+    const always = createRequestTimingSampler(1, () => 0.99)
+    const never = createRequestTimingSampler(0, () => 0)
+    for (let i = 0; i < 20; i++) {
+      expect(always.sample()).toBe(true)
+      expect(never.sample()).toBe(false)
+    }
+  })
+
+  it("keeps about one request in ten at rate 0.1 under a seeded random source", () => {
+    const sampler = createRequestTimingSampler(0.1, seededRandom(42))
+    let hits = 0
+    const total = 10_000
+    for (let i = 0; i < total; i++) {
+      if (sampler.sample()) hits++
+    }
+    expect(hits).toBeGreaterThan(850)
+    expect(hits).toBeLessThan(1150)
+  })
+})
+
+describe("createEventLoopDelayReader", () => {
+  it("reads finite non-negative p50/max and closes idempotently", () => {
+    const reader = createEventLoopDelayReader({ intervalMs: 0 })
+    const sample = reader.read()
+    expect(sample.p50Ms).toBeGreaterThanOrEqual(0)
+    expect(sample.maxMs).toBeGreaterThanOrEqual(0)
+    expect(Number.isFinite(sample.p50Ms)).toBe(true)
+    expect(Number.isFinite(sample.maxMs)).toBe(true)
+    reader.close()
+    reader.close()
+  })
+})
+
+describe("request timing server wiring", () => {
+  const envOn: Env = { AGENTPROTO_REQUEST_TIMING: "1" }
+
+  it("emits nothing when the flag is off", async () => {
+    const { lines, started } = await withTimingServer(
+      { env: {} },
+      (_req, res) => {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ ok: true }))
+      },
+      async base => {
+        const response = await fetch(`${base}/sessions/sess_a123?token=secret`)
+        expect(response.status).toBe(200)
+        await response.text()
+      },
+    )
+    expect(started).toEqual([false])
+    expect(lines).toEqual([])
+  })
+
+  it("short-circuits a sample rate of 0 without a reader or any line", async () => {
+    const { lines, started } = await withTimingServer(
+      {
+        env: {
+          AGENTPROTO_REQUEST_TIMING: "1",
+          AGENTPROTO_REQUEST_TIMING_SAMPLE: "0",
+        },
+      },
+      (_req, res) => {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ ok: true }))
+      },
+      async base => {
+        const response = await fetch(`${base}/health`)
+        expect(response.status).toBe(200)
+        await response.text()
+      },
+    )
+    expect(started).toEqual([false])
+    expect(lines).toEqual([])
+  })
+
+  it("emits one line per sampled request with status, bytes, duration and loop delay", async () => {
+    const { lines, started } = await withTimingServer(
+      { env: envOn },
+      (_req, res) => {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ ok: true }))
+      },
+      async base => {
+        const response = await fetch(`${base}/sessions/sess_a123/stream?token=secret`)
+        expect(response.status).toBe(200)
+        await response.text()
+      },
+    )
+    expect(started).toEqual([true])
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain("method=GET")
+    expect(lines[0]).toContain("route=/sessions/:id/stream")
+    expect(lines[0]).toContain("status=200")
+    expect(lines[0]).toContain("response_bytes=11")
+    expect(lines[0]).toMatch(/duration_ms=\d+\.\d/)
+    expect(lines[0]).toMatch(/loop_p50_ms=\d+\.\d/)
+    expect(lines[0]).toMatch(/loop_max_ms=\d+\.\d/)
+    expect(lines[0]).not.toContain("secret")
+    expect(lines[0]).not.toContain("sess_a123")
+  })
+
+  it("counts streamed response bytes across write chunks without double-counting", async () => {
+    const { lines } = await withTimingServer(
+      { env: envOn },
+      (_req, res) => {
+        res.writeHead(200, { "content-type": "text/plain" })
+        res.write("abc")
+        res.write("é", "utf8")
+        res.write(Buffer.from("def"))
+        res.end("!")
+      },
+      async base => {
+        const response = await fetch(`${base}/health`)
+        expect(response.status).toBe(200)
+        expect(await response.text()).toBe("abcédef!")
+      },
+    )
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain("response_bytes=9")
+  })
+
+  it("logs mcp:<tool> when the parsed body is a tools/call and falls back to /mcp", async () => {
+    const { lines } = await withTimingServer(
+      { env: envOn },
+      (_req, res, timing) => {
+        timing.noteParsedBody(res.req, {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "agent_start", arguments: {} },
+        })
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end("{}")
+      },
+      async base => {
+        const response = await fetch(`${base}/mcp?callerSessionId=sess_a123`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+        })
+        expect(response.status).toBe(200)
+        await response.text()
+      },
+    )
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain("method=POST")
+    expect(lines[0]).toContain("route=mcp:agent_start")
+    expect(lines[0]).not.toContain("sess_a123")
+  })
+
+  it("logs the templated /mcp route when the parsed body is not a tools/call", async () => {
+    const { lines } = await withTimingServer(
+      { env: envOn },
+      (_req, res, timing) => {
+        timing.noteParsedBody(res.req, {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/list",
+          params: {},
+        })
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end("{}")
+      },
+      async base => {
+        const response = await fetch(`${base}/mcp`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        })
+        expect(response.status).toBe(200)
+        await response.text()
+      },
+    )
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain("route=/mcp")
+  })
+})
+
+describe("emitForwardedRequestDiagnostic", () => {
+  it("keeps the forwarded-request diagnostic and redacts its query string", () => {
+    const events: Array<{ type: string; at: string; line: string }> = []
+    emitForwardedRequestDiagnostic(
+      {
+        method: "GET",
+        headers: {
+          "x-forwarded-for": "203.0.113.7",
+          host: "example.com",
+        },
+      },
+      "/sessions/s1?token=secret",
+      { emit: event => events.push(event) },
+    )
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ type: "remote-log" })
+    expect(events[0]?.line).toBe(
+      "[http-in] GET /sessions/s1?<redacted> host=example.com xff=203.0.113.7",
+    )
+  })
+
+  it("stays quiet for loopback requests without XFF", () => {
+    const events: Array<{ type: string }> = []
+    emitForwardedRequestDiagnostic({ method: "GET", headers: {} }, "/health", {
+      emit: event => events.push(event),
+    })
+    expect(events).toEqual([])
+  })
+})
