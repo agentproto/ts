@@ -308,7 +308,7 @@ export class AuthProfilesTreeProvider
           `**${model.id}**`,
           ``,
           ...(model.ownedBy ? [`- Owned by: ${model.ownedBy}`] : []),
-          `- Pricing: ${pricing ? `$${pricing.inPer1M} in / $${pricing.outPer1M} out per 1M tokens` : "no catalog pricing"}`,
+          `- Pricing: ${pricing ? (pricing.variablePricing ? "variable pricing" : `$${pricing.inPer1M} in / $${pricing.outPer1M} out per 1M tokens`) : "no catalog pricing"}`,
         ].join("\n"),
       )
       item.iconPath = new vscode.ThemeIcon("symbol-method")

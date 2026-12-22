@@ -39,6 +39,7 @@ export interface ModelCurationWrite {
  *  media kinds price per-image/second, so the read tool returns null there). */
 export function modelPriceLabel(m: CatalogProviderModel): string {
   if (!m.pricing) return ""
+  if (m.pricing.variablePricing) return "variable pricing"
   return `$${m.pricing.inPer1M}/$${m.pricing.outPer1M} per 1M`
 }
 

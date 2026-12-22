@@ -1,9 +1,21 @@
 import { describe, expect, it } from "vitest"
 import { diffCatalog } from "../index.js"
+import { isZeroPriced } from "../catalog-diff.js"
 import type { CatalogSnapshot } from "../index.js"
 
-function entry(id: string, inputPer1M: number, outputPer1M: number): CatalogSnapshot[string] {
-  return { id, inputPer1M, outputPer1M, free: inputPer1M === 0 && outputPer1M === 0 }
+function entry(
+  id: string,
+  inputPer1M: number,
+  outputPer1M: number,
+  variablePricing = false,
+): CatalogSnapshot[string] {
+  return {
+    id,
+    inputPer1M,
+    outputPer1M,
+    ...(variablePricing ? { variablePricing: true } : {}),
+    free: !variablePricing && inputPer1M === 0 && outputPer1M === 0,
+  }
 }
 
 describe("diffCatalog", () => {
@@ -59,6 +71,30 @@ describe("diffCatalog", () => {
     expect(diff.paidToFree).toEqual(["m"])
     expect(diff.freeToPaid).toEqual([])
     expect(diff.priceChanged).toHaveLength(1)
+  })
+
+  it("treats a variable-priced row's 0/0 as placeholders, not free", () => {
+    expect(isZeroPriced({ inputPer1M: 0, outputPer1M: 0, variablePricing: true })).toBe(false)
+    const prev: CatalogSnapshot = { m: entry("m", 1, 2) }
+    const next: CatalogSnapshot = { m: entry("m", 0, 0, true) }
+    const diff = diffCatalog(prev, next)
+    expect(diff.freeToPaid).toEqual([])
+    expect(diff.paidToFree).toEqual([])
+    expect(diff.priceChanged).toHaveLength(1)
+  })
+
+  it("does not report variable-priced rows as paid-to-free or free-to-paid in either direction", () => {
+    const variable: CatalogSnapshot = { m: entry("m", 0, 0, true) }
+    const paid: CatalogSnapshot = { m: entry("m", 1, 2) }
+    expect(diffCatalog(paid, variable)).toMatchObject({ freeToPaid: [], paidToFree: [] })
+    expect(diffCatalog(variable, paid)).toMatchObject({ freeToPaid: [], paidToFree: [] })
+    expect(diffCatalog(variable, { m: entry("m", 0, 0, true) })).toEqual({
+      appeared: [],
+      removed: [],
+      priceChanged: [],
+      freeToPaid: [],
+      paidToFree: [],
+    })
   })
 
   it("produces all-empty arrays for identical snapshots", () => {

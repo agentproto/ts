@@ -36,6 +36,21 @@ describe("catalog-snapshot-store", () => {
     expect(new Date(read.asOf).getTime()).not.toBeNaN()
   })
 
+  it("round-trips a variablePricing flag", async () => {
+    const snapshot: CatalogSnapshot = {
+      "openrouter/auto": {
+        id: "openrouter/auto",
+        inputPer1M: 0,
+        outputPer1M: 0,
+        free: false,
+        variablePricing: true,
+      },
+    }
+    await recordCatalogSnapshot(snapshot, { dir })
+    const read = await loadCatalogSnapshotStore({ dir })
+    expect(read.snapshot["openrouter/auto"]).toEqual(snapshot["openrouter/auto"])
+  })
+
   it("overwrites the whole snapshot on each record", async () => {
     await recordCatalogSnapshot({ a: { ...entry(1, 2), id: "a" } }, { dir })
     await recordCatalogSnapshot({ b: { ...entry(3, 4), id: "b" } }, { dir })

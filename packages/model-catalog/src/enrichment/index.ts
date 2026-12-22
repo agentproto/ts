@@ -43,16 +43,19 @@ export interface ModelEnrichment {
 
 /** The one zero-price rule: both base token prices are exactly 0 and every
  *  prompt-length tier is also 0/0. A tiered model whose base is free but whose
- *  long-prompt tier bills is NOT zero-priced. */
+ *  long-prompt tier bills is NOT zero-priced. A variable-priced route carries
+ *  0/0 placeholders and is NOT zero-priced either. */
 export function isZeroPriced(pricing: {
   inputPer1M: number
   outputPer1M: number
+  variablePricing?: boolean
   tiers?: readonly {
     aboveInputTokens?: number
     inputPer1M: number
     outputPer1M: number
   }[]
 }): boolean {
+  if (pricing.variablePricing === true) return false
   return (
     pricing.inputPer1M === 0 &&
     pricing.outputPer1M === 0 &&

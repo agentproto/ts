@@ -158,7 +158,7 @@ function selectorMatches(
         (model !== undefined && variantOf(model.id) === selector.value)
     case "price": {
       const pricing = model?.kind === "llm" ? model.pricing : undefined
-      if (!pricing) return false
+      if (!pricing || pricing.variablePricing === true) return false
       if (
         selector.maxInPer1M !== undefined &&
         pricing.inputPer1M > selector.maxInPer1M
@@ -384,8 +384,10 @@ function applyOrder(
     const pa = pricingOf(a)
     const pb = pricingOf(b)
     if (order === "cheapest") {
-      const ca = pa ? pa.inputPer1M + pa.outputPer1M : Number.POSITIVE_INFINITY
-      const cb = pb ? pb.inputPer1M + pb.outputPer1M : Number.POSITIVE_INFINITY
+      const cost = (p: NonNullable<ReturnType<typeof pricingOf>> | undefined) =>
+        !p || p.variablePricing === true ? Number.POSITIVE_INFINITY : p.inputPer1M + p.outputPer1M
+      const ca = cost(pa)
+      const cb = cost(pb)
       return ca - cb
     }
     if (order === "largest-context") {

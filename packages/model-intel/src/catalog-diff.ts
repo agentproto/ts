@@ -8,8 +8,12 @@ export interface CatalogSnapshotEntry {
   id: string
   inputPer1M: number
   outputPer1M: number
-  /** Derived: true when inputPer1M === 0 && outputPer1M === 0. */
+  /** Derived: true when inputPer1M === 0 && outputPer1M === 0 and the row is
+   *  not marked `variablePricing` (whose 0/0 are placeholders). */
   free: boolean
+  /** True when the route's source price is variable; the numeric prices are
+   *  0 placeholders, not free rates. */
+  variablePricing?: boolean
 }
 
 /** Keyed by CatalogSnapshotEntry.id. */
@@ -37,12 +41,15 @@ export interface CatalogDiff {
 }
 
 /** Same rule as `isZeroPriced` in `@agentproto/model-catalog`: both token
- *  prices are exactly 0. Kept local because `model-intel` deliberately has no
- *  dependency on the model catalog (and this PR adds no dependency). */
+ *  prices are exactly 0 and the row is not variable-priced. Kept local because
+ *  `model-intel` deliberately has no dependency on the model catalog (and this
+ *  PR adds no dependency). */
 export function isZeroPriced(pricing: {
   inputPer1M: number
   outputPer1M: number
+  variablePricing?: boolean
 }): boolean {
+  if (pricing.variablePricing === true) return false
   return pricing.inputPer1M === 0 && pricing.outputPer1M === 0
 }
 

@@ -304,6 +304,14 @@ describe("formatPricing / modelRowDescription", () => {
     expect(formatPricing(null)).toBe("no catalog pricing")
   })
 
+  it("labels variable-priced routes explicitly instead of their 0/0 placeholders", () => {
+    const pricing: CatalogPricing = { inPer1M: 0, outPer1M: 0, variablePricing: true }
+    expect(formatPricing(pricing)).toBe("variable pricing")
+    expect(modelRowDescription({ id: "openrouter/auto", ownedBy: "openrouter" }, pricing)).toBe(
+      "openrouter · variable pricing",
+    )
+  })
+
   it("joins owner and price for a fully-known model", () => {
     const model: DiscoveredModel = { id: "claude-fable-5", ownedBy: "anthropic" }
     expect(modelRowDescription(model, { inPer1M: 3, outPer1M: 15 })).toBe(

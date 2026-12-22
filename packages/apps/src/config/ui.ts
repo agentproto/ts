@@ -1874,7 +1874,7 @@ function renderModels() {
       html += cardOpen(modelRef, product, "");
       for (var ri = 0; ri < productRoutes.length; ri++) {
         var route = productRoutes[ri];
-        var priceStr = route.pricing ? "$" + route.pricing.inPer1M + "/$" + route.pricing.outPer1M + " per 1M" : "";
+        var priceStr = route.pricing ? (route.pricing.variablePricing ? "variable pricing" : "$" + route.pricing.inPer1M + "/$" + route.pricing.outPer1M + " per 1M") : "";
         var elig = (route.eligibleProfiles || []).map(function (id) {
           return '<a class="link" data-goto="wallets/' + encodeURIComponent(id) + '">' + escHtml(id) + '</a>';
         }).join(" ");

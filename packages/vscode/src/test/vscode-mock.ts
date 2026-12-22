@@ -35,6 +35,23 @@ export interface TreeItemOptions {
   label?: string
 }
 
+export class MarkdownString {
+  value: string
+  constructor(value = "") {
+    this.value = value
+  }
+}
+
+export class ThemeIcon {
+  constructor(public readonly id: string) {}
+}
+
+export const TreeItemCollapsibleState = {
+  None: 0,
+  Collapsed: 1,
+  Expanded: 2,
+} as const
+
 export class TreeItem {
   label: string | TreeItemOptions
   description?: string

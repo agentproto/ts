@@ -7,8 +7,9 @@
  * (Requesty `/v1/models`, OpenRouter `/v1/models` snapshots in catalog-sync):
  * they are listed prices, not yet checked by a paid call.
  */
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { calculateCost } from "../cost/index.js"
+import { DEFAULT_PRICING, calculateLLMCreditCost } from "../llm/index.js"
 import { llmProviderCost, type LLMPricing } from "../llm/catalog.js"
 import { OPENROUTER_ROUTES } from "../llm/openrouter-routes.generated.js"
 import { REQUESTY_ROUTES } from "../llm/requesty-routes.generated.js"
@@ -46,6 +47,28 @@ describe("cache read, 5-minute write and 1-hour write on three routes of one mod
     expect(row.cacheWriteMultiplier).toBe(1.25)
     expect(row.cacheWrite1hMultiplier).toBe(2)
     expect(llmProviderCost(row, write1h).productionCost).toBeCloseTo(6, 9)
+  })
+})
+
+describe("variable-priced routes", () => {
+  it("cannot be billed from their 0/0 placeholders", () => {
+    const row = OPENROUTER_ROUTES["openrouter/auto"]!
+    expect(row.variablePricing).toBe(true)
+    expect(row.inputPer1M).toBe(0)
+    expect(row.outputPer1M).toBe(0)
+    expect(() => llmProviderCost(row, { inputTokens: M, outputTokens: M })).toThrow(/variable-priced/)
+  })
+
+  it("falls back to DEFAULT_PRICING with isFallback and a warning in calculateLLMCreditCost", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const result = calculateLLMCreditCost("openrouter/auto", { inputTokens: M, outputTokens: M })
+      expect(result.isFallback).toBe(true)
+      expect(result.productionCost).toBeCloseTo(DEFAULT_PRICING.inputPer1M + DEFAULT_PRICING.outputPer1M, 9)
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("variable pricing"))
+    } finally {
+      warn.mockRestore()
+    }
   })
 })
 

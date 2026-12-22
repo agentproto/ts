@@ -121,6 +121,34 @@ describe("buildAuthExplorerView — providers & wallets", () => {
     expect(wallet.models[0]!.price).toBe("$10/$50 per 1M")
   })
 
+  it("labels a variable-priced route explicitly instead of 0/0", () => {
+    const view = buildAuthExplorerView(
+      data({
+        catalog: {
+          vendors: [
+            {
+              vendor: "openrouter",
+              products: [
+                {
+                  product: "auto",
+                  routes: [
+                    route({
+                      ref: "openrouter/auto",
+                      pricing: { inPer1M: 0, outPer1M: 0, variablePricing: true },
+                      eligibleProfiles: ["openrouter-env"],
+                    }),
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    )
+    const row = view.providers[0]!.wallets[0]!.models[0]!
+    expect(row.price).toBe("variable pricing")
+  })
+
   it("marks curated-out models allowed=false and collects unlisted allowlist ids", () => {
     const view = buildAuthExplorerView(
       data({

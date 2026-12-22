@@ -315,10 +315,12 @@ export function lookupModelPricing(
   return bare
 }
 
-/** Format a pricing pair as `$in/$out per 1M`, or the explicit
- *  no-pricing sentinel when the catalog carries none. */
+/** Format a pricing pair as `$in/$out per 1M`, the explicit variable-pricing
+ *  label for a variable route, or the no-pricing sentinel when the catalog
+ *  carries none. */
 export function formatPricing(pricing: CatalogPricing | null): string {
   if (!pricing) return "no catalog pricing"
+  if (pricing.variablePricing) return "variable pricing"
   return `$${pricing.inPer1M}/$${pricing.outPer1M} per 1M`
 }
 

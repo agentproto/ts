@@ -21,6 +21,7 @@ const snapshotEntrySchema = z.object({
   inputPer1M: z.number(),
   outputPer1M: z.number(),
   free: z.boolean(),
+  variablePricing: z.boolean().optional(),
 }) satisfies z.ZodType<CatalogSnapshot[string]>
 
 const snapshotSchema = z.record(z.string(), snapshotEntrySchema) satisfies z.ZodType<CatalogSnapshot>

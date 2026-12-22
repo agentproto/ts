@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest"
 import type { CatalogDiff, CatalogSnapshot } from "@agentproto/model-intel"
-import { readCatalogDiff } from "../catalog-diff-tool.js"
+import { readCatalogDiff, toSnapshotEntry } from "../catalog-diff-tool.js"
 
 function snap(entries: Record<string, [number, number]>): CatalogSnapshot {
   const out: CatalogSnapshot = {}
@@ -93,6 +93,52 @@ describe("readCatalogDiff", () => {
     expect(result.diff.paidToFree).toEqual([])
     expect(recorded).toHaveLength(1)
     expect(Object.keys(recorded[0]!)).toEqual(["gpt-a", "gpt-free", "gpt-new"])
+  })
+
+  it("toSnapshotEntry preserves variablePricing and never marks a variable route free", () => {
+    expect(toSnapshotEntry({ inputPer1M: 0, outputPer1M: 0, variablePricing: true }, "openrouter/auto")).toEqual({
+      id: "openrouter/auto",
+      inputPer1M: 0,
+      outputPer1M: 0,
+      variablePricing: true,
+      free: false,
+    })
+    expect(toSnapshotEntry({ inputPer1M: 0, outputPer1M: 0 }, "free-model")).toEqual({
+      id: "free-model",
+      inputPer1M: 0,
+      outputPer1M: 0,
+      free: true,
+    })
+  })
+
+  it("records a variable-priced row's flag and does not report false free transitions", async () => {
+    const recorded: CatalogSnapshot[] = []
+    const variable = {
+      "openrouter/auto": toSnapshotEntry({ inputPer1M: 0, outputPer1M: 0, variablePricing: true }, "openrouter/auto"),
+    }
+    const paid = snap({ "openrouter/auto": [1, 2] })
+    const result = await readCatalogDiff({
+      getCurrentCatalog: () => variable,
+      loadStore: async () => ({ version: 1, snapshot: paid, asOf: "2026-10-19T00:00:00.000Z" }),
+      recordStore: async (snapshot) => {
+        recorded.push(snapshot)
+      },
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.diff.freeToPaid).toEqual([])
+    expect(result.diff.paidToFree).toEqual([])
+    expect(recorded[0]?.["openrouter/auto"]).toMatchObject({ variablePricing: true, free: false })
+
+    const reverse = await readCatalogDiff({
+      getCurrentCatalog: () => paid,
+      loadStore: async () => ({ version: 1, snapshot: variable, asOf: "2026-10-19T00:00:00.000Z" }),
+      recordStore: async () => {},
+    })
+    expect(reverse.ok).toBe(true)
+    if (!reverse.ok) return
+    expect(reverse.diff.freeToPaid).toEqual([])
+    expect(reverse.diff.paidToFree).toEqual([])
   })
 
   it("getCurrentCatalog throwing → explicit ok:false, never throws", async () => {

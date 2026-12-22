@@ -72,6 +72,21 @@ describe("deriveSessionUsage", () => {
     expect(usage.tokensOut).toBe(1_000_000)
   })
 
+  it("source=no-pricing when the resolver returns a variable-priced row (0/0 placeholders are not free)", () => {
+    const variableResolver: PricingResolver = () => ({
+      inputPer1M: 0,
+      outputPer1M: 0,
+      variablePricing: true,
+    })
+    const usage = deriveSessionUsage(
+      { model: "variable-model", tokensIn: 1_000_000, tokensOut: 1_000_000 },
+      variableResolver,
+    )
+    expect(usage.source).toBe("no-pricing")
+    expect(usage.costUsd).toBeUndefined()
+    expect(usage.tokensIn).toBe(1_000_000)
+  })
+
   it("source=no-pricing when tokens exist but no model id is known", () => {
     const usage = deriveSessionUsage({ tokensIn: 500 }, fakeResolver)
     expect(usage.source).toBe("no-pricing")
@@ -400,6 +415,15 @@ describe("resolveSessionPricing", () => {
       expect(resolveSessionPricing(id)).toEqual(resolvePricing(id))
     }
     expect(resolveSessionPricing("kimi-k3")?.provider).toBe("moonshot")
+  })
+
+  it("treats a variable-priced route's 0/0 placeholders as unpriced", () => {
+    expect(resolvePricing("openrouter/auto")?.variablePricing).toBe(true)
+    expect(resolveSessionPricing("openrouter/auto")).toBeUndefined()
+    const usage = deriveSessionUsage({ model: "openrouter/auto", tokensIn: 1_000_000 })
+    expect(usage.source).toBe("no-pricing")
+    expect(usage.costUsd).toBeUndefined()
+    expect(usage.tokensIn).toBe(1_000_000)
   })
 
   it("is the default resolver deriveSessionUsage uses", () => {
