@@ -860,6 +860,7 @@ interface SessionRuntime {
   /** Best-effort usage reader called after each turn. The adapter returns
    *  accumulated cost/token counts which are mirrored onto the descriptor. */
   readUsage?: () => Promise<import("../accounts/usage.js").UsageReadResult | null>
+  finalizingUsage?: boolean
   /** Live-usage poll handle while the session runs — see `armUsageRefresh`.
    *  An unref'd interval that self-clears once the descriptor's status stops
    *  being "running". */
@@ -4095,6 +4096,7 @@ export function createSessionsRegistry(opts?: {
     deliverQueueId?: string,
     deliveryOrigin?: string
   ): Promise<void> => {
+    if (rt.finalizingUsage) return waitForTurnSettled(rt, id, caller)
     // A bare stop means stop: a delivery notice armed by an earlier
     // interrupt whose prompt never ran must not ride on the next turn.
     if (deliveryOrigin === undefined) rt.pendingInterruptNotice = undefined
@@ -5013,13 +5015,13 @@ export function createSessionsRegistry(opts?: {
       stopUsageRefresh(rt)
       return
     }
-    if (!rt.readUsage) return
+    if (!rt.readUsage || rt.finalizingUsage) return
     rt.usageRefreshInFlight = true
     try {
       const usage = await rt.readUsage()
       // Re-check after the await: the session may have been killed or
       // replaced mid-read; a late read must not touch the descriptor.
-      if (usage && rt.desc.status === "running" && sessions.get(rt.desc.id) === rt) {
+      if (usage && !rt.finalizingUsage && rt.desc.status === "running" && sessions.get(rt.desc.id) === rt) {
         applyUsageRead(rt, usage, { dedupe: true })
       }
     } catch {
@@ -6686,22 +6688,24 @@ export function createSessionsRegistry(opts?: {
       }
     } finally {
       const turnStoppedAt = Date.now()
-      // Captured BEFORE `busy` flips: the awaits further down this block let
-      // the interrupting caller start its own turn (and that turn could be
-      // interrupted in turn), so reading the flag at the drain would see
-      // someone else's.
+      // Claim this turn’s interrupt and tickets before awaiting its usage reader.
       const interruptedBy = rt.interruptRequested
       rt.interruptRequested = undefined
-      // Same reason for the prompt tickets of this turn: a prompt admitted while
-      // the awaits below run owns the NEXT turn's slot, never this one's.
       const endedTickets = [...(rt.activePromptId ? [rt.activePromptId] : []), ...(rt.steeredTickets ?? [])]
       rt.activePromptId = undefined
       rt.steeredTickets = undefined
       closeTurnStats(rt, turnStoppedAt)
+      if (turnCompleted && rt.readUsage) {
+        rt.finalizingUsage = true
+        const read = await Promise.resolve().then(() => rt.readUsage?.()).catch(() => null)
+        rt.finalizingUsage = false
+        if (!isSessionAlive(rt)) turnCompleted = false
+        else if (read) applyUsageRead(rt, read, { deferSnapshot: true })
+      }
+      if (turnCompleted) timing.accumulate(rt.desc, turnStoppedAt, turnOutputIncludesReasoning(rt.desc.adapterSlug))
       // Reserve the next slot across the usage refresh and turn-end hooks.
       const draining = !interruptedBy && !!rt.desc.promptQueue?.length
-      const refreshingUsage = turnCompleted && !!rt.readUsage
-      if (draining || refreshingUsage) rt.dispatching = true
+      if (draining) rt.dispatching = true
       rt.busy = false
       rt.desc.busy = false           // mirror onto the public descriptor for session_monitor
       rt.emitter.emit("busy", false)
@@ -6849,11 +6853,6 @@ export function createSessionsRegistry(opts?: {
           }
           schedulePersist()
         }
-
-        const read = refreshingUsage ? await Promise.resolve().then(() => rt.readUsage?.()).catch(() => null) : null
-        if (read) applyUsageRead(rt, read, { deferSnapshot: true })
-        timing.accumulate(rt.desc, turnStoppedAt, turnOutputIncludesReasoning(rt.desc.adapterSlug, read?.tokensOut))
-        if (refreshingUsage && !draining) rt.dispatching = false
 
         // ── Resolve usage source (adapter / computed / no-pricing / none)
         //    and write the durable turn-boundary recap. Runs on every

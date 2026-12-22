@@ -317,18 +317,24 @@ describe("live session usage refresh", () => {
     registry.shutdown()
   })
 
-  it("releases busy during usage refresh and writes one snapshot with text timing", async () => {
+  it.each([
+    { adapterSlug: "opencode", textWallTokens: 25 },
+    { adapterSlug: "hermes", textWallTokens: 15 },
+    { adapterSlug: "codex", textWallTokens: 15 },
+  ])("holds the turn slot during $adapterSlug usage refresh and writes one snapshot", async ({ adapterSlug, textWallTokens }) => {
     let readerStarted!: () => void
     let finishRead!: () => void
     const reading = new Promise<void>(resolve => { readerStarted = resolve })
     const gate = new Promise<void>(resolve => { finishRead = resolve })
+    let cancelled = false
     const registry = createSessionsRegistry({ persist: false, transcriptDir })
     const desc = registry.spawnAgent({
       workspaceSlug: "default",
       cwd: "/tmp",
-      adapterSlug: "opencode",
+      adapterSlug,
       agentSession: {
         ...silentAgent(),
+        async cancel() { cancelled = true },
         async *send() {
           yield { kind: "text-delta", text: "first" }
           await new Promise(resolve => setTimeout(resolve, 10))
@@ -344,11 +350,16 @@ describe("live session usage refresh", () => {
     })
     const turn = registry.sendPrompt(desc.id, "measure a turn")
     await reading
-    expect(registry.get(desc.id)?.busy).toBe(false)
+    expect(registry.get(desc.id)?.busy).toBe(true)
+    await expect(registry.sendPrompt(desc.id, "internal prompt", { source: "runtime:auto-compact" }))
+      .rejects.toThrow("mid-turn")
+    const interrupt = registry.interruptSession(desc.id)
     finishRead()
     await turn
+    await interrupt
+    expect(cancelled).toBe(false)
     const ended = registry.get(desc.id)
-    expect(ended?.textWallTokens).toBe(25)
+    expect(ended?.textWallTokens).toBe(textWallTokens)
     expect(ended?.textWallMs).toBeGreaterThan(0)
     await expect.poll(() => {
       const file = sessionEventsPath(desc.id, transcriptDir)
@@ -356,7 +367,7 @@ describe("live session usage refresh", () => {
       return readFileSync(file, "utf8").split("\n").filter(Boolean)
         .map(line => JSON.parse(line) as Record<string, unknown>)
         .filter(record => record.kind === "usage_snapshot")
-    }).toEqual([expect.objectContaining({ textWallTokens: 25, textWallMs: ended?.textWallMs })])
+    }).toEqual([expect.objectContaining({ textWallTokens, textWallMs: ended?.textWallMs })])
     registry.shutdown()
   })
 

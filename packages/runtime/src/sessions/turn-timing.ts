@@ -5,14 +5,12 @@ type TokenTotals = Pick<UsageDetail, "reasoningTokens"> & {
   tokensOut?: number
 }
 
-/** Interpret the output counters supplied by the known reader and stream sources. */
-export function turnOutputIncludesReasoning(adapter: string | undefined, readerTokensOut?: number): boolean | undefined {
-  if (readerTokensOut !== undefined) {
-    if (adapter === "opencode") return false
-    if (adapter === "claude-code") return true
-  } else if (adapter === "codex") {
-    return true
-  }
+/** Interpret output counters for adapters with a known token split. */
+export function turnOutputIncludesReasoning(adapter: string | undefined): boolean | undefined {
+  // OpenCode tracks visible output and reasoning as separate token buckets.
+  if (adapter === "opencode") return false
+  // Hermes preserves provider completion totals and their reasoning details.
+  if (adapter === "claude-code" || adapter === "codex" || adapter === "hermes") return true
   return undefined
 }
 
@@ -38,8 +36,9 @@ export function createTurnTiming(start: number, usageAtStart: TokenTotals) {
       } else if (event.kind === "tool-call") {
         closeSpan(text)
         closeSpan(reasoning)
-        // The last enrichment marks when streamed tool arguments are ready.
-        if (!event.isUpdate || pending.has(event.toolCallId)) pending.set(event.toolCallId, now)
+        // An enrichment marks when streamed tool arguments are ready. Drop
+        // earlier waiting for arguments from tool time, even across updates.
+        pending.set(event.toolCallId, now)
       } else if (event.kind === "tool-result") {
         const began = pending.get(event.toolCallId)
         if (began !== undefined) intervals.push([began, now])

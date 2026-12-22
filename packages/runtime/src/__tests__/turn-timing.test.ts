@@ -37,3 +37,10 @@ it("ends a span when the stream switches between text and reasoning", () => {
   }
   expect(turn.finish(30)).toMatchObject({ textWallMs: 10, reasoningWallMs: 8 })
 })
+
+it("tracks a tool first seen as an enrichment", () => {
+  const turn = createTurnTiming(0, {})
+  turn.observe({ kind: "tool-call", toolCallId: "late", isUpdate: true }, 10)
+  turn.observe({ kind: "tool-result", toolCallId: "late" }, 25)
+  expect(turn.finish(30)).toMatchObject({ toolWallMs: 15, genWallMs: 15 })
+})
