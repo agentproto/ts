@@ -70,3 +70,19 @@ test('auto-merge and auto-fix follow the gate, not the reviewer', () => {
   assert.match(job('pr-fix'), /\n    needs: \[review-gate\]\n/)
   assert.doesNotMatch(wf, /needs\.pr-review\.outputs\.final_head/)
 })
+
+test('the catalog sync PR skips the reviewer, and only when the bot opened it from this repo', () => {
+  const reviewer = job('pr-review')
+  const start = reviewer.indexOf('\n    if: |\n')
+  const condition = reviewer.slice(start, reviewer.indexOf('\n    concurrency:', start)).replace(/^\s*#.*$/gm, '')
+  // Author and repository are part of the exemption: a branch name alone is
+  // something any fork can choose.
+  assert.match(
+    condition,
+    /!\(\s*github\.head_ref == 'catalog-sync\/auto' &&\s*github\.event\.pull_request\.head\.repo\.full_name == github\.repository &&\s*github\.event\.pull_request\.user\.login == 'ponytail-coder\[bot\]'\s*\)/,
+  )
+  // The build and test jobs carry no such exemption.
+  for (const id of ['build', 'typecheck', 'test', 'build-and-test', 'pr-checks']) {
+    assert.doesNotMatch(job(id), /catalog-sync\/auto/, id)
+  }
+})
