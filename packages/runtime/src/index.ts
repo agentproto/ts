@@ -228,6 +228,7 @@ import { resolveTaskDefaults } from "./config/task-defaults.js"
 import { appToolTimeoutResolver } from "./apps/tool-timeout.js"
 import { createAppEventRouter } from "./apps/events.js"
 import { defaultTranscriptBaseDir, sessionEventsPath, setDefaultSessionsBaseDir } from "./transcripts/transcript-writer.js"
+import { setDefaultArtifactAllowedDirs } from "./sessions/artifacts.js"
 import { readLastAssistantTextSync } from "./lifecycle/outcome.js"
 import { backfillSessionIndexesAsync } from "./sessions/index-store.js"
 import {
@@ -1017,6 +1018,7 @@ export {
 } from "./sessions/list-filters.js"
 export { createAppEventRouter, APP_EVENT_NOTIFICATION_METHOD } from "./apps/events.js"
 export { defaultTranscriptBaseDir, sessionEventsPath, sessionTranscriptDir, setDefaultSessionsBaseDir } from "./transcripts/transcript-writer.js"
+export { setDefaultArtifactAllowedDirs } from "./sessions/artifacts.js"
 export {
   INDEX_DEFAULT_LIMIT,
   INDEX_MAX_OUTPUT,
@@ -2980,11 +2982,9 @@ export async function createGateway(
   // unchanged from before this existed.
   const configDefaults = daemonConfig.defaults
   // `config_get`/`config_set` (PR-2) need the config the daemon actually
-  // BOOTED with, captured exactly once here — never re-read at call time —
-  // so a `restart`-class key's `pendingRestart` compares the live file
+  // BOOTED with, captured exactly once here — never re-read at call time — so a `restart`-class key's `pendingRestart` compares the live file
   // against what's really running, not against itself. `bootDaemonKnobs`
-  // carries the four idle-reap/crash-detect/restart-sweep/turn-stall
-  // numbers already resolved (env > config > default) CLI-side before this
+  // carries the four idle-reap/crash-detect/restart-sweep/turn-stall numbers already resolved (env > config > default) CLI-side before this
   // function ever ran — the same values `daemon_health` reports below —
   // rather than re-implementing that resolution here.
   const configToolsDeps: ConfigToolsDeps = {
@@ -2998,13 +2998,13 @@ export async function createGateway(
       "daemon.turnStallAfterMs": turnStallAfterMs,
     },
   }
-  // Per-session transcript root from config (`sessions.eventsDir`). Applied
-  // BEFORE the registry is built so the writers AND every no-`baseDir`
-  // reader (http-server routes, exports, tool-call/usage logs) resolve off
-  // the same configured root. Unset ⇒ no-op (hardcoded default stands).
+  // Per-session transcript root from config (`sessions.eventsDir`). Applied BEFORE the registry is built so the writers AND every no-`baseDir`
+  // reader (http-server routes, exports, tool-call/usage logs) resolve off the same configured root. Unset ⇒ no-op (hardcoded default stands).
   if (daemonConfig.sessions?.eventsDir) {
     setDefaultSessionsBaseDir(daemonConfig.sessions.eventsDir)
   }
+  // Session artifact source allow-list (`sessions.artifactAllowedDirs`); read at boot.
+  setDefaultArtifactAllowedDirs(daemonConfig.sessions?.artifactAllowedDirs)
   // Default AIP-72 memory store root from config (`memory.root`), read by
   // the memory_* tools and the spawn digest. Unset leaves
   // `~/.agentproto/memory`.

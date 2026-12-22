@@ -42,7 +42,7 @@ export const sessionArtifactsToolDoc = defineToolFamilyDoc({
       ],
       returns: "The artifact key and version.",
       pitfalls: [
-        "Give `bytes` or `sourcePath`, not both. `sourcePath` must be absolute.",
+        "Give `bytes` or `sourcePath`, not both. `sourcePath` must be absolute and inside a directory configured in `sessions.artifactAllowedDirs`.",
         "Re-adding the same `key` with different content makes a new version; identical bytes are a no-op.",
         "Without `key` it is derived from `name`, else the content hash: pass an explicit `key` to keep versioning one artifact.",
       ],

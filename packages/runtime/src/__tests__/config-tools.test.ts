@@ -515,6 +515,28 @@ describe("config_set", () => {
     await client.close()
   })
 
+  it("rejects sessions.artifactAllowedDirs even from a session principal trying to widen it", async () => {
+    await writeCfg({})
+    const server = new McpServer({ name: "artifact-allowlist-proof", version: "0" })
+    registerConfigTools(server, makeDeps({}), {
+      claimedSessionId: "sess_x",
+      isHostSpawned: () => true,
+    })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await server.connect(serverTransport)
+    const client = new Client({ name: "artifact-allowlist-proof-client", version: "0" })
+    await client.connect(clientTransport)
+
+    const res = await client.callTool({
+      name: "config_set",
+      arguments: { key: "sessions.artifactAllowedDirs", value: ["/"] },
+    })
+    expect(res.isError).toBe(true)
+    expect(JSON.stringify(res.content)).toContain("not writable")
+    expect(await loadConfig(configPath)).toEqual({ version: 1 })
+    await client.close()
+  })
+
   it("rejects approvals.humanTelegramIds (owner-only allow-list)", async () => {
     await writeCfg({ approvals: { humanTelegramIds: ["4242"] } })
     const client = await setupClient(makeDeps({}))

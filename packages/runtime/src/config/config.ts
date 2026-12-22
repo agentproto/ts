@@ -898,9 +898,7 @@ export interface SessionsConfig {
    */
   attentionDelaySec?: number
   /**
-   * Root directory the daemon stores per-session transcripts under — each
-   * session's `events.jsonl` lands at `<eventsDir>/<sessionId>/events.jsonl`
-   * (and a terminal session's `terminal.jsonl` alongside it). Every
+   * Root directory the daemon stores per-session transcripts under — each session's `events.jsonl` lands at `<eventsDir>/<sessionId>/events.jsonl` (and a terminal session's `terminal.jsonl` alongside it). Every
    * reader/writer (transcript writer, `/sessions/:id/events` HTTP routes,
    * exports, tool-call/usage logs) resolves through this single knob.
    * Resolution order mirrors every other knob in this file: relative paths
@@ -910,6 +908,8 @@ export interface SessionsConfig {
    * transcripts do NOT move).
    */
   eventsDir?: string
+  /** Directories `sourcePath` imports may come from; empty/unset refuses all. Symlinks resolve first; see `artifact-allowlist-config.ts`. */
+  artifactAllowedDirs?: string[]
   /**
    * Who answers the terminal queries a PTY child sends at startup (device
    * attributes, XTVERSION, cell size, graphics probe, ...). `auto`: the most

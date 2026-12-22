@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -16,6 +16,8 @@ import {
   pinSessionArtifact,
   resolveArtifactPath,
   resolveSiteFile,
+  setDefaultArtifactAllowedDirs,
+  type ArtifactVersionEntry,
 } from "../artifacts.js"
 
 describe("session-artifacts", () => {
@@ -23,9 +25,11 @@ describe("session-artifacts", () => {
 
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), "session-artifacts-"))
+    setDefaultArtifactAllowedDirs([tmp])
   })
 
   afterEach(() => {
+    setDefaultArtifactAllowedDirs(undefined)
     rmSync(tmp, { recursive: true, force: true })
   })
 
@@ -103,6 +107,58 @@ describe("session-artifacts", () => {
     expect(indexPath).toBeDefined()
     const cssPath = resolveSiteFile("sess_1", version, "assets/app.css", tmp)
     expect(cssPath).toBeDefined()
+  })
+
+  it("refuses a sourcePath outside the configured allowed directories", () => {
+    const allowed = join(tmp, "allowed")
+    const sibling = join(tmp, "allowed-sibling")
+    mkdirSync(allowed, { recursive: true })
+    mkdirSync(sibling, { recursive: true })
+    const inside = join(allowed, "ok.txt")
+    const outside = join(sibling, "no.txt")
+    writeFileSync(inside, "ok")
+    writeFileSync(outside, "no")
+    setDefaultArtifactAllowedDirs([allowed])
+
+    expect(addSessionArtifact("sess_1", { key: "ok", createdBy: "agent", sourcePath: inside }, tmp).added).toBe(true)
+    expect(() =>
+      addSessionArtifact("sess_1", { key: "no", createdBy: "agent", sourcePath: outside }, tmp),
+    ).toThrow(/outside the allowed artifact source directories/)
+  })
+
+  it("rejects symlinks inside a stored site that escape the artifact root", () => {
+    const outside = join(tmp, "outside-secret.txt")
+    writeFileSync(outside, "secret")
+    const siteDir = join(tmp, "site-with-link")
+    mkdirSync(siteDir, { recursive: true })
+    writeFileSync(join(siteDir, "index.html"), "ok")
+    symlinkSync(outside, join(siteDir, "leak.txt"))
+
+    const { version } = addSessionArtifact(
+      "sess_1",
+      { key: "linked", createdBy: "agent", sourcePath: siteDir },
+      tmp,
+    )
+    expect(resolveSiteFile("sess_1", version, "index.html", tmp)).toBeDefined()
+    expect(resolveSiteFile("sess_1", version, "leak.txt", tmp)).toBeUndefined()
+  })
+
+  it("rejects a resolveArtifactPath that follows a symlink outside the session dir", () => {
+    const outside = join(tmp, "outside.txt")
+    writeFileSync(outside, "secret")
+    const artifactsDir = join(tmp, "sess_1", "artifacts")
+    mkdirSync(artifactsDir, { recursive: true })
+    symlinkSync(outside, join(artifactsDir, "evil.txt"))
+    const version: ArtifactVersionEntry = {
+      version: 1,
+      sha256: "0".repeat(64),
+      path: "artifacts/evil.txt",
+      isDirectory: false,
+      size: 6,
+      createdAt: new Date(0).toISOString(),
+      createdBy: "agent",
+    }
+    expect(resolveArtifactPath("sess_1", version, tmp)).toBeUndefined()
   })
 
   it("rejects a resolveSiteFile subPath that escapes the version's own directory", () => {

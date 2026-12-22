@@ -36,10 +36,13 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   statSync,
   writeFileSync,
 } from "node:fs"
+import { homedir } from "node:os"
 import { isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path"
+import { expandHomePath } from "../agentproto-home.js"
 import { sessionTranscriptDir } from "../transcripts/transcript-writer.js"
 
 export type ArtifactKind = "image" | "document" | "pdf" | "html" | "presentation" | "site" | "file"
@@ -100,6 +103,60 @@ interface ArtifactPinnedLogEntry {
 }
 
 type ArtifactLogEntry = ArtifactAddedLogEntry | ArtifactPinnedLogEntry
+
+/** Configured source directories a `sourcePath` may be copied from
+ *  (`sessions.artifactAllowedDirs`). Empty by default: no path is allowed
+ *  until the operator configures one — there are no hardcoded defaults. */
+let defaultArtifactAllowedDirs: readonly string[] = []
+
+/** Point the artifact source check at the configured allow-list. Called
+ *  once at daemon boot from the loaded config; `undefined` clears it. */
+export function setDefaultArtifactAllowedDirs(dirs: readonly string[] | undefined): void {
+  defaultArtifactAllowedDirs = dirs
+    ? dirs.map(d => d.trim()).filter(d => d.length > 0)
+    : []
+}
+
+/** Expand a configured allow-list entry the way `sessions.eventsDir` is
+ *  resolved: `~/` expands, a relative path resolves against the home dir. */
+function resolveConfiguredDir(raw: string): string {
+  const expanded = expandHomePath(raw)
+  return isAbsolute(expanded) ? resolvePath(expanded) : join(homedir(), expanded)
+}
+
+function isPathInside(root: string, target: string): boolean {
+  if (root.endsWith(sep)) return target.startsWith(root)
+  return target === root || target.startsWith(root + sep)
+}
+
+/** Refuse a `sourcePath` that is not contained in any configured allowed
+ *  directory after resolving symlinks on both the source and the roots. */
+function assertSourcePathAllowed(sourcePath: string): void {
+  if (defaultArtifactAllowedDirs.length === 0) {
+    throw new Error(
+      "addSessionArtifact: `sourcePath` is refused because no allowed directories are configured (sessions.artifactAllowedDirs)",
+    )
+  }
+  let target: string
+  try {
+    target = resolvePath(realpathSync(sourcePath))
+  } catch {
+    throw new Error("addSessionArtifact: `sourcePath` does not exist or could not be resolved")
+  }
+  for (const rawDir of defaultArtifactAllowedDirs) {
+    const candidate = resolveConfiguredDir(rawDir)
+    let root: string
+    try {
+      root = resolvePath(realpathSync(candidate))
+    } catch {
+      continue
+    }
+    if (isPathInside(root, target)) return
+  }
+  throw new Error(
+    "addSessionArtifact: `sourcePath` is outside the allowed artifact source directories (sessions.artifactAllowedDirs)",
+  )
+}
 
 export function sessionArtifactsDir(sessionId: string, baseDir?: string): string {
   return join(sessionTranscriptDir(sessionId, baseDir), "artifacts")
@@ -332,6 +389,7 @@ export function addSessionArtifact(
     if (!isAbsolute(input.sourcePath)) {
       throw new Error("addSessionArtifact: `sourcePath` must be an absolute path")
     }
+    assertSourcePathAllowed(input.sourcePath)
     const st = statSync(input.sourcePath)
     if (st.isDirectory()) {
       isDirectory = true
@@ -463,11 +521,19 @@ export function getSessionArtifact(
  *  generated today, but a future caller-supplied `path` must not become a
  *  traversal vector by omission). Returns undefined when it would escape. */
 export function resolveArtifactPath(sessionId: string, version: ArtifactVersionEntry, baseDir?: string): string | undefined {
-  const root = sessionTranscriptDir(sessionId, baseDir)
+  const root = resolvePath(sessionTranscriptDir(sessionId, baseDir))
   const abs = resolvePath(root, version.path)
-  const rootResolved = resolvePath(root)
-  if (abs !== rootResolved && !abs.startsWith(rootResolved + sep)) return undefined
-  return abs
+  if (!isPathInside(root, abs)) return undefined
+  try {
+    const realRoot = resolvePath(realpathSync(root))
+    const realAbs = resolvePath(realpathSync(abs))
+    if (!isPathInside(realRoot, realAbs)) return undefined
+    return realAbs
+  } catch {
+    // Missing file/dir: keep the lexically contained path; callers fail open
+    // only to report their own not-found, never to read outside the root.
+    return abs
+  }
 }
 
 /** Resolve a sub-path inside a "site" version's directory for the raw-serve
@@ -485,7 +551,14 @@ export function resolveSiteFile(
   if (!dirAbs) return undefined
   const cleaned = subPath.trim() || "index.html"
   const target = resolvePath(dirAbs, cleaned)
-  if (target !== dirAbs && !target.startsWith(dirAbs + sep)) return undefined
+  if (!isPathInside(dirAbs, target)) return undefined
   if (relative(dirAbs, target).startsWith("..")) return undefined
-  return target
+  try {
+    const realDir = resolvePath(realpathSync(dirAbs))
+    const realTarget = resolvePath(realpathSync(target))
+    if (!isPathInside(realDir, realTarget)) return undefined
+    return realTarget
+  } catch {
+    return target
+  }
 }

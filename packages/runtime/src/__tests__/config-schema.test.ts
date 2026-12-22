@@ -237,6 +237,16 @@ describe("secret and lockout classification", () => {
     expect(validateConfig({ approvals: { humanTelegramIds: ["nope"] } }).ok).toBe(false)
   })
 
+  it("registers sessions.artifactAllowedDirs as a restart-applied, non-writable list of non-empty dirs", () => {
+    const entry = findConfigKey("sessions.artifactAllowedDirs")
+    expect(entry).toMatchObject({ apply: "restart", writable: false, default: [] })
+    expect(entry?.secret).toBeUndefined()
+    expect(validateConfigKeyType("sessions.artifactAllowedDirs", ["/tmp/allowed"]).ok).toBe(true)
+    expect(validateConfigKeyType("sessions.artifactAllowedDirs", [""]).ok).toBe(false)
+    expect(validateConfigKeyValue("sessions.artifactAllowedDirs", ["/tmp/allowed"]).ok).toBe(false)
+    expect(validateConfig({ sessions: { artifactAllowedDirs: [""] } }).ok).toBe(false)
+  })
+
   it("registers approvals.defaultTtlMs as a restart-applied, owner-only lifetime (0 = off, default 7 days)", () => {
     expect(findConfigKey("approvals.defaultTtlMs")).toMatchObject({ apply: "restart", writable: false, default: DEFAULT_APPROVAL_TTL_MS })
     expect(DEFAULT_APPROVAL_TTL_MS).toBe(7 * 24 * 60 * 60 * 1000)

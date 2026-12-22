@@ -4,13 +4,11 @@
  * secret/lockout status, and section. `AgentprotoConfig` stays the source of
  * truth (loader/CLI code keeps using the plain interface); this schema exists
  * to VALIDATE what's on disk and to give a future `config_get`/`config_set`
- * (PR-2, see `.plans/agentproto-config/PLAN.md`) one declared surface instead
- * of N bespoke tools.
+ * (PR-2, see `.plans/agentproto-config/PLAN.md`) one declared surface instead of N bespoke tools.
  *
  * Every object schema is `.passthrough()` so an unknown key survives a
  * validate-then-resave round trip exactly like `loadConfig`/`saveConfig`
- * already preserve unknown keys today (`config.ts:525-526`) — this schema
- * narrows, it never drops.
+ * already preserve unknown keys today (`config.ts:525-526`) — this schema narrows, it never drops.
  */
 
 import { CODEX_DESKTOP_THREAD_ID } from "../codex-desktop-wake.js"
@@ -27,6 +25,7 @@ import { BUNDLE_VALIDATION_CONFIG_KEYS, bundleValidationConfigSchema } from "./b
 import { FOLLOWUPS_CONFIG_KEYS, followupsConfigSchema, followupsLauncherSchema } from "../followups/config-schema.js"
 export { followupsLauncherSchema }
 import { TOOLS_DETACH_CONFIG_KEYS, toolsDetachSchema } from "./tools-detach-schema.js"
+import { SESSION_ARTIFACT_CONFIG_KEYS, sessionArtifactAllowedDirsSchema } from "./artifact-allowlist-config.js"
 import { APPROVAL_GRANTS_CONFIG_KEYS } from "../approvals/grants-config.js"
 import { APP_DATA_BINDS_CONFIG_KEYS, appDataBindsSchema } from "../apps/data-bindings-config.js"
 import { ACCOUNT_SLOT_NAME_RE, SLOT_REF_PREFIX } from "../accounts/slot-ref.js"
@@ -624,6 +623,7 @@ const sessionsConfigSchema: z.ZodType<SessionsConfig> = z
   .object({
     attentionDelaySec: z.number().optional(),
     eventsDir: z.string().optional(),
+    artifactAllowedDirs: sessionArtifactAllowedDirsSchema.optional(),
     terminalQueries: z.enum(["auto", "off"]).optional(),
     terminalGraphics: z.boolean().optional(),
     terminalCellSize: z.string().regex(TERMINAL_CELL_SIZE_PATTERN).optional(),
@@ -1422,7 +1422,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     label: "Approval page base URL",
     help: "Base URL of the authenticated human approval page (an external console). A pending approval is projected to MCP clients as a url elicitation to <uiBaseUrl>?approval=<id>, never with a credential in the link. The Telegram approval card also links it: a card that announces the page (a cut, more sections or links) or that needs it (preview presentation \"webview\", or files the chat does not receive) carries a Voir button to it. Without it, such a request is not left without a path: the full text is sent in successive Telegram messages, closed by the native Approve / Refuse. Unset (default): no approval elicitation is produced. Owner-only: an agent must not point humans at another page.",
   },
-  ...FOLLOWUPS_CONFIG_KEYS, ...APP_DATA_BINDS_CONFIG_KEYS, ...APPROVAL_GRANTS_CONFIG_KEYS, ...BUNDLE_VALIDATION_CONFIG_KEYS, ...TOOLS_DETACH_CONFIG_KEYS,
+  ...FOLLOWUPS_CONFIG_KEYS, ...APP_DATA_BINDS_CONFIG_KEYS, ...APPROVAL_GRANTS_CONFIG_KEYS, ...BUNDLE_VALIDATION_CONFIG_KEYS, ...TOOLS_DETACH_CONFIG_KEYS, ...SESSION_ARTIFACT_CONFIG_KEYS,
   {
     path: "approvals.defaultTtlMs",
     schema: z.number().int().min(0),
