@@ -2,6 +2,7 @@ import {
   CONVERSATION_DEFAULT_LIMIT,
   CONVERSATION_MAX_LIMIT,
   conversationRows,
+  conversationArgsError,
   InvalidConversationCursorError,
   parseTimeBound,
   readConversationPage,
@@ -19,6 +20,10 @@ import type { SessionsRegistry } from "../sessions/types.js"
  * age such as `72h`), `roles` (`user`, `assistant` or `user,assistant`),
  * `cursor` (a previous `nextCursor`), `limit` (1 to 500, default 50).
  *
+ * `hasMore` is true only when more can be read now; a page that stops on a
+ * running turn says `waitingForOpenTurn: true` instead, with `nextCursor`
+ * before that turn. A cursor belongs to the `roles` it was obtained with.
+ *
  * Read-only, same gate as `GET /sessions/:id/export` (the daemon's global
  * auth gate; no per-route owner scope: REST has no caller scope).
  */
@@ -30,7 +35,7 @@ export async function handleConversationTurns(
   const bad = (message: string) => ({ status: 400, body: { error: "invalid_parameter", message } })
   const label = params.get("label") || undefined
   const sessionId = params.get("sessionId") || undefined
-  if ((label === undefined) === (sessionId === undefined)) return bad("give exactly one of `label` or `sessionId`")
+  if (label === undefined && sessionId === undefined) return bad("give exactly one of `label` or `sessionId`")
 
   const bound = (name: string): number | undefined | "invalid" => {
     const raw = params.get(name)
@@ -41,7 +46,14 @@ export async function handleConversationTurns(
   const untilMs = bound("until")
   if (sinceMs === "invalid") return bad("`since` must be an ISO date or an age such as 72h, 30m, 7d")
   if (untilMs === "invalid") return bad("`until` must be an ISO date or an age such as 72h, 30m, 7d")
-  if (sinceMs !== undefined && untilMs !== undefined && sinceMs > untilMs) return bad("`since` is after `until`")
+  const argsError = conversationArgsError({
+    ...(label !== undefined ? { label } : {}),
+    ...(sessionId !== undefined ? { sessionRef: sessionId } : {}),
+    ...(sinceMs !== undefined ? { sinceMs } : {}),
+    ...(untilMs !== undefined ? { untilMs } : {}),
+    ...(params.get("query") !== null ? { query: params.get("query")! } : {}),
+  })
+  if (argsError) return bad(argsError)
 
   let roles: ConversationRole[] | undefined
   const rolesRaw = params.get("roles")
@@ -84,11 +96,12 @@ export async function handleConversationTurns(
         sessions: sources.map(s => s.id),
         turns: page.turns,
         hasMore: page.hasMore,
+        ...(page.waitingForOpenTurn ? { waitingForOpenTurn: true } : {}),
         ...(page.nextCursor !== undefined ? { nextCursor: page.nextCursor } : {}),
       },
     }
   } catch (err) {
-    if (err instanceof InvalidConversationCursorError) return bad("invalid `cursor`")
+    if (err instanceof InvalidConversationCursorError) return bad(err.message)
     throw err
   }
 }

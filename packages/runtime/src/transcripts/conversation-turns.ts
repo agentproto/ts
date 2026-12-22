@@ -20,7 +20,12 @@
  * record. An assistant turn takes the seq of the FIRST record of the turn's
  * assistant activity, which never changes once written, so a turn that was
  * read while still running (`open: true`) keeps the same identity when it is
- * read again finished.
+ * read again finished. One turn gives ONE final answer: a user prompt recorded
+ * while the turn runs (steered or queued) is its own user turn and does not
+ * end it. A turn ends at its `turn-end` record, at the crash-resume notice, or
+ * at the end of a dead session's file. The final answer is the text after the
+ * last tool activity; when the turn ended right after tool activity the text
+ * is intermediate and the turn carries `final: false`.
  *
  * Order: sessions by (startedAt, id), then file order. The cursor is a
  * position in that order, so a new session taking over the label sorts after
@@ -58,6 +63,9 @@ export interface ConversationTurn {
   source?: string
   /** Assistant turn still running; read it again after the cursor. */
   open?: true
+  /** `false` on an assistant turn whose text came BEFORE its last tool
+   *  activity (it ended on a tool call): intermediate text, not an answer. */
+  final?: false
   /** Resume token: "after this turn". Pass it as `cursor` to continue. */
   cursor: string
 }
@@ -86,9 +94,17 @@ export interface ReadConversationOptions {
 
 export interface ConversationPage {
   turns: ConversationTurn[]
-  /** Pass back as `cursor` to read what comes after this page. */
+  /** Pass back as `cursor` to read what comes after this page. A cursor
+   *  belongs to the `roles` it was obtained with (another roles filter is
+   *  refused) and to the window it was read with. */
   nextCursor?: string
+  /** More turns can be read RIGHT NOW with `nextCursor`. False when the page
+   *  stopped on a running turn, so a `while (hasMore)` loop ends. */
   hasMore: boolean
+  /** The page stopped on a turn still running: its final answer does not
+   *  exist yet. `nextCursor` is before that turn; call again later and it
+   *  comes back finished, under the same identity. */
+  waitingForOpenTurn?: true
 }
 
 export const CONVERSATION_DEFAULT_LIMIT = 50
@@ -96,37 +112,73 @@ export const CONVERSATION_MAX_LIMIT = 500
 
 /** Thrown for a malformed cursor (the HTTP route maps it to 400). */
 export class InvalidConversationCursorError extends Error {
-  constructor() {
-    super("invalid cursor")
+  constructor(message = "invalid cursor") {
+    super(message)
     this.name = "InvalidConversationCursorError"
   }
 }
 
-interface Pos {
+/** A read position inside one session: records with seq above `q` remain, and
+ *  user prompts with seq up to `u` were already delivered (a prompt recorded
+ *  while a turn runs sits above the turn's start, so `q` alone cannot say). */
+interface SessionPos {
+  q: number
+  u: number
+}
+
+interface Pos extends SessionPos {
   /** Session startedAt, epoch ms. */
   t: number
   i: string
-  /** Read records with seq greater than this. */
-  q: number
 }
 
-function encodeCursor(pos: Pos): string {
-  return Buffer.from(JSON.stringify([1, pos.t, pos.i, pos.q]), "utf8").toString("base64url")
+/**
+ * Cursor state: the FRONTIER (where the ordered read stopped) plus the
+ * position of each LIVE session behind it, so a message written later in an
+ * older session that shares the label is still found.
+ */
+interface CursorState {
+  frontier?: Pos
+  behind: Map<string, SessionPos>
+  /** The roles filter the cursor was obtained with. */
+  roles: string
 }
 
-export function decodeConversationCursor(raw: string): Pos {
+/** `u`, `a` or `ua`: the canonical form of a roles filter. */
+function rolesKey(roles: readonly ConversationRole[] | undefined): string {
+  const r = roles ?? ["user", "assistant"]
+  return (r.includes("user") ? "u" : "") + (r.includes("assistant") ? "a" : "")
+}
+
+function encodeCursor(state: CursorState): string {
+  const f = state.frontier
+  return Buffer.from(
+    JSON.stringify([
+      2,
+      f ? [f.t, f.i, f.q, f.u] : 0,
+      [...state.behind].map(([id, p]) => [id, p.q, p.u]),
+      state.roles,
+    ]),
+    "utf8",
+  ).toString("base64url")
+}
+
+export function decodeConversationCursor(raw: string): CursorState {
   try {
     const v = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as unknown
-    if (
-      Array.isArray(v) &&
-      v[0] === 1 &&
-      typeof v[1] === "number" &&
-      typeof v[2] === "string" &&
-      typeof v[3] === "number" &&
-      Number.isFinite(v[1]) &&
-      Number.isFinite(v[3])
-    ) {
-      return { t: v[1], i: v[2], q: v[3] }
+    if (Array.isArray(v) && v[0] === 2 && Array.isArray(v[2]) && typeof v[3] === "string") {
+      const num = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x)
+      const f = v[1]
+      const state: CursorState = { behind: new Map(), roles: v[3] }
+      if (f !== 0) {
+        if (!Array.isArray(f) || !num(f[0]) || typeof f[1] !== "string" || !num(f[2]) || !num(f[3])) throw new Error("bad")
+        state.frontier = { t: f[0], i: f[1], q: f[2], u: f[3] }
+      }
+      for (const e of v[2] as unknown[]) {
+        if (!Array.isArray(e) || typeof e[0] !== "string" || !num(e[1]) || !num(e[2])) throw new Error("bad")
+        state.behind.set(e[0], { q: e[1], u: e[2] })
+      }
+      return state
     }
   } catch {
     // fall through
@@ -148,14 +200,19 @@ function compareSources(a: ConversationSource, b: ConversationSource): number {
 interface Item {
   /** Present when the item passes the window and role filters. */
   turn?: ConversationTurn
-  /** Position to resume from once this item is consumed. */
-  pos: Pos
+  /** Position to resume this session from once the item is consumed. */
+  pos: SessionPos
+  /** The session was read to its end (or to the window's end). */
+  end?: true
+  /** Nothing may be read past this item (open turn). */
+  stop?: true
 }
 
 interface PendingTurn {
   firstSeq: number
   firstTs: string
   text: string
+  /** Tool activity came after the text: it is not a final answer. */
   sealed: boolean
 }
 
@@ -167,19 +224,30 @@ function tsInWindow(ts: string, sinceMs: number | undefined, untilMs: number | u
   return true
 }
 
-/** Stream one session's turns after `since` (a record seq). */
+/** The daemon notice written on an in-place revival of a session that died
+ *  mid-turn (sessions.ts). A crash writes no `turn-end`; this is what marks
+ *  the turn as over. */
+const RESUME_AFTER_CRASH = "previous turn was interrupted"
+
+/**
+ * Stream one session's turns from `start`.
+ *
+ * A turn runs from its first assistant activity to the `turn-end` record (or
+ * the crash-resume notice, or the end of a dead session's file). A user prompt
+ * recorded in between (steered or queued) is returned as its own user turn and
+ * does NOT end the turn.
+ */
 async function* sessionItems(
   source: ConversationSource,
-  since: number,
+  start: SessionPos,
   opts: ReadConversationOptions,
-): AsyncGenerator<Item & { stop?: true }, void, undefined> {
+): AsyncGenerator<Item, void, undefined> {
   let records: AsyncGenerator<Record<string, unknown>, void, undefined>
   try {
-    records = await openEventRecords(source.path, since)
+    records = await openEventRecords(source.path, start.q)
   } catch {
     return
   }
-  const t = startMs(source)
   const wantUser = !opts.roles || opts.roles.includes("user")
   const wantAssistant = !opts.roles || opts.roles.includes("assistant")
   const base = {
@@ -187,39 +255,29 @@ async function* sessionItems(
     ...(source.label !== undefined ? { label: source.label } : {}),
     ...(source.harness !== undefined ? { harness: source.harness } : {}),
   }
-  const mk = (
-    seq: number,
-    ts: string,
-    role: ConversationRole,
-    text: string,
-    extra: { source?: string; open?: true },
-  ): ConversationTurn => ({
-    ...base,
-    seq,
-    ts,
-    role,
-    text,
-    ...(extra.source !== undefined ? { source: extra.source } : {}),
-    ...(extra.open ? { open: true as const } : {}),
-    // Resume after this turn. Closed turns resume at their own seq; an open
-    // turn resumes BEFORE its identity record (set by the caller).
-    cursor: encodeCursor({ t, i: source.id, q: seq }),
-  })
 
   let pending: PendingTurn | undefined
-  let lastSeq = since
+  let lastSeq = start.q
+  let uMax = start.u
   let pastUntil = false
 
-  const closeTurn = (endSeq: number): Item | undefined => {
-    const p = pending
+  const assistantTurn = (p: PendingTurn, open: boolean): ConversationTurn => ({
+    ...base,
+    seq: p.firstSeq,
+    ts: p.firstTs,
+    role: "assistant",
+    text: p.text.trim(),
+    ...(p.sealed ? { final: false as const } : {}),
+    ...(open ? { open: true as const } : {}),
+    cursor: "",
+  })
+
+  const closeTurn = (endSeq: number): Item => {
+    const p = pending!
     pending = undefined
-    if (!p) return undefined
-    const text = p.text.trim()
-    const pos: Pos = { t, i: source.id, q: endSeq }
-    if (!text || !wantAssistant || !tsInWindow(p.firstTs, opts.sinceMs, opts.untilMs)) return { pos }
-    const turn = mk(p.firstSeq, p.firstTs, "assistant", text, {})
-    turn.cursor = encodeCursor(pos)
-    return { turn, pos }
+    const pos = { q: endSeq, u: uMax }
+    if (!p.text.trim() || !wantAssistant || !tsInWindow(p.firstTs, opts.sinceMs, opts.untilMs)) return { pos }
+    return { turn: assistantTurn(p, false), pos }
   }
 
   try {
@@ -228,18 +286,31 @@ async function* sessionItems(
       const kind = typeof rec.kind === "string" ? rec.kind : ""
       const ts = typeof rec.ts === "string" ? rec.ts : ""
       if (kind === "user-prompt") {
-        const closed = closeTurn(seq - 1)
-        if (closed) yield closed
-        lastSeq = seq
-        const text = typeof rec.text === "string" ? rec.text : ""
-        if (opts.untilMs !== undefined && ts && !tsInWindow(ts, undefined, opts.untilMs)) {
-          pastUntil = true
-          break
+        if (!pending && opts.untilMs !== undefined && ts && !tsInWindow(ts, undefined, opts.untilMs)) {
+          yield { pos: { q: seq - 1, u: uMax }, end: true }
+          return
         }
-        const pos: Pos = { t, i: source.id, q: seq }
-        if (wantUser && text && tsInWindow(ts, opts.sinceMs, opts.untilMs)) {
-          const turn = mk(seq, ts, "user", text, typeof rec.source === "string" ? { source: rec.source } : {})
-          yield { turn, pos }
+        if (pending && opts.untilMs !== undefined && ts && !tsInWindow(ts, undefined, opts.untilMs)) pastUntil = true
+        const delivered = seq <= uMax
+        uMax = Math.max(uMax, seq)
+        // Resume position: before the running turn's first record when one is
+        // pending (its text is not delivered yet), else right after the prompt.
+        const pos = { q: pending ? pending.firstSeq - 1 : seq, u: uMax }
+        const text = typeof rec.text === "string" ? rec.text : ""
+        lastSeq = seq
+        if (!delivered && wantUser && text && tsInWindow(ts, opts.sinceMs, opts.untilMs)) {
+          yield {
+            turn: {
+              ...base,
+              seq,
+              ts,
+              role: "user",
+              text,
+              ...(typeof rec.source === "string" ? { source: rec.source } : {}),
+              cursor: "",
+            },
+            pos,
+          }
         } else {
           yield { pos }
         }
@@ -259,10 +330,15 @@ async function* sessionItems(
         lastSeq = seq
         continue
       }
-      if (kind === "turn-end") {
-        const closed = closeTurn(seq)
-        if (closed) yield closed
+      if (kind === "turn-end" || (kind === "notice" && typeof rec.text === "string" && rec.text.includes(RESUME_AFTER_CRASH))) {
         lastSeq = seq
+        if (pending) {
+          yield closeTurn(seq)
+          if (pastUntil) {
+            yield { pos: { q: seq, u: uMax }, end: true }
+            return
+          }
+        }
         continue
       }
       lastSeq = seq
@@ -270,27 +346,25 @@ async function* sessionItems(
   } finally {
     await records.return(undefined)
   }
-  if (pastUntil) return
   if (pending) {
     if (source.alive === true) {
-      // Still running: return what there is, marked open, and stop the whole
-      // read here. The cursor stays before the turn's identity record.
       const p = pending
-      pending = undefined
-      const pos: Pos = { t, i: source.id, q: p.firstSeq - 1 }
-      const text = p.text.trim()
-      if (text && wantAssistant && tsInWindow(p.firstTs, opts.sinceMs, opts.untilMs)) {
-        const turn = mk(p.firstSeq, p.firstTs, "assistant", text, { open: true })
-        turn.cursor = encodeCursor(pos)
-        yield { turn, pos, stop: true }
-      } else {
-        yield { pos, stop: true }
+      // A running turn the caller does not want (roles, window) never blocks
+      // the read: it is passed. A wanted one is returned (when it has text)
+      // and the read stops there, the cursor staying before it.
+      if (!wantAssistant || !tsInWindow(p.firstTs, opts.sinceMs, opts.untilMs)) {
+        yield { pos: { q: lastSeq, u: uMax }, end: true }
+        return
       }
+      pending = undefined
+      const pos = { q: p.firstSeq - 1, u: uMax }
+      if (p.text.trim()) yield { turn: assistantTurn(p, true), pos, stop: true }
+      else yield { pos, stop: true }
       return
     }
-    const closed = closeTurn(lastSeq)
-    if (closed) yield closed
+    yield closeTurn(lastSeq)
   }
+  yield { pos: { q: lastSeq, u: uMax }, end: true }
 }
 
 /**
@@ -300,18 +374,31 @@ async function* sessionItems(
  */
 export async function readConversationPage(opts: ReadConversationOptions): Promise<ConversationPage> {
   const limit = Math.max(1, Math.min(Math.floor(opts.limit ?? CONVERSATION_DEFAULT_LIMIT), CONVERSATION_MAX_LIMIT))
-  const from = opts.cursor ? decodeConversationCursor(opts.cursor) : undefined
+  const roles = rolesKey(opts.roles)
+  const state: CursorState = opts.cursor ? decodeConversationCursor(opts.cursor) : { behind: new Map(), roles }
+  if (state.roles !== roles) {
+    throw new InvalidConversationCursorError("this cursor was obtained with a different `roles` filter; start again without it")
+  }
+  let waiting = false
+  const from = state.frontier
   const turns: ConversationTurn[] = []
-  let lastPos: Pos | undefined = from
   let hasMore = false
   const sources = [...opts.sources].sort(compareSources)
 
   outer: for (const source of sources) {
     const t = startMs(source)
-    let since = 0
+    let start: SessionPos = { q: 0, u: 0 }
+    let behindFrontier = false
     if (from) {
-      if (t < from.t || (t === from.t && source.id < from.i)) continue
-      if (t === from.t && source.id === from.i) since = from.q
+      if (t < from.t || (t === from.t && source.id < from.i)) {
+        // An older session: read again only when it was live at the last read.
+        const kept = state.behind.get(source.id)
+        if (!kept) continue
+        start = kept
+        behindFrontier = true
+      } else if (t === from.t && source.id === from.i) {
+        start = { q: from.q, u: from.u }
+      }
     }
     if (opts.untilMs !== undefined && t > opts.untilMs) continue
     let mtime: number
@@ -323,7 +410,7 @@ export async function readConversationPage(opts: ReadConversationOptions): Promi
     // A file last written before the window cannot hold anything in it,
     // unless the row is live (its writer may be about to append).
     if (opts.sinceMs !== undefined && mtime < opts.sinceMs && source.alive !== true) continue
-    for await (const item of sessionItems(source, since, opts)) {
+    for await (const item of sessionItems(source, start, opts)) {
       if (item.turn) {
         if (turns.length >= limit) {
           hasMore = true
@@ -331,15 +418,31 @@ export async function readConversationPage(opts: ReadConversationOptions): Promi
         }
         turns.push(item.turn)
       }
-      lastPos = item.pos
-      if ((item as { stop?: true }).stop) break outer
+      if (behindFrontier) {
+        if (item.end && source.alive !== true) state.behind.delete(source.id)
+        else state.behind.set(source.id, item.pos)
+      } else {
+        state.frontier = { t, i: source.id, ...item.pos }
+        // The frontier moves on past a live session at the end of it: keep
+        // its position, a later message in it must still be found.
+        if (item.end) {
+          if (source.alive === true) state.behind.set(source.id, item.pos)
+          else state.behind.delete(source.id)
+        }
+      }
+      if (item.turn) item.turn.cursor = encodeCursor(state)
+      if (item.stop) {
+        waiting = true
+        break outer
+      }
     }
   }
 
   return {
     turns,
     hasMore,
-    ...(lastPos ? { nextCursor: encodeCursor(lastPos) } : {}),
+    ...(waiting ? { waitingForOpenTurn: true as const } : {}),
+    ...(state.frontier || state.behind.size > 0 ? { nextCursor: encodeCursor(state) } : {}),
   }
 }
 
@@ -379,13 +482,40 @@ export function sourcesForLabel(rows: readonly SourceRow[], label: string, baseD
   return rows.filter(r => r.label === label).map(r => toSource(r, baseDir))
 }
 
-/** A session and its restart lineage. */
+/**
+ * A session and its restart lineage. An ancestor whose descriptor is gone but
+ * whose events.jsonl may still be on disk is kept (like the excerpt path); one
+ * with no file reads as nothing.
+ */
 export function sourcesForSession(rows: readonly SourceRow[], sessionId: string, baseDir?: string): ConversationSource[] {
   const byId = new Map(rows.map(r => [r.id, r]))
-  return buildTranscriptChain(sessionId, id => byId.get(id) as never)
-    .map(n => byId.get(n.sessionId))
-    .filter((r): r is SourceRow => r !== undefined)
-    .map(r => toSource(r, baseDir))
+  return buildTranscriptChain(sessionId, id => byId.get(id)).map(node => {
+    const row = byId.get(node.sessionId)
+    return row
+      ? toSource(row, baseDir)
+      : { id: node.sessionId, startedAt: "", path: sessionEventsPath(node.sessionId, baseDir) }
+  })
+}
+
+/**
+ * The argument rules of conversation mode, shared by the MCP tool and the HTTP
+ * route so the two surfaces agree. Returns an error message, or undefined.
+ */
+export function conversationArgsError(args: {
+  label?: string
+  sessionRef?: string
+  sinceMs?: number
+  untilMs?: number
+  query?: string
+  seqSince?: number
+}): string | undefined {
+  if (args.label !== undefined && args.sessionRef !== undefined) return "give `label` or a session reference, not both"
+  if (args.query !== undefined) return "`query` is not supported in conversation mode (it filters excerpts, not turns)"
+  if (args.seqSince !== undefined) return "`since` is a sequence number for excerpts: use `fromTime` in conversation mode"
+  if (args.sinceMs !== undefined && args.untilMs !== undefined && args.sinceMs > args.untilMs) {
+    return "the window is reversed: the start is after the end"
+  }
+  return undefined
 }
 
 const AGE_RE = /^(\d+(?:\.\d+)?)\s*(s|m|h|d|w)$/i

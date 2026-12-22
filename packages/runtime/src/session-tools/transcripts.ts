@@ -6,6 +6,7 @@ import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { buildTranscriptChain, clampExcerptChars, clampMaxResults, clampTotalChars, readTranscriptFile, searchTranscriptFile, type TranscriptExcerpt, type TranscriptHit } from "../transcripts/transcript-search.js"
 import {
   conversationRows,
+  conversationArgsError,
   InvalidConversationCursorError,
   parseTimeBound,
   readConversationPage,
@@ -76,6 +77,8 @@ export function registerTranscriptsTools(ctx: SessionToolsContext): void {
     untilTime?: string
     roles?: ConversationRole[]
     cursor?: string
+    query?: string
+    since?: number
     maxRecords?: number
     excerptChars?: number
     totalChars?: number
@@ -93,6 +96,15 @@ export function registerTranscriptsTools(ctx: SessionToolsContext): void {
     if (input.untilTime !== undefined && untilMs === undefined) {
       return fail("`untilTime` must be an ISO date or an age such as 72h, 30m, 7d")
     }
+    const argsError = conversationArgsError({
+      ...(input.label !== undefined ? { label: input.label } : {}),
+      ...(sessionRefQuery(input) ? { sessionRef: sessionRefQuery(input)! } : {}),
+      ...(sinceMs !== undefined ? { sinceMs } : {}),
+      ...(untilMs !== undefined ? { untilMs } : {}),
+      ...(input.query !== undefined ? { query: input.query } : {}),
+      ...(input.since !== undefined ? { seqSince: input.since } : {}),
+    })
+    if (argsError) return fail(argsError)
     const rows = conversationRows(registry)
     let sources
     let sessionId: string | undefined
@@ -104,9 +116,32 @@ export function registerTranscriptsTools(ctx: SessionToolsContext): void {
       sessionId = target.desc.id
       sources = sourcesForSession(rows, target.desc.id, registry.transcriptBaseDir)
     }
+    // A scoped caller (one mounted on `/mcp/orchestrator`) only sees its own
+    // subtree. What is left out is COUNTED, and when nothing is left the call
+    // is an error, so "out of scope" never reads as "no conversation".
+    let outOfScope = 0
     if (callerScope) {
       const subtree = collectSubtree(callerScope.ownerSessionId, registry.list({ includeArchived: true }))
-      sources = sources.filter(source => subtree.has(source.id))
+      const visible = sources.filter(source => subtree.has(source.id))
+      outOfScope = sources.length - visible.length
+      if (visible.length === 0 && outOfScope > 0) {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify({
+                error: "orchestrator_session_out_of_scope",
+                message:
+                  `transcript_read: ${outOfScope} matching session(s) are not in your subtree, ` +
+                  "so none of their conversation can be read from this scope.",
+                outOfScopeSessions: outOfScope,
+              }),
+            },
+          ],
+          isError: true as const,
+        }
+      }
+      sources = visible
     }
     const maxRecords = clampMaxResults(input.maxRecords)
     const excerptChars = clampExcerptChars(input.excerptChars)
@@ -122,7 +157,7 @@ export function registerTranscriptsTools(ctx: SessionToolsContext): void {
         limit: maxRecords,
       })
     } catch (err) {
-      if (err instanceof InvalidConversationCursorError) return fail("invalid `cursor`")
+      if (err instanceof InvalidConversationCursorError) return fail(err.message)
       throw err
     }
     // The output caps cut the page; the cursor then resumes right after the
@@ -131,12 +166,14 @@ export function registerTranscriptsTools(ctx: SessionToolsContext): void {
     let spent = 0
     let nextCursor = page.nextCursor
     let hasMore = page.hasMore
+    let hasMoreCut = false
     let lastReturned: ConversationTurn | undefined
     for (const turn of page.turns) {
       const text = turn.text.length > excerptChars ? `${turn.text.slice(0, excerptChars)}…` : turn.text
       if (spent + text.length > totalChars && turns.length > 0) {
         nextCursor = lastReturned?.cursor ?? input.cursor
         hasMore = true
+        hasMoreCut = true
         break
       }
       spent += text.length
@@ -151,9 +188,11 @@ export function registerTranscriptsTools(ctx: SessionToolsContext): void {
           text: JSON.stringify({
             ...(input.label !== undefined ? { label: input.label } : { sessionId }),
             sessions: sources.map(source => source.id),
+            ...(outOfScope > 0 ? { outOfScopeSessions: outOfScope } : {}),
             turns,
             ...(nextCursor !== undefined ? { nextCursor } : {}),
             hasMore,
+            ...(page.waitingForOpenTurn && !hasMoreCut ? { waitingForOpenTurn: true } : {}),
           }),
         },
       ],

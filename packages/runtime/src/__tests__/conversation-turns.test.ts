@@ -22,6 +22,7 @@ import {
   conversationRows,
   parseTimeBound,
   readConversationPage,
+  sourcesForSession,
   type ConversationSource,
 } from "../transcripts/conversation-turns.js"
 
@@ -209,6 +210,171 @@ describe("readConversationPage", () => {
     expect(second.turns.map(t => [t.sessionId, t.text])).toEqual([["b", "new owner"]])
   })
 
+  it("a prompt recorded mid-turn is its own user turn and does not end the turn: one final answer", async () => {
+    const s = writeSession(
+      "s",
+      [
+        prompt("go", "2026-12-01T10:00:00Z"),
+        delta("working on it\n", "2026-12-01T10:00:01Z"),
+        call("2026-12-01T10:00:02Z"),
+        result("2026-12-01T10:00:03Z"),
+        prompt("also do this (steered)", "2026-12-01T10:00:04Z", { source: "agent:boss" }),
+        delta("the real ", "2026-12-01T10:00:05Z"),
+        delta("answer\n", "2026-12-01T10:00:06Z"),
+        end("2026-12-01T10:00:07Z"),
+      ],
+      { label: "L", startedAt: "2026-12-01T10:00:00Z" },
+    )
+    const page = await readConversationPage({ sources: [s] })
+    expect(page.turns.map(t => [t.role, t.text])).toEqual([
+      ["user", "go"],
+      ["user", "also do this (steered)"],
+      ["assistant", "the real answer"],
+    ])
+    expect(page.turns[1]!.source).toBe("agent:boss")
+    expect(page.turns[2]!.final).toBeUndefined()
+  })
+
+  it("a page or cursor falling between a mid-turn prompt and the end of the turn skips and repeats nothing", async () => {
+    const recs = [
+      prompt("go", "2026-12-01T10:00:00Z"),
+      delta("a\n", "2026-12-01T10:00:01Z"),
+      prompt("steer", "2026-12-01T10:00:02Z"),
+      delta("b\n", "2026-12-01T10:00:03Z"),
+      end("2026-12-01T10:00:04Z"),
+      prompt("next", "2026-12-01T10:01:00Z"),
+      delta("c\n", "2026-12-01T10:01:01Z"),
+      end("2026-12-01T10:01:02Z"),
+    ]
+    const s = writeSession("s", recs, { label: "L", startedAt: "2026-12-01T10:00:00Z" })
+    for (const limit of [1, 2, 3]) {
+      const seen: string[] = []
+      let cursor: string | undefined
+      for (let guard = 0; guard < 20; guard++) {
+        const page = await readConversationPage({ sources: [s], limit, ...(cursor ? { cursor } : {}) })
+        seen.push(...page.turns.map(t => `${t.role}:${t.seq}:${t.text}`))
+        cursor = page.nextCursor
+        if (!page.hasMore) break
+      }
+      expect(seen, `limit ${limit}`).toEqual(["user:1:go", "user:3:steer", "assistant:2:a\nb", "user:6:next", "assistant:7:c"])
+    }
+  })
+
+  it("an open turn that already has a mid-turn prompt: the prompt is returned once, the answer keeps its identity", async () => {
+    const s = writeSession(
+      "s",
+      [prompt("go", "2026-12-01T10:00:00Z"), delta("a\n", "2026-12-01T10:00:01Z"), prompt("steer", "2026-12-01T10:00:02Z"), delta("b", "2026-12-01T10:00:03Z")],
+      { label: "L", startedAt: "2026-12-01T10:00:00Z", alive: true },
+    )
+    const first = await readConversationPage({ sources: [s] })
+    expect(first.turns.map(t => [t.role, t.seq, t.open])).toEqual([["user", 1, undefined], ["user", 3, undefined], ["assistant", 2, true]])
+    appendFileSync(s.path, [{ kind: "text-delta", text: "c\n", ts: "2026-12-01T10:00:04Z" }, end("2026-12-01T10:00:05Z")].map((r, i) => JSON.stringify({ seq: 5 + i, ...r })).join("\n") + "\n")
+    const second = await readConversationPage({ sources: [{ ...s }], cursor: first.nextCursor! })
+    expect(second.turns.map(t => [t.role, t.seq, t.text, t.open])).toEqual([["assistant", 2, "a\nbc", undefined]])
+  })
+
+  it("closes a turn on the crash-resume notice, since a crash writes no turn-end", async () => {
+    const s = writeSession(
+      "s",
+      [
+        prompt("go", "2026-12-01T10:00:00Z"),
+        delta("cut off here\n", "2026-12-01T10:00:01Z"),
+        { kind: "notice", text: "── resumed after daemon restart; previous turn was interrupted and was NOT re-run ──", ts: "2026-12-01T10:05:00Z" },
+        prompt("again", "2026-12-01T10:06:00Z"),
+        delta("fine\n", "2026-12-01T10:06:01Z"),
+        end("2026-12-01T10:06:02Z"),
+      ],
+      { label: "L", startedAt: "2026-12-01T10:00:00Z", alive: true },
+    )
+    const page = await readConversationPage({ sources: [s] })
+    expect(page.turns.map(t => [t.role, t.text])).toEqual([
+      ["user", "go"],
+      ["assistant", "cut off here"],
+      ["user", "again"],
+      ["assistant", "fine"],
+    ])
+    expect(page.turns.every(t => t.open === undefined)).toBe(true)
+  })
+
+  it("flags text from before the last tool activity as not final", async () => {
+    const s = writeSession(
+      "s",
+      [prompt("go", "2026-12-01T10:00:00Z"), delta("let me check\n", "2026-12-01T10:00:01Z"), call("2026-12-01T10:00:02Z"), result("2026-12-01T10:00:03Z"), end("2026-12-01T10:00:04Z")],
+      { label: "L", startedAt: "2026-12-01T10:00:00Z" },
+    )
+    const page = await readConversationPage({ sources: [s] })
+    expect(page.turns[1]).toMatchObject({ role: "assistant", text: "let me check", final: false })
+  })
+
+  it("finds a later message in an older live session after the cursor moved to a newer one", async () => {
+    const a = writeSession("a", [prompt("q", "2026-12-01T10:00:00Z"), delta("a1\n", "2026-12-01T10:00:01Z"), end("2026-12-01T10:00:02Z")], { label: "L", startedAt: "2026-12-01T10:00:00Z", alive: true })
+    const b = writeSession("b", [prompt("newer", "2026-12-02T10:00:00Z"), delta("b1\n", "2026-12-02T10:00:01Z"), end("2026-12-02T10:00:02Z")], { label: "L", startedAt: "2026-12-02T10:00:00Z", alive: true })
+    const first = await readConversationPage({ sources: [a, b] })
+    expect(first.turns.map(t => t.text)).toEqual(["q", "a1", "newer", "b1"])
+    appendFileSync(a.path, [prompt("late", "2026-12-03T10:00:00Z"), delta("late answer\n", "2026-12-03T10:00:01Z"), end("2026-12-03T10:00:02Z")].map((r, i) => JSON.stringify({ seq: 4 + i, ...r })).join("\n") + "\n")
+    const second = await readConversationPage({ sources: [a, b], cursor: first.nextCursor! })
+    expect(second.turns.map(t => [t.sessionId, t.text])).toEqual([["a", "late"], ["a", "late answer"]])
+    const third = await readConversationPage({ sources: [a, b], cursor: second.nextCursor! })
+    expect(third.turns).toEqual([])
+  })
+
+  it("a page that stops on a running turn says waitingForOpenTurn, not hasMore, so a hasMore loop ends", async () => {
+    const live = writeSession("s", [prompt("q", "2026-12-01T10:00:00Z"), delta("so far\n", "2026-12-01T10:00:01Z")], { label: "L", startedAt: "2026-12-01T10:00:00Z", alive: true })
+    let cursor: string | undefined
+    let pages = 0
+    let last
+    do {
+      last = await readConversationPage({ sources: [live], ...(cursor ? { cursor } : {}) })
+      cursor = last.nextCursor
+      pages++
+    } while (last.hasMore && pages < 10)
+    expect(pages).toBe(1)
+    expect(last.hasMore).toBe(false)
+    expect(last.waitingForOpenTurn).toBe(true)
+    appendFileSync(live.path, JSON.stringify({ seq: 3, ts: "2026-12-01T10:00:02Z", kind: "turn-end" }) + "\n")
+    const later = await readConversationPage({ sources: [live], cursor: cursor! })
+    expect(later.turns.map(t => [t.role, t.text, t.open])).toEqual([["assistant", "so far", undefined]])
+    expect(later.waitingForOpenTurn).toBeUndefined()
+  })
+
+  it("a running turn the roles filter excludes does not block the read, later sessions included", async () => {
+    const a = writeSession(
+      "a",
+      [prompt("q", "2026-12-01T10:00:00Z"), delta("working\n", "2026-12-01T10:00:01Z"), prompt("steer", "2026-12-01T10:00:02Z")],
+      { label: "L", startedAt: "2026-12-01T10:00:00Z", alive: true },
+    )
+    const b = writeSession("b", [prompt("next session", "2026-12-02T10:00:00Z")], { label: "L", startedAt: "2026-12-02T10:00:00Z" })
+    const page = await readConversationPage({ sources: [a, b], roles: ["user"] })
+    expect(page.turns.map(t => t.text)).toEqual(["q", "steer", "next session"])
+    expect(page.waitingForOpenTurn).toBeUndefined()
+    // Nothing comes back twice on the next read.
+    appendFileSync(a.path, JSON.stringify({ seq: 4, ts: "2026-12-03T10:00:00Z", kind: "user-prompt", text: "later" }) + "\n")
+    const next = await readConversationPage({ sources: [a, b], roles: ["user"], cursor: page.nextCursor! })
+    expect(next.turns.map(t => t.text)).toEqual(["later"])
+    // A cursor belongs to the roles it was obtained with.
+    await expect(readConversationPage({ sources: [a, b], cursor: page.nextCursor! })).rejects.toThrow(/roles/)
+  })
+
+  it("an open turn outside the window does not block either", async () => {
+    const a = writeSession("a", [prompt("old", "2026-11-01T10:00:00Z"), delta("old work\n", "2026-11-01T10:00:01Z")], { label: "L", startedAt: "2026-11-01T10:00:00Z", alive: true })
+    const b = writeSession("b", [prompt("recent", "2026-12-02T10:00:00Z")], { label: "L", startedAt: "2026-12-02T10:00:00Z" })
+    const page = await readConversationPage({ sources: [a, b], sinceMs: D("2026-12-01T00:00:00Z") })
+    expect(page.turns.map(t => t.text)).toEqual(["recent"])
+  })
+
+  it("keeps a lineage ancestor whose descriptor is gone but whose events.jsonl is on disk", async () => {
+    writeSession("gone", [prompt("from the ancestor", "2026-11-30T10:00:00Z")], { startedAt: "2026-11-30T10:00:00Z" })
+    const child = writeSession("child", [prompt("from the child", "2026-12-01T10:00:00Z")], { label: "L", startedAt: "2026-12-01T10:00:00Z" })
+    const sources = sourcesForSession(
+      [{ id: "child", label: "L", startedAt: child.startedAt, alive: false, resumedFrom: "gone" }],
+      "child",
+      tmp,
+    )
+    expect(sources.map(x => x.id).sort()).toEqual(["child", "gone"])
+    const page = await readConversationPage({ sources })
+    expect(page.turns.map(t => t.text)).toEqual(["from the ancestor", "from the child"])
+  })
+
   it("ends a turn of a dead session that never got a turn-end", async () => {
     const s = writeSession("s", [prompt("q", "2026-12-01T10:00:00Z"), delta("last words\n", "2026-12-01T10:00:01Z")], { label: "L", startedAt: "2026-12-01T10:00:00Z", alive: false })
     const page = await readConversationPage({ sources: [s] })
@@ -263,6 +429,7 @@ describe("GET /transcripts/turns and transcript_read({ label })", () => {
       { label: "L", limit: "9999" },
       { label: "L", cursor: "%%%" },
       { label: "L", since: "2026-12-02T00:00:00Z", until: "2026-12-01T00:00:00Z" },
+      { label: "L", query: "x" },
     ]
     for (const q of bad) {
       expect((await route(q)).status, JSON.stringify(q)).toBe(400)
@@ -300,10 +467,30 @@ describe("GET /transcripts/turns and transcript_read({ label })", () => {
     expect(next.turns[0].textLength).toBe(900)
     expect(next.turns[0].sessionId).not.toBe(body.turns[0].sessionId)
     expect(next.hasMore).toBe(false)
-    // A caller scoped to an unrelated subtree sees none of it.
-    const scoped = await callTool({ label: "agent-x" }, { token: "t", tools: new Set(["transcript_read"]), ownerSessionId: "unrelated", depth: 1, maxDepth: 3, maxChildren: 8, role: "executor" })
-    expect(scoped.turns).toEqual([])
-    expect(scoped.sessions).toEqual([])
+    // A caller scoped to an unrelated subtree gets an explicit error, not an empty list.
+    const scope = (ownerSessionId: string) => ({ token: "t", tools: new Set(["transcript_read"]), ownerSessionId, depth: 1, maxDepth: 3, maxChildren: 8, role: "executor" })
+    const scoped = await callTool({ label: "agent-x" }, scope("unrelated"))
+    expect(scoped.error).toBe("orchestrator_session_out_of_scope")
+    expect(scoped.outOfScopeSessions).toBe(2)
+    expect(scoped.turns).toBeUndefined()
+    // A scope that sees only part of the label says how many sessions were left out.
+    const owner = reg.spawnAgent({ workspaceSlug: "default", cwd: tmp, agentSession: harness() as never, adapterSlug: "fake" }).id
+    const child = reg.spawnAgent({ workspaceSlug: "default", cwd: tmp, agentSession: harness() as never, adapterSlug: "fake", parentSessionId: owner, label: "agent-x" }).id
+    appendFileSync(join(tmp, child, "events.jsonl"), JSON.stringify({ seq: 1, ts: new Date().toISOString(), kind: "user-prompt", text: "mine" }) + "\n")
+    const partial = await callTool({ label: "agent-x" }, scope(owner))
+    expect(partial.sessions).toEqual([child])
+    expect(partial.outOfScopeSessions).toBe(2)
+    expect(partial.turns.map((t: any) => t.text)).toEqual(["mine"])
+    // The MCP tool refuses what the HTTP route refuses, with a clear message.
+    for (const args of [
+      { label: "agent-x", sessionId: owner },
+      { label: "agent-x", query: "x" },
+      { label: "agent-x", since: 3 },
+      { label: "agent-x", fromTime: "2026-12-02T00:00:00Z", untilTime: "2026-12-01T00:00:00Z" },
+    ]) {
+      const refused = await callTool(args)
+      expect(refused.error, JSON.stringify(args)).toMatch(/not both|not supported|use `fromTime`|reversed/)
+    }
   })
 })
 
