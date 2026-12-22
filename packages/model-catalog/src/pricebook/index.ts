@@ -138,7 +138,9 @@ export function createModelCatalogPriceBook(opts: ModelCatalogPriceBookOptions =
       }
       if (detail?.kind === "llm") {
         // An LLM is priced by its own table (a route-style id can have a row the registry does not list): no row means no price, unless the host accepts the catalog's default rate.
-        if (!resolvePricing(modelId) && opts.unpricedLlm !== "default-rate") return null
+        const row = resolvePricing(modelId)
+        if (!row && opts.unpricedLlm !== "default-rate") return null
+        if (row?.variablePricing && opts.unpricedLlm !== "default-rate") return null
       } else if (!getModel(modelId)) {
         return null
       }

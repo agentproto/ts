@@ -49,6 +49,11 @@ export interface CatalogProviderModelsQuery {
 export interface CatalogProviderPricing {
   inPer1M: number
   outPer1M: number
+  cacheReadMultiplier?: number
+  cacheWriteMultiplier?: number
+  cacheWrite1hMultiplier?: number
+  variablePricing?: boolean
+  reasoning?: boolean
 }
 
 /** One servable model in a provider's enumeration. */
@@ -111,7 +116,16 @@ function routeOf(model: ResolvedModel): string | null {
 
 function pricingOf(model: ResolvedModel): CatalogProviderPricing | null {
   if (model.kind !== "llm" || !model.pricing) return null
-  return { inPer1M: model.pricing.inputPer1M, outPer1M: model.pricing.outputPer1M }
+  const p = model.pricing
+  return {
+    inPer1M: p.inputPer1M,
+    outPer1M: p.outputPer1M,
+    ...(p.cacheReadMultiplier === undefined ? {} : { cacheReadMultiplier: p.cacheReadMultiplier }),
+    ...(p.cacheWriteMultiplier === undefined ? {} : { cacheWriteMultiplier: p.cacheWriteMultiplier }),
+    ...(p.cacheWrite1hMultiplier === undefined ? {} : { cacheWrite1hMultiplier: p.cacheWrite1hMultiplier }),
+    ...(p.variablePricing ? { variablePricing: true } : {}),
+    ...(p.reasoning ? { reasoning: true } : {}),
+  }
 }
 
 function addedAtOf(model: ResolvedModel): string | null {

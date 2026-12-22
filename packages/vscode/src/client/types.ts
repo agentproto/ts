@@ -983,6 +983,11 @@ export interface DaemonHealth {
 export interface CatalogPricing {
   inPer1M: number
   outPer1M: number
+  cacheReadMultiplier?: number
+  cacheWriteMultiplier?: number
+  cacheWrite1hMultiplier?: number
+  variablePricing?: boolean
+  reasoning?: boolean
 }
 
 /** One route under a model product in the `catalog_models` response. */

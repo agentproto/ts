@@ -37,12 +37,17 @@ export type CatalogDiffResult =
   | { ok: false; message: string }
 
 /** Map one `LLM_PRICING_CATALOG` entry to a `CatalogSnapshotEntry`. */
-function toSnapshotEntry(pricing: { inputPer1M: number; outputPer1M: number }, id: string) {
+export function toSnapshotEntry(
+  pricing: { inputPer1M: number; outputPer1M: number; variablePricing?: boolean },
+  id: string,
+) {
+  const variablePricing = pricing.variablePricing === true
   return {
     id,
     inputPer1M: pricing.inputPer1M,
     outputPer1M: pricing.outputPer1M,
-    free: pricing.inputPer1M === 0 && pricing.outputPer1M === 0,
+    ...(variablePricing ? { variablePricing: true } : {}),
+    free: !variablePricing && pricing.inputPer1M === 0 && pricing.outputPer1M === 0,
   }
 }
 

@@ -84,6 +84,43 @@ describe("runModels — contextWindow/maxOutput surfacing", () => {
   })
 })
 
+describe("runModels — variable pricing", () => {
+  it("labels a variable-priced route explicitly and emits null prices in --json", async () => {
+    process.env.OPENROUTER_API_KEY = "test-key"
+    try {
+      mocked.mockResolvedValue([
+        { slug: "claude-code", status: "ready", models: ["openrouter/auto"] } as never,
+      ])
+      const text = await capture([])
+      const row = text.out.split("\n").find(l => l.includes("openrouter/auto"))
+      expect(row).toContain("variable pricing")
+      expect(row).not.toContain("$0/$0")
+
+      const parsed = JSON.parse((await capture(["--json"])).out) as {
+        adapters: Array<{
+          models: Array<{
+            id: string
+            inputPer1M: number | null
+            outputPer1M: number | null
+            variablePricing?: boolean
+            priceNote?: string
+          }>
+        }>
+      }
+      const model = parsed.adapters[0]!.models.find(m => m.id === "openrouter/auto")
+      expect(model).toMatchObject({
+        id: "openrouter/auto",
+        inputPer1M: null,
+        outputPer1M: null,
+        variablePricing: true,
+        priceNote: "variable pricing",
+      })
+    } finally {
+      delete process.env.OPENROUTER_API_KEY
+    }
+  })
+})
+
 describe("runModels — copilot-cli (adapter-owned auth, Copilot price list)", () => {
   const COPILOT = {
     slug: "copilot-cli",

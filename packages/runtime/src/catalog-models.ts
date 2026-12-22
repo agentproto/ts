@@ -46,6 +46,7 @@ import {
   formatTokens,
   LLM_PRICING_CATALOG,
   MODEL_ALIASES,
+  type LLMPricing,
 } from "@agentproto/model-catalog/llm"
 import { getAnthropicGatewayPreset } from "@agentproto/provider-presets"
 import { subscriptionSurfaceFor, type AdapterAuthDescriptor } from "./config/spawn-defaults.js"
@@ -118,6 +119,11 @@ export interface CatalogModelsQuery {
 export interface CatalogPricing {
   inPer1M: number
   outPer1M: number
+  cacheReadMultiplier?: number
+  cacheWriteMultiplier?: number
+  cacheWrite1hMultiplier?: number
+  variablePricing?: boolean
+  reasoning?: boolean
 }
 
 export interface CatalogRoute {
@@ -235,6 +241,26 @@ function vendorFromIdPrefix(bareId: string): string | undefined {
   return undefined
 }
 
+/** Project an LLMPricing row into the catalog response shape, keeping optional
+ *  cache/meta fields only when the source supplies them. */
+function catalogPricingOf(pricing: LLMPricing): CatalogPricing {
+  return {
+    inPer1M: pricing.inputPer1M,
+    outPer1M: pricing.outputPer1M,
+    ...(pricing.cacheReadMultiplier === undefined
+      ? {}
+      : { cacheReadMultiplier: pricing.cacheReadMultiplier }),
+    ...(pricing.cacheWriteMultiplier === undefined
+      ? {}
+      : { cacheWriteMultiplier: pricing.cacheWriteMultiplier }),
+    ...(pricing.cacheWrite1hMultiplier === undefined
+      ? {}
+      : { cacheWrite1hMultiplier: pricing.cacheWrite1hMultiplier }),
+    ...(pricing.variablePricing ? { variablePricing: true } : {}),
+    ...(pricing.reasoning ? { reasoning: true } : {}),
+  }
+}
+
 /** Resolve a model id to its vendor/product/route/pricing, in three tiers:
  *  the route-identity resolver (handles both `vendor/product[@route]` and
  *  legacy bare ids with pricing), then a bare vendor/product parse with no
@@ -253,10 +279,7 @@ function resolveModelId(id: string): ResolvedModel {
       directRoute: resolved.route,
       ref: formatModelRef(resolved.ref),
       baseUrl: resolved.transport.baseUrl ?? null,
-      pricing: {
-        inPer1M: resolved.pricing.inputPer1M,
-        outPer1M: resolved.pricing.outputPer1M,
-      },
+      pricing: catalogPricingOf(resolved.pricing),
     }
   }
   const parsed = tryParseModelRef(normalized)
@@ -400,10 +423,7 @@ function widenedContributions(
           route: router,
           ref: formatModelRef(resolved.ref),
           baseUrl: resolved.transport.baseUrl ?? null,
-          pricing: {
-            inPer1M: resolved.pricing.inputPer1M,
-            outPer1M: resolved.pricing.outputPer1M,
-          },
+          pricing: catalogPricingOf(resolved.pricing),
           curated: false,
           adapterSlug,
           methods: ["api-key"],
@@ -460,10 +480,7 @@ function compatibilityContributions(
         route,
         ref,
         baseUrl,
-        pricing: {
-          inPer1M: direct.pricing.inputPer1M,
-          outPer1M: direct.pricing.outputPer1M,
-        },
+        pricing: catalogPricingOf(direct.pricing),
         curated: false,
         methods: ["api-key"],
       }

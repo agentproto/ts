@@ -149,8 +149,11 @@ function credentialLine(p: AuthProfileSummary): string {
   return "stored credential"
 }
 
-function priceLabel(pricing: { inPer1M: number; outPer1M: number } | null): string | undefined {
+function priceLabel(
+  pricing: { inPer1M: number; outPer1M: number; variablePricing?: boolean } | null,
+): string | undefined {
   if (!pricing) return undefined
+  if (pricing.variablePricing) return "variable pricing"
   return `$${pricing.inPer1M}/$${pricing.outPer1M} per 1M`
 }
 

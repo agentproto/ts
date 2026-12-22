@@ -45,6 +45,32 @@ describe("buildCatalogProviderModels", () => {
     expect(opus?.addedAt).toBeNull()
   })
 
+  it("exposes cache multipliers only when the provider publishes them", () => {
+    const openrouter = buildCatalogProviderModels({ endpoint: "openrouter" })
+    const cached = openrouter.models.find(m => m.id === "anthropic/claude-fable-5")
+    expect(cached?.pricing).toMatchObject({
+      cacheReadMultiplier: 0.1,
+      cacheWriteMultiplier: 1.25,
+      cacheWrite1hMultiplier: 2,
+      reasoning: true,
+    })
+
+    const plain = openrouter.models.find(m => m.id === "deepseek/deepseek-chat")
+    expect(plain?.pricing).not.toBeNull()
+    expect(plain?.pricing).not.toHaveProperty("cacheReadMultiplier")
+    expect(plain?.pricing).not.toHaveProperty("cacheWriteMultiplier")
+    expect(plain?.pricing).not.toHaveProperty("cacheWrite1hMultiplier")
+    expect(plain?.pricing).not.toHaveProperty("reasoning")
+
+    const anthropic = buildCatalogProviderModels({ endpoint: "anthropic" })
+    const opus = anthropic.models.find(m => m.id === "claude-opus-4-8")
+    expect(opus?.pricing).toMatchObject({
+      cacheReadMultiplier: 0.1,
+      cacheWriteMultiplier: 1.25,
+      cacheWrite1hMultiplier: 2,
+    })
+  })
+
   it("treats `route` as a synonym for `endpoint`, precedence to `route`", () => {
     const byRoute = buildCatalogProviderModels({ route: "anthropic" })
     const byEndpoint = buildCatalogProviderModels({ endpoint: "anthropic" })

@@ -42,6 +42,7 @@ interface PricingEntry {
   inputPer1M?: number
   outputPer1M?: number
   provider?: string
+  variablePricing?: boolean
 }
 
 /** Infer the gating provider from a bare model-id family prefix, so
@@ -188,13 +189,18 @@ export async function runModels(args: readonly string[]): Promise<number> {
               const pricing = pricingOf(id)
               const provider = providerOfOnAdapter(a, id, pricing)
               const ctx = resolveContextWindow(id)
+              const variablePricing = pricing?.variablePricing === true
               return {
                 id,
                 provider,
                 runnable: ADAPTER_OWNS_AUTH.has(a.slug) ? a.status === "ready" : hasKey(provider),
-                inputPer1M: pricing?.inputPer1M ?? null,
-                outputPer1M: pricing?.outputPer1M ?? null,
-                ...(pricing?.inputPer1M == null ? { priceNote: NO_PRICE_REASON } : {}),
+                inputPer1M: variablePricing ? null : pricing?.inputPer1M ?? null,
+                outputPer1M: variablePricing ? null : pricing?.outputPer1M ?? null,
+                ...(variablePricing
+                  ? { variablePricing: true, priceNote: "variable pricing" }
+                  : pricing?.inputPer1M == null
+                    ? { priceNote: NO_PRICE_REASON }
+                    : {}),
                 contextWindow: formatTokens(ctx?.contextWindow),
                 maxOutput: formatTokens(ctx?.maxOutput),
               }
@@ -218,9 +224,11 @@ export async function runModels(args: readonly string[]): Promise<number> {
       const ok = ownsAuth ? a.status === "ready" : hasKey(provider)
       if (!ok && !ownsAuth) missing.add(provider)
       const price =
-        pricing?.inputPer1M != null
-          ? `  $${pricing.inputPer1M}/$${pricing.outputPer1M ?? "?"} per 1M`
-          : `  price n/a: ${NO_PRICE_REASON}`
+        pricing?.variablePricing === true
+          ? "  variable pricing"
+          : pricing?.inputPer1M != null
+            ? `  $${pricing.inputPer1M}/$${pricing.outputPer1M ?? "?"} per 1M`
+            : `  price n/a: ${NO_PRICE_REASON}`
       const ctx = resolveContextWindow(id)
       const ctxText =
         ctx?.contextWindow != null

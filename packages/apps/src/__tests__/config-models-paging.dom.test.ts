@@ -104,6 +104,27 @@ afterEach(() => {
   while (openWindows.length) openWindows.pop()!.close()
 })
 
+describe("config app: Models section variable pricing", () => {
+  it("renders an explicit variable-pricing label instead of 0/0 placeholders", async () => {
+    const variableCatalog: ToolHandler = () =>
+      ok({
+        routes: [
+          {
+            ...ROUTES[0],
+            product: "auto",
+            ref: "openrouter/auto",
+            pricing: { inPer1M: 0, outPer1M: 0, variablePricing: true },
+          },
+        ],
+      })
+    const { window } = renderModels(variableCatalog)
+    await settle(200)
+    const html = window.document.getElementById("sec-models")?.innerHTML ?? ""
+    expect(html).toContain("variable pricing")
+    expect(html).not.toContain("$0/$0")
+  })
+})
+
 describe("config app: Models section over the MCP result cap", () => {
   it.each([
     ["successful marker", false],

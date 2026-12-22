@@ -711,7 +711,36 @@ describe("buildCatalogModels — pricing + ref enrichment", () => {
     const response = buildCatalogModels({ adapters: [CLAUDE_CODE], profiles: [] })
     const route = findRoute(response, "anthropic", "claude-opus-4-8", "anthropic")
     expect(route?.ref).toBe("anthropic/claude-opus-4-8")
-    expect(route?.pricing).toEqual({ inPer1M: 5.0, outPer1M: 25.0 })
+    expect(route?.pricing).toEqual({
+      inPer1M: 5.0,
+      outPer1M: 25.0,
+      cacheReadMultiplier: 0.1,
+      cacheWriteMultiplier: 1.25,
+      cacheWrite1hMultiplier: 2,
+    })
+  })
+
+  it("exposes cache multipliers only when the provider publishes them", () => {
+    const response = buildCatalogModels({ adapters: [CLAUDE_CODE], profiles: [] })
+    const cached = findRoute(response, "anthropic", "claude-opus-4-8", "anthropic")
+    expect(cached?.pricing).toMatchObject({
+      inPer1M: 5.0,
+      outPer1M: 25.0,
+      cacheReadMultiplier: 0.1,
+      cacheWriteMultiplier: 1.25,
+      cacheWrite1hMultiplier: 2,
+    })
+
+    const plainResponse = buildCatalogModels({
+      adapters: [{ slug: "x", models: [{ id: "openrouter/deepseek/deepseek-chat" }] }],
+      profiles: [],
+    })
+    const plain = findRoute(plainResponse, "deepseek", "deepseek-chat", "openrouter")
+    expect(plain?.pricing).not.toBeNull()
+    expect(plain?.pricing).not.toHaveProperty("cacheReadMultiplier")
+    expect(plain?.pricing).not.toHaveProperty("cacheWriteMultiplier")
+    expect(plain?.pricing).not.toHaveProperty("cacheWrite1hMultiplier")
+    expect(plain?.pricing).not.toHaveProperty("reasoning")
   })
 
   it("an unknown model id still gets a vendor via the id-prefix heuristic, with no pricing", () => {
@@ -1323,7 +1352,11 @@ describe("buildCatalogModels — xAI native + Anthropic-compatible routes", asyn
     expect(route).toBeDefined()
     expect(route?.ref).toBe("xai/grok-4.5")
     expect(route?.curated).toBe(false)
-    expect(route?.pricing).toEqual({ inPer1M: 2.0, outPer1M: 6.0 })
+    expect(route?.pricing).toEqual({
+      inPer1M: 2.0,
+      outPer1M: 6.0,
+      cacheReadMultiplier: 0.15,
+    })
   })
 
   it("surfaces every xAI-priced model on the `xai-anthropic` compatibility route", () => {
@@ -1333,7 +1366,11 @@ describe("buildCatalogModels — xAI native + Anthropic-compatible routes", asyn
     expect(route?.ref).toBe("xai/grok-4.5@xai-anthropic")
     expect(route?.curated).toBe(false)
     expect(route?.baseUrl).toBe("https://api.x.ai")
-    expect(route?.pricing).toEqual({ inPer1M: 2.0, outPer1M: 6.0 })
+    expect(route?.pricing).toEqual({
+      inPer1M: 2.0,
+      outPer1M: 6.0,
+      cacheReadMultiplier: 0.15,
+    })
   })
 
   it("makes the native `xai` route runnable with an `xai` api-key profile", () => {

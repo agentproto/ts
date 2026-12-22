@@ -7,12 +7,18 @@ function llm(
   inputPer1M: number,
   outputPer1M: number,
   tiers?: Array<{ aboveInputTokens: number; inputPer1M: number; outputPer1M: number }>,
+  variablePricing = false,
 ): ResolvedModel {
   return {
     kind: "llm",
     id,
     canonicalId: id,
-    pricing: { inputPer1M, outputPer1M, ...(tiers ? { tiers } : {}) },
+    pricing: {
+      inputPer1M,
+      outputPer1M,
+      ...(variablePricing ? { variablePricing: true } : {}),
+      ...(tiers ? { tiers } : {}),
+    },
     provider: "openai",
   }
 }
@@ -39,6 +45,11 @@ describe("price:zero enrichment tag", () => {
 
   it("does not tag a paid model", () => {
     expect(getEnrichment(llm("gpt-4o", 2.5, 10)).tags).not.toContain("price:zero")
+  })
+
+  it("does not treat a variable-priced route's 0/0 placeholders as free", () => {
+    expect(isZeroPriced({ inputPer1M: 0, outputPer1M: 0, variablePricing: true })).toBe(false)
+    expect(getEnrichment(llm("variable-route", 0, 0, undefined, true)).tags).not.toContain("price:zero")
   })
 
   it("does not tag a 0/0 base model whose prompt-length tier bills", () => {

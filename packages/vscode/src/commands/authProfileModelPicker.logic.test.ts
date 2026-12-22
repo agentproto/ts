@@ -34,6 +34,18 @@ describe("modelPriceLabel", () => {
     expect(modelPriceLabel(llm("claude-opus-4-8", 15, 75))).toBe("$15/$75 per 1M")
     expect(modelPriceLabel(media("nano-banana", "Nano Banana"))).toBe("")
   })
+
+  it("labels a variable-priced route explicitly instead of 0/0", () => {
+    expect(
+      modelPriceLabel({
+        id: "openrouter/auto",
+        kind: "llm",
+        label: "openrouter/auto",
+        route: "openrouter",
+        pricing: { inPer1M: 0, outPer1M: 0, variablePricing: true },
+      }),
+    ).toBe("variable pricing")
+  })
 })
 
 describe("buildModelPickItems", () => {

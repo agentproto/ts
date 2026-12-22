@@ -21,6 +21,7 @@ import {
 const ZERO = "fixtureprov/zero-llm"
 const CHEAP = "fixtureprov/cheap-llm"
 const PRICEY = "fixtureprov/pricey-llm"
+const VARIABLE = "fixtureprov/variable-llm"
 const PROVIDER = "fixtureprov"
 
 beforeEach(() => {
@@ -29,6 +30,7 @@ beforeEach(() => {
       [ZERO]: { inputPer1M: 0, outputPer1M: 0, provider: PROVIDER, vendor: "fixture" } as never,
       [CHEAP]: { inputPer1M: 0.15, outputPer1M: 0.6, provider: PROVIDER, vendor: "fixture" } as never,
       [PRICEY]: { inputPer1M: 5, outputPer1M: 15, provider: PROVIDER, vendor: "fixture" } as never,
+      [VARIABLE]: { inputPer1M: 0, outputPer1M: 0, variablePricing: true, provider: PROVIDER, vendor: "fixture" } as never,
     },
   })
   clearModelListCache()
@@ -101,6 +103,18 @@ describe("resolveModelList selectors", () => {
 })
 
 describe("resolveModelList exclusion and ordering", () => {
+  it("excludes variable-priced routes from price selectors and sorts them last by cheapest", () => {
+    const src = sourceOf(
+      { id: "zero-or-less", include: [{ kind: "price", maxInPer1M: 0, maxOutPer1M: 0 }] },
+      { id: "under-ten", include: [{ kind: "price", maxInPer1M: 10, maxOutPer1M: 20 }] },
+      { id: "cheapest", ids: [VARIABLE, PRICEY, CHEAP], order: "cheapest" },
+    )
+    expect(resolveModelList("zero-or-less", src)).toContain(ZERO)
+    expect(resolveModelList("zero-or-less", src)).not.toContain(VARIABLE)
+    expect(resolveModelList("under-ten", src)).not.toContain(VARIABLE)
+    expect(resolveModelList("cheapest", src)).toEqual([CHEAP, PRICEY, VARIABLE])
+  })
+
   it("exclude wins over include and ids", () => {
     const src = sourceOf({
       id: "list",

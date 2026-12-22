@@ -46,6 +46,9 @@ export type UsageSource = "adapter" | "computed" | "no-pricing" | "none"
 export interface TokenPricing {
   inputPer1M: number
   outputPer1M: number
+  /** True when these prices are 0 placeholders for a variable-priced route,
+   *  not a free rate. */
+  variablePricing?: boolean
   /** Multiplier on `inputPer1M` for cache-read tokens (Anthropic: ~0.1).
    *  Absent = 1 (no discount), same default as the catalog. */
   cacheReadMultiplier?: number
@@ -218,6 +221,8 @@ export function resolveSessionPricing(model: string): LLMPricing | undefined {
   const ref = tryParseModelRef(normalizeRouterPrefixedId(id))
   if (ref && (WIDENING_ROUTES as readonly string[]).includes(ref.route)) {
     const pricing = resolveLlmModelRoute(ref)?.pricing
+    // A variable-priced route's 0/0 rates are placeholders, not free pricing.
+    if (pricing?.variablePricing === true) return undefined
     // The HF route branch falls back to the catalogue's DEFAULT_PRICING when
     // none of a model's live providers publishes a price — a placeholder, not
     // a price. Report that as unpriced rather than a made-up figure.
@@ -231,7 +236,8 @@ export function resolveSessionPricing(model: string): LLMPricing | undefined {
     }
     return pricing
   }
-  return resolvePricing(model)
+  const pricing = resolvePricing(model)
+  return pricing?.variablePricing === true ? undefined : pricing
 }
 
 /**
@@ -345,9 +351,9 @@ export function deriveSessionUsage(
     input.cacheWriteTokens !== undefined
   if (hasTokens) {
     const basePricing = input.model !== undefined ? resolve(input.model) : undefined
-    if (!basePricing) {
-      // Model absent from the catalog — surface the tokens, but NEVER
-      // invent a dollar figure.
+    if (!basePricing || basePricing.variablePricing === true) {
+      // Model absent from the catalog, or variable-priced (0/0 placeholders):
+      // surface the tokens, but NEVER invent a dollar figure.
       return { ...base, source: "no-pricing", ...withBilling(undefined) }
     }
     // Prompt-length tiered models (Claude Haiku 5.5: 5x over 100k) are

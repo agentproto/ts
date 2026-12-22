@@ -148,10 +148,7 @@ describe("gpt-5.6 series — runnable through the buildCatalogModels join", () =
       expect(route?.eligibleProfiles).toEqual(["personal-openrouter"])
       expect(route?.ref).toBe(`openai/${product}@openrouter`)
       const enumeratedRow = enumerated.models.find(m => m.id === `openai/${product}`)
-      expect(route?.pricing).toEqual({
-        inPer1M: enumeratedRow?.pricing?.inPer1M,
-        outPer1M: enumeratedRow?.pricing?.outPer1M,
-      })
+      expect(route?.pricing).toEqual(enumeratedRow?.pricing)
     }
   })
 

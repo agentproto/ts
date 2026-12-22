@@ -50,6 +50,17 @@ export interface LLMPricing {
   /** Provider cost: $ per 1M output tokens */
   outputPer1M: number
   /**
+   * True when the source reports a variable price (OpenRouter's `"-1"`
+   * sentinel) instead of a fixed per-token rate. The numeric prices are 0
+   * placeholders in that case and must never be rendered as negative rates.
+   */
+  variablePricing?: boolean
+  /**
+   * True when the source reports that the model supports reasoning. Absent
+   * when the source does not carry reasoning metadata.
+   */
+  reasoning?: boolean
+  /**
    * Strategic per-model centicredit override for input. Bypasses the
    * default `inputPer1M × text-markup / CC_USD_RATE` formula. Use only
    * for explicit loss-leader / promo models — formula path is
@@ -959,6 +970,11 @@ export interface LLMProviderCost {
  * `cacheWrite1hMultiplier` falls back to the 5-minute write rate.
  */
 export function llmProviderCost(row: LLMPricing, usage: LLMUsageBreakdown): LLMProviderCost {
+  if (row.variablePricing === true) {
+    throw new Error(
+      "llmProviderCost: variable-priced route has no fixed per-token rate (the 0/0 prices are placeholders)"
+    )
+  }
   const cacheReadIn = Math.max(0, usage.cacheReadInputTokens ?? 0)
   const cacheCreateIn = Math.max(0, usage.cacheCreationInputTokens ?? 0)
   const cacheCreate1hIn = Math.max(0, usage.cacheCreation1hInputTokens ?? 0)
@@ -1029,10 +1045,15 @@ export function calculateLLMCreditCost(
       ? outputTokensOrOpts
       : {}
 
-  const resolved = opts.billing === "batch" ? resolveBatchPricing(modelId) : resolvePricing(modelId)
-  if (opts.billing === "batch" && !resolved) {
+  const rawResolved = opts.billing === "batch" ? resolveBatchPricing(modelId) : resolvePricing(modelId)
+  if (opts.billing === "batch" && !rawResolved) {
     throw new Error(`No native batch pricing for "${modelId}"`)
   }
+  // A variable-priced row's 0/0 rates are placeholders, not free pricing:
+  // treat it like an unknown model and fall back to DEFAULT_PRICING (marked
+  // `isFallback`, so callers such as the price book can refuse it).
+  const variablePricing = rawResolved?.variablePricing === true
+  const resolved = variablePricing ? undefined : rawResolved
   const isFallback = !resolved
   if (isFallback) {
     // `isFallback` is returned on `LLMCreditCostResult`/`CostResult` but
@@ -1044,10 +1065,14 @@ export function calculateLLMCreditCost(
     // is unchanged and intentional, see DEFAULT_PRICING's own doc comment)
     // makes a real under-charge visible in logs instead of silent.
     console.warn(
-      `[model-catalog] calculateLLMCreditCost: no pricing for "${modelId}" — ` +
-        `billing at DEFAULT_PRICING (inputPer1M ${DEFAULT_PRICING.inputPer1M}, ` +
-        `outputPer1M ${DEFAULT_PRICING.outputPer1M}). If this model has a real, ` +
-        `higher provider cost, this under-charges until it gets a pricing row.`
+      variablePricing
+        ? `[model-catalog] calculateLLMCreditCost: "${modelId}" has variable pricing — ` +
+          `billing at DEFAULT_PRICING (inputPer1M ${DEFAULT_PRICING.inputPer1M}, ` +
+          `outputPer1M ${DEFAULT_PRICING.outputPer1M}) instead of treating its 0/0 placeholders as free.`
+        : `[model-catalog] calculateLLMCreditCost: no pricing for "${modelId}" — ` +
+          `billing at DEFAULT_PRICING (inputPer1M ${DEFAULT_PRICING.inputPer1M}, ` +
+          `outputPer1M ${DEFAULT_PRICING.outputPer1M}). If this model has a real, ` +
+          `higher provider cost, this under-charges until it gets a pricing row.`
     )
   }
   const cost = llmProviderCost(resolved ?? DEFAULT_PRICING, usage)

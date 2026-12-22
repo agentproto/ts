@@ -46,7 +46,7 @@ describe("the whole catalog: the book quotes exactly what the cost dispatcher sa
       expect(book.cost(ev({ kind: "video", model: m.id, detail: usage }))?.amount).toBeCloseTo(calculateCost(m.id, usage).baseCostUsd, 12)
     }
   })
-  it("every priced LLM, from its token counts; a route with a variable (negative) price is refused", () => {
+  it("every priced LLM, from its token counts; a variable-priced route's 0/0 placeholders are refused", () => {
     const models = listModels({ kind: "llm" })
     expect(models.length).toBeGreaterThan(0)
     let priced = 0
@@ -55,12 +55,14 @@ describe("the whole catalog: the book quotes exactly what the cost dispatcher sa
       if (m.kind !== "llm" || !m.pricing) continue
       const usage = { kind: "llm", inputTokens: 1000, outputTokens: 500, cacheReadInputTokens: 200, cacheCreationInputTokens: 100 } as const
       const quote = book.cost(ev({ kind: "llm", model: m.id, detail: usage }))
-      if (m.pricing.inputPer1M < 0 || m.pricing.outputPer1M < 0) {
-        // The catalog stores a router with no fixed price as a negative rate: never a price, never a credit.
+      if (m.pricing.variablePricing === true) {
+        // A variable-priced router stores 0/0 placeholders: never a price, never a credit.
         variable++
         expect(quote, m.id).toBeNull()
         continue
       }
+      expect(m.pricing.inputPer1M, m.id).toBeGreaterThanOrEqual(0)
+      expect(m.pricing.outputPer1M, m.id).toBeGreaterThanOrEqual(0)
       priced++
       expect(quote, m.id).not.toBeNull()
       expect(quote?.amount).toBeCloseTo(calculateCost(m.id, usage).baseCostUsd, 12)
@@ -93,6 +95,21 @@ describe("fail closed", () => {
     expect(book.cost(ev(unpriced))).toBeNull()
     expect(createModelCatalogPriceBook({ unpricedLlm: "default-rate" }).cost(ev(unpriced))?.amount).toBeGreaterThan(0)
     warn.mockRestore()
+  })
+  it("a variable-priced route is refused by default and only priced at the default rate when explicitly asked", () => {
+    const route = listModels({ kind: "llm" }).find(m => m.kind === "llm" && m.pricing?.variablePricing === true)
+    expect(route).toBeDefined()
+    const usage = { kind: "llm", inputTokens: 1_000_000, outputTokens: 0 } as const
+    const event = ev({ kind: "llm", model: route?.id, detail: usage })
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      expect(book.cost(event)).toBeNull()
+      const fallback = createModelCatalogPriceBook({ unpricedLlm: "default-rate" }).cost(event)
+      expect(fallback?.amount).toBeGreaterThan(0)
+      expect(warn.mock.calls.some(([msg]) => String(msg).includes("variable pricing"))).toBe(true)
+    } finally {
+      warn.mockRestore()
+    }
   })
   it("a negative or non-finite quantity is refused", () => {
     const id = (listModels({ kind: "image" })[0] as { id: string }).id
