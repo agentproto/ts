@@ -140,6 +140,7 @@ import { markSessionTraced } from "./trace-metadata.js"
 import { artifactMarkerLines, formatToolCall, formatToolResult } from "../tools/tool-presenter.js"
 import { createTranscriptWriter, sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { createColdHistory, historyLineageIds, readHistorySnapshot } from "./history-snapshot.js"
+import { compactTerminalRows, finalOutputTail, persistedDescriptor, TERMINAL_ROW_SWEEP_MS } from "./registry-compaction/terminal-rows.js"
 import {
   runSessionRetentionPass,
   type SessionRetentionOptions,
@@ -1437,6 +1438,8 @@ export function createSessionsRegistry(opts?: {
    *  / `daemon.sessionRetentionDays`) — what `pruneSessionDirs` uses for an
    *  option its caller leaves unset. Omitted ⇒ review lanes 7 days, others off. */
   sessionRetention?: { reviewMaxAgeDays?: number | null; maxAgeDays?: number | null }
+  /** Interval of the terminal-row compaction sweep (`compactTerminalRows`); 0 disables it. */
+  terminalRowSweepMs?: number
   /** Adapter-config cache retention (`daemon.adapterCacheRetentionDays`):
    *  default for `pruneAdapterConfigCaches`, plus the root it sweeps
    *  (default `~/.agentproto/adapter-config`; tests pin a tmpdir). */
@@ -1800,7 +1803,7 @@ export function createSessionsRegistry(opts?: {
   // Guards `shutdown()` from running twice — double-stop happens in
   // serve --interactive's Ctrl-C race; without this, the second
   // call writes an empty snapshot over the real one.
-  let shutdownDone = false; const sweeper = createEndedSessionSweeper<SessionRuntime>({ isBoxSession: rt => isProviderBoxSession(rt.desc), killChild: (rt, sig) => killChildIfSpawned(rt.child, sig), log: (rt, line) => appendLine(rt, line, "stderr") })
+  let compactionTimer: ReturnType<typeof setInterval> | undefined; let shutdownDone = false; const sweeper = createEndedSessionSweeper<SessionRuntime>({ isBoxSession: rt => isProviderBoxSession(rt.desc), killChild: (rt, sig) => killChildIfSpawned(rt.child, sig), log: (rt, line) => appendLine(rt, line, "stderr") })
   // In-flight best-effort per-session writes fired fire-and-forget
   // (`recordCommand`'s CommandLogEntry → ToolCallRecord chain, and the
   // transcript-stream closes `forget()`/`shutdown()` start). Tracked only
@@ -3090,39 +3093,10 @@ export function createSessionsRegistry(opts?: {
     schedule(conversationLinkProbeMs.initialMs)
   }
 
-  /** Descriptors as they go to disk. Read-time projections are stripped so a
-   *  restored descriptor is never seen with a stale value before the next
-   *  list()/get() recomputes it.
-   *
-   *  The remote parent's relay TOKEN is stripped too (belt and braces: the
-   *  descriptor never carries it in the first place - see
-   *  `remoteParentFields`), so a secret can never reach `sessions.json`. */
+  /** Descriptors as they go to disk (`persistedDescriptor`), hot rows then the history tier. */
   const snapshotRows = (): SessionDescriptor[] =>
     [...Array.from(sessions.values()).map(s => {
-      const {
-        processAlive: _processAlive,
-        interrupted: _interrupted,
-        currentPhase: _currentPhase,
-        secondsSinceLastActivity: _secondsSinceLastActivity,
-        toolCallsThisTurn: _toolCallsThisTurn,
-        eventsPath: _eventsPath,
-        availableModes: _availableModes,
-        spawnEnforcedPostures: _spawnEnforcedPostures,
-        configOptions: _configOptions,
-        availableCommands: _availableCommands,
-        waitingOn: _waitingOn,
-        waitingOnMore: _waitingOnMore,
-        waitStateChangedAt: _waitStateChangedAt,
-        ...rest
-      } = s.desc
-      if (rest.remoteParent) {
-        const { token: _token, ...remoteParent } = rest.remoteParent as {
-          sessionId: string
-          url: string
-          token?: string
-        }
-        rest.remoteParent = remoteParent
-      }
+      const rest = persistedDescriptor(s.desc)
       // A live provider-box session keeps its re-attach record on disk, so a
       // daemon that dies without a graceful shutdown (crash, SIGKILL) still
       // leaves the next boot something to reattach with. The cursor can be
@@ -8859,7 +8833,7 @@ export function createSessionsRegistry(opts?: {
       return desc
     },
     async sendPrompt(id, message, opts) {
-      const rtPre = sessions.get(id)
+      const rtPre = sessions.get(id) ?? restoreHistory(id)
       if (rtPre) assertCompactionAllowed(rtPre, message, opts?.source, "sendPrompt")
       const internal = opts?.source === HANDOFF_PROMPT_SOURCE || opts?.source === "runtime:auto-compact"
       const park = (rt: SessionRuntime) => {
@@ -8902,7 +8876,7 @@ export function createSessionsRegistry(opts?: {
         pending: false,
       })
       // Await admission before reporting fire-and-forget delivery.
-      const rtPre = sessions.get(id)
+      const rtPre = sessions.get(id) ?? restoreHistory(id)
       if (!rtPre) {
         throw new Error(`enqueuePrompt: no session "${id}"`)
       }
@@ -10143,7 +10117,8 @@ export function createSessionsRegistry(opts?: {
     },
     readOutputTail(id, lastN) {
       const rt = sessions.get(id)
-      if (!rt) return []
+      // A row in the history tier (left cold at boot, or compacted) reads its transcript.
+      if (!rt) return history.has(id) ? finalOutputTail(undefined, sessionEventsPath(id, transcriptBaseDir), lastN) : []
       const terminal =
         rt.desc.status !== "running" && rt.desc.status !== "starting"
       if (!terminal) {
@@ -10152,17 +10127,10 @@ export function createSessionsRegistry(opts?: {
       // Terminal-row reads must not be fooled by a late stream event that
       // appended after `emitExited` cleared the ring: prefer the text frozen
       // at the terminal transition over the still-mutable live buffer.
-      let text = rt.finalOutputText ?? rt.lastAssistantText
-      if (!text) {
-        text = readTranscriptTail(
-          sessionEventsPath(rt.desc.id, transcriptBaseDir),
-          INDEX_TAIL_BYTES,
-        ).lastOutputText
-      }
+      const tail = finalOutputTail(rt.finalOutputText ?? rt.lastAssistantText, sessionEventsPath(rt.desc.id, transcriptBaseDir), lastN)
       // External rows go terminal without passing through `emitExited`, so
       // their ring may still be the only readable tail.
-      if (!text) return rt.recentLines.slice(-lastN)
-      return text.split(/\r?\n/).slice(-lastN)
+      return tail.length > 0 ? tail : rt.recentLines.slice(-lastN)
     },
     kill(id, signal = "SIGTERM", reason, outcome) {
       const rt = sessions.get(id) ?? restoreHistory(id, true)
@@ -10853,6 +10821,11 @@ export function createSessionsRegistry(opts?: {
       }
       if (ids.length > 0) schedulePersist()
       return { mode: opts.forget ? "forgotten" : "archived", ids, count: ids.length }
+    },
+    compactTerminalRows(compactOpts) {
+      const registered = readRegisteredSlugs(workspacesConfigPath)
+      const bucketOf = (d: SessionDescriptor) => sourceBucketOf.get(d.id) ?? resolveBucketSlug(d.workspaceSlug, registered)
+      return compactTerminalRows({ sessions, history, bucketOf, keepHot: rt => isProviderBoxSession(rt.desc) && rt.agentSession !== undefined, ...compactOpts })
     },
     forgetSession(id) {
       const rt = sessions.get(id) ?? restoreHistory(id, true)
@@ -11664,6 +11637,8 @@ export function createSessionsRegistry(opts?: {
       url: pr.url,
     })
   }
+  // Keep the hot map at what a fresh boot would load (see registry-compaction/terminal-rows.ts).
+  if (opts?.terminalRowSweepMs !== 0) { compactionTimer = setInterval(() => { try { registry.compactTerminalRows() } catch { /* best-effort */ } }, opts?.terminalRowSweepMs ?? TERMINAL_ROW_SWEEP_MS); compactionTimer.unref?.() }
 
   return registry
 
@@ -11890,7 +11865,7 @@ export function createSessionsRegistry(opts?: {
     } catch {
       // best-effort, never block exiting on a teardown failure
     }
-    sweeper.flushSync(); sessions.clear(); history.clear()
+    clearInterval(compactionTimer); sweeper.flushSync(); sessions.clear(); history.clear()
   }
 }
 

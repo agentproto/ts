@@ -35,6 +35,14 @@
  * (same dev/ino/size/mtime/ctime checks). A missing, corrupt or
  * version-mismatched file simply falls back to a full read.
  *
+ * Bounded: the cache is an LRU of at most `USAGE_SNAPSHOT_CACHE_MAX_ENTRIES`
+ * transcripts (a read moves its entry to the newest end, an insert past the
+ * cap drops the least recently read), and a persisted file loads only its
+ * most recently modified entries up to the same cap. Without it the cache held
+ * one entry per agent-cli transcript ever read: 49 112 entries, 361 MB on a
+ * daemon with 85 000 session dirs (2026-12-21). An evicted transcript is only
+ * re-read from zero the next time a rollup needs it.
+ *
  * "Absence is not an error", same convention as `readCommandLogEntry` /
  * `readToolCallRecords`: a missing/unreadable file returns `[]`, a read that
  * fails mid-stream returns the records parsed so far, and a single malformed
@@ -65,6 +73,10 @@ const MAX_PERSISTED_CACHE_BYTES = 128 * 1024 * 1024
 /** Prefix sample kept to reject a replaced file that happens to reuse the
  *  inode and grew past the cached offset. */
 const FINGERPRINT_BYTES = 64
+/** Default LRU cap on cached transcripts: covers a 7-day window of a busy
+ *  host (about 9 000 transcripts touched) at a few KB per entry. */
+export const USAGE_SNAPSHOT_CACHE_MAX_ENTRIES = 10_000
+let maxEntries = USAGE_SNAPSHOT_CACHE_MAX_ENTRIES
 /** Shared zero-length buffer: never written to, so entries can share it. */
 const EMPTY = Buffer.alloc(0)
 
@@ -144,6 +156,28 @@ export function resetUsageSnapshotCache(): void {
   dirtyBaseDirs.clear()
   for (const timer of persistTimers.values()) clearTimeout(timer)
   persistTimers.clear()
+}
+
+/** Override the LRU cap (tests); `undefined` restores the default. Applies to
+ *  the next insert or load. */
+export function setUsageSnapshotCacheMaxEntries(limit?: number): void {
+  maxEntries = limit === undefined ? USAGE_SNAPSHOT_CACHE_MAX_ENTRIES : Math.max(1, Math.floor(limit))
+}
+
+/** Mark `path` most recently used, then drop the least recently used entries
+ *  past the cap. An eviction changes the persisted set, so it marks the base
+ *  dir dirty. */
+function touchEntry(path: string, entry: SnapshotFileCache, base: string): void {
+  cache.delete(path)
+  cache.set(path, entry)
+  let evicted = false
+  for (const oldest of cache.keys()) {
+    if (cache.size <= maxEntries) break
+    if (oldest === path) continue
+    cache.delete(oldest)
+    evicted = true
+  }
+  if (evicted) markCacheDirty(base)
 }
 
 /** Size of the in-memory cache: entries, parsed records, and the bytes of the
@@ -269,6 +303,7 @@ async function readIncremental(path: string, base: string): Promise<UsageSnapsho
       entry.mtimeMs = stat.mtimeMs
       entry.ctimeMs = stat.ctimeMs
     }
+    touchEntry(path, entry, base)
     return snapshotResult(entry)
   } catch {
     // A failure opening/stat-ing/reading must not sink the rollup: return what
@@ -490,9 +525,15 @@ async function loadPersistedCache(baseDir: string): Promise<void> {
       if (!entry) return
       decoded.push([path, entry])
     }
-    for (const [path, entry] of decoded) {
-      if (!cache.has(path)) cache.set(path, entry)
-    }
+    // Most recently modified first, up to the cap, inserted oldest first so
+    // the LRU order starts as modification order.
+    const kept = decoded
+      .filter(([path]) => !cache.has(path))
+      .sort((a, b) => b[1].mtimeMs - a[1].mtimeMs)
+      .slice(0, Math.max(0, maxEntries - cache.size))
+      .reverse()
+    for (const [path, entry] of kept) cache.set(path, entry)
+    if (kept.length < decoded.length) markCacheDirty(baseDir)
   } catch {
     // Absent/corrupt cache → cold read. Never throws.
   } finally {

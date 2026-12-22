@@ -74,6 +74,7 @@ import type { SessionRetentionOptions, SessionRetentionResult } from "../automat
 import type { SessionSummary } from "./summary.js"
 import type { ToolCallRecord } from "../tools/tool-call-record.js"
 import type { WorktreeProvisionProgress } from "../git/isolation.js"
+import type { CompactTerminalRowsResult } from "./registry-compaction/terminal-rows.js"
 
 export interface SessionsRegistry {
   spawn(input: SpawnSessionInput): SessionDescriptor
@@ -710,6 +711,13 @@ export interface SessionsRegistry {
    *  `"alive"` ⇒ refused (running/starting); `"missing"` ⇒ unknown id. Used
    *  by the on-disk retention pass before it removes the session dir. */
   forgetSession(id: string): "forgotten" | "missing" | "alive"
+  /** Move terminal rows a fresh boot would leave cold (per bucket: past the
+   *  newest `HISTORY_CAP` ordinary rows and outside every live lineage) from
+   *  the hot runtime map to the descriptor-only history tier, once nothing in
+   *  memory depends on them (`registry-compaction/terminal-rows.ts`). They stay
+   *  readable (`get`, `list({ includeCold })`, `readOutputTail`) and a prompt
+   *  or mutation restores them. Runs on a timer; tests pass `nowMs`/`graceMs`. */
+  compactTerminalRows(opts?: { nowMs?: number; graceMs?: number }): CompactTerminalRowsResult
   /** On-disk retention sweep (`session-retention.ts`): DELETE terminal
    *  session dirs under `transcriptBaseDir` past their age threshold —
    *  review lanes after `reviewMaxAgeDays` (default 7), everything else only
