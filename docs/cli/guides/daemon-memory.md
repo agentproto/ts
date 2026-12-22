@@ -17,7 +17,7 @@ with `agentproto serve --port <n>`, use that port instead.
 in bytes:
 
 ```bash
-curl -s http://127.0.0.1:18790/health | jq '{version, build, uptimeMs, memory}'
+curl -s http://127.0.0.1:18790/health | jq '{instanceId, version, build, uptimeMs, memory}'
 ```
 
 From an agent, the MCP tool `daemon_health` returns the same `memory` object.
@@ -201,7 +201,7 @@ after the next restart.
 
 ## 7. What to put in an issue
 
-- `version`, `build` and `uptimeMs` from `/health`, your OS, and the daemon's
+- `instanceId`, `version`, `build` and `uptimeMs` from `/health`, your OS, and the daemon's
   `--max-old-space-size` if you set one.
 - The `[heap]` lines that cover the growth, at least an hour of them, unedited.
 - One `GET /debug/heap` output taken at the end.

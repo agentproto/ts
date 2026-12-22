@@ -335,7 +335,7 @@ trusting an agent to use it. Neither command below mutates anything.
 
 ```bash
 curl -s http://127.0.0.1:18790/health | python3 -m json.tool
-# → { "status": "ok", "workspace": "...", "registered": [...], "uptimeMs": ... }
+# → { "status": "ok", "instanceId": "...", "workspace": "...", "registered": [...], "uptimeMs": ... }
 ```
 
 ```bash
