@@ -24,6 +24,8 @@ import { ListToolsResultSchema, type ListToolsResult } from "@modelcontextprotoc
 
 /** How long a `tools/list` waits for the daemon before the cached list is served. */
 export const TOOLS_GRACE_MS = 3_000
+/** How long a closing bridge waits for a list still being written. */
+export const TOOLS_FLUSH_MS = 1_000
 /** Lists kept on disk (one per daemon URL), oldest dropped first. */
 export const MAX_CACHED_LISTS = 32
 
@@ -39,14 +41,14 @@ export function toolsCacheDir(env: Readonly<Record<string, string | undefined>> 
 
 /**
  * Whether the list of this mount can be reused by a later bridge process. A
- * mount bound to ONE session (attested Claude Code session, daemon-spawned
- * `sess_...` caller) sees tools that depend on that session's grants, and the
- * next process is another session.
+ * mount bound to ONE session (attested Claude Code session, or a `sess_...`,
+ * `cc:...` or `codex:...` caller) sees tools that depend on that session, and
+ * the next process is another session.
  */
 export function isToolsListCacheable(url: string, headers: Readonly<Record<string, string>>): boolean {
   if (Object.keys(headers).length > 0) return false
   try {
-    return !new URL(url).searchParams.get("callerSessionId")?.startsWith("sess_")
+    return !/^(sess_|cc:|codex:)/.test(new URL(url).searchParams.get("callerSessionId") ?? "")
   } catch {
     return false
   }
@@ -106,6 +108,8 @@ export class CachedToolsList {
   private served: string | undefined
   /** Text of the list last written, to skip identical writes. */
   private stored: string | undefined
+  /** Writes in progress, in order. */
+  private writing: Promise<void> = Promise.resolve()
 
   constructor(private readonly opts: CachedToolsListOptions) {}
 
@@ -139,6 +143,11 @@ export class CachedToolsList {
     }
   }
 
+  /** Resolves once the lists seen so far are on disk, or after `ms`. */
+  async flush(ms: number = TOOLS_FLUSH_MS): Promise<void> {
+    await settleWithin(this.writing, ms)
+  }
+
   private serve(list: ListToolsResult): ListToolsResult {
     this.served = JSON.stringify(list)
     return list
@@ -161,7 +170,8 @@ export class CachedToolsList {
     const text = JSON.stringify(list)
     if (text === this.stored) return
     this.stored = text
-    void this.opts.store.write(list)
+    const { store } = this.opts
+    this.writing = this.writing.then(() => store.write(list)).catch(() => {})
   }
 }
 

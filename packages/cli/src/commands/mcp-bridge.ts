@@ -180,9 +180,10 @@ export async function runMcpBridge(args: readonly string[]): Promise<number> {
   // and stdin hits EOF. Exit on it — otherwise the parked promise below and
   // the keep-alive HTTP client transport outlive the parent, leaving one
   // orphaned bridge per session (ppid 1, ~35 MB each) until the host swaps.
-  const shutdown = (code: number): never => {
+  const shutdown = (code: number): void => {
     void upstream.close().catch(() => {})
-    process.exit(code)
+    // A tool list still being written is what the next bridge starts from.
+    void toolsList.flush().finally(() => process.exit(code))
   }
   exitOnStdinClose(process.stdin, shutdown)
   // Also covers a transport-level close (e.g. an stdin read error) and a

@@ -115,14 +115,33 @@ describe("CachedToolsList", () => {
     live.resolve(listOf("a"))
   })
 
+  it("flush waits for the list being written, but not forever", async () => {
+    const write = deferred<void>()
+    const store: ToolsCacheStore = { read: async () => undefined, write: () => write.promise }
+    const tools = new CachedToolsList({ fetchLive: async () => listOf("a"), store, onChanged: () => {}, log: () => {} })
+    tools.observe(listOf("a"))
+    let flushed = false
+    const flush = tools.flush(5_000).then(() => {
+      flushed = true
+    })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(flushed).toBe(false)
+    await tools.flush(5)
+    write.resolve()
+    await flush
+    expect(flushed).toBe(true)
+  })
+
   it("never stores an empty or partial list, nor the same list twice", async () => {
     const store = memoryStore()
     const tools = new CachedToolsList({ fetchLive: async () => listOf(), store, onChanged: () => {}, log: () => {} })
     tools.observe(listOf())
     tools.observe({ ...listOf("a"), nextCursor: "page-2" })
+    await tools.flush()
     expect(store.writes).toBe(0)
     tools.observe(listOf("a"))
     tools.observe(listOf("a"))
+    await tools.flush()
     expect(store.writes).toBe(1)
   })
 })
@@ -132,6 +151,8 @@ describe("isToolsListCacheable", () => {
     expect(isToolsListCacheable(URL_A, {})).toBe(true)
     expect(isToolsListCacheable("http://127.0.0.1:18790/mcp", {})).toBe(true)
     expect(isToolsListCacheable("http://127.0.0.1:18790/mcp?callerSessionId=sess_1", {})).toBe(false)
+    expect(isToolsListCacheable("http://127.0.0.1:18790/mcp?callerSessionId=cc:1", {})).toBe(false)
+    expect(isToolsListCacheable("http://127.0.0.1:18790/mcp?callerSessionId=codex%3A1&host=codex", {})).toBe(false)
     expect(isToolsListCacheable(URL_A, { "x-agentproto-claude-session": "abc" })).toBe(false)
     expect(isToolsListCacheable("not a url", {})).toBe(false)
   })

@@ -64,7 +64,8 @@ bridge serves that list, refreshes it in the background, and sends
 
 Tool calls are never cached: they always reach the daemon, which applies its
 own permissions. A mount bound to one session (`CLAUDE_CODE_SESSION_ID` set, or
-`callerSessionId=sess_...`) does not use the cache. Delete the directory to
+a `callerSessionId` starting with `sess_`, `cc:` or `codex:`) does not use the
+cache. Delete the directory to
 clear it.
 
 ## Codex Desktop conversation identity
