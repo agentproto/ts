@@ -77,7 +77,7 @@ export const sentinelToolDoc = defineToolFamilyDoc({
         "A sentinel that delivers to a session always gets an `expiresAt` 7 days after creation when you give none, even with `until: \"never\"`; pass a later `expiresAt` for a longer watch.",
         "The delivery session must be alive when you call; a session that has exited gives `session_not_alive`.",
         "`local-gh` does not see `github.issue_comment.created`; choose `webhook` or `agentpush` to get comments.",
-        "Watching a subject the target session already watches (for example a PR the daemon auto-watched when the session opened it) returns that sentinel with `reused: true` instead of a second one: `types` are unioned, the more eager `urgency` and `until: \"never\"` win, a given `batchMs` or `expiresAt` replaces the old value. An explicit `provider` other than the existing one's creates a separate sentinel.",
+        "Watching a subject the target session already watches (for example a PR the daemon auto-watched when the session opened it) returns that sentinel with `reused: true` instead of a second one, also when both requests arrive together (a hook that watches the PR right after `gh pr create`): `types` are unioned, the more eager `urgency` and `until: \"never\"` win, a given `batchMs` or `expiresAt` replaces the old value. An explicit `provider` other than the existing one's creates a separate sentinel.",
       ],
     },
     sentinel_list: {
