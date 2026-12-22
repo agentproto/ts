@@ -230,7 +230,7 @@ agentproto daemon restart                                  # kill + relaunch
 agentproto daemon uninstall                                # bootout + delete plist
 ```
 
-`install` reads the current `config.json` and bakes its `daemon.*` keys into the service's argv snapshot (the macOS plist's `ProgramArguments`, the Linux unit's `ExecStart`, the Windows launcher `.cmd`). Re-run `install` after any config change to refresh. Logs land in `~/.agentproto/daemon.log` (stdout + stderr merged).
+`install` reads the current `config.json` and bakes its `daemon.*` keys into the service's argv snapshot (the macOS plist's `ProgramArguments`, the Linux unit's `ExecStart`, the Windows launcher `.cmd`). Re-run `install` after any config change to refresh. Logs land in `~/.agentproto/daemon.log` (stdout + stderr merged). When the daemon's stdout is redirected to that file, it rotates it in place once over 20 MB, keeping `daemon.log.1` through `daemon.log.3` (total log disk use stays bounded at about 80 MB); hand-made `daemon.log.archive-*` files are left untouched.
 
 ## `auth` — talk to a remote host
 
