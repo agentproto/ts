@@ -479,7 +479,7 @@ export function conversationRows(
 
 /** Every session that carries `label` (exact match), live, ended or cold. */
 export function sourcesForLabel(rows: readonly SourceRow[], label: string, baseDir?: string): ConversationSource[] {
-  return rows.filter(r => r.label === label).map(r => toSource(r, baseDir))
+  return rows.filter(r => r.label === label).map(r => toSource(r, baseDir)).sort(compareSources)
 }
 
 /**
@@ -489,12 +489,14 @@ export function sourcesForLabel(rows: readonly SourceRow[], label: string, baseD
  */
 export function sourcesForSession(rows: readonly SourceRow[], sessionId: string, baseDir?: string): ConversationSource[] {
   const byId = new Map(rows.map(r => [r.id, r]))
-  return buildTranscriptChain(sessionId, id => byId.get(id)).map(node => {
+  const chain = buildTranscriptChain(sessionId, id => byId.get(id)).map(node => {
     const row = byId.get(node.sessionId)
     return row
       ? toSource(row, baseDir)
       : { id: node.sessionId, startedAt: "", path: sessionEventsPath(node.sessionId, baseDir) }
   })
+  // Same order the reader emits turns in, so `sessions` lists ids the way they read.
+  return chain.sort(compareSources)
 }
 
 /**
@@ -528,7 +530,11 @@ const AGE_UNIT_MS: Record<string, number> = { s: 1_000, m: 60_000, h: 3_600_000,
 export function parseTimeBound(value: string, now: number = Date.now()): number | undefined {
   const v = value.trim()
   const age = AGE_RE.exec(v)
-  if (age) return now - Number(age[1]) * AGE_UNIT_MS[age[2]!.toLowerCase()]!
+  if (age) {
+    const t = now - Number(age[1]) * AGE_UNIT_MS[age[2]!.toLowerCase()]!
+    // A huge digit string overflows to -Infinity (the whole history): not a date.
+    return Number.isFinite(t) && !Number.isNaN(new Date(t).getTime()) ? t : undefined
+  }
   if (!/^\d{4}-\d{2}-\d{2}/.test(v)) return undefined
   const t = Date.parse(v)
   return Number.isNaN(t) ? undefined : t

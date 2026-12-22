@@ -390,6 +390,8 @@ describe("parseTimeBound", () => {
     expect(parseTimeBound("2026-12-01T00:00:00Z", now)).toBe(D("2026-12-01T00:00:00Z"))
     expect(parseTimeBound("yesterday", now)).toBeUndefined()
     expect(parseTimeBound("12", now)).toBeUndefined()
+    expect(parseTimeBound("9".repeat(400) + "h", now)).toBeUndefined()
+    expect(parseTimeBound("9".repeat(40) + "d", now)).toBeUndefined()
   })
 })
 
@@ -416,6 +418,16 @@ describe("GET /transcripts/turns and transcript_read({ label })", () => {
     const body = out.body as { turns: Array<{ text: string; harness: string }>; sessions: string[] }
     expect(body.sessions).toEqual(["cold-1"])
     expect(body.turns.map(t => [t.text, t.harness])).toEqual([["from a cold one", "codex"]])
+  })
+
+  it("lists sessions in the order turns are emitted (start, id), route and tool alike", async () => {
+    for (const [id, at] of [["z-first", "2026-12-01T10:00:00Z"], ["a-third", "2026-12-03T10:00:00Z"], ["m-second", "2026-12-02T10:00:00Z"]] as const) {
+      writeSession(id, [prompt(id, at)], { label: "L", startedAt: at })
+      writeFileSync(join(tmp, id, "index.json"), JSON.stringify({ id, kind: "agent-cli", status: "exited", alive: false, startedAt: at, label: "L" }))
+    }
+    const body = (await route({ label: "L" })).body as { sessions: string[]; turns: Array<{ sessionId: string }> }
+    expect(body.sessions).toEqual(["z-first", "m-second", "a-third"])
+    expect(body.turns.map(t => t.sessionId)).toEqual(body.sessions)
   })
 
   it("answers 400 for bad parameters", async () => {
