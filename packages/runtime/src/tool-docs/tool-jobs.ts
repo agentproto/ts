@@ -54,7 +54,7 @@ export const toolJobsToolDoc = defineToolFamilyDoc({
       ],
       returns: "`cancelled` is false when the job already settled; `status` is its current status.",
       pitfalls: [
-        "A tool that ignores its abort signal keeps working after the job reads `cancelled`: the answer then says `stopped: false`. `command_execute` stops. An imported call (`mcp_imported_call`, imported `app_tool_call`) answers `stopped: "unknown"`: the upstream server only gets an advisory cancel.",
+        "A tool that ignores its abort signal keeps working after the job reads `cancelled`: the answer then says `stopped: false`. `command_execute` stops. An imported call (`mcp_imported_call`, imported `app_tool_call`) answers `stopped: unknown`: the upstream server only gets an advisory cancel.",
         "The tool's own hard limit still applies after a detach (an imported call, `command_execute`'s `timeoutMs`).",
       ],
     },
