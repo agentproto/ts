@@ -201,6 +201,7 @@ import { handleUsageAndTurns } from "./routes/usage-and-turns.js"
 import { handleEvents } from "./routes/events.js"
 import { handleHealth } from "./routes/health.js"
 import { loadInstanceId } from "./instance-id.js"
+import { sendJsonWithEtag } from "./json-etag.js"
 
 import { createTranscriptToUiMapper } from "../chat-stream.js"
 import { monitorSessionWait, type SessionWaitEvent } from "../orchestration/orchestration-tools.js"
@@ -3886,8 +3887,8 @@ export async function startHttpServer(
           }
           try {
             const activities = opts.activityProjector.list(filter)
-            res.writeHead(200, { "content-type": "application/json" })
-            res.end(JSON.stringify({ activities, counts: activityCounts(activities) }))
+            const body = { activities, counts: activityCounts(activities) }
+            await sendJsonWithEtag(req, res, body)
           } catch (err) {
             res.writeHead(500, { "content-type": "application/json" })
             res.end(
@@ -4718,8 +4719,7 @@ export async function startHttpServer(
           const includeRecent = new URL(req.url ?? "/", "http://localhost").searchParams.get("includeRecent") === "1"
           const presets = await listUserPresets()
           const recent = includeRecent ? deriveRecentSpawnConfigs(opts.sessions?.list() ?? []) : undefined
-          res.writeHead(200, { "content-type": "application/json" })
-          res.end(JSON.stringify({ presets, ...(recent ? { recent } : {}) }))
+          await sendJsonWithEtag(req, res, { presets, ...(recent ? { recent } : {}) })
           return
         }
         // POST /user-presets — create or update a favorite (upsert by id).
@@ -7654,13 +7654,11 @@ code { color: #9ad; }
     const includeSubtree = ["1", "true"].includes(
       new URLSearchParams(queryString).get("includeSubtree") ?? "",
     )
-    json(
-      200,
+    await sendJsonWithEtag(
+      req,
+      res,
       includeSubtree
-        ? {
-            sessionId: desc.id,
-            ...rollupSessionSubtree(desc, registry.list({ includeArchived: true })),
-          }
+        ? { sessionId: desc.id, ...rollupSessionSubtree(desc, registry.list({ includeArchived: true })) }
         : { sessionId: desc.id, ...projectSessionUsage(desc) },
     )
     return true
@@ -7730,7 +7728,7 @@ code { color: #9ad; }
       json(404, { error: "no_such_session", id })
       return true
     }
-    json(200, { ok: true, id, queue })
+    await sendJsonWithEtag(req, res, { ok: true, id, queue })
     return true
   }
 
@@ -8111,7 +8109,8 @@ code { color: #9ad; }
     // `availableModes` from the live agent session — see `stampLiveModes`.
     const fresh = registry.get(desc.id) ?? desc
     const pendingPermissions = registry.listPendingPermissions({ sessionId: fresh.id }).length
-    json(200, buildSessionCapabilities(fresh, pendingPermissions, mcpObservations?.get(fresh.id)))
+    const body = buildSessionCapabilities(fresh, pendingPermissions, mcpObservations?.get(fresh.id))
+    await sendJsonWithEtag(req, res, body)
     return true
   }
 
@@ -8977,7 +8976,7 @@ code { color: #9ad; }
     // The per-session descriptor is the live read surface: it keeps
     // `availableCommands` (the VS Code transcript panel reads it from here),
     // unlike the default list projection.
-    json(200, projectSessionForHttp(
+    await sendJsonWithEtag(req, res, projectSessionForHttp(
       resolvedDesc,
       parseSessionFields(new URLSearchParams(qsForFields)),
       new Set(),
