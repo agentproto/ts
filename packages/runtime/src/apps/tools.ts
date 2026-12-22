@@ -909,13 +909,19 @@ async function runBundledAppTool(
   const bundled = await loadAppBundledTools(appDir)
   const bundledTool = bundled.tools.find(t => t.id === toolId)
   if (!bundledTool) return { found: false }
-  await authorizeAppTool(bundledTool, approvalContext?.appId ?? "", args, { approvals: approvalContext?.approvals, policy: approvalContext?.policy, callerSessionId, signal: approvalContext?.signal, timeoutMs: approvalContext?.timeoutMs })
+  let approvalId: string | undefined
+  await authorizeAppTool(bundledTool, approvalContext?.appId ?? "", args, {
+    approvals: approvalContext?.approvals, policy: approvalContext?.policy, callerSessionId,
+    signal: approvalContext?.signal, timeoutMs: approvalContext?.timeoutMs,
+    onApproved: id => { approvalId = id },
+  })
   const mergedSecrets = await mergeDeclaredSecrets({ source: approvalContext?.appSecrets, appId: approvalContext?.appId, appDir, toolId, requested: driverRequestedSecrets(bundled.drivers, toolId), supplied: secrets })
   const bindings = approvalContext?.installed && await resolveToolBindings(approvalContext.installed, toolId)
   const hostEnv: Record<string, string> = {
     ...(bindings ? { [APP_DATA_BINDINGS_ENV]: JSON.stringify(bindings) } : {}),
     ...(appDataDir !== undefined ? { [APP_DATA_DIR_ENV]: appDataDir } : {}),
     ...(callerSessionId !== undefined ? { [APP_CALLER_SESSION_ENV]: callerSessionId } : {}),
+    ...(approvalId ? { AGENTPROTO_APP_APPROVAL_ID: approvalId } : {}),
   }
   const output = await runTool({
     tool: bundledTool,

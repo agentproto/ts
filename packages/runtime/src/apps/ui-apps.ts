@@ -493,6 +493,7 @@ export async function makeInstalledAppUiApps(
   /** Public base of the request building this server (see `resolvePublicBase`);
    *  baked into each app's html. Absent: the html is served without one. */
   baseUrl?: string,
+  createAppOperatorUrl?: (appId: string) => string | undefined,
 ): Promise<AgnoMcpApp<any, any>[]> {
   const apps: AgnoMcpApp<any, any>[] = []
   const seen = new Set<string>(existingToolNames)
@@ -559,7 +560,12 @@ export async function makeInstalledAppUiApps(
               "which reads location.hash instead.",
           ),
       }),
-      execute: async (args) => ({ appId: app.appId, tools: ui.tools ?? [], view: args?.view }),
+      execute: async (args) => {
+        const operatorUrl = args?.view === "operator"
+          ? createAppOperatorUrl?.(app.appId)
+          : undefined
+        return { appId: app.appId, tools: ui.tools ?? [], view: args?.view, ...(operatorUrl ? { operatorUrl } : {}) }
+      },
       html,
       ...(ui.csp
         ? {

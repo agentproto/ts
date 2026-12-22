@@ -320,6 +320,7 @@ import { registerAppExternalTools } from "./apps/external.js"
 import { createAppRegistry } from "./apps/registry.js"
 import { appEventName, hostEventRegistrations } from "./action-hooks/event-bindings.js"
 import { makeInstalledAppUiApps, createUiHtmlCache } from "./apps/ui-apps.js"
+import { appOperatorUrl } from "./apps/app-operator.js"
 import { createSessionEventBus } from "./sessions/event-bus.js"
 import { bridgeSessionEvents } from "./sessions/runtime-event-bridge.js"
 import {
@@ -5750,6 +5751,9 @@ export async function createGateway(
       appUiHtmlCache,
       new Set(builtinPanelApps.map(app => app.id)),
       panelHttpBaseUrl,
+      callerSessionId && credentialSessionId === callerSessionId && sessions.get(callerSessionId)?.status === "running"
+        ? appId => appOperatorUrl(appId, panelHttpBaseUrl, callerSessionId, allowTools, denyTools)
+        : undefined,
     )
     registerMcpApps(server, [...builtinPanelApps, ...installedAppUiApps])
     // Installed apps' `exposes.tools` as `<prefix>_<name>`. Registered through
