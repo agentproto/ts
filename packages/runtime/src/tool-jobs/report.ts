@@ -148,8 +148,10 @@ export function createReportBatcher(opts: ReportBatcherOptions): ReportBatcher {
   const windowMs = opts.windowMs ?? REPORT_BATCH_WINDOW_MS
   const batches = new Map<string, Batch>()
   const recheckMs = opts.holdRecheckMs ?? 5_000
-  /** Bumped by `drop`: a delivery that fails after its session was dropped is not retried. */
+  /** Bumped by `drop` while a delivery of that session is in flight: a delivery that fails after its
+   *  session was dropped is not retried. Entries exist only while a delivery is in flight. */
   const generations = new Map<string, number>()
+  const inflight = new Map<string, number>()
   const generation = (sessionId: string): number => generations.get(sessionId) ?? 0
   let disposed = false
   let recheck: ReturnType<typeof setInterval> | undefined
@@ -188,8 +190,19 @@ export function createReportBatcher(opts: ReportBatcherOptions): ReportBatcher {
       })
     const retryMs = opts.retryMs ?? 10_000
     const gen = generation(sessionId)
-    void deliver().catch(err => {
-      if (generation(sessionId) !== gen) return
+    inflight.set(sessionId, (inflight.get(sessionId) ?? 0) + 1)
+    const landed = (): void => {
+      const n = (inflight.get(sessionId) ?? 1) - 1
+      if (n > 0) inflight.set(sessionId, n)
+      else {
+        inflight.delete(sessionId)
+        generations.delete(sessionId)
+      }
+    }
+    void deliver().then(landed, err => {
+      const dropped = generation(sessionId) !== gen
+      landed()
+      if (dropped) return
       if (batch.attempt >= 1 || retryMs <= 0 || disposed) return opts.onError?.(sessionId, err, batch.jobs)
       // Back through the normal batch path: the retry waits for a pending question like any report,
       // and `drop(sessionId)` cancels it with the rest of that session's batch.
@@ -232,7 +245,7 @@ export function createReportBatcher(opts: ReportBatcherOptions): ReportBatcher {
       const b = batches.get(sessionId)
       if (b?.timer) clearTimeout(b.timer)
       batches.delete(sessionId)
-      generations.set(sessionId, generation(sessionId) + 1)
+      if (inflight.has(sessionId)) generations.set(sessionId, generation(sessionId) + 1)
     },
     dispose() {
       disposed = true

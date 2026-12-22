@@ -242,6 +242,16 @@ describe("cancel honesty", () => {
     expect(onDisk.stopped).toBe("unknown")
   }, 15_000)
 
+  it("an upstream call that does not end within the wait is still stopped: unknown, never false", async () => {
+    startToolJobs(fakeSessions({ me: { kind: "agent-cli" } }), fakeEvents())
+    const m = await mount({ caller: "me" })
+    const res = parse((await call(m, "mcp_imported_call", { alias: "ignores-abort", toolName: "t" })).r)
+    expect(res.detached).toBe(true)
+    const cancel = parse(await m.client.callTool({ name: "tool_job_cancel", arguments: { jobId: res.jobId } }))
+    expect(cancel).toMatchObject({ cancelled: true, stopped: "unknown" })
+    m.release()
+  }, 15_000)
+
   it("a session kill records whether the work stopped, and persists it", async () => {
     startToolJobs(fakeSessions({ me: { kind: "agent-cli" } }), fakeEvents())
     const m = await mount({ caller: "me" })

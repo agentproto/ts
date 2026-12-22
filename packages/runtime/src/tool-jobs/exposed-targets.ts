@@ -10,6 +10,8 @@
  * registers the same name overwrites the entry with the same value.
  */
 
+// Keyed by registered tool name (`<prefix>_<name>`): bounded by the exposed tools of the installed
+// apps, so no eviction is needed.
 const targets = new Map<string, string>()
 
 export function rememberExposedTarget(name: string, target: string): void {

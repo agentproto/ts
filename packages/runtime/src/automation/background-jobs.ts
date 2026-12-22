@@ -21,7 +21,7 @@
  */
 
 import { randomBytes } from "node:crypto"
-import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 const JOB_RETENTION_MS = 3_600_000
@@ -152,6 +152,9 @@ export function createBackgroundJobRegistry<T>(opts: BackgroundJobRegistryOption
       try {
         await mkdir(jobsDir, { recursive: true, mode: 0o700 })
         await writeFile(resultPath, JSON.stringify(fileBody(job)), { mode: 0o600 })
+        // `mode` only applies on create: tighten a directory and file left by an earlier version.
+        await chmod(jobsDir, 0o700).catch(() => {})
+        await chmod(resultPath, 0o600).catch(() => {})
         job.resultPath = resultPath
       } catch {
         // Best effort: the in-memory job still carries the result.

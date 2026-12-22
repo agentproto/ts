@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, stat, writeFile, mkdir } from "node:fs/promises"
+import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile, mkdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -302,5 +302,17 @@ describe("tool-job registry", () => {
     expect(reg.openCount("s2")).toBe(1)
     expect(reg.cancelAllForCaller("s2")).toBe(1)
     expect(reg.openCount("s2")).toBe(0)
+  })
+
+  it("tightens an existing job file and directory when it rewrites them", async () => {
+    const first = createToolJobRegistry({ dir })
+    const { job } = first.start(input(() => new Promise(() => {})))
+    await first.markDetached(job.id)
+    const file = join(dir, `${job.id}.json`)
+    await chmod(file, 0o644)
+    await chmod(dir, 0o755)
+    await first.markStopped(job.id, "unknown")
+    expect((await stat(file)).mode & 0o777).toBe(0o600)
+    expect((await stat(dir)).mode & 0o777).toBe(0o700)
   })
 })

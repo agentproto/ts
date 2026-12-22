@@ -106,7 +106,8 @@ export async function handlerStopped(jobId: string, waitMs: number): Promise<boo
   })
   await Promise.race([h.settled, timeout])
   if (timer) clearTimeout(timer)
-  if (!h.done) return false
+  // Not ended within the wait: an upstream call is still "unknown" (the abort was advisory).
+  if (!h.done) return h.upstream ? "unknown" : false
   return h.upstream ? "unknown" : true
 }
 

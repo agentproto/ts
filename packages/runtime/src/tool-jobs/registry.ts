@@ -8,7 +8,7 @@
  * daemon: the wrapper and the boot sweep call it.
  */
 
-import { mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { agentprotoHome } from "../agentproto-home.js"
@@ -375,6 +375,8 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
     try {
       await mkdir(dir, { recursive: true, mode: 0o700 })
       await writeFile(join(dir, `${job.id}.json`), JSON.stringify(job), { mode: 0o600 })
+      await chmod(dir, 0o700).catch(() => {})
+      await chmod(join(dir, `${job.id}.json`), 0o600).catch(() => {})
     } catch {
       // Best effort: the in-memory record still serves `get`.
     }

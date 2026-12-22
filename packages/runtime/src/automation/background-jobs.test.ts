@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises"
+import { chmod, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -175,5 +175,20 @@ describe("lazyFile registry (tool jobs)", () => {
     const rec = JSON.parse(await readFile(join(dir, `${job.id}.json`), "utf8"))
     expect(rec.note).toBe("n9")
     expect(rec.status).toBe("done")
+  })
+
+  it("tightens a directory and file that an earlier version left world-readable", async () => {
+    const reg = lazy()
+    const { job, promise } = reg.start(async () => 1)
+    reg.surface(job.id)
+    await promise
+    await tick()
+    await tick()
+    const file = join(dir, `${job.id}.json`)
+    await chmod(file, 0o644)
+    await chmod(dir, 0o755)
+    await reg.rewrite(job.id)
+    expect((await stat(file)).mode & 0o777).toBe(0o600)
+    expect((await stat(dir)).mode & 0o777).toBe(0o700)
   })
 })

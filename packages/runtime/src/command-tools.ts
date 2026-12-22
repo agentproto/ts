@@ -937,22 +937,34 @@ export async function runCommand(input: RunCommandInput): Promise<ExecuteResult>
     }
     child.stdin?.end()
 
+    // The SIGKILL fallbacks are cleared when the child ends: a stale kill(-pid) must never fire later.
+    const killTimers = new Set<ReturnType<typeof setTimeout>>()
+    const scheduleHardKill = (): void => {
+      const t = setTimeout(() => {
+        killTimers.delete(t)
+        killProcessGroup(child, "SIGKILL")
+      }, 2_000)
+      t.unref()
+      killTimers.add(t)
+    }
+    const clearKillTimers = (): void => {
+      for (const t of killTimers) clearTimeout(t)
+      killTimers.clear()
+    }
     const timer = setTimeout(() => {
       timedOut = true
       // SIGTERM the whole group first (not just the direct child — see
       // `killProcessGroup`); the close handler resolves either way.
       killProcessGroup(child, "SIGTERM")
       // Hard kill the group 2s later if it hasn't exited.
-      setTimeout(() => {
-        killProcessGroup(child, "SIGKILL")
-      }, 2_000).unref()
+      scheduleHardKill()
     }, input.timeoutMs)
     timer.unref()
 
     // Abort (tool_job_cancel, session kill, aborted request): same group kill as a timeout.
     const onAbort = (): void => {
       killProcessGroup(child, "SIGTERM")
-      setTimeout(() => killProcessGroup(child, "SIGKILL"), 2_000).unref()
+      scheduleHardKill()
     }
     if (input.signal) {
       if (input.signal.aborted) onAbort()
@@ -962,6 +974,7 @@ export async function runCommand(input: RunCommandInput): Promise<ExecuteResult>
     child.on("error", err => {
       input.signal?.removeEventListener("abort", onAbort)
       clearTimeout(timer)
+      clearKillTimers()
       // spawn errors (ENOENT, EACCES) become exitCode -1 with the
       // message in stderr — the JSON shape stays consistent.
       resolvePromise({
@@ -977,6 +990,7 @@ export async function runCommand(input: RunCommandInput): Promise<ExecuteResult>
     child.on("close", (code, signal) => {
       input.signal?.removeEventListener("abort", onAbort)
       clearTimeout(timer)
+      clearKillTimers()
       // On a timeout, tell the caller — in the human-readable stderr — exactly
       // what killed the run and where long-running work actually belongs. A
       // bare `signal:"SIGTERM-timeout"` (kept for back-compat) is opaque; this

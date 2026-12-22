@@ -880,6 +880,25 @@ describe("runCommand: an abort signal kills the process group (tool job cancel)"
     expect(await waitForPidGone(grandchildPid, 2_000)).toBe(true)
   })
 
+  it.skipIf(process.platform === "win32")("leaves no SIGKILL fallback behind once the child has ended", async () => {
+    const kills: string[] = []
+    const realKill = process.kill.bind(process)
+    const spy = vi.spyOn(process, "kill").mockImplementation(((pid: number, sig?: string | number) => {
+      if (sig === "SIGKILL") kills.push(String(pid))
+      return realKill(pid, sig as never)
+    }) as typeof process.kill)
+    try {
+      const ctl = new AbortController()
+      const run = runCommand({ command: "sleep", args: ["30"], cwd: tmpdir(), timeoutMs: 60_000, signal: ctl.signal })
+      setTimeout(() => ctl.abort(), 200)
+      await run
+      await new Promise(r => setTimeout(r, 2_400))
+      expect(kills).toEqual([])
+    } finally {
+      spy.mockRestore()
+    }
+  }, 10_000)
+
   it("does not start a process for a signal that is already aborted", async () => {
     const ctl = new AbortController()
     ctl.abort()

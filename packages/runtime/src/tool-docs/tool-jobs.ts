@@ -35,7 +35,7 @@ export const toolJobsToolDoc = defineToolFamilyDoc({
       returns: "The job record. `result` is the tool's own result, untouched.",
       pitfalls: [
         "You read only your own jobs and those of your descendants; any other id answers `not_found`, like an unknown one. A request with no caller session reads nothing (`caller_required`).",
-        "Settled jobs are kept 24 hours.",
+        "Settled jobs are kept 24 hours. A result over 1 000 000 characters is stored cut: `result` is then `{ truncated: true, originalChars, note, content }` with the first characters as a text part (`isError` is kept), and the job has `resultTruncated: true`.",
         "A job found still running after a daemon restart settles `failed` with `failureReason: \"host-restart\"`.",
       ],
     },
