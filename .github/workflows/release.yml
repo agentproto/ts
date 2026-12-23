@@ -126,7 +126,8 @@ jobs:
         id: changesets
         uses: changesets/action@v1
         with:
-          version: pnpm changeset version
+          # `changeset version`, then a refresh of the embedded app list.
+          version: node scripts/version-packages.mjs
           commit: 'chore(release): version packages'
           title: 'chore(release): version packages'
         env:

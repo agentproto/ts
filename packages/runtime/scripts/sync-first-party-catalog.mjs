@@ -15,19 +15,39 @@
  * entry exits 1 and leaves the file untouched, so a half-written fallback
  * can never ship.
  *
- * Requires a built package (`pnpm --filter @agentproto/runtime build`): it
- * imports the compiled helpers from `dist/`, not the TS sources.
+ * Needs no build: it compiles the two source files it uses, which import no
+ * workspace package at run time. The release runs it on a fresh install
+ * (scripts/version-packages.mjs).
  */
 
 import { readFile, writeFile } from "node:fs/promises"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { dirname, join } from "node:path"
 
-import { AppCatalogEntrySchema } from "../dist/app-catalog.mjs"
-import { renderFirstPartyCatalogTs } from "../dist/first-party-catalog-gen.mjs"
+import { build } from "tsup"
 
 const DEFAULT_URL = "https://agentproto.sh/catalog/v1/apps.json"
-const TARGET = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "first-party-catalog.ts")
+const PACKAGE_DIR = join(dirname(fileURLToPath(import.meta.url)), "..")
+const TARGET = join(PACKAGE_DIR, "src", "first-party-catalog.ts")
+// Inside the package, so that the compiled files still resolve `zod`.
+const COMPILED_DIR = join(PACKAGE_DIR, "node_modules", ".cache", "first-party-catalog")
+
+await build({
+  config: false,
+  silent: true,
+  clean: true,
+  entry: {
+    catalog: join(PACKAGE_DIR, "src", "apps", "catalog.ts"),
+    gen: join(PACKAGE_DIR, "src", "first-party-catalog-gen.ts"),
+  },
+  format: "esm",
+  outExtension: () => ({ js: ".mjs" }),
+  outDir: COMPILED_DIR,
+  tsconfig: join(PACKAGE_DIR, "tsconfig.json"),
+})
+const compiled = name => import(pathToFileURL(join(COMPILED_DIR, `${name}.mjs`)).href)
+const { AppCatalogEntrySchema } = await compiled("catalog")
+const { renderFirstPartyCatalogTs } = await compiled("gen")
 
 async function loadCatalog() {
   const arg = process.argv[2]
@@ -42,7 +62,10 @@ async function loadCatalog() {
 }
 
 async function fetchJson(url) {
-  const res = await fetch(url, { headers: { Accept: "application/json" } })
+  const res = await fetch(url, {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(30_000),
+  })
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`)
   return res.json()
 }
