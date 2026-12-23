@@ -136,7 +136,7 @@ export const agentStartInputShape = {
     .min(1)
     .optional()
     .describe(
-      `Harness slug; omit when \`presetId\` supplies one. ${help("harness")}`
+      help("harness")
     ),
   adapter: z
     .string()
@@ -531,7 +531,7 @@ export const agentStartInputShape = {
   commandSandboxWrites: commandSandboxWritesSchema
     .optional()
     .describe(help("commandSandboxWrites")),
-  commandSandboxUnreadable: commandSandboxUnreadableSchema
+  commandSandboxUnreadable: opaque(commandSandboxUnreadableSchema)
     .optional()
     .describe(help("commandSandboxUnreadable")),
   worktree: jsonTolerant(
