@@ -46,7 +46,7 @@ import {
   isConversationTerminal,
 } from "../conversations/conversation-store.js"
 import { readCommandLogEntry, writeCommandLogEntry } from "../command-log.js"
-import { readSandboxLedger } from "../sandbox/ledger.js"
+import { sandboxLedgerLookup, type SandboxLedgerLookup } from "../sandbox/ledger.js"
 import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "../tools/tool-call-log.js"
 import { readUsageSnapshots as readUsageSnapshotLines } from "../accounts/usage-snapshot-log.js"
 import { stripTerminalQueries } from "../terminal-query-filter.js"
@@ -991,10 +991,11 @@ function stampAlive(desc: SessionDescriptor): void {
 /** Read-time liveness projection for BOTH planes: the local OS process
  *  (`stampProcessAlive`, which also stamps the status-derived `alive`
  *  above) and, for remote sandbox sessions, the box's provider-liveness
- *  ledger verdict (`stampSandboxLiveness`). */
-function stampReadLiveness(desc: SessionDescriptor): void {
+ *  ledger verdict (`stampSandboxLiveness`). A pass over many rows passes ONE
+ *  `sandboxLedgerLookup()` so the ledger file is read once, not per row. */
+function stampReadLiveness(desc: SessionDescriptor, ledger: SandboxLedgerLookup = sandboxLedgerLookup()): void {
   stampProcessAlive(desc)
-  stampSandboxLiveness(desc)
+  stampSandboxLiveness(desc, ledger)
 }
 
 /** Compute `desc.processAlive` from `desc.pid` via the standard POSIX
@@ -1020,21 +1021,18 @@ function stampProcessAlive(desc: SessionDescriptor): void {
   }
 }
 
-/** Project the sandbox ledger's provider-liveness verdict
- *  (`sandboxAlive`/`sandboxCheckedAt`, stamped by the `GET /sandboxes/:id/
- *  alive` route, `sandbox list`'s probe, or a reconnect that hit the
- *  provider's not-found) onto a REMOTE session's descriptor at read time —
- *  same convention as `stampProcessAlive`: ephemeral, never persisted, and
- *  the descriptor's only box-death signal since a remote session has no
- *  local PID. No-op (fields deleted) for local sessions or boxes never
- *  probed — absent must never be read as "alive". */
-function stampSandboxLiveness(desc: SessionDescriptor): void {
+/** Project the ledger's provider-liveness verdict (`sandboxAlive`/`sandboxCheckedAt`,
+ *  stamped by `GET /sandboxes/:id/alive`, `sandbox list`'s probe, or a reconnect
+ *  that hit not-found) onto a REMOTE row at read time: ephemeral like
+ *  `stampProcessAlive`, the only box-death signal of a row with no local PID.
+ *  Fields deleted for local rows and never-probed boxes (absent is not "alive"). */
+function stampSandboxLiveness(desc: SessionDescriptor, ledger: SandboxLedgerLookup): void {
   if (!desc.sandboxId) {
     delete desc.sandboxAlive
     delete desc.sandboxCheckedAt
     return
   }
-  const row = readSandboxLedger().find(e => e.sandboxId === desc.sandboxId)
+  const row = ledger(desc.sandboxId)
   if (!row || row.sandboxAlive === undefined) {
     delete desc.sandboxAlive
     delete desc.sandboxCheckedAt
@@ -9843,6 +9841,7 @@ export function createSessionsRegistry(opts?: {
       const includeArchived = opts?.includeArchived ?? false
       const busy = busyDescendants()
       const waitIndex = readWaitingOnIndex()
+      const ledger = sandboxLedgerLookup()
       const current = Array.from(sessions.values())
         .filter(rt => includeArchived || !rt.desc.archived)
         .sort((a, b) => b.desc.startedAt.localeCompare(a.desc.startedAt))
@@ -9850,7 +9849,7 @@ export function createSessionsRegistry(opts?: {
           const desc = rt.desc
           expireExternalIfStale(rt)
           stampHarness(desc)
-          stampReadLiveness(desc)
+          stampReadLiveness(desc, ledger)
           stampInterrupted(desc)
           stampCurrentStatus(rt)
           stampWatchers(desc)
@@ -9874,6 +9873,7 @@ export function createSessionsRegistry(opts?: {
       const offset = Math.max(0, opts?.offset ?? 0)
       const busy = busyDescendants()
       const waitIndex = readWaitingOnIndex()
+      const ledger = sandboxLedgerLookup()
       const hasMachineLineage = (rt: SessionRuntime): boolean => {
         const ownMachine = (desc: SessionDescriptor): boolean =>
           desc.origin === "cron" || desc.origin === "gate"
@@ -9912,7 +9912,7 @@ export function createSessionsRegistry(opts?: {
       const summaries = slice.map(rt => {
         const desc = rt.desc
         stampHarness(desc)
-        stampReadLiveness(desc)
+        stampReadLiveness(desc, ledger)
         stampInterrupted(desc)
         stampCurrentStatus(rt)
         stampWatchers(desc)
