@@ -191,10 +191,8 @@ turn end, which is not an exit: read its output then to tell "done" from
   baseline: a check that is already red, or a PR already closed, is not
   reported.
 - **A stopped target is not restarted by a `local-gh` event.** The event is
-  parked in a journal and nothing handles it until someone starts that same
-  session id again (a resume or restart) or points the watch at another
-  session; a daemon restart retries once but cannot wake a session that stays
-  stopped.
+  parked and nothing handles it until someone resumes or restarts that same
+  session. To act now, read the subject yourself or hand it to a live session.
 - **Old commits.** With a push provider, a check result for a replaced commit
   arrives marked `[superseded]`, with `data.stale: true` and
   `data.current_head_sha`, at `fyi`. A red check on a replaced commit needs no
