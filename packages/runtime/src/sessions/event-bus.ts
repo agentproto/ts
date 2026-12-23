@@ -1030,7 +1030,8 @@ export interface TaskChangedEvent {
     | "unblocked"
     | "flagged"
     | "bulk"
-  /** For `bulk` the task fields describe the first task; `taskIds` lists all. */
+  /** For `bulk` the task fields describe the first task; `taskIds` lists every
+   *  task of that board (one `bulk` event per board). */
   status: TaskStatus
   rev: number
   sessionId?: string
@@ -1338,7 +1339,7 @@ export interface ApprovalRequestedEvent {
  * channel (`web_click`, `ui_card`, `telegram`) — never for anything else.
  * The task ledger subscribes to this: a task in `awaiting_approval` whose
  * `approvalIds` contains `approvalId` moves to `in_progress` on
- * `decision:"approved"`, or `cancelled` (`meta.reason:"denied"`) on
+ * `decision:"approved"`, or `cancelled` (`closedReason:"denied"`) on
  * `decision:"denied"`.
  */
 export interface ApprovalDecidedEvent {

@@ -12,7 +12,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
-import { createSessionEventBus, type SessionEvent, type TaskChangedEvent } from "../sessions/event-bus.js"
+import { createSessionEventBus, type TaskChangedEvent } from "../sessions/event-bus.js"
 import { createTaskLedger, readiness, type TaskCaller, type TaskRecord } from "../orchestration/task-ledger.js"
 import { registerTaskTools } from "../orchestration/task-tools.js"
 import { handleTasks } from "../http/routes/tasks.js"
@@ -138,6 +138,21 @@ describe("applySystemBatch", () => {
     expect(seen[0]).toMatchObject({ change: "bulk", actor: "system" })
     expect(seen[0]?.taskIds).toHaveLength(200)
     expect(projections - before).toBe(1)
+  })
+
+  it("emits one bulk event per board with the real boardId and that board's ids", () => {
+    const { ledger, seen } = harness()
+    const a1 = mk(ledger, { title: "a1", boardId: "ws:a" })
+    const a2 = mk(ledger, { title: "a2", boardId: "ws:a" })
+    const b1 = mk(ledger, { title: "b1", boardId: "ws:b" })
+    seen.length = 0
+    ledger.applySystemBatch([a1, b1, a2].map(t => ({ taskId: t.taskId, change: { status: "done" as const }, opts: { rev: t.rev, evidence: EVIDENCE } })))
+    const bulk = seen.filter(e => e.change === "bulk")
+    expect(bulk).toHaveLength(2)
+    expect(bulk.map(e => e.boardId).sort()).toEqual(["ws:a", "ws:b"])
+    expect(bulk.find(e => e.boardId === "ws:a")?.taskIds).toEqual([a1.taskId, a2.taskId])
+    expect(bulk.find(e => e.boardId === "ws:b")?.taskIds).toEqual([b1.taskId])
+    expect(seen.some(e => e.boardId === "*")).toBe(false)
   })
 
   it("applies per-item checks and skips the event when nothing applied", () => {
@@ -299,7 +314,7 @@ describe("hold, release bookkeeping, actors", () => {
     const t = mk(ledger, { title: "r" })
     const c = ledger.claim({ taskId: t.taskId, rev: t.rev }, session("exec"))
     if (!c.ok) throw new Error("claim")
-    bus.emit({ type: "session:exited", sessionId: "exec", reason: "exit", ts: "2026-01-01T00:00:00.000Z" } as SessionEvent)
+    bus.emit({ type: "session:exited", sessionId: "exec", status: "killed", ts: "2026-01-01T00:00:00.000Z" })
     const released = ledger.get(t.taskId, OPERATOR)
     expect(released?.status).toBe("pending")
     expect(released?.meta?.releasedReason).toBe("owner-session-exited")
@@ -317,5 +332,127 @@ describe("hold, release bookkeeping, actors", () => {
     expect(seen.at(-1)).toMatchObject({ actor: "operator", actorId: "operator" })
     mk(ledger, { title: "s" }, session("s1"))
     expect(seen.at(-1)).toMatchObject({ actor: "session", actorId: "s1" })
+  })
+})
+
+describe("unblocked", () => {
+  it("announces each dependent that moves from waiting to ready, via a normal close", () => {
+    const { ledger, seen } = harness()
+    const pre = mk(ledger, { title: "pre" })
+    const solo = mk(ledger, { title: "solo", blockedBy: [pre.taskId] })
+    const two = mk(ledger, { title: "two", blockedBy: [pre.taskId, "task_missing"] })
+    seen.length = 0
+    ledger.update({ taskId: pre.taskId, rev: pre.rev, status: "in_progress", owner: "operator" }, OPERATOR)
+    expect(seen.some(e => e.change === "unblocked")).toBe(false)
+    const cur = ledger.get(pre.taskId, OPERATOR)!
+    ledger.update({ taskId: pre.taskId, rev: cur.rev, status: "done" }, OPERATOR)
+    const un = seen.filter(e => e.change === "unblocked")
+    expect(un.map(e => e.taskId)).toEqual([solo.taskId])
+    expect(un[0]).toMatchObject({ actor: "system", actorId: "system" })
+    expect(un.some(e => e.taskId === two.taskId)).toBe(false)
+  })
+
+  it("announces through applySystem, once per dependent in a batch, and not for a cancel", () => {
+    const { ledger, seen } = harness()
+    const p1 = mk(ledger, { title: "p1" })
+    const p2 = mk(ledger, { title: "p2" })
+    const dep = mk(ledger, { title: "dep", blockedBy: [p1.taskId, p2.taskId] })
+    const canc = mk(ledger, { title: "c" })
+    const depOfCancel = mk(ledger, { title: "d2", blockedBy: [canc.taskId] })
+    seen.length = 0
+    ledger.applySystem(canc.taskId, { status: "cancelled", closedReason: "stale" }, { rev: canc.rev })
+    expect(seen.some(e => e.change === "unblocked" && e.taskId === depOfCancel.taskId)).toBe(false)
+    ledger.applySystemBatch([p1, p2].map(t => ({ taskId: t.taskId, change: { status: "done" as const }, opts: { rev: t.rev, evidence: EVIDENCE } })))
+    expect(seen.filter(e => e.change === "unblocked" && e.taskId === dep.taskId)).toHaveLength(1)
+  })
+})
+
+describe("reopen", () => {
+  it("clears closedReason, hold and meta.systemReason", () => {
+    const { ledger } = harness()
+    const t = mk(ledger)
+    ledger.applySystem(t.taskId, { status: "done", closedReason: "pr-merged" }, { rev: t.rev, evidence: EVIDENCE, reason: "merged" })
+    let cur = ledger.get(t.taskId, OPERATOR)!
+    expect(cur).toMatchObject({ closedReason: "pr-merged", meta: { systemReason: "merged" } })
+    const held = ledger.update({ taskId: t.taskId, rev: cur.rev, hold: { kind: "external", reason: "x" } }, OPERATOR)
+    if (!held.ok) throw new Error("hold")
+    cur = held.task
+    const re = ledger.update({ taskId: t.taskId, rev: cur.rev, status: "pending" }, OPERATOR)
+    if (!re.ok) throw new Error("reopen")
+    expect(re.task.status).toBe("pending")
+    expect(re.task.closedReason).toBeUndefined()
+    expect(re.task.hold).toBeUndefined()
+    expect(re.task.closedAt).toBeUndefined()
+    expect(re.task.verification).toBeUndefined()
+    expect(re.task.meta?.systemReason).toBeUndefined()
+    expect(re.task.meta?.reopenedBy).toBe("operator")
+  })
+})
+
+// ── HTTP routes and MCP tools over a real ledger ──────────────────────
+
+async function http(ledger: ReturnType<typeof harness>["ledger"], method: string, path: string, body?: unknown) {
+  const { Readable } = await import("node:stream")
+  const req = Object.assign(Readable.from(body === undefined ? [] : [JSON.stringify(body)]), { method, url: path, headers: {} }) as never
+  let status = 0
+  let out = ""
+  const res = { writeHead: (s: number) => { status = s }, end: (c?: string) => { out = c ?? "" } } as never
+  const handled = await handleTasks(req, res, path.split("?")[0]!, ledger)
+  return { handled, status, body: out ? (JSON.parse(out) as Record<string, any>) : {} }
+}
+
+describe("HTTP /tasks", () => {
+  it("POST idempotency: 201 then 200 existing, then 409 idempotency_key_closed", async () => {
+    const { ledger } = harness()
+    const first = await http(ledger, "POST", "/tasks", { title: "a", idempotencyKey: "k1", expiresAt: "2030-01-01" })
+    expect(first.status).toBe(201)
+    expect(first.body.task.expiresAt).toBe("2030-01-01T00:00:00.000Z")
+    const again = await http(ledger, "POST", "/tasks", { title: "a", idempotencyKey: "k1" })
+    expect(again.status).toBe(200)
+    expect(again.body).toMatchObject({ existing: true, task: { taskId: first.body.task.taskId } })
+    const id = first.body.task.taskId as string
+    await http(ledger, "PATCH", `/tasks/${id}`, { rev: first.body.task.rev, status: "cancelled" })
+    const closed = await http(ledger, "POST", "/tasks", { title: "a", idempotencyKey: "k1" })
+    expect(closed.status).toBe(409)
+    expect(closed.body).toMatchObject({ code: "idempotency_key_closed", taskId: id, status: "cancelled" })
+  })
+
+  it("PATCH hold: invalid shapes are 400 invalid_hold; valid sets and null clears", async () => {
+    const { ledger } = harness()
+    const t = mk(ledger)
+    for (const bad of [{ kind: "nope", reason: "r" }, { kind: "external" }, { kind: "external", reason: "" }, "x"]) {
+      const r = await http(ledger, "PATCH", `/tasks/${t.taskId}`, { rev: t.rev, hold: bad })
+      expect(r.status).toBe(400)
+      expect(r.body.error).toBe("invalid_hold")
+    }
+    const set = await http(ledger, "PATCH", `/tasks/${t.taskId}`, { rev: t.rev, hold: { kind: "needs-input", reason: "which db?" } })
+    expect(set.status).toBe(200)
+    expect(set.body.task.hold).toMatchObject({ kind: "needs-input", reason: "which db?" })
+    const cleared = await http(ledger, "PATCH", `/tasks/${t.taskId}`, { rev: set.body.task.rev, hold: null })
+    expect(cleared.status).toBe(200)
+    expect(cleared.body.task.hold).toBeUndefined()
+  })
+})
+
+describe("MCP task_create", () => {
+  it("idempotencyKey returns the existing task, a closed key errors, expiresAt is stored", async () => {
+    const { ledger } = harness()
+    const server = new McpServer({ name: "t", version: "0" })
+    registerTaskTools(server, { ledger })
+    const [ct, st] = InMemoryTransport.createLinkedPair()
+    const client = new Client({ name: "c", version: "0" })
+    await Promise.all([server.connect(st), client.connect(ct)])
+    const call = async (args: Record<string, unknown>) => {
+      const r = (await client.callTool({ name: "task_create", arguments: args })) as { content: Array<{ text: string }> }
+      return JSON.parse(r.content[0]!.text) as Record<string, any>
+    }
+    const a = await call({ title: "a", idempotencyKey: "k", expiresAt: "2030-06-01T00:00:00Z" })
+    expect(a.task.expiresAt).toBe("2030-06-01T00:00:00.000Z")
+    const b = await call({ title: "a", idempotencyKey: "k" })
+    expect(b).toMatchObject({ existing: true, task: { taskId: a.task.taskId } })
+    ledger.update({ taskId: a.task.taskId, rev: a.task.rev, status: "cancelled" }, OPERATOR)
+    const c = await call({ title: "a", idempotencyKey: "k" })
+    expect(c).toMatchObject({ code: "idempotency_key_closed", taskId: a.task.taskId, status: "cancelled" })
+    expect(c.task).toBeUndefined()
   })
 })

@@ -984,6 +984,7 @@ export function createTaskLedger(opts: {
     // The task may have moved while the gate ran (released on owner death,
     // cancelled by the creator). A stale outcome must not resurrect it.
     if (task.status !== "in_progress") return
+    let announceAfter = false
     if (outcome.passed) {
       task.status = "done"
       task.verification = {
@@ -994,6 +995,7 @@ export function createTaskLedger(opts: {
       }
       delete task.lastVerifyError
       task.closedAt = new Date().toISOString()
+      announceAfter = true
     } else {
       task.lastVerifyError =
         outcome.error ?? `verify gate failed (exit ${outcome.exitCode ?? "?"})`
@@ -1002,6 +1004,7 @@ export function createTaskLedger(opts: {
     // Red or green, announce — a supervisor's own onFail nudge reacts to
     // the red one.
     emitChanged(task, "status", undefined, systemActor)
+    if (announceAfter) announceUnblocked([taskId])
     schedulePersist()
   }
 
@@ -1305,8 +1308,8 @@ export function createTaskLedger(opts: {
         // No silent resurrection: record who reopened, clear the closed
         // state.
         setMeta(task, "reopenedBy", callerId(caller))
-        delete task.closedAt
-        delete task.verification
+        for (const k of ["closedAt", "verification", "closedReason", "hold"] as const) delete task[k]
+        if (task.meta) task.meta = Object.fromEntries(Object.entries(task.meta).filter(([k]) => k !== "systemReason"))
       }
 
       if (target === "done") {
@@ -1360,6 +1363,7 @@ export function createTaskLedger(opts: {
         "status",
         caller.kind === "session" ? caller.sessionId : undefined,
       )
+      if (target === "done") announceUnblocked([task.taskId])
       schedulePersist()
       return { ok: true, task }
     }
@@ -1400,14 +1404,9 @@ export function createTaskLedger(opts: {
   }
 
   // ── system writes (in-process only) — see task-ledger-system.ts ──
-  const { applySystem, applySystemBatch } = createSystemWriter({
-    tasks,
-    actorId: systemActorId,
-    touch,
-    setMeta,
-    setClosedReason,
-    emit: (task, taskIds) => emitChanged(task, taskIds ? "bulk" : "status", undefined, systemActor, taskIds),
-    persist: schedulePersist,
+  const { applySystem, applySystemBatch, announceUnblocked } = createSystemWriter({
+    tasks, actorId: systemActorId, touch, setMeta, setClosedReason, persist: schedulePersist,
+    emit: (task, change, taskIds) => emitChanged(task, change, undefined, systemActor, taskIds),
   })
 
   // ── linkApproval ─────────────────────────────────────────────────

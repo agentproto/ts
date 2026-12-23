@@ -6,6 +6,7 @@
  */
 
 import type { TaskClosedReason, TaskRecord } from "./task-ledger.js"
+import { readiness } from "./task-ledger-types.js"
 import type {
   TaskSystemChange,
   TaskSystemOptions,
@@ -19,11 +20,20 @@ export function createSystemWriter(deps: {
   touch(task: TaskRecord): void
   setMeta(task: TaskRecord, key: string, value: string): void
   setClosedReason(task: TaskRecord, reason: TaskClosedReason): void
-  /** `taskIds` is set for one aggregated bulk event. */
-  emit(task: TaskRecord, taskIds?: string[]): void
+  /** `taskIds` is set for one aggregated bulk event (one board). */
+  emit(task: TaskRecord, change: "status" | "bulk" | "unblocked", taskIds?: string[]): void
   persist(): void
-}): TaskSystemWriter {
+}): TaskSystemWriter & { announceUnblocked(doneIds: readonly string[]): void } {
   const { tasks, actorId } = deps
+
+  /** After `doneIds` reached done: every open dependent whose prerequisites
+   *  are now all done moved from waiting to ready — announce each once. */
+  const announceUnblocked = (doneIds: readonly string[]): void => {
+    for (const dep of tasks.values()) {
+      if (dep.status === "done" || dep.status === "failed" || dep.status === "cancelled" || !dep.blockedBy?.some(id => doneIds.includes(id))) continue
+      if (readiness(dep.blockedBy, id => tasks.get(id)?.status) === "ready") deps.emit(dep, "unblocked")
+    }
+  }
 
   /** Validate one write against the CURRENT record, mutating nothing. */
   const check = (
@@ -73,11 +83,13 @@ export function createSystemWriter(deps: {
   }
 
   return {
+    announceUnblocked,
     applySystem(taskId, change, o) {
       const checked = check(taskId, change, o)
       if (!("taskId" in checked)) return checked
       commit(checked, change, o)
-      deps.emit(checked)
+      deps.emit(checked, "status")
+      if (change.status === "done") announceUnblocked([taskId])
       deps.persist()
       return { ok: true, task: checked }
     },
@@ -90,16 +102,16 @@ export function createSystemWriter(deps: {
         applied.push(checked)
         return { ok: true, task: checked }
       })
-      const first = applied[0]
-      if (first) {
-        // taskId/boardId/status/rev describe the first task; readers use `taskIds`.
-        const sameBoard = applied.every(t => t.boardId === first.boardId)
-        deps.emit(
-          sameBoard ? first : { ...first, boardId: "*" },
-          applied.map(t => t.taskId),
-        )
-        deps.persist()
+      // One aggregated event per board; taskId/status/rev describe the first
+      // task of that board, readers use `taskIds`.
+      const byBoard = new Map<string, TaskRecord[]>()
+      for (const t of applied) byBoard.set(t.boardId, [...(byBoard.get(t.boardId) ?? []), t])
+      for (const group of byBoard.values()) {
+        deps.emit(group[0]!, "bulk", group.map(t => t.taskId))
       }
+      const doneIds = applied.filter(t => t.status === "done").map(t => t.taskId)
+      if (doneIds.length > 0) announceUnblocked(doneIds)
+      if (applied.length > 0) deps.persist()
       return results
     },
   }

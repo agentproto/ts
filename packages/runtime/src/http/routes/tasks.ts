@@ -54,6 +54,15 @@ export function isTaskArtifactLink(value: unknown): value is TaskArtifactLink {
   )
 }
 
+/** Narrow a `hold` body to `{ kind, reason }` with a valid kind, else undefined. */
+function parseHoldInput(value: unknown): NonNullable<TaskUpdateInput["hold"]> | undefined {
+  if (!isJsonRecord(value) || typeof value.reason !== "string" || value.reason.length === 0) return undefined
+  if (value.kind === "needs-input" || value.kind === "external") {
+    return { kind: value.kind, reason: value.reason }
+  }
+  return undefined
+}
+
 export async function handleTasks(
   req: IncomingMessage,
   res: ServerResponse,
@@ -197,15 +206,7 @@ export async function handleTasks(
       })
       return true
     }
-    const hold =
-      b.hold === null
-        ? null
-        : isJsonRecord(b.hold) &&
-            (b.hold.kind === "needs-input" || b.hold.kind === "external") &&
-            typeof b.hold.reason === "string" &&
-            b.hold.reason.length > 0
-          ? { kind: b.hold.kind, reason: b.hold.reason }
-          : undefined
+    const hold = b.hold === null ? null : parseHoldInput(b.hold)
     if (b.hold !== undefined && hold === undefined) {
       json(400, { error: "invalid_hold", message: "`hold` must be null or { kind: needs-input|external, reason }" })
       return true

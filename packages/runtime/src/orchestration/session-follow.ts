@@ -211,6 +211,8 @@ export interface Signal {
   boardId?: string
   /** Set on `task-changed` signals: the task that moved. */
   taskId?: string
+  /** Set on a bulk `task-changed` signal: every task the batch touched. */
+  taskIds?: string[]
   /** The turn-end / exit reason (`cancelled`, `error`, `operator-stopped`, …). */
   reason?: string
   /** The delivery envelope this signal produces, with `floor` pinned. */
@@ -237,6 +239,7 @@ function followEnvelopeOf(signal: Omit<Signal, "envelope">): Envelope {
       ...(signal.key ? { key: signal.key } : {}),
       ...(signal.boardId ? { boardId: signal.boardId } : {}),
       ...(signal.taskId ? { taskId: signal.taskId } : {}),
+      ...(signal.taskIds ? { taskIds: signal.taskIds } : {}),
       ...(signal.awaitingInput ? { awaitingInput: true } : {}),
       ...(signal.empty ? { empty: true } : {}),
       ...(signal.reason ? { reason: signal.reason } : {}),
@@ -314,8 +317,14 @@ function rawSignalOf(ev: SessionEvent, seenPrs: Set<string>): Omit<Signal, "enve
         ts: ev.ts,
         boardId: ev.boardId,
         taskId: ev.taskId,
-        detail: `${ev.change} → ${ev.status}`,
-        key: `${ev.boardId}:${ev.taskId}`,
+        // A bulk event carries every task id of its board; `taskId` is only
+        // the first of them.
+        ...(ev.change === "bulk" && ev.taskIds ? { taskIds: ev.taskIds } : {}),
+        detail:
+          ev.change === "bulk"
+            ? `bulk (${ev.taskIds?.length ?? 1} tasks) → ${ev.status}`
+            : `${ev.change} → ${ev.status}`,
+        key: ev.change === "bulk" ? `${ev.boardId}:bulk:${ev.ts}` : `${ev.boardId}:${ev.taskId}`,
       }
     }
     default:
@@ -434,6 +443,7 @@ interface BatchEntry {
    *  `boardId` is set the digest renders a board line, not a session line. */
   boardId?: string
   taskId?: string
+  taskIds?: string[]
   /** `turn-end` / `awaiting-input`: the session is waiting on the human. */
   awaitingInput?: boolean
   /** `turn-end`: the turn produced no output at all. */
@@ -541,7 +551,10 @@ export function formatFollowDigest(
         })
   const lines = rendered.map(entry => {
     if (entry.boardId !== undefined) {
-      const parts = [`[session-follow] board ${entry.boardId} task ${entry.taskId ?? "?"} ${entry.event}`]
+      const which = entry.taskIds
+        ? `tasks ${entry.taskIds.slice(0, 5).join(",")}${entry.taskIds.length > 5 ? ",…" : ""}`
+        : `task ${entry.taskId ?? "?"}`
+      const parts = [`[session-follow] board ${entry.boardId} ${which} ${entry.event}`]
       const text = excerptOf(entry.detail)
       if (text) parts.push(text)
       return parts.join(" — ")
@@ -929,6 +942,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
         ...(entry.key ? { key: entry.key } : {}),
         ...(entry.boardId ? { boardId: entry.boardId } : {}),
         ...(entry.taskId ? { taskId: entry.taskId } : {}),
+        ...(entry.taskIds ? { taskIds: entry.taskIds } : {}),
         ...(entry.awaitingInput !== undefined ? { awaitingInput: entry.awaitingInput } : {}),
         ...(entry.empty !== undefined ? { empty: entry.empty } : {}),
         ...(entry.silent !== undefined ? { silent: entry.silent } : {}),
@@ -1467,6 +1481,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
           ...(signal.key ? { key: signal.key } : {}),
           ...(signal.boardId ? { boardId: signal.boardId } : {}),
           ...(signal.taskId ? { taskId: signal.taskId } : {}),
+          ...(signal.taskIds ? { taskIds: signal.taskIds } : {}),
           ...(signal.awaitingInput ? { awaitingInput: true } : {}),
           ...(signal.empty ? { empty: true } : {}),
           ...(signal.silent ? { silent: true } : {}),
