@@ -108,7 +108,7 @@ export const agentToolDoc = defineToolFamilyDoc({
             prompt: "Do the task.",
           },
           outcome:
-            "The session is recorded on the task and claims it, like `task_claim` (`taskClaim: \"claimed\"`). The task is looked up as the spawning caller, and its board is stamped on the child. A call that reused an existing session answers `taskClaimReason: \"deduped\"`. If the task is owned (including by `human`), is `awaiting_approval` or has a `hold`, or the claim loses a race, the session is only linked (`taskClaim: \"linked-only\"` with `taskClaimReason`). Pull requests it opens are recorded on the task (`prs`, see `task_list`). Not `resumeFrom.taskId`, which resumes a dead session.",
+            "The session is recorded on the task and claims it, like `task_claim` (`taskClaim: \"claimed\"`). The task is looked up as the spawning caller, and its board is stamped on the child. A call that reused an existing session answers `taskClaimReason: \"deduped\"`. If the task is owned (including by `human`), is `awaiting_approval` or has a `hold`, the new session cannot read its board (`board-unreachable`), or the claim loses a race, the session is only linked (`taskClaim: \"linked-only\"` with `taskClaimReason`). Pull requests it opens are recorded on the task (`prs`, see `task_list`). Not `resumeFrom.taskId`, which resumes a dead session.",
         },
         {
           label: "Retry-safe spawn",

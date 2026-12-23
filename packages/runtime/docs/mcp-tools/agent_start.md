@@ -171,7 +171,10 @@ on the task (`prs`, see `task_list`).
 
 The answer carries `taskClaim`: `claimed`, or `linked-only` with
 `taskClaimReason` when the session is recorded but does not own the task
-(`human-owner`, `awaiting-approval`, `hold`, `owned-by-<id>` or `lost-race`).
+(`human-owner`, `awaiting-approval`, `hold`, `owned-by-<id>`, `lost-race`, or
+`board-unreachable`: the new session could not read the task's board, as
+when an operator spawns a root session on a task of a `tree:<other>` board,
+so it must not own a task it cannot see or update).
 When the task cannot be linked (unknown to the caller, or closed) only
 `taskClaimReason: "not linked: …"` is returned. A spawn that reused an
 existing session (`deduped: true`) links nothing and answers

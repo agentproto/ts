@@ -122,10 +122,14 @@ export function createLinkWriter(deps: {
       if (!task) return { linked: false, reason: "task not found" }
       if (!isOpen(task)) return { linked: false, reason: `task is ${task.status}` }
       let reason = claimRefusal(task)
+      const self: TaskCaller = { kind: "session", sessionId }
+      // A session that cannot read the task's board must not own it: it would
+      // hold a task it can neither see nor update.
+      if (reason === undefined && !deps.lookup(taskId, self)) reason = "board-unreachable"
       if (reason === undefined) {
-        // The spawner was authorized above; the claim itself runs as the new
-        // session (it becomes the owner), without a second board check.
-        const claimed = deps.claim({ taskId, rev: task.rev }, { kind: "session", sessionId, actsAsOperator: true })
+        // The spawner was authorized above; the claim runs as the new session
+        // through the ledger's own claim, which checks the session's access.
+        const claimed = deps.claim({ taskId, rev: task.rev }, self)
         if (claimed.ok) return { linked: true, taskClaim: "claimed" }
         reason = claimed.conflict ? (task.owner ? `owned-by-${task.owner}` : "lost-race") : claimed.error
       }
@@ -225,16 +229,18 @@ export function createPrTextLinker(writer: TaskLinkWriter, read: PrTextReader | 
     new Promise<string | null>(resolve => {
       const timer = setTimeout(() => resolve(null), PR_TEXT_READ_TIMEOUT_MS)
       timer.unref?.()
-      read!(url).then(
-        text => {
-          clearTimeout(timer)
-          resolve(text)
-        },
-        () => {
-          clearTimeout(timer)
-          resolve(null)
-        },
-      )
+      Promise.resolve()
+        .then(() => read!(url))
+        .then(
+          text => {
+            clearTimeout(timer)
+            resolve(text)
+          },
+          () => {
+            clearTimeout(timer)
+            resolve(null)
+          },
+        )
     })
 
   const attempt = async (pr: { url: string; number: number }, attempts: number): Promise<void> => {
