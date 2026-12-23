@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile, mkdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -40,6 +41,25 @@ describe("tool-job registry", () => {
     expect(await files()).toEqual([])
     expect(seen).toEqual([])
     expect(reg.openCount("s1")).toBe(0)
+  })
+
+  it("idle() resolves once the record write queued by a cancel has landed", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const { job } = reg.start(input(() => new Promise(() => {})))
+    await reg.markDetached(job.id)
+    const record = async (): Promise<{ status: string }> =>
+      JSON.parse(await readFile(join(dir, `${job.id}.json`), "utf8")) as { status: string }
+    expect((await record()).status).toBe("running")
+    // Read in the same synchronous run as the cancel: the final record is written from a promise
+    // reaction, so no write can land between the two.
+    expect(reg.cancel(job.id, "test")).toBe(true)
+    expect((JSON.parse(readFileSync(join(dir, `${job.id}.json`), "utf8")) as { status: string }).status).toBe("running")
+    await reg.idle()
+    expect((await record()).status).toBe("cancelled")
+    // Nothing is queued any more: the directory can go without racing a write.
+    await rm(join(dir, ".."), { recursive: true, force: true })
+    await reg.idle()
+    expect(await files()).toEqual([])
   })
 
   it("a detached job writes the running record, counts as open, and settles with a report callback", async () => {

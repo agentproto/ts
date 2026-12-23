@@ -55,6 +55,8 @@ export interface ToolJobRegistryImpl extends ToolJobRegistry {
   /** Point the registry at another directory (tests). */
   setDir(dir: string): void
   dir(): string
+  /** Resolves once the record writes queued so far have landed (await it before removing the directory). */
+  idle(): Promise<void>
 }
 
 const STATUS_REASON: Record<string, ToolJobFailureReason | undefined> = {
@@ -202,6 +204,7 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
 
   return {
     setDir: d => bg.setDir(d),
+    idle: () => bg.idle(),
     dir: dirOf,
 
     start(input: ToolJobStartInput) {
