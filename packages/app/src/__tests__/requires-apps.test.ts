@@ -77,6 +77,26 @@ describe("requires.apps entries", () => {
     ).toThrow(/workflows/)
   })
 
+  it("keeps optional entries out of the flat dependency list and rejects a non-boolean flag", () => {
+    const out = normalizeManifestFields(
+      { requires: { apps: ["@x/hard", { id: "@x/soft", optional: true, tools: ["soft_read"] }, { id: "@x/off", optional: false }] } },
+      declared,
+      fail,
+    )
+    expect(out.requires).toEqual(["@x/hard", "@x/off"])
+    expect(out.requirements.apps).toEqual(["@x/hard", "@x/soft", "@x/off"])
+    expect(out.appRequirements).toEqual([
+      { id: "@x/hard" },
+      { id: "@x/soft", tools: ["soft_read"], optional: true },
+      { id: "@x/off" },
+    ])
+    const allOptional = normalizeManifestFields({ requires: { apps: [{ id: "@x/soft", optional: true }] } }, declared, fail)
+    expect(allOptional.requires).toBeUndefined()
+    expect(() =>
+      normalizeManifestFields({ requires: { apps: [{ id: "@x/soft", optional: "yes" }] } }, declared, fail),
+    ).toThrow(/requires\.apps\[0\]\.optional' must be a boolean/)
+  })
+
   it("takes tools as the provider's MCP names and round-trips them", () => {
     const out = normalizeManifestFields(
       { requires: { apps: [{ id: "@acme/browser", version: "^0.3", tools: ["bureau_navigate", "bureau_list_instances"] }] } },

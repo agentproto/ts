@@ -86,33 +86,39 @@ export function exposedToolNamesOf(app: InstalledApp): string[] {
 /** A `requires.apps` entry that does not hold right now (AIP-53 `unmetRequires`). */
 export type UnmetRequirement =
   | { readonly id: string; readonly reason: "not-installed" }
-  | { readonly id: string; readonly reason: "version-mismatch"; readonly installed: string | null }
-  | { readonly id: string; readonly reason: "tool-not-exposed"; readonly tools: readonly string[] }
+  | { readonly id: string; readonly reason: "version-mismatch"; readonly installed: string | null; readonly optional?: true }
+  | { readonly id: string; readonly reason: "tool-not-exposed"; readonly tools: readonly string[]; readonly optional?: true }
 
 /** Whether one `requires.apps` entry holds against the registry, and if not, why. */
 function requirementStatus(appRegistry: AppRegistry, dep: AppRequirement): UnmetRequirement | { provider: InstalledApp } {
   const provider = appRegistry.getApp(dep.id)
   if (!provider) return { id: dep.id, reason: "not-installed" }
+  const optional = dep.optional === true ? ({ optional: true } as const) : {}
   if (dep.version !== undefined && appVersionProblem(provider.version, dep.version) !== undefined) {
-    return { id: dep.id, reason: "version-mismatch", installed: provider.version ?? null }
+    return { id: dep.id, reason: "version-mismatch", installed: provider.version ?? null, ...optional }
   }
   if (dep.tools && dep.tools.length > 0) {
     const exposed = new Set(exposedToolNamesOf(provider))
     const dropped = dep.tools.filter(name => !exposed.has(name))
-    if (dropped.length > 0) return { id: dep.id, reason: "tool-not-exposed", tools: dropped }
+    if (dropped.length > 0) return { id: dep.id, reason: "tool-not-exposed", tools: dropped, ...optional }
   }
   return { provider }
 }
 
 /** The consumer's unmet `requires.apps` entries, recomputed from the registry
- *  on every call, so installing or removing a provider changes it at once. */
+ *  on every call, so installing or removing a provider changes it at once.
+ *  An optional entry whose provider is absent is not unmet; an optional entry
+ *  whose provider is present but out of range or missing a tool is reported
+ *  with `optional: true` (it grants nothing, and blocks nothing). */
 export function unmetRequires(
   appRegistry: AppRegistry,
   requirements: readonly AppRequirement[] | undefined,
 ): UnmetRequirement[] {
   return (requirements ?? []).flatMap(dep => {
     const status = requirementStatus(appRegistry, dep)
-    return "reason" in status ? [status] : []
+    if (!("reason" in status)) return []
+    if (dep.optional === true && status.reason === "not-installed") return []
+    return [status]
   })
 }
 
@@ -131,6 +137,9 @@ export function unexposedRequiredTools(
   ;(requirements ?? []).forEach((dep, i) => {
     const provider = appRegistry.getApp(dep.id)
     if (!provider || !dep.tools) return
+    // An optional provider that does not fit never blocks install: out of its
+    // version range or lacking a tool, the entry grants nothing and is reported.
+    if (dep.optional === true) return
     const names = exposedToolNamesOf(provider)
     const exposed = new Set(names)
     dep.tools.forEach((name, j) => {
