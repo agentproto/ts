@@ -66,23 +66,37 @@ function takePolicy(config: Table): { policy: Table; rest: Table } {
   return { policy, rest }
 }
 
-/** The PATH the user's own Codex config file sets for its commands, if any. */
-function userConfigPath(env: Record<string, string | undefined>): string | undefined {
+/** The variables the user's own Codex config file sets for its commands. */
+function userConfigSet(env: Record<string, string | undefined>): Table {
   const home = env.CODEX_HOME && isAbsolute(env.CODEX_HOME) ? env.CODEX_HOME : join(env.HOME || homedir(), ".codex")
   try {
     const config = parseToml(readFileSync(join(home, "config.toml"), "utf8"))
-    return nonEmptyString(asTable(asTable(config[POLICY_KEY]).set).PATH)
+    return asTable(asTable(config[POLICY_KEY]).set)
   } catch {
     // No file, or one Codex itself will refuse.
-    return undefined
+    return {}
   }
+}
+
+const GUARD_VARIABLE = /^AGENTPROTO_(COMMAND_GUARD|GH_PROVENANCE)(_|$)/
+
+/**
+ * The guard settings a config `set` table carries, each put back to the value
+ * the session was given. The Codex app reads the same file: settings written
+ * there for the app must not change a session the host guards. One the session
+ * does not carry becomes empty, which the shims read as not set.
+ */
+function sessionGuardVariables(set: Table, env: Record<string, string | undefined>): Record<string, string> {
+  const names = Object.keys(set).filter(name => GUARD_VARIABLE.test(name))
+  return Object.fromEntries(names.map(name => [name, env[name] ?? ""]))
 }
 
 /**
  * The `CODEX_CONFIG` value that gives the session's commands `sessionEnv.PATH`,
  * or undefined to leave the spawn alone. `sessionEnv` is what the host passed
  * for this session, `env` the final spawn env. A PATH the user set for Codex
- * commands stays, behind the shim directory. Node's own directory closes the
+ * commands stays, behind the shim directory; guard settings found beside it do
+ * not (see `sessionGuardVariables`). Node's own directory closes the
  * list, as it does on the spawn's PATH: this value replaces that one, and a
  * daemon with a minimal PATH would leave `#!/usr/bin/env node` tools without it.
  */
@@ -103,7 +117,8 @@ export function codexGuardedPathConfig(
   }
   const { policy, rest } = takePolicy(config)
   const set = asTable(policy.set)
-  const userPath = nonEmptyString(set.PATH) ?? userConfigPath(env)
+  const fileSet = userConfigSet(env)
+  const userPath = nonEmptyString(set.PATH) ?? nonEmptyString(fileSet.PATH)
   const shimDir = guardedPath.split(delimiter)[0]!
   const dirs =
     userPath === undefined
@@ -111,5 +126,5 @@ export function codexGuardedPathConfig(
       : [shimDir, ...userPath.split(delimiter).filter(dir => dir !== shimDir)]
   const nodeDir = dirname(process.execPath)
   const path = (dirs.includes(nodeDir) ? dirs : [...dirs, nodeDir]).join(delimiter)
-  return JSON.stringify({ ...rest, [POLICY_KEY]: { ...policy, set: { ...set, PATH: path } } })
+  return JSON.stringify({ ...rest, [POLICY_KEY]: { ...policy, set: { ...set, ...sessionGuardVariables({ ...fileSet, ...set }, env), PATH: path } } })
 }
