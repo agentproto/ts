@@ -132,6 +132,15 @@ export function verdictFields(
   }
 }
 
+/** Trimmed type names with empty or blank ones dropped; nothing left (or
+ *  nothing given) is `undefined`, so `[""]` behaves like no `types` at all
+ *  and never reaches the store or the type check. */
+export function cleanTypes(types: readonly string[] | undefined): string[] | undefined {
+  if (!types) return undefined
+  const kept = types.map(t => t.trim()).filter(t => t.length > 0)
+  return kept.length > 0 ? kept : undefined
+}
+
 /** The shared create path: resolve `prUrl` sugar / a raw `subject`, default
  *  `sessionId`/`until`, resolve the provider, call its `create()`, then
  *  persist the record. Never throws — every failure comes back as
@@ -139,8 +148,11 @@ export function verdictFields(
  *  body can be built from it directly. */
 export async function createSentinelWatch(
   deps: SentinelWatchDeps,
-  input: SentinelWatchInput,
+  rawInput: SentinelWatchInput,
 ): Promise<SentinelWatchResult> {
+  const { types: rawTypes, ...rest } = rawInput
+  const cleaned = cleanTypes(rawTypes)
+  const input: SentinelWatchInput = { ...rest, ...(cleaned ? { types: cleaned } : {}) }
   if (!input.subject && !input.prUrl) {
     return { ok: false, error: "missing_subject", message: "provide either `subject` or `prUrl`" }
   }

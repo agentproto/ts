@@ -174,6 +174,7 @@ export {
   sentinelViewWithDelivery,
   sentinelListBody,
   verdictFields,
+  cleanTypes,
 } from "./sentinel-tools.js"
 export { parseListQuery, selectSentinels, SENTINEL_STATUSES } from "./sentinel-list.js"
 export type { SentinelListQuery, SentinelListSelection } from "./sentinel-list.js"

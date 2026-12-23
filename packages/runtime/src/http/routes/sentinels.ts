@@ -9,7 +9,7 @@ import { autoSelectProviderSlug } from "@agentproto/sentinel"
 import { explainSentinelRoute, listSentinelRoutes, SENTINEL_ROUTE_SITES, shadowSentinelRoute, type SentinelRouteSite } from "@agentproto/sentinel"
 import { parsePrUrl } from "../../review/pr.js"
 import { decodeWhsecSecret, encodeWhsecSecret } from "../../webhook-egress/signing.js"
-import { checkWatchTypes, parseListQuery, sentinelListBody, verdictFields, createSentinelWatch, cancelSentinelWatch, sentinelView, sentinelViewWithDelivery, type SentinelWatchInput } from "@agentproto/sentinel"
+import { cleanTypes, checkWatchTypes, parseListQuery, sentinelListBody, verdictFields, createSentinelWatch, cancelSentinelWatch, sentinelView, sentinelViewWithDelivery, type SentinelWatchInput } from "@agentproto/sentinel"
 import { readJsonBody } from "../http-request-body.js"
 import type { SentinelHttpDeps } from "./shared.js"
 
@@ -197,7 +197,7 @@ async function handleWebhookTargetSentinel(
   deps: SentinelHttpDeps,
 ): Promise<void> {
   let subject: string
-  let types = Array.isArray(b.types) ? b.types.filter((f): f is string => typeof f === "string") : undefined
+  let types = Array.isArray(b.types) ? cleanTypes(b.types.filter((f): f is string => typeof f === "string")) : undefined
   // Only what the caller wrote can be refused; the `prUrl` default set is only reported.
   const explicitTypes = types
   if (typeof b.subject === "string" && b.subject.length > 0) {

@@ -297,6 +297,44 @@ describe("sentinel_watch type check on the join path", () => {
   })
 })
 
+describe("blank type names", () => {
+  it("[\"\"] on a github subject for a provider that declares nothing behaves like no types", async () => {
+    const b = build()
+    const agentpush: SentinelProviderHandle = createFakeSentinelProvider({ slug: "agentpush" })
+    const deps: SentinelWatchDeps = {
+      ...b.deps,
+      resolveProvider: async slug => (slug === "agentpush" ? agentpush : b.deps.resolveProvider(slug)),
+    }
+    const r = await createSentinelWatch(deps, { subject: SUBJECT, sessionId: SESSION, provider: "agentpush", types: [""] })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(JSON.stringify(r.sentinel.spec)).not.toContain('""')
+    const none = await createSentinelWatch(deps, { subject: "github:example-org/example-repo#8", sessionId: SESSION, provider: "agentpush" })
+    expect(none.ok).toBe(true)
+  })
+
+  it("blank names are dropped on every provider and mixed with real ones", async () => {
+    const { store, deps } = build()
+    const r = await createSentinelWatch(deps, { subject: SUBJECT, sessionId: SESSION, types: [" ", "", " github.pull_request.closed "] })
+    expect(r.ok).toBe(true)
+    expect(JSON.stringify(store.list()[0]!.spec)).not.toContain('""')
+    expect(JSON.stringify(store.list()[0]!.spec)).toContain('"github.pull_request.closed"')
+  })
+
+  it("on the join path [\"\"] joins exactly like no types", async () => {
+    const joined = async (types?: string[]) => {
+      const { store, deps } = build()
+      const first = await createSentinelWatch(deps, { prUrl: PR_URL, sessionId: SESSION })
+      if (!first.ok) throw new Error("setup")
+      const r = await createSentinelWatch(deps, { subject: SUBJECT, sessionId: SESSION, ...(types ? { types } : {}) })
+      expect(r.ok).toBe(true)
+      expect(store.list()).toHaveLength(1)
+      return JSON.stringify(store.get(first.sentinel.id)!.spec)
+    }
+    expect(await joined([""])).toBe(await joined())
+  })
+})
+
 describe("join path report", () => {
   it("neverSent describes the merged watch as stored, not only the request", async () => {
     const { store, deps } = build()
