@@ -1,11 +1,13 @@
 /**
  * `agentproto hook install --host claude-desktop [--session <id>]
- * [--settings <path>] [--port <n>] [--dry-run]`
+ * [--settings <path>] [--port <n>] [--command-guard observe|configured|off] [--dry-run]`
  *
  * Merges what a Claude Desktop (Claude Code) session needs to receive daemon
  * events into its settings file: the five `agentproto hook inbox` hooks
  * (UserPromptSubmit, PostToolUse, SessionStart, Stop, Notification) and the
- * `agentproto hook pr-stamp` PostToolUse hook (matcher Bash). Idempotent: a
+ * `agentproto hook pr-stamp` PostToolUse hook (matcher Bash). The
+ * `agentproto hook command-guard` SessionStart hook is opt-in
+ * (`--command-guard`). Idempotent: a
  * second run changes nothing, and keys it does not own are left untouched.
  * It also prints the static MCP URL that registers the session with the
  * daemon; the URL is not stored in the settings file (Claude Code keeps MCP
@@ -17,6 +19,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { parseArgs } from "node:util"
+import { COMMAND_GUARD_HOOK_COMMAND, COMMAND_GUARD_HOOK_MODES, type CommandGuardHookMode } from "./hook-command-guard.js"
 import { PR_STAMP_HOOK_COMMAND } from "./hook-pr-stamp.js"
 
 export const DESKTOP_HOST = "claude-desktop"
@@ -88,6 +91,29 @@ export function mergeDesktopSettings(
   return { settings, sessionId: effective, changed, removedLegacyEnv }
 }
 
+const isCommandGuardHook = (hook: unknown): boolean =>
+  isObject(hook) && typeof hook.command === "string" && `${hook.command} `.startsWith(`${COMMAND_GUARD_HOOK_COMMAND} `)
+
+/** `settings` with the opt-in `hook command-guard` SessionStart hook in `mode`, or without it (`off`). Pure. */
+export function setCommandGuardHook(settings: Json, mode: CommandGuardHookMode | "off"): { settings: Json; changed: boolean } {
+  const next: Json = structuredClone(settings)
+  const hooks: Json = isObject(next.hooks) ? next.hooks : {}
+  const list = (Array.isArray(hooks.SessionStart) ? (hooks.SessionStart as unknown[]) : []).flatMap(entry => {
+    if (!isObject(entry) || !Array.isArray(entry.hooks) || !entry.hooks.some(isCommandGuardHook)) return [entry]
+    const others = entry.hooks.filter(hook => !isCommandGuardHook(hook))
+    return others.length > 0 ? [{ ...entry, hooks: others }] : []
+  })
+  if (mode !== "off") {
+    const command = mode === "observe" ? COMMAND_GUARD_HOOK_COMMAND : `${COMMAND_GUARD_HOOK_COMMAND} --mode ${mode}`
+    list.push({ hooks: [{ type: "command", command }] })
+  }
+  if (list.length > 0) hooks.SessionStart = list
+  else delete hooks.SessionStart
+  if (Object.keys(hooks).length > 0) next.hooks = hooks
+  else delete next.hooks
+  return { settings: next, changed: JSON.stringify(next) !== JSON.stringify(settings) }
+}
+
 export function defaultDesktopSettingsPath(env: Record<string, string | undefined> = process.env): string {
   return join(env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "settings.json")
 }
@@ -101,7 +127,7 @@ export interface HookInstallDeps {
 export async function runHookInstall(args: readonly string[], deps: HookInstallDeps = {}): Promise<number> {
   const out = deps.out ?? ((s: string) => void process.stdout.write(s))
   const err = deps.err ?? ((s: string) => void process.stderr.write(s))
-  let values: { host?: string; session?: string; settings?: string; port?: string; "dry-run"?: boolean }
+  let values: { host?: string; session?: string; settings?: string; port?: string; "command-guard"?: string; "dry-run"?: boolean }
   try {
     values = parseArgs({
       args: [...args],
@@ -110,6 +136,7 @@ export async function runHookInstall(args: readonly string[], deps: HookInstallD
         session: { type: "string" },
         settings: { type: "string" },
         port: { type: "string" },
+        "command-guard": { type: "string" },
         "dry-run": { type: "boolean" },
       },
       allowPositionals: false,
@@ -132,6 +159,13 @@ export async function runHookInstall(args: readonly string[], deps: HookInstallD
     return 2
   }
 
+  const guardMode = values["command-guard"]
+  const guardChoice = ([...COMMAND_GUARD_HOOK_MODES, "off"] as const).find(m => m === guardMode)
+  if (guardMode !== undefined && !guardChoice) {
+    err("agentproto hook install: --command-guard must be observe, configured or off\n")
+    return 2
+  }
+
   const path = values.settings ?? defaultDesktopSettingsPath(deps.env ?? process.env)
   let existing: Json = {}
   if (existsSync(path)) {
@@ -146,6 +180,11 @@ export async function runHookInstall(args: readonly string[], deps: HookInstallD
   }
 
   const merged = mergeDesktopSettings(existing, values.session)
+  if (guardChoice) {
+    const guarded = setCommandGuardHook(merged.settings, guardChoice)
+    merged.settings = guarded.settings
+    merged.changed ||= guarded.changed
+  }
   // The Chat tab uses ONE shared anonymous identity, so the printed MCP URL
   // is always the static one regardless of `--session` (kept accepted for
   // compatibility). The identity is declared, not proven.

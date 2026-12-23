@@ -128,6 +128,7 @@ import {
   resolveProcessGroupId,
   reapOrphanedProcessGroup,
 } from "@agentproto/runtime"
+import { dropDesktopCommandGuardEnv } from "@agentproto/runtime/command-guard-env"
 import { setGhExecutor } from "@agentproto/worktree"
 import { CatalogProviderSchema, type CatalogProvider } from "@agentproto/model-catalog"
 import { loadOrCreateIdentity } from "@agentproto/secrets/identity"
@@ -232,6 +233,8 @@ export async function runServe(args: readonly string[]): Promise<number> {
     process.stdout.write(SERVE_USAGE)
     return 0
   }
+  // First: nothing below may read, or pass on, a desktop shell's guard env.
+  dropDesktopCommandGuardEnv()
   const nodeRefusal = guardDaemonNode()
   if (nodeRefusal !== null) return nodeRefusal
   // Install the process-level crash guard as early as possible. An uncaught

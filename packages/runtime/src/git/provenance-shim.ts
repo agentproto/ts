@@ -44,18 +44,16 @@
 
 import { agentprotoHome } from "../agentproto-home.js"
 import { mkdir, writeFile, chmod } from "node:fs/promises"
-import { delimiter, join, resolve } from "node:path"
+import { join, resolve } from "node:path"
 
 import { MARKER } from "./provenance.js"
 import { GH_BUCKET_TABLE } from "./buckets.js"
 import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "../sessions/contract.js"
-import { PROVENANCE_WRAP_GH_ENV, DEFAULT_WRAP_GH } from "../config-constants/gh-provenance.js"
+import { DEFAULT_WRAP_GH, GH_PROVENANCE_ENABLE_ENV, PROVENANCE_WRAP_GH_ENV } from "../config-constants/gh-provenance.js"
+import { assembleShimPath, defaultGhShimBaseDir } from "./shim-path.js"
 
-export { PROVENANCE_WRAP_GH_ENV, DEFAULT_WRAP_GH } from "../config-constants/gh-provenance.js"
-
-/** Flag the daemon sets so the shim knows it was intentionally installed
- *  (belt-and-braces; the shim's presence on PATH is the real signal). */
-export const GH_PROVENANCE_ENABLE_ENV = "AGENTPROTO_GH_PROVENANCE"
+export { DEFAULT_WRAP_GH, GH_PROVENANCE_ENABLE_ENV, PROVENANCE_WRAP_GH_ENV } from "../config-constants/gh-provenance.js"
+export { assembleShimPath, defaultGhShimBaseDir } from "./shim-path.js"
 
 /** Adapter/harness slug the footer renders — reuses the same value the
  *  descriptor records (`input.harness ?? input.adapter`). */
@@ -134,23 +132,6 @@ export async function loadProvenanceWrapGh(
 async function defaultLoadConfig(): Promise<{ provenance?: { wrapGh?: boolean } }> {
   const { loadConfig } = await import("../config/config.js")
   return loadConfig()
-}
-
-/**
- * Prepend `shimDir` to `basePath` so the shim's `gh` shadows the real one.
- * Deduplicates a `shimDir` that already leads `basePath` (idempotent across a
- * re-spawn that inherited an already-shimmed PATH), and tolerates an empty
- * base. Pure — the PATH-assembly half the tests pin directly.
- */
-export function assembleShimPath(
-  shimDir: string,
-  basePath: string,
-  sep: string = delimiter,
-): string {
-  const base = basePath ?? ""
-  const entries = base.length > 0 ? base.split(sep) : []
-  if (entries[0] === shimDir) return base
-  return [shimDir, ...entries].join(sep)
 }
 
 export interface GhShimEnvInput {
@@ -621,12 +602,6 @@ function restoreFooter(kept) {
   sp(["api", ...kept.host, kept.apiPath, "-X", "PATCH", "-f", "body=" + newBody], { ...SIDE_OPTS, stdio: "ignore" }, true)
 }
 `
-}
-
-/** Where the shim directory lives by default — a sibling of the other
- *  `~/.agentproto/` runtime dirs. */
-export function defaultGhShimBaseDir(): string {
-  return join(agentprotoHome(), "shims")
 }
 
 // Memoize per (baseDir, nodePath) so repeated spawns don't rewrite the file.

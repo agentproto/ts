@@ -1019,6 +1019,13 @@ describe("broad (workspace-wide) commands", () => {
     expect(r.ran).toBe(true)
   })
 
+  it("journals the reason of an accepted command even when a calm host gave it a normal slot", () => {
+    const r = run("pnpm", ["-r", "build"], { AGENTPROTO_COMMAND_GUARD: "active", ...CALM, AGENTPROTO_COMMAND_GUARD_ALLOW: "release hotfix" })
+    expect(r.status).toBe(0)
+    // Nothing was waited for or denied: still "allow", not "bypass".
+    expect(journal()[0]).toMatchObject({ decision: "allow", broad: true, slot: 0, reason: "release hotfix" })
+  })
+
   it("policy queue (env or file) treats broad like any heavy command", () => {
     expect(run("pnpm", ["build"], { ...ACTIVE, ...CALM, AGENTPROTO_COMMAND_GUARD_BROAD: "queue" }, ws).ran).toBe(true)
     mkdirSync(join(home, "command-guard"), { recursive: true })

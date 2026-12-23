@@ -15,7 +15,7 @@
  * server.
  */
 import { agentprotoHome } from "./agentproto-home.js"
-import { withSessionCommandGuardEnv } from "./command-guard-shim.js"
+import { dropDesktopCommandGuardEnv, withSessionCommandGuardEnv } from "./command-guard-shim.js"
 import { createLivenessTickGuard } from "./automation/liveness-tick-guard.js"
 import { heapLogIntervalFromEnv, startHeapMonitor, writeHeapSnapshotGuarded } from "./heap-diagnostics.js"
 import { eventsIndexCacheSize } from "./transcripts/events-jsonl-reader.js"
@@ -2526,11 +2526,11 @@ export interface GatewayHandle {
 export async function createGateway(
   opts: CreateGatewayOptions,
 ): Promise<GatewayHandle> {
+  dropDesktopCommandGuardEnv() // first: nothing may read or inherit a desktop shell's guard env
   const startedAt = Date.now()
   // Activate the built-in custom routes (the local `llm-endpoint` proxy) before
-  // anything resolves a model ref or builds the catalog — `resolveLlmModelRoute`
-  // reads the custom-route map at call time, so a curated `@llm-endpoint` row is
-  // only priced + reachable once this has run (`builtin-routes.ts`). Idempotent.
+  // anything resolves a model ref or builds the catalog: `resolveLlmModelRoute` reads the custom-route map
+  // at call time, so a curated `@llm-endpoint` row needs this first (`builtin-routes.ts`). Idempotent.
   await registerBuiltinRoutes({ llmEndpoint: opts.llmEndpoint === true })
   // Model lists are user data loaded once at boot; the sync source serves the
   // seed lists before this completes and the persisted file after.

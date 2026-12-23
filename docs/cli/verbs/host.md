@@ -296,8 +296,11 @@ run. Tried: ...` and exits 127, so a cron log shows why the guard stopped.
 ## Command guard (heavy local commands)
 
 The daemon puts a directory of PATH shims first on the PATH of every agent
-session it starts, and of every worktree `depsCmd` / `setup` hook it runs. The
-shims cover `pnpm`, `npm`, `yarn`, `npx`, `turbo`, `tsup`, `tsc` and `vitest`.
+session it starts, of every worktree `depsCmd` / `setup` hook it runs, of
+`command_execute` and cron `command` jobs, and of the `ui.build` of an app (also
+under `agentproto app serve`, when the shims are installed). A Claude Desktop
+session gets them through the opt-in
+[`hook command-guard`](hook.md#hook-command-guard). The shims cover `pnpm`, `npm`, `yarn`, `npx`, `turbo`, `tsup`, `tsc` and `vitest`.
 Each call is classified; only a **heavy** one is ever held:
 
 | Heavy | Light (never held) |
@@ -345,10 +348,16 @@ exit 1. `off` passes everything through.
 
 **Wait of a session's own commands.** The daemon sets
 `AGENTPROTO_COMMAND_GUARD_TOP_WAIT=90` in the env of the agent sessions it
-starts: a command the session runs itself waits at most 90 s, less than the tool
-timeout of the agent CLI. The shim removes the variable from the env of the
+starts, and `hook command-guard` in Claude Desktop sessions: a command the
+session runs itself waits at most 90 s, less than the tool timeout of the agent
+CLI. The shim removes the variable from the env of the
 commands it runs, so inner tasks keep the full max wait, and ignores it for
 installs. Setup hooks do not get it.
+
+**Wait of a daemon feature.** `ui.build` waits at most 60 s of its 180 s, and
+may queue even when it is broad. A `command_execute` or cron command waits at
+most half its `timeoutMs`, so a wait ends in exit 75 rather than in a timeout.
+Neither ever raises a shorter max wait set on the host.
 
 **Bypass.** `AGENTPROTO_COMMAND_GUARD_ALLOW=<reason>` runs a heavy command
 without waiting. It takes a normal slot when one is free, else one of 4 overflow
@@ -385,7 +394,10 @@ AGENTPROTO_COMMAND_GUARD_ALLOW="release hotfix" pnpm build   # one journaled byp
 ```
 
 `AGENTPROTO_COMMAND_GUARD=off` in the daemon's own environment removes the
-shims from sessions spawned afterwards.
+shims from sessions spawned afterwards. A daemon started by hand from a Claude
+Desktop shell (caller `desktop`) drops that shell's
+`AGENTPROTO_COMMAND_GUARD_CALLER`, `AGENTPROTO_COMMAND_GUARD_TOP_WAIT`,
+`AGENTPROTO_GH_PROVENANCE`, and `AGENTPROTO_COMMAND_GUARD` when it is `observe`.
 
 **Journal.** Decisions are appended to
 `~/.agentproto/command-guard/journal.jsonl`: command, session, caller
@@ -396,9 +408,22 @@ saturation `reasons` (`load`, `memory`), slot, wait seconds, and the decision:
 `pass` (a targeted command, or a failed `ps` lookup) or `error`. Two more lines
 share the decision's `attempt` id: `phase: "waiting"` when a wait starts, so a
 killed waiter leaves a trace, and `phase: "finished"` with `runMs` and the exit
-code when the command ends. The full command line and environment values are
+code when the command ends. An accepted command that carried
+`AGENTPROTO_COMMAND_GUARD_ALLOW` keeps its `reason`, whatever the decision;
+`bypass` means a wait or a refusal was really skipped. The full command line and environment values are
 never written. A command that is neither heavy nor targeted (`lint`, `dev`...)
 is not journaled.
+
+`caller` is null unless whoever started the command sets
+`AGENTPROTO_COMMAND_GUARD_CALLER`. These producers do:
+
+| `caller` | Producer |
+|----------|----------|
+| `ui-build` | an app's `ui.build`, run by the daemon, `app serve` or `app pack` |
+| `command-execute` | the `command_execute` tool and cron `command` jobs |
+| `desktop` | a Claude Desktop session with `hook command-guard` |
+
+Agent sessions and worktree setup hooks leave it null; `session` names them.
 
 The shims only see a command resolved through PATH: an absolute path, an alias,
 or a tool a package script runs from `node_modules/.bin` is not seen (those run

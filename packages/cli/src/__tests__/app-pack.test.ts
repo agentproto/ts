@@ -16,6 +16,7 @@ import {
   writeFile,
   readFile,
   readdir,
+  utimes,
 } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import { createHash } from "node:crypto"
@@ -308,6 +309,29 @@ describe("app pack", () => {
     const appMd = await readFile(join(extractTo, ".agentproto", "APP.md"), "utf8")
     expect(appMd).not.toContain("build.sh")
     expect(appMd).toContain(".agentproto/ui/index.html")
+  })
+
+  it("--release never packs a stale bundle when the machine is too busy to rebuild it (exit 75)", async () => {
+    const root = await mktmp()
+    const appDir = join(root, "busy-app")
+    const ui = join(appDir, ".agentproto", "ui", "index.html")
+    await mkdir(join(appDir, ".agentproto", "ui"), { recursive: true })
+    await mkdir(join(appDir, "src"), { recursive: true })
+    await writeFile(
+      join(appDir, ".agentproto", "APP.md"),
+      "---\nid: busy-app\nversion: 0.2.0\nui:\n  path: .agentproto/ui/index.html\n  build:\n    command: exit 75\n---\n# Busy\n",
+    )
+    await writeFile(ui, "<html>old</html>")
+    await utimes(ui, new Date("2020-01-01"), new Date("2020-01-01"))
+    await writeFile(join(appDir, "src", "main.ts"), "export {}\n")
+    const out = join(root, "busy.agentapp")
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
+    const code = await runAppPack([appDir, "--out", out, "--release", "--json"])
+    const text = stderr.mock.calls.map(c => String(c[0])).join("")
+    stderr.mockRestore()
+    expect(code).toBe(1)
+    expect(text).toContain("busy")
+    expect(existsSync(out)).toBe(false)
   })
 })
 

@@ -1369,8 +1369,10 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
       const uiPeek = await peekAppUi(appDirAbs)
       if (uiPeek?.build) {
         const ensured = await ensureAppUiBuilt({ dir: appDirAbs, uiPath: uiPeek.path, build: uiPeek.build })
-        if (!ensured.ok) {
-          process.stderr.write(`agentproto app pack: ${ensured.error}\n`)
+        // A deferred rebuild leaves the old bundle: never ship that as a release.
+        const notBuilt = ensured.ok ? ensured.deferred : ensured.error
+        if (notBuilt) {
+          process.stderr.write(`agentproto app pack: ${notBuilt}\n`)
           return 1
         }
       }
