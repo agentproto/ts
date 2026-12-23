@@ -430,7 +430,14 @@ describe("device pairing over HTTP", () => {
         headers: { "content-type": "application/json", ...FWD, ...headers },
         body: JSON.stringify(wrap ? { tool: "app_tool_call", args: { appId, tool, args: {} } } : { tool, args: {} }),
       })
-    const refused = async (r: Response): Promise<boolean> => !(await r.text()).includes("exposed result")
+    /** The route answers 200 with an error envelope that names the allowlist (or the missing screen): not a
+     *  transport failure, and never the exposed tool's result. */
+    const refused = async (r: Response): Promise<boolean> => {
+      const text = await r.text()
+      if (r.status !== 200 || text.includes("exposed result")) return false
+      const body = JSON.parse(text) as { isError?: boolean; content?: Array<{ text?: string }> }
+      return body.isError === true && /not in app .*ui\.tools allowlist|has no UI/.test(body.content?.[0]?.text ?? "")
+    }
 
     it("a read tool exposed by an app of the grant, but outside its ui.tools, is refused to a device (header, cookie, and the app_tool_call envelope)", async () => {
       await withServer(async base => {
