@@ -41,6 +41,12 @@ describe("appsWithUi", () => {
     expect(appsWithUi([withUi, without])).toEqual([withUi])
   })
 
+  it("leaves out an app whose ui is hidden, keeps one with hidden: false", () => {
+    const hidden = app({ appId: "quiet", ui: { path: "/apps/ui.html", hidden: true } })
+    const shown = app({ appId: "loud", ui: { path: "/apps/ui.html", hidden: false } })
+    expect(appsWithUi([hidden, shown])).toEqual([shown])
+  })
+
   it("returns empty for an empty registry", () => {
     expect(appsWithUi([])).toEqual([])
   })

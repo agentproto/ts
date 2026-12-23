@@ -36,9 +36,10 @@ export type AppsTreeNode =
 export type AppChildNode = Extract<AppsTreeNode, { kind: "agent" | "workflow" }>
 
 /** Apps that ship a UI panel — the only ones the open-panel /
- *  open-in-browser commands can act on. */
+ *  open-in-browser commands can act on. An app whose `ui.hidden` is true is
+ *  left out of these pickers (it stays in the installed-apps tree). */
 export function appsWithUi(apps: InstalledAppInfo[]): InstalledAppInfo[] {
-  return apps.filter(app => app.ui !== undefined)
+  return apps.filter(app => app.ui !== undefined && app.ui.hidden !== true)
 }
 
 /**

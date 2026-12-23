@@ -207,6 +207,9 @@ if (def.artifact !== undefined && (typeof def.artifact.path !== "string" || def.
       "`ui.tools` must not include \"app_link_mint\" — minting a link token is a privileged daemon action, never reachable from a UI's own tool-call surface.",
     )
   }
+  if (def.ui?.hidden !== undefined && typeof def.ui.hidden !== "boolean") {
+    throw new AppDefinitionError(`\`ui.hidden\` must be a boolean, got ${JSON.stringify(def.ui.hidden)}.`)
+  }
   if (def.ui?.toolScope !== undefined) {
     const allowedTools = new Set(def.ui.tools ?? [])
     for (const [toolId, argMap] of Object.entries(def.ui.toolScope)) {

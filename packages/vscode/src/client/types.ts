@@ -893,6 +893,8 @@ export interface InstalledAppUi {
   title?: string
   description?: string
   tools?: string[]
+  /** `ui.hidden`: left out of the panel pickers. */
+  hidden?: boolean
   csp?: {
     connectDomains?: string[]
     resourceDomains?: string[]

@@ -2012,6 +2012,7 @@ export async function performInstall(
         ...(handle.ui?.description !== undefined ? { description: handle.ui.description } : {}),
         ...(handle.ui?.tools !== undefined ? { tools: handle.ui.tools } : {}),
         ...(handle.ui?.toolScope !== undefined ? { toolScope: handle.ui.toolScope } : {}),
+        ...(handle.ui?.hidden !== undefined ? { hidden: handle.ui.hidden } : {}),
         ...(handle.ui?.csp !== undefined ? { csp: handle.ui.csp } : {}),
         ...(handle.ui?.install !== undefined ? { install: handle.ui.install } : {}),
         ...(handle.ui?.build !== undefined && allowUiBuild ? { build: handle.ui.build } : {}),

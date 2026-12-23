@@ -107,7 +107,10 @@ export const appToolDoc = defineToolFamilyDoc({
         { label: "Full records", args: { full: true, limit: 10 }, outcome: "Complete installed records including `ui`, artifact and skill details." },
       ],
       returns: "`appId` and `runs[].appRunId` for `app_status`; `dirMissing: true` flags an install whose directory is gone; `unmetRequires` shows dependencies that do not hold; `configPending: true` (with `configFile`) flags an app whose declared `data.config` is still missing or untouched from its shipped example (it never blocks the app); `registryProblems` carries registry issues: an install whose data dir sits in a forbidden location (under its code dir, in a git working tree, in a temp dir) shows a `data-location-unsafe` alert there, an app whose data root lost its marker (or whose initialized data dir or its marker is gone) shows `data-unavailable` / `data-missing`.",
-      pitfalls: ["Only the latest 20 runs are listed per app; read an older run directly with `app_status {appRunId}`."],
+      pitfalls: [
+        "Only the latest 20 runs are listed per app; read an older run directly with `app_status {appRunId}`.",
+        "An app whose `ui.hidden` is true is still listed here (with its tools, routines and data); it is only left out of the panel launcher.",
+      ],
     },
     app_apply: {
       effect: "write",
@@ -383,6 +386,7 @@ export const appUiToolDoc = defineToolFamilyDoc({
         "Bundled tools respect their declared approval class. Calls that need human approval are refused when the approvals engine is unavailable; named policies fail closed until a policy resolver is configured.",
         "Approval previews are size-limited and redact fields by name; never place a secret in a field that does not identify it as a secret. The default approval wait is 45 seconds; hosts can set `appToolApprovalTimeoutMs`.",
         "Under a scoped link token the app's `ui.toolScope` entries are the whole allowlist and pin some arguments.",
+        "A screen can read another app's tool by posting to that app's `POST /apps/<appId>/tool-call`: the target app's `exposes.tools` rules apply, so an `access: read` tool answers and a `write` or `approve` tool is refused without a caller session. See docs/reference/screen-reads-another-app.md.",
         "Called from a session, the session reaches the app: an imported tool receives it as the `x-agentproto-caller-session` header, and a bundled TOOL.md CLI driver as `AGENTPROTO_CALLER_SESSION_ID` when it lists that name in `sandbox.env.pass`. A driver can also list `AGENTPROTO_APP_APPROVAL_ID` to receive the consumed approval receipt.",
       ],
     },

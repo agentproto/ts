@@ -613,6 +613,9 @@ export function makeInstalledAppUiApps(
   for (const app of appRegistry.listApps()) {
     const ui = app.ui
     if (!ui) continue
+    // `ui.hidden`: kept out of the launcher only; the app stays installed and
+    // reachable by every other path.
+    if (ui.hidden === true) continue
 
     const toolId = appUiToolId(app.appId)
     if (owners.has(toolId)) {

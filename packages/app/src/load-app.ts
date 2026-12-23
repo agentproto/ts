@@ -76,6 +76,7 @@ interface AppFrontmatterUi {
   readonly renders?: readonly string[]
   readonly toolScope?: Readonly<Record<string, Readonly<Record<string, string>>>>
   readonly port?: number
+  readonly hidden?: boolean
   readonly csp?: {
     readonly connectDomains?: readonly string[]
     readonly resourceDomains?: readonly string[]
@@ -440,6 +441,7 @@ export async function loadAppHandle(dir: string): Promise<AppHandle> {
       ...(fm.ui.renders !== undefined ? { renders: fm.ui.renders } : {}),
       ...(fm.ui.toolScope !== undefined ? { toolScope: fm.ui.toolScope } : {}),
       ...(fm.ui.port !== undefined ? { port: fm.ui.port } : {}),
+      ...(fm.ui.hidden !== undefined ? { hidden: fm.ui.hidden } : {}),
       ...(fm.ui.csp !== undefined ? { csp: fm.ui.csp } : {}),
       ...(build !== undefined ? { build } : {}),
       ...(fm.ui.install !== undefined ? { install: fm.ui.install as unknown as AppUiDefinition["install"] } : {}),
