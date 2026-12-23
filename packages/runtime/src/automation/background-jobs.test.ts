@@ -166,12 +166,13 @@ describe("lazyFile registry (tool jobs)", () => {
     const { job, promise } = reg.start(async () => 1)
     reg.surface(job.id)
     await promise
+    const writes: Promise<void>[] = []
     for (let i = 0; i < 10; i++) {
       ;(job as { note?: string }).note = `n${i}`
-      reg.rewrite(job.id)
+      writes.push(reg.rewrite(job.id))
     }
-    await tick()
-    await tick()
+    // Wait for the chain to flush: a fixed sleep raced the ten queued writes on a slow disk.
+    await Promise.all(writes)
     const rec = JSON.parse(await readFile(join(dir, `${job.id}.json`), "utf8"))
     expect(rec.note).toBe("n9")
     expect(rec.status).toBe("done")

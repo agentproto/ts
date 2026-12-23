@@ -21,7 +21,7 @@
  */
 
 import { randomBytes } from "node:crypto"
-import { chmod, mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 const JOB_RETENTION_MS = 3_600_000
@@ -149,15 +149,22 @@ export function createBackgroundJobRegistry<T>(opts: BackgroundJobRegistryOption
     const doWrite = async (): Promise<void> => {
       const jobsDir = dir()
       const resultPath = join(jobsDir, `${job.id}.json`)
+      let tmpPath: string | undefined
       try {
         await mkdir(jobsDir, { recursive: true, mode: 0o700 })
-        await writeFile(resultPath, JSON.stringify(fileBody(job)), { mode: 0o600 })
+        // Atomic: write a sibling temp file, then rename it over the result. A reader (the
+        // follow-up tool, another process) sees the previous complete file or the new one,
+        // never the empty/partial file a direct `writeFile` leaves while it truncates and writes.
+        tmpPath = `${resultPath}.${randomBytes(4).toString("hex")}.tmp`
+        await writeFile(tmpPath, JSON.stringify(fileBody(job)), { mode: 0o600 })
         // `mode` only applies on create: tighten a directory and file left by an earlier version.
         await chmod(jobsDir, 0o700).catch(() => {})
-        await chmod(resultPath, 0o600).catch(() => {})
+        await chmod(tmpPath, 0o600).catch(() => {})
+        await rename(tmpPath, resultPath)
         job.resultPath = resultPath
       } catch {
         // Best effort: the in-memory job still carries the result.
+        if (tmpPath) await unlink(tmpPath).catch(() => {})
       }
     }
     const next = (writeChains.get(job.id) ?? Promise.resolve()).then(doWrite)
