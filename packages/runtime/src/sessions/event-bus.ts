@@ -10,7 +10,7 @@ import type { AgentPromptAnswers, AgentPromptField } from "@agentproto/acp"
 import type { ActivityRecord } from "../orchestration/activity-projection.js"
 import type { AppEventUrgency } from "@agentproto/app"
 import type { SessionConfig } from "../config/session-config.js"
-import type { TaskStatus } from "../orchestration/task-ledger.js"
+import type { TaskChange, TaskStatus } from "../orchestration/task-ledger.js"
 import type { SessionEndReason } from "../lifecycle/end-reason.js"
 import type { SessionTurnStartEvent } from "./turn-start-event.js"
 
@@ -1009,22 +1009,22 @@ export interface ActivityChangedEvent {
 
 /**
  * Emitted by the Task ledger (`task-ledger.ts`) whenever a task record
- * actually changed — created, claimed (the CAS win), a status transition
- * (including a Tier-1 verify gate settling, green or red), an owner release
- * (voluntary or owner-death), or a field edit. One event per accepted
- * write. Because EventRing wires via `onAny`, `session_events_poll`, SSE
- * `/events`, the webhook notifier, and `session_monitor` all carry it for
- * free. `sessionId` is the acting/affected session when one is involved
- * (the claimer, the released owner) — absent for pure operator gestures.
+ * actually changed (created, claimed, status incl. a Tier-1 gate settling,
+ * released, edited, held, unblocked). One event per accepted write, except
+ * `bulk`: one per board per system batch, `taskIds` listing that board's
+ * tasks (the task fields describe the first). `sessionId` is the
+ * acting/affected session, if any. EventRing carries it via `onAny`.
  */
 export interface TaskChangedEvent {
   type: "task:changed"
   taskId: string
   boardId: string
-  change: "created" | "claimed" | "status" | "released" | "edited"
+  change: TaskChange
   status: TaskStatus
   rev: number
   sessionId?: string
+  actor?: "session" | "operator" | "system"; actorId?: string // always set by the ledger
+  taskIds?: string[]
   ts: string
 }
 
@@ -1323,7 +1323,7 @@ export interface ApprovalRequestedEvent {
  * channel (`web_click`, `ui_card`, `telegram`) — never for anything else.
  * The task ledger subscribes to this: a task in `awaiting_approval` whose
  * `approvalIds` contains `approvalId` moves to `in_progress` on
- * `decision:"approved"`, or `cancelled` (`meta.reason:"denied"`) on
+ * `decision:"approved"`, or `cancelled` (`closedReason:"denied"`) on
  * `decision:"denied"`.
  */
 export interface ApprovalDecidedEvent {

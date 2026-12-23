@@ -148,8 +148,9 @@ inputs:
   resolveLeftovers:
     type: boolean
     description: >-
-      With `applyMerged`: settle what stopped sessions left behind, once idle
-      for the repo's idle window (48 h when none is set). Uncommitted changes
+      With `applyMerged`: settle what stopped sessions left behind, once quiet
+      for 1 to 48 h depending on how the last session ended (or for the repo's
+      `gc.minIdleHours` when set). Uncommitted changes
       and detached commits are committed on a branch, locally, for the next
       run's review. A `salvage` tip is pushed (never unpushed work to a public
       repo, never a possible secret), opened as a draft PR, and its worktree
@@ -977,7 +978,19 @@ them, using `worktree_gc`'s `leftovers`:
   `maxDraftPrs` per run, default 5), and its worktree removed. The branch stays.
 
 "Idle" means no live session, no installed app in it, and no file or commit
-newer than the repo's `gc.minIdleHours` (48 h when unset). Refused, with nothing
+newer than the wait below, counted from the last change or the end of the last
+agent session, whichever is later:
+
+| How the last agent session in the worktree ended | Wait |
+| --- | --- |
+| marked completed | 1 h |
+| stopped, and its parent session is closed or it had none | 6 h |
+| stopped, but its parent session is still open or unknown | 24 h |
+| cut mid-turn, daemon restart, idle reap, crash, usage cap, any other reason | 24 h |
+| no agent session known for the worktree | 48 h |
+
+A repo's `gc.minIdleHours` replaces the whole table, on file and commit age
+alone. Refused, with nothing
 changed: a possible secret (file name or content, every outgoing commit
 included), an unpushed tip when the repo is public, a PR closed without merging,
 an unfinished merge or rebase, a nested repo, a changed submodule, work present only in the index, very large

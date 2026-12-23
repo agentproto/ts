@@ -16,7 +16,9 @@
  *    signal owned by the job, not by the request.
  *
  * Structural floor enforced here, whatever the resolver says: a tool that
- * declares an `outputSchema` or a UI resource (`_meta.ui`) is never wrapped.
+ * declares an `outputSchema` or a UI resource (`_meta.ui`) is never wrapped, except that a
+ * UI tool of the run table (`wrapsUiTool`) is wrapped: its immediate and non-waiting results
+ * are untouched, and only a detached call has no panel. An `outputSchema` always bypasses.
  * The rest of the floor (no caller, tool-job tools, approval resolution,
  * agent tasks, input-required, job cap) lives in the resolver.
  */
@@ -58,6 +60,9 @@ export interface ToolDetachOptions {
   /** True for the tools of the built-in defaults table: only those get the
    *  optional `detach` argument injected into their input schema. */
   injectsArgument: (tool: string) => boolean
+  /** True for a tool of the run table: it is wrapped even when it declares `_meta.ui` (an
+   *  `outputSchema` still bypasses). Absent: a UI tool is never wrapped. */
+  wrapsUiTool?: (tool: string) => boolean
   /** The config layers, read SYNCHRONOUSLY on the hot path (a cached value the host refreshes in
    *  the background): no config I/O is ever awaited before a handler that resolves to `never`.
    *  A throw is treated as "no settings". */
@@ -159,7 +164,7 @@ interface Prepared {
   sdkArgs: boolean
   /** The `detach` argument was added to the schema and must be stripped. */
   injected: boolean
-  /** The tool declares an outputSchema or a UI resource: pass it through. */
+  /** The tool declares an outputSchema, or a UI resource and is not a run-table tool (`wrapsUiTool`): pass it through. */
   bypass: boolean
 }
 
@@ -193,11 +198,12 @@ function prepareTool(rest: unknown[], inject: boolean): Prepared {
 function prepareRegister(
   config: unknown,
   inject: boolean,
+  wrapUi = false,
 ): { config: unknown; hadSchema: boolean; sdkArgs: boolean; injected: boolean; bypass: boolean } {
   if (!isRecord(config)) return { config, hadSchema: false, sdkArgs: false, injected: false, bypass: false }
   const meta = config._meta
   const hasUi = isRecord(meta) && "ui" in meta
-  if (config.outputSchema !== undefined || hasUi) {
+  if (config.outputSchema !== undefined || (hasUi && !wrapUi)) {
     const had = config.inputSchema !== undefined
     return { config, hadSchema: had, sdkArgs: had, injected: false, bypass: true }
   }
@@ -289,6 +295,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
         opts.resolve({
           targetId,
           tool: name,
+          args,
           ...(opts.configTargetOf?.(name, args) ? { configTargetId: opts.configTargetOf(name, args)! } : {}),
           callerSessionId: caller,
           ...(callArg ? { callArg } : {}),
@@ -580,7 +587,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
           let cfg = config
           let cb = handler
           if (typeof handler === "function") {
-            const p = prepareRegister(config, opts.injectsArgument(name))
+            const p = prepareRegister(config, opts.injectsArgument(name), opts.wrapsUiTool?.(name) ?? false)
             cfg = p.config
             if (!p.bypass) cb = wrapHandler(name, handler as Handler, p)
           }

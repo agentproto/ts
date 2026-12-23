@@ -89,7 +89,16 @@ For every other call, the most specific setting wins:
 3. **The tool**: `tools.detach` in `config.json`, keyed by target id.
 4. **The built-in defaults**: a small table in code that gives a starting
    mode and threshold to the long-work list and the wait family. It only
-   holds defaults, never a prohibition.
+   holds defaults, never a prohibition. A third table, the run family
+   (`BUILTIN_DETACH_RUN_TOOLS`, empty until a tool's PR adds its entry),
+   keys a tool name to a setting and a predicate `waits(args)`. Its setting
+   applies only to a call for which the predicate is true (a throwing
+   predicate counts as false). A call of such a tool that does not wait stays
+   synchronous whatever the session, `tools.detach` or the host default says,
+   because its fast answer carries an id the caller needs (resolution layer
+   `run-no-wait`). This is not a floor: the call's own `detach` argument or
+   `_meta` still overrides it. The resolver stays pure: it receives the call
+   arguments in `DetachResolveInput.args` and runs the predicate itself.
 5. **The host default**: `tools.detachDefault`, `{ mode: "auto", afterMs: 15000 }`.
 
 ```jsonc
@@ -576,8 +585,8 @@ part.
 | Call | Today | Slice |
 |---|---|---|
 | `review_run` (waits by default), `cron_run` (waits by default), `app_call`, `task_update` with a verify gate | Block until the run settles. No notice to the caller, or a notice that does not wake. | Not in slice 1 (see section 7); opt in per tool with `tools.detach`. |
-| `agent_start` / `conversation_run` / `jury_run` with `wait: true`, `device_prompt` with `wait`, `app_run` sequence | Block for a whole turn or run. Nothing tells the caller when it ends. | 3, as plain jobs first, then a subscription where one exists (`notifyParent`, a one-shot follow). |
-| `workflow_start` | Already returns at once. Its outcome notice is `fyi`, so it never wakes. | 3: the notice is raised to `next-turn` when the caller asked for the run. |
+| `agent_start` / `conversation_run` / `jury_run` with `wait: true`, `device_prompt` with `wait`, `app_run` sequence | Block for a whole turn or run. Nothing tells the caller when it ends. | 3, one entry each in the run table of section 2.2 (built-in `auto` only for a call that waits), as plain jobs first, then a subscription where one exists (`notifyParent`, a one-shot follow). |
+| `workflow_start` | Already returns at once. Its outcome notice was `fyi`, so it never woke the caller. | 3 (done): the outcome notice (succeeded, failed) is `next-turn` when a session asked for the run (`callerSessionId`); approval and input pauses stay `fyi`. |
 
 ## 6. What stays synchronous
 
@@ -609,7 +618,12 @@ session or the config says.
 - **A call answered by the human gate** with an `InputRequiredResult`.
 - **A tool whose result carries a UI resource** (`_meta.ui`): the panel needs
   the real result. A tool that declares `_meta.ui` at registration is never
-  wrapped. For `mcp_imported_call` the imported tool's listed `_meta.ui` is
+  wrapped, with one exception: a tool of the run table (section 2.2) that
+  declares `_meta.ui` (such as `agent_start`) is wrapped. Its immediate
+  results and its non-waiting calls are untouched, so the panel still gets
+  the real result there; only a detached call has no panel, and only a
+  wakeable `agent-cli` caller ever detaches. An `outputSchema` still bypasses
+  always. For `mcp_imported_call` the imported tool's listed `_meta.ui` is
   checked before the call (a lookup that does not answer in 3 s counts as "may
   have a UI"), and such a call stays synchronous. A UI result that still
   comes out of a detached call is stored like any result: the report says a
@@ -704,7 +718,7 @@ in a subfolder.
 
 | File | Contents |
 |---|---|
-| `tool-jobs/detach-config.ts` | Types, the floor, resolution order, built-in defaults (`BUILTIN_DETACH_NATIVE_TOOLS`, and `BUILTIN_DETACH_WAIT_TOOLS` for the wait family, one line per tool with its own `afterMs`). Pure. |
+| `tool-jobs/detach-config.ts` | Types, the floor, resolution order, built-in defaults (`BUILTIN_DETACH_NATIVE_TOOLS`, and `BUILTIN_DETACH_WAIT_TOOLS` for the wait family, one line per tool with its own `afterMs`, and `BUILTIN_DETACH_RUN_TOOLS` for the run family: setting plus `waits(args)`). Pure. |
 | `tool-jobs/with-tool-detach.ts` | The proxy: schema injection, race, detached result. |
 | `tool-jobs/registry.ts` | The shared registry: caller, settle callback, durable running record, boot sweep. |
 | `tool-jobs/report.ts` | Report text and the `enqueuePrompt` call. Pure text builder plus one delivery function. |

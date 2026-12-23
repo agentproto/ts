@@ -32,7 +32,11 @@ export interface ToolJobRegistryOptions {
 
 interface Entry {
   job: ToolJob
-  controller: AbortController
+  /** The job's abort controller, held only while the job runs. A settled entry stays in the map
+   *  for the retention window (24 h), and the run's abort listeners close over the whole call
+   *  (for a detached MCP call: its per-request server, ~6 MB): holding the controller past the
+   *  settle kept all of that alive for a day. Released at the settle transition (`sync`). */
+  controller?: AbortController
   /** Set when a settle must not be reported (the caller session was killed). */
   silent?: boolean
   reason?: ToolJobFailureReason
@@ -141,6 +145,9 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
     }
     if (bgJob.status !== "running") {
       entry.final = true
+      // Nothing aborts a settled job: drop the controller (and, through its signal, the run's
+      // listeners and everything they close over). `cancel`/`timeOut` read it before settling.
+      entry.controller = undefined
       closeOpen(job)
     }
     return job
@@ -271,10 +278,11 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
       const entry = live(id)
       if (!entry || entry.job.status !== "running") return false
       entry.reason = "cancelled"
+      const controller = entry.controller
       const ok = bg.settle(id, "cancelled", reason ?? "cancelled")
       if (ok) {
         live(id)
-        entry.controller.abort(new Error(reason ?? "tool job cancelled"))
+        controller?.abort(new Error(reason ?? "tool job cancelled"))
       }
       return ok
     },
@@ -283,10 +291,11 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
       const entry = live(id)
       if (!entry || entry.job.status !== "running") return false
       entry.reason = "timed-out"
+      const controller = entry.controller
       const ok = bg.settle(id, "timed-out", reason ?? "timed out")
       if (ok) {
         live(id)
-        entry.controller.abort(new Error(reason ?? "tool job timed out"))
+        controller?.abort(new Error(reason ?? "tool job timed out"))
       }
       return ok
     },
@@ -298,9 +307,10 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
         if (!entry || entry.job.callerSessionId !== caller || entry.job.status !== "running") continue
         entry.silent = true
         entry.reason = "session-killed"
+        const controller = entry.controller
         if (bg.settle(entry.job.id, "cancelled", "session killed")) {
           live(entry.job.id)
-          entry.controller.abort(new Error("session killed"))
+          controller?.abort(new Error("session killed"))
           n++
         }
       }

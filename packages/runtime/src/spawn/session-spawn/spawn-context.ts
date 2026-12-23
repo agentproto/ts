@@ -108,6 +108,8 @@ export interface SpawnContext {
   appendSystemPromptChannel: string | undefined
   resolveSpawnDedupe: (() => Promise<SpawnDedupeMode>) | undefined
   secretSessionProvider: SecretSessionProvider | undefined
+  /** Vault spaces for the blind-secrets session, resolved and validated at intake. */
+  secretSpaces?: string[]
   resolveProvenanceWrapGh: (() => Promise<boolean>) | undefined
   resolveFooterSkipRepos: (() => Promise<readonly string[]>) | undefined
   resolveFooterOwnerOrgs: (() => Promise<readonly string[]>) | undefined

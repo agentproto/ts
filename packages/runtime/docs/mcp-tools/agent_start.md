@@ -1422,9 +1422,10 @@ carrying that label. A live session is never resumed.
 
 ## secrets
 
-Blind secrets for a LOCAL spawn: `{ mode: "blind", allow: ["<secret name>", ...], allowHosts?: ["<host>", ...] }`.
+Blind secrets for a LOCAL spawn: `{ mode: "blind", allow?: ["<secret name>", ...], spaces?: ["<project/env>", ...] | "default", allowHosts?: ["<host>", ...] }`
+(at least one of `allow` / `spaces`).
 The daemon asks the configured secrets broker for a session limited to the
-`allow` names and hands the agent only fake tokens (same shape as the real
+`allow` names (and, on the agent lane, to the named vault spaces) and hands the agent only fake tokens (same shape as the real
 key, useless elsewhere) in its environment, plus `HTTPS_PROXY`/`HTTP_PROXY`
 and the CA bundle variables. The real value is substituted by the broker on
 the wire, only toward the hosts and methods the secret's rule allows (reads by
@@ -1438,6 +1439,25 @@ Refused with `secrets_not_enabled` when no broker is configured
 vault, unreachable broker); the same field is accepted on `POST /sessions/agent`. An empty `allow` opens a session with no secrets. Without `allowHosts`
 other hosts pass through untouched; with it the session is closed to every
 other host (the harness's own API host must then be listed).
+
+`spaces` scopes the session to vault spaces (`project/env`, e.g. `acme/dev`,
+or `legacy`; lowercase `[a-z0-9_-]`, 32 characters per segment) and needs the
+broker's agent lane, which is off by default: set
+`AGENTPROTO_SECRETS_AGENT_LANE=1` on the daemon (with
+`AGENTPROTO_SECRETS_BROKER_DIR`, or `AGENTPROTO_SECRETS_AGENT_SOCK` for another
+`agent.sock`, such as the public one of an isolated install). The agent lane
+opens and revokes the session over `agent.sock` only (never the admin socket),
+the session lifetime is the broker's own ceiling (`--agent-max-ttl`), and
+`allowHosts` must be hosts the broker's operator pre-approved. Without the
+flag the admin lane is unchanged and `spaces` is refused with
+`secrets_spaces_unsupported`. On the agent lane the scope must name at least one
+space or secret.
+
+`spaces: "default"` uses the workspace's entry in the daemon's local config
+(machine-level, never in a repo): `"secrets": { "defaultSpaces": { "<workspace slug>": ["acme/dev"] } }`
+in `config.json`. The workspace is `workspaceSlug`, or the one containing
+`cwd`. No entry means `secrets_spaces_unresolved`. A session started without
+`secrets` gets no proxy, no fake token and no broker session.
 
 ## deviceBridge
 

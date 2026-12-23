@@ -239,7 +239,7 @@ export function registerWorktreeGcTools(ctx: SessionToolsContext): void {
             "salvage). `park` commits an idle worktree's uncommitted changes on its own branch, " +
             "locally (a detached one gets a `leftover/*` branch). `publish` pushes a tip whose " +
             "stored verdict is `salvage`, opens a DRAFT PR and removes the worktree, keeping the " +
-            "branch. Each is re-checked first (same tip, idle for the configured window or 48 h, " +
+            "branch. Each is re-checked first (same tip, quiet for the configured window, else 1 to 48 h depending on how its last session ended, " +
             "no live session, no secret, never an unpushed tip to a public repo). Results are in " +
             "`leftovers`: `parked`, `published`, `needs-human` or `skipped`, with the reason. Without " +
             "`apply`, only the checks run (`would-park`, `would-publish`)."

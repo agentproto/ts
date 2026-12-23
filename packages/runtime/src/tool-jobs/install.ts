@@ -10,7 +10,7 @@ import type { Grant } from "@agentproto/policy"
 
 import { loadConfig } from "../config/config.js"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
-import { isBuiltinDetachTool, resolveDetach } from "./detach-config.js"
+import { isBuiltinDetachTool, isDetachRunTool, resolveDetach } from "./detach-config.js"
 import { createReportDeliveryPort, type DeliveryPortEvents, type DeliveryPortRegistry } from "./delivery-port.js"
 import { exposedTargetOf } from "./exposed-targets.js"
 import { toolJobRegistry } from "./registry.js"
@@ -255,7 +255,8 @@ export function detachServer(server: McpServer, callerSessionId: string | undefi
     callerSessionId,
     registry: toolJobRegistry,
     resolve: resolveDetach,
-    injectsArgument: isBuiltinDetachTool,
+    injectsArgument: tool => isBuiltinDetachTool(tool),
+    wrapsUiTool: tool => isDetachRunTool(tool),
     waitAdapterOf,
     settings: settingsCache.get,
     isCallerWakeable: id => isWakeableCaller(activeSessions, id),

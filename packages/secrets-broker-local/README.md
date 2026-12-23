@@ -27,3 +27,13 @@ const s = await broker.openSession({ label: "agent-run", ttlSec: 3600, secrets: 
 fakes (omitted = every stored secret, an empty list = none), and an unknown name
 is refused before any session opens. `allowHosts` sets the session's egress
 allow list.
+
+## Agent-lane sessions
+
+`LocalBrokerAgent.openSession({ label, spaces?, secrets?, allowHosts?, ttlSec? })` opens a
+closed session over `agent.sock` (`POST /v1/run/session`) limited to vault spaces
+(`project/env`) and/or secret names, and returns the proxy URL, the path of a per-session
+CA file (private temp dir, removed on revoke) and the fake-token environment. It never
+receives or returns a real value. Environment names outside the broker CLI's allowlist
+(loader, proxy and CA variables, for example) are dropped, and a non-loopback proxy
+address is refused. `revokeSession(id)` closes it. An empty scope is refused client-side.

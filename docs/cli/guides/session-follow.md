@@ -21,7 +21,7 @@ Sentinels watch external subjects (a PR, CI). Follows watch other *sessions*.
 | `crashed` | a followed session ended with status `error` or reason `crashed` |
 | `pr-opened` | a followed session got a new PR activity |
 | `pr-merged` | a followed session's PR activity reached `done` (closed-unmerged / cancelled is ignored) |
-| `task-changed` | a task on the followed board (`selector.boardId`) changed: created, claimed, a status transition, or a release. A pure field edit is ignored |
+| `task-changed` | a task on the followed board (`selector.boardId`) changed: created, claimed, a status transition, a release, a hold (`flagged`), a dependent becoming ready (`unblocked`), or a system batch (`bulk`, one event per board; its digest line lists up to five task ids, then `…`). A pure field edit is ignored |
 
 `events` defaults to all of them. Empty (silent no-op) turns are dropped unless
 `skipEmptyTurns: false`.

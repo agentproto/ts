@@ -26,6 +26,7 @@ import {
   OPENCODE_SPAWN_ENFORCED_POSTURES,
   opencodePermissionForPosture,
 } from "./opencode-permission.js"
+import { CODEX_CONFIG_ENV, codexGuardedPathConfig } from "./codex-shell-path.js"
 import { applySessionSkills, readSessionSkillsMetadata } from "./session-skills.js"
 import {
   NATIVE_MEMORY_DIR,
@@ -35,6 +36,7 @@ import {
   writeNativeMemorySnapshot,
 } from "./native-memory.js"
 import { terminateChildTree } from "./process-tree.js"
+import { assertStartTimeoutMs, createStartBudget, DEFAULT_START_TIMEOUT_MS } from "./start-timeout.js"
 import { registerChildPid, unregisterChildPid } from "./child-registry.js"
 import { resolveNpxFastPath } from "./npx-fast-path.js"
 import { resolveWindowsBatchSpawn, windowsBatchShellOption } from "./win32-spawn.js"
@@ -221,6 +223,10 @@ export function spawnErrorWithStderr(
  *  descendant that inherited the pipe can keep it open, hence the bound. */
 const STDERR_DRAIN_MS = 1_000
 
+/** How long a failed start waits for the protocol arm to close: an arm whose
+ *  peer never answered may not answer its close either. */
+const FAILED_START_CLOSE_MS = 5_000
+
 function streamClosed(stream: Readable | null | undefined, timeoutMs: number): Promise<void> {
   if (!stream || stream.closed || stream.readableEnded) return Promise.resolve()
   return new Promise(resolve => {
@@ -256,6 +262,8 @@ export function createAgentCliRuntime(
   const runtime: AgentCliRuntime = {
     definition,
     async start(opts?: AgentCliStartOptions): Promise<AgentCliRuntimeSession> {
+      // Before anything is spawned: a refusal must leave nothing to clean up.
+      if (opts?.startTimeoutMs !== undefined) assertStartTimeoutMs(opts.startTimeoutMs)
       const cwd = opts?.cwd ?? process.cwd()
       // Read the override from the host, before applying per-session env.
       // Only replace the npm launcher; retain the harness's ACP flags.
@@ -1017,6 +1025,11 @@ export function createAgentCliRuntime(
           claim?.end(started)
         }
       }
+      // Codex's login shell would put the real tools back ahead of the command
+      // guard's shims. Last inline-config write, and after the state home: the
+      // config file it reads is the one this spawn will use.
+      const codexConfig = definition.id === "codex" ? codexGuardedPathConfig(opts?.env, env) : undefined
+      if (codexConfig !== undefined) env[CODEX_CONFIG_ENV] = codexConfig
       // The isolated credential data home is inherited by everything the
       // agent runs, so a tool deriving its cache from it (pnpm's store) would
       // build a fresh one per session. Link those caches back to the
@@ -1290,37 +1303,62 @@ export function createAgentCliRuntime(
           (systemPromptDecl?.via === "argv" && definition.protocol === "proprietary"))
           ? systemPromptText
           : undefined
+      // Every failed start ends here. The tree goes first: closing the arm can
+      // make the direct child exit, and its descendants (the real adapter
+      // behind an npx wrapper, a command it is blocked on) would then reparent
+      // to init, out of reach.
+      const abandonStart = async (): Promise<void> => {
+        if (child) {
+          await terminateChildTree(child)
+          if (!child.killed) child.kill("SIGTERM")
+        }
+        abortController.abort()
+        let closeTimer: ReturnType<typeof setTimeout> | undefined
+        await Promise.race([
+          arm.close().catch(() => {}),
+          new Promise<void>(resolve => {
+            closeTimer = setTimeout(resolve, FAILED_START_CLOSE_MS)
+          }),
+        ])
+        clearTimeout(closeTimer)
+        // The failed write can be seen before the lines that explain it.
+        await streamClosed(child?.stderr, STDERR_DRAIN_MS)
+        await releaseStateHome()
+      }
+      const startBudget = createStartBudget(
+        definition.id,
+        opts?.startTimeoutMs ?? definition.session?.start_timeout_ms ?? DEFAULT_START_TIMEOUT_MS,
+      )
       try {
-        await arm.connect({
-          cwd,
-          env,
-          abortSignal: abortController.signal,
-          ...(opts?.resumeSessionId
-            ? { resumeSessionId: opts.resumeSessionId }
-            : {}),
-          ...(opts?.mcpServers ? { mcpServers: opts.mcpServers } : {}),
-          ...(configModel ? { model: configModel } : {}),
-          ...(optEffort ? { effort: String(optEffort) } : {}),
-          ...(configMode ? { mode: configMode } : {}),
-          // Channel decision above: `acp-meta` (the arm's `_meta.systemPrompt`)
-          // or a `proprietary` arm's own `argv` push.
-          ...(connectSystemPrompt !== undefined
-            ? { appendSystemPrompt: connectSystemPrompt }
-            : {}),
-          ...(opts?.onActivity ? { onActivity: opts.onActivity } : {}),
-          ...(turnIdleTimeoutMs !== undefined ? { turnIdleTimeoutMs } : {}),
-          ...(opts?.permissionHold ? { permissionHold: true } : {}),
-        })
+        await startBudget.within(
+          arm.connect({
+            cwd,
+            env,
+            abortSignal: abortController.signal,
+            ...(opts?.resumeSessionId
+              ? { resumeSessionId: opts.resumeSessionId }
+              : {}),
+            ...(opts?.mcpServers ? { mcpServers: opts.mcpServers } : {}),
+            ...(configModel ? { model: configModel } : {}),
+            ...(optEffort ? { effort: String(optEffort) } : {}),
+            ...(configMode ? { mode: configMode } : {}),
+            // Channel decision above: `acp-meta` (the arm's `_meta.systemPrompt`)
+            // or a `proprietary` arm's own `argv` push.
+            ...(connectSystemPrompt !== undefined
+              ? { appendSystemPrompt: connectSystemPrompt }
+              : {}),
+            ...(opts?.onActivity ? { onActivity: opts.onActivity } : {}),
+            ...(turnIdleTimeoutMs !== undefined ? { turnIdleTimeoutMs } : {}),
+            ...(opts?.permissionHold ? { permissionHold: true } : {}),
+          }),
+          "the protocol handshake",
+        )
       } catch (err) {
         // The child died (or the handshake failed) before `start()` resolved;
         // carry its stderr tail into the caller's spawn error so a workflow
         // step names the real cause instead of only the transport's "ACP
         // connection closed".
-        await arm.close().catch(() => {})
-        if (child && !child.killed) child.kill("SIGTERM")
-        // The failed write can be seen before the lines that explain it.
-        await streamClosed(child?.stderr, STDERR_DRAIN_MS)
-        await releaseStateHome()
+        await abandonStart()
         throw spawnErrorWithStderr(err, stderrBuf, definition.id)
       }
 
@@ -1342,9 +1380,7 @@ export function createAgentCliRuntime(
         arm.modelApplyRejection
       ) {
         const { requested, reason } = arm.modelApplyRejection
-        await arm.close().catch(() => {})
-        if (child && !child.killed) child.kill("SIGTERM")
-        await releaseStateHome()
+        await abandonStart()
         throw derivedModelRefusalError(definition, requested, reason)
       }
 
@@ -1357,14 +1393,20 @@ export function createAgentCliRuntime(
       // on a model — and a bill — the operator didn't name, so refuse the
       // spawn instead of continuing silently.
       if (optModel && modelApply === "command") {
-        const commandResult = await applyModelCommand(arm, String(optModel))
+        // A failed switch is reported, never thrown; only the deadline throws,
+        // and it is fatal for every adapter: a CLI that stopped answering here
+        // would not answer the first real prompt either.
+        const commandResult = await startBudget
+          .within(applyModelCommand(arm, String(optModel)), `the '/model ${String(optModel)}' turn`)
+          .catch(async (err: unknown) => {
+            await abandonStart()
+            throw spawnErrorWithStderr(err, stderrBuf, definition.id)
+          })
         if (
           !commandResult.applied &&
           definition.routeSelection === "derived-from-model"
         ) {
-          await arm.close().catch(() => {})
-          if (child && !child.killed) child.kill("SIGTERM")
-          await releaseStateHome()
+          await abandonStart()
           throw derivedModelRefusalError(
             definition,
             String(optModel),

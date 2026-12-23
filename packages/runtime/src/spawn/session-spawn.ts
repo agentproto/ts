@@ -83,7 +83,7 @@ import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "../git/provenance-skip
 import { type ClerkHookConfig } from "@agentproto/clerk"
 import { revokeSessionTokens } from "../sessions/credentials.js"
 import type { NotifyParentEvent } from "../sessions/notify-parent.js"
-import { holdSecretSession, releaseSecretSession, SecretSessionOpenError, type SecretSessionProvider } from "../secret-session.js"
+import { holdSecretSession, releaseSecretSession, secretRequestExtras, SecretSessionOpenError, type SecretSessionProvider } from "../secret-session.js"
 import { sessionTokenModeOf } from "../config/identity-defaults.js"
 import { preCompactCommandFor } from "../config/native-hooks-defaults.js"
 import { permissionAllowFor } from "../permissions/permission-grants.js"
@@ -282,7 +282,7 @@ export interface SpawnAgentSessionDeps {
 export interface SpawnAgentSessionInput {
   /** Blind-secrets session for a LOCAL spawn: the agent gets fake tokens and a
    *  proxy, never the real values. See `secret-session.ts`. */
-  secrets?: { mode: "blind"; allow: string[]; allowHosts?: string[] }
+  secrets?: { mode: "blind"; allow?: string[]; spaces?: string[] | "default"; allowHosts?: string[] }
   /** Host-reserved session id (MCP task projection): the spawn uses it instead of minting one, so the id can be
    *  recorded durably before the session exists. Internal: not part of the `agent_start` tool schema. */
   reservedSessionId?: string
@@ -859,7 +859,7 @@ export type SpawnAgentSessionResult =
         | "app_boundary_unenforceable"
         | "secrets_not_enabled"
         | "secrets_unsupported_target"
-        | "secrets_open_failed" | "unknown_bundle"
+        | "secrets_open_failed" | "secrets_spaces_unsupported" | "secrets_spaces_unresolved" | "unknown_bundle"
         | "orchestrator_not_enabled"
         | "orchestrator_max_depth_exceeded"
         | "orchestrator_child_quota_exceeded"
@@ -1086,8 +1086,8 @@ async function spawnAgentSessionOnce(
       const secrets = ctx.input.secrets
       secretEnvOpening ??= secretSessionProvider({
         sessionId: mintedSessionId,
-        allow: secrets.allow,
-        ...(secrets.allowHosts ? { allowHosts: secrets.allowHosts } : {}),
+        allow: secrets.allow ?? [],
+        ...secretRequestExtras(secrets, ctx.secretSpaces),
       }).then(
         grant => {
           holdSecretSession(mintedSessionId, grant)

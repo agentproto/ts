@@ -329,6 +329,9 @@ const sessionSchema = z.object({
   // hermes) should declare this — applying it broadly would risk
   // false-positiving on another adapter's legitimately long turns.
   turn_idle_timeout_ms: z.number().int().min(1000).optional(),
+  // No default here: the driver applies DEFAULT_START_TIMEOUT_MS. Declare it
+  // for a CLI whose first start legitimately takes longer.
+  start_timeout_ms: z.number().int().min(1000).optional(),
   max_turns: z.number().int().positive().optional(),
   context_carryover: z.boolean().default(true),
 }).strict()

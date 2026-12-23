@@ -189,7 +189,7 @@ export const maintainRunInputShape = {
 		.boolean()
 		.optional()
 		.describe(
-			"With applyMerged, settle work left idle for 48 h by stopped sessions: commit uncommitted changes locally, " +
+			"With applyMerged, settle work left by stopped sessions, once quiet for 1 to 48 h depending on how the last one ended: commit uncommitted changes locally, " +
 				"push reviewed `salvage` work as a draft PR (never unpushed work to a public repo) and remove its worktree. " +
 				"Doubtful cases are listed in the report, untouched. Default false.",
 		),

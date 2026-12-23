@@ -325,6 +325,38 @@ describe("AIP-58 §6 Journal — WorkflowRunner.retry() (P5)", () => {
     expect(events?.[0]).toMatchObject({ type: "run.created", data: { workflowId: "five-step-chain", retryOf: original.runId } })
   })
 
+  it("a file run tells the session that asked for it, and a retry tells the session that retries", async () => {
+    const wf = makeFiveStepWorkflow()
+    const path = join(tmpDir, "WORKFLOW.md")
+    writeFileSync(path, wf.manifest, "utf8")
+    const sent: Array<{ to: string; urgency: string; milestone: unknown }> = []
+    const runner = createWorkflowRunner({
+      registry: makeMockRegistry({
+        sendMessage: async msg => {
+          sent.push({ to: msg.to, urgency: msg.urgency, milestone: msg.data?.milestone })
+          return { messageId: msg.id, delivered: null, queued: false, urgencyApplied: msg.urgency }
+        },
+      }),
+      sessionEvents: createSessionEventBus(),
+      resolveAgentAdapter: makeMockAdapter(),
+      persist: true,
+      persistPath,
+      runsRoot,
+      compileWorkflow: (handle) => compileWorkflow(handle, { tools: wf.tools, candidates: wf.candidates }),
+    })
+
+    const original = await runner.startFromFile({ path, input: { n: 1 }, callerSessionId: "sess_a" })
+    expect((await waitTerminal(runner, original.runId))?.status).toBe("failed")
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toEqual({ to: "sess_a", urgency: "next-turn", milestone: "failed" })
+
+    const result = await runner.retry(original.runId, { callerSessionId: "sess_b" })
+    if (!result.ok) throw new Error("unreachable")
+    expect((await waitTerminal(runner, result.run.runId))?.status).toBe("done")
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1]).toEqual({ to: "sess_b", urgency: "next-turn", milestone: "succeeded" })
+  })
+
   it("input overrides on retry invalidate the affected steps (and only those)", async () => {
     const wf = makeFiveStepWorkflow()
     const path = join(tmpDir, "WORKFLOW.md")

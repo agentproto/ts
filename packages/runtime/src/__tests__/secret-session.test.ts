@@ -8,7 +8,9 @@ import {
   type BrokerSessionClient,
 } from "../secret-session.js"
 import { agentStartInputSchema } from "../spawn/agent-start-schema.js"
-import { LocalBroker } from "@agentproto/secrets-broker-local"
+import { LocalBroker, LocalBrokerAgent, isValidSpace } from "@agentproto/secrets-broker-local"
+import { isValidSpaceName } from "../secret-session.js"
+import type { AgentLaneClient } from "../secrets/agent-lane.js"
 
 const FAKE = "sk_test_FAKEFAKEFAKEFAKEFAKE"
 
@@ -81,5 +83,14 @@ describe("adapter drift guard", () => {
     type Adapter = new (o: { stateDir: string }) => BrokerSessionClient
     const ctor: Adapter = LocalBroker
     expect(typeof ctor).toBe("function")
+  })
+
+  it("the agent-lane adapter satisfies the structural client, and both space predicates agree", () => {
+    // Compile-time check (tsc --noEmit), like the admin-lane one above.
+    type Adapter = new (o: { agentSocket: string }) => AgentLaneClient
+    const ctor: Adapter = LocalBrokerAgent
+    expect(typeof ctor).toBe("function")
+    const samples = ["acme/dev", "legacy", "a/b", "acme_1/prod-2", "", "acme", "Acme/dev", "a/b/c", "legacy/x", "x/legacy", "-a/b", "a".repeat(33) + "/b"]
+    for (const v of samples) expect(isValidSpaceName(v)).toBe(isValidSpace(v))
   })
 })
