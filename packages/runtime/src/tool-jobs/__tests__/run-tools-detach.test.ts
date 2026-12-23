@@ -5,7 +5,6 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mkdtempSync, readdirSync, rmSync } from "node:fs"
-import { stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -157,7 +156,19 @@ async function harness(kit: Kit, settings: { hostDefault?: DetachSetting; wakeab
   return { client, registry, reports, dir, fake }
 }
 
-/** Drive the fake clock until the call answers (the threshold timer is the only one faked). */
+const DEADLINE_MS = 10_000
+// Above the wall-clock deadline of the helpers below, so a slow machine fails on a message, not on the test timeout.
+vi.setConfig({ testTimeout: 30_000 })
+
+const yieldToIo = () => new Promise<void>(r => setImmediate(r))
+
+/**
+ * Drive the fake clock until the call answers, bounded by a wall-clock deadline (Date is not faked).
+ * The job file is written (real I/O, as slow as the machine) before the threshold timer is armed,
+ * and the request's own 60 s timeout sits on the same fake clock. So: only yield to I/O until a
+ * second timer exists (the request's timeout plus the threshold or stop timer), then advance a
+ * step; the total fake time advanced is capped well below 60 s whatever the machine's speed.
+ */
 async function answer(p: Promise<unknown>): Promise<unknown> {
   let out: unknown
   let done = false
@@ -165,22 +176,24 @@ async function answer(p: Promise<unknown>): Promise<unknown> {
     out = r
     done = true
   })
-  // Small steps with a real I/O turn between them: the job file is written before the threshold
-  // timer is armed, and the request's own 60 s timeout is on the same fake clock.
-  for (let i = 0; i < 400 && !done; i++) {
-    await vi.advanceTimersByTimeAsync(AFTER_MS / 4)
-    await stat(tmpdir())
-    await new Promise<void>(r => setImmediate(r))
+  const deadline = Date.now() + DEADLINE_MS
+  let advanced = 0
+  while (!done && Date.now() < deadline) {
+    if (vi.getTimerCount() >= 2 && advanced < 30_000) {
+      await vi.advanceTimersByTimeAsync(AFTER_MS)
+      advanced += AFTER_MS
+    }
+    await yieldToIo()
   }
+  expect(done, "the call answered before the deadline").toBe(true)
   await tracked
   return out
 }
 
+/** Wait for a condition on real I/O, bounded by a wall-clock deadline. No fake time is needed. */
 async function until(cond: () => boolean): Promise<void> {
-  for (let i = 0; i < 400 && !cond(); i++) {
-    await vi.advanceTimersByTimeAsync(5)
-    await new Promise<void>(r => setImmediate(r))
-  }
+  const deadline = Date.now() + DEADLINE_MS
+  while (!cond() && Date.now() < deadline) await yieldToIo()
   expect(cond()).toBe(true)
 }
 
