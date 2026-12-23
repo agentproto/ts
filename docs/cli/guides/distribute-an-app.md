@@ -229,8 +229,11 @@ from `--base` when nothing changed, so a no-op build produces no diff.
 renders the daemon's embedded first-party fallback
 (`packages/runtime/src/first-party-catalog.ts`); the same file is
 regenerated from the live published catalog by
-`pnpm --filter @agentproto/runtime catalog:first-party`, which the
-`catalog-sync.yml` workflow runs before opening its sync PR.
+`pnpm --filter @agentproto/runtime catalog:first-party`, which runs with
+each release that bumps `@agentproto/runtime`
+(`scripts/version-packages.mjs`). Publishing an app needs no change in this
+repo: daemons read the live catalog, and the embedded list is only used when
+that catalog is unreachable and no copy of it is on disk.
 
 ### The public catalog flow
 
