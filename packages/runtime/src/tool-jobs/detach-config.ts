@@ -85,6 +85,10 @@ export const BUILTIN_DETACH_WAIT_TOOLS: Readonly<Record<string, DetachSetting>> 
  * applies only to a call for which `waits(args)` is true. A call that does not wait stays
  * synchronous (its fast answer carries an id the caller needs) unless the call itself asks.
  * Each tool's PR adds one entry.
+ *
+ * `conversation_run` and `jury_run` are plain jobs, with no wait adapter, on purpose: their `wait`
+ * is an in-memory promise (nothing polls), and the run id is created inside the handler, so an
+ * adapter could not find the run from the arguments (design 5.4).
  */
 export const BUILTIN_DETACH_RUN_TOOLS: Readonly<Record<string, DetachRunTool>> = Object.freeze({
   // A plain job, no wait adapter (design 5.4): the handler holds only an in-memory promise on the
@@ -93,6 +97,8 @@ export const BUILTIN_DETACH_RUN_TOOLS: Readonly<Record<string, DetachRunTool>> =
   // `waits` mirrors the handler (`input.wait && effectivePrompt`): `effectivePrompt` comes only from `prompt`
   // (a string, a content block or a block array), so any truthy `prompt` waits.
   agent_start: { setting: { mode: "auto" }, waits: args => args.wait === true && Boolean(args.prompt) },
+  conversation_run: { setting: { mode: "auto" }, waits: args => args.wait === true },
+  jury_run: { setting: { mode: "auto" }, waits: args => args.wait === true },
 })
 
 /** True when `tool` (a bare native name) is in the run table. */

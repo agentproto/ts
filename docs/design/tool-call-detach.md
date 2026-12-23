@@ -586,7 +586,8 @@ part.
 |---|---|---|
 | `review_run` (waits by default), `cron_run` (waits by default), `app_call`, `task_update` with a verify gate | Block until the run settles. No notice to the caller, or a notice that does not wake. | Not in slice 1 (see section 7); opt in per tool with `tools.detach`. |
 | `agent_start` with `wait: true` | Blocks for the child's whole first turn. Nothing tells the caller when it ends. | 3, **done**: a run table entry (`auto`, only for a call with `wait: true` and a non-empty `prompt`), as a plain job. See below. |
-| `conversation_run` / `jury_run` with `wait: true`, `device_prompt` with `wait`, `app_run` sequence | Block for a whole turn or run. Nothing tells the caller when it ends. | 3, one entry each in the run table of section 2.2 (built-in `auto` only for a call that waits), as plain jobs first, then a subscription where one exists (`notifyParent`, a one-shot follow). |
+| `conversation_run` / `jury_run` with `wait: true` | Block for a whole run. Nothing tells the caller when it ends. | 3, **done**: one run table entry each (`auto`, only for a call with `wait: true`), as plain jobs. See below. |
+| `device_prompt` with `wait`, `app_run` sequence | Block for a whole turn or run. Nothing tells the caller when it ends. | 3, one entry each in the run table of section 2.2 (built-in `auto` only for a call that waits), as plain jobs first, then a subscription where one exists (`notifyParent`, a one-shot follow). |
 | `workflow_start` | Already returns at once. Its outcome notice was `fyi`, so it never woke the caller. | 3 (done): the outcome notice (succeeded, failed) is `next-turn` when a session asked for the run (`callerSessionId`); approval and input pauses stay `fyi`. |
 
 `agent_start` is a plain job, with no wait adapter, on purpose. A wait adapter
@@ -635,6 +636,18 @@ normal answer (`id`, `output`).
   answer of a `wait: true` call, so the report (cut at 2 000 characters) keeps them
   whatever the size of the descriptor; a very long `output` is still cut and the report
   points to `tool_job_get`.
+
+`conversation_run` and `jury_run` (a call with `wait: true`) are plain jobs, with no
+wait adapter, on purpose: `runner.wait` is an in-memory promise that nothing polls,
+and the run id is created inside the handler, so an adapter could not find the run
+from the call's arguments. `tool_job_cancel` ends the job, not the run: the run is
+durable, costs money and has its own `conversation_cancel` / `jury_cancel`, so the
+handler ignores the abort and the answer is `stopped: false`. After a daemon restart
+the job is reported `host-restart` and the run reads `interrupted` (resume it with
+`resume`). The run id is in the report; before it, call `conversation_status` /
+`jury_status` with no id and take the newest row with `status: "running"`.
+The job record keeps a second copy of the request and of the report for 24 h, private
+subject included, owner-only (0600) like every job file.
 
 ## 6. What stays synchronous
 

@@ -2,7 +2,7 @@
  * MCP tools for the jury primitive (`@agentproto/jury`):
  *
  *   jury_run     start a jury (or resume an interrupted one) → `juryId`;
- *                `wait: true` blocks until the report is ready
+ *                `wait: true` waits for the report
  *   jury_status  read a run: live progress, then the full report
  *   jury_cancel  stop a running jury (its juror sessions are killed)
  *
@@ -55,7 +55,8 @@ export function registerJuryTools(server: McpServer, opts: RegisterJuryToolsOpti
     "jury_run",
     "Run a jury: independent jurors score a subject against criteria, blind first, then see each " +
       "other's anonymised scores and debate for a bounded number of rounds. Returns a `juryId` at " +
-      "once (poll `jury_status`); `wait: true` blocks until the report. `request` is a JuryRequest " +
+      "once (poll `jury_status`); `wait: true` waits for the report, and a long wait returns a job id " +
+      "instead (the report then arrives as a prompt; `tool_job_cancel` ends the job, not the run: use `jury_cancel`). `request` is a JuryRequest " +
       "(see @agentproto/jury CONTRACT.md): `subject`, `criteria`, and either `jury` (a name from " +
       "~/.agentproto/juries.json) or inline `jurors`. `resume: <juryId>` continues an interrupted, " +
       "cancelled or failed run from its last complete round, in fresh juror sessions.",

@@ -52,7 +52,7 @@ export const juryToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "Without `wait`: `juryId`, `status`, `journalPath`. With `wait`: the run view (`status`, `juryStatus`, `report`).",
+        "Without `wait`: `juryId`, `status`, `journalPath`. With `wait`: the run view (`status`, `juryStatus`, `report`). A `wait: true` call that outlasts the host's detach threshold returns a detached result with a job id instead, and you are prompted with the report when the run ends: do not loop on it. The `juryId` is in that report; before it, call `jury_status` with no id and take the newest row with `status: \"running\"`. `tool_job_cancel` ends only the job, never the run (it keeps running and spending): stop it with `jury_cancel`. After a daemon restart the job is reported `host-restart` and the run reads `interrupted`: continue it with `jury_run { resume }`.",
       pitfalls: [
         "A `jury` name that `juries.json` does not define is an error that lists the names that exist; inline `jurors` always work.",
         "A `private` subject is sent only to jurors whose `exposure` is in `protocol.allowExposure`; the others are dropped with class `policy` before anything is sent.",
