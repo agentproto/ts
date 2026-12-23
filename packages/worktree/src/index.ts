@@ -258,13 +258,13 @@ export {
 } from "./gc.js"
 export {
   resolveLeftovers,
-  DEFAULT_LEFTOVER_IDLE_HOURS,
   LEFTOVER_BRANCH_PREFIX,
   NEW_PR_LIMIT_REASON,
   type LeftoverRequest,
   type LeftoverOutcome,
   type ResolveLeftoversOptions,
 } from "./leftovers.js"
+export { LEFTOVER_IDLE_HOURS, leftoverIdleRule, type LeftoverIdleRule } from "./leftover-idle.js"
 export {
   proveDirtCarriesNoWork,
   type DirtyNoWorkCase,

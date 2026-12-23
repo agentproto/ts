@@ -78,6 +78,12 @@ const sessionRefSchema = z.object({
   costUsd: z.number().optional(),
   tokensIn: z.number().optional(),
   tokensOut: z.number().optional(),
+  // How the session ended (`leftover-idle.ts`). `.catch`: an odd value here
+  // must not drop the row, which would hide a live session from the gc.
+  kind: z.string().optional().catch(undefined),
+  endedReason: z.string().optional().catch(undefined),
+  killedMidTurn: z.boolean().optional().catch(undefined),
+  parentSessionId: z.string().optional().catch(undefined),
 })
 export type SessionRef = z.infer<typeof sessionRefSchema>
 

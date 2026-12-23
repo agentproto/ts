@@ -99,8 +99,9 @@ Usage:
                    Named auth profile the reviewers given by
                    --review-model-small/--review-model-large bill.
   --resolve-leftovers
-                   With --apply-merged, settle what stopped sessions left idle
-                   for 48 h: commit uncommitted changes locally, open a draft
+                   With --apply-merged, settle what stopped sessions left,
+                   once quiet for 1 to 48 h depending on how the last
+                   session ended: commit uncommitted changes locally, open a draft
                    PR for reviewed work worth keeping (never pushes unpushed
                    work to a public repo), then remove its worktree. What is
                    doubtful stays untouched, listed in the report.

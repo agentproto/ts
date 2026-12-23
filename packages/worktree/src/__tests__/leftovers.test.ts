@@ -214,11 +214,59 @@ describe("park", () => {
     await untouched(s.wt, s.tip)
   })
 
-  it("does not touch a worktree changed within the idle window (48 h by default)", async () => {
+  it("does not touch a worktree changed within the idle window (48 h when no session is known)", async () => {
     const s = await setup({ nowOffsetMs: 47 * HOUR })
     await writeFile(join(s.wt, "work.txt"), "recent\n")
-    expect(await s.park()).toMatchObject({ result: "skipped", reason: "changed too recently" })
+    expect(await s.park()).toMatchObject({ result: "skipped", reason: expect.stringMatching(/waits 48 h/) })
     await untouched(s.wt, s.tip)
+  })
+
+  describe("waits according to how the last agent session ended", () => {
+    const at = (hoursFromNow: number) => new Date(Date.now() + hoursFromNow * HOUR).toISOString()
+    /** Uncommitted work, sessions in the registry, `quietHours` after now. */
+    const parkAfter = async (quietHours: number, rows: Record<string, unknown>[], over: Partial<ResolveLeftoversOptions> = {}) => {
+      const s = await setup({ nowOffsetMs: quietHours * HOUR })
+      await writeFile(join(s.wt, "work.txt"), "left\n")
+      const sessionsPath = join(s.root, "sessions.json")
+      const sessions = rows.map((r) => ({ id: "s1", kind: "agent-cli", status: "killed", startedAt: at(-5), endedAt: at(0), cwd: s.wt, ...r }))
+      await writeFile(sessionsPath, JSON.stringify({ sessions }))
+      const r = await s.park({ sessionsPath, ...over })
+      if (r.result !== "parked") await untouched(s.wt, s.tip)
+      return r
+    }
+    const parent = (status: string) => ({ id: "p1", status, cwd: "/elsewhere" })
+
+    it.each([
+      ["marked completed", 1, [{ endedReason: "operator-completed" }]],
+      ["stopped, no parent", 6, [{ endedReason: "operator-stopped" }]],
+      ["stopped, parent closed", 6, [{ endedReason: "operator-stopped", parentSessionId: "p1" }, parent("killed")]],
+      ["stopped, parent open", 24, [{ endedReason: "operator-stopped", parentSessionId: "p1" }, parent("running")]],
+      ["stopped, parent unknown", 24, [{ endedReason: "operator-stopped", parentSessionId: "gone" }]],
+      ["completed but cut mid-turn", 24, [{ endedReason: "operator-completed", killedMidTurn: true }]],
+      ["daemon restart", 24, [{ endedReason: "daemon-restart" }]],
+      ["a reason this build does not know", 24, [{ endedReason: "new-reason" }]],
+      ["only a command ran there", 48, [{ kind: "command", endedReason: "operator-completed" }]],
+    ])("%s: %i h", async (_name, hours, rows) => {
+      expect(await parkAfter(hours - 0.5, rows)).toMatchObject({ result: "skipped", reason: expect.stringContaining(`waits ${hours} h`) })
+      expect(await parkAfter(hours + 0.5, rows)).toMatchObject({ result: "parked" })
+    })
+
+    it("follows the session that ended last, and counts from its end", async () => {
+      const rows = [
+        { id: "old", endedReason: "daemon-restart", endedAt: at(-3) },
+        { id: "new", endedReason: "operator-completed", endedAt: at(2) },
+      ]
+      expect(await parkAfter(2.5, rows)).toMatchObject({ result: "skipped", reason: expect.stringContaining("waits 1 h") })
+      expect(await parkAfter(3.5, rows)).toMatchObject({ result: "parked" })
+    })
+
+    it("lets the gc rules' own window win", async () => {
+      expect(await parkAfter(9, [{ endedReason: "operator-completed" }], { minIdleHours: 10 })).toMatchObject({ result: "skipped", reason: expect.stringContaining("waits 10 h") })
+    })
+
+    it("still sees a live session whose other fields are malformed", async () => {
+      expect(await parkAfter(72, [{ status: "running", endedReason: 7, killedMidTurn: "x", parentSessionId: null }])).toMatchObject({ result: "skipped", reason: expect.stringMatching(/not idle/) })
+    })
   })
 
   it("does not act on a tip that moved since the plan", async () => {
