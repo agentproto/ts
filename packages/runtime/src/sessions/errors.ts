@@ -1,6 +1,7 @@
 /**
  * Session kind/status/phase types and the dead-target errors of the sessions
- * registry (`SessionNotAliveError`, `SessionRetiredError`, `retiredErrorWire`).
+ * registry (`SessionNotAliveError`, `SessionRetiredError`, `SessionUnknownError`,
+ * `retiredErrorWire`).
  * Moved verbatim out of `sessions.ts`, which re-exports them.
  */
 

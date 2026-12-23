@@ -8,7 +8,7 @@
  * once, and the failure shows in `lastError` until it is delivered.
  */
 
-import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
@@ -30,10 +30,12 @@ afterEach(() => {
 const ok: SendMessageResult = { messageId: "m", delivered: { via: "turn" }, queued: false, urgencyApplied: "next-turn" }
 const evt = (id: string): SentinelEvent => makeFakeEvent({ id, type: "fake.w.updated", subject: "fake:w", time: "2026-01-01T10:00:00.000Z" })
 
-function setup() {
+function setup(o: { journalBroken?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "feed-one-dead-"))
   dirs.push(dir)
-  const parkedPath = join(dir, "parked.jsonl")
+  // A journal whose directory is a plain file: every append fails.
+  if (o.journalBroken) writeFileSync(join(dir, "blocker"), "")
+  const parkedPath = o.journalBroken ? join(dir, "blocker", "parked.jsonl") : join(dir, "parked.jsonl")
   const store = createSentinelStore({ persist: false })
   const feeds = createFeedRegistry({ persist: false })
   const base = createFakeSentinelProvider()
@@ -51,9 +53,13 @@ function setup() {
   const known = new Set<string>(["sess_ok"])
   /** Session ids whose next sends throw a plain (transient) error. */
   const flaky = new Map<string, number>()
+  /** Transient failure for a given message (by event id), until cleared. */
+  const ctl: { failIf?: (eventId: string, to: string) => boolean } = {}
   const sent: SessionMessage[] = []
   const registry: SentinelRuntimeRegistry = {
     async sendMessage(msg) {
+      const eventId = (msg.data as { id?: string } | undefined)?.id ?? ""
+      if (ctl.failIf?.(eventId, msg.to)) throw new Error("transient: socket hang up")
       const left = flaky.get(msg.to) ?? 0
       if (left > 0) {
         flaky.set(msg.to, left - 1)
@@ -98,7 +104,7 @@ function setup() {
     existsSync(parkedPath)
       ? readFileSync(parkedPath, "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l) as { sentinelId: string; event: { id: string } })
       : []
-  return { store, feeds, gone, healthy, known, flaky, sent, stream, snapshots, runtime, idsTo, parked }
+  return { store, feeds, gone, healthy, known, flaky, ctl, sent, stream, snapshots, runtime, idsTo, parked }
 }
 
 describe("a watcher that cannot be delivered to does not hold the repository's cursor", () => {
@@ -120,6 +126,62 @@ describe("a watcher that cannot be delivered to does not hold the repository's c
     expect(t.parked().filter(p => p.sentinelId === t.gone.id).map(p => p.event.id)).toEqual(["e0", "e1", "e2", "e3"])
     expect(t.store.get(t.gone.id)?.status).toBe("orphaned")
     expect(t.store.get(t.healthy.id)?.status).toBe("active")
+  })
+
+  it("shows a dead-target park in lastError, cleared once the events are delivered", async () => {
+    const t = setup()
+    t.stream.push(evt("e0"), evt("e1"))
+    await t.runtime.pollOnce()
+    expect(t.store.get(t.gone.id)?.lastError).toMatch(/^feed delivery failed: 2 event\(s\) parked for replay/)
+    expect(t.store.get(t.healthy.id)?.lastError).toBeUndefined()
+
+    t.known.add("sess_gone")
+    await t.runtime.replayParked("sess_gone")
+    expect(t.idsTo("sess_gone")).toEqual(["e0", "e1"])
+    expect(t.store.get(t.gone.id)?.lastError).toBeUndefined()
+  })
+
+  it("keeps lastError while the journal still holds an event for the watch", async () => {
+    const t = setup()
+    t.known.add("sess_gone")
+    t.ctl.failIf = (_id, to) => to === "sess_gone"
+    t.stream.push(evt("e0"), evt("e1"))
+    await t.runtime.pollOnce()
+    expect(t.parked()).toHaveLength(2)
+
+    // The replay lands e0 then fails on e1: one event is still parked.
+    t.ctl.failIf = (id, to) => to === "sess_gone" && id === "e1"
+    await t.runtime.pollOnce()
+    expect(t.idsTo("sess_gone")).toEqual(["e0"])
+    expect(t.parked().map(p => p.event.id)).toEqual(["e1"])
+    expect(t.store.get(t.gone.id)?.lastError).toMatch(/^feed delivery failed:/)
+
+    delete t.ctl.failIf
+    await t.runtime.pollOnce()
+    expect(t.idsTo("sess_gone")).toEqual(["e0", "e1"])
+    expect(t.store.get(t.gone.id)?.lastError).toBeUndefined()
+  })
+
+  it("does not book an event as parked when the journal append fails: it stays unseen and holds the cursor", async () => {
+    const t = setup({ journalBroken: true })
+    t.known.add("sess_gone")
+    t.flaky.set("sess_gone", 1)
+    t.stream.push(evt("e0"))
+
+    await t.runtime.pollOnce()
+    expect(t.store.isSeen(t.gone.id, "e0")).toBe(false)
+    expect(t.store.get(t.gone.id)?.eventCount).toBe(0)
+    expect(t.store.get(t.gone.id)?.lastError).toMatch(/will be retried/)
+    // Unparkable failure: the cursor is held (bounded), the healthy watcher is served once.
+    expect(t.feeds.get(FEED)?.pollCursor).toBeUndefined()
+    expect(t.idsTo("sess_ok")).toEqual(["e0"])
+
+    // The next tick re-offers the event and, the send now working, delivers it once.
+    await t.runtime.pollOnce()
+    expect(t.idsTo("sess_gone")).toEqual(["e0"])
+    expect(t.idsTo("sess_ok")).toEqual(["e0"])
+    expect(t.feeds.get(FEED)?.pollCursor).toBe("1")
+    expect(t.store.get(t.gone.id)?.lastError).toBeUndefined()
   })
 
   it("delivers the parked events once when the session id comes back", async () => {

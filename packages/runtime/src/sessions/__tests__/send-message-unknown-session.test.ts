@@ -10,6 +10,7 @@ import { sentinelPlatform } from "@agentproto/sentinel"
 
 import "../../sentinel-platform.js"
 import { createSessionMessage } from "../../messaging/session-message.js"
+import * as sessions from "../sessions.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { SessionNotAliveError, SessionUnknownError } from "../errors.js"
 import type { SessionsRegistry } from "../sessions.js"
@@ -31,6 +32,10 @@ describe("sendMessage to an unknown session", () => {
     expect(err).toBeInstanceOf(SessionUnknownError)
     expect((err as SessionUnknownError).sessionId).toBe("sess_gone")
     expect(sentinelPlatform().messages.isSessionNotAlive(err)).toBe(true)
+  })
+
+  it("is exported from the public sessions surface, so consumers can instanceof-match it", () => {
+    expect(sessions.SessionUnknownError).toBe(SessionUnknownError)
   })
 
   it("is not a SessionNotAliveError (callers that map that class keep their behaviour)", () => {

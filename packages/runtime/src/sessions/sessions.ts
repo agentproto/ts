@@ -491,7 +491,7 @@ export {
 } from "./env.js"
 import { SessionNotAliveError, SessionRetiredError, SessionUnknownError } from "./errors.js"
 import type { SessionCurrentPhase, SessionKind, SessionStatus } from "./errors.js"
-export { SessionNotAliveError, SessionRetiredError, retiredErrorWire } from "./errors.js"
+export { SessionNotAliveError, SessionRetiredError, SessionUnknownError, retiredErrorWire } from "./errors.js"
 export type { SessionCurrentPhase, SessionKind, SessionStatus } from "./errors.js"
 
 import { HANDOFF_PROMPT_SOURCE } from "../orchestration/handoff-markers.js"
