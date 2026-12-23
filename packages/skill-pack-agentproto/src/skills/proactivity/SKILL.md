@@ -159,6 +159,15 @@ now blocks. Do not
 nag in parallel through every channel you have. If the human is away, nothing
 is abandoned or re-asked in the meantime.
 
+**When nobody answers for days, change the question.** The same card sent again
+teaches you nothing. Silence often means the target is wrong, the request is
+too big, a detail is unclear, or the answer was already given elsewhere. Check
+that last one first. Then send one message for the whole subject, however many
+requests it covers: say there was no reply, give your best guess at what is in
+the way, ask one open question. The reply changes the request: reworded, made
+smaller, postponed or dropped. If there is no reply to that either, stop there
+and leave the subject in your report.
+
 **Report without disturbing.** Progress that changes nothing for the human goes
 into the written log or digest they read, not into an interruption. Interrupt
 for a real incident, a decision that blocks, or a result they are explicitly

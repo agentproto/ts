@@ -41,6 +41,7 @@ import {
   type FollowupOutcome,
   type FollowupState,
   type OwnerCloseOutcome,
+  type ReviewReason,
   type WaitRepresentation,
 } from "./types.js"
 
@@ -171,6 +172,9 @@ export interface FollowupLedger {
   /** The subject expired and nobody answered. The wait stays open with no
    *  outcome. */
   markSubjectUnanswered(approvalId: string): FollowUp | undefined
+  /** The approval was used: close the host's own act-on-yes commitment
+   *  `kept`, with the approval as verified evidence. */
+  keepActOnYes(approvalId: string): FollowUp | undefined
 
   // ── host only: re-presentation (never reachable from an agent surface) ──
   /** Record one more presentation of an open wait. `via: "schedule"` uses a
@@ -181,7 +185,10 @@ export interface FollowupLedger {
    *  review instead and nothing is re-dated. */
   snoozeWait(id: string, until: string, maxSnoozes: number): RepresentLedgerResult
   /** The calendar is over: list the wait in the review. Idempotent. */
-  markReview(id: string, reason: "calendar-exhausted" | "snooze-limit"): FollowUp | undefined
+  markReview(id: string, reason: ReviewReason): FollowUp | undefined
+  /** Their owner was told, in one notice, that nobody answered these waits.
+   *  Recorded once per wait, with one shared instant; they join the review. */
+  recordReengaged(ids: readonly string[]): void
   /** The human no longer wants to be asked: close `dropped`. The caller
    *  cancels the subject (it is never denied). Only a wait still open. */
   closeDropped(id: string, reason?: string): FollowUp | undefined
@@ -198,6 +205,9 @@ export interface FollowupLedger {
 }
 
 const clone = <T>(v: T): T => structuredClone(v)
+
+/** `dedupeKey` of the commitment a yes opens. */
+export const actOnYesKey = (approvalId: string): string => `act-on-yes:${approvalId}`
 
 function normTitle(s: string): string {
   return s.trim().toLowerCase().replace(/\s+/g, " ")
@@ -442,7 +452,9 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
       if (input.outcome === "withdrawn") throw new FollowupError("invalid", "a commitment closes kept, released or broken; only a wait is withdrawn")
     } else {
       if (input.outcome !== "withdrawn") throw new FollowupError("invalid", "a wait is withdrawn by its owner; it is answered only by the principal")
-      if (f.subject && f.subject.kind !== "question") {
+      // An expired subject can no longer resolve, so nothing else would ever
+      // close its wait: the owner may withdraw it, with a reason.
+      if (f.subject && f.subject.kind !== "question" && !f.unanswered) {
         throw new FollowupError("subject_bound", `this wait stands for an ${f.subject.kind}; it closes when that subject resolves (cancel the subject instead)`)
       }
     }
@@ -595,6 +607,18 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
     return clone(f)
   }
 
+  const keepActOnYes: FollowupLedger["keepActOnYes"] = approvalId => {
+    const key = actOnYesKey(approvalId)
+    for (const f of byId.values()) {
+      // `openedBy: host`: an agent may write any dedupeKey on its own records.
+      if (f.kind !== "commitment" || f.state === "closed" || f.openedBy !== "host" || f.dedupeKey !== key) continue
+      closeRecord(f, "kept", "host", "the approval was used", [{ kind: "approval", ref: approvalId, verified: true }])
+      persist()
+      return clone(f)
+    }
+    return undefined
+  }
+
   // ── re-presentation ─────────────────────────────────────────────────────
 
   const openWait = (id: string): FollowUp | undefined => {
@@ -611,18 +635,41 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
     r.ordinal += 1
     r.presentations.push({ ordinal: r.ordinal, at: iso() })
     if (via === "schedule") r.stepsDone += 1
+    else r.awaitingSince = iso()
     delete r.snoozedUntil
     history(f, "presented", "host", `presentation ${r.ordinal} (${via})`)
     persist()
     return clone(f)
   }
 
-  const markReviewRecord = (f: FollowUp, reason: "calendar-exhausted" | "snooze-limit"): void => {
+  const REVIEW_NOTES: Record<ReviewReason, string> = {
+    "calendar-exhausted": "calendar exhausted: listed in the review, still open",
+    "snooze-limit": "snoozes used up: listed in the review, still open",
+    reengaged: "its owner was told nobody answered: listed in the review, still open",
+    "owner-unreachable": "its owner could not be told nobody answered: listed in the review, still open",
+  }
+
+  const markReviewRecord = (f: FollowUp, reason: ReviewReason): void => {
     const r = rep(f)
     if (r.review) return
     r.review = { since: iso(), reason }
     delete r.snoozedUntil
-    history(f, "review", "host", reason === "snooze-limit" ? "snoozes used up: listed in the review, still open" : "calendar exhausted: listed in the review, still open")
+    history(f, "review", "host", REVIEW_NOTES[reason])
+  }
+
+  const recordReengaged: FollowupLedger["recordReengaged"] = ids => {
+    const at = iso()
+    let changed = false
+    for (const id of ids) {
+      const f = openWait(id)
+      if (!f || f.represent?.reengagedAt) continue
+      rep(f).reengagedAt = at
+      delete f.deliveryAttempts
+      history(f, "reengaged", "host", "nobody answered: the owner was told once, no further presentation")
+      markReviewRecord(f, "reengaged")
+      changed = true
+    }
+    if (changed) persist()
   }
 
   const snoozeWait: FollowupLedger["snoozeWait"] = (id, until, maxSnoozes) => {
@@ -647,6 +694,7 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
   const markReview: FollowupLedger["markReview"] = (id, reason) => {
     const f = openWait(id)
     if (!f) return undefined
+    if (reason === "owner-unreachable") delete f.deliveryAttempts
     markReviewRecord(f, reason)
     persist()
     return clone(f)
@@ -690,7 +738,10 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
         if (Number.isFinite(at)) out.push({ id: f.id, ...own, kind: "due", at })
       } else if (f.kind === "wait" && f.subject?.kind === "approval") {
         if (f.unanswered) {
-          out.push({ id: f.id, ...own, kind: "subject-expired", at: Date.parse(f.unanswered.at) })
+          // Snoozed past its expiry: the owner is told at the date the human
+          // chose, and can then raise a fresh request.
+          const at = Math.max(Date.parse(f.unanswered.at), Date.parse(f.represent?.snoozedUntil ?? f.unanswered.at))
+          out.push({ id: f.id, ...own, kind: "subject-expired", at })
         } else if (f.subjectExpiresAt) {
           const at = Date.parse(f.subjectExpiresAt)
           if (Number.isFinite(at)) out.push({ id: f.id, ...own, kind: "subject-check", at })
@@ -749,9 +800,11 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
     },
     closeFromSubject,
     markSubjectUnanswered,
+    keepActOnYes,
     recordRepresentation,
     snoozeWait,
     markReview,
+    recordReengaged,
     closeDropped,
     reopenDropped,
     pendingTimerEvents,
