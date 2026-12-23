@@ -66,4 +66,11 @@ describe("through the scoped gateway", () => {
     expect(respond).not.toHaveBeenCalled()
     expect(await answer("deny")).toMatchObject({ ok: true })
   })
+
+  it("a daemon-served tool prompt a rule reserved for the owner cannot be approved by a delegate, grant or not", async () => {
+    config.value = { approvals: { grants: [grant()] } }
+    markRuledPermission("tc1", { state: "ruled", responders: [{ who: "owner" }] as never, target: "harness:claude/mcp__agentproto__config_get", rule: "defaults:harness:claude/mcp__agentproto__config_get" })
+    expect(await answer("approve")).toMatchObject({ error: "not_a_responder" })
+    expect(respond).not.toHaveBeenCalled()
+  })
 })

@@ -589,6 +589,49 @@ describe("an approved exception is for the rule it departed from", () => {
   })
 })
 
+describe("a written \"*\" has a name of its own", () => {
+  const STAR = (layer: "defaults" | "agents") => layer === "defaults"
+    ? { defaults: { "*": "deny", exception: ["owner"] } }
+    : { agents: { drafter: { "*": "deny", exception: ["owner"] } } }
+  async function approveFor(gate: CallGate) {
+    const first = await gate.check(call())
+    if (first.kind !== "refuse") throw new Error("expected a refusal, got " + JSON.stringify(first))
+    expect(first.refusal.rule).toMatch(/:\*$/)
+    const open = gate.exception(first.refusal.request!.input.exception.refusal, "sess_a")
+    const { record } = engine.openRequest({ kind: "exception", target: open.target, title: open.title, preview: open.preview, payload: open.payload, facts: open.facts, intake: open.intake }, { sessionId: "sess_a" })
+    await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    return record.id
+  }
+
+  it("the same `*` passes once; a `*` moved to another layer after the yes is refused and the exception is not used", async () => {
+    rules = sealed(STAR("defaults"))
+    const gate = gateWith()
+    const id = await approveFor(gate)
+    rules = sealed(STAR("agents"))
+    expect(await gate.check(call())).toMatchObject({ kind: "refuse" })
+    expect(engine.get(id)?.status).not.toBe("consumed")
+    rules = sealed(STAR("defaults"))
+    expect(await gate.check(call())).toMatchObject({ kind: "approved", id })
+  })
+
+  it("the name changes neither the implied default nor who wins: no `*` stays unnamed and path-only for a harness prompt", async () => {
+    rules = sealed({ defaults: { rules: { "app:other/thing": "deny" } } })
+    const g = await gateWith().check({ site: "harness", target: "harness:claude/Write", payload: {}, sessionId: "sess_unattested", pathWithoutRule: true })
+    expect(g.kind).toBe("path")
+    rules = sealed({ defaults: { "*": "deny", rules: { [SEND]: "allow" } }, agents: { drafter: { rules: { [SEND]: "ask" } } } })
+    expect(await gateWith().check(call())).toMatchObject({ kind: "ask", open: { facts: { policyRuleId: "drafter:app:crm/send_mail" } } })
+  })
+
+  it("an answer with no rule name recognises no exception", async () => {
+    rules = sealed(STAR("defaults"))
+    const gate = gateWith()
+    await approveFor(gate)
+    // A denial the daemon cannot name a rule for (an unknown agent) is not covered by an approval recorded under any name.
+    const g = await gate.check(call({ sessionId: undefined }))
+    expect(g.kind).toBe("refuse")
+  })
+})
+
 describe("an explicit refusal of a site holds against a rule", () => {
   const ALLOW = { defaults: { rules: { SEND_TARGET: "allow" } } }
   const allowAll = () => sealed({ defaults: { rules: { [SEND]: "allow", "daemon:t/tool": "allow", "mcp:srv/tool": "allow" } } })
@@ -700,6 +743,21 @@ describe("the harness prompt is always registered on a held session", () => {
     const verdict = await delegateMayApprove(ruledInfo!, { operator: "operator:stranger", requesterOperator: OPERATORS.sess_a, parentOperator: undefined, resolveDelegation: () => ({}), nowMs: Date.now() })
     expect(verdict).toMatchObject({ ok: false, code: "not_a_responder" })
     forgetRuledPermission("tc_ask")
+  })
+
+  it("a broad rule `harness:claude/*: deny` refuses a daemon-served prompt too", async () => {
+    rules = sealed({ defaults: { rules: { "harness:claude/*": { decision: "deny", exception: ["owner"] } } } })
+    const x = io(true)
+    await gateHarnessPrompt(gateWith(), prompt({ toolName: "mcp__agentproto__config_get", rawInput: {}, command: undefined, toolCallId: "tc_broad" }), x.io)
+    expect(x.state.answers.map(a => a[0])).toEqual(["deny"])
+  })
+
+  it("a prompt already answered while the rules were read is neither parked again nor answered twice", async () => {
+    rules = sealed({ defaults: { rules: { "harness:claude/Write": "deny" } } })
+    const x = io(false)
+    await gateHarnessPrompt(gateWith(), prompt({ toolCallId: "tc_gone" }), x.io)
+    expect(x.state.answers).toEqual([])
+    expect(x.state.parked).toBe(false)
   })
 
   it("a daemon-served tool: an exception for the harness target is used once and consumes nothing for the daemon target", async () => {

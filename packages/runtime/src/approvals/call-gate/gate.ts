@@ -183,7 +183,8 @@ export function createCallGate(deps: CallGateDeps): CallGate {
         // An exception is for the rule it departed from: a closed door (`none`), another rule, or a rule added since lifts nothing, and the approval is not used.
         const sameRule = approved !== undefined
           && denial.exception !== "none"
-          && approved.record.policyRuleId === (denial.rule ?? "unknown")
+          && denial.rule !== undefined // an answer with no rule name is never matched: no exception is recognised for it
+          && approved.record.policyRuleId === denial.rule
           && sameSet(approved.record.policyRuleIds ?? [], denial.ruleIds)
         if (approved?.class === "exception" && sameRule) return { ...base, kind: "approved", id: approved.record.id }
       }

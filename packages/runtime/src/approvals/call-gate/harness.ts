@@ -75,7 +75,8 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
       return
     }
     const refuse = async (message: string): Promise<void> => {
-      if (!io.parked()) io.park()
+      // A held session registers its prompts, so there is nothing to park here; one already answered (another route, while the rules were read) is left alone.
+      if (!io.parked()) return
       io.say(`[permission] refused: ${message}`)
       await io.answer("deny", message)
     }

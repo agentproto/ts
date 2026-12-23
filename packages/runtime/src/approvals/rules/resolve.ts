@@ -198,7 +198,8 @@ function stepsThreeToFive(chain: Layer[], subject: PolicySubjectInput, input: Po
   }
   const starLayer = chain.find(l => l.star !== undefined)
   const star = starLayer?.star ?? "ask"
-  return { verdict: star, reason: "no-rule", origin: { kind: "star", ...(starLayer ? { layer: starLayer.name } : {}) }, step: 5, delegable: true, ...(starLayer === undefined ? { implied: true as const } : {}), responders: star === "allow" ? [] : approver,
+  // A written `"*"` has an id of its own (`<layer>:*`), so an exception granted under it is not read as one for another rule-less answer.
+  return { verdict: star, reason: "no-rule", ...(starLayer ? { ruleId: `${starLayer.name}:*` } : {}), origin: { kind: "star", ...(starLayer ? { layer: starLayer.name } : {}) }, step: 5, delegable: true, ...(starLayer === undefined ? { implied: true as const } : {}), responders: star === "allow" ? [] : approver,
     ...(star === "deny" ? { exception: inherited(chain, 0, "exception") ?? approver } : {}) }
 }
 
