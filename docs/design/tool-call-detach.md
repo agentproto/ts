@@ -90,7 +90,7 @@ For every other call, the most specific setting wins:
 4. **The built-in defaults**: a small table in code that gives a starting
    mode and threshold to the long-work list and the wait family. It only
    holds defaults, never a prohibition. A third table, the run family
-   (`BUILTIN_DETACH_RUN_TOOLS`, empty until a tool's PR adds its entry),
+   (`BUILTIN_DETACH_RUN_TOOLS`, one entry per run tool, added by that tool's PR),
    keys a tool name to a setting and a predicate `waits(args)`. Its setting
    applies only to a call for which the predicate is true (a throwing
    predicate counts as false). A call of such a tool that does not wait stays
