@@ -270,11 +270,56 @@ describe("session_monitor wait adapter", () => {
 
   it("replaces the follow a previous daemon left behind instead of holding two", async () => {
     const adapter = setup([running("chief"), running("w")])
-    store.upsert({ key: "monitor:any:w:job_old", follower: "chief", selector: { sessionIds: ["w"] }, once: true })
+    store.upsert({ key: "monitor:any:w:job_old", follower: "chief", selector: { sessionIds: ["w"] }, events: ["turn-end", "awaiting-input", "exited", "crashed"], once: true })
     const job = fakeJob("chief")
     await adapter.subscribe({ sessionIds: ["w"] }, job)
     expect(store.list()).toHaveLength(1)
     expect(store.list()[0]!.key).toBe(`monitor:any:w:${job.jobId}`)
+  })
+
+  it("replaces a persisted one-shot follow whose key kept the id of a superseded session", async () => {
+    const adapter = setup([running("chief"), running("w"), running("w2")])
+    store.upsert({ key: "monitor:any:w:job_old", follower: "chief", selector: { sessionIds: ["w"] }, events: ["turn-end", "awaiting-input", "exited", "crashed"], once: true })
+    store.retargetSelectedSession("w", "w2")
+    const job = fakeJob("chief")
+    await adapter.subscribe({ sessionIds: ["w2"] }, job)
+    expect(store.list()).toHaveLength(1)
+    turnEnd("w2")
+    await handle!.flush()
+    expect(job.settled).toHaveLength(1)
+    expect(sent).toHaveLength(0)
+  })
+
+  it("keeps unknown ids out of the follow, so it closes when every known watched session ended", async () => {
+    const adapter = setup([running("chief"), running("w")])
+    const job = fakeJob("chief")
+    await adapter.subscribe({ event: "turn-end", sessionIds: ["w", "ghost"] }, job)
+    expect(store.list()[0]!.selector.sessionIds).toEqual(["w"])
+    sessions.get("w")!.status = "exited"
+    bus.emit({ type: "session:exited", sessionId: "w", ts: NOW } as never)
+    await handle!.flush()
+    expect(job.failed).toHaveLength(1)
+    expect(store.list()).toHaveLength(0)
+  })
+
+  it("fails the job, and closes the monitor, when the hit cannot be built", async () => {
+    const watched = running("w")
+    let armed = false
+    Object.defineProperty(watched, "awaitingQuestion", {
+      get() {
+        if (armed) throw new Error("registry down")
+        return undefined
+      },
+    })
+    const adapter = setup([running("chief"), watched])
+    const job = fakeJob("chief")
+    await adapter.subscribe({ sessionIds: ["w"] }, job)
+    armed = true
+    turnEnd("w")
+    await handle!.flush()
+    expect(job.failed).toHaveLength(1)
+    expect(job.settled).toHaveLength(0)
+    expect(store.list()).toHaveLength(0)
   })
 
   it("fails the job when no id is a known session, or the only one is the caller", async () => {

@@ -68,6 +68,11 @@ function busTypesOf(event: SessionMonitorArgs["event"]): readonly string[] {
   }
 }
 
+function sameSet(a: readonly string[], b: readonly string[]): boolean {
+  const x = new Set(a)
+  return x.size === new Set(b).size && b.every(v => x.has(v))
+}
+
 /** setTimeout stores its delay on 32 bits: a longer one fires at once. */
 const MAX_TIMER_MS = 2 ** 31 - 1
 
@@ -170,20 +175,27 @@ export function createSessionMonitorAdapter(deps: SessionMonitorAdapterDeps): Wa
         job.fail(new Error(`session_monitor: none of these is a known session: ${watched.join(", ")}`))
         return
       }
-      const sorted = [...watched].sort()
+      // An unknown id could never produce an event (a blocking wait matches on the resolved id, and a
+      // session's id is generated), and a missing row never counts as ended: keep it out of the selector
+      // so the follow closes when every known watched session has ended.
+      const known = watched.filter(id => registry.get(id) !== undefined)
+      const sorted = [...known].sort()
       const prefix = `monitor:${args.event ?? "any"}:${sorted.join(",")}:`
+      const events = followEventsOf(args.event)
       // After a daemon restart the previous call's follow is still on disk with no job behind
       // it: replace it, so the same session never holds two subscriptions for one wait.
       for (const stale of followStore.list({ follower: job.callerSessionId })) {
-        if (stale.once === true && stale.key?.startsWith(prefix) && !hasOnceFollowClaim(stale.id)) {
+        // Matched on what the follow watches now, not on its key: a retarget moves the selector but
+        // leaves the old id in the key.
+        if (stale.once === true && sameSet(stale.events, events) && sameSet(stale.selector.sessionIds ?? [], known) && !hasOnceFollowClaim(stale.id)) {
           followStore.remove(stale.id)
         }
       }
       const { follow } = followStore.upsert({
         key: `${prefix}${job.jobId}`,
         follower: job.callerSessionId,
-        selector: { sessionIds: watched },
-        events: followEventsOf(args.event),
+        selector: { sessionIds: known },
+        events,
         batchMs: 0,
         skipEmptyTurns: false,
         // A supervisor mostly watches its own children, which the default would exclude.
@@ -199,12 +211,23 @@ export function createSessionMonitorAdapter(deps: SessionMonitorAdapterDeps): Wa
           // The follow also matches a turn end that left the session awaiting input as `awaiting-input`;
           // the job settles only on an event the blocking wait would have returned on, so it waits on.
           if (!busTypesOf(args.event).includes(ev.type)) return "skip"
-          close(follow.id)
           // A cancelled job swallows the event: its caller asked to stop hearing about it.
-          if (job.signal.aborted) return "claimed"
-          const hit = busHitResult(registry, ev)
-          if (!hit) return "digest"
-          job.settle(sessionMonitorToolResult(hit))
+          if (job.signal.aborted) {
+            close(follow.id)
+            return "claimed"
+          }
+          // The hit is computed before the monitor is closed; without one, or on a throw, the job fails
+          // instead of staying open with nothing left to settle it.
+          try {
+            const hit = busHitResult(registry, ev)
+            if (!hit) throw new Error("session_monitor: the event that woke the follow carries no session")
+            close(follow.id)
+            job.settle(sessionMonitorToolResult(hit))
+          } catch (err) {
+            close(follow.id)
+            job.fail(err instanceof Error ? err : new Error(String(err)))
+            return "claimed"
+          }
           // A caller that was superseded (and is no longer alive) cannot receive the job report: its
           // successor, which the follow was moved to, gets the digest instead.
           const caller = registry.get(job.callerSessionId)
