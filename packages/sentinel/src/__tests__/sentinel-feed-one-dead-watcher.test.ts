@@ -162,6 +162,39 @@ describe("a watcher that cannot be delivered to does not hold the repository's c
     expect(t.store.get(t.gone.id)?.lastError).toBeUndefined()
   })
 
+  it("does not book a dead-target event as parked when the journal append fails: it stays unseen, the hold applies", async () => {
+    const t = setup({ journalBroken: true })
+    t.stream.push(evt("e0"))
+
+    await t.runtime.pollOnce()
+    // sess_gone is unknown: the in-place dead-session park cannot be written.
+    expect(t.store.isSeen(t.gone.id, "e0")).toBe(false)
+    expect(t.store.get(t.gone.id)?.eventCount).toBe(0)
+    expect(t.store.get(t.gone.id)?.lastError).toMatch(/feed delivery failed: will be retried/)
+    expect(t.feeds.get(FEED)?.pollCursor).toBeUndefined()
+    expect(t.idsTo("sess_ok")).toEqual(["e0"])
+
+    // Re-offered next tick, and the healthy watcher is not served twice.
+    await t.runtime.pollOnce()
+    expect(t.idsTo("sess_ok")).toEqual(["e0"])
+  })
+
+  it("an entry of an expired watch does not keep the parked lastError alive", async () => {
+    const t = setup()
+    t.known.add("sess_gone")
+    t.flaky.set("sess_gone", 1)
+    t.stream.push(evt("e0"))
+    await t.runtime.pollOnce()
+    expect(t.store.get(t.gone.id)?.lastError).toMatch(/parked for replay/)
+    expect(t.parked()).toHaveLength(1)
+
+    // The watch ends: the replay will never reach its journal entry.
+    t.store.update(t.gone.id, { status: "expired" })
+    await t.runtime.pollOnce()
+    expect(t.parked()).toHaveLength(1)
+    expect(t.store.get(t.gone.id)?.lastError).toBeUndefined()
+  })
+
   it("does not book an event as parked when the journal append fails: it stays unseen and holds the cursor", async () => {
     const t = setup({ journalBroken: true })
     t.known.add("sess_gone")

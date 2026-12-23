@@ -13,6 +13,7 @@ import { createSessionMessage } from "../../messaging/session-message.js"
 import * as sessions from "../sessions.js"
 import { createSessionsRegistry } from "../sessions.js"
 import { SessionNotAliveError, SessionUnknownError } from "../errors.js"
+import * as runtimeRoot from "../../index.js"
 import type { SessionsRegistry } from "../sessions.js"
 
 const registries: SessionsRegistry[] = []
@@ -36,6 +37,10 @@ describe("sendMessage to an unknown session", () => {
 
   it("is exported from the public sessions surface, so consumers can instanceof-match it", () => {
     expect(sessions.SessionUnknownError).toBe(SessionUnknownError)
+  })
+
+  it("is exported from the package root next to SessionRetiredError", () => {
+    expect(runtimeRoot.SessionUnknownError).toBe(SessionUnknownError)
   })
 
   it("is not a SessionNotAliveError (callers that map that class keep their behaviour)", () => {
