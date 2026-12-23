@@ -1,9 +1,12 @@
 import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile, mkdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { setFlagsFromString } from "node:v8"
+import { runInNewContext } from "node:vm"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { buildReportBlock } from "./report.js"
+import { waitIo } from "./__tests__/wait-until.js"
 import { createToolJobRegistry, MAX_STORED_RESULT_CHARS } from "./registry.js"
 import { MAX_OPEN_TOOL_JOBS_PER_SESSION, toolJobWaitingOn, type ToolJob } from "./types.js"
 
@@ -333,5 +336,129 @@ describe("tool-job registry", () => {
     expect(result._meta).toEqual({ ui: { resourceUri: "ui://x" } })
     expect(result.structuredContent).toBeUndefined()
     expect(buildReportBlock(got)).toContain("UI resource")
+  })
+
+  describe("moveCaller (the caller row was superseded)", { timeout: 30_000 }, () => {
+    const record = async (id: string): Promise<ToolJob> => JSON.parse(await readFile(join(dir, `${id}.json`), "utf8")) as ToolJob
+
+    it("moves an open job: caller, open sets, durable record, one listener call", async () => {
+      const reg = createToolJobRegistry({ dir })
+      const moves: Array<[string, string]> = []
+      reg.onCallerMoved((j, from) => moves.push([j.id, from]))
+      const { job } = reg.start(input(() => new Promise(() => {})))
+      await reg.markDetached(job.id)
+      expect(reg.moveCaller("s1", "s2")).toEqual([job.id])
+      expect(reg.openCount("s1")).toBe(0)
+      expect(reg.openCount("s2")).toBe(1)
+      expect(reg.openJobs("s2").map(j => j.id)).toEqual([job.id])
+      expect(reg.listByCaller("s1")).toEqual([])
+      expect(moves).toEqual([[job.id, "s1"]])
+      await waitIo(async () => expect((await record(job.id)).callerSessionId).toBe("s2"))
+      // The job still settles and reports once, to the new caller.
+      const seen: ToolJob[] = []
+      reg.onSettle(j => seen.push(j))
+      reg.cancel(job.id)
+      await waitIo(() => expect(seen.map(j => j.callerSessionId)).toEqual(["s2"]))
+      expect(reg.openCount("s2")).toBe(0)
+      await waitIo(async () => expect((await record(job.id)).status).toBe("cancelled"))
+      expect((await record(job.id)).callerSessionId).toBe("s2")
+    })
+
+    it("a job not detached yet changes caller and is counted for the successor when it detaches", async () => {
+      const reg = createToolJobRegistry({ dir })
+      const { job } = reg.start(input(() => new Promise(() => {})))
+      expect(reg.moveCaller("s1", "s2")).toEqual([job.id])
+      expect(await files()).toEqual([])
+      await reg.markDetached(job.id)
+      expect(reg.openCount("s1")).toBe(0)
+      expect(reg.openCount("s2")).toBe(1)
+      expect((await record(job.id)).callerSessionId).toBe("s2")
+    })
+
+    it("a job that settled but whose settle was not announced yet is reported to the successor", async () => {
+      const reg = createToolJobRegistry({ dir })
+      const seen: ToolJob[] = []
+      reg.onSettle(j => seen.push(j))
+      const { job } = reg.start(input(() => new Promise(() => {})))
+      await reg.markDetached(job.id)
+      reg.cancel(job.id)
+      // `cancel` settled the record synchronously; the announcement follows the file write.
+      expect(seen).toEqual([])
+      expect(reg.moveCaller("s1", "s2")).toEqual([job.id])
+      await waitIo(() => expect(seen.map(j => j.callerSessionId)).toEqual(["s2"]))
+    })
+
+    it("a settled, announced job stays with its caller unless it is named in alsoIds", async () => {
+      const reg = createToolJobRegistry({ dir })
+      const a = reg.start(input(() => new Promise(() => {})))
+      const b = reg.start(input(() => new Promise(() => {})))
+      await reg.markDetached(a.job.id)
+      await reg.markDetached(b.job.id)
+      reg.cancel(a.job.id)
+      reg.cancel(b.job.id)
+      await waitIo(async () => expect((await record(b.job.id)).status).toBe("cancelled"))
+      await tick()
+      expect(reg.moveCaller("s1", "s2", [b.job.id])).toEqual([b.job.id])
+      expect(reg.get(a.job.id)?.callerSessionId).toBe("s1")
+      await waitIo(async () => expect((await record(b.job.id)).callerSessionId).toBe("s2"))
+    })
+
+    it("another caller's jobs and a move onto itself change nothing", async () => {
+      const reg = createToolJobRegistry({ dir })
+      const mine = reg.start(input(() => new Promise(() => {}), "s1"))
+      const other = reg.start(input(() => new Promise(() => {}), "s3"))
+      await reg.markDetached(mine.job.id)
+      await reg.markDetached(other.job.id)
+      expect(reg.moveCaller("s1", "s1")).toEqual([])
+      expect(reg.moveCaller("s9", "s2")).toEqual([])
+      expect(reg.openCount("s1")).toBe(1)
+      expect(reg.openCount("s3")).toBe(1)
+    })
+  })
+
+  // A settled entry stays in the map for the retention window (24 h). The run's abort listener
+  // closes over the whole call: in the daemon, a detached MCP call's per-request server (~6 MB),
+  // found pinned this way by the 23/12 heap snapshots (entries -> controller -> signal ->
+  // onJobAbort -> McpServer). Settling must release the controller.
+  it("a settled job no longer pins what its run's abort listener closes over", async () => {
+    setFlagsFromString("--expose-gc")
+    const gc = runInNewContext("gc") as () => void
+    const reg = createToolJobRegistry({ dir })
+    let held!: WeakRef<object>
+    let release!: (v: unknown) => void
+    const { job } = reg.start(
+      input(signal => {
+        const callState = { server: new Array(10_000).fill("x") }
+        held = new WeakRef(callState)
+        signal.addEventListener("abort", () => void callState.server.length, { once: true })
+        return new Promise(r => (release = r))
+      }),
+    )
+    await reg.markDetached(job.id)
+    release({ ok: 1 })
+    await tick()
+    expect(reg.get(job.id)).toMatchObject({ status: "done", result: { ok: 1 } })
+    for (let i = 0; i < 3; i++) {
+      gc()
+      await tick()
+    }
+    expect(held.deref()).toBeUndefined()
+    // The entry itself is still served for the retention window.
+    expect(reg.get(job.id)?.status).toBe("done")
+  })
+
+  it("cancel and time-out still abort a running job after the controller is released on settle", async () => {
+    const reg = createToolJobRegistry({ dir })
+    const signals: AbortSignal[] = []
+    const a = reg.start(input(signal => (signals.push(signal), new Promise(() => {}))))
+    const b = reg.start(input(signal => (signals.push(signal), new Promise(() => {}))))
+    const c = reg.start(input(signal => (signals.push(signal), new Promise(() => {})), "s2"))
+    for (const { job } of [a, b, c]) await reg.markDetached(job.id)
+    expect(reg.cancel(a.job.id)).toBe(true)
+    expect(reg.timeOut(b.job.id)).toBe(true)
+    expect(reg.cancelAllForCaller("s2")).toBe(1)
+    expect(signals.map(s => s.aborted)).toEqual([true, true, true])
+    // A second cancel of a settled job is refused and does not throw.
+    expect(reg.cancel(a.job.id)).toBe(false)
   })
 })

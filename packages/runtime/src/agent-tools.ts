@@ -363,14 +363,14 @@ export function buildAgentStartResponseBody(
   opts: { full?: boolean; fields?: readonly string[] } = {},
 ): Record<string, unknown> {
   const compact = compactAgentStartDescriptor(descriptor)
-  // Mount secrets (`mcpServers[].env` / `.headers`) are redacted even on the
-  // raw paths: this body is a tool result, not the stored descriptor.
+  // Mount secrets are redacted even on raw paths. `id`, `output` lead (key order only): a detach report cuts at 2 000 chars.
   const raw = redactSessionMounts({ ...descriptor }) as Record<string, unknown>
+  const lead = { id: descriptor.id, ...(extras.output !== undefined ? { output: extras.output } : {}) }
   const body: Record<string, unknown> = opts.fields
-    ? { ...raw, ...compact, ...extras }
+    ? { ...lead, ...raw, ...compact, ...extras }
     : opts.full
-      ? { ...raw, ...extras }
-      : { ...compact, ...extras }
+      ? { ...lead, ...raw, ...extras }
+      : { ...lead, ...compact, ...extras }
   if (!opts.fields) return body
   const allowed = new Set<string>([...opts.fields, "id", "deduped", "dedupeSource"])
   const out: Record<string, unknown> = {}
@@ -783,7 +783,7 @@ export function registerAgentTools(
       // `?callerSessionId=` query) is refused: a remote parent names the
       // relay URL the session's reports (and its relay token) are sent to.
       if (
-        (input.remoteParent !== undefined || input.credentialRelay !== undefined) &&
+        (input.remoteParent !== undefined || input.credentialRelay !== undefined || input.blindSecrets !== undefined) &&
         (callerScope !== undefined || effectiveCaller() !== undefined)
       ) {
         return {
@@ -791,7 +791,7 @@ export function registerAgentTools(
             {
               type: "text",
               text:
-                `agent_start: \`${input.remoteParent !== undefined ? "remoteParent" : "credentialRelay"}\` is ` +
+                `agent_start: \`${input.remoteParent !== undefined ? "remoteParent" : input.credentialRelay !== undefined ? "credentialRelay" : "blindSecrets"}\` is ` +
                 "daemon-internal (the host daemon forwards it into a box at spawn time) and cannot be " +
                 "supplied by a session caller.",
             },

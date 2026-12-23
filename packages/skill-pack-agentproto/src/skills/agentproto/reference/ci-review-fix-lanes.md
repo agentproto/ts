@@ -307,10 +307,11 @@ the `AGENTFLOW_AUTOMERGE` repo var). A PR touching the merge machinery itself
 (`.github/workflows/**`, `agentic-review.json`, `.github/actions/**`,
 `scripts/maintainer.mjs`, `scripts/agentflow/**`) is escalated outright
 (`ci.yml:558-579`). **Never `gh pr merge`** on an agent's own initiative — that routes around
-every gate (the 2026-07-15 incident `AGENTS.md` exists to prevent). The only
-exception is an explicit merge request from Jeremy (the operator) naming the PR,
-with the PR re-checked (green, approved, CLEAN, every review observation
-addressed) and a squash merge of that PR only; see `AGENTS.md`.
+every gate (the 2026-07-15 incident `AGENTS.md` exists to prevent). What allows
+a merge is the operator: the standing go-ahead recorded in `AGENTS.md`, or an
+explicit merge request naming the PR where that go-ahead does not reach. Either
+way the PR is re-checked first (green, approved, CLEAN, every review observation
+addressed) and only that PR is squash-merged; see `AGENTS.md`.
 
 The forward-looking unification is a **capability model** — collapse the
 scattered flags (`fixDelivery`, `blocking`, `merge.*`) into explicit grants and
@@ -355,9 +356,10 @@ not a fixed sleep.
 ## Hard rules (non-negotiable)
 
 - **No AI attribution** in commits/PR bodies (`hygiene-check` fails the PR).
-- **Never `gh pr merge`** on your own initiative, and no auto-merge. Only on an
-  explicit request from Jeremy naming the PR, after re-checking it, with
-  `--squash`, touching no other PR (see `AGENTS.md`).
+- **Never `gh pr merge`** on your own initiative, and no auto-merge. Only under
+  the operator's standing go-ahead in `AGENTS.md`, when every check it lists
+  holds, or on an explicit request naming the PR; re-check it first, use
+  `--squash`, and touch no other PR.
 - **Never echo** `GITHUB_TOKEN` / `CLAUDE_CODE_OAUTH_TOKEN` / any secret — the
   prompt blocks reference env vars by name only.
 - **Don't hand-write changesets** — the reviewer writes them; `changeset-check`

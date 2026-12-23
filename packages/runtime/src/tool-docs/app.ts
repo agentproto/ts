@@ -276,11 +276,12 @@ export const appDataToolDoc = defineToolFamilyDoc({
         { label: "Relocate to an explicit dir", args: { appId: APP_ID, to: "/volumes/app-data/code-team" }, outcome: "Copies the data dir there, verifies it byte for byte, switches the record once, renames the source `<source>.migrated-<date>` (kept intact); returns the new `dataDir`, `previousDataDir` and `retiredDataDir`." },
         { label: "Roll back", args: { appId: APP_ID, rollback: true }, outcome: "Switches the record back to `previousDataDir` - refused, naming the added/changed files, if the target received a write since the switch; `discardNew: true` abandons them." },
       ],
-      returns: "The relocation report (`dataDir`, `previousDataDir`, `retiredDataDir`, `stateDir` moves, file counts), or the rollback result (`dataDir`, `displacedDataDir`, `discarded`).",
+      returns: "The relocation report (`dataDir`, `previousDataDir`, `retiredDataDir`, `stateDir` moves, file counts, `pathCheck`), or the rollback result (`dataDir`, `displacedDataDir`, `discarded`).",
       pitfalls: [
         "A copy, never a move: the source stays readable until `app_data_purge` removes it; a failed copy loses nothing and switches nothing.",
         "Refuses a busy app (running service, live run, agent session), a target whose data root is not initialized, and takes a per-app lock: a second relocation of the same app - or a second daemon - is refused, not merged.",
         "An escaping symbolic link in the source (it resolves outside the tree) blocks the whole relocation, every link named; `-wal`/`-shm` SQLite sidecars travel as ordinary files.",
+        "`pathCheck` in the report is a read-only look at the copied `.json`/`.jsonl` files: a `../` value that opened something from the old place and no longer does, or an absolute path into the old dir, is listed with file and field (`warnings`, `warningCount`, `message`). Nothing is rewritten and the move is never blocked: the runtime does not know what an app's fields mean, so the app or the operator fixes them. `cut` says the check stopped early (file or time limit); big files and invalid JSON are skipped, counted in `skippedFiles`. Relative paths an app resolves from its own code dir are not covered.",
         "Without `to`, the target is the configuration-named location (`apps.dataDirs.<appId>`, else `<root>/<encoded id>`).",
       ],
     },

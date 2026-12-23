@@ -7,8 +7,6 @@ export default createTsupConfig({
  */`,
   entry: {
     index: "src/index.ts",
-    "code-team": "src/code-team/index.ts",
-    "content-team": "src/content-team/index.ts",
     "mail-triage": "src/mail-triage/index.ts",
     "media-viewer": "src/media-viewer/index.ts",
     "ops-panel": "src/ops-panel/index.ts",

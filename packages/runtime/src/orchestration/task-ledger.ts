@@ -899,14 +899,18 @@ export function createTaskLedger(opts: {
     readiness: readiness(task.blockedBy, id => tasks.get(id)?.status),
   })
 
+  /** Shared release bookkeeping: drop owner/claim, stamp why/when; returns the former owner. */
+  const markReleased = (task: TaskRecord, reason: string): string | undefined => {
+    const former = task.owner
+    delete task.claimedBy; delete task.owner
+    setMeta(task, "releasedReason", reason); setMeta(task, "releasedAt", new Date().toISOString())
+    return former
+  }
+
   /** Release an in_progress task back to `pending` (owner death / boot). */
   const releaseTask = (task: TaskRecord, reason: string, announce: boolean): void => {
-    const dead = task.owner
-    delete task.claimedBy
-    delete task.owner
+    const dead = markReleased(task, reason)
     task.status = "pending"
-    setMeta(task, "releasedReason", reason)
-    setMeta(task, "releasedAt", new Date().toISOString())
     touch(task)
     if (announce) emitChanged(task, "released", dead, systemActor)
     schedulePersist()
@@ -1353,6 +1357,8 @@ export function createTaskLedger(opts: {
       }
 
       const prevStatus = task.status
+      const didDrop = prevStatus === "in_progress" && target === "pending" && !wantsReassign
+      const former = didDrop ? markReleased(task, "released") : undefined
       task.status = target
       if (isClosedTaskStatus(target)) {
         task.closedAt = new Date().toISOString()
@@ -1361,8 +1367,8 @@ export function createTaskLedger(opts: {
       touch(task)
       emitChanged(
         task,
-        "status",
-        caller.kind === "session" ? caller.sessionId : undefined,
+        didDrop ? "released" : "status",
+        former ?? (caller.kind === "session" ? caller.sessionId : undefined),
       )
       if (target === "done") announceUnblocked(new Map([[task.taskId, prevStatus]]))
       schedulePersist()
@@ -1371,9 +1377,7 @@ export function createTaskLedger(opts: {
 
     // ── release (owner:null) ───────────────────────────────────────
     if (wantsRelease && task.owner !== undefined) {
-      const released = task.owner
-      delete task.claimedBy
-      delete task.owner
+      const released = markReleased(task, "released")
       if (task.status === "in_progress") task.status = "pending"
       applySideEdits(task, input)
       touch(task)

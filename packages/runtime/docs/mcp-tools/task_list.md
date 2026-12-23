@@ -14,3 +14,28 @@ COMPACT BY DEFAULT: each task is a slim projection
 (taskId/rev/title/status/owner/boardId/blockedBy/hasVerify/timestamps, readiness,
 closedReason, hold, verification, releasedAt, expiresAt); pass
 `full: true` (or `compact: false`) for the complete record.
+
+`view: "inflight"` swaps the listing for a read-only, per-board report (no
+write, no event) of OPEN tasks. Combining it with `status` or `includeClosed`
+is refused with an error; `staleDays` without the view is refused; `limit`/`cursor`/`full`/`fields` do not apply. The
+reply is `{boardId, inProgress, toResume, waiting, blocked, toDecide,
+toConfirm}`; each section is `{total, items}` with the 20 oldest items.
+
+An item always has `taskId`, `title`, `boardId`, `status`, `since` (ISO),
+`ageSeconds` and `reason`; `owner` appears on owned tasks, `ownerName` and
+`lastActivityAt` on live in-progress ones, `holdKind` on held ones and `prUrl`
+on `toConfirm` ones when known.
+
+A task appears in ONE section, first match wins, in this order:
+1. `toConfirm`: a PR linked by `mention` (`linkedBy: "mention"`) has merged.
+   Filled once PR linking (`prs` on tasks) is present; empty before.
+2. `waiting`: `awaiting_approval`, or a `hold` (kind, reason, since).
+3. `toDecide`: `readiness: prereq-failed`.
+4. `blocked`: `readiness: waiting`.
+5. `toResume`: released tasks (owner died, daemon restart, or a manual
+   release via `owner: null` or `status: pending`; age from `releasedAt`), `in_progress` with no owner, whose owner
+   session is gone or retired, or owned by `operator`/`human` with no update
+   for `staleDays` (default 7). Tasks "flagged to review" are not covered yet.
+6. `inProgress`: `in_progress` with a live owner session.
+
+Over HTTP: `GET /tasks/inflight?boardId=&staleDays=`.

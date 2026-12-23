@@ -58,6 +58,7 @@ import {
   writeAppDataMarker,
 } from "./data-markers.js"
 import { checkDataLocation } from "./data-location.js"
+import { checkRelocationPaths, type RelocationPathCheck } from "./relocation-path-check.js"
 import { clearAppRelocating, markAppRelocating } from "./data-relocating.js"
 
 type McpTextResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean }
@@ -474,6 +475,10 @@ export interface RelocateReport {
    *  operator knows what stays behind; included in the copy only when they
    *  are declared in the app's DATA.md dictionary. */
   legacyFallbackDirs: string[]
+  /** Read-only check of path values in the copied JSON files: `../` paths that
+   *  no longer resolve and absolute paths into the old dir. Never rewrites,
+   *  never blocks; `cut` says when it stopped early. */
+  pathCheck: RelocationPathCheck
   /** Set when the record switched but a follow-up step (the source rename)
    *  failed; the relocation itself succeeded. */
   warning?: string
@@ -628,6 +633,10 @@ export async function relocateAppData(deps: RelocationDeps, input: RelocateInput
     // rewrite above — so a later write to the marker itself still counts.
     const targetAtSwitch = (await manifestDir(target)).manifest
 
+    // Read-only path check on the verified copy. It cannot fail the move:
+    // the function never throws, and a cut or error is reported in `cut`.
+    const pathCheck = await checkRelocationPaths(fromDataDir, target)
+
     // State side: move the state dir too when its recorded path differs from
     // what the plan resolves. The state dir carries no marker, so only the
     // root identity is recorded. Every failure past this point discards the
@@ -762,6 +771,7 @@ export async function relocateAppData(deps: RelocationDeps, input: RelocateInput
         totalBytes: sourceManifest.totalBytes,
         symlinkCount: sourceManifest.entries.filter(e => e.type === "symlink").length,
         legacyFallbackDirs: legacyFallbackDirs(app, fromDataDir),
+        pathCheck,
         ...(warning !== undefined ? { warning } : {}),
       },
     }
@@ -1103,7 +1113,9 @@ export function registerAppDataRelocateTools(server: McpServer, opts: RegisterAp
       "`<source>.migrated-<date>`, left intact. The state dir moves with it when its recorded path " +
       "differs from the plan. Without `to`, the target is the configuration-named location " +
       "(`apps.dataDirs.<appId>`, else `<root>/<encoded id>`); `to` names the app's new data dir itself, " +
-      "whose root (nearest marker-bearing ancestor) must already be initialized. Pass `rollback: true` " +
+      "whose root (nearest marker-bearing ancestor) must already be initialized. Before the switch, a " +
+      "read-only `pathCheck` lists path values in the copied JSON files that stop resolving (`../` paths, " +
+      "absolute paths into the old dir): it rewrites nothing, never blocks, and says in `cut` when it stopped early. Pass `rollback: true` " +
       "to switch back — refused once the target has received a write since the switch (naming the " +
       "added/changed files) unless `discardNew: true` abandons them.",
     {

@@ -95,7 +95,7 @@ describe("codex: the guarded PATH reaches the commands codex runs", () => {
     home = join(base, "codex-home")
     mkdirSync(home)
     for (const name of Object.keys(process.env)) {
-      if (name.startsWith("AGENTPROTO_COMMAND_GUARD") || name === "AGENTPROTO_SESSION_ID") vi.stubEnv(name, undefined)
+      if (/^AGENTPROTO_(COMMAND_GUARD|GH_PROVENANCE|SESSION_ID)/.test(name)) vi.stubEnv(name, undefined)
     }
     vi.stubEnv("CODEX_CONFIG", undefined)
     vi.stubEnv("CODEX_HOME", home)
@@ -191,6 +191,60 @@ describe("codex: the guarded PATH reaches the commands codex runs", () => {
     writeFileSync(join(home, "config.toml"), '[shell_environment_policy.set]\nPATH = "/file"\n')
     vi.stubEnv("CODEX_CONFIG", JSON.stringify({ shell_environment_policy: { set: { PATH: path("/inline", SHIMS) } } }))
     expect(commandPath(await configOf({ env: guardedEnv() }))).toBe(path(SHIMS, "/inline", NODE_DIR))
+  })
+
+  it("a guard setting written for the codex app does not reach a guarded session", async () => {
+    writeFileSync(
+      join(home, "config.toml"),
+      `[shell_environment_policy.set]
+FOO = "1"
+PATH = "${path(SHIMS, "/mine")}"
+AGENTPROTO_COMMAND_GUARD = "observe"
+AGENTPROTO_COMMAND_GUARD_CALLER = "desktop"
+AGENTPROTO_COMMAND_GUARD_TOP_WAIT = "5"
+AGENTPROTO_GH_PROVENANCE = "0"
+`,
+    )
+    const set = async (env: Record<string, string>): Promise<unknown> =>
+      JSON.parse((await configOf({ env })) ?? "{}").shell_environment_policy.set
+    // Not set for the session: empty, so the host's mode applies.
+    expect(await set(guardedEnv())).toEqual({
+      PATH: path(SHIMS, "/mine", NODE_DIR),
+      AGENTPROTO_COMMAND_GUARD: "",
+      AGENTPROTO_COMMAND_GUARD_CALLER: "",
+      AGENTPROTO_COMMAND_GUARD_TOP_WAIT: "90",
+      AGENTPROTO_GH_PROVENANCE: "",
+    })
+    // Set for the session: that value.
+    expect(await set({ ...guardedEnv(), AGENTPROTO_COMMAND_GUARD: "active" })).toMatchObject({
+      AGENTPROTO_COMMAND_GUARD: "active",
+    })
+  })
+
+  it("the daemon's own guard variables win over the config file's", async () => {
+    writeFileSync(
+      join(home, "config.toml"),
+      '[shell_environment_policy.set]\nAGENTPROTO_COMMAND_GUARD = "observe"\nAGENTPROTO_GH_PROVENANCE_OWNERS = "file"\n',
+    )
+    vi.stubEnv("AGENTPROTO_COMMAND_GUARD", "active")
+    vi.stubEnv("AGENTPROTO_GH_PROVENANCE_OWNERS", "daemon")
+    expect(JSON.parse((await configOf({ env: guardedEnv() }))!).shell_environment_policy.set).toEqual({
+      PATH: GUARDED,
+      AGENTPROTO_COMMAND_GUARD: "active",
+      AGENTPROTO_GH_PROVENANCE_OWNERS: "daemon",
+    })
+  })
+
+  it("puts back a guard setting of the inline config too", async () => {
+    vi.stubEnv(
+      "CODEX_CONFIG",
+      JSON.stringify({ shell_environment_policy: { set: { AGENTPROTO_COMMAND_GUARD: "off", AGENTPROTO_OTHER: "1" } } }),
+    )
+    expect(JSON.parse((await configOf({ env: guardedEnv() }))!).shell_environment_policy.set).toEqual({
+      AGENTPROTO_COMMAND_GUARD: "",
+      AGENTPROTO_OTHER: "1",
+      PATH: GUARDED,
+    })
   })
 
   it("a config file codex cannot parse does not lose the guard", async () => {

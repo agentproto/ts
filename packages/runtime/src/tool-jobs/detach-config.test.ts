@@ -139,6 +139,17 @@ describe("built-in wait tools table", () => {
       expect(builtinDetachSetting(`agentproto/${key}`)).toBeUndefined()
     }
   })
+
+  it("agent_start is in the run table: auto only for a call that waits with a prompt", () => {
+    const call = (args: Record<string, unknown>, o: Partial<DetachResolveInput> = {}) =>
+      resolveDetach({ targetId: "agentproto/agent_start", tool: "agent_start", callerSessionId: "s1", args, ...o })
+    expect(isBuiltinDetachTool("agent_start")).toBe(true)
+    expect(call({ wait: true, prompt: "go" })).toMatchObject({ mode: "auto", afterMs: 15_000, layer: "builtin" })
+    expect(call({ wait: true })).toMatchObject({ mode: "never", layer: "run-no-wait" })
+    expect(call({ wait: false, prompt: "go" }, { hostDefault: { mode: "auto" } })).toMatchObject({ mode: "never", layer: "run-no-wait" })
+    expect(call({ wait: true, prompt: "go" }, { answeredAsTask: true })).toMatchObject({ layer: "floor", reason: "agent-task" })
+    expect(call({ wait: true, prompt: "go" }, { config: { "agentproto/agent_start": { mode: "never" } } })).toMatchObject({ mode: "never", layer: "config" })
+  })
 })
 
 describe("run table: device_prompt and app_run", () => {

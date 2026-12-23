@@ -83,6 +83,56 @@ describe("cachedSettings", () => {
   })
 })
 
+describe("redactJobArgs: agent_start", () => {
+  it("keeps identity fields only, replaces the prompt by a length, and names the rest", () => {
+    const out = redactJobArgs("agent_start", {
+      harness: "claude-code",
+      cwd: "/work/repo",
+      label: "w",
+      wait: true,
+      prompt: "FAKE-PROMPT",
+      promptAppend: "FAKE-APPEND",
+      mcpServers: [{ name: "m", env: { DATABASE_URL: "FAKE-ENV" }, headers: { "X-Id": "FAKE-HEADER" } }],
+      options: { a: "FAKE-OPTION" },
+      notifyUrl: "https://example.invalid/FAKE-URL",
+      hooks: { onStart: "FAKE-HOOK" },
+      futureField: "FAKE-FUTURE",
+    })
+    const text = JSON.stringify(out)
+    for (const fake of ["FAKE-PROMPT", "FAKE-APPEND", "FAKE-ENV", "FAKE-HEADER", "FAKE-OPTION", "FAKE-URL", "FAKE-HOOK", "FAKE-FUTURE"]) expect(text).not.toContain(fake)
+    expect(out).toMatchObject({ harness: "claude-code", cwd: "/work/repo", label: "w", wait: true, prompt: "[11 characters, not stored]", promptAppend: "[11 characters, not stored]" })
+    expect(out.omitted).toEqual(["mcpServers", "options", "notifyUrl", "hooks", "futureField"])
+  })
+
+  it("never keeps these fields, they appear by name only", () => {
+    const names = ["auth", "notifyUrl", "remoteParent", "credentialRelay", "route", "mcpServers", "hooks", "sandbox", "preflight", "options", "operatorDigest"]
+    const out = redactJobArgs("agent_start", { harness: "h", ...Object.fromEntries(names.map(n => [n, { a: "FAKE-" + n }])) })
+    expect(JSON.stringify(out)).not.toContain("FAKE-")
+    expect(out.omitted).toEqual(names)
+    expect(Object.keys(out).sort()).toEqual(["harness", "omitted"])
+  })
+
+  it("scrubs a token shape inside a kept string, and does not keep a non-scalar kept name", () => {
+    const out = redactJobArgs("agent_start", { label: "x ghp_abcdefghijklmnop", model: { nested: "FAKE-MODEL" } })
+    expect(JSON.stringify(out)).not.toContain("ghp_abcdefghijklmnop")
+    expect(JSON.stringify(out)).not.toContain("FAKE-MODEL")
+    expect(out.omitted).toEqual(["model"])
+  })
+})
+
+describe("redactJobArgs: depth", () => {
+  it("replaces an object or array nested deeper than 6 levels by a marker, for any tool", () => {
+    const deep = { a: { b: { c: { d: { e: { f: { g: { innocent: "FAKE-DEEP" } } } } } } } }
+    for (const tool of ["mcp_imported_call", "app_tool_call", "other_tool"]) {
+      const out = JSON.stringify(redactJobArgs(tool, { x: deep, arr: [[[[[[[["FAKE-ARR"]]]]]]]] }))
+      expect(out).not.toContain("FAKE-DEEP")
+      expect(out).not.toContain("FAKE-ARR")
+      expect(out).toContain("[nested too deep, not stored]")
+    }
+    expect(redactJobArgs("t", { a: { b: { c: 1 } } })).toEqual({ a: { b: { c: 1 } } })
+  })
+})
+
 describe("redactJobArgs", () => {
   it("stores command_execute's args and stdin as length markers, keeps the command", () => {
     const out = redactJobArgs("command_execute", {
