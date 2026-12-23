@@ -1245,7 +1245,7 @@ export function registerOrchestrationTools(
   // scope identity drives ACL + the default board inside task-tools.ts.
   const operatorDelegates = opts.operatorDelegates ?? []
   registerTaskTools(server, {
-    ...(opts.taskLedger ? { ledger: opts.taskLedger } : {}), sessionLookup: id => registry.get(id),
+    ...(opts.taskLedger ? { ledger: opts.taskLedger } : {}), sessionLookup: id => registry.peek(id),
     ...(callerScope ? { callerScope } : {}),
     ...(callerSessionId ? { callerSessionId } : {}),
     ...(callerSessionId || callerScope

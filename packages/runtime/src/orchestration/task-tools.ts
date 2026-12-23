@@ -249,14 +249,14 @@ export function registerTaskTools(
     boardId: z
       .string()
       .optional()
-      .describe("Board to list. Omit → the caller's default board."),
-    status: z.enum(TASK_STATUSES).optional().describe("Filter to one status."),
+      .describe("Board; default: caller's."),
+    status: z.enum(TASK_STATUSES).optional().describe("Status filter."),
     includeClosed: z
       .boolean()
       .optional()
-      .describe("Include done/failed/cancelled. Default false."),
-    view: z.literal("inflight").optional(),
-    staleDays: z.number().int().min(1).optional(),
+      .describe("Include closed tasks."),
+    view: z.literal("inflight").optional().describe("Inflight report."),
+    staleDays: z.number().int().min(1).optional().describe("Idle days; default 7."),
   })
   type TaskListInput = z.infer<typeof taskListSchema>
 
@@ -272,6 +272,9 @@ export function registerTaskTools(
       const caller = resolveCaller()
       if ("error" in caller) return jsonContent({ error: caller.error })
       if (input.view === "inflight") {
+        if (input.status !== undefined || input.includeClosed !== undefined) {
+          return jsonContent({ error: "`status` and `includeClosed` cannot be combined with view \"inflight\"" })
+        }
         const open = ledger.list(
           { ...(input.boardId !== undefined ? { boardId: input.boardId } : {}) },
           caller,

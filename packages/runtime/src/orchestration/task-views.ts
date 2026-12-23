@@ -138,6 +138,12 @@ export function buildInflightView(
     }
   }
 
+  const seen = new Map<string, InflightSessionSlice | undefined>()
+  const lookup = (id: string): InflightSessionSlice | undefined => {
+    if (!seen.has(id)) seen.set(id, opts.sessions?.(id))
+    return seen.get(id)
+  }
+
   for (const t of tasks) {
     if (isClosed(t)) continue
 
@@ -184,7 +190,7 @@ export function buildInflightView(
       }
       continue
     }
-    const s = opts.sessions?.(owner)
+    const s = lookup(owner)
     if (opts.sessions && (!s || !isLive(s))) {
       sections.toResume.push(item(t, t.updatedAt, s ? "owner-retired" : "owner-gone", { owner }))
       continue

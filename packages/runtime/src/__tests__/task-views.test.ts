@@ -5,10 +5,14 @@
 
 import { describe, expect, it } from "vitest"
 import { Readable } from "node:stream"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createTaskLedger, type TaskCaller, type TaskRecord } from "../orchestration/task-ledger.js"
 import { buildInflightView, type InflightSessionSlice } from "../orchestration/task-views.js"
+import { registerTaskTools } from "../orchestration/task-tools.js"
 import { handleTasks } from "../http/routes/tasks.js"
 
 const OPERATOR: TaskCaller = { kind: "operator" }
@@ -183,5 +187,62 @@ describe("GET /tasks/inflight", () => {
     })
     expect(ledger.get(a.task.taskId, OPERATOR)?.rev).toBe(rev)
     expect(plain.body.tasks).toHaveLength(1)
+  })
+})
+
+describe("manual release", () => {
+  it("stamps releasedReason/releasedAt so the task lands in toResume", () => {
+    const { ledger } = harness()
+    const created = ledger.create({ title: "t", boardId: "ws:test" }, OPERATOR)
+    if (!created.ok) throw new Error("create")
+    const claimed = ledger.claim({ taskId: created.task.taskId, rev: created.task.rev }, { kind: "session", sessionId: "exec" })
+    if (!claimed.ok) throw new Error("claim")
+    const rev = claimed.task.rev
+    const rel = ledger.update({ taskId: created.task.taskId, rev, owner: null }, OPERATOR)
+    if (!rel.ok) throw new Error("release")
+    expect(rel.task.meta?.releasedReason).toBe("released")
+    expect(rel.task.meta?.releasedAt).toBeTruthy()
+    const view = buildInflightView(ledger.list({ boardId: "ws:test" }, OPERATOR))
+    expect(view.toResume.items[0]).toMatchObject({ taskId: created.task.taskId, reason: "released: released" })
+  })
+})
+
+describe("task_list view inflight (MCP)", () => {
+  async function connect(lookup: (id: string) => InflightSessionSlice | undefined) {
+    const { ledger } = harness()
+    const server = new McpServer({ name: "t", version: "0" })
+    registerTaskTools(server, { ledger, sessionLookup: lookup })
+    const [ct, st] = InMemoryTransport.createLinkedPair()
+    const client = new Client({ name: "c", version: "0" })
+    await Promise.all([server.connect(st), client.connect(ct)])
+    return { ledger, client }
+  }
+  const text = (r: unknown): string => (r as { content: { text: string }[] }).content[0]!.text
+
+  it("returns the sections through the session lookup, unpaginated", async () => {
+    const asked: string[] = []
+    const { ledger, client } = await connect(id => {
+      asked.push(id)
+      return id === "live" ? LIVE : undefined
+    })
+    for (const owner of ["live", "ghost"]) {
+      const c = ledger.create({ title: owner, boardId: "ws:test", owner }, OPERATOR)
+      if (!c.ok) throw new Error("create")
+      ledger.update({ taskId: c.task.taskId, rev: c.task.rev, status: "in_progress" }, OPERATOR)
+    }
+    const out = JSON.parse(text(await client.callTool({ name: "task_list", arguments: { view: "inflight", boardId: "ws:test", limit: 1 } })))
+    expect(out.boardId).toBe("ws:test")
+    expect(out.inProgress.items.map((i: { title: string }) => i.title)).toEqual(["live"])
+    expect(out.toResume.items.map((i: { title: string }) => i.title)).toEqual(["ghost"])
+    expect(asked.sort()).toEqual(["ghost", "live"])
+  })
+
+  it("refuses status / includeClosed with the view, and plain calls still list", async () => {
+    const { ledger, client } = await connect(() => undefined)
+    ledger.create({ title: "a", boardId: "ws:test" }, OPERATOR)
+    const bad = JSON.parse(text(await client.callTool({ name: "task_list", arguments: { view: "inflight", status: "pending" } })))
+    expect(bad.error).toContain("cannot be combined")
+    const plain = JSON.parse(text(await client.callTool({ name: "task_list", arguments: { boardId: "ws:test" } })))
+    expect(plain.tasks).toHaveLength(1)
   })
 })

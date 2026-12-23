@@ -1375,6 +1375,8 @@ export function createTaskLedger(opts: {
       delete task.claimedBy
       delete task.owner
       if (task.status === "in_progress") task.status = "pending"
+      setMeta(task, "releasedReason", "released")
+      setMeta(task, "releasedAt", new Date().toISOString())
       applySideEdits(task, input)
       touch(task)
       emitChanged(task, "released", released)
