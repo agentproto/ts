@@ -151,6 +151,15 @@ test('nor is a green build, a bypass, or a push made on top of the unbuilt head'
   assert.equal(gateAndPost(t, { buildOk: 'true', reviewed: NEW_HEAD, finalHead: OWN_PUSH }).state, undefined)
 })
 
+test("the changeset rule is still evaluated on a head this run did not build", (t) => {
+  // A commit that exists in this checkout, so the mirror branch really runs.
+  // Its answer depends on the branch under test: only assert that it was asked.
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).stdout.trim()
+  const r = gateAndPost(t, { buildOk: 'false', reviewed: head })
+  assert.equal(r.state, undefined)
+  assert.match(r.post.log, /Changeset present\? \(exit \d\)/)
+})
+
 test('an unknown built or reviewed commit posts nothing', (t) => {
   assert.equal(gateAndPost(t, { buildOk: 'true', built: '' }).state, undefined)
   assert.equal(gateAndPost(t, { buildOk: 'true', built: '', reviewed: '', finalHead: NEW_HEAD }).state, undefined)
