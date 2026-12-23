@@ -42,7 +42,7 @@ ui:
 A hidden app keeps its tools, routines and data, and stays in `app_list`.
 Absent or `false`, nothing changes. The value must be a boolean. It is
 validated by `defineApp`, kept at install and resync, and carried on
-`app_list` records as `ui.hidden`.
+`app_list` records (`full: true`) as `ui.hidden`.
 
 Surfaces that read it: the installed-panel list the daemon mounts as
 `app_ui_<slug>` MCP panels (`makeInstalledAppUiApps`) and the editor

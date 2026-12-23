@@ -555,6 +555,24 @@ describe("app_* verbs", () => {
     expect(apps[0].runs).toEqual([])
   })
 
+  it("app_list still lists an app whose ui is hidden, carrying ui.hidden", async () => {
+    const appRegistry = createAppRegistry()
+    await writeFile(join(dir, "ui.html"), "<html></html>")
+    appRegistry.upsertApp({
+      appId: "@test/quiet-desk",
+      dir,
+      agents: [],
+      workflows: [],
+      unvalidatedAgentTools: [],
+      ui: { path: join(dir, "ui.html"), tools: ["known_tool"], hidden: true },
+    })
+    const { client } = await setup({ appRegistry })
+    // The compact entries leave `ui` out; `full: true` carries the whole record.
+    const apps = parseToolJson(await client.callTool({ name: "app_list", arguments: { full: true } }))
+    expect(apps.map((a: { appId: string }) => a.appId)).toEqual(["@test/quiet-desk"])
+    expect(apps[0].ui.hidden).toBe(true)
+  })
+
   it("app_list flags dirMissing:true once the install's dir is gone, and omits it while present", async () => {
     await buildFixtureApp(dir, { toolId: "known_tool" })
     const { client } = await setup()
