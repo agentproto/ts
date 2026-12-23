@@ -2636,7 +2636,12 @@ describe("BRIEF-D: app-bundled TOOL.md/DRIVER.md tool steps", () => {
     expect(request).toHaveBeenCalledOnce()
     expect(wait).toHaveBeenCalledOnce()
     expect(consume).toHaveBeenCalledOnce()
-    expect(JSON.stringify(request.mock.calls)).not.toContain("private-value")
+    // What is stored (the digest and the legacy preview) never holds the value; the real arguments reach the engine
+    // only as the card input, which the engine masks and never stores.
+    const sent = (request.mock.calls as unknown as [{ payload: unknown; preview: unknown; card?: { args?: unknown } }][])[0]![0]
+    expect(JSON.stringify([sent.payload, sent.preview])).not.toContain("private-value")
+    expect(sent.card?.args).toEqual(args)
+    expect(JSON.stringify({ ...sent, card: undefined })).not.toContain("private-value")
   })
 
   it("cancels a bundled tool when the caller disconnects during approval", async () => {

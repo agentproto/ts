@@ -10,7 +10,7 @@ import { homedir } from "node:os"
 import { randomUUID } from "node:crypto"
 import { join, dirname, resolve } from "node:path"
 import { mkdirSync, readFileSync, existsSync, writeFileSync, renameSync } from "node:fs"
-import type { AppEventDecl, AppExposes, AppRequirement, OpenAIAppUiExtension } from "@agentproto/app"
+import type { AppApprovalsDecl, AppEventDecl, AppExposes, AppRequirement, OpenAIAppUiExtension } from "@agentproto/app"
 
 /** A ref pair as materialized by `@agentproto/app`'s `emit` — an
  *  agent/workflow id plus the absolute path to its manifest on disk. */
@@ -123,6 +123,8 @@ export interface InstalledApp {
   readonly routineState?: Readonly<Record<string, { readonly enabled: boolean }>>
   /** Events the app declared in APP.md `events:` (what its imported MCP server may emit). */
   readonly events?: readonly AppEventDecl[]
+  /** What the app declared in APP.md `approvals:` about its own approval requests. */
+  readonly approvals?: AppApprovalsDecl
   readonly ui?: {
     readonly path: string
     readonly title?: string

@@ -66,7 +66,10 @@ describe("bundled tool approval", () => {
     const consume = vi.fn((_id: string, _requester: unknown, current: unknown) => { if (JSON.stringify(current) !== JSON.stringify(payload)) throw new Error("payload changed") })
     const approvals = { request, wait, consume } as unknown as AppToolApprovals
     await expect(authorizeAppTool(tool("policy:example"), "@test/app", args, { approvals, callerSessionId: "s1", policy: () => "approve" })).rejects.toThrow(/payload changed/)
-    expect(JSON.stringify(request.mock.calls)).not.toContain("sensitive-value")
+    // What is stored (the digest and the legacy preview) never holds the value. The real arguments reach the
+    // engine only as the card input, which the engine masks and never stores (see approvals-readable-card.test.ts).
+    const sent = request.mock.calls[0]![0] as { payload: unknown; preview: unknown }
+    expect(JSON.stringify([sent.payload, sent.preview])).not.toContain("sensitive-value")
     expect(consume.mock.calls[0]?.[1]).toEqual({ sessionId: "s1" })
   })
 

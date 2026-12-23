@@ -10,8 +10,10 @@
  *   1. the declaration of the target (a requestable target);
  *   2. what the daemon itself knows (a bridge it runs, a pairing, a tool it created);
  *   3. the table in the manifest of the installed app, for its own requests;
- *   4. a value sent over HTTP, accepted only if the manifest of the app it
- *      names declares that category (`categoryVerified: false`);
+ *   4. a value sent over HTTP, counted only where the manifest of the app it
+ *      names has an entry for this very kind or target that says the same (step 3
+ *      has then taken it, unverified for a network caller); a category the
+ *      manifest uses for another tool is only recorded in `categoryDeclared`;
  *   5. the space of the target (`harness:`, `app:` and imported tools give
  *      `tool`, `workflow:` gives `workflow`);
  *   6. the table of legacy `kind` values, then `other` (`categoryVerified: false`).
@@ -90,6 +92,8 @@ export interface ApprovalHostFacts {
 export interface AppManifestCategories {
   /** Category by target id or by `kind`. */
   categories?: Readonly<Record<string, ApprovalCategory>>
+  /** Kinds or targets of the app's requests that are a control point of the app itself. */
+  controls?: readonly string[]
 }
 
 /** Step 1: declared on a requestable target. */
@@ -128,7 +132,8 @@ export interface ClassifyInput {
   target?: string
   appId?: string
   hostCategory?: ApprovalCategory
-  /** Step 4 input: the value a network caller sent. */
+  /** Step 4 input: the value a network caller sent. It never sets the category by itself: it is kept
+   *  in `categoryDeclared` unless the manifest entry of this kind or target says the same. */
   declaredCategory?: ApprovalCategory
   /** Step 3 input: the manifest of the app that opened the request, when installed. */
   manifest?: AppManifestCategories
@@ -141,6 +146,10 @@ export interface Classification {
   categoryDeclared?: ApprovalCategory
 }
 
+/** A value of a table by its own key: a key from a caller such as `constructor` is never found on the prototype. */
+const own = <T>(t: Readonly<Record<string, T>> | undefined, key: string | undefined): T | undefined =>
+  t !== undefined && key !== undefined && Object.hasOwn(t, key) ? t[key] : undefined
+
 export function classifyApproval(input: ClassifyInput): Classification {
   const target = input.target ?? targetOfKind(input.kind)
   const done = (category: ApprovalCategory, categoryVerified: boolean): Classification => ({
@@ -152,23 +161,24 @@ export function classifyApproval(input: ClassifyInput): Classification {
   })
 
   // 1. the declaration of the target
-  const declared = target === undefined ? undefined : TARGET_DECLARED_CATEGORY[target]
+  const declared = own(TARGET_DECLARED_CATEGORY, target)
   if (declared) return done(declared, input.attested)
   // 2. what the daemon knows
   if (input.hostCategory) return done(input.hostCategory, true)
   // 3. the manifest table of the app that opened the request
   const table = input.manifest?.categories
-  const fromManifest = table && ((target !== undefined ? table[target] : undefined) ?? table[input.kind])
-  if (fromManifest) return done(fromManifest, input.attested)
+  const fromManifest = own(table, target) ?? own(table, input.kind)
+  // A stored table is re-checked: an unknown value falls through like any other unknown category.
+  if (isApprovalCategory(fromManifest)) return done(fromManifest, input.attested)
   // 4. a declared value counts only where the manifest has an entry for this very kind or target and that
   //    entry says the same: step 3 has taken it. A value the manifest uses for another tool is only recorded.
   // 5. the space of the target
   const space = target === undefined ? undefined : parseTargetId(target)?.space
-  const bySpace = space === undefined ? undefined : TARGET_SPACES[space]?.category
+  const bySpace = space === undefined || !Object.hasOwn(TARGET_SPACES, space) ? undefined : TARGET_SPACES[space]!.category
   // A category the table holds that this reader does not know falls through to `other`, unverified.
   if (isApprovalCategory(bySpace)) return done(bySpace, input.attested)
   // 6. the legacy kind table, then `other`
-  return done(LEGACY_KIND_CATEGORY[input.kind] ?? "other", false)
+  return done(own(LEGACY_KIND_CATEGORY, input.kind) ?? "other", false)
 }
 
 /** The target space of a record (its own `target`, else the one its legacy kind names). */

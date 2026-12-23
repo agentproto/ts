@@ -416,6 +416,22 @@ describe("attestation is stated by the site, never deduced from `facts`", () => 
     const rec = await ask({ kind: "app-tool:@a/forge/key_create", appId: "@a/forge", title: "t", preview: {}, payload: { a: 1 } })
     expect(rec.source).toMatchObject({ type: "host", id: "approval_request" })
   })
+  it("a model-chosen appId is ignored on an attested path (a requestable target)", async () => {
+    const rec = await ask({ target: "action:pull-request:merge", appId: "@a/forge", payload: { repo: "o/n", number: 1, headSha: "a".repeat(40) } })
+    expect(rec.appId).toBeUndefined()
+    expect(rec).toMatchObject({ category: "code", categoryVerified: true })
+  })
+  it("a stored manifest value that is not a category falls through to the next steps", () => {
+    const manifest = { categories: { "app:@a/b/t": "from-the-future" } } as unknown as AppManifestCategories
+    expect(classifyApproval({ kind: "k", attested: true, target: "app:@a/b/t", appId: "@a/b", manifest })).toEqual({ category: "tool", categoryVerified: true })
+  })
+  it("a kind or target that is a name on the prototype finds no table entry", () => {
+    for (const key of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      const out = classifyApproval({ kind: key, attested: false, appId: "@a/b", manifest: { categories: {} } })
+      expect(out).toEqual({ category: "other", categoryVerified: false })
+      expect(classifyApproval({ kind: "k", attested: true, target: key })).toMatchObject({ categoryVerified: false })
+    }
+  })
   it("facts without the site's word are not attested", () => {
     const rec = engine.request({ kind: "k", title: "t", preview: {}, payload: { n: 1 }, target: "agentproto/file_write", facts: {} } as never, { operator: true })
     expect(rec).toMatchObject({ category: "tool", categoryVerified: false })

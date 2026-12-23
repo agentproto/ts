@@ -999,6 +999,31 @@ describe("loadAppHandle - events (declared app events)", () => {
   })
 })
 
+describe("loadAppHandle - approvals (declared approval categories and controls)", () => {
+  const soloAgent = () =>
+    defineAgent({ schema: "agent/v1", id: "solo", description: "Solo agent.", model: "claude-sonnet-5" })
+
+  it("round-trips approvals through emit -> loadAppHandle and rejects bad declarations at load", async () => {
+    const d = await mkdtemp(join(tmpdir(), "app-kit-load-approvals-"))
+    try {
+      const approvals = { categories: { "app:solo/keys:create": "secret", mail_send: "outbound" }, controls: ["app:solo/keys:create"] }
+      const { appPath } = await defineApp({ agents: [{ agent: soloAgent(), body: "Solo." }], approvals: approvals as never }).emit(d)
+      expect((await loadAppHandle(d)).approvals).toEqual(approvals)
+      const parsed = matter(await readFile(appPath, "utf8"))
+      const rewrite = async (value: unknown): Promise<void> =>
+        writeFile(appPath, matter.stringify(parsed.content, { ...parsed.data, approvals: value }), "utf8")
+      await rewrite({ categories: { x: "nonsense" } })
+      await expect(loadAppHandle(d)).rejects.toThrow(/approvals/)
+      await rewrite({ other: 1 })
+      await expect(loadAppHandle(d)).rejects.toThrow(/approvals/)
+      await rewrite({ controls: "x" })
+      await expect(loadAppHandle(d)).rejects.toThrow(/approvals/)
+    } finally {
+      await rm(d, { recursive: true, force: true })
+    }
+  })
+})
+
 describe("loadAppHandle - routines (app-owned ROUTINE.md files)", () => {
   const soloAgent = () =>
     defineAgent({ schema: "agent/v1", id: "solo", description: "Solo agent.", model: "claude-sonnet-5" })

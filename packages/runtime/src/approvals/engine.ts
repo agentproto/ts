@@ -52,6 +52,7 @@ import {
   type ApprovalCategory,
   type ApprovalHostFacts,
 } from "./classification.js"
+import { buildReadableCard, type ReadableCardInput } from "./readable-card.js"
 import { matchesApprovalFilter, type ApprovalListFilter } from "./filter.js"
 import { targetOfKind } from "../permissions/target-id.js"
 import { canonicalPayloadFor, payloadSha256, sha256Hex } from "./canonical.js"
@@ -143,6 +144,9 @@ export interface ApprovalRequestInput {
   /** A category a network caller sent (`POST /approvals`). Kept only as a
    *  declaration: checked against the manifest of the app it names. */
   declaredCategory?: ApprovalCategory
+  /** Ask for the readable card: the engine writes `summary` and `sections` into the
+   *  preview from the tool's declaration and these real arguments. Daemon code only. */
+  card?: Pick<ReadableCardInput, "tool" | "args">
 }
 
 export interface ApprovalsEngineOptions {
@@ -590,6 +594,12 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       ...(input.declaredCategory !== undefined ? { declaredCategory: input.declaredCategory } : {}),
       ...(manifest ? { manifest } : {}),
     })
+    // An app that declares a kind or target as a control says the request is its own control point.
+    const control =
+      input.facts?.control ??
+      (attested && manifest?.controls && (manifest.controls.includes(input.kind) || (input.target !== undefined && manifest.controls.includes(input.target)))
+        ? ("service" as const)
+        : undefined)
     const source = sourceOfRequest({
       attested,
       ...(input.facts?.source ? { hostSource: input.facts.source } : {}),
@@ -598,12 +608,22 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       requester,
     })
 
+    const card = input.card && attested ? buildReadableCard({
+      title: input.title, category: classified.category, categoryVerified: classified.categoryVerified, requester,
+      ...(input.target !== undefined ? { target: input.target } : {}),
+      ...(input.facts?.reason ? { reason: input.facts.reason } : {}),
+      ...(control ? { control } : {}),
+      ...(source ? { source } : {}),
+      ...(originOperator ? { requesterOperator: originOperator } : {}),
+      ...input.card,
+    }) : undefined
+
     const record: ApprovalRecord = {
       id,
       kind: input.kind,
       ...(input.target !== undefined ? { target: input.target } : {}),
-      title: input.title,
-      preview: input.preview,
+      title: card?.title ?? input.title,
+      preview: card ? { ...(input.preview && typeof input.preview === "object" && !Array.isArray(input.preview) ? input.preview : {}), summary: card.summary, sections: card.sections } : input.preview,
       payloadHash,
       status: "pending",
       requestedBy: requester,
@@ -614,7 +634,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       categoryVerified: classified.categoryVerified,
       ...(classified.categoryDeclared ? { categoryDeclared: classified.categoryDeclared } : {}),
       ...(source ? { source } : {}),
-      ...(input.facts?.control ? { control: input.facts.control } : {}),
+      ...(control ? { control } : {}),
       ...(input.facts?.reason ? { reason: input.facts.reason } : {}),
       ...(input.facts?.policyRuleId ? { policyRuleId: input.facts.policyRuleId } : {}),
       ...(input.facts?.voluntary ? { voluntary: true as const } : {}),

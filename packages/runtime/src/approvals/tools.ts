@@ -225,7 +225,8 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
             preview,
             payload,
             ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
-            ...(input.appId !== undefined ? { appId: input.appId } : {}),
+            // On an attested path (a requestable target, the created tool) the daemon knows the origin: a model-chosen appId is ignored.
+            ...(input.appId !== undefined && !(input.target !== undefined || kind === CREATED_TOOL_APPROVAL_KIND) ? { appId: input.appId } : {}),
             ...(expiresAt !== undefined ? { expiresAt } : {}),
             ...(input.wake && callerSessionId && callerSessionId !== SHARED_CLAUDE_DESKTOP_ID
               ? { wake: { sessionId: callerSessionId } }
