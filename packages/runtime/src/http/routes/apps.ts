@@ -40,6 +40,10 @@ export async function handleAppUiToolCall(
    *  `performAppToolCall`'s same parameter. */
   linkClaims?: Readonly<Record<string, string>>,
   anonymousOperator?: "read" | "refuse",
+  /** The caller is a paired device (a verified device token, `deviceToolCallAuth`). A device reaches the
+   *  `ui.tools` of the apps of its access and nothing else: the `exposes.tools` branch, which serves tools to
+   *  OTHER apps and agents, is not opened for it, whatever `defaults.apps.exposedTools` says. */
+  deviceCall?: boolean,
 ): Promise<void> {
   const body = (await readJsonBody(req)) as { tool?: unknown; args?: unknown } | null
   const badRequest = (message: string): void => {
@@ -95,7 +99,7 @@ export async function handleAppUiToolCall(
     ? await performAppToolCall(
         appRegistry,
         { appId, tool, args },
-        { ...callDeps, exposedToolsMode: await resolveExposedToolsMode() },
+        { ...callDeps, ...(deviceCall ? {} : { exposedToolsMode: await resolveExposedToolsMode() }) },
         linkClaims,
       )
     : await performBuiltinPanelToolCall(

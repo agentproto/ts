@@ -5,7 +5,7 @@
  * limited access -> revocation.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -22,6 +22,13 @@ import { createSessionEventBus } from "../sessions/event-bus.js"
 import { DeviceAccessStore, setDeviceAccessStoreForTests } from "../devices/access.js"
 import { createDeviceRegistry } from "../devices/registry.js"
 import type { PairingRegistry } from "../devices/pairing-registry.js"
+
+// `defaults.apps.exposedTools` as the HTTP route reads it, settable per test.
+const policy = vi.hoisted(() => ({ mode: "read" as "read" | "all" }))
+vi.mock("../tools/exposed-tools-policy.js", async importOriginal => ({
+  ...(await importOriginal<typeof import("../tools/exposed-tools-policy.js")>()),
+  resolveExposedToolsMode: async () => policy.mode,
+}))
 
 const FWD = { "x-forwarded-for": "203.0.113.9" }
 const DAEMON_BEARER = "daemon-bearer-secret"
@@ -366,6 +373,100 @@ describe("device pairing over HTTP", () => {
       expect((await registry.list())[0]!.name).toBe("Jeremy's phone")
       expect(await registry.revoke(deviceId)).toBe(true)
       expect(store.check(token)).toEqual({ error: "access_revoked" })
+    })
+  })
+
+  describe("exposed tools of an app are not part of a device's reach", () => {
+    const imported: Array<{ server: string; tool: string }> = []
+    const exposedTools = [
+      { id: "imported:svc/peek", mcpName: "peek", access: "read" as const, description: "Reads something." },
+      { id: "imported:svc/mutate", mcpName: "mutate", access: "write" as const, description: "Writes something." },
+      { id: "imported:svc/approve", mcpName: "approve", access: "approve" as const, description: "Approves something." },
+    ]
+
+    beforeEach(async () => {
+      imported.length = 0
+      policy.mode = "read"
+      // An app with a screen whose ui.tools do not include its exposed tools, and one with no screen at all.
+      appRegistry.upsertApp({
+        appId: "acme/exposer",
+        dir,
+        name: "Exposer",
+        agents: [],
+        workflows: [],
+        unvalidatedAgentTools: [],
+        ui: { path: join(dir, "ui.html"), tools: ["directory_list"] },
+        exposes: { prefix: "exposer", agents: [], workflows: [], tools: exposedTools },
+      })
+      appRegistry.upsertApp({
+        appId: "acme/exposer-headless",
+        dir,
+        name: "Exposer headless",
+        agents: [],
+        workflows: [],
+        unvalidatedAgentTools: [],
+        exposes: { prefix: "headless", agents: [], workflows: [], tools: [exposedTools[0]!] },
+      })
+    })
+    afterEach(() => {
+      policy.mode = "read"
+    })
+
+    const deps = (): Partial<RuntimeHttpServerOptions> => ({
+      appToolCallDeps: {
+        dispatchTool: async (tool: string, args: Record<string, unknown>) => {
+          dispatched.push({ tool, args })
+          return { ok: true }
+        },
+        callImportedTool: async (server: string, tool: string) => {
+          imported.push({ server, tool })
+          return { content: [{ type: "text", text: "exposed result" }] }
+        },
+      },
+    })
+    const callTool = (base: string, appId: string, tool: string, headers: Record<string, string>, wrap = false) =>
+      fetch(`${base}/apps/${encodeURIComponent(appId)}/tool-call`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...FWD, ...headers },
+        body: JSON.stringify(wrap ? { tool: "app_tool_call", args: { appId, tool, args: {} } } : { tool, args: {} }),
+      })
+    const refused = async (r: Response): Promise<boolean> => !(await r.text()).includes("exposed result")
+
+    it("a read tool exposed by an app of the grant, but outside its ui.tools, is refused to a device (header, cookie, and the app_tool_call envelope)", async () => {
+      await withServer(async base => {
+        const { token } = await connect(base, ["acme/exposer", "acme/exposer-headless"])
+        for (const headers of [{ authorization: `Bearer ${token}` }, { cookie: `agentproto_device=${token}` }]) {
+          for (const wrap of [false, true]) {
+            expect(await refused(await callTool(base, "acme/exposer", "imported:svc/peek", headers, wrap))).toBe(true)
+          }
+          // an app with no screen at all: still nothing
+          expect(await refused(await callTool(base, "acme/exposer-headless", "imported:svc/peek", headers))).toBe(true)
+        }
+        expect(imported).toEqual([])
+      }, deps())
+    })
+
+    it("with defaults.apps.exposedTools set to all, write and approve tools stay refused to a device too", async () => {
+      policy.mode = "all"
+      await withServer(async base => {
+        const { token } = await connect(base, ["acme/exposer"])
+        for (const tool of ["imported:svc/peek", "imported:svc/mutate", "imported:svc/approve"]) {
+          expect(await refused(await callTool(base, "acme/exposer", tool, { authorization: `Bearer ${token}` }))).toBe(true)
+        }
+        expect(imported).toEqual([])
+      }, deps())
+    })
+
+    it("a tool in ui.tools is still served to a device, and a local call (daemon bearer) still reaches the exposed read tool", async () => {
+      await withServer(async base => {
+        const { token } = await connect(base, ["acme/exposer"])
+        const ui = await callTool(base, "acme/exposer", "directory_list", { authorization: `Bearer ${token}` })
+        expect(ui.status).toBe(200)
+        expect(dispatched.map(d => d.tool)).toContain("directory_list")
+        const local = await callTool(base, "acme/exposer", "imported:svc/peek", { authorization: `Bearer ${DAEMON_BEARER}` })
+        expect(await local.text()).toContain("exposed result")
+        expect(imported).toEqual([{ server: "svc", tool: "peek" }])
+      }, deps())
     })
   })
 })
