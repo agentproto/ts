@@ -6,7 +6,7 @@
  *   conversation_turn   propose / accept / replace / revise / withdraw / say / hold / release
  *   conversation_close  end it and read the report
  * In one go:
- *   conversation_run     run to a stop reason (`wait: true` blocks for the report)
+ *   conversation_run     run to a stop reason (`wait: true` waits for the report)
  *   conversation_status  read a run: live progress, then the full report
  *   conversation_cancel  stop it (resumable)
  *
@@ -153,7 +153,8 @@ export function registerConversationTools(server: McpServer, opts: RegisterConve
   server.tool(
     "conversation_run",
     "Run a conversation to a stop reason (end marker, turn ceiling, spend ceiling, timeouts) without driving it. " +
-      "Returns a `conversationId` at once (poll `conversation_status`); `wait: true` blocks until the report. " +
+      "Returns a `conversationId` at once (poll `conversation_status`); `wait: true` waits for the report, and a long wait " +
+      "returns a job id instead (the report then arrives as a prompt; `tool_job_cancel` ends the job, not the run: use `conversation_cancel`). " +
       "`request` is a ConversationRequest (see @agentproto/conversation CONTRACT.md); `order` defaults to `alternate`; " +
       "for `order: \"floor\"` pass `floor`: `least-spoken` (default), `round-robin` or `{ moderator: <id> }`. " +
       "`resume: <conversationId>` continues an interrupted, cancelled, failed or stopped one from its journal, in fresh sessions.",

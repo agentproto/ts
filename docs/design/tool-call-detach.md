@@ -557,6 +557,16 @@ part.
 | `agent_start` / `conversation_run` / `jury_run` with `wait: true`, `device_prompt` with `wait`, `app_run` sequence | Block for a whole turn or run. Nothing tells the caller when it ends. | 3, one entry each in the run table of section 2.2 (built-in `auto` only for a call that waits), as plain jobs first, then a subscription where one exists (`notifyParent`, a one-shot follow). |
 | `workflow_start` | Already returns at once. Its outcome notice is `fyi`, so it never wakes. | 3: the notice is raised to `next-turn` when the caller asked for the run. |
 
+`conversation_run` and `jury_run` (a call with `wait: true`) are plain jobs, with no
+wait adapter, on purpose: `runner.wait` is an in-memory promise that nothing polls,
+and the run id is created inside the handler, so an adapter could not find the run
+from the call's arguments. `tool_job_cancel` ends the job, not the run: the run is
+durable, costs money and has its own `conversation_cancel` / `jury_cancel`, so the
+handler ignores the abort and the answer is `stopped: false`. After a daemon restart
+the job is reported `host-restart` and the run reads `interrupted` (resume it with
+`resume`). The run id is in the report, and before it in `conversation_status` /
+`jury_status` without an id.
+
 ## 6. What stays synchronous
 
 This is the floor of section 2.2: always synchronous, whatever the call, the

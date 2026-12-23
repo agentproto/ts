@@ -52,8 +52,11 @@ export const juryToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "Without `wait`: `juryId`, `status`, `journalPath`. With `wait`: the run view (`status`, `juryStatus`, `report`).",
+        "Without `wait`: `juryId`, `status`, `journalPath`. With `wait`: the run view (`status`, `juryStatus`, `report`), or, when the wait outlasts the host's detach threshold, a detached result with a job id.",
       pitfalls: [
+        "A `wait: true` call that outlasts the threshold returns a job id and you are prompted with the report when the run ends; the `juryId` is in that report, and before then in `jury_status` without an id. Do not loop on it.",
+        "`tool_job_cancel` ends only the job, never the run: the jury keeps running and spending. To stop it call `jury_cancel` with the `juryId`.",
+        "After a daemon restart the job is reported `host-restart` and the run reads `interrupted`: continue it with `jury_run { resume }`.",
         "A `jury` name that `juries.json` does not define is an error that lists the names that exist; inline `jurors` always work.",
         "A `private` subject is sent only to jurors whose `exposure` is in `protocol.allowExposure`; the others are dropped with class `policy` before anything is sent.",
         "A Claude juror routed through OpenRouter is refused (class `policy`); Claude runs through the Claude Code adapter and a subscription.",

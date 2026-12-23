@@ -84,9 +84,16 @@ export const BUILTIN_DETACH_WAIT_TOOLS: Readonly<Record<string, DetachSetting>> 
  * The run family (design 2.2): tools that can wait for a run, by bare name. The built-in setting
  * applies only to a call for which `waits(args)` is true. A call that does not wait stays
  * synchronous (its fast answer carries an id the caller needs) unless the call itself asks.
- * Ships empty: each tool's PR adds one entry.
+ * One line per tool; each tool's PR adds its entry.
+ *
+ * `conversation_run` and `jury_run` are plain jobs, with no wait adapter, on purpose: their `wait`
+ * is an in-memory promise (nothing polls), and the run id is created inside the handler, so an
+ * adapter could not find the run from the arguments (design 5.4).
  */
-export const BUILTIN_DETACH_RUN_TOOLS: Readonly<Record<string, DetachRunTool>> = Object.freeze({})
+export const BUILTIN_DETACH_RUN_TOOLS: Readonly<Record<string, DetachRunTool>> = Object.freeze({
+  conversation_run: { setting: { mode: "auto" }, waits: args => args.wait === true },
+  jury_run: { setting: { mode: "auto" }, waits: args => args.wait === true },
+})
 
 /** True when `tool` (a bare native name) is in the run table. */
 export function isDetachRunTool(tool: string, runTools: Readonly<Record<string, DetachRunTool>> = BUILTIN_DETACH_RUN_TOOLS): boolean {
