@@ -33,8 +33,8 @@ message into a session's inbox, and the watch ends on its own `until`.
    that: for a PR, one `gh pr view <PR url> --json
    state,headRefOid,reviewDecision,reviews,statusCheckRollup` (one call, never
    a loop, works from any directory; `reviews` matters because a comment-only
-   review leaves `reviewDecision` empty); for a session, its last output (see
-   ap-read-output). Do not conclude "nothing happened" from a silent watch you
+   review leaves `reviewDecision` empty); for a session, its last output with
+   `agent_output` and its `sessionId` (skill ap-read-output). Do not conclude "nothing happened" from a silent watch you
    just created, and send your message to the person only after that read,
    with what it showed.
 4. **Prove the watch is alive before you rely on it.** See the task below. A
@@ -160,11 +160,15 @@ to the supervisor. The `session` provider is chosen for you, needs no
 credential, and the watch ends when the child exits. Prefer this to
 `session_follow` for one known target; use `session_follow` for a broad
 selector across many sessions. The default set wakes you at the child's first
-turn end, which is not an exit: read its output then to tell "done" from
-"paused".
+turn end, which is not an exit: read its output then with `agent_output`
+(skill ap-read-output) to tell "done" from "paused".
 
 ```json
 {"tool": "sentinel_watch", "args": {"subject": "session:sess_child456", "sessionId": "sess_supervisor789"}}
+```
+
+```json
+{"tool": "agent_output", "args": {"sessionId": "sess_child456", "lastN": 40, "clean": true}}
 ```
 
 ## Task: set up a provider that needs a credential
