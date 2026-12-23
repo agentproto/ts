@@ -54,7 +54,7 @@ import {
 
 import type { ActivityRecord } from "./activity-projection.js"
 import type { Sentinel } from "@agentproto/sentinel"
-import { compactParkedJournal, isParkedDigestExpired, type ParkedDigest } from "./follow-parked-journal.js"
+import { anyPermanentFollow, compactParkedJournal, isParkedDigestExpired, type ParkedDigest } from "./follow-parked-journal.js"
 import { allowPrDelivery, openPrSentJournal, prSignalOf } from "./follow-pr.js"
 import { burstSignalOf } from "./task-burst-signal.js"
 import { readTranscriptTail } from "../sessions/index-store.js"
@@ -659,13 +659,13 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
   const reports = new Map<string, Map<string, number>>()
   const REPORT_RETENTION_MS = 60 * 60_000
 
-  function park(followerId: string, text: string, reason: string, urgency: FollowUrgency): void {
+  function parkDigest(followerId: string, text: string, reason: string, urgency: FollowUrgency, followIds?: Iterable<string>): void {
     log(`[session-follow] follower ${followerId}: ${reason} — digest parked`)
     try {
       mkdirSync(dirname(parkedPath), { recursive: true })
       appendFileSync(
         parkedPath,
-        JSON.stringify({ follower: followerId, reason, text, urgency, ts: new Date().toISOString(), ...(store.list({ follower: followerId }).some(f => f.permanent) ? { permanent: true } : {}) }) + "\n",
+        JSON.stringify({ follower: followerId, reason, text, urgency, ts: new Date().toISOString(), ...(anyPermanentFollow(store, followIds) ? { permanent: true } : {}) }) + "\n",
         { mode: 0o600 },
       )
     } catch (err) {
@@ -1012,6 +1012,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
     urgency: FollowUrgency,
     digest?: QueuedDigest,
   ): Promise<DigestOutcome> {
+    const park = (f: string, t: string, r: string, u: FollowUrgency): void => parkDigest(f, t, r, u, followIds) // permanence is per follow
     const replacement = findLiveReplacement(followerId, followIds)
     if (replacement) {
       try {
@@ -1022,8 +1023,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
       }
     }
     const desc = registry.get(followerId)
-    // Superseded by a successor that is dead but not retired: resume THAT row
-    // (the conversation's current head), never the retired one.
+    // Superseded by a dead, non-retired successor: resume THAT row (the head).
     const headId = desc && isRetired(desc) ? resolveSuccessor(id => registry.get(id), followerId) : undefined
     const head = headId ? registry.get(headId) : undefined
     if (headId && head && !isRetired(head) && opts.restartSession) {
@@ -1095,7 +1095,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
     const desc = registry.get(followerId)
     if (!desc) {
       const keep = [...followIds].some(id => store.get(id)?.permanent) // a permanent follow keeps its digests
-      if (keep) park(followerId, text, "follower is gone from the registry", urgency)
+      if (keep) parkDigest(followerId, text, "follower is gone from the registry", urgency, followIds)
       log(`[session-follow] follower ${followerId} no longer exists — digest ${keep ? "parked" : "dropped"} (follow kept)`)
       return { target: followerId, outcome: keep ? "parked" : "dropped" }
     }

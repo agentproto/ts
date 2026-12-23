@@ -684,8 +684,8 @@ export function createTaskLedger(opts: {
   persist?: boolean
   /** Actor id stamped on `applySystem*` writes (the steward's); links and releases stay "system". Default "system". */
   systemActorId?: string
-  /** Called after each successful create (task-creation burst alert). */
-  onCreate?: TaskBurstMonitor["onCreate"]
+  /** Task-creation burst alert: told of each create, disposed with the ledger. */
+  burst?: TaskBurstMonitor
 }): TaskLedger & TaskSystemWriter & TaskLinkWriter {
   const { registry, sessionEvents, supervisor } = opts
   const workspace = opts.workspace ?? process.cwd()
@@ -1102,7 +1102,7 @@ export function createTaskLedger(opts: {
     const newBoard = ![...tasks.values()].some(t => t.boardId === boardId)
     tasks.set(task.taskId, task)
     emitChanged(task, "created", caller.kind === "session" ? caller.sessionId : undefined)
-    opts.onCreate?.(task, caller, newBoard) // burst alert hook (task-burst-monitor.ts); never throws
+    opts.burst?.onCreate(task, caller, newBoard) // burst alert hook (task-burst-monitor.ts); never throws
     schedulePersist()
     return { ok: true, task }
   }
@@ -1486,6 +1486,7 @@ export function createTaskLedger(opts: {
     dispose() {
       if (disposed) return
       disposed = true
+      opts.burst?.dispose()
       unsubscribeExited()
       unsubscribeApprovalDecided()
       if (persistTimer) {

@@ -28,6 +28,13 @@ export interface ParkedDigest {
   ts?: string
 }
 
+/** True when one of the follows (by id) is permanent: only digests parked on
+ *  behalf of such a follow are exempt from the retention drop. */
+export function anyPermanentFollow(store: { get(id: string): { permanent?: boolean } | undefined }, followIds: Iterable<string> | undefined): boolean {
+  for (const id of followIds ?? []) if (store.get(id)?.permanent === true) return true
+  return false
+}
+
 type Lookup = (id: string) => SessionDescriptor | undefined
 
 const olderThanRetention = (iso: string | undefined, nowMs: number): boolean => {

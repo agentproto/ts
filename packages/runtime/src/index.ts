@@ -4137,7 +4137,7 @@ export async function createGateway(
     .then(cfg => getActiveWorkspace(cfg)?.slug)
     .catch(() => undefined)
   const taskLedger = createTaskLedger({
-    registry: sessions, sessionEvents, supervisor, workspace, persist, systemActorId: TASK_STEWARD_ACTOR_ID, onCreate: createTaskBurstMonitor({ sessionEvents, persist }).onCreate,
+    registry: sessions, sessionEvents, supervisor, workspace, persist, systemActorId: TASK_STEWARD_ACTOR_ID, burst: createTaskBurstMonitor({ sessionEvents, persist }),
     ...(operatorWorkspaceSlug ? { operatorWorkspaceSlug } : {}),
   })
   // The steward is off the hermetic test gateways (it journals under the daemon home).

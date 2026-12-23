@@ -166,6 +166,21 @@ describe("task-burst follow event", () => {
     expect(store.list()).toHaveLength(1)
   })
 
+  it("a digest of an ordinary follow is not marked permanent because a sibling follow is", async () => {
+    const { bus, parkedPath } = setup(
+      [
+        { follower: "gone", selector: { all: true }, events: ["turn-end"], permanent: true },
+        { follower: "gone", selector: { cwdPrefix: "/w" }, events: ["task-burst"] },
+      ],
+      [{ id: "gone", status: "exited", archived: true }],
+    )
+    emitBurst(bus)
+    await handle!.flush()
+    const line = JSON.parse(readFileSync(parkedPath, "utf8").trim())
+    expect(line.follower).toBe("gone")
+    expect(line.permanent).toBeUndefined()
+  })
+
   it("a permanent follow whose follower was forgotten parks too; a plain one drops", async () => {
     const perm = setup([{ follower: "forgotten", selector: { all: true }, events: ["task-burst"], permanent: true }])
     emitBurst(perm.bus)

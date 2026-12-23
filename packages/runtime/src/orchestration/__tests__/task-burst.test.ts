@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { createSessionEventBus, type TaskBurstEndedEvent, type TaskBurstEvent } from "../../sessions/event-bus.js"
 import { createTaskLedger, type TaskCaller } from "../task-ledger.js"
@@ -150,7 +150,7 @@ describe("task burst monitor + ledger", () => {
       sessionEvents: bus,
       supervisor: { attach: () => { throw new Error("unused") }, getStatus: () => undefined, onSettle: () => () => {} },
       gateRunner: async () => ({ passed: false, error: "unused" }),
-      onCreate: monitor.onCreate,
+      burst: monitor,
     })
     return { ledger, events, tick: (ms: number) => { clock += ms } }
   }
@@ -183,5 +183,40 @@ describe("task burst monitor + ledger", () => {
     expect(burst).toHaveLength(1)
     expect(burst[0]).toMatchObject({ creators: ["sess_a"], windowMs: 5 * MIN })
     expect(burst[0]!.sampleTitles.length).toBeLessThanOrEqual(5)
+  })
+})
+
+describe("task burst monitor dispose", () => {
+  it("clears the check timer and ignores later creates", () => {
+    vi.useFakeTimers()
+    try {
+      const events: string[] = []
+      const monitor = createTaskBurstMonitor({
+        sessionEvents: { emit: ev => void events.push(ev.type) },
+        config: { boardRate: 2, globalRate: 50, creatorRate: 50 },
+      })
+      const caller: TaskCaller = { kind: "session", sessionId: "s" }
+      for (let i = 0; i < 4; i++) monitor.onCreate({ boardId: "b", createdBy: "s", title: "t" }, caller, false)
+      expect(events).toEqual(["task:burst"])
+      expect(vi.getTimerCount()).toBe(1)
+      monitor.dispose()
+      expect(vi.getTimerCount()).toBe(0)
+      monitor.onCreate({ boardId: "other", createdBy: "s", title: "t" }, caller, true)
+      expect(events).toEqual(["task:burst"])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("is called when the ledger is disposed", () => {
+    const dispose = vi.fn()
+    const ledger = createTaskLedger({
+      registry: { get: () => undefined },
+      sessionEvents: createSessionEventBus(),
+      supervisor: { attach: () => { throw new Error("unused") }, getStatus: () => undefined, onSettle: () => () => {} },
+      burst: { onCreate: () => {}, dispose },
+    })
+    ledger.dispose()
+    expect(dispose).toHaveBeenCalledTimes(1)
   })
 })

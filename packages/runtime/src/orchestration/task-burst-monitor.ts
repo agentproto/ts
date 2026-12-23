@@ -24,6 +24,8 @@ import {
 export interface TaskBurstMonitor {
   /** Called by the ledger after a successful create; `newBoard`: no other task had been seen on that board. */
   onCreate(task: Pick<TaskRecord, "boardId" | "createdBy" | "title">, caller: TaskCaller, newBoard: boolean): void
+  /** Stop the check timer and ignore later creates (ledger / gateway disposal). */
+  dispose(): void
 }
 
 export interface TaskBurstMonitorOptions {
@@ -46,6 +48,7 @@ export function createTaskBurstMonitor(opts: TaskBurstMonitorOptions): TaskBurst
   let timer: ReturnType<typeof setInterval> | null = null
   let loadedAt = 0
   let loading = false
+  let disposed = false
 
   const publish = (decisions: TaskBurstDecision[]): void => {
     const ts = new Date(nowMs()).toISOString()
@@ -112,6 +115,7 @@ export function createTaskBurstMonitor(opts: TaskBurstMonitorOptions): TaskBurst
 
   return {
     onCreate(task, caller, newBoard) {
+      if (disposed) return
       try {
         refreshConfig()
         const ts = nowMs()
@@ -129,6 +133,11 @@ export function createTaskBurstMonitor(opts: TaskBurstMonitorOptions): TaskBurst
       } catch {
         // never block or fail a create
       }
+    },
+    dispose() {
+      disposed = true
+      if (timer) clearInterval(timer)
+      timer = null
     },
   }
 }
