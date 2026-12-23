@@ -1328,6 +1328,7 @@ import { syncDeviceMirror } from "./devices/mirror.js"
 import { registerDaemonHealthTools } from "./daemon-health-tools.js"
 import { registerCatalogDiffTool } from "./catalog-diff-tool.js"
 import { registerQuotaStatusTool } from "./accounts/quota-status-tool.js"
+import { registerModelCompleteTool } from "./accounts/model-complete-tool.js"
 import { registerMemoryTools, resolveMemoryCaller } from "./memory/tools.js"
 import { defaultMemoryRoot, memoryStoreAt, setDefaultMemoryRoot } from "./memory/stores.js"
 import { setAppDataPlan, configuredAppStateRoot } from "./apps/data-plan.js"
@@ -5018,6 +5019,8 @@ export async function createGateway(
     // diffs the LLM pricing catalog against the last call's stored baseline
     // and re-records "now" as the new baseline.
     registerCatalogDiffTool(server, {})
+    // One-shot text completion with daemon-held credentials (no session).
+    registerModelCompleteTool(server)
     // AIP-72 memory store tools (memory_search/list/read/write/supersede/
     // archive/dismiss). The caller is the trusted `callerSessionId` (none =
     // the operator bearer); a commit needs the operator or a supervisor-role

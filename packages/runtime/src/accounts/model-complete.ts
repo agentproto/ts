@@ -1,0 +1,282 @@
+/**
+ * One-shot model completion through the daemon (`model_complete` MCP tool and
+ * `POST /model/complete`).
+ *
+ * Text in, text out: no session, no harness process, no tools, no workspace.
+ * The daemon resolves the credential from the named auth profile (or an
+ * account slot), makes ONE bounded upstream request and returns the text.
+ *
+ * v1 scope: a single leg, API-key profiles on an OpenAI-compatible endpoint
+ * or on Anthropic. Subscription (`oauth-bearer`) profiles are bound to their
+ * harness and answer `unsupported_for_oneshot`, so a caller can fall back to
+ * a session. Errors are explicit results, never thrown.
+ */
+
+import { KeychainStore, getAuthProfile, type AuthProfile } from "@agentproto/auth"
+import { createAccountHealthStore, type AccountHealthStore } from "./health.js"
+import { profileAllowsModelId } from "./profile-model-allowlist.js"
+import { SLOT_REF_PREFIX } from "./slot-ref.js"
+import { resolveProfileRef } from "./slots.js"
+
+export const MODEL_COMPLETE_DEFAULT_TIMEOUT_MS = 15_000
+export const MODEL_COMPLETE_MAX_TIMEOUT_MS = 120_000
+export const MODEL_COMPLETE_DEFAULT_MAX_TOKENS = 256
+
+/** Chat-completions base URL per billing endpoint (OpenAI-compatible wire). */
+const OPENAI_COMPATIBLE_BASE_URLS: Readonly<Record<string, string>> = {
+  openai: "https://api.openai.com/v1",
+  openrouter: "https://openrouter.ai/api/v1",
+  opencode: "https://opencode.ai/zen/v1",
+  "opencode-go": "https://opencode.ai/zen/go/v1",
+  groq: "https://api.groq.com/openai/v1",
+  xai: "https://api.x.ai/v1",
+  moonshot: "https://api.moonshot.ai/v1",
+  mistral: "https://api.mistral.ai/v1",
+  zai: "https://api.z.ai/api/paas/v4",
+}
+const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
+
+export interface ModelCompleteMessage {
+  role: "system" | "user" | "assistant"
+  content: string
+}
+
+export interface ModelCompleteInput {
+  /** Auth-profile id, or `slot:<name>`. */
+  profileRef: string
+  model: string
+  /** Either `messages`, or `prompt` (+ optional `system`). */
+  messages?: ModelCompleteMessage[]
+  prompt?: string
+  system?: string
+  maxTokens?: number
+  temperature?: number
+  /** Hard deadline for the whole call; the upstream request is aborted. */
+  timeoutMs?: number
+}
+
+export type ModelCompleteErrorCode =
+  | "invalid_input"
+  | "profile_not_found"
+  | "profile_disabled"
+  | "model_not_allowed"
+  | "unsupported_for_oneshot"
+  | "credential_missing"
+  | "credential_rejected"
+  | "rate_limit"
+  | "usage_limit"
+  | "upstream_5xx"
+  | "upstream_error"
+  | "timeout"
+
+export type ModelCompleteResult =
+  | {
+      ok: true
+      text: string
+      model: string
+      profileRef: string
+      slot?: string
+      usage: { inputTokens?: number; outputTokens?: number }
+      ms: number
+    }
+  | { ok: false; error: ModelCompleteErrorCode; message: string; profileRef?: string; ms: number }
+
+export interface ModelCompleteDeps {
+  getProfile?: (ref: string) => Promise<AuthProfile | undefined>
+  resolveCredential?: (ref: string) => Promise<string | undefined>
+  /** Resolve a `slot:<name>` ref to a real profile id. */
+  resolveRef?: (ref: string, model: string) => Promise<{ profileRef: string; slot?: string }>
+  fetchImpl?: typeof fetch
+  now?: () => number
+  accountHealth?: Pick<AccountHealthStore, "mark">
+}
+
+async function keychainSecret(ref: string): Promise<string | undefined> {
+  try {
+    const stored = await new KeychainStore().read({ path: ref })
+    return stored && stored.value !== "" ? stored.value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function normalizeMessages(input: ModelCompleteInput): ModelCompleteMessage[] | undefined {
+  if (input.messages && input.messages.length > 0) return input.messages
+  if (typeof input.prompt === "string" && input.prompt !== "") {
+    return [
+      ...(input.system ? [{ role: "system" as const, content: input.system }] : []),
+      { role: "user" as const, content: input.prompt },
+    ]
+  }
+  return undefined
+}
+
+function numberOrUndefined(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) ? v : undefined
+}
+
+/** Map an upstream HTTP failure to the error taxonomy. */
+function classifyHttpFailure(status: number, body: string): { code: ModelCompleteErrorCode; message: string } {
+  const snippet = body.replace(/\s+/g, " ").slice(0, 200)
+  const lower = body.toLowerCase()
+  if (status === 401 || status === 403) {
+    return { code: "credential_rejected", message: `Upstream rejected the credential (HTTP ${status}).` }
+  }
+  if (status === 402 || (status === 429 && /quota|usage limit|insufficient|billing|credit/.test(lower))) {
+    return { code: "usage_limit", message: `Upstream usage limit reached (HTTP ${status}): ${snippet}` }
+  }
+  if (status === 429) return { code: "rate_limit", message: `Upstream rate limit (HTTP 429): ${snippet}` }
+  if (status >= 500) return { code: "upstream_5xx", message: `Upstream error (HTTP ${status}): ${snippet}` }
+  return { code: "upstream_error", message: `Upstream refused the request (HTTP ${status}): ${snippet}` }
+}
+
+/**
+ * Core of `model_complete`, transport-free. Never throws.
+ */
+export async function completeModel(
+  input: ModelCompleteInput,
+  deps: ModelCompleteDeps = {},
+): Promise<ModelCompleteResult> {
+  const now = deps.now ?? Date.now
+  const startedAt = now()
+  const fail = (error: ModelCompleteErrorCode, message: string, profileRef?: string): ModelCompleteResult => ({
+    ok: false,
+    error,
+    message,
+    ...(profileRef ? { profileRef } : {}),
+    ms: now() - startedAt,
+  })
+
+  const messages = normalizeMessages(input)
+  if (!input.profileRef || !input.model || !messages) {
+    return fail("invalid_input", "profileRef, model and either messages or prompt are required.")
+  }
+  const timeoutMs = Math.min(
+    Math.max(1, numberOrUndefined(input.timeoutMs) ?? MODEL_COMPLETE_DEFAULT_TIMEOUT_MS),
+    MODEL_COMPLETE_MAX_TIMEOUT_MS,
+  )
+
+  let profileRef = input.profileRef
+  let slot: string | undefined
+  if (profileRef.startsWith(SLOT_REF_PREFIX)) {
+    try {
+      const resolved = await (deps.resolveRef
+        ? deps.resolveRef(profileRef, input.model)
+        : resolveProfileRef(profileRef, { model: input.model }))
+      profileRef = resolved.profileRef
+      slot = resolved.slot
+    } catch (err) {
+      return fail("profile_not_found", err instanceof Error ? err.message : String(err), input.profileRef)
+    }
+  }
+
+  const profile = await (deps.getProfile ?? getAuthProfile)(profileRef)
+  if (!profile) return fail("profile_not_found", `No auth profile with id "${profileRef}" (see auth_profile_list).`, profileRef)
+  if (profile.disabled) return fail("profile_disabled", `Auth profile "${profileRef}" is disabled.`, profileRef)
+  if (!profileAllowsModelId(profile, input.model)) {
+    return fail("model_not_allowed", `Profile "${profileRef}" does not allow model "${input.model}".`, profileRef)
+  }
+
+  const isAnthropic = profile.endpoint === "anthropic"
+  const baseUrl = OPENAI_COMPATIBLE_BASE_URLS[profile.endpoint]
+  if (profile.method !== "api-key" || !profile.credentialRef || (!isAnthropic && !baseUrl)) {
+    return fail(
+      "unsupported_for_oneshot",
+      `Profile "${profileRef}" (endpoint "${profile.endpoint}", method "${profile.method}") cannot serve a one-shot call; use a session instead.`,
+      profileRef,
+    )
+  }
+  const secret = await (deps.resolveCredential ?? keychainSecret)(profile.credentialRef)
+  if (!secret) return fail("credential_missing", `No stored credential for profile "${profileRef}".`, profileRef)
+
+  const fetchImpl = deps.fetchImpl ?? fetch
+  const maxTokens = numberOrUndefined(input.maxTokens) ?? MODEL_COMPLETE_DEFAULT_MAX_TOKENS
+  const temperature = numberOrUndefined(input.temperature)
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+
+  let url: string
+  let headers: Record<string, string>
+  let body: Record<string, unknown>
+  if (isAnthropic) {
+    url = ANTHROPIC_MESSAGES_URL
+    headers = { "content-type": "application/json", "x-api-key": secret, "anthropic-version": "2023-06-01" }
+    const system = messages.filter(m => m.role === "system").map(m => m.content).join("\n\n")
+    body = {
+      model: input.model,
+      max_tokens: maxTokens,
+      messages: messages.filter(m => m.role !== "system"),
+      ...(system ? { system } : {}),
+      ...(temperature !== undefined ? { temperature } : {}),
+    }
+  } else {
+    url = `${baseUrl}/chat/completions`
+    headers = { "content-type": "application/json", authorization: `Bearer ${secret}` }
+    body = {
+      model: input.model,
+      max_tokens: maxTokens,
+      messages,
+      ...(temperature !== undefined ? { temperature } : {}),
+    }
+  }
+
+  const recordFailure = async (code: ModelCompleteErrorCode, message: string): Promise<void> => {
+    if (code !== "usage_limit" && code !== "rate_limit") return
+    try {
+      await (deps.accountHealth ?? createAccountHealthStore()).mark(profileRef, { reason: message.slice(0, 200) })
+    } catch {
+      // Health bookkeeping must never turn a typed result into a throw.
+    }
+  }
+
+  try {
+    const res = await fetchImpl(url, { method: "POST", headers, body: JSON.stringify(body), signal: controller.signal })
+    const raw = await res.text()
+    if (!res.ok) {
+      const { code, message } = classifyHttpFailure(res.status, raw)
+      await recordFailure(code, message)
+      return fail(code, message, profileRef)
+    }
+    let json: Record<string, unknown>
+    try {
+      json = JSON.parse(raw) as Record<string, unknown>
+    } catch {
+      return fail("upstream_error", "Upstream returned a body that is not JSON.", profileRef)
+    }
+    let text: string | undefined
+    let inputTokens: number | undefined
+    let outputTokens: number | undefined
+    if (isAnthropic) {
+      const blocks = Array.isArray(json.content) ? (json.content as Array<{ type?: string; text?: string }>) : []
+      text = blocks.filter(b => b.type === "text" && typeof b.text === "string").map(b => b.text).join("")
+      const usage = (json.usage ?? {}) as Record<string, unknown>
+      inputTokens = numberOrUndefined(usage.input_tokens)
+      outputTokens = numberOrUndefined(usage.output_tokens)
+    } else {
+      const choices = Array.isArray(json.choices) ? (json.choices as Array<{ message?: { content?: unknown } }>) : []
+      const content = choices[0]?.message?.content
+      text = typeof content === "string" ? content : undefined
+      const usage = (json.usage ?? {}) as Record<string, unknown>
+      inputTokens = numberOrUndefined(usage.prompt_tokens)
+      outputTokens = numberOrUndefined(usage.completion_tokens)
+    }
+    if (text === undefined) return fail("upstream_error", "Upstream answered without any text.", profileRef)
+    return {
+      ok: true,
+      text,
+      model: typeof json.model === "string" ? json.model : input.model,
+      profileRef,
+      ...(slot ? { slot } : {}),
+      usage: {
+        ...(inputTokens !== undefined ? { inputTokens } : {}),
+        ...(outputTokens !== undefined ? { outputTokens } : {}),
+      },
+      ms: now() - startedAt,
+    }
+  } catch (err) {
+    if (controller.signal.aborted) return fail("timeout", `No answer within ${timeoutMs} ms.`, profileRef)
+    return fail("upstream_error", `Could not reach the upstream (${err instanceof Error ? err.message : String(err)}).`, profileRef)
+  } finally {
+    clearTimeout(timer)
+  }
+}

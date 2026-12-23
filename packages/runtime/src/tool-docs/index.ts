@@ -36,6 +36,7 @@ import { policiesToolDoc } from "./policies.js"
 import { maintainToolDoc } from "./maintain.js"
 import { prToolDoc } from "./pr.js"
 import { quotaToolDoc } from "./quota.js"
+import { modelCompleteToolDoc } from "./model-complete.js"
 import { reviewToolDoc } from "./review.js"
 import { juryToolDoc } from "./jury.js"
 import { peerConversationToolDoc } from "./peer-conversation.js"
@@ -130,6 +131,7 @@ export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
   policiesToolDoc,
   prToolDoc,
   quotaToolDoc,
+  modelCompleteToolDoc,
   reviewToolDoc,
   juryToolDoc,
   peerConversationToolDoc,
