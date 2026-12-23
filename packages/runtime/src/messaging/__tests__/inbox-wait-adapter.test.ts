@@ -4,6 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { z } from "zod"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -330,6 +331,45 @@ describe("inbox_wait handler: release and synchronous answers", () => {
     const body = JSON.parse((await handler({}, {})).content[0]!.text) as { messages: Array<{ id: string }>; timedOut: boolean }
     expect(body.messages.map(m => m.id)).toEqual([parked.id])
     expect(body.timedOut).toBe(false)
+  })
+
+  it("wakeAfterMs has no effect on a call that answers synchronously", async () => {
+    const parent = spawn("parent")
+    const kid = spawn("a", parent.id)
+    const parked = createSessionMessage({ to: parent.id, from: messageFrom(kid, "child"), text: "parked", urgency: "fyi" })
+    await registry.sendMessage(parked)
+    const handler = await inboxWaitAs(parent.id)
+    const hit = JSON.parse((await handler({ wakeAfterMs: 1000 }, {})).content[0]!.text) as { messages: Array<{ id: string }>; timedOut: boolean }
+    expect(hit.messages.map(m => m.id)).toEqual([parked.id])
+    expect(hit.timedOut).toBe(false)
+
+    // timeoutMs below the detach threshold: the blocking wait times out normally, wakeAfterMs never fires.
+    vi.useFakeTimers()
+    const idle = spawn("idle")
+    const idleHandler = await inboxWaitAs(idle.id)
+    const waiting = idleHandler({ timeoutMs: 1000, wakeAfterMs: 1000 }, {})
+    await vi.advanceTimersByTimeAsync(1000)
+    const miss = JSON.parse((await waiting).content[0]!.text) as { messages: unknown[]; timedOut: boolean; note?: string }
+    expect(miss.messages).toEqual([])
+    expect(miss.timedOut).toBe(true)
+    expect(JSON.stringify(miss)).not.toContain("no matching message after")
+  })
+
+  it("wakeAfterMs is bounded to 1000..86400000 ms", async () => {
+    const { server } = await createMcpServer({ specs: [], name: "main", version: "0" })
+    let shape: Record<string, z.ZodTypeAny> | undefined
+    const original = server.tool.bind(server)
+    Object.defineProperty(server, "tool", {
+      value: (...args: unknown[]) => {
+        if (args[0] === "inbox_wait") shape = args[args.length - 2] as Record<string, z.ZodTypeAny>
+        return Reflect.apply(original, server, args)
+      },
+    })
+    const parent = spawn("parent")
+    registerAgentTools(server, { registry, callerSessionId: parent.id, sessionEvents: bus })
+    if (!shape) throw new Error("inbox_wait was not registered")
+    const accepts = (wakeAfterMs: number) => z.object(shape!).safeParse({ wakeAfterMs }).success
+    expect([999, 1000, 86_400_000, 86_400_001].map(accepts)).toEqual([false, true, true, false])
   })
 })
 

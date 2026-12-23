@@ -131,6 +131,7 @@ export function createInboxWaitAdapter(deps: InboxWaitAdapterDeps): WaitDetachAd
               : `inbox_wait: no matching message after ${args.wakeAfterMs} ms. No child is still working.`,
           )
         }, args.wakeAfterMs)
+        timer.unref?.()
       }
       armed.set(job.jobId, () => {
         offBus()
