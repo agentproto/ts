@@ -351,6 +351,19 @@ describe("agent_start — commandSandboxUnreadable", () => {
     }
   })
 
+  it("lazy-resume carrier ALWAYS copies the mode, even when it is the only confinement field", () => {
+    expect(withSandboxEcho({ commandSandbox: "strict" }, { cwd: "/w" })).toEqual({ cwd: "/w", commandSandbox: "strict" })
+    expect(withSandboxEcho({ commandSandbox: "workspace" }, { cwd: "/w" })).toEqual({ cwd: "/w", commandSandbox: "workspace" })
+  })
+
+  it("the intake check mirrors the schema caps (64 entries, 4096 characters)", () => {
+    const many = Array.from({ length: 65 }, (_, i) => `/p${i}`)
+    expect(commandSandboxWritesProblem({ commandSandboxUnreadable: many })).toMatch(/1 to 64/)
+    expect(commandSandboxWritesProblem({ commandSandboxUnreadable: ["/" + "a".repeat(4096)] })).toMatch(/4096/)
+    expect(commandSandboxWritesProblem({ commandSandboxUnreadable: ["/" + "a".repeat(4095)] })).toBeUndefined()
+    expect(commandSandboxWritesProblem({ commandSandboxUnreadable: Array.from({ length: 64 }, (_, i) => `/p${i}`) })).toBeUndefined()
+  })
+
   it("lazy-resume carrier copies the closed paths with the mode", () => {
     expect(withSandboxEcho({ commandSandbox: "strict", commandSandboxUnreadable: ["/a"] }, { cwd: "/w" })).toEqual({
       cwd: "/w",

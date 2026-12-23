@@ -24,6 +24,7 @@ import {
   defaultToolchainReadPaths,
   defaultToolchainWritePaths,
   resolveConfinedReadPaths,
+  resolveUnreadablePaths,
   wrapAgentCliSpawn,
 } from "../command-sandbox-wrap.js"
 
@@ -389,4 +390,26 @@ describe("wrapAgentCliSpawn — unreadable (closed paths)", () => {
       })
     },
   )
+})
+
+describe("resolveUnreadablePaths — a closure never shrinks in silence", () => {
+  it("expands ~/ and keeps absolute paths", () => {
+    expect(resolveUnreadablePaths(["~/Library/Keychains", "/opt/x"], "/home/op")).toEqual([
+      "/home/op/Library/Keychains",
+      "/opt/x",
+    ])
+  })
+  it("refuses a $VAR, a relative path and a non-string instead of dropping or resolving it", () => {
+    expect(() => resolveUnreadablePaths(["$UNSET_VAR/secret"], "/home/op")).toThrow(/absolute path/)
+    expect(() => resolveUnreadablePaths(["relative/secret"], "/home/op")).toThrow(/absolute path/)
+    expect(() => resolveUnreadablePaths([""], "/home/op")).toThrow(/non-empty/)
+    expect(() => resolveUnreadablePaths([42 as unknown as string], "/home/op")).toThrow(/non-empty/)
+  })
+  it("wrapAgentCliSpawn refuses such a path rather than spawning with nothing closed", async () => {
+    await withWorkspace(null, async dir => {
+      await expect(
+        wrapAgentCliSpawn("node", ["x.js"], { mode: "workspace", unreadable: ["$UNSET_VAR/secret"], cwd: dir, label: "test" }),
+      ).rejects.toThrow(/commandSandboxUnreadable/)
+    })
+  })
 })

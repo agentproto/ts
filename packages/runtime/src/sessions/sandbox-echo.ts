@@ -24,10 +24,10 @@ export function sandboxEcho(src: { commandSandbox?: SandboxMode } & CommandSandb
 }
 
 /**
- * `opts` for a lazy resume's `startSession`, plus the mode, write scope and
- * closed paths of the descriptor it resumes (the mode is carried even alone). They ride with the mode they were
- * granted under; a resume that cannot honor them fails (the resume returns
- * null) rather than coming back with a wider boundary.
+ * `opts` for a lazy resume's `startSession`, plus every confinement field of
+ * the descriptor it resumes: the mode (even alone), the write scope and the
+ * closed paths. They ride together; a resume that cannot honor them fails (the
+ * resume returns null) rather than coming back with a wider boundary.
  */
 export function withSandboxEcho<T extends object>(
   src: { commandSandbox?: SandboxMode } & CommandSandboxEcho,

@@ -1156,9 +1156,11 @@ for a session that does not ask. Needs an effective `commandSandbox` of
 or an adapter that cannot apply it, the spawn is REFUSED, never run without the
 closure. Both a path and its symlink target are closed. A path that does not
 exist at launch: on macOS it is denied by path, so a file created there later is
-denied too; on Linux a missing path is not mounted over, so it is only
-unreadable while it does not exist (the process only sees what the sandbox
-binds). Cannot be set or cleared from `.agentproto/command-sandbox.json`;
+denied too; on Linux a missing path is not mounted over. Outside every writable
+bind it is simply not visible to the process, but a missing path INSIDE a
+writable zone (the workspace or an extra write path) can be created by the
+session and is then readable and writable: the closure is not applied there, so
+close an existing path instead. Cannot be set or cleared from `.agentproto/command-sandbox.json`;
 carried across `session_restart`, `session_continue_fresh` and lazy resume.
 Read `commandSandboxUnreadable` on the returned session descriptor to know it
 is applied; a daemon too old to know the field leaves it absent.

@@ -669,7 +669,9 @@ export function buildBwrapArgs(argv: string[], policy: SandboxPolicy): string[] 
     const p = resolve(extra)
     out.push("--bind-try", p, p)
   }
-  // Mounted last so no earlier bind can re-expose them.
+  // After every other bind so no earlier one can re-expose the config.
+  out.push(...bwrapConfigProtection(policy.workspace, zones !== undefined))
+  // Mounted last (after the config protection too) so nothing re-exposes them.
   for (const p of unreadablePaths(policy)) {
     let isDir = false
     try {
@@ -680,8 +682,6 @@ export function buildBwrapArgs(argv: string[], policy: SandboxPolicy): string[] 
     if (isDir) out.push("--tmpfs", p)
     else out.push("--ro-bind", "/dev/null", p)
   }
-  // After every other bind so no earlier one can re-expose the config.
-  out.push(...bwrapConfigProtection(policy.workspace, zones !== undefined))
   if (policy.network === "deny") out.push("--unshare-net")
   out.push("--", ...argv)
   return out

@@ -491,8 +491,11 @@ export function commandSandboxWritesProblem(input: {
     return `agent_start: commandSandboxWrites must be "workspace" (got ${JSON.stringify(input.commandSandboxWrites)}).`
   }
   const u = input.commandSandboxUnreadable
-  if (u !== undefined && (!Array.isArray(u) || u.length === 0 || u.some(p => typeof p !== "string" || !/^(\/|~\/)/.test(p)))) {
-    return "agent_start: commandSandboxUnreadable must be a non-empty list of absolute paths (or \"~/…\")."
+  if (
+    u !== undefined &&
+    (!Array.isArray(u) || u.length === 0 || u.length > 64 || u.some(p => typeof p !== "string" || p.length > 4096 || !/^(\/|~\/)/.test(p)))
+  ) {
+    return "agent_start: commandSandboxUnreadable must be 1 to 64 absolute paths (or \"~/…\") of at most 4096 characters."
   }
   if (input.commandSandbox === "off") {
     return `agent_start: ${asked} cannot be combined with commandSandbox "off".`

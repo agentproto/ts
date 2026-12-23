@@ -138,6 +138,27 @@ export function resolveConfinedReadPaths(
   return out
 }
 
+/**
+ * Expand the paths of a CLOSURE (`unreadable`): `~/…` against the operator's
+ * home, absolute paths as they are. Unlike {@link resolveConfinedReadPaths},
+ * which may drop a path it cannot resolve (nothing to grant), a closure must
+ * never shrink in silence, so a `$VAR`, a relative path or anything that is
+ * not a non-empty string is refused.
+ */
+export function resolveUnreadablePaths(paths: readonly string[], home: string = homedir()): string[] {
+  return paths.map(p => {
+    if (typeof p !== "string" || p.length === 0) {
+      throw new Error(`commandSandboxUnreadable: every path must be a non-empty string (got ${JSON.stringify(p)}).`)
+    }
+    if (p.startsWith("~/")) return join(home, p.slice(2))
+    if (p.startsWith("/")) return p
+    throw new Error(
+      `commandSandboxUnreadable: "${p}" must be an absolute path or start with "~/" ` +
+        `(no $VAR, no relative path): refusing to close fewer paths than asked.`,
+    )
+  })
+}
+
 export interface WrapAgentCliSpawnOptions {
   /**
    * `undefined` ⇒ this call site didn't explicitly choose a mode — falls
@@ -296,7 +317,7 @@ export async function wrapAgentCliSpawn(
     ],
     ...(opts.zones ? { zones: opts.zones } : {}),
     ...(opts.writeScope ? { writeScope: opts.writeScope } : {}),
-    ...(opts.unreadable?.length ? { unreadable: resolveConfinedReadPaths(opts.unreadable) } : {}),
+    ...(opts.unreadable?.length ? { unreadable: resolveUnreadablePaths(opts.unreadable) } : {}),
     network: mode === "strict" || cfg.network === "deny" ? "deny" : "allow",
   }
   const wrapped = backend.wrap([bin, ...args], policy)

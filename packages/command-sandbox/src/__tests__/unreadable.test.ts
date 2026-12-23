@@ -60,6 +60,18 @@ describe("unreadable: profile shape", () => {
     expect(profile).not.toContain(`(deny file-read* file-write* (subpath "${extra}"))`)
   })
 
+  it("bwrap: the config protection binds come BEFORE the unreadable mounts, so a closed .agentproto stays closed", () => {
+    const ws = mk(tmpdir(), "unr-ws-")
+    const dir = join(ws, ".agentproto")
+    mkdirSync(dir)
+    writeFileSync(join(dir, "command-sandbox.json"), "{}")
+    const args = buildBwrapArgs(["true"], policy(ws, { unreadable: [dir] }))
+    const cfgBind = args.findIndex((a, i) => a === "--bind" && args[i + 1] === dir)
+    const closed = args.findIndex((a, i) => a === "--tmpfs" && args[i + 1] === dir)
+    expect(cfgBind).toBeGreaterThan(-1)
+    expect(closed).toBeGreaterThan(cfgBind)
+  })
+
   it("bwrap: an existing dir gets an empty tmpfs, a file /dev/null, a missing path nothing, all after the binds", () => {
     const ws = mk(tmpdir(), "unr-ws-")
     const dir = mk(tmpdir(), "unr-dir-")
