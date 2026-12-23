@@ -109,6 +109,7 @@ describe("session-follow HTTP routes + MCP tools", () => {
       "pr-opened",
       "pr-merged",
       "task-changed",
+      "task-digest",
     ])
 
     const second = await call("POST", "/follows", {

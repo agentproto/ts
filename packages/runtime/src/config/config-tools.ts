@@ -265,6 +265,7 @@ const OPERATOR_ONLY_KEYS = [
   "defaults.messaging",
   "defaults.identity",
   "defaults.tasks.operatorDelegates",
+  "defaults.tasks.steward",
   "defaults.permissionGrants",
   "approvals.grants",
 ] as const

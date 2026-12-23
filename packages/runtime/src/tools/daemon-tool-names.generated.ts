@@ -345,6 +345,7 @@ const DAEMON_TOOL_NAME_LIST = [
   "task_claim",
   "task_create",
   "task_list",
+  "task_steward_status",
   "task_update",
   "telegram_bot_set_webhook",
   "telegram_bot_token_set",

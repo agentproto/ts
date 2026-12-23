@@ -44,6 +44,7 @@ import { withToolSubset } from "../tools/tool-subset.js"
 import { catchErrors, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
 import { TASK_STATUSES } from "./task-ledger.js"
+import { registerTaskStewardStatusTool } from "./task-steward-tool.js"
 import { buildInflightView, type InflightSessionLookup } from "./task-views.js"
 import type {
   TaskCaller,
@@ -419,4 +420,12 @@ export function registerTaskTools(
       )
     },
   )
+
+  registerTaskStewardStatusTool(server, {
+    ...(ledger ? { ledger } : {}),
+    isOperator: () => {
+      const caller = resolveCaller()
+      return !("error" in caller) && (caller.kind === "operator" || caller.actsAsOperator === true)
+    },
+  })
 }

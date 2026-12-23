@@ -30,6 +30,7 @@ export const FOLLOW_EVENTS = [
   "pr-opened",
   "pr-merged",
   "task-changed",
+  "task-digest",
 ] as const
 export type FollowEvent = (typeof FOLLOW_EVENTS)[number]
 

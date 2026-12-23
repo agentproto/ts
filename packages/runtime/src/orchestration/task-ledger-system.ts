@@ -20,8 +20,10 @@ export function createSystemWriter(deps: {
   touch(task: TaskRecord): void
   setMeta(task: TaskRecord, key: string, value: string): void
   setClosedReason(task: TaskRecord, reason: TaskClosedReason): void
+  /** Drop owner and claim, stamp why/when; returns the former owner. */
+  markReleased(task: TaskRecord, reason: string): string | undefined
   /** `taskIds` is set for one aggregated bulk event (one board). */
-  emit(task: TaskRecord, change: "status" | "bulk" | "unblocked", taskIds?: string[]): void
+  emit(task: TaskRecord, change: "status" | "bulk" | "unblocked" | "released" | "flagged", taskIds?: string[]): void
   persist(): void
 }): TaskSystemWriter & { announceUnblocked(prev: ReadonlyMap<string, TaskStatus>): void } {
   const { tasks, actorId } = deps
@@ -40,15 +42,15 @@ export function createSystemWriter(deps: {
   /** Validate one write against the CURRENT record, mutating nothing. */
   const check = (
     taskId: string,
-    change: TaskSystemChange,
-    o: TaskSystemOptions,
+    change: TaskSystemChange | undefined,
+    o: Pick<TaskSystemOptions, "rev"> & Partial<TaskSystemOptions>,
   ): TaskSystemResult | TaskRecord => {
     const task = tasks.get(taskId)
     if (!task) return { ok: false, stale: true, reason: "not-found" }
-    if (change.status === "done" && !o.evidence) {
+    if (change?.status === "done" && !o.evidence) {
       return { ok: false, stale: false, error: "a system close to done requires evidence" }
     }
-    if (change.status === "cancelled" && !change.closedReason) {
+    if (change?.status === "cancelled" && !change.closedReason) {
       return { ok: false, stale: false, error: "a system cancel requires a closedReason" }
     }
     if (o.rev !== task.rev) return { ok: false, stale: true, reason: "rev" }
@@ -86,6 +88,23 @@ export function createSystemWriter(deps: {
 
   return {
     announceUnblocked,
+    applySystemNote(taskId, note, o) {
+      const checked = check(taskId, undefined, o)
+      if (!("taskId" in checked)) return checked
+      for (const [key, value] of Object.entries(note.meta)) deps.setMeta(checked, key, value)
+      if (note.release !== undefined && checked.owner !== undefined) {
+        deps.markReleased(checked, note.release)
+        if (checked.status === "in_progress") checked.status = "pending"
+        deps.touch(checked)
+        deps.emit(checked, "released")
+      } else {
+        // A mark, not a movement of the work: `rev` is the version so it moves, `updatedAt` (the last real movement) stays.
+        checked.rev++
+        deps.emit(checked, "flagged")
+      }
+      deps.persist()
+      return { ok: true, task: checked }
+    },
     applySystem(taskId, change, o) {
       const checked = check(taskId, change, o)
       if (!("taskId" in checked)) return checked

@@ -7,13 +7,13 @@
  * Each open task lands in at most ONE section, first match wins:
  * toConfirm → waiting → toDecide → blocked → toResume → inProgress.
  *
- * Not covered: tasks flagged "to review". No persisted marker for that
- * exists yet (`change: "flagged"` is only a transient event), so that
- * sub-case of `toResume` is skipped.
+ * A task the steward flagged (`meta.flagged`) lands in `toResume`, reason
+ * `flagged: <why>`, after the waiting/blocked checks.
  */
 
 import { sessionDisplayName } from "../sessions/title.js"
 import type { TaskRecord } from "./task-ledger.js"
+import { flaggedMark } from "./task-steward-rules.js"
 
 export const INFLIGHT_DEFAULT_STALE_DAYS = 7
 export const INFLIGHT_DEFAULT_CAP = 20
@@ -152,6 +152,11 @@ export function buildInflightView(
     }
     if (t.readiness === "waiting") {
       sections.blocked.push(item(t, t.updatedAt, "waiting-on-prerequisite"))
+      continue
+    }
+    const mark = flaggedMark(t)
+    if (mark) {
+      sections.toResume.push(item(t, mark.since || t.updatedAt, `flagged: ${mark.reason}`))
       continue
     }
     if (t.status === "pending" && t.meta?.releasedReason !== undefined) {

@@ -657,6 +657,36 @@ describe("session-follow", () => {
       expect(sent).toHaveLength(0)
     })
 
+    it("a steward write never wakes a task-changed follow", async () => {
+      const { sent } = setup([running("chief")], {
+        follower: "chief",
+        selector: { boardId: "ws:orchestrator" },
+        events: ["task-changed"],
+      })
+      emitTaskChanged("ws:orchestrator", { actor: "system", actorId: "steward" })
+      await handle!.flush()
+      expect(sent).toHaveLength(0)
+    })
+
+    it("a task:digest reaches a follow that asked for task-digest, and only that one", async () => {
+      const digest = { type: "task:digest", boardId: "ws:orchestrator", closed: ["t1"], flagged: [], unblocked: [], ts: NOW } as never
+      const asked = setup([running("chief")], { follower: "chief", selector: { boardId: "ws:orchestrator" }, events: ["task-digest"] })
+      bus.emit(digest)
+      await handle!.flush()
+      expect(asked.sent).toHaveLength(1)
+      expect(asked.sent[0]!.text).toContain("task-digest")
+      expect(asked.sent[0]!.text).toContain("closed 1, flagged 0, unblocked 0")
+      expect(asked.sent[0]!.text).toContain("board ws:orchestrator task-digest")
+      expect(asked.sent[0]!.text).not.toContain("task ?")
+    })
+
+    it("a follow that only asked for task-changed does not get the digest", async () => {
+      const { sent } = setup([running("chief")], { follower: "chief", selector: { boardId: "ws:orchestrator" }, events: ["task-changed"] })
+      bus.emit({ type: "task:digest", boardId: "ws:orchestrator", closed: ["t1"], flagged: [], unblocked: [], ts: NOW } as never)
+      await handle!.flush()
+      expect(sent).toHaveLength(0)
+    })
+
     it("coalesces a BURST of task changes into ONE wake", async () => {
       vi.useFakeTimers()
       const { sent, sendMessage } = setup([running("chief"), running("other")], {

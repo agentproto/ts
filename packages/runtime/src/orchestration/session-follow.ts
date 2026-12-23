@@ -62,6 +62,7 @@ import { createSessionMessage, type SessionMessage } from "../messaging/session-
 import type { SessionEvent, SessionEventBus } from "../sessions/event-bus.js"
 import { createFollowTurnMemory, supersededByNewTurn } from "./follow-turn-memory.js"
 import type { FollowEvent, FollowUrgency, SessionFollow, SessionFollowStore } from "./session-follow-store.js"
+import { taskSignalOf } from "./task-follow-signal.js"
 import { SessionNotAliveError, type DigestEntry, type QueuedDigest, type QueuedPrompt, type SessionDescriptor } from "../sessions/contract.js"
 import { isExternalInboxOpen, isRetired, resolveSuccessor } from "../automation/session-retirement.js"
 import { DELIBERATE_END_REASONS } from "../lifecycle/end-reason.js"
@@ -302,18 +303,9 @@ function rawSignalOf(ev: SessionEvent, seenPrs: Set<string>): Omit<Signal, "enve
     }
     case "activity:changed":
       return prSignalOf(ev.activity, ev.ts, seenPrs)
-    case "task:changed": {
-      // A pure field edit is not worth a wake. A bulk event names up to 5 of its board's tasks in `taskId`.
-      if (ev.change === "edited") return undefined
-      const ids = ev.change === "bulk" ? (ev.taskIds ?? [ev.taskId]) : undefined
-      return {
-        sessionId: ev.sessionId ?? "", event: "task-changed", awaitingInput: false, empty: false, ts: ev.ts,
-        boardId: ev.boardId,
-        taskId: ids ? ids.slice(0, 5).join(",") + (ids.length > 5 ? ",…" : "") : ev.taskId,
-        detail: ids ? `bulk (${ids.length} tasks) → ${ev.status}` : `${ev.change} → ${ev.status}`,
-        key: ids ? `${ev.boardId}:bulk:${ev.ts}` : `${ev.boardId}:${ev.taskId}`,
-      }
-    }
+    case "task:changed":
+    case "task:digest":
+      return taskSignalOf(ev)
     default:
       return undefined
   }
@@ -537,7 +529,7 @@ export function formatFollowDigest(
         })
   const lines = rendered.map(entry => {
     if (entry.boardId !== undefined) {
-      const parts = [`[session-follow] board ${entry.boardId} task ${entry.taskId ?? "?"} ${entry.event}`]
+      const parts = [`[session-follow] board ${entry.boardId}${entry.event === "task-digest" ? "" : ` task ${entry.taskId ?? "?"}`} ${entry.event}`]
       const text = excerptOf(entry.detail)
       if (text) parts.push(text)
       return parts.join(" — ")

@@ -3,7 +3,7 @@ import { isRetired } from "../automation/session-retirement.js"
 import { isProviderBoxSession, type SessionDescriptor, type SessionsRegistry } from "../sessions/contract.js"
 import type { TaskLedger, TaskRecord } from "../orchestration/task-ledger.js"
 
-/** One reminder per revision. The bounded hold bridges an idle reap that
+/** One reminder per `updatedAt` (the last real movement; a steward mark bumps `rev` but not that). The bounded hold bridges an idle reap that
  * would otherwise release the owner's claim before the reminder is due. */
 export function createTaskWake(
   ledger: Pick<TaskLedger, "snapshot">,
@@ -12,9 +12,9 @@ export function createTaskWake(
   now = Date.now,
   holdsToolJob?: (id: string) => boolean,
 ) {
-  const reminded = new WeakMap<TaskRecord, number>()
+  const reminded = new Map<string, string>()
   function due(task: TaskRecord, owner: SessionDescriptor): number | undefined {
-    if (task.status !== "in_progress" || task.owner !== owner.id || reminded.get(task) === task.rev ||
+    if (task.status !== "in_progress" || task.owner !== owner.id || reminded.get(task.taskId) === task.updatedAt ||
         owner.kind !== "agent-cli" || owner.status !== "running" || isRetired(owner)) return
     // A board writer cannot gain prompt rights by assigning a stranger.
     if (task.createdBy !== "operator" && task.createdBy !== owner.id &&
@@ -36,6 +36,8 @@ export function createTaskWake(
     },
     async sweep(): Promise<void> {
       const sent = new Set<string>()
+      const active = new Set(ledger.snapshot().filter(t => t.status === "in_progress").map(t => t.taskId))
+      for (const id of reminded.keys()) if (!active.has(id)) reminded.delete(id)
       for (const task of ledger.snapshot()) {
         if (task.status !== "in_progress" || !task.owner || sent.has(task.owner)) continue
         if (task.owner === "operator" || task.owner === "human") continue
@@ -43,8 +45,8 @@ export function createTaskWake(
         if (!owner) continue
         const deadline = due(task, owner)
         if (deadline === undefined || deadline > now() || hasSessionWait(owner, now(), holdsApproval, undefined, holdsToolJob)) continue
-        const rev = task.rev
-        reminded.set(task, rev)
+        const rev = task.rev, stamp = task.updatedAt
+        reminded.set(task.taskId, stamp)
         sent.add(owner.id)
         try {
           await registry.enqueuePrompt(owner.id,
@@ -69,7 +71,7 @@ export function createTaskWake(
               // Retry on a subsequent sweep while the claim is still active.
             }
           }
-          if (reminded.get(task) === rev) reminded.delete(task)
+          if (reminded.get(task.taskId) === stamp) reminded.delete(task.taskId)
         }
       }
     },

@@ -6,7 +6,7 @@ await input, exit/crash, or get a PR opened/merged — no polling.
 `selector` picks sessions: `sessionIds`, `all: true` (evaluated at event time,
 so sessions spawned later are covered; root sessions only unless
 `rootOnly: false`), or `cwdPrefix`; or a task board with `boardId` (wake on that
-board's `task-changed`). `exclude` removes ids/labels. Events are coalesced
+board's `task-changed`, or the task steward's `task-digest`). `exclude` removes ids/labels. Events are coalesced
 within `batchMs` into one automatic digest message that never interrupts a busy
 follower.
 
