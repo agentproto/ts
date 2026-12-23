@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import type { AuthProfile } from "@agentproto/auth"
 import { completeModel } from "../model-complete.js"
+import { AccountSlotError, AccountSlotExhaustedError } from "../slots.js"
 
 function profile(over: Partial<AuthProfile> = {}): AuthProfile {
   return { id: "p1", endpoint: "openrouter", method: "api-key", credentialRef: "ref", ...over } as AuthProfile
@@ -10,7 +11,7 @@ function deps(over: Record<string, unknown> = {}) {
   return {
     getProfile: async () => profile(),
     resolveCredential: async () => "sk-test",
-    accountHealth: { mark: vi.fn(async () => ({}) as never) },
+    accountHealth: { mark: vi.fn(async () => ({}) as never), clear: vi.fn(async () => false) },
     ...over,
   }
 }
@@ -64,18 +65,75 @@ describe("completeModel", () => {
     expect(off).toMatchObject({ ok: false, error: "profile_disabled" })
   })
 
-  it("maps upstream failures and marks the account on a rate limit", async () => {
+  it("maps upstream failures; only a real usage limit marks the account", async () => {
     const d = deps()
     const r = await completeModel(
       { profileRef: "p1", model: "m", prompt: "q" },
       { ...d, fetchImpl: (async () => json(429, { error: "slow down" })) as never },
     )
     expect(r).toMatchObject({ ok: false, error: "rate_limit" })
+    expect(d.accountHealth.mark).not.toHaveBeenCalled()
+    const wallet = await completeModel(
+      { profileRef: "p1", model: "m", prompt: "q" },
+      { ...d, fetchImpl: (async () => json(402, { error: "insufficient credit" })) as never },
+    )
+    expect(wallet).toMatchObject({ ok: false, error: "usage_limit" })
     expect(d.accountHealth.mark).toHaveBeenCalledWith("p1", expect.objectContaining({ reason: expect.any(String) }))
+    const d2 = deps()
+    await completeModel(
+      { profileRef: "p1", model: "m", prompt: "q" },
+      { ...d2, fetchImpl: (async () => json(429, { error: "Free usage limit reached" })) as never },
+    )
+    expect(d2.accountHealth.mark).not.toHaveBeenCalled()
     const five = await completeModel({ profileRef: "p1", model: "m", prompt: "q" }, { ...deps(), fetchImpl: (async () => json(503, {})) as never })
     expect(five).toMatchObject({ ok: false, error: "upstream_5xx" })
     const bad = await completeModel({ profileRef: "p1", model: "m", prompt: "q" }, { ...deps(), fetchImpl: (async () => json(401, {})) as never })
     expect(bad).toMatchObject({ ok: false, error: "credential_rejected" })
+  })
+
+  it("clears the account health entry on success", async () => {
+    const d = deps()
+    await completeModel(
+      { profileRef: "p1", model: "m", prompt: "q" },
+      { ...d, fetchImpl: (async () => json(200, { choices: [{ message: { content: "a" } }] })) as never },
+    )
+    expect(d.accountHealth.clear).toHaveBeenCalledWith("p1")
+  })
+
+  it("never throws on malformed input", async () => {
+    for (const bad of [null, "x", {}, { profileRef: 1, model: "m", prompt: "q" }, { profileRef: "p1", model: "m", messages: "hi" }, { profileRef: "p1", model: "m", prompt: "q", maxTokens: 0 }, { profileRef: "p1", model: "m", prompt: "q", timeoutMs: -5 }, { profileRef: "p1", model: "m", prompt: "q", temperature: 9 }]) {
+      expect(await completeModel(bad, deps())).toMatchObject({ ok: false, error: "invalid_input" })
+    }
+  })
+
+  it("refuses a sub-account pinned profile", async () => {
+    const r = await completeModel(
+      { profileRef: "p1", model: "m", prompt: "q" },
+      deps({ getProfile: async () => profile({ subaccount: { kind: "org", id: "o1" } }) }),
+    )
+    expect(r).toMatchObject({ ok: false, error: "unsupported_for_oneshot" })
+  })
+
+  it("maps slot errors by code", async () => {
+    const run = (err: Error) =>
+      completeModel(
+        { profileRef: "slot:fast", model: "m", prompt: "q" },
+        {
+          ...deps(),
+          resolveRef: async () => {
+            throw err
+          },
+        },
+      )
+    expect(await run(new AccountSlotError("account_slot_profile_ineligible", "fast", "x"))).toMatchObject({ error: "model_not_allowed" })
+    expect(await run(new AccountSlotError("account_slot_unknown", "fast", "x"))).toMatchObject({ error: "profile_not_found" })
+    const exhausted = new AccountSlotExhaustedError("fast", [
+      { profileRef: "p1", state: "exhausted", until: "2026-12-24T00:00:00Z", untilBasis: "observed", reason: "r" } as never,
+    ])
+    expect(await run(exhausted)).toMatchObject({
+      error: "slot_exhausted",
+      retryAfter: "2026-12-24T00:00:00Z",
+    })
   })
 
   it("aborts at the deadline", async () => {

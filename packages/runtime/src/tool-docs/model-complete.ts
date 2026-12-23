@@ -17,6 +17,7 @@ export const modelCompleteToolDoc = defineToolFamilyDoc({
     "Call `model_complete` with `prompt` (and `system`) and a small `timeoutMs`.",
     "On `unsupported_for_oneshot`, fall back to a session: subscription profiles cannot be used outside their harness.",
   ],
+  cliCommands: [],
   seeAlso: ["auth-profile", "account-health", "account-slots", "quota"],
   tools: {
     model_complete: {
@@ -29,10 +30,12 @@ export const modelCompleteToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "On failure an error result `{ error, message }` with `error` one of `invalid_input`, `profile_not_found`, `profile_disabled`, `model_not_allowed`, `unsupported_for_oneshot`, `credential_missing`, `credential_rejected`, `rate_limit`, `usage_limit`, `upstream_5xx`, `upstream_error`, `timeout`.",
+        "On failure an error result `{ error, message }` with `error` one of `invalid_input`, `profile_not_found`, `profile_disabled`, `model_not_allowed`, `unsupported_for_oneshot`, `credential_missing`, `credential_rejected`, `rate_limit`, `usage_limit`, `slot_exhausted` (with `retryAfter`), `upstream_5xx`, `upstream_error`, `timeout`.",
       pitfalls: [
         "Only API-key profiles on OpenAI-compatible endpoints or Anthropic are served; subscription profiles return `unsupported_for_oneshot`.",
-        "A `rate_limit` or `usage_limit` answer marks the account in the account health file.",
+        "A real `usage_limit` (not a per-address cap, not a plain rate limit) marks the account in the account health file; a successful call clears its entry.",
+        "Profiles pinned to a sub-account return `unsupported_for_oneshot`.",
+        "Subscription (`oauth-bearer`) profiles are refused on purpose: their token is only valid inside its own harness. Use an API-key profile, or a session.",
         "Single leg only: there is no race across several profiles yet.",
         "The call spends real tokens on the profile's account.",
       ],

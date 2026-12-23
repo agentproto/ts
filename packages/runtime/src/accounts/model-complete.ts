@@ -12,11 +12,12 @@
  * a session. Errors are explicit results, never thrown.
  */
 
+import { z } from "zod"
 import { KeychainStore, getAuthProfile, type AuthProfile } from "@agentproto/auth"
-import { createAccountHealthStore, type AccountHealthStore } from "./health.js"
+import { createAccountHealthStore, isPerAddressCapMessage, type AccountHealthStore } from "./health.js"
 import { profileAllowsModelId } from "./profile-model-allowlist.js"
 import { SLOT_REF_PREFIX } from "./slot-ref.js"
-import { resolveProfileRef } from "./slots.js"
+import { AccountSlotError, AccountSlotExhaustedError, resolveProfileRef } from "./slots.js"
 
 export const MODEL_COMPLETE_DEFAULT_TIMEOUT_MS = 15_000
 export const MODEL_COMPLETE_MAX_TIMEOUT_MS = 120_000
@@ -36,24 +37,23 @@ const OPENAI_COMPATIBLE_BASE_URLS: Readonly<Record<string, string>> = {
 }
 const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
 
-export interface ModelCompleteMessage {
-  role: "system" | "user" | "assistant"
-  content: string
-}
-
-export interface ModelCompleteInput {
+/** Input shape shared by the MCP tool, the HTTP route and the core. */
+export const modelCompleteInputSchema = z.object({
   /** Auth-profile id, or `slot:<name>`. */
-  profileRef: string
-  model: string
+  profileRef: z.string().min(1),
+  model: z.string().min(1),
   /** Either `messages`, or `prompt` (+ optional `system`). */
-  messages?: ModelCompleteMessage[]
-  prompt?: string
-  system?: string
-  maxTokens?: number
-  temperature?: number
-  /** Hard deadline for the whole call; the upstream request is aborted. */
-  timeoutMs?: number
-}
+  messages: z.array(z.object({ role: z.enum(["system", "user", "assistant"]), content: z.string() })).optional(),
+  prompt: z.string().optional(),
+  system: z.string().optional(),
+  maxTokens: z.number().int().positive().optional(),
+  temperature: z.number().min(0).max(2).optional(),
+  /** Hard deadline for the whole call in ms; the upstream request is aborted. */
+  timeoutMs: z.number().int().positive().optional(),
+})
+
+export type ModelCompleteInput = z.infer<typeof modelCompleteInputSchema>
+export type ModelCompleteMessage = NonNullable<ModelCompleteInput["messages"]>[number]
 
 export type ModelCompleteErrorCode =
   | "invalid_input"
@@ -65,6 +65,7 @@ export type ModelCompleteErrorCode =
   | "credential_rejected"
   | "rate_limit"
   | "usage_limit"
+  | "slot_exhausted"
   | "upstream_5xx"
   | "upstream_error"
   | "timeout"
@@ -79,7 +80,7 @@ export type ModelCompleteResult =
       usage: { inputTokens?: number; outputTokens?: number }
       ms: number
     }
-  | { ok: false; error: ModelCompleteErrorCode; message: string; profileRef?: string; ms: number }
+  | { ok: false; error: ModelCompleteErrorCode; message: string; profileRef?: string; retryAfter?: string; ms: number }
 
 export interface ModelCompleteDeps {
   getProfile?: (ref: string) => Promise<AuthProfile | undefined>
@@ -88,7 +89,7 @@ export interface ModelCompleteDeps {
   resolveRef?: (ref: string, model: string) => Promise<{ profileRef: string; slot?: string }>
   fetchImpl?: typeof fetch
   now?: () => number
-  accountHealth?: Pick<AccountHealthStore, "mark">
+  accountHealth?: Pick<AccountHealthStore, "mark" | "clear">
 }
 
 async function keychainSecret(ref: string): Promise<string | undefined> {
@@ -134,27 +135,34 @@ function classifyHttpFailure(status: number, body: string): { code: ModelComplet
  * Core of `model_complete`, transport-free. Never throws.
  */
 export async function completeModel(
-  input: ModelCompleteInput,
+  rawInput: unknown,
   deps: ModelCompleteDeps = {},
 ): Promise<ModelCompleteResult> {
   const now = deps.now ?? Date.now
   const startedAt = now()
-  const fail = (error: ModelCompleteErrorCode, message: string, profileRef?: string): ModelCompleteResult => ({
+  const fail = (
+    error: ModelCompleteErrorCode,
+    message: string,
+    profileRef?: string,
+    retryAfter?: string,
+  ): ModelCompleteResult => ({
     ok: false,
     error,
     message,
     ...(profileRef ? { profileRef } : {}),
+    ...(retryAfter ? { retryAfter } : {}),
     ms: now() - startedAt,
   })
 
-  const messages = normalizeMessages(input)
-  if (!input.profileRef || !input.model || !messages) {
-    return fail("invalid_input", "profileRef, model and either messages or prompt are required.")
+  const parsed = modelCompleteInputSchema.safeParse(rawInput)
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]
+    return fail("invalid_input", `Invalid input${issue ? ` (${issue.path.join(".") || "body"}: ${issue.message})` : ""}.`)
   }
-  const timeoutMs = Math.min(
-    Math.max(1, numberOrUndefined(input.timeoutMs) ?? MODEL_COMPLETE_DEFAULT_TIMEOUT_MS),
-    MODEL_COMPLETE_MAX_TIMEOUT_MS,
-  )
+  const input = parsed.data
+  const messages = normalizeMessages(input)
+  if (!messages) return fail("invalid_input", "Either messages or a non-empty prompt is required.")
+  const timeoutMs = Math.min(input.timeoutMs ?? MODEL_COMPLETE_DEFAULT_TIMEOUT_MS, MODEL_COMPLETE_MAX_TIMEOUT_MS)
 
   let profileRef = input.profileRef
   let slot: string | undefined
@@ -166,7 +174,16 @@ export async function completeModel(
       profileRef = resolved.profileRef
       slot = resolved.slot
     } catch (err) {
-      return fail("profile_not_found", err instanceof Error ? err.message : String(err), input.profileRef)
+      const message = err instanceof Error ? err.message : String(err)
+      if (err instanceof AccountSlotError) {
+        if (err instanceof AccountSlotExhaustedError) {
+          return fail("slot_exhausted", message, input.profileRef, err.retryAfter)
+        }
+        if (err.code === "account_slot_profile_ineligible") return fail("model_not_allowed", message, input.profileRef)
+        if (err.code === "account_slot_invalid") return fail("invalid_input", message, input.profileRef)
+        if (err.code === "account_slot_profile_disabled") return fail("profile_disabled", message, input.profileRef)
+      }
+      return fail("profile_not_found", message, input.profileRef)
     }
   }
 
@@ -177,6 +194,13 @@ export async function completeModel(
     return fail("model_not_allowed", `Profile "${profileRef}" does not allow model "${input.model}".`, profileRef)
   }
 
+  if (profile.subaccount !== undefined) {
+    return fail(
+      "unsupported_for_oneshot",
+      `Profile "${profileRef}" is pinned to a sub-account; one-shot calls do not apply the pin yet. Use a session.`,
+      profileRef,
+    )
+  }
   const isAnthropic = profile.endpoint === "anthropic"
   const baseUrl = OPENAI_COMPATIBLE_BASE_URLS[profile.endpoint]
   if (profile.method !== "api-key" || !profile.credentialRef || (!isAnthropic && !baseUrl)) {
@@ -192,9 +216,6 @@ export async function completeModel(
   const fetchImpl = deps.fetchImpl ?? fetch
   const maxTokens = numberOrUndefined(input.maxTokens) ?? MODEL_COMPLETE_DEFAULT_MAX_TOKENS
   const temperature = numberOrUndefined(input.temperature)
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-
   let url: string
   let headers: Record<string, string>
   let body: Record<string, unknown>
@@ -220,8 +241,10 @@ export async function completeModel(
     }
   }
 
+  // Only a genuine wallet/usage cap closes the account: a plain 429 or a
+  // per-address cap stays a transient answer, as in session turns.
   const recordFailure = async (code: ModelCompleteErrorCode, message: string): Promise<void> => {
-    if (code !== "usage_limit" && code !== "rate_limit") return
+    if (code !== "usage_limit" || isPerAddressCapMessage(message)) return
     try {
       await (deps.accountHealth ?? createAccountHealthStore()).mark(profileRef, { reason: message.slice(0, 200) })
     } catch {
@@ -229,6 +252,8 @@ export async function completeModel(
     }
   }
 
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const res = await fetchImpl(url, { method: "POST", headers, body: JSON.stringify(body), signal: controller.signal })
     const raw = await res.text()
@@ -261,6 +286,11 @@ export async function completeModel(
       outputTokens = numberOrUndefined(usage.completion_tokens)
     }
     if (text === undefined) return fail("upstream_error", "Upstream answered without any text.", profileRef)
+    try {
+      await (deps.accountHealth ?? createAccountHealthStore()).clear(profileRef)
+    } catch {
+      // Best effort: a successful answer must not fail on bookkeeping.
+    }
     return {
       ok: true,
       text,

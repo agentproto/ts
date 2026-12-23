@@ -20,7 +20,7 @@
  * tool calls become a real use case.
  */
 
-import { completeModel, type ModelCompleteInput } from "../accounts/model-complete.js"
+import { completeModel } from "../accounts/model-complete.js"
 import { resolveInstalledAppId } from "@agentproto/apps"
 import { readActionReport, resolveActionGateMode } from "../permissions/action-gate.js"
 import { agentprotoHome } from "../agentproto-home.js"
@@ -4221,31 +4221,22 @@ export async function startHttpServer(
         // tokens, so it sits behind the same per-boot token gate as the
         // other mutating routes.
         if (path === "/model/complete" && req.method === "POST") {
-          const gate = checkSessionsToken(req)
-          if (gate !== "ok") {
-            rejectUnauthorizedSession(req, res, gate)
-            return
+          if (refuseUnlessAuthorizedWrite(req, res, "/model/complete")) return
+          const body = await readJsonBody(req).catch(() => undefined)
+          const result = await completeModel(body)
+          const statusByError: Record<string, number> = {
+            invalid_input: 400,
+            model_not_allowed: 400,
+            profile_not_found: 404,
+            profile_disabled: 409,
+            credential_missing: 409,
+            unsupported_for_oneshot: 422,
+            rate_limit: 429,
+            usage_limit: 429,
+            slot_exhausted: 429,
+            timeout: 504,
           }
-          const body = (await readJsonBody(req).catch(() => null)) as Record<string, unknown> | null
-          if (!body || typeof body !== "object") {
-            res.writeHead(400, { "content-type": "application/json" })
-            res.end(JSON.stringify({ error: "invalid_input", message: "A JSON body is required." }))
-            return
-          }
-          const result = await completeModel(body as unknown as ModelCompleteInput)
-          const status = result.ok
-            ? 200
-            : result.error === "invalid_input" || result.error === "model_not_allowed"
-              ? 400
-              : result.error === "profile_not_found"
-                ? 404
-                : result.error === "timeout"
-                  ? 504
-                  : result.error === "rate_limit" || result.error === "usage_limit"
-                    ? 429
-                    : result.error === "unsupported_for_oneshot"
-                      ? 422
-                      : 502
+          const status = result.ok ? 200 : (statusByError[result.error] ?? 502)
           res.writeHead(status, { "content-type": "application/json" })
           res.end(JSON.stringify(result))
           return
