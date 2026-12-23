@@ -68,8 +68,10 @@ re-checks each ref or worktree right before touching it.
 3. Report the returned `url`. That is where your part ends: review and merge
    belong to the repo's CI and its maintainers.
 
-An agent never merges a PR and never enables auto-merge, here or through `gh`,
-unless the operator named that PR in an explicit merge request.
+An agent never enables auto-merge, here or through `gh`. It merges a PR only
+when the operator named that PR in an explicit merge request, or when the
+repo's own agent instructions (`AGENTS.md` on the base branch) record a standing
+go-ahead from the operator and every check they list holds for that PR.
 
 ## From the shell
 
