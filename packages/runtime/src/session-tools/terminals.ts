@@ -535,8 +535,9 @@ export function registerTerminalsTools(ctx: SessionToolsContext): void {
               }
             : {}),
         })
+        const warnings = access?.ok && access.warning !== undefined ? { warnings: [access.warning] } : {}
         return {
-          content: [{ type: "text", text: JSON.stringify(publicSessionDescriptor(desc)) }],
+          content: [{ type: "text", text: JSON.stringify({ ...publicSessionDescriptor(desc), ...warnings }) }],
         }
       } catch (err) {
         return {

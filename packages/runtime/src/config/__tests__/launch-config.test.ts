@@ -31,6 +31,29 @@ describe("buildRouteAwareLaunchConfig: a short model name on a model-derived ada
     )
   })
 
+  it("finds the declared id when its prefix is not the provider's name (pi: moonshotai)", () => {
+    const modelProviders = { "moonshotai/kimi-k2.7-code": "moonshot" }
+    expect(wire("kimi-k2.7-code", { adapter: "pi", modelProviders })).toBe("moonshotai/kimi-k2.7-code")
+    expect(wire("kimi-k2.7-code", { adapter: "pi", modelProviders, route: { gateway: "moonshot" } })).toBe(
+      "moonshotai/kimi-k2.7-code",
+    )
+  })
+
+  it("keeps the vendor segment a router declares", () => {
+    const modelProviders = {
+      "anthropic/claude-sonnet-5-5": "anthropic",
+      "openrouter/anthropic/claude-sonnet-5-5": "openrouter",
+    }
+    expect(wire("claude-sonnet-5-5", { modelProviders, route: { gateway: "openrouter" } })).toBe(
+      "openrouter/anthropic/claude-sonnet-5-5",
+    )
+  })
+
+  it("does not choose between two declared ids", () => {
+    const modelProviders = { "a/claude-sonnet-5-5": "anthropic", "b/claude-sonnet-5-5": "anthropic" }
+    expect(wire("claude-sonnet-5-5", { modelProviders })).toBe("claude-sonnet-5-5")
+  })
+
   it("follows the chosen gateway, never another provider of the same model", () => {
     const modelProviders = { "anthropic/claude-sonnet-5-5": "anthropic", "zen/claude-sonnet-5-5": "zen" }
     expect(wire("claude-sonnet-5-5", { modelProviders, route: { gateway: "zen" } })).toBe("zen/claude-sonnet-5-5")

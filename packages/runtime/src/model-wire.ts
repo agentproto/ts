@@ -93,8 +93,20 @@ export function adapterProviderField(
   return adapterProvider !== undefined ? { adapterProvider } : {}
 }
 
-function hasModel(menu: ModelWireOptions["modelProviders"], id: string): boolean {
-  return menu !== undefined && Object.hasOwn(menu, id)
+/**
+ * The id an adapter's own menu declares for a short name (`claude-sonnet-5-5`).
+ * Billing resolves a short name through the catalog, but these adapters read
+ * the provider off the id's prefix and refuse one without it. The entry must
+ * bill the provider billing resolved (the gateway, else the catalog's); its
+ * prefix can be spelled differently (pi: `moonshotai/…` billed to `moonshot`).
+ * No entry, or several, leaves the name as given.
+ */
+function declaredIdOf(bare: string, opts: ModelWireOptions): string | undefined {
+  const menu = opts.modelProviders
+  if (menu === undefined || bare.includes("/") || Object.hasOwn(menu, bare)) return undefined
+  const provider = opts.gateway ?? getModelProvider(bare)
+  const ids = Object.keys(menu).filter(id => menu[id] === provider && id.endsWith(`/${bare}`))
+  return ids.length === 1 ? ids[0] : undefined
 }
 
 /**
@@ -122,6 +134,10 @@ export function normalizeModelForWire(
     ) {
       return `${opts.gateway}:${bare}`
     }
+    // Before the router re-prefix below, which would build an id the adapter
+    // may not declare (`openrouter/claude-…` for `openrouter/anthropic/claude-…`).
+    const declared = opts.modelDerivedApiKey ? declaredIdOf(bare, opts) : undefined
+    if (declared !== undefined) return declared
     // Re-add the router as a literal leading segment for a model-derived-
     // API-key adapter billed through a widening gateway — see
     // `ModelWireOptions.modelDerivedApiKey`'s doc. `startsWith` guards
@@ -136,14 +152,6 @@ export function normalizeModelForWire(
       !bare.startsWith(`${opts.gateway}/`)
     ) {
       return `${opts.gateway}/${bare}`
-    }
-    // A short name (`claude-sonnet-5-5`) resolves for billing through the
-    // catalog, but these adapters read the provider off the id's own prefix
-    // and refuse one without it. Complete it with the provider billing used,
-    // and only into an id the adapter itself declares.
-    if (opts.modelDerivedApiKey && !bare.includes("/") && !hasModel(opts.modelProviders, bare)) {
-      const provider = opts.gateway ?? getModelProvider(bare)
-      if (provider && hasModel(opts.modelProviders, `${provider}/${bare}`)) return `${provider}/${bare}`
     }
     return bare
   }

@@ -584,10 +584,12 @@ describe("CompletionPolicySupervisor — WP-D judge wallet passthrough", () => {
   it("access.profileRef resolves via resolveAccessProfileAuth and forwards the resulting `auth` + `mode` to startSession", async () => {
     const bus = createSessionEventBus()
     const registry = makeJudgeRegistry(workspace, ["VERDICT: PASS"])
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const fakeAuthSpec = { mode: "subscription" } as unknown as Record<string, unknown>
     vi.mocked(resolveAccessProfileAuth).mockResolvedValue({
       ok: true,
       authSpec: fakeAuthSpec,
+      warning: "billed elsewhere",
       accessProfileEcho: { profileRef: "prof-1", endpoint: "anthropic", method: "oauth-bearer" },
     } as never)
     const startSession = vi.fn(async () => ({}) as unknown)
@@ -626,6 +628,8 @@ describe("CompletionPolicySupervisor — WP-D judge wallet passthrough", () => {
     expect(startSession).toHaveBeenCalledWith(
       expect.objectContaining({ auth: fakeAuthSpec, mode: "plan" }),
     )
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("billed elsewhere"))
+    warn.mockRestore()
   })
 
   it("an unresolvable access profile fails the gate fail-safe — the judge is never spawned", async () => {

@@ -6934,7 +6934,7 @@ describe("spawnAgentSession — external verification uses the adapter's recipe,
     expect(result.warnings?.join("\n")).toMatch(/profile "codex-local" is not the login this session uses/)
   })
 
-  it("says nothing when the profile is the adapter's own login", async () => {
+  it.each(["mastracode", "mastracode-inprocess"])("says nothing on %s when the profile is Mastra Code's own login", async adapter => {
     authProfileState.profiles["mastracode-own"] = {
       id: "mastracode-own",
       endpoint: "openai",
@@ -6944,7 +6944,7 @@ describe("spawnAgentSession — external verification uses the adapter's recipe,
     }
     const { deps } = authDeps()
     const result = await spawnAgentSession(deps, {
-      adapter: "mastracode",
+      adapter,
       cwd: "/tmp",
       model: "openai/gpt-5.1",
       access: { profileRef: "mastracode-own" },

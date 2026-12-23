@@ -530,6 +530,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
     // What the harness can't honour of the step's agent manifest
     // (agent-projection.ts) — surfaced with this path's own warnings.
     const harnessWarnings: string[] = [...(opts.agentWarnings ?? [])]
+    if (accessAuth?.warning !== undefined) harnessWarnings.push(accessAuth.warning)
     // Session-skill delivery (claude-code, opencode: imported skills copied
     // into the session's config dir), the same resolution `agent_start`
     // runs (session-spawn.ts) — without it a step's `harness.skills` (an
