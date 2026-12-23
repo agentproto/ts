@@ -412,7 +412,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
             subscribing = Promise.reject(error)
           }
           // A subscription that did not arm fails the job, which is then reported.
-          const armed = subscribing.then(
+          subscribing.then(
             () => undefined,
             error => decide(() => gate?.reject(error)),
           )
@@ -420,13 +420,16 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
           const end = (): void => {
             if (unsubscribed) return
             unsubscribed = true
-            void armed.then(async () => {
+            signal.removeEventListener("abort", end)
+            // Not gated on the `subscribe` promise: the adapter armed everything before its first
+            // await (rule 2), and a promise that never settles must not hold the cleanup back.
+            void (async () => {
               try {
                 await wait.unsubscribe(handle)
               } catch {
-                // Never throws into the job: the adapter owns its cleanup.
+                // Never throws into the job (a synchronous throw included): the adapter owns its cleanup.
               }
-            })
+            })()
             // The job is over: let go of the gate (a late handler result is ignored).
             gate?.resolve(undefined)
           }

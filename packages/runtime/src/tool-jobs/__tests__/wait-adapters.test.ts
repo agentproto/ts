@@ -271,7 +271,7 @@ describe("withToolDetach with a wait adapter", () => {
     const res = await call(h, "wait_tool")
     f.subscribed[0]!.job.timeOut("nothing arrived")
     await vi.waitFor(() => expect(f.unsubscribed).toEqual([res.jobId]))
-    expect(h.reports).toHaveLength(1)
+    await vi.waitFor(() => expect(h.reports).toHaveLength(1))
     expect(h.reports[0]).toMatchObject({ status: "timed-out", failureReason: "timed-out" })
     expect(h.handlerEnded.wait_tool).toBe(true)
   })
@@ -314,6 +314,8 @@ describe("withToolDetach with a wait adapter", () => {
       const res = await call(h, "wait_tool")
       act(f.subscribed[0]!.job)
       await vi.waitFor(() => expect(f.unsubscribed).toEqual([res.jobId]))
+      await vi.waitFor(() => expect(h.reports).toHaveLength(1))
+      await new Promise(r => setImmediate(r))
       expect(h.reports).toHaveLength(1)
       expect(h.reports[0]).toMatchObject({ status })
     }
@@ -337,6 +339,65 @@ describe("withToolDetach with a wait adapter", () => {
     await vi.waitFor(() => expect(h2.reports).toHaveLength(1))
     expect(h2.reports[0]).toMatchObject({ status: "done" })
     expect(h2.registry.get(res2.jobId)?.result).toEqual(text("genuine"))
+  })
+
+  it("a subscribe that never settles does not hold back unsubscribe on cancel", async () => {
+    const unsubscribed: string[] = []
+    const adapter: WaitDetachAdapter = {
+      subscribe: () => new Promise<void>(() => {}),
+      unsubscribe: job => (unsubscribed.push(job.jobId), Promise.resolve()),
+    }
+    const h = await harness({ adapter })
+    const res = await call(h, "wait_tool")
+    const c = await call(h, "tool_job_cancel", { jobId: res.jobId })
+    expect(c).toMatchObject({ cancelled: true })
+    await vi.waitFor(() => expect(unsubscribed).toEqual([res.jobId]))
+  })
+
+  it("a synchronous throw of unsubscribe is contained", async () => {
+    const adapter: WaitDetachAdapter = {
+      subscribe: () => Promise.resolve(),
+      unsubscribe: () => {
+        throw new Error("boom")
+      },
+    }
+    const h = await harness({ adapter })
+    const res = await call(h, "wait_tool")
+    await call(h, "tool_job_cancel", { jobId: res.jobId })
+    await vi.waitFor(() => expect(h.reports).toHaveLength(1))
+  })
+
+  it("settle called inside subscribe unsubscribes after the synchronous part of subscribe returned", async () => {
+    const order: string[] = []
+    const adapter: WaitDetachAdapter = {
+      subscribe(_args, job) {
+        job.settle(text("immediate"))
+        order.push("subscribe-returned")
+        return Promise.resolve()
+      },
+      unsubscribe() {
+        order.push("unsubscribe")
+        return Promise.resolve()
+      },
+    }
+    const h = await harness({ adapter })
+    const res = await call(h, "wait_tool")
+    await vi.waitFor(() => expect(order).toEqual(["subscribe-returned", "unsubscribe"]))
+    expect(h.registry.get(res.jobId)?.result).toEqual(text("immediate"))
+  })
+
+  it("a value returned by a signal-ignoring handler before the adapter settles is a genuine result", async () => {
+    const f = fakeAdapter()
+    const h = await harness({ adapter: f.adapter })
+    const res = await call(h, "deaf_tool")
+    h.fire("deaf_tool", "handler-first")
+    await vi.waitFor(() => expect(h.reports).toHaveLength(1))
+    expect(h.reports[0]).toMatchObject({ status: "done" })
+    expect(h.registry.get(res.jobId)?.result).toEqual(text("handler-first"))
+    f.subscribed[0]!.job.settle(text("adapter-second"))
+    await new Promise(r => setImmediate(r))
+    expect(h.registry.get(res.jobId)?.result).toEqual(text("handler-first"))
+    expect(f.unsubscribed).toEqual([res.jobId])
   })
 
   it("a handler that ignores its signal blocks nothing and its late return is ignored", async () => {

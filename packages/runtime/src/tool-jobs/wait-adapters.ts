@@ -28,8 +28,11 @@
  *    settled by the adapter, genuine handler result, cancel, session kill,
  *    expiry. It must be idempotent and must not throw (the wrapper catches
  *    anyway).
- * 5. The promise `subscribe` returns must settle: `unsubscribe` is called
- *    only after it did. A subscription that rejects fails the job.
+ * 5. An adapter arms everything before its first `await`, and arms nothing
+ *    after it: `unsubscribe` does not wait for the promise of `subscribe`, so
+ *    it may already have run. A `subscribe` that rejects only fails the job.
+ *    A `settle` or `timeOut` called inside `subscribe` leads to `unsubscribe`
+ *    after the synchronous part of `subscribe` returned.
  */
 
 /** What an adapter holds on to for one converted wait. */

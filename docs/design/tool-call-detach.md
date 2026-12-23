@@ -334,9 +334,11 @@ The rules, which the code relies on:
    every way the job ends except the daemon stopping: settled by the adapter, a
    genuine handler result, cancel, session kill, expiry. It is idempotent and
    must not throw.
-5. **`subscribe` must settle.** `unsubscribe` is called only after the promise
-   of `subscribe` settled, so a promise that never settles also holds back the
-   cleanup.
+5. **Arm everything before the first `await`, nothing after it.**
+   `unsubscribe` does not wait for the promise of `subscribe` (which may be
+   slow or never settle), so it may already have run when `subscribe` resumes.
+   A `settle` or `timeOut` called inside `subscribe` leads to `unsubscribe`
+   after the synchronous part of `subscribe` returned.
 
 A `subscribe` that rejects or throws settles the job `failed` with that error,
 and it is reported. A job at the cap of section 4 stays on the synchronous
