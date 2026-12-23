@@ -39,11 +39,15 @@ interface TgCall {
   body: Record<string, unknown>
 }
 
-function fakeTelegram(refuse?: (call: TgCall) => string | undefined) {
+function fakeTelegram(refuse?: (call: TgCall) => string | undefined, slowAfterFirstMs?: number) {
   const calls: TgCall[] = []
   const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
     const call = { method: String(url).split("/").pop()!, body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> }
     calls.push(call)
+    // The first send answers at once; the next ones (the watchdog's) are slow.
+    if (slowAfterFirstMs !== undefined && call.method === "sendMessage" && calls.filter(c => c.method === "sendMessage").length > 1) {
+      await new Promise(res => setTimeout(res, slowAfterFirstMs))
+    }
     const refusal = refuse?.(call)
     if (refusal) return new Response(JSON.stringify({ ok: false, description: refusal }), { status: 400 })
     return new Response(JSON.stringify({ ok: true, result: { message_id: 700 } }), { status: 200 })
@@ -194,8 +198,8 @@ describe("REACH router over approvals.routing", () => {
     { id: "tg", kind: "telegram" },
   ]
 
-  function startReach(opts: { tgRefuse?: (c: TgCall) => string | undefined; missingAfterMs?: number } = {}) {
-    tg = fakeTelegram(opts.tgRefuse)
+  function startReach(opts: { tgRefuse?: (c: TgCall) => string | undefined; missingAfterMs?: number; tgSlowAfterFirstMs?: number } = {}) {
+    tg = fakeTelegram(opts.tgRefuse, opts.tgSlowAfterFirstMs)
     hook = fakeWebhook(() => new Response(JSON.stringify({ status: "delivered" }), { status: 200 }))
     bridge = createApprovalTelegramBridge({
       events: bus,
@@ -293,6 +297,39 @@ describe("REACH router over approvals.routing", () => {
     const owner = receipts(record.id).filter(x => x.adapterId !== "delegate" && x.status === "delivered")
     expect(owner).toHaveLength(1)
     expect(hook.calls.length + tg.calls.filter(c => c.method === "sendMessage").length).toBe(1)
+  })
+
+  /** An owner step with a short delay then a named operator, the owner not reached: the watchdog's slow send is running when the step changes. */
+  const slowWatchdog = (line: Record<string, unknown>) => {
+    configObj = { approvals: { routing: { owner: { "app:crm/send_mail": line } }, grants: [grantFor("accountant", "app:crm/send_mail")] } }
+    const r = startReach({ tgRefuse: c => (c.method === "sendMessage" ? "Bad Request: chat not found" : undefined), missingAfterMs: 20, tgSlowAfterFirstMs: 250 })
+    const record = engine.request(
+      {
+        kind: "app-tool:crm/send_mail",
+        target: "app:crm/send_mail",
+        title: "Send the quote",
+        preview: {},
+        payload: { requestId: "req_3" },
+        facts: { responders: [{ who: "owner", timeoutMs: 120 }, { who: "operator://accountant" }] },
+      },
+      { sessionId: "sess_emploi" },
+    )
+    return { r, record }
+  }
+
+  it("a step that changes during the watchdog's send is still announced to the next responder", async () => {
+    const { record } = slowWatchdog(routingLine(["tg"]))
+    await until(() => engine.get(record.id)?.pendingResponder === "operator://accountant")
+    await until(() => inbox.some(m => m.to === "sess_delegate"))
+    expect(inbox.filter(m => m.to === "sess_delegate")).toHaveLength(1)
+  })
+
+  it("onUndelivered deny does not refuse a request that moved to another responder during the watchdog's send", async () => {
+    const { record } = slowWatchdog({ channels: ["tg"], onUndelivered: "deny" })
+    await until(() => engine.get(record.id)?.pendingResponder === "operator://accountant")
+    await until(() => events.some(e => e.type === "reach:undelivered" && e.trigger === "watchdog"))
+    await new Promise(res => setTimeout(res, 100))
+    expect(engine.get(record.id)?.status).toBe("pending")
   })
 
   it("an approval whose line names a channel is announced there, and nowhere else", async () => {
