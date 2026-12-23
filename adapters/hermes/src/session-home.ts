@@ -215,7 +215,11 @@ export function deriveSessionConfig(
   return doc.toString()
 }
 
-/** What hermes sources before a terminal command when `terminal.shell_init_files` is empty. */
+/**
+ * What hermes sources before a terminal command when `terminal.shell_init_files`
+ * is empty: a copy of `_resolve_shell_init_files` in its
+ * `terminal_backends/local.py` (1.0.8). Update it if hermes changes that list.
+ */
 const HERMES_DEFAULT_SHELL_INIT_FILES = ["~/.profile", "~/.bash_profile", "~/.bashrc"]
 
 /** Sourced last by the shell hermes runs commands in; see `writeGuardPathFile`. */
