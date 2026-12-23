@@ -43,6 +43,7 @@ export { DEFAULT_ACT_ON_YES_MS, wireApprovalProjection, type ApprovalProjection,
 export { registerFollowupTools, type RegisterFollowupToolsOptions } from "./tools.js"
 export {
   DEFAULT_REPRESENT_CONFIG,
+  REENGAGE_NOTE_MAX,
   createActiveClock,
   createRepresentation,
   describeReminder,
@@ -51,6 +52,7 @@ export {
   type ActiveClock,
   type DropResult,
   type QuietHours,
+  type ReengageOverride,
   type RepresentApprovals,
   type RepresentConfig,
   type RepresentOutcome,

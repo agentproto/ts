@@ -39,6 +39,10 @@ export interface DueNotice {
   alsoWaiting?: FollowUp[]
   /** `silent` notices only: when the owner last got one. */
   previousSilentNoticeAt?: string
+  /** `silent` notices only: what the operator wants the owner to do, from the
+   *  daemon config and nowhere else. Replaces the default instructions, never
+   *  the two fixed rules. */
+  silentNote?: string
 }
 
 export interface FollowupSessionTarget {
@@ -78,19 +82,28 @@ function presentedFacts(f: FollowUp): Record<string, unknown> {
   }
 }
 
-/** What the owner is expected to do with each kind of entry. Host text, never
- *  taken from a record. */
+/** The two rules no configuration can remove. */
+const SILENT_IS_NOT_A_YES =
+  "Entries marked \"silent\": nobody answered, and the daemon will not present them again. Silence is not an agreement."
+const SILENT_ONE_MESSAGE =
+  "Whatever the instruction above says: ONE message per subject (not per entry), and no second attempt. If you already wrote about that subject, or if that message stays unanswered, send no other."
+
+/** Default instructions; they state both fixed rules in their own words. */
+const SILENT_DEFAULT =
+  `${SILENT_IS_NOT_A_YES} ` +
+  "First check whether the answer was given elsewhere, whether the request is still useful, and whether you can go on without it. " +
+  "If a question remains, send ONE message per subject (not per entry): do not copy the request, say what you think is in the way, ask one open question. " +
+  "If you already wrote about that subject, or if that message stays unanswered, send no other. " +
+  "Then cancel, withdraw or replace the request according to the reply."
+
+/** What the owner is expected to do with each kind of entry. Host and operator
+ *  text, never taken from a record. */
 function noticeGuidance(notice: DueNotice): string[] {
   const has = (test: (i: DueNoticeItem) => boolean): boolean => notice.items.some(test)
   const out: string[] = []
   if (has(i => i.reason === "silent")) {
-    out.push(
-      "Entries marked \"silent\": nobody answered, and the daemon will not present them again. Silence is not an agreement. " +
-        "First check whether the answer was given elsewhere, whether the request is still useful, and whether you can go on without it. " +
-        "If a question remains, send ONE message per subject (not per entry): do not copy the request, say what you think is in the way, ask one open question. " +
-        "If you already wrote about that subject, or if that message stays unanswered, send no other. " +
-        "Then cancel, withdraw or replace the request according to the reply.",
-    )
+    if (notice.silentNote) out.push(SILENT_IS_NOT_A_YES, `Instruction from the operator: ${notice.silentNote}`, SILENT_ONE_MESSAGE)
+    else out.push(SILENT_DEFAULT)
   }
   if (has(i => i.reason === "subject-expired")) {
     out.push("Entries marked \"subject-expired\" can no longer be answered: close each with followup_close `withdrawn` and a reason, after raising a fresh request if one is still useful.")

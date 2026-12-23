@@ -32,7 +32,7 @@
 
 import { parseIsoDurationMs } from "./duration.js"
 import { isPermanentDeliveryError, type FollowupHost } from "./host.js"
-import type { FollowupLedger } from "./ledger.js"
+import { normalizeAgentId, type FollowupLedger } from "./ledger.js"
 import type { FollowUp } from "./types.js"
 
 export interface SnoozeChoice {
@@ -69,7 +69,21 @@ export interface RepresentConfig {
   /** Unanswered for this long (ISO 8601): the owner is told once and the wait
    *  is not presented again. Absent: off. */
   reengageAfter?: string
+  /** What the owner of a silent wait is asked to do, instead of the default
+   *  instructions. Operator text; the fixed rules are always added. */
+  reengageNote?: string
+  /** Per owning agent (operator label): its own delay, or `false` for off, and
+   *  its own note. What is absent follows the general value. */
+  reengageByAgent?: Record<string, ReengageOverride>
 }
+
+export interface ReengageOverride {
+  after?: string | false
+  note?: string
+}
+
+/** Longest `reengageNote`, in characters. */
+export const REENGAGE_NOTE_MAX = 1000
 
 /** Generic example values; every field is configurable. */
 export const DEFAULT_REPRESENT_CONFIG: RepresentConfig = {
@@ -154,6 +168,41 @@ export function resolveRepresentConfig(raw: unknown): { config: RepresentConfig;
   if (src.reengageAfter !== undefined) {
     if (typeof src.reengageAfter === "string" && parseIsoDurationMs(src.reengageAfter) !== undefined) cfg.reengageAfter = src.reengageAfter
     else warnings.push("followups.represent.reengageAfter: expected an ISO 8601 duration (P2D); the owner is not told about silent waits")
+  }
+  const note = (raw: unknown, path: string, kept: string): string | undefined => {
+    if (raw === undefined) return undefined
+    if (typeof raw === "string" && raw.trim() && raw.trim().length <= REENGAGE_NOTE_MAX) return raw.trim()
+    warnings.push(`followups.represent.${path}: expected a non-empty text of at most ${REENGAGE_NOTE_MAX} characters; ${kept}`)
+    return undefined
+  }
+  const generalNote = note(src.reengageNote, "reengageNote", "default instructions kept")
+  if (generalNote) cfg.reengageNote = generalNote
+  if (src.reengageByAgent !== undefined) {
+    const byAgent = new Map<string, ReengageOverride>()
+    if (typeof src.reengageByAgent !== "object" || src.reengageByAgent === null || Array.isArray(src.reengageByAgent)) {
+      warnings.push('followups.represent.reengageByAgent: expected { "<agent label>": { after?, note? } }; ignored')
+    } else {
+      for (const [label, raw] of Object.entries(src.reengageByAgent)) {
+        const id = normalizeAgentId(label)
+        const path = `reengageByAgent["${label}"]`
+        if (!id || byAgent.has(id) || typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+          warnings.push(`followups.represent.${path}: expected one { after?, note? } per agent label; ignored`)
+          continue
+        }
+        const { after, note: rawNote } = raw as Record<string, unknown>
+        const own: ReengageOverride = {}
+        if (after === false || (typeof after === "string" && parseIsoDurationMs(after) !== undefined)) own.after = after
+        else if (after !== undefined) warnings.push(`followups.represent.${path}.after: expected an ISO 8601 duration (P1D) or false; general value kept`)
+        const ownNote = note(rawNote, `${path}.note`, "general value kept")
+        if (ownNote) own.note = ownNote
+        byAgent.set(id, own)
+      }
+    }
+    if (byAgent.size > 0) cfg.reengageByAgent = Object.fromEntries(byAgent)
+  }
+  const off = Object.entries(cfg.reengageByAgent ?? {}).filter(([, o]) => o.after === false).map(([id]) => id)
+  if (cfg.steps.length === 0 && cfg.reengageAfter && off.length > 0) {
+    warnings.push(`followups.represent.steps is empty and reengageByAgent is off for ${off.join(", ")}: their unanswered waits are neither presented again nor sent back to them`)
   }
   if (cfg.steps.length === 0 && !cfg.reengageAfter) warnings.push("followups.represent.steps is empty: no reminder will ever be presented")
   if (cfg.maxPerDay === 0) warnings.push("followups.represent.maxPerDay is 0: no reminder will ever be presented")
@@ -318,6 +367,8 @@ export interface RepresentationOptions {
   clearTimer?: (handle: unknown) => void
   /** Wait before trying again after a failed or skipped presentation. */
   retryDelayMs?: number
+  /** An owner notice sent this long after it could first go out is `late`. */
+  lateGraceMs?: number
   /** Attempts to tell an owner before its waits join the review undelivered. */
   maxOwnerAttempts?: number
 }
@@ -357,7 +408,14 @@ export function createRepresentation(opts: RepresentationOptions): Representatio
   let running: Promise<void> | undefined
   let rerun = false
   const maxOwnerAttempts = opts.maxOwnerAttempts ?? 5
-  const reengageMs = config.reengageAfter && opts.host && !opts.host.inert ? parseIsoDurationMs(config.reengageAfter) : undefined
+  const lateGraceMs = opts.lateGraceMs ?? 2 * 60_000
+  const canWake = opts.host !== undefined && !opts.host.inert
+  const overrides = new Map(Object.entries(config.reengageByAgent ?? {}))
+  /** This owner's silence delay: its own, else the general one. */
+  const reengageMsOf = (owner: string): number | undefined => {
+    const after = overrides.get(owner)?.after ?? config.reengageAfter
+    return canWake && after ? parseIsoDurationMs(after) : undefined
+  }
   /** Per wait id (presentations) or silent group key (owner notices). */
   const retryAfter = new Map<string, number>()
   let offChange: (() => void) | undefined
@@ -374,9 +432,11 @@ export function createRepresentation(opts: RepresentationOptions): Representatio
    *  not to be told: feature off, no owner, snoozed, already told, or the
    *  subject is gone. A wait whose calendar ended still qualifies. */
   const silentFrom = (f: FollowUp): number | undefined => {
-    if (reengageMs === undefined || f.kind !== "wait" || f.state === "closed" || !f.owner || f.unanswered) return undefined
+    if (f.kind !== "wait" || f.state === "closed" || !f.owner || f.unanswered) return undefined
     if (f.subject?.kind !== "approval" && f.subject?.kind !== "question") return undefined
     if ((f.flags ?? []).includes("frozen")) return undefined
+    const reengageMs = reengageMsOf(f.owner)
+    if (reengageMs === undefined) return undefined
     const r = f.represent
     if (r?.reengagedAt || r?.snoozedUntil || r?.review?.reason === "owner-unreachable") return undefined
     return Date.parse(r?.awaitingSince ?? f.openedAt) + reengageMs
@@ -441,15 +501,16 @@ export function createRepresentation(opts: RepresentationOptions): Representatio
     principal: string | undefined
     /** Waits past their threshold, oldest first. */
     waits: FollowUp[]
-    /** When the notice may go out. */
+    /** When the notice may go out, and when it could have at the earliest. */
     at: number
+    scheduledAt: number
     previousAt?: string
   }
 
   /** One group per owner and human. Their next notice goes out once the first
-   *  wait is silent, and never sooner than `reengageAfter` after the last. */
+   *  wait is silent, and never sooner than that owner's delay after the last. */
   const silentGroups = (from: number): SilentGroup[] => {
-    if (reengageMs === undefined) return []
+    if (!canWake) return []
     const groups = new Map<string, { owner: string; principal: string | undefined; first: number; waits: FollowUp[]; previousAt?: string }>()
     const all = ledger.list({ kind: "wait", includeClosed: true })
     for (const f of all) {
@@ -467,8 +528,8 @@ export function createRepresentation(opts: RepresentationOptions): Representatio
       if (g && told && (!g.previousAt || told > g.previousAt)) g.previousAt = told
     }
     return [...groups.entries()].map(([key, { first, ...g }]) => {
-      const earliest = g.previousAt ? Math.max(first, Date.parse(g.previousAt) + reengageMs) : first
-      return { key, ...g, at: settle(g.principal, earliest, from) }
+      const earliest = g.previousAt ? Math.max(first, Date.parse(g.previousAt) + (reengageMsOf(g.owner) ?? 0)) : first
+      return { key, ...g, at: settle(g.principal, earliest, from), scheduledAt: settle(g.principal, earliest, earliest) }
     })
   }
 
@@ -491,11 +552,17 @@ export function createRepresentation(opts: RepresentationOptions): Representatio
       try {
         const host = opts.host!
         const target = await host.ensureAgentSession(g.owner)
-        if (!target) throw new Error(`no live session carries the identity "${g.owner}" and none can be started`)
+        if (!target) {
+          for (const id of ids) ledger.addFlag(id, "orphaned")
+          throw new Error(`no live session carries the identity "${g.owner}" and none can be started`)
+        }
+        const silentNote = overrides.get(g.owner)?.note ?? config.reengageNote
         await host.deliverDueNotice(
           {
             owner: g.owner,
-            late: false,
+            // Held for active hours or the daily cap is not late; a host that
+            // was down, or a retry, is.
+            late: t - g.scheduledAt > lateGraceMs,
             generatedAt: new Date(t).toISOString(),
             items: live.map(f => {
               const dueMs = silentFrom(f) ?? t
@@ -503,6 +570,7 @@ export function createRepresentation(opts: RepresentationOptions): Representatio
             }),
             alsoWaiting: ledger.list({ kind: "wait", owner: g.owner }).filter(f => f.principal === g.principal && !ids.includes(f.id)),
             ...(g.previousAt ? { previousSilentNoticeAt: g.previousAt } : {}),
+            ...(silentNote ? { silentNote } : {}),
           },
           target,
         )
@@ -511,14 +579,16 @@ export function createRepresentation(opts: RepresentationOptions): Representatio
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         const permanent = isPermanentDeliveryError(err)
-        retryAfter.set(key, now() + retryDelayMs)
+        let most = 1
         for (const id of ids) {
-          const attempts = ledger.recordDeliveryFailure(id, message)
+          const attempts = ledger.recordDeliveryFailure(id, message, "silent")
+          most = Math.max(most, attempts)
           if (!permanent && attempts < maxOwnerAttempts) continue
           if (permanent) ledger.addFlag(id, "orphaned")
           ledger.addFlag(id, "undelivered")
           ledger.markReview(id, "owner-unreachable")
         }
+        retryAfter.set(key, now() + retryDelayMs * most)
       }
     }
   }
@@ -533,6 +603,8 @@ export function createRepresentation(opts: RepresentationOptions): Representatio
     if (stopped) return
     if (handle !== undefined) clearTimer(handle)
     handle = undefined
+    // On every ledger change, so a closed wait's date is gone before a new one opens.
+    pruneRetries()
     const t = now()
     let next = Number.POSITIVE_INFINITY
     for (const f of ledger.list({ kind: "wait" })) {
@@ -546,6 +618,13 @@ export function createRepresentation(opts: RepresentationOptions): Representatio
       void tick()
     }, Math.min(Math.max(next - t, 0), MAX_TIMER_MS))
     ;(handle as { unref?: () => void } | undefined)?.unref?.()
+  }
+
+  /** Forget the retry dates of waits and owners that have nothing left to send. */
+  const pruneRetries = (): void => {
+    if (retryAfter.size === 0) return
+    const live = new Set([...ledger.list({ kind: "wait" }).map(f => f.id), ...silentGroups(now()).map(g => g.key)])
+    for (const key of [...retryAfter.keys()]) if (!live.has(key)) retryAfter.delete(key)
   }
 
   async function processOnce(): Promise<void> {

@@ -198,7 +198,9 @@ export interface FollowupLedger {
   // ── host only: timers ───────────────────────────────────────────────────
   pendingTimerEvents(): TimerEvent[]
   markFired(ids: readonly string[], result: { delivered: boolean; late: boolean; undelivered?: boolean }): void
-  recordDeliveryFailure(id: string, error: string): number
+  /** One more failed attempt; returns the count for that kind of notice
+   *  (`silent`: telling the owner nobody answered). */
+  recordDeliveryFailure(id: string, error: string, kind?: "due" | "silent"): number
   addFlag(id: string, flag: FollowupFlag): void
 
   onChange(listener: () => void): () => void
@@ -663,8 +665,9 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
     for (const id of ids) {
       const f = openWait(id)
       if (!f || f.represent?.reengagedAt) continue
-      rep(f).reengagedAt = at
-      delete f.deliveryAttempts
+      const r = rep(f)
+      r.reengagedAt = at
+      delete r.ownerAttempts
       history(f, "reengaged", "host", "nobody answered: the owner was told once, no further presentation")
       markReviewRecord(f, "reengaged")
       changed = true
@@ -685,6 +688,7 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
     }
     r.snoozes += 1
     r.snoozedUntil = until
+    delete r.ownerAttempts
     delete r.review
     history(f, "snoozed", "operator", `asked again at ${until} (snooze ${r.snoozes} of ${maxSnoozes})`)
     persist()
@@ -694,7 +698,7 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
   const markReview: FollowupLedger["markReview"] = (id, reason) => {
     const f = openWait(id)
     if (!f) return undefined
-    if (reason === "owner-unreachable") delete f.deliveryAttempts
+    if (reason === "owner-unreachable") delete f.represent?.ownerAttempts
     markReviewRecord(f, reason)
     persist()
     return clone(f)
@@ -769,13 +773,15 @@ export function createFollowupLedger(opts: FollowupLedgerOptions = {}): Followup
     if (changed) persist()
   }
 
-  const recordDeliveryFailure: FollowupLedger["recordDeliveryFailure"] = (id, error) => {
+  const recordDeliveryFailure: FollowupLedger["recordDeliveryFailure"] = (id, error, kind = "due") => {
     const f = byId.get(id)
     if (!f) return 0
-    f.deliveryAttempts = (f.deliveryAttempts ?? 0) + 1
+    const attempts = ((kind === "silent" ? f.represent?.ownerAttempts : f.deliveryAttempts) ?? 0) + 1
+    if (kind === "silent") rep(f).ownerAttempts = attempts
+    else f.deliveryAttempts = attempts
     history(f, "delivery-failed", "host", error.slice(0, 200))
     persist()
-    return f.deliveryAttempts
+    return attempts
   }
 
   const addFlag: FollowupLedger["addFlag"] = (id, flag) => {
