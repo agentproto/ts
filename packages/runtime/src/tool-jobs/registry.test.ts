@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile, mkdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -49,9 +50,10 @@ describe("tool-job registry", () => {
     const record = async (): Promise<{ status: string }> =>
       JSON.parse(await readFile(join(dir, `${job.id}.json`), "utf8")) as { status: string }
     expect((await record()).status).toBe("running")
+    // Read in the same synchronous run as the cancel: the final record is written from a promise
+    // reaction, so no write can land between the two.
     expect(reg.cancel(job.id, "test")).toBe(true)
-    // The final record is written from a promise reaction: not on disk yet.
-    expect((await record()).status).toBe("running")
+    expect((JSON.parse(readFileSync(join(dir, `${job.id}.json`), "utf8")) as { status: string }).status).toBe("running")
     await reg.idle()
     expect((await record()).status).toBe("cancelled")
     // Nothing is queued any more: the directory can go without racing a write.
