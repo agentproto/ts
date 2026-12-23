@@ -170,8 +170,8 @@ export function registerTaskTools(
       "operator's `ws:<slug>`) — declared intent, not a run. No `owner` = claimable; `\"self\"` " +
       "keeps it. `verify` gates a `done` report.",
     {
-      title: z.string().min(1).describe("One-line imperative title."),
-      description: z.string().optional().describe("Longer context for whoever claims it."),
+      title: z.string().min(1).describe("Title."),
+      description: z.string().optional().describe("Context."),
       boardId: z
         .string()
         .optional()
@@ -254,16 +254,16 @@ export function registerTaskTools(
     includeClosed: z
       .boolean()
       .optional()
-      .describe("Include closed tasks."),
+      .describe("Include closed."),
     view: z.literal("inflight").optional().describe("Inflight report."),
-    staleDays: z.number().int().min(1).optional().describe("Idle days; default 7."),
+    staleDays: z.number().int().min(1).optional().describe("Idle days."),
   })
   type TaskListInput = z.infer<typeof taskListSchema>
 
   registerBuiltinTool<TaskListInput, TaskRecord[] | McpTextResult>(server, {
     id: "task_list",
     description: "List OPEN tasks on a board (default: the caller's); `includeClosed`/`status` widens; " +
-      "`view:\"inflight\"` = running/to-resume report. Records carry `rev`. Compact; `full: true` for all. " +
+      "`view:\"inflight\"` = in-flight report. Compact; `full: true` for all. " +
       "If unlisted, `tool_search select:task_create,task_claim,task_update`. " +
       "Details: tool_help {name:\"task_list\"}.",
     inputSchema: taskListSchema,
