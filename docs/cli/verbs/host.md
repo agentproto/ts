@@ -298,8 +298,10 @@ run. Tried: ...` and exits 127, so a cron log shows why the guard stopped.
 The daemon puts a directory of PATH shims first on the PATH of every agent
 session it starts, of every worktree `depsCmd` / `setup` hook it runs, of
 `command_execute` and cron `command` jobs, and of the `ui.build` of an app (also
-under `agentproto app serve`, when the shims are installed). A Claude Desktop
-session gets them through the opt-in
+under `agentproto app serve`, when the shims are installed). The terminals the
+daemon opens (`terminal_start`, the terminal panel, a restart into a terminal)
+get them too, observed only, once the shims are installed: the first agent
+session or hook installs them. A Claude Desktop session gets them through the opt-in
 [`hook command-guard`](hook.md#hook-command-guard). The shims cover `pnpm`, `npm`, `yarn`, `npx`, `turbo`, `tsup`, `tsc` and `vitest`.
 Each call is classified; only a **heavy** one is ever held:
 
@@ -353,6 +355,27 @@ session runs itself waits at most 90 s, less than the tool timeout of the agent
 CLI. The shim removes the variable from the env of the
 commands it runs, so inner tasks keep the full max wait, and ignores it for
 installs. Setup hooks do not get it.
+
+**Codex sessions.** Codex runs each command in a login shell and replays the
+shell's startup files, which puts the real tools back ahead of an inherited
+PATH. For a guarded session the harness therefore also sets
+`shell_environment_policy.set.PATH`, in the session's own `CODEX_CONFIG`, to the
+PATH the daemon computed. Codex merges it key by key over
+`$CODEX_HOME/config.toml`: that file is only read, and the other variables of
+your `[shell_environment_policy.set]` table still apply. A `PATH` you set in
+that table stays, behind the shims. Nothing is set when the guard is off or the
+shims could not be prepared. The mode is the host's, like any agent session.
+
+Inside Codex's own sandbox (`workspace-write`, `read-only`) a command cannot
+write under `~/.agentproto`: a saturated host and a broad command are still
+refused, but the command takes no slot and is not journaled. With full access it
+behaves like any other session.
+
+**Terminals.** A terminal of the daemon runs in `observe` unless its caller or
+the daemon's own env sets `AGENTPROTO_COMMAND_GUARD`, so a host in `active` mode
+never holds or refuses a command typed there. This includes an agent CLI started
+in a terminal (`claude`, `codex`...): a person is at the keyboard. `gh` stays the
+plain `gh`.
 
 **Wait of a daemon feature.** `ui.build` waits at most 60 s of its 180 s, and
 may queue even when it is broad. A `command_execute` or cron command waits at
@@ -422,9 +445,23 @@ is not journaled.
 | `ui-build` | an app's `ui.build`, run by the daemon, `app serve` or `app pack` |
 | `command-execute` | the `command_execute` tool and cron `command` jobs |
 | `desktop` | a Claude Desktop session with `hook command-guard` |
+| `terminal` | a terminal opened by the daemon |
 
 Agent sessions and worktree setup hooks leave it null; `session` names them.
 
 The shims only see a command resolved through PATH: an absolute path, an alias,
 or a tool a package script runs from `node_modules/.bin` is not seen (those run
 inside an admitted package-manager command anyway).
+
+Startup files decide in two more cases:
+
+- An interactive or login shell in a terminal can put its own tools back in
+  front of the shims (`path_helper`, `nvm`, Homebrew in `~/.zprofile`...). The
+  guard does not fight that: those commands are not seen. The same goes for the
+  commands of a `codex` started in a terminal.
+- The commands of a guarded Codex session see the daemon's PATH, not the one
+  your startup files build: a directory only those files add is missing. Add it
+  to the PATH of the daemon, or set `PATH` in `[shell_environment_policy.set]`
+  of `$CODEX_HOME/config.toml`. A `PATH` set there by a project's own
+  `.codex/config.toml` is replaced. When Codex runs a login shell without its
+  shell snapshot, startup files can still put the real tools back in front.
