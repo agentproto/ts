@@ -248,7 +248,7 @@ describe("review follow-ups", () => {
   it("does not redeliver an eventId after an unrelated on entry is reordered", async () => {
     const store = createReactionReceiptStore({ filePath: join(tmp("receipts-"), "r.json"), debounceMs: 60_000, log: () => {} })
     const calls: string[] = []
-    const boot = async (app: ScannedApp) => {
+    const boot = async (app: ScannedApp, eventIds: string[]) => {
       const bus = createSessionEventBus()
       const dispatchTool = async (name: string) => {
         calls.push(name)
@@ -273,14 +273,21 @@ describe("review follow-ups", () => {
       await scanner.rescan()
       wiring.refresh()
       runner.start()
-      bus.emit({ type: "app:event", appId: "@acme/app", name: "run-ended", eventId: "e1", urgency: "next-turn", data: {}, ts: "t" })
-      await new Promise(resolve => setTimeout(resolve, 60))
+      for (const eventId of eventIds) {
+        bus.emit({ type: "app:event", appId: "@acme/app", name: "run-ended", eventId, urgency: "next-turn", data: {}, ts: "t" })
+      }
+      // The last id is always new: once its receipt is done and nothing is in
+      // flight, an earlier id that was going to be redelivered has been.
+      await waitFor(() => {
+        const { done, pending, running } = runner.health().totals
+        return done >= eventIds.length && pending + running === 0
+      })
       runner.stop()
     }
     const to = ["    action: session:message", "    inputs:", "      to: sess-1"]
-    await boot(writeBundledAgent(["on:", `  "${EVENT}":`, ...to, '  "app:@acme/app/needs-attention": session:message']))
-    await boot(writeBundledAgent(["on:", '  "app:@acme/app/needs-attention": session:message', `  "${EVENT}":`, ...to]))
-    expect(calls).toHaveLength(1)
+    await boot(writeBundledAgent(["on:", `  "${EVENT}":`, ...to, '  "app:@acme/app/needs-attention": session:message']), ["e1"])
+    await boot(writeBundledAgent(["on:", '  "app:@acme/app/needs-attention": session:message', `  "${EVENT}":`, ...to]), ["e1", "e2"])
+    expect(calls).toHaveLength(2)
   })
 
   it("keeps an eventId with a slash or whitespace instead of dropping the event", () => {

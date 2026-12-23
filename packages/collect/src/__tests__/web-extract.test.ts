@@ -450,7 +450,9 @@ describe("final review items", () => {
 describe("url size bounds", () => {
   it("a huge <base> is ignored and many short links stay cheap", () => {
     const base = `https://other.example.test/${"p/".repeat(500_000)}`
-    const links = Array.from({ length: 20_000 }, (_, i) => `<a href="r${i}">l</a>`).join(" ")
+    // Twice the link cap. The time limit only catches a blow-up: this takes about
+    // 0.2 s, and 20 000 links took 10 s on a busy CI runner.
+    const links = Array.from({ length: 2_000 }, (_, i) => `<a href="r${i}">l</a>`).join(" ")
     const t0 = Date.now()
     const r = extractArticle(page(`<base href="${base}">`, `<p>${words}${links}</p>${para()}`), URL1)
     expect(Date.now() - t0).toBeLessThan(10_000)
