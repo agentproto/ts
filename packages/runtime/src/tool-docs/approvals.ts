@@ -67,10 +67,10 @@ export const approvalsToolDoc = defineToolFamilyDoc({
         "`payload` is hashed as canonical JSON (object keys sorted, array order kept), so key order does not matter but values and array order do.",
         "`wake: true` prompts you on every end of the approval (decided, expired, cancelled by someone else) and only has an effect when the call comes from a daemon-spawned session; from the operator or an unidentified client it is ignored. `consumableByAgent: true` lets a LATER session carrying your same operator-assigned label consume the approval once your own session is gone (never another agent); it is refused as `no_agent_identity` when your session has no operator-assigned label.",
         "`reach.urgency` accepts `normal` or `digest` here; `false` makes the daemon send no announcement, so the owner is not told unless they open the card themselves.",
-        "A request whose `kind` is the created-tool class gets its title and preview rewritten by the daemon from the tool's files, and is refused when the surface has no workspace.",
+        "A request whose `kind` is the created-tool class gets its title and preview rewritten by the daemon from the tool's files, and is refused when the surface has no workspace. With `target: \"action:pull-request:merge\"` the `payload` must be exactly `{ repo: \"owner/name\", number, headSha }` (a 40-hex sha); anything else, and any other `target`, is refused. The daemon writes `kind`, `title` and `preview` itself (yours are ignored), ignores `reach: false` and caps `expiresAt` at 2 hours. Who may decide comes from the operator's `tools.modes` pin on that target, never from you: a pin of `approve` with approver `agent` or `any` hands the request to an agent holding an `approval:decide` grant for it (never your own session or operator); a missing, `auto` or `bypass` pin leaves it to a human. `POST /approvals` ignores `target` and `approver`.",
       ],
       humanGate: {
-        when: "always, for every request",
+        when: "always, unless a `tools.modes` pin on a requestable `target` names an agent approver",
         action:
           "A human decides it through one of the channels listed in the record's `channels` (the approval card's Approve or Deny, a messaging adapter the operator enabled, or an approval link opened by a listed human). Until then it stays `pending`; nothing the agent can call approves or denies it.",
       },

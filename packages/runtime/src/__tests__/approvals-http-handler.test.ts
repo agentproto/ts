@@ -153,6 +153,19 @@ describe("POST /approvals", () => {
     )
   })
 
+  it("ignores target and approver in the body: the request is human-only and has no target", async () => {
+    const { out } = await call(engine, baseAuth, {
+      method: "POST",
+      url: "/approvals",
+      body: { kind: "k", title: "t", payload: { x: 1 }, target: "action:pull-request:merge", approver: "agent", approverOperator: "operator:brain" },
+    })
+    expect(out.status).toBe(201)
+    const sent = engine.request.mock.calls[0]?.[0]
+    expect(sent).not.toHaveProperty("target")
+    expect(sent).not.toHaveProperty("approver")
+    expect(sent).not.toHaveProperty("approverOperator")
+  })
+
   it("accepts reach: false", async () => {
     await call(engine, baseAuth, { method: "POST", url: "/approvals", body: { kind: "k", title: "t", payload: 1, reach: false } })
     expect(engine.request.mock.calls[0]?.[0]).toMatchObject({ reach: false })

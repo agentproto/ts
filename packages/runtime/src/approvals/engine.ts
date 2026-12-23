@@ -165,6 +165,9 @@ export interface ApprovalsEngineOptions {
    *  registry, never from a caller. Absent ⇒ no request can be
    *  `consumableByAgent`. */
   agentIdOfSession?: (sessionId: string) => string | undefined
+  /** The attested launch operator of a session, from the host's own registry.
+   *  Frozen on a request as `originOperator`. */
+  operatorOfSession?: (sessionId: string) => string | undefined
   /** Who is delegated what: resolves the delegation that lets `operator`
    *  decide a request about `target`, or `undefined`. Absent ⇒ nobody is
    *  delegated and every `decideByDelegate` is refused `not_delegated`. The
@@ -539,6 +542,16 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       }
     }
 
+    let originOperator: string | undefined
+    if (originSessionId && opts.operatorOfSession) {
+      try {
+        const raw = opts.operatorOfSession(originSessionId)
+        originOperator = raw === undefined ? undefined : canonicalOperatorRef(raw)
+      } catch {
+        originOperator = undefined
+      }
+    }
+
     const record: ApprovalRecord = {
       id,
       kind: input.kind,
@@ -549,6 +562,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       status: "pending",
       requestedBy: requester,
       ...(originSessionId ? { originSessionId } : {}),
+      ...(originOperator ? { originOperator } : {}),
       ...(origin ? { origin } : {}),
       ...(input.consumableByAgent ? { consumableByAgent: true } : {}),
       ...(input.wake ? { wake: input.wake } : {}),
@@ -813,8 +827,14 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if (existing.approver !== "agent" && existing.approver !== "any") {
       throw new ApprovalDelegateError("human_only", `approval ${id} is for a human to decide`)
     }
-    if (operator === undefined || grant === undefined || (existing.approverOperator !== undefined &&
-      (operator !== existing.approverOperator || !caller.sessionId || caller.sessionId === existing.originSessionId))) {
+    // Never the requester itself, nor a session of the requester's operator
+    // (a relay gives the successor a new id and the same operator), whether or
+    // not the request names an approver operator.
+    const selfApproval =
+      (caller.sessionId !== undefined && caller.sessionId === existing.originSessionId) ||
+      (existing.originOperator !== undefined && existing.originOperator === operator)
+    if (operator === undefined || grant === undefined || selfApproval || (existing.approverOperator !== undefined &&
+      (operator !== existing.approverOperator || !caller.sessionId))) {
       throw new ApprovalDelegateError("not_delegated", `this caller holds no delegation to decide approval ${id}`)
     }
     const cleanReason = reason?.trim().slice(0, APPROVAL_CANCEL_REASON_MAX) || undefined

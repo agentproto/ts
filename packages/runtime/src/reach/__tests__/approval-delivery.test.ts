@@ -501,6 +501,39 @@ describe("createApprovalDeliveryHost: delegate delivery", () => {
     expect(inbox.map(m => m.to)).toEqual(["sess_d"])
   })
 
+  it("never delivers a request to its origin session nor to a session of its origin operator", async () => {
+    const sent: string[] = []
+    const sessions: ApprovalDeliverySessions = {
+      list: () => [
+        { id: "sess_origin", kind: "agent-cli", status: "running", alive: true, operator: "operator:brain" },
+        { id: "sess_relay", kind: "agent-cli", status: "running", alive: true, operator: "operator:brain" },
+        { id: "sess_other", kind: "agent-cli", status: "running", alive: true, operator: "operator:peer" },
+      ],
+      sendMessage: async message => {
+        sent.push(message.to)
+        return {}
+      },
+    }
+    const host = createApprovalDeliveryHost({ sessions, resolveDelegation: async () => ({ id: "grants[0]" }) })
+    const record = {
+      id: "apr_1",
+      kind: "action:pull-request:merge",
+      title: "t",
+      preview: {},
+      payloadHash: "h",
+      status: "pending",
+      requestedBy: { sessionId: "sess_origin" },
+      channels: [],
+      requestedAt: new Date().toISOString(),
+      approver: "agent",
+      target: "action:pull-request:merge",
+      originSessionId: "sess_origin",
+      originOperator: "operator:brain",
+    } as ApprovalRecord
+    expect(await host.deliverToDelegates(record)).toEqual(["sess_other"])
+    expect(sent).toEqual(["sess_other"])
+  })
+
   it("a request whose approver is human is never delivered to a delegate", async () => {
     const sessions: ApprovalDeliverySessions = {
       list: () => [{ id: "sess_d", kind: "agent-cli", status: "running", alive: true, operator: "operator:accountant" }],

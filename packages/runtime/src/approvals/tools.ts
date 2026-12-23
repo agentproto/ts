@@ -18,7 +18,10 @@ import { z } from "zod"
 
 import { CREATED_TOOL_APPROVAL_KIND, describeCreatedToolApproval } from "../tools/create-tool-tool.js"
 import { jsonTolerant } from "../json-tolerant.js"
-import { ApprovalError } from "./types.js"
+import { ApprovalError, type ApprovalApprover } from "./types.js"
+import { cappedExpiresAt, describeRequestableTarget } from "./requestable-targets.js"
+import { loadConfig } from "../config/config.js"
+import { resolveMode, toolModesFromConfig } from "../tool-mode/index.js"
 import { approvalCardResourceUri } from "./card.js"
 import type { ApprovalsEngine } from "./engine.js"
 import { registerDelegatedDecideTool } from "./delegate-tool.js"
@@ -43,6 +46,25 @@ export interface RegisterApprovalToolsOptions {
   /** Present only on a surface whose profile asks for `approval_decide_delegated`:
    *  resolves a session's recorded identity (operator ref, model). */
   delegate?: (sessionId: string) => DelegateCaller | undefined
+  /** The session a valid session token on this connection was minted for.
+   *  `approval_decide_delegated` needs it to equal `callerSessionId`. */
+  credentialSessionId?: string
+  /** The approver pinned for a target in `tools.modes`, or `undefined` for a
+   *  human. Defaults to reading the daemon configuration. Tests inject it. */
+  approverOfTarget?: (target: string) => Promise<ApprovalApprover | undefined> | ApprovalApprover | undefined
+}
+
+/** `tools.modes[target]` by exact key: `approve` with approver `agent` or `any` hands the
+ *  request to a delegate; absent, `auto` or `bypass` leaves it to a human. Never approves. */
+export function approverFromConfigObject(cfg: unknown, target: string): ApprovalApprover | undefined {
+  const resolved = resolveMode(toolModesFromConfig(cfg), target, "session")
+  if (resolved?.mode !== "approve") return undefined
+  return resolved.approver === "agent" || resolved.approver === "any" ? resolved.approver : undefined
+}
+
+async function approverFromConfig(target: string): Promise<ApprovalApprover | undefined> {
+  const cfg = await loadConfig().catch(() => undefined)
+  return cfg === undefined ? undefined : approverFromConfigObject(cfg, target)
 }
 
 type McpTextResult = { content: Array<{ type: "text"; text: string }> }
@@ -100,15 +122,22 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
 
   server.tool(
     "approval_request",
-    "Raise a human approval gate before an irreversible action (send/spend/publish/…). " +
-      "Pins the exact `payload` (sha256, canonical JSON) behind a human decision — " +
+    "Raise an approval gate before an irreversible action (send/spend/publish/…). " +
+      "Pins the exact `payload` (sha256, canonical JSON) behind a decision — " +
       "`approval_consume` later re-hashes and rejects any drift. Returns immediately " +
       "with status \"pending\"; poll `approval_get` or block on `approval_wait`. " +
-      "Nothing you can call decides it — only a human, through a declared channel.",
+      "Nothing you can call decides it. Without `target`, only a human decides, through a declared channel. " +
+      "With a requestable `target` (today `action:pull-request:merge`, payload " +
+      "`{repo: \"owner/name\", number, headSha}` with a 40-hex sha), the daemon validates the payload against the " +
+      "target's schema, writes `kind`, `title` and `preview` itself (yours are ignored), ignores `reach: false`, " +
+      "caps `expiresAt` at 2 hours, and reads who may decide from the operator's `tools.modes` pin on that target: " +
+      "a human unless the pin names an agent (`approve` with approver `agent` or `any`), and then an agent holding " +
+      "an `approval:decide` grant for the target, never yourself or your own operator. A missing, `auto` or `bypass` pin leaves it to a human.",
     {
-      kind: z.string().min(1).describe('Free string naming the action class, e.g. "send", "spend", "publish".'),
-      title: z.string().min(1).describe("One line, UI-ready: what a human is deciding."),
-      preview: jsonTolerant(z.unknown()).describe("JSON-ready preview for a UI to render (opaque to the engine)."),
+      target: z.string().min(1).optional().describe('A requestable target id, e.g. "action:pull-request:merge". Absent for a free request.'),
+      kind: z.string().min(1).optional().describe('Free string naming the action class, e.g. "send", "spend", "publish". Required without `target`.'),
+      title: z.string().min(1).optional().describe("One line, UI-ready: what a human is deciding. Required without `target`."),
+      preview: jsonTolerant(z.unknown()).optional().describe("JSON-ready preview for a UI to render (opaque to the engine). Required without `target`."),
       payload: jsonTolerant(z.unknown()).describe(
         "The exact payload the gated action will run with. Hashed (sha256, canonical JSON) and pinned — " +
           "`approval_consume` must pass byte-identical content back.",
@@ -139,24 +168,45 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       if (!engine) return notAvailable
       try {
         let { title, preview } = input
-        if (input.kind === CREATED_TOOL_APPROVAL_KIND) {
+        let kind = input.kind
+        let payload = input.payload
+        let expiresAt = input.expiresAt
+        let reach = input.reach
+        let approver: ApprovalApprover | undefined
+        if (input.target !== undefined) {
+          // One shared validation: known target, payload in schema, text built by the daemon.
+          const described = describeRequestableTarget(input.target, input.payload)
+          kind = described.kind
+          title = described.title
+          preview = described.preview
+          payload = described.payload
+          expiresAt = cappedExpiresAt(input.expiresAt, described.maxTtlMs)
+          // `reach: false` would keep the delegate from ever being told.
+          if (reach === false) reach = undefined
+          approver = await (opts.approverOfTarget ?? approverFromConfig)(input.target)
+        } else if (kind === undefined || title === undefined || input.preview === undefined) {
+          throw new Error("kind, title and preview are required without a target")
+        }
+        if (kind === CREATED_TOOL_APPROVAL_KIND) {
           // What the human reads for this class comes from the daemon, built
           // from the real payload and files. The agent's title/preview are
           // dropped: only `payload` is hashed, so they could say anything.
           if (!workspace) throw new Error(`${CREATED_TOOL_APPROVAL_KIND}: no workspace on this surface, refusing.`)
-          ;({ title, preview } = await describeCreatedToolApproval(workspace, input.payload))
+          ;({ title, preview } = await describeCreatedToolApproval(workspace, payload))
         }
         const record = engine.request(
           {
-            kind: input.kind,
-            title,
+            kind: kind!,
+            ...(input.target !== undefined ? { target: input.target } : {}),
+            ...(approver !== undefined ? { approver } : {}),
+            title: title!,
             preview,
-            payload: input.payload,
+            payload,
             ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
             ...(input.appId !== undefined ? { appId: input.appId } : {}),
-            ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
+            ...(expiresAt !== undefined ? { expiresAt } : {}),
             ...(input.wake && callerSessionId ? { wake: { sessionId: callerSessionId } } : {}),
-            ...(input.reach !== undefined ? { reach: input.reach } : {}),
+            ...(reach !== undefined ? { reach } : {}),
             ...(input.consumableByAgent ? { consumableByAgent: true } : {}),
           },
           requester(),
@@ -251,6 +301,6 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
     },
   )
   if (opts.delegate) {
-    registerDelegatedDecideTool(server, { ...(engine ? { engine } : {}), ...(callerSessionId ? { callerSessionId } : {}), callerOf: opts.delegate })
+    registerDelegatedDecideTool(server, { ...(engine ? { engine } : {}), ...(callerSessionId ? { callerSessionId } : {}), ...(opts.credentialSessionId ? { credentialSessionId: opts.credentialSessionId } : {}), callerOf: opts.delegate })
   }
 }

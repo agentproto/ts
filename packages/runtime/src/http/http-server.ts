@@ -296,6 +296,7 @@ import {
   type IdentityKind,
   type IdentityTotals,
 } from "../identity-observations.js"
+import { delegateRefusalCounts } from "../approvals/delegate-refusals.js"
 import { claimClassOf, spawnProofReport } from "../permissions/proof-gate.js"
 import {
   createAuthProfile,
@@ -5024,6 +5025,7 @@ export async function startHttpServer(
               byRoute: totals.byRoute,
               claimOnlyByClass: totals.claimOnlyByClass,
               spawnProof: spawnProofReport(requireProof),
+              delegatedDecideRefused: delegateRefusalCounts(),
               enforces: {
                 mode,
                 surfaces: ["/mcp", ...IDENTITY_GATED_SESSION_ROUTES.map(r => r.label)],
