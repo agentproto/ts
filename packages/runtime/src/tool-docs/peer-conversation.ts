@@ -107,7 +107,7 @@ export const peerConversationToolDoc = defineToolFamilyDoc({
       ],
       returns: "Without `wait`: `conversationId`, `status`, `journalPath`. With `wait`: the run view (`status`, `stopReason`, `report`), or, when the wait outlasts the host's detach threshold, a detached result with a job id.",
       pitfalls: [
-        "A `wait: true` call that outlasts the threshold returns a job id and you are prompted with the report when the run ends; the `conversationId` is in that report, and before then in `conversation_status` without an id. Do not loop on it.",
+        "A `wait: true` call that outlasts the threshold returns a job id and you are prompted with the report when the run ends; the `conversationId` is in that report, and before then it is the newest running entry of `conversation_status` without an id (that call lists recent runs). Do not loop on it.",
         "`tool_job_cancel` ends only the job, never the run: the conversation keeps running and spending. To stop it call `conversation_cancel` with the `conversationId`.",
         "After a daemon restart the job is reported `host-restart` and the run reads `interrupted`: continue it with `conversation_run { resume }`.",
         "`stop` always needs `maxTurns`, `turnTimeoutMs` and `totalTimeoutMs`: a conversation always ends.",

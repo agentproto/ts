@@ -564,8 +564,10 @@ from the call's arguments. `tool_job_cancel` ends the job, not the run: the run 
 durable, costs money and has its own `conversation_cancel` / `jury_cancel`, so the
 handler ignores the abort and the answer is `stopped: false`. After a daemon restart
 the job is reported `host-restart` and the run reads `interrupted` (resume it with
-`resume`). The run id is in the report, and before it in `conversation_status` /
-`jury_status` without an id.
+`resume`). The run id is in the report, and before it it is the newest running entry
+of `conversation_status` / `jury_status` without an id (that call lists recent runs).
+The job record keeps a second copy of the request and of the report for 24 h, private
+subject included, owner-only (0600) like every job file.
 
 ## 6. What stays synchronous
 

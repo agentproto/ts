@@ -4,7 +4,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdtempSync, readdirSync } from "node:fs"
+import { mkdtempSync, readdirSync, rmSync } from "node:fs"
+import { stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -23,7 +24,7 @@ import { registerToolJobTools } from "../tools.js"
 import type { DetachSetting, ToolJob } from "../types.js"
 import { withToolDetach } from "../with-tool-detach.js"
 
-const parse = (r: unknown): any => JSON.parse((r as { content: Array<{ text: string }> }).content[0]!.text)
+const parse = (r: unknown): Record<string, unknown> => JSON.parse((r as { content: Array<{ text: string }> }).content[0]!.text) as Record<string, unknown>
 const AFTER_MS = 1000
 
 interface Fake<R> {
@@ -129,9 +130,12 @@ const kits: Kit[] = [
   },
 ]
 
-async function harness(kit: Kit, settings: { hostDefault?: DetachSetting } = {}) {
+const tempDirs: string[] = []
+
+async function harness(kit: Kit, settings: { hostDefault?: DetachSetting; wakeable?: boolean } = {}) {
   const raw = new McpServer({ name: "t", version: "0" })
   const dir = mkdtempSync(join(tmpdir(), "tj-"))
+  tempDirs.push(dir)
   const registry = createToolJobRegistry({ dir })
   const reports: ToolJob[] = []
   registry.onSettle(j => reports.push(j))
@@ -141,7 +145,8 @@ async function harness(kit: Kit, settings: { hostDefault?: DetachSetting } = {})
     resolve: resolveDetach,
     injectsArgument: t => isBuiltinDetachTool(t),
     wrapsUiTool: t => isDetachRunTool(t),
-    settings: () => ({ hostDefault: { mode: "never", afterMs: AFTER_MS }, ...settings }),
+    ...(settings.wakeable === false ? { isCallerWakeable: () => false } : {}),
+    settings: () => ({ hostDefault: settings.hostDefault ?? { mode: "never", afterMs: AFTER_MS } }),
   })
   registerToolJobTools(server, { registry, callerSessionId: "sess_a", stopWaitMs: 10 })
   const fake = kit.mount(server)
@@ -160,8 +165,11 @@ async function answer(p: Promise<unknown>): Promise<unknown> {
     out = r
     done = true
   })
-  for (let i = 0; i < 200 && !done; i++) {
-    await vi.advanceTimersByTimeAsync(AFTER_MS)
+  // Small steps with a real I/O turn between them: the job file is written before the threshold
+  // timer is armed, and the request's own 60 s timeout is on the same fake clock.
+  for (let i = 0; i < 400 && !done; i++) {
+    await vi.advanceTimersByTimeAsync(AFTER_MS / 4)
+    await stat(tmpdir())
     await new Promise<void>(r => setImmediate(r))
   }
   await tracked
@@ -181,6 +189,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.useRealTimers()
+  for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
 describe("run table entries", () => {
@@ -251,14 +260,44 @@ describe.each(kits)("$tool with wait: true", kit => {
   it("tool_job_cancel ends the job, not the run", async () => {
     const { client, reports, fake } = await harness(kit)
     const res = parse(await answer(client.callTool({ name: kit.tool, arguments: { request: {}, wait: true } })))
-    const cancelled = client.callTool({ name: "tool_job_cancel", arguments: { jobId: res.jobId } })
-    const out = parse(await answer(cancelled))
+    const out = parse(await answer(client.callTool({ name: "tool_job_cancel", arguments: { jobId: res.jobId } })))
     expect(out).toMatchObject({ cancelled: true, stopped: false })
     expect(fake.cancel).not.toHaveBeenCalled()
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).toMatchObject({ id: res.jobId, status: "cancelled" })
     fake.finish(kit.run("done") as never)
-    await vi.advanceTimersByTimeAsync(5)
+    await vi.advanceTimersByTimeAsync(50)
+    await new Promise<void>(r => setImmediate(r))
     expect(fake.cancel).not.toHaveBeenCalled()
-    expect(reports.every(r => r.status === "cancelled")).toBe(true)
+    expect(reports).toHaveLength(1)
+  })
+
+  it("resume with wait: true detaches and reports like a first call", async () => {
+    const { client, reports, fake } = await harness(kit)
+    const res = parse(await answer(client.callTool({ name: kit.tool, arguments: { resume: "prev-1", wait: true } })))
+    expect(res).toMatchObject({ detached: true, tool: kit.tool })
+    expect(fake.start).toHaveBeenCalledWith(expect.objectContaining({ resume: "prev-1" }))
+    const done = kit.run("done")
+    fake.finish(done as never)
+    await until(() => reports.length > 0)
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).toMatchObject({ id: res.jobId, status: "done" })
+    expect(parse(reports[0]!.result)).toEqual(JSON.parse(JSON.stringify(kit.view(done as never))))
+  })
+
+  it("a caller that cannot be woken still blocks and gets the plain view", async () => {
+    const { client, registry, reports, fake } = await harness(kit, { wakeable: false })
+    const done = kit.run("done")
+    let answered: unknown
+    const pending = client.callTool({ name: kit.tool, arguments: { request: {}, wait: true } }).then(r => (answered = r))
+    await vi.advanceTimersByTimeAsync(AFTER_MS * 5)
+    await new Promise<void>(r => setImmediate(r))
+    expect(answered).toBeUndefined()
+    fake.finish(done as never)
+    await pending
+    expect(parse(answered)).toEqual(JSON.parse(JSON.stringify(kit.view(done as never))))
+    expect(registry.listByCaller("sess_a")).toEqual([])
+    expect(reports).toHaveLength(0)
   })
 })
 
