@@ -34,7 +34,7 @@ export const maintainToolDoc = defineToolFamilyDoc({
           label: "Plan and review one repo, delete nothing",
           args: { repos: ["/path/to/repo"], maxReviews: 10 },
           outcome:
-            "Returns `{ runs: [{ repo, runId, status }], app, skipped, excluded }` at once; the review runs in the background.",
+            "Returns `{ runs: [{ repo, runId, status }], app, skipped, excluded, supervisorSessionId }` at once; the reviewers run in the background as children of that session.",
         },
         {
           label: "Every managed repo, applying the reclaim-class cleanup",
@@ -43,12 +43,13 @@ export const maintainToolDoc = defineToolFamilyDoc({
             "One background run per repo; after review it applies `branch_gc` (reclaim-class only) and `worktree_gc`.",
         },
       ],
-      returns: "`runs[].runId` for `workflow_status`, `runs[].error` for a repo that did not start, `skipped` and `excluded`.",
+      returns: "`runs[].runId` for `workflow_status`, `runs[].error` for a repo that did not start, `skipped` and `excluded`, `supervisorSessionId` (the parent of every reviewer session) or `supervisorError`.",
       pitfalls: [
         "One of `all` or `repos` is required; without `all`, only the listed repos run (no discovery, no config repos).",
         "`applyReviewed` has effect only with `applyMerged`; it lets agreeing `review`-class branches be deleted, still behind the line-coverage guard.",
         "A repo that fails to start is reported in its own `error` and the others still run; the call is an error only when no run started.",
         "`maxReviews`, `reviewPreset` and `notify` default to the daemon config's `maintain` section.",
+        "Reviewers nest under the app's permanent `repo-maintenance` agent, started when it is not live, unless `supervisorSessionId` names another session. When it cannot start, `supervisorError` says why and the reviewers are root sessions.",
         "Several clones of one `origin` are maintained once (a named repo, else a registered workspace, else the latest fetch); the others come back in `skipped` as `clone-of:<repo>` and are not reviewed.",
       ],
     },
