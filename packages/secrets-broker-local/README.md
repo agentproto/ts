@@ -30,10 +30,14 @@ allow list.
 
 ## Agent-lane sessions
 
-`LocalBrokerAgent.openSession({ label, spaces?, secrets?, allowHosts?, ttlSec? })` opens a
+`LocalBrokerAgent.openSession({ label, spaces?, secrets?, allowHosts?, refs?, ttlSec? })` opens a
 closed session over `agent.sock` (`POST /v1/run/session`) limited to vault spaces
 (`project/env`) and/or secret names, and returns the proxy URL, the path of a per-session
 CA file (private temp dir, removed on revoke) and the fake-token environment. It never
 receives or returns a real value. Environment names outside the broker CLI's allowlist
 (loader, proxy and CA variables, for example) are dropped, and a non-loopback proxy
-address is refused. `revokeSession(id)` closes it. An empty scope is refused client-side.
+address is refused. `refs` (at most 256, `NAME` or `NAME.part`) are env-template references: the broker
+widens the scope to their secrets, refuses one that is unknown or outside `spaces`/`secrets`,
+and the result carries `tokens`, a map from each reference to its fake token (never a real
+value; a token for an unrequested reference, or an unusable one, closes the session).
+`revokeSession(id)` closes it. An empty scope is refused client-side.

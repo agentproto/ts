@@ -103,6 +103,12 @@ describe("agent-lane sessions", () => {
     expect(seen.at(-1)).toMatchObject({ method: "DELETE" })
   })
 
+  it("refuses more than 256 references client-side, before any request", async () => {
+    const refs = Array.from({ length: 257 }, (_, i) => `acme/dev/S${i}`)
+    await expect(client().openSession({ label: "l", spaces: ["acme/dev"], refs })).rejects.toBeInstanceOf(BrokerError)
+    expect(seen).toHaveLength(0)
+  })
+
   it("omits `refs` from the request when there is none", async () => {
     await client().openSession({ label: "l", spaces: ["acme/dev"] })
     expect(JSON.parse(seen[0]!.body)).not.toHaveProperty("refs")

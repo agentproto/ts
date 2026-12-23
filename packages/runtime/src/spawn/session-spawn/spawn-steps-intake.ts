@@ -705,6 +705,16 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
           "(set AGENTPROTO_SECRETS_BROKER_DIR to the broker's state directory).",
       }
     }
+    if (ctx.input.secrets.envTemplate !== undefined) {
+      if (!secretSessionProvider.supportsEnvTemplate) {
+        return {
+          ok: false,
+          code: "secrets_env_template_unsupported",
+          message:
+            "agent_start: `secrets.envTemplate` needs the broker's agent lane (set AGENTPROTO_SECRETS_AGENT_LANE=1 on the daemon).",
+        }
+      }
+    }
     const resolved = await resolveSecretSpaces(ctx.input.secrets.spaces, secretSessionProvider, async () => {
       const wsConfig = await loadWorkspacesConfig()
       // Same order as the workspace resolution below for a root spawn: named slug, workspace of `cwd`, else (no cwd) the active one.
@@ -716,14 +726,6 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
     if (!resolved.ok) return { ok: false, code: resolved.code, message: resolved.message }
     ctx.secretSpaces = resolved.spaces
     if (ctx.input.secrets.envTemplate !== undefined) {
-      if (!secretSessionProvider.supportsEnvTemplate) {
-        return {
-          ok: false,
-          code: "secrets_env_template_unsupported",
-          message:
-            "agent_start: `secrets.envTemplate` needs the broker's agent lane (set AGENTPROTO_SECRETS_AGENT_LANE=1 on the daemon).",
-        }
-      }
       try {
         ctx.secretEnvTemplate = parseEnvTemplate(ctx.input.secrets.envTemplate)
       } catch (err) {

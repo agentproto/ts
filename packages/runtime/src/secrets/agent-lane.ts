@@ -61,7 +61,7 @@ export function secretSessionProviderFromAgentLane(agent: AgentLaneClient): Secr
     } catch (err) {
       // The broker gives one neutral answer for a reference that is unknown or outside the session's scope.
       if (template?.refs.length && (err as { code?: unknown } | null)?.code === "invalid_argument") {
-        throw new EnvTemplateError("envTemplate refused: a reference is unknown or outside the session's spaces")
+        throw new EnvTemplateError("envTemplate refused: a reference is unknown or outside the session's spaces, or the scope is invalid")
       }
       throw err
     }

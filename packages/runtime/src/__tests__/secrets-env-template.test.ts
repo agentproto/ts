@@ -171,6 +171,16 @@ describe("agent-lane provider with a template", () => {
     await expect(same({ sessionId: "a", allow: [], spaces: ["acme/dev"], envTemplate: parseEnvTemplate(TEMPLATE) })).resolves.toBeTruthy()
   })
 
+  it("a template with no reference sends no refs and needs no tokens", async () => {
+    const open = vi.fn(async (_: unknown) => session({ tokens: undefined }))
+    const provider = secretSessionProviderFromAgentLane({ openSession: open, revokeSession: async () => {} })
+    const grant = await provider({ sessionId: "a", allow: [], spaces: ["acme/dev"], envTemplate: parseEnvTemplate("PORT=3000\nMODE=dev") })
+    expect(open.mock.calls[0]![0]).not.toHaveProperty("refs")
+    expect(grant.env.PORT).toBe("3000")
+    expect(grant.env.MODE).toBe("dev")
+    expect(grant.env.HTTPS_PROXY).toContain("127.0.0.1")
+  })
+
   it("sends no refs for a session without a template", async () => {
     const open = vi.fn(async (_: unknown) => session())
     const provider = secretSessionProviderFromAgentLane({ openSession: open, revokeSession: async () => {} })
@@ -245,6 +255,23 @@ describe("agent_start secrets.envTemplate", () => {
     expect(r).toMatchObject({ ok: false, code: "secrets_env_template_unsupported" })
     expect(admin).not.toHaveBeenCalled()
     expect(started).toHaveLength(0)
+  })
+
+  it("a plain-lines template through a spawn sets its variables and asks the broker for no reference", async () => {
+    const r = await spawnAgentSession(deps, { adapter: "mock", cwd: dir, secrets: secrets("PORT=3000") })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect((started[0]!.env as Record<string, string>).PORT).toBe("3000")
+    expect(openSession.mock.calls[0]![0]).not.toHaveProperty("refs")
+    await releaseSecretSession(r.descriptor.id)
+  })
+
+  it("reports the documented code on the admin lane even when spaces cannot be honoured either", async () => {
+    const admin = vi.fn(async () => ({ env: {}, revoke: async () => {} })) as unknown as SecretSessionProvider
+    for (const spaces of [["acme/dev"], "default"] as const) {
+      const r = await spawnAgentSession({ ...deps, openSecretSession: admin }, { adapter: "mock", cwd: dir, secrets: { mode: "blind", spaces: spaces as never, envTemplate: TEMPLATE } })
+      expect(r).toMatchObject({ ok: false, code: "secrets_env_template_unsupported" })
+    }
   })
 
   it("refuses a sandbox spawn", async () => {
