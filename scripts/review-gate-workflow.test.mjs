@@ -29,7 +29,7 @@ test('the reviewer job no longer polls the build, and is not the required check'
 test('"Agentic review" waits for the build through needs, and never skips after a failed reviewer', () => {
   const gate = job('review-gate')
   assert.match(gate, /\n    name: Agentic review\n/)
-  assert.match(gate, /\n    needs: \[pr-review, build-and-test\]\n/)
+  assert.match(gate, /\n    needs: \[pr-review, build-and-test, build, typecheck, test, storage-postgres\]\n/)
   // A skipped required check counts as passing: the gate must run (and fail)
   // when the reviewer job failed, not skip.
   assert.match(gate, /!cancelled\(\) &&/)

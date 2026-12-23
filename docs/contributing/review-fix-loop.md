@@ -133,6 +133,18 @@ job's own push on top of it). If a push landed before the reviewer started, the 
 the old commit but reviewed the new head: it posts no `Agentic review` status there, and
 the new head's own run decides.
 
+The build has its say on that status too, including when the review itself is bypassed:
+
+| this run's build | status posted (review fine) |
+|------------------|-----------------------------|
+| green, or skipped by the increment guard | `success` |
+| any piece failed, even if others were cancelled | `failure` |
+| cancelled, nothing failed | `pending`: it still blocks, and a completed build decides |
+
+When two runs share a head commit, a cancelled run never replaces a verdict already posted
+there, and an older run never replaces a newer run's. If a build was cancelled and nothing
+replaced it, re-run it to clear the `pending`.
+
 The status state is determined by the `gate` step:
 
 | `AGENTIC_REVIEW_BLOCKING` | review decision | status posted | job result |
