@@ -1,6 +1,7 @@
 /**
  * The OS-confinement fields a session carries and echoes: the effective
- * `commandSandbox` mode and its `commandSandboxWrites` scope. Kept in one
+ * `commandSandbox` mode, its `commandSandboxWrites` scope and its
+ * `commandSandboxUnreadable` closures. Kept in one
  * place so every site that copies them between a spawn request, a descriptor,
  * a restart, a continuation and a lazy resume copies BOTH, and a new field
  * cannot be dropped by a forgotten one-by-one spread.
@@ -13,22 +14,24 @@ type SandboxMode = "off" | "workspace" | "strict"
 export function sandboxEcho(src: { commandSandbox?: SandboxMode } & CommandSandboxEcho): {
   commandSandbox?: SandboxMode
   commandSandboxWrites?: "workspace"
+  commandSandboxUnreadable?: string[]
 } {
   return {
     ...(src.commandSandbox ? { commandSandbox: src.commandSandbox } : {}),
     ...(src.commandSandboxWrites ? { commandSandboxWrites: src.commandSandboxWrites } : {}),
+    ...(src.commandSandboxUnreadable?.length ? { commandSandboxUnreadable: [...src.commandSandboxUnreadable] } : {}),
   }
 }
 
 /**
- * `opts` for a lazy resume's `startSession`, plus the mode and write scope of
- * the descriptor it resumes (the mode is carried even alone). The scope rides with the mode it was granted under;
- * a resume that cannot honor it fails (the resume returns null) rather than
- * coming back with a wider boundary.
+ * `opts` for a lazy resume's `startSession`, plus the mode, write scope and
+ * closed paths of the descriptor it resumes (the mode is carried even alone). They ride with the mode they were
+ * granted under; a resume that cannot honor them fails (the resume returns
+ * null) rather than coming back with a wider boundary.
  */
 export function withSandboxEcho<T extends object>(
   src: { commandSandbox?: SandboxMode } & CommandSandboxEcho,
   opts: T,
-): T & { commandSandbox?: SandboxMode; commandSandboxWrites?: "workspace" } {
+): T & ReturnType<typeof sandboxEcho> {
   return { ...opts, ...sandboxEcho(src) }
 }

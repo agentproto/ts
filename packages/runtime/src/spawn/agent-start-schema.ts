@@ -24,6 +24,7 @@ import {
   attachFieldSchema,
   commandSandboxSchema,
   commandSandboxWritesSchema,
+  commandSandboxUnreadableSchema,
   contextContinuityInputSchema,
   promptInputSchema,
 } from "./field-schemas.js"
@@ -530,6 +531,9 @@ export const agentStartInputShape = {
   commandSandboxWrites: commandSandboxWritesSchema
     .optional()
     .describe(help("commandSandboxWrites")),
+  commandSandboxUnreadable: commandSandboxUnreadableSchema
+    .optional()
+    .describe(help("commandSandboxUnreadable")),
   worktree: jsonTolerant(
     opaque(
       z.union([

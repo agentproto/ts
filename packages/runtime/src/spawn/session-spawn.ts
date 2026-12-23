@@ -1549,7 +1549,7 @@ async function spawnAgentSessionOnce(
           if (preparation) preparationLink.start(preparation, { id: pendingDesc.id, controller: provisionAbort })
           provisionAbort.signal.throwIfAborted()
           const effectiveCommandSandbox = await localCommandSandbox(finalCwd)
-          Object.assign(pendingDesc, sandboxEcho({ commandSandbox: effectiveCommandSandbox, commandSandboxWrites: ctx.input.commandSandboxWrites }))
+          Object.assign(pendingDesc, sandboxEcho({ ...ctx.input, commandSandbox: effectiveCommandSandbox }))
           const { agentSession, resumed } = await startLocalAgentSession(
             await localStartOptions(finalCwd, () => registry.pulseActivity(pendingDesc.id)),
           )
@@ -2180,7 +2180,7 @@ async function spawnAgentSessionOnce(
       ...(sandboxId && ctx.input.preflight && ctx.input.preflight.length > 0 ? { preflight: ctx.input.preflight } : {}),
       ...(sandboxPorts ? { sandboxPorts } : {}),
       ...(appServe ? { appServe } : {}),
-      ...sandboxEcho({ commandSandbox, commandSandboxWrites: ctx.input.commandSandboxWrites }),
+      ...sandboxEcho({ ...ctx.input, commandSandbox }),
       // Hold mode is a local-driver capability; a sandbox spawn proxies to the
       // box's own daemon, which handles permissions there.
       ...(ctx.input.permissionHold && ctx.input.sandbox === undefined ? { permissionHold: true } : {}),

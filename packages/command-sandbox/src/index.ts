@@ -112,6 +112,14 @@ export interface SandboxPolicy {
   /** See {@link SandboxWriteScope}. Ignored when `zones` is set (zones
    *  already close every write outside the writable zones). */
   writeScope?: SandboxWriteScope
+  /**
+   * Absolute paths denied for read AND write, whatever else opens them: the
+   * built-in toolchain reads, `extraReadPaths`, `extraWritePaths`, the
+   * workspace and every zone. Emitted last (Seatbelt) / mounted last (bwrap),
+   * for both the path as given and its real path. Same mechanism as
+   * `zones.unreadable`, usable without zones.
+   */
+  unreadable?: string[]
   network: "deny" | "allow"
 }
 
@@ -416,13 +424,29 @@ export function buildSeatbeltProfile(policy: SandboxPolicy): string {
     parts.push(...grant("file-read* file-write*", extra))
   }
   // Last, so no zone or extra path allow above can re-open them.
-  for (const u of zones?.unreadable ?? []) {
-    parts.push(`(deny file-read* file-write* (subpath "${sbplQuote(canon(u))}"))`)
+  for (const u of unreadablePaths(policy)) {
+    parts.push(`(deny file-read* file-write* (subpath "${sbplQuote(u)}"))`)
   }
   if (policy.network === "deny") parts.push("(deny network*)")
   // The very last rules: nothing granted above can re-open them.
   parts.push(...seatbeltConfigProtection(policy.workspace))
   return parts.join("")
+}
+
+/**
+ * Every path the policy closes (`unreadable` and `zones.unreadable`), each as
+ * given AND resolved through symlinks, so a link and its target are both
+ * covered. A path that does not exist yet keeps its resolved existing prefix:
+ * Seatbelt matches by path at access time, so a file created there later is
+ * denied too.
+ */
+function unreadablePaths(policy: SandboxPolicy): string[] {
+  const out = new Set<string>()
+  for (const u of [...(policy.zones?.unreadable ?? []), ...(policy.unreadable ?? [])]) {
+    out.add(canonicalizePath(u))
+    out.add(resolve(u))
+  }
+  return [...out]
 }
 
 /** Name of the directory that holds the sandbox config file. */
@@ -646,8 +670,7 @@ export function buildBwrapArgs(argv: string[], policy: SandboxPolicy): string[] 
     out.push("--bind-try", p, p)
   }
   // Mounted last so no earlier bind can re-expose them.
-  for (const u of zones?.unreadable ?? []) {
-    const p = resolve(u)
+  for (const p of unreadablePaths(policy)) {
     let isDir = false
     try {
       isDir = statSync(p).isDirectory()

@@ -1144,6 +1144,25 @@ OS sandbox), the spawn is REFUSED, never run without the scope. It cannot be set
 `commandSandboxWrites: "workspace"` on the returned session descriptor; a
 daemon too old to know the field leaves it absent.
 
+## commandSandboxUnreadable
+
+A list of absolute paths (or `~/…`) the confined adapter process may neither
+read nor write, whatever else would open them: the built-in toolchain reads
+(`~/Library/Keychains`, `~/.config/gh`, which let a confined session use the
+machine's git and GitHub credentials), the adapter's own grants and the extra
+read paths. It is the last rule of the profile. Off by default: nothing changes
+for a session that does not ask. Needs an effective `commandSandbox` of
+`"workspace"` or `"strict"`; with `"off"`, no mode at all, `sandbox`, `cloud`,
+or an adapter that cannot apply it, the spawn is REFUSED, never run without the
+closure. Both a path and its symlink target are closed. A path that does not
+exist at launch: on macOS it is denied by path, so a file created there later is
+denied too; on Linux a missing path is not mounted over, so it is only
+unreadable while it does not exist (the process only sees what the sandbox
+binds). Cannot be set or cleared from `.agentproto/command-sandbox.json`;
+carried across `session_restart`, `session_continue_fresh` and lazy resume.
+Read `commandSandboxUnreadable` on the returned session descriptor to know it
+is applied; a daemon too old to know the field leaves it absent.
+
 ## worktree
 
 Isolate this session in its OWN git worktree instead of spawning directly

@@ -95,6 +95,17 @@ describe("handoff fidelity", () => {
     expect(input.commandSandbox).toBe("strict")
   })
 
+  it("carries the closed paths with the mode onto the fresh session", async () => {
+    await continueAgentSessionFresh(
+      { registry, resolveAgentAdapter: vi.fn() },
+      makePrev({ commandSandbox: "workspace", commandSandboxUnreadable: ["/opt/secret"] }),
+      { baseDir: "/tmp/checkpoints", readNativeMcp: async () => ({ servers: [] }) },
+    )
+    const [, input] = vi.mocked(spawnAgentSession).mock.calls[0]!
+    expect(input.commandSandboxUnreadable).toEqual(["/opt/secret"])
+    expect(input.commandSandbox).toBe("workspace")
+  })
+
   it("carries a bare confinement mode, and no write scope the source did not have", async () => {
     await continueAgentSessionFresh(
       { registry, resolveAgentAdapter: vi.fn() },

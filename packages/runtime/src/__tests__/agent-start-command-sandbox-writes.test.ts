@@ -249,3 +249,113 @@ describe("restartAgentSession — the write scope survives restarts", () => {
     }
   })
 })
+
+describe("agent_start — commandSandboxUnreadable", () => {
+  it("forwards the closed paths and echoes them on the descriptor", async () => {
+    const startSession = vi.fn(async () => mockSession())
+    const { client, registry } = await setup(startSession)
+    try {
+      const result = parseToolJson(
+        await client.callTool({
+          name: "agent_start",
+          arguments: {
+            adapter: "claude-code",
+            cwd: "/tmp",
+            commandSandbox: "workspace",
+            commandSandboxUnreadable: ["~/Library/Keychains", "/opt/secret"],
+            full: true,
+          },
+        }),
+      )
+      expect(startSession).toHaveBeenCalledWith(
+        expect.objectContaining({ commandSandboxUnreadable: ["~/Library/Keychains", "/opt/secret"] }),
+      )
+      expect(result.commandSandboxUnreadable).toEqual(["~/Library/Keychains", "/opt/secret"])
+    } finally {
+      registry.shutdown()
+    }
+  })
+
+  it("is refused with off, and rejected when a path is relative or the list empty", async () => {
+    const startSession = vi.fn(async () => mockSession())
+    const { client, registry } = await setup(startSession)
+    try {
+      for (const args of [
+        { commandSandbox: "off", commandSandboxUnreadable: ["/opt/x"] },
+        { commandSandbox: "workspace", commandSandboxUnreadable: ["relative/path"] },
+        { commandSandbox: "workspace", commandSandboxUnreadable: [] },
+      ]) {
+        const res = (await client.callTool({
+          name: "agent_start",
+          arguments: { adapter: "claude-code", cwd: "/tmp", ...args },
+        })) as { isError?: boolean }
+        expect(res.isError).toBe(true)
+      }
+      expect(startSession).not.toHaveBeenCalled()
+    } finally {
+      registry.shutdown()
+    }
+  })
+
+  it("absent everywhere when not requested", async () => {
+    const startSession = vi.fn(async (_o: Record<string, unknown>) => mockSession())
+    const { client, registry } = await setup(startSession)
+    try {
+      const result = parseToolJson(
+        await client.callTool({
+          name: "agent_start",
+          arguments: { adapter: "claude-code", cwd: "/tmp", commandSandbox: "workspace", full: true },
+        }),
+      )
+      expect("commandSandboxUnreadable" in startSession.mock.calls[0]![0]).toBe(false)
+      expect(result.commandSandboxUnreadable).toBeUndefined()
+    } finally {
+      registry.shutdown()
+    }
+  })
+
+  it("HTTP: a bad value is a 400, a good one passes; the problem helper refuses off/sandbox/cloud", () => {
+    expect(invalidSpawnHttpField({ commandSandboxUnreadable: ["x"] })?.error).toBe("invalid_command_sandbox")
+    expect(invalidSpawnHttpField({ commandSandboxUnreadable: ["/ok", "~/ok"] })).toBeUndefined()
+    expect(commandSandboxWritesProblem({ commandSandboxUnreadable: ["/a"], commandSandbox: "off" })).toMatch(/off/)
+    expect(commandSandboxWritesProblem({ commandSandboxUnreadable: ["/a"], cloud: "acme" })).toMatch(/cloud/)
+    expect(commandSandboxWritesProblem({ commandSandboxUnreadable: ["a"] })).toMatch(/absolute/)
+  })
+
+  it("survives consecutive restarts", async () => {
+    const captured: Array<Record<string, unknown>> = []
+    const resolver: AgentAdapterResolver = async () => ({
+      startSession: async (o: Record<string, unknown>) => {
+        captured.push({ commandSandbox: o.commandSandbox, commandSandboxUnreadable: o.commandSandboxUnreadable })
+        return mockSession()
+      },
+      commandPreview: "mock-adapter",
+    })
+    const registry = createSessionsRegistry({ persist: false })
+    try {
+      const prev = registry.spawnAgent({
+        workspaceSlug: "default",
+        cwd: process.cwd(),
+        agentSession: mockSession(),
+        adapterSlug: "mock",
+        commandSandbox: "workspace",
+        commandSandboxUnreadable: ["/opt/secret"],
+      })
+      const first = await restartAgentSession(registry, resolver, prev, { forceAgentResume: true })
+      expect(captured[0]).toEqual({ commandSandbox: "workspace", commandSandboxUnreadable: ["/opt/secret"] })
+      const second = await restartAgentSession(registry, resolver, first.desc, { forceAgentResume: true })
+      expect(captured[1]).toEqual({ commandSandbox: "workspace", commandSandboxUnreadable: ["/opt/secret"] })
+      expect(second.desc.commandSandboxUnreadable).toEqual(["/opt/secret"])
+    } finally {
+      registry.shutdown()
+    }
+  })
+
+  it("lazy-resume carrier copies the closed paths with the mode", () => {
+    expect(withSandboxEcho({ commandSandbox: "strict", commandSandboxUnreadable: ["/a"] }, { cwd: "/w" })).toEqual({
+      cwd: "/w",
+      commandSandbox: "strict",
+      commandSandboxUnreadable: ["/a"],
+    })
+  })
+})

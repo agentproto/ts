@@ -979,6 +979,7 @@ export interface SpawnAgentInput {
   commandSandbox?: "off" | "workspace" | "strict"
   /** Write scope of that confinement — see {@link CommandSandboxEcho}. */
   commandSandboxWrites?: "workspace"
+  commandSandboxUnreadable?: string[]
   /** Port-to-URL map from the booted sandbox — see
    *  `SessionDescriptor.sandboxPorts`. */
   sandboxPorts?: Record<number, string>
@@ -1289,4 +1290,11 @@ export type AgentSessionResumer = (input: {
  */
 export interface CommandSandboxEcho {
   commandSandboxWrites?: "workspace"
+  /**
+   * Absolute (or `~/…`) paths closed for read and write whatever else opens
+   * them (`agent_start.commandSandboxUnreadable`). Same rules as the write
+   * scope: refused, never ignored, where it cannot apply; set at spawn,
+   * immutable, carried everywhere; echoed only when really applied.
+   */
+  commandSandboxUnreadable?: string[]
 }

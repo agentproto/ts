@@ -15,7 +15,7 @@ import type { AgentCliClient, AgentCliConnectOptions, AgentCliDefinition } from 
 // ---------------------------------------------------------------------------
 
 const FAKE_PID = 54321
-let capturedSandboxOpts: { extraReadPaths?: string[]; extraWritePaths?: string[]; writeScope?: string } | undefined
+let capturedSandboxOpts: { extraReadPaths?: string[]; extraWritePaths?: string[]; writeScope?: string; unreadable?: string[] } | undefined
 
 // A real EventEmitter (not a plain object) so `spawned.once("spawn"|"error", ...)`
 // in define-agent-cli.ts's spawn guard works — emits "spawn" on the next
@@ -169,6 +169,14 @@ describe("createAgentCliRuntime(...).start() — pid + onActivity threading", ()
     expect(capturedSandboxOpts?.writeScope).toBe("workspace")
     await runtime.start({ cwd: "/tmp", commandSandbox: "workspace" })
     expect(capturedSandboxOpts?.writeScope).toBeUndefined()
+  })
+
+  it("hands commandSandboxUnreadable to wrapAgentCliSpawn, and nothing when not asked", async () => {
+    const runtime = createAgentCliRuntime(minimalDef)
+    await runtime.start({ cwd: "/tmp", commandSandbox: "workspace", commandSandboxUnreadable: ["~/Library/Keychains"] })
+    expect(capturedSandboxOpts?.unreadable).toEqual(["~/Library/Keychains"])
+    await runtime.start({ cwd: "/tmp", commandSandbox: "workspace" })
+    expect(capturedSandboxOpts?.unreadable).toBeUndefined()
   })
 
   it("grants the session configDir as writable when confined (app_run boundary, #3164)", async () => {

@@ -356,3 +356,37 @@ describe("wrapAgentCliSpawn — writeScope (launch-request write scope)", () => 
     },
   )
 })
+
+describe("wrapAgentCliSpawn — unreadable (closed paths)", () => {
+  it("refuses closed paths with mode \"off\" or no effective mode", async () => {
+    await withWorkspace(null, async dir => {
+      await expect(
+        wrapAgentCliSpawn("node", ["x.js"], { mode: "off", unreadable: ["/opt/x"], cwd: dir, label: "test" }),
+      ).rejects.toThrow(/commandSandboxUnreadable/)
+      await expect(
+        wrapAgentCliSpawn("node", ["x.js"], { mode: undefined, unreadable: ["/opt/x"], cwd: dir, label: "test" }),
+      ).rejects.toThrow(/unset \(unconfined\)/)
+    })
+  })
+
+  it.skipIf(!backendAvailable || process.platform !== "darwin")(
+    "expands ~/ and puts the deny after the built-in toolchain reads (keychain, gh)",
+    async () => {
+      await withWorkspace(null, async dir => {
+        const [bin, args] = await wrapAgentCliSpawn("node", ["x.js"], {
+          mode: "workspace",
+          unreadable: ["~/Library/Keychains", "~/.config/gh"],
+          cwd: dir,
+          label: "test",
+        })
+        expect(bin).toBe("sandbox-exec")
+        const profile = args[1]!
+        for (const p of [join(homedir(), "Library", "Keychains"), join(homedir(), ".config", "gh")]) {
+          expect(profile.lastIndexOf(`(deny file-read* file-write* (subpath "${p}"))`)).toBeGreaterThan(
+            profile.lastIndexOf(`(allow file-read* (subpath "${p}"))`),
+          )
+        }
+      })
+    },
+  )
+})

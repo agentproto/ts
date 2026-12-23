@@ -1589,6 +1589,15 @@ export interface AgentCliStartOptions {
    */
   commandSandboxWrites?: SandboxWriteScope
   /**
+   * Absolute paths (or `~/…`) the confined process may neither read nor write,
+   * whatever else opens them: the built-in toolchain reads (`~/Library/
+   * Keychains`, `~/.config/gh`, …), the adapter's own grants and the extra read
+   * paths. Last rule of the profile. Needs an effective `commandSandbox` of
+   * `"workspace"` / `"strict"`; with `"off"` or no mode the spawn is refused.
+   * Launch request only: no config file can set or clear it.
+   */
+  commandSandboxUnreadable?: string[]
+  /**
    * Host-declared filesystem zones for an app boundary (`app_run` / app
    * workflow sessions). Engages the OS sandbox unconditionally (Seatbelt /
    * bwrap; fail-closed when no backend exists, and incompatible with

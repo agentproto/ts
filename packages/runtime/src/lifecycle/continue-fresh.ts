@@ -569,7 +569,8 @@ async function continueAgentSessionFreshOnce(
     notifyParentOnCrash: prev.notifyParentOnCrash,
     notifyParent: prev.notifyParent,
     permissionHold: prev.permissionHold,
-    // The confinement mode and write scope never drop on a handoff (same as restart and lazy resume).
+    // The confinement mode, write scope and closed paths never drop on a handoff
+    // (same as restart and lazy resume).
     ...sandboxEcho(prev),
     // The lineage's AGENT.md system-prompt text — `spawnAgentSession`
     // re-decides the delivery path for whatever adapter this fresh session

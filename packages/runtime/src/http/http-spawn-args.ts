@@ -31,6 +31,7 @@ import {
   attachFieldSchema,
   commandSandboxSchema,
   commandSandboxWritesSchema,
+  commandSandboxUnreadableSchema,
   contextContinuityInputSchema,
 } from "../spawn/field-schemas.js"
 import { parseTurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
@@ -93,6 +94,7 @@ export function buildSpawnSessionHttpArgs(
   // `autoParentSessionId`, which no caller may set.
   const commandSandbox = parseCommandSandboxField(b.commandSandbox)
   const commandSandboxWrites = commandSandboxWritesSchema.safeParse(b.commandSandboxWrites).data
+  const commandSandboxUnreadable = commandSandboxUnreadableSchema.safeParse(b.commandSandboxUnreadable).data
   const skills = b.skills !== undefined ? parseSkillsField(b.skills) : undefined
   const bundles = b.bundles !== undefined ? parseSkillsField(b.bundles) : undefined
   const bundleValidation =
@@ -124,6 +126,7 @@ export function buildSpawnSessionHttpArgs(
     SpawnAgentSessionInput,
     | "commandSandbox"
     | "commandSandboxWrites"
+    | "commandSandboxUnreadable"
     | "skills"
     | "bundles"
     | "bundleValidation"
@@ -138,6 +141,7 @@ export function buildSpawnSessionHttpArgs(
   > = {
     ...(commandSandbox !== undefined ? { commandSandbox } : {}),
     ...(commandSandboxWrites !== undefined ? { commandSandboxWrites } : {}),
+    ...(commandSandboxUnreadable !== undefined ? { commandSandboxUnreadable } : {}),
     ...(skills !== undefined ? { skills } : {}),
     ...(bundles !== undefined ? { bundles } : {}),
     ...(bundleValidation !== undefined ? { bundleValidation } : {}),
@@ -945,6 +949,15 @@ export function invalidSpawnHttpField(
     return {
       error: "invalid_command_sandbox",
       message: `commandSandboxWrites must be "workspace" (got ${JSON.stringify(b.commandSandboxWrites)}).`,
+    }
+  }
+  if (b.commandSandboxUnreadable !== undefined) {
+    const parsed = commandSandboxUnreadableSchema.safeParse(b.commandSandboxUnreadable)
+    if (!parsed.success) {
+      return {
+        error: "invalid_command_sandbox",
+        message: `commandSandboxUnreadable must be 1 to 64 absolute paths (or "~/…"): ${parsed.error.issues[0]?.message ?? "invalid"}.`,
+      }
     }
   }
   if (b.placement !== undefined && b.placement !== null) {

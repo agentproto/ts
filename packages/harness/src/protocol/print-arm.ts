@@ -66,6 +66,8 @@ export interface PrintArmOptions {
   commandSandbox?: SandboxMode
   /** See `AgentCliStartOptions.commandSandboxWrites`. */
   commandSandboxWrites?: SandboxWriteScope
+  /** See `AgentCliStartOptions.commandSandboxUnreadable`. */
+  commandSandboxUnreadable?: string[]
   /** Extra write-capable paths beyond the default toolchain set, e.g. the
    *  per-session `CLAUDE_CONFIG_DIR` temp dir set up by the caller. */
   extraWritePaths?: string[]
@@ -184,6 +186,7 @@ export function createPrintSession(
       const [execBin, execArgs] = await wrapAgentCliSpawn(opts.bin, args, {
         mode: opts.commandSandbox,
         ...(opts.commandSandboxWrites ? { writeScope: opts.commandSandboxWrites } : {}),
+        ...(opts.commandSandboxUnreadable ? { unreadable: opts.commandSandboxUnreadable } : {}),
         cwd: opts.cwd,
         ...(opts.extraWritePaths ? { extraWritePaths: opts.extraWritePaths } : {}),
         ...(opts.extraReadPaths ? { extraReadPaths: opts.extraReadPaths } : {}),

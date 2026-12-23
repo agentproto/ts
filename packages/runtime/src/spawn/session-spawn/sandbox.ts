@@ -472,27 +472,33 @@ export function harnessDeprecationPrefix(harness: string): string {
 }
 
 /**
- * Why a `commandSandboxWrites` request cannot be honored, or `undefined`.
- * The scope only exists inside a host confinement, so it is refused (never
- * dropped) next to `commandSandbox: "off"`, a `sandbox` box or a `cloud`
- * agent. The "no mode at all" case is refused by the driver at spawn, where
- * the workspace config's mode is known.
+ * Why a `commandSandboxWrites` / `commandSandboxUnreadable` request cannot be
+ * honored, or `undefined`. Both only exist inside a host confinement, so they
+ * are refused (never dropped) next to `commandSandbox: "off"`, a `sandbox` box
+ * or a `cloud` agent. The "no mode at all" case is refused by the driver at
+ * spawn, where the workspace config's mode is known.
  */
 export function commandSandboxWritesProblem(input: {
   commandSandbox?: SandboxMode
   commandSandboxWrites?: unknown
+  commandSandboxUnreadable?: unknown
   sandbox?: unknown
   cloud?: unknown
 }): string | undefined {
-  if (input.commandSandboxWrites === undefined) return undefined
-  if (input.commandSandboxWrites !== "workspace") {
+  const asked = input.commandSandboxWrites !== undefined ? "commandSandboxWrites" : input.commandSandboxUnreadable !== undefined ? "commandSandboxUnreadable" : undefined
+  if (asked === undefined) return undefined
+  if (input.commandSandboxWrites !== undefined && input.commandSandboxWrites !== "workspace") {
     return `agent_start: commandSandboxWrites must be "workspace" (got ${JSON.stringify(input.commandSandboxWrites)}).`
   }
+  const u = input.commandSandboxUnreadable
+  if (u !== undefined && (!Array.isArray(u) || u.length === 0 || u.some(p => typeof p !== "string" || !/^(\/|~\/)/.test(p)))) {
+    return "agent_start: commandSandboxUnreadable must be a non-empty list of absolute paths (or \"~/…\")."
+  }
   if (input.commandSandbox === "off") {
-    return 'agent_start: commandSandboxWrites cannot be combined with commandSandbox "off".'
+    return `agent_start: ${asked} cannot be combined with commandSandbox "off".`
   }
   if (input.sandbox !== undefined || input.cloud !== undefined) {
-    return "agent_start: commandSandboxWrites confines this host's own process and cannot be combined with `sandbox` or `cloud`."
+    return `agent_start: ${asked} confines this host's own process and cannot be combined with \`sandbox\` or \`cloud\`.`
   }
   return undefined
 }

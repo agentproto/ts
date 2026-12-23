@@ -15,6 +15,13 @@ export const commandSandboxSchema = z.enum(["off", "workspace", "strict"])
  *  `"workspace"` exists; an unknown value is rejected, never ignored. */
 export const commandSandboxWritesSchema = z.enum(["workspace"])
 
+/** `commandSandboxUnreadable` — absolute (or `~/`) paths the confined process
+ *  may neither read nor write. Anything else is rejected, never guessed. */
+export const commandSandboxUnreadableSchema = z
+  .array(z.string().min(2).max(4096).regex(/^(\/|~\/)[^\0]*$/, 'must be an absolute path or start with "~/"'))
+  .min(1)
+  .max(64)
+
 /** `attach` — parent-attach control: `false` = independent root, `true` =
  *  force attach, `{ parent }` = pin an explicit parent. */
 export const attachFieldSchema = z.union([

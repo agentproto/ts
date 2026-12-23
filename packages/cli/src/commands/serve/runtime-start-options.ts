@@ -16,7 +16,7 @@ export function buildRuntimeStartOptions(
   const {
     cwd, resumeSessionId, configDir, mcpServers, sessionSkills, onActivity,
     permissionHold, auth, posture, contextProfile, commandSandbox,
-    commandSandboxWrites, additionalReadPaths, env, fsZones,
+    commandSandboxWrites, commandSandboxUnreadable, additionalReadPaths, env, fsZones,
     isolateHostContext, preCompactCommand, permissionAllow,
     appendSystemPrompt, memoryProjection,
   } = input
@@ -38,6 +38,7 @@ export function buildRuntimeStartOptions(
     ...(contextProfile ? { contextProfile } : {}),
     ...(commandSandbox ? { commandSandbox } : {}),
     ...(commandSandboxWrites ? { commandSandboxWrites } : {}),
+    ...(commandSandboxUnreadable?.length ? { commandSandboxUnreadable } : {}),
     // Read grants for a confined adapter tree (the AGENTS.md pointer
     // file, the headless browser's install + Chrome bundle).
     ...(additionalReadPaths?.length ? { additionalReadPaths } : {}),

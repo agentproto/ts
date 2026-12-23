@@ -441,11 +441,11 @@ export async function resolveSpawnBrowserSkillsAndMemory(ctx: SpawnContext): Pro
   }
   // A write scope an adapter cannot apply is refused here, so a descriptor
   // never echoes `commandSandboxWrites` for a spawn that runs without it.
-  if (ctx.input.commandSandboxWrites !== undefined && resolved && resolved.supportsCommandSandboxWrites !== true) {
+  if ((ctx.input.commandSandboxWrites !== undefined || ctx.input.commandSandboxUnreadable !== undefined) && resolved && resolved.supportsCommandSandboxWrites !== true) {
     return {
       ok: false,
       code: "invalid_command_sandbox",
-      message: `agent_start: adapter "${ctx.input.adapter}" cannot apply commandSandboxWrites (it does not wrap its own process through the OS sandbox).`,
+      message: `agent_start: adapter "${ctx.input.adapter}" cannot apply commandSandboxWrites/commandSandboxUnreadable (it does not wrap its own process through the OS sandbox).`,
     }
   }
   // ── App boundary: enforceability (never a silent downgrade) ─────────────
