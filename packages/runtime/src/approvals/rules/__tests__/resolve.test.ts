@@ -378,7 +378,9 @@ describe("where the winning rule comes from (typed origin)", () => {
   it("another agent on the same tool does not get the agent's rule", () => {
     const other = origin("app:own/tool", { operator: "operator:other" })
     expect(other.origin).toMatchObject({ kind: "star", layer: "defaults" })
-    expect(other.rule).toBeUndefined()
+    // The written `"*"` of the layer has a name of its own (`<layer>:*`); the agent's rule is not it.
+    expect(other.rule).toBe("defaults:*")
+    expect(other.ruleIds).toEqual(["defaults:*"])
   })
   it("a session that only carries the agent's label is unidentified and gets no agent rule", () => {
     const unnamed = origin("app:own/tool", {})

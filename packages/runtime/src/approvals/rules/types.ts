@@ -209,7 +209,7 @@ export interface PolicyResolution {
   origin: OriginEntry
   /** The origin of every retained answer, each with the copy it came from; for an `allow`, of every subject. */
   origins: OriginEntry[]
-  /** The first rule retained, `<layer>:<pattern>`. For display; use `origin` to decide. */
+  /** The first rule retained, `<layer>:<pattern>`. A written `"*"` is named `<layer>:*` (the same name as a literal `"*"` rule of that layer: the same scope); the implicit `ask` of step 5, with no `"*"` written, has none. For display and for tying an exception to its rule; use `origin` to decide. */
   rule?: string
   /** Every rule retained (all subjects when everything is `allow`). */
   ruleIds: string[]
