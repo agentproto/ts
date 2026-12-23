@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { agentChainOf } from "../explain.js"
+import { stricterUnderDoubt } from "../guard.js"
 import { parseRulesBlock } from "../parse.js"
 import { resolvePolicy } from "../resolve.js"
 import { splitCompound } from "../shell.js"
@@ -53,6 +54,35 @@ describe("the doubt guard never drops a strict answer", () => {
       verdict: "deny", source: "unsealed-stricter",
     })
   })
+})
+
+describe("the doubt guard runs when the glob answer was discarded", () => {
+  it("a glob allow competing with a non-glob deny, no seal, command substitution", () => {
+    const rules = unsealedOnly({ defaults: { rules: { "agentproto/shell(rm *)": "allow", "agentproto/*": "deny" } } })
+    expect(run(rules, shell("rm -rf x $(id)"))).toMatchObject({ verdict: "deny", source: "unsealed-stricter" })
+  })
+  it("a command that can be read still lets the more precise glob allow decide", () => {
+    const rules = unsealedOnly({ defaults: { rules: { "agentproto/shell(rm *)": "allow", "agentproto/*": "deny" } } })
+    expect(run(rules, shell("rm -rf x"))).toMatchObject({ verdict: undefined, source: "current-path" })
+  })
+})
+
+describe("stricterUnderDoubt: every combination", () => {
+  const states = [undefined, "allow", "ask", "deny"] as const
+  const rank = { allow: 0, ask: 1, deny: 2 } as const
+  const wrap = (v: (typeof states)[number], tag: string) => (v === undefined ? undefined : { verdict: v, tag })
+  for (const a of states) {
+    for (const w of states) {
+      it(`answer ${a ?? "undefined"}, without ${w ?? "undefined"}`, () => {
+        const result = stricterUnderDoubt(wrap(a, "answer"), wrap(w, "without"))
+        if (a === undefined && w === undefined) return expect(result).toBeUndefined()
+        const expected = a === undefined ? w! : w === undefined ? a : rank[a] >= rank[w] ? a : w
+        expect(result?.verdict).toBe(expected)
+        // on equal strictness the answer with the rules wins
+        if (a !== undefined && w !== undefined && a === w) expect(result?.tag).toBe("answer")
+      })
+    }
+  }
 })
 
 describe("only a verified category loosens", () => {

@@ -105,3 +105,12 @@ describe("rules of a space this reader does not know", () => {
     expect(decide(dir, { approvals: { rules: block } }, "app:a/b").verdict).toBe("allow")
   })
 })
+
+describe("older settings of an unknown space", () => {
+  it("are reported like any other rule kept and not applied", async () => {
+    await sealRules(dir, { defaults: {} }, proof())
+    const input = loadRulesInput({ tools: { modes: { "zzz:thing/x": { mode: "approve" } } } }, dir)
+    const report = input.reports?.find(r => r.code === "rule_not_understood")
+    expect(report?.message).toContain("zzz:thing/x")
+  })
+})

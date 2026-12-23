@@ -31,6 +31,7 @@
  */
 
 import { comparePrecision, isUnknownSpace, isUnnameable, patternMatches, type PatternSubject } from "./pattern.js"
+import { stricterUnderDoubt } from "./guard.js"
 import { agentLayerKey, layerChain } from "./parse.js"
 import { splitCompound } from "./shell.js"
 import type {
@@ -280,13 +281,11 @@ function answerForSubject(
     return base
   }
   const answer = run(false)
-  if (doubt && answer !== undefined) {
-    const without = run(true)
-    // A text pattern never makes the result looser than it would be without it.
-    // The guard only replaces a looser answer by a stricter one: it never drops a strict one.
-    if (without !== undefined && RANK[answer.verdict] < RANK[without.verdict]) return without
-  }
-  return answer
+  if (!doubt) return answer
+  // A text pattern never makes the result looser than it would be without it. The guard only replaces a
+  // looser answer by a stricter one; it never drops a strict one, and it also runs when the glob answer
+  // was discarded (an unsealed `allow`), since a stricter rule can win once the globs are ignored.
+  return stricterUnderDoubt(answer, run(true))
 }
 
 /** The strictest answer of several, ties merged as AIP-7 §Several subjects asks. */

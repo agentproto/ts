@@ -47,9 +47,12 @@ export function loadRulesInput(config: RulesConfigView | undefined, stateDir: st
     reports.push({ code: "seal_corrupt", message: `the rules seal cannot be trusted: ${seal.reason}` })
   } else if (seal.kind === "ok") {
     const parsed = parseRulesBlock(seal.seal.block)
-    if (parsed.state === "ok") reports.push(...notUnderstood(parsed.rules, "sealed"))
-    if (parsed.state === "ok") sealed = { state: "ok", rules: withLegacyModes(parsed.rules, own(own(config, "tools"), "modes")) }
-    else {
+    if (parsed.state === "ok") {
+      // Report after the older settings are merged: a legacy line of an unknown space is kept and not applied too.
+      const rules = withLegacyModes(parsed.rules, own(own(config, "tools"), "modes"))
+      reports.push(...notUnderstood(rules, "sealed"))
+      sealed = { state: "ok", rules }
+    } else {
       sealed = parsed
       if (parsed.state === "unreadable") reports.push({ code: "sealed_unreadable", message: `the sealed rules cannot be read: ${parsed.reason}` })
     }

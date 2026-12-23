@@ -11,9 +11,9 @@ export interface IdentityRowWithParent extends IdentityRow {
   parentSessionId?: string | undefined
 }
 
-/** The attested agent of a session and its launchers, nearest first. Labels and declared names are never read. */
 export const MAX_LAUNCHER_DEPTH = 16
 
+/** The attested agent of a session and its launchers, nearest first. Labels and declared names are never read. */
 export function agentChainOf(
   sessionId: string | undefined,
   get: (id: string) => IdentityRowWithParent | undefined,
