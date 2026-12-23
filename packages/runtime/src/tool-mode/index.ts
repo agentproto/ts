@@ -254,8 +254,11 @@ export function installedToolModes(): ToolModeResolver | undefined {
 /**
  * Resolve the mode for one call through the caller's resolver, else the
  * daemon's installed one, else the config's `tools.modes` record, and journal
- * the applied mode and its source. Every executed call is logged once here; a
- * call nothing resolves for falls back to the tool's own class or the
+ * the applied mode and its source. A mode a user pinned, or one that asks for
+ * an approval or a bypass, is logged on every call. The common case, the
+ * tool's own `auto` default, is logged once per tool per process: a panel that
+ * polls its read tools would otherwise write the same line every few seconds.
+ * A call nothing resolves for falls back to the tool's own class or the
  * approval policy's answer further down, and a call nothing permits is
  * refused there, its error the record.
  */
@@ -267,10 +270,25 @@ export async function authorizeToolMode(
   if (opts?.mode !== undefined) resolved = await opts.mode(input)
   else resolved = await (installedToolModes() ?? defaultToolModesResolver)(input)
   if (resolved !== undefined) {
-    const log = opts?.log ?? ((line: string) => console.log(line))
-    log(`[tool-mode] mode=${resolved.mode} source=${resolved.source} tool=app:${input.appId}/${input.toolId}`)
+    const line = `[tool-mode] mode=${resolved.mode} source=${resolved.source} tool=app:${input.appId}/${input.toolId}`
+    if (shouldLogToolMode(resolved, line)) {
+      const log = opts?.log ?? ((l: string) => console.log(l))
+      log(line)
+    }
   }
   return resolved
+}
+
+/** Bound on the remembered default lines; past it the set starts over. */
+const LOGGED_DEFAULTS_MAX = 2048
+const loggedDefaults = new Set<string>()
+
+function shouldLogToolMode(resolved: ResolvedToolMode, line: string): boolean {
+  if (resolved.source !== "app-default" || resolved.mode !== "auto") return true
+  if (loggedDefaults.has(line)) return false
+  if (loggedDefaults.size >= LOGGED_DEFAULTS_MAX) loggedDefaults.clear()
+  loggedDefaults.add(line)
+  return true
 }
 
 /** The config-backed resolution: the same record `tool_modes_set` writes. */

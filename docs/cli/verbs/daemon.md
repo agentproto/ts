@@ -263,6 +263,13 @@ agentproto daemon logs --lines 100  # last 100 lines (short: -n 100)
 
 Tails `~/.agentproto/daemon.log`.
 
+Two per-request lines are kept short on purpose. `[tool-mode]` is written on
+every app tool call whose mode a user pinned or that asks for an approval or a
+bypass; a tool running on its own `auto` default gets one line per process.
+`[tunnel-http]` is written for every forwarded request except a GET answered
+below 400, in full, in under one second (the pair page's polls);
+`AGENTPROTO_TUNNEL_HTTP_LOG=all` in the daemon's environment logs those too.
+
 ## When to use the daemon vs `serve` directly
 
 - **`agentproto serve`** — run-as-foreground. Good for ad-hoc
