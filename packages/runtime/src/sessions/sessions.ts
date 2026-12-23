@@ -9941,13 +9941,13 @@ export function createSessionsRegistry(opts?: {
     },
     get(id) {
       const rt = sessions.get(id)
-      if (!rt) return readHistory(id) ?? readLegacyHistory(id)
-      return stampRow(rt, readWaitingOnIndex(), busyDescendants())
+      return rt ? stampRow(rt, readWaitingOnIndex(), busyDescendants()) : (readHistory(id) ?? readLegacyHistory(id))
     },
     peek(id) {
       const rt = sessions.get(id)
       if (!rt) return readHistory(id) ?? readLegacyHistory(id)
       expireExternalIfStale(rt)
+      stampProcessAlive(rt.desc)
       return rt.desc
     },
     incWatchers(id, detail) {

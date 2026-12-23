@@ -9,6 +9,7 @@
 import "../../sentinel-platform.js"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -117,6 +118,19 @@ describe("wiring sweep lookups", () => {
     expect(registry.peek("desktop-1")?.status).toBe("running")
     clock += WINDOW + 1
     expect(registry.peek("desktop-1")?.status).toBe("exited")
+  })
+
+  it("peek refreshes a stale processAlive, in both directions", () => {
+    const id = spawn("pid-backed")
+    const desc = registry.peek(id)!
+    // Resumed in place: the pid is fresh, the flag still describes the old process.
+    desc.pid = process.pid
+    desc.processAlive = false
+    expect(registry.peek(id)?.processAlive).toBe(true)
+    // Died without being reaped: the status alone still says running.
+    desc.pid = spawnSync(process.execPath, ["-e", ""]).pid
+    expect(registry.peek(id)).toMatchObject({ status: "running", processAlive: false })
+    expect(indexBuilds).toBe(0)
   })
 
   it("peek resolves history and legacy transcript rows, and misses, exactly like get", () => {
