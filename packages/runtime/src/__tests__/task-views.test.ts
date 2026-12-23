@@ -269,6 +269,24 @@ describe("manual drop back to pending", () => {
   })
 })
 
+describe("ownerless in_progress dropped to pending", () => {
+  it("still emits released and stamps the release", () => {
+    const { ledger, bus } = harness()
+    const events: string[] = []
+    bus.on("task:changed", ev => events.push(ev.change))
+    const created = ledger.create({ title: "t", boardId: "ws:test", owner: "operator" }, OPERATOR)
+    if (!created.ok) throw new Error("create")
+    const started = ledger.update({ taskId: created.task.taskId, rev: created.task.rev, status: "in_progress" }, OPERATOR)
+    if (!started.ok) throw new Error("start")
+    delete started.task.owner // the live record, made ownerless
+    const rev = started.task.rev
+    const dropped = ledger.update({ taskId: created.task.taskId, rev, status: "pending" }, OPERATOR)
+    if (!dropped.ok) throw new Error("drop")
+    expect(dropped.task.meta?.releasedReason).toBe("released")
+    expect(events.at(-1)).toBe("released")
+  })
+})
+
 describe("GET /tasks/inflight with session descriptors", () => {
   it("sorts live vs missing vs retired owners using the descriptor shape", async () => {
     const { ledger } = harness()

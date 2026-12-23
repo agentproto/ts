@@ -1357,7 +1357,8 @@ export function createTaskLedger(opts: {
       }
 
       const prevStatus = task.status
-      const dropped = prevStatus === "in_progress" && target === "pending" && !wantsReassign ? markReleased(task, "released") : undefined
+      const didDrop = prevStatus === "in_progress" && target === "pending" && !wantsReassign
+      const former = didDrop ? markReleased(task, "released") : undefined
       task.status = target
       if (isClosedTaskStatus(target)) {
         task.closedAt = new Date().toISOString()
@@ -1366,8 +1367,8 @@ export function createTaskLedger(opts: {
       touch(task)
       emitChanged(
         task,
-        dropped !== undefined ? "released" : "status",
-        dropped ?? (caller.kind === "session" ? caller.sessionId : undefined),
+        didDrop ? "released" : "status",
+        former ?? (caller.kind === "session" ? caller.sessionId : undefined),
       )
       if (target === "done") announceUnblocked(new Map([[task.taskId, prevStatus]]))
       schedulePersist()
