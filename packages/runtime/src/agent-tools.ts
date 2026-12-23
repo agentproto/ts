@@ -1666,7 +1666,6 @@ export function registerAgentTools(
         urgencyApplied: result.urgencyApplied,
         ...(result.wake ? { wake: result.wake } : {}),
         ...(result.desktopWake ? { desktopWake: result.desktopWake } : {}),
-        ...(result.desktopWakeReason ? { desktopWakeReason: result.desktopWakeReason } : {}),
         ...(result.urgencyApplied !== urgency && result.delivered?.via !== "wait"
           ? { note: `requested urgency "${urgency}" was delivered as "${result.urgencyApplied}"` }
           : {}),
