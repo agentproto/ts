@@ -144,6 +144,22 @@ describe("createAcpServer", () => {
     await vi.waitFor(() => expect(prompts.aborted()).toEqual([false, true]))
   })
 
+  it("aborts only the request named by $/cancel_request, not the session's other prompt", async () => {
+    const prompts = pendingPrompts()
+    const onCancel = vi.fn(async () => {})
+    const server = startServer({ onPrompt: prompts.onPrompt, onCancel })
+    await server.send({ id: 1, method: "session/prompt", params: PROMPT })
+    await server.send({ id: 2, method: "session/prompt", params: PROMPT })
+    await vi.waitFor(() => expect(prompts.running).toHaveLength(2))
+    await server.send({ method: "$/cancel_request", params: { requestId: 1 } })
+    await vi.waitFor(() => expect(prompts.aborted()).toEqual([true, false]))
+    prompts.running[1]!.finish()
+    await vi.waitFor(() => expect(server.received).toHaveLength(1))
+    expect(server.received).toMatchObject([{ id: 2, result: { stopReason: "end_turn" } }])
+    expect(prompts.aborted()).toEqual([true, false])
+    expect(onCancel).not.toHaveBeenCalled()
+  })
+
   it("close() ends the connection and aborts the running prompts of every session", async () => {
     const prompts = pendingPrompts()
     const onCancel = vi.fn(async () => {})
