@@ -3,7 +3,8 @@
  * the annotation `readOnlyHint: true`.
  *
  * A read-only harness session refuses any MCP tool that is not announced as a
- * read, so without this it cannot even call `session_list`. The list below is
+ * read, so without this it cannot call even a plain state read such as
+ * `session_tree`. The list below is
  * the ONE place that says which tools carry the hint; the registration proxy
  * reads it, so a tool is never annotated by hand at its registration.
  *
@@ -29,8 +30,8 @@
  * `session_artifact_list`, `session_commands`, `session_queue_list` (prompt
  * text), `conversation_status`, `jury_status`, `review_status` (full report),
  * `cron_get`, `cron_list` (the action), `command_list`, `agent_sessions_list`,
- * `terminal_sessions_list` (their `full` rows carry command output; use
- * `session_list`), `task_list`, `workflow_status`, `workflow_list`,
+ * `terminal_sessions_list`, `session_list` (their rows carry prompt previews,
+ * commands and errors, and `full` carries command output), `task_list`, `workflow_status`, `workflow_list`,
  * `policy_status`, `policy_list` (gate output, verdicts), `routine_list`.
  * Also left out although it looks like a read:
  * `fetch_page`, `web_search`, `inbox_list` and `inbox_ack` (a mailbox),
@@ -61,7 +62,6 @@ export const READ_ONLY_HINT_TOOLS: readonly string[] = [
   "role_list",
   "session_context_status",
   "session_follows",
-  "session_list",
   "session_tree",
   "session_usage",
   "skill_imported_list",

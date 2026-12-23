@@ -52,7 +52,7 @@ describe("the list of tools announced as reads", () => {
     for (const name of [
       "transcript_read", "transcript_search", "session_search", "session_recap", "command_log_tail", "memory_read",
       "memory_list", "run_events", "workflow_artifact_get", "session_artifact_list", "session_commands",
-      "session_queue_list", "conversation_status", "jury_status", "review_status", "cron_get", "cron_list",
+      "session_queue_list", "session_list", "conversation_status", "jury_status", "review_status", "cron_get", "cron_list",
       "command_list", "agent_sessions_list", "terminal_sessions_list", "task_list", "workflow_status",
       "workflow_list", "policy_status", "policy_list", "routine_list",
     ]) {
@@ -90,13 +90,13 @@ describe("withReadOnlyHints", () => {
   it("annotates the listed tools however they are registered, and only those", async () => {
     const server = new McpServer({ name: "t", version: "0" })
     const wrapped = withReadOnlyHints(server)
-    wrapped.tool("session_list", "d", { q: z.string().optional() }, handler)
+    wrapped.tool("session_tree", "d", { q: z.string().optional() }, handler)
     wrapped.registerTool("session_usage", { description: "d" }, handler)
     wrapped.tool("tool_help", handler)
     wrapped.tool("agent_kill", "d", { id: z.string() }, async () => ({ content: [{ type: "text" as const, text: "{}" }] }))
     wrapped.registerTool("session_kill_all", { description: "d" }, handler)
     const tools = await listed(server)
-    expect(tools.get("session_list")?.readOnlyHint).toBe(true)
+    expect(tools.get("session_tree")?.readOnlyHint).toBe(true)
     expect(tools.get("session_usage")?.readOnlyHint).toBe(true)
     expect(tools.get("tool_help")?.readOnlyHint).toBe(true)
     expect(tools.get("agent_kill")?.readOnlyHint).toBeUndefined()
@@ -106,24 +106,24 @@ describe("withReadOnlyHints", () => {
   it("keeps an annotation the registration already carries", async () => {
     const server = new McpServer({ name: "t", version: "0" })
     const wrapped = withReadOnlyHints(server)
-    wrapped.registerTool("session_tree", { description: "d", annotations: { readOnlyHint: false, destructiveHint: true } }, handler)
+    wrapped.registerTool("session_usage", { description: "d", annotations: { readOnlyHint: false, destructiveHint: true } }, handler)
     wrapped.registerTool("role_list", { description: "d", annotations: { destructiveHint: false } }, handler)
     const tools = await listed(server)
-    expect(tools.get("session_tree")).toMatchObject({ readOnlyHint: false, destructiveHint: true })
+    expect(tools.get("session_usage")).toMatchObject({ readOnlyHint: false, destructiveHint: true })
     expect(tools.get("role_list")).toMatchObject({ readOnlyHint: true, destructiveHint: false })
   })
 
   it("leaves the deny gate working under it: a denied tool is still refused and still announced", async () => {
     const server = new McpServer({ name: "t", version: "0" })
-    const wrapped = withReadOnlyHints(withToolDenyGate(server, [{ principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: "agentproto/session_list" }] }], "s"))
-    wrapped.tool("session_list", "d", { q: z.string().optional() }, handler)
+    const wrapped = withReadOnlyHints(withToolDenyGate(server, [{ principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: "agentproto/session_tree" }] }], "s"))
+    wrapped.tool("session_tree", "d", { q: z.string().optional() }, handler)
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
     await server.connect(serverTransport)
     const client = new Client({ name: "read-only-hints", version: "0" })
     await client.connect(clientTransport)
     const listing = await client.listTools()
-    expect(listing.tools.find(t => t.name === "session_list")?.annotations?.readOnlyHint).toBe(true)
-    const res = await client.callTool({ name: "session_list", arguments: {} })
+    expect(listing.tools.find(t => t.name === "session_tree")?.annotations?.readOnlyHint).toBe(true)
+    const res = await client.callTool({ name: "session_tree", arguments: {} })
     expect(JSON.stringify(res.content)).toContain("tool_denied")
     await client.close()
   })
