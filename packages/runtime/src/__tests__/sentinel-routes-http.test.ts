@@ -82,6 +82,31 @@ describe("sentinel routes over HTTP (shadow)", () => {
     })
   })
 
+  it("POST /sentinels webhook target refuses an invented type and reports emits/neverSent", async () => {
+    const gh = handles["local-gh"]!
+    Object.assign(gh, { emittedTypes: () => ["github.pull_request.closed", "github.check_suite.completed"] })
+    try {
+      await withServer([], async base => {
+        const post = (body: Record<string, unknown>) =>
+          fetch(`${base}/sentinels`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ target: { kind: "webhook", url: "https://example.com/hook" }, provider: "local-gh", ...body }),
+          })
+        const bad = await post({ subject: "github:o/r#1", types: ["pr.merged"] })
+        expect(bad.status).toBe(400)
+        expect(await bad.json()).toMatchObject({ error: "unknown_types" })
+        const ok = await post({ prUrl: "https://github.com/o/r/pull/1" })
+        expect(ok.status).toBe(201)
+        const view = (await ok.json()) as { emits?: string[]; neverSent?: string[] }
+        expect(view.emits).toEqual(["github.pull_request.closed", "github.check_suite.completed"])
+        expect(view.neverSent).toContain("github.issue_comment.created")
+      })
+    } finally {
+      delete (gh as { emittedTypes?: unknown }).emittedTypes
+    }
+  })
+
   it("GET /sentinels/routes lists the table and is not read as a sentinel id", async () => {
     await withServer([{ id: "gh-default", match: { subject: "github:*" }, via: ["local-gh"] }], async base => {
       const res = await fetch(`${base}/sentinels/routes`)

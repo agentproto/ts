@@ -1785,12 +1785,18 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
    *  watcher's provider cannot push (`local-gh`): those watchers can only
    *  ever be served by a poll, so the feed is fallback-active for them even
    *  when its push is healthy. */
+  /** Feeds with a watcher that can receive a workflow run event whose subject
+   *  is the repository itself (rebuilt by each `collectFeedWatchers`). */
+  const feedsWantingRuns = new Set<string>()
+
   async function collectFeedWatchers(pollable: readonly Sentinel[]): Promise<Map<string, { ids: string[]; anyPollOnly: boolean }>> {
     const groups = new Map<string, { ids: string[]; anyPollOnly: boolean }>()
+    feedsWantingRuns.clear()
     for (const sentinel of pollable) {
       const provider = await opts.resolveProvider(sentinel.provider)
       const feedKey = provider?.feedKey?.(sentinel.spec)
       if (!feedKey) continue
+      if (provider?.snapshotWants?.(sentinel.spec).workflowRuns) feedsWantingRuns.add(feedKey)
       // A poll-only watcher may be the first on a repo that never had a feed
       // record (nothing was ever delivered): the poller must see the feed.
       // Gated on the watcher being poll-only: an ensured subscription-less
@@ -1833,6 +1839,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
             await feedPoller.tick({
               subscribersOf: feed => groups.get(feed.key)?.ids ?? [],
               fallbackActive: feed => feedFallbackActive(feed) || (groups.get(feed.key)?.anyPollOnly ?? false),
+              snapshotHint: feed => ({ workflowRuns: feedsWantingRuns.has(feed.key) }),
             })
           }
         } catch (err) {

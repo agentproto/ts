@@ -628,5 +628,8 @@ export function agentpushSentinelProvider(opts: AgentpushProviderOptions = {}): 
     },
 
     defaultTypes: defaultTypesFor,
+    // Not declared: agentpush passes through the envelopes its hosted source
+    // builds (`toSentinelEvent` re-maps nothing), not our webhook normaliser, so
+    // which actions it sends is not ours to say. Nothing is claimed or refused.
   }
 }

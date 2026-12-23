@@ -59,9 +59,11 @@ To add a provider for another system, see
    agentproto sentinel watch pr https://github.com/owner/repo/pull/42 --session sess_abc123
    ```
 
-3. **`local-gh` polls.** Every 15-60 seconds (faster right after recent
-   activity, slower once a sentinel's been quiet for 10+ minutes), the
-   daemon diffs the PR's state over the host's already-authenticated `gh`
+3. **`local-gh` polls.** Through one check shared by every watch of a
+   repository, at most once a minute (120 checks an hour for all repositories
+   together, 15 minutes of silence after a rate limit; expect one to a few
+   minutes, not seconds), the daemon diffs the PR's state over the host's
+   already-authenticated `gh`
    CLI - no credentials to configure, no public URL, no webhook to manage.
    It produces events for: the checks of the current head reaching a verdict,
    a review submitted, the PR closing or merging. A new commit produces no
@@ -83,10 +85,15 @@ To add a provider for another system, see
    If the session crashed or was torn down, a push provider (`webhook`,
    `agentpush`) restarts it before delivering. Under `local-gh` every event is a
    catch-up event and never resumes anything: it is parked. A session closed on
-   purpose, archived or replaced is never resumed by either: the notice goes
-   to its successor session if it has one, else to its live parent (the watch
-   moves there; the first notice is prefixed `[for closed session ...]`), at
-   the notice's own urgency. It is parked only when there is neither.
+   purpose, archived or replaced is never resumed by either. With a successor,
+   the notice goes to the successor and the watch moves there, when the
+   successor is alive. When the successor is not alive, the notice is parked and
+   the watch is marked orphaned, and it does NOT fall back to the parent: a
+   catch-up event (every `local-gh` event) never starts a session, and a live
+   event from a push provider restarts the successor only if that one is not
+   itself retired. With no successor, the notice goes to the live parent (the
+   watch moves there; the first notice is prefixed `[for closed session ...]`),
+   at the notice's own urgency, else it is parked.
 
    Parked events are kept in `sentinels-parked.jsonl` and retried when that
    same session id starts again (a resume or restart) or when the sentinel is
@@ -110,6 +117,16 @@ To add a provider for another system, see
    `agentpush` sentinel only receives the types it subscribes to, so keep a
    `github.pull_request.*` type (the default set has `synchronize`) or nothing
    is marked. `local-gh` only ever reports the current head.
+
+   **Types are checked at creation.** `sentinel_watch` and `agentproto
+   sentinel watch --types` refuse a name that no provider of the subject can
+   send (`pr.merged`, `ci.failed`; a merge is `github.pull_request.closed`
+   with `data.merged`) and create nothing. A real type the chosen provider
+   never sends (a comment under `local-gh`) is created if another requested
+   type can arrive, and listed as `neverSent`, which the CLI prints as a
+   warning; if none can arrive the call is refused and names the provider that
+   would send it. The result also carries `emits`, what the provider sends. A
+   daemon older than this check stores any name silently.
 
 ## Listing, stopping, expiry
 
@@ -179,9 +196,10 @@ With neither configured, `--provider` omitted always resolves to `local-gh`.
   starts a new turn immediately, queues, or just sits in the inbox as `fyi`
   is ordinary inbox-delivery behaviour, not something sentinels add on top.
 - **A deliberately closed, archived or replaced session is never resumed**
-  to receive an event - the notice goes to its successor or, failing that,
-  its live parent, never silently dropped, but also never forces a closed
-  session back open.
+  to receive an event - the notice goes to its successor when it is alive, or,
+  when there is no successor, to its live parent; a successor that is not alive
+  gets it parked, not forwarded to the parent. Never silently dropped, but also
+  never forces a closed session back open.
 - **No non-GitHub external source built in.** The built-in providers watch
   GitHub subjects and this daemon's own sessions (`session:<id>`); there's no
   built-in sentinel for, say, a CI system that isn't GitHub Actions reporting

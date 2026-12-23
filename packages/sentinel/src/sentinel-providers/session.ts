@@ -511,5 +511,9 @@ export function sessionSentinelProvider(deps: SessionSentinelDeps): SentinelProv
     defaultTypes(subject: string): string[] {
       return parseSessionSubject(subject) ? [...SESSION_DEFAULT_TYPES] : []
     },
+
+    emittedTypes(subject: string): readonly string[] | undefined {
+      return parseSessionSubject(subject) ? SESSION_DEFAULT_TYPES : undefined
+    },
   }
 }

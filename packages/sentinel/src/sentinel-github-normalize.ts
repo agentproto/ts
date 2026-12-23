@@ -30,6 +30,30 @@ export const GITHUB_DEFAULT_PR_TYPES: readonly string[] = [
   "github.issue_comment.created",
 ]
 
+/** The actions GitHub documents for each webhook event the normaliser handles
+ *  ("Webhook events and payloads", checked 2026-12). The normaliser maps every
+ *  action to `github.<event>.<action>` and drops none, and the webhook hook
+ *  subscribes to all five events, so each of these can arrive. */
+export const GITHUB_DOCUMENTED_ACTIONS: Readonly<Record<string, readonly string[]>> = {
+  pull_request: [
+    "assigned", "auto_merge_disabled", "auto_merge_enabled", "closed", "converted_to_draft", "demilestoned",
+    "dequeued", "edited", "enqueued", "labeled", "locked", "milestoned", "opened", "ready_for_review",
+    "reopened", "review_request_removed", "review_requested", "stacked", "synchronize", "unassigned",
+    "unlabeled", "unlocked",
+  ],
+  pull_request_review: ["dismissed", "edited", "submitted"],
+  check_suite: ["completed", "requested", "rerequested"],
+  workflow_run: ["completed", "in_progress", "requested"],
+  issue_comment: ["created", "deleted", "edited", "pinned", "unpinned"],
+}
+
+/** Every type `normalizeGithubEvent` can produce, exact: a name outside this
+ *  list (`github.pull_request.merged`, `github.check_suite.failed`) is never
+ *  sent by a GitHub provider. */
+export const GITHUB_EMITTED_TYPES: readonly string[] = Object.entries(GITHUB_DOCUMENTED_ACTIONS).flatMap(
+  ([event, actions]) => actions.map(action => `github.${event}.${action}`),
+)
+
 // ── Input / output ────────────────────────────────────────────────────
 
 export interface GithubNormalizeInput {

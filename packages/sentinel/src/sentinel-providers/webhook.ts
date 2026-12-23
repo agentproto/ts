@@ -34,7 +34,7 @@ import { randomBytes } from "node:crypto"
 
 import type { GhRunner } from "../local-types.js"
 import { sentinelPlatform } from "../platform.js"
-import { GITHUB_DEFAULT_PR_TYPES, normalizeGithubEvent } from "../sentinel-github-normalize.js"
+import { GITHUB_DEFAULT_PR_TYPES, GITHUB_EMITTED_TYPES, normalizeGithubEvent } from "../sentinel-github-normalize.js"
 import { githubFeedCapabilities } from "../sentinel-natural-key.js"
 import { getSentinelIngress, type IngressView } from "../sentinel-ingress.js"
 import { githubFeedKey } from "../sentinel-feeds.js"
@@ -695,6 +695,10 @@ export function webhookSentinelProvider(opts: WebhookProviderOptions = {}): Webh
 
     defaultTypes(subject: string): string[] {
       return repoOfSubject(subject) ? [...GITHUB_DEFAULT_PR_TYPES] : []
+    },
+
+    emittedTypes(subject: string): readonly string[] | undefined {
+      return repoOfSubject(subject) ? GITHUB_EMITTED_TYPES : undefined
     },
   }
 }
