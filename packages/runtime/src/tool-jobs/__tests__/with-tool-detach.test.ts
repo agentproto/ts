@@ -562,7 +562,7 @@ describe("withToolDetach", () => {
 })
 
 describe("run table tools with a UI or an output schema", () => {
-  const runTools = { ui_run: { setting: { mode: "auto" as const, afterMs: 1000 }, waits: () => true }, schema_run: { setting: { mode: "auto" as const }, waits: () => true } }
+  const runTools = { ui_run: { setting: { mode: "auto" as const, afterMs: 1000 }, waits: () => true }, schema_run: { setting: { mode: "auto" as const }, waits: () => true }, ui_nowait: { setting: { mode: "auto" as const, afterMs: 1000 }, waits: (a: Record<string, unknown>) => a.wait === true } }
   async function mount() {
     const raw = new McpServer({ name: "t", version: "0" })
     const registry = createToolJobRegistry({ dir: mkdtempSync(join(tmpdir(), "tj-")) })
@@ -572,25 +572,25 @@ describe("run table tools with a UI or an output schema", () => {
       resolve: i => resolveDetach(i, runTools),
       injectsArgument: t => t in runTools,
       wrapsUiTool: t => t in runTools,
-      settings: () => ({ hostDefault: { mode: "never", afterMs: 1000 } }),
+      settings: () => ({ hostDefault: { mode: "auto", afterMs: 1000 } }),
     })
     registerToolJobTools(server, { registry, callerSessionId: "sess_a" })
     let release: () => void = () => {}
     const gate = new Promise<void>(r => (release = r))
     const ok = { content: [{ type: "text" as const, text: "done" }], _meta: { ui: { resourceUri: "ui://x" }, k: 1 } }
-    const seen: Record<string, unknown[]> = {}
-    const ui = { description: "x", inputSchema: { a: z.string().optional() }, _meta: { ui: { resourceUri: "ui://x" } } }
+    const shape = { a: z.string().optional(), slow: z.boolean().optional(), wait: z.boolean().optional() }
+    const ui = { description: "x", inputSchema: shape, _meta: { ui: { resourceUri: "ui://x" } } }
     const handler = async (args: unknown) => {
-      seen.args = [args]
       if ((args as { slow?: boolean }).slow) await gate
       return ok
     }
-    server.registerTool("ui_run", { ...ui, inputSchema: { slow: z.boolean().optional() } }, handler as never)
+    server.registerTool("ui_run", ui, handler as never)
     server.registerTool("ui_plain", ui, handler as never)
-    server.registerTool("schema_run", { description: "x", inputSchema: { a: z.string().optional() }, outputSchema: { ok: z.boolean() } }, (async () => ({
-      content: [{ type: "text" as const, text: "{}" }],
-      structuredContent: { ok: true },
-    })) as never)
+    server.registerTool("ui_nowait", ui, handler as never)
+    server.registerTool("schema_run", { description: "x", inputSchema: shape, outputSchema: { ok: z.boolean() } }, (async (args: unknown) => {
+      if ((args as { slow?: boolean }).slow) await gate
+      return { content: [{ type: "text" as const, text: "{}" }], structuredContent: { ok: true } }
+    }) as never)
     const [a, b] = InMemoryTransport.createLinkedPair()
     await raw.connect(b)
     const c = new Client({ name: "c", version: "0" })
@@ -625,12 +625,90 @@ describe("run table tools with a UI or an output schema", () => {
     expect(job!.result).toEqual(ok)
   })
 
-  it("a UI tool outside the table keeps the bypass, and an outputSchema tool of the table is bypassed", async () => {
-    const { c } = await mount()
-    const plain = await c.callTool({ name: "ui_plain", arguments: { detach: "always" } })
-    expect(plain).toMatchObject({ content: [{ text: "done" }] })
-    const schema = await c.callTool({ name: "schema_run", arguments: {} })
-    expect(schema).toMatchObject({ structuredContent: { ok: true } })
+  it("a non-waiting call of a UI run tool stays synchronous under a host default auto and returns the real result", async () => {
+    const { c, release, registry, ok } = await mount()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const call = c.callTool({ name: "ui_nowait", arguments: { slow: true, wait: false } })
+      for (let i = 0; i < 5; i++) {
+        await vi.advanceTimersByTimeAsync(1000)
+        await new Promise<void>(r => setImmediate(r))
+      }
+      expect(registry.listByCaller("sess_a")).toEqual([])
+      release()
+      expect(await call).toEqual(ok)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(registry.listByCaller("sess_a")).toEqual([])
+  })
+
+  it("a UI tool outside the table and an outputSchema tool are bypassed: no detach argument, no job past the threshold", async () => {
+    const { c, release, registry, ok } = await mount()
+    const tools = (await c.listTools()).tools
+    const hasDetach = (n: string) => Object.hasOwn((tools.find(t => t.name === n)!.inputSchema.properties ?? {}) as object, "detach")
+    expect(hasDetach("ui_run")).toBe(true)
+    expect(hasDetach("ui_plain")).toBe(false)
+    expect(hasDetach("schema_run")).toBe(false)
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const calls = [
+        c.callTool({ name: "ui_plain", arguments: { slow: true } }),
+        c.callTool({ name: "schema_run", arguments: { slow: true } }),
+      ]
+      // Past the 1000 ms threshold, well under the client's own 60 s request timeout.
+      for (let i = 0; i < 5; i++) {
+        await vi.advanceTimersByTimeAsync(1000)
+        await new Promise<void>(r => setImmediate(r))
+      }
+      expect(registry.listByCaller("sess_a")).toEqual([])
+      release()
+      const [plain, schema] = await Promise.all(calls)
+      expect(plain).toEqual(ok)
+      expect(schema).toMatchObject({ structuredContent: { ok: true } })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(registry.listByCaller("sess_a")).toEqual([])
   })
 })
 
+describe("run table tool at the job cap", () => {
+  it("a call that does not wait returns its plain result; a waiting call carries the cap note", async () => {
+    const runTools = { cap_run: { setting: { mode: "always" as const }, waits: (a: Record<string, unknown>) => a.wait === true } }
+    const raw = new McpServer({ name: "t", version: "0" })
+    const registry = createToolJobRegistry({ dir: mkdtempSync(join(tmpdir(), "tj-")) })
+    const server = withToolDetach(raw, {
+      callerSessionId: "sess_cap",
+      registry,
+      resolve: i => resolveDetach(i, runTools),
+      injectsArgument: t => t in runTools,
+      settings: () => ({ hostDefault: { mode: "never", afterMs: 1000 } }),
+    })
+    registerToolJobTools(server, { registry, callerSessionId: "sess_cap" })
+    let release: () => void = () => {}
+    const gate = new Promise<void>(r => (release = r))
+    server.tool("cap_run", "x", { wait: z.boolean().optional(), hold: z.boolean().optional() }, async args => {
+      if ((args as { hold?: boolean }).hold) await gate
+      return { content: [{ type: "text" as const, text: "cap-done" }] }
+    })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await raw.connect(b)
+    const c = new Client({ name: "c", version: "0" })
+    await c.connect(a)
+    for (let i = 0; i < 16; i++) expect(parse(await c.callTool({ name: "cap_run", arguments: { wait: true, hold: true } })).detached).toBe(true)
+    expect(registry.openCount("sess_cap")).toBe(16)
+    const note = (r: unknown) => (r as { _meta?: Record<string, unknown> })._meta?.["io.agentproto/detach"]
+
+    const noWait = await c.callTool({ name: "cap_run", arguments: { wait: false } })
+    expect(noWait).toEqual({ content: [{ type: "text", text: "cap-done" }] })
+    expect(note(noWait)).toBeUndefined()
+
+    const waiting = await c.callTool({ name: "cap_run", arguments: { wait: true } })
+    expect(note(waiting)).toMatchObject({ detached: false, reason: "job-cap" })
+    release()
+    for (let i = 0; i < 200 && registry.openCount("sess_cap") > 0; i++) await sleep(5)
+    expect(registry.openCount("sess_cap")).toBe(0)
+  }, 15_000)
+})

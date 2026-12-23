@@ -187,6 +187,8 @@ export function resolveDetach(
   const builtin =
     (input.configTargetId !== undefined ? builtinDetachSetting(input.configTargetId, args, runTools) : undefined) ??
     builtinDetachSetting(input.targetId, args, runTools)
+  // The run table matches native names only: `configTargetId` is set only for exposed app tools and
+  // imported calls, so it never applies to a run tool.
   const runNative = nativeName(input.targetId)
   // A run tool whose call does not wait keeps its fast answer (it carries an id): synchronous
   // unless the call itself asks, whatever the session, config or host default says.

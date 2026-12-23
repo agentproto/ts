@@ -16,7 +16,9 @@
  *    signal owned by the job, not by the request.
  *
  * Structural floor enforced here, whatever the resolver says: a tool that
- * declares an `outputSchema` or a UI resource (`_meta.ui`) is never wrapped.
+ * declares an `outputSchema` or a UI resource (`_meta.ui`) is never wrapped, except that a
+ * UI tool of the run table (`wrapsUiTool`) is wrapped: its immediate and non-waiting results
+ * are untouched, and only a detached call has no panel. An `outputSchema` always bypasses.
  * The rest of the floor (no caller, tool-job tools, approval resolution,
  * agent tasks, input-required, job cap) lives in the resolver.
  */
@@ -162,7 +164,7 @@ interface Prepared {
   sdkArgs: boolean
   /** The `detach` argument was added to the schema and must be stripped. */
   injected: boolean
-  /** The tool declares an outputSchema or a UI resource: pass it through. */
+  /** The tool declares an outputSchema, or a UI resource and is not a run-table tool (`wrapsUiTool`): pass it through. */
   bypass: boolean
 }
 
