@@ -429,7 +429,7 @@ describe("HTTP /tasks", () => {
   })
 
   it("PATCH hold: invalid shapes are 400 invalid_hold; valid sets and null clears", async () => {
-    const { ledger } = harness()
+    const { ledger, seen } = harness()
     const t = mk(ledger)
     for (const bad of [{ kind: "nope", reason: "r" }, { kind: "external" }, { kind: "external", reason: "" }, "x"]) {
       const r = await http(ledger, "PATCH", `/tasks/${t.taskId}`, { rev: t.rev, hold: bad })
@@ -439,6 +439,7 @@ describe("HTTP /tasks", () => {
     const set = await http(ledger, "PATCH", `/tasks/${t.taskId}`, { rev: t.rev, hold: { kind: "needs-input", reason: "which db?" } })
     expect(set.status).toBe(200)
     expect(set.body.task.hold).toMatchObject({ kind: "needs-input", reason: "which db?" })
+    expect(seen.at(-1)).toMatchObject({ change: "flagged", actor: "operator" })
     const cleared = await http(ledger, "PATCH", `/tasks/${t.taskId}`, { rev: set.body.task.rev, hold: null })
     expect(cleared.status).toBe(200)
     expect(cleared.body.task.hold).toBeUndefined()
