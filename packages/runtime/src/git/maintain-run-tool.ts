@@ -185,6 +185,20 @@ export const maintainRunInputShape = {
 		.boolean()
 		.optional()
 		.describe("Below branch_gc's line-coverage guard, only an operator approval reclaims."),
+	resolveLeftovers: z
+		.boolean()
+		.optional()
+		.describe(
+			"With applyMerged, settle work left idle for 48 h by stopped sessions: commit uncommitted changes locally, " +
+				"push reviewed `salvage` work as a draft PR (never unpushed work to a public repo) and remove its worktree. " +
+				"Doubtful cases are listed in the report, untouched. Default false.",
+		),
+	maxDraftPrs: z
+		.number()
+		.int()
+		.min(0)
+		.optional()
+		.describe("With resolveLeftovers, most draft PRs opened per repo and run. Default 5."),
 	maxReviews: z
 		.number()
 		.int()
@@ -360,6 +374,8 @@ export async function runMaintainRun(input: MaintainRunInput, deps: MaintainRunD
 		...(input.applyMerged !== undefined ? { applyMerged: input.applyMerged } : {}),
 		...(input.applyReviewed !== undefined ? { applyReviewed: input.applyReviewed } : {}),
 		...(input.requireOperatorBelowGuard !== undefined ? { requireOperatorBelowGuard: input.requireOperatorBelowGuard } : {}),
+		...(input.resolveLeftovers !== undefined ? { resolveLeftovers: input.resolveLeftovers } : {}),
+		...(input.maxDraftPrs !== undefined ? { maxDraftPrs: input.maxDraftPrs } : {}),
 		...(input.maxReviews !== undefined ? { maxReviews: input.maxReviews } : {}),
 		...(input.reviewPreset !== undefined ? { reviewPreset: input.reviewPreset } : {}),
 		...(input.notify !== undefined ? { notify: input.notify } : {}),

@@ -46,7 +46,7 @@ export const maintainToolDoc = defineToolFamilyDoc({
       returns: "`runs[].runId` for `workflow_status`, `runs[].error` for a repo that did not start, `skipped` and `excluded`, `supervisorSessionId` (the parent of every reviewer: the permanent `repo-maintenance` agent unless you name another) or `supervisorError` (it could not start, reviewers are root sessions).",
       pitfalls: [
         "One of `all` or `repos` is required; without `all`, only the listed repos run (no discovery, no config repos).",
-        "`applyReviewed` has effect only with `applyMerged`; it lets agreeing `review`-class branches be deleted, still behind the line-coverage guard.",
+        "`applyReviewed` has effect only with `applyMerged`; it lets agreeing `review`-class branches be deleted, still behind the line-coverage guard. `resolveLeftovers` needs it too: it commits, pushes and opens draft PRs.",
         "A repo that fails to start is reported in its own `error` and the others still run; the call is an error only when no run started.",
         "`maxReviews`, `reviewPreset` and `notify` default to the daemon config's `maintain` section.",
         "Several clones of one `origin` are maintained once (a named repo, else a registered workspace, else the latest fetch); the others come back in `skipped` as `clone-of:<repo>` and are not reviewed.",

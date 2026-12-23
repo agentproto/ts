@@ -524,6 +524,8 @@ export interface MaintainRunOptions {
 	applyMerged?: boolean
 	applyReviewed?: boolean
 	requireOperatorBelowGuard?: boolean
+	resolveLeftovers?: boolean
+	maxDraftPrs?: number
 	maxReviews?: number
 	reviewPreset?: string
 	notify?: MaintainNotifyConfig
@@ -547,6 +549,8 @@ export function maintainWorkflowInput(
 		applyMerged: opts.applyMerged === true,
 		applyReviewed: opts.applyReviewed === true,
 		...(opts.requireOperatorBelowGuard === true ? { requireOperatorBelowGuard: true } : {}),
+		...(opts.resolveLeftovers === true ? { resolveLeftovers: true } : {}),
+		...(opts.maxDraftPrs !== undefined ? { maxDraftPrs: opts.maxDraftPrs } : {}),
 		...(reviewPreset !== undefined ? { reviewPreset } : {}),
 		...(maxReviews !== undefined ? { maxReviews } : {}),
 		...(notify !== undefined ? { notify } : {}),

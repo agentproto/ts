@@ -1,5 +1,5 @@
 /**
- * `agentproto maintain [--repo <dir>]... [--all] [--apply-merged] [--apply-reviewed] [--require-operator-below-guard] [--review-preset <name>] [--review-model-small <id>] [--review-model-large <id>] [--review-profile <name>] [--max-reviews <n>] [--worktrees-root <dir>]... [--wait] [--json]`
+ * `agentproto maintain [--repo <dir>]... [--all] [--apply-merged] [--apply-reviewed] [--require-operator-below-guard] [--resolve-leftovers] [--max-draft-prs <n>] [--review-preset <name>] [--review-model-small <id>] [--review-model-large <id>] [--review-profile <name>] [--max-reviews <n>] [--worktrees-root <dir>]... [--wait] [--json]`
  *
  * Convenience shortcut over `agentproto workflow run-file` for the built-in
  * `repo-maintenance` app's `maintain` workflow (`@agentproto/apps`'s
@@ -52,7 +52,7 @@ import {
 const USAGE = `agentproto maintain — plan/review (and optionally apply) branch + worktree gc for a repo
 
 Usage:
-  agentproto maintain [--repo <dir>]... [--all] [--apply-merged] [--apply-reviewed] [--require-operator-below-guard] [--review-preset <name>] [--review-model-small <id>] [--review-model-large <id>] [--review-profile <name>] [--max-reviews <n>] [--worktrees-root <dir>]... [--wait] [--json]
+  agentproto maintain [--repo <dir>]... [--all] [--apply-merged] [--apply-reviewed] [--require-operator-below-guard] [--resolve-leftovers] [--max-draft-prs <n>] [--review-preset <name>] [--review-model-small <id>] [--review-model-large <id>] [--review-profile <name>] [--max-reviews <n>] [--worktrees-root <dir>]... [--wait] [--json]
   agentproto maintain --help
 
   --repo <dir>     Any dir inside the repo. Repeatable. Default: cwd's git
@@ -98,6 +98,15 @@ Usage:
   --review-profile <name>
                    Named auth profile the reviewers given by
                    --review-model-small/--review-model-large bill.
+  --resolve-leftovers
+                   With --apply-merged, settle what stopped sessions left idle
+                   for 48 h: commit uncommitted changes locally, open a draft
+                   PR for reviewed work worth keeping (never pushes unpushed
+                   work to a public repo), then remove its worktree. What is
+                   doubtful stays untouched, listed in the report.
+  --max-draft-prs <n>
+                   With --resolve-leftovers, most draft PRs per repo (default 5,
+                   0 opens none).
   --max-reviews <n> Most unmerged branches to send to a reviewer this run
                    (newest tip first). Default: the workflow's own (40).
                    Branches with a stored verdict are never re-reviewed, so
@@ -206,6 +215,8 @@ export async function runMaintain(args: readonly string[]): Promise<number> {
 			"apply-merged": { type: "boolean" },
 			"apply-reviewed": { type: "boolean" },
 			"require-operator-below-guard": { type: "boolean" },
+			"resolve-leftovers": { type: "boolean" },
+			"max-draft-prs": { type: "string" },
 			"review-preset": { type: "string" },
 			"review-model-small": { type: "string" },
 			"review-model-large": { type: "string" },
@@ -231,6 +242,13 @@ export async function runMaintain(args: readonly string[]): Promise<number> {
 		return 2
 	}
 
+	const maxDraftPrs = values["max-draft-prs"]?.trim() === "0" ? 0 : parseMaxReviews(values["max-draft-prs"])
+	if (maxDraftPrs === null) {
+		process.stderr.write(
+			`agentproto maintain: --max-draft-prs must be 0 or a positive integer, got "${values["max-draft-prs"]}"\n`,
+		)
+		return 2
+	}
 	const maxReviews = parseMaxReviews(values["max-reviews"])
 	if (maxReviews === null) {
 		process.stderr.write(
@@ -317,6 +335,8 @@ export async function runMaintain(args: readonly string[]): Promise<number> {
 		applyMerged: values["apply-merged"] === true,
 		applyReviewed: values["apply-reviewed"] === true,
 		requireOperatorBelowGuard: values["require-operator-below-guard"] === true,
+		...(values["resolve-leftovers"] === true ? { resolveLeftovers: true } : {}),
+		...(maxDraftPrs !== undefined ? { maxDraftPrs } : {}),
 		...(flagPreset !== undefined ? { reviewPreset: flagPreset } : {}),
 		...(maxReviews !== undefined ? { maxReviews } : {}),
 	}

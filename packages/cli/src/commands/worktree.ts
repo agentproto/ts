@@ -43,6 +43,8 @@ import { parseArgs } from "node:util"
 import { randomUUID } from "node:crypto"
 import { resolve, dirname, basename, join } from "node:path"
 import { existsSync, readdirSync } from "node:fs"
+import { realpath } from "node:fs/promises"
+import { listInstalledApps } from "../app-serve.js"
 import { discoverDaemon, httpGetJson } from "./_daemon-helpers.js"
 import { execFile, spawnSync } from "node:child_process"
 import { runTool } from "@agentproto/driver"
@@ -64,6 +66,7 @@ import {
   parseGithubOwnerRepo,
   FileVerdictMemoStore,
   FileBranchVerdictStore,
+  resolveLeftovers,
   listWorktreeStatuses,
   repoLabel,
   detectDefaultBranch,
@@ -759,6 +762,11 @@ function fromGcPlanEntryView(view: WorktreeGcPlanEntryView): GcPlanEntry {
   }
 }
 
+/** Real directories of the installed apps: a leftover worktree holding one is in use. */
+async function installedAppDirs(): Promise<string[]> {
+  return Promise.all(listInstalledApps().map(a => realpath(a.dir).catch(() => a.dir)))
+}
+
 /**
  * Concrete `WorktreeGcRunner` for the daemon — the injected port behind
  * `worktree_gc` and `POST /worktrees/gc`. Lives in the CLI (not the runtime)
@@ -781,6 +789,8 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
     activeMinutes: activeMinutesInput,
     expectedPlan,
     reviewedPaths,
+    leftovers,
+    maxNewPrs,
     onProgress,
   }): Promise<WorktreeGcResult> => {
     const repoRoot = repoRootOf(resolve(repoRootCandidate))
@@ -802,6 +812,28 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
     const activeMinutes = activeMinutesInput ?? layered.activeMinutes
     // An explicit per-call window (even 0) overrides the layered idle window.
     const minIdleHours = activeMinutesInput !== undefined ? undefined : layered.minIdleHours
+
+    // An empty list means "nothing to settle", never "run a gc instead".
+    if (leftovers) {
+      const settled = await resolveLeftovers(leftovers, {
+        repoRoot,
+        repoName,
+        forge,
+        memo,
+        defaultBranchRef,
+        // An installed app runs from its directory with no session in it.
+        protectedPaths: [...(protectedPaths ?? []), ...(await installedAppDirs())],
+        liveSessionCwds: protectedPaths,
+        ...(noisePaths ? { noisePaths } : {}),
+        ...(ignoredArtifacts ? { ignoredArtifacts } : {}),
+        ...(activeMinutes !== undefined ? { activeMinutes } : {}),
+        ...(minIdleHours !== undefined ? { minIdleHours } : {}),
+        ...(maxNewPrs !== undefined ? { maxNewPrs } : {}),
+        verdicts: new FileBranchVerdictStore(),
+        dryRun: !apply,
+      })
+      return apply ? { mode: "apply", outcomes: [], leftovers: settled } : { mode: "plan", plan: [], leftovers: settled }
+    }
 
     // Applying a plan an earlier dry run produced: no re-plan, `applyGc` re-checks every
     // entry against it and skips whatever changed since (`skipped-stale`).

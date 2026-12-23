@@ -83,6 +83,7 @@ import {
   type LivenessState,
   type TreeState,
   type VerdictMemoStore,
+  type WorktreeStatusEntry,
 } from "./status.js"
 
 const candidates = [worktreeProvider]
@@ -271,7 +272,7 @@ export type GcHoldReason = "live-session-cwd" | "recent-activity" | "classify-fa
  * callers that need realpath-stability should normalize before passing
  * `protectedPaths` in.
  */
-function isProtectedPath(worktreePath: string, protectedPaths: readonly string[] | undefined): boolean {
+export function isProtectedPath(worktreePath: string, protectedPaths: readonly string[] | undefined): boolean {
   if (!protectedPaths || protectedPaths.length === 0) return false
   return protectedPaths.some((p) => p === worktreePath || p.startsWith(worktreePath + sep))
 }
@@ -1513,7 +1514,7 @@ async function salvageOne(
 }
 
 /** Why `entry` (a plan-time snapshot) no longer describes `fresh`, or `null` when nothing the plan recorded has moved. */
-function staleSincePlan(entry: GcPlanEntry, fresh: GitWorktreeRef, indexMtimeMs: number | null): string | null {
+function staleSincePlan(entry: Pick<GcPlanEntry, "branch" | "head" | "indexMtimeMs">, fresh: GitWorktreeRef, indexMtimeMs: number | null): string | null {
   if (entry.branch !== fresh.branch) {
     return `branch changed since the plan (${entry.branch ?? "detached"} -> ${fresh.branch ?? "detached"})`
   }
@@ -1675,17 +1676,23 @@ async function removeReviewedHold(entry: GcPlanEntry, options: ApplyGcOptions, v
   })
   if (entry.holdReason) return skip(`held at plan time (${entry.holdReason})`)
   if (!entry.branch) return skip("detached HEAD: no branch for branch gc to judge")
-  const nowMs = options.nowMs ?? Date.now()
-  // Index mtime before the status read, as in `applyOne`.
-  const indexActivity = await readIndexActivity(options.repoRoot, entry.path, options.activeMinutes, nowMs, options.minIdleHours)
-  const fresh = await findWorktree(options.repoRoot, entry.path)
-  if (!fresh) return { path: entry.path, branch: entry.branch, result: "aborted-vanished" }
-  const stale = staleSincePlan(entry, fresh, indexActivity.mtimeMs)
-  if (stale) return skip(stale, fresh.branch)
+  return removeWorktreeKeepBranch(entry, options, async (status, fresh) => {
+    if (status.integration.state === "open") return `open PR #${status.integration.pr}`
+    const verdict = await verdicts.get(options.repoName, fresh.head)
+    if (!verdict) return `no stored verdict for tip ${fresh.head.slice(0, 9)}`
+    if (verdict.gate?.agree !== true) return `stored verdict for tip ${fresh.head.slice(0, 9)} does not agree`
+    return null
+  })
+}
+
+/** A worktree and its status as they are right now, with gc's own noise and ignored-data rules; null when it is gone. */
+export async function freshGcStatus(path: string, options: ApplyGcOptions): Promise<{ worktree: GitWorktreeRef; status: WorktreeStatusEntry } | null> {
+  const worktree = await findWorktree(options.repoRoot, path)
+  if (!worktree) return null
   const status = await computeWorktreeStatus({
     repoRoot: options.repoRoot,
     repoName: options.repoName,
-    worktree: fresh,
+    worktree,
     forge: options.forge,
     memo: options.memo,
     defaultBranchRef: options.defaultBranchRef,
@@ -1695,15 +1702,42 @@ async function removeReviewedHold(entry: GcPlanEntry, options: ApplyGcOptions, v
     ignoredArtifacts: resolveGcIgnoredArtifacts(options.ignoredArtifacts),
     ...(options.liveSessionCwds ? { liveSessionCwds: options.liveSessionCwds } : {}),
   })
+  return { worktree, status }
+}
+
+/**
+ * Remove a worktree and keep its branch, after re-reading everything the
+ * decision rests on: the ref (branch, HEAD, index), a clean tree, no session,
+ * no recent activity, no ignored data. `refuse` adds the caller's own
+ * condition: the reason not to remove, or null.
+ */
+export async function removeWorktreeKeepBranch(
+  entry: Pick<GcPlanEntry, "path" | "branch" | "head" | "indexMtimeMs">,
+  options: ApplyGcOptions,
+  refuse?: (status: WorktreeStatusEntry, fresh: GitWorktreeRef) => Promise<string | null>,
+): Promise<GcApplyOutcome> {
+  const skip = (reason: string, branch: string | null = entry.branch): GcApplyOutcome => ({
+    path: entry.path,
+    branch,
+    result: "skipped-stale",
+    reason,
+  })
+  if (isProtectedPath(entry.path, options.protectedPaths)) return skip("a live session is running in it")
+  const nowMs = options.nowMs ?? Date.now()
+  // Index mtime before the status read, as in `applyOne`.
+  const indexActivity = await readIndexActivity(options.repoRoot, entry.path, options.activeMinutes, nowMs, options.minIdleHours)
+  const read = await freshGcStatus(entry.path, options)
+  if (!read) return { path: entry.path, branch: entry.branch, result: "aborted-vanished" }
+  const { worktree: fresh, status } = read
+  const stale = staleSincePlan(entry, fresh, indexActivity.mtimeMs)
+  if (stale) return skip(stale, fresh.branch)
   if (status.tree.state !== "clean") return skip(`tree is ${status.tree.state}`, fresh.branch)
   if (status.liveness.state !== "idle" || livenessSessionCount(status.liveness) > 0) {
     return skip(`not idle (liveness ${status.liveness.state})`, fresh.branch)
   }
-  if (status.integration.state === "open") return skip(`open PR #${status.integration.pr}`, fresh.branch)
   if (indexActivity.active) return skip("recent activity in the worktree", fresh.branch)
-  const verdict = await verdicts.get(options.repoName, fresh.head)
-  if (!verdict) return skip(`no stored verdict for tip ${fresh.head.slice(0, 9)}`, fresh.branch)
-  if (verdict.gate?.agree !== true) return skip(`stored verdict for tip ${fresh.head.slice(0, 9)} does not agree`, fresh.branch)
+  const refused = (await refuse?.(status, fresh)) ?? null
+  if (refused !== null) return skip(refused, fresh.branch)
   // Final ignored re-check, same as `reclaimOne`'s: the reviewed removal is
   // the same destructive primitive, and a precious ignored entry created
   // since the status read is invisible to every guard above it.

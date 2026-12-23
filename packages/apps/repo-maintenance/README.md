@@ -67,6 +67,11 @@ The `maintain` workflow, one run:
    guard. Without `applyReviewed` the report prints
    `agentproto worktree rm <path> --keep-branch` for them instead. Without
    `applyMerged` the checkpoint apply is another dry-run plan.
+   With `resolveLeftovers: true` a step before these settles what stopped
+   sessions left idle for 48 h: uncommitted changes are committed locally for
+   the next review, `salvage` tips become draft PRs (`maxDraftPrs`, default 5
+   per run) and lose their worktree. See "Leftovers" in the `maintain`
+   workflow's `WORKFLOW.md` for what it refuses.
 5. Reports a markdown summary, and (only when `notify` is set AND there's a
    reclaimable ref or a review candidate) sends it through the daemon's
    provider-agnostic outbound primitive, `transmit_message` (`bind: false`,

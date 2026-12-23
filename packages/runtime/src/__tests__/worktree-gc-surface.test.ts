@@ -424,6 +424,30 @@ describe("worktree_gc — MCP tool", () => {
     }
   })
 
+  it("forwards leftovers and maxNewPrs, dry by default, and refuses a malformed one", async () => {
+    const { runner, seen } = recordingRunner()
+    const h = await harness(runner)
+    try {
+      const leftovers = [
+        { action: "park", path: "/wt/a", sha: "abc1234" },
+        { action: "publish", branch: "feat", sha: "def5678", title: "feat: keep" },
+      ]
+      await h.client.callTool({ name: "worktree_gc", arguments: { repoRoot: "/repo", leftovers } })
+      expect(seen()).toMatchObject({ apply: false, leftovers })
+      await h.client.callTool({ name: "worktree_gc", arguments: { repoRoot: "/repo", apply: true, leftovers, maxNewPrs: 0 } })
+      expect(seen()).toMatchObject({ apply: true, leftovers, maxNewPrs: 0 })
+      // An empty list reaches the runner as such: dropped, it would become a full gc apply.
+      await h.client.callTool({ name: "worktree_gc", arguments: { repoRoot: "/repo", apply: true, leftovers: [] } })
+      expect(seen()).toMatchObject({ apply: true, leftovers: [] })
+      const bad = await h.client
+        .callTool({ name: "worktree_gc", arguments: { repoRoot: "/repo", apply: true, leftovers: [{ action: "delete", path: "/wt/a" }] } })
+        .then(r => (r as { isError?: boolean }).isError, () => true)
+      expect(bad).toBe(true)
+    } finally {
+      await h.close()
+    }
+  })
+
   it("coerces mcpBool string args ('true'/'false')", async () => {
     const { runner, seen } = recordingRunner()
     const h = await harness(runner)

@@ -1,7 +1,7 @@
 # `agentproto maintain`
 
 ```text
-agentproto maintain [--repo <dir>]... [--all] [--apply-merged] [--apply-reviewed] [--review-preset <name>] [--review-model-small <id>] [--review-model-large <id>] [--review-profile <name>] [--max-reviews <n>] [--worktrees-root <dir>]... [--wait] [--json]
+agentproto maintain [--repo <dir>]... [--all] [--apply-merged] [--apply-reviewed] [--resolve-leftovers] [--max-draft-prs <n>] [--review-preset <name>] [--review-model-small <id>] [--review-model-large <id>] [--review-profile <name>] [--max-reviews <n>] [--worktrees-root <dir>]... [--wait] [--json]
 ```
 
 Convenience shortcut over `agentproto workflow run-file` for the built-in
@@ -93,6 +93,8 @@ branch.
 | `--apply-merged` | `false` | Apply (reclaim-class only) after review. When used with `--all`, applies to every repo. |
 | `--apply-reviewed` | `false` | With `--apply-merged`, also reclaim `review`-class branches whose stored verdict agreed (`includeReviewed: true`). `branch_gc` refuses approvals below its line-coverage guard (default 95%) unless its verified-pr pass proves them, and reports them; ignored without `--apply-merged`. |
 | `--require-operator-below-guard` | `false` | Workflow input `requireOperatorBelowGuard`: turn the verified-pr, dep-bump and history-covered passes off, so below the guard only an operator approval reclaims. |
+| `--resolve-leftovers` | `false` | With `--apply-merged`, settle work left idle for 48 h (or the repo's `gc.minIdleHours`) by stopped sessions. Uncommitted changes and detached commits are committed on a branch, locally, for the next run's review; a `salvage` tip is pushed, opened as a draft PR and its worktree removed, branch kept. Never pushes a possible secret, nor unpushed work to a public repo. Doubtful cases are untouched and listed under "Needs your answer". Workflow input `resolveLeftovers`. |
+| `--max-draft-prs <n>` | `5` | With `--resolve-leftovers`, most draft PRs opened per repo and run (workflow input `maxDraftPrs`); the rest wait for the next run. |
 | `--review-preset <name>` | config `maintain.reviewPreset`, else daemon `modelRolePreset` | Reviewer model set for this run: `opus`, `sonnet`, `haiku`, `go-free`, `free-sonnet` (see [`modelRolePreset`](../reference/config-schema.md#modelrolepreset-string)). Each reviewer spawns on the adapter its model needs, so `go-free` runs on opencode. |
 | `--review-model-small <id>`, `--review-model-large <id>` | none | Reviewer model for the small-residual / large-residual (and retry) reviewer this run. Passed as the workflow's `reviewModelSmall` / `reviewModelLarge`, the `input` layer of the model roles: it wins over a repo's `agentproto.json` `models` pin, the daemon config `models` and `--review-preset`. See [Reviewer models](#reviewer-models-presets-and-repo-pins). |
 | `--review-profile <name>` | none | Named auth profile the reviewers given by `--review-model-small` / `--review-model-large` bill (`reviewProfileSmall` / `reviewProfileLarge`). Alone (no model flag) it exits `2`. |
@@ -260,6 +262,7 @@ without the CLI, for MCP callers and routines
 | `all` | The `--all` repo set: registered workspaces + discovered repos + `maintain.repos` - `maintain.exclude`, one checkout per `origin`. |
 | `repos` | Explicit repos (any dir inside each). With `all`, added on top. One of `all`/`repos` is required. |
 | `applyMerged`, `applyReviewed`, `requireOperatorBelowGuard` | As the CLI flags. |
+| `resolveLeftovers`, `maxDraftPrs` | As `--resolve-leftovers` and `--max-draft-prs`. |
 | `maxReviews`, `reviewPreset`, `notify` | Default to `maintain.*` in the config. |
 | `models` | Reviewer model per role for this run: `{ "review.small"?: <model> \| { model, profile? }, "review.large"?: ... }`. The `input` layer: wins over a repo's `agentproto.json` pin, the daemon config `models` and `reviewPreset`. |
 | `supervisorSessionId` | Session the reviewer sessions nest under. Default: the app's permanent `repo-maintenance` agent, started when it is not live. |

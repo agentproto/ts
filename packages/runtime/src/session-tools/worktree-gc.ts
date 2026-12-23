@@ -219,6 +219,34 @@ export function registerWorktreeGcTools(ctx: SessionToolsContext): void {
             "open PR, and the branch verdict store holds an agreeing verdict for the exact " +
             "tip. Otherwise `skipped-stale` with the reason."
         ),
+      leftovers: z
+        .array(
+          z.discriminatedUnion("action", [
+            z.object({ action: z.literal("park"), path: z.string().min(1), sha: z.string().min(7) }),
+            z.object({
+              action: z.literal("publish"),
+              branch: z.string().min(1),
+              sha: z.string().min(7),
+              path: z.string().min(1).optional(),
+              title: z.string().min(1),
+              body: z.string().optional(),
+            }),
+          ])
+        )
+        .optional()
+        .describe(
+          "Settle these idle leftovers and nothing else (no reclaim, no " +
+            "salvage). `park` commits an idle worktree's uncommitted changes on its own branch, " +
+            "locally (a detached one gets a `leftover/*` branch). `publish` pushes a tip whose " +
+            "stored verdict is `salvage`, opens a DRAFT PR and removes the worktree, keeping the " +
+            "branch. Each is re-checked first (same tip, idle for the configured window or 48 h, " +
+            "no live session, no secret, never an unpushed tip to a public repo). Results are in " +
+            "`leftovers`: `parked`, `published`, `needs-human` or `skipped`, with the reason. Without " +
+            "`apply`, only the checks run (`would-park`, `would-publish`)."
+        ),
+      maxNewPrs: mcpNumber
+        .optional()
+        .describe("With `leftovers`: most PRs this call may open. Default: no limit."),
       wait: mcpBool
         .optional()
         .describe(
@@ -281,6 +309,8 @@ export function registerWorktreeGcTools(ctx: SessionToolsContext): void {
             ...(typeof input.activeMinutes === "number" ? { activeMinutes: input.activeMinutes } : {}),
             ...(expectedPlan ? { expectedPlan } : {}),
             ...(input.reviewedPaths?.length ? { reviewedPaths: input.reviewedPaths } : {}),
+            ...(input.leftovers ? { leftovers: input.leftovers } : {}),
+            ...(typeof input.maxNewPrs === "number" ? { maxNewPrs: input.maxNewPrs } : {}),
             onProgress: (done, total, path) => report({ done, total, current: path }),
           })
         )

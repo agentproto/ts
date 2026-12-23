@@ -282,6 +282,10 @@ describe("repo-maintenance maintain workflow — shape", () => {
       "verdictLookupTips:transform",
       "verdictRecords:map",
       "reviewedWorktreePaths:transform",
+      "leftoverRequests:transform",
+      "leftoverTargets:transform",
+      "leftoverResolveTry:map",
+      "leftoverResolve:transform",
       "worktreeGcApply:tool",
       "branchGcApplyTry:map",
       "branchGcApply:transform",
@@ -289,6 +293,7 @@ describe("repo-maintenance maintain workflow — shape", () => {
       "checkpointGcApply:transform",
       "approvalScript:transform",
       "runHealth:transform",
+      "leftoverQuestions:transform",
       "partFailures:transform",
       "report:transform",
       "notifyPlan:transform",
@@ -2638,6 +2643,161 @@ describe("repo-maintenance maintain: salvage follow-up", () => {
     expect((await run({ config: false })).gates).toEqual([])
     expect((await run({ config: true, input: { openDraftPrs: false } })).gates).toEqual([])
     expect((await run({ config: "throw", input: { openDraftPrs: true } })).gates).toHaveLength(2)
+  })
+})
+
+describe("repo-maintenance maintain: leftovers", () => {
+  const sha = (c: string) => c.repeat(40)
+  const NOW = Date.parse("2026-12-11T09:00:00Z")
+  const verdict = (triage: string, over: Record<string, unknown> = {}) => ({
+    triage,
+    agree: false,
+    reviewer: "r",
+    recordedAt: new Date(NOW - 86_400_000).toISOString(),
+    ...(triage === "salvage" ? { salvage: "keep it", prTitle: "feat: keep it" } : {}),
+    ...over,
+  })
+  const branch = (name: string, c: string, v: Record<string, unknown>, over: Record<string, unknown> = {}) => ({
+    kind: "local", name, ref: `refs/heads/${name}`, sha: sha(c), date: "2026-11-01T00:00:00Z", author: "a", subject: "s",
+    ageDays: 40, class: "review", status: "unmerged", history: "current", ahead: 1, behind: 0, verdict: v, ...over,
+  })
+  const wt = (name: string, c: string, over: Record<string, unknown> = {}) => ({
+    path: `/wt/${name}`, branch: name, head: sha(c), class: "hold", tree: "clean",
+    integration: { state: "unpushed" }, liveness: { state: "idle", sessionCount: 0 }, ...over,
+  })
+  const held = { class: "hold", holdReason: "worktree" }
+  const branches = [
+    branch("feat/keep", "1", verdict("salvage"), { ...held, holdDetail: "/wt/feat/keep" }),
+    branch("feat/no-worktree", "2", verdict("salvage", { recordedAt: "2026-09-01T00:00:00Z" })),
+    branch("feat/busy", "3", verdict("salvage"), { ...held, holdDetail: "/wt/feat/busy" }),
+    branch("feat/recent", "4", verdict("salvage"), { ...held, holdDetail: "/wt/feat/recent" }),
+    branch("feat/pr-open", "5", verdict("salvage"), { headPr: { state: "open", number: 9 } }),
+    branch("feat/unclear", "6", verdict("unclear")),
+  ]
+  const worktrees = [
+    wt("feat/keep", "1"),
+    wt("feat/busy", "3", { liveness: { state: "sessions", sessionCount: 1 } }),
+    wt("feat/recent", "4", { holdReason: "recent-activity" }),
+    wt("feat/dirty", "7", { tree: "dirty" }),
+    wt("detached", "8", { branch: null }),
+    wt("feat/unreviewed", "9"),
+    wt("feat/merged", "a", { class: "reclaim", integration: { state: "merged", pr: 3 } }),
+  ]
+  const plan = {
+    mode: "plan",
+    summary: { total: branches.length, byClass: { local: { reclaim: 0, review: 3, hold: 3 } } },
+    plan: { repoRoot: "/repo", repoName: "repo", base: "origin/main", baseSha: "abc", anchor: null, scopes: ["local"], entries: branches },
+  }
+
+  const run = async (input: Record<string, unknown>, settle: () => unknown = () => mcpResult({ mode: "apply", outcomes: [], leftovers: [] })) => {
+    const calls: Array<Record<string, unknown>> = []
+    const dispatchTool: DispatchTool = vi.fn(async (name, inputs) => {
+      if (name === "worktree_gc") {
+        calls.push(inputs)
+        if (inputs.leftovers) return settle() as never
+        return mcpResult(inputs.apply ? { mode: "apply", outcomes: [] } : { mode: "plan", plan: worktrees })
+      }
+      if (name === "branch_gc") return mcpResult(inputs.apply ? { mode: "apply", outcomes: [] } : plan)
+      if (name === "config_get") throw new Error("config unreadable")
+      if (name === "branch_gc_verdict_get") return mcpResult({ sha: inputs.sha, found: false, missing: true })
+      if (name === "branch_gc_review_worktree") return reviewWorktreeResult(inputs)
+      if (name === "model_roles") return modelRolesResult(inputs)
+      if (name === "sandbox_checkpoint_gc") return fakeCheckpointGc(inputs)
+      throw new Error(`unexpected tool '${name}'`)
+    })
+    const handle = await loadWorkflowHandle(WORKFLOW_PATH)
+    const compiled = compileWorkflow(handle, {
+      ...createDaemonToolRegistry(handle, dispatchTool),
+      agentRefs: { "@agentproto/repo-maintenance-reviewer": { adapter: "mock-agent" } },
+    })
+    const prs: string[] = []
+    const { output } = await runWorkflow({
+      workflow: compiled,
+      agents: fakeAgentHost(vi.fn(async () => "sess_x")),
+      input: { repoRoot: "/repo", probeReviewer: false, rereviewSalvage: false, nowMs: NOW, ...input },
+      runGateCommand: async spec => {
+        if (spec.args[2] === "draft-pr") prs.push(String(spec.args[4]))
+        return { exitCode: 0, stdout: '{"url":"u"}\n', stderr: "" }
+      },
+    })
+    return { calls, prs, ...(output as { report: string; leftoverQuestions: Array<{ name: string; why: string }>; failures: unknown[] }) }
+  }
+
+  it("sends only idle work, before the applies, and never what a session or a recent change still holds", async () => {
+    const r = await run({ applyMerged: true, resolveLeftovers: true })
+    const at = r.calls.findIndex(c => c.leftovers)
+    expect(at).toBeGreaterThan(0)
+    expect(r.calls.findIndex(c => c.apply === true && !c.leftovers)).toBeGreaterThan(at)
+    const { leftovers, maxNewPrs, apply } = r.calls[at] as { leftovers: Array<Record<string, unknown>>; maxNewPrs: number; apply: boolean }
+    expect({ maxNewPrs, apply }).toEqual({ maxNewPrs: 5, apply: true })
+    expect(leftovers.map(l => [l.action, l.branch ?? l.path, l.path])).toEqual([
+      ["publish", "feat/keep", "/wt/feat/keep"],
+      ["publish", "feat/no-worktree", undefined],
+      ["park", "/wt/feat/dirty", "/wt/feat/dirty"],
+      ["park", "/wt/detached", "/wt/detached"],
+    ])
+    expect(leftovers[0]).toMatchObject({ sha: sha("1"), title: "feat: keep it" })
+  })
+
+  it("is off without its own opt-in or without applyMerged, and then the report has no section", async () => {
+    for (const input of [{ applyMerged: true }, { resolveLeftovers: true }, { applyMerged: false, resolveLeftovers: true }]) {
+      const r = await run(input)
+      expect(r.calls.some(c => c.leftovers)).toBe(false)
+      expect(r.report).not.toContain("## Leftovers")
+      expect(r.failures).toEqual([])
+    }
+  })
+
+  it("replaces the openDraftPrs pass, so no PR is opened twice", async () => {
+    const pushed = branches[1]!
+    const kind = { kind: pushed.kind, ref: pushed.ref }
+    Object.assign(pushed, { kind: "remote", remote: "origin", ref: "refs/remotes/origin/feat/no-worktree", verdict: verdict("salvage") })
+    try {
+      expect((await run({ openDraftPrs: true })).prs).toEqual(["feat/no-worktree"])
+      expect((await run({ openDraftPrs: true, applyMerged: true, resolveLeftovers: true })).prs).toEqual([])
+    } finally {
+      Object.assign(pushed, kind)
+    }
+  })
+
+  it("reports what was settled, what waits, and one list of questions", async () => {
+    const r = await run({ applyMerged: true, resolveLeftovers: true, maxDraftPrs: 1 }, () =>
+      mcpResult({
+        mode: "apply",
+        outcomes: [],
+        leftovers: [
+          { action: "publish", branch: "feat/keep", path: "/wt/feat/keep", result: "published", prOpened: true, prUrl: "https://forge.test/pull/1", worktreeRemoved: true },
+          { action: "publish", branch: "feat/no-worktree", result: "skipped", reason: "waiting: this run reached its limit of new PRs" },
+          { action: "park", branch: null, path: "/wt/feat/dirty", result: "needs-human", reason: "possible secret (env-file) in .env" },
+          { action: "park", branch: "leftover/detached-8888888", path: "/wt/detached", result: "parked", sha: sha("8") },
+        ],
+      }),
+    )
+    expect(r.report).toContain("- settled: 1 worktree(s) removed, 1 draft PR(s) opened, 1 worktree(s) committed locally")
+    expect(r.report).toContain("- waiting: 1 for a later run (1 new PRs at most per run), 0 in use")
+    expect(r.report).toContain("draft PR for `feat/keep`: https://forge.test/pull/1")
+    expect(r.report).toContain("- needs your answer: 2")
+    expect(r.leftoverQuestions.map(q => q.name)).toEqual(["/wt/feat/dirty", "feat/unclear"])
+    expect(r.report).toContain("possible secret (env-file) in .env")
+  })
+
+  it("asks once per kind of question, not once per worktree", async () => {
+    const ignored = (n: number) => ({ action: "park", branch: null, path: `/wt/w${n}`, result: "needs-human", reason: `gitignored data only here: data${n}/` })
+    const r = await run({ applyMerged: true, resolveLeftovers: true }, () =>
+      mcpResult({ mode: "apply", outcomes: [], leftovers: [ignored(1), ignored(2), ignored(3)] }),
+    )
+    expect(r.report.match(/gitignored data only here/g)).toHaveLength(1)
+    expect(r.report).toContain("- gitignored data only here (3): ")
+    expect(r.leftoverQuestions).toHaveLength(4)
+  })
+
+  it("a failed call is reported and the rest of the run goes on", async () => {
+    const r = await run({ applyMerged: true, resolveLeftovers: true }, () => {
+      throw new Error("worktree_gc failed: boom")
+    })
+    expect(r.failures).toMatchObject([{ step: "leftoverResolve", status: "failed" }])
+    expect(r.report).toMatch(/- not run: .*boom/)
+    expect(r.calls.some(c => c.apply === true && !c.leftovers)).toBe(true)
   })
 })
 
