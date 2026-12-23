@@ -14,7 +14,7 @@ import {
   sha256Hex,
   verifyOperatorProof,
 } from "@agentproto/runtime/operator-credential"
-import { httpPostJson, loopbackOperatorHeaders } from "../commands/_daemon-helpers.js"
+import { daemonFetch, httpPostJson, loopbackOperatorHeaders } from "../commands/_daemon-helpers.js"
 import { runOperatorCredential } from "../commands/operator-credential.js"
 
 let home: string
@@ -53,6 +53,23 @@ async function listen(seen: Array<string | undefined>): Promise<string> {
   await new Promise<void>(r => server!.listen(0, "127.0.0.1", r))
   return `http://127.0.0.1:${(server!.address() as AddressInfo).port}/x`
 }
+
+describe("daemonFetch signs the body it can hash", () => {
+  it("a byte body is signed for its content; a body it cannot hash gets no proof", async () => {
+    ensureOperatorCredentialFile()
+    const seen: Array<string | undefined> = []
+    const url = await listen(seen)
+    await daemonFetch(url, { method: "POST", body: new TextEncoder().encode('{"a":1}') })
+    expect(seen[0]).toMatch(/^v1\./)
+    const u = new URL(url)
+    const key = keyOfSecret(readOperatorCredential()!)
+    expect(
+      verifyOperatorProof(key, seen[0]!, { method: "POST", host: u.hostname, port: Number(u.port), target: u.pathname, bodySha256: sha256Hex('{"a":1}') }),
+    ).toBe(true)
+    await daemonFetch(url, { method: "POST", body: new Blob(["x"]) })
+    expect(seen[1]).toBeUndefined()
+  })
+})
 
 describe("CLI presents an operator proof", () => {
   it("on a local call: a proof bound to that request, read at call time; never the secret", async () => {

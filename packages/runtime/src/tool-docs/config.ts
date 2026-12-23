@@ -68,7 +68,7 @@ export const configToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "Give exactly one of `value` or `unset: true`. Failures are error results with a code: `unknown_key`, `not_writable`, `invalid_value`, `invalid_config`, `stale_revision`, `operator_only`.",
         "Secret fields and lockout fields such as `daemon.port` are not writable here: use auth profiles for secrets, and edit the file by hand for lockouts.",
-        "A session cannot write `defaults.messaging.*`, `defaults.identity.*`, `defaults.tasks.operatorDelegates` or `defaults.tasks.steward`; only the operator can.",
+        "A session cannot write `defaults.messaging.*`, `defaults.identity.*` (`defaults.identity.anonymousOperator` also needs a call that carries the operator proof, not just an anonymous local call), `defaults.tasks.operatorDelegates` or `defaults.tasks.steward`; only the operator can.",
         "It is available on the root MCP endpoint only: a scoped child orchestrator does not have it.",
         "An environment variable that overrides the key (`shadowedByEnv`) keeps winning over the value just written.",
       ],

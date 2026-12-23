@@ -253,6 +253,9 @@ export type ConfigSetResult =
  *  `principal.ts` owns the shape and the session-principal check; this file
  *  re-exports them for its importers. */
 import { isSessionPrincipal, type ConfigWriteCaller } from "./principal.js"
+import { currentCallerProof } from "../operator-proof/context.js"
+import { touchesAnonymousOperator } from "../operator-proof/config-key.js"
+import { noteAnonymousOperatorChange } from "../operator-proof/policy.js"
 export { isSessionPrincipal } from "./principal.js"
 export type { ConfigWriteCaller } from "./principal.js"
 
@@ -720,6 +723,16 @@ export async function configSet(
     }
   }
 
+  // The setting that removes anonymous operator rights is changed by a call that proves the operator,
+  // whatever the value: the key, an ancestor that would rewrite it, and its removal.
+  if (touchesAnonymousOperator(input.key) && currentCallerProof()?.kind !== "operator") {
+    return {
+      ok: false,
+      error: "operator_only",
+      message: `config_set: "${input.key}" can only be changed by a call that carries the operator proof (use the up-to-date agentproto CLI or MCP bridge; \`agentproto operator-credential status\`).`,
+    }
+  }
+
   const entry = findConfigKey(input.key)
   if (!entry) {
     return {
@@ -778,6 +791,7 @@ export async function configSet(
   }
 
   await saveCfg(next)
+  if (touchesAnonymousOperator(input.key)) noteAnonymousOperatorChange()
   const revision = await computeRevision(path)
 
   const applied: "hot" | "restart-required" = entry.apply === "hot" ? "hot" : "restart-required"

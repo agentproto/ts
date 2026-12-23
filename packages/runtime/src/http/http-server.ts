@@ -295,7 +295,7 @@ import {
   type IdentityKind,
   type IdentityTotals,
 } from "../identity-observations.js"
-import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, countAcceptedUpgrade, markScopedRequest, withRequestProof, ensureOperatorCredential, reservedActsReport, spawnProofReport } from "../permissions/proof-gate.js"
+import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, admitUpgrade, countAcceptedUpgrade, markScopedRequest, withRequestProof, ensureOperatorCredential, reservedActsReportFresh, spawnProofReport } from "../permissions/proof-gate.js"
 import {
   createAuthProfile,
   deleteAuthProfile,
@@ -4992,7 +4992,7 @@ export async function startHttpServer(
               refused: totals.refused,
               byRoute: totals.byRoute,
               claimOnlyByClass: totals.claimOnlyByClass,
-              spawnProof: spawnProofReport(requireProof), delegatedDecideRefused: delegateRefusalCounts(), ...reservedActsReport(),
+              spawnProof: spawnProofReport(requireProof), delegatedDecideRefused: delegateRefusalCounts(), ...await reservedActsReportFresh(),
               enforces: {
                 mode,
                 surfaces: ["/mcp", ...IDENTITY_GATED_SESSION_ROUTES.map(r => r.label)],
@@ -5560,9 +5560,9 @@ export async function startHttpServer(
       )
       return
     }
-    wss.handleUpgrade(req, socket, head, ws => {
+    admitUpgrade(req).then(refusal => refusal ? rejectUpgrade(socket, 403, "operator_proof_required", refusal.message) : wss.handleUpgrade(req, socket, head, ws => {
       countAcceptedUpgrade(req); handlePtyWebSocket(ws, req, desc.id, opts.sessions!)
-    })
+    }), () => socket.destroy())
   })
 
   const bind = opts.bind ?? "127.0.0.1"
