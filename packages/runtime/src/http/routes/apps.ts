@@ -4,6 +4,8 @@ import { type IncomingMessage, type ServerResponse } from "node:http"
 import { join } from "node:path"
 import type { AppRegistry } from "../../apps/registry.js"
 import { performAppToolCall, performBuiltinPanelToolCall, type AppToolCallDeps } from "../../apps/tools.js"
+import { gatewayToolRefusal } from "../../tools/tool-deny-gate.js"
+import type { ToolLists } from "../../tools/tool-subset.js"
 import { authorizeAppLink } from "../../apps/link-auth.js"
 import type { TelegramBotCredsStore } from "../../messaging/telegram-bot-creds.js"
 import { resolveBuiltinPanelUi } from "../../apps/builtin-apps.js"
@@ -45,6 +47,8 @@ export async function handleAppUiToolCall(
    *  OTHER apps and agents, is not opened for it, whatever `defaults.apps.exposedTools` says. Traffic of a tunnel pairing reaches the daemon with the daemon token, not a
    *  device token, so it is not a device call and is not concerned. */
   deviceCall?: boolean,
+  /** What the calling session was restricted to at spawn: it limits every tool of this route, `ui.tools` included. */
+  sessionToolLists?: ToolLists,
 ): Promise<void> {
   const body = (await readJsonBody(req)) as { tool?: unknown; args?: unknown } | null
   const badRequest = (message: string): void => {
@@ -83,6 +87,12 @@ export async function handleAppUiToolCall(
         : {}
   }
   const installed = appRegistry.getApp(appId)
+  const sessionRefusal = sessionToolLists && gatewayToolRefusal(tool, sessionToolLists)
+  if (sessionRefusal !== undefined) {
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify({ isError: true, content: [{ type: "text", text: `app_tool_call: tool "${tool}" of app "${appId}" ${sessionRefusal}` }] }))
+    return
+  }
   if (anonymousOperator === "refuse" ||
       (anonymousOperator === "read" && !installed?.exposes?.tools?.some(entry => entry.id === tool && entry.access === "read"))) {
     res.writeHead(403, { "content-type": "application/json", "cache-control": "no-store" })

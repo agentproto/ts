@@ -488,14 +488,15 @@ describe("continueAgentSessionFresh", () => {
       baseDir: "/tmp/checkpoints",
     })
     const [, input] = vi.mocked(spawnAgentSession).mock.calls[0]!
-    expect(input.allowTools).toEqual(["file_read"])
+    expect((input as unknown as Record<string, unknown>).carriedAllowTools).toEqual(["file_read"])
+    expect(input.allowTools).toBeUndefined()
     expect((input as unknown as Record<string, unknown>).toolRestrictions).toBeUndefined()
 
     vi.mocked(spawnAgentSession).mockClear()
     await continueAgentSessionFresh({ registry: fakeRegistry, resolveAgentAdapter: fakeResolveAdapter }, makePrev(), {
       baseDir: "/tmp/checkpoints",
     })
-    expect(vi.mocked(spawnAgentSession).mock.calls[0]![1].allowTools).toBeUndefined()
+    expect((vi.mocked(spawnAgentSession).mock.calls[0]![1] as unknown as Record<string, unknown>).carriedAllowTools).toBeUndefined()
   })
 
   it("stamps no toolDenyGrants on the fresh session when the source row has none", async () => {

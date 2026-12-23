@@ -15,6 +15,10 @@ import { compileWorkflow, runWorkflow } from "@agentproto/workflow-runtime"
 import type { WorkflowHandle } from "@agentproto/workflow"
 import type { IncomingMessage } from "node:http"
 
+import { Readable } from "node:stream"
+import type { ServerResponse } from "node:http"
+import { handleAppUiToolCall } from "../http/routes/apps.js"
+import type { AppRegistry } from "../apps/registry.js"
 import { startHttpServer } from "../http/http-server.js"
 import { resolveAppUiCaller } from "../http/routes/app-operator.js"
 import { createRuntimeEvents } from "../events.js"
@@ -213,6 +217,34 @@ describe("/mcp applies the recorded restrictions to the resolved caller session"
     })
   })
 
+  it("a session proved by its token alone, with no claimed caller id, is restricted too", async () => {
+    const seen: unknown[][] = []
+    const wrapped = withSessionRestrictions(
+      (async (...args: unknown[]) => {
+        seen.push(args)
+      }) as (...a: never[]) => unknown,
+      sessionsOf({ sess_exec: executor }),
+    )
+    await (wrapped as (...a: unknown[]) => unknown)(undefined, undefined, undefined, undefined, undefined, undefined, "sess_exec")
+    expect([...(seen[0]![0] as Set<string>)].sort()).toEqual(["agent_prompt", "agent_start"])
+  })
+
+  it("a recorded profile outranks the daemon-wide default profile but never widens a URL that names another", async () => {
+    const seen: unknown[][] = []
+    const wrapped = withSessionRestrictions(
+      (async (...args: unknown[]) => {
+        seen.push(args)
+      }) as (...a: never[]) => unknown,
+      sessionsOf({ sess_p: { profile: "core" } }),
+    ) as (...a: unknown[]) => unknown
+    await wrapped(undefined, "sess_p")
+    expect(seen[0]![7]).toEqual(["core"])
+    await wrapped(undefined, "sess_p", undefined, undefined, undefined, undefined, undefined, ["full"])
+    expect(seen[1]![7]).toEqual(["full"])
+    expect((seen[1]![4] as Set<string>).has("agent_start")).toBe(true)
+    expect((seen[1]![4] as Set<string>).has("branch_gc")).toBe(false)
+  })
+
   it("applies while the session is still starting, from the staged context", async () => {
     const unstage = stageSpawningCaller("sess_starting", { toolRestrictions: executor })
     try {
@@ -241,6 +273,30 @@ describe("the app tool-call route refuses what /mcp refuses for that session", (
     const { toolLists } = resolve("/apps/crm/tool-call", { sess_exec: executor }, "sess_exec")
     expect(gatewayToolRefusal("agent_start", toolLists)).toContain("denyTools/allowTools")
     expect(gatewayToolRefusal("crm_list", toolLists)).toBeUndefined()
+  })
+
+  it("the route refuses a ui.tools call the session may not make, before any dispatch", async () => {
+    const call = async (sessionToolLists: ReturnType<typeof effectiveToolLists> | undefined) => {
+      let out = ""
+      const res = {
+        destroyed: false,
+        writableEnded: false,
+        writeHead() {},
+        end(chunk: string) {
+          out = chunk
+        },
+        once() {},
+        removeListener() {},
+      } as unknown as ServerResponse
+      const req = Object.assign(Readable.from([JSON.stringify({ tool: "agent_start" })]), { headers: {} }) as unknown as IncomingMessage
+      await handleAppUiToolCall(req, res, "crm", { getApp: () => undefined } as unknown as AppRegistry, {}, undefined, undefined, sessionToolLists)
+      return out
+    }
+    const refused = await call(effectiveToolLists({}, executor))
+    expect((JSON.parse(refused) as { isError: boolean }).isError).toBe(true)
+    expect(refused).toContain("agent_start")
+    expect(refused).toContain("not available on this mount")
+    expect(await call(undefined)).not.toContain("not available on this mount")
   })
 
   it("callers that name no session (own UI, public link, paired device) get exactly the URL lists", () => {
