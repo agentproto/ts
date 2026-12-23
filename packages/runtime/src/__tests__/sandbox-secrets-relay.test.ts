@@ -16,6 +16,7 @@ import {
   installSandboxRelay,
   installSandboxRelayFromEnv,
   openBlindBoxSecrets,
+  stopSandboxRelay,
   currentSandboxRelay,
   openBoxSecretSession,
   sandboxSecretsGate,
@@ -82,6 +83,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks()
   installSandboxRelay(undefined)
+  await stopSandboxRelay()
   await closeRelay()
   broker.close()
   target.closeAllConnections()

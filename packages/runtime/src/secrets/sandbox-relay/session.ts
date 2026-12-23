@@ -31,6 +31,7 @@ export interface BlindBoxSecrets {
 }
 
 let relay: SandboxRelay | undefined
+let closeListener: (() => Promise<void>) | undefined
 let relayUrl: string | undefined
 
 /** Install (or clear) the daemon-wide relay. */
@@ -145,7 +146,7 @@ export async function installSandboxRelayFromEnv(env: NodeJS.ProcessEnv = proces
   }
   try {
     const r = new SandboxRelay()
-    await r.listen(host, port)
+    closeListener = (await r.listen(host, port)).close
     installSandboxRelay(r, url)
   } catch (err) {
     console.warn(`[secrets] sandbox relay not started (${err instanceof Error ? err.name : "error"})`)
@@ -175,7 +176,8 @@ export async function boxBlindEnv(
   // These variables REPLACE the system trust store for curl, Python, git and Go, so the broker CA is
   // appended to the box's own bundle: other TLS hops (such as an `https://` relay) keep verifying.
   let system = ""
-  for (const path of systemBundles) {
+  for (const path of [process.env.SSL_CERT_FILE, ...systemBundles]) {
+    if (!path) continue
     system = await readFile(path, "utf8").catch(() => "")
     if (system) break
   }
@@ -203,4 +205,12 @@ export async function openBlindBoxSecrets(
   } catch (err) {
     return { ok: false, message: new SecretSessionOpenError(err).message }
   }
+}
+
+/** Stop the listener started by {@link installSandboxRelayFromEnv} and drop the relay (shutdown, tests). */
+export async function stopSandboxRelay(): Promise<void> {
+  const close = closeListener
+  closeListener = undefined
+  installSandboxRelay(undefined)
+  await close?.()
 }
