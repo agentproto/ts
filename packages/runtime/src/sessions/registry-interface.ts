@@ -667,6 +667,14 @@ export interface SessionsRegistry {
     offset?: number
   }): { summaries: SessionSummary[]; total: number }
   get(id: string): SessionDescriptor | undefined
+  /** The row `get(id)` returns (hot, then history, then legacy transcript),
+   *  WITHOUT refreshing the costly read-time projections: `waitingOn`,
+   *  `childrenBusy`, `sandboxAlive`, `watchers`, live modes, queue views may
+   *  be absent or stale. Persisted fields (`status`, lineage, retirement) are
+   *  current, a lapsed `external` row included, and so are `alive` and
+   *  `processAlive`. `get` walks every session to build its cross-session
+   *  index, so a pass that looks up many ids uses this. */
+  peek(id: string): SessionDescriptor | undefined
   /** Register a live waiter on a session (#session-visibility) — bumps the
    *  ephemeral `watchers` counter surfaced on the descriptor at read time.
    *  Called by `monitorSessionWait` when a `/sessions/:id/wait` long-poll or

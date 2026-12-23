@@ -1761,6 +1761,28 @@ export function createSessionsRegistry(opts?: {
     if (at) desc.waitStateChangedAt = at
     else delete desc.waitStateChangedAt
   }
+  /** Every read-time projection of one full row (`list()` / `get()`). */
+  const stampRow = (
+    rt: SessionRuntime,
+    waitIndex: WaitingOnIndex | undefined,
+    busy: ReadonlyMap<string, readonly string[]>,
+    ledger?: SandboxLedgerLookup,
+  ): SessionDescriptor => {
+    const desc = rt.desc
+    expireExternalIfStale(rt)
+    stampHarness(desc)
+    stampReadLiveness(desc, ledger)
+    stampInterrupted(desc)
+    stampCurrentStatus(rt)
+    stampWatchers(desc)
+    stampLiveModes(desc, rt)
+    stampLiveConfigOptions(desc, rt)
+    stampAdapterConnected(desc, rt)
+    stampWaitState(desc, waitIndex, busy)
+    desc.queuedPrompts = desc.promptQueue?.length ?? 0
+    stampPendingPrompts(desc)
+    return desc
+  }
   // Cross-session pending-permissions inbox: every request parked by a
   // permission-hold session, keyed by the driver's stable request id.
   // Insertion order is preserved so `listPendingPermissions` reads oldest→
@@ -9825,22 +9847,7 @@ export function createSessionsRegistry(opts?: {
       const current = Array.from(sessions.values())
         .filter(rt => includeArchived || !rt.desc.archived)
         .sort((a, b) => b.desc.startedAt.localeCompare(a.desc.startedAt))
-        .map(rt => {
-          const desc = rt.desc
-          expireExternalIfStale(rt)
-          stampHarness(desc)
-          stampReadLiveness(desc, ledger)
-          stampInterrupted(desc)
-          stampCurrentStatus(rt)
-          stampWatchers(desc)
-          stampLiveModes(desc, rt)
-          stampLiveConfigOptions(desc, rt)
-          stampAdapterConnected(desc, rt)
-          stampWaitState(desc, waitIndex, busy)
-          desc.queuedPrompts = desc.promptQueue?.length ?? 0
-          stampPendingPrompts(desc)
-          return desc
-        })
+        .map(rt => stampRow(rt, waitIndex, busy, ledger))
       if (!opts?.includeCold) return current
       return [...current, ...Array.from(history.keys(), id => readHistory(id)!)
         .filter(row => includeArchived || !row.archived)]
@@ -9914,22 +9921,14 @@ export function createSessionsRegistry(opts?: {
     },
     get(id) {
       const rt = sessions.get(id)
-      const desc = rt?.desc
-      if (rt && desc) {
-        expireExternalIfStale(rt)
-        stampHarness(desc)
-        stampReadLiveness(desc)
-        stampInterrupted(desc)
-        stampCurrentStatus(rt)
-        stampWatchers(desc)
-        stampLiveModes(desc, rt)
-        stampLiveConfigOptions(desc, rt)
-        stampAdapterConnected(desc, rt)
-        stampWaitState(desc, readWaitingOnIndex(id), busyDescendants(id))
-        desc.queuedPrompts = desc.promptQueue?.length ?? 0
-        stampPendingPrompts(desc)
-      }
-      return desc ?? readHistory(id) ?? readLegacyHistory(id)
+      return rt ? stampRow(rt, readWaitingOnIndex(id), busyDescendants(id)) : (readHistory(id) ?? readLegacyHistory(id))
+    },
+    peek(id) {
+      const rt = sessions.get(id)
+      if (!rt) return readHistory(id) ?? readLegacyHistory(id)
+      expireExternalIfStale(rt)
+      stampProcessAlive(rt.desc)
+      return rt.desc
     },
     incWatchers(id, detail) {
       watchersById.set(id, (watchersById.get(id) ?? 0) + 1)

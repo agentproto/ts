@@ -94,6 +94,8 @@ const ANCESTOR_WALK_CAP = 32
  *  `SupervisorNotifyRegistry`). */
 export interface SessionFollowRegistry {
   get(id: string): SessionDescriptor | undefined
+  /** Cheap lookup for the parked replay, which walks the whole journal. */
+  peek(id: string): SessionDescriptor | undefined
   sendMessage(
     msg: SessionMessage,
     opts?: {
@@ -716,12 +718,9 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
       // parking is a journal, not a queue that ticks forever. If the follow
       // was re-pointed at a live successor, the line only knows the retired
       // id, so follow the lineage instead of orphaning it.
-      let target = entry.follower
-      if (!isDeliverableNow(registry.get(target))) {
-        const successor = resolveSuccessor(id => registry.get(id), entry.follower)
-        if (successor === undefined || !isDeliverableNow(registry.get(successor))) continue
-        target = successor
-      }
+      let target: string | undefined = entry.follower
+      if (!isDeliverableNow(registry.peek(target))) target = resolveSuccessor(id => registry.peek(id), entry.follower)
+      if (target === undefined || !isDeliverableNow(registry.peek(target))) continue
       // Legacy journal lines carry no urgency; they predate the field and
       // were always next-turn, so default to that rather than inventing one.
       const urgency: FollowUrgency = entry.urgency === "fyi" ? "fyi" : "next-turn"

@@ -33,6 +33,7 @@ function stubRegistry(initial: Desc[]) {
     sendMessage,
     registry: {
       get: (id: string) => sessions.get(id) as SessionDescriptor | undefined,
+      peek: (id: string) => sessions.get(id) as SessionDescriptor | undefined,
       sendMessage,
     },
   }
