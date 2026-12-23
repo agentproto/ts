@@ -89,6 +89,7 @@ import {
   type ApprovalRecord,
   type ApprovalRequester,
   type ApprovalStatus,
+  type ApprovalLateWakeTarget,
   type ApprovalWakeTarget,
   type CardTicketErrorCode,
   type CardTicketRecord,
@@ -258,7 +259,14 @@ export interface ApprovalsEngine {
   /** Resolve once the approval leaves `pending` (approved/denied/expired/cancelled),
    *  or after `timeoutMs` with whatever the current record is (still
    *  pending, most likely). Resolves immediately if already decided. */
-  wait(id: string, timeoutMs: number): Promise<ApprovalRecord | undefined>
+  wait(id: string, timeoutMs: number, signal?: AbortSignal): Promise<ApprovalRecord | undefined>
+  /** Add a wake target to an existing PENDING record, next to `wake` (which is
+   *  never touched). One per session: adding again for the same session
+   *  replaces it. Returns false, changing nothing, when the record is missing
+   *  or no longer pending. */
+  addLateWake(id: string, target: ApprovalLateWakeTarget): boolean
+  /** Remove the late target that carries `jobId`. Returns whether one was removed. */
+  removeLateWake(id: string, jobId: string): boolean
   /** The one decide entry. The caller — a surface that has already checked
    *  its own actor proof (an HTTP decide route behind its Origin allowlist
    *  or shared secret, an adapter bridge that verified its allow-lists, a
@@ -377,7 +385,20 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
   const cardTickets = loadAllCardTickets(homeDir)
   const waiters = new Map<string, Array<(record: ApprovalRecord) => void>>()
 
+  const expiryTimers = new Map<string, NodeJS.Timeout>()
+  let disposed = false
+
+  const clearExpiryTimer = (id: string): void => {
+    const timer = expiryTimers.get(id)
+    if (!timer) return
+    clearTimeout(timer)
+    expiryTimers.delete(id)
+  }
+
+  /** Every terminal transition ends here (it wakes the waiters), so the
+   *  expiry timer of the record is cleared in the same place. */
   const notifyWaiters = (record: ApprovalRecord): void => {
+    clearExpiryTimer(record.id)
     const list = waiters.get(record.id)
     if (!list) return
     waiters.delete(record.id)
@@ -414,9 +435,11 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     }
   }
 
-  /** Lazy expiry: a `pending` record whose `expiresAt` has passed flips to
-   *  `expired` the next time anything looks at it — no background timer.
-   *  Called at the top of every read/mutate entry point. */
+  /** Expiry: a `pending` record whose `expiresAt` has passed flips to
+   *  `expired` the first time anything looks at it, or when its timer
+   *  (`armExpiryTimer`) fires, whichever comes first: exactly one
+   *  `approval:expired` per record. Called at the top of every read/mutate
+   *  entry point. */
   const checkExpiry = (record: ApprovalRecord): ApprovalRecord => {
     if (record.status !== "pending") return record
     const lapse = expiryMs(record)
@@ -427,6 +450,34 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     emit("approval:expired", expired)
     notifyWaiters(expired)
     return expired
+  }
+
+  /** Largest delay `setTimeout` accepts (32-bit); a longer lifetime re-arms. */
+  const MAX_TIMER_MS = 2_147_483_647
+
+  /** Make a pending record expire on its own, so an approval nobody reads
+   *  still emits `approval:expired`. A lapse already past fires on the next
+   *  tick, never synchronously, so a boot-time record expires after the
+   *  host's wake wiring subscribed. */
+  const armExpiryTimer = (record: ApprovalRecord): void => {
+    clearExpiryTimer(record.id)
+    if (disposed || record.status !== "pending") return
+    const lapse = expiryMs(record)
+    if (lapse === undefined || !Number.isFinite(lapse)) return
+    const delay = Math.min(MAX_TIMER_MS, Math.max(0, lapse - Date.now()))
+    const timer = setTimeout(() => {
+      expiryTimers.delete(record.id)
+      try {
+        const current = approvals.get(record.id)
+        if (!current) return
+        const after = checkExpiry(current)
+        if (after.status === "pending") armExpiryTimer(after)
+      } catch {
+        // A store that went away (a removed home dir) must not crash the daemon.
+      }
+    }, delay)
+    timer.unref?.()
+    expiryTimers.set(record.id, timer)
   }
 
   const liveGet = (id: string): ApprovalRecord | undefined => {
@@ -500,6 +551,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     writePayload(homeDir, id, canonicalJson)
     writeApprovalRecord(homeDir, record)
     approvals.set(id, record)
+    armExpiryTimer(record)
     emit("approval:requested", record)
     return record
   }
@@ -514,7 +566,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     return all.filter(a => a.status === filter.status)
   }
 
-  const wait = (id: string, timeoutMs: number): Promise<ApprovalRecord | undefined> => {
+  const wait = (id: string, timeoutMs: number, signal?: AbortSignal): Promise<ApprovalRecord | undefined> => {
     const current = liveGet(id)
     if (!current) return Promise.resolve(undefined)
     if (current.status !== "pending") return Promise.resolve(current)
@@ -522,16 +574,47 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       const list = waiters.get(id) ?? []
       list.push(resolve)
       waiters.set(id, list)
-      const timer = setTimeout(() => {
+      // Frees this waiter and answers with the current record (still pending
+      // on a timeout or a release).
+      const release = (): void => {
+        clearTimeout(timer)
+        signal?.removeEventListener("abort", release)
         const list2 = waiters.get(id)
         if (!list2) return
         const idx = list2.indexOf(resolve)
-        if (idx >= 0) list2.splice(idx, 1)
+        if (idx < 0) return
+        list2.splice(idx, 1)
         if (list2.length === 0) waiters.delete(id)
         resolve(liveGet(id))
-      }, timeoutMs)
+      }
+      const timer = setTimeout(release, timeoutMs)
       timer.unref?.()
+      if (signal?.aborted) release()
+      else signal?.addEventListener("abort", release, { once: true })
     })
+  }
+
+  const addLateWake = (id: string, target: ApprovalLateWakeTarget): boolean => {
+    const existing = liveGet(id)
+    if (!existing || existing.status !== "pending") return false
+    const record: ApprovalRecord = {
+      ...existing,
+      lateWake: [...(existing.lateWake ?? []).filter(t => t.sessionId !== target.sessionId), { ...target }],
+    }
+    approvals.set(id, record)
+    writeApprovalRecord(homeDir, record)
+    return true
+  }
+
+  const removeLateWake = (id: string, jobId: string): boolean => {
+    const existing = approvals.get(id)
+    if (!existing || existing.status !== "pending" || !existing.lateWake?.some(t => t.jobId === jobId)) return false
+    const rest = existing.lateWake.filter(t => t.jobId !== jobId)
+    const { lateWake: _dropped, ...without } = existing
+    const record: ApprovalRecord = rest.length > 0 ? { ...existing, lateWake: rest } : without
+    approvals.set(id, record)
+    writeApprovalRecord(homeDir, record)
+    return true
   }
 
   /** The synchronous half of a decide: validate + mutate + persist, with
@@ -910,6 +993,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       cancelledAt: new Date().toISOString(),
       ...(supersedeBy ? { supersedeBy } : {}),
       ...(cancelReason ? { cancelReason } : {}),
+      ...(sameRequester(existing.requestedBy, requester) ? { cancelledByRequester: true as const } : {}),
     }
     approvals.set(id, record)
     writeApprovalRecord(homeDir, record)
@@ -990,7 +1074,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     return { cancelled }
   }
 
-  return {
+  const engine: ApprovalsEngine = {
     governanceHomeDir: homeDir,
     enabledChannels,
     request,
@@ -1009,6 +1093,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     listReachReceipts: id => readReachReceipts(homeDir, id),
     appendReachReceipt: (id, entry) => appendReachReceipt(homeDir, id, entry),
     wait,
+    addLateWake,
+    removeLateWake,
     decideByChannel,
     decideByDelegate,
     denyUndelivered,
@@ -1018,9 +1104,16 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     cancel,
     recordDelegatedAnswer,
     dispose(): void {
+      disposed = true
+      for (const timer of expiryTimers.values()) clearTimeout(timer)
+      expiryTimers.clear()
       waiters.clear()
     },
   }
+  // Boot: a restored pending record gets its timer too. One that already
+  // lapsed fires on the next tick, after the caller wired its subscribers.
+  for (const record of approvals.values()) armExpiryTimer(record)
+  return engine
 }
 
 /** Constant-time compare of two equal-length hex digests (mirrors

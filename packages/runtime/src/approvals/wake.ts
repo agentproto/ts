@@ -1,6 +1,7 @@
 /**
- * Approval wake: when a human decides an approval that named a wake target
- * (`ApprovalRecord.wake`), re-prompt that session, or the newest live session
+ * Approval wake: when an approval reaches a terminal state (decided, expired or
+ * cancelled) and named a wake target
+ * (`ApprovalRecord.wake`, or a late one added by a detached `approval_wait`), re-prompt that session, or the newest live session
  * carrying that agent label, instead of leaving the requester to poll.
  *
  * The target is resolved at decision time, like a cron's `agent` target: a
@@ -16,6 +17,7 @@ import type { SessionEventBus } from "../sessions/event-bus.js"
 import { agentIdentityOf } from "../agent-identity.js"
 import { isRetired, resolveSuccessor } from "../automation/session-retirement.js"
 import type { ApprovalRecord } from "./types.js"
+import { settleApprovalWaitJobs } from "./wait-adapter.js"
 
 export interface ApprovalWakeRegistry {
   get(id: string): SessionDescriptor | undefined
@@ -55,32 +57,72 @@ export function resolveWakeTarget(
   return identity ? newestLiveWithLabel(registry, identity) : undefined
 }
 
+/** The notice text of a terminal approval, in the same style for every outcome. */
+function noticeText(record: ApprovalRecord): string {
+  const tail = `${record.title}. Relis son état (kind ${record.kind}) et poursuis.`
+  if (record.status === "expired") return `[Approbation ${record.id} expirée sans décision] ${tail}`
+  if (record.status === "cancelled") return `[Approbation ${record.id} annulée] ${tail}`
+  const verdict = record.decision?.decision === "approved" ? "approved" : "refused"
+  return `[Approbation ${record.id} décidée : ${verdict}] ${tail}`
+}
+
 export function wireApprovalWake(opts: {
   registry: ApprovalWakeRegistry
   sessionEvents: SessionEventBus
   getApproval: (id: string) => ApprovalRecord | undefined
 }): () => void {
   const { registry, sessionEvents, getApproval } = opts
-  return sessionEvents.on("approval:decided", ev => {
-    const record = getApproval(ev.approvalId)
-    if (!record?.wake) return
-    const target = resolveWakeTarget(registry, record.wake)
-    if (!target) return
-    const verdict = ev.decision === "approved" ? "approved" : "refused"
-    const text = `[Approbation ${record.id} décidée : ${verdict}] ${record.title}. Relis son état (kind ${record.kind}) et poursuis.`
-    if (target.promptQueue?.some(p => p.message === text)) return
-    const provenance = `approval:${record.id}`
-    void registry
-      .sendMessage(
-        createSessionMessage({
-          to: target.id,
-          from: { relation: "system" },
-          text,
-          kind: "notice",
-          urgency: "next-turn",
-        }),
-        { source: provenance, origin: provenance },
-      )
-      .catch(() => {})
-  })
+
+  /**
+   * One terminal event: the targets are `wake` plus the late targets, resolved
+   * to live sessions and deduplicated, so a session gets one prompt. A session
+   * whose detached `approval_wait` job is open settles it and gets no notice.
+   */
+  const onTerminal = (approvalId: string): void => {
+    const record = getApproval(approvalId)
+    if (!record || record.status === "pending") return
+    const reported = settleApprovalWaitJobs(record)
+    const targets = new Map<string, SessionDescriptor>()
+    const add = (wake: NonNullable<ApprovalRecord["wake"]>): void => {
+      const target = resolveWakeTarget(registry, wake)
+      if (target) targets.set(target.id, target)
+    }
+    // The requester that cancels its own approval is not told about its own act.
+    if (record.wake && !(record.status === "cancelled" && record.cancelledByRequester)) add(record.wake)
+    for (const late of record.lateWake ?? []) {
+      if (reported.has(late.sessionId)) continue
+      if (record.status === "cancelled" && record.cancelledByRequester && late.sessionId === requesterSession(record)) continue
+      add({ sessionId: late.sessionId })
+    }
+    for (const id of reported) targets.delete(id)
+    const text = noticeText(record)
+    for (const target of targets.values()) {
+      if (target.promptQueue?.some(p => p.message === text)) continue
+      const provenance = `approval:${record.id}`
+      void registry
+        .sendMessage(
+          createSessionMessage({
+            to: target.id,
+            from: { relation: "system" },
+            text,
+            kind: "notice",
+            urgency: "next-turn",
+          }),
+          { source: provenance, origin: provenance },
+        )
+        .catch(() => {})
+    }
+  }
+
+  const offs = [
+    sessionEvents.on("approval:decided", ev => onTerminal(ev.approvalId)),
+    sessionEvents.on("approval:expired", ev => onTerminal(ev.approvalId)),
+    sessionEvents.on("approval:cancelled", ev => onTerminal(ev.approvalId)),
+  ]
+  return () => {
+    for (const off of offs) off()
+  }
 }
+
+const requesterSession = (record: ApprovalRecord): string | undefined =>
+  "sessionId" in record.requestedBy ? record.requestedBy.sessionId : undefined

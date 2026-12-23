@@ -18,7 +18,7 @@ export const approvalsToolDoc = defineToolFamilyDoc({
   ],
   workflow: [
     "Call `approval_request` with the exact `payload` the action will run with; keep the returned `id`. Status is `pending`.",
-    "Call `approval_wait` with that `id` in a loop until `status` is no longer `pending` (each call blocks at most 45 seconds).",
+    "Call `approval_wait` with that `id`. It blocks for a few seconds at most, then (when the host detaches it) returns a detached result and you are prompted with the final state as soon as the approval is approved, denied, expired or cancelled: do not loop on it, carry on with other work.",
     "On `approved`, call `approval_consume` with the same `id` and a byte-identical `payload`; run the action only if it succeeds.",
     "To replace a pending request, raise the new one, then call `approval_cancel` on the old `id` with `supersedeBy` set to the new `id`.",
   ],
@@ -57,7 +57,7 @@ export const approvalsToolDoc = defineToolFamilyDoc({
             reach: { urgency: "digest" },
           },
           outcome:
-            "A pending record with `expiresAt`; once that time passes, the next read flips it to `expired`.",
+            "A pending record with `expiresAt`; once that time passes it becomes `expired`, and a session waiting on it is told.",
         },
       ],
       returns:
@@ -65,7 +65,7 @@ export const approvalsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "Only `payload` is pinned and hashed: `title` and `preview` are display text and are not covered by the digest, so put everything the action depends on in `payload`.",
         "`payload` is hashed as canonical JSON (object keys sorted, array order kept), so key order does not matter but values and array order do.",
-        "`wake: true` only has an effect when the call comes from a daemon-spawned session; from the operator or an unidentified client it is ignored. `consumableByAgent: true` lets a LATER session carrying your same operator-assigned label consume the approval once your own session is gone (never another agent); it is refused as `no_agent_identity` when your session has no operator-assigned label.",
+        "`wake: true` prompts you on every end of the approval (decided, expired, cancelled by someone else) and only has an effect when the call comes from a daemon-spawned session; from the operator or an unidentified client it is ignored. `consumableByAgent: true` lets a LATER session carrying your same operator-assigned label consume the approval once your own session is gone (never another agent); it is refused as `no_agent_identity` when your session has no operator-assigned label.",
         "`reach.urgency` accepts `normal` or `digest` here; `false` makes the daemon send no announcement, so the owner is not told unless they open the card themselves.",
         "A request whose `kind` is the created-tool class gets its title and preview rewritten by the daemon from the tool's files, and is refused when the surface has no workspace.",
       ],
@@ -90,7 +90,7 @@ export const approvalsToolDoc = defineToolFamilyDoc({
         "`status` (`pending`, `approved`, `denied`, `expired`, `consumed` or `cancelled`) and, once decided, `decision.decision`, `decision.channel` and `decision.decidedAt`. Also `payload` (the exact content a human approves) and `contentSha256`.",
       pitfalls: [
         "A payload over 64000 characters comes back as a cut string with `payloadTruncated: true`; `contentSha256` still covers the full payload. `approval_wait` does not carry the payload.",
-        "Expiry is lazy: a pending record past its `expiresAt` reads as `expired` the next time anything looks at it.",
+        "A pending record past its `expiresAt` becomes `expired` on its own (a timer in the daemon), or the next time anything reads it, whichever comes first.",
       ],
       aip: [7],
     },
@@ -98,16 +98,18 @@ export const approvalsToolDoc = defineToolFamilyDoc({
       effect: "read",
       examples: [
         {
-          label: "Block up to 30 seconds for the decision",
-          args: { id: "apr_0123456789abcdef0123", timeoutMs: 30000 },
+          label: "Wait for the decision",
+          args: { id: "apr_0123456789abcdef0123" },
           outcome:
-            "Returns the record as soon as it leaves `pending`, or after 30 seconds with `status` still `pending`.",
+            "Returns the record as soon as it leaves `pending`. Past the detach threshold (10 seconds) it returns a detached result with a job id instead, and the daemon prompts you with the final record when the approval is approved, denied, expired or cancelled.",
         },
       ],
       returns:
         "The approval's current record, whether or not it was decided: read `status`. An unknown `id` returns `{ error: \"approval_not_found\" }` as a result, not a thrown error.",
       pitfalls: [
-        "`timeoutMs` is 0 to 45000 and defaults to 45000; a longer wait is a loop of calls, not a bigger number.",
+        "After the detach threshold the wait is a subscription, not a loop: do not call `approval_wait` again for the same approval, the prompt comes by itself (also when the approval expires or is cancelled, even if nobody reads it). Calling it again only replaces your own subscription.",
+        "`timeoutMs` is 0 to 45000 and defaults to 45000. It bounds only the blocking part, never the detached wait; a `timeoutMs` below the threshold keeps the plain synchronous answer. Where the host does not detach, a longer wait is a loop of calls.",
+        "Your own `approval_cancel` of the request does not prompt you; a detached wait you left open still ends with its report.",
         "Returning is not deciding: a call that timed out returns a still `pending` record, and `expired`, `cancelled` and `denied` also end the wait.",
         "An `approved` result is not yet permission to act: the action is allowed only after `approval_consume` succeeds.",
       ],

@@ -1,0 +1,85 @@
+/**
+ * `approval_wait` as a wait adapter (docs/design/tool-call-detach.md, 5.2).
+ *
+ * At the detach threshold the blocking `engine.wait` is released and the call
+ * becomes a subscription: the session joins the pending approval as a late
+ * wake target (`engine.addLateWake`, persisted on the record) and the job is
+ * kept in a process-level table. When the approval reaches a terminal state
+ * the wake (`wake.ts`) settles the job through {@link settleApprovalWaitJobs}
+ * and skips the older notice for that session: one prompt, the job report.
+ *
+ * The job does not survive a daemon restart (the boot sweep reports it
+ * `host-restart`); the persisted late target does, and then delivers a plain
+ * notice by the older path. Waiting again after a restart replaces the target
+ * of the session, so there is never more than one per session.
+ */
+
+import type { ToolJobHandle, WaitDetachAdapter } from "../tool-jobs/wait-adapters.js"
+import type { ApprovalsEngine } from "./engine.js"
+import type { ApprovalRecord } from "./types.js"
+
+interface OpenWaitJob {
+  approvalId: string
+  job: ToolJobHandle
+  /** What `approval_wait` returns for the final record. */
+  result: (record: ApprovalRecord | undefined) => unknown
+}
+
+// Module scope on purpose: the daemon builds one MCP server per connection and
+// the wake that settles these jobs is wired once.
+const openJobs = new Map<string, OpenWaitJob>()
+
+/**
+ * Settle every open detached `approval_wait` job on `record`, which just
+ * reached a terminal state. Returns the sessions whose job was settled: they
+ * get the job report and no other prompt.
+ */
+export function settleApprovalWaitJobs(record: ApprovalRecord): Set<string> {
+  const settled = new Set<string>()
+  for (const [jobId, open] of [...openJobs]) {
+    if (open.approvalId !== record.id) continue
+    openJobs.delete(jobId)
+    open.job.settle(open.result(record))
+    settled.add(open.job.callerSessionId)
+  }
+  return settled
+}
+
+export interface ApprovalWaitArgs {
+  id: string
+}
+
+/**
+ * The adapter of `approval_wait`. `result` shapes a record the way the tool
+ * returns it when it does not detach.
+ */
+export function createApprovalWaitAdapter(
+  engine: ApprovalsEngine,
+  result: (record: ApprovalRecord | undefined) => unknown,
+): WaitDetachAdapter<ApprovalWaitArgs> {
+  return {
+    async subscribe(args, job) {
+      // Armed synchronously: no await before the target and the job are in place.
+      const current = engine.get(args.id)
+      if (!current || current.status !== "pending") {
+        job.settle(result(current))
+        return
+      }
+      openJobs.set(job.jobId, { approvalId: args.id, job, result })
+      if (!engine.addLateWake(args.id, { sessionId: job.callerSessionId, jobId: job.jobId })) {
+        openJobs.delete(job.jobId)
+        job.settle(result(engine.get(args.id)))
+      }
+    },
+    async unsubscribe(job) {
+      const open = openJobs.get(job.jobId)
+      if (!open) return
+      openJobs.delete(job.jobId)
+      try {
+        engine.removeLateWake(open.approvalId, job.jobId)
+      } catch {
+        // The record is the source of truth; a failed cleanup only leaves a plain notice target.
+      }
+    },
+  }
+}

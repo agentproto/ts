@@ -50,6 +50,15 @@ export interface ApprovalWakeTarget {
   agent?: string
 }
 
+/** A session that joined a pending approval after it was requested, through a
+ *  detached `approval_wait` (docs/design/tool-call-detach.md, 5.2). Kept apart
+ *  from `wake`, which only the requester sets. One per session; `jobId` is the
+ *  tool job the wait was converted into, and the only job that may remove it. */
+export interface ApprovalLateWakeTarget {
+  sessionId: string
+  jobId: string
+}
+
 /** `reach` on a request: `false` keeps the REACH router silent for this
  *  approval, an object sets the message urgency. `now` is accepted from
  *  producer code (`POST /approvals`) only, never from the model-callable
@@ -127,6 +136,9 @@ export interface ApprovalRecord {
   consumedBy?: { sessionId: string; viaAgent: boolean }
   /** Opt-in: re-prompt this session or agent when a human decides. */
   wake?: ApprovalWakeTarget
+  /** Sessions that asked to be woken by a detached `approval_wait`, besides
+   *  `wake`. Pending records only; absent on every older record. */
+  lateWake?: ApprovalLateWakeTarget[]
   taskId?: string
   appId?: string
   /** Who may answer, as requested. Absent reads as `human`; decided on by a later step. */
@@ -151,6 +163,9 @@ export interface ApprovalRecord {
   /** Why it was cancelled, when the cancel said (trimmed, at most
    *  {@link APPROVAL_CANCEL_REASON_MAX} characters). */
   cancelReason?: string
+  /** True when the requester cancelled its own request (`approval_cancel`),
+   *  so the wake does not tell it about its own act. */
+  cancelledByRequester?: true
 }
 
 /** Longest `reason` a cancel may carry. */
