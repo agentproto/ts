@@ -289,17 +289,15 @@ describe("createImportedCallGuard on McpProxyRegistry", () => {
     expect(upstream).not.toHaveBeenCalled()
   })
 
-  it("a matching deny rule is a human decision through the engine, never a silent refusal", async () => {
+  it("a matching deny rule refuses the call: no card, nothing sent, the rule named", async () => {
     writeHooks(workspace, [{ ...HOLD_SEND_MESSAGE, id: "deny-send-message", action: "deny" }])
-    const call = proxy.callTool("agentpush", "send_message", { text: "hello" })
-    const pending = await waitForPendingApproval()
+    const out = await proxy.callTool("agentpush", "send_message", { text: "hello" })
 
-    expect(upstream).not.toHaveBeenCalled()
-    expect(registry.listPendingPermissions()).toHaveLength(0)
-    await engine.decideByChannel(pending.id, "deny", WEB_CLICK_CHANNEL, EVIDENCE)
-    const out = await call
     expect(out.ok).toBe(false)
+    expect(JSON.stringify(out)).toContain("hooks.json:deny-send-message")
     expect(upstream).not.toHaveBeenCalled()
+    expect(engine.list({ status: "pending" })).toHaveLength(0)
+    expect(registry.listPendingPermissions()).toHaveLength(0)
   })
 
   it("a gate rule opens the engine approval; the gate command is never run", async () => {

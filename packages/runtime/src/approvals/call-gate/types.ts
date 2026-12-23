@@ -1,0 +1,64 @@
+/**
+ * The one resolution every call site shares (AIP-7 §Rules, applied). A site
+ * describes the call it is about to run; the gate says what happens to it.
+ * The gate decides nothing by itself: it reads the rules, resolves, looks for
+ * an approval the call may use, and hands back one of five outcomes.
+ */
+
+import type { ApprovalHostFacts } from "../classification.js"
+import type { RequestIntake } from "../request-intake/admit.js"
+import type { PolicyCall, RuleReport, Verdict } from "../rules/types.js"
+
+export type GateSite = "app" | "imported" | "harness" | "daemon" | "created-tool"
+
+export interface GateCall extends PolicyCall {
+  site: GateSite
+  /** The session making the call. Absent: nobody the daemon can name, so an unknown agent, never the owner. */
+  sessionId?: string
+  /** The exact content a request about this call pins. It is hashed like any payload, so an approval binds this call. */
+  payload: unknown
+  /** The path that exists today already refuses the call (a `deny` of hooks.json). An exception can lift it. */
+  hookDeny?: { rule: string }
+  /** A rule may only tighten this call (a created tool is always asked): `deny` applies, `allow` and `ask` do not. */
+  hardenOnly?: true
+  /** The verdict of a named policy, read when a tool declares `policy:<ref>`. */
+  policyVerdict?: (ref: string) => Promise<Verdict | undefined>
+  /** Only look at what the call would get: nothing is remembered, no approval is looked for or used, no request is offered. */
+  peek?: true
+  /** Already minted by the daemon for this call (a second check of the same call hands it on). */
+  operationId?: string
+}
+
+/** What a refused call returns to the agent: stable, and enough to ask for an exception. */
+export interface GateRefusal {
+  /** `rule_denied`, `hook_denied`, `explicit_denial`, `unknown_space`, or `refused_content` (a human already said no to this content). */
+  code: "rule_denied" | "hook_denied" | "explicit_denial" | "unknown_space" | "refused_content"
+  target: string
+  /** The rule that refused, `<layer>:<pattern>` or `hooks.json:<id>`. */
+  rule?: string
+  ruleIds: string[]
+  /** No exception and no layer changes it. */
+  final: boolean
+  /** Who may admit an exception, or `none` (the door is closed). */
+  exception: "none" | string[]
+  message: string
+  /** The ready request: call `approval_request` with this input. Absent when the refusal is final or closed. */
+  request?: { tool: "approval_request"; input: { exception: { refusal: string } } }
+}
+
+export interface GateOpen {
+  facts: Pick<ApprovalHostFacts, "reason" | "policyRuleId" | "responders">
+  intake: RequestIntake
+}
+
+export type GateDecision = { operationId: string; reports: RuleReport[] } & (
+  /** No written rule applies, or no block exists: the site keeps the path it follows today. */
+  | { kind: "path" }
+  /** A rule allows the call. The site still asks if its own control asked. */
+  | { kind: "pass"; ruleIds: string[] }
+  /** An approval the call may use already exists (a voluntary request, an exception). The site consumes it. */
+  | { kind: "approved"; id: string }
+  /** Open this request, wait for it. */
+  | { kind: "ask"; open: GateOpen }
+  | { kind: "refuse"; refusal: GateRefusal }
+)

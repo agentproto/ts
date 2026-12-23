@@ -10,11 +10,12 @@
  */
 
 import type { ApprovalHostFacts } from "./classification.js"
+import type { RequestIntake } from "./request-intake/admit.js"
 import type { ReadableCardInput } from "./readable-card.js"
 import type { ApprovalApprover, ApprovalRequester, ApprovalStatus } from "./types.js"
 
 /** What a human-approval site opens: `card` asks the engine for the readable card. */
-export interface HumanApprovalRequest { kind: string; target?: string; title: string; appId?: string; approver?: ApprovalApprover; facts?: ApprovalHostFacts; card?: Pick<ReadableCardInput, "tool" | "args">; preview: unknown; payload: unknown; expiresAt: string }
+export interface HumanApprovalRequest { kind: string; target?: string; title: string; appId?: string; approver?: ApprovalApprover; facts?: ApprovalHostFacts; card?: Pick<ReadableCardInput, "tool" | "args">; preview: unknown; payload: unknown; expiresAt: string; intake?: RequestIntake }
 
 /** The engine surface the wait loop needs. Both call sites pass a superset. */
 export interface HumanApprovalEngine {

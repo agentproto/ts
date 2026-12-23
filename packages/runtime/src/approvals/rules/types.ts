@@ -187,6 +187,10 @@ export type RuleReportCode =
   | "seal_corrupt"
   /** A rule of a space this reader does not know: kept, not applied. */
   | "rule_not_understood"
+  /** The configuration could not be read when the call came: the owner is asked, never "no rules". */
+  | "config_unreadable"
+  /** The seal file is gone while the journal says rules were sealed: the owner is asked. */
+  | "seal_missing"
 
 export interface RuleReport {
   code: RuleReportCode

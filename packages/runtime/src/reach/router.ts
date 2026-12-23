@@ -269,8 +269,8 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
   }
 
   const stepOf = (approvalId: string): number | undefined => opts.engine.get(approvalId)?.responderStep?.index
-  /** The step each running pass started on. */
-  const passStep = new Map<string, number | undefined>()
+  /** The step each running pass last handled (the one it started on, then the one each loop turn routed). */
+  const handledStep = new Map<string, number | undefined>()
   /** Approvals whose request or responder event arrived while another pass held them. */
   const routeAgain = new Set<string>()
 
@@ -279,14 +279,25 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
   function exclusive(approvalId: string, run: () => Promise<void>): Promise<void> {
     const running = inflight.get(approvalId)
     if (running) return running
-    passStep.set(approvalId, stepOf(approvalId))
-    const p = run().finally(() => {
-      const started = passStep.get(approvalId)
-      inflight.delete(approvalId)
-      passStep.delete(approvalId)
-      // An event that arrived meanwhile only matters if the request moved to another responder since the pass began.
-      if (routeAgain.delete(approvalId) && stepOf(approvalId) !== started && opts.engine.get(approvalId)?.status === "pending") routeApproval(approvalId).catch(err => log(`reach: ${err instanceof Error ? err.message : String(err)}`))
-    })
+    handledStep.set(approvalId, stepOf(approvalId))
+    const p = (async () => {
+      let failure: { error: unknown } | undefined
+      let again = false
+      try {
+        await run()
+      } catch (error) {
+        failure = { error }
+      } finally {
+        const handled = handledStep.get(approvalId)
+        inflight.delete(approvalId)
+        handledStep.delete(approvalId)
+        // An event that arrived meanwhile only matters if the request moved to another responder since the last step the pass handled.
+        again = routeAgain.delete(approvalId) && stepOf(approvalId) !== handled && opts.engine.get(approvalId)?.status === "pending"
+      }
+      // The caller's promise ends with the follow-up pass: `route()` never hands back before the next responder is announced.
+      if (again) await routeApproval(approvalId).catch(err => log(`reach: ${err instanceof Error ? err.message : String(err)}`))
+      if (failure) throw failure.error
+    })()
     inflight.set(approvalId, p)
     return p
   }
@@ -387,7 +398,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
         const step = opts.engine.get(approvalId)?.responderStep?.index
         await routeApprovalOnce(approvalId)
         // The step this turn handled: the `finally` compares to it, so a step the loop routes itself is not routed twice.
-        passStep.set(approvalId, step)
+        handledStep.set(approvalId, step)
         const after = opts.engine.get(approvalId)
         if (!after || after.status !== "pending" || after.responderStep?.index === step) return
       }

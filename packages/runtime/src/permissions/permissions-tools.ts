@@ -19,6 +19,7 @@ import { loadConfig } from "../config/config.js"
 import { defaultApprovalsHomeDir } from "../approvals/store.js"
 import { agentChainOf, explainPolicy } from "../approvals/rules/explain.js"
 import { loadRulesInput } from "../approvals/rules/source.js"
+import { isAnswerTool } from "../approvals/call-gate/exempt.js"
 import type { RulesInput } from "../approvals/rules/types.js"
 import { callerProfileSet } from "../accounts/profile-gate.js"
 import {
@@ -186,10 +187,17 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
             ...(input.toolInput !== undefined ? { input: input.toolInput } : {}),
           },
         })
+        const name = input.target.startsWith("agentproto/") ? input.target.slice("agentproto/".length) : undefined
         return text({
           ok: true,
           target: input.target,
           ...explained,
+          ...(name === "created_tool_call"
+            ? { createdToolNote: "a created tool is always asked: the agent writes it, so its name does not say what it does. A rule can refuse it (deny); an allow or an ask rule changes nothing." }
+            : {}),
+          ...(name !== undefined && isAnswerTool(name)
+            ? { answerToolNote: "the tools that ask for, wait on and answer approvals are never held by a rule: a rule that asked for an approval first would leave that approval impossible to open or answer." }
+            : {}),
           ...(input.category !== undefined
             ? { categoryNote: "category was given by the caller and is read as declared only: a category rule can tighten the answer, never allow" }
             : {}),

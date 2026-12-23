@@ -1,0 +1,64 @@
+/**
+ * The harness permissions a rule is looking at. A held prompt under an `ask` has no request of its own yet (the full
+ * card is not enforced yet), so the daemon remembers here who the rule named to answer it. `permissions_respond` reads it:
+ * an orchestrator inside its delegation may approve such a prompt only if it is a responder the rule named, with the
+ * same checks a request gets (`responders/answer.ts`): an attested operator other than the requester's, a delegation
+ * that covers the target now, and for `supervisor` the attested operator of the direct parent only.
+ *
+ * A prompt is marked `checking` before the first await that looks at the rules, so a quick yes cannot get in before
+ * they are known; after a failed check it is `unknown`, and only the owner approves it. Without a block the mark is
+ * cleared and nothing changes. Entries leave when the permission is resolved by whatever route.
+ */
+
+import { canonicalOperatorRef } from "../../sessions/operator.js"
+import { operatorOfEntry } from "../responders/steps.js"
+import type { ResponderStepRecord } from "../types.js"
+
+export type RuledPermission =
+  | { state: "checking" }
+  | { state: "unknown" }
+  | { state: "ruled"; responders: ResponderStepRecord[]; target: string; rule?: string }
+
+const MAX = 1000
+const ruled = new Map<string, RuledPermission>()
+
+export function markRuledPermission(permissionId: string, info: RuledPermission): void {
+  if (!ruled.has(permissionId) && ruled.size >= MAX) ruled.delete(ruled.keys().next().value as string)
+  ruled.set(permissionId, info)
+}
+
+export const ruledPermissionOf = (permissionId: string): RuledPermission | undefined => ruled.get(permissionId)
+export const forgetRuledPermission = (permissionId: string): void => void ruled.delete(permissionId)
+
+export interface DelegateContext {
+  /** The answering session's attested operator. */
+  operator: string | undefined
+  /** The attested operator of the session the prompt belongs to, and of its direct parent. */
+  requesterOperator: string | undefined
+  parentOperator: string | undefined
+  /** The delegation in force for this operator over the target, read now. */
+  resolveDelegation: ((operator: string, target: string) => Promise<{ until?: number } | undefined> | { until?: number } | undefined) | undefined
+  nowMs: number
+}
+
+export type DelegateCheck = { ok: true } | { ok: false; code: "not_a_responder" | "retry"; message: string }
+
+const refused = (message: string): DelegateCheck => ({ ok: false, code: "not_a_responder", message })
+
+/** May this delegate approve? A no is never asked about here. */
+export async function delegateMayApprove(info: RuledPermission, ctx: DelegateContext): Promise<DelegateCheck> {
+  if (info.state === "checking") return { ok: false, code: "retry", message: "the rules are still being read for this request: try again in a moment" }
+  if (info.state === "unknown") return refused("the rules for this request could not be read, so only the owner can approve it")
+  const operator = ctx.operator === undefined ? undefined : canonicalOperatorRef(ctx.operator)
+  if (operator === undefined) return refused("your session has no attested operator")
+  if (ctx.requesterOperator !== undefined && canonicalOperatorRef(ctx.requesterOperator) === operator) return refused("you cannot answer a request of your own identity")
+  const step = info.responders[0]
+  if (step === undefined || "all" in step || step.who === "owner") return refused("a rule reserves this request for the owner or a joint group")
+  let mine = step.who === "delegate"
+  if (step.who === "supervisor") mine = ctx.parentOperator !== undefined && canonicalOperatorRef(ctx.parentOperator) === operator
+  else if (step.who !== "delegate") mine = operatorOfEntry(step.who) === operator
+  if (!mine) return refused("a rule names another responder for this request")
+  const grant = await ctx.resolveDelegation?.(operator, info.target)
+  if (grant === undefined || (grant.until !== undefined && grant.until <= ctx.nowMs)) return refused("you hold no delegation over this target now")
+  return { ok: true }
+}

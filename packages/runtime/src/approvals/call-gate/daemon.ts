@@ -1,0 +1,92 @@
+/** The gate as the daemon builds it: the real configuration, seal, journal and sessions registry. */
+
+import { statSync } from "node:fs"
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
+
+import { CONFIG_FILE_PATH } from "../../config/config.js"
+import { attestedOperatorOf } from "../../sessions/attested-identity.js"
+import { defaultApprovalsHomeDir } from "../store.js"
+import { agentChainOf, type IdentityRowWithParent } from "../rules/explain.js"
+import { readRulesSeal, RULES_SEAL_FILE } from "../rules/seal.js"
+import { loadRulesInput } from "../rules/source.js"
+import { createCallGate, type CallGate, type CallGateDeps, type LoadedRules } from "./gate.js"
+import type { SessionEventBus } from "../../sessions/event-bus.js"
+import { installCallGate } from "./installed.js"
+import { forgetRuledPermission } from "./ruled-permissions.js"
+import { journalHasRuleChange } from "./journal.js"
+
+export interface DaemonCallGateOptions {
+  registry: { get(id: string): IdentityRowWithParent | undefined }
+  findApprovalForCall: CallGateDeps["findApprovalForCall"]
+  consume?: CallGateDeps["consume"]
+  findRefusal?: CallGateDeps["findRefusal"]
+  engine?: CallGateDeps["engine"]
+  stateDir?: string
+  /** The configuration file; defaults to the daemon's own. */
+  configPath?: string
+  log?: (line: string) => void
+  /** The session events: a permission settled by any route leaves the table of the prompts a rule is looking at. */
+  events?: Pick<SessionEventBus, "on">
+}
+
+/** The file read strictly: absent is no configuration, an unreadable or malformed one is not "no rules". */
+export async function readConfigStrict(path: string): Promise<object | "unreadable"> {
+  let raw: string
+  try {
+    raw = await readFile(path, "utf8")
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT" ? {} : "unreadable"
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : "unreadable"
+  } catch {
+    return "unreadable"
+  }
+}
+
+const stamp = (path: string): string => {
+  try {
+    const s = statSync(path)
+    return `${s.mtimeMs}:${s.size}`
+  } catch {
+    return "-"
+  }
+}
+
+export function createDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
+  // Every gated call reads the rules: the answer is kept while none of the three files it comes from changed.
+  let cached: { key: string; value: LoadedRules } | undefined
+  const stateDir = (): string => opts.stateDir ?? defaultApprovalsHomeDir()
+  const log = opts.log ?? ((line: string) => console.warn(line))
+  return createCallGate({
+    loadRules: async (): Promise<LoadedRules | "unreadable"> => {
+      const path = opts.configPath ?? CONFIG_FILE_PATH()
+      const dir = stateDir()
+      const key = [path, stamp(path), dir, stamp(join(dir, RULES_SEAL_FILE)), stamp(join(dir, "audit", "audit-log.jsonl"))].join("|")
+      if (cached?.key === key) return cached.value
+      const config = await readConfigStrict(path)
+      if (config === "unreadable") return "unreadable"
+      const input = loadRulesInput(config, dir)
+      const value = { input, sealMissing: readRulesSeal(dir).kind === "absent" && journalHasRuleChange(dir) }
+      cached = { key, value }
+      return value
+    },
+    chainOf: id => agentChainOf(id, key => opts.registry.get(key)),
+    attestedOperatorOf: id => attestedOperatorOf(id, opts.registry.get(id)),
+    findApprovalForCall: opts.findApprovalForCall,
+    ...(opts.findRefusal ? { findRefusal: opts.findRefusal } : {}),
+    ...(opts.consume ? { consume: opts.consume } : {}),
+    ...(opts.engine ? { engine: opts.engine } : {}),
+    onReport: report => log(`[call-gate] ${report.code}: ${report.message}`),
+  })
+}
+
+/** The daemon's gate, built and installed for every site to read (`installedCallGate`). */
+export function installDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
+  const gate = createDaemonCallGate(opts)
+  installCallGate(gate)
+  opts.events?.on("session:permission-resolved", ev => forgetRuledPermission(ev.permissionId))
+  return gate
+}

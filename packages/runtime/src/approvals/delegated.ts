@@ -59,6 +59,8 @@ export const NOT_DELEGATED_RESULT = {
 export interface DelegatedAnswerDeps {
   /** The engine that records the audit line and withdraws linked approvals. */
   approvals?: Pick<ApprovalsEngine, "recordDelegatedAnswer">
+  /** The delegation in force for an operator over a target, read now (`configDelegationResolver`). Absent: a delegate cannot approve a prompt a rule reserved. */
+  resolveDelegation?: (operator: string, target: string) => Promise<{ until?: number } | undefined> | { until?: number } | undefined
   /** Engine approvals linked to a request; absent until a producer links them. */
   linkedApprovalIds?: (subject: DelegatedAnswerInput["subject"]) => readonly string[]
 }

@@ -19,6 +19,8 @@ import type { Grant } from "@agentproto/policy"
 import type { ActionGate } from "../permissions/action-gate.js"
 import { decide, type Decision } from "../permissions/permissions.js"
 import { toolListsAdmit, type ToolLists } from "./tool-subset.js"
+import { isAnswerTool, installedCallGate, logPass, refusalResult, type GateCall } from "../approvals/call-gate/index.js"
+import { nativeTarget } from "../permissions/target-id.js"
 
 export interface ToolDenyRefusal {
   /** The qualified `<server>/<name>` that was refused. */
@@ -123,11 +125,49 @@ export function withToolDenyGate(
                 grantRefusal: refusal?.reason,
                 readOnlyHint,
               })
-              if (refusal) return toolDeniedResult(refusal)
-              if (action?.verdict === "deny") {
-                return toolDeniedResult({ tool: `agentproto/${name}`, rule: "unclassified-action", reason: action.reason ?? "unclassified action" })
+              const own = (): unknown => {
+                if (refusal) return toolDeniedResult(refusal)
+                if (action?.verdict === "deny") {
+                  return toolDeniedResult({ tool: `agentproto/${name}`, rule: "unclassified-action", reason: action.reason ?? "unclassified action" })
+                }
+                return (handler as (...a: unknown[]) => unknown)(...args)
               }
-              return (handler as (...a: unknown[]) => unknown)(...args)
+              // The tools that ask for, wait on and answer approvals are never held by a rule (`call-gate/exempt.ts`).
+              const gate = installedCallGate()
+              if (gate === undefined || isAnswerTool(name)) return own()
+              const input = typeof args[0] === "object" && args[0] !== null && !Array.isArray(args[0]) ? (args[0] as Record<string, unknown>) : undefined
+              const call: GateCall = {
+                site: "daemon", target: nativeTarget(name), payload: { tool: name, args: input ?? null },
+                // The host writes `auto` for its own tools: only a rule that names one changes it, and `"*": ask` does not.
+                declaredDefault: "auto",
+                // A created tool is always asked: the agent wrote it, the name does not tell what it does. A rule may only refuse it.
+                ...(name === "created_tool_call" ? { hardenOnly: true as const } : {}),
+                ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}),
+                ...(input !== undefined ? { input } : {}),
+                ...(refusal ? { explicitDenial: { source: "aip38" as const, detail: refusal.reason } }
+                  : action?.verdict === "deny" ? { explicitDenial: { source: "action-gate" as const, ...(action.reason ? { detail: action.reason } : {}) } } : {}),
+              }
+              return gate.check(call).then(async g => {
+                if (g.kind === "refuse") return refusalResult(g.refusal)
+                if (refusal || action?.verdict === "deny") return own()
+                if (g.kind === "approved") {
+                  try {
+                    gate.consume(g.id, callerSessionId, call.payload)
+                  } catch (err) {
+                    return toolDeniedResult({ tool: `agentproto/${name}`, rule: "approvals.rules", reason: `the approval could not be used (${err instanceof Error ? err.message : String(err)})` })
+                  }
+                  return own()
+                }
+                if (g.kind === "pass") {
+                  logPass(undefined, call.target, g)
+                  if (action?.verdict !== "ask") return own()
+                }
+                if (g.kind === "ask") {
+                  const held = await gate.hold(call, g)
+                  if (!held.allow) return toolDeniedResult({ tool: `agentproto/${name}`, rule: g.open.facts.policyRuleId ?? "approvals.rules", reason: held.reason })
+                }
+                return own()
+              })
             }
           }
           return (target[prop] as unknown as (n: string, ...r: unknown[]) => unknown).call(target, name, ...rest)

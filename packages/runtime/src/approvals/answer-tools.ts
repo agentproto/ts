@@ -14,6 +14,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import type { SessionsRegistry } from "../sessions/types.js"
+import { attestedOperatorOf } from "../sessions/attested-identity.js"
+import { delegateMayApprove, forgetRuledPermission, ruledPermissionOf } from "./call-gate/ruled-permissions.js"
 import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
 import { answerAuthority, answerWho, NOT_DELEGATED_RESULT, noteDelegatedAnswer, type AnswerCaller, type DelegatedAnswerDeps } from "./delegated.js"
 
@@ -89,6 +91,25 @@ export function registerPermissionsRespondTool(server: McpServer, ctx: AnswerToo
           isError: true,
         }
       }
+      // A prompt a rule is looking at goes to the responders that rule named: a delegate that is not one of them cannot approve it (a no stays allowed).
+      const ruled = ruledPermissionOf(input.id)
+      if (ruled !== undefined && authority.kind === "delegate" && (input.answers !== undefined || (input.decision ?? "approve") === "approve")) {
+        const mine = authority.sessionId
+        const requesterRow = registry.get(pending.sessionId)
+        const checked = await delegateMayApprove(ruled, {
+          operator: attestedOperatorOf(mine, registry.get(mine)),
+          requesterOperator: attestedOperatorOf(pending.sessionId, requesterRow),
+          parentOperator: requesterRow?.parentSessionId === undefined ? undefined : attestedOperatorOf(requesterRow.parentSessionId, registry.get(requesterRow.parentSessionId)),
+          resolveDelegation: delegatedAnswers.resolveDelegation,
+          nowMs: Date.now(),
+        })
+        if (!checked.ok) {
+          return {
+            content: [{ type: "text", text: JSON.stringify({ error: checked.code, message: checked.message, ...(ruled.state === "ruled" && ruled.rule ? { rule: ruled.rule } : {}) }) }],
+            isError: true,
+          }
+        }
+      }
       if (!input.decision && !input.answers) {
         return {
           content: [
@@ -113,6 +134,7 @@ export function registerPermissionsRespondTool(server: McpServer, ctx: AnswerToo
           isError: true,
         }
       }
+      forgetRuledPermission(input.id)
       const audit = await noteDelegatedAnswer(
         delegatedAnswers,
         authority,
