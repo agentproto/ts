@@ -190,6 +190,13 @@ describe("the readable card of an invented key-creation tool", () => {
     const tool = { name: "t", metadata: { [TOOL_CARD_METADATA_KEY]: { fields: { body: { label: "Message", template: "Says: {value}" } } } } }
     expect(byTitle(card({ body: "a\nb\n\nc" }, { tool })).Message).toBe("Says: a\n> b\n>\n> c")
   })
+  it("an argument sent empty is shown as (empty); one not sent stays unlisted", () => {
+    const tool = { name: "t", metadata: { [TOOL_CARD_METADATA_KEY]: { fields: { scope: { label: "Scope" }, never: { label: "Never sent" }, allowedAliases: { label: "Access", absent: "all models" } } } } }
+    const t = byTitle(card({ scope: [], allowedAliases: [], list: [], text: "", obj: {}, nothing: null }, { tool }))
+    expect(t).toMatchObject({ Scope: "(empty)", Access: "all models", List: "(empty)", Text: "(empty)", Obj: "(empty)", Nothing: "(empty)" })
+    expect(t["Never sent"]).toBeUndefined()
+    expect(byTitle(card({}, { tool }))).not.toHaveProperty("Scope")
+  })
   it("a bad declaration is ignored, not fatal", () => {
     expect(readToolCardDecl({ [TOOL_CARD_METADATA_KEY]: { title: 3, fields: { a: "x", b: { label: "B" } } } })).toEqual({ fields: { b: { label: "B" } } })
     expect(readToolCardDecl({ [TOOL_CARD_METADATA_KEY]: "x" })).toBeUndefined()

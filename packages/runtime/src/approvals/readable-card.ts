@@ -284,7 +284,9 @@ export function buildReadableCard(input: ReadableCardInput): ReadableCard {
     }
     const label = titled(f.label ?? humanizeKey(name), name, true)
     if (isEmpty(v)) {
+      // Sent empty with nothing declared for it is still shown: an empty list can mean "everything". Not sent stays unlisted.
       if (f.absent !== undefined) add("declared", label, quoted(f.absent))
+      else if (v !== undefined) add("declared", label, "(empty)")
       continue
     }
     const template = Array.isArray(v) && v.length === 1 && f.one ? f.one : f.template
@@ -298,10 +300,10 @@ export function buildReadableCard(input: ReadableCardInput): ReadableCard {
   const others = args ? Object.keys(args).filter(n => !declaredNames.has(n)) : []
   for (const name of others.slice(0, MAX_ARGS)) {
     const v = args![name]
-    if (isEmpty(v)) continue
+    if (v === undefined) continue
     // Only a plain ASCII name is humanised into a title; any other shows as `Argument "<name>"`.
     const label = PLAIN_NAME.test(name) ? titled(humanizeKey(name), name, false) : `Argument "${oneLine(name)}"`
-    add("argument", label, isSensitiveKey(name) ? "hidden" : quoted(show(v)))
+    add("argument", label, isSensitiveKey(name) ? "hidden" : isEmpty(v) ? "(empty)" : quoted(show(v)))
   }
   const unlisted = Math.max(0, others.length - MAX_ARGS)
   daemon("Requested by", "sessionId" in input.requester
