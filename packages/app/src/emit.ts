@@ -288,7 +288,7 @@ function appsFrontmatter(app: EmitInput): unknown[] {
 }
 
 function hasRequirementDetail(e: AppRequirement): boolean {
-  return e.version !== undefined || (e.workflows?.length ?? 0) > 0 || (e.tools?.length ?? 0) > 0
+  return e.version !== undefined || (e.workflows?.length ?? 0) > 0 || (e.tools?.length ?? 0) > 0 || e.optional === true
 }
 
 function toManifest(handle: object, body: string): string {

@@ -2989,7 +2989,7 @@ export function registerAppTools(
       "already be in the source. " +
       "Remote installs are kept current with `app_resync`. A `requires.apps[].tools` name the installed " +
       "provider does not expose refuses the install; a provider that is missing or unmet does not, and is " +
-      "reported in `unmetRequires` (reason not-installed, version-mismatch or tool-not-exposed). Validates every " +
+      "reported in `unmetRequires` (reason not-installed, version-mismatch or tool-not-exposed). An `optional: true` entry never refuses. Validates every " +
       "WORKFLOW.md `tool` step's id against the daemon's dispatchable tools (missing " +
       "ids are reported ALL at once, instead of failing one at a time at " +
       "STEP-DISPATCH time). Agent-" +
@@ -4007,7 +4007,7 @@ export function registerAppTools(
     "app_apply",
     "Apply an app to a scope, making its capabilities available in that scope. " +
       "If the app is not installed and `dir` is provided, installs it first. " +
-      "Validates that all `requires` dependencies are already applied to the same scope. " +
+      "Validates that all required `requires` dependencies (not `optional: true` ones) are already applied to the same scope. " +
       "Idempotent — re-applying the same app to the same scope updates the timestamp.",
     {
       appId: z.string(),
@@ -4047,7 +4047,7 @@ export function registerAppTools(
       }
 
       for (const dep of installed.requiresApps ?? []) {
-        if (dep.version === undefined) continue
+        if (dep.version === undefined || dep.optional === true) continue
         const provider = appRegistry.getApp(dep.id)
         if (!provider) continue
         const problem = appVersionProblem(provider.version, dep.version)
@@ -4075,7 +4075,7 @@ export function registerAppTools(
 
   server.tool(
     "app_unapply",
-    "Remove an app from a scope. Refuses if another applied app in the same scope requires this one.",
+    "Remove an app from a scope. Refuses if another applied app in the same scope requires this one (an `optional: true` dependency does not count).",
     {
       appId: z.string(),
       scopeId: z.string().optional().describe("Scope to unapply from. Defaults to 'root'."),

@@ -50,6 +50,11 @@
       "file": "aip-46/draft/SessionConfig.schema.json",
       "field": "$defs.SessionConfig.properties.access.properties.profileRef",
       "reason": "account slots: access.profileRef also accepts `slot:<name>`, resolved through the host `accountSlots` map at use time (spawn, restart, turn-retry fallback), the session recording `accessSlot` beside the billed profile; pending upstream spec PR"
+    },
+    {
+      "file": "aip-53/draft/APP.schema.json",
+      "field": "$defs.appRequirement.oneOf.1.properties.optional",
+      "reason": "optional app dependencies: an absent `requires.apps` provider marked `optional: true` blocks nothing and grants nothing, a present one is honored like a required one; pending upstream spec PR"
     }
   ]
 }

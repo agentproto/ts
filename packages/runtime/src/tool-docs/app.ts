@@ -51,7 +51,7 @@ export const appToolDoc = defineToolFamilyDoc({
         {
           label: "Install from an emitted app directory",
           args: { dir: "/path/to/app" },
-          outcome: "Returns the installed record (`appId`, `version`, `dir`, `dataDir`, `agents`, `workflows`, ...), plus `unmetRequires` when a required app is missing.",
+          outcome: "Returns the installed record (`appId`, `version`, `dir`, `dataDir`, `agents`, `workflows`, ...), plus `unmetRequires` when a required app is missing (an `optional: true` dependency that is absent is not reported).",
         },
         {
           label: "Install a pinned git commit",
@@ -64,7 +64,7 @@ export const appToolDoc = defineToolFamilyDoc({
           outcome: "Downloads the bundle and verifies its digest before installing anything.",
         },
       ],
-      returns: "`appId` for every other app tool, `dataDir`, and `unmetRequires` (reason `not-installed`, `version-mismatch` or `tool-not-exposed`).",
+      returns: "`appId` for every other app tool, `dataDir`, and `unmetRequires` (reason `not-installed`, `version-mismatch` or `tool-not-exposed`; `optional: true` on an entry marked optional whose provider is installed but outside its version range or missing a tool: it grants nothing and blocks nothing).",
       pitfalls: [
         "Give exactly one source (`dir`, `url` or `file`); any other combination is refused.",
         "`ref`, `subdir` and `sha` only apply to a git `url`; `sha256` only to a `.agentapp`. A `.agentapp` never runs a UI build, and a git app builds only with `allowBuild: true`.",

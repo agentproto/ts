@@ -86,13 +86,13 @@ function bool(v: unknown, key: string, fail: Fail): boolean {
   return v
 }
 
-const REQUIREMENT_KEYS = new Set(["id", "version", "workflows", "tools"])
+const REQUIREMENT_KEYS = new Set(["id", "version", "workflows", "tools", "optional"])
 const REQUIRES_KEYS = new Set(["browser", "fs", "gpu", "secrets", "apps"])
 // Verbatim `requires.apps[].tools` item pattern from AIP-53 APP.schema.json: `<prefix>_<n>`.
 const REQUIRED_TOOL_NAME_RE = /^[a-z][a-z0-9]{1,15}_[a-zA-Z0-9-](?:[a-zA-Z0-9_-]*[a-zA-Z0-9-])?$/
 
 /** Parse one `requires.apps` entry — a bare id or an
- *  `{ id, version?, workflows?, tools? }` object. Shared by the array element check
+ *  `{ id, version?, workflows?, tools?, optional? }` object. Shared by the array element check
  *  and the object form's `apps` list so both accept exactly the same shape. */
 function appRequirementEntry(entry: unknown, key: string, fail: Fail): AppRequirement {
   if (typeof entry === "string") {
@@ -138,6 +138,10 @@ function appRequirementEntry(entry: unknown, key: string, fail: Fail): AppRequir
       if (tools.indexOf(t) !== j) throw fail(`'${key}.tools[${j}]': duplicate tool name '${t}'.`)
     })
   }
+  const optional = entry.optional
+  if (optional !== undefined && typeof optional !== "boolean") {
+    throw fail(`'${key}.optional' must be a boolean.`)
+  }
   const extra = Object.keys(entry).filter(k => !REQUIREMENT_KEYS.has(k))
   if (extra.length > 0) {
     throw fail(`'${key}.${extra[0]}' is not a supported requires.apps entry field (expected ${[...REQUIREMENT_KEYS].join(", ")}).`)
@@ -147,13 +151,14 @@ function appRequirementEntry(entry: unknown, key: string, fail: Fail): AppRequir
     ...(version !== undefined ? { version } : {}),
     ...(workflows !== undefined ? { workflows: [...workflows] as string[] } : {}),
     ...(tools !== undefined ? { tools: [...tools] as string[] } : {}),
+    ...(optional === true ? { optional: true } : {}),
   }
 }
 
 function appRequirementList(v: unknown, key: string, fail: Fail): readonly AppRequirement[] {
   if (v === undefined) return []
   if (!Array.isArray(v)) {
-    throw fail(`'${key}' must be an array of non-empty strings or { id, version?, workflows?, tools? } objects.`)
+    throw fail(`'${key}' must be an array of non-empty strings or { id, version?, workflows?, tools?, optional? } objects.`)
   }
   const entries = v.map((e, i) => appRequirementEntry(e, `${key}[${i}]`, fail))
   entries.forEach((e, i) => {
@@ -931,7 +936,9 @@ export function normalizeManifestFields(
         apps: apps.map(e => e.id),
       }
       appRequirements = apps
-      if (apps.length > 0) requires = apps.map(e => e.id)
+      // The flat list drives apply/unapply ordering: hard dependencies only.
+      const hard = apps.filter(e => e.optional !== true).map(e => e.id)
+      if (hard.length > 0) requires = hard
     } else {
       throw fail("'requires' must be an array of strings or an object { browser, fs, gpu, secrets, apps }.")
     }

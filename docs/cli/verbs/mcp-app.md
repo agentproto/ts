@@ -100,7 +100,11 @@ gateway builds its tool list per request). Per-agent policy:
   (`bureau_navigate`), and a session the daemon runs from one of that app's own
   AGENT.md files sees them at the provider's access class, as if its AGENT.md
   had opted in. Missing or unmet providers are reported as `unmetRequires` by
-  `app_install` and `app_list`.
+  `app_install` and `app_list`. An entry marked `optional: true` is the
+  exception: an absent provider is not reported and grants nothing, and an
+  installed provider outside its version range (or not exposing a listed tool)
+  grants nothing and is reported with `optional: true`; none of these block
+  install, apply or unapply.
 - An `imported:` entry may be `read`, `write` or `approve`; the caller's session
   reaches the imported server.
 - Kill-switch `defaults.apps.exposedTools`: `read` (default), `off` (nothing),

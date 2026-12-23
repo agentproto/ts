@@ -1029,6 +1029,10 @@
               },
               "uniqueItems": true,
               "description": "Provider tools granted to this app's own agents: the MCP names the provider's `exposes.tools` entries compute (`<prefix>_<name>`, for example `webpilot_navigate`). Each is granted at the access class the provider declares, as if every AGENT.md of this app had opted in to it by name. Omitted or empty means nothing is granted."
+            },
+            "optional": {
+              "type": "boolean",
+              "description": "When true the dependency is optional: an absent provider blocks nothing and is not reported as unmet, and grants nothing; a present provider is honored like a required one (its `tools` and `workflows` apply, including a provider installed later). A present provider outside `version` grants nothing and is reported as unmet with `optional: true`, without blocking. Omitted or false means required."
             }
           }
         }

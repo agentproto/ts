@@ -1,6 +1,11 @@
 import { describe, it, expect } from "vitest"
 import { versionSatisfies, parseVersionRange } from "../version-range.js"
 import { normalizeManifestFields } from "../manifest-fields.js"
+import { defineApp } from "../define-app.js"
+import { loadAppHandle } from "../load-app.js"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 const declared = { agents: [], workflows: ["w"] }
 const fail = (msg: string) => new Error(msg)
@@ -75,6 +80,42 @@ describe("requires.apps entries", () => {
     expect(() =>
       normalizeManifestFields({ requires: { apps: [{ id: "@x/a", workflows: [1] }] } }, declared, fail),
     ).toThrow(/workflows/)
+  })
+
+  it("keeps optional entries out of the flat dependency list and rejects a non-boolean flag", () => {
+    const out = normalizeManifestFields(
+      { requires: { apps: ["@x/hard", { id: "@x/soft", optional: true, tools: ["soft_read"] }, { id: "@x/off", optional: false }] } },
+      declared,
+      fail,
+    )
+    expect(out.requires).toEqual(["@x/hard", "@x/off"])
+    expect(out.requirements.apps).toEqual(["@x/hard", "@x/soft", "@x/off"])
+    expect(out.appRequirements).toEqual([
+      { id: "@x/hard" },
+      { id: "@x/soft", tools: ["soft_read"], optional: true },
+      { id: "@x/off" },
+    ])
+    const allOptional = normalizeManifestFields({ requires: { apps: [{ id: "@x/soft", optional: true }] } }, declared, fail)
+    expect(allOptional.requires).toBeUndefined()
+    expect(() =>
+      normalizeManifestFields({ requires: { apps: [{ id: "@x/soft", optional: "yes" }] } }, declared, fail),
+    ).toThrow(/requires\.apps\[0\]\.optional' must be a boolean/)
+  })
+
+  it("round-trips optional: true through emit and loadAppHandle on an entry with no other detail", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "optional-req-"))
+    try {
+      await defineApp({
+        id: "@acme/consumer",
+        ui: { html: "<!doctype html><html><head></head><body>x</body></html>" },
+        requires: { apps: ["@acme/hard", { id: "@acme/provider", optional: true }] },
+      }).emit(dir)
+      const handle = await loadAppHandle(dir)
+      expect(handle.appRequirements).toEqual([{ id: "@acme/hard" }, { id: "@acme/provider", optional: true }])
+      expect(handle.requires).toEqual(["@acme/hard"])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it("takes tools as the provider's MCP names and round-trips them", () => {
