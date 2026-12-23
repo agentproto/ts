@@ -338,7 +338,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
         }
         let gate: { resolve: (v: unknown) => void; reject: (e: unknown) => void } | undefined
         let handlerSettled: Promise<void> | undefined
-        const { job, promise } = registry.start({
+        const { job, promise, settled } = registry.start({
           callerSessionId: opts.callerSessionId,
           tool: name,
           targetId,
@@ -427,9 +427,12 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
             unsubscribed = true
             signal.removeEventListener("abort", end)
             // Not gated on the `subscribe` promise: the adapter armed everything before its first
-            // await (rule 2), and a promise that never settles must not hold the cleanup back.
+            // await (rule 2), and a promise that never settles must not hold the cleanup back. Wait
+            // for the job's settle listeners first, so the report observes the outcome before
+            // unsubscribe drops the wake.
             void (async () => {
               try {
+                await settled
                 await wait.unsubscribe(handle)
               } catch {
                 // Never throws into the job (a synchronous throw included): the adapter owns its cleanup.

@@ -202,8 +202,10 @@ export type ToolJobSettleListener = (job: ToolJob) => void
 export interface ToolJobRegistry {
   /** Start `run` as a job. The job is in memory only until {@link markDetached}.
    *  `promise` is the run itself (resolves with its result, rejects with its
-   *  error), so the wrapper can race it against `afterMs`. */
-  start(input: ToolJobStartInput): { job: ToolJob; promise: Promise<unknown> }
+   *  error), so the wrapper can race it against `afterMs`. `settled` resolves
+   *  after the job settled, its record was stored and its settle listeners ran
+   *  (including a silent session-kill settle). */
+  start(input: ToolJobStartInput): { job: ToolJob; promise: Promise<unknown>; settled: Promise<ToolJob> }
   /** The call was returned as detached: write the durable `running` record at
    *  `<agentprotoHome>/tool-jobs/<id>.json` and count the job as open.
    *  Resolves once the record is on disk, so the id is durable before the
