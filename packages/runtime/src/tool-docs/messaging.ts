@@ -19,7 +19,7 @@ export const messagingToolDoc = defineToolFamilyDoc({
     "A child calls `message_parent` (or a peer calls `message_send` with `to`); the daemon attests the sender.",
     "The recipient reads it as its own turn, or calls `inbox_wait` / `inbox_list` to take it while it works.",
     "Answer with `message_reply` using the message `id` as `replyTo`; the thread keeps its `correlationId`.",
-    "Call `inbox_ack` for what is handled; a supervisor loops `inbox_wait` until `pendingChildren` is empty.",
+    "Call `inbox_ack` for what is handled; a supervisor calls `inbox_wait` and, if it detaches, is woken by a report instead of looping.",
   ],
   cliCommands: [
     {
@@ -149,11 +149,20 @@ export const messagingToolDoc = defineToolFamilyDoc({
           args: { from: "children", kind: ["done", "blocker"], timeoutMs: 30000 },
           outcome: "Returns `{ messages, timedOut, pendingChildren }`; at once when a match is already waiting.",
         },
+        {
+          label: "Wait for a child without time limit, woken after one hour at the latest",
+          args: { from: "children", wakeAfterMs: 3600000 },
+          outcome: "If nothing matches within the detach threshold, returns a job; a report wakes you at the first matching message, or as timed out after an hour.",
+        },
       ],
-      returns: "`messages`, `timedOut`, and `pendingChildren` (children still working): loop until it is empty.",
+      returns:
+        "`messages`, `timedOut`, and `pendingChildren` (children still working). Past the detach threshold (10 s by default) the call returns a job and you end your turn: a report wakes you.",
       pitfalls: [
-        "`timeoutMs` is 1000 to 49000 (default 25000); on `timedOut: true` call again.",
-        "Returned messages are acked by default (`ack: false` keeps them) and are never also injected as a turn.",
+        "`timeoutMs` is 1000 to 49000 (default 25000) and bounds only the blocking part, never the detached wait. A `timeoutMs` below the threshold keeps the synchronous answer; at exactly the threshold (10 000 ms) either outcome can happen. Do not loop `inbox_wait`: when it detaches, wait for the report.",
+        "The report of a detached wait names the first matching message (id, sender, kind, correlation id, excerpt) and does NOT consume or ack it: the message is delivered separately, as a turn or in your inbox. Do not handle it twice.",
+        "`fyi` messages never wake a detached wait, whatever the filter (the blocking wait does return a matching `fyi`).",
+        "`wakeAfterMs` (1000 to 86400000) counts from the moment the call detaches; the job then settles as timed out and lists the children still working. No effect on a call that returns synchronously. Without it a detached wait has no time limit.",
+        "In the blocking phase returned messages are acked by default (`ack: false` keeps them). A second blocking `inbox_wait` of yours while a job is open also takes a matching message, so the job's report may name a message already returned.",
       ],
     },
   },

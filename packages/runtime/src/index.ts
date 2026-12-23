@@ -5270,7 +5270,7 @@ export async function createGateway(
     // these MCP tools. The registry + adapter resolver are
     // singletons on the gateway, same closure-rebind pattern.
     registerSessionTools(server, {
-      registry: sessions,
+      registry: sessions, sessionEvents,
       mcpObservations,
       workspace,
       mcpProxy,

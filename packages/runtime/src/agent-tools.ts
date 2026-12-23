@@ -151,7 +151,6 @@ export function stripAnsi(s: string): string {
   return result
 }
 
-
 // ── agent_start response projection ──────────────────────────────────────
 // `agent_start` answers with the spawned session's descriptor. The RAW
 // descriptor carries the heavy fields, `availableCommands` (the harness's
@@ -431,6 +430,7 @@ function missingSessionIdError(tool: string): {
 
 export interface RegisterAgentToolsOptions {
   registry: SessionsRegistry
+  sessionEvents?: import("./sessions/event-bus.js").SessionEventBus // lets inbox_wait register its detach adapter
   /** Optional (BOOTSTRAP P7b) — device-mirror sync hook (device-mirror.ts's
    *  `syncDeviceMirror` pre-bound to the daemon's registry + host registry).
    *  `agent_output` calls it before reading so a device-sandboxed session's
@@ -1710,7 +1710,7 @@ export function registerAgentTools(
     ...(messagingLabelAddressing ? { labelAddressing: messagingLabelAddressing } : {}),
     ...(noCallerIdentity ? { noCallerIdentity } : {}),
     ...(requestAnonymousMessageApproval ? { requestAnonymousMessageApproval } : {}),
-    ...(deliveryApply ? { deliveryApply } : {}),
+    ...(deliveryApply ? { deliveryApply } : {}), ...(opts.sessionEvents ? { sessionEvents: opts.sessionEvents } : {}),
   })
   // Claude Desktop conversation ask: sends through the SAME path as message_send.
   registerDesktopConversationAskTool(server, {

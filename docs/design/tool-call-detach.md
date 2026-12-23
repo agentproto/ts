@@ -98,6 +98,7 @@ For every other call, the most specific setting wins:
     "detachDefault": { "mode": "auto", "afterMs": 15000 },
     "detach": {
       "agentproto/approval_wait": { "mode": "auto", "afterMs": 10000 },
+      "agentproto/inbox_wait": { "mode": "auto", "afterMs": 10000 },
       "agentproto/command_execute": { "mode": "auto", "afterMs": 30000 },
       "browser/*": { "mode": "never" }
     }
@@ -361,18 +362,49 @@ then delivers by its own path.
 
 ### 5.1 `inbox_wait`
 
-At the threshold the waiter is released without consuming anything, and the
-job records the filter. A non-`fyi` message to a running session already
-starts or queues a turn, so the wake exists. Added by this design:
+At the threshold the waiter is released without consuming anything (the
+handler throws the release reason, or returns the message the waiter had
+already taken, which is a genuine result). A message that arrives later takes
+its normal path: a turn, or the queue. Implemented in
+`messaging/inbox-wait-adapter.ts`:
 
-- the job settles on the first message that matches the filter, and the
-  report names it (today a non-matching message would wake the session
-  with no way to tell);
-- an optional `wakeAfterMs`: the job settles as `timed-out` and reports the
-  pending children, which replaces the poll loop's only useful by-product;
-- messages already in the inbox are still returned synchronously.
+- `subscribe` listens to `session:message` on the session event bus for
+  `job.callerSessionId`, reads the message with `findReceivedMessage` (the bus
+  event carries no `correlationId`), applies the tool's own filter
+  (`matchesMessageFilter`) and settles the job on the first match;
+- the report names the message (id, sender, kind, correlation id, a short
+  excerpt) and `pendingChildren`. It does not consume or ack anything: the
+  message is delivered separately by its own path, and the report says so. The
+  report is the single prompt this feature adds; the message keeps its own
+  delivery (a turn, a steer, or the inbox);
+- the bus emits `session:message` at arrival for a message handed to a waiter,
+  parked in an inbox or queued behind a busy turn, and at delivery for a steer
+  (stamped `delivered`, emitted once). The adapter reacts to the first edge it
+  sees and the job settles once;
+- an optional `wakeAfterMs` (1000 to 86400000), counted from the moment the
+  call detaches: the job settles as `timed-out` and the report lists the
+  pending children (or says there are none). Without it a detached wait has
+  no time limit. No effect on a call that returns synchronously. The timer is
+  cleared on unsubscribe;
+- a second blocking `inbox_wait` by the same caller while a job is open takes
+  the message as before (the live waiter goes first); the open job sees the
+  arrival edge too and settles, so its report may name a message that call
+  already returned. One report, nothing lost;
+- messages already in the inbox are still returned synchronously, also with
+  `detach: "always"`.
 
-`fyi` messages never wake, by design of that tier. That is unchanged.
+`fyi` messages never wake a detached wait, whatever the filter. This differs
+from the blocking wait, which does take a matching `fyi`. `timeoutMs` bounds
+only the blocking part: below the threshold the call keeps the synchronous
+answer, and at exactly the threshold (10 000 ms by default) which one wins is
+not guaranteed.
+
+A coalesced notice (`enqueuePrompt` with `merge`) emits the merged envelope on
+the bus (`sessions.ts`, coalesce-in-place), so a `kind`, `from` or
+`correlationId` filter is applied to that merged envelope, not to the notice
+that was folded into it. Two open jobs of one caller whose filters overlap
+both settle on the same message; their reports are two blocks, batched in one
+prompt.
 
 ### 5.2 `approval_wait`
 
@@ -662,7 +694,7 @@ in a subfolder.
 | `orchestration/session-follow-store.ts`, `session-follow.ts` | `once`, `consumeOnce`, `onRemoved`; the engine fires a one-shot follow before any delivery, triage never touches it (slice 2). |
 | `orchestration/session-monitor-adapter.ts`, `session-follow-once.ts`, `session-monitor-result.ts` | `session_monitor` adapter, the claim a job holds on its one-shot follow, the shared result payload (slice 2). New files. |
 | `orchestration/orchestration-tools.ts` | `monitorSessionWait({ signal })`, the adapter registration (slice 2). |
-| `messaging/message-tools.ts` | `inbox_wait` adapter, `wakeAfterMs` (slice 2). |
+| `messaging/message-tools.ts`, `messaging/inbox-wait-adapter.ts` | `inbox_wait` release, adapter, `wakeAfterMs` (slice 2). |
 
 ## 10. Tests
 

@@ -34,6 +34,15 @@ import type { DesktopListOptions } from "../conversations/desktop-conversations.
 import { ANONYMOUS_SEND_RULE, REPLY_RULE, decide, isDesktopConversationRow, type PermissionContext } from "../permissions/permissions.js"
 import { isExternalInboxOpen, isRetired } from "../automation/session-retirement.js"
 import { warnPeerUnverified } from "../workspace-binding.js"
+import type { SessionEventBus } from "../sessions/event-bus.js"
+import { isWaitRelease, registerWaitAdapter } from "../tool-jobs/wait-adapters.js"
+import {
+  INBOX_WAKE_AFTER_MAX_MS,
+  INBOX_WAKE_AFTER_MIN_MS,
+  createInboxWaitAdapter,
+  inboxFilterOf,
+  pendingChildrenOf,
+} from "./inbox-wait-adapter.js"
 import {
   DECLARED_CC_ADDRESS,
   SHARED_CLAUDE_DESKTOP_ID,
@@ -100,6 +109,8 @@ export interface RegisterMessageToolsOptions {
    *  `message_send` go out as the anonymous `claude-code` sender; `ask`
    *  parks that send on a human approval. */
   noCallerIdentity?: "block" | "ask" | "accept"
+  /** Session event bus. When given, `inbox_wait` registers its wait adapter (a detached wait is woken by `session:message`). */
+  sessionEvents?: SessionEventBus
   /** `ask` mode: raise a human approval for an identity-less send and
    *  resolve true only when it is approved. Absent ⇒ `ask` degrades to the
    *  `block` refusal (reported in the error text). */
@@ -871,15 +882,7 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
     kind: z.array(kindField).optional().describe("Only these kinds."),
     correlationId: z.string().optional().describe("Only this thread."),
   }
-  const toFilter = (input: {
-    from?: "children" | string[]
-    kind?: MessageKind[]
-    correlationId?: string
-  }): MessageFilter => ({
-    ...(input.from ? { from: input.from } : {}),
-    ...(input.kind ? { kind: input.kind } : {}),
-    ...(input.correlationId ? { correlationId: input.correlationId } : {}),
-  })
+  const toFilter = inboxFilterOf
 
   server.tool(
     "inbox_list",
@@ -947,9 +950,11 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
     "inbox_wait",
     "Block until a message matching the filter arrives (returns at once if one is " +
       "already in your inbox), or the timeout passes. Use it to supervise children " +
-      "WITHOUT ending your turn: loop `inbox_wait` until `pendingChildren` is empty. " +
-      "Matching messages are returned here and never also injected as a turn. " +
-      `timeoutMs ${INBOX_WAIT_MIN_MS}–${INBOX_WAIT_MAX_MS} (default ${INBOX_WAIT_DEFAULT_MS}).`,
+      "WITHOUT ending your turn. Matching messages are returned here and never also injected as a turn. " +
+      "If the wait is still open after the detach threshold, the call returns a job and you are woken " +
+      "by a report when the first matching message arrives (the report names it and does not consume it; " +
+      "`fyi` messages never wake a detached wait) or after `wakeAfterMs`. " +
+      `timeoutMs ${INBOX_WAIT_MIN_MS}–${INBOX_WAIT_MAX_MS} (default ${INBOX_WAIT_DEFAULT_MS}) bounds only the blocking part, never the detached wait (a value at exactly the threshold may go either way).`,
     {
       ...filterShape,
       timeoutMs: z
@@ -960,6 +965,16 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
         .optional()
         .describe(`Max wait, ms (default ${INBOX_WAIT_DEFAULT_MS}).`),
       ack: z.boolean().optional().describe("Ack returned messages (default true)."),
+      wakeAfterMs: z
+        .number()
+        .int()
+        .min(INBOX_WAKE_AFTER_MIN_MS)
+        .max(INBOX_WAKE_AFTER_MAX_MS)
+        .optional()
+        .describe(
+          "Only when the call detaches: settle the job as timed out after this many ms, listing the children still working " +
+            "(default: no limit). No effect on a call that returns synchronously.",
+        ),
     },
     async (input, extra) => {
       const self = resolveCaller("inbox_wait")
@@ -976,18 +991,17 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
         ...(input.ack !== undefined ? { ack: input.ack } : {}),
         ...(signal ? { signal } : {}),
       })
+      // Released at the detach threshold: nothing was consumed, so there is nothing to return. A message
+      // the waiter had already taken is a genuine result and is returned below.
+      if (isWaitRelease(signal) && r.messages.length === 0) throw signal!.reason
       // Children still working — so a supervising loop knows when to stop.
-      const pendingChildren = registry
-        .list()
-        .filter(
-          d =>
-            d.parentSessionId === self.id &&
-            (d.status === "starting" || (d.status === "running" && d.busy === true)),
-        )
-        .map(d => d.id)
+      const pendingChildren = pendingChildrenOf(registry, self.id)
       return ok({ messages: r.messages.map(view), timedOut: r.timedOut, pendingChildren })
     },
   )
+  if (opts.sessionEvents) {
+    registerWaitAdapter("inbox_wait", createInboxWaitAdapter({ registry, sessionEvents: opts.sessionEvents }))
+  }
   return {
     async sendAsCaller(tool, toId, input) {
       const self = resolveCaller(tool)
