@@ -206,7 +206,8 @@ async function park(req: Extract<LeftoverRequest, { action: "park" }>, options: 
       await gitIn(repoRoot, req.path, ["reset", "-q"])
       if (!own) {
         // Back to where it was: same commit, so the files do not move.
-        await gitIn(repoRoot, req.path, ["switch", "-q", ...(worktree.branch ? [worktree.branch] : ["--detach"])])
+        const back = await gitIn(repoRoot, req.path, ["switch", "-q", ...(worktree.branch ? [worktree.branch] : ["--detach"])])
+        if (back.exitCode !== 0) throw human(`git commit failed: ${firstLine(commit)}; the worktree is left on ${branch}`)
         await gitIn(repoRoot, repoRoot, ["branch", "-q", "-d", "--force", branch])
       }
       throw human(`git commit failed: ${firstLine(commit)}`)
