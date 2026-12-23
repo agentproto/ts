@@ -26,7 +26,7 @@ export interface AcpServerOptions {
   input: ReadableStream<Uint8Array>
   /** Hook invoked when a client calls `session/prompt`. */
   onPrompt?: (params: unknown, ctx: AcpServerSessionContext) => Promise<unknown>
-  /** Hook invoked on `session/cancel`. */
+  /** Hook invoked on `session/cancel`, after the session's prompts were aborted. */
   onCancel?: (sessionId: string) => Promise<void>
 }
 
@@ -34,12 +34,22 @@ export interface AcpServerSessionContext {
   readonly sessionId: string
   /** Push a `session/update` notification to the connected client. */
   sendUpdate(update: unknown): Promise<void>
-  /** Aborts when the client sends `session/cancel`. */
+  /**
+   * Aborts when the client sends `session/cancel` for this session or cancels
+   * this request, when the connection closes, or when `onPrompt` throws.
+   * After a `session/cancel`, ACP expects `onPrompt` to return
+   * `{ stopReason: "cancelled" }`: an error thrown is sent as an error.
+   */
   readonly signal: AbortSignal
 }
 
 export interface AcpServer {
   readonly connection: AgentConnection
+  /**
+   * Closes the connection and aborts the signal of every running prompt, whose
+   * response is no longer sent. Does not wait for `onPrompt` to settle, does
+   * not call `onCancel`, and leaves the `output` stream open.
+   */
   close(): Promise<void>
 }
 
@@ -50,7 +60,9 @@ export function createAcpServer(options: AcpServerOptions): AcpServer {
 
   return {
     connection,
-    async close() {},
+    async close() {
+      connection.close()
+    },
   }
 }
 
@@ -62,12 +74,17 @@ export function createAcpServer(options: AcpServerOptions): AcpServer {
  */
 function buildAgentApp(options: AcpServerOptions): AgentApp {
   const { session } = methods.agent
+  /** Controller of each running prompt, with the session it belongs to. */
+  const runningPrompts = new Map<AbortController, string>()
 
   return agent()
     .onNotification(session.cancel, async ({ params }) => {
+      for (const [controller, sessionId] of runningPrompts) {
+        if (sessionId === params.sessionId) controller.abort()
+      }
       await options.onCancel?.(params.sessionId)
     })
-    .onRequest(session.prompt, async ({ params, client }) => {
+    .onRequest(session.prompt, async ({ params, client, signal }) => {
       if (!options.onPrompt) {
         throw new Error("AcpServer.prompt: no onPrompt handler configured")
       }
@@ -75,16 +92,20 @@ function buildAgentApp(options: AcpServerOptions): AgentApp {
       const controller = new AbortController()
       const ctx: AcpServerSessionContext = {
         sessionId,
-        signal: controller.signal,
+        // The SDK's own signal covers a closed connection and `$/cancel_request`.
+        signal: AbortSignal.any([signal, controller.signal]),
         sendUpdate: async (update) => {
           await client.notify(methods.client.session.update, update as never)
         },
       }
+      runningPrompts.set(controller, sessionId)
       try {
         return (await options.onPrompt(params, ctx)) as never
       } catch (err) {
         controller.abort()
         throw err
+      } finally {
+        runningPrompts.delete(controller)
       }
     })
 }
