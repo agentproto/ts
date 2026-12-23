@@ -52,6 +52,22 @@ daemon is connected waits for it, up to `AGENTPROTO_MCP_READY_TIMEOUT_MS`
 (about 30 s) therefore never depends on how long the daemon takes to answer. Tool JSON schemas are forwarded intact so
 clients see the real parameter names and types.
 
+## Last known tool list
+
+A host that gets no answer to `tools/list` in time drops the whole server
+(Claude Desktop waits 60 s), and a daemon that just restarted on a loaded
+machine can be slower than that. The bridge keeps the last list each daemon URL
+gave it in `~/.agentproto/mcp-bridge-tools/` (or `$AGENTPROTO_HOME`), with the
+URL hashed in the file name. When the daemon has not answered within 3 s, the
+bridge serves that list, refreshes it in the background, and sends
+`notifications/tools/list_changed` if the fresh list differs.
+
+Tool calls are never cached: they always reach the daemon, which applies its
+own permissions. A mount bound to one session (`CLAUDE_CODE_SESSION_ID` set, or
+a `callerSessionId` starting with `sess_`, `cc:` or `codex:`) does not use the
+cache. Delete the directory to
+clear it.
+
 ## Codex Desktop conversation identity
 
 When a tool call carries Codex thread metadata, the bridge connects that call
