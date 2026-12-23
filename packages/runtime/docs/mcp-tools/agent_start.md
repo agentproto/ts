@@ -948,7 +948,8 @@ anyway' via this field still has no delegation tools).
 Override deferred/lazy MCP tool loading for this spawn's daemon self-mount:
 `true` hides every tool outside a small always-on set from `tools/list`
 (still fully callable — use `tool_search` to look up a hidden tool's schema
-by keyword before calling it), `false` keeps the full eager surface. Only the
+by keyword before calling it, and `tool_call` to call it from a client that
+refuses an unlisted name), `false` keeps the full eager surface. Only the
 loading strategy changes; no tool is removed.
 
 Resolution order (first with an opinion wins): this field > the mount's own
@@ -957,9 +958,9 @@ defers MCP tools natively (manifest `capabilities.nativeToolSearch`, today
 claude-code ⇒ eager, so the daemon doesn't stack a second deferral layer on
 top of the harness's own `ToolSearch`) > a harness that cannot drive
 deferred discovery (manifest `capabilities.deferredToolDiscovery`
-absent/false — every adapter today ⇒ eager: it validates tool calls
-against its own last `tools/list`, so a hidden tool is rejected
-client-side before the call reaches the gateway) > the resolved role's
+absent/false ⇒ eager: it validates tool calls against its own last
+`tools/list`, so a hidden tool is rejected client-side before the call
+reaches the gateway; mastracode and pi declare it) > the resolved role's
 default ('executor' defaults ON, 'supervisor' has no opinion) > the
 daemon's boot-time `defaults.mcp.deferredTools` config.
 

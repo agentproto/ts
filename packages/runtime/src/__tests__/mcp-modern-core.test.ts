@@ -70,6 +70,17 @@ function call(
 
 const json = (r: { body?: string }) => JSON.parse(r.body ?? "null") as { id: unknown; result?: Record<string, any>; error?: { code: number; message: string; data?: any } }
 
+describe("tool_call", () => {
+  it("reaches the human gate as the tool it names, so it is not a way around it", async () => {
+    const handleToolCall = vi.fn(async (_input: { tool: string }, forward: () => Promise<Record<string, unknown>>) => forward())
+    const { deps } = rig({ humanGate: { handleToolCall } as unknown as ModernDeps["humanGate"] })
+    const params = { name: "tool_call", arguments: { name: "alpha", arguments: {} } }
+    const body = json(await call("tools/call", params, { headers: { "mcp-name": "tool_call" } }, deps))
+    expect(handleToolCall.mock.calls[0]?.[0]).toMatchObject({ tool: "alpha", params: { name: "alpha", arguments: {} } })
+    expect(body.result?.content).toEqual([{ type: "text", text: "a" }])
+  })
+})
+
 describe("server/discover", () => {
   it("builds the discover result from the real server", async () => {
     const r = await call("server/discover")

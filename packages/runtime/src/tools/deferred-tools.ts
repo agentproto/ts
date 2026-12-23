@@ -53,7 +53,9 @@
  * names) against a catalog of every OTHER registered tool and returns
  * full JSON Schema for the hits directly in its own result text — the
  * one channel that reliably survives the stateless boundary, since it's
- * read from the SAME call that produced it.
+ * read from the SAME call that produced it. `tool_call` (see
+ * tool-call-by-name.ts) then serves clients that refuse to send a tool name
+ * they were not listed.
  *
  * Opt-in and backward-compatible by construction: nothing calls this
  * unless a host explicitly wires `deferredTools` into `createGateway` —
@@ -76,8 +78,10 @@
  */
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
+
+import { TOOL_CALL_LISTING, unwrapToolCall } from "./tool-call-by-name.js"
 
 interface CatalogEntry {
   description?: string
@@ -225,7 +229,8 @@ export function withDeferredTools(
       "by keyword (against tool name + description) or `select:name1,name2` " +
       "for exact names when you already know what you want. Schemas are " +
       "returned directly in this call's result — call the tool by name " +
-      "right away, no need to re-fetch `tools/list` first.",
+      "right away, no need to re-fetch `tools/list` first. If your client " +
+      "refuses a name that is not in your tool list, use `tool_call`.",
     {
       query: z
         .string()
@@ -317,14 +322,25 @@ export function withDeferredTools(
   // `Server.setRequestHandler` documents itself as a replace, not an
   // add — see @modelcontextprotocol/sdk shared/protocol.js.
   server.server.setRequestHandler(ListToolsRequestSchema, () => ({
-    tools: Array.from(registry.entries())
+    tools: [TOOL_CALL_LISTING, ...Array.from(registry.entries())
       .filter(([name]) => alwaysOn.has(name))
       .map(([name, entry]) => ({
         name,
         description: entry.description,
         inputSchema: toJsonSchema(entry.inputSchema) ?? { type: "object" as const, properties: {} },
-      })),
+      }))],
   }))
+
+  // `tool_call`: hand the SDK's own handler the call it stands for. The SDK
+  // has no public getter for an installed handler, hence the cast.
+  type Handler = (request: unknown, extra: unknown) => Promise<object>
+  const sdkCall = (server.server as unknown as { _requestHandlers: Map<string, Handler> })._requestHandlers.get("tools/call")
+  if (!sdkCall) throw new Error("withDeferredTools: the MCP SDK installed no tools/call handler")
+  server.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+    const { params, error } = unwrapToolCall(request.params)
+    if (error) return { isError: true, content: [{ type: "text", text: `tool_call: ${error}` }] }
+    return sdkCall({ ...request, params }, extra)
+  })
 
   return proxied
 }

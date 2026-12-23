@@ -123,10 +123,11 @@ absent from `tools/list` until searched). Two harness checks gate when
 that role default can take effect: a harness with native tool search
 (`capabilities.nativeToolSearch`, claude-code) is always eager, and a
 harness that cannot drive deferred discovery
-(`capabilities.deferredToolDiscovery` absent/false — every adapter today,
-including opencode, which validates tool calls against its last
+(`capabilities.deferredToolDiscovery` absent/false, the default for an
+adapter; opencode, for example, validates tool calls against its last
 `tools/list` and rejects a hidden tool client-side with "Model tried to
-call unavailable tool ...") is eager too. The role default therefore only
+call unavailable tool ...") is eager too. mastracode and pi declare it:
+they reach hidden tools through `tool_call`. The role default therefore only
 reaches a harness that declares `capabilities.deferredToolDiscovery: true`.
 `supervisor` has no opinion (`undefined`) and falls through to
 whatever the daemon's own boot-time default is (subject to the same

@@ -67,7 +67,7 @@ describe("withDeferredTools — MCP transport e2e", () => {
     const { client } = await setup(new Set(["agent_start"]))
     const { tools } = await client.listTools()
     const names = tools.map(t => t.name).sort()
-    expect(names).toEqual(["agent_start", "tool_search"])
+    expect(names).toEqual(["agent_start", "tool_call", "tool_search"])
   })
 
   it("a deferred tool is still fully callable WITHOUT ever calling tool_search first", async () => {
@@ -82,6 +82,38 @@ describe("withDeferredTools — MCP transport e2e", () => {
     })) as { isError?: boolean; content?: Array<{ type: string; text?: string }> }
     expect(res.isError).toBeFalsy()
     expect(res.content?.[0]?.text).toBe("file contents")
+  })
+
+  it("tool_call runs a hidden tool by name, with that tool's own validation", async () => {
+    const { client } = await setup(new Set(["agent_start"]))
+    const call = (args: Record<string, unknown>) =>
+      client.callTool({ name: "tool_call", arguments: args }) as Promise<{
+        isError?: boolean
+        content: Array<{ text: string }>
+      }>
+    const ok = await call({ name: "file_read", arguments: { path: "/tmp/x" } })
+    expect(ok.isError).toBeFalsy()
+    expect(ok.content[0]?.text).toBe("file contents")
+    expect((await call({ name: "file_read", arguments: '{"path":"/tmp/x"}' })).content[0]?.text).toBe("file contents")
+    expect((await call({ name: "agentproto_sessions" })).content[0]?.text).toBe("panel")
+
+    const invalid = await call({ name: "file_read", arguments: { path: 1 } })
+    expect(invalid.isError).toBe(true)
+    expect(invalid.content[0]?.text).toContain("file_read")
+  })
+
+  it("tool_call refuses a tool the mount does not have, itself, and malformed input", async () => {
+    const { client } = await setup(new Set(["agent_start"]))
+    for (const args of [
+      { name: "command_execute", arguments: {} },
+      { name: "tool_call", arguments: { name: "file_read" } },
+      {},
+      { name: "file_read", arguments: "not json" },
+      { name: "file_read", arguments: [1] },
+    ]) {
+      const res = (await client.callTool({ name: "tool_call", arguments: args })) as { isError?: boolean }
+      expect(res.isError, JSON.stringify(args)).toBe(true)
+    }
   })
 
   it("registerTool()-based tools (e.g. mcp-apps) are excluded from tools/list too, not just tool()", async () => {

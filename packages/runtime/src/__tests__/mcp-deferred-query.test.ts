@@ -121,7 +121,7 @@ describe("/mcp?deferred= — per-mount override for deferred/lazy tool loading",
     })
     try {
       const names = await listToolNames(`http://127.0.0.1:${port}/mcp?deferred=1`)
-      expect(names).toEqual(["agent_start", "tool_search"])
+      expect(names).toEqual(["agent_start", "tool_call", "tool_search"])
 
       const client = new Client({ name: "deferred-query-call-test", version: "0.0.1" })
       await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp?deferred=1`)))
@@ -148,7 +148,16 @@ describe("/mcp?deferred= — per-mount override for deferred/lazy tool loading",
       const names = await listToolNames(`http://127.0.0.1:${port}/mcp?deferred=1&denyTools=agent_start`)
       // agent_start was in the always-on set, but denyTools strips it
       // before it's even registered — outermost wrap wins unconditionally.
-      expect(names).toEqual(["tool_search"])
+      expect(names).toEqual(["tool_call", "tool_search"])
+
+      // Nor can the denied tool be reached by name through tool_call.
+      const client = new Client({ name: "deferred-query-deny-test", version: "0.0.1" })
+      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp?deferred=1&denyTools=agent_start`)))
+      const via = (name: string) =>
+        client.callTool({ name: "tool_call", arguments: { name, arguments: {} } }) as Promise<{ isError?: boolean }>
+      expect((await via("agent_start")).isError).toBe(true)
+      expect((await via("file_read")).isError).toBeFalsy()
+      await client.close()
     } finally {
       await http.stop()
     }
