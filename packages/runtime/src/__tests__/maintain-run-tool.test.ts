@@ -80,7 +80,7 @@ function fakeDeps(
 			if (name === "model_roles") return ok({ roles: [{ role: "review.large", model: "model-x", profile: "sub-x" }] })
 			if (name === "agent_start") {
 				if (opts.agentError) return err(opts.agentError)
-				return ok({ sessionId: "sess_started" })
+				return ok({ id: "sess_started" })
 			}
 			const repo = (inputs["input"] as { repoRoot: string }).repoRoot
 			if (repo === opts.throwRepo) throw new Error("boom")

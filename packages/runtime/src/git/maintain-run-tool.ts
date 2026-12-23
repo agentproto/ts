@@ -261,10 +261,9 @@ async function ensureMaintenanceAgent(deps: MaintainRunDeps, appDir: string): Pr
 		}),
 	)
 	if (reply.isError) throw new Error(errorText(reply.payload))
-	const { sessionId, id } = (reply.payload ?? {}) as { sessionId?: unknown; id?: unknown }
-	const started = sessionId ?? id
-	if (typeof started !== "string") throw new Error("agent_start returned no session id")
-	return started
+	const { id } = (reply.payload ?? {}) as { id?: unknown }
+	if (typeof id !== "string") throw new Error("agent_start returned no session id")
+	return id
 }
 
 /** The bundled repo-maintenance app dir + its `maintain` WORKFLOW.md,
