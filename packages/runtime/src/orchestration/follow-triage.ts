@@ -182,6 +182,7 @@ export interface TriageEvent {
   detail?: string
   key?: string
   boardId?: string
+  /** The task that moved; a bulk event carries up to five comma-joined ids plus `…`. */
   taskId?: string
   /** `turn-end` / `awaiting-input`: the session is waiting on the human. */
   awaitingInput?: boolean

@@ -209,7 +209,7 @@ export interface Signal {
    *  is what routes a signal through board matching instead of session
    *  matching. */
   boardId?: string
-  /** Set on `task-changed` signals: the task that moved. */
+  /** `task-changed`: the task that moved; a bulk event carries up to five comma-joined ids plus `…`. */
   taskId?: string
   /** The turn-end / exit reason (`cancelled`, `error`, `operator-stopped`, …). */
   reason?: string
@@ -303,19 +303,15 @@ function rawSignalOf(ev: SessionEvent, seenPrs: Set<string>): Omit<Signal, "enve
     case "activity:changed":
       return prSignalOf(ev.activity, ev.ts, seenPrs)
     case "task:changed": {
-      // A pure field edit (title/meta/…) is not something to wake anyone for;
-      // created / claimed / status / released are.
+      // A pure field edit is not worth a wake. A bulk event names up to 5 of its board's tasks in `taskId`.
       if (ev.change === "edited") return undefined
+      const ids = ev.change === "bulk" ? (ev.taskIds ?? [ev.taskId]) : undefined
       return {
-        sessionId: ev.sessionId ?? "",
-        event: "task-changed",
-        awaitingInput: false,
-        empty: false,
-        ts: ev.ts,
+        sessionId: ev.sessionId ?? "", event: "task-changed", awaitingInput: false, empty: false, ts: ev.ts,
         boardId: ev.boardId,
-        taskId: ev.taskId,
-        detail: `${ev.change} → ${ev.status}`,
-        key: `${ev.boardId}:${ev.taskId}`,
+        taskId: ids ? ids.slice(0, 5).join(",") + (ids.length > 5 ? ",…" : "") : ev.taskId,
+        detail: ids ? `bulk (${ids.length} tasks) → ${ev.status}` : `${ev.change} → ${ev.status}`,
+        key: ids ? `${ev.boardId}:bulk:${ev.ts}` : `${ev.boardId}:${ev.taskId}`,
       }
     }
     default:

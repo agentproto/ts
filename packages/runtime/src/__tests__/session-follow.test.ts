@@ -678,6 +678,33 @@ describe("session-follow", () => {
       expect(text).toContain("task t3 task-changed")
     })
 
+    it("a bulk and a flagged change on the followed board wake it, listing up to five task ids", async () => {
+      const { sent } = setup([running("chief")], {
+        follower: "chief",
+        selector: { boardId: "ws:orchestrator" },
+        events: ["task-changed"],
+      })
+      emitTaskChanged("ws:orchestrator", { change: "bulk", taskId: "t1", taskIds: ["t1", "t2", "t3"], actor: "system", actorId: "system" })
+      emitTaskChanged("ws:orchestrator", { change: "flagged", taskId: "t9", status: "pending", sessionId: "other" })
+      await handle!.flush()
+      expect(sent).toHaveLength(1)
+      expect(sent[0]!.text).toContain("board ws:orchestrator task t1,t2,t3 task-changed")
+      expect(sent[0]!.text).toContain("bulk (3 tasks)")
+      expect(sent[0]!.text).toContain("task t9 task-changed")
+      expect(sent[0]!.text).toContain("flagged → pending")
+    })
+
+    it("a bulk event of ANOTHER board is ignored", async () => {
+      const { sent } = setup([running("chief")], {
+        follower: "chief",
+        selector: { boardId: "ws:orchestrator" },
+        events: ["task-changed"],
+      })
+      emitTaskChanged("ws:elsewhere", { change: "bulk", taskIds: ["t1"] })
+      await handle!.flush()
+      expect(sent).toHaveLength(0)
+    })
+
     it("collapses repeat changes to the SAME task within a batch to one line", async () => {
       const { sent } = setup([running("chief"), running("other")], {
         follower: "chief",
