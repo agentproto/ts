@@ -117,6 +117,8 @@ export function createInboxWaitAdapter(deps: InboxWaitAdapterDeps): WaitDetachAd
         if (ev.sessionId !== callerId || ev.urgency === "fyi") return
         const msg = registry.findReceivedMessage(callerId, ev.messageId)
         if (!msg || msg.urgency === "fyi" || !matchesMessageFilter(msg, filter)) return
+        // Settle once: stop listening at the first match, without waiting for `unsubscribe`.
+        disarm(job.jobId)
         job.settle(reportOf(msg, pendingChildrenOf(registry, callerId)))
       })
       let timer: ReturnType<typeof setTimeout> | undefined
