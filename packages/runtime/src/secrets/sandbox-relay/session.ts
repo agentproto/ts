@@ -30,26 +30,13 @@ export interface BlindBoxSecrets {
   caPem: string
 }
 
-/** Option name reserved for a later opt-in: boxes cannot answer a human approval, so such spaces are refused. */
-export interface SandboxRelayOptions {
-  allowApprovalSpaces?: false
-}
-
-/** Looks up a space's policy (`"approval"` means a human gate). A broker that can report it installs one. */
-export type SpacePolicyLookup = (space: string) => Promise<"approval" | "auto" | undefined>
-
 let relay: SandboxRelay | undefined
 let relayUrl: string | undefined
-let spacePolicy: SpacePolicyLookup | undefined
 
 /** Install (or clear) the daemon-wide relay. */
 export function installSandboxRelay(r: SandboxRelay | undefined, url?: string): void {
   relay = r
   relayUrl = r ? url : undefined
-}
-
-export function installSpacePolicyLookup(fn: SpacePolicyLookup | undefined): void {
-  spacePolicy = fn
 }
 
 export function currentSandboxRelay(): SandboxRelay | undefined {
@@ -68,24 +55,6 @@ export function sandboxSecretsGate(env: NodeJS.ProcessEnv = process.env): Sandbo
       "agent_start: `secrets` is only supported for local spawns (not `cloud` or a device), and for `sandbox` only " +
       "when the daemon runs the secrets relay (AGENTPROTO_SECRETS_SANDBOX_RELAY=1, AGENTPROTO_SECRETS_AGENT_LANE=1).",
   }
-}
-
-/** Refuse spaces whose policy needs a human approval, unless the (reserved) option allows them. */
-export async function refuseApprovalSpaces(
-  spaces: string[] | undefined,
-  opts: SandboxRelayOptions = {},
-): Promise<{ ok: true } | { ok: false; code: "secrets_sandbox_approval_space"; message: string }> {
-  if (!spaces?.length || !spacePolicy || opts.allowApprovalSpaces) return { ok: true }
-  for (const space of spaces) {
-    if ((await spacePolicy(space).catch(() => undefined)) === "approval") {
-      return {
-        ok: false,
-        code: "secrets_sandbox_approval_space",
-        message: `agent_start: space "${space}" requires human approval, which a sandbox session cannot answer; use a local spawn.`,
-      }
-    }
-  }
-  return { ok: true }
 }
 
 const PROXY_KEYS = new Set(["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "NO_PROXY", "no_proxy"])
@@ -183,6 +152,7 @@ export async function installSandboxRelayFromEnv(env: NodeJS.ProcessEnv = proces
   }
 }
 
+const SYSTEM_CA_BUNDLES = ["/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"]
 const RESERVED_BOX_ENV = /^(AGENTPROTO_|LD_|DYLD_|NODE_OPTIONS$|PATH$|HOME$|SHELL$|BASH_ENV$|ENV$)/i
 
 /**
@@ -193,6 +163,7 @@ const RESERVED_BOX_ENV = /^(AGENTPROTO_|LD_|DYLD_|NODE_OPTIONS$|PATH$|HOME$|SHEL
 export async function boxBlindEnv(
   blind: BlindBoxSecrets | undefined,
   sessionId: string,
+  systemBundles: readonly string[] = SYSTEM_CA_BUNDLES,
 ): Promise<Record<string, string>> {
   if (!blind) return {}
   const env: Record<string, string> = {}
@@ -201,7 +172,14 @@ export async function boxBlindEnv(
   }
   const dir = await mkdtemp(join(tmpdir(), "agentproto-ca-"))
   const caPath = join(dir, `${sessionId.replace(/[^A-Za-z0-9_-]/g, "_")}.pem`)
-  await writeFile(caPath, blind.caPem, { mode: 0o600 })
+  // These variables REPLACE the system trust store for curl, Python, git and Go, so the broker CA is
+  // appended to the box's own bundle: other TLS hops (such as an `https://` relay) keep verifying.
+  let system = ""
+  for (const path of systemBundles) {
+    system = await readFile(path, "utf8").catch(() => "")
+    if (system) break
+  }
+  await writeFile(caPath, system ? `${system.trimEnd()}\n${blind.caPem}` : blind.caPem, { mode: 0o600 })
   for (const k of CA_KEYS) env[k] = caPath
   return env
 }

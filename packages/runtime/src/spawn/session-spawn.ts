@@ -862,7 +862,7 @@ export type SpawnAgentSessionResult =
         | "app_boundary_sandbox"
         | "app_boundary_unenforceable"
         | "secrets_not_enabled"
-        | "secrets_unsupported_target" | "secrets_sandbox_approval_space"
+        | "secrets_unsupported_target"
         | "secrets_open_failed" | "secrets_spaces_unsupported" | "secrets_spaces_unresolved" | "unknown_bundle"
         | "orchestrator_not_enabled"
         | "orchestrator_max_depth_exceeded"

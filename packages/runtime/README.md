@@ -323,6 +323,6 @@ Limits:
   a hop (latency).
 - The relay speaks `CONNECT` only, so HTTPS traffic; plain `http://` requests are not relayed.
 - Expose the relay listener through a TCP-capable path (a TCP tunnel or VPN), not an HTTP-only ingress.
-- Spaces whose policy needs a human approval are refused for boxes (`secrets_sandbox_approval_space`);
-  `allowApprovalSpaces` is the reserved option name for a later opt-in.
+- A human approval cannot be answered from a box: entries gated by an approval are not supported for
+  sandbox sessions (the local broker adapter refuses them).
 - Device targets and vendor clouds stay unsupported.

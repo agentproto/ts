@@ -65,6 +65,8 @@ interface TokenEntry {
   upstream: Upstream
   expiresAt: number
   tunnels: Set<Socket>
+  /** Client-side sockets only (one per tunnel), for the per-token cap. */
+  clients: Set<Socket>
 }
 
 /** Parse the broker proxy URL; refused unless it is a loopback address. */
@@ -106,6 +108,7 @@ export class SandboxRelay {
       upstream,
       expiresAt: this.now() + ttlMs,
       tunnels: new Set(),
+      clients: new Set(),
     })
     return { token }
   }
@@ -150,7 +153,9 @@ export class SandboxRelay {
   /** `CONNECT host:port` from the box: authenticate, then tunnel to the broker proxy. */
   handleConnect(req: IncomingMessage, socket: Duplex, head: Buffer): void {
     const client = socket as Socket
+    let refused = false
     const refuse = (status: number, reason: string): void => {
+      refused = true
       client.end(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
     }
     const entry = this.authenticate(req.headers["proxy-authorization"] as string | undefined)
@@ -165,17 +170,20 @@ export class SandboxRelay {
       refuse(400, "Bad Request")
       return
     }
-    if (entry.tunnels.size >= MAX_TUNNELS_PER_TOKEN) {
+    if (entry.clients.size >= MAX_TUNNELS_PER_TOKEN) {
       refuse(429, "Too Many Requests")
       return
     }
     const upstream = netConnect({ host: entry.upstream.host, port: entry.upstream.port })
     entry.tunnels.add(client)
+    entry.clients.add(client)
     entry.tunnels.add(upstream)
     const done = (): void => {
       entry.tunnels.delete(client)
+      entry.clients.delete(client)
       entry.tunnels.delete(upstream)
-      client.destroy()
+      // A refusal is flushed by `end()`, which closes the socket itself once written.
+      if (!refused) client.destroy()
       upstream.destroy()
     }
     client.on("error", done)

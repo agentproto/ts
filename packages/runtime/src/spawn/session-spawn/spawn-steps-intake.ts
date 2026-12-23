@@ -25,7 +25,7 @@ import { join } from "node:path"
 import { FsZoneError, boundaryFromMeta, resolveBoundaryPath, type AppBoundary } from "../../apps/boundary.js"
 import { syncPiModels } from "@agentproto/inference-endpoint"
 import { fitCheckForTarget, projectInferenceBinding, resolveInferenceTarget } from "../../inference-binding.js"
-import { refuseApprovalSpaces, sandboxSecretsGate } from "../../secrets/sandbox-relay/session.js"
+import { sandboxSecretsGate } from "../../secrets/sandbox-relay/session.js"
 import { isDeviceSandboxTarget } from "../../sandbox/providers/device.js"
 import { decideWorktreeIsolation, loadSharedCheckoutPolicy, loadWorktreeIsolation, normalizeWorktreeField, type WorktreeRequest } from "../../git/isolation.js"
 import { decideSpawnAttach, loadSpawnAttach } from "../attach.js"
@@ -706,10 +706,6 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
     })
     if (!resolved.ok) return { ok: false, code: resolved.code, message: resolved.message }
     ctx.secretSpaces = resolved.spaces
-    if (boxViaRelay) {
-      const approval = await refuseApprovalSpaces(resolved.spaces)
-      if (!approval.ok) return { ok: false, code: approval.code, message: approval.message }
-    }
   }
   ctx.cwd = (ctx.input.cwd ?? (appBoundary && !ctx.input.workspaceSlug ? appBoundary.root : undefined)) as string
   let resolvedSlug = ctx.input.workspaceSlug

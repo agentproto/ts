@@ -1406,6 +1406,13 @@ DAEMON-INTERNAL, exactly like `remoteParent`: where a box session's nested
 spawns ask the HOST to resolve an auth profile the box does not hold. Set only
 by the host daemon's spawn path when it boots a box.
 
+## blindSecrets
+
+DAEMON-INTERNAL, exactly like `credentialRelay`: the fake tokens, the host relay
+as `HTTPS_PROXY` and the public CA PEM that the host forwards into a box's
+`agent_start` when the spawn asked for `secrets` on a `sandbox`. Never a real
+value. Set only by the host daemon's spawn path; refused from a session caller.
+
 ## hooks
 
 Semantic hooks for this session (AIP-71, the AGENT level of the three-level
@@ -1434,11 +1441,20 @@ when the session exits, crashes or fails to start.
 
 Refused with `secrets_not_enabled` when no broker is configured
 (`AGENTPROTO_SECRETS_BROKER_DIR` names the broker's state directory), with
-`secrets_unsupported_target` for `sandbox`, `cloud` or device spawns, and with
+`secrets_unsupported_target` for `cloud` or device spawns (and for `sandbox`
+unless the sandbox relay below is on), and with
 `secrets_open_failed` when the broker rejects the session (unknown name, locked
 vault, unreachable broker); the same field is accepted on `POST /sessions/agent`. An empty `allow` opens a session with no secrets. Without `allowHosts`
 other hosts pass through untouched; with it the session is closed to every
 other host (the harness's own API host must then be listed).
+
+A `sandbox` spawn may use `secrets` only when the daemon runs the host relay:
+`AGENTPROTO_SECRETS_SANDBOX_RELAY=1` together with `AGENTPROTO_SECRETS_AGENT_LANE=1`,
+and `AGENTPROTO_SECRETS_SANDBOX_RELAY_URL` (the `https://` URL the box uses to
+reach the relay; loopback `http://` for a same-machine box). The box gets fake
+tokens, `HTTPS_PROXY` pointing at the relay and a per-session CA, never a real
+value; the relay token and the broker session are revoked when the session ends.
+Egress goes through the host (its IP, an extra hop) and only HTTPS is relayed.
 
 `spaces` scopes the session to vault spaces (`project/env`, e.g. `acme/dev`,
 or `legacy`; lowercase `[a-z0-9_-]`, 32 characters per segment) and needs the

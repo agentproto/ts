@@ -14,12 +14,13 @@ import { SandboxRelay, isSecureProxyUrl, parseLoopbackProxy } from "../secrets/s
 import {
   boxBlindEnv,
   installSandboxRelay,
-  installSpacePolicyLookup,
+  installSandboxRelayFromEnv,
+  openBlindBoxSecrets,
+  currentSandboxRelay,
   openBoxSecretSession,
-  refuseApprovalSpaces,
   sandboxSecretsGate,
 } from "../secrets/sandbox-relay/session.js"
-import type { SecretSessionProvider } from "../secret-session.js"
+import { hasSecretSession, releaseSecretSession, type SecretSessionProvider } from "../secret-session.js"
 
 const FAKE = "sk_test_FAKEFAKEFAKEFAKEFAKE"
 const CANARY = "REAL-VALUE-CANARY-9c41e7b2"
@@ -81,7 +82,6 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks()
   installSandboxRelay(undefined)
-  installSpacePolicyLookup(undefined)
   await closeRelay()
   broker.close()
   target.closeAllConnections()
@@ -223,13 +223,38 @@ describe("sandbox secrets gate", () => {
     expect(sandboxSecretsGate(FLAGS)).toMatchObject({ ok: false, code: "secrets_unsupported_target" })
   })
 
-  it("refuses spaces under an approval policy by default", async () => {
-    installSpacePolicyLookup(async s => (s === "acme/prod" ? "approval" : "auto"))
-    expect(await refuseApprovalSpaces(["acme/dev"])).toEqual({ ok: true })
-    expect(await refuseApprovalSpaces(["acme/dev", "acme/prod"])).toMatchObject({
-      ok: false,
-      code: "secrets_sandbox_approval_space",
+  it("starts the listener only with both flags and a secure box-facing URL", async () => {
+    installSandboxRelay(undefined)
+    await installSandboxRelayFromEnv({})
+    await installSandboxRelayFromEnv({ ...FLAGS })
+    await installSandboxRelayFromEnv({ ...FLAGS, AGENTPROTO_SECRETS_SANDBOX_RELAY_URL: "http://relay.example:9" })
+    expect(currentSandboxRelay()).toBeUndefined()
+    await installSandboxRelayFromEnv({ ...FLAGS, AGENTPROTO_SECRETS_SANDBOX_RELAY_URL: "https://relay.example:443" })
+    expect(sandboxSecretsGate(FLAGS)).toEqual({ ok: true })
+    expect(currentSandboxRelay()).toBeDefined()
+  })
+})
+
+describe("spawn-side lifecycle", () => {
+  it("revokes the relay token and the broker session when the session's grant is released", async () => {
+    const opened = await openBlindBoxSecrets(await provider(), { allow: ["STRIPE_KEY"] }, undefined, "sess_life")
+    expect(opened).toMatchObject({ ok: true })
+    expect(hasSecretSession("sess_life")).toBe(true)
+    expect(relay.size()).toBe(1)
+    await releaseSecretSession("sess_life")
+    expect(relay.size()).toBe(0)
+    expect(revoked).toEqual(["broker"])
+  })
+
+  it("revokes a half-opened session when the relay refuses it, and names no broker text", async () => {
+    const bad: SecretSessionProvider = async () => ({
+      env: { HTTPS_PROXY: "http://10.0.0.5:8080", SSL_CERT_FILE: join(dir, "nope.pem") },
+      revoke: async () => void revoked.push("broker"),
     })
+    const res = await openBlindBoxSecrets(bad, { allow: [] }, undefined, "sess_bad")
+    expect(res).toMatchObject({ ok: false })
+    expect(revoked).toEqual(["broker"])
+    expect(hasSecretSession("sess_bad")).toBe(false)
   })
 })
 
@@ -246,5 +271,13 @@ describe("box side env", () => {
     expect(env.AGENTPROTO_TOKEN).toBeUndefined()
     expect(env.SSL_CERT_FILE).toMatch(/sess_box1\.pem$/)
     expect(await boxBlindEnv(undefined, "s")).toEqual({})
+  })
+
+  it("appends the broker CA to the box's own bundle so other TLS hops keep verifying", async () => {
+    const sys = join(dir, "system.pem")
+    await writeFile(sys, "SYSTEM-ROOTS\n")
+    const env = await boxBlindEnv({ env: {}, caPem: "BROKER-CA" }, "sess_ca", [join(dir, "missing.pem"), sys])
+    const { readFile } = await import("node:fs/promises")
+    expect(await readFile(env.SSL_CERT_FILE!, "utf8")).toBe("SYSTEM-ROOTS\nBROKER-CA")
   })
 })
