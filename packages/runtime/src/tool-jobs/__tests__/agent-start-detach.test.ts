@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, readFileSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -15,14 +15,20 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 
 import { registerAgentTools } from "../../agent-tools.js"
 import type { AgentAdapterResolver } from "../../http/http-server.js"
+import { wireSupervisorNotify } from "../../orchestration/supervisor-notify.js"
+import { createSessionEventBus } from "../../sessions/event-bus.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent, type SessionsRegistry } from "../../sessions/sessions.js"
 import { BUILTIN_DETACH_RUN_TOOLS, isBuiltinDetachTool, isDetachRunTool, resolveDetach } from "../detach-config.js"
 import { createToolJobRegistry } from "../registry.js"
+import { buildAgentStartResponseBody } from "../../agent-tools.js"
+import { buildReportBlock } from "../report.js"
+import { redactJobArgs } from "../install.js"
+import { cancelJobsOnSessionKill } from "../session-state.js"
 import { registerToolJobTools } from "../tools.js"
 import type { DetachSetting, ToolJob } from "../types.js"
 import { withToolDetach } from "../with-tool-detach.js"
 
-const parse = (r: unknown): any => JSON.parse((r as { content: Array<{ text: string }> }).content[0]!.text)
+const parse = (r: unknown): Record<string, unknown> => JSON.parse((r as { content: Array<{ text: string }> }).content[0]!.text) as Record<string, unknown>
 // The host default threshold: an unconfigured host gets the built-in `auto` at 15 s.
 const AFTER_MS = 15_000
 
@@ -40,11 +46,15 @@ interface Setup {
   client: Client
   sessions: SessionsRegistry
   reports: ToolJob[]
+  jobs: ReturnType<typeof createToolJobRegistry>
+  jobsDir: string
+  /** Messages the supervisor-notify subscriber sent to the parent. */
+  notices: unknown[]
   turn: Gate
   spawnGate: Gate
   state: { cancelled: number; closed: number; sends: number; started: number; failSpawn: string | undefined }
   callerId: string
-  start: (args: Record<string, unknown>, signal?: AbortSignal) => Promise<any>
+  start: (args: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>
   advance: (ms: number) => Promise<void>
 }
 
@@ -67,7 +77,8 @@ afterEach(async () => {
 })
 
 async function setup(opts: { config?: Record<string, DetachSetting>; hostDefault?: DetachSetting; wrap?: boolean; slowSpawn?: boolean } = {}): Promise<Setup> {
-  const sessions = createSessionsRegistry({ persist: false })
+  const events = createSessionEventBus()
+  const sessions = createSessionsRegistry({ persist: false, sessionEvents: events })
   const turn = gate()
   const spawnGate = gate()
   if (!opts.slowSpawn) spawnGate.open()
@@ -104,9 +115,19 @@ async function setup(opts: { config?: Record<string, DetachSetting>; hostDefault
   })
 
   const raw = new McpServer({ name: "agent-start-detach", version: "0.0.0" })
-  const jobsDir = mkdtempSync(join(tmpdir(), "tj-"))
+  // Under `home`, which afterEach removes.
+  const jobsDir = join(home, `tool-jobs-${Math.random().toString(16).slice(2)}`)
+  mkdirSync(jobsDir, { recursive: true })
   const jobs = createToolJobRegistry({ dir: jobsDir })
-  cleanups.push(() => rmSync(jobsDir, { recursive: true, force: true }))
+  // The real kill hook of the daemon, and the real supervisor-notify subscriber.
+  cleanups.push(cancelJobsOnSessionKill(jobs, events))
+  const notices: unknown[] = []
+  cleanups.push(
+    wireSupervisorNotify({
+      registry: { get: id => sessions.get(id), sendMessage: async msg => void notices.push(msg) },
+      sessionEvents: events,
+    }),
+  )
   const reports: ToolJob[] = []
   jobs.onSettle(j => reports.push(j))
   const settings = { ...(opts.config ? { config: opts.config } : {}), ...(opts.hostDefault ? { hostDefault: opts.hostDefault } : {}) }
@@ -120,6 +141,7 @@ async function setup(opts: { config?: Record<string, DetachSetting>; hostDefault
           injectsArgument: tool => isBuiltinDetachTool(tool),
           wrapsUiTool: tool => isDetachRunTool(tool),
           settings: () => settings,
+          redactArgs: redactJobArgs,
         })
   registerToolJobTools(server, { registry: jobs, callerSessionId: caller.id, stopWaitMs: 50 })
   registerAgentTools(server, {
@@ -137,6 +159,9 @@ async function setup(opts: { config?: Record<string, DetachSetting>; hostDefault
     client,
     sessions,
     reports,
+    jobs,
+    jobsDir,
+    notices,
     turn,
     spawnGate,
     state,
@@ -152,7 +177,6 @@ async function setup(opts: { config?: Record<string, DetachSetting>; hostDefault
   }
 }
 
-const AUTO: Record<string, DetachSetting> = {}
 /** Yield to real I/O (setImmediate is not faked) until `cond` holds. Bounded by a wall-clock deadline (Date is not faked), so a bug fails instead of hanging. */
 const until = async (cond: () => boolean): Promise<void> => {
   for (const end = Date.now() + 4_000; Date.now() < end && !cond(); ) await new Promise<void>(r => setImmediate(r))
@@ -163,12 +187,15 @@ const flush = async () => {
 }
 
 describe("run table entry", () => {
-  it("agent_start waits only with wait: true and a prompt", () => {
+  it("agent_start waits exactly when the handler does: wait: true and any truthy prompt", () => {
     const e = BUILTIN_DETACH_RUN_TOOLS.agent_start!
     expect(e.setting).toEqual({ mode: "auto" })
     expect(e.waits({ wait: true, prompt: "go" })).toBe(true)
+    expect(e.waits({ wait: true, prompt: { type: "text", text: "go" } })).toBe(true)
+    expect(e.waits({ wait: true, prompt: [{ type: "text", text: "go" }] })).toBe(true)
+    expect(e.waits({ wait: true, prompt: "  " })).toBe(true)
     expect(e.waits({ wait: true })).toBe(false)
-    expect(e.waits({ wait: true, prompt: "  " })).toBe(false)
+    expect(e.waits({ wait: true, prompt: "" })).toBe(false)
     expect(e.waits({ wait: false, prompt: "go" })).toBe(false)
     expect(e.waits({ prompt: "go" })).toBe(false)
     expect(e.waits({ wait: "true", prompt: "go" })).toBe(false)
@@ -177,7 +204,7 @@ describe("run table entry", () => {
 
 describe("agent_start wait: true under the detach wrapper", () => {
   it("detaches a turn longer than the threshold, keeps the child, then reports once with the normal body", async () => {
-    const s = await setup({ config: AUTO })
+    const s = await setup()
     const call = s.start({ wait: true })
     await s.advance(AFTER_MS)
     const detached = parse(await call)
@@ -210,7 +237,7 @@ describe("agent_start wait: true under the detach wrapper", () => {
   })
 
   it("a quick turn answers as before, with the tool definition still carrying the UI", async () => {
-    const s = await setup({ config: AUTO })
+    const s = await setup()
     s.turn.open()
     const res = parse(await s.start({ wait: true }))
     expect(res.detached).toBeUndefined()
@@ -221,8 +248,8 @@ describe("agent_start wait: true under the detach wrapper", () => {
     expect((tool._meta as { ui?: { resourceUri?: string } } | undefined)?.ui?.resourceUri).toBeTruthy()
   })
 
-  it("the quick answer equals the one of an unwrapped server (modulo ids)", async () => {
-    const wrapped = await setup({ config: AUTO })
+  it("the quick answer has the same keys and the same output as an unwrapped server", async () => {
+    const wrapped = await setup()
     wrapped.turn.open()
     const a = parse(await wrapped.start({ wait: true }))
     const plain = await setup({ wrap: false })
@@ -250,7 +277,7 @@ describe("agent_start wait: true under the detach wrapper", () => {
   })
 
   it("a spawn that fails after the threshold is reported with its error text", async () => {
-    const s = await setup({ config: AUTO, slowSpawn: true })
+    const s = await setup({ slowSpawn: true })
     s.state.failSpawn = "adapter boot exploded"
     const call = s.start({ wait: true })
     await s.advance(AFTER_MS)
@@ -275,7 +302,7 @@ describe("agent_start wait: true under the detach wrapper", () => {
   })
 
   it("tool_job_cancel does not stop the child and says so", async () => {
-    const s = await setup({ config: AUTO })
+    const s = await setup()
     const call = s.start({ wait: true })
     await s.advance(AFTER_MS)
     const detached = parse(await call)
@@ -294,7 +321,7 @@ describe("agent_start wait: true under the detach wrapper", () => {
   it("a caller whose request is aborted before the threshold leaves the child as it is without the wrapper", async () => {
     const outcomes: Array<{ status: string | undefined; closed: number; cancelled: number }> = []
     for (const wrap of [true, false]) {
-      const s = await setup({ config: AUTO, wrap })
+      const s = await setup({ wrap })
       const ctl = new AbortController()
       const call = s.start({ wait: true }, ctl.signal).catch(() => "aborted")
       await s.advance(AFTER_MS / 2)
@@ -308,5 +335,113 @@ describe("agent_start wait: true under the detach wrapper", () => {
     }
     expect(outcomes[0]).toEqual(outcomes[1])
     expect(outcomes[0]!.status).toBe("running")
+  })
+
+  it("a content-block prompt detaches like a string prompt", async () => {
+    const s = await setup()
+    const call = s.start({ wait: true, prompt: { type: "text", text: "go" } })
+    await s.advance(AFTER_MS)
+    const detached = parse(await call)
+    expect(detached).toMatchObject({ detached: true, tool: "agent_start" })
+    s.turn.open()
+    await until(() => s.reports.length === 1)
+    expect(parse(s.reports[0]!.result).output).toEqual(expect.arrayContaining([expect.stringContaining("child says hello")]))
+  })
+
+  it("the caller killed after the call detached: the job is cancelled silently, the child is left as without the wrapper", async () => {
+    const seen: Array<{ child: string | undefined; closed: number; cancelled: number; jobStatus?: string; reason?: string }> = []
+    for (const wrap of [true, false]) {
+      const s = await setup({ wrap })
+      const call = s.start({ wait: true })
+      await s.advance(AFTER_MS)
+      let jobId: string | undefined
+      if (wrap) jobId = parse(await call).jobId as string
+      else void call.catch(() => undefined)
+      await until(() => s.state.sends > 0)
+      s.sessions.kill(s.callerId)
+      await flush()
+      const child = s.sessions.list().find(d => d.id !== s.callerId)
+      const job = jobId ? s.jobs.get(jobId) : undefined
+      seen.push({ child: child?.status, closed: s.state.closed, cancelled: s.state.cancelled, jobStatus: job?.status, reason: job?.failureReason })
+      // Let the child's turn end: nothing is reported to the dead caller.
+      s.turn.open()
+      await flush()
+      expect(s.reports).toHaveLength(0)
+      expect(s.notices).toHaveLength(0)
+    }
+    expect(seen[0]).toMatchObject({ jobStatus: "cancelled", reason: "session-killed" })
+    expect({ ...seen[0], jobStatus: undefined, reason: undefined }).toEqual({ ...seen[1], jobStatus: undefined, reason: undefined })
+  })
+
+  it("nothing prompts the parent at the child's turn end by default", async () => {
+    const s = await setup()
+    const call = s.start({ wait: true })
+    await s.advance(AFTER_MS)
+    await call
+    s.turn.open()
+    await until(() => s.reports.length === 1)
+    expect(s.notices).toHaveLength(0)
+  })
+
+  it("notifyParent turn-end on a detached waiting spawn is an explicit second prompt, besides the report", async () => {
+    const s = await setup()
+    const call = s.start({ wait: true, notifyParent: ["turn-end"] })
+    await s.advance(AFTER_MS)
+    expect(parse(await call)).toMatchObject({ detached: true })
+    s.turn.open()
+    await until(() => s.reports.length === 1 && s.notices.length === 1)
+    const child = s.sessions.list().find(d => d.id !== s.callerId)!
+    expect(JSON.stringify(s.notices[0])).toContain(child.id)
+    expect(s.reports).toHaveLength(1)
+  })
+
+  it("the job file written on disk holds no credential-bearing argument and not the prompt", async () => {
+    const s = await setup()
+    const call = s.start({
+      wait: true,
+      prompt: "FAKE-PROMPT-TEXT",
+      label: "worker",
+      mcpServers: [{ name: "m", transport: "http", ref: "http://127.0.0.1:1/x", headers: { "X-Thing": "FAKE-HEADER-VALUE" }, env: { DATABASE_URL: "FAKE-ENV-VALUE" } }],
+      options: { custom: "FAKE-OPTION-VALUE" },
+      notifyUrl: "https://example.invalid/hook/FAKE-URL-PATH",
+    })
+    await s.advance(AFTER_MS)
+    const detached = parse(await call)
+    const onDisk = readFileSync(join(s.jobsDir, `${detached.jobId as string}.json`), "utf8")
+    for (const fake of ["FAKE-PROMPT-TEXT", "FAKE-HEADER-VALUE", "FAKE-ENV-VALUE", "FAKE-OPTION-VALUE", "FAKE-URL-PATH"]) expect(onDisk).not.toContain(fake)
+    const stored = JSON.parse(onDisk) as { args: Record<string, unknown> }
+    expect(stored.args).toMatchObject({ wait: true, label: "worker", prompt: "[16 characters, not stored]" })
+    expect(stored.args.omitted).toEqual(expect.arrayContaining(["mcpServers", "options", "notifyUrl"]))
+    s.turn.open()
+  })
+
+  it("the report keeps the output when the descriptor is large", async () => {
+    const s = await setup()
+    const child = s.sessions.get(s.sessions.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: { sessionId: "a", async *send() {}, async cancel() {}, async close() {} }, adapterSlug: "mock" }).id)!
+    const big = {
+      ...child,
+      worktreePath: "/w/".padEnd(120, "p"),
+      mainRepoPath: "/m/".padEnd(120, "m"),
+      agentsMd: "/a/".padEnd(120, "a"),
+      rulesMd: "/r/".padEnd(120, "r"),
+      title: "t".repeat(120),
+      worktreePreparation: { sources: "ready" as const, deps: "failed" as const, typescript: "queued" as const, message: "m".repeat(500) },
+      meta: { note: "n".repeat(300) },
+    }
+    const answer = { output: ["the child answer line"] }
+    const bodyOf = (lead: boolean) => {
+      const body = buildAgentStartResponseBody(big, { ...answer, warnings: ["w".repeat(400)] })
+      return lead ? body : { ...Object.fromEntries(Object.entries(body).filter(([k]) => k !== "output")), output: answer.output }
+    }
+    const report = (body: Record<string, unknown>) =>
+      buildReportBlock({ id: "tj_00000000", status: "done", callerSessionId: s.callerId, tool: "agent_start", targetId: "agentproto/agent_start", startedAt: new Date().toISOString(), result: { content: [{ type: "text", text: JSON.stringify(body) }] } })
+    expect(JSON.stringify(bodyOf(false)).length).toBeGreaterThan(2_000)
+    // The descriptor first, as the answer used to be built: the output is cut away.
+    expect(report(bodyOf(false))).not.toContain("the child answer line")
+    // The real body: id and output lead, so the report carries them.
+    const real = report(bodyOf(true))
+    expect(Object.keys(bodyOf(true)).slice(0, 2)).toEqual(["id", "output"])
+    expect(real).toContain("the child answer line")
+    expect(real).toContain(`"id":"${child.id}"`)
   })
 })

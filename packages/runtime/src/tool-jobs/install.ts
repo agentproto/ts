@@ -25,19 +25,39 @@ const SECRET_KEY = /token|secret|password|passwd|api[-_]?key|authorization|crede
 /** Secret-looking values wherever they sit: bearer / basic credentials, common token shapes. */
 const SECRET_VALUE = /\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}|\b(?:gh[pousr]_|sk-|xox[abprs]-|AKIA)[A-Za-z0-9_-]{8,}|\bauthorization:\s*\S+(?:\s+\S+)?/gi
 
+/** `agent_start` arguments a job record keeps: routing and identity, no credential. */
+const AGENT_START_KEPT_ARGS: ReadonlySet<string> = new Set([
+  "harness", "adapter", "model", "mode", "effort", "label", "cwd", "workspaceSlug", "role", "agent", "agentId", "presetId", "parentSessionId", "wait", "idempotencyKey",
+])
+
 /**
  * Arguments stored on a job (they land in `tool-jobs/<id>.json`): secret-looking keys and values
  * scrubbed, depth bounded. `command_execute` keeps its `command` and `cwd` only: its `args` and
- * `stdin` are replaced by a length marker, since they often carry credentials.
+ * `stdin` are replaced by a length marker, since they often carry credentials. `agent_start` keeps an
+ * allowlist of identity fields (see `AGENT_START_KEPT_ARGS`) and names the rest.
  */
 export function redactJobArgs(tool: string, args: Record<string, unknown>): Record<string, unknown> {
   const walk = (v: unknown, depth: number): unknown => {
     if (typeof v === "string") return v.replace(SECRET_VALUE, "[redacted]")
-    if (depth > 6 || v === null || typeof v !== "object") return v
+    if (v === null || typeof v !== "object") return v
+    if (depth > 6) return "[nested too deep, not stored]"
     if (Array.isArray(v)) return v.map(x => walk(x, depth + 1))
     return Object.fromEntries(
       Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, SECRET_KEY.test(k) ? "[redacted]" : walk(x, depth + 1)]),
     )
+  }
+  if (tool === "agent_start") {
+    // An allowlist: only routing and identity scalars that hold no credential are kept (scrubbed
+    // like any string), `prompt` / `promptAppend` become a length marker (the child holds them) and
+    // every other field is listed by name only, so a field added later is never stored by default.
+    const kept: Record<string, unknown> = {}
+    const omitted: string[] = []
+    for (const [k, v] of Object.entries(args)) {
+      if (AGENT_START_KEPT_ARGS.has(k) && (typeof v === "string" || typeof v === "number" || typeof v === "boolean")) kept[k] = walk(v, 1)
+      else if ((k === "prompt" || k === "promptAppend") && typeof v === "string") kept[k] = `[${v.length} characters, not stored]`
+      else if (v !== undefined) omitted.push(k)
+    }
+    return { ...kept, ...(omitted.length > 0 ? { omitted } : {}) }
   }
   const scrubbed = walk(args, 0) as Record<string, unknown>
   if (tool !== "command_execute") return scrubbed

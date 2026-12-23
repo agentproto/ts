@@ -90,7 +90,9 @@ export const BUILTIN_DETACH_RUN_TOOLS: Readonly<Record<string, DetachRunTool>> =
   // A plain job, no wait adapter (design 5.4): the handler holds only an in-memory promise on the
   // first turn, the session id is not known from the arguments, and the spawn core kills the child
   // when its first prompt is rejected, so releasing the handler would kill the work.
-  agent_start: { setting: { mode: "auto" }, waits: args => args.wait === true && typeof args.prompt === "string" && args.prompt.trim() !== "" },
+  // `waits` mirrors the handler (`input.wait && effectivePrompt`): `effectivePrompt` comes only from `prompt`
+  // (a string, a content block or a block array), so any truthy `prompt` waits.
+  agent_start: { setting: { mode: "auto" }, waits: args => args.wait === true && Boolean(args.prompt) },
 })
 
 /** True when `tool` (a bare native name) is in the run table. */

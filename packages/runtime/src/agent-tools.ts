@@ -363,14 +363,14 @@ export function buildAgentStartResponseBody(
   opts: { full?: boolean; fields?: readonly string[] } = {},
 ): Record<string, unknown> {
   const compact = compactAgentStartDescriptor(descriptor)
-  // Mount secrets (`mcpServers[].env` / `.headers`) are redacted even on the
-  // raw paths: this body is a tool result, not the stored descriptor.
+  // Mount secrets are redacted even on raw paths. `id`, `output` lead (key order only): a detach report cuts at 2 000 chars.
   const raw = redactSessionMounts({ ...descriptor }) as Record<string, unknown>
+  const lead = { id: descriptor.id, ...(extras.output !== undefined ? { output: extras.output } : {}) }
   const body: Record<string, unknown> = opts.fields
-    ? { ...raw, ...compact, ...extras }
+    ? { ...lead, ...raw, ...compact, ...extras }
     : opts.full
-      ? { ...raw, ...extras }
-      : { ...compact, ...extras }
+      ? { ...lead, ...raw, ...extras }
+      : { ...lead, ...compact, ...extras }
   if (!opts.fields) return body
   const allowed = new Set<string>([...opts.fields, "id", "deduped", "dedupeSource"])
   const out: Record<string, unknown> = {}

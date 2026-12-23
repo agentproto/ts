@@ -580,10 +580,30 @@ normal answer (`id`, `output`).
   `index.ts` goes through `detachServer`; the scoped orchestrator gateway
   (`orchestration/orchestrator-gateway.ts`) builds its own server without it, so an
   `agent_start` with `wait: true` through that mount blocks as before.
+- The run table predicate is `wait === true` and any truthy `prompt` (a string, a content
+  block or a block array), which is what the handler tests. `effectivePrompt` is built
+  only from the call's own `prompt`: no preset, role or AGENT.md manifest can supply one,
+  so nothing that decides the wait is hidden from the arguments.
+- The job record of an `agent_start` (`tool-jobs/<id>.json`, and `tool_job_get`) stores an
+  allowlist of its arguments: scalar `harness`, `adapter`, `model`, `mode`, `effort`,
+  `label`, `cwd`, `workspaceSlug`, `role`, `agent`, `agentId`, `presetId`,
+  `parentSessionId`, `wait`, `idempotencyKey`, scrubbed like any string. `prompt` and
+  `promptAppend` become a length marker (the child session holds the prompt), and every
+  other field present (`mcpServers`, `options`, `notifyUrl`, `hooks`, a field added
+  later...) is listed by name only in `omitted`.
 - `notifyParent: ["turn-end"]` on the child stays an explicit second prompt to the
-  parent. By default nothing prompts the parent at the child's turn end: the
-  subscribed event set of `orchestration/supervisor-notify.ts` is empty unless
-  `notifyParent` or `notifyParentOnCrash` was given.
+  parent. Nothing prompts the parent at the child's TURN END by default
+  (`orchestration/supervisor-notify.ts` reads the child's `notifyParent`). The set is
+  not empty by default, though: `resolveNotifyParent` gives an `executor` child that has
+  a parent `["exited"]`. So a child that dies unexpectedly (status `error` or reason
+  `crashed`) in its detached first turn can send its crash notice to a live parent
+  besides the job's own error report.
+- The job file keeps the answer the caller asked for (`full: true` and `fields` can
+  return descriptor fields such as `mcpServers` args, `appendSystemPrompt` or
+  `ptyResumeEnv`) for 24 h, owner-only (0600). `id` and `output` lead the serialized
+  answer of a `wait: true` call, so the report (cut at 2 000 characters) keeps them
+  whatever the size of the descriptor; a very long `output` is still cut and the report
+  points to `tool_job_get`.
 
 ## 6. What stays synchronous
 
