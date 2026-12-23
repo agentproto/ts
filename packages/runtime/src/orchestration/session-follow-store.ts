@@ -224,7 +224,7 @@ export function resolveFollowDefaults(input: SessionFollowInput): Omit<SessionFo
     ...(input.triage ? { triage: input.triage } : {}),
     ...(expiresAt && input.permanent !== true ? { expiresAt } : {}),
     ...(input.permanent === true ? { permanent: true as const } : {}),
-    ...(selector.sessionIds && selector.sessionIds.length > 0 ? { untilExit: input.untilExit ?? true } : {}),
+    ...(selector.sessionIds && selector.sessionIds.length > 0 ? { untilExit: input.untilExit ?? input.permanent !== true } : {}),
     ...(input.once === true ? { once: true as const } : {}),
   }
 }

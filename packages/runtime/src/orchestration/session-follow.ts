@@ -1139,7 +1139,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
   function closeIfEnded(followId: string): void {
     const follow = store.get(followId)
     const ids = follow?.selector.sessionIds
-    if (!follow || follow.untilExit === false || !ids || ids.length === 0) return
+    if (!follow || follow.permanent || follow.untilExit === false || !ids || ids.length === 0) return
     if (hasPending(followId) || !ids.every(hasEnded)) return
     store.remove(followId)
     log(`[session-follow] follow ${followId} closed: all followed sessions have ended`)

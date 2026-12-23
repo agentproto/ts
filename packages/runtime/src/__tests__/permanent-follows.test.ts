@@ -153,6 +153,20 @@ describe("task-burst follow event", () => {
     expect(sent).toHaveLength(0)
   })
 
+  it("a permanent follow on explicit sessionIds survives all of them exiting; a plain one is closed", async () => {
+    const { bus, store } = setup(
+      [
+        { follower: "chief", selector: { sessionIds: ["w1"] }, permanent: true },
+        { follower: "chief", selector: { sessionIds: ["w2"] }, key: "plain" },
+      ],
+      [alive("chief"), { id: "w1", status: "exited" }, { id: "w2", status: "exited" }],
+    )
+    expect(store.list().find(f => f.selector.sessionIds?.[0] === "w1")!.untilExit).toBe(false)
+    for (const sessionId of ["w1", "w2"]) bus.emit({ type: "session:exited", sessionId, status: "exited", ts: NOW } as never)
+    await handle!.flush()
+    expect(store.list().map(f => f.selector.sessionIds?.[0])).toEqual(["w1"])
+  })
+
   it("a permanent follow whose follower is retired keeps the digest parked, not dropped", async () => {
     const { bus, sent, parkedPath, store } = setup(
       [{ follower: "gone", selector: { all: true }, events: ["task-burst"], permanent: true }],
