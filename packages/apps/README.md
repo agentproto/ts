@@ -5,31 +5,28 @@ each declared with [`@agentproto/app`](../app). Import a team, use any
 subset of its agents/workflows from your own host.
 
 ```ts
-import { codeTeam } from "@agentproto/apps/code-team"
+import { mailTriage } from "@agentproto/apps/mail-triage"
 
 // In-process: build the team and pick the agent(s) you want.
-const built = await codeTeam.toMastraAgents({ resolveModel: (ref) => registry.resolve(ref) })
-built["@agentproto/reviewer"].agent   // just the reviewer, as a runnable Mastra agent
+const built = await mailTriage.toMastraAgents({ resolveModel: (ref) => registry.resolve(ref) })
+built["@agentproto/triager"].agent   // just the triager, as a runnable Mastra agent
 
-// …or use several. The record is keyed by agent id.
-const { ["@agentproto/implementer"]: impl, ["@agentproto/fixer"]: fixer } = built
+// The record is keyed by agent id.
 ```
 
-An app here is a plain `AppHandle` — `codeTeam.agents`, `codeTeam.workflows`,
-`codeTeam.toMastraAgents(...)`, `codeTeam.emit(dir)`. Nothing new to learn.
+An app here is a plain `AppHandle` — `mailTriage.agents`, `mailTriage.workflows`,
+`mailTriage.toMastraAgents(...)`, `mailTriage.emit(dir)`. Nothing new to learn.
 
-## Teams
+## Apps
 
-| Team | Import | Agents | Workflows |
+| App | Import | Agents | Workflows |
 | --- | --- | --- | --- |
-| `code-team` | `@agentproto/apps/code-team` | `implementer` → `reviewer` → `fixer` | `deliver-change` |
-| `content-team` | `@agentproto/apps/content-team` | `researcher` → `writer` → `editor` → `illustrator` | `produce-content`, `produce-cover` |
 | `mail-triage` | `@agentproto/apps/mail-triage` | `triager` | `triage-inbox` |
 | `media-viewer` | `@agentproto/apps/media-viewer` | `cataloger` | `scan-media` |
 | `session-viewer` | `@agentproto/apps/session-viewer` | `narrator` | `narrate-session` |
 | `ops-panel` | `@agentproto/apps/ops-panel` | `manager`, `watchdog` | — |
 
-Each team is a folder with `agents/<name>.ts` (one self-contained file per agent
+Each app is a folder with `agents/<name>.ts` (one self-contained file per agent
 — its `defineAgent` handle + `body`) and `workflows/<name>.ts`, composed in the
 team's `index.ts`. A new team is a sibling folder + a re-export.
 
