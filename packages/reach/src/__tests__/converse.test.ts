@@ -8,15 +8,21 @@ import {
   parseConverseInbound,
   parseConverseReply,
 } from "../converse.js"
-import { CONVERSE_UNDELIVERED_REASONS, converseRefusal } from "../converse-types.js"
+import {
+  CONVERSE_UNDELIVERED_REASONS,
+  converseRefusal,
+  type ConverseCapabilities,
+  type ConverseInbound,
+  type ConverseOrigin,
+} from "../converse-types.js"
 import { parseReachReceipt } from "../receipt.js"
 
-const origin = {
+const origin: ConverseOrigin = {
   adapter: { kind: "chat", instance: "chat-1" },
   conversation: { id: "c1", kind: "group" },
   author: { id: "u1", name: "Ada", verifiedBy: "platform-login" },
 }
-const inbound = { origin, content: { summary: "hi" }, messageId: "m1", sentAt: "2026-12-23T10:00:00Z" }
+const inbound: ConverseInbound = { origin, content: { summary: "hi" }, messageId: "m1", sentAt: "2026-12-23T10:00:00Z" }
 const reply = { to: origin, inReplyTo: "m1", content: { summary: "hello" }, dedupeKey: "k1" }
 
 describe("parseConverseInbound", () => {
@@ -50,6 +56,7 @@ describe("parseConverseReply", () => {
 
   it("refuses an ask, an unknown audience and a missing dedupeKey", () => {
     expect(parseConverseReply({ ...reply, intent: "ask" }).ok).toBe(false)
+    expect(parseConverseReply({ ...reply, ask: { ref: "a", options: [] } }).ok).toBe(false)
     expect(parseConverseReply({ ...reply, audience: "everyone" }).ok).toBe(false)
     expect(parseConverseReply({ ...reply, dedupeKey: "" }).ok).toBe(false)
   })
@@ -57,9 +64,9 @@ describe("parseConverseReply", () => {
 
 describe("origin matching and capabilities", () => {
   it("matches the origin of the message answered", () => {
-    expect(converseOriginMatches(origin as never, inbound as never)).toBe(true)
+    expect(converseOriginMatches(origin, inbound)).toBe(true)
     expect(
-      converseOriginMatches({ ...origin, conversation: { id: "c2", kind: "group" } } as never, inbound as never),
+      converseOriginMatches({ ...origin, conversation: { id: "c2", kind: "group" } }, inbound),
     ).toBe(false)
   })
 
@@ -69,11 +76,15 @@ describe("origin matching and capabilities", () => {
   })
 
   it("requires verifiedBy none without a stable author", () => {
-    const caps = { inbound: true, threads: true, mentions: false, author: false }
-    expect(checkConverseInboundAgainstCapabilities(inbound as never, caps)).toHaveLength(1)
+    const caps: ConverseCapabilities = { inbound: true, threads: true, mentions: false, author: false }
+    expect(checkConverseInboundAgainstCapabilities(inbound, caps)).toHaveLength(2)
     const anon = { ...inbound, origin: { ...origin, author: { id: "c1", verifiedBy: "none" } } }
-    expect(checkConverseInboundAgainstCapabilities(anon as never, caps)).toEqual([])
-    expect(checkConverseInboundAgainstCapabilities(anon as never, { ...caps, inbound: false })).toHaveLength(1)
+    expect(checkConverseInboundAgainstCapabilities(anon, caps)).toEqual([])
+    expect(checkConverseInboundAgainstCapabilities(anon, { ...caps, inbound: false })).toHaveLength(1)
+    const wrongId = { ...inbound, origin: { ...origin, author: { id: "u1", verifiedBy: "none" } } }
+    expect(checkConverseInboundAgainstCapabilities(wrongId, caps)).toEqual([
+      "author: false requires author.id to be the conversation id",
+    ])
   })
 })
 

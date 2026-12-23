@@ -43,7 +43,7 @@ are REACH's, unchanged; `ReachCapabilities` is untouched.
   `{ adapter: { kind, instance }, conversation: { id, kind }, author: { id, name?, verifiedBy } }`.
   `verifiedBy` states what the adapter verified (`none` when nothing); the adapter never assigns trust.
 - `ConverseReply`: `{ to, inReplyTo, content, audience?, dedupeKey }`. The audience defaults to
-  `conversation`; a reply never carries an `ask`.
+  `conversation`; a reply never carries an `intent` or an `ask`.
 - `ConverseCapabilities`: `{ inbound, threads, mentions, author }`, declared per instance.
 - A refusal is a REACH `undelivered` receipt with a normalized reason (`CONVERSE_UNDELIVERED_REASONS`,
   `converseRefusal`).

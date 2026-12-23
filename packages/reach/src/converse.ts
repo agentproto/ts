@@ -134,7 +134,7 @@ export function parseConverseReply(v: unknown): ConverseParseResult<ConverseRepl
   if (!content.ok) return content
   if (!isText(r.inReplyTo)) return fail("inReplyTo must be a non-empty string")
   if (!isText(r.dedupeKey)) return fail("dedupeKey must be a non-empty string")
-  if (r.intent !== undefined) return fail("a reply never carries an intent")
+  if (r.intent !== undefined || r.ask !== undefined) return fail("a reply never carries an intent or an ask")
   if (r.audience !== undefined && !(CONVERSE_AUDIENCES as readonly unknown[]).includes(r.audience)) {
     return fail("audience must be one of " + CONVERSE_AUDIENCES.join(", "))
   }
@@ -191,6 +191,9 @@ export function checkConverseInboundAgainstCapabilities(
   if (!capabilities.inbound) problems.push("an instance with inbound: false produced an inbound message")
   if (!capabilities.author && inbound.origin.author.verifiedBy !== CONVERSE_UNVERIFIED) {
     problems.push("author: false requires verifiedBy `none`")
+  }
+  if (!capabilities.author && inbound.origin.author.id !== inbound.origin.conversation.id) {
+    problems.push("author: false requires author.id to be the conversation id")
   }
   if (!capabilities.threads && inbound.origin.conversation.kind === "thread") {
     problems.push("threads: false but the conversation kind is thread")
