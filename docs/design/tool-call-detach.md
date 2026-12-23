@@ -557,6 +557,8 @@ part.
 | `agent_start` / `conversation_run` / `jury_run` with `wait: true`, `device_prompt` with `wait`, `app_run` sequence | Block for a whole turn or run. Nothing tells the caller when it ends. | 3, one entry each in the run table of section 2.2 (built-in `auto` only for a call that waits), as plain jobs first, then a subscription where one exists (`notifyParent`, a one-shot follow). |
 | `workflow_start` | Already returns at once. Its outcome notice is `fyi`, so it never wakes. | 3: the notice is raised to `next-turn` when the caller asked for the run. |
 
+`device_prompt` (with `wait: true`) and `app_run` (with an array `sequence` and `wait` not `false`) are plain jobs, with no wait adapter. The device wait polls a remote daemon and has no local event to subscribe to. The sequence spawns the next agent itself, so its handler does work and is not a mere wait. Both read the job's abort signal from the detach context (and only there, so a plain call is unchanged). For `device_prompt`, an abort ends the poll at once and the answer says the prompt was sent and the remote turn goes on. For `app_run`, an abort spawns no further agent, leaves the running session alone and records the run as `cancelled`. A sequence still waits at most 60 polls of 2 s per agent, so an agent that outlives that cap lets the next one spawn, as it does for a synchronous call.
+
 ## 6. What stays synchronous
 
 This is the floor of section 2.2: always synchronous, whatever the call, the

@@ -121,6 +121,8 @@ import { findAppRootFromFile, isInside } from "./path-helpers.js"
 import { appDataPlaneDir, assertAppDataAvailable, auditAppDataAvailability } from "./data.js"
 import { AppDataAvailabilityError } from "./data-markers.js"
 import { reconcileAppRunStatus } from "./run-liveness.js"
+import { isSessionTerminal, runSequentially, sequenceEnd, waitForSessionTerminal } from "./run-sequence.js"
+import { currentDetachContext } from "../tool-jobs/detach-context.js"
 import { compactWorkflowRunStatus } from "../orchestration/orchestration-tools.js"
 import { appStateLedgerExists, appStateSnapshot } from "./state.js"
 import {
@@ -155,18 +157,9 @@ const APP_DATA_PLANE_TOOLS: ReadonlySet<string> = new Set([
   "app_state_list",
 ])
 
-/** A spawned session descriptor's terminal statuses (see `SessionStatus` in
- *  sessions.ts): clean exit, operator kill, or a crash/error. Any of these
- *  means the session is no longer running and a sequential run can advance. */
-const TERMINAL_SESSION_STATUSES = new Set(["exited", "killed", "error"])
-
 /** The `serviceAdapter` deprecation warning fires once per process, not on
  *  every `registerAppTools` call. */
 let serviceAdapterWarned = false
-
-function isSessionTerminal(status: string | undefined): boolean {
-  return status === undefined || TERMINAL_SESSION_STATUSES.has(status)
-}
 
 /** True when a stringified output carries no substantive content — guards the
  *  empty-text-block case (`content: [{type:"text", text:""}]`) from surfacing
@@ -185,25 +178,6 @@ export function sanitizeOutputBlocks(
     type: b.type,
     text: b.text ?? "",
   }))
-}
-
-/** Bounded poll for a single spawned session to reach a terminal descriptor
- *  status (or disappear from the registry) — the sequential-orchestration
- *  primitive. Sleeps between polls so it never blocks the daemon event loop,
- *  and caps at `MAX_SEQUENTIAL_POLLS` so a hung session can't stall a run
- *  forever (the run then falls back to app_status's lazy reconciliation). */
-const SEQUENTIAL_POLL_INTERVAL_MS = 2_000
-const MAX_SEQUENTIAL_POLLS = 60
-
-async function waitForSessionTerminal(
-  registry: SessionsRegistry,
-  sessionId: string,
-): Promise<void> {
-  for (let attempt = 0; attempt < MAX_SEQUENTIAL_POLLS; attempt++) {
-    const status = registry.get(sessionId)?.status
-    if (isSessionTerminal(status)) return
-    await new Promise(resolve => setTimeout(resolve, SEQUENTIAL_POLL_INTERVAL_MS))
-  }
 }
 
 /** F26 model-based adapter route: a `claude-*` model id (bare, or after a
@@ -3752,8 +3726,8 @@ export function registerAppTools(
         return null
       }
 
-      const waitForTerminal = opts.waitForSessionTerminal ?? ((sessionId: string) =>
-        waitForSessionTerminal(registry, sessionId))
+      const waitForTerminal = (sessionId: string, signal?: AbortSignal): Promise<void> =>
+        opts.waitForSessionTerminal ? opts.waitForSessionTerminal(sessionId) : waitForSessionTerminal(registry, sessionId, signal)
 
       if (input.sequence !== undefined) {
         // Capture BEFORE entering any closure: `input.sequence`'s definedness
@@ -3812,24 +3786,17 @@ export function registerAppTools(
           })
         }
 
-        // B — sequential orchestration: spawn one-at-a-time, each awaited to a
-        // terminal state before the next spawns, all under ONE appRunId.
-        for (const agentId of sequence) {
-          const spawned = await spawnOne(agentId)
-          if (!spawned) continue
-          sessions.push(spawned)
-          await waitForTerminal(spawned.sessionId)
-        }
+        // B — sequential orchestration: one-at-a-time under ONE appRunId. Only a call running in the
+        // detach wrapper has an abort signal (tool_job_cancel): it spawns no further agent, leaves the
+        // running session alone, and records the run as cancelled.
+        const { aborted } = await runSequentially({ sequence, spawnOne, waitForTerminal, sessions, signal: currentDetachContext()?.signal })
         const run = appRegistry.createRun({
           appId: app.appId,
           sessions,
           ...reportedRunner(),
           ...(model !== undefined ? { model } : {}),
         })
-        appRegistry.endRun(run.appRunId, {
-          status: errors.length > 0 ? "failed" : "succeeded",
-          ...(errors.length > 0 ? { error: errors.map(e => `${e.agentId}: ${e.error}`).join("; ") } : {}),
-        })
+        appRegistry.endRun(run.appRunId, sequenceEnd(errors, aborted, sessions.length, sequence.length))
         return textResult({
           appRunId: run.appRunId,
           status: run.status,

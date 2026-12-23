@@ -175,3 +175,45 @@ describe("promptHostSession", () => {
     expect(result.message).toMatch(/could not reach host/)
   })
 })
+
+describe("promptHostSession: abort signal on the wait", () => {
+  const busy = () => jsonRes(200, { alive: true, busy: true, promptQueue: [] })
+
+  it("ends the sleep at once and says the remote turn was not stopped", async () => {
+    const { hosts, calls } = fakeHosts([() => jsonRes(202, { ok: true }), busy])
+    const ctl = new AbortController()
+    const p = promptHostSession(hosts, "h1", "s1", { prompt: "hi", wait: true, pollMs: 10_000, signal: ctl.signal })
+    await vi.waitFor(() => expect(calls).toHaveLength(1))
+    ctl.abort()
+    const res = await p
+    expect(res).toMatchObject({ ok: false, aborted: true })
+    expect(res.message).toMatch(/already sent/)
+    expect(res.message).toMatch(/goes on/)
+    expect(calls).toHaveLength(1)
+  })
+
+  it("an abort during a poll is not reported as a dial error", async () => {
+    const ctl = new AbortController()
+    const { hosts } = fakeHosts([
+      () => jsonRes(202, { ok: true }),
+      () => {
+        ctl.abort()
+        throw new Error("socket closed")
+      },
+    ])
+    const res = await promptHostSession(hosts, "h1", "s1", { prompt: "hi", wait: true, signal: ctl.signal, sleep: noSleep })
+    expect(res).toMatchObject({ ok: false, aborted: true })
+  })
+
+  it("a signal never touches a prompt that does not wait", async () => {
+    const ctl = new AbortController()
+    ctl.abort()
+    const { hosts } = fakeHosts([() => jsonRes(202, { ok: true })])
+    expect(await promptHostSession(hosts, "h1", "s1", { prompt: "hi", signal: ctl.signal, sleep: noSleep })).toEqual({ ok: true })
+  })
+
+  it("without a signal the wait is unchanged", async () => {
+    const { hosts } = fakeHosts([() => jsonRes(202, { ok: true }), busy, () => jsonRes(200, { alive: true, busy: false })])
+    expect(await promptHostSession(hosts, "h1", "s1", { prompt: "hi", wait: true, sleep: noSleep })).toMatchObject({ ok: true })
+  })
+})

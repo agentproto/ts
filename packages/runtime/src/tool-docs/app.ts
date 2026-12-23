@@ -144,6 +144,7 @@ export const appToolDoc = defineToolFamilyDoc({
         "`agents` is ignored when `sequence` is set; `wait` only matters for a sequence.",
         "Sessions run in the app's installed `dir` unless `cwd` is given. `harness` and `model`, when given, override every agent's own choice. Every spawned session also runs with the app's resolved data dir in its environment as `AGENTPROTO_APP_DATA_DIR` - the same path the `app_data_*` tools resolve against, so an agent's own scripts never guess or hard-code `<appDir>/data` (AIP-53 data plan).",
         "A sequential run polls each session for a bounded time (about 2 minutes); past that the run moves on, and `app_status` reconciles the real state later.",
+        "A sequence that waits (the default) can be detached like any long call, when the host allows it: a detached call answers with a job id and one report follows with the normal result. `tool_job_cancel` then spawns no further agent and leaves the session already running alone (`app_stop` or `agent_kill` ends it); the run is recorded as `cancelled`. `agents` without `sequence`, and `wait: false`, answer at once and never detach.",
         "`adapter` is a deprecated alias of `harness`; use `harness`.",
         "An app whose data root carries no marker (or a foreign one) is refused with `APP_DATA_UNAVAILABLE`; an initialized app whose data dir or its marker is gone is refused with `APP_DATA_MISSING`. Both name the expected marker and its path, and nothing is created on the way.",
       ],

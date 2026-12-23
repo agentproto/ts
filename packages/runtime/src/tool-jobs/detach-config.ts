@@ -84,9 +84,12 @@ export const BUILTIN_DETACH_WAIT_TOOLS: Readonly<Record<string, DetachSetting>> 
  * The run family (design 2.2): tools that can wait for a run, by bare name. The built-in setting
  * applies only to a call for which `waits(args)` is true. A call that does not wait stays
  * synchronous (its fast answer carries an id the caller needs) unless the call itself asks.
- * Ships empty: each tool's PR adds one entry.
+ * One line per tool; each tool's PR adds its entry.
  */
-export const BUILTIN_DETACH_RUN_TOOLS: Readonly<Record<string, DetachRunTool>> = Object.freeze({})
+export const BUILTIN_DETACH_RUN_TOOLS: Readonly<Record<string, DetachRunTool>> = Object.freeze({
+  device_prompt: { setting: { mode: "auto" }, waits: a => a.wait === true },
+  app_run: { setting: { mode: "auto" }, waits: a => Array.isArray(a.sequence) && a.wait !== false },
+})
 
 /** True when `tool` (a bare native name) is in the run table. */
 export function isDetachRunTool(tool: string, runTools: Readonly<Record<string, DetachRunTool>> = BUILTIN_DETACH_RUN_TOOLS): boolean {

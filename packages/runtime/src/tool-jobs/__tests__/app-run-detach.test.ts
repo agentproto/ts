@@ -1,0 +1,188 @@
+/**
+ * `app_run` with a `sequence` under the real detach wrapper, job registry and job tools, with the
+ * real `registerAppTools`. Only the agent spawn and the wait for a session to end are scripted.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { mkdtemp, rm } from "node:fs/promises"
+import { homedir, tmpdir } from "node:os"
+import { join } from "node:path"
+import { defineApp } from "@agentproto/app"
+import { defineAgent } from "@agentproto/agent"
+
+import { registerAppTools } from "../../apps/tools.js"
+import { createAppRegistry } from "../../apps/registry.js"
+import { initDataRoot } from "../../apps/data-markers.js"
+import type { AgentAdapterResolver } from "../../http/http-server.js"
+import { createSessionsRegistry } from "../../sessions/sessions.js"
+import { createSessionEventBus } from "../../sessions/event-bus.js"
+import { resolveDetach } from "../detach-config.js"
+import { createToolJobRegistry } from "../registry.js"
+import { registerToolJobTools } from "../tools.js"
+import type { DetachSetting, ToolJob } from "../types.js"
+import { withToolDetach } from "../with-tool-detach.js"
+
+const parse = (r: unknown): any => JSON.parse((r as { content: Array<{ text: string }> }).content[0]!.text)
+
+async function buildApp(dir: string): Promise<void> {
+  const agent = (id: string) => ({
+    agent: defineAgent({ schema: "agent/v1", id, description: `${id} agent.`, model: "claude-sonnet-5" }),
+    body: `You are ${id}.`,
+  })
+  await defineApp({ id: "@test/seq-app", name: "Seq App", agents: [agent("job-scout"), agent("job-tailor")] }).emit(dir)
+}
+
+describe("app_run sequence detach", { timeout: 30_000 }, () => {
+  let dir: string
+  let jobsDir: string
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "app-run-detach-"))
+    jobsDir = join(dir, "jobs")
+  })
+  afterEach(async () => {
+    vi.useRealTimers()
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  async function setup(
+    opts: {
+      config?: Record<string, DetachSetting>
+      hostDefault?: DetachSetting
+      /** Wait for a session to end: default ends at once. */
+      gate?: boolean
+      failSpawnFrom?: number
+    } = {},
+  ) {
+    initDataRoot(join(homedir(), ".agentproto", "app-data"))
+    const appDir = join(dir, "app")
+    await buildApp(appDir)
+    let spawns = 0
+    const startSession = vi.fn(async (_o: Record<string, unknown>) => {
+      spawns++
+      if (opts.failSpawnFrom !== undefined && spawns >= opts.failSpawnFrom) throw new Error("spawn refused")
+      return { sessionId: `adapter_${spawns}`, send: async function* () {}, cancel: async () => {}, close: async () => {} }
+    })
+    const resolveAgentAdapter: AgentAdapterResolver = async slug =>
+      slug === "claude-code" || slug === "mastra-agent" ? { startSession, commandPreview: "mock", agentManifestOption: "agent" } : null
+    const releases: Array<() => void> = []
+    const waitForSessionTerminal = vi.fn((_id: string) =>
+      opts.gate ? new Promise<void>(resolve => releases.push(resolve)) : Promise.resolve(),
+    )
+    const sessions = createSessionsRegistry({ sessionEvents: createSessionEventBus(), persist: false })
+    const appRegistry = createAppRegistry()
+    const jobs = createToolJobRegistry({ dir: jobsDir })
+    const reports: ToolJob[] = []
+    jobs.onSettle(j => reports.push(j))
+    const raw = new McpServer({ name: "t", version: "0" })
+    const server = withToolDetach(raw, {
+      callerSessionId: "sess_a",
+      registry: jobs,
+      resolve: resolveDetach,
+      injectsArgument: () => false,
+      settings: () => ({ ...(opts.config ? { config: opts.config } : {}), ...(opts.hostDefault ? { hostDefault: opts.hostDefault } : {}) }),
+    })
+    registerToolJobTools(server, { registry: jobs, callerSessionId: "sess_a", stopWaitMs: 50 })
+    registerAppTools(server, {
+      registry: sessions,
+      listRegisteredToolIds: async () => ["known_tool"],
+      appRegistry,
+      waitForSessionTerminal,
+      resolveAgentAdapter,
+      loadCatalogConfig: async () => ({ catalog: { defaultSource: false as const } }),
+    })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await raw.connect(b)
+    const client = new Client({ name: "c", version: "0" })
+    await client.connect(a)
+    await client.callTool({ name: "app_install", arguments: { dir: appDir } })
+    const run = (args: Record<string, unknown>) =>
+      client.callTool({ name: "app_run", arguments: { appId: "@test/seq-app", ...args } })
+    return { appRegistry, jobs, reports, client, run, startSession, releases, waitForSessionTerminal }
+  }
+
+  const seq = ["job-scout", "job-tailor"]
+
+  it("a quick sequence is identical to today: the normal body, no job", async () => {
+    const t = await setup()
+    const out = parse(await t.run({ sequence: seq }))
+    expect(out.status).toBe("succeeded")
+    expect(out.sessions.map((s: { agentId: string }) => s.agentId)).toEqual(seq)
+    expect(t.jobs.listByCaller("sess_a")).toHaveLength(0)
+    expect(t.reports).toHaveLength(0)
+  })
+
+  it("past the threshold: one detached answer, then one report with the normal body", async () => {
+    const t = await setup({ gate: true })
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const pending = t.run({ sequence: seq })
+    let answered = false
+    void pending.then(() => (answered = true))
+    for (let i = 0; i < 200 && !answered; i++) {
+      await vi.advanceTimersByTimeAsync(100)
+      await new Promise<void>(r => setImmediate(r))
+    }
+    const detached = parse(await pending)
+    expect(detached).toMatchObject({ detached: true, tool: "app_run" })
+    expect(t.reports).toHaveLength(0)
+
+    for (let i = 0; i < 2; i++) {
+      await vi.waitFor(() => expect(t.releases.length).toBeGreaterThan(i), { interval: 5 })
+      t.releases[i]!()
+    }
+    for (let i = 0; i < 200 && t.reports.length === 0; i++) await new Promise<void>(r => setImmediate(r))
+    expect(t.reports).toHaveLength(1)
+    const job = t.jobs.get(String(detached.jobId))!
+    expect(job.status).toBe("done")
+    const body = parse(job.result)
+    expect(body.status).toBe("succeeded")
+    expect(body.sessions.map((s: { agentId: string }) => s.agentId)).toEqual(seq)
+    expect(t.startSession).toHaveBeenCalledTimes(2)
+  })
+
+  it("the non-waiting forms answer at once under a host default auto and never detach", async () => {
+    const t = await setup({ hostDefault: { mode: "auto" }, gate: true })
+    const concurrent = parse(await t.run({ agents: ["job-scout"] }))
+    expect(concurrent.sessions).toHaveLength(1)
+    const background = parse(await t.run({ sequence: seq, wait: false }))
+    expect(background.status).toBe("running")
+    expect(background.sessions).toHaveLength(1)
+    expect(t.jobs.listByCaller("sess_a")).toHaveLength(0)
+  })
+
+  it("tool_job_cancel spawns no further agent, leaves the running session alone, and the run is not left running", async () => {
+    const t = await setup({ config: { "agentproto/app_run": { mode: "always" } }, gate: true })
+    const detached = parse(await t.run({ sequence: seq }))
+    expect(detached).toMatchObject({ detached: true })
+    await vi.waitFor(() => expect(t.waitForSessionTerminal).toHaveBeenCalledTimes(1), { interval: 5 })
+    const cancelled = parse(await t.client.callTool({ name: "tool_job_cancel", arguments: { jobId: detached.jobId } }))
+    expect(cancelled).toMatchObject({ cancelled: true, stopped: true })
+    expect(t.jobs.get(String(detached.jobId))?.status).toBe("cancelled")
+
+    // The first agent's wait ending later must not spawn the second.
+    t.releases.forEach(r => r())
+    await new Promise<void>(r => setImmediate(r))
+    expect(t.startSession).toHaveBeenCalledTimes(1)
+    const runs = t.appRegistry.listRuns()
+    expect(runs).toHaveLength(1)
+    expect(runs[0]!.status).toBe("cancelled")
+    expect(runs[0]!.sessions.map(s => s.agentId)).toEqual(["job-scout"])
+    expect(runs[0]!.error).toMatch(/cancelled after 1 of 2/)
+  })
+
+  it("a spawn failure after the threshold is reported in the body", async () => {
+    const t = await setup({ config: { "agentproto/app_run": { mode: "always" } }, failSpawnFrom: 2 })
+    const detached = parse(await t.run({ sequence: seq }))
+    await vi.waitFor(() => expect(t.reports).toHaveLength(1), { interval: 5 })
+    const body = parse(t.jobs.get(String(detached.jobId))!.result)
+    expect(body.status).toBe("failed")
+    expect(body.errors).toEqual([{ agentId: "job-tailor", error: expect.stringContaining("spawn refused") }])
+  })
+
+  it("a call with no caller session stays synchronous whatever the config says", () => {
+    const r = resolveDetach({ targetId: "agentproto/app_run", tool: "app_run", args: { sequence: seq }, config: { "agentproto/app_run": { mode: "always" } } })
+    expect(r).toMatchObject({ mode: "never", layer: "floor", reason: "no-caller" })
+  })
+})

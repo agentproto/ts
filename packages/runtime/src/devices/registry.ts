@@ -264,6 +264,9 @@ export interface PromptHostSessionInput {
   maxWaitMs?: number
   /** Injectable delay for tests. Default a real setTimeout sleep. */
   sleep?: (ms: number) => Promise<void>
+  /** Ends the `wait` poll at once (the sleep included) when it fires. Read only after the prompt was
+   *  sent: the remote turn is not stopped, only this side stops watching it. */
+  signal?: AbortSignal
 }
 
 export interface PromptHostSessionResult {
@@ -278,6 +281,8 @@ export interface PromptHostSessionResult {
   /** The host's HTTP status, when the enqueue itself failed. */
   status?: number
   message?: string
+  /** The `wait` was ended by the abort signal. The prompt was sent and the remote turn goes on. */
+  aborted?: boolean
 }
 
 /** Is `prompt` one of the shapes local `agent_prompt` accepts? Kept in sync
@@ -290,8 +295,29 @@ function isValidPrompt(prompt: unknown): boolean {
   return prompt !== null && typeof prompt === "object"
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms))
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    if (signal?.aborted) return resolve()
+    const done = (): void => {
+      clearTimeout(timer)
+      signal?.removeEventListener("abort", done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal?.addEventListener("abort", done, { once: true })
+  })
+}
+
+/** Result of a `wait` ended by the signal: says the remote turn was NOT stopped. */
+function waitAborted(waitedMs: number, target: string, sessionId: string): PromptHostSessionResult {
+  return {
+    ok: false,
+    aborted: true,
+    waitedMs,
+    message:
+      `stopped waiting after ${waitedMs}ms: the prompt was already sent and the turn of session ${sessionId} ` +
+      `on host ${target} goes on there (this does not stop it)`,
+  }
 }
 
 /** A forwarded non-2xx body is the host's JSON error envelope when it is one
@@ -344,7 +370,8 @@ export async function promptHostSession(
   }
 
   const pollMs = Math.min(Math.max(input.pollMs ?? 1_000, 10), 10_000)
-  const delay = input.sleep ?? sleep
+  const { signal } = input
+  const delay = input.sleep ?? ((ms: number) => sleep(ms, signal))
 
   const enqueueBody: Record<string, unknown> = { prompt: input.prompt, queue: true }
   if (input.interrupt) enqueueBody.interrupt = true
@@ -394,8 +421,10 @@ export async function promptHostSession(
   // prompt joined drains. An idle session dispatched the prompt immediately,
   // so the very first poll can already see it busy or done.
   for (;;) {
+    if (signal?.aborted) return waitAborted(Date.now() - startedAt, target, sessionId)
     await delay(pollMs)
     const waitedMs = Date.now() - startedAt
+    if (signal?.aborted) return waitAborted(waitedMs, target, sessionId)
     let descRes: ForwardHttpResponse
     try {
       descRes = await hosts.forwardHttp(target, {
@@ -403,8 +432,10 @@ export async function promptHostSession(
         path: `/sessions/${encodeURIComponent(sessionId)}`,
       })
     } catch (err) {
+      if (signal?.aborted) return waitAborted(waitedMs, target, sessionId)
       return { ok: false, waitedMs, message: err instanceof Error ? err.message : String(err) }
     }
+    if (signal?.aborted) return waitAborted(Date.now() - startedAt, target, sessionId)
     if (descRes.status === 404) {
       return { ok: false, waitedMs, status: 404, message: `session ${sessionId} not found on host ${target}` }
     }

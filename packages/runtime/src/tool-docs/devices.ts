@@ -144,6 +144,7 @@ export const devicesToolDoc = defineToolFamilyDoc({
         "The host must have run `agentproto devices allow-spawn on` over a host-scoped pairing; otherwise the call is refused.",
         "`sessionId` is the host's own id, or a local controller id spawned with `sandbox: \"device:<fp>\"`; the controller id is mapped when the exact id is not found.",
         "`pollMs` is 10 to 10000 (default 1000) and each poll is a fresh encrypted dial. Without `maxWaitMs` the wait has no limit.",
+        "With `wait: true` the call can be detached like any long call, when the host allows it: a detached call answers with a job id and one report follows. `tool_job_cancel` stops only the polling: the prompt was already sent and the turn goes on on the host (the answer says `aborted: true`). Without `wait` the call answers at once and never detaches.",
         "`interrupt` redirects a running turn and `force` jumps the queue; both change what the host is doing.",
       ],
     },

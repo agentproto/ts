@@ -24,6 +24,7 @@ import {
   type DevicePromptSessionsLike,
 } from "./registry.js"
 import type { HostRegistry } from "../host-registry.js"
+import { currentDetachContext } from "../tool-jobs/detach-context.js"
 import type { JoinTokenRegistry } from "../join-token-registry.js"
 
 export interface RegisterDeviceToolsOptions {
@@ -250,8 +251,11 @@ export function registerDeviceTools(
       },
       async ({ target, sessionId, prompt, wait, interrupt, force, pollMs, maxWaitMs }) => {
         try {
+          // Only a call running in the detach wrapper has a signal: a plain call never follows an abort.
+          const signal = wait ? currentDetachContext()?.signal : undefined
           const result = await promptDeviceSession(registryHosts, sessions, target, sessionId, {
             prompt,
+            ...(signal ? { signal } : {}),
             ...(wait ? { wait: true } : {}),
             ...(interrupt ? { interrupt: true } : {}),
             ...(force ? { force: true } : {}),

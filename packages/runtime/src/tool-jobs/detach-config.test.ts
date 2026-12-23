@@ -140,3 +140,33 @@ describe("built-in wait tools table", () => {
     }
   })
 })
+
+describe("run table: device_prompt and app_run", () => {
+  const input = (tool: string, args: Record<string, unknown>, o: Partial<DetachResolveInput> = {}): DetachResolveInput => ({
+    targetId: `agentproto/${tool}`,
+    tool,
+    callerSessionId: "s1",
+    args,
+    ...o,
+  })
+
+  it("device_prompt waits only with wait: true", () => {
+    expect(resolveDetach(input("device_prompt", { wait: true }))).toMatchObject({ mode: "auto", layer: "builtin" })
+    expect(resolveDetach(input("device_prompt", {}))).toMatchObject({ mode: "never", layer: "run-no-wait" })
+    expect(resolveDetach(input("device_prompt", { wait: false }, { hostDefault: { mode: "auto" } }))).toMatchObject({ mode: "never", layer: "run-no-wait" })
+  })
+
+  it("app_run waits only for a sequence that does not say wait: false", () => {
+    expect(resolveDetach(input("app_run", { sequence: ["a"] }))).toMatchObject({ mode: "auto", layer: "builtin" })
+    expect(resolveDetach(input("app_run", { sequence: ["a"], wait: true }))).toMatchObject({ mode: "auto", layer: "builtin" })
+    expect(resolveDetach(input("app_run", { sequence: ["a"], wait: false }))).toMatchObject({ mode: "never", layer: "run-no-wait" })
+    expect(resolveDetach(input("app_run", { agents: ["a"] }, { hostDefault: { mode: "auto" } }))).toMatchObject({ mode: "never", layer: "run-no-wait" })
+    expect(resolveDetach(input("app_run", { sequence: "a" }))).toMatchObject({ mode: "never", layer: "run-no-wait" })
+  })
+
+  it("both get the optional detach argument and stay synchronous without a caller", () => {
+    expect(isBuiltinDetachTool("device_prompt")).toBe(true)
+    expect(isBuiltinDetachTool("app_run")).toBe(true)
+    expect(resolveDetach(input("app_run", { sequence: ["a"] }, { callerSessionId: undefined }))).toMatchObject({ layer: "floor", reason: "no-caller" })
+  })
+})
