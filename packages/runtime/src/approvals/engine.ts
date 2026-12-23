@@ -265,7 +265,8 @@ export interface ApprovalsEngine {
    *  replaces it. Returns false, changing nothing, when the record is missing
    *  or no longer pending. */
   addLateWake(id: string, target: ApprovalLateWakeTarget): boolean
-  /** Remove the late target that carries `jobId`. Returns whether one was removed. */
+  /** Remove the late target that carries `jobId`, on a record in any state (the job ended, so the
+   *  target is dead weight on a terminal one too). Returns whether one was removed. */
   removeLateWake(id: string, jobId: string): boolean
   /** The one decide entry. The caller — a surface that has already checked
    *  its own actor proof (an HTTP decide route behind its Origin allowlist
@@ -608,7 +609,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
 
   const removeLateWake = (id: string, jobId: string): boolean => {
     const existing = approvals.get(id)
-    if (!existing || existing.status !== "pending" || !existing.lateWake?.some(t => t.jobId === jobId)) return false
+    if (!existing || !existing.lateWake?.some(t => t.jobId === jobId)) return false
     const rest = existing.lateWake.filter(t => t.jobId !== jobId)
     const { lateWake: _dropped, ...without } = existing
     const record: ApprovalRecord = rest.length > 0 ? { ...existing, lateWake: rest } : without

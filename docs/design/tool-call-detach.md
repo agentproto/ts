@@ -384,7 +384,13 @@ The wake of `approvals/wake.ts` is the right mechanism. Three gaps close:
    job is still open settles the job (`wait-adapter.ts#settleApprovalWaitJobs`,
    called by the wake) and gets no notice. A requester that cancels its own
    approval (`cancelledByRequester` on the record) is not told about its own
-   act; its open job still settles.
+   act; its open job still settles. A delegated answer
+   (`recordDelegatedAnswer`, cancel reason `delegated`) withdraws the approvals
+   linked to a permission or workflow step that WAS answered, and the requester
+   learns the answer by its own path (the permission answer, the workflow
+   resuming): its `wake` gets no notice. A session that joined by `approval_wait`
+   and has no open job gets a notice that says the request was handled by a
+   delegated answer; an open job always settles with the record.
 3. **Expiry needs a timer.** The engine arms a timer at request time and, for
    restored pending records, at boot, so an approval nobody reads still emits
    `approval:expired`. It is cleared on every terminal transition, clamped to

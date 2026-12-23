@@ -256,6 +256,34 @@ describe("every terminal state wakes, once per session", () => {
   })
 })
 
+describe("delegated answer", () => {
+  const subject = { kind: "harness-permission" as const, id: "perm_1" }
+
+  it("the requester's wake gets no notice for a request that was answered elsewhere", async () => {
+    const rec = ask({ sessionId: "sess_a" })
+    await engine.recordDelegatedAnswer({ subject, outcome: "allow", approvalIds: [rec.id] })
+    expect(engine.get(rec.id)!.status).toBe("cancelled")
+    expect(sent).toEqual([])
+  })
+
+  it("an open detached job still settles with the record, and gets no notice", async () => {
+    const rec = ask({ sessionId: "sess_a" })
+    const job = fakeJob("sess_a")
+    await createApprovalWaitAdapter(engine, asText).subscribe({ id: rec.id }, job)
+    await engine.recordDelegatedAnswer({ subject, outcome: "allow", approvalIds: [rec.id] })
+    expect(job.settled).toEqual([JSON.stringify({ status: "cancelled" })])
+    expect(sent).toEqual([])
+  })
+
+  it("a waiter without an open job is told it was handled by a delegated answer", async () => {
+    const rec = ask({ sessionId: "sess_req" })
+    engine.addLateWake(rec.id, { sessionId: "sess_b", jobId: "gone" })
+    await engine.recordDelegatedAnswer({ subject, outcome: "allow", approvalIds: [rec.id] })
+    expect(sent.map(s => s.to)).toEqual(["sess_b"])
+    expect(sent[0]!.text).toContain("réponse déléguée")
+  })
+})
+
 describe("adapter lifecycle", () => {
   it("a record already decided at subscribe settles at once", async () => {
     const rec = ask()

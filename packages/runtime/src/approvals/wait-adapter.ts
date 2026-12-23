@@ -23,6 +23,8 @@ interface OpenWaitJob {
   job: ToolJobHandle
   /** What `approval_wait` returns for the final record. */
   result: (record: ApprovalRecord | undefined) => unknown
+  /** Settled by the wake: the entry stays until `unsubscribe`, which still has to clear the target. */
+  settled?: true
 }
 
 // Module scope on purpose: the daemon builds one MCP server per connection and
@@ -36,9 +38,9 @@ const openJobs = new Map<string, OpenWaitJob>()
  */
 export function settleApprovalWaitJobs(record: ApprovalRecord): Set<string> {
   const settled = new Set<string>()
-  for (const [jobId, open] of [...openJobs]) {
-    if (open.approvalId !== record.id) continue
-    openJobs.delete(jobId)
+  for (const open of [...openJobs.values()]) {
+    if (open.approvalId !== record.id || open.settled) continue
+    open.settled = true
     open.job.settle(open.result(record))
     settled.add(open.job.callerSessionId)
   }

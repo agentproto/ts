@@ -18,6 +18,7 @@ import { agentIdentityOf } from "../agent-identity.js"
 import { isRetired, resolveSuccessor } from "../automation/session-retirement.js"
 import type { ApprovalRecord } from "./types.js"
 import { settleApprovalWaitJobs } from "./wait-adapter.js"
+import { APPROVAL_DELEGATED_CANCEL_REASON } from "./engine.js"
 
 export interface ApprovalWakeRegistry {
   get(id: string): SessionDescriptor | undefined
@@ -57,10 +58,21 @@ export function resolveWakeTarget(
   return identity ? newestLiveWithLabel(registry, identity) : undefined
 }
 
+/**
+ * `recordDelegatedAnswer` withdraws the approvals linked to a harness permission or a parked
+ * workflow step an orchestrator (or the operator) just answered. The request WAS answered, and the
+ * session it came from learns the answer by its own path (the permission answer, the workflow
+ * resuming), so the cancel is not news for the requester's `wake`: no plain notice for it. A
+ * session that joined through `approval_wait` and has no open job is told what happened.
+ */
+const isDelegatedCancel = (record: ApprovalRecord): boolean =>
+  record.status === "cancelled" && record.cancelReason === APPROVAL_DELEGATED_CANCEL_REASON
+
 /** The notice text of a terminal approval, in the same style for every outcome. */
 function noticeText(record: ApprovalRecord): string {
   const tail = `${record.title}. Relis son état (kind ${record.kind}) et poursuis.`
   if (record.status === "expired") return `[Approbation ${record.id} expirée sans décision] ${tail}`
+  if (isDelegatedCancel(record)) return `[Approbation ${record.id} annulée : la demande a été traitée par une réponse déléguée] ${tail}`
   if (record.status === "cancelled") return `[Approbation ${record.id} annulée] ${tail}`
   const verdict = record.decision?.decision === "approved" ? "approved" : "refused"
   return `[Approbation ${record.id} décidée : ${verdict}] ${tail}`
@@ -88,7 +100,7 @@ export function wireApprovalWake(opts: {
       if (target) targets.set(target.id, target)
     }
     // The requester that cancels its own approval is not told about its own act.
-    if (record.wake && !(record.status === "cancelled" && record.cancelledByRequester)) add(record.wake)
+    if (record.wake && !(record.status === "cancelled" && record.cancelledByRequester) && !isDelegatedCancel(record)) add(record.wake)
     for (const late of record.lateWake ?? []) {
       if (reported.has(late.sessionId)) continue
       if (record.status === "cancelled" && record.cancelledByRequester && late.sessionId === requesterSession(record)) continue
