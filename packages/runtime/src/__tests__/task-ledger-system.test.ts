@@ -517,3 +517,25 @@ describe("MCP task_create", () => {
     expect(c.task).toBeUndefined()
   })
 })
+
+describe("MCP task_update hold validation", () => {
+  it("rejects an invalid kind or an empty reason like REST invalid_hold, and accepts a valid hold", async () => {
+    const { ledger } = harness()
+    const t = mk(ledger)
+    const server = new McpServer({ name: "t", version: "0" })
+    registerTaskTools(server, { ledger })
+    const [ct, st] = InMemoryTransport.createLinkedPair()
+    const client = new Client({ name: "c", version: "0" })
+    await Promise.all([server.connect(st), client.connect(ct)])
+    const update = async (hold: unknown) =>
+      client.callTool({ name: "task_update", arguments: { taskId: t.taskId, rev: t.rev, hold } }).then(
+        r => ({ rejected: r.isError === true }),
+        () => ({ rejected: true }),
+      )
+    expect(await update({ kind: "nope", reason: "r" })).toEqual({ rejected: true })
+    expect(await update({ kind: "external", reason: "" })).toEqual({ rejected: true })
+    expect(ledger.get(t.taskId, OPERATOR)?.hold).toBeUndefined()
+    expect(await update({ kind: "external", reason: "vendor" })).toEqual({ rejected: false })
+    expect(ledger.get(t.taskId, OPERATOR)?.hold).toMatchObject({ kind: "external", reason: "vendor" })
+  })
+})
