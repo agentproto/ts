@@ -25,7 +25,7 @@ export {
   SESSION_ID_ENV,
   WORKSPACE_SLUG_ENV,
 } from "./env.js"
-export { SessionNotAliveError, SessionRetiredError, retiredErrorWire } from "./errors.js"
+export { SessionNotAliveError, SessionRetiredError, SessionUnknownError, retiredErrorWire } from "./errors.js"
 export {
   INTERRUPTED_PENDING_BOOT,
   MAX_RESUME_ATTEMPTS,

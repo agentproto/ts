@@ -390,7 +390,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
             if (!provider?.snapshotPoll) return undefined
             return { snapshotPoll: provider.snapshotPoll }
           },
-          deliver: (sentinelId, events) => deliverPushed(sentinelId, events),
+          deliver: (sentinelId, events) => deliverPushed(sentinelId, events, { parkFailures: true }),
           subscriberAlive: id => {
             const s = store.get(id)
             return !!s && POLLABLE_STATUSES.has(s.status)
@@ -454,7 +454,13 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
 
   // ── Parking (dead, unresumable session) ─────────────────────────────
 
-  function parkEvent(sentinel: Sentinel, event: SentinelEvent, reason: string, replay = true): void {
+  /** Events parked for replay since the last reset, per sentinel: what a feed
+   *  delivery reads to show the park in `lastError` (dead target or failure). */
+  const parkedNotes = new Map<string, { count: number; reason: string }>()
+
+  /** Append one event to the journal. Returns `true` only when the line was
+   *  durably written; a caller that books the event as handled must check. */
+  function parkEvent(sentinel: Sentinel, event: SentinelEvent, reason: string, replay = true): boolean {
     try {
       mkdirSync(dirname(parkedPath), { recursive: true })
       const line = JSON.stringify({
@@ -465,8 +471,39 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         ts: new Date(nowMs()).toISOString(),
       })
       appendFileSync(parkedPath, line + "\n", { mode: 0o600 })
+      if (replay) parkedNotes.set(sentinel.id, { count: (parkedNotes.get(sentinel.id)?.count ?? 0) + 1, reason })
+      return true
     } catch (err) {
       log(`[sentinel-runtime] failed to park event for ${sentinel.id}: ${describeError(err)}`)
+      return false
+    }
+  }
+
+  /** Whether the journal still holds a replayable entry for this sentinel. */
+  function journalHolds(sentinelId: string): boolean {
+    let raw: string
+    try {
+      raw = readFileSync(parkedPath, "utf8")
+    } catch {
+      return false
+    }
+    for (const line of raw.split("\n")) {
+      if (!line.trim()) continue
+      try {
+        const entry = JSON.parse(line) as { sentinelId?: string; replay?: boolean }
+        if (entry.sentinelId === sentinelId && entry.replay !== false) return true
+      } catch {
+        // an unreadable line is not an entry of this sentinel
+      }
+    }
+    return false
+  }
+
+  /** Clear the feed delivery error of every watch whose parked events are all
+   *  gone from the journal (delivered, dropped as duplicates, or removed). */
+  function settleFeedErrors(): void {
+    for (const s of store.list()) {
+      if (s.lastError?.startsWith(FEED_DELIVERY_ERROR) && !journalHolds(s.id)) store.update(s.id, { lastError: "" })
     }
   }
 
@@ -1326,12 +1363,40 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
     }
   }
 
+  /** Prefix of the `lastError` a feed delivery failure leaves on a watcher. */
+  const FEED_DELIVERY_ERROR = "feed delivery failed: "
+
   async function processEvents(
     sentinelId: string,
     provider: SentinelProviderHandle,
     events: readonly SentinelEvent[],
-  ): Promise<{ haltedOnError: boolean; delivered: number; stoppedEarly: boolean; heldForBatch: boolean }> {
+    /** `parkFailures`: the events come from a feed snapshot shared by every
+     *  watcher of a repository, whose cursor moves on. A delivery failure to
+     *  THIS watcher's session then parks the event in the durable journal
+     *  (retried by the replay every tick) instead of halting, so one failing
+     *  watcher never holds the others' cursor. */
+    mode: { parkFailures?: boolean } = {},
+  ): Promise<{
+    haltedOnError: boolean
+    delivered: number
+    stoppedEarly: boolean
+    heldForBatch: boolean
+    lastFailure?: string
+  }> {
     let haltedOnError = false
+    let lastFailure: string | undefined
+    /** Park an event whose delivery failed, and book it like a parked one. */
+    const parkFailed = async (cur: Sentinel, event: SentinelEvent, err: unknown): Promise<boolean> => {
+      lastFailure = describeError(err)
+      // Not journaled: the event stays unseen and the failure halts, so the
+      // cursor is held (bounded) and the next tick offers it again.
+      if (!parkEvent(cur, event, `delivery failed: ${lastFailure}`)) return false
+      markSeenNatural(cur.id, provider, event)
+      const latest = store.get(cur.id) ?? cur
+      const updated = store.update(cur.id, { eventCount: latest.eventCount + 1, lastEventTs: nowMs() })
+      if (updated) await applyLifetime(updated, event, provider)
+      return true
+    }
     let stoppedEarly = false
     let heldForBatch = false
     let delivered = 0
@@ -1424,6 +1489,9 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
           // Nothing was held: treat it exactly like a delivery failure so the
           // event is retried on the next tick.
           log(`[sentinel-runtime] ${current.id} batch preparation failed: ${describeError(err)}`)
+          if (mode.parkFailures) {
+            if (await parkFailed(current, event, err)) continue
+          }
           haltedOnError = true
           break
         }
@@ -1459,6 +1527,9 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
           replayGroup.push(prepared)
         } catch (err) {
           log(`[sentinel-runtime] ${current.id} replay preparation failed: ${describeError(err)}`)
+          if (mode.parkFailures) {
+            if (await parkFailed(current, event, err)) continue
+          }
           haltedOnError = true
           break
         }
@@ -1474,6 +1545,11 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         // dedupe the event out of every future redelivery attempt on the
         // next tick, silently losing it and breaking at-least-once.
         log(`[sentinel-runtime] ${current.id} delivery failed: ${describeError(err)}`)
+        if (mode.parkFailures) {
+          // Durable and retried by the journal replay: park, book it as
+          // handled, and keep serving the later events of the snapshot.
+          if (await parkFailed(current, event, err)) continue
+        }
         haltedOnError = true
         break
       }
@@ -1497,13 +1573,20 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         // nothing was marked seen, so the next attempt delivers them again.
         unholdReplayGroup(replayGroup)
         log(`[sentinel-runtime] ${first.sentinel.id} replayed delivery failed: ${describeError(err)}`)
-        haltedOnError = true
+        if (mode.parkFailures) {
+          for (const item of replayGroup) {
+            const cur = store.get(item.sentinel.id)
+            if (cur && !(await parkFailed(cur, item.event, err))) haltedOnError = true
+          }
+        } else {
+          haltedOnError = true
+        }
       }
     } else {
       unholdReplayGroup(replayGroup)
     }
 
-    return { haltedOnError, delivered, stoppedEarly, heldForBatch }
+    return { haltedOnError, delivered, stoppedEarly, heldForBatch, ...(lastFailure !== undefined ? { lastFailure } : {}) }
   }
 
   // ── Poll ──────────────────────────────────────────────────────────
@@ -1575,7 +1658,11 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
   let replayChain: Promise<unknown> = Promise.resolve()
 
   function replayParked(sessionId?: string): Promise<number> {
-    const run = replayChain.then(() => replayParkedNow(sessionId))
+    const run = replayChain.then(async () => {
+      const n = await replayParkedNow(sessionId)
+      settleFeedErrors()
+      return n
+    })
     replayChain = run.catch(() => undefined)
     return run
   }
@@ -1766,6 +1853,23 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
 
   // ── Push ────────────────────────────────────────────────────────────
 
+  /** Make a feed delivery failure visible on the watcher's record (what
+   *  `sentinel_list` and `sentinel_poll_now` read), and clear it once a later
+   *  delivery lands. A failure whose events were parked stays visible until
+   *  the journal replay delivers them (see `replayParkedNow`). */
+  function recordFeedDeliveryOutcome(sentinelId: string, halted: boolean, failure: string | undefined): void {
+    const current = store.get(sentinelId)
+    if (!current) return
+    const note = parkedNotes.get(sentinelId)
+    parkedNotes.delete(sentinelId)
+    if (halted || note) {
+      const text = note ? `${note.count} event(s) parked for replay (${note.reason})` : `will be retried${failure ? ` (${failure})` : ""}`
+      store.update(sentinelId, { lastError: `${FEED_DELIVERY_ERROR}${text}` })
+      return
+    }
+    if (current.lastError?.startsWith(FEED_DELIVERY_ERROR) && !journalHolds(sentinelId)) store.update(sentinelId, { lastError: "" })
+  }
+
   /** Per-sentinel serial chain: two concurrent deliveries of the same event
    *  (a GitHub redelivery racing the original) must not both pass `isSeen`
    *  before either calls `markSeen`. */
@@ -1774,6 +1878,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
   function deliverPushed(
     sentinelId: string,
     events: readonly SentinelEvent[],
+    mode: { parkFailures?: boolean } = {},
   ): Promise<{ delivered: number; failed: boolean }> {
     const run = async (): Promise<{ delivered: number; failed: boolean }> => {
       const sentinel = store.get(sentinelId)
@@ -1785,7 +1890,9 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       }
       const provider = await opts.resolveProvider(sentinel.provider)
       if (!provider) return { delivered: 0, failed: false }
-      const { haltedOnError, delivered } = await processEvents(sentinelId, provider, events)
+      if (mode.parkFailures) parkedNotes.delete(sentinelId)
+      const { haltedOnError, delivered, lastFailure } = await processEvents(sentinelId, provider, events, mode)
+      if (mode.parkFailures) recordFeedDeliveryOutcome(sentinelId, haltedOnError, lastFailure)
       return { delivered, failed: haltedOnError }
     }
     const prev = pushChains.get(sentinelId) ?? Promise.resolve()

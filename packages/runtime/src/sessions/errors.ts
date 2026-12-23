@@ -1,6 +1,7 @@
 /**
  * Session kind/status/phase types and the dead-target errors of the sessions
- * registry (`SessionNotAliveError`, `SessionRetiredError`, `retiredErrorWire`).
+ * registry (`SessionNotAliveError`, `SessionRetiredError`, `SessionUnknownError`,
+ * `retiredErrorWire`).
  * Moved verbatim out of `sessions.ts`, which re-exports them.
  */
 
@@ -44,6 +45,24 @@ export class SessionNotAliveError extends Error {
     this.name = "SessionNotAliveError"
     this.sessionId = sessionId
     this.status = status
+  }
+}
+
+/**
+ * `sendMessage` aimed at an id the registry does not hold at all (never
+ * created, or gone from memory). A dead target for every automated sender
+ * (sentinel, follow): there is nothing to deliver to now, and it must not be
+ * retried as if it were a transient failure. Deliberately NOT a
+ * {@link SessionNotAliveError} (that one means "the row exists but ended", and
+ * the HTTP and dead-route callers map it to their own handling); the sentinel
+ * platform port recognises both.
+ */
+export class SessionUnknownError extends Error {
+  readonly sessionId: string
+  constructor(sessionId: string, caller: string) {
+    super(`${caller}: no session "${sessionId}"`)
+    this.name = "SessionUnknownError"
+    this.sessionId = sessionId
   }
 }
 
