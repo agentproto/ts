@@ -308,9 +308,6 @@ import {
   createAppDataAvailabilitySweep,
   registerAppTools,
   reensureInstalledAppServicesOnBoot,
-  resolveAgentRefsForWorkflow,
-  resolveAppToolsForWorkflow,
-  resolveWorkflowToolHostEnv,
   performInstall,
 } from "./apps/tools.js"
 import { createAppServiceStore, type AppServiceStore } from "./apps/services.js"
@@ -352,10 +349,10 @@ import { IMPORTED_MCPS_PATH, loadImportedMcps, saveImportedMcps, withImportsLock
 import { resolveImportConnection } from "./mcp/import-resolve.js"
 import { sessionHoldsApproval } from "./approvals/session-hold.js"
 import { buildWaitingOnIndex, type WaitingOnSources } from "./sessions/waiting-on.js"
-import { cronScheduleSources, sentinelWatchSources } from "./sessions/waiting-on-sources.js"
+import { sentinelWatchSources } from "./sessions/waiting-on-sources.js"
 import { createSubsessionMinter, wireSubsessionLifecycle } from "./subsession-minter.js"
 import { createPermissionTelegramBridge, DEFAULT_BRIDGED_TOOLS } from "@agentproto/reach-telegram"
-import { createWorkflowRunner } from "./orchestration/workflow-runner.js"
+import { createCronAndRoutines, createWorkflowRunnerFor } from "./workflows/subsystem.js"
 import { createReviewRunner } from "./review/runner.js"
 import { createReviewLedger } from "./review/ledger.js"
 import { createDaemonReviewerHost } from "./review/reviewer-host.js"
@@ -367,7 +364,6 @@ import { registerJuryTools } from "./orchestration/jury-tools.js"
 import { createSeatHost } from "./conversations/conversation-seat-host.js"
 import { createConversationRunner, defaultConversationStateDir } from "./conversations/conversation-runner.js"
 import { registerConversationTools } from "./conversations/conversation-tools.js"
-import { compileWorkflow } from "@agentproto/workflow-runtime"
 import { withDeferredTools } from "./tools/deferred-tools.js"
 export { resolveDeferredToolsGatewayOption, type DeferredToolsConfig } from "./tools/deferred-tools.js"
 import {
@@ -444,14 +440,12 @@ import {
 import { createHostTestChannel, createWaitChannelAnswerer, waitAnswerJudges } from "./followups/host-wiring.js"
 import { normalizeTrustedSenders } from "./desktop-trusted-senders.js"
 import { createInboundWatcher } from "./messaging/inbound-watcher.js"
-import { createCronScheduler, DEFAULT_OBSERVE_TIMEOUT_MS } from "./automation/cron-scheduler.js"
 import { cronJobIdFromLabel, resolveCronRunOk } from "./automation/cron-run-triage.js"
-import { createSessionTurnObserver } from "./automation/cron-turn-observer.js"
 import { getAuthProfile } from "@agentproto/auth"
 import { AnthropicRemainingQuotaReader } from "./accounts/remaining-quota.js"
 import { toQuotaReadableProfile } from "./accounts/usage-rollup-service.js"
 import { createRoutineRegistrar } from "./automation/routine-registrar.js"
-import { alertRoutineReconcileMissing, createDaemonRoutineRegistrar } from "./routines/reconcile-supervisor.js"
+import { alertRoutineReconcileMissing } from "./routines/reconcile-supervisor.js"
 import { createClerkTurnEndController } from "@agentproto/clerk"
 import { createNativeMemoryCapture } from "./memory/capture.js"
 import { createClerkPassRunner } from "@agentproto/clerk"
@@ -461,7 +455,6 @@ import {
   loadWorkspaceClerkHook,
   resolveClerkHookConfig,
 } from "@agentproto/clerk"
-import { createDaemonToolRegistry, mergeAppAndDaemonToolRegistry } from "./tools/workflow-tool-registry.js"
 export type {
   WatcherStartInput,
   WatcherDescriptor,
@@ -1825,37 +1818,6 @@ type AnySpec = DoctypeSpec<any, any>
  *     before this is ever reached).
  *   - INBOUND (watcher + push router) is a HUMAN writing to the session —
  *     explicit intent, so a deliberate end may still be revived in place. */
-
-/** Env overrides for the workflow runner's run-history bounds. Unset / invalid
- *  values keep the runner's defaults. */
-function workflowRunnerEnvOptions(env: NodeJS.ProcessEnv): {
-  outputLimits?: Partial<{ stepInlineBytes: number; previewChars: number; runBudgetBytes: number; runOutputInlineBytes: number; errorChars: number }>
-  summaryMaxCount?: number
-  summaryMaxAgeMs?: number
-  approvalTtlMs?: number
-} {
-  const num = (key: string): number | undefined => {
-    const n = Number.parseInt(env[key] ?? "", 10)
-    return Number.isFinite(n) && n >= 0 ? n : undefined
-  }
-  const limits = {
-    stepInlineBytes: num("AGENTPROTO_WORKFLOW_STEP_OUTPUT_BYTES"),
-    previewChars: num("AGENTPROTO_WORKFLOW_OUTPUT_PREVIEW_CHARS"),
-    runBudgetBytes: num("AGENTPROTO_WORKFLOW_RUN_OUTPUT_BUDGET_BYTES"),
-    runOutputInlineBytes: num("AGENTPROTO_WORKFLOW_RUN_RESULT_BYTES"),
-    errorChars: num("AGENTPROTO_WORKFLOW_ERROR_CHARS"),
-  }
-  const outputLimits = Object.fromEntries(Object.entries(limits).filter(([, v]) => v !== undefined))
-  const summaryMaxCount = num("AGENTPROTO_WORKFLOW_SUMMARY_MAX")
-  const summaryMaxAgeMs = num("AGENTPROTO_WORKFLOW_SUMMARY_MAX_AGE_MS")
-  const approvalTtlMs = num("AGENTPROTO_WORKFLOW_APPROVAL_TTL_MS")
-  return {
-    ...(Object.keys(outputLimits).length > 0 ? { outputLimits } : {}),
-    ...(summaryMaxCount !== undefined ? { summaryMaxCount } : {}),
-    ...(summaryMaxAgeMs !== undefined ? { summaryMaxAgeMs } : {}),
-    ...(approvalTtlMs !== undefined ? { approvalTtlMs } : {}),
-  }
-}
 
 export function makeRestartForRouting(
   deps: {
@@ -3829,49 +3791,21 @@ export async function createGateway(
     return listToolIdsBox.fn()
   }
 
-  // Cron scheduler — singleton per daemon, persisted to
-  // ~/.agentproto/cron-jobs.json. Jobs survive daemon restarts;
-  // skipped fires during downtime are NOT backfilled (documented behaviour).
-  // Agent jobs fire as `agent_start` calls through `dispatchTool`;
-  // `resolveAgentAdapter` restarts a dead `prompt-session` target and, at
-  // create time, refuses an agent job whose adapter doesn't resolve
-  // (`getAuthProfile`/`listAgentAdapters` only word that error). Command
-  // jobs need none of them.
-  // Follow a cron-spawned session's first turn to a real outcome, reusing the
-  // same `monitorSessionWait` core `agentproto sessions wait --until turn-end`
-  // / `session_monitor` use. Injected so the scheduler stays unit-testable.
-  const observeCronTurn = createSessionTurnObserver({ registry: sessions, sessionEvents, eventRing })
-  const cronScheduler = createCronScheduler({
+  const { cronScheduler, routineRegistrar, stopRoutineReconcile } = createCronAndRoutines({
+    sessions,
     sessionEvents,
-    registry: sessions,
+    eventRing,
     daemonMcpUrl,
     ...(opts.resolveAgentAdapter ? { resolveAgentAdapter: opts.resolveAgentAdapter } : {}),
     resolveSandboxProvider: resolveSandboxProviderResolved,
-    ...(opts.listAgentAdapters
-      ? { listAgentAdapters: opts.listAgentAdapters }
-      : {}),
+    ...(opts.listAgentAdapters ? { listAgentAdapters: opts.listAgentAdapters } : {}),
     getAuthProfile,
     dispatchTool,
     workspace,
     persist,
-    observeTurn: observeCronTurn,
-    observeTimeoutMs: DEFAULT_OBSERVE_TIMEOUT_MS,
-  })
-  waitingOnSources.listScheduledPrompts = () => cronScheduleSources(cronScheduler.list())
-
-  // AIP-41 routine registrar — reads `.routines/*/ROUTINE.md`, validates, and
-  // reconciles live CronScheduler jobs for every enabled cron-scheduled
-  // routine. It also supervises missing jobs (periodic heal + alert); see
-  // routines/reconcile-supervisor.ts.
-  const {
-    registrar: routineRegistrar,
-    stop: stopRoutineReconcile,
-  } = createDaemonRoutineRegistrar({
-    workspace,
+    waitingOnSources,
     hostEvents: () => hostEventRegistrations(installedApps()),
-    cronScheduler,
-    dispatchTool,
-    appRegistry: () => appRegistry,
+    getAppRegistry: () => appRegistry,
     onReconciled: async () => {
       invalidateInternalToolServer()
       await agentOnScanner.rescan()
@@ -4078,83 +4012,25 @@ export async function createGateway(
   const appUiHtmlCache = createUiHtmlCache()
 
   // Workflow runner — singleton per daemon, shared across all MCP
-  // connections. Persists run state to ~/.agentproto/workflow-runs.json so
-  // runs survive daemon restarts (interrupted runs are marked "failed" on
-  // load). Declared after `sessions` and `supervisor` so it shares the same
-  // registry + event bus. Only wired when `resolveAgentAdapter` is
+  // connections. Declared after `sessions` and `supervisor` so it shares the
+  // same registry + event bus. Only wired when `resolveAgentAdapter` is
   // available (workflow steps need to spawn agent sessions).
-  const workflowRunner = opts.resolveAgentAdapter
-    ? createWorkflowRunner({
-        registry: sessions,
-        sessionEvents,
-        resolveAgentAdapter: opts.resolveAgentAdapter,
-        webhookNotifier,
-        persist,
-        // Run-history bounds (see workflow-run-store.ts): env overrides for the
-        // output ceilings, the in-memory summary window and the stale-approval TTL.
-        ...workflowRunnerEnvOptions(process.env),
-        // Sandbox-capable agent steps (`AgentStep.sandbox` / workflow_start's
-        // step `sandbox`) resolve providers through the same resolver
-        // `agent_start.sandbox` uses.
-        resolveSandboxProvider: resolveSandboxProviderResolved,
-        // Agent-step sessions get this gateway mounted (scoped to the agent's
-        // declared tools) — same default `agent_start` applies.
-        daemonMcpUrl,
-        // Hidden from app-workflow sessions (app-boundary.ts).
-        daemonWorkspace: workspace,
-        appReadGrants,
-        // Compile a loaded WORKFLOW.md handle into a runnable RuntimeWorkflow
-        // for `workflow_run_file` / `startFromFile`. `tool` steps resolve
-        // through `createDaemonToolRegistry` — a per-handle registry scanning
-        // the step graph for referenced tool ids and routing each through
-        // the same `dispatchTool` the routine registrar / cron scheduler use
-        // (see `workflow-tool-registry.ts`). Agent-step workflows are
-        // unaffected: an empty tool registry compiles them exactly as before.
-        // `agentRefs` resolves a declarative agent-step's `agent.ref` against
-        // whichever installed app bundles this workflow id (undefined when
-        // none does — a plain `workflow_run_file` outside any app).
-        //
-        // BRIEF-D: `resolveAppToolsForWorkflow` loads the owning app's own
-        // AIP-14/30 TOOL.md/DRIVER.md bundles (undefined for a workflow no
-        // installed app bundles, or one whose app bundles neither) and
-        // `mergeAppAndDaemonToolRegistry` merges them over the daemon
-        // passthrough registry — an app tool id wins over a daemon tool of
-        // the same id, logged here. F40: `workflowMdPath` (this run's own
-        // WORKFLOW.md) takes priority over the `app_install` registry — see
-        // `resolveAppToolsForWorkflow`'s doc.
-        compileWorkflow: async (handle, workflowMdPath) => {
-          const daemonRegistry = createDaemonToolRegistry(handle, dispatchTool)
-          const appRegistryEntry = await resolveAppToolsForWorkflow(appRegistry, handle.id, workflowMdPath, { approvals: approvalsEngine, approvalTimeoutMs: opts.appToolApprovalTimeoutMs, toolApprovalPolicy: defaultToolApprovalPolicy })
-          const merged = mergeAppAndDaemonToolRegistry(daemonRegistry, appRegistryEntry, {
-            onOverride: toolId =>
-              console.warn(
-                `[workflow ${handle.id}] app-bundled tool '${toolId}' overrides the daemon tool of the same id`,
-              ),
-          })
-          // AIP-53 data plan: a workflow an installed app owns runs its tool
-          // steps with the app's RESOLVED data dir in the driver's hostEnv
-          // (AGENTPROTO_APP_DATA_DIR) - the same path the app_data_* plane
-          // resolves against. A workflow no installed app owns compiles
-          // without one, exactly as before.
-          const toolHostEnv = resolveWorkflowToolHostEnv(appRegistry, handle.id, workflowMdPath)
-          return compileWorkflow(handle, {
-            ...merged,
-            ...(toolHostEnv !== undefined ? { hostEnv: toolHostEnv } : {}),
-            agentRefs: await resolveAgentRefsForWorkflow(
-              appRegistry,
-              handle.id,
-              resolveModelRoleId,
-              opts.resolveAgentAdapter,
-              { workflowPath: workflowMdPath, steps: handle.steps },
-            ),
-          })
-        },
-        // App state ledger bridge: runs whose workflow belongs to an
-        // installed app append stage-started/gate-report/stage-done/blocked
-        // events to that app's ledger (see workflow-runner.ts, WP-Q).
-        appRegistry,
-      })
-    : undefined
+  const workflowRunner = createWorkflowRunnerFor({
+    sessions,
+    sessionEvents,
+    ...(opts.resolveAgentAdapter ? { resolveAgentAdapter: opts.resolveAgentAdapter } : {}),
+    webhookNotifier,
+    persist,
+    resolveSandboxProvider: resolveSandboxProviderResolved,
+    daemonMcpUrl,
+    workspace,
+    appReadGrants,
+    dispatchTool,
+    getAppRegistry: () => appRegistry,
+    getApprovalsEngine: () => approvalsEngine,
+    ...(opts.appToolApprovalTimeoutMs !== undefined ? { appToolApprovalTimeoutMs: opts.appToolApprovalTimeoutMs } : {}),
+    resolveModelRoleId,
+  })
 
   // The review host's verdict-recovery config, read per recovery so a config
   // change applies without a restart. Shared with the decision-route
