@@ -562,6 +562,23 @@ async function renderInstalledAppPanel(
   }
 }
 
+/** Collisions already logged by this process, keyed by app, tool id and
+ *  holder: the warning comes back only when one of the three changes. */
+const warnedPanelCollisions = new Set<string>()
+
+function warnPanelCollisionOnce(appId: string, toolId: string, holder: string | undefined): void {
+  const key = `${appId}\u0000${toolId}\u0000${holder ?? ""}`
+  if (warnedPanelCollisions.has(key)) return
+  warnedPanelCollisions.add(key)
+  const taken = holder !== undefined
+    ? `already taken by installed app "${holder}" (uninstall one of the two)`
+    : "already taken by a built-in tool"
+  console.warn(
+    `[app-ui-apps] skipping UI panel for app "${appId}": tool id "${toolId}" collides, ${taken}. ` +
+      "Logged once per daemon process.",
+  )
+}
+
 /**
  * Build one panel per installed app that has a `ui` block. The only
  * case still SKIPPED (with a `console.warn`) is a derived tool id colliding
@@ -571,6 +588,11 @@ async function renderInstalledAppPanel(
  * `ui.path`, a failed or still-running `ui.build`) still mounts the panel,
  * with its `html()` answering a placeholder/error page — see the module
  * doc's rationale and app-ui-placeholder.ts.
+ *
+ * The daemon calls this on every `/mcp` request, so a lasting collision (two
+ * installs whose ids differ only by scope, like `@old/x` and `@new/x`) is
+ * logged once per process, not once per request: see
+ * `warnedPanelCollisions`.
  */
 export function makeInstalledAppUiApps(
   appRegistry: AppRegistry,
@@ -582,22 +604,23 @@ export function makeInstalledAppUiApps(
   createAppOperatorUrl?: (appId: string) => string | undefined,
 ): InstalledAppPanel[] {
   const apps: InstalledAppPanel[] = []
-  const seen = new Set<string>(existingToolNames)
+  // tool id -> the installed app that took it in this pass (built-in ids
+  // have no app).
+  const owners = new Map<string, string | undefined>(
+    [...existingToolNames].map(name => [name, undefined]),
+  )
 
   for (const app of appRegistry.listApps()) {
     const ui = app.ui
     if (!ui) continue
 
     const toolId = appUiToolId(app.appId)
-    if (seen.has(toolId)) {
-      console.warn(
-        `[app-ui-apps] skipping UI panel for app "${app.appId}": tool id "${toolId}" ` +
-          "collides with an existing tool or another installed app's panel.",
-      )
+    if (owners.has(toolId)) {
+      warnPanelCollisionOnce(app.appId, toolId, owners.get(toolId))
       continue
     }
 
-    seen.add(toolId)
+    owners.set(toolId, app.appId)
     apps.push({
       id: toolId,
       title: ui.title ?? app.name ?? app.appId,
