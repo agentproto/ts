@@ -215,12 +215,14 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
           },
           requester(),
         )
-        // The shared `claude-desktop` name is not a conversation: nothing can be
-        // woken through it. Say so instead of promising a wake that never comes.
-        const wakeDropped = input.wake === true && callerSessionId === SHARED_CLAUDE_DESKTOP_ID
+        // A wake that was asked for and not stored says why, instead of promising
+        // a re-prompt that never comes: the shared `claude-desktop` name is not a
+        // conversation, and a caller with no session is not anyone to wake.
+        const wakeDropped = input.wake === true && record.wake === undefined
+        const wakeReason = callerSessionId === undefined ? "unidentified" : "shared_identity"
         return jsonContent({
           ...withCardMeta(record),
-          ...(wakeDropped ? { wakeSet: false, wakeReason: "shared_identity" } : {}),
+          ...(wakeDropped ? { wakeSet: false, wakeReason } : {}),
         })
       } catch (err) {
         return jsonContent({ error: err instanceof Error ? err.message : String(err) })

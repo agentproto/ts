@@ -121,6 +121,15 @@ describe("requestable target: what the daemon accepts", () => {
     expect(rec.wakeReason).toBe("shared_identity")
     expect(rec.originOperator).toBeUndefined()
     expect(engine.get(rec.id)?.wake).toBeUndefined()
+
+    // No caller session at all: the wake is dropped and says why.
+    const anon = await connect({})
+    const none = await request(anon, { wake: true }, { ...PAYLOAD, number: 14 })
+    expect(none.wake).toBeUndefined()
+    expect(none.wakeSet).toBe(false)
+    expect(none.wakeReason).toBe("unidentified")
+    // No wake asked: nothing to explain.
+    expect((await request(anon, {}, { ...PAYLOAD, number: 15 })).wakeSet).toBeUndefined()
   })
 
   it("refuses a payload outside the schema (extra key, bad sha, another action)", async () => {
