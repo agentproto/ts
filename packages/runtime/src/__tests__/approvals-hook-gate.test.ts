@@ -24,9 +24,9 @@ let rules: RulesInput | "unreadable" | undefined
 const none: RulesInput = { sealed: { state: "absent" }, unsealed: { state: "absent" } }
 const sealed = (block: unknown): RulesInput => ({ sealed: parseRulesBlock(block), unsealed: { state: "absent" } })
 
-function writeGate(exitCode: number): void {
+function writeGate(exitCode: number, delayMs = 0): void {
   mkdirSync(join(workspace, ".agentproto"), { recursive: true })
-  writeFileSync(join(workspace, ".agentproto", "hooks.json"), JSON.stringify({ version: 1, rules: [{ id: "push-gate", plane: "semantic", match: { tool: "Bash", command: "^git push" }, action: "gate", gate: { command: "node", args: ["-e", `process.exit(${exitCode})`] } }] }))
+  writeFileSync(join(workspace, ".agentproto", "hooks.json"), JSON.stringify({ version: 1, rules: [{ id: "push-gate", plane: "semantic", match: { tool: "Bash", command: "^git push" }, action: "gate", gate: { command: "node", args: ["-e", delayMs > 0 ? `setTimeout(() => process.exit(${exitCode}), ${delayMs})` : `process.exit(${exitCode})`] } }] }))
   writeFileSync(join(workspace, ".agentproto", "allowed-commands.json"), JSON.stringify({ version: 1, commands: ["node"] }))
 }
 
@@ -48,9 +48,10 @@ async function run(id: string) {
   const registry = createSessionsRegistry({ persist: false, transcriptDir: join(tmp, "sessions") })
   const desc = registry.spawnAgent({ workspaceSlug: "default", cwd: workspace, agentSession: session, adapterSlug: "claude-code", permissionHold: true, label: "held" })
   void registry.sendPrompt(desc.id, "go").catch(() => {})
-  // The shell command and the rules both finish well inside this window.
-  for (let i = 0; i < 100 && responded.length === 0; i++) await new Promise(r => setTimeout(r, 20))
-  await new Promise(r => setTimeout(r, 300))
+  // Wait on what the session shows, not on a fixed sleep: an answer reached the driver, or the gate said it settled (a held prompt says so).
+  const settled = (): boolean => responded.length > 0 || registry.readOutputTail(desc.id, 80).some(l => /stays held|\[gate\] failed/.test(l))
+  for (let i = 0; i < 1500 && !settled(); i++) await new Promise(r => setTimeout(r, 20))
+  await new Promise(r => setTimeout(r, 50))
   return { registry, responded }
 }
 
@@ -71,7 +72,7 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
 })
 
-describe("a hooks.json gate that passes does not lift a rule", () => {
+describe("a hooks.json gate never lifts a rule, and a failing one refuses even where a rule allows", () => {
   it("a rule `ask` for the owner: the prompt stays held, nothing is approved", async () => {
     rules = sealed({ defaults: { "*": "ask", approver: ["owner"] } })
     writeGate(0)
@@ -96,6 +97,34 @@ describe("a hooks.json gate that passes does not lift a rule", () => {
     const { registry, responded } = await run("tc-unreadable")
     expect(responded).toEqual([])
     expect(registry.listPendingPermissions()).toHaveLength(1)
+    registry.shutdown()
+  })
+
+  it("a rule `allow` does not outrun a failing command: refused", async () => {
+    rules = sealed({ defaults: { "*": "allow" } })
+    writeGate(1)
+    const { registry, responded } = await run("tc-allow-fail")
+    expect(responded).toHaveLength(1)
+    expect(responded[0]).toMatchObject({ requestId: "tc-allow-fail", resolution: { optionId: "opt-reject" } })
+    registry.shutdown()
+  })
+
+  it("a rule `allow` with a passing command: approved, once", async () => {
+    rules = sealed({ defaults: { "*": "allow" } })
+    writeGate(0)
+    const { registry, responded } = await run("tc-allow-pass")
+    expect(responded).toEqual([{ requestId: "tc-allow-pass", resolution: { optionId: "opt-once" } }])
+    registry.shutdown()
+  })
+
+  it("a rule `deny` answers at once, without waiting for a slow command", async () => {
+    rules = sealed({ defaults: { "*": "deny" } })
+    writeGate(0, 4000)
+    const started = Date.now()
+    const { registry, responded } = await run("tc-slow")
+    expect(responded).toHaveLength(1)
+    expect(responded[0]).toMatchObject({ resolution: { optionId: "opt-reject" } })
+    expect(Date.now() - started).toBeLessThan(3500)
     registry.shutdown()
   })
 

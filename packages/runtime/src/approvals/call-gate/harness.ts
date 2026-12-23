@@ -12,6 +12,7 @@ import { payloadSha256 } from "../canonical.js"
 import { buildRefusal } from "./refusal.js"
 import { forgetRuledPermission, markRuledPermission } from "./ruled-permissions.js"
 import type { CallGate } from "./gate.js"
+import { awaitHookGate } from "./hook-gate.js"
 
 export interface HarnessPrompt {
   sessionId: string
@@ -26,6 +27,8 @@ export interface HarnessPrompt {
   held: boolean
   /** The `deny` rule of hooks.json that matched this prompt, if one did. */
   hookDeny: string | undefined
+  /** A `gate` action of hooks.json runs a command for this prompt: nothing is granted before its outcome is known, and a failure refuses. */
+  hookGate?: boolean
 }
 
 export interface HarnessIo {
@@ -95,6 +98,16 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
       forgetRuledPermission(p.toolCallId)
     }
     if (g.kind === "refuse") return await refuse(g.refusal.message)
+    // A rule that grants does not outrun the command of a hooks.json `gate`: a command that fails refuses, whatever the rule says.
+    if ((g.kind === "approved" || g.kind === "pass") && p.hookGate === true && io.parked()) {
+      if (!(await awaitHookGate(p.toolCallId))) return await refuse("a hooks.json gate refused this call: its command failed")
+      // The wait can be long: the prompt may have been answered, and the rules may have changed, in the meantime. Nothing is granted on a stale answer.
+      const again = io.parked() ? await gate.check(callOf(false)) : undefined
+      if (again === undefined || again.kind !== g.kind || (again.kind === "approved" && g.kind === "approved" && again.id !== g.id)) {
+        if (again !== undefined) io.say("[permission] the rules changed while a hooks.json gate ran: the request stays held")
+        return
+      }
+    }
     if (g.kind === "approved") {
       if (!io.parked()) return
       // The exception is used once, here, and the prompt it was for is answered right after.

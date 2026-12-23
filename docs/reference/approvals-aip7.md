@@ -397,8 +397,8 @@ a card).
   target (`agentproto/<tool>`), a distinct one: an exception for one consumes nothing for the other. Calls on the root
   `/mcp` with no session are not gated yet.
 - **A `gate` of hooks.json never lifts a rule.** hooks.json is in the workspace, so an agent can write it: it may
-  harden a rule, never loosen one. A `gate` whose command fails refuses the prompt. One whose command passes approves
-  it only when no written rule has a say: while the rules are being read, when they could not be read, or when a
+  harden a rule, never loosen one. A `gate` whose command fails refuses the prompt, even where a rule allows it (the
+  rule's grant waits for the command). One whose command passes approves it only when no written rule has a say: while the rules are being read, when they could not be read, or when a
   rule reserved the request for its responders, the prompt stays held and the session says why. With no written
   rule, nothing changes.
 - **Who answers a held prompt under an `ask`.** An orchestrator answering through

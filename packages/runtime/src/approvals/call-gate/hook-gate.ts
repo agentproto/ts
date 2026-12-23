@@ -1,8 +1,10 @@
 /**
  * The `gate` action of hooks.json settles a held prompt from the exit code of a command. hooks.json lives in the
- * workspace, so an agent can write it: it may harden a rule (a failing command refuses), it never lifts one. A passing
- * gate approves only when no written rule has a say over the prompt: while the rules are being read, when they could not
- * be read, or when a rule reserved the request for its responders, the prompt stays held and says why.
+ * workspace, so an agent can write it: it may harden a rule (a failing command refuses, even where a rule allows), it
+ * never lifts one. The command and the rules run side by side, so the prompt's check waits for the command before it
+ * grants anything (`awaitHookGate`), and a passing command approves only a prompt no written rule has a say over: while
+ * the rules are being read, when they could not be read, or when a rule reserved the request for its responders, the
+ * prompt stays held and says why.
  */
 
 import { ruledPermissionOf } from "./ruled-permissions.js"
@@ -14,9 +16,37 @@ export interface HookGateIo {
   say: (line: string) => void
 }
 
+/** A command that never reports is a command that failed. */
+const WAIT_MS = 120_000
+const waiting = new Map<string, { promise: Promise<boolean>; settle: (passed: boolean) => void }>()
+
+/** Announce a command that will settle this prompt. Returns `true`, so it can sit in the prompt's description. */
+export function expectHookGate(toolCallId: string | undefined): boolean {
+  if (toolCallId === undefined) return false
+  let settle: (passed: boolean) => void = () => {}
+  const promise = new Promise<boolean>(resolve => { settle = resolve })
+  waiting.set(toolCallId, { promise, settle })
+  return true
+}
+
+/** The command's outcome for this prompt. Fails closed: no report in time, or none expected, is a failure. */
+export async function awaitHookGate(toolCallId: string): Promise<boolean> {
+  const entry = waiting.get(toolCallId)
+  if (entry === undefined) return false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), WAIT_MS); timer.unref?.() })
+  try {
+    return await Promise.race([entry.promise, late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** `harnessGate` is the pending `gateHarnessPrompt` of the same prompt: the rules have spoken when it ends. */
-export async function settleHookGate(harnessGate: Promise<void>, toolCallId: string, passed: boolean, io: HookGateIo): Promise<void> {
+export async function settleHookGate(harnessGate: Promise<unknown>, toolCallId: string, passed: boolean, io: HookGateIo): Promise<void> {
+  waiting.get(toolCallId)?.settle(passed)
   await harnessGate.catch(() => undefined)
+  waiting.delete(toolCallId)
   if (!io.parked()) return
   if (!passed) {
     await io.answer("deny")

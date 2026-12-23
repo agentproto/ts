@@ -23,6 +23,7 @@ import { readConfigStrict } from "../approvals/call-gate/daemon.js"
 import { journalHasRuleChange } from "../approvals/call-gate/journal.js"
 import { isAnswerTool } from "../approvals/call-gate/exempt.js"
 import { gateHarnessPrompt } from "../approvals/call-gate/harness.js"
+import { expectHookGate, settleHookGate } from "../approvals/call-gate/hook-gate.js"
 import { delegateMayApprove, forgetRuledPermission, markRuledPermission, ruledPermissionOf } from "../approvals/call-gate/ruled-permissions.js"
 import { parseRulesBlock } from "../approvals/rules/parse.js"
 import { withToolDenyGate } from "../tools/tool-deny-gate.js"
@@ -751,6 +752,29 @@ describe("the harness prompt is always registered on a held session", () => {
     const verdict = await delegateMayApprove(ruledInfo!, { operator: "operator:stranger", requesterOperator: OPERATORS.sess_a, parentOperator: undefined, resolveDelegation: () => ({}), nowMs: Date.now() })
     expect(verdict).toMatchObject({ ok: false, code: "not_a_responder" })
     forgetRuledPermission("tc_ask")
+  })
+
+  it("an approved exception is not used while a hooks.json gate fails, and stays usable; a passing gate uses it once", async () => {
+    rules = sealed(WRITE_DENY)
+    const gate = gateWith()
+    const first = io(true)
+    await gateHarnessPrompt(gate, prompt({ toolCallId: "tc_h0" }), first.io)
+    const open = gate.exception(/"refusal":"(ref_[a-f0-9]+)"/.exec(first.state.answers[0]![1]!)![1]!, "sess_a")
+    const { record } = engine.openRequest({ kind: "exception", target: open.target, title: open.title, preview: open.preview, payload: open.payload, facts: open.facts, intake: open.intake }, { sessionId: "sess_a" })
+    await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    const run = async (id: string, passed: boolean) => {
+      const x = io(true)
+      expectHookGate(id)
+      const harness = gateHarnessPrompt(gate, prompt({ toolCallId: id, hookGate: true }), x.io)
+      await settleHookGate(harness, id, passed, { parked: x.io.parked, answer: async d => x.io.answer(d), say: x.io.say })
+      return x
+    }
+    const failing = await run("tc_h1", false)
+    expect(failing.state.answers.map(a => a[0])).toEqual(["deny"])
+    expect(engine.get(record.id)?.status).not.toBe("consumed")
+    const passing = await run("tc_h2", true)
+    expect(passing.state.answers.map(a => a[0])).toEqual(["approve"])
+    expect(engine.get(record.id)?.status).toBe("consumed")
   })
 
   it("a broad rule `harness:claude/*: deny` refuses a daemon-served prompt too", async () => {

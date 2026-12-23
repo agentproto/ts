@@ -66,7 +66,7 @@ import {
 } from "../terminal-query-responder.js"
 import { extractCommandArgs, type ToolCallRecord } from "../tools/tool-call-record.js"
 import { decideRule, loadHooksConfig } from "../config/hooks-config.js"
-import { gateHarnessPrompt } from "../approvals/call-gate/harness.js"; import { settleHookGate } from "../approvals/call-gate/hook-gate.js"; import { effectiveDecision } from "../approvals/call-gate/option-effect.js"
+import { effectiveDecision, expectHookGate, gateHarnessPrompt, settleHookGate } from "../approvals/call-gate/session-permissions.js"
 import { installedCallGate } from "../approvals/call-gate/installed.js"
 import { runShellGate } from "../orchestration/supervisor.js"
 import { deriveSessionTitle, MAX_LENGTH as TITLE_MAX_LENGTH } from "./title.js"
@@ -2527,9 +2527,9 @@ export function createSessionsRegistry(opts?: {
     // outcome. Clear inbox state BEFORE awaiting so a slow driver can't leave
     // a resolved request visible.
     pendingPermissions.delete(id)
-    const chosenOptionId = "optionId" in selected ? selected.optionId : undefined; const effective = effectiveDecision(pending.options, selected, input.decision)
-    // The request is resolved either way — the agent's turn resumes, so it is
-    // no longer awaiting a human. Mirrors how a new turn clears these.
+    const chosenOptionId = "optionId" in selected ? selected.optionId : undefined
+    const effective = effectiveDecision(pending.options, selected, input.decision)
+    // Resolved either way: the agent's turn resumes and no longer awaits a human.
     delete rt.desc.awaitingInput
     rt.desc.awaitingQuestion = undefined
     refreshAwaitingPermission(rt)
@@ -3667,7 +3667,7 @@ export function createSessionsRegistry(opts?: {
           rt.permissionHold ? "hold" : "allow",
         )
         // The rules of `approvals.rules` and a `deny` of hooks.json refuse or approve the prompt itself (`call-gate/harness.ts`); `ask` keeps the hold.
-        const harnessGate = gateHarnessPrompt(installedCallGate(), { sessionId: rt.desc.id, harness: rt.desc.harness, toolName: evt.toolName, toolCallId: evt.toolCallId, command, rawInput: evt.rawInput, held: rt.permissionHold === true, hookDeny: decision === "deny" ? rule?.id : undefined }, { parked: () => pendingPermissions.has(evt.toolCallId ?? ""), park: () => registerPendingPermission(rt, evt), answer: (d, feedback) => resolvePendingPermission(evt.toolCallId ?? "", { decision: d, ...(feedback ? { feedback } : {}) }), say: l => appendLine(rt, `\x1b[31m${l}\x1b[0m`, "stderr") }).catch(err => appendLine(rt, `\x1b[31m[permission] rules not applied (${err instanceof Error ? err.message : String(err)}); the request stays held\x1b[0m`, "stderr"))
+        const harnessGate = gateHarnessPrompt(installedCallGate(), { sessionId: rt.desc.id, harness: rt.desc.harness, toolName: evt.toolName, toolCallId: evt.toolCallId, command, rawInput: evt.rawInput, held: rt.permissionHold === true, hookDeny: decision === "deny" ? rule?.id : undefined, hookGate: decision === "gate" && rule?.gate !== undefined ? expectHookGate(evt.toolCallId) : false }, { parked: () => pendingPermissions.has(evt.toolCallId ?? ""), park: () => registerPendingPermission(rt, evt), answer: (d, feedback) => resolvePendingPermission(evt.toolCallId ?? "", { decision: d, ...(feedback ? { feedback } : {}) }), say: l => appendLine(rt, `\x1b[31m${l}\x1b[0m`, "stderr") }).catch(err => appendLine(rt, `\x1b[31m[permission] rules not applied (${err instanceof Error ? err.message : String(err)}); the request stays held\x1b[0m`, "stderr"))
         if (decision === "gate" && rule?.gate && evt.toolCallId) {
           // action:"gate" auto-resolves the held request itself, from a
           // shell command's exit code, instead of waiting on a human — but
