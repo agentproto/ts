@@ -334,4 +334,82 @@ describe("tool-job registry", () => {
     expect(result.structuredContent).toBeUndefined()
     expect(buildReportBlock(got)).toContain("UI resource")
   })
+
+  describe("moveCaller (the caller row was superseded)", () => {
+    const record = async (id: string): Promise<ToolJob> => JSON.parse(await readFile(join(dir, `${id}.json`), "utf8")) as ToolJob
+
+    it("moves an open job: caller, open sets, durable record, one listener call", async () => {
+      const reg = createToolJobRegistry({ dir })
+      const moves: Array<[string, string]> = []
+      reg.onCallerMoved((j, from) => moves.push([j.id, from]))
+      const { job } = reg.start(input(() => new Promise(() => {})))
+      await reg.markDetached(job.id)
+      expect(reg.moveCaller("s1", "s2")).toEqual([job.id])
+      expect(reg.openCount("s1")).toBe(0)
+      expect(reg.openCount("s2")).toBe(1)
+      expect(reg.openJobs("s2").map(j => j.id)).toEqual([job.id])
+      expect(reg.listByCaller("s1")).toEqual([])
+      expect(moves).toEqual([[job.id, "s1"]])
+      await vi.waitFor(async () => expect((await record(job.id)).callerSessionId).toBe("s2"))
+      // The job still settles and reports once, to the new caller.
+      const seen: ToolJob[] = []
+      reg.onSettle(j => seen.push(j))
+      reg.cancel(job.id)
+      await vi.waitFor(() => expect(seen.map(j => j.callerSessionId)).toEqual(["s2"]))
+      expect(reg.openCount("s2")).toBe(0)
+      await vi.waitFor(async () => expect((await record(job.id)).status).toBe("cancelled"))
+      expect((await record(job.id)).callerSessionId).toBe("s2")
+    })
+
+    it("a job not detached yet changes caller and is counted for the successor when it detaches", async () => {
+      const reg = createToolJobRegistry({ dir })
+      const { job } = reg.start(input(() => new Promise(() => {})))
+      expect(reg.moveCaller("s1", "s2")).toEqual([job.id])
+      expect(await files()).toEqual([])
+      await reg.markDetached(job.id)
+      expect(reg.openCount("s1")).toBe(0)
+      expect(reg.openCount("s2")).toBe(1)
+      expect((await record(job.id)).callerSessionId).toBe("s2")
+    })
+
+    it("a job that settled but whose settle was not announced yet is reported to the successor", async () => {
+      const reg = createToolJobRegistry({ dir })
+      const seen: ToolJob[] = []
+      reg.onSettle(j => seen.push(j))
+      const { job } = reg.start(input(() => new Promise(() => {})))
+      await reg.markDetached(job.id)
+      reg.cancel(job.id)
+      // `cancel` settled the record synchronously; the announcement follows the file write.
+      expect(seen).toEqual([])
+      expect(reg.moveCaller("s1", "s2")).toEqual([job.id])
+      await vi.waitFor(() => expect(seen.map(j => j.callerSessionId)).toEqual(["s2"]))
+    })
+
+    it("a settled, announced job stays with its caller unless it is named in alsoIds", async () => {
+      const reg = createToolJobRegistry({ dir })
+      const a = reg.start(input(() => new Promise(() => {})))
+      const b = reg.start(input(() => new Promise(() => {})))
+      await reg.markDetached(a.job.id)
+      await reg.markDetached(b.job.id)
+      reg.cancel(a.job.id)
+      reg.cancel(b.job.id)
+      await vi.waitFor(async () => expect((await record(b.job.id)).status).toBe("cancelled"))
+      await tick()
+      expect(reg.moveCaller("s1", "s2", [b.job.id])).toEqual([b.job.id])
+      expect(reg.get(a.job.id)?.callerSessionId).toBe("s1")
+      await vi.waitFor(async () => expect((await record(b.job.id)).callerSessionId).toBe("s2"))
+    })
+
+    it("another caller's jobs and a move onto itself change nothing", async () => {
+      const reg = createToolJobRegistry({ dir })
+      const mine = reg.start(input(() => new Promise(() => {}), "s1"))
+      const other = reg.start(input(() => new Promise(() => {}), "s3"))
+      await reg.markDetached(mine.job.id)
+      await reg.markDetached(other.job.id)
+      expect(reg.moveCaller("s1", "s1")).toEqual([])
+      expect(reg.moveCaller("s9", "s2")).toEqual([])
+      expect(reg.openCount("s1")).toBe(1)
+      expect(reg.openCount("s3")).toBe(1)
+    })
+  })
 })

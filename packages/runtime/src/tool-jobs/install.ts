@@ -53,6 +53,8 @@ type LineageRegistry = { get(id: string): { parentSessionId?: string } | undefin
 
 /** The sessions registry as the wake predicate and the lineage walk read it. */
 type WakeRegistry = Omit<DeliveryPortRegistry, "get"> & {
+  /** The registry's retirement announcement (`cause: "continued"` carries the successor). */
+  onSessionRetired?(listener: (ev: { sessionId: string; cause: string; continuedTo?: string }) => void): () => void
   get(id: string): { status?: string; awaitingInput?: boolean; awaitingQuestion?: unknown; kind?: string; parentSessionId?: string } | undefined
 }
 
@@ -96,12 +98,21 @@ export function startToolJobs(
   const offDrop = events.on("session:exited", ev => {
     if (ev.status === "killed" && !(ev.reason !== undefined && KEEP_JOBS_REASONS.has(ev.reason))) batcher.drop(ev.sessionId)
   })
+  // A row superseded by a successor (restart, migrate, continue-fresh) hands its open jobs and its
+  // waiting reports over, before any kill of the old row: the kill then finds nothing to cancel or
+  // drop. Announced synchronously by `retireRow`, so a sandbox restart (old row never killed) is
+  // covered too.
+  const offHandOver = sessions.onSessionRetired?.(ev => {
+    if (ev.cause !== "continued" || !ev.continuedTo || ev.continuedTo === ev.sessionId) return
+    toolJobRegistry.moveCaller(ev.sessionId, ev.continuedTo, batcher.move(ev.sessionId, ev.continuedTo))
+  })
   void refreshSettings()
   void toolJobRegistry.sweepAtBoot().catch(() => undefined)
   stopActive = () => {
     offSettle()
     offKill()
     offDrop()
+    offHandOver?.()
     batcher.dispose()
     if (activeSessions === sessions) activeSessions = undefined
   }

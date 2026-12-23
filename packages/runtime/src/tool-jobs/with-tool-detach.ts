@@ -401,7 +401,10 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
           const signal = jobSignal ?? new AbortController().signal
           const handle: ToolJobHandle = {
             jobId: id,
-            callerSessionId: caller,
+            // The job's current caller: a restart moves the job to the successor row (design 5, Restart).
+            get callerSessionId(): string {
+              return job.callerSessionId
+            },
             signal,
             settle: result => decide(() => gate?.resolve(result)),
             fail: error => decide(() => gate?.reject(error)),
@@ -422,9 +425,20 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
             error => decide(() => gate?.reject(error)),
           )
           let unsubscribed = false
+          const offMove = wait.retarget
+            ? opts.registry.onCallerMoved((moved, from) => {
+                if (moved.id !== id || unsubscribed) return
+                try {
+                  void Promise.resolve(wait.retarget?.(handle, from)).catch(() => undefined)
+                } catch {
+                  // The adapter owns its own cleanup; a failed re-point leaves the older notice path.
+                }
+              })
+            : undefined
           const end = (): void => {
             if (unsubscribed) return
             unsubscribed = true
+            offMove?.()
             signal.removeEventListener("abort", end)
             // Not gated on the `subscribe` promise: the adapter armed everything before its first
             // await (rule 2), and a promise that never settles must not hold the cleanup back. Wait

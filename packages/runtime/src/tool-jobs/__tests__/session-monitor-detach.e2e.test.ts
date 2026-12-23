@@ -105,6 +105,10 @@ describe("session_monitor detach end to end", { timeout: 30_000 }, () => {
     const jobs = createToolJobRegistry({ dir: jobsDir })
     const reports: ToolJob[] = []
     jobs.onSettle(j => reports.push(j))
+    // The daemon's wiring (`startToolJobs`): a superseded caller's jobs move to its successor.
+    const offHandOver = sessions.onSessionRetired(ev => {
+      if (ev.cause === "continued" && ev.continuedTo) jobs.moveCaller(ev.sessionId, ev.continuedTo)
+    })
     const raw = new McpServer({ name: "t", version: "0" })
     const server = withToolDetach(raw, {
       callerSessionId: chief.id,
@@ -139,6 +143,7 @@ describe("session_monitor detach end to end", { timeout: 30_000 }, () => {
     }
     const dispose = (): void => {
       offRetire()
+      offHandOver()
       follow.dispose()
       sessions.shutdown()
     }
@@ -274,7 +279,7 @@ describe("session_monitor detach end to end", { timeout: 30_000 }, () => {
   })
 
   describe("a restart of the CALLER", () => {
-    it("the successor gets exactly one prompt (the digest); the retired caller's report cannot be delivered", async () => {
+    it("the job moves to the successor, whose claim sees a live caller: the report is the one prompt, no digest", async () => {
       const t = await setup()
       await t.startTurn(t.kid.id)
       const detached = parse(await t.monitor({ sessionIds: [t.kid.id], event: "turn-end" }))
@@ -282,14 +287,18 @@ describe("session_monitor detach end to end", { timeout: 30_000 }, () => {
       t.sessions.kill(t.chief.id, "SIGTERM", "restarted")
       await vi.waitFor(() => expect(t.sessions.get(t.chief.id)?.status).toBe("killed"))
       expect(t.followStore.list()[0]!.follower).toBe(chief2.desc.id)
-      // The generic tool-job report goes to the job's own caller, which a superseded row refuses.
-      await expect(t.sessions.enqueuePrompt(t.chief.id, "report", { source: "tool-job" })).rejects.toThrow()
+      // The job moved with the follow: its report goes to the live successor, not to the retired row.
+      expect(t.jobs.get(String(detached.jobId))?.callerSessionId).toBe(chief2.desc.id)
+      expect(t.jobs.openCount(t.chief.id)).toBe(0)
+      expect(t.jobs.openCount(chief2.desc.id)).toBe(1)
 
       t.child.finishTurn()
       await vi.waitFor(() => expect(t.reports).toHaveLength(1))
       await t.follow.flush()
-      await vi.waitFor(() => expect(chief2.agent.messages).toHaveLength(1))
-      expect(String((chief2.agent.messages[0] as { text: string }).text)).toContain("[session-follow]")
+      // The claim saw a live caller (the successor) and kept the digest back: the job report is the only
+      // prompt for this job, and it is addressed to the successor.
+      expect(t.reports[0]!.callerSessionId).toBe(chief2.desc.id)
+      expect(chief2.agent.messages).toHaveLength(0)
       expect(t.caller.messages).toHaveLength(0)
       expect(t.jobs.get(String(detached.jobId))?.status).toBe("done")
       expect(t.followStore.list()).toHaveLength(0)

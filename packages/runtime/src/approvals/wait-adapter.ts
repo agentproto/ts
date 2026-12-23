@@ -91,6 +91,17 @@ export function createApprovalWaitAdapter(
         job.settle(result(engine.get(args.id)))
       }
     },
+    // The caller's row was superseded: the persisted late target follows it, or the wake would find a dead row.
+    retarget(job) {
+      const open = openJobs.get(job.jobId)
+      if (!open || open.settled) return
+      try {
+        engine.removeLateWake(open.approvalId, job.jobId)
+        engine.addLateWake(open.approvalId, { sessionId: job.callerSessionId, jobId: job.jobId })
+      } catch {
+        // The job settles through `openJobs` anyway; only the plain notice target is lost.
+      }
+    },
     async unsubscribe(job) {
       const open = openJobs.get(job.jobId)
       if (!open) return
