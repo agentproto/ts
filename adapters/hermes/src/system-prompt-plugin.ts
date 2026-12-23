@@ -9,10 +9,11 @@
  * start and freezes (the rendered bytes survive resume).
  *
  * This package ships a tiny plugin (`plugin/agentproto-system-prompt/`)
- * that reads the path in `AGENTPROTO_SYSTEM_PROMPT_FILE` — set per
- * session by agentproto, one `hermes acp` process per session — and
- * registers the file's text as sections `agentproto.system-prompt.00`,
- * `.01`, … at position `after_memory`. The helpers here install that
+ * that reads the path in `AGENTPROTO_SYSTEM_PROMPT_FILE`, set per session by
+ * agentproto (a private `HERMES_HOME` per session gives each its own hermes
+ * process, see `session-home.ts`), and registers the file's text as sections
+ * `agentproto.system-prompt.00`, `.01`, … at position `after_memory`. The
+ * helpers here install that
  * plugin into `$HERMES_HOME/plugins/` and report whether it is installed
  * AND enabled (`plugins.enabled` in `$HERMES_HOME/config.yaml`).
  *
@@ -26,6 +27,7 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parse } from "yaml"
+import { HERMES_DEFAULT_HOME_DIR } from "./session-home.js"
 
 /** Directory name of the plugin, both bundled and under `$HERMES_HOME/plugins/`. */
 export const HERMES_SYSTEM_PROMPT_PLUGIN_NAME = "agentproto-system-prompt"
@@ -39,11 +41,16 @@ export const HERMES_SYSTEM_PROMPT_PLUGIN_NAME = "agentproto-system-prompt"
  */
 export const MAX_HERMES_SYSTEM_PROMPT_CHARS = 7500
 
-/** `$HERMES_HOME` — env override, else `~/.hermes`. */
+/**
+ * The operator's own hermes home: `$HERMES_HOME`, else hermes' default. NOT the
+ * home a session runs in: each gets a private one that links the plugins
+ * installed here and carries their enabled state over (see `session-home.ts`),
+ * so installing and enabling the plugin here is what makes it available there.
+ */
 export function resolveHermesHome(env: NodeJS.ProcessEnv = process.env): string {
   const explicit = env["HERMES_HOME"]
   if (explicit && explicit.trim() !== "") return explicit
-  return join(homedir(), ".hermes")
+  return join(homedir(), HERMES_DEFAULT_HOME_DIR)
 }
 
 /** Absolute path of the plugin dir bundled inside this package. */

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, isAbsolute, join } from "node:path"
+import type { Readable } from "node:stream"
 import { createDoctype } from "@agentproto/doctype"
 import { agentCliFrontmatterSchema } from "./schema.js"
 import {
@@ -15,7 +16,7 @@ import { createProprietaryProtocolArm } from "./protocol/proprietary.js"
 import { composeSpawn, RuntimeConfigError } from "./manifest/compose.js"
 import { resolveConfinedReadPaths, willConfineAgentCliSpawn, wrapAgentCliSpawn } from "./command-sandbox-wrap.js"
 import { sandboxChromeEnv } from "./sandbox-chrome.js"
-import { CREDENTIAL_DATA_SUBDIR, isolatedCredentialDataHome, prepareIsolatedStateHome } from "./state-home.js"
+import { CREDENTIAL_DATA_SUBDIR, claimStateHome, isolatedCredentialDataHome, prepareIsolatedStateHome, startOnStateHome } from "./state-home.js"
 import { linkSharedToolCaches, sharedToolCachePaths } from "./shared-tool-caches.js"
 import { recordSessionCachePaths } from "./session-cache-manifest.js"
 import { hostContextExcludes } from "./host-context.js"
@@ -216,6 +217,25 @@ export function spawnErrorWithStderr(
   )
 }
 
+/** How long a failed start waits for the dead child's last stderr lines. A
+ *  descendant that inherited the pipe can keep it open, hence the bound. */
+const STDERR_DRAIN_MS = 1_000
+
+function streamClosed(stream: Readable | null | undefined, timeoutMs: number): Promise<void> {
+  if (!stream || stream.closed || stream.readableEnded) return Promise.resolve()
+  return new Promise(resolve => {
+    const done = () => {
+      clearTimeout(timer)
+      stream.off("close", done)
+      stream.off("end", done)
+      resolve()
+    }
+    const timer = setTimeout(done, timeoutMs)
+    stream.once("close", done)
+    stream.once("end", done)
+  })
+}
+
 /** Strip terminal escapes and the common credential shapes a CLI can print
  *  at startup. The tail is meant to explain a spawn failure, not to leak the
  *  operator's keys into a step error / transcript. */
@@ -233,7 +253,7 @@ export function redactStderrLine(line: string): string {
 export function createAgentCliRuntime(
   definition: AgentCliHandle,
 ): AgentCliRuntime {
-  return {
+  const runtime: AgentCliRuntime = {
     definition,
     async start(opts?: AgentCliStartOptions): Promise<AgentCliRuntimeSession> {
       const cwd = opts?.cwd ?? process.cwd()
@@ -296,6 +316,15 @@ export function createAgentCliRuntime(
       // (`explicit`). An unconfigured `when-configured` adapter (codex/hermes/
       // claude-sdk with no auth) does NOT engage → runs ambient, unchanged.
       const authSpec = opts?.auth
+      // Names this spawn decided itself, as opposed to inheriting them. A CLI
+      // that loads a dotenv file over its env must not undo these (see
+      // `AgentCliStateHomeContext.pinnedEnv`). These may equal the ambient
+      // value; every other write is found by comparing, before the spawn.
+      const pinnedEnv = new Set<string>([
+        ...Object.keys(composed.env),
+        ...composed.envUnset,
+        ...Object.keys(opts?.env ?? {}),
+      ])
       let credentialDataDir: string | undefined
       // A gateway mode (moonshot/openrouter) or an explicit `auth_token`
       // option already injected ANTHROPIC_AUTH_TOKEN into composed.env for
@@ -353,6 +382,7 @@ export function createAgentCliRuntime(
         // spawn's own config explicitly assigned.
         for (const key of authSpec.unsetEnv) {
           if (!(key in composed.env)) delete env[key]
+          pinnedEnv.add(key)
         }
         // File-based (external) subscription — codex: the CLI reads its
         // OWN local-login file (`~/.codex/auth.json`, …), so there is no bearer
@@ -432,12 +462,14 @@ export function createAgentCliRuntime(
         // (that would HIDE the very file this spawn bills through).
         if (authSpec.credential !== undefined) {
         env[authSpec.setEnv] = authSpec.credential
+        pinnedEnv.add(authSpec.setEnv)
         if (authSpec.extraEnv) {
           for (const [key, value] of Object.entries(authSpec.extraEnv)) {
             // A mode (e.g. a lean context profile) may already carry a JSON config
             // under the same key; layer the credential's block over it rather
             // than clobbering it. Ambient env is never merged in.
             env[key] = key in composed.env ? mergeJsonEnvValue(composed.env[key]!, value) : value
+            pinnedEnv.add(key)
           }
         }
         // A CLI whose own stored login (opencode's console account in its
@@ -942,13 +974,48 @@ export function createAgentCliRuntime(
           extraWritePaths.push(p)
         }
       }
-      if (definition.stateHome && (await willConfine())) {
-        const isolated = prepareIsolatedStateHome(definition.stateHome, {
+      const stateHome = definition.stateHome
+      let started = false
+      let releaseStateHome = async (): Promise<void> => {}
+      if (stateHome && (stateHome.isolate === "always" || (await willConfine()))) {
+        // Before the reuse below stops what the previous spawn left there.
+        const claim = opts?.configDir ? claimStateHome(opts.configDir) : undefined
+        for (const name of new Set([...Object.keys(env), ...Object.keys(process.env)])) {
+          if (env[name] !== process.env[name]) pinnedEnv.add(name)
+        }
+        pinnedEnv.add(stateHome.env)
+        const isolated = await prepareIsolatedStateHome(stateHome, {
           ...(opts?.configDir ? { configDir: opts.configDir } : {}),
           env,
+          pinnedEnv,
+        }).catch((err: unknown) => {
+          claim?.end(false)
+          throw err
         })
-        env[definition.stateHome.env] = isolated.dir
+        Object.assign(env, isolated.env)
+        env[stateHome.env] = isolated.dir
         extraWritePaths.push(...isolated.writePaths)
+        extraReadPaths.push(...isolated.readPaths)
+        if (opts?.configDir && stateHome.disposable) recordSessionCachePaths(opts.configDir, stateHome.disposable)
+        releaseStateHome = async () => {
+          // A restart starts the new spawn on this home before it closes the
+          // old one: what runs there now belongs to the new spawn.
+          if (claim && !claim.isLatest()) return
+          try {
+            await stateHome.release?.(isolated.dir)
+            // No host dir means nothing can resume from it, and it may hold a
+            // derived config: remove it with the session.
+            if (isolated.temporary && stateHome.isolate === "always") {
+              rmSync(isolated.dir, { recursive: true, force: true })
+            }
+          } catch (err) {
+            console.warn(
+              `[agent-cli] ${definition.id}: could not release ${isolated.dir}: ` +
+                `${err instanceof Error ? err.message : String(err)}`,
+            )
+          }
+          claim?.end(started)
+        }
       }
       // The isolated credential data home is inherited by everything the
       // agent runs, so a tool deriving its cache from it (pnpm's store) would
@@ -984,7 +1051,7 @@ export function createAgentCliRuntime(
         // different bill (same contract as the ACP-arm guard below; see
         // PrintArmOptions.expectedModel).
         const printModel = config?.options?.model
-        return createPrintSession({
+        const session = createPrintSession({
           bin: finalBin,
           baseArgs: finalArgs,
           cwd,
@@ -1002,6 +1069,19 @@ export function createAgentCliRuntime(
           ...(definition.routeSelection === "derived-from-model" && printModel
             ? { expectedModel: String(printModel) }
             : {}),
+        })
+        started = true
+        if (!stateHome) return session
+        const { close } = session
+        // Not a copy: `sessionId` is a getter, filled in by the first turn.
+        return Object.assign(session, {
+          async close() {
+            try {
+              await close.call(session)
+            } finally {
+              await releaseStateHome()
+            }
+          },
         })
       }
 
@@ -1036,7 +1116,10 @@ export function createAgentCliRuntime(
             ...(extraReadPaths.length ? { extraReadPaths } : {}),
             label: definition.id,
           },
-        )
+        ).catch(async (err: unknown) => {
+          await releaseStateHome()
+          throw err
+        })
         const spawned = spawn(execBin, execArgs, {
           cwd,
           env,
@@ -1079,6 +1162,7 @@ export function createAgentCliRuntime(
           })
         })
         if (spawnFailure) {
+          await releaseStateHome()
           const isEnoent =
             (spawnFailure as NodeJS.ErrnoException).code === "ENOENT"
           // Node reports a nonexistent WORKING DIRECTORY as the byte-identical
@@ -1234,6 +1318,9 @@ export function createAgentCliRuntime(
         // connection closed".
         await arm.close().catch(() => {})
         if (child && !child.killed) child.kill("SIGTERM")
+        // The failed write can be seen before the lines that explain it.
+        await streamClosed(child?.stderr, STDERR_DRAIN_MS)
+        await releaseStateHome()
         throw spawnErrorWithStderr(err, stderrBuf, definition.id)
       }
 
@@ -1257,6 +1344,7 @@ export function createAgentCliRuntime(
         const { requested, reason } = arm.modelApplyRejection
         await arm.close().catch(() => {})
         if (child && !child.killed) child.kill("SIGTERM")
+        await releaseStateHome()
         throw derivedModelRefusalError(definition, requested, reason)
       }
 
@@ -1276,6 +1364,7 @@ export function createAgentCliRuntime(
         ) {
           await arm.close().catch(() => {})
           if (child && !child.killed) child.kill("SIGTERM")
+          await releaseStateHome()
           throw derivedModelRefusalError(
             definition,
             String(optModel),
@@ -1295,6 +1384,7 @@ export function createAgentCliRuntime(
       // see its comment below.
       let currentTurnId: string | undefined
 
+      started = true
       return {
         sessionId,
         pid: child?.pid,
@@ -1391,14 +1481,35 @@ export function createAgentCliRuntime(
             }
           : {}),
         async close() {
-          await arm.close()
-          // The whole tree, not just `child`: that is usually an npx/npm-exec
-          // wrapper that may ignore SIGTERM, with the real adapter (and its
-          // MCP servers / headless Chrome) running underneath it.
-          if (child) await terminateChildTree(child)
-          if (systemPromptTmpDir) rmSync(systemPromptTmpDir, { recursive: true, force: true })
+          try {
+            await arm.close()
+          } finally {
+            // The whole tree, not just `child`: that is usually an npx/npm-exec
+            // wrapper that may ignore SIGTERM, with the real adapter (and its
+            // MCP servers / headless Chrome) running underneath it.
+            if (child) await terminateChildTree(child)
+            // After the tree: a client still attached could restart what this stops.
+            await releaseStateHome()
+            if (systemPromptTmpDir) rmSync(systemPromptTmpDir, { recursive: true, force: true })
+          }
         },
       }
+    },
+  }
+  if (definition.stateHome?.isolate !== "always") return runtime
+  return {
+    ...runtime,
+    start: async opts => {
+      if (opts?.configDir) return startOnStateHome(opts.configDir, () => runtime.start(opts))
+      // Its home is a throwaway one: the conversation cannot be there.
+      if (opts?.resumeSessionId) {
+        throw new Error(
+          `agent-cli '${definition.id}': cannot resume '${opts.resumeSessionId}' without the session's own directory. ` +
+            `Each session of this CLI keeps its state in a private ${definition.stateHome?.env}, removed at the end ` +
+            "when the host gave none.",
+        )
+      }
+      return runtime.start(opts)
     },
   }
 }

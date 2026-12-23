@@ -106,7 +106,8 @@ export {
   resolveConfinedReadPaths,
   defaultToolchainReadPaths,
 } from "./command-sandbox-wrap.js"
-export { CREDENTIAL_DATA_SUBDIR } from "./state-home.js"
+// `linkEntry`: the cross-platform link an adapter's `stateHome.prepare` uses.
+export { CREDENTIAL_DATA_SUBDIR, linkEntry } from "./state-home.js"
 // Per-session config dir layout knowledge shared with session GC: the caches
 // linked back to the operator's location, and the manifest naming the paths
 // GC may delete once the session is dead.
@@ -233,6 +234,8 @@ export type {
   AgentCliSessionSkill,
   AgentCliFsZones,
   AgentCliStateHome,
+  AgentCliStateHomeContext,
+  AgentCliStateHomePrepared,
   AgentCliSmallModel,
   AgentCliCapabilities,
   NativeHookPath,

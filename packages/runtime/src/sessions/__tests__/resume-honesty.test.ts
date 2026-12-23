@@ -24,6 +24,7 @@ function seedRow(
   persistPath: string,
   adapterSlug: string,
   resumable: boolean | undefined,
+  adapterConfigDir?: string,
 ): string {
   const id = "sess_honesty"
   writeFileSync(
@@ -44,6 +45,7 @@ function seedRow(
           adapterSessionId: "conv-honesty",
           cwd: "/tmp",
           ...(resumable !== undefined ? { resumable } : {}),
+          ...(adapterConfigDir ? { adapterConfigDir } : {}),
         },
       ],
     }),
@@ -119,6 +121,26 @@ describe("lazy resume-on-prompt honesty banner (Fix C)", () => {
     reg.shutdown()
   })
 
+  it("a hermes session in its own private home stays silent, though its manifest says resumable:false", async () => {
+    writeFileSync(join(tmp, ".agentproto-hermes-home.json"), "{}")
+    const id = seedRow(persistPath, "hermes", false, tmp)
+    const bus = createSessionEventBus()
+    const resumedHandler = vi.fn()
+    bus.on("session:resumed", resumedHandler)
+    const reg = createSessionsRegistry({ persistPath, sessionEvents: bus, resumeAgent: makeResumer() })
+    const records: Array<Record<string, unknown>> = []
+    reg.subscribeToRecords(id, rec => records.push(rec))
+
+    await reg.sendPrompt(id, "continue")
+
+    expect(resumedHandler).toHaveBeenCalledTimes(1)
+    expect(resumedHandler.mock.calls[0]?.[0].contextRestored).toBeUndefined()
+    expect(records.find(r => r.kind === "notice")).toBeUndefined()
+
+    await new Promise(res => setTimeout(res, 20))
+    reg.shutdown()
+  })
+
   it("claude-code (resumable:true) stays silent — no honesty banner, no contextRestored flag", async () => {
     const id = seedRow(persistPath, "claude-code", true)
     const bus = createSessionEventBus()
@@ -151,7 +173,7 @@ describe("lazy resume-on-prompt honesty banner (Fix C)", () => {
   })
 
   it("resumable unset (legacy row / adapter this fix hasn't reached) also stays silent — unchanged default behaviour", async () => {
-    const id = seedRow(persistPath, "hermes", undefined)
+    const id = seedRow(persistPath, "mock-adapter", undefined)
     const bus = createSessionEventBus()
     const resumedHandler = vi.fn()
     bus.on("session:resumed", resumedHandler)

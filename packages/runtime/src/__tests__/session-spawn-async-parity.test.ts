@@ -140,7 +140,13 @@ describe("spawnAgentSession: async worktree branch parity with the synchronous b
   })
 
   it("resolves a resume target the same way: the row's adapter conversation and its config dir", async () => {
+    const pending: Array<string | undefined> = []
     const prepare = (registry: SessionsRegistry) => {
+      const spawnPending = registry.spawnAgentPending.bind(registry)
+      vi.spyOn(registry, "spawnAgentPending").mockImplementation(input => {
+        pending.push(input.adapterConfigDir)
+        return spawnPending(input)
+      })
       const prev = registry.spawnAgent({
         id: "sess_prevrow",
         workspaceSlug: "ws",
@@ -159,6 +165,12 @@ describe("spawnAgentSession: async worktree branch parity with the synchronous b
     expect(sync.start.resumeSessionId).toBe("acp_prev_conversation")
     expect(sync.start.configDir).toBe(join(root, "cfg-prev"))
     expect(async.startNormalized).toEqual(sync.startNormalized)
+    // Both rows name the dir the driver runs on, or the next resume looks elsewhere.
+    for (const run of [sync, async]) {
+      expect(run.h.registry.get(run.id)?.adapterConfigDir).toBe(join(root, "cfg-prev"))
+    }
+    // So does the placeholder, which is all that is left if the daemon dies while provisioning.
+    expect(pending).toEqual([join(root, "cfg-prev")])
     // The resume was accepted: both rows claim the same continuity.
     expect(async.h.registry.get(async.id)?.resumedFrom).toBe("sess_prevrow")
     expect(async.h.registry.get(async.id)?.resumeVia).toBe(sync.h.registry.get(sync.id)?.resumeVia)

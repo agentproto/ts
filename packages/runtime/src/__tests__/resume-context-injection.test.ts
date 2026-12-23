@@ -260,8 +260,8 @@ describe("session_restart: gated resume-context injection on a fresh-spawn fallb
     const prev = registry.spawnAgent({
       workspaceSlug: "default",
       cwd: process.cwd(),
-      agentSession: fakeAgentSession("hermes"),
-      adapterSlug: "hermes",
+      agentSession: fakeAgentSession("mock-adapter"),
+      adapterSlug: "mock-adapter",
     })
     writeEvents(tmp, prev.id, [
       { kind: "user-prompt", text: "Earlier question." },
@@ -312,8 +312,8 @@ describe("session_restart: gated resume-context injection on a fresh-spawn fallb
     const prev = registry.spawnAgent({
       workspaceSlug: "default",
       cwd: process.cwd(),
-      agentSession: fakeAgentSession("hermes"),
-      adapterSlug: "hermes",
+      agentSession: fakeAgentSession("mock-adapter"),
+      adapterSlug: "mock-adapter",
     })
     writeEvents(tmp, prev.id, [
       { kind: "user-prompt", text: "Earlier question." },

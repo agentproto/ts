@@ -18,6 +18,15 @@ describe("@agentproto/adapter-hermes", () => {
     expect(hermes.bin_args).toEqual(["acp"])
   })
 
+  it("accepts hermes 1.x only together with a private home per session", () => {
+    expect(hermes.version_check.range).toBe(">=0.13.0 <2.0.0")
+    expect(hermes.stateHome).toMatchObject({ env: "HERMES_HOME", isolate: "always" })
+  })
+
+  it("has no mode that passes --ignore-user-config, which 1.x refuses over ACP", () => {
+    for (const mode of hermes.modes ?? []) expect(mode.bin_args_prepend ?? []).toEqual([])
+  })
+
   it("declares ACP-compatible capabilities", () => {
     expect(hermes.capabilities?.streaming).toBe(true)
     expect(hermes.capabilities?.tool_calls).toBe(true)

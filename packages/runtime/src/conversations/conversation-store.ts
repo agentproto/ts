@@ -14,6 +14,7 @@ import { homedir } from "node:os"
 import { createInterface } from "node:readline"
 import { join, resolve } from "node:path"
 import type { ExportedSession, ExportedMessage } from "../transcripts/transcript-export.js"
+import { isHermesSessionHome } from "../transcripts/hermes-home.js"
 
 /** Where a captured conversation id is recorded on the descriptor.
  *  Same union as resume-strategies.ts's ResumeMetadataKey — re-exported
@@ -61,9 +62,8 @@ export interface DiscoverInput {
    *  claude-code with since the #824 MCP-isolation fix). When set, the
    *  provider wrote its transcripts under THIS dir, not its global
    *  default (`~/.claude`), so discovery must look there. Omit for a
-   *  native PTY / pre-#824 session — the global store applies. Only
-   *  claude-code keys its store off a config dir; other stores ignore
-   *  this field. */
+   *  native PTY / pre-#824 session — the global store applies. A
+   *  store that does not key off a config dir ignores this field. */
   configDir?: string
   /** When set, bind to EXACTLY this conversation or return [].
    *  MUST NOT fall back to a recency guess — see invariants. */
@@ -95,8 +95,14 @@ export interface ConversationStore {
    *  looking in the global `~/.claude` for a transcript that only exists
    *  under the session's isolated dir, failing with "No conversation
    *  found" before the resumed session's first turn. Omitted for stores
-   *  with no config-dir isolation (hermes: global store only). */
+   *  with no config-dir isolation. */
   configDirEnvVar?: string
+  /** Whether `configDir` really holds this provider's store. Declared by a
+   *  provider that started isolating later than the daemon started recording
+   *  `adapterConfigDir` (hermes): pointing `configDirEnvVar` at an older
+   *  session's dir would hide the conversation instead of finding it. Omitted
+   *  = always. */
+  ownsConfigDir?(configDir: string): boolean
   /** Find conversations in the provider's native store. `[]` = none —
    *  a normal answer (e.g. the PTY is a bash shell). Never throws for
    *  "nothing found"; throws only on a genuinely unreadable store. */
@@ -358,10 +364,11 @@ async function readClaudeCode(conversationId: string, cwd?: string, configDir?: 
 
 // ── hermes store ────────────────────────────────────────────────────
 //
-// Native store: ~/.hermes/state.db, a sqlite `sessions` table keyed by
-// `id` (the agentproto UUID passed as resumeSessionId — the same id
-// agentproto records as `adapterSessionId`, unlike claude-code's on-disk
-// jsonl uuid). It has a `cwd` column (live-verified 2026-07-17), so
+// Native store: state.db in the session's private HERMES_HOME (its
+// `configDir`), or ~/.hermes for a hermes agentproto did not spawn: a sqlite
+// `sessions` table keyed by `id` (the agentproto UUID passed as
+// resumeSessionId — the same id agentproto records as `adapterSessionId`,
+// unlike claude-code's on-disk jsonl uuid). It has a `cwd` column (live-verified 2026-07-17), so
 // cwd-scoped discovery is possible, unlike a plain folder-of-files store.
 
 async function discoverHermes(input: DiscoverInput): Promise<ConversationCandidate[]> {
@@ -370,12 +377,16 @@ async function discoverHermes(input: DiscoverInput): Promise<ConversationCandida
   // resume-strategies.ts's lean tsup entry until a hermes store method
   // actually runs.
   const { discoverHermesSessions } = await import("../transcripts/transcript-export.js")
-  return discoverHermesSessions(input.cwd, input.since, input.expectedId)
+  return discoverHermesSessions(input.cwd, input.since, input.expectedId, input.configDir)
 }
 
-async function readHermes(conversationId: string): Promise<ExportedSession> {
+async function readHermes(
+  conversationId: string,
+  _cwd?: string,
+  configDir?: string,
+): Promise<ExportedSession> {
   const { exportHermesSession } = await import("../transcripts/transcript-export.js")
-  return exportHermesSession(conversationId)
+  return exportHermesSession(conversationId, configDir)
 }
 
 // ── codex store ───────────────────────────────────────────────────────
@@ -474,6 +485,8 @@ export const CONVERSATION_STORES: Record<string, ConversationStore> = {
     // binaries. Verified via `hermes --help`: `--resume SESSION, -r` =
     // "Resume a previous session by ID or title", `--tui` = the real TUI.
     attachArgv: (conversationId: string) => ["hermes", "--resume", conversationId, "--tui"],
+    configDirEnvVar: "HERMES_HOME",
+    ownsConfigDir: isHermesSessionHome,
     discover: discoverHermes,
     read: readHermes,
   },

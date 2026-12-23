@@ -8,11 +8,14 @@
  * instead of failing at import time.
  */
 
-import { afterEach, describe, expect, it } from "vitest"
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CONVERSATION_STORES, type ConversationStore } from "../conversation-store.js"
+import { resolveNativeLink } from "../conversation-index.js"
+import { exportHermesSession } from "../../transcripts/transcript-export.js"
+import { RESUME_STRATEGIES } from "../../lifecycle/resume-strategies.js"
 
 let sqliteAvailable = true
 let DatabaseSyncCtor: (typeof import("node:sqlite"))["DatabaseSync"] | undefined
@@ -312,5 +315,109 @@ describe.skipIf(!sqliteAvailable)("hermes read", () => {
 
     const store = CONVERSATION_STORES["hermes"]!
     await expect(store.read("does-not-exist")).rejects.toThrow(/not found/)
+  })
+})
+
+// ── private home per session ─────────────────────────────────────────
+
+describe.skipIf(!sqliteAvailable)("hermes session in its private home", () => {
+  let fakeHome: string
+  const originalHome = process.env.HOME
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    rmSync(fakeHome, { recursive: true, force: true })
+    if (originalHome === undefined) delete process.env.HOME
+    else process.env.HOME = originalHome
+  })
+
+  function seed(dir: string, text: string): string {
+    mkdirSync(dir, { recursive: true })
+    const db = new DatabaseSyncCtor!(join(dir, "state.db"))
+    db.exec(`
+      CREATE TABLE sessions (
+        id TEXT PRIMARY KEY, title TEXT, model TEXT, cwd TEXT, git_branch TEXT, git_repo_root TEXT,
+        started_at REAL, ended_at REAL, message_count INTEGER, source TEXT
+      );
+      CREATE TABLE messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT, timestamp INTEGER
+      );
+    `)
+    db.prepare("INSERT INTO sessions (id, title, cwd, started_at) VALUES ('s1', ?, '/proj', 1748000000)").run(text)
+    db.prepare("INSERT INTO messages (session_id, role, content, timestamp) VALUES ('s1', 'user', ?, 1748000001)").run(text)
+    db.close()
+    return dir
+  }
+
+  const mark = (dir: string): string => {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, ".agentproto-hermes-home.json"), "{}")
+    return dir
+  }
+
+  it("is found, read, linked and resumed there; a session older than private homes in ~/.hermes", async () => {
+    fakeHome = mkdtempSync(join(tmpdir(), "conversation-store-hermes-own-"))
+    process.env.HOME = fakeHome
+    const operator = seed(join(fakeHome, ".hermes"), "operator")
+    const own = mark(seed(join(fakeHome, "adapter-config", "own"), "own"))
+    // Not a private home, whatever hermes left in it.
+    const old = seed(join(fakeHome, "adapter-config", "old"), "old")
+
+    const store = CONVERSATION_STORES["hermes"]!
+    const resume = RESUME_STRATEGIES["hermes"]!
+    expect(resume.configDirEnvVar).toBe("HERMES_HOME")
+    for (const [configDir, home, text] of [
+      [own, own, "own"],
+      [old, operator, "operator"],
+    ] as const) {
+      const [found] = await store.discover({ cwd: "/proj", expectedId: "s1", configDir })
+      expect(found?.preview).toBe(text)
+      expect((await store.read("s1", "/proj", configDir)).messages[0]).toMatchObject({ text })
+      expect(await resolveNativeLink({ adapterSlug: "hermes", adapterSessionId: "s1", cwd: "/proj", adapterConfigDir: configDir })).toMatchObject({
+        dbPath: join(home, "state.db"),
+      })
+      expect(resume.ownsConfigDir?.(configDir)).toBe(configDir === own)
+    }
+  })
+
+  it("is linked there from the spawn on, before hermes made its state.db", async () => {
+    fakeHome = mkdtempSync(join(tmpdir(), "conversation-store-hermes-own-"))
+    process.env.HOME = fakeHome
+    seed(join(fakeHome, ".hermes"), "operator")
+    const own = mark(join(fakeHome, "adapter-config", "own"))
+    expect(
+      await resolveNativeLink({ adapterSlug: "hermes", adapterSessionId: "s1", cwd: "/proj", adapterConfigDir: own }),
+    ).toMatchObject({ dbPath: join(own, "state.db") })
+  })
+
+  it("looks for the operator's sessions where HERMES_HOME says", async () => {
+    fakeHome = mkdtempSync(join(tmpdir(), "conversation-store-hermes-own-"))
+    process.env.HOME = fakeHome
+    seed(join(fakeHome, ".hermes"), "default")
+    vi.stubEnv("HERMES_HOME", seed(join(fakeHome, "elsewhere"), "elsewhere"))
+    const [found] = await CONVERSATION_STORES["hermes"]!.discover({ cwd: "/proj", expectedId: "s1" })
+    expect(found?.preview).toBe("elsewhere")
+  })
+
+  it.runIf(process.platform !== "win32")("cross-checks an export in the home it was read from", async () => {
+    fakeHome = mkdtempSync(join(tmpdir(), "conversation-store-hermes-own-"))
+    process.env.HOME = fakeHome
+    seed(join(fakeHome, ".hermes"), "operator")
+    const own = mark(seed(join(fakeHome, "own"), "own"))
+    const bin = join(fakeHome, "bin")
+    const seen = join(fakeHome, "seen")
+    mkdirSync(bin)
+    writeFileSync(join(bin, "hermes"), `#!/bin/sh\necho "[$HERMES_HOME]" > "${seen}"\n`, { mode: 0o755 })
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`)
+    for (const [configDir, home] of [
+      [own, own],
+      // The operator's: hermes finds it by itself, wherever it is.
+      [undefined, ""],
+    ] as const) {
+      rmSync(seen, { force: true })
+      await exportHermesSession("s1", configDir)
+      await vi.waitFor(() => expect(existsSync(seen) && readFileSync(seen, "utf8")).toBe(`[${home}]\n`))
+    }
   })
 })

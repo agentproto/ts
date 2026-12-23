@@ -12,7 +12,7 @@
  *   - unsupported (generic `command` session)
  */
 
-import { afterEach, beforeEach, describe, it, expect } from "vitest"
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest"
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, utimesSync, mkdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -405,8 +405,8 @@ describe("session_restart", () => {
     const prev = registry.spawnAgent({
       workspaceSlug: "default",
       cwd: process.cwd(),
-      agentSession: fakeAgentSession("hermes"),
-      adapterSlug: "hermes",
+      agentSession: fakeAgentSession("mock-adapter"),
+      adapterSlug: "mock-adapter",
     })
     registry.kill(prev.id)
 
@@ -421,7 +421,7 @@ describe("session_restart", () => {
     expect(desc.resumedFrom).toBe(prev.id)
     expect(desc.resumeVia).toBe("resumed via ACP")
     expect(desc.kind).toBe("agent-cli")
-    expect(desc.adapterSlug).toBe("hermes")
+    expect(desc.adapterSlug).toBe("mock-adapter")
 
     expect(calls).toHaveLength(1)
     expect(calls[0]?.resumeSessionId).toBe(prev.adapterSessionId)
@@ -639,8 +639,8 @@ describe("session_restart", () => {
     const prev = registry.spawnAgent({
       workspaceSlug: "default",
       cwd: process.cwd(),
-      agentSession: fakeAgentSession("hermes"),
-      adapterSlug: "hermes",
+      agentSession: fakeAgentSession("mock-adapter"),
+      adapterSlug: "mock-adapter",
     })
     registry.kill(prev.id)
 
@@ -679,8 +679,8 @@ describe("session_restart", () => {
     const prev = registry.spawnAgent({
       workspaceSlug: "default",
       cwd: process.cwd(),
-      agentSession: fakeAgentSession("hermes"),
-      adapterSlug: "hermes",
+      agentSession: fakeAgentSession("mock-adapter"),
+      adapterSlug: "mock-adapter",
     })
     registry.kill(prev.id)
 
@@ -903,8 +903,8 @@ describe("session_restart — resumedFrom/resumeVia persist on the stored descri
     const prev = registry.spawnAgent({
       workspaceSlug: "default",
       cwd: process.cwd(),
-      agentSession: fakeAgentSession("hermes"),
-      adapterSlug: "hermes",
+      agentSession: fakeAgentSession("mock-adapter"),
+      adapterSlug: "mock-adapter",
     })
     registry.kill(prev.id)
 
@@ -979,8 +979,8 @@ describe("session_restart — resumedFrom/resumeVia persist on the stored descri
     const prev = registry.spawnAgent({
       workspaceSlug: "default",
       cwd: process.cwd(),
-      agentSession: fakeAgentSession("hermes"),
-      adapterSlug: "hermes",
+      agentSession: fakeAgentSession("mock-adapter"),
+      adapterSlug: "mock-adapter",
     })
     registry.kill(prev.id)
 
@@ -1439,6 +1439,47 @@ describe("session_restart — pty-native/pty-plain env threading (CLAUDE_CONFIG_
 
     await close()
     registry.shutdown()
+  })
+
+  it("pty-native: a hermes session resumes in its private HERMES_HOME, one older than private homes in the global one", async () => {
+    vi.stubEnv("HERMES_HOME", "/ambient")
+    const root = mkdtempSync(join(tmpdir(), "session-restart-hermes-"))
+    const own = join(root, "own")
+    const old = join(root, "old")
+    mkdirSync(own)
+    mkdirSync(old)
+    writeFileSync(join(own, ".agentproto-hermes-home.json"), "{}")
+    try {
+      for (const [configDir, expected] of [
+        [own, own],
+        [old, "/ambient"],
+      ]) {
+        const { factory, calls: ptyCalls } = makeRecordingPtyFactory()
+        const { client, registry, close } = await buildHarness({ nativeTerminalResume: true }, undefined, factory)
+        const prev = registry.spawnAgent({
+          workspaceSlug: "default",
+          cwd: process.cwd(),
+          agentSession: fakeAgentSession("hermes"),
+          adapterSlug: "hermes",
+          nativeTerminalResume: true,
+          adapterConfigDir: configDir!,
+        })
+        prev.resumeMetadata = { hermesResumeId: "h-1" }
+        registry.kill(prev.id)
+        const result = await client.callTool({
+          name: "session_restart",
+          arguments: { idOrName: prev.id, preferNativeTerminal: true },
+        })
+        expect(result.isError).toBeFalsy()
+        expect(ptyCalls[0]?.argv).toEqual(["hermes", "--resume", "h-1", "--tui"])
+        expect(ptyCalls[0]?.env?.HERMES_HOME).toBe(expected)
+        await close()
+        registry.shutdown()
+      }
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it("pty-native: no adapterConfigDir on the descriptor → no CLAUDE_CONFIG_DIR override (legacy row, unchanged behaviour)", async () => {
@@ -1920,8 +1961,8 @@ describe("session_restart — in-place restart (same-id revival)", () => {
     const prev = registry.spawnAgent({
       workspaceSlug: "default",
       cwd: process.cwd(),
-      agentSession: fakeAgentSession("hermes"),
-      adapterSlug: "hermes",
+      agentSession: fakeAgentSession("mock-adapter"),
+      adapterSlug: "mock-adapter",
     })
     registry.reapIdle(prev.id)
 

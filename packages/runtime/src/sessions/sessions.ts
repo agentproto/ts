@@ -32,7 +32,7 @@ import type { SessionConfigOption, SessionMode } from "@agentproto/acp/client"
 import { spawn, type ChildProcess } from "node:child_process"
 import { EventEmitter } from "node:events"
 import { mkdirSync, writeFileSync, promises as fs, readFileSync, existsSync, watch as watchFsPath, type FSWatcher } from "node:fs"
-import { RESUME_STRATEGIES } from "../lifecycle/resume-strategies.js"
+import { restoresConversation, RESUME_STRATEGIES } from "../lifecycle/resume-strategies.js"
 import { removedHarnessMessage } from "../harness-slug-hint.js"
 import type { PrFooterState } from "../git/provenance-stamp.js"
 import { canonicalPrUrl } from "../review/pr-url.js"
@@ -4405,10 +4405,9 @@ export function createSessionsRegistry(opts?: {
         `── resuming ${adapterSlug} session ${adapterSessionId} ──`,
         "stdout"
       )
-      // A row that died for real had its orchestrator scope revoked; the
-      // adapter is about to dial the same mount again, so bring the scope
-      // back first (same token, same parameters). Revoked again below if
-      // the resume does not take.
+      // Asked before the respawn prepares the dir; the hook starts blank then.
+      const contextRestorable = restoresConversation(rt.desc)
+      // Bring back the scope a really dead row had revoked (same token); revoked again if this fails.
       const rollbackScopes = orchestratorScopes?.reinstate(rt.desc.id)
       try {
         const fresh = await resumeAgent({
@@ -4521,7 +4520,7 @@ export function createSessionsRegistry(opts?: {
         // a lazily-revived unresumable session never looks like a silent,
         // empty continuation. `resumable !== false` (true/unknown — every
         // adapter this fix doesn't touch, including claude-code) stays silent.
-        const contextNotRestored = rt.desc.resumable === false
+        const contextNotRestored = !contextRestorable
         // Fix D: this is an in-place revival — same session id, same
         // `events.jsonl` — so that file's own pre-death content IS the prior
         // conversation to summarize. Read here, BEFORE either banner below is
@@ -8270,6 +8269,7 @@ export function createSessionsRegistry(opts?: {
       Object.assign(rt.desc, worktreeFields(outcome.cwd))
       rt.desc.pid = outcome.agentSession.pid ?? null
       rt.desc.adapterSessionId = outcome.agentSession.sessionId
+      if (outcome.adapterConfigDir) rt.desc.adapterConfigDir = outcome.adapterConfigDir
       rt.desc.command = outcome.commandPreview ?? `${rt.desc.adapterSlug} (agent)`
       if (outcome.resumable !== undefined) rt.desc.resumable = outcome.resumable
       if (outcome.nativeTerminalResume !== undefined) {

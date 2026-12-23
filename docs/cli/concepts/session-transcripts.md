@@ -101,7 +101,9 @@ agent-cli session regardless of adapter. Two adapters additionally
 persist their own conversation history independently:
 
 - **claude-code** — `~/.claude/projects/<cwd-with-slashes-as-dashes>/<adapterSessionId>.jsonl`
-- **hermes** — `~/.hermes/state.db` (SQLite, read via `node:sqlite`)
+- **hermes** — `state.db` in the session's private hermes home
+  (`~/.agentproto/adapter-config/<session id>`; `~/.hermes` for a session
+  older than private homes). SQLite, read via `node:sqlite`
 
 `agentproto sessions export` and `agent_export` can read from either:
 `source: native` re-reads the adapter's own store (richer for the two

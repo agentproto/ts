@@ -72,7 +72,7 @@ import type { AgentAdapterResolver, CatalogModelsLister } from "../http/http-ada
 import {
   decideRestartStrategy,
   augmentWithFsResume,
-  describeResumePath,
+  describeResumePath, hasNativeConversation,
   RESUME_ID_REJECTED_RE,
   RESUME_CONNECTION_LOST_RE,
   type RestartStrategy,
@@ -1183,7 +1183,7 @@ async function restartAgentSessionOnce(
             : { resumeFallback: true }),
         }
       : opts.forceAgentResume
-        ? { kind: "agent", resumeSessionId: prev.adapterSessionId }
+        ? { kind: "agent", ...(hasNativeConversation(prev) ? { resumeSessionId: prev.adapterSessionId } : { resumeFallback: true }) }
         : decideRestartStrategy(augmented)
   // AIP-66 cloud: the cloud adapter resumes the VENDOR's own session id,
   // learned onto `meta.cloud.sessionId` — prefer it over the ACP uuid (which
@@ -1563,10 +1563,10 @@ async function restartAgentSessionOnce(
     // the provider's conversation store lives inside it, so reusing the
     // SAME dir is what lets `resumeSessionId` restore full context (a
     // fresh dir here is exactly the old always-degrade-to-digest bug).
-    // A legacy row with no recorded dir gets one keyed by the NEW id, so
-    // the lineage is resumable from here on even if THIS restart lands as
-    // a digest fallback.
-    const restartConfigDir = prev.adapterConfigDir ?? adapterConfigDirFor(restartedSessionId)
+    // A legacy row with no recorded dir, or one that is not its store, gets
+    // one keyed by the NEW id: the lineage is resumable from here on even if
+    // THIS restart lands as a digest fallback.
+    const restartConfigDir = (hasNativeConversation(prev) ? prev.adapterConfigDir : undefined) ?? adapterConfigDirFor(restartedSessionId)
     // App boundary survives a restart: same fs zones + host-context isolation.
     const prevBoundary = boundaryFromMeta(prev.meta)
     const boundaryStart = prevBoundary

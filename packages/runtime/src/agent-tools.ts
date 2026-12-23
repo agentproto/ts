@@ -1221,14 +1221,14 @@ export function registerAgentTools(
       // always been reported as a structured JSON blob (error/message/
       // +details); every other failure is a plain-text message.
       // Preserved verbatim here so the MCP tool's output shape doesn't
-      // change under this refactor. AIP-66 `cloud_spawn_refused` joins the
-      // structured set so MCP callers can branch on the code (HTTP already
-      // surfaces it as `error` via `spawnFailureStatus`'s body).
+      // change under this refactor. Codes added since are structured, so MCP
+      // callers can branch on them as HTTP callers do (`spawnFailureStatus`).
       const text =
         result.code === "orchestrator_max_depth_exceeded" ||
         result.code === "orchestrator_child_quota_exceeded" ||
         result.code === "role_spawn_denied" ||
         result.code === "cloud_spawn_refused" ||
+        result.code === "resume_conversation_unavailable" ||
         result.code === "operator_unresolvable" ||
         result.code === "delegation_denied" ||
         result.code === "auth_profile_denied" ||
@@ -2951,7 +2951,7 @@ export function registerExportSessionTool(server: McpServer, ops: ExportSessionO
     "agent_export",
     "Export a clean, human-readable transcript of an agent session. " +
       "Prefers the source the adapter already persists (claude-code: JSONL in " +
-      "~/.claude/projects/; hermes: state.db in ~/.hermes/), falling back to " +
+      "~/.claude/projects/; hermes: the session's own state.db), falling back to " +
       "agentproto's own daemon-captured events.jsonl for every other adapter " +
       "(or once the native store is unreadable). Returns markdown (default) or " +
       "JSON. Works on stopped and running sessions alike. Use after a long " +

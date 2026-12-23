@@ -29,9 +29,9 @@
  */
 
 import { promises as fs } from "node:fs"
-import { homedir } from "node:os"
 import { dirname, join, resolve as resolvePath } from "node:path"
 import { claudeCodeProjectDir } from "./conversation-store.js"
+import { hermesStateDbPath } from "../transcripts/hermes-home.js"
 import { bucketDir } from "../workspace-buckets.js"
 
 /** The claude-code native store: one jsonl per conversation, plus any
@@ -42,8 +42,9 @@ export interface ClaudeNativeRef {
   subagents: string[]
 }
 
-/** The hermes native store: a row in a shared sqlite db, keyed by the same
- *  id agentproto already records as `adapterSessionId` — no path to derive. */
+/** The hermes native store: a row in the session home's sqlite db (the
+ *  operator's own for a hermes agentproto did not spawn), keyed by the same id
+ *  agentproto already records as `adapterSessionId`. */
 export interface HermesNativeRef {
   kind: "hermes-sqlite"
   dbPath: string
@@ -135,7 +136,7 @@ export async function resolveNativeLink(
   if (adapterSlug === "hermes") {
     return {
       kind: "hermes-sqlite",
-      dbPath: join(homedir(), ".hermes", "state.db"),
+      dbPath: hermesStateDbPath(adapterConfigDir),
       rowId: adapterSessionId,
     }
   }

@@ -101,6 +101,8 @@ export interface ResumeStrategy {
    *  why this exists and what silently omitting it breaks. Undefined for
    *  a provider with no config-dir-isolated store. */
   configDirEnvVar?: string
+  /** See `ConversationStore.ownsConfigDir`. */
+  ownsConfigDir?(configDir: string): boolean
   /** Absolute transcript path for a conversation id — see
    *  `ConversationStore.transcriptPath`. Present only when the provider's
    *  resume command also accepts a path in place of a bare id. */
@@ -124,6 +126,7 @@ export const RESUME_STRATEGIES: Record<string, ResumeStrategy> = Object.fromEntr
           outputHint: store.outputHint,
           storeAs: store.storeAs,
           ...(store.configDirEnvVar ? { configDirEnvVar: store.configDirEnvVar } : {}),
+          ...(store.ownsConfigDir ? { ownsConfigDir: store.ownsConfigDir } : {}),
           ...(store.transcriptPath ? { transcriptPath: store.transcriptPath } : {}),
           fsProbe: async (cwd, prevStartedAt, expectedId, configDir) => {
             const candidates = await s.discover({
@@ -168,6 +171,7 @@ export interface RestartCandidate {
   resumeMetadata?: Record<string, string>
   pty?: boolean
   adapterSessionId?: string
+  adapterConfigDir?: string
   /** Manifest-declared `capabilities.resumable` for `adapterSlug` (see
    *  `SessionDescriptor.resumable`'s doc) — the honesty gate for the whole
    *  decision tree below. `false` means an `adapterSessionId` here is a
@@ -279,8 +283,9 @@ export function decideRestartStrategy(
     // the wrapper, and either way the caller must never present it as
     // continuity. Route straight to a flagged fresh spawn instead of
     // emitting a phantom id. `resumable === undefined` (unknown/legacy row,
-    // or an adapter this fix hasn't reached) keeps today's behaviour.
-    const canResumeAtAcpLevel = prev.resumable !== false
+    // or an adapter this fix hasn't reached) keeps today's behaviour. A
+    // verified per-session home (hermes) outranks the manifest flag.
+    const canResumeAtAcpLevel = restoresConversation(prev)
     return {
       kind: "agent",
       ...(prev.adapterSessionId && canResumeAtAcpLevel
@@ -313,7 +318,7 @@ export function decideRestartStrategy(
  * this module's own header comment on why that matters).
  */
 export const RESUME_ID_REJECTED_RE =
-  /not found|does not support|not supported|unsupported/i
+  /not[ _]found|does not support|not supported|unsupported/i
 
 /**
  * Matches the OTHER way a resume attempt dies: the freshly-spawned adapter
@@ -336,6 +341,32 @@ export const RESUME_ID_REJECTED_RE =
  * error propagates.
  */
 export const RESUME_CONNECTION_LOST_RE = /connection closed|connection lost|epipe/i
+
+/**
+ * Whether the provider's own store of this session can still be loaded. False
+ * for a session spawned before its provider kept one home per session
+ * (`ConversationStore.ownsConfigDir`): its conversation is in a home that a
+ * respawn no longer uses, so a native load would fail. Ask BEFORE a respawn on
+ * the same directory: preparing it makes it a session home.
+ */
+export function hasNativeConversation(prev: { adapterSlug?: string; adapterConfigDir?: string }): boolean {
+  const owns = prev.adapterSlug ? RESUME_STRATEGIES[prev.adapterSlug]?.ownsConfigDir : undefined
+  return !owns || (prev.adapterConfigDir !== undefined && owns(prev.adapterConfigDir))
+}
+
+/**
+ * Whether loading this session's id brings its conversation back. For a
+ * provider that keeps one home per session the home itself is the proof, and
+ * it outranks the manifest: hermes declares `resumable: false` because an id
+ * alone is not enough, yet it does load from its own home. For any other
+ * adapter the manifest decides.
+ */
+export function restoresConversation(
+  prev: Pick<RestartCandidate, "adapterSlug" | "adapterConfigDir" | "resumable">,
+): boolean {
+  if (prev.adapterSlug && RESUME_STRATEGIES[prev.adapterSlug]?.ownsConfigDir) return hasNativeConversation(prev)
+  return prev.resumable !== false
+}
 
 /**
  * Generic filesystem-fallback: for each known adapter strategy that
@@ -478,7 +509,11 @@ export function describeResumePath(
     }
   }
   if (prev.adapterSlug && prev.adapterSessionId) {
-    if (prev.resumable === false) {
+    // First: it says more than the generic label below.
+    if (prev.adapterConfigDir && !hasNativeConversation(prev)) {
+      return `fresh: this session is older than ${prev.adapterSlug}'s private homes`
+    }
+    if (!restoresConversation(prev)) {
       return `fresh — resume not supported by ${prev.adapterSlug}`
     }
     return "resumed via ACP"
