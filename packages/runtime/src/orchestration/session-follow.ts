@@ -32,6 +32,7 @@
  */
 
 import { agentprotoHome } from "../agentproto-home.js"
+import { fireOnceFollow } from "./session-follow-once.js"
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 
@@ -445,6 +446,8 @@ interface BatchEntry {
   reason?: string
   /** The follow this entry came from, when one is known. */
   followId?: string
+  /** From a one-shot follow: triage never drops or downgrades it. */
+  once?: boolean
 }
 
 const TURN_FAMILY: ReadonlySet<FollowEvent> = new Set(["turn-end", "awaiting-input"])
@@ -1125,14 +1128,14 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
     }
   }
 
-  const batchKey = (followerId: string, urgency: FollowUrgency): string => `${followerId}\u0000${urgency}`
+  // A one-shot follow has its own batch: it never collapses with, nor waits for the window of, a standing follow.
+  const batchKey = (followerId: string, urgency: FollowUrgency, once = false): string => `${followerId}\u0000${urgency}${once ? "\u0000once" : ""}`
 
   /** Ids of followed sessions seen ending (exited/crashed events). */
   const endedSessions = new Set<string>()
 
   function hasEnded(id: string): boolean {
-    // A superseded session (restart / continue-fresh) lives on in its
-    // successor: the follow is retargeted, not finished.
+    // A superseded session (restart / continue-fresh) lives on in its successor: retargeted, not finished.
     if (registry.get(id)?.continuedTo) return false
     if (endedSessions.has(id)) return true
     const status = registry.get(id)?.status
@@ -1169,9 +1172,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
     if (batch.entries.length === 0) return
     await refreshDaemonTriage()
     const entries = batch.entries
-    const follows = [...batch.followIds]
-      .map(id => store.get(id))
-      .filter((f): f is SessionFollow => f !== undefined)
+    const follows = [...batch.followIds].map(id => store.get(id)).filter((f): f is SessionFollow => f !== undefined)
     const triage = triageConfigFor(follows)
     let text: string
     let deliveredEntries: BatchEntry[] = entries
@@ -1196,9 +1197,8 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
     // means "apply every type" (backwards compat); otherwise the
     // `delivery.apply` globs decide. There is no second switch.
     const applyEntry = (entry: BatchEntry): boolean => {
-      const follow = batch.followIds.has(entry.followId ?? "")
-        ? follows.find(f => f.id === entry.followId)
-        : undefined
+      if (entry.once) return false
+      const follow = batch.followIds.has(entry.followId ?? "") ? follows.find(f => f.id === entry.followId) : undefined
       const override = follow?.triage?.enabled
       if (override === true) return true
       if (override === false) return false
@@ -1216,11 +1216,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
           opts.classifierRegistry ??
           createClassifierRegistry(
             opts.classifiers ?? [
-              createSessionLifecycleClassifier({
-                rules: triage.rules,
-                facts,
-                reportWindowMs: triage.reportWindowMs,
-              }),
+              createSessionLifecycleClassifier({ rules: triage.rules, facts, reportWindowMs: triage.reportWindowMs }),
             ],
           )
         const evaluated: TriageResult[] = []
@@ -1243,11 +1239,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
           // drop it, but never raise it back to a wake.
           const forced = entry.fyi && result.decision === "wake"
           const adjusted: TriageResult = forced
-            ? {
-                decision: "fyi",
-                rule: "source-fyi",
-                level: result.level === 3 ? 3 : 1,
-              }
+            ? { decision: "fyi", rule: "source-fyi", level: result.level === 3 ? 3 : 1 }
             : result
           evaluated.push(adjusted)
           levels.set(entry, adjusted.level ?? levelFromDecision(adjusted.decision))
@@ -1316,11 +1308,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
           opts.classifierRegistry ??
           createClassifierRegistry(
             opts.classifiers ?? [
-              createSessionLifecycleClassifier({
-                rules: triage.rules,
-                facts,
-                reportWindowMs: triage.reportWindowMs,
-              }),
+              createSessionLifecycleClassifier({ rules: triage.rules, facts, reportWindowMs: triage.reportWindowMs }),
             ],
           )
         results = entries.map(entry => {
@@ -1383,7 +1371,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
   }
 
   function enqueue(followerId: string, follow: SessionFollow, entry: BatchEntry): void {
-    const key = batchKey(followerId, follow.urgency)
+    const key = batchKey(followerId, follow.urgency, follow.once === true)
     let batch = batches.get(key)
     if (!batch) {
       batch = { followerId, entries: [], followIds: new Set(), urgency: follow.urgency, timer: undefined }
@@ -1425,18 +1413,14 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
       const desc = registry.get(signal.sessionId)
       // Resolve the source's declared urgency ONCE, at event time. Only a
       // non-crashed exit can be an informational success.
-      const sourceFyi =
-        signal.event === "exited" && desc !== undefined && opts.sourceUrgency?.(desc) === "fyi"
+      const sourceFyi = signal.event === "exited" && desc !== undefined && opts.sourceUrgency?.(desc) === "fyi"
       if (signal.event === "exited" || signal.event === "crashed") endedSessions.add(signal.sessionId)
       const claimed = new Set<string>()
-      // next-turn follows first: when both a passive and an active follow
-      // match one event, the active one claims it and the passive one adds
-      // nothing, so no event is delivered twice.
-      const ordered = [...follows].sort(
-        (a, b) => Number(a.urgency === "fyi") - Number(b.urgency === "fyi"),
-      )
+      // next-turn follows first: an active follow claims the event from a passive one (no double delivery).
+      const ordered = [...follows].sort((a, b) => Number(a.urgency === "fyi") - Number(b.urgency === "fyi"))
       for (const follow of ordered) {
-        const alreadyClaimed = claimed.has(follow.follower)
+        // A one-shot follow neither claims an event from a standing follow nor loses it to one.
+        const alreadyClaimed = follow.once !== true && claimed.has(follow.follower)
         const event = followWants(follow, signal)
         if (!event) continue
         const triageOn =
@@ -1467,7 +1451,11 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
         }
         if (alreadyClaimed) continue
         if (!allowPrDelivery(prSent, signal, follow, registry, opts.sentinels)) continue
-        claimed.add(follow.follower)
+        if (follow.once) {
+          // The claim is asked first (`skip` leaves the follow armed); the follow is then removed before any delivery. An open job takes the event (no digest), else the digest goes out.
+          const verdict = fireOnceFollow(follow.id, ev)
+          if (verdict === "skip" || !store.consumeOnce(follow.id) || verdict === "claimed") continue
+        } else claimed.add(follow.follower)
         enqueue(follow.follower, follow, {
           sessionId: signal.sessionId,
           event,
@@ -1482,7 +1470,8 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
           ...(signal.awaitingInput ? { awaitingInput: true } : {}),
           ...(signal.empty ? { empty: true } : {}),
           ...(signal.silent ? { silent: true } : {}),
-          ...(sourceFyi ? { fyi: true } : {}),
+          ...(sourceFyi && !follow.once ? { fyi: true } : {}),
+          ...(follow.once ? { once: true } : {}),
           ...(signal.reason ? { reason: signal.reason } : {}),
         })
       }

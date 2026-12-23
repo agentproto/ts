@@ -62,6 +62,10 @@ import type { RoutineRegistrar } from "../automation/routine-registrar.js"
 import type { ActivityProjector } from "./activities.js"
 import { registerTaskTools } from "./task-tools.js"
 import { registerCronTools } from "./cron-tools.js"
+import { busHitResult, sessionMonitorToolResult, watchedIdsOf } from "./session-monitor-result.js"
+import { createSessionMonitorAdapter } from "./session-monitor-adapter.js"
+import { isWaitRelease, registerWaitAdapter } from "../tool-jobs/wait-adapters.js"
+import type { SessionFollowStore } from "./session-follow-store.js"
 import type { TaskLedger } from "./task-ledger.js"
 import { matchesSessionGrant } from "../sessions/owner.js"
 import { ADAPTER_FIELD_DEPRECATION, judgeGateAdapterWarnings } from "../harness-alias.js"
@@ -278,18 +282,6 @@ export interface SessionWaitResult {
 }
 
 /**
- * `session_monitor`'s MCP response shape: `SessionWaitResult` plus an
- * optional `hint`, populated only on `timedOut: true` — the moment a
- * caller is polling this tool in a loop — pointing shell-capable callers
- * at the uncapped `agentproto sessions wait` CLI instead. Local to the MCP
- * tool handler; `monitorSessionWait`'s return type (shared with the REST
- * `GET /sessions/:id/wait` route) is unchanged.
- */
-interface SessionMonitorResult extends SessionWaitResult {
-  hint?: string
-}
-
-/**
  * Block until one of the listed sessions fires a matching lifecycle event
  * (turn-end / awaiting-input / exited / any), or until `timeoutMs` elapses.
  *
@@ -328,6 +320,13 @@ export async function monitorSessionWait(opts: {
    * leaves it absent. Never changes the wait's own semantics.
    */
   callerScope?: { ownerSessionId?: string }
+  /**
+   * Releases the long-poll: the listeners and the watcher counts are removed
+   * at once and the promise rejects with `signal.reason`. The synchronous
+   * branches (ring replay, state check) are unaffected: a result they return
+   * is a genuine one. The REST route passes none.
+   */
+  signal?: AbortSignal
 }): Promise<SessionWaitResult> {
   const {
     registry,
@@ -336,6 +335,7 @@ export async function monitorSessionWait(opts: {
     sessionIds,
     timeoutMs = 25_000,
     callerScope,
+    signal,
   } = opts
   const targetEvent: SessionWaitEvent = opts.event ?? "any"
 
@@ -463,7 +463,8 @@ export async function monitorSessionWait(opts: {
   }
 
   // Long-poll: subscribe to the bus, resolve on the first matching event.
-  return new Promise<SessionWaitResult>(resolve => {
+  signal?.throwIfAborted()
+  return new Promise<SessionWaitResult>((resolve, reject) => {
     const unsubs: Array<() => void> = []
     let settled = false
 
@@ -510,10 +511,11 @@ export async function monitorSessionWait(opts: {
       })
     }
 
-    const finish = (result: SessionWaitResult): void => {
+    const finish = (result: SessionWaitResult | { released: unknown }): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      signal?.removeEventListener("abort", onAbort)
       for (const u of unsubs) u()
       for (const id of resolvedIds) {
         registry.decWatchers(id, watcherDetail)
@@ -527,8 +529,11 @@ export async function monitorSessionWait(opts: {
           ts: new Date().toISOString(),
         })
       }
-      resolve(result)
+      if ("released" in result) reject(result.released)
+      else resolve(result)
     }
+    const onAbort = (): void => finish({ released: signal?.reason })
+    signal?.addEventListener("abort", onAbort, { once: true })
 
     const relevantTypes: SessionEventType[] =
       targetEvent === "any"
@@ -550,22 +555,8 @@ export async function monitorSessionWait(opts: {
           // typed as the full (now cron:*-inclusive) SessionEvent union.
           const sessionId = (ev as { sessionId?: string }).sessionId
           if (!sessionId || !idSet.has(sessionId)) return
-          const desc = registry.get(sessionId)
-          // `empty`/`reason`/`error` only exist on `session:turn-end` — see
-          // `SessionTurnEndEvent`'s doc.
-          const evTurnEnd = ev.type === "session:turn-end" ? ev : undefined
-          finish({
-            sessionId,
-            event: ev.type.replace("session:", ""),
-            source: "bus",
-            awaitingInput: desc?.awaitingInput ?? false,
-            status: desc?.status ?? "unknown",
-            ...(desc?.awaitingQuestion ? { question: desc.awaitingQuestion } : {}),
-            ...(desc?.interrupted ? { interrupted: true } : {}),
-            ...(evTurnEnd?.empty ? { empty: true } : {}),
-            ...(evTurnEnd?.reason !== undefined ? { reason: evTurnEnd.reason } : {}),
-            ...(evTurnEnd?.error !== undefined ? { error: evTurnEnd.error } : {}),
-          })
+          const hit = busHitResult(registry, ev)
+          if (hit) finish(hit)
         }),
       )
     }
@@ -632,6 +623,9 @@ export interface RegisterOrchestrationToolsOptions {
   registry: SessionsRegistry
   sessionEvents: SessionEventBus
   eventRing: EventRing
+  /** The daemon's follow store. When wired, a `session_monitor` call that outlives its detach
+   *  threshold becomes a one-shot follow (`session-monitor-adapter.ts`). */
+  followStore?: SessionFollowStore
   workflowRunner?: WorkflowRunner
   supervisor?: CompletionPolicySupervisor
   /** When wired, exposes start/stop/list_inbound_watcher tools. */
@@ -1982,6 +1976,10 @@ export function registerOrchestrationTools(
   }
 
   // ── session_monitor ──────────────────────────────────────────────
+  // Process-level dependencies only: this registration runs again on every MCP connection.
+  if (opts.followStore) {
+    registerWaitAdapter("session_monitor", createSessionMonitorAdapter({ registry, followStore: opts.followStore }))
+  }
   server.tool(
     "session_monitor",
     "Block until ANY listed session fires a lifecycle event (or is already there). " +
@@ -2008,7 +2006,12 @@ export function registerOrchestrationTools(
         .min(1_000)
         .max(49_000)
         .optional()
-        .describe("Max wait in ms. Default 25 000. Stays under MCP request timeout."),
+        .describe(
+          "Max blocking wait in ms. Default 25 000. Stays under MCP request timeout. Bounds only the " +
+            "blocking part: once the call is detached (see the detach threshold) the wait lasts until the " +
+            "event, the follow's lifetime or a cancel, whatever this says. A value below the detach " +
+            "threshold keeps the synchronous answer.",
+        ),
       event: z
         .enum(["turn-end", "awaiting-input", "exited", "any"])
         .optional()
@@ -2025,19 +2028,12 @@ export function registerOrchestrationTools(
           "Event-ring cursor (from a prior session_events_poll nextCursor); a matching already-emitted event returns immediately."
         ),
     },
-    async input => {
+    async (input, extra) => {
       const timeout = input.timeoutMs ?? 25_000
       const targetEvent = input.event ?? "any"
 
       // Coalesce the accepted arg shapes into the watched-id list.
-      const fromSessionIds =
-        input.sessionIds === undefined
-          ? []
-          : Array.isArray(input.sessionIds)
-            ? input.sessionIds
-            : [input.sessionIds]
-      const singular = input.sessionId ?? input.idOrName ?? input.slug ?? input.id
-      const sessionIds = [...fromSessionIds, ...(singular ? [singular] : [])]
+      const sessionIds = watchedIdsOf(input)
       if (sessionIds.length === 0) {
         return {
           content: [
@@ -2075,71 +2071,12 @@ export function registerOrchestrationTools(
         timeoutMs: timeout,
         ...(input.since !== undefined ? { since: input.since } : {}),
         ...(callerScope ? { callerScope } : {}),
+        ...(extra.signal ? { signal: extra.signal } : {}),
       })
-
-      // The MCP tool's contract: a ring-replay hit echoes back the cursor
-      // (so callers can chain); the state/bus hit returns the event shape.
-      // monitorSessionWait returns the same fields — forward verbatim,
-      // including the `question` field (harness-parity) when present.
-      const payload: SessionMonitorResult = { ...result }
-      if (result.source === "ring" && input.since !== undefined) {
-        payload.since = input.since
-      }
-      // A timeout is exactly the moment a polling loop is grinding away —
-      // nudge shell-capable callers toward the uncapped CLI wait right when
-      // it'd help. Bash-less MCP clients just ignore the extra field.
-      if (result.timedOut) {
-        payload.hint =
-          "If you have shell access, prefer `agentproto sessions wait <id> " +
-          "[--until <event>]` instead of polling this tool in a loop — it's " +
-          "a scriptable blocking wait with no 49s cap."
-      }
-      // Fail loud on a silent no-op turn — same precedent as
-      // sessions-registry-agent-host.ts's `waitTurnEnd` (used by the
-      // workflow runner against the same bus event): a caller treating a
-      // bare "turn-end: success" as real progress is exactly the gap that
-      // let a bad auth/model config go unnoticed. `isError: true` so an
-      // agent reading the tool result sees a real failure, not a green
-      // check with a field it may not think to inspect.
-      if (result.empty === true) {
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                ...payload,
-                error:
-                  `session ${result.sessionId} produced an empty turn — no assistant output or ` +
-                  `tool call (commonly an auth failure or an invalid model id)`,
-              }),
-            },
-          ],
-          isError: true,
-        }
-      }
-      if (result.reason === "error") {
-        // `result.error` (when present) is the adapter's own captured
-        // message — fold it into the diagnostic text instead of letting
-        // the generic message below clobber it under the same JSON key.
-        const detail = result.error ? `: ${result.error}` : " (commonly an auth failure)"
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                ...payload,
-                error:
-                  `session ${result.sessionId} ended its turn with reason 'error' — the ` +
-                  `adapter reported a failed turn${detail}`,
-              }),
-            },
-          ],
-          isError: true,
-        }
-      }
-      return {
-        content: [{ type: "text", text: JSON.stringify(payload) }],
-      }
+      // Released with nothing to return (a wait that timed out at the same
+      // instant has none either): the detached subscription answers instead.
+      if (result.timedOut && isWaitRelease(extra.signal)) throw extra.signal.reason
+      return sessionMonitorToolResult(result, input.since)
     },
   )
 

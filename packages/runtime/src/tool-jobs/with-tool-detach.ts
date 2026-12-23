@@ -491,10 +491,21 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
         // start (which counts the job as open) have no await in between, so parallel calls cannot
         // all pass the cap.
         const capped = registry.openCount(caller) >= MAX_OPEN_TOOL_JOBS_PER_SESSION
+        // An adapter may know that nothing will ever wake the caller (`canDetach`): the call then stays
+        // synchronous like a capped one, without the cap note. A throw counts as false.
+        let waitable = true
+        if (adapter?.canDetach && !capped) {
+          try {
+            waitable = adapter.canDetach(args, caller) !== false
+          } catch {
+            waitable = false
+          }
+        }
+        const stays = capped || !waitable
         // A wait tool whose job is still running is converted to a subscription (design 5): the
         // job is marked detached, then, in the same synchronous step, the adapter arms its wake
         // and the blocking handler is released.
-        const convert = adapter !== undefined && gate !== undefined && !capped && registry.get(job.id)?.status === "running"
+        const convert = adapter !== undefined && gate !== undefined && !stays && registry.get(job.id)?.status === "running"
         let detachedJob: Awaited<ReturnType<ToolJobRegistry["markDetached"]>>
         if (convert) {
           const marking = registry.markDetached(job.id)
@@ -502,7 +513,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
           detachedJob = await marking
           if (!detachedJob) throw new Error(`${name}: the tool job could not be detached`)
         } else {
-          detachedJob = capped ? undefined : await registry.markDetached(job.id)
+          detachedJob = stays ? undefined : await registry.markDetached(job.id)
         }
         if (!detachedJob) {
           // The cap is reached, or the registry could not take the job over: stay synchronous. A call

@@ -5490,9 +5490,7 @@ export async function createGateway(
     // MCP Apps host verbs — same root-/mcp-only exposure as mcp_imported_*.
     registerMcpAppHostTools(server, { service: mcpAppsHost })
     registerOrchestrationTools(server, {
-      registry: sessions,
-      sessionEvents,
-      eventRing,
+      registry: sessions, sessionEvents, eventRing, followStore: sessionFollowStore,
       supervisor,
       activityProjector,
       taskLedger, delegatedAnswers: { approvals: approvalsEngine },

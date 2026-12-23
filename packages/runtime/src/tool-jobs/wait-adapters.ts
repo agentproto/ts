@@ -52,6 +52,14 @@ export interface ToolJobHandle {
 export interface WaitDetachAdapter<Args = Record<string, unknown>> {
   /** Called at the threshold with the call's arguments (without `detach`): arm the wake, synchronously. */
   subscribe(args: Args, job: ToolJobHandle): Promise<void>
+  /**
+   * Optional. Asked at the threshold (also for `always`), in the same synchronous step as the
+   * conversion, with the call's arguments and the caller. False means nothing will ever wake the
+   * caller (no event can come): the call stays synchronous and answers exactly as it would without
+   * detach, with no job, no subscription and no cap note. Absent or true: the call converts. A throw
+   * counts as false.
+   */
+  canDetach?(args: Args, callerSessionId: string): boolean
   /** Called once when the job ends (settle, cancel, session kill, expiry). Idempotent, never throws. */
   unsubscribe(job: ToolJobHandle): Promise<void>
 }
@@ -96,5 +104,6 @@ export function waitAdapterOf(tool: string): WaitDetachAdapter | undefined {
   return {
     subscribe: (args, job) => found.subscribe(args as never, job),
     unsubscribe: job => found.unsubscribe(job),
+    ...(found.canDetach ? { canDetach: (args, caller) => found.canDetach!(args as never, caller) } : {}),
   }
 }

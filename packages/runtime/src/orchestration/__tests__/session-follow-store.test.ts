@@ -221,4 +221,53 @@ describe("session-follow-store", () => {
     expect(store.upsert({ follower: "z", selector: { all: true, cwdPrefix: "/w" } }).created).toBe(true)
     expect(store.upsert({ follower: "z", selector: { cwdPrefix: "/w", all: true } }).created).toBe(false)
   })
+
+  describe("one-shot follows", () => {
+    it("never merges with a standing follow of the same selector, in either order", () => {
+      const store = createSessionFollowStore({ persist: false })
+      const standing = store.upsert({ follower: "c", selector: { sessionIds: ["w"] } })
+      const once = store.upsert({ follower: "c", selector: { sessionIds: ["w"] }, once: true, key: "k1" })
+      expect(once.created).toBe(true)
+      expect(once.follow.id).not.toBe(standing.follow.id)
+      expect(store.get(standing.follow.id)?.once).toBeUndefined()
+      const again = store.upsert({ follower: "c", selector: { sessionIds: ["w"] } })
+      expect(again.follow.id).toBe(standing.follow.id)
+      expect(store.list()).toHaveLength(2)
+    })
+
+    it("is matched by its own key only: a standing follow with the same key is not replaced", () => {
+      const store = createSessionFollowStore({ persist: false })
+      const standing = store.upsert({ follower: "c", selector: { sessionIds: ["a"] }, key: "same" })
+      const once = store.upsert({ follower: "c", selector: { sessionIds: ["b"] }, key: "same", once: true })
+      expect(once.created).toBe(true)
+      expect(store.get(standing.follow.id)?.selector.sessionIds).toEqual(["a"])
+      const replaced = store.upsert({ follower: "c", selector: { sessionIds: ["b"] }, key: "same", once: true })
+      expect(replaced.created).toBe(false)
+      expect(replaced.follow.id).toBe(once.follow.id)
+    })
+
+    it("consumeOnce removes synchronously, only once, only a one-shot, and stays quiet to removal listeners", () => {
+      const store = createSessionFollowStore({ persist: false })
+      const removed: string[] = []
+      store.onRemoved(f => removed.push(f.id))
+      const standing = store.upsert({ follower: "c", selector: { all: true } }).follow
+      const once = store.upsert({ follower: "c", selector: { sessionIds: ["w"] }, once: true }).follow
+      expect(store.consumeOnce(standing.id)).toBeUndefined()
+      expect(store.consumeOnce(once.id)?.id).toBe(once.id)
+      expect(store.consumeOnce(once.id)).toBeUndefined()
+      expect(removed).toEqual([])
+      store.remove(standing.id)
+      expect(removed).toEqual([standing.id])
+    })
+
+    it("persists, and an old record without the field loads as a standing follow", () => {
+      const first = createSessionFollowStore({ filePath: file })
+      const once = first.upsert({ follower: "c", selector: { sessionIds: ["w"] }, once: true }).follow
+      const standing = first.upsert({ follower: "c", selector: { all: true } }).follow
+      first.flushSync()
+      const second = createSessionFollowStore({ filePath: file })
+      expect(second.get(once.id)?.once).toBe(true)
+      expect(second.get(standing.id)?.once).toBeUndefined()
+    })
+  })
 })

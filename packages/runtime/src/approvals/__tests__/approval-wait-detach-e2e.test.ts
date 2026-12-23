@@ -95,6 +95,13 @@ const flush = async (): Promise<void> => {
   for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(1)
 }
 
+/**
+ * The settle is notified only after real file writes (mkdir, writeFile, chmod),
+ * which fake ticks do not wait for: poll on a real-time limit instead.
+ */
+const settled = (count: number): Promise<void> =>
+  vi.waitFor(() => expect(reports).toHaveLength(count), { timeout: 5_000, interval: 5 })
+
 describe("approval_wait through the wrapper", () => {
   it("detached then approved: one settle, the report holds the final record, no notice", async () => {
     const rec = ask()
@@ -104,6 +111,7 @@ describe("approval_wait through the wrapper", () => {
 
     await engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
     await flush()
+    await settled(1)
 
     expect(reports).toHaveLength(1)
     expect(reports[0]).toMatchObject({ id: detached.jobId, status: "done" })
@@ -132,6 +140,7 @@ describe("approval_wait through the wrapper", () => {
     const detached = await wait(rec.id, "always")
     await vi.advanceTimersByTimeAsync(61_000)
     await flush()
+    await settled(1)
 
     expect(reports).toHaveLength(1)
     expect(reports[0]).toMatchObject({ id: detached.jobId, status: "done" })
@@ -145,7 +154,7 @@ describe("approval_wait through the wrapper", () => {
     const cancelled = parse(await client.callTool({ name: "tool_job_cancel", arguments: { jobId: detached.jobId } }))
     expect(cancelled).toMatchObject({ cancelled: true, stopped: true })
     await flush()
-    expect(readApprovalRecord(home, rec.id)!.lateWake).toBeUndefined()
+    await vi.waitFor(() => expect(readApprovalRecord(home, rec.id)!.lateWake).toBeUndefined(), { timeout: 5_000, interval: 5 })
 
     const before = reports.length
     await engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
@@ -160,7 +169,7 @@ describe("approval_wait through the wrapper", () => {
     await wait(rec.id, "always")
     expect(registry.cancelAllForCaller(CALLER)).toBe(1)
     await flush()
-    expect(readApprovalRecord(home, rec.id)!.lateWake).toBeUndefined()
+    await vi.waitFor(() => expect(readApprovalRecord(home, rec.id)!.lateWake).toBeUndefined(), { timeout: 5_000, interval: 5 })
 
     await engine.decideByChannel(rec.id, "deny", WEB_CLICK_CHANNEL, evidence)
     await flush()
@@ -173,10 +182,11 @@ describe("approval_wait through the wrapper", () => {
     await engine.decideByChannel(rec.id, "deny", WEB_CLICK_CHANNEL, evidence)
     const detached = await wait(rec.id, "always")
     await flush()
+    await settled(1)
     expect(reports).toHaveLength(1)
     expect(reports[0]).toMatchObject({ id: detached.jobId, status: "done" })
     expect(parse(reports[0]!.result)).toMatchObject({ id: rec.id, status: "denied" })
     expect(sent).toEqual([])
-    expect(readApprovalRecord(home, rec.id)!.lateWake).toBeUndefined()
+    await vi.waitFor(() => expect(readApprovalRecord(home, rec.id)!.lateWake).toBeUndefined(), { timeout: 5_000, interval: 5 })
   })
 })
