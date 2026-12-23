@@ -385,6 +385,10 @@ its normal path: a turn, or the queue. Implemented in
   pending children (or says there are none). Without it a detached wait has
   no time limit. No effect on a call that returns synchronously. The timer is
   cleared on unsubscribe;
+- a second blocking `inbox_wait` by the same caller while a job is open takes
+  the message as before (the live waiter goes first); the open job sees the
+  arrival edge too and settles, so its report may name a message that call
+  already returned. One report, nothing lost;
 - messages already in the inbox are still returned synchronously, also with
   `detach: "always"`.
 
