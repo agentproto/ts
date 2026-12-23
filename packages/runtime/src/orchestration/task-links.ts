@@ -193,26 +193,69 @@ export interface PrTextLinker {
   clear(): void
 }
 
+/** Longest one text read may take before it counts as a failure. */
+export const PR_TEXT_READ_TIMEOUT_MS = 20_000
+/** Reads tried per PR (the first one at open time included) before the url is given up. */
+export const PR_TEXT_MAX_ATTEMPTS = 6
+/** Backoff cap, in retry passes: after the n-th failure the url waits 2^(n-1) passes, at most this many. */
+const PR_TEXT_MAX_BACKOFF_PASSES = 16
+
 /**
  * Links a PR to its session's tasks at once, then reads its title, branch and
  * body and links the tasks they name (`Closes task_…` / plain mentions). A
- * read that fails is retried on later sweeps until it succeeds once, then the
- * url is never asked again. Best-effort: never throws, never blocks.
+ * read that fails (or takes over {@link PR_TEXT_READ_TIMEOUT_MS}) is retried on
+ * later passes with a growing wait, walking the waiting urls with a rotating
+ * cursor so no url starves the others; once one read succeeds the url is never
+ * asked again, and after {@link PR_TEXT_MAX_ATTEMPTS} failures it is dropped.
+ * Best-effort: never throws, never blocks.
  */
 export function createPrTextLinker(writer: TaskLinkWriter, read: PrTextReader | undefined): PrTextLinker {
-  const pending = new Map<string, { url: string; number: number }>()
-  const attempt = async (pr: { url: string; number: number }): Promise<void> => {
+  interface Waiting {
+    url: string
+    number: number
+    attempts: number
+    /** First retry pass this url may be read in. */
+    dueAt: number
+  }
+  const pending = new Map<string, Waiting>()
+  let pass = 0
+  let cursor = 0
+
+  const readBounded = (url: string): Promise<string | null> =>
+    new Promise<string | null>(resolve => {
+      const timer = setTimeout(() => resolve(null), PR_TEXT_READ_TIMEOUT_MS)
+      timer.unref?.()
+      read!(url).then(
+        text => {
+          clearTimeout(timer)
+          resolve(text)
+        },
+        () => {
+          clearTimeout(timer)
+          resolve(null)
+        },
+      )
+    })
+
+  const attempt = async (pr: { url: string; number: number }, attempts: number): Promise<void> => {
     if (!read) return
-    try {
-      const text = await read(pr.url)
-      if (text === null) {
-        pending.set(pr.url, pr)
+    const text = await readBounded(pr.url)
+    if (text === null) {
+      if (attempts >= PR_TEXT_MAX_ATTEMPTS) {
+        pending.delete(pr.url)
         return
       }
-      pending.delete(pr.url)
-      if (text) writer.linkPr({ ...pr, text })
-    } catch {
-      pending.set(pr.url, pr)
+      const wait = Math.min(2 ** (attempts - 1), PR_TEXT_MAX_BACKOFF_PASSES)
+      pending.set(pr.url, { ...pr, attempts, dueAt: pass + wait })
+      return
+    }
+    pending.delete(pr.url)
+    if (text) {
+      try {
+        writer.linkPr({ ...pr, text })
+      } catch {
+        // Swallowed: a link failure must not break the sweep.
+      }
     }
   }
   return {
@@ -222,12 +265,22 @@ export function createPrTextLinker(writer: TaskLinkWriter, read: PrTextReader | 
       } catch {
         // Swallowed: a link failure must not break PR recording.
       }
-      void attempt(pr)
+      void attempt(pr, 1)
     },
     async retryPending(max = 10) {
-      for (const pr of [...pending.values()].slice(0, max)) await attempt(pr)
+      pass++
+      const due = [...pending.values()].filter(w => w.dueAt <= pass)
+      if (due.length === 0) return
+      const start = cursor % due.length
+      const batch = [...due.slice(start), ...due.slice(0, start)].slice(0, max)
+      cursor = (start + batch.length) % due.length
+      for (const w of batch) await attempt(w, w.attempts + 1)
     },
-    clear: () => pending.clear(),
+    clear() {
+      pending.clear()
+      pass = 0
+      cursor = 0
+    },
   }
 }
 

@@ -8,7 +8,15 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createSessionEventBus, type PrSettledEvent } from "../sessions/event-bus.js"
 import { createTaskLedger, type TaskCaller, type TaskRecord } from "../orchestration/task-ledger.js"
-import { createPrTextLinker, linkSpawnedTask, mergePrLink, taskBoardPin, taskRefsInText } from "../orchestration/task-links.js"
+import {
+  PR_TEXT_MAX_ATTEMPTS,
+  PR_TEXT_READ_TIMEOUT_MS,
+  createPrTextLinker,
+  linkSpawnedTask,
+  mergePrLink,
+  taskBoardPin,
+  taskRefsInText,
+} from "../orchestration/task-links.js"
 import {
   PR_SETTLE_SWEEP_INTERVAL_MS,
   createActivityProjector,
@@ -172,7 +180,7 @@ describe("linkPr", () => {
     expect(read(ledger, named.taskId).prs?.[0]?.linkedBy).toBe("closing-word")
   })
 
-  it("a failed text read is retried until it succeeds once, then never asked again", async () => {
+  it("a failed text read is retried (with a growing wait) until it succeeds once, then never asked again", async () => {
     const { ledger } = harness()
     const named = mk(ledger)
     const answers: (string | null)[] = [null, null, `Closes ${named.taskId}`]
@@ -181,13 +189,52 @@ describe("linkPr", () => {
     linker.opened("sess_a", PR)
     await new Promise(r => setTimeout(r, 0))
     expect(reader).toHaveBeenCalledTimes(1)
-    await linker.retryPending()
-    expect(reader).toHaveBeenCalledTimes(2)
-    await linker.retryPending()
+    for (let i = 0; i < 6; i++) await linker.retryPending()
     expect(reader).toHaveBeenCalledTimes(3)
     expect(readTaskPrs(ledger, named.taskId)).toEqual([{ ...PR, linkedBy: "closing-word" }])
-    await linker.retryPending()
+    for (let i = 0; i < 6; i++) await linker.retryPending()
     expect(reader).toHaveBeenCalledTimes(3)
+  })
+
+  it("urls that never read are given up after a cap and do not starve a readable one", async () => {
+    const { ledger } = harness()
+    const named = mk(ledger)
+    const calls = new Map<string, number>()
+    let late = 0
+    const reader = vi.fn(async (url: string) => {
+      calls.set(url, (calls.get(url) ?? 0) + 1)
+      if (url.endsWith("/pull/99")) return ++late >= 2 ? `Fixes ${named.taskId}` : null
+      return null
+    })
+    const linker = createPrTextLinker(ledger, reader)
+    for (let n = 1; n <= 12; n++) linker.opened("sess_a", { url: `https://example.test/pull/${n}`, number: n })
+    linker.opened("sess_a", { url: "https://example.test/pull/99", number: 99 })
+    await new Promise(r => setTimeout(r, 0))
+    for (let i = 0; i < 40; i++) await linker.retryPending(3)
+    expect(readTaskPrs(ledger, named.taskId)?.[0]?.linkedBy).toBe("closing-word")
+    for (let n = 1; n <= 12; n++) expect(calls.get(`https://example.test/pull/${n}`)).toBe(PR_TEXT_MAX_ATTEMPTS)
+    const before = reader.mock.calls.length
+    for (let i = 0; i < 40; i++) await linker.retryPending(3)
+    expect(reader.mock.calls.length).toBe(before)
+  })
+
+  it("a read that hangs counts as a failure after the timeout and does not block the pass", async () => {
+    vi.useFakeTimers()
+    try {
+      const { ledger } = harness()
+      const reader = vi.fn(() => new Promise<string | null>(() => {}))
+      const linker = createPrTextLinker(ledger, reader)
+      linker.opened("sess_a", PR)
+      await vi.advanceTimersByTimeAsync(PR_TEXT_READ_TIMEOUT_MS)
+      let done = false
+      const pass = linker.retryPending().then(() => (done = true))
+      await vi.advanceTimersByTimeAsync(PR_TEXT_READ_TIMEOUT_MS)
+      await pass
+      expect(done).toBe(true)
+      expect(reader).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("a root spawn names a task on a tree board: authorized as the spawner, board stamped on the child", () => {
