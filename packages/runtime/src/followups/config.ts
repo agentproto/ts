@@ -36,9 +36,27 @@ export type FollowupsLauncherConfig =
  *                find out what is in the way. Off when absent. A wait with no
  *                owner keeps the steps. With `steps: []` nothing is ever
  *                presented twice.
+ *   reengageNote what the notice asks that agent to do, instead of the default
+ *                instructions (at most 1000 characters). Two rules are always
+ *                added and cannot be changed: silence is not an agreement; one
+ *                message per subject, no second attempt.
+ *   reengageByAgent  { "<agent label>": { after?, note? } }: the same two
+ *                settings for one owning agent. `after` is a duration, or false
+ *                to turn it off for that agent, whose waits then follow the
+ *                steps. It also works with no general `reengageAfter`. What is
+ *                absent or invalid follows the general value. It also sets how
+ *                far apart two notices to that agent are.
  *
- * When the steps are used up the wait is listed in the review and stays open:
- * the host never closes a wait on its own. Read at boot.
+ *   e.g. { "steps": [], "reengageAfter": "P2D",
+ *          "reengageByAgent": {
+ *            "sales": { "after": "P1D", "note": "Offer a smaller first step." },
+ *            "accounting": { "after": "P4D" },
+ *            "release-bot": { "after": false } } }
+ *
+ * When the steps are used up the wait is listed in the review and stays open;
+ * if its owner is still to be told (`reengageAfter`), it is listed once that is
+ * done. The host never closes a wait on its own. Read at boot. An invalid
+ * value is reported in the log and falls back; it never stops the daemon.
  */
 export interface FollowupsConfig {
   /** Starts a fresh session of an agent when none carrying its operator label
@@ -62,5 +80,7 @@ export interface FollowupsConfig {
     maxSnoozes?: number
     dropLabel?: string
     reengageAfter?: string
+    reengageNote?: string
+    reengageByAgent?: Record<string, { after?: string | false; note?: string }>
   }
 }

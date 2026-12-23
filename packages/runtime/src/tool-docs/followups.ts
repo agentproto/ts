@@ -76,7 +76,7 @@ export const followupsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "An agent lists its own follow-ups only; `owner` and `principal` filters are for the operator.",
         "A wait whose approval expired shows `unanswered` and still has no `outcome`: that is not an approval.",
-        "`represent.reengagedAt` means nobody answered for the delay the operator set (`followups.represent.reengageAfter`) and you were told, once: the card is not sent again. Find out why before asking anything again; it is not an answer.",
+        "`represent.reengagedAt` means nobody answered for the delay the operator set (`followups.represent.reengageAfter`, or its own value for your agent in `reengageByAgent`) and you were told, once: the card is not sent again. Find out why before asking anything again; it is not an answer.",
         "`represent` shows how many times the human was asked and whether the wait is in the `review` (calendar over, still open). The human's \"later\" and \"drop it\" answers come through their channel only: no tool here sets them.",
       ],
     },

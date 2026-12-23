@@ -13,7 +13,8 @@ closes it. Two kinds:
 - **wait**: you need an answer from a human. The daemon keeps it in that
   human's queue and presents it again on the host's rhythm. If the operator
   set `followups.represent.reengageAfter`, a wait still unanswered after that
-  delay is not presented any more: you are told once instead. An unanswered
+  delay is not presented any more: you are told once instead. The operator can
+  set another delay, or other instructions, for your agent. An unanswered
   wait is never an approval.
 
 The conduct around these records (when to promise, when to ask, how to close

@@ -106,6 +106,9 @@ export interface WaitRepresentation {
   awaitingSince?: string
   /** When the owner was told, once and for good, that this wait is silent. */
   reengagedAt?: string
+  /** Failed attempts to tell the owner so. Apart from `deliveryAttempts`, so
+   *  they never eat into the notice of a later expiry. */
+  ownerAttempts?: number
   /** The wait left the calendar and is listed in the review. It stays open:
    *  the host never closes it. */
   review?: { since: string; reason: ReviewReason }
