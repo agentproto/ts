@@ -55,6 +55,7 @@ Pick whichever matches what you're trying to do:
 - [`agentproto install-mcp`](./verbs/install-mcp.md) — register the daemon's MCP server with installed coding CLIs
 - [`agentproto jury`](./verbs/jury.md) — run, inspect, and cancel multi-agent juries (blind scores, reveal, bounded debate)
 - [`agentproto mcp-bridge`](./verbs/mcp-bridge.md) — stdio MCP proxy to the daemon `/mcp` endpoint
+- [`agentproto operator-credential`](./verbs/operator-credential.md) — the secret file this machine uses to show its daemon that a call is the operator's own (`status`, `rotate`)
 - [`agentproto mcp-app`](./verbs/mcp-app.md) — stdio MCP server scoped to one installed app's tools
 - [`agentproto mcp`](./verbs/mcp.md) — imported-MCP maintenance: OAuth login for remote MCPs, move secrets to the keychain, mount imports natively per adapter
 - [`agentproto models`](./verbs/models.md) — list runnable models per adapter with provider-key status
