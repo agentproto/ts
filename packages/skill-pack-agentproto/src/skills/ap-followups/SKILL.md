@@ -11,7 +11,9 @@ closes it. Two kinds:
 - **commitment**: you owe an act. The daemon holds the date and wakes your
   agent identity when it is due, whether a session of yours is alive or not.
 - **wait**: you need an answer from a human. The daemon keeps it in that
-  human's queue and presents it again on the host's rhythm. An unanswered
+  human's queue and presents it again on the host's rhythm. If the operator
+  set `followups.represent.reengageAfter`, a wait still unanswered after that
+  delay is not presented any more: you are told once instead. An unanswered
   wait is never an approval.
 
 The conduct around these records (when to promise, when to ask, how to close
@@ -74,7 +76,37 @@ down), re-check that the commitment still makes sense before acting.
 {"tool": "followup_redate", "args": {"id": "fu_example", "dueIn": "P1D", "reason": "The provider's report for yesterday is published tomorrow morning"}}
 ```
 
+## Task: you were told a wait is `silent`
+
+Nobody answered, and the daemon has stopped presenting the card. The notice
+lists all your silent waits, with when each was asked and how many times it was
+presented, then your other open waits. You get it once per wait.
+
+1. Look for an answer given elsewhere: another channel, another session, a
+   voice note. If there is one, apply it.
+2. Is the request still useful? Can you go on without it?
+3. If a question remains, write one message per subject, not per wait. Do not
+   copy the card. Say there was no reply, say what you think is in the way, ask
+   one open question. The `proactivity` skill has the conduct.
+4. Turn the reply into a change: cancel the pending approval, withdraw the
+   question, or raise a smaller or corrected request.
+
+If that message gets no reply either, send no other. The waits stay listed.
+
+## Task: a wait's approval expired
+
+The notice says `subject-expired`. Nobody can answer that request any more:
+raise a fresh one if it is still useful, then close the old wait.
+
+```json
+{"tool": "followup_close", "args": {"id": "fu_example", "outcome": "withdrawn", "reason": "Expired unanswered; replaced by a smaller request"}}
+```
+
 ## Gotchas
+
+- A yes opens a commitment to act on it. It closes by itself only when you
+  consume the approval; if you acted without consuming it, close it `kept`
+  with evidence.
 
 - Re-dates are bounded over the commitment's lineage: closing and reopening the
   same promise does not reset the count. Past the bound, close it.

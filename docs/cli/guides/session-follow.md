@@ -173,10 +173,31 @@ digest is delivered exactly as before and the ledger records the verdict with
 }
 ```
 
-Keys match the envelope `type` (`session.turn_ended`, `session.awaiting_input`,
+Keys match the envelope `type` (`session.turn.ended`, `session.awaiting_input`,
 `github.check_suite.completed`, ...). A trailing `*` matches a prefix and a bare
 `*` matches everything. An exact key beats every glob; otherwise the longest
 matching prefix wins. The same switch governs sentinel delivery.
+
+For session follows the envelope type is not the follow event name. The
+delivery ledger (`delivery-ledger.jsonl`) records a follow line under the short
+event name in its `type` field, so a value copied from the ledger is not a
+valid key. Use the right-hand column:
+
+| Follow event (ledger `type`) | Envelope type (key in `delivery.apply.types`) |
+| --- | --- |
+| `turn-end` | `session.turn.ended` |
+| `awaiting-input` | `session.awaiting_input` |
+| `exited` | `session.exited` |
+| `crashed` | `session.crashed` |
+| `pr-opened` | `session.pr_opened` |
+| `pr-merged` | `session.pr_merged` |
+| `task-changed` | `session.task_changed` |
+
+Note the dot in `session.turn.ended`: the other types use an underscore. The
+config accepts any string as a key, so a key that matches no type (for example
+`session.turn_ended` or `turn-end`) is stored without an error and applies
+nothing. To check that a key took effect, look at the ledger lines written
+after the change: lines for that event carry `"applied": true`.
 
 Once a type is applied, its classified level becomes the delivery tier: `3`
 and `2` deliver as a wake (`next-turn`), `1` at `fyi`, and `0` is dropped.

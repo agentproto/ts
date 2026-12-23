@@ -159,6 +159,10 @@ describe("spawnAgentSession: async worktree branch parity with the synchronous b
     expect(sync.start.resumeSessionId).toBe("acp_prev_conversation")
     expect(sync.start.configDir).toBe(join(root, "cfg-prev"))
     expect(async.startNormalized).toEqual(sync.startNormalized)
+    // Both rows name the dir the driver runs on, or the next resume looks elsewhere.
+    for (const run of [sync, async]) {
+      expect(run.h.registry.get(run.id)?.adapterConfigDir).toBe(join(root, "cfg-prev"))
+    }
     // The resume was accepted: both rows claim the same continuity.
     expect(async.h.registry.get(async.id)?.resumedFrom).toBe("sess_prevrow")
     expect(async.h.registry.get(async.id)?.resumeVia).toBe(sync.h.registry.get(sync.id)?.resumeVia)

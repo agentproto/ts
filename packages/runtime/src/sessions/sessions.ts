@@ -31,9 +31,9 @@ import type { McpAppToolCallRecord } from "../mcp/apps-host.js"
 import type { SessionConfigOption, SessionMode } from "@agentproto/acp/client"
 import { spawn, type ChildProcess } from "node:child_process"
 import { EventEmitter } from "node:events"
-import { mkdirSync, writeFileSync, promises as fs, readFileSync, existsSync, watch as watchFsPath } from "node:fs"
-import type { FSWatcher } from "node:fs"
+import { mkdirSync, writeFileSync, promises as fs, readFileSync, existsSync, watch as watchFsPath, type FSWatcher } from "node:fs"
 import { hasNativeConversation, RESUME_STRATEGIES } from "../lifecycle/resume-strategies.js"
+import { removedHarnessMessage } from "../harness-slug-hint.js"
 import type { PrFooterState } from "../git/provenance-stamp.js"
 import { canonicalPrUrl } from "../review/pr-url.js"
 import { computeAgentRoleRefresh, renderRoleUpdateNotice } from "../orchestration/agent-role-refresh.js"
@@ -46,7 +46,7 @@ import {
   isConversationTerminal,
 } from "../conversations/conversation-store.js"
 import { readCommandLogEntry, writeCommandLogEntry } from "../command-log.js"
-import { readSandboxLedger } from "../sandbox/ledger.js"
+import { sandboxLedgerLookup, type SandboxLedgerLookup } from "../sandbox/ledger.js"
 import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "../tools/tool-call-log.js"
 import { readUsageSnapshots as readUsageSnapshotLines } from "../accounts/usage-snapshot-log.js"
 import { stripTerminalQueries } from "../terminal-query-filter.js"
@@ -119,6 +119,7 @@ import {
   type SessionBackgroundTask,
 } from "../automation/background-task-wake.js"
 import {
+  busyDescendants as busyDescendantsOf,
   finalizeWaitingOn,
   rowWaitRefs,
   type WaitingOnContext,
@@ -140,6 +141,7 @@ import { markSessionTraced } from "./trace-metadata.js"
 import { artifactMarkerLines, formatToolCall, formatToolResult } from "../tools/tool-presenter.js"
 import { createTranscriptWriter, sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { createColdHistory, historyLineageIds, readHistorySnapshot } from "./history-snapshot.js"
+import { compactTerminalRows, finalOutputTail, persistedDescriptor, TERMINAL_ROW_SWEEP_MS } from "./registry-compaction/terminal-rows.js"
 import {
   runSessionRetentionPass,
   type SessionRetentionOptions,
@@ -990,10 +992,11 @@ function stampAlive(desc: SessionDescriptor): void {
 /** Read-time liveness projection for BOTH planes: the local OS process
  *  (`stampProcessAlive`, which also stamps the status-derived `alive`
  *  above) and, for remote sandbox sessions, the box's provider-liveness
- *  ledger verdict (`stampSandboxLiveness`). */
-function stampReadLiveness(desc: SessionDescriptor): void {
+ *  ledger verdict (`stampSandboxLiveness`). A pass over many rows passes ONE
+ *  `sandboxLedgerLookup()` so the ledger file is read once, not per row. */
+function stampReadLiveness(desc: SessionDescriptor, ledger: SandboxLedgerLookup = sandboxLedgerLookup()): void {
   stampProcessAlive(desc)
-  stampSandboxLiveness(desc)
+  stampSandboxLiveness(desc, ledger)
 }
 
 /** Compute `desc.processAlive` from `desc.pid` via the standard POSIX
@@ -1019,21 +1022,18 @@ function stampProcessAlive(desc: SessionDescriptor): void {
   }
 }
 
-/** Project the sandbox ledger's provider-liveness verdict
- *  (`sandboxAlive`/`sandboxCheckedAt`, stamped by the `GET /sandboxes/:id/
- *  alive` route, `sandbox list`'s probe, or a reconnect that hit the
- *  provider's not-found) onto a REMOTE session's descriptor at read time —
- *  same convention as `stampProcessAlive`: ephemeral, never persisted, and
- *  the descriptor's only box-death signal since a remote session has no
- *  local PID. No-op (fields deleted) for local sessions or boxes never
- *  probed — absent must never be read as "alive". */
-function stampSandboxLiveness(desc: SessionDescriptor): void {
+/** Project the ledger's provider-liveness verdict (`sandboxAlive`/`sandboxCheckedAt`,
+ *  stamped by `GET /sandboxes/:id/alive`, `sandbox list`'s probe, or a reconnect
+ *  that hit not-found) onto a REMOTE row at read time: ephemeral like
+ *  `stampProcessAlive`, the only box-death signal of a row with no local PID.
+ *  Fields deleted for local rows and never-probed boxes (absent is not "alive"). */
+function stampSandboxLiveness(desc: SessionDescriptor, ledger: SandboxLedgerLookup): void {
   if (!desc.sandboxId) {
     delete desc.sandboxAlive
     delete desc.sandboxCheckedAt
     return
   }
-  const row = readSandboxLedger().find(e => e.sandboxId === desc.sandboxId)
+  const row = ledger(desc.sandboxId)
   if (!row || row.sandboxAlive === undefined) {
     delete desc.sandboxAlive
     delete desc.sandboxCheckedAt
@@ -1437,6 +1437,8 @@ export function createSessionsRegistry(opts?: {
    *  / `daemon.sessionRetentionDays`) — what `pruneSessionDirs` uses for an
    *  option its caller leaves unset. Omitted ⇒ review lanes 7 days, others off. */
   sessionRetention?: { reviewMaxAgeDays?: number | null; maxAgeDays?: number | null }
+  /** Interval of the terminal-row compaction sweep (`compactTerminalRows`); 0 disables it. */
+  terminalRowSweepMs?: number
   /** Adapter-config cache retention (`daemon.adapterCacheRetentionDays`):
    *  default for `pruneAdapterConfigCaches`, plus the root it sweeps
    *  (default `~/.agentproto/adapter-config`; tests pin a tmpdir). */
@@ -1526,13 +1528,12 @@ export function createSessionsRegistry(opts?: {
    *  continue-fresh / stop. Default 30s. */
   contextRescueSettleMs?: number
   holdsTask?: (desc: SessionDescriptor) => boolean; holdsApproval?: (id: string) => boolean; holdsToolJob?: (id: string) => boolean
-  /** Builds the cross-session `waitingOn` index (follows, watches, scheduled
-   *  prompts, held approvals; see `buildWaitingOnIndex`). Called ONCE per
-   *  `list()` / `listSummaries()` / `get()` call, never per row; `ctx`
-   *  carries every known session for naming and agent-label resolution.
-   *  Must not read back through this registry. Omitted: only the per-row
-   *  sources (background tasks, busy sub-agents, supervisors, restarts)
-   *  fill `waitingOn`. */
+  /** Builds the cross-session `waitingOn` index (see `buildWaitingOnIndex`), ONCE per
+   *  `list()` / `listSummaries()` / `get()` call, never per row. `ctx.sessions` iterates every
+   *  in-memory row, `ctx.sessionById` names one; `get(id)` also sets `ctx.only = id`, and
+   *  its index may then hold that row alone. Must not read back through this registry.
+   *  Omitted: only the per-row sources (background tasks, busy sub-agents, supervisors,
+   *  restarts) fill `waitingOn`. */
   waitingOnIndex?: (ctx: WaitingOnContext) => WaitingOnIndex
 }): SessionsRegistry {
   // `persistPath` names one exact file, so passing it means "don't
@@ -1709,38 +1710,18 @@ export function createSessionsRegistry(opts?: {
     desc.watchers = watchersById.get(desc.id) ?? 0
     desc.watcherDetails = [...(watcherDetailsById.get(desc.id) ?? [])]
   }
-  /** Read-time subtree rollup (#session-visibility): for every session, how
-   *  many of its descendants (via `parentSessionId`) are currently mid-turn.
-   *  Computed by walking each busy session's ancestor chain and crediting each
-   *  ancestor — O(n · depth), with a per-walk cycle guard. A descendant counts
-   *  only while genuinely mid-turn (busy AND alive), so a stale busy flag on a
-   *  killed child doesn't make a parent look like it's still delegating. */
-  const busyDescendants = (): Map<string, string[]> => {
-    const all = Array.from(sessions.values())
-    const parentOf = new Map<string, string | undefined>(all.map(s => [s.desc.id, s.desc.parentSessionId]))
-    const busy = new Map<string, string[]>()
-    for (const s of all) {
-      const d = s.desc
-      const midTurn = d.busy === true && (d.status === "running" || d.status === "starting")
-      if (!midTurn) continue
-      const seen = new Set<string>([d.id])
-      let pid = d.parentSessionId
-      while (pid && !seen.has(pid)) {
-        seen.add(pid)
-        const list = busy.get(pid)
-        if (list) list.push(d.id)
-        else busy.set(pid, [d.id])
-        pid = parentOf.get(pid)
-      }
-    }
-    return busy
-  }
-  /** One `waitingOn` index per read call (see the `waitingOnIndex` option).
-   *  A throwing provider degrades to the per-row sources only. */
-  const readWaitingOnIndex = (): WaitingOnIndex | undefined => {
+  /** Every in-memory descriptor (archived included, as before), re-iterable and never
+   *  copied: a one-row read may not walk it at all. */
+  const liveDescs: Iterable<SessionDescriptor> = { *[Symbol.iterator]() { for (const rt of sessions.values()) yield rt.desc } }
+  /** Busy-descendant rollup (`busyDescendantsOf`); `only` = a one-row read. */
+  const busyDescendants = (only?: string): Map<string, string[]> =>
+    busyDescendantsOf(liveDescs, id => sessions.get(id)?.desc.parentSessionId, only)
+  /** One `waitingOn` index per read call (see the `waitingOnIndex` option);
+   *  `only` scopes it to one row. A throwing provider degrades to the per-row sources only. */
+  const readWaitingOnIndex = (only?: string): WaitingOnIndex | undefined => {
     if (!opts?.waitingOnIndex) return undefined
     try {
-      return opts.waitingOnIndex({ sessions: Array.from(sessions.values(), rt => rt.desc) })
+      return opts.waitingOnIndex({ sessions: liveDescs, sessionById: id => sessions.get(id)?.desc, ...(only !== undefined ? { only } : {}) })
     } catch (err) {
       console.warn(`[sessions] waitingOn index failed: ${(err as Error).message}`)
       return undefined
@@ -1800,7 +1781,7 @@ export function createSessionsRegistry(opts?: {
   // Guards `shutdown()` from running twice — double-stop happens in
   // serve --interactive's Ctrl-C race; without this, the second
   // call writes an empty snapshot over the real one.
-  let shutdownDone = false; const sweeper = createEndedSessionSweeper<SessionRuntime>({ isBoxSession: rt => isProviderBoxSession(rt.desc), killChild: (rt, sig) => killChildIfSpawned(rt.child, sig), log: (rt, line) => appendLine(rt, line, "stderr") })
+  let compactionTimer: ReturnType<typeof setInterval> | undefined; let shutdownDone = false; const sweeper = createEndedSessionSweeper<SessionRuntime>({ isBoxSession: rt => isProviderBoxSession(rt.desc), killChild: (rt, sig) => killChildIfSpawned(rt.child, sig), log: (rt, line) => appendLine(rt, line, "stderr") })
   // In-flight best-effort per-session writes fired fire-and-forget
   // (`recordCommand`'s CommandLogEntry → ToolCallRecord chain, and the
   // transcript-stream closes `forget()`/`shutdown()` start). Tracked only
@@ -3090,39 +3071,10 @@ export function createSessionsRegistry(opts?: {
     schedule(conversationLinkProbeMs.initialMs)
   }
 
-  /** Descriptors as they go to disk. Read-time projections are stripped so a
-   *  restored descriptor is never seen with a stale value before the next
-   *  list()/get() recomputes it.
-   *
-   *  The remote parent's relay TOKEN is stripped too (belt and braces: the
-   *  descriptor never carries it in the first place - see
-   *  `remoteParentFields`), so a secret can never reach `sessions.json`. */
+  /** Descriptors as they go to disk (`persistedDescriptor`), hot rows then the history tier. */
   const snapshotRows = (): SessionDescriptor[] =>
     [...Array.from(sessions.values()).map(s => {
-      const {
-        processAlive: _processAlive,
-        interrupted: _interrupted,
-        currentPhase: _currentPhase,
-        secondsSinceLastActivity: _secondsSinceLastActivity,
-        toolCallsThisTurn: _toolCallsThisTurn,
-        eventsPath: _eventsPath,
-        availableModes: _availableModes,
-        spawnEnforcedPostures: _spawnEnforcedPostures,
-        configOptions: _configOptions,
-        availableCommands: _availableCommands,
-        waitingOn: _waitingOn,
-        waitingOnMore: _waitingOnMore,
-        waitStateChangedAt: _waitStateChangedAt,
-        ...rest
-      } = s.desc
-      if (rest.remoteParent) {
-        const { token: _token, ...remoteParent } = rest.remoteParent as {
-          sessionId: string
-          url: string
-          token?: string
-        }
-        rest.remoteParent = remoteParent
-      }
+      const rest = persistedDescriptor(s.desc)
       // A live provider-box session keeps its re-attach record on disk, so a
       // daemon that dies without a graceful shutdown (crash, SIGKILL) still
       // leaves the next boot something to reattach with. The cursor can be
@@ -4412,9 +4364,9 @@ export function createSessionsRegistry(opts?: {
     const adapterSlug = rt.desc.adapterSlug ?? rt.adapterSlug
     const adapterSessionId = rt.desc.adapterSessionId
     const cwd = rt.desc.cwd
-    // isResumable already guaranteed all three; this guard re-narrows the
-    // optional descriptor fields for the type-checker.
+    // isResumable guaranteed all three; this only re-narrows them for the type-checker.
     if (!adapterSlug || !adapterSessionId || !cwd) return
+    if (removedHarnessMessage(adapterSlug)) throw new Error(`session "${rt.desc.id}" cannot be resumed: ${removedHarnessMessage(adapterSlug)}`)
     if (rt.resumePromise) {
       await rt.resumePromise
       return
@@ -4433,8 +4385,7 @@ export function createSessionsRegistry(opts?: {
       )
       // Asked before the respawn prepares the dir; the hook starts blank then.
       const nativeKept = hasNativeConversation(rt.desc)
-      // A row that died for real had its orchestrator scope revoked: bring it
-      // back first (same token and parameters). Revoked again if it fails.
+      // Bring back the scope a really dead row had revoked (same token); revoked again if this fails.
       const rollbackScopes = orchestratorScopes?.reinstate(rt.desc.id)
       try {
         const fresh = await resumeAgent({
@@ -8296,6 +8247,7 @@ export function createSessionsRegistry(opts?: {
       Object.assign(rt.desc, worktreeFields(outcome.cwd))
       rt.desc.pid = outcome.agentSession.pid ?? null
       rt.desc.adapterSessionId = outcome.agentSession.sessionId
+      if (outcome.adapterConfigDir) rt.desc.adapterConfigDir = outcome.adapterConfigDir
       rt.desc.command = outcome.commandPreview ?? `${rt.desc.adapterSlug} (agent)`
       if (outcome.resumable !== undefined) rt.desc.resumable = outcome.resumable
       if (outcome.nativeTerminalResume !== undefined) {
@@ -8859,7 +8811,7 @@ export function createSessionsRegistry(opts?: {
       return desc
     },
     async sendPrompt(id, message, opts) {
-      const rtPre = sessions.get(id)
+      const rtPre = sessions.get(id) ?? restoreHistory(id)
       if (rtPre) assertCompactionAllowed(rtPre, message, opts?.source, "sendPrompt")
       const internal = opts?.source === HANDOFF_PROMPT_SOURCE || opts?.source === "runtime:auto-compact"
       const park = (rt: SessionRuntime) => {
@@ -8902,7 +8854,7 @@ export function createSessionsRegistry(opts?: {
         pending: false,
       })
       // Await admission before reporting fire-and-forget delivery.
-      const rtPre = sessions.get(id)
+      const rtPre = sessions.get(id) ?? restoreHistory(id)
       if (!rtPre) {
         throw new Error(`enqueuePrompt: no session "${id}"`)
       }
@@ -9514,7 +9466,7 @@ export function createSessionsRegistry(opts?: {
       if (rt.agentSession) return { status: "skipped", reason: "already-live" }
       // Base eligibility (§5): agent-cli with the resume essentials and not
       // archived. PTY/command/archived rows are never in-place resumable.
-      if (!isResumable(rt.desc)) return { status: "skipped", reason: "not-resumable" }
+      if (!isResumable(rt.desc) || removedHarnessMessage(rt.desc.adapterSlug ?? "")) return { status: "skipped", reason: "not-resumable" }
       if (isRetired(rt.desc)) return { status: "skipped", reason: "retired" }
       // Eager-only clause layered on top of the base predicate (§5): the boot
       // pass resurrects ONLY rows the daemon restart itself killed. Operator
@@ -9869,6 +9821,7 @@ export function createSessionsRegistry(opts?: {
       const includeArchived = opts?.includeArchived ?? false
       const busy = busyDescendants()
       const waitIndex = readWaitingOnIndex()
+      const ledger = sandboxLedgerLookup()
       const current = Array.from(sessions.values())
         .filter(rt => includeArchived || !rt.desc.archived)
         .sort((a, b) => b.desc.startedAt.localeCompare(a.desc.startedAt))
@@ -9876,7 +9829,7 @@ export function createSessionsRegistry(opts?: {
           const desc = rt.desc
           expireExternalIfStale(rt)
           stampHarness(desc)
-          stampReadLiveness(desc)
+          stampReadLiveness(desc, ledger)
           stampInterrupted(desc)
           stampCurrentStatus(rt)
           stampWatchers(desc)
@@ -9900,6 +9853,7 @@ export function createSessionsRegistry(opts?: {
       const offset = Math.max(0, opts?.offset ?? 0)
       const busy = busyDescendants()
       const waitIndex = readWaitingOnIndex()
+      const ledger = sandboxLedgerLookup()
       const hasMachineLineage = (rt: SessionRuntime): boolean => {
         const ownMachine = (desc: SessionDescriptor): boolean =>
           desc.origin === "cron" || desc.origin === "gate"
@@ -9938,7 +9892,7 @@ export function createSessionsRegistry(opts?: {
       const summaries = slice.map(rt => {
         const desc = rt.desc
         stampHarness(desc)
-        stampReadLiveness(desc)
+        stampReadLiveness(desc, ledger)
         stampInterrupted(desc)
         stampCurrentStatus(rt)
         stampWatchers(desc)
@@ -9971,7 +9925,7 @@ export function createSessionsRegistry(opts?: {
         stampLiveModes(desc, rt)
         stampLiveConfigOptions(desc, rt)
         stampAdapterConnected(desc, rt)
-        stampWaitState(desc, readWaitingOnIndex(), busyDescendants())
+        stampWaitState(desc, readWaitingOnIndex(id), busyDescendants(id))
         desc.queuedPrompts = desc.promptQueue?.length ?? 0
         stampPendingPrompts(desc)
       }
@@ -10143,7 +10097,8 @@ export function createSessionsRegistry(opts?: {
     },
     readOutputTail(id, lastN) {
       const rt = sessions.get(id)
-      if (!rt) return []
+      // A row in the history tier (left cold at boot, or compacted) reads its transcript.
+      if (!rt) return history.has(id) ? finalOutputTail(undefined, sessionEventsPath(id, transcriptBaseDir), lastN) : []
       const terminal =
         rt.desc.status !== "running" && rt.desc.status !== "starting"
       if (!terminal) {
@@ -10152,17 +10107,10 @@ export function createSessionsRegistry(opts?: {
       // Terminal-row reads must not be fooled by a late stream event that
       // appended after `emitExited` cleared the ring: prefer the text frozen
       // at the terminal transition over the still-mutable live buffer.
-      let text = rt.finalOutputText ?? rt.lastAssistantText
-      if (!text) {
-        text = readTranscriptTail(
-          sessionEventsPath(rt.desc.id, transcriptBaseDir),
-          INDEX_TAIL_BYTES,
-        ).lastOutputText
-      }
+      const tail = finalOutputTail(rt.finalOutputText ?? rt.lastAssistantText, sessionEventsPath(rt.desc.id, transcriptBaseDir), lastN)
       // External rows go terminal without passing through `emitExited`, so
       // their ring may still be the only readable tail.
-      if (!text) return rt.recentLines.slice(-lastN)
-      return text.split(/\r?\n/).slice(-lastN)
+      return tail.length > 0 ? tail : rt.recentLines.slice(-lastN)
     },
     kill(id, signal = "SIGTERM", reason, outcome) {
       const rt = sessions.get(id) ?? restoreHistory(id, true)
@@ -10411,7 +10359,7 @@ export function createSessionsRegistry(opts?: {
       // `killedMidTurn` mirror below would remain honest if this were ever
       // relaxed.
       const midTurn = rt.desc.busy === true
-      if (sessionMustNotReap(rt.desc, opts, busyDescendants().get(id)?.length ?? 0)) return false
+      if (sessionMustNotReap(rt.desc, opts, busyDescendants(id).get(id)?.length ?? 0)) return false
       // Read `busy` before the flip so `killedMidTurn` stays honest.
       rt.desc.killedMidTurn = midTurn
       rt.desc.status = "killed"
@@ -10853,6 +10801,11 @@ export function createSessionsRegistry(opts?: {
       }
       if (ids.length > 0) schedulePersist()
       return { mode: opts.forget ? "forgotten" : "archived", ids, count: ids.length }
+    },
+    compactTerminalRows(compactOpts) {
+      const registered = readRegisteredSlugs(workspacesConfigPath)
+      const bucketOf = (d: SessionDescriptor) => sourceBucketOf.get(d.id) ?? resolveBucketSlug(d.workspaceSlug, registered)
+      return compactTerminalRows({ sessions, history, bucketOf, keepHot: rt => isProviderBoxSession(rt.desc) && rt.agentSession !== undefined, ...compactOpts })
     },
     forgetSession(id) {
       const rt = sessions.get(id) ?? restoreHistory(id, true)
@@ -11664,6 +11617,8 @@ export function createSessionsRegistry(opts?: {
       url: pr.url,
     })
   }
+  // Keep the hot map at what a fresh boot would load (see registry-compaction/terminal-rows.ts).
+  if (opts?.terminalRowSweepMs !== 0) { compactionTimer = setInterval(() => { try { registry.compactTerminalRows() } catch { /* best-effort */ } }, opts?.terminalRowSweepMs ?? TERMINAL_ROW_SWEEP_MS); compactionTimer.unref?.() }
 
   return registry
 
@@ -11890,7 +11845,7 @@ export function createSessionsRegistry(opts?: {
     } catch {
       // best-effort, never block exiting on a teardown failure
     }
-    sweeper.flushSync(); sessions.clear(); history.clear()
+    clearInterval(compactionTimer); sweeper.flushSync(); sessions.clear(); history.clear()
   }
 }
 

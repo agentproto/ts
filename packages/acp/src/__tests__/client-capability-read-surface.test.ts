@@ -16,18 +16,17 @@ const mockNewSession = vi.fn()
 const mockLoadSession = vi.fn()
 const mockInitialize = vi.fn()
 
-vi.mock("@agentclientprotocol/sdk", () => ({
-  ndJsonStream: () => ({}),
-  ClientSideConnection: vi.fn().mockImplementation(() => ({
-    initialize: mockInitialize,
-    newSession: mockNewSession,
-    loadSession: mockLoadSession,
-    setSessionConfigOption: mockSetSessionConfigOption,
-    setSessionMode: mockSetSessionMode,
-    on: vi.fn(),
-    off: vi.fn(),
-  })),
-}))
+vi.mock("@agentclientprotocol/sdk/unstable", async () =>
+  (await import("./fixtures/mock-sdk.js")).mockAcpSdk({
+    rpc: () => ({
+      initialize: mockInitialize,
+      newSession: mockNewSession,
+      loadSession: mockLoadSession,
+      setSessionConfigOption: mockSetSessionConfigOption,
+      setSessionMode: mockSetSessionMode,
+    }),
+  }),
+)
 
 import { createAcpClient } from "../client/index.js"
 

@@ -76,6 +76,7 @@ function summary(f: FollowUp): Record<string, unknown> {
           represent: {
             presentations: f.represent.ordinal,
             ...(f.represent.snoozedUntil ? { snoozedUntil: f.represent.snoozedUntil } : {}),
+            ...(f.represent.reengagedAt ? { reengagedAt: f.represent.reengagedAt } : {}),
             ...(f.represent.review ? { review: f.represent.review } : {}),
           },
         }
@@ -244,7 +245,8 @@ export function registerFollowupTools(server: McpServer, opts: RegisterFollowupT
       "message id), `released` (no longer needed, `reason` required) or `broken` (not done and not going to be, " +
       "`reason` required). Or `withdrawn` a question-wait you no longer need answered. You cannot close a wait as " +
       "answered, declined or dropped: only the human can. A wait that stands for an approval closes when the " +
-      "approval resolves; cancel the approval instead.",
+      "approval resolves; cancel the approval instead. Once that approval has expired unanswered, close the wait " +
+      "`withdrawn` with a reason.",
     {
       id: z.string().min(1),
       outcome: z.enum(["kept", "released", "broken", "withdrawn"]),

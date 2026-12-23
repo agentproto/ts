@@ -1594,7 +1594,7 @@ export class DaemonClient {
 
   /**
    * `auth_discover_credentials` — read-only scan of the known local credential
-   * locations (Claude Code Keychain/OAuth file, Codex/Gemini logins,
+   * locations (Claude Code Keychain/OAuth file, Codex login,
    * `~/.hermes/config.yaml`, provider env keys). Returns found-but-not-imported
    * credentials with provenance and a non-secret `hint` locator only — NEVER a
    * credential value.

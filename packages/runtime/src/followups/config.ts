@@ -30,6 +30,12 @@ export type FollowupsLauncherConfig =
  *                in 3 days, in a week.
  *   maxSnoozes   per wait, after which it joins the review. Default 3.
  *   dropLabel    the button that closes the wait and cancels the approval.
+ *   reengageAfter  delay (ISO 8601, e.g. "P2D") after which a wait nobody
+ *                answered is no longer presented: its owning agent is told
+ *                once instead, in active hours and within maxPerDay, so it can
+ *                find out what is in the way. Off when absent. A wait with no
+ *                owner keeps the steps. With `steps: []` nothing is ever
+ *                presented twice.
  *
  * When the steps are used up the wait is listed in the review and stays open:
  * the host never closes a wait on its own. Read at boot.
@@ -55,5 +61,6 @@ export interface FollowupsConfig {
     snoozes?: Array<{ id: string; in: string; label: string }>
     maxSnoozes?: number
     dropLabel?: string
+    reengageAfter?: string
   }
 }

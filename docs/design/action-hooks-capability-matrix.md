@@ -5,6 +5,9 @@ Status: research inventory, proposal only.
 Pinned commit: d6641f7eaba69c6274eff55c502b5602e93a89fc
 Date: 2026-10-23
 
+> The `gemini` adapter listed below was removed after this document was written;
+> `antigravity` replaces it. Its rows are kept as a record.
+
 This document inventories the AIP-45 adapters in this repo, records only
 hook behaviour that was read from the upstream vendor documentation at the
 pinned commit date, and proposes `NativeHookCapability` entries for the

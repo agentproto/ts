@@ -1,0 +1,6 @@
+{
+  "name": "@fixture/unrelated",
+  "dependencies": {
+    "@mastra/core": "1.5.0"
+  }
+}

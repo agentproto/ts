@@ -12,22 +12,21 @@ const mockCancel = vi.fn()
 
 let capturedHandlersFactory: (() => { sessionUpdate: (params: unknown) => Promise<void> }) | undefined
 
-vi.mock("@agentclientprotocol/sdk", () => ({
-  ndJsonStream: () => ({}),
-  ClientSideConnection: vi.fn().mockImplementation(function (this: unknown, handlersFactory: typeof capturedHandlersFactory) {
-    capturedHandlersFactory = handlersFactory
-    return {
+vi.mock("@agentclientprotocol/sdk/unstable", async () =>
+  (await import("./fixtures/mock-sdk.js")).mockAcpSdk({
+    rpc: () => ({
       initialize: mockInitialize,
       newSession: mockNewSession,
       loadSession: mockLoadSession,
       setSessionConfigOption: mockSetSessionConfigOption,
       prompt: mockPrompt,
       cancel: mockCancel,
-      on: vi.fn(),
-      off: vi.fn(),
-    }
+    }),
+    onConnect: handlers => {
+      capturedHandlersFactory = handlers
+    },
   }),
-}))
+)
 
 import { createAcpClient } from "../client/index.js"
 

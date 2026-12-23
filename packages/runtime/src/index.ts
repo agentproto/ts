@@ -435,6 +435,7 @@ import {
   resolveRepresentConfig,
   registerFollowupTools,
   wireApprovalProjection,
+  type FollowupHost,
   type FollowupLedger,
   type Representation,
   type TestChannel,
@@ -1653,6 +1654,7 @@ export {
   adapterDeprecation,
   resolveHarnessAlias,
 } from "./harness-alias.js"
+export { removedHarnessMessage } from "./harness-slug-hint.js"
 export type {
   SessionConfig,
   EffortLevel,
@@ -4325,13 +4327,11 @@ export async function createGateway(
   wireSupervisorNotify({ registry: sessions, sessionEvents })
   wireApprovalWake({ registry: sessions, sessionEvents, getApproval: id => approvalsEngine.get(id) })
   // Follow-up ledger (followups/): durable commitments and waits owned by an
-  // agent identity. Every pending approval is projected as a wait with no
-  // action from the agent, and the ledger arms its own timers (due dates,
-  // approval expiry) from its records, so they survive a restart. Waking the
-  // agent is a host extension point that is inert for now (`FollowupHost`).
-  // Same hermetic rule as the approvals engine: a `persist:false` gateway
-  // writes to a throwaway dir, never to `~/.agentproto/followups`.
+  // agent identity. Every pending approval is projected as a wait, and the
+  // ledger arms its own timers from its records, so they survive a restart.
+  // A `persist:false` gateway writes to a throwaway dir, never to the home.
   let followupLedger: FollowupLedger | undefined
+  let followupHost: FollowupHost | undefined
   // Re-presentation of unanswered approvals (`followups.represent`): built
   // once the channels exist, below; the Telegram buttons read it lazily.
   let representation: Representation | undefined
@@ -4356,7 +4356,7 @@ export async function createGateway(
     projection.reconcile()
     const scheduler = createFollowupScheduler({
       ledger,
-      host: createAgentWakeHost({
+      host: followupHost = createAgentWakeHost({
         registry: sessions,
         ...(daemonConfig.followups?.launcher ? { launcher: daemonConfig.followups.launcher } : {}),
         callImportedTool: async (alias, tool, args) => {
@@ -5404,7 +5404,7 @@ export async function createGateway(
     // `maintain` workflow run per repo through the same in-process
     // `dispatchTool` routines use, so a routine `target.tool: maintain_run`
     // returns at once with the run ids.
-    registerMaintainRunTools(server, { dispatchTool })
+    registerMaintainRunTools(server, { dispatchTool, sessions })
     // `decision_decide` — the DECISION.md decision router (decision.ts).
     // Root-only like `model_roles`; workflows pass policy markdown + evidence
     // from `tool` steps. Classifier = the generic Jev client; no escalation
@@ -5471,9 +5471,8 @@ export async function createGateway(
     // User-owned model lists — model_list_save/list/delete/resolve. Same
     // no-host-wiring stance: the store reads/writes model-lists.json.
     registerModelListTools(server)
-    // Read-only scanner: report locally-present credentials (Claude Code /
-    // Codex / Gemini logins, ~/.hermes/config.yaml, provider env keys) with
-    // provenance, so onboarding can offer an import. Never returns a value.
+    // Read-only scanner: report locally-present credentials with provenance,
+    // so onboarding can offer an import. Never returns a value.
     registerCredentialDiscoveryTools(server)
     // Multi-candidate AIP-30 tool: Brave (free tier) + Serper HTTP drivers,
     // resolved by the 6-phase resolver. Key-gated — registers nothing when
@@ -6171,6 +6170,7 @@ export async function createGateway(
     representation = createRepresentation({
       ledger,
       config: followupRepresentCfg,
+      ...(followupHost ? { host: followupHost } : {}),
       approvals: {
         get: id => approvalsEngine.get(id),
         cancel: (id, reason) => approvalsEngine.cancel(id, { operator: true }, { operatorOverride: true, reason }),

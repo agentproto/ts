@@ -16,19 +16,18 @@ const mockSetSessionConfigOption = vi.fn()
 const mockPrompt = vi.fn()
 const mockCancel = vi.fn()
 
-vi.mock("@agentclientprotocol/sdk", () => ({
-  ndJsonStream: () => ({}),
-  ClientSideConnection: vi.fn().mockImplementation(() => ({
-    initialize: mockInitialize,
-    newSession: mockNewSession,
-    loadSession: mockLoadSession,
-    setSessionConfigOption: mockSetSessionConfigOption,
-    prompt: mockPrompt,
-    cancel: mockCancel,
-    on: vi.fn(),
-    off: vi.fn(),
-  })),
-}))
+vi.mock("@agentclientprotocol/sdk/unstable", async () =>
+  (await import("./fixtures/mock-sdk.js")).mockAcpSdk({
+    rpc: () => ({
+      initialize: mockInitialize,
+      newSession: mockNewSession,
+      loadSession: mockLoadSession,
+      setSessionConfigOption: mockSetSessionConfigOption,
+      prompt: mockPrompt,
+      cancel: mockCancel,
+    }),
+  }),
+)
 
 import { createAcpClient } from "../client/index.js"
 

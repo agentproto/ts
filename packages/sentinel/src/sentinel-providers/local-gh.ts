@@ -433,6 +433,8 @@ interface RepoPr {
   snapshot: PrStatusSnapshot
   /** Check suites of the head commit that have settled, for natural keys. */
   suites: Array<{ app: string; workflow?: string; conclusion: string }>
+  /** A workflow run of the head commit has not completed yet. */
+  workflowsRunning: boolean
 }
 
 interface GqlContext {
@@ -508,6 +510,11 @@ async function fetchRepoPrs(gh: GhRunner, repo: string, now: () => Date): Promis
           ? [{ app: x.app.name, ...(x.workflowRun?.workflow?.name ? { workflow: x.workflowRun.workflow.name } : {}), conclusion: x.conclusion.toLowerCase() }]
           : [],
       )
+      // Only suites backed by a workflow run count: an installed app that never
+      // reports on the PR leaves its suite `queued` forever.
+      const workflowsRunning = (n.commits?.nodes?.[0]?.commit?.checkSuites?.nodes ?? []).some(
+        x => !!x?.workflowRun && !!x.status && x.status.toUpperCase() !== "COMPLETED",
+      )
       return {
         number: n.number,
         title: n.title ?? "",
@@ -516,6 +523,7 @@ async function fetchRepoPrs(gh: GhRunner, repo: string, now: () => Date): Promis
         draft: n.isDraft === true,
         createdAt: n.createdAt ?? "",
         suites,
+        workflowsRunning,
         snapshot: {
           fetchedAt,
           state: n.state === "MERGED" ? "merged" : n.state === "CLOSED" ? "closed" : "open",
@@ -539,12 +547,19 @@ async function fetchRepoPrs(gh: GhRunner, repo: string, now: () => Date): Promis
 }
 
 /** `failure` as soon as one check fails (no need to wait for the rest),
- *  `pending` while any is still running, else the settled rollup. */
-function ciVerdict(checks: PrStatusSnapshot["checks"]): "none" | "pending" | "success" | "failure" | "neutral" {
+ *  `pending` while any is still running, else the settled rollup.
+ *
+ *  A workflow registers its jobs as checks progressively, so the listed checks
+ *  can all be settled (for example only path-filtered `skipped` ones, seconds
+ *  after a push) while a run is still going: that is `pending` too. */
+function ciVerdict(
+  checks: PrStatusSnapshot["checks"],
+  workflowsRunning: boolean,
+): "none" | "pending" | "success" | "failure" | "neutral" {
   if (!checks || checks.length === 0) return "none"
   const failing = checks.filter(c => rollupConclusion([c.conclusion]) === "failure")
   if (failing.length > 0) return "failure"
-  if (checks.some(c => c.conclusion === null)) return "pending"
+  if (workflowsRunning || checks.some(c => c.conclusion === null)) return "pending"
   return rollupConclusion(checks.map(c => c.conclusion)) === "success" ? "success" : "neutral"
 }
 
@@ -618,7 +633,7 @@ function diffRepoPr(prev: RepoPrState, pr: RepoPr, repo: string): { events: Sent
 
   let ciReported = prev.ciReported
   if (now.state === "open") {
-    const verdict = ciVerdict(now.checks)
+    const verdict = ciVerdict(now.checks, pr.workflowsRunning)
     const key = `${now.headSha ?? ""}:${verdict}`
     if ((verdict === "success" || verdict === "failure" || verdict === "neutral") && key !== ciReported) {
       const failed = (now.checks ?? []).filter(c => rollupConclusion([c.conclusion]) === "failure").map(c => c.name)
@@ -678,7 +693,7 @@ function diffRepo(
     const prev = known?.[key]
     if (!prev) {
       const closed = pr.snapshot.state !== "open"
-      const verdict = ciVerdict(pr.snapshot.checks)
+      const verdict = ciVerdict(pr.snapshot.checks, pr.workflowsRunning)
       const silent = !known || (pr.createdAt !== "" && pr.createdAt < baselinedAt)
       if (!silent) {
         const prTag = `${repo}#${pr.number}`

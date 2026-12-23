@@ -27,8 +27,8 @@ status derived from bin presence:
 
 ```text
 SLUG              STATUS      SOURCE        NAME
-gemini-cli        supported   acp-catalog   Gemini CLI
-                  ↳ install: npm install -g @google/gemini-cli
+qwen-code         supported   acp-catalog   Qwen Code
+                  ↳ install: npm install -g @qwen-code/qwen-code
 my-agent          available   acp-config    My Agent
 ```
 
@@ -76,11 +76,13 @@ slug.
 | `--json` | Emit the written entry as JSON. |
 
 The slug must be lower-kebab and ≥2 chars (AIP-45 id rule); an invalid
-slug or field is rejected before anything is written.
+slug or field is rejected before anything is written. So is the slug of a
+removed harness (`gemini`, `gemini-cli`): the error names its replacement,
+`antigravity`.
 
 ```bash
 agentproto acp add my-agent --bin my-agent --args acp --resumable
-agentproto acp add gemini-cli --bin gemini --args --experimental-acp
+agentproto acp add other-agent --bin other-agent --args --experimental-acp
 ```
 
 After a successful add the verb prints how to run it:

@@ -101,7 +101,7 @@ export const harnessToolDoc = defineToolFamilyDoc({
       examples: [
         {
           label: "Install a harness that is not ready",
-          args: { slug: "gemini-cli" },
+          args: { slug: "qwen-code" },
           outcome: "Returns the outcome (`ok`, `message`) plus the harness's re-read status.",
         },
       ],
@@ -142,7 +142,7 @@ export const harnessToolDoc = defineToolFamilyDoc({
       examples: [
         {
           label: "Deprecated spelling of `harness_install`",
-          args: { slug: "gemini-cli" },
+          args: { slug: "qwen-code" },
           outcome: "Same result as `harness_install`, plus a `warnings` entry.",
         },
       ],

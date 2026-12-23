@@ -11,6 +11,8 @@ description: >-
 agents:
   - id: '@agentproto/repo-maintenance-reviewer'
     path: .agentproto/agents/repo-maintenance-reviewer/AGENT.md
+  - id: '@agentproto/repo-maintenance-agent'
+    path: .agentproto/agents/repo-maintenance/AGENT.md
 workflows:
   - id: maintain
     path: .agentproto/workflows/maintain/WORKFLOW.md

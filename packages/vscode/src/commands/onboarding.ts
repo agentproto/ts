@@ -108,7 +108,7 @@ export async function runOnboarding(
     [
       {
         label: "$(sign-in) Use my existing local login…",
-        detail: "Adopt a CLI login (Claude Code / Codex / Gemini) as a self-refreshing profile.",
+        detail: "Adopt a CLI login (Claude Code / Codex) as a self-refreshing profile.",
         action: "local" as const,
       },
       {

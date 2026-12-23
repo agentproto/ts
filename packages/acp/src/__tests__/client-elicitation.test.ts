@@ -1,14 +1,12 @@
 import { describe, it, expect } from "vitest"
-import {
-  AgentSideConnection,
-  ndJsonStream,
-  type AgentSideConnection as AgentConn,
-  type CreateElicitationRequest,
-  type CreateElicitationResponse,
-} from "@agentclientprotocol/sdk"
+import type {
+  CreateElicitationRequest,
+  CreateElicitationResponse,
+} from "@agentclientprotocol/sdk/unstable"
 
 import { createAcpClient, type AcpClient } from "../client/index.js"
 import type { AgentPromptAnswers, StreamEvent } from "../types.js"
+import { startTestAgent } from "./fixtures/test-agent.js"
 import { ASK_MULTI, ASK_SINGLE, ASK_TWO } from "./fixtures/claude-agent-acp-elicitation.js"
 
 // ---------------------------------------------------------------------------
@@ -29,40 +27,29 @@ interface Harness {
 }
 
 async function connect(permissionHold: boolean): Promise<Harness> {
-  const toAgent = new TransformStream<Uint8Array, Uint8Array>()
-  const toClient = new TransformStream<Uint8Array, Uint8Array>()
   let caps: Record<string, unknown> | undefined
   let pending: { request: unknown; done: (r: CreateElicitationResponse) => void } | undefined
-  let conn!: AgentConn
-  conn = new AgentSideConnection(
-    c => {
-      conn = c
-      return {
-        async initialize(params) {
-          caps = params.clientCapabilities as Record<string, unknown> | undefined
-          return { protocolVersion: 1, agentCapabilities: {} }
-        },
-        async newSession() {
-          return { sessionId: "sess-q" }
-        },
-        async authenticate() {
-          return {}
-        },
-        async prompt() {
-          const job = pending!
-          pending = undefined
-          const request = { ...(job.request as object), sessionId: "sess-q" } as CreateElicitationRequest
-          job.done(await conn.createElicitation(request))
-          return { stopReason: "end_turn" }
-        },
-        async cancel() {},
-      }
-    },
-    ndJsonStream(toClient.writable, toAgent.readable),
-  )
+  const clientStreams = startTestAgent(agentClient => {
+    return {
+      async initialize(params) {
+        caps = params.clientCapabilities as Record<string, unknown> | undefined
+        return { protocolVersion: 1, agentCapabilities: {} }
+      },
+      async newSession() {
+        return { sessionId: "sess-q" }
+      },
+      async prompt() {
+        const job = pending!
+        pending = undefined
+        const request = { ...(job.request as object), sessionId: "sess-q" } as CreateElicitationRequest
+        job.done(await agentClient.createElicitation(request))
+        return { stopReason: "end_turn" }
+      },
+      async cancel() {},
+    }
+  })
   const client = await createAcpClient({
-    output: toAgent.writable,
-    input: toClient.readable,
+    ...clientStreams,
     permissionHold,
   })
   const session = await client.newSession({ cwd: "/tmp" })

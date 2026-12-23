@@ -138,12 +138,22 @@ describe("agent_start with resumeSessionId", () => {
     registry.shutdown()
   })
 
+  it("keeps the private home on the resumed session, so the next resume finds it", async () => {
+    const { registry, prev } = ended(dirOf("private"))
+    const result = await start(registry, prev.id)
+    expect(result.ok && registry.get(result.descriptor.id)?.adapterConfigDir).toBe(join(tmp, "private"))
+    registry.shutdown()
+  })
+
   it("starts blank with a warning when hermes no longer has the conversation", async () => {
     const { registry, prev } = ended(dirOf("private"))
     const result = await start(registry, prev.id, "Internal error: not_found")
     expect(result.ok).toBe(true)
     expect(starts.map(s => s.resumeSessionId)).toEqual([prev.adapterSessionId, undefined])
     expect(JSON.stringify(result.ok && result.warnings)).toContain("started blank, without its context")
+    // The blank start runs in a dir of its own, and the row says so.
+    expect(result.ok && registry.get(result.descriptor.id)?.adapterConfigDir).toBe(starts[1]?.configDir)
+    expect(starts[1]?.configDir).not.toBe(join(tmp, "private"))
     registry.shutdown()
   })
 })

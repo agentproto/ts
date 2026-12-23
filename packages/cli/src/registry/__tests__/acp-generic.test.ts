@@ -32,14 +32,14 @@ describe("acpHandleFromSpec", () => {
 
   it("maps bin_args, name, description, and env through", () => {
     const handle = acpHandleFromSpec({
-      slug: "gemini-cli",
-      name: "Gemini CLI",
+      slug: "qwen-code",
+      name: "Qwen Code",
       description: "test desc",
-      bin: "gemini",
+      bin: "qwen",
       bin_args: ["--experimental-acp"],
       env: { FOO: "bar" },
     })
-    expect(handle.name).toBe("Gemini CLI")
+    expect(handle.name).toBe("Qwen Code")
     expect(handle.description).toBe("test desc")
     expect(handle.bin_args).toEqual(["--experimental-acp"])
     expect(handle.env).toEqual({ FOO: "bar" })
@@ -134,8 +134,8 @@ describe("ACP_CATALOG — mistral-vibe deferred tool discovery", () => {
   })
 
   it("leaves a generic harness without the proof eager (hidden tools would be rejected client-side)", () => {
-    const gemini = ACP_CATALOG.find((e) => e.slug === "gemini-cli")!
-    const handle = acpHandleFromSpec(gemini)
+    const qwen = ACP_CATALOG.find((e) => e.slug === "qwen-code")!
+    const handle = acpHandleFromSpec(qwen)
     expect(handle.capabilities?.deferredToolDiscovery).toBeUndefined()
   })
 })
@@ -222,12 +222,12 @@ describe("resolveAdapter — generic ACP fallback", () => {
   })
 
   it("falls back to the ACP catalog when no npm package exists", async () => {
-    // No `@agentproto/adapter-gemini-cli` package exists, so resolution
+    // No `@agentproto/adapter-qwen-code` package exists, so resolution
     // falls through npm → config → catalog and lands on the catalog.
-    const resolved = await resolveAdapter("gemini-cli")
+    const resolved = await resolveAdapter("qwen-code")
     expect(resolved.source).toBe("acp-catalog")
     expect(resolved.handle.protocol).toBe("acp")
-    expect(resolved.handle.bin).toBe("gemini")
+    expect(resolved.handle.bin).toBe("qwen")
   })
 
   it("npm still wins for a real adapter package (never shadowed by generic)", async () => {

@@ -1362,6 +1362,8 @@ are compact by default with a `full:true` escape hatch.
 
 Response-shape switch, an explicit allowlist of the fields the answer
 carries (`["id", "model", …]`). `id` is always kept, whatever the list says.
+So are `deduped: true` and `dedupeSource` when the call reused an existing
+session instead of spawning one; both are absent on a real spawn.
 
 The named fields are served from the RAW descriptor, so asking for a heavy
 field on purpose (`fields: ["availableCommands"]`) works; the compact

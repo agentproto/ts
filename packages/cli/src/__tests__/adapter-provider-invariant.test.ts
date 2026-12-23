@@ -27,7 +27,6 @@ import { CatalogProviderSchema } from "@agentproto/model-catalog"
 import { claudeCode } from "@agentproto/adapter-claude-code"
 import { claudeSdk } from "@agentproto/adapter-claude-sdk"
 import { codex } from "@agentproto/adapter-codex"
-import { gemini } from "@agentproto/adapter-gemini"
 import { hermes } from "@agentproto/adapter-hermes"
 import { mastraAgent } from "@agentproto/adapter-mastra-agent"
 import { mastraController } from "@agentproto/adapter-mastra-controller"
@@ -42,7 +41,6 @@ const ADAPTERS: ReadonlyArray<readonly [string, AgentCliHandle]> = [
   ["claude-code", claudeCode],
   ["claude-sdk", claudeSdk],
   ["codex", codex],
-  ["gemini", gemini],
   ["hermes", hermes],
   ["mastra-agent", mastraAgent],
   ["mastra-controller", mastraController],

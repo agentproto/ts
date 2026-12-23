@@ -16,6 +16,9 @@
 
 ## Where this stands (2026-11)
 
+> The `gemini` adapter, and its `geminiCapabilities` strategy, were removed
+> after this was written; `antigravity` replaces it.
+
 | Piece | State | Where |
 |---|---|---|
 | Descriptor + `deriveDeclaredCapabilities` / `discoverCapabilities` (§4.1, §4.2) | shipped (WP1) | `packages/provider-kit/src/capability.ts` |

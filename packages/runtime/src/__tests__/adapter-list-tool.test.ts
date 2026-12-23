@@ -77,10 +77,10 @@ describe("adapter_list", () => {
 
   it("includes the manifest deprecation in compact listings", async () => {
     const deprecated = { replacedBy: "antigravity" }
-    const h = await harness(async () => [{ ...FULL_ADAPTER, slug: "gemini", deprecated }])
+    const h = await harness(async () => [{ ...FULL_ADAPTER, slug: "old-agent", deprecated }])
     try {
       const result = await h.client.callTool({ name: "adapter_list", arguments: {} })
-      expect(parseAdapters(result)).toMatchObject([{ slug: "gemini", deprecated }])
+      expect(parseAdapters(result)).toMatchObject([{ slug: "old-agent", deprecated }])
     } finally {
       await h.close()
     }

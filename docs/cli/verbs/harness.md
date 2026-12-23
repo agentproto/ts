@@ -7,7 +7,7 @@ agentproto harness upgrade (<slug>…) | --all [--dry-run] [--force] [--json]
 ```
 
 Freshness and safe upgrades for the **harness** — the agent CLI binary an
-adapter spawns (`opencode`, `gemini`, `copilot`, …). This is a different
+adapter spawns (`opencode`, `pi`, `copilot`, …). This is a different
 registry from [`adapters`](./adapters.md): `agentproto adapters outdated`
 reports on the adapter *packages* (`@agentproto/adapter-*`), while this
 verb reports on the thing those packages spawn.
@@ -31,7 +31,7 @@ version, the latest published version, and a verdict.
 
 ```text
 SLUG          INSTALLED  LATEST   STATUS    NOTE
-gemini        0.1.2      0.1.3    behind    run `agentproto harness upgrade gemini`
+pi            0.1.2      0.1.3    behind    run `agentproto harness upgrade pi`
 claude-code   1.0.12     1.0.31   pinned    pinned — bump the pin in adapters/claude-code
 opencode      2.5.1      2.5.1    pinned    pin is current
 ```
@@ -90,7 +90,7 @@ probe, it never hangs the verb. `--json` emits
 
 ```bash
 agentproto harness upgrade opencode
-agentproto harness upgrade opencode gemini
+agentproto harness upgrade opencode pi
 agentproto harness upgrade --all
 agentproto harness upgrade opencode --dry-run
 agentproto harness upgrade opencode --force --json

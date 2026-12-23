@@ -40,6 +40,7 @@ import type {
 } from "./http/http-adapter-types.js"
 import { agentStartInputShape, mcpBool } from "./spawn/agent-start-schema.js"
 import { ROLE_ALIAS_DEPRECATION } from "./agent-ref.js"
+import { removedHarnessMessage } from "./harness-slug-hint.js"
 import { adapterDeprecation, conflictingHarnessAlias, patchListResult, resolveHarnessAlias } from "./harness-alias.js"
 import { HARNESS_CAPABILITIES_DESCRIPTION, handleHarnessCapabilities, harnessCapabilitiesShape } from "./tools/harness-capabilities.js"
 import { CLOUD_ADAPTER_PLACEHOLDER } from "@agentproto/cloud-agent"
@@ -355,7 +356,7 @@ export const compactAgentStartDescriptor = (
  *  - `fields: [...]`, an explicit allowlist over the answer; the named
  *    fields are served from the raw descriptor (so a caller can ask for a
  *    single heavy field on purpose), the compact counters stay available,
- *    and `id` is always kept.
+ *    and `id` is always kept, as are `deduped` / `dedupeSource` on a reuse.
  */
 export function buildAgentStartResponseBody(
   descriptor: SessionDescriptor,
@@ -372,7 +373,7 @@ export function buildAgentStartResponseBody(
       ? { ...raw, ...extras }
       : { ...compact, ...extras }
   if (!opts.fields) return body
-  const allowed = new Set<string>([...opts.fields, "id"])
+  const allowed = new Set<string>([...opts.fields, "id", "deduped", "dedupeSource"])
   const out: Record<string, unknown> = {}
   for (const key of Object.keys(body)) {
     if (allowed.has(key)) out[key] = body[key]
@@ -1220,14 +1221,14 @@ export function registerAgentTools(
       // always been reported as a structured JSON blob (error/message/
       // +details); every other failure is a plain-text message.
       // Preserved verbatim here so the MCP tool's output shape doesn't
-      // change under this refactor. AIP-66 `cloud_spawn_refused` joins the
-      // structured set so MCP callers can branch on the code (HTTP already
-      // surfaces it as `error` via `spawnFailureStatus`'s body).
+      // change under this refactor. Codes added since are structured, so MCP
+      // callers can branch on them as HTTP callers do (`spawnFailureStatus`).
       const text =
         result.code === "orchestrator_max_depth_exceeded" ||
         result.code === "orchestrator_child_quota_exceeded" ||
         result.code === "role_spawn_denied" ||
         result.code === "cloud_spawn_refused" ||
+        result.code === "resume_conversation_unavailable" ||
         result.code === "operator_unresolvable" ||
         result.code === "delegation_denied" ||
         result.code === "auth_profile_denied" ||
@@ -2596,9 +2597,7 @@ export function registerAgentTools(
         if (!slug) throw new Error(`${id}: \`harness\` is required.`)
         const found = (await listAgentAdapters()).find(a => a.slug === slug)
         if (!found) {
-          throw new Error(canonical
-            ? `${id}: harness "${slug}" was not found.`
-            : `${id}: adapter "${slug}" was not found.`)
+          throw new Error(`${id}: ${removedHarnessMessage(slug) ?? `${canonical ? "harness" : "adapter"} "${slug}" was not found.`}`)
         }
         const detailed = found.modelDetails
         if (detailed && detailed.length > 0) return detailed
@@ -2660,8 +2659,8 @@ export function registerAgentTools(
         slug: z
           .string()
           .describe(canonical
-            ? "Harness slug to install (e.g. `gemini-cli`, `claude-code`)."
-            : "Adapter slug to install (e.g. `gemini-cli`, `claude-code`)."),
+            ? "Harness slug to install (e.g. `qwen-code`, `claude-code`)."
+            : "Adapter slug to install (e.g. `qwen-code`, `claude-code`)."),
       },
       async ({ slug }) => {
         if (!installAgentAdapter) {
@@ -2716,7 +2715,7 @@ export function registerAgentTools(
     "harness_install",
     "Install a harness (agent CLI) by slug that `harness_list` " +
       "reports as not-yet-`ready`: both acp-catalog CLIs (`npm i -g " +
-      "<package>`, e.g. gemini-cli) and first-party workspace harnesses " +
+      "<package>`, e.g. qwen-code) and first-party workspace harnesses " +
       "(the manifest install pipeline). Returns the outcome + the harness's " +
       "re-read status so a UI can refresh a row. Ordinary install failures " +
       "come back as `ok:false` (not an error), so call it and read the result. " +

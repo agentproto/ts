@@ -150,8 +150,8 @@ describe("discoverCredentials — claude-code OAuth", () => {
   })
 })
 
-describe("discoverCredentials — codex / gemini file logins", () => {
-  it("reports codex and gemini OAuth tokens from their login files", () => {
+describe("discoverCredentials — codex file login", () => {
+  it("reports the codex OAuth token, and leaves a Gemini CLI login file alone (that harness was removed)", () => {
     const { deps: d } = deps({
       readFile: fakeReadFile({
         [`${HOME}/.codex/auth.json`]: JSON.stringify({ tokens: { access_token: "codex-tok" } }),
@@ -162,9 +162,7 @@ describe("discoverCredentials — codex / gemini file logins", () => {
     expect(found).toContainEqual(
       expect.objectContaining({ origin: "codex", endpoint: "openai", method: "oauth-bearer" }),
     )
-    expect(found).toContainEqual(
-      expect.objectContaining({ origin: "gemini", endpoint: "google", method: "oauth-bearer" }),
-    )
+    expect(found.filter(f => f.endpoint === "google")).toEqual([])
   })
 })
 
@@ -223,7 +221,6 @@ describe("INVARIANT: never returns a discovered secret value", () => {
     const SENTINELS = {
       keychain: "SENTINEL-claude-keychain-VALUE",
       codex: "SENTINEL-codex-VALUE",
-      gemini: "SENTINEL-gemini-VALUE",
       hermesOr: "SENTINEL-hermes-openrouter-VALUE",
       hermesOa: "SENTINEL-hermes-openai-VALUE",
       env: "SENTINEL-env-openrouter-VALUE",
@@ -235,7 +232,6 @@ describe("INVARIANT: never returns a discovered secret value", () => {
         JSON.stringify({ claudeAiOauth: { accessToken: SENTINELS.keychain } }),
       readFile: fakeReadFile({
         [`${HOME}/.codex/auth.json`]: JSON.stringify({ tokens: { access_token: SENTINELS.codex } }),
-        [`${HOME}/.gemini/oauth_creds.json`]: JSON.stringify({ access_token: SENTINELS.gemini }),
         [`${HOME}/.hermes/config.yaml`]:
           `OPENROUTER_API_KEY: ${SENTINELS.hermesOr}\nOPENAI_API_KEY: ${SENTINELS.hermesOa}\n`,
       }),
@@ -243,7 +239,7 @@ describe("INVARIANT: never returns a discovered secret value", () => {
     const found = discoverCredentials(d)
     // We DID discover across every origin...
     expect(new Set(found.map((f) => f.origin))).toEqual(
-      new Set(["claude-code", "codex", "gemini", "hermes-config", "env"]),
+      new Set(["claude-code", "codex", "hermes-config", "env"]),
     )
     // ...yet no sentinel value appears anywhere in the reported output.
     const dump = JSON.stringify(found)
@@ -287,11 +283,6 @@ describe("planCredentialImport — origin fixes the method (no bearer↔api-key 
       method: "oauth-bearer",
       endpoint: "openai",
       source: "codex",
-    })
-    expect(planCredentialImport("gemini", "google")).toEqual({
-      method: "oauth-bearer",
-      endpoint: "google",
-      source: "gemini",
     })
   })
   it("maps env / hermes origins to an api-key COPY", () => {
@@ -499,7 +490,7 @@ describe("discoverCredentials — codex homes", () => {
   it("refuses codexHome for another origin", async () => {
     const { deps: provision } = makeProvisionDeps()
     await expect(
-      importDiscoveredCredential({ origin: "gemini", endpoint: "google", codexHome: "~/.x" }, provision, {}),
+      importDiscoveredCredential({ origin: "env", endpoint: "google", codexHome: "~/.x" }, provision, {}),
     ).rejects.toBeInstanceOf(CredentialImportError)
   })
 })

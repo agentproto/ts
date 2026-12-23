@@ -147,11 +147,11 @@ describe("sandbox spawn — posture forwarding", () => {
   })
 
   it("forwards harness deprecation warnings from the box's agent_start", async () => {
-    const warning = 'harness "gemini" is deprecated; use "antigravity" instead.'
+    const warning = 'harness "old-agent" is deprecated; use "new-agent" instead.'
     const boxWarning = "agent_start: box-local setup warning"
     startMock.mockResolvedValue({ id: "remote_sess_1", warnings: [warning, boxWarning] })
     const result = await spawnAgentSession(makeDeps(registry), {
-      adapter: "gemini",
+      adapter: "old-agent",
       workspaceSlug: "host-repo",
       sandbox: "device:work-mac",
     })

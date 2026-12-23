@@ -48,7 +48,7 @@ function loginAdvice(recipeId: string, adapterSlug: string): string {
 
 /**
  * Verify a FILE-BASED (external) subscription login is actually present before
- * a spawn commits to it — the money-safety net for codex/gemini "use my
+ * a spawn commits to it — the money-safety net for codex "use my
  * existing login". Unlike {@link resolveClaudeCodeOauthToken}, the resolved
  * value is DISCARDED: an external subscription injects no bearer (the CLI reads
  * its own login file), so we only need to confirm the file exists and carries a
@@ -62,7 +62,7 @@ function loginAdvice(recipeId: string, adapterSlug: string): string {
  * (mastracode/opencode: `"anthropic-oauth"` vs `"openai-oauth"`, by
  * convention `<provider>-oauth`) — omitted, it falls back to the recipe's
  * default (first) method, unchanged for every single-surface adapter
- * (codex, gemini, pi). A caller resolving a specific provider's surface
+ * (codex, pi). A caller resolving a specific provider's surface
  * MUST pass the matching methodId: a recipe missing that method throws
  * (via `resolveRecipeMethod`), which this function turns into the same
  * loud `SubscriptionSourceError` as an unresolved source, never a silent

@@ -3,8 +3,8 @@
  * surfaces. The module is a plain `.js` asset (no build step); tsup copies
  * it to `dist/stageboard.js` on build, and in the source tree it lives next
  * to this file — `new URL("./stageboard.js", import.meta.url)` resolves the
- * right one in both layouts (the bundle inlines this module into
- * `dist/cli.mjs`, so the relative URL lands on `dist/stageboard.js`).
+ * right one in both layouts (the bundle puts this module in a chunk directly
+ * under `dist/`, so the relative URL lands on `dist/stageboard.js`).
  */
 
 import { readFile } from "node:fs/promises"

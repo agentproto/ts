@@ -21,8 +21,8 @@ import { runInstall } from "../../commands/install.js"
 
 describe("parseNpmPackageFromHint", () => {
   it("extracts a scoped package from an `npm install -g` hint", () => {
-    expect(parseNpmPackageFromHint("npm install -g @google/gemini-cli")).toBe(
-      "@google/gemini-cli",
+    expect(parseNpmPackageFromHint("npm install -g @qwen-code/qwen-code")).toBe(
+      "@qwen-code/qwen-code",
     )
   })
 
@@ -36,7 +36,7 @@ describe("parseNpmPackageFromHint", () => {
   })
 
   it("returns undefined for a non-npm-global hint or missing hint", () => {
-    expect(parseNpmPackageFromHint("brew install gemini")).toBeUndefined()
+    expect(parseNpmPackageFromHint("brew install qwen")).toBeUndefined()
     expect(parseNpmPackageFromHint("npm install foo")).toBeUndefined() // no -g
     expect(parseNpmPackageFromHint(undefined)).toBeUndefined()
     expect(parseNpmPackageFromHint("")).toBeUndefined()
@@ -94,26 +94,26 @@ describe("planAdapterInstall", () => {
 
   it("ready wins even for an acp-catalog entry", () => {
     const entry: AdapterInstallCandidate = {
-      slug: "gemini-cli",
+      slug: "qwen-code",
       status: "ready",
       source: "acp-catalog",
-      hint: "npm install -g @google/gemini-cli",
+      hint: "npm install -g @qwen-code/qwen-code",
     }
     expect(planAdapterInstall(entry).kind).toBe("already-installed")
   })
 
   it("plans an npm-global install for an acp-catalog adapter", () => {
     const entry: AdapterInstallCandidate = {
-      slug: "gemini-cli",
+      slug: "qwen-code",
       status: "supported",
       source: "acp-catalog",
-      hint: "npm install -g @google/gemini-cli",
+      hint: "npm install -g @qwen-code/qwen-code",
     }
     expect(planAdapterInstall(entry)).toEqual({
       kind: "npm-global",
-      packageName: "@google/gemini-cli",
+      packageName: "@qwen-code/qwen-code",
       command: "npm",
-      args: ["install", "-g", "@google/gemini-cli"],
+      args: ["install", "-g", "@qwen-code/qwen-code"],
     })
   })
 

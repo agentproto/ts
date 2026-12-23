@@ -756,23 +756,11 @@ async function changedBlobs(repoRoot: string, mergeBase: string, tip: string): P
   return changed
 }
 
-/** `git <args>` with `input` on stdin (`execArgv` has no stdin). */
-function gitWithInput(repoRoot: string, args: readonly string[], input: string): Promise<ExecResult> {
-  return new Promise((resolvePromise, reject) => {
-    const child = spawn("git", ["-C", repoRoot, ...args], { cwd: repoRoot, stdio: ["pipe", "pipe", "pipe"] })
-    let stdout = ""
-    let stderr = ""
-    child.stdout.on("data", (d: Buffer) => (stdout += d.toString("utf8")))
-    child.stderr.on("data", (d: Buffer) => (stderr += d.toString("utf8")))
-    child.on("error", reject)
-    child.on("close", (code) => resolvePromise({ exitCode: code ?? -1, stdout, stderr }))
-    child.stdin.end(input)
-  })
-}
-
 /** `git check-ignore --no-index` over a path list (NUL-delimited both ways, so odd filenames survive). */
 async function ignoredPaths(repoRoot: string, paths: readonly string[]): Promise<Set<string>> {
-  const res = await gitWithInput(repoRoot, ["check-ignore", "--no-index", "--stdin", "-z"], paths.join("\0") + "\0")
+  const res = await execArgv("git", ["-C", repoRoot, "check-ignore", "--no-index", "--stdin", "-z"], repoRoot, {
+    stdin: paths.join("\0") + "\0",
+  })
   // exit 1 = none of these are ignored — a valid answer, not an error.
   if (res.exitCode !== 0 && res.exitCode !== 1) return new Set()
   return new Set(res.stdout.split("\0").filter(Boolean))
@@ -1410,10 +1398,11 @@ function excludeBaseRevs(ctx: LadderContext): string[] {
 async function buildMergedPrCommits(ctx: LadderContext, heads: ReadonlyMap<string, number>): Promise<MergedPrCommits | null> {
   if (heads.size === 0) return null
   try {
-    const res = await gitWithInput(
+    const res = await execArgv(
+      "git",
+      ["-C", ctx.repoRoot, "-c", "log.showSignature=false", "log", "--ignore-missing", "--stdin", "--no-color", "--format=%H%x09%P%x09%at%x09%ae%x09%S"],
       ctx.repoRoot,
-      ["-c", "log.showSignature=false", "log", "--ignore-missing", "--stdin", "--no-color", "--format=%H%x09%P%x09%at%x09%ae%x09%S"],
-      [...heads.keys(), ...excludeBaseRevs(ctx)].join("\n") + "\n",
+      { stdin: [...heads.keys(), ...excludeBaseRevs(ctx)].join("\n") + "\n" },
     )
     if (res.exitCode !== 0) return null
     const prOf = new Map<string, number>()

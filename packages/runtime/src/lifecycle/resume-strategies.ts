@@ -494,11 +494,12 @@ export function describeResumePath(
     }
   }
   if (prev.adapterSlug && prev.adapterSessionId) {
-    if (prev.resumable === false) {
-      return `fresh — resume not supported by ${prev.adapterSlug}`
-    }
-    if (!hasNativeConversation(prev)) {
+    // First: hermes also declares `resumable: false`, which says less.
+    if (prev.adapterConfigDir && !hasNativeConversation(prev)) {
       return `fresh: this session is older than ${prev.adapterSlug}'s private homes`
+    }
+    if (prev.resumable === false || !hasNativeConversation(prev)) {
+      return `fresh — resume not supported by ${prev.adapterSlug}`
     }
     return "resumed via ACP"
   }

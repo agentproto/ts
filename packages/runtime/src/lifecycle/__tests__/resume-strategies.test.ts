@@ -435,8 +435,12 @@ describe("a hermes session and its private home", () => {
     expect(describeResumePath(row(own))).toBe("resumed via ACP")
     for (const prev of [row(old), row()]) {
       expect(decideRestartStrategy(prev)).toEqual({ kind: "agent", resumeFallback: true })
-      expect(describeResumePath(prev)).toBe("fresh: this session is older than hermes's private homes")
     }
+    // Real hermes rows declare `resumable: false`: the older ones still say why.
+    expect(describeResumePath({ ...row(old), resumable: false })).toBe(
+      "fresh: this session is older than hermes's private homes",
+    )
+    expect(describeResumePath({ ...row(own), resumable: false })).toBe("fresh — resume not supported by hermes")
   })
 
   it("asks nothing of an adapter that keeps no home per session", () => {

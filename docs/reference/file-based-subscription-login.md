@@ -47,24 +47,13 @@ An unconfigured codex spawn stays ambient — codex's own precedence already
 prefers a ChatGPT login over an ambient `OPENAI_API_KEY` — so this only ADDS an
 explicit, verified, billing-guaranteed, observable opt-in.
 
-## Gemini — shipped (`@agentproto/adapter-gemini`)
+## Gemini CLI: removed
 
-Gemini's subscription login (`~/.gemini/oauth_creds.json` + the
-`GOOGLE_GENAI_USE_GCA` code-assist path) is ALSO file-based and reuses the
-exact primitive above. `@agentproto/adapter-gemini` shipped in this release
-with:
-
-1. A native AIP-45 adapter wrapping `gemini --experimental-acp`.
-2. `provider: "google"` and `authSubscription: { external: true, conflictEnv: ["GEMINI_API_KEY", "GOOGLE_API_KEY"] }`
-   scrubbing both sibling api-key vars so a leftover key can't override the
-   OAuth login.
-3. Login presence verified fail-loud via the `gemini` provision recipe.
-4. VSCode connect action "Use my existing Gemini login" (`source: "gemini"`,
-   endpoint `google`, `method: "oauth-bearer"`, `credentialFile:
-   "~/.gemini/oauth_creds.json"`).
-
-Nothing in the daemon primitive is Gemini-specific; it dropped in as a third
-row once the native adapter existed.
+`@agentproto/adapter-gemini` used this primitive for the Gemini CLI login
+(`~/.gemini/oauth_creds.json`). The adapter is gone: use `antigravity`, which
+declares `authSubscription: { external: true }` and reads its own Google login
+from the OS keyring. The `gemini` provision recipe in `packages/secrets` stays
+and can still read that login file.
 
 ## Inside a sandbox box — the box-login bridge (codex, opencode)
 

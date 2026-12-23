@@ -318,6 +318,18 @@ describe("agent_start - cloud spawn", () => {
     expect(cloudMetaOf(registry.get(body.id) as any)).toEqual({ vendor: "anthropic" })
   })
 
+  it("a refused resume is structured too, so a caller can switch to session_restart", async () => {
+    const startSession = vi.fn(async () => mockSession("never"))
+    const { client } = await setup(startSession)
+    const res = (await client.callTool({
+      name: "agent_start",
+      arguments: { adapter: "hermes", resumeSessionId: "20260101_unknown", prompt: "hi", cwd: "/tmp" },
+    })) as { isError?: boolean; content?: Array<{ text?: string }> }
+    expect(res.isError).toBe(true)
+    expect(parseToolJson(res).error).toBe("resume_conversation_unavailable")
+    expect(startSession).not.toHaveBeenCalled()
+  })
+
   it("cloud + adapter 'hermes' → cloud_spawn_refused, naming the vendor's allowed harness", async () => {
     const startSession = vi.fn(async () => mockSession("never"))
     const { client, registry, resolveAgentAdapter } = await setup(startSession)

@@ -1,7 +1,7 @@
 /**
  * Shared parsing for a generic ACP agent's human `install_hint` string
  * (`acp-generic.ts`'s `AcpAgentSpec.install_hint`, e.g. `"npm install -g
- * @google/gemini-cli"` or `"uv tool install mistral-vibe"`).
+ * @qwen-code/qwen-code"` or `"uv tool install mistral-vibe"`).
  *
  * Extracted out of `install-driver.ts` (the daemon `adapter_install` path)
  * so `commands/install.ts` (the CLI-direct `agentproto install <slug>` path)
@@ -29,7 +29,7 @@ export const KNOWN_INSTALL_COMMANDS: Record<string, string> = {
 
 /**
  * Pull the npm package out of an acp entry's `install_hint`
- * (`"npm install -g @google/gemini-cli"` → `"@google/gemini-cli"`). Accepts
+ * (`"npm install -g @qwen-code/qwen-code"` → `"@qwen-code/qwen-code"`). Accepts
  * both `install`/`i` and `-g`/`--global` spellings. Returns `undefined` when
  * the hint isn't an npm-global install line (a BYO-binary agent, a `brew`
  * hint, etc.) — the caller then reports it as unsupported rather than

@@ -5,7 +5,8 @@
  * whether it is recorded).
  *
  *   pending            -> wait opened (idempotent)
- *   approved/consumed  -> wait closed `answered`
+ *   approved           -> wait closed `answered`, act-on-yes commitment opened
+ *   consumed           -> wait closed `answered`, that commitment closed `kept`
  *   denied             -> wait closed `declined`
  *   cancelled          -> wait closed `withdrawn`
  *   expired            -> wait stays OPEN, flagged unanswered, NO outcome:
@@ -26,7 +27,7 @@ import type { ApprovalRecord } from "../approvals/types.js"
 import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { FollowupLedger } from "./ledger.js"
 import type { FollowUp } from "./types.js"
-import { normalizeAgentId } from "./ledger.js"
+import { actOnYesKey, normalizeAgentId } from "./ledger.js"
 import { DEFAULT_TEST_ACT_ON_YES_MS, isTestApproval, testCardOwner } from "./test-channel.js"
 
 export interface ApprovalProjectionOptions {
@@ -92,7 +93,7 @@ export function wireApprovalProjection(opts: ApprovalProjectionOptions): Approva
           owner: wait.owner as string,
           title: `Act on the yes to: ${record.title}`.slice(0, ledger.limits.titleMax),
           detail: `Approval ${record.id} (${record.kind}) was approved. Act on it, or close this saying why you did not.`,
-          dedupeKey: `act-on-yes:${record.id}`,
+          dedupeKey: actOnYesKey(record.id),
           links: [{ rel: "approval", ref: record.id }],
           due: { in: `PT${Math.max(1, Math.round(delayMs / 1000))}S` },
         },
@@ -110,10 +111,13 @@ export function wireApprovalProjection(opts: ApprovalProjectionOptions): Approva
       case "pending":
         ensureWait(record)
         return
-      case "approved":
-      case "consumed": {
-        // Only the call that actually closes the wait opens the commitment:
-        // `consumed` after `approved` finds it closed and does nothing.
+      case "consumed":
+        // The yes was used: nothing is left to act on.
+        ledger.closeFromSubject(approvalId, "answered", "approval consumed")
+        ledger.keepActOnYes(approvalId)
+        return
+      case "approved": {
+        // Only the call that actually closes the wait opens the commitment.
         const closed = ledger.closeFromSubject(approvalId, "answered", `approval ${record.status}`)
         if (closed?.owner && actOnYesMs > 0) openActOnYes(closed, record)
         return
@@ -138,6 +142,11 @@ export function wireApprovalProjection(opts: ApprovalProjectionOptions): Approva
     // Anything still open in the ledger is re-read against its approval.
     for (const wait of ledger.list({ kind: "wait" })) {
       if (wait.subject?.kind === "approval") sync(wait.subject.ref)
+    }
+    // An act-on-yes commitment whose approval was used is done.
+    for (const c of ledger.list({ kind: "commitment" })) {
+      const ref = c.links?.find(l => l.rel === "approval")?.ref
+      if (c.openedBy === "host" && ref && c.dedupeKey === actOnYesKey(ref)) sync(ref)
     }
   }
 

@@ -151,7 +151,7 @@ describe("lazy resume-on-prompt honesty banner (Fix C)", () => {
   })
 
   it("resumable unset (legacy row / adapter this fix hasn't reached) also stays silent — unchanged default behaviour", async () => {
-    const id = seedRow(persistPath, "hermes", undefined)
+    const id = seedRow(persistPath, "mock-adapter", undefined)
     const bus = createSessionEventBus()
     const resumedHandler = vi.fn()
     bus.on("session:resumed", resumedHandler)

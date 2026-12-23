@@ -28,8 +28,7 @@ import { GOOGLE_NATIVE_MODEL_IDS } from "./google-native-model-ids.mjs"
  * generator — reused here, not re-fetched) and remap its `google/<id>`
  * routes to bare native ids by stripping the `google/` prefix. ONLY ids
  * that exactly match a real native Gemini id already in use elsewhere in
- * this codebase (the `gemini` adapter's `models.allowed` list,
- * `adapters/gemini/src/index.ts`, and the hand-maintained pricing rows in
+ * this codebase (the hand-maintained pricing rows in
  * `model-catalog/src/llm/catalog.ts`) are kept — everything else under
  * `google/` on OpenRouter is logged and skipped rather than guessed:
  * `:batch` suffixed routes (a distinct billing surface, not the same model),

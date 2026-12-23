@@ -88,7 +88,7 @@ succeeds, then runs the optional `setup[]` pipeline. The ledger at
 idempotent. Pass `--force` to redo, `--dry-run` to plan, `--skip-setup`
 to install but defer configuration.
 
-Harness package pins are checked weekly by `scripts/check-adapter-pins.mjs`; the schedule and tracking issue live in [`.github/workflows/adapter-pins.yml`](../../../.github/workflows/adapter-pins.yml). A pin is what really runs: the `<pkg>@<x.y.z>` npx target in `bin_args`, the versioned `install[].package` of a global CLI, or a harness dependency (`@mastra/*`, `mastracode`, `@agentclientprotocol/*`, `@anthropic-ai/claude-agent-sdk`) in the harness package's `package.json`. The checker also lints each harness package: an unpinned npx spawn or npm install, an install pin that differs from the spawn pin, an exact `version_check.range` guard that differs from the pin, and a global CLI floor below its install pin are reported, because the weekly bump cannot move them. `scripts/bump-adapter-pins.mjs` rewrites minor/patch drift (refreshing `pnpm-lock.yaml` when a `package.json` moved) and resyncs desynced `=` guards; majors stay a human migration.
+Harness package pins are checked weekly by `scripts/check-adapter-pins.mjs`; the schedule and tracking issue live in [`.github/workflows/adapter-pins.yml`](../../../.github/workflows/adapter-pins.yml). A pin is what really runs: the `<pkg>@<x.y.z>` npx target in `bin_args`, the versioned `install[].package` of a global CLI, or a harness dependency (`@mastra/*`, `mastracode`, `@agentclientprotocol/*`, `@anthropic-ai/claude-agent-sdk`) in the harness package's `package.json`. The checker also lints each harness package: an unpinned npx spawn or npm install, an install pin that differs from the spawn pin, an exact `version_check.range` guard that differs from the pin, and a global CLI floor below its install pin are reported, because the weekly bump cannot move them. `scripts/bump-adapter-pins.mjs` rewrites minor/patch drift (refreshing `pnpm-lock.yaml` when a `package.json` moved) and resyncs desynced `=` guards; majors stay a human migration. The checker also reports the `@agentclientprotocol/sdk` version declared in `packages/` (the client that talks to every ACP harness); that one is never bumped automatically.
 
 ## Running
 
@@ -213,7 +213,7 @@ Newly shipped manifest fields (this release):
   `opencode`, `mastracode`).
 - `authSubscription?: { setEnv?: string, external?: true, conflictEnv?: string[], unsetEnvAdd?: string[] }`
   declares subscription (OAuth) billing support. `external: true` is the
-  file-based / "use my existing login" shape (Codex, Gemini): the CLI reads
+  file-based / "use my existing login" shape (Codex, Grok): the CLI reads
   its own login file, the runtime injects nothing, and only scrubs conflicting
   api-key env vars. `setEnv` is the bearer-injection shape (Claude Code). The
   two are mutually exclusive.
@@ -239,8 +239,8 @@ zero code**, from a plain spawn recipe rather than a published package.
 Two sources feed generic ACP agents:
 
 - **Curated catalog** (`ACP_CATALOG`) — a conservative, built-in list of
-  known, publicly-documented ACP CLIs (e.g. Gemini CLI via
-  `gemini --experimental-acp`). Every entry ships with an install hint.
+  known, publicly-documented ACP CLIs (e.g. Qwen Code via
+  `qwen --experimental-acp`). Every entry ships with an install hint.
 - **Config-defined agents** — your own entries under `acpAgents` in
   `~/.agentproto/config.json`. A config entry **shadows** a catalog entry
   of the same slug.

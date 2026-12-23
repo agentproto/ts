@@ -7,11 +7,6 @@ describe("resolveAdapter — capabilitiesStrategy pickup", () => {
     expect(typeof resolved.capabilitiesStrategy).toBe("function")
   })
 
-  it("picks up gemini's exported geminiCapabilities as capabilitiesStrategy", async () => {
-    const resolved = await resolveAdapter("gemini")
-    expect(typeof resolved.capabilitiesStrategy).toBe("function")
-  })
-
   it("picks up mastracode's exported mastracodeCapabilities as capabilitiesStrategy", async () => {
     const resolved = await resolveAdapter("mastracode")
     expect(typeof resolved.capabilitiesStrategy).toBe("function")

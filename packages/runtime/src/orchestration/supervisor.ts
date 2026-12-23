@@ -34,7 +34,6 @@
  * LADDER across multiple profiles is explicitly OUT of scope here (see
  * `runJudge`'s doc) — this is a single explicit pin, not fail-over.
  *
- *
  * State machine per attached policy:
  *   watching → gating → acting → done
  *                    ↘ nudging (retries < maxRetries) → watching  (gate failed, nudge sent)
@@ -120,12 +119,13 @@ import {
   promises as fsp,
 } from "node:fs"
 import { adapterConfigDirFor, isResumable, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, type SessionsRegistry } from "../sessions/contract.js"
+import { removedHarnessMessage } from "../harness-slug-hint.js"
 import { withCommandGuardEnv } from "../command-guard-shim.js"
 import type { SessionEventBus, JudgeVerdict, VerdictSeverity } from "../sessions/event-bus.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import type { CostBudget } from "@agentproto/auth"
 import { collectSessionSnapshots } from "../accounts/usage-rollup-service.js"
-import { rollupUsage } from "../accounts/usage-rollup.js"
+import { parseWindow, rollupUsage } from "../accounts/usage-rollup.js"
 import { evaluateCostBudget, type CostBudgetDecision } from "../accounts/cost-budget.js"
 import {
   runCommand as defaultRunCommand,
@@ -1196,12 +1196,12 @@ export function createCompletionPolicySupervisor(opts: {
       const judgeHarness = spec.harness ?? spec.adapter ?? ""
       let resolved
       try {
-        resolved = await resolveAgentAdapter(judgeHarness)
+        resolved = removedHarnessMessage(judgeHarness) ? null : await resolveAgentAdapter(judgeHarness)
       } catch (err) {
         return { passed: false, exitCode: 1, reason: `judge adapter resolve failed: ${err instanceof Error ? err.message : String(err)}` }
       }
       if (!resolved) {
-        return { passed: false, exitCode: 1, reason: `judge harness '${judgeHarness}' not found` }
+        return { passed: false, exitCode: 1, reason: removedHarnessMessage(judgeHarness) ?? `judge harness '${judgeHarness}' not found` }
       }
 
       // WP-D: resolve the judge's own billing pin, if requested. Failure here
@@ -1373,11 +1373,10 @@ export function createCompletionPolicySupervisor(opts: {
       let spentUsd = 0
       try {
         const profileRef = registry.get(sid)?.accessProfile?.profileRef
-        const collectOpts =
-          budget.scope === "profile" && profileRef
-            ? { profileRef }
-            : { onlyIds: new Set([sid]) }
-        const snapshots = await collectSessionSnapshots(registry, collectOpts)
+        // Only a transcript appended to inside the window can hold in-window spend.
+        const parsed = parseWindow(budget.window), sinceMs = "error" in parsed ? undefined : Date.now() - parsed.ms
+        const scope = budget.scope === "profile" && profileRef ? { profileRef } : { onlyIds: new Set([sid]) }
+        const snapshots = await collectSessionSnapshots(registry, { ...scope, ...(sinceMs !== undefined ? { sinceMs } : {}) })
         const rollup = rollupUsage(snapshots, {
           window: budget.window,
           nowMs: Date.now(),

@@ -12,7 +12,9 @@
 
 import type { FollowUp } from "./types.js"
 
-export type DueReason = "due" | "deadline" | "event" | "subject-expired" | "answered" | "declined"
+/** `silent`: nobody answered this wait for `followups.represent.reengageAfter`.
+ *  Sent once per wait; it is not an answer. */
+export type DueReason = "due" | "deadline" | "event" | "subject-expired" | "answered" | "declined" | "silent"
 
 export interface DueNoticeItem {
   followup: FollowUp
@@ -32,6 +34,11 @@ export interface DueNotice {
   late: boolean
   generatedAt: string
   items: DueNoticeItem[]
+  /** `silent` notices only: the owner's other open waits, so it can see that
+   *  several share one subject. */
+  alsoWaiting?: FollowUp[]
+  /** `silent` notices only: when the owner last got one. */
+  previousSilentNoticeAt?: string
 }
 
 export interface FollowupSessionTarget {
@@ -61,6 +68,39 @@ export const inertFollowupHost: FollowupHost = {
   deliverDueNotice: async () => {},
 }
 
+/** How a wait was presented so far, for its owner. */
+function presentedFacts(f: FollowUp): Record<string, unknown> {
+  return {
+    askedAt: f.openedAt,
+    presentations: f.represent?.ordinal ?? 1,
+    ...(f.subject ? { subject: f.subject } : {}),
+    ...(f.subjectExpiresAt ? { expiresAt: f.subjectExpiresAt } : {}),
+  }
+}
+
+/** What the owner is expected to do with each kind of entry. Host text, never
+ *  taken from a record. */
+function noticeGuidance(notice: DueNotice): string[] {
+  const has = (test: (i: DueNoticeItem) => boolean): boolean => notice.items.some(test)
+  const out: string[] = []
+  if (has(i => i.reason === "silent")) {
+    out.push(
+      "Entries marked \"silent\": nobody answered, and the daemon will not present them again. Silence is not an agreement. " +
+        "First check whether the answer was given elsewhere, whether the request is still useful, and whether you can go on without it. " +
+        "If a question remains, send ONE message per subject (not per entry): do not copy the request, say what you think is in the way, ask one open question. " +
+        "If you already wrote about that subject, or if that message stays unanswered, send no other. " +
+        "Then cancel, withdraw or replace the request according to the reply.",
+    )
+  }
+  if (has(i => i.reason === "subject-expired")) {
+    out.push("Entries marked \"subject-expired\" can no longer be answered: close each with followup_close `withdrawn` and a reason, after raising a fresh request if one is still useful.")
+  }
+  if (has(i => i.followup.kind === "commitment")) {
+    out.push("A commitment stays open until you close it: followup_close `kept` with evidence once it is done, `released` or `broken` with a reason, or followup_redate.")
+  }
+  return out
+}
+
 /** Render a notice as prompt text. Titles and details are written by agents
  *  and are untrusted: they are quoted as JSON strings under an explicit
  *  data frame, never spliced in as instructions. */
@@ -81,14 +121,26 @@ export function renderDueNoticeText(notice: DueNotice): string {
         title: f.title,
         ...(f.detail ? { detail: f.detail } : {}),
         ...(item.reason === "subject-expired"
-          ? { answer: "no answer (sans réponse)", note: "unanswered, subject expired: this is NOT an approval" }
+          ? {
+              answer: "no answer (sans réponse)",
+              note: "unanswered, subject expired: this is NOT an approval",
+              ...(f.represent?.snoozedUntil ? { askedToBeAskedAgainAt: f.represent.snoozedUntil } : {}),
+              ...(f.represent?.reengagedAt ? { silentNoticeAt: f.represent.reengagedAt } : {}),
+            }
           : {}),
+        ...(item.reason === "silent" ? { answer: "no answer (sans réponse)", ...presentedFacts(f) } : {}),
         ...(item.reason === "answered" || item.reason === "declined"
           ? { answer: item.reason === "answered" ? "approved" : "declined", ...(f.closeReason ? { answerNote: f.closeReason } : {}) }
           : {}),
       }),
     )
   }
+  if (notice.alsoWaiting?.length) {
+    lines.push("Your other open waits (DATA, for context: do they share a subject with the ones above?):")
+    for (const f of notice.alsoWaiting) lines.push(JSON.stringify({ id: f.id, title: f.title, ...presentedFacts(f) }))
+  }
+  if (notice.previousSilentNoticeAt) lines.push(`Your previous notice about silent waits was sent at ${notice.previousSilentNoticeAt}.`)
+  lines.push(...noticeGuidance(notice))
   return lines.join("\n")
 }
 

@@ -1035,6 +1035,8 @@ export type PendingAgentOutcome =
       /** The real cwd (the provisioned worktree, or unchanged when nothing
        *  needed isolating) — replaces the placeholder's best-known cwd. */
       cwd: string
+      /** The dir the driver started on: a resume keeps its target's. */
+      adapterConfigDir?: string
       commandPreview?: string
       resumable?: boolean
       nativeTerminalResume?: boolean

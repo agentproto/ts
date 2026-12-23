@@ -1,17 +1,26 @@
 /**
  * AIP-44 ACP client — drives a subprocess agent via stdio JSON-RPC.
  *
- * Wraps `@agentclientprotocol/sdk`'s `ClientSideConnection`. Owns the
- * connection lifecycle, runs `initialize` on construction, and exposes
+ * Wraps `@agentclientprotocol/sdk`'s `client()` app. Owns the connection
+ * lifecycle, runs `initialize` on construction, and exposes
  * a session API where each `prompt()` call returns an
  * `AsyncIterable<StreamEvent>` fed by the SDK's `session/update`
  * notification handler.
  */
 
 import {
-  ClientSideConnection,
+  client as createClientApp,
+  methods,
   ndJsonStream,
-  type Client as AcpClientHandlers,
+  RequestError,
+  type ClientApp,
+  type ClientConnection,
+  type ClientContext,
+  type ClientNotificationParamsByMethod,
+  type ClientRequestParamsByMethod,
+  type ClientRequestResponsesByMethod,
+  type LoadSessionResponse,
+  type NewSessionResponse,
   type SessionConfigOption,
   type SessionConfigSelectGroup,
   type SessionConfigSelectOption,
@@ -19,7 +28,7 @@ import {
   type SessionMode,
   type SessionModeState,
   type Stream,
-} from "@agentclientprotocol/sdk"
+} from "@agentclientprotocol/sdk/unstable"
 import type {
   AcpMcpServer,
   AcpPermissionResolution,
@@ -38,6 +47,40 @@ export type { SessionConfigOption, SessionMode }
 export type { AcpPermissionResolution }
 
 const PROTOCOL_VERSION_DEFAULT = 1
+
+type RequestHandler<Method extends keyof ClientRequestParamsByMethod, Empty = never> = (
+  params: ClientRequestParamsByMethod[Method],
+) =>
+  | Promise<ClientRequestResponsesByMethod[Method] | Empty>
+  | ClientRequestResponsesByMethod[Method]
+  | Empty
+
+type NotificationHandler<Method extends keyof ClientNotificationParamsByMethod> = (
+  params: ClientNotificationParamsByMethod[Method],
+) => Promise<void> | void
+
+/**
+ * Handlers for what the agent sends the client, one per ACP v1 method. The
+ * SDK dropped its `Client` interface in 2.0; this keeps the same names so
+ * `AcpClientOptions.handlers` does not change for hosts.
+ */
+export interface AcpClientHandlers {
+  requestPermission: RequestHandler<"session/request_permission">
+  sessionUpdate: NotificationHandler<"session/update">
+  writeTextFile?: RequestHandler<"fs/write_text_file", void>
+  readTextFile?: RequestHandler<"fs/read_text_file">
+  createTerminal?: RequestHandler<"terminal/create">
+  terminalOutput?: RequestHandler<"terminal/output">
+  releaseTerminal?: RequestHandler<"terminal/release", void>
+  waitForTerminalExit?: RequestHandler<"terminal/wait_for_exit">
+  killTerminal?: RequestHandler<"terminal/kill", void>
+  createElicitation?: RequestHandler<"elicitation/create">
+  completeElicitation?: NotificationHandler<"elicitation/complete">
+  /** Any request that is not one of the methods above. */
+  extMethod?: (method: string, params: Record<string, unknown>) => Promise<unknown> | unknown
+  /** Any notification that is not one of the methods above. */
+  extNotification?: (method: string, params: Record<string, unknown>) => Promise<void> | void
+}
 
 /**
  * The doubly-nested `RequestPermissionResponse` shape the ACP SDK expects
@@ -314,10 +357,12 @@ export const ACP_STEER_METHOD = "_session/steering"
 export type SteerOutcome = "steered" | "promptRequired" | "unsupported"
 
 export interface AcpClient {
-  readonly connection: ClientSideConnection
+  /** The SDK connection: `agent` sends requests and notifications to the
+   *  agent, `signal` / `closed` report the transport's end. */
+  readonly connection: ClientConnection
   /**
    * Whether the underlying JSON-RPC connection is still open. Reads the SDK
-   * connection's own abort signal (`ClientSideConnection.signal`), which is
+   * connection's own abort signal (`ClientConnection.signal`), which is
    * aborted synchronously the moment the transport closes — so this is a
    * FRESH fact at call time, never a cached flag that can go stale.
    *
@@ -691,15 +736,14 @@ export async function createAcpClient(
     ndJsonStream(options.output, options.input),
   )
 
-  const connection: ClientSideConnection = new ClientSideConnection(
-    () =>
-      buildClientHandlers(options.handlers ?? {}, sessions, options.onActivity, {
-        permissionHold: options.permissionHold ?? false,
-        pendingPermissions,
-        nextRequestId: () => `perm_${++permissionSeq}`,
-      }),
-    stream,
-  )
+  const connection: ClientConnection = buildClientApp(
+    buildClientHandlers(options.handlers ?? {}, sessions, options.onActivity, {
+      permissionHold: options.permissionHold ?? false,
+      pendingPermissions,
+      nextRequestId: () => `perm_${++permissionSeq}`,
+    }),
+  ).connect(stream)
+  const { agent } = connection
 
   // Transport-death subscription. `connection.signal` is the SDK's own
   // AbortController: `Connection.close()` aborts it with the close error
@@ -720,7 +764,7 @@ export async function createAcpClient(
     else signal.addEventListener("abort", fire, { once: true })
   }
 
-  const initResponse = await connection.initialize({
+  const initResponse = await agent.request(methods.agent.initialize, {
     protocolVersion: options.protocolVersion ?? PROTOCOL_VERSION_DEFAULT,
     clientCapabilities: clientCapabilitiesFromOptions(options),
     clientInfo: options.clientInfo
@@ -771,7 +815,7 @@ export async function createAcpClient(
       }
       for (let attempt = 1; ; attempt++) {
         try {
-          const applied = await connection.setSessionConfigOption({
+          const applied = await agent.request(methods.agent.session.setConfigOption, {
             configId: "model",
             value: params.model,
             sessionId,
@@ -804,7 +848,7 @@ export async function createAcpClient(
     }
     if (params.effort) {
       try {
-        await connection.setSessionConfigOption({
+        await agent.request(methods.agent.session.setConfigOption, {
           configId: resolveEffortConfigId(currentOptions),
           value: params.effort,
           sessionId,
@@ -819,7 +863,7 @@ export async function createAcpClient(
     }
     if (params.mode) {
       try {
-        await connection.setSessionConfigOption({
+        await agent.request(methods.agent.session.setConfigOption, {
           configId: "mode",
           value: params.mode,
           sessionId,
@@ -851,9 +895,9 @@ export async function createAcpClient(
     initMeta,
     steeringSupported,
     async newSession(params) {
-      let response: Awaited<ReturnType<ClientSideConnection["newSession"]>>
+      let response: NewSessionResponse
       try {
-        response = await connection.newSession({
+        response = await agent.request(methods.agent.session.new, {
           cwd: params.cwd,
           mcpServers: toAcpMcpServers(params.mcpServers ?? []) as never,
           ...(params.meta ? { _meta: params.meta } : {}),
@@ -885,7 +929,7 @@ export async function createAcpClient(
       sessions.set(sessionId, state)
       const { modelApplyRejection } = await applyConfigOptions(sessionId, params, configOptions)
       return buildSession(
-        connection,
+        agent,
         sessionId,
         state,
         sessions,
@@ -904,9 +948,9 @@ export async function createAcpClient(
       // fresh `SessionState` so subsequent `prompt` calls have a slot
       // to flush events into — same lifecycle shape as a brand-new
       // session.
-      let response: Awaited<ReturnType<ClientSideConnection["loadSession"]>>
+      let response: LoadSessionResponse
       try {
-        response = await connection.loadSession({
+        response = await agent.request(methods.agent.session.load, {
           sessionId: params.sessionId,
           cwd: params.cwd,
           mcpServers: toAcpMcpServers(params.mcpServers ?? []) as never,
@@ -944,7 +988,7 @@ export async function createAcpClient(
       // derived-from-model guard consumes the returned rejection.
       const { modelApplyRejection } = await applyConfigOptions(params.sessionId, params, configOptions)
       return buildSession(
-        connection,
+        agent,
         params.sessionId,
         state,
         sessions,
@@ -1026,7 +1070,7 @@ function toContentBlocks(content: unknown): unknown[] {
 }
 
 function buildSession(
-  connection: ClientSideConnection,
+  agent: ClientContext,
   sessionId: string,
   state: SessionState,
   sessions: Map<string, SessionState>,
@@ -1133,7 +1177,7 @@ function buildSession(
                 `${state.orphanedPromptTimeoutMs}ms after an autonomous (${event.origin}) ` +
                 `result — it was folded into that cycle; cancelling to settle it.`,
             )
-            void connection.cancel({ sessionId } as never)
+            void agent.notify(methods.agent.session.cancel, { sessionId })
           }, state.orphanedPromptTimeoutMs)
         }
       }
@@ -1144,8 +1188,8 @@ function buildSession(
       // just sent this" rather than some earlier idle point.
       armWatchdogTimer()
       onActivity?.()
-      const promise = connection
-        .prompt({
+      const promise = agent
+        .request(methods.agent.session.prompt, {
           sessionId,
           prompt: input.messages as never,
         } as never)
@@ -1304,7 +1348,7 @@ function buildSession(
           "abort",
           () => {
             state.onCancelRequested?.()
-            void connection.cancel({ sessionId } as never)
+            void agent.notify(methods.agent.session.cancel, { sessionId })
           },
           { once: true },
         )
@@ -1316,7 +1360,7 @@ function buildSession(
     async cancel() {
       if (!state.active) return
       state.onCancelRequested?.()
-      await connection.cancel({ sessionId } as never)
+      await agent.notify(methods.agent.session.cancel, { sessionId })
       onActivity?.()
     },
     async steer(content) {
@@ -1333,7 +1377,7 @@ function buildSession(
       // advertises it.
       if (steeringAdvertised) {
         try {
-          const res = (await connection.extMethod(ACP_STEER_METHOD, {
+          const res = (await agent.request(ACP_STEER_METHOD, {
             sessionId,
             prompt,
             _meta: { steering: { idleBehavior: "promptRequired" } },
@@ -1376,7 +1420,7 @@ function buildSession(
       // session/updates land in this turn's iterator via `deliver`
       // (state.active is true).
       if (concurrentPromptSteering) {
-        const sent = connection.prompt({ sessionId, prompt } as never)
+        const sent = agent.request(methods.agent.session.prompt, { sessionId, prompt } as never)
         onActivity?.()
         const ack = await new Promise<"ok" | "rejected" | "timeout">(resolve => {
           const timer = setTimeout(() => resolve("timeout"), CONCURRENT_STEER_ACK_MS)
@@ -1418,7 +1462,7 @@ function buildSession(
           ? resolveEffortConfigId(state.configOptions)
           : requestedConfigId
       try {
-        const applied = await connection.setSessionConfigOption({
+        const applied = await agent.request(methods.agent.session.setConfigOption, {
           configId,
           value,
           sessionId,
@@ -1449,7 +1493,7 @@ function buildSession(
       state.pendingCallerModeId = modeId
       const updatesBefore = state.modeUpdates ?? 0
       try {
-        await connection.setSessionMode({ sessionId, modeId })
+        await agent.request(methods.agent.session.setMode, { sessionId, modeId })
         onActivity?.()
         if (state.pendingCallerModeId === modeId) state.pendingCallerModeId = undefined
         // The agent reported a mode while the RPC was in flight: that report
@@ -1846,6 +1890,58 @@ function buildClientHandlers(
       throw new Error("AcpClient.writeTextFile: capability not advertised")
     },
   } as AcpClientHandlers
+}
+
+/**
+ * Register `handlers` on an SDK client app. Every ACP method the interface
+ * names gets an exact registration, so the `*` fallbacks (`extMethod`,
+ * `extNotification`) only ever see extension traffic.
+ */
+function buildClientApp(handlers: AcpClientHandlers): ClientApp {
+  const { session, fs, terminal, elicitation } = methods.client
+  const unsupported = (method: string) => () => {
+    throw RequestError.methodNotFound(method)
+  }
+  const app = createClientApp()
+    .onRequest(session.requestPermission, ({ params }) => handlers.requestPermission(params))
+    .onNotification(session.update, ({ params }) => handlers.sessionUpdate(params))
+    .onRequest(fs.writeTextFile, ({ params }) =>
+      (handlers.writeTextFile ?? unsupported(fs.writeTextFile))(params),
+    )
+    .onRequest(fs.readTextFile, ({ params }) =>
+      (handlers.readTextFile ?? unsupported(fs.readTextFile))(params),
+    )
+    .onRequest(terminal.create, ({ params }) =>
+      (handlers.createTerminal ?? unsupported(terminal.create))(params),
+    )
+    .onRequest(terminal.output, ({ params }) =>
+      (handlers.terminalOutput ?? unsupported(terminal.output))(params),
+    )
+    .onRequest(terminal.release, ({ params }) =>
+      (handlers.releaseTerminal ?? unsupported(terminal.release))(params),
+    )
+    .onRequest(terminal.waitForExit, ({ params }) =>
+      (handlers.waitForTerminalExit ?? unsupported(terminal.waitForExit))(params),
+    )
+    .onRequest(terminal.kill, ({ params }) =>
+      (handlers.killTerminal ?? unsupported(terminal.kill))(params),
+    )
+    .onRequest(elicitation.create, ({ params }) =>
+      (handlers.createElicitation ?? unsupported(elicitation.create))(params),
+    )
+    .onNotification(elicitation.complete, ({ params }) => handlers.completeElicitation?.(params))
+  const { extMethod, extNotification } = handlers
+  if (extMethod) {
+    app.onRequest("*", ({ method, params }) =>
+      extMethod(method, params as Record<string, unknown>),
+    )
+  }
+  if (extNotification) {
+    app.onNotification("*", ({ method, params }) =>
+      extNotification(method, params as Record<string, unknown>),
+    )
+  }
+  return app
 }
 
 /**

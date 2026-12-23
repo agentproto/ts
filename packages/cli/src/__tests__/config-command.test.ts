@@ -61,6 +61,13 @@ afterEach(() => {
 })
 
 describe("agentproto config set", () => {
+  it("stores a daemon.env variable as text, whatever it looks like", async () => {
+    expect(await runConfig(["set", "daemon.env.FLAG", "1"])).toBe(0)
+    expect(await runConfig(["set", "daemon.env.ON", "true"])).toBe(0)
+    expect(readConfig()).toMatchObject({ daemon: { env: { FLAG: "1", ON: "true" } } })
+    expect(err.join("")).not.toContain("not a known config key")
+  })
+
   it("writes a known key with a valid value", async () => {
     const code = await runConfig(["set", "daemon.idleReapAfterMs", "5000"])
     expect(code).toBe(0)

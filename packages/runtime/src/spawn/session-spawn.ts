@@ -56,7 +56,7 @@ import { boundaryMeta, type AppBoundary } from "../apps/boundary.js"
 import { type DeviceProbeResult, type InferenceBindingRequest } from "../inference-binding.js"
 
 // Extracted modules, re-exported so existing importers keep working.
-export { validateAccessProfileEligibility, adapterNotResolvedRefusal, resolveAccessProfileAuth } from "./session-spawn/profile-auth.js"
+export { validateAccessProfileEligibility, adapterNotResolvedRefusal, removedHarnessRefusal, resolveAccessProfileAuth } from "./session-spawn/profile-auth.js"
 export type { AccessProfileAuthResult, AccessProfileAuthError, AccessProfileEligibilityInput, AccessProfileEligibilityOk, BuildOrchestratorMcp } from "./session-spawn/profile-auth.js"
 export { delegationReachFor, shouldInjectDaemonSelfMount, buildDaemonSelfMountEntry, targetsDaemonGateway, targetsDaemonImportedPassthrough, stampDaemonCallerSessionId, stripSessionTokenHeaders, withSessionToken, slugifyMcpImportName, mountImports, importFiltersSkipReason, narrowImportMountRef, importMountsForToolFilters } from "./session-spawn/mcp-mounts.js"
 export type { MountImportsContext } from "./session-spawn/mcp-mounts.js"
@@ -1188,8 +1188,10 @@ async function spawnAgentSessionOnce(
       label: ctx.input.label,
       sandbox: ctx.input.sandbox,
     })
+    // Where the driver really starts (a resume keeps its target's dir): what the row and usage reads name.
+    let sessionConfigDir = adapterConfigDirFor(mintedSessionId)
     const localStartOptions = async (startCwd: string, onActivity: () => void) => {
-      const startConfigDir = resumeTarget?.configDir ?? adapterConfigDirFor(mintedSessionId)
+      const startConfigDir = (sessionConfigDir = resumeTarget?.configDir ?? sessionConfigDir)
       const adapterMcpServers = adapterMcpServersForStart()
       return {
         cwd: startCwd,
@@ -1245,13 +1247,11 @@ async function spawnAgentSessionOnce(
         onActivity,
       }
     }
-    // Start the local driver with `localStartOptions`, shared by both
-    // branches for the same reason. `resumed` is true only when the adapter
-    // accepted the resume id: same "not found" retry as `session_restart`
-    // (session-restart-core.ts): the adapter rejected the resume id, or its
-    // transport died mid-load. One fresh-spawn retry, with a warning, is
-    // better than failing the whole start. Never retried without a resume id (that would just
-    // loop the original error).
+    // Start the local driver with `localStartOptions`, shared by both branches
+    // for the same reason. `resumed` is true only when the adapter accepted the
+    // resume id. When it rejected it, or its transport died mid-load, retry once
+    // without it, with a warning (as `session_restart` does, restart-core.ts).
+    // Never retried without a resume id: that would loop the original error.
     const startLocalAgentSession = async (
       startArgs: Awaited<ReturnType<typeof localStartOptions>>,
     ): Promise<{ agentSession: AgentSessionLike; resumed: boolean }> => {
@@ -1267,10 +1267,8 @@ async function spawnAgentSessionOnce(
         }
         spawnWarnings.push(`agent_start: conversation "${startArgs.resumeSessionId}" could not be loaded (${msg.split("\n")[0]}): started blank, without its context`)
         const { resumeSessionId: _dropped, ...freshStartArgs } = startArgs
-        const agentSession = await resolved!.startSession({
-          ...freshStartArgs,
-          configDir: adapterConfigDirFor(mintedSessionId),
-        })
+        sessionConfigDir = adapterConfigDirFor(mintedSessionId)
+        const agentSession = await resolved!.startSession({ ...freshStartArgs, configDir: sessionConfigDir })
         return { agentSession, resumed: false }
       }
     }
@@ -1576,13 +1574,14 @@ async function spawnAgentSessionOnce(
             ? () =>
                 resolved!.readUsage!(agentSession.sessionId, {
                   cwd: finalCwd,
-                  configDir: adapterConfigDirFor(mintedSessionId),
+                  configDir: sessionConfigDir,
                 })
             : undefined
           registry.settlePendingAgent(pendingDesc.id, {
             ok: true,
             agentSession,
             cwd: finalCwd,
+            adapterConfigDir: sessionConfigDir,
             ...(commandPreview ? { commandPreview } : {}),
             ...(resolved?.resumable !== undefined ? { resumable: resolved.resumable } : {}),
             ...(resolved?.nativeTerminalResume !== undefined
@@ -2012,7 +2011,7 @@ async function spawnAgentSessionOnce(
         readUsage = () =>
           resolved!.readUsage!(startedSession.sessionId, {
             cwd: ctx.cwd,
-            configDir: adapterConfigDirFor(mintedSessionId),
+            configDir: sessionConfigDir,
           })
       }
     }
@@ -2067,7 +2066,7 @@ async function spawnAgentSessionOnce(
       cwd: ctx.cwd,
       agentSession,
       adapterSlug: ctx.input.adapter,
-      adapterConfigDir: adapterConfigDirFor(mintedSessionId),
+      adapterConfigDir: sessionConfigDir,
       ...(worktreeAutoProvisioned ? { worktreeAutoProvisioned: true } : {}),
       ...(resolved?.resumable !== undefined ? { resumable: resolved.resumable } : {}),
       ...(resolved?.nativeTerminalResume !== undefined

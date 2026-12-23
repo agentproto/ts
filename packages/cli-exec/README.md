@@ -6,7 +6,7 @@ support. Plus a tolerant parser for agent CLIs that emit a `--output-format
 json` result envelope.
 
 Zero runtime dependencies (node builtins only). Shared by anything that drives
-a headless agent CLI (`claude --print`, `gemini`, `goose`, …) so the spawn glue
+a headless agent CLI (`claude --print`, `codex`, `goose`, …) so the spawn glue
 lives in one place instead of being copied per call site.
 
 ```ts

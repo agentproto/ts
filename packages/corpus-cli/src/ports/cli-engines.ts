@@ -16,13 +16,13 @@
  * Two output shapes are covered:
  *   - **JSON-envelope** (claude-code) — `--output-format json` wraps the answer;
  *     `parseClaudeJsonOutput` unwraps `{ result }`.
- *   - **plain-text** (gemini / codex / opencode) — the CLI prints the answer
+ *   - **plain-text** (codex / opencode / hermes) — the CLI prints the answer
  *     straight to stdout; `plainTextOutput` only strips ANSI, and the tolerant
  *     `parseItems` grabs the `[…]` JSON array out of the text.
  *
  * NOTE on verification: claude-code's flags are verified against `claude -p
- * --help`. The other three use each CLI's *first-party non-interactive* print
- * mode (`gemini` piped stdin · `codex exec -` · `opencode run`), distinct from
+ * --help`. The others use each CLI's *first-party non-interactive* print
+ * mode (`codex exec -` · `opencode run` · `hermes --oneshot`), distinct from
  * the ACP wrappers `@agentproto/adapter-*` use for streaming/tool sessions. They
  * read the prompt from stdin and print plain text — the right fit for one-shot
  * distill with no adapter dependency. Confirm the exact flags against each CLI's
@@ -50,7 +50,7 @@ export interface CliEngine {
 }
 
 /**
- * Plain-text print engines (gemini / codex / opencode) emit the model's answer
+ * Plain-text print engines (codex / opencode / hermes) emit the model's answer
  * directly on stdout — no JSON envelope to unwrap. We only strip ANSI so the
  * tolerant `parseItems` JSON-array grab isn't tripped by colour codes when a CLI
  * forgets it's not a TTY. Returns the cleaned text (never null) — the fallback is
@@ -118,20 +118,6 @@ const CLAUDE_CODE: CliEngine = {
     ...(model ? ["--model", model] : []),
   ],
   parseOutput: parseClaudeJsonOutput,
-}
-
-/**
- * Google Gemini CLI in non-interactive print mode. Piping the prompt on stdin to
- * a non-TTY `gemini` runs one completion and prints the answer to stdout. Auth is
- * the logged-in Google account (free tier) or GEMINI_API_KEY.
- *   -m <model>   optional model id (e.g. "gemini-2.5-pro" / "gemini-2.5-flash")
- */
-const GEMINI: CliEngine = {
-  id: "gemini",
-  subscriptionBilled: true,
-  command: "gemini",
-  buildArgs: ({ model }) => [...(model ? ["-m", model] : [])],
-  parseOutput: plainTextOutput,
 }
 
 /**
@@ -208,7 +194,6 @@ const HERMES: CliEngine = {
 /** Registry of CLI engines, keyed by id. */
 export const CLI_ENGINES: Readonly<Record<string, CliEngine>> = {
   [CLAUDE_CODE.id]: CLAUDE_CODE,
-  [GEMINI.id]: GEMINI,
   [CODEX.id]: CODEX,
   [OPENCODE.id]: OPENCODE,
   [HERMES.id]: HERMES,

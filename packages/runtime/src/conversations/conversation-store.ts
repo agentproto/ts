@@ -543,7 +543,6 @@ export const NATIVE_LAUNCH_ARGV: Record<string, string[]> = {
   // Codex TUI lives in @openai/codex, fetched by npx on first use.
   codex: ["npx", "-y", "@openai/codex"],
   // ACP arms add flags/subcommands to these binaries; bare is interactive.
-  gemini: ["gemini"],
   "grok-cli": ["grok"],
   pi: ["pi"],
   jcode: ["jcode"],
@@ -551,7 +550,6 @@ export const NATIVE_LAUNCH_ARGV: Record<string, string[]> = {
   openclaw: ["openclaw", "chat"],
   // Generic ACP catalog CLIs whose ACP arm is a separate binary/subcommand;
   // the bare bin is the interactive TUI.
-  "gemini-cli": ["gemini"],
   "qwen-code": ["qwen"],
   "mistral-vibe": ["vibe"],
   "kimi-cli": ["kimi"],

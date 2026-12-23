@@ -125,7 +125,7 @@ export interface AgentCliAuthSubscription {
   setEnv?: string
   /**
    * File-based subscription: the CLI reads its OWN local-login file
-   * (`~/.codex/auth.json`, `~/.gemini/oauth_creds.json`, …) rather than a
+   * (`~/.codex/auth.json`, …) rather than a
    * bearer the runtime injects. When true, the runtime SETS no credential env
    * var (there is none) — it only SCRUBS the conflicting api-key vars
    * ({@link conflictEnv} + the provider's api-key var) so a leftover key can't

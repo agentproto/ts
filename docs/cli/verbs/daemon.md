@@ -93,6 +93,8 @@ agentproto config set daemon.allowedOrigins https://example.com
 # Optional: let a browser-based Telegram client frame the app page
 # (see serve.md, "Framing the app page").
 agentproto config set daemon.frameAncestors https://web.telegram.org,https://webk.telegram.org,https://webz.telegram.org
+# Optional (macOS): environment variables for the daemon process.
+agentproto config set daemon.env.AGENTPROTO_OPERATOR_APPS @example/console
 agentproto config set tunnel.host wss://example.com/api/v1/agentproto/tunnel
 agentproto config set tunnel.autoconnect true
 # Optional: end-to-end encrypt the tunnel (needs tunnel.token; the host

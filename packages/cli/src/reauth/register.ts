@@ -11,7 +11,6 @@ export async function registerBuiltinReauthAdapters(): Promise<void> {
     async () => (await import("@agentproto/adapter-opencode")).opencodeReauth,
     async () => (await import("./claude-code.js")).claudeCodeReauth,
     async () => (await import("./codex.js")).codexReauth,
-    async () => (await import("./gemini.js")).geminiReauth,
   ]
   for (const load of builtins) {
     const adapter = await load()

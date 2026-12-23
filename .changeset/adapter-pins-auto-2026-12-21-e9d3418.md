@@ -3,7 +3,6 @@
 "@agentproto/adapter-claude-sdk": patch
 "@agentproto/adapter-codex": patch
 "@agentproto/adapter-copilot-cli": patch
-"@agentproto/adapter-gemini": patch
 "@agentproto/adapter-mastra": patch
 "@agentproto/adapter-mastra-agent": patch
 "@agentproto/adapter-mastra-controller": patch

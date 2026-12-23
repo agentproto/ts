@@ -617,7 +617,11 @@ async function runShow(args: readonly string[]): Promise<number> {
         )
       }
       return 0
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.name === "HarnessRemovedError") {
+        process.stderr.write(`agentproto adapters show: ${err.message}\n`)
+        return 1
+      }
       // Not resolvable as an AIP-45 agent-CLI adapter — fall through to
       // legacy installed-package inspection.
     }
