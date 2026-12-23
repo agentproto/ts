@@ -9,6 +9,7 @@
  *   rule  = verdict | { decision, approver?, exception?, timeoutMs? }
  */
 
+import { canonicalOperatorRef } from "../../sessions/operator.js"
 import { parsePattern } from "./pattern.js"
 import type { ExceptionSpec, Layer, ParsedRules, ResponderStep, Rule, RulesState, Verdict } from "./types.js"
 
@@ -142,6 +143,11 @@ export function parseRulesBlock(raw: unknown): RulesState {
       if (!isRecord(block)) throw new Unreadable(`approvals.rules.${field}: an object of layers`)
       for (const [name, value] of Object.entries(block)) {
         if (name === "") throw new Unreadable(`approvals.rules.${field}: empty layer name`)
+        // An agent key is the operator reference without its scheme (`drafter` for `operator://drafter`):
+        // any other spelling would never match anyone, and a `deny` written there would silently do nothing.
+        if (kind === "agent" && canonicalOperatorRef(`operator:${name}`) !== `operator:${name}`) {
+          throw new Unreadable(`approvals.rules.agents: "${name}" is not an agent key (the operator reference without its scheme, e.g. "drafter")`)
+        }
         pending.push(layerOf(name, kind, value, `${field}.${name}`))
       }
     }

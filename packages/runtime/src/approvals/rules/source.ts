@@ -7,7 +7,7 @@
 import { hashRulesBlock, readRulesSeal } from "./seal.js"
 import { withLegacyModes } from "./legacy.js"
 import { parseRulesBlock } from "./parse.js"
-import type { RuleReport, RulesInput, RulesState } from "./types.js"
+import type { ParsedRules, RuleReport, RulesInput, RulesState } from "./types.js"
 
 /** The loaded configuration, read as plain data (`approvals.rules`, `tools.modes`). */
 export type RulesConfigView = object
@@ -21,6 +21,21 @@ function ownRules(config: RulesConfigView | undefined): unknown {
   return own(own(config, "approvals"), "rules")
 }
 
+/** A rule of a space this reader does not know is kept as written and never applied (AIP-7, open spaces). */
+function notUnderstood(rules: ParsedRules, copy: "sealed" | "unsealed"): RuleReport[] {
+  const reports: RuleReport[] = []
+  for (const layer of rules.layers.values()) {
+    for (const rule of layer.rules) {
+      if (rule.pattern.understood) continue
+      reports.push({
+        code: "rule_not_understood",
+        message: `the ${copy} rule ${layer.name}:${rule.pattern.text} names a space this reader does not know; it is kept as written and not applied`,
+      })
+    }
+  }
+  return reports
+}
+
 /** Build the input of `resolvePolicy` from the configuration and the daemon's state directory. */
 export function loadRulesInput(config: RulesConfigView | undefined, stateDir: string): RulesInput {
   const reports: RuleReport[] = []
@@ -32,6 +47,7 @@ export function loadRulesInput(config: RulesConfigView | undefined, stateDir: st
     reports.push({ code: "seal_corrupt", message: `the rules seal cannot be trusted: ${seal.reason}` })
   } else if (seal.kind === "ok") {
     const parsed = parseRulesBlock(seal.seal.block)
+    if (parsed.state === "ok") reports.push(...notUnderstood(parsed.rules, "sealed"))
     if (parsed.state === "ok") sealed = { state: "ok", rules: withLegacyModes(parsed.rules, own(own(config, "tools"), "modes")) }
     else {
       sealed = parsed
@@ -53,6 +69,7 @@ export function loadRulesInput(config: RulesConfigView | undefined, stateDir: st
   }
   if (!identical && written !== undefined) {
     unsealed = parseRulesBlock(written)
+    if (unsealed.state === "ok") reports.push(...notUnderstood(unsealed.rules, "unsealed"))
     if (unsealed.state === "unreadable") reports.push({ code: "unsealed_unreadable", message: `the rules in the configuration cannot be read: ${unsealed.reason}` })
   }
   return { sealed, unsealed, reports }

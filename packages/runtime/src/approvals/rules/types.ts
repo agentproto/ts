@@ -159,10 +159,16 @@ export type RuleOrigin =
   /** Nothing written applies (`source: "current-path"`). */
   | { kind: "none" }
 
+/** Which copy of the rules an answer came from. `none`: no rule spoke (a refusal, today's path). */
+export type OriginCopy = "sealed" | "unsealed" | "none"
+
+/** An origin and the copy of the rules it came from. */
+export type OriginEntry = RuleOrigin & { copy: OriginCopy }
+
 export type PolicySource =
-  /** The sealed copy decided. */
+  /** At least one retained answer is sealed: the sealed rules alone already give this verdict. */
   | "sealed"
-  /** An unsealed rule was strictly stricter for this call and won. */
+  /** Every retained answer is an unsealed rule that was strictly stricter for this call. */
   | "unsealed-stricter"
   /** Nothing written applies: the call follows the path it follows today. */
   | "current-path"
@@ -196,9 +202,9 @@ export interface PolicyResolution {
   /** `unknown_space` or `explicit_denial` when `source` is `refusal`. */
   refusal?: "unknown_space" | "explicit_denial"
   /** Where the answer comes from (the first retained answer). */
-  origin: RuleOrigin
-  /** The origin of every retained answer; for an `allow`, of every subject. */
-  origins: RuleOrigin[]
+  origin: OriginEntry
+  /** The origin of every retained answer, each with the copy it came from; for an `allow`, of every subject. */
+  origins: OriginEntry[]
   /** The first rule retained, `<layer>:<pattern>`. For display; use `origin` to decide. */
   rule?: string
   /** Every rule retained (all subjects when everything is `allow`). */

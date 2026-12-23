@@ -365,19 +365,19 @@ describe("where the winning rule comes from (typed origin)", () => {
   })
   it("a declared default, a missing '*' and a legacy setting have their own origin", () => {
     const bare = sealedOnly({})
-    expect(run(bare, { target: "app:x/y", declaredDefault: "auto" }).origin).toEqual({ kind: "declared-default" })
-    expect(run(bare, { target: "app:x/y" }).origin).toEqual({ kind: "star" })
+    expect(run(bare, { target: "app:x/y", declaredDefault: "auto" }).origin).toMatchObject({ kind: "declared-default", copy: "sealed" })
+    expect(run(bare, { target: "app:x/y" }).origin).toMatchObject({ kind: "star", copy: "sealed" })
     const parsed = parseRulesBlock({})
     if (parsed.state !== "ok") throw new Error("setup")
     const legacy: RulesInput = { sealed: { state: "ok", rules: withLegacyModes(parsed.rules, { "app:x/y": { mode: "auto" } }) }, unsealed: { state: "absent" } }
-    expect(run(legacy, { target: "app:x/y" }).origin).toEqual({ kind: "legacy-setting" })
+    expect(run(legacy, { target: "app:x/y" }).origin).toMatchObject({ kind: "legacy-setting", copy: "sealed" })
   })
   it("the same agent on another tool does not get the own-rule origin", () => {
     expect(origin("app:own/other").origin.kind).toBe("star")
   })
   it("another agent on the same tool does not get the agent's rule", () => {
     const other = origin("app:own/tool", { operator: "operator:other" })
-    expect(other.origin).toEqual({ kind: "star", layer: "defaults" })
+    expect(other.origin).toMatchObject({ kind: "star", layer: "defaults" })
     expect(other.rule).toBeUndefined()
   })
   it("a session that only carries the agent's label is unidentified and gets no agent rule", () => {
@@ -392,10 +392,10 @@ describe("where the winning rule comes from (typed origin)", () => {
   })
   it("lists the origin of every subject when all allow", () => {
     const res = run(rules, { target: "app:own/tool", subjects: [{ target: "app:d/tool" }] })
-    expect(res.origins).toEqual([{ kind: "agent-layer", layer: "drafter" }, { kind: "defaults" }])
+    expect(res.origins).toEqual([{ kind: "agent-layer", layer: "drafter", copy: "sealed" }, { kind: "defaults", copy: "sealed" }])
   })
   it("a refusal and today's path say so", () => {
-    expect(run(rules, { target: "zzz:a/b" }).origin).toEqual({ kind: "refusal" })
-    expect(run(none, { target: "app:a/b" }).origin).toEqual({ kind: "none" })
+    expect(run(rules, { target: "zzz:a/b" }).origin).toEqual({ kind: "refusal", copy: "none" })
+    expect(run(none, { target: "app:a/b" }).origin).toEqual({ kind: "none", copy: "none" })
   })
 })

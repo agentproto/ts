@@ -90,3 +90,18 @@ describe("the sealed copy decides", () => {
     expect(decide(dir, polluted, "app:a/b").source).toBe("current-path")
   })
 })
+
+describe("rules of a space this reader does not know", () => {
+  it("are reported for the sealed copy and for the unsealed block, and never applied", async () => {
+    const block = { defaults: { "*": "allow", rules: { "zzz:thing/x": "deny" } } }
+    await sealRules(dir, block, proof())
+    const sealedInput = loadRulesInput({ approvals: { rules: block } }, dir)
+    expect(sealedInput.reports?.filter(r => r.code === "rule_not_understood")).toHaveLength(1)
+    expect(sealedInput.reports?.[0]?.message).toContain("sealed")
+    const unsealedInput = loadRulesInput({ approvals: { rules: { defaults: { rules: { "zzz:other/y": "deny" } } } } }, dir)
+    const messages = unsealedInput.reports?.filter(r => r.code === "rule_not_understood").map(r => r.message) ?? []
+    expect(messages.some(m => m.includes("sealed rule") && m.includes("zzz:thing/x"))).toBe(true)
+    expect(messages.some(m => m.includes("unsealed rule") && m.includes("zzz:other/y"))).toBe(true)
+    expect(decide(dir, { approvals: { rules: block } }, "app:a/b").verdict).toBe("allow")
+  })
+})

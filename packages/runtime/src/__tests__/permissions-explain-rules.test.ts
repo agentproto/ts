@@ -48,6 +48,12 @@ describe("permissions_explain with a target", () => {
     expect(body.policy).toMatchObject({ source: "current-path" })
     expect(body.policy.verdict).toBeUndefined()
   })
+  it("reads a category given by the caller as declared only, and says so", async () => {
+    const rules: RulesInput = { sealed: parseRulesBlock({ defaults: { "*": "ask", rules: { "category:read": "allow" } } }), unsealed: { state: "absent" } }
+    const body = await call(explainer(rules, rows, "lead"), { target: "app:a/b", category: "read" })
+    expect(body.policy.verdict).toBe("ask")
+    expect(body.categoryNote).toContain("declared only")
+  })
   it("needs an action or a target", async () => {
     const res = await explainer(sealed, rows, "lead")({})
     expect(res.isError).toBe(true)

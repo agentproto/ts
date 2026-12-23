@@ -16,6 +16,17 @@
  * counts through a rule that names the call: its `"*"`, its declared-default
  * fallback and a lone `*` pattern are never read.
  *
+ * Two things the CALLER of this function must do (the next PR wires them):
+ *
+ *   - An answer with `source: "unsealed-stricter"` and no seal is only the
+ *     unsealed block's say. The caller must still combine it with today's
+ *     path, the stricter of the two winning: today's path may refuse where the
+ *     unsealed rule only asks.
+ *   - A compound call answered `allow` must be judged on EVERY entry of
+ *     `origins`, not on `origin` (the first one): a call that touches several
+ *     subjects, or a command with several parts, is only as agent-written as
+ *     its least agent-written entry.
+ *
  * Nothing here knows an agent, an app or a person by name.
  */
 
@@ -35,6 +46,8 @@ import type {
   ResponderStep,
   Rule,
   RulesInput,
+  OriginCopy,
+  OriginEntry,
   RuleOrigin,
   RulesState,
   Verdict,
@@ -58,8 +71,6 @@ export interface PolicyInput {
 /** One answer for one subject. */
 interface Answer {
   verdict: Verdict
-  final: boolean
-  refusal?: "unknown_space" | "explicit_denial"
   ruleId?: string
   reason: PolicyReason
   origin: RuleOrigin
@@ -73,7 +84,7 @@ interface Answer {
 }
 
 const RANK: Record<Verdict, number> = { allow: 0, ask: 1, deny: 2 }
-const rankOf = (a: Answer): number => (a.final ? 3 : RANK[a.verdict])
+const rankOf = (a: Answer): number => RANK[a.verdict]
 
 function inherited<K extends "approver" | "exception">(chain: Layer[], from: number, key: K): Layer[K] {
   for (let i = from; i < chain.length; i += 1) {
@@ -110,7 +121,7 @@ function patternSubject(key: string, subject: PolicySubjectInput, input: PolicyC
 function ruleMatches(rule: Rule, ps: PatternSubject, mode: Mode): boolean {
   if (mode.explicit && rule.pattern.toolKind === "any") return false
   if (!patternMatches(rule.pattern, ps, mode.ignoreGlob)) return false
-  if (rule.pattern.toolKind === "category" && ps.categoryVerified === false && rule.decision === "allow") return false
+  if (rule.pattern.toolKind === "category" && ps.categoryVerified !== true && rule.decision === "allow") return false
   return true
 }
 
@@ -140,7 +151,7 @@ function answerOfRule(c: Candidate, chain: Layer[], mode: Mode, ownKey?: string)
   if (mode.explicit) {
     // An unsealed rule never picks who answers: the owner does, with the default exception.
     return {
-      verdict: c.rule.decision, final: false, ruleId: id, reason, origin, step: 3, unsealed: true,
+      verdict: c.rule.decision, ruleId: id, reason, origin, step: 3, unsealed: true,
       responders: c.rule.decision === "allow" ? [] : OWNER, delegable: false,
       ...(c.rule.decision === "deny" ? { exception: OWNER } : {}),
     }
@@ -150,7 +161,7 @@ function answerOfRule(c: Candidate, chain: Layer[], mode: Mode, ownKey?: string)
     ? undefined
     : (c.rule.exception ?? inherited(chain, c.index, "exception") ?? inherited(chain, c.index, "approver") ?? OWNER)
   return {
-    verdict: c.rule.decision, final: false, ruleId: id, reason, origin, step: 3, delegable: true, responders,
+    verdict: c.rule.decision, ruleId: id, reason, origin, step: 3, delegable: true, responders,
     ...(exception !== undefined ? { exception } : {}),
     ...(c.rule.timeoutMs !== undefined ? { timeoutMs: c.rule.timeoutMs } : {}),
   }
@@ -179,12 +190,12 @@ function stepsThreeToFive(chain: Layer[], subject: PolicySubjectInput, input: Po
   const approver = inherited(chain, 0, "approver") ?? OWNER
   if (subject.declaredDefault !== undefined) {
     const verdict = declaredVerdict(subject.declaredDefault, subject.mutates, deps)
-    return { verdict, final: false, reason: "declared-default", origin: { kind: "declared-default" }, step: 4, delegable: true, responders: verdict === "allow" ? [] : approver,
+    return { verdict, reason: "declared-default", origin: { kind: "declared-default" }, step: 4, delegable: true, responders: verdict === "allow" ? [] : approver,
       ...(verdict === "deny" ? { exception: inherited(chain, 0, "exception") ?? approver } : {}) }
   }
   const starLayer = chain.find(l => l.star !== undefined)
   const star = starLayer?.star ?? "ask"
-  return { verdict: star, final: false, reason: "no-rule", origin: { kind: "star", ...(starLayer ? { layer: starLayer.name } : {}) }, step: 5, delegable: true, responders: star === "allow" ? [] : approver,
+  return { verdict: star, reason: "no-rule", origin: { kind: "star", ...(starLayer ? { layer: starLayer.name } : {}) }, step: 5, delegable: true, responders: star === "allow" ? [] : approver,
     ...(star === "deny" ? { exception: inherited(chain, 0, "exception") ?? approver } : {}) }
 }
 
@@ -205,7 +216,8 @@ function unidentifiedAnswer(rules: ParsedRules, subject: PolicySubjectInput, inp
     const strictest = Math.max(...all.map(c => RANK[c.rule.decision]))
     const winner = best(all.filter(c => RANK[c.rule.decision] === strictest))
     const anyNone = all.some(c => c.rule.decision === "deny" && c.rule.exception === "none")
-    const a = answerOfRule(winner, [winner.layer], { ...mode, explicit: true })
+    // The responders are the owner's whatever the copy; only an unsealed copy is reported as unsealed.
+    const { unsealed: _always, ...a } = answerOfRule(winner, [winner.layer], { ...mode, explicit: true })
     candidates.push({ ...a, ...(mode.explicit ? { unsealed: true } : {}), ...(a.verdict === "deny" ? { exception: anyNone ? ("none" as const) : OWNER } : {}) })
   }
   if (!mode.explicit) {
@@ -255,12 +267,12 @@ function answerForSubject(
   const run = (ignoreGlob: boolean): Answer | undefined => {
     let base: Answer | undefined
     if (sealed.state === "unreadable") {
-      base = { verdict: "ask", final: false, reason: "unknown", origin: { kind: "unreadable" }, step: 3, delegable: false, responders: OWNER }
+      base = { verdict: "ask", reason: "unknown", origin: { kind: "unreadable" }, step: 3, delegable: false, responders: OWNER }
     } else if (sealed.state === "ok") {
       base = answerForCopy(sealed.rules, ids, subject, p.call.input, match, { explicit: false, ignoreGlob }, p.deps)
     } else if (unsealed.state === "unreadable") {
       // No seal and a block nobody can read: the spec says ask the owner.
-      return { verdict: "ask", final: false, reason: "unknown", origin: { kind: "unreadable" }, step: 3, delegable: false, responders: OWNER }
+      return { verdict: "ask", reason: "unknown", origin: { kind: "unreadable" }, step: 3, delegable: false, responders: OWNER }
     }
     const loose = untilReadable(unsealed)
     const over = loose ? answerForCopy(loose, ids, subject, p.call.input, match, { explicit: true, ignoreGlob }, p.deps) : undefined
@@ -271,7 +283,8 @@ function answerForSubject(
   if (doubt && answer !== undefined) {
     const without = run(true)
     // A text pattern never makes the result looser than it would be without it.
-    if (without === undefined || RANK[answer.verdict] < RANK[without.verdict]) return without
+    // The guard only replaces a looser answer by a stricter one: it never drops a strict one.
+    if (without !== undefined && RANK[answer.verdict] < RANK[without.verdict]) return without
   }
   return answer
 }
@@ -292,6 +305,12 @@ function combine(answers: Answer[]): Answer {
   }
 }
 
+function copyOf(a: Answer, sealedState: RulesState["state"]): OriginCopy {
+  if (a.unsealed === true) return "unsealed"
+  if (a.origin.kind === "unreadable") return sealedState === "unreadable" ? "sealed" : "unsealed"
+  return "sealed"
+}
+
 function unknownSpaceOf(call: PolicyCall): boolean {
   return [call.target, ...(call.subjects ?? []).map(s => s.target)].some(isUnknownSpace)
 }
@@ -302,7 +321,7 @@ export function resolvePolicy(p: PolicyInput): PolicyResolution {
   const reports = p.rules.reports ?? []
   const base = { ruleIds: [] as string[], identified, doubt: false, reports }
   const refused = (refusal: "unknown_space" | "explicit_denial"): PolicyResolution => ({
-    ...base, verdict: "deny", source: "refusal", final: true, refusal, reason: "unknown", origin: { kind: "refusal" }, origins: [{ kind: "refusal" }], step: 1, responders: OWNER, delegable: false,
+    ...base, verdict: "deny", source: "refusal", final: true, refusal, reason: "unknown", origin: { kind: "refusal", copy: "none" }, origins: [{ kind: "refusal", copy: "none" }], step: 1, responders: OWNER, delegable: false,
   })
 
   // Step 1: a refusal the host already holds, or a target of a space this reader does not know.
@@ -335,15 +354,21 @@ export function resolvePolicy(p: PolicyInput): PolicyResolution {
   }
   const sealedState = p.rules.sealed.state
   if (answers.length === 0) {
-    return { ...base, verdict: undefined, source: "current-path", final: false, reason: "unknown", origin: { kind: "none" }, origins: [{ kind: "none" }], step: undefined, responders: [], delegable: true, doubt }
+    return { ...base, verdict: undefined, source: "current-path", final: false, reason: "unknown", origin: { kind: "none", copy: "none" }, origins: [{ kind: "none", copy: "none" }], step: undefined, responders: [], delegable: true, doubt }
   }
   const chosen = combine(answers)
   const retained = chosen.verdict === "allow" ? answers : answers.filter(a => rankOf(a) === rankOf(chosen))
   const ruleIds = [...new Set(retained.flatMap(a => (a.ruleId !== undefined ? [a.ruleId] : [])))]
-  const source: PolicyResolution["source"] = chosen.unsealed === true ? "unsealed-stricter" : sealedState === "ok" ? "sealed" : "unreadable"
+  // Independent of the order of the subjects: sealed when any retained answer is sealed (the sealed rules
+  // alone give this verdict), unsealed-stricter only when every retained answer is an unsealed rule.
+  const entries: OriginEntry[] = retained.map(a => ({ ...a.origin, copy: copyOf(a, sealedState) }))
+  const anySealed = entries.some(e => e.copy === "sealed")
+  const source: PolicyResolution["source"] = anySealed
+    ? (sealedState === "ok" ? "sealed" : "unreadable")
+    : entries[0]!.kind === "unreadable" ? "unreadable" : "unsealed-stricter"
   return {
     ...base, verdict: chosen.verdict, source, final: false,
-    origin: chosen.origin, origins: retained.map(a => a.origin),
+    origin: entries[0]!, origins: entries,
     ...(ruleIds[0] !== undefined ? { rule: ruleIds[0] } : {}), ruleIds, reason: chosen.reason, step: chosen.step,
     responders: chosen.responders, delegable: chosen.delegable, doubt,
     ...(chosen.exception !== undefined ? { exception: chosen.exception } : {}),

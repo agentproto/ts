@@ -181,11 +181,19 @@ export function registerPermissionsTools(server: McpServer, opts: RegisterPermis
             target: input.target,
             ...(input.matchString !== undefined ? { matchString: input.matchString } : {}),
             ...(input.shell !== undefined ? { shell: input.shell } : {}),
-            ...(input.category !== undefined ? { category: input.category } : {}),
+            // The caller names the category: it is only declared, so it can tighten and never loosen.
+            ...(input.category !== undefined ? { category: input.category, categoryVerified: false } : {}),
             ...(input.toolInput !== undefined ? { input: input.toolInput } : {}),
           },
         })
-        return text({ ok: true, target: input.target, ...explained })
+        return text({
+          ok: true,
+          target: input.target,
+          ...explained,
+          ...(input.category !== undefined
+            ? { categoryNote: "category was given by the caller and is read as declared only: a category rule can tighten the answer, never allow" }
+            : {}),
+        })
       }
       if (input.action === undefined) {
         return text({ ok: false, error: "invalid_input", message: "give `action` or `target`" }, true)

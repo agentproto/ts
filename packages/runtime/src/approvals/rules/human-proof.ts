@@ -9,27 +9,31 @@
  * where the proof is minted, not here.
  */
 
-declare const humanProofBrand: unique symbol
-
-export interface HumanProof {
-  readonly [humanProofBrand]: true
-  /** The human channel that carried the decision. */
-  readonly channel: string
-  /** The attested actor of that channel. */
-  readonly actor: string
-  /** ISO time of the decision. */
-  readonly decidedAt: string
+class HumanProofImpl {
+  /** Makes the type nominal: an object literal never fits it. */
+  readonly #minted = true
+  constructor(
+    /** The human channel that carried the decision. */
+    readonly channel: string,
+    /** The attested actor of that channel. */
+    readonly actor: string,
+    /** ISO time of the decision. */
+    readonly decidedAt: string,
+  ) {
+    Object.freeze(this)
+  }
+  static is(value: unknown): boolean {
+    return typeof value === "object" && value !== null && #minted in value
+  }
 }
 
-const minted = new WeakSet<object>()
+export type HumanProof = HumanProofImpl
 
 /** Build the witness. Engine code only. */
 export function createHumanProof(input: { channel: string; actor: string; decidedAt: string }): HumanProof {
-  const proof = Object.freeze({ ...input }) as unknown as HumanProof
-  minted.add(proof)
-  return proof
+  return new HumanProofImpl(input.channel, input.actor, input.decidedAt)
 }
 
 export function isHumanProof(value: unknown): value is HumanProof {
-  return typeof value === "object" && value !== null && minted.has(value)
+  return HumanProofImpl.is(value)
 }

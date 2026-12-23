@@ -12,9 +12,12 @@ export interface IdentityRowWithParent extends IdentityRow {
 }
 
 /** The attested agent of a session and its launchers, nearest first. Labels and declared names are never read. */
+export const MAX_LAUNCHER_DEPTH = 16
+
 export function agentChainOf(
   sessionId: string | undefined,
   get: (id: string) => IdentityRowWithParent | undefined,
+  maxDepth: number = MAX_LAUNCHER_DEPTH,
 ): { agent: AgentIdentity; launchers: AgentIdentity[] } {
   const identityOf = (id: string | undefined, row: IdentityRowWithParent | undefined): AgentIdentity => {
     const who = attestedIdentityOf(id, row)
@@ -25,7 +28,12 @@ export function agentChainOf(
   const launchers: AgentIdentity[] = []
   const seen = new Set<string>([sessionId])
   let parent = row?.parentSessionId
-  while (parent !== undefined && !seen.has(parent) && launchers.length < 16) {
+  while (parent !== undefined) {
+    // A chain cut short (too deep, or a cycle) may hide a stricter launcher: count it as an unidentified one.
+    if (seen.has(parent) || launchers.length >= maxDepth) {
+      launchers.push({})
+      break
+    }
     seen.add(parent)
     const parentRow = get(parent)
     launchers.push(identityOf(parent, parentRow))

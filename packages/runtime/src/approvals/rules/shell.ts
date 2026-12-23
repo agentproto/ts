@@ -4,10 +4,15 @@
  *
  * When the command cannot be read with certainty (command substitution,
  * process substitution, a redirection into a file, a here-document or
- * here-string, a subshell, a line continuation, an unbalanced quote) the
+ * here-string, a subshell, a line continuation, an unbalanced quote, ANSI-C
+ * or locale quoting `$'..'` / `$"..", an unquoted comment `#`, a descriptor
+ * redirection that is not a plain copy) the
  * result carries `doubt: true` and a single part: the whole text. A text
  * pattern must then never make the result looser.
  */
+
+/** `>&2`, `2>&1`, `>&-`, `<&3`: a descriptor copy or close, followed by a blank, a separator or the end. */
+const DESCRIPTOR_COPY = /^(\d+|-)(?=$|[\s;&|)])/
 
 export interface SplitCommand {
   parts: string[]
@@ -54,6 +59,18 @@ export function splitCompound(command: string): SplitCommand {
       i += 1
       continue
     }
+    // ANSI-C and locale quoting change where a quote ends: the scan cannot follow them.
+    if (c === "$" && (next === "'" || next === '"')) {
+      doubt = true
+      current += c
+      continue
+    }
+    // A comment hides the rest of the line from the shell, and an apostrophe in it from this scan.
+    if (c === "#" && (current === "" || /\s/.test(current[current.length - 1]!))) {
+      doubt = true
+      current += c
+      continue
+    }
     if (c === "`" || (c === "$" && next === "(") || ((c === "<" || c === ">") && next === "(")) {
       doubt = true
       current += c
@@ -69,9 +86,9 @@ export function splitCompound(command: string): SplitCommand {
       current += c
       continue
     }
-    if (c === ">") {
-      // `>&2` and `2>&1` duplicate a descriptor; anything else writes a file.
-      const dup = next === "&" && /[\d-]/.test(command[i + 2] ?? "")
+    if (c === ">" || (c === "<" && next === "&")) {
+      // `>&2` and `2>&1` copy a descriptor; `>&2foo` and `>file` write a file.
+      const dup = next === "&" && DESCRIPTOR_COPY.test(command.slice(i + 2))
       if (!dup) doubt = true
       current += c
       continue
@@ -87,7 +104,7 @@ export function splitCompound(command: string): SplitCommand {
     }
     if (c === "&" || c === "|") {
       // `2>&1` was kept whole above; here `&&`, `||`, `|&`, `|` and `&` all separate.
-      if (command[i - 1] === ">" ) {
+      if (c === "&" && (command[i - 1] === ">" || command[i - 1] === "<")) {
         current += c
         continue
       }
