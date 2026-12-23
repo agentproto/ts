@@ -21,6 +21,7 @@ import { type BranchGcRunner, type BranchGcVerdictRecorder, type BranchGcVerdict
 import { type SandboxCheckpointGcRunner } from "../sandbox/checkpoint-gc.js"
 
 
+import type { SessionEventBus } from "../sessions/event-bus.js"
 export interface RegisterSessionToolsOptions {
   registry: SessionsRegistry
   /** Where `includeExternal` reads the Desktop conversation store (test seam). */
@@ -35,6 +36,9 @@ export interface RegisterSessionToolsOptions {
    *  host silently running ungated terminals is exactly the defect
    *  class the gate exists to close. */
   workspace: string
+  /** Session event bus. Optional: when given, `inbox_wait` registers its detach wait adapter (a detached wait is
+   *  woken by `session:message`). A registration without it leaves any adapter registered earlier untouched. */
+  sessionEvents?: SessionEventBus
   /** Optional adapter resolver — required for `agent_start`
    *  (the others work with raw spawn sessions too). When unset the
    *  start tool returns a clear error pointing at the host wiring. */

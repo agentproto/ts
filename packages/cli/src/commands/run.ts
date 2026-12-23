@@ -19,6 +19,7 @@ import {
 import { formatToolCall, formatToolResult } from "@agentproto/runtime"
 import { resolveAdapter } from "../registry/resolve.js"
 import { readStdinIfPiped } from "../util/stdin.js"
+import { resolveEffortOption } from "./_effort-option.js"
 import {
   buildRetryInstruction,
   buildSchemaInstruction,
@@ -47,8 +48,10 @@ Usage:
 
 \`--model\` / \`--effort\` are applied the same way \`agentproto sessions start\`
 and the MCP \`agent_start\` tool apply them (via the adapter's manifest
-\`model\`/\`effort\` options). Adapters that don't declare them reject the
-value with a clear error rather than silently ignoring it.
+\`model\`/\`effort\` options; effort uses \`effort\`, or \`reasoning_effort\` for
+codex, and folds levels the harness does not declare onto the closest one it
+does). Adapters that don't declare them reject the value with a clear error
+rather than silently ignoring it.
 
 \`--output-schema\` takes a JSON Schema (inline JSON when the first non-space
 char is \`{\`, otherwise a path to a \`.json\` file). The agent's final answer is
@@ -159,18 +162,29 @@ export async function runRun(args: readonly string[]): Promise<number> {
         (message ? ` ${message}\n` : "\n"),
     )
   }
-  const runtime = createAgentCliRuntime(adapter.handle)
-
   // Mirror serve.ts / agent_start: `model` and `effort` are manifest-declared
   // options, applied via the adapter's own model/effort handling (ACP
   // set_config_option for claude-code, a `/model` control turn for hermes).
   // Build config.options only when something is set — an empty options map
   // trips composeSpawn's "no declared options" early-return.
+  const declaredOptions = adapter.handle.options ?? []
   const options: Record<string, string> = {}
   if (values.model) options.model = values.model
-  if (values.effort) options.effort = values.effort
+  if (values.effort) {
+    const mapped = resolveEffortOption(declaredOptions, values.effort)
+    if (!mapped) {
+      process.stderr.write(
+        `agentproto run: harness "${slug}" declares no effort option ` +
+          `(expected "effort" or "reasoning_effort"); cannot apply --effort ` +
+          `"${values.effort}".\n`,
+      )
+      return 2
+    }
+    options[mapped.id] = mapped.value
+  }
   const config =
     Object.keys(options).length > 0 ? { options } : undefined
+  const runtime = createAgentCliRuntime(adapter.handle)
 
   const controller = new AbortController()
   const onSignal = (sig: NodeJS.Signals) => {

@@ -39,6 +39,20 @@ describe("resolveTerminalAccess", () => {
     )
   })
 
+  it("passes on the warning that another login is billed", async () => {
+    const out = await resolveTerminalAccess({
+      argv: ["claude"],
+      profileRef: "claude-team",
+      resolveAgentAdapter: async () => adapter,
+      resolveProfile: (async () => ({
+        ok: true as const,
+        warning: "billed elsewhere",
+        accessProfileEcho: echo,
+      })) as unknown as typeof resolveAccessProfileAuth,
+    })
+    expect(out).toMatchObject({ ok: true, warning: "billed elsewhere" })
+  })
+
   it("refuses a gateway-route profile: a PTY cannot be pointed at its endpoint", async () => {
     const gateway = (extra: object) =>
       (async () => ({

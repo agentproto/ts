@@ -98,6 +98,7 @@ For every other call, the most specific setting wins:
     "detachDefault": { "mode": "auto", "afterMs": 15000 },
     "detach": {
       "agentproto/approval_wait": { "mode": "auto", "afterMs": 10000 },
+      "agentproto/inbox_wait": { "mode": "auto", "afterMs": 10000 },
       "agentproto/command_execute": { "mode": "auto", "afterMs": 30000 },
       "browser/*": { "mode": "never" }
     }
@@ -339,6 +340,14 @@ The rules, which the code relies on:
    slow or never settle), so it may already have run when `subscribe` resumes.
    A `settle` or `timeOut` called inside `subscribe` leads to `unsubscribe`
    after the synchronous part of `subscribe` returned.
+6. **`canDetach` (optional).** `canDetach(args, callerSessionId)` is asked by
+   the wrapper at the threshold (also for `always`), just before the
+   conversion and in the same synchronous step. Absent or true: convert. False
+   means nothing will ever wake the caller, so the call stays synchronous:
+   the handler is not released, no job is left and nothing is subscribed (like
+   the cap branch), but it keeps following the request abort and there is no
+   cap note. A throw counts as false. It is not asked for a call
+   that returns before the threshold.
 
 A `subscribe` that rejects or throws settles the job `failed` with that error,
 and it is reported. A job at the cap of section 4 stays on the synchronous
@@ -353,18 +362,49 @@ then delivers by its own path.
 
 ### 5.1 `inbox_wait`
 
-At the threshold the waiter is released without consuming anything, and the
-job records the filter. A non-`fyi` message to a running session already
-starts or queues a turn, so the wake exists. Added by this design:
+At the threshold the waiter is released without consuming anything (the
+handler throws the release reason, or returns the message the waiter had
+already taken, which is a genuine result). A message that arrives later takes
+its normal path: a turn, or the queue. Implemented in
+`messaging/inbox-wait-adapter.ts`:
 
-- the job settles on the first message that matches the filter, and the
-  report names it (today a non-matching message would wake the session
-  with no way to tell);
-- an optional `wakeAfterMs`: the job settles as `timed-out` and reports the
-  pending children, which replaces the poll loop's only useful by-product;
-- messages already in the inbox are still returned synchronously.
+- `subscribe` listens to `session:message` on the session event bus for
+  `job.callerSessionId`, reads the message with `findReceivedMessage` (the bus
+  event carries no `correlationId`), applies the tool's own filter
+  (`matchesMessageFilter`) and settles the job on the first match;
+- the report names the message (id, sender, kind, correlation id, a short
+  excerpt) and `pendingChildren`. It does not consume or ack anything: the
+  message is delivered separately by its own path, and the report says so. The
+  report is the single prompt this feature adds; the message keeps its own
+  delivery (a turn, a steer, or the inbox);
+- the bus emits `session:message` at arrival for a message handed to a waiter,
+  parked in an inbox or queued behind a busy turn, and at delivery for a steer
+  (stamped `delivered`, emitted once). The adapter reacts to the first edge it
+  sees and the job settles once;
+- an optional `wakeAfterMs` (1000 to 86400000), counted from the moment the
+  call detaches: the job settles as `timed-out` and the report lists the
+  pending children (or says there are none). Without it a detached wait has
+  no time limit. No effect on a call that returns synchronously. The timer is
+  cleared on unsubscribe;
+- a second blocking `inbox_wait` by the same caller while a job is open takes
+  the message as before (the live waiter goes first); the open job sees the
+  arrival edge too and settles, so its report may name a message that call
+  already returned. One report, nothing lost;
+- messages already in the inbox are still returned synchronously, also with
+  `detach: "always"`.
 
-`fyi` messages never wake, by design of that tier. That is unchanged.
+`fyi` messages never wake a detached wait, whatever the filter. This differs
+from the blocking wait, which does take a matching `fyi`. `timeoutMs` bounds
+only the blocking part: below the threshold the call keeps the synchronous
+answer, and at exactly the threshold (10 000 ms by default) which one wins is
+not guaranteed.
+
+A coalesced notice (`enqueuePrompt` with `merge`) emits the merged envelope on
+the bus (`sessions.ts`, coalesce-in-place), so a `kind`, `from` or
+`correlationId` filter is applied to that merged envelope, not to the notice
+that was folded into it. Two open jobs of one caller whose filters overlap
+both settle on the same message; their reports are two blocks, batched in one
+prompt.
 
 ### 5.2 `approval_wait`
 
@@ -431,10 +471,74 @@ seconds, continues, and is prompted on approval, refusal, cancel or expiry.
 
 ### 5.3 `session_monitor`
 
-At the threshold the call registers a **one-shot follow**: the follow store
-gains `once: true` (it already has `expiresAt`). It fires on the first matching event for
-the watched ids, delivers through the follow path (which already revives a
-dead follower) and removes itself. An expiry settles the job as `timed-out`.
+At the threshold (10 s) the call first asks `canDetach`: it is true when at
+least one watched session other than the caller is still expected to do
+something, i.e. its status is `starting`, or it is alive and busy, or alive
+with a non-empty prompt queue, or alive and holding an open tool job (a
+supervisor that detached its own wait looks idle but will be woken), or the
+event is `exited` and the session is alive. Otherwise (a child whose turn
+ended just before the call, dead or unknown sessions, only the caller) nothing
+could ever wake the caller, so the call stays a short blocking wait and answers
+exactly as today (`timedOut`, which the agent can act on) instead of detaching
+for up to the follow's lifetime. The two `job.fail` guards stay as a second
+line of defence. When it is true the call registers a **one-shot follow** for
+the caller: the follow store gains `once: true` (persisted, absent on old records,
+not an argument of `session_follow`). The follow watches the resolved ids
+(children of the caller included: `excludeFollowerChildren: false`), with
+`batchMs: 0`, `skipEmptyTurns: false` and the events that match the tool's
+`event` argument exactly (`turn-end` is turn-end and awaiting-input; `exited`
+is exited and crashed). Its key is derived from the event, the watched set and
+the job id, so two open monitors of one session both settle; a one-shot follow
+left on disk by a previous daemon for the same event and set is replaced when
+the wait is called again.
+
+When the follow fires, the follow engine first asks `session-follow-once.ts`
+whether a job holds it: a `skip` (the job waits for another event kind) leaves
+the follow armed. For any other answer the engine removes the follow
+synchronously (`consumeOnce`), before any delivery. If a job holds it the job settles with the payload a blocking
+`session_monitor` returns on a bus hit (`session-monitor-result.ts` is the one
+copy, including the `isError` treatment of an empty or failed turn) and no
+digest is sent. If not (daemon restart: the follow survived, the job did not)
+the ordinary digest goes out through the path that revives a dead follower. A
+job that already ended (cancelled, killed) but whose `unsubscribe` has not run
+yet swallows the event: no digest. A one-shot follow neither claims an event
+from a standing follow of the same follower nor loses it to one (so a standing
+follow on the same event is a second prompt, by design), is never merged with
+one, has its own digest batch (never collapsed into a standing follow's, never
+held back by its window), and triage never drops or downgrades it.
+
+The job settles only on an event the blocking wait would have returned on: a
+`session:turn-end` that also left the session awaiting input matches the
+follow as `awaiting-input`, but for `event: "awaiting-input"` the job keeps
+waiting for the real `session:awaiting-input` event; for `turn-end` and `any`
+the first of the two settles it, once, with that event's type.
+
+A restart of a watched session spawns the successor first (`linkContinuedTo`
+stamps `continuedTo` and `retargetSelectedSession` points the follow at it)
+and kills the old row afterwards, so the old row's exit finds the follow
+already retargeted: the monitor goes on with the successor. Only a kill with
+no successor ends the watch. A caller that is superseded keeps the job under
+its old id, and the generic job report goes to that id, which a superseded row
+refuses (outside this design, like the cancel of a killed caller's jobs). The
+follow was moved to the successor, so when the job's caller is superseded and
+no longer alive the claim settles the job and lets the digest go to the
+successor: it gets one prompt. The watcher count of a watched session drops to
+zero when the wait detaches (the blocking part is released), so `status.ts`
+no longer shows it as `parked` and `waitingOn` loses its "Watched by" entry;
+both are display only (nothing reaps, archives or notifies from `watchers`).
+The caller shows the open job instead.
+
+The blocking part gets an abort signal (`monitorSessionWait({ signal })`): a
+release removes its bus listeners and watcher counts at once and rejects with
+the signal's reason; an event that hit before the release is a genuine result.
+The follow uses the store's default lifetime (7 days). At `expiresAt` the job
+settles `timed-out` (the timer is clamped to the 32-bit limit and re-armed). A
+follow removed by another path while its job is open (operator, sweep, retired
+follower, or `untilExit` once every watched session ended) fails the job. No
+known session among the ids, or only the caller itself: the job fails with a
+message instead of staying open. A watched session that is restarted is
+followed through `retargetSelectedSession`. `timeoutMs` bounds only the blocking
+part.
 
 ### 5.4 Other blocking calls
 
@@ -587,8 +691,10 @@ in a subfolder.
 | `sessions/waiting-on.ts`, `automation/idle-reaper.ts` | The `tool-job` kind; `hasSessionWait` counts it, so the reaper spares the session. |
 | `automation/session-retirement.ts` | `tool-job:` in `AUTOMATED_SOURCE_RE`. |
 | `approvals/engine.ts`, `approvals/wake.ts`, `approvals/wait-adapter.ts`, `approvals/tools.ts` | Late wake target, wake on every terminal state, expiry timer, `approval_wait` adapter (slice 2). |
-| `orchestration/session-follow-store.ts` | `once` (slice 2). |
-| `messaging/message-tools.ts` | `inbox_wait` adapter, `wakeAfterMs` (slice 2). |
+| `orchestration/session-follow-store.ts`, `session-follow.ts` | `once`, `consumeOnce`, `onRemoved`; the engine fires a one-shot follow before any delivery, triage never touches it (slice 2). |
+| `orchestration/session-monitor-adapter.ts`, `session-follow-once.ts`, `session-monitor-result.ts` | `session_monitor` adapter, the claim a job holds on its one-shot follow, the shared result payload (slice 2). New files. |
+| `orchestration/orchestration-tools.ts` | `monitorSessionWait({ signal })`, the adapter registration (slice 2). |
+| `messaging/message-tools.ts`, `messaging/inbox-wait-adapter.ts` | `inbox_wait` release, adapter, `wakeAfterMs` (slice 2). |
 
 ## 10. Tests
 

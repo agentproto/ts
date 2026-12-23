@@ -1,0 +1,5 @@
+---
+"@agentproto/runtime": minor
+---
+
+`session_monitor` joins the detach wait family: when a call has blocked for 10 s it returns a detached result with a job id, and the wait continues as a one-shot follow on the watched sessions (`once` in the follow store, never merged with a standing follow). The first matching event settles the job with the same payload a blocking call returns and the job report is the only prompt. This changes behaviour on a host that configures nothing: a `session_monitor` call whose `timeoutMs` is 10 s or more (default 25 s) is now detached at 10 s instead of blocking until its timeout; set `tools.detach` for `session_monitor` to `never` to keep the old behaviour. A call whose watched sessions are all idle, dead, unknown or the caller itself (nothing could wake the caller) is not detached and answers synchronously as before. Wait adapters gain an optional `canDetach` check evaluated by the wrapper at the threshold. A `timeoutMs` below 10 s keeps the synchronous answer, and `timeoutMs` bounds only the blocking part.

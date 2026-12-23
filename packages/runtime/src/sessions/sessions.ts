@@ -9622,24 +9622,24 @@ export function createSessionsRegistry(opts?: {
       let routeSelection = rt.desc.routeSelection
       let adapterProvider = rt.desc.adapterProvider
       let modelDerivedApiKey = rt.desc.modelDerivedApiKey
+      let modelProviders: Readonly<Record<string, string>> | undefined
       const needsAdapterMetadata =
         routeSelection === undefined ||
         modelDerivedApiKey === undefined ||
+        (modelDerivedApiKey && !modelId.includes("/")) || // a short name needs the menu
         (routeSelection !== "derived-from-model" && adapterProvider === undefined)
       const adapterSlug = rt.desc.adapterSlug ?? rt.adapterSlug
       if (needsAdapterMetadata && resolveAgentAdapter && adapterSlug) {
         try {
           const resolved = await resolveAgentAdapter(adapterSlug)
+          modelProviders = resolved?.authDescriptor?.modelProviders
           let hydrated = false
           if (routeSelection === undefined && resolved?.routeSelection !== undefined) {
             routeSelection = resolved.routeSelection
             rt.desc.routeSelection = routeSelection
             hydrated = true
           }
-          if (
-            adapterProvider === undefined &&
-            resolved?.authDescriptor?.provider !== undefined
-          ) {
+          if (adapterProvider === undefined && resolved?.authDescriptor?.provider !== undefined) {
             adapterProvider = effectiveAdapterProvider(
               adapterSlug,
               resolved.authDescriptor.provider,
@@ -9648,10 +9648,7 @@ export function createSessionsRegistry(opts?: {
             rt.desc.adapterProvider = adapterProvider
             hydrated = true
           }
-          if (
-            modelDerivedApiKey === undefined &&
-            resolved?.authDescriptor?.modelDerivedApiKey !== undefined
-          ) {
+          if (modelDerivedApiKey === undefined && resolved?.authDescriptor?.modelDerivedApiKey !== undefined) {
             modelDerivedApiKey = resolved.authDescriptor.modelDerivedApiKey
             rt.desc.modelDerivedApiKey = modelDerivedApiKey
             hydrated = true
@@ -9677,6 +9674,7 @@ export function createSessionsRegistry(opts?: {
             gateway: rt.desc.route?.gateway,
             fixedProvider: adapterProvider,
             modelDerivedApiKey,
+            modelProviders,
             adapter: adapterSlug,
           })
       const verdict = checkModelPolicy(modelId, rt.desc.modelPolicy, getModelListSource())

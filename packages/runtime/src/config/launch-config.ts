@@ -47,6 +47,8 @@ export interface RouteAwareLaunchConfigInput {
    *  `ModelWireOptions.modelDerivedApiKey` doc for why this changes the wire
    *  shape on a gateway-routed `derived-from-model` adapter. */
   modelDerivedApiKey?: boolean
+  /** `AdapterAuthDescriptor.modelProviders`: see `ModelWireOptions.modelProviders`. */
+  modelProviders?: Readonly<Record<string, string>>
   /** Skills list folded into `options.skills` per the manifest's declared shape. */
   skills?: string[]
   /**
@@ -54,6 +56,16 @@ export interface RouteAwareLaunchConfigInput {
    * for the restart path, so fail-loud messages name the caller.
    */
   prefix?: string
+}
+
+/** The model-id facts of an adapter's auth descriptor, for {@link buildRouteAwareLaunchConfig}. */
+export function modelIdInputs(
+  descriptor: Pick<RouteAwareLaunchConfigInput, "modelDerivedApiKey" | "modelProviders"> | undefined,
+): Pick<RouteAwareLaunchConfigInput, "modelDerivedApiKey" | "modelProviders"> {
+  return {
+    ...(descriptor?.modelDerivedApiKey !== undefined ? { modelDerivedApiKey: descriptor.modelDerivedApiKey } : {}),
+    ...(descriptor?.modelProviders ? { modelProviders: descriptor.modelProviders } : {}),
+  }
 }
 
 export interface RouteAwareLaunchConfig {
@@ -175,6 +187,7 @@ export function buildRouteAwareLaunchConfig(
         gateway: input.route?.gateway,
         fixedProvider: input.adapterProvider,
         modelDerivedApiKey: input.modelDerivedApiKey,
+        modelProviders: input.modelProviders,
         adapter: input.adapter,
       })
     : undefined

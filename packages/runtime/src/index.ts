@@ -1071,7 +1071,7 @@ export type {
 } from "./sessions/sessions.js"
 // Value export (a class, used with `instanceof` at the HTTP/MCP boundary and by
 // PR-4's eager pass) — not a type-only export like the block above.
-export { ResumeDisabledError, SessionRetiredError } from "./sessions/sessions.js"
+export { ResumeDisabledError, SessionRetiredError, SessionUnknownError } from "./sessions/sessions.js"
 // Typed restart failures: `code` + human `reason` + optional `action`, so the
 // HTTP/MCP/CLI/VS Code surfaces can show a sentence and a button instead of a
 // provider's raw string (session-restart-core.ts).
@@ -1349,7 +1349,7 @@ import {
   stopAppBackupScheduler,
 } from "./apps/backup.js"
 import { respawnMemoryProjection } from "./memory/digest.js"
-import { buildRouteAwareLaunchConfig } from "./config/launch-config.js"
+import { buildRouteAwareLaunchConfig, modelIdInputs } from "./config/launch-config.js"
 import { registerToolHelpTool } from "./tools/tool-help-mcp.js"
 import { TunnelRegistry } from "./tunnels/registry.js"
 import { registerTunnelTools } from "./tunnels/tools.js"
@@ -3411,9 +3411,7 @@ export async function createGateway(
                 ...(adapter.authDescriptor?.provider
                   ? { adapterProvider: adapter.authDescriptor.provider }
                   : {}),
-                ...(adapter.authDescriptor?.modelDerivedApiKey !== undefined
-                  ? { modelDerivedApiKey: adapter.authDescriptor.modelDerivedApiKey }
-                  : {}),
+                ...modelIdInputs(adapter.authDescriptor),
                 prefix: "resume",
               })
               // A cloud relay re-attaches with the same meta file and (for a
@@ -5270,7 +5268,7 @@ export async function createGateway(
     // these MCP tools. The registry + adapter resolver are
     // singletons on the gateway, same closure-rebind pattern.
     registerSessionTools(server, {
-      registry: sessions,
+      registry: sessions, sessionEvents,
       mcpObservations,
       workspace,
       mcpProxy,
@@ -5490,9 +5488,7 @@ export async function createGateway(
     // MCP Apps host verbs — same root-/mcp-only exposure as mcp_imported_*.
     registerMcpAppHostTools(server, { service: mcpAppsHost })
     registerOrchestrationTools(server, {
-      registry: sessions,
-      sessionEvents,
-      eventRing,
+      registry: sessions, sessionEvents, eventRing, followStore: sessionFollowStore,
       supervisor,
       activityProjector,
       taskLedger, delegatedAnswers: { approvals: approvalsEngine },

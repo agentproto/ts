@@ -1217,9 +1217,8 @@ export function createCompletionPolicySupervisor(opts: {
           model: spec.model,
           defaultModel: resolved.defaultModel,
         })
-        if (!authResult.ok) {
-          return { passed: false, exitCode: 1, reason: `judge access profile: ${authResult.message}` }
-        }
+        if (!authResult.ok) return { passed: false, exitCode: 1, reason: `judge access profile: ${authResult.message}` }
+        if (authResult.warning !== undefined) console.warn(`[supervisor] judge: ${authResult.warning}`)
         judgeAuth = authResult.authSpec
       }
 

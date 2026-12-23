@@ -26,6 +26,18 @@ vi.mock("../registry/resolve.js", () => ({
     handle: {
       id: slug,
       bin: "fake",
+      ...(slug === "no-axis-agent"
+        ? { options: [{ id: "model", type: "string" }] }
+        : {
+            options: [
+              { id: "model", type: "string" },
+              {
+                id: "effort",
+                type: "enum",
+                enum: ["low", "medium", "high", "xhigh", "max", "ultracode"],
+              },
+            ],
+          }),
       ...(slug === "old-agent" ? { deprecated: { replacedBy: "new-agent" } } : {}),
     },
   })),
@@ -94,6 +106,27 @@ describe("agentproto run — --model / --effort", () => {
       model: "claude-opus-4-8",
       effort: "high",
     })
+  })
+
+  it("fails clearly when --effort is pinned on a harness with no effort axis", async () => {
+    const stderr: string[] = []
+    const spy = vi
+      .spyOn(process.stderr as any, "write")
+      .mockImplementation((chunk: unknown) => {
+        stderr.push(String(chunk))
+        return true
+      })
+    const code = await runRun([
+      "no-axis-agent",
+      "--effort",
+      "high",
+      "--prompt",
+      "hi",
+    ])
+    spy.mockRestore()
+    expect(code).toBe(2)
+    expect(stderr.join("")).toContain("declares no effort option")
+    expect(startSpy).not.toHaveBeenCalled()
   })
 
   it("omits config entirely when neither --model nor --effort is given", async () => {

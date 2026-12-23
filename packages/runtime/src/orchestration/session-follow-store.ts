@@ -108,6 +108,12 @@ export interface SessionFollow {
    *  resolved: true by default for a `sessionIds` selector; no effect for
    *  `all`/`cwdPrefix`/`boardId`. */
   untilExit?: boolean
+  /** One-shot follow (`session_monitor` converted to a subscription): removed
+   *  synchronously by {@link SessionFollowStore.consumeOnce} when it fires
+   *  (once its claim, if any, did not skip the event), before any delivery. Never merged with another follow: it is matched by
+   *  its own key only. Absent on records written before this field existed
+   *  and on every standing follow. Not an argument of `session_follow`. */
+  once?: true
 }
 
 /** Fully-resolved input for {@link SessionFollowStore.upsert}. */
@@ -124,6 +130,7 @@ export interface SessionFollowInput {
   triage?: FollowTriageFollowInput
   expiresAt?: string
   untilExit?: boolean
+  once?: boolean
 }
 
 export interface SessionFollowStore {
@@ -144,8 +151,17 @@ export interface SessionFollowStore {
    *  `to`, so the follow keeps covering the lineage (same events, same key).
    *  Returns the follows that changed. */
   retargetSelectedSession(from: string, to: string): SessionFollow[]
-  /** Remove by id or key (key scoped to `follower` when given). */
+  /** Remove by id or key (key scoped to `follower` when given). Tells the
+   *  {@link onRemoved} listeners. */
   remove(idOrKey: string, follower?: string): SessionFollow | undefined
+  /** A one-shot follow fires: remove it by id, synchronously, WITHOUT telling
+   *  the {@link onRemoved} listeners (firing is not an outside removal).
+   *  Returns undefined when it is already gone or is not a one-shot follow, so
+   *  two events in the same tick fire it once. */
+  consumeOnce(id: string): SessionFollow | undefined
+  /** Listen to removals made by {@link remove} (operator, sweep, retirement,
+   *  `untilExit`). Returns the unsubscribe function. */
+  onRemoved(listener: (follow: SessionFollow) => void): () => void
   /** Synchronous flush for shutdown paths. */
   flushSync(): void
 }
@@ -196,6 +212,7 @@ export function resolveFollowDefaults(input: SessionFollowInput): Omit<SessionFo
     ...(input.triage ? { triage: input.triage } : {}),
     ...(expiresAt ? { expiresAt } : {}),
     ...(selector.sessionIds && selector.sessionIds.length > 0 ? { untilExit: input.untilExit ?? true } : {}),
+    ...(input.once === true ? { once: true as const } : {}),
   }
 }
 
@@ -263,6 +280,7 @@ export function createSessionFollowStore(opts?: SessionFollowStoreOptions): Sess
   }
 
   const follows = load()
+  const removedListeners = new Set<(follow: SessionFollow) => void>()
 
   const snapshot = (): Record<string, SessionFollow> => {
     const out: Record<string, SessionFollow> = {}
@@ -318,6 +336,15 @@ export function createSessionFollowStore(opts?: SessionFollowStoreOptions): Sess
     return undefined
   }
 
+  /** The follow an upsert keyed `key` may replace: a one-shot follow only
+   *  replaces a one-shot one, and a standing follow only a standing one. */
+  const findForUpsert = (key: string, follower: string, once: boolean): SessionFollow | undefined => {
+    for (const f of follows.values()) {
+      if (f.key === key && f.follower === follower && (f.once === true) === once) return f
+    }
+    return undefined
+  }
+
   /** A follow of the same follower with the very same selector and
    *  exclusions: a second one would only deliver every event twice. */
   const findIdentical = (
@@ -332,7 +359,7 @@ export function createSessionFollowStore(opts?: SessionFollowStoreOptions): Sess
     // thing watched twice.
     const keysMayDiffer = (selector.sessionIds?.length ?? 0) > 0
     for (const f of follows.values()) {
-      if (f.follower !== follower || canonicalTarget(f.selector, f.exclude) !== want) continue
+      if (f.once === true || f.follower !== follower || canonicalTarget(f.selector, f.exclude) !== want) continue
       if (keysMayDiffer || !key || !f.key || f.key === key) return f
     }
     return undefined
@@ -347,9 +374,10 @@ export function createSessionFollowStore(opts?: SessionFollowStoreOptions): Sess
     },
     upsert(input) {
       const resolved = resolveFollowDefaults(input)
+      const once = input.once === true
       const existing =
-        (input.key ? findByKey(input.key, resolved.follower) : undefined) ??
-        findIdentical(resolved.follower, resolved.selector, resolved.exclude, input.key)
+        (input.key ? findForUpsert(input.key, resolved.follower, once) : undefined) ??
+        (once ? undefined : findIdentical(resolved.follower, resolved.selector, resolved.exclude, input.key))
       if (existing) {
         const next: SessionFollow = {
           id: existing.id,
@@ -406,7 +434,27 @@ export function createSessionFollowStore(opts?: SessionFollowStoreOptions): Sess
       if (!existing) return undefined
       follows.delete(existing.id)
       schedulePersist()
+      for (const listener of [...removedListeners]) {
+        try {
+          listener(existing)
+        } catch (err) {
+          console.warn(`[session-follow-store] removal listener failed: ${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
       return existing
+    },
+    consumeOnce(id) {
+      const existing = follows.get(id)
+      if (!existing || existing.once !== true) return undefined
+      follows.delete(id)
+      schedulePersist()
+      return existing
+    },
+    onRemoved(listener) {
+      removedListeners.add(listener)
+      return () => {
+        removedListeners.delete(listener)
+      }
     },
     flushSync,
   }

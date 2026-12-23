@@ -20,6 +20,8 @@ export interface TerminalAccessResolved {
   env: Record<string, string>
   unsetEnv: string[]
   echo: SessionAccessProfileEcho
+  /** See `AccessProfileAuthResult.warning`. */
+  warning?: string
 }
 
 export interface TerminalAccessRefused {
@@ -101,5 +103,6 @@ export async function resolveTerminalAccess(input: {
     env,
     unsetEnv: spec?.unsetEnv ?? [],
     echo: result.accessProfileEcho,
+    ...(result.warning !== undefined ? { warning: result.warning } : {}),
   }
 }
