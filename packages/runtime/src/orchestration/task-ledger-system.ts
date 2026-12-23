@@ -98,6 +98,7 @@ export function createSystemWriter(deps: {
         deps.touch(checked)
         deps.emit(checked, "released")
       } else {
+        if (note.moveToBoard) checked.boardId = note.moveToBoard
         // A mark, not a movement of the work: `rev` is the version so it moves, `updatedAt` (the last real movement) stays.
         checked.rev++
         deps.emit(checked, "flagged")

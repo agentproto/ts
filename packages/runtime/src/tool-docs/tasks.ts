@@ -93,11 +93,11 @@ export const tasksToolDoc = defineToolFamilyDoc({
       ],
       returns: "`mode` (`off`, `dry-run` or `apply`), `lastDigest`, `counters` (per rule: `applied`, `dry-run`, `stale`, `skipped`) and `journal`: one line per decision with `rule`, `outcome`, `before`/`after`, `evidence` and `detail`.",
       pitfalls: [
-        "Operator only: the journal spans every board. A session that is not an operator delegate gets `operator only`.",
-        "The default mode is `dry-run`: decisions are journaled, no task is written. Set `defaults.tasks.steward.mode` to `apply` for writes.",
+        "Operator only: the journal spans every board. The default mode is `dry-run`: decisions are journaled, no task is written; set `defaults.tasks.steward.mode` to `apply` for writes.",
         "A `stale` line means the task moved between the decision and the write; nothing was written and the steward does not retry on its own.",
-        "The steward never touches a task owned by `human`, in `awaiting_approval`, with a `hold`, or on a board listed in `defaults.tasks.steward.excludeBoards`.",
-        "Its writes do not wake `task-changed` follows: a follow gets them in the board's `task-digest` event, once per `defaults.tasks.steward.digestWindowMs`.",
+        "The steward never writes a task owned by `human`, in `awaiting_approval`, with a `hold`, or on a board listed in `defaults.tasks.steward.excludeBoards`; a daily sweep only journals a `notice` for the first three.",
+        "The daily sweep flags a task idle for `staleDays` (pending, no live owner), cancels it `closedReason: stale` or `expired` if nobody writes for `closeAfterFlagDays` after the flag, and cancels the open tasks of a `tree:` board whose lineage ended `treeQuietDays` ago (`lineage-ended`). Any write clears the flag. Never `done`.",
+        "Its writes do not wake `task-changed` follows: a follow gets them in the board's `task-digest` event, once per `defaults.tasks.steward.digestWindowMs` (the sweep: once a day, capped, with `counts`).",
       ],
     },
     task_claim: {

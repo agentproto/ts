@@ -55,6 +55,8 @@ export interface TaskDigestEvent {
   flagged: Array<{ taskId: string; reason: string }>
   /** Tasks whose last missing prerequisite just finished. */
   unblocked: string[]
+  /** Set on a daily sweep digest: the lists above are capped to a few examples, these are the real counts. */
+  counts?: { closed: number; flagged: number; moved: number }
   ts: string
 }
 
