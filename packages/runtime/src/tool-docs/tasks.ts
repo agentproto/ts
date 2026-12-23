@@ -78,7 +78,7 @@ export const tasksToolDoc = defineToolFamilyDoc({
         "Closed tasks (done, failed, cancelled) are hidden unless `includeClosed` or a closed `status` is given.",
         "Read `verification` verbatim on a done task: a self-report, a gate, an `evidence` stamp (merged PR, gate or artifact, closed by the daemon) and a human decision are different evidence.",
         "`readiness` is derived from `blockedBy`: `ready`, `waiting` (a prerequisite is not done) or `prereq-failed` (a prerequisite was cancelled). It is not a status.",
-        "`closedReason` says why a task was closed without being completed (stale, lineage-ended, duplicate, pr-merged, denied, expired). A task with a `hold` (needs-input or external) is parked: the daemon will not close it for you.",
+        "`closedReason` says why a task was closed without being completed (stale, lineage-ended, duplicate, pr-merged, denied, expired). A task the steward flagged carries `meta.flagged` (`reason`, `since`, `rule`) and shows in the `toResume` section. A task with a `hold` (needs-input or external) is parked: the daemon will not close it for you.",
         "`view: \"inflight\"` returns read-only sections instead of rows: `inProgress`, `toResume`, `waiting`, `blocked`, `toDecide`, `toConfirm`, each `{total, items}` capped at the 20 oldest. `staleDays` (default 7) sets when an `operator`/`human`-owned `in_progress` task counts as dropped.",
       ],
     },

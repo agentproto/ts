@@ -33,6 +33,10 @@ It reacts to events; no model is called.
 | `duplicate-key` | a scan | Of two open tasks with the same `idempotencyKey` on one board, the newer is cancelled with `closedReason: "duplicate"`. |
 | `duplicate-probable` | a scan | Same board, creator, title and description, both untouched for 7 days: the newer is flagged, never cancelled. |
 
+A flag is written on the task as `meta.flagged` (JSON `{reason, since, rule}`),
+without changing its status, `rev` or `updatedAt`, and not rewritten while the
+same reason is already there. The `inflight` view lists it under `toResume`.
+
 It never touches a task owned by `human`, in `awaiting_approval`, with a
 `hold`, or on a board in `defaults.tasks.steward.excludeBoards`.
 

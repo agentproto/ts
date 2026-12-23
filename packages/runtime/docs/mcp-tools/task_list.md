@@ -35,7 +35,8 @@ A task appears in ONE section, first match wins, in this order:
 5. `toResume`: released tasks (owner died, daemon restart, or a manual
    release via `owner: null` or `status: pending`; age from `releasedAt`), `in_progress` with no owner, whose owner
    session is gone or retired, or owned by `operator`/`human` with no update
-   for `staleDays` (default 7). Tasks "flagged to review" are not covered yet.
+   for `staleDays` (default 7), or flagged by the task steward (`meta.flagged`,
+   reason `flagged: <why>`, age from the flag's `since`).
 6. `inProgress`: `in_progress` with a live owner session.
 
 Over HTTP: `GET /tasks/inflight?boardId=&staleDays=`.

@@ -63,7 +63,7 @@ export type TaskStewardEffect =
   | (EffectBase & { type: "close"; rev: number; evidenceRef: string })
   | (EffectBase & { type: "cancel-duplicate"; rev: number; duplicateOf: string })
   | (EffectBase & { type: "note"; rev: number; note: string; release: boolean })
-  | (EffectBase & { type: "flag"; reason: string })
+  | (EffectBase & { type: "flag"; rev: number; reason: string })
   | (EffectBase & { type: "unblock"; reason: string })
   /** A rule fired but a "never touches" guard blocked it. */
   | (EffectBase & { type: "skip"; reason: string })
@@ -120,6 +120,24 @@ function guarded(
   return why ? { ...b, type: "skip", reason: why } : make(b)
 }
 
+/** The persisted mark `meta.flagged` (JSON `{reason, since, rule}`), when readable. */
+export function flaggedMark(task: Pick<TaskRecord, "meta">): { reason: string; since: string; rule: string } | undefined {
+  const raw = task.meta?.flagged
+  if (raw === undefined) return undefined
+  try {
+    const v = JSON.parse(raw) as { reason?: unknown; since?: unknown; rule?: unknown }
+    return typeof v.reason === "string" ? { reason: v.reason, since: String(v.since ?? ""), rule: String(v.rule ?? "") } : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** A flag, or nothing when the same reason is already on the task (no rewrite). */
+function flagEffect(task: TaskRecord, config: TaskStewardConfig, rule: TaskStewardRule, evidence: string[], reason: string): TaskStewardEffect | undefined {
+  if (flaggedMark(task)?.reason === reason) return undefined
+  return guarded(task, config, rule, evidence, b => ({ ...b, type: "flag", rev: task.rev, reason }))
+}
+
 function closeEffect(task: TaskRecord, config: TaskStewardConfig, rule: TaskStewardRule): TaskStewardEffect | undefined {
   const verdict = prVerdict(task)
   if (!verdict.done) return undefined
@@ -139,7 +157,8 @@ function prSettled(tasks: readonly TaskRecord[], t: Extract<TaskStewardTrigger, 
     if (!isOpen(task)) continue
     if (!closingLinks(task).some(p => p.url === t.url)) continue
     if (t.state === "closed") {
-      out.push(guarded(task, config, "pr-closed", [t.url], b => ({ ...b, type: "flag", reason: `linked PR ${t.url} was closed without merge` })))
+      const flag = flagEffect(task, config, "pr-closed", [t.url], `linked PR ${t.url} was closed without merge`)
+      if (flag) out.push(flag)
       continue
     }
     const effect = closeEffect(task, config, "pr-settled")
@@ -186,7 +205,8 @@ function prerequisites(tasks: readonly TaskRecord[], t: Extract<TaskStewardTrigg
         if (readiness(dep.blockedBy, x => byId.get(x)?.status) !== "ready") continue
         out.push(guarded(dep, config, "prereq-done", [id], b => ({ ...b, type: "unblock", reason: `prerequisite ${id} is done` })))
       } else {
-        out.push(guarded(dep, config, "prereq-failed", [id], b => ({ ...b, type: "flag", reason: `prerequisite ${id} is ${prereq.status}` })))
+        const flag = flagEffect(dep, config, "prereq-failed", [id], `prerequisite ${id} is ${prereq.status}`)
+        if (flag) out.push(flag)
       }
     }
   }
@@ -225,7 +245,8 @@ function duplicates(tasks: readonly TaskRecord[], now: number, config: TaskStewa
     if (group.length < 2 || !group.every(untouched)) continue
     const [oldest, ...rest] = group.sort(newerFirst)
     for (const task of rest) {
-      out.push(guarded(task, config, "duplicate-probable", [oldest!.taskId], b => ({ ...b, type: "flag", reason: `probable duplicate of ${oldest!.taskId}` })))
+      const flag = flagEffect(task, config, "duplicate-probable", [oldest!.taskId], `probable duplicate of ${oldest!.taskId}`)
+      if (flag) out.push(flag)
     }
   }
   return out

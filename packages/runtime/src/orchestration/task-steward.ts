@@ -233,8 +233,10 @@ export function createTaskSteward(deps: TaskStewardDeps): TaskStewardHandle {
         return ledger.applySystem(e.taskId, { status: "cancelled", closedReason: "duplicate" }, { rev: e.rev, reason: `duplicate of ${e.duplicateOf}` })
       case "note":
         return ledger.applySystemNote(e.taskId, { meta: { reviewNeeded: e.note }, ...(e.release ? { release: "session-ended" } : {}) }, { rev: e.rev })
+      case "flag":
+        return ledger.applySystemNote(e.taskId, { meta: { flagged: JSON.stringify({ reason: e.reason, since: new Date(now()).toISOString(), rule: e.rule }) } }, { rev: e.rev })
       default:
-        return undefined // a flag or an unblock is a notice, not a ledger write
+        return undefined // an unblock is a notice: readiness is derived, nothing to write
     }
   }
 

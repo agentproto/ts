@@ -98,7 +98,7 @@ export function createSystemWriter(deps: {
         deps.touch(checked)
         deps.emit(checked, "released")
       } else {
-        deps.touch(checked)
+        // A mark, not a change of work: `rev` and `updatedAt` stay, so an idle owner's reminder is neither re-armed nor pushed back.
         deps.emit(checked, "flagged")
       }
       deps.persist()

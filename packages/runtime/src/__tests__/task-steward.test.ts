@@ -19,6 +19,7 @@ import {
   type TaskStewardConfig,
 } from "../orchestration/task-steward-rules.js"
 import { taskSignalOf } from "../orchestration/task-follow-signal.js"
+import { buildInflightView } from "../orchestration/task-views.js"
 import { createTaskWake } from "../tasks/idle-wake.js"
 
 const OPERATOR: TaskCaller = { kind: "operator" }
@@ -140,8 +141,30 @@ describe("rule 2: a PR closed without merge", () => {
     await announce(h, PR1, "closed")
     expect(read(h, t.taskId)).toMatchObject({ status: "pending", rev })
     expect(h.journal()).toMatchObject([{ rule: "pr-closed", effect: "flag", outcome: "applied" }])
+    const mark = JSON.parse(read(h, t.taskId).meta!.flagged!)
+    expect(mark).toMatchObject({ reason: `linked PR ${PR1} was closed without merge`, rule: "pr-closed" })
+    expect(typeof mark.since).toBe("string")
     h.steward.flushDigest()
     expect(h.digests()[0]?.flagged).toMatchObject([{ taskId: t.taskId }])
+  })
+})
+
+describe("the flag mark", () => {
+  it("is written once: the same reason is not rewritten, and the in-flight view lists it", async () => {
+    const h = harness()
+    const t = mk(h)
+    spawnFor(h, t.taskId, "sess_a", PR1)
+    await settle(h, PR1, "closed")
+    const first = read(h, t.taskId)
+    expect(first.meta?.flagged).toBeDefined()
+    expect(first.status).toBe("pending")
+    // the same decision again: no effect at all
+    expect(h.steward.decide({ kind: "pr-settled", url: PR1, state: "closed" }, APPLY)).toEqual([])
+    await announce(h, PR1, "closed")
+    expect(read(h, t.taskId).meta?.flagged).toBe(first.meta?.flagged)
+    expect(h.journal()).toHaveLength(1)
+    const view = buildInflightView([read(h, t.taskId)], { now: Date.now() })
+    expect(view.toResume.items).toMatchObject([{ taskId: t.taskId, reason: expect.stringContaining("flagged: linked PR") }])
   })
 })
 
@@ -424,6 +447,30 @@ describe("idle wake", () => {
     expect(read(h, t.taskId).status).toBe("done")
     await createTaskWake(h.ledger, registry, () => false, later).sweep()
     expect(prompts).toEqual([])
+  })
+
+  it("a flag on an in_progress task with a live owner neither bumps rev nor re-arms the reminder", async () => {
+    const h = harness()
+    const t = mk(h)
+    spawnFor(h, t.taskId, "sess_a", PR1)
+    h.ledger.claim({ taskId: t.taskId, rev: read(h, t.taskId).rev }, { kind: "session", sessionId: "sess_a", actsAsOperator: true })
+    const prompts: string[] = []
+    const registry = { get: () => owner as never, enqueuePrompt: async (id: string) => void prompts.push(id) } as never
+    const later = () => Date.now() + 3 * 3_600_000
+    const wake = createTaskWake(h.ledger, registry, () => false, later)
+    await wake.sweep()
+    expect(prompts).toEqual(["sess_a"]) // the one reminder for this revision
+    // The PR sweep's own link write bumps the revision (not the steward's doing): settle it first, let that reminder go out.
+    h.ledger.settlePr(PR1, "closed")
+    await wake.sweep()
+    expect(prompts).toEqual(["sess_a", "sess_a"])
+    const before = read(h, t.taskId)
+    await announce(h, PR1, "closed")
+    const after = read(h, t.taskId)
+    expect(after.meta?.flagged).toBeDefined()
+    expect(after).toMatchObject({ status: "in_progress", owner: "sess_a", rev: before.rev, updatedAt: before.updatedAt })
+    await wake.sweep()
+    expect(prompts).toEqual(["sess_a", "sess_a"]) // the steward's mark did not re-arm it
   })
 
   it("a flag leaves an in_progress task untouched (no rev bump to re-arm a nudge)", async () => {
