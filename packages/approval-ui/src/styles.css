@@ -1,0 +1,146 @@
+/* @agentproto/approval-ui | unbranded styles.
+   Everything reads CSS variables. Each one falls back to the matching
+   @agentproto/app-shell token (--color-*, --space-*, --rounded-*), then to a
+   built-in palette, so the package looks right with or without the shell.
+   Light by default; dark with prefers-color-scheme, or forced with
+   [data-mode="light"] / [data-mode="dark"] on any ancestor (the shell's own
+   switch). Override any --apui-* variable to restyle. Readable from 320 px.
+   State is never carried by colour alone: every badge also has words. */
+
+.apui {
+  --apui-bg: var(--color-surface, #ffffff);
+  --apui-fg: var(--color-ink, #1f2328);
+  --apui-muted: var(--color-ink-muted, #5b636b);
+  --apui-border: var(--color-border, #d0d5da);
+  --apui-accent: var(--color-accent, #0b57b0);
+  --apui-accent-fg: var(--color-accent-fg, #ffffff);
+  --apui-ok: var(--color-success, #1a6b3c);
+  --apui-warn: var(--color-warning, #8a5a00);
+  --apui-no: var(--color-error, #a52a2a);
+  --apui-wait: var(--color-info, #1d5a8a);
+  --apui-ring: var(--color-ring, #0b57b0);
+  --apui-radius: var(--rounded-md, 8px);
+  --apui-gap: var(--space-3, 12px);
+  --apui-font: var(--font-body-family, system-ui, sans-serif);
+  --apui-mono: var(--font-mono-family, ui-monospace, monospace);
+  color: var(--apui-fg);
+  font-family: var(--apui-font);
+  font-size: var(--text-md, 14px);
+  line-height: var(--leading-body, 1.5);
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+@media (prefers-color-scheme: dark) {
+  .apui:not([data-mode="light"] *):not([data-mode="light"]) {
+    --apui-bg: var(--color-surface, #1c2025);
+    --apui-fg: var(--color-ink, #e6e9ec);
+    --apui-muted: var(--color-ink-muted, #a3abb3);
+    --apui-border: var(--color-border, #3a4148);
+    --apui-accent: var(--color-accent, #7ab4ff);
+    --apui-accent-fg: var(--color-accent-fg, #0b1620);
+    --apui-ok: var(--color-success, #7fd1a0);
+    --apui-warn: var(--color-warning, #e5c07d);
+    --apui-no: var(--color-error, #f0a3a3);
+    --apui-wait: var(--color-info, #9cc7ec);
+    --apui-ring: var(--color-ring, #7ab4ff);
+  }
+}
+[data-mode="dark"] .apui,
+.apui[data-mode="dark"] {
+  --apui-bg: var(--color-surface, #1c2025);
+  --apui-fg: var(--color-ink, #e6e9ec);
+  --apui-muted: var(--color-ink-muted, #a3abb3);
+  --apui-border: var(--color-border, #3a4148);
+  --apui-accent: var(--color-accent, #7ab4ff);
+  --apui-accent-fg: var(--color-accent-fg, #0b1620);
+  --apui-ok: var(--color-success, #7fd1a0);
+  --apui-warn: var(--color-warning, #e5c07d);
+  --apui-no: var(--color-error, #f0a3a3);
+  --apui-wait: var(--color-info, #9cc7ec);
+  --apui-ring: var(--color-ring, #7ab4ff);
+}
+
+.apui *,
+.apui *::before,
+.apui *::after { box-sizing: border-box; }
+
+.apui-request {
+  background: var(--apui-bg);
+  border: 1px solid var(--apui-border);
+  border-radius: var(--apui-radius);
+  padding: var(--apui-gap);
+  display: flex;
+  flex-direction: column;
+  gap: var(--apui-gap);
+}
+.apui-request[data-variant="page"] { border: 0; border-radius: 0; padding: var(--apui-gap) var(--space-4, 16px); max-width: 44rem; margin-inline: auto; }
+
+.apui-title { margin: 0; font-size: var(--text-lg, 17px); font-weight: var(--weight-semibold, 600); line-height: var(--leading-tight, 1.25); overflow-wrap: anywhere; }
+.apui-header { display: flex; flex-direction: column; gap: var(--space-2, 8px); min-width: 0; }
+.apui-badges { display: flex; flex-wrap: wrap; gap: var(--space-2, 8px); }
+
+.apui-badge {
+  display: inline-flex; align-items: baseline; gap: var(--space-1, 4px);
+  border: 1px solid var(--apui-border); border-radius: var(--rounded-full, 9999px);
+  padding: 2px var(--space-2, 8px); font-size: var(--text-sm, 12px);
+  max-width: 100%; overflow-wrap: anywhere;
+}
+.apui-badge[data-tone="ok"] { border-color: var(--apui-ok); }
+.apui-badge[data-tone="warn"] { border-color: var(--apui-warn); border-style: dashed; }
+.apui-badge[data-tone="no"] { border-color: var(--apui-no); }
+.apui-badge[data-tone="wait"] { border-color: var(--apui-wait); }
+.apui-glyph { font-weight: var(--weight-bold, 700); }
+.apui-badge[data-tone="ok"] .apui-glyph { color: var(--apui-ok); }
+.apui-badge[data-tone="warn"] .apui-glyph { color: var(--apui-warn); }
+.apui-badge[data-tone="no"] .apui-glyph { color: var(--apui-no); }
+.apui-badge[data-tone="wait"] .apui-glyph { color: var(--apui-wait); }
+
+.apui-text { overflow-wrap: anywhere; unicode-bidi: isolate; }
+.apui-multiline { white-space: pre-wrap; display: block; }
+.apui-muted { color: var(--apui-muted); }
+.apui-summary { margin: 0; }
+.apui-details { display: flex; flex-direction: column; gap: var(--space-2, 8px); min-width: 0; padding: var(--space-2, 8px) var(--space-3, 12px); border-inline-start: 3px solid var(--apui-border); background: color-mix(in srgb, var(--apui-fg) 4%, var(--apui-bg)); border-radius: var(--rounded-sm, 4px); }
+.apui-caption { margin: 0; font-size: var(--text-sm, 12px); font-weight: var(--weight-semibold, 600); color: var(--apui-muted); }
+
+.apui-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--space-2, 8px) var(--apui-gap); margin: 0; }
+.apui-fact { min-width: 0; }
+.apui-fact dt { font-size: var(--text-sm, 12px); color: var(--apui-muted); }
+.apui-fact dd { margin: 0; overflow-wrap: anywhere; }
+.apui-sections { display: flex; flex-direction: column; gap: var(--space-2, 8px); margin: 0; }
+.apui-section dt { font-weight: var(--weight-medium, 500); }
+.apui-section dd { margin: 0; }
+.apui-links, .apui-files, .apui-items { margin: 0; padding-inline-start: var(--space-5, 20px); }
+.apui-items { list-style: none; padding: 0; display: flex; flex-direction: column; gap: var(--apui-gap); }
+
+.apui-status { margin: 0; }
+.apui-error { color: var(--apui-no); font-weight: var(--weight-medium, 500); }
+.apui-note { margin: var(--space-1, 4px) 0 0; color: var(--apui-warn); font-size: var(--text-sm, 12px); }
+
+.apui-actions { display: flex; flex-wrap: wrap; gap: var(--space-2, 8px); }
+.apui-actions[hidden] { display: none; }
+.apui-button {
+  font: inherit; min-height: 44px; min-width: 44px; padding: 0 var(--space-4, 16px);
+  border: 1px solid var(--apui-border); border-radius: var(--apui-radius);
+  background: transparent; color: var(--apui-fg); cursor: pointer; flex: 1 1 8rem;
+}
+.apui-primary { background: var(--apui-accent); border-color: var(--apui-accent); color: var(--apui-accent-fg); }
+.apui-quiet { flex: 0 1 auto; }
+.apui-button:disabled { cursor: not-allowed; opacity: .6; }
+
+.apui a { color: var(--apui-accent); text-underline-offset: 2px; }
+.apui :is(button, a, select, input):focus-visible { outline: 3px solid var(--apui-ring); outline-offset: 2px; }
+
+.apui-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 8px); }
+.apui-filters select { font: inherit; min-height: 44px; max-width: 100%; color: var(--apui-fg); background: var(--apui-bg); border: 1px solid var(--apui-border); border-radius: var(--apui-radius); }
+.apui-list { display: flex; flex-direction: column; gap: var(--apui-gap); }
+
+.apui-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (forced-colors: active) {
+  .apui-badge, .apui-button { border-color: CanvasText; }
+  .apui-primary { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .apui-button { transition: background-color .12s; }
+}

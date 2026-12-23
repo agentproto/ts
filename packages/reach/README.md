@@ -16,7 +16,7 @@ Zero runtime dependency.
 - `ReachAnswer`: the shape of a human's answer to an `ask` (type only for now).
 - `reachContentFromPreview(preview, title)`: the one parser from an approval `preview` to REACH
   content (summary falling back to the title, https links only, bare file names only, legacy keys
-  dropped).
+  dropped). Also on its own, with no `node:` import, as `@agentproto/reach/preview`, for a web UI.
 - `parseReachReceipt(body)`: strict on what it reads (a known `status`, `until` on `deferred`, a
   `reason` on `undelivered` and `failed`); anything that is not a valid receipt is refused. Unknown
   keys are ignored and dropped from the result, so a receiver may add its own fields.

@@ -29,6 +29,11 @@
       "import": "./dist/index.mjs",
       "default": "./dist/index.mjs"
     },
+    "./preview": {
+      "types": "./dist/preview.d.ts",
+      "import": "./dist/preview.mjs",
+      "default": "./dist/preview.mjs"
+    },
     "./package.json": "./package.json"
   },
   "files": [
