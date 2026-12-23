@@ -454,9 +454,11 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
 
   // ── Parking (dead, unresumable session) ─────────────────────────────
 
-  /** Events parked for replay since the last reset, per sentinel: what a feed
-   *  delivery reads to show the park in `lastError` (dead target or failure). */
-  const parkedNotes = new Map<string, { count: number; reason: string }>()
+  /** The feed delivery pass in flight, per sentinel: parks made during it are
+   *  counted here, so a feed delivery can show them in `lastError` (dead
+   *  target or failure). Present only for the span of one pass (scoped, never
+   *  fed by a push or poll delivery). */
+  const feedPass = new Map<string, { count: number; reason: string }>()
 
   /** Append one event to the journal. Returns `true` only when the line was
    *  durably written; a caller that books the event as handled must check. */
@@ -471,7 +473,11 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         ts: new Date(nowMs()).toISOString(),
       })
       appendFileSync(parkedPath, line + "\n", { mode: 0o600 })
-      if (replay) parkedNotes.set(sentinel.id, { count: (parkedNotes.get(sentinel.id)?.count ?? 0) + 1, reason })
+      const pass = replay ? feedPass.get(sentinel.id) : undefined
+      if (pass) {
+        pass.count++
+        pass.reason = reason
+      }
       return true
     } catch (err) {
       log(`[sentinel-runtime] failed to park event for ${sentinel.id}: ${describeError(err)}`)
@@ -479,32 +485,53 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
     }
   }
 
-  /** Whether the journal still holds a replayable entry for this sentinel. */
-  function journalHolds(sentinelId: string): boolean {
+  /** An in-place park that must not be lost: a failed journal append throws,
+   *  so the event stays unseen (the poll keeps it, the feed path holds it
+   *  under its bounded hold) instead of being booked as parked. */
+  function parkOrThrow(sentinel: Sentinel, event: SentinelEvent, reason: string): void {
+    if (!parkEvent(sentinel, event, reason)) throw new Error(`parking journal write failed for ${sentinel.id}; event ${event.id} not parked`)
+  }
+
+  /** Sentinels the replay can still reach with a journal entry: one read of
+   *  the journal for the whole pass. An entry of a removed, expired or
+   *  non-session watch is never replayed, so it does not count. */
+  function journalHeld(): Set<string> {
+    const held = new Set<string>()
     let raw: string
     try {
       raw = readFileSync(parkedPath, "utf8")
     } catch {
-      return false
+      return held
     }
+    const reachable = new Map<string, boolean>()
     for (const line of raw.split("\n")) {
       if (!line.trim()) continue
       try {
         const entry = JSON.parse(line) as { sentinelId?: string; replay?: boolean }
-        if (entry.sentinelId === sentinelId && entry.replay !== false) return true
+        const id = entry.sentinelId
+        if (!id || entry.replay === false || held.has(id)) continue
+        let ok = reachable.get(id)
+        if (ok === undefined) {
+          ok = store.get(id)?.spec.target.kind === "session" && isDeliverableLive(id)
+          reachable.set(id, ok)
+        }
+        if (ok) held.add(id)
       } catch {
-        // an unreadable line is not an entry of this sentinel
+        // an unreadable line is not an entry
       }
     }
-    return false
+    return held
   }
 
-  /** Clear the feed delivery error of every watch whose parked events are all
-   *  gone from the journal (delivered, dropped as duplicates, or removed). */
+  /** Clear the "parked for replay" error of every watch the journal no longer
+   *  holds anything replayable for (delivered, dropped as duplicates, removed,
+   *  expired or retargeted away). Reads the journal once, and only when some
+   *  watch carries such an error. */
   function settleFeedErrors(): void {
-    for (const s of store.list()) {
-      if (s.lastError?.startsWith(FEED_DELIVERY_ERROR) && !journalHolds(s.id)) store.update(s.id, { lastError: "" })
-    }
+    const parked = store.list().filter(s => s.lastError?.startsWith(FEED_DELIVERY_ERROR) && s.lastError.includes("parked for replay"))
+    if (parked.length === 0) return
+    const held = journalHeld()
+    for (const s of parked) if (!held.has(s.id)) store.update(s.id, { lastError: "" })
   }
 
   function markOrphaned(sentinel: Sentinel): void {
@@ -770,7 +797,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       textPrefix: `[for closed session ${sessionId}] `,
     })
     if (retargeted) return retargeted
-    parkEvent(
+    parkOrThrow(
       sentinel,
       event,
       `session ${sessionId} retired (${info.endedReason ?? (info.archived ? "archived" : "superseded")}); not resuming, no live parent`,
@@ -798,12 +825,12 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         const succInfo = opts.sessionInfo?.(successorId)
         if (replayed) {
           // A replayed event is a record of the past, never a reason to start a session.
-          parkEvent(sentinel, event, `session ${sessionId} superseded by ${successorId}, which is not alive (replayed event, not resuming)`)
+          parkOrThrow(sentinel, event, `session ${sessionId} superseded by ${successorId}, which is not alive (replayed event, not resuming)`)
           markOrphaned(sentinel)
           return { outcome: "parked" }
         }
         if (!succInfo || sentinelPlatform().lifecycle.isRetired(succInfo)) {
-          parkEvent(sentinel, event, `session ${sessionId} superseded by ${successorId}, which is not alive`)
+          parkOrThrow(sentinel, event, `session ${sessionId} superseded by ${successorId}, which is not alive`)
           markOrphaned(sentinel)
           return { outcome: "parked" }
         }
@@ -830,7 +857,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         ...(msg.id ? { messageId: msg.id } : {}),
       }
     } catch (err) {
-      parkEvent(sentinel, event, describeError(err))
+      parkOrThrow(sentinel, event, describeError(err))
       markOrphaned(sentinel)
       return { outcome: "parked" }
     }
@@ -864,7 +891,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
     if (opts.isSessionAlive(sessionId)) {
       // sendMessage reported not-alive on a session our own liveness check
       // still sees as alive (a race) — park rather than spin retrying.
-      parkEvent(sentinel, event, "session reported alive but sendMessage rejected it")
+      parkOrThrow(sentinel, event, "session reported alive but sendMessage rejected it")
       markOrphaned(sentinel)
       return { outcome: "parked" }
     }
@@ -873,7 +900,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       // AIP-60 (feeds): a replayed event only triggers the delivery step. It
       // never restarts a dead session; it waits in the parking journal for the
       // session to come back (the journal is replayed when it registers).
-      parkEvent(sentinel, event, `session ${sessionId} is not alive; replayed event, not resuming`)
+      parkOrThrow(sentinel, event, `session ${sessionId} is not alive; replayed event, not resuming`)
       markOrphaned(sentinel)
       return { outcome: "parked" }
     }
@@ -897,7 +924,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
     } catch (err) {
       const retargeted = await retargetToLiveParent(sentinel, event, msg, info?.parentSessionId).catch(() => null)
       if (retargeted) return retargeted
-      parkEvent(sentinel, event, describeError(err))
+      parkOrThrow(sentinel, event, describeError(err))
       markOrphaned(sentinel)
       return { outcome: "parked" }
     }
@@ -1096,7 +1123,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         !opts.isSessionAlive(prepared.targetSessionId) &&
         !opts.sessionInfo(prepared.targetSessionId)
       ) {
-        parkEvent(prepared.sentinel, prepared.event, `target session ${prepared.targetSessionId} no longer exists`)
+        parkOrThrow(prepared.sentinel, prepared.event, `target session ${prepared.targetSessionId} no longer exists`)
         markOrphaned(prepared.sentinel)
         return { outcome: "parked" }
       }
@@ -1181,12 +1208,21 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         return
       }
       if (opts.sessionInfo && !opts.isSessionAlive(target) && !opts.sessionInfo(target)) {
+        let notParked: SentinelEvent | undefined
         for (const item of items) {
-          parkEvent(item.sentinel, item.event, `target session ${target} no longer exists`)
+          if (!parkEvent(item.sentinel, item.event, `target session ${target} no longer exists`)) {
+            // Journal write failed: the event is not parked, so free it for the next offer.
+            notParked = item.event
+            writeLedgerFor(item, { outcome: "dropped" })
+            pendingBatchKeys.delete(batchKey(item.sentinel.id, item.event.id))
+            deliveryDedupe.release(item.targetSessionId, item.event.id, item.sentinel.id)
+            continue
+          }
           markOrphaned(item.sentinel)
           writeLedgerFor(item, { outcome: "parked" })
           pendingBatchKeys.delete(batchKey(item.sentinel.id, item.event.id))
         }
+        if (notParked) throw new Error(`parking journal write failed; event ${notParked.id} not parked`)
         return
       }
       for (const item of items) {
@@ -1450,7 +1486,11 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       if (closedNow && !event.terminal) {
         // Post-merge/close noise (a check_suite failing after the merge):
         // journal it, never wake or resume anything for it.
-        parkEvent(current, event, `subject ${event.subject} already closed`, false)
+        if (!parkEvent(current, event, `subject ${event.subject} already closed`, false)) {
+          // Not journaled: leave it unseen so the next offer retries it.
+          haltedOnError = true
+          break
+        }
         markSeenNatural(current.id, provider, event)
         continue
       }
@@ -1857,17 +1897,23 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
    *  `sentinel_list` and `sentinel_poll_now` read), and clear it once a later
    *  delivery lands. A failure whose events were parked stays visible until
    *  the journal replay delivers them (see `replayParkedNow`). */
-  function recordFeedDeliveryOutcome(sentinelId: string, halted: boolean, failure: string | undefined): void {
+  function recordFeedDeliveryOutcome(
+    sentinelId: string,
+    halted: boolean,
+    pass: { count: number; reason: string },
+    failure: string | undefined,
+  ): void {
     const current = store.get(sentinelId)
     if (!current) return
-    const note = parkedNotes.get(sentinelId)
-    parkedNotes.delete(sentinelId)
-    if (halted || note) {
-      const text = note ? `${note.count} event(s) parked for replay (${note.reason})` : `will be retried${failure ? ` (${failure})` : ""}`
+    if (halted || pass.count > 0) {
+      const text = pass.count > 0 ? `${pass.count} event(s) parked for replay (${pass.reason})` : `will be retried${failure ? ` (${failure})` : ""}`
       store.update(sentinelId, { lastError: `${FEED_DELIVERY_ERROR}${text}` })
       return
     }
-    if (current.lastError?.startsWith(FEED_DELIVERY_ERROR) && !journalHolds(sentinelId)) store.update(sentinelId, { lastError: "" })
+    // A "parked for replay" error is settled by the journal pass, not here.
+    if (current.lastError?.startsWith(FEED_DELIVERY_ERROR) && !current.lastError.includes("parked for replay")) {
+      store.update(sentinelId, { lastError: "" })
+    }
   }
 
   /** Per-sentinel serial chain: two concurrent deliveries of the same event
@@ -1890,9 +1936,16 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       }
       const provider = await opts.resolveProvider(sentinel.provider)
       if (!provider) return { delivered: 0, failed: false }
-      if (mode.parkFailures) parkedNotes.delete(sentinelId)
-      const { haltedOnError, delivered, lastFailure } = await processEvents(sentinelId, provider, events, mode)
-      if (mode.parkFailures) recordFeedDeliveryOutcome(sentinelId, haltedOnError, lastFailure)
+      const pass = mode.parkFailures ? { count: 0, reason: "" } : undefined
+      if (pass) feedPass.set(sentinelId, pass)
+      let result: Awaited<ReturnType<typeof processEvents>>
+      try {
+        result = await processEvents(sentinelId, provider, events, mode)
+      } finally {
+        if (pass) feedPass.delete(sentinelId)
+      }
+      const { haltedOnError, delivered, lastFailure } = result
+      if (pass) recordFeedDeliveryOutcome(sentinelId, haltedOnError, pass, lastFailure)
       return { delivered, failed: haltedOnError }
     }
     const prev = pushChains.get(sentinelId) ?? Promise.resolve()
