@@ -190,7 +190,7 @@ export function registerTaskTools(
       meta: jsonTolerant(z.record(z.string(), z.string()))
         .optional()
         .describe("Free-form provenance (prUrl, …)."),
-      idempotencyKey: z.string().min(1).optional().describe(`Per-board dedupe key. tool_help {name:"task_create",topic:"idempotency"}`),
+      idempotencyKey: z.string().min(1).optional().describe(`Per-board dedupe key. Details: tool_help {name:"task_create", topic:"idempotency"}`),
       expiresAt: z.string().optional().describe("ISO date; stored only."),
     },
     async input => {
