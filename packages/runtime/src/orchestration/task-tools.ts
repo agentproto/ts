@@ -44,6 +44,7 @@ import { withToolSubset } from "../tools/tool-subset.js"
 import { catchErrors, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
 import { TASK_STATUSES } from "./task-ledger.js"
+import { buildInflightView, type InflightSessionLookup } from "./task-views.js"
 import type {
   TaskCaller,
   TaskLedger,
@@ -74,6 +75,8 @@ export interface RegisterTaskToolsOptions {
    *  delegate. Grants write rights on the operator's `ws:*` board only
    *  (see `TaskCaller.delegateDescendant`). */
   isDelegateDescendant?: (sessionId: string) => boolean
+  /** Session lookup for `task_list` `view: "inflight"` (owner liveness). */
+  sessionLookup?: InflightSessionLookup
   /** Optional allowlist — same semantics as the other register passes. */
   toolSubset?: ReadonlySet<string>
 }
@@ -116,7 +119,7 @@ export function registerTaskTools(
   const server = opts.toolSubset
     ? withToolSubset(rawServer, opts.toolSubset)
     : rawServer
-  const { ledger, callerScope, callerSessionId, isOperatorDelegate, isDelegateDescendant } =
+  const { ledger, callerScope, callerSessionId, isOperatorDelegate, isDelegateDescendant, sessionLookup } =
     opts
 
   /**
@@ -252,14 +255,15 @@ export function registerTaskTools(
       .boolean()
       .optional()
       .describe("Include done/failed/cancelled. Default false."),
+    view: z.literal("inflight").optional(),
+    staleDays: z.number().int().min(1).optional(),
   })
   type TaskListInput = z.infer<typeof taskListSchema>
 
   registerBuiltinTool<TaskListInput, TaskRecord[] | McpTextResult>(server, {
     id: "task_list",
-    description: "List tasks on a board (default: the caller's board) and OPEN tasks; " +
-      "`includeClosed`/`status` widens. Each record carries its `rev` and, on done, a " +
-      "`verification` stamp. Compact by default; `full: true` for complete records. " +
+    description: "List OPEN tasks on a board (default: the caller's); `includeClosed`/`status` widens. " +
+      "Records carry `rev` (and `verification` on done). Compact; `full: true` for all. " +
       "If unlisted, `tool_search select:task_create,task_claim,task_update`. " +
       "Details: tool_help {name:\"task_list\"}.",
     inputSchema: taskListSchema,
@@ -267,6 +271,19 @@ export function registerTaskTools(
       if (!ledger) return notAvailable
       const caller = resolveCaller()
       if ("error" in caller) return jsonContent({ error: caller.error })
+      if (input.view === "inflight") {
+        const open = ledger.list(
+          { ...(input.boardId !== undefined ? { boardId: input.boardId } : {}) },
+          caller,
+        )
+        return jsonContent({
+          boardId: resolvedBoardId(input),
+          ...buildInflightView(open, {
+            ...(input.staleDays !== undefined ? { staleDays: input.staleDays } : {}),
+            ...(sessionLookup ? { sessions: sessionLookup } : {}),
+          }),
+        })
+      }
       return ledger.list(
         {
           ...(input.boardId !== undefined ? { boardId: input.boardId } : {}),

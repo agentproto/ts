@@ -5085,7 +5085,7 @@ export async function startHttpServer(
           (path === "/tasks" || path.startsWith("/tasks/"))
         ) {
           if (guardBrowserOrigin(req, res)) return
-          const handled = await handleTasks(req, res, path, opts.taskLedger)
+          const handled = await handleTasks(req, res, path, opts.taskLedger, opts.sessions ? id => opts.sessions?.get(id) : undefined)
           if (handled) return
         }
 

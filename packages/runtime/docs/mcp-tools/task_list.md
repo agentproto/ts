@@ -14,3 +14,13 @@ COMPACT BY DEFAULT: each task is a slim projection
 (taskId/rev/title/status/owner/boardId/blockedBy/hasVerify/timestamps, readiness,
 closedReason, hold, verification, releasedAt, expiresAt); pass
 `full: true` (or `compact: false`) for the complete record.
+
+`view: "inflight"` swaps the listing for a read-only, per-board report (no
+write, no event) of OPEN tasks in `inProgress` (live owner session), `toResume`
+(released tasks, `in_progress` whose owner session is gone or retired, or owned
+by `operator`/`human` with no update for `staleDays`, default 7), `waiting`
+(`awaiting_approval` or a `hold`), `blocked` (`readiness: waiting`), `toDecide`
+(`readiness: prereq-failed`) and `toConfirm` (a PR linked by mention has
+merged). Each section is `{total, items}` with the 20 oldest items (`taskId`,
+`title`, `boardId`, `status`, `since`, `ageSeconds`, `reason`). A task appears
+in one section only. Over HTTP: `GET /tasks/inflight?boardId=&staleDays=`.

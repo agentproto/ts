@@ -1,5 +1,6 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
 import type { GateSpec } from "../../orchestration/supervisor.js"
+import { buildInflightView, INFLIGHT_DEFAULT_STALE_DAYS, type InflightSessionLookup } from "../../orchestration/task-views.js"
 import { parseTaskStatus } from "../../orchestration/task-ledger.js"
 import type { TaskArtifactLink, TaskCaller, TaskCreateInput, TaskLedger, TaskUpdateInput, TaskWriteResult } from "../../orchestration/task-ledger.js"
 import { isJsonRecord, isStringRecord } from "../http-json-guards.js"
@@ -12,6 +13,8 @@ import { readJsonBody } from "../http-request-body.js"
  *
  *   GET   /tasks                → { boardId, tasks: TaskRecord[] }
  *         ?boardId=&status=&includeClosed=1
+ *   GET   /tasks/inflight       → { boardId, inProgress, toResume, waiting, blocked, toDecide, toConfirm }
+ *         ?boardId=&staleDays=    (read-only; same board visibility as GET /tasks)
  *   POST  /tasks                → 201 TaskRecord (create)
  *   GET   /tasks/:id            → TaskRecord | 404
  *   PATCH /tasks/:id            → 200 { task, verifying? }
@@ -68,6 +71,7 @@ export async function handleTasks(
   res: ServerResponse,
   path: string,
   ledger: TaskLedger,
+  sessions?: InflightSessionLookup,
 ): Promise<boolean> {
   const json = (status: number, body: unknown): void => {
     res.writeHead(status, { "content-type": "application/json" })
@@ -114,6 +118,23 @@ export async function handleTasks(
     json(200, {
       boardId: ledger.resolveBoardId(caller, boardId ?? undefined),
       tasks: ledger.list(filter, caller),
+    })
+    return true
+  }
+
+  if (path === "/tasks/inflight" && req.method === "GET") {
+    const reqUrl = req.url ?? ""
+    const qs = new URLSearchParams(
+      reqUrl.includes("?") ? reqUrl.slice(reqUrl.indexOf("?") + 1) : "",
+    )
+    const boardId = qs.get("boardId")
+    const staleRaw = Number(qs.get("staleDays"))
+    const staleDays =
+      Number.isInteger(staleRaw) && staleRaw >= 1 ? staleRaw : INFLIGHT_DEFAULT_STALE_DAYS
+    const open = ledger.list(boardId !== null ? { boardId } : {}, caller)
+    json(200, {
+      boardId: ledger.resolveBoardId(caller, boardId ?? undefined),
+      ...buildInflightView(open, { staleDays, ...(sessions ? { sessions } : {}) }),
     })
     return true
   }
