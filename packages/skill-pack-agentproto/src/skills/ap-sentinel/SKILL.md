@@ -191,11 +191,17 @@ turn end, which is not an exit: read its output then to tell "done" from
   baseline: a check that is already red, or a PR already closed, is not
   reported.
 - **A stopped target is not restarted by a `local-gh` event.** The event is
-  parked and delivered when that session registers again.
+  parked in a journal and nothing handles it until someone starts that same
+  session id again (a resume or restart) or points the watch at another
+  session; a daemon restart retries once but cannot wake a session that stays
+  stopped.
 - **Old commits.** With a push provider, a check result for a replaced commit
   arrives marked `[superseded]`, with `data.stale: true` and
-  `data.current_head_sha`, at `fyi`. Compare `head_sha` with the PR's current
-  head before reacting to a red check.
+  `data.current_head_sha`, at `fyi`. A red check on a replaced commit needs no
+  action: only the verdict of the current head counts, and it arrives as its
+  own event under any provider. If you mention the notice, name that head
+  (`data.current_head_sha` gives it, no extra read) and say you wait for its
+  verdict.
 - **Urgency.** `fyi` only fills the inbox; `next-turn` starts a turn when the
   session is idle; `steer` is injected into a running turn, and on an idle
   session starts a turn like `next-turn`; `interrupt` is delivered as `steer`
