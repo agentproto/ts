@@ -190,7 +190,7 @@ export function registerTaskTools(
       meta: jsonTolerant(z.record(z.string(), z.string()))
         .optional()
         .describe("Free-form provenance (prUrl, …)."),
-      idempotencyKey: z.string().optional().describe("Per-board dedupe key."),
+      idempotencyKey: z.string().min(1).optional().describe(`Per-board dedupe key. tool_help {name:"task_create",topic:"idempotency"}`),
       expiresAt: z.string().optional().describe("ISO date; stored only."),
     },
     async input => {
@@ -363,7 +363,7 @@ export function registerTaskTools(
           `Replace the evidence trail. Details: tool_help {name:"task_update", topic:"artifacts"}`
         ),
       hold: z
-        .object({ kind: z.enum(["needs-input", "external"]), reason: z.string() })
+        .object({ kind: z.enum(["needs-input", "external"]), reason: z.string().min(1) })
         .nullable()
         .optional()
         .describe("Park the task; null clears."),
