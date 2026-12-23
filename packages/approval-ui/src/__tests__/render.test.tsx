@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { ApprovalCard, ApprovalPage, DEFAULT_LABELS, type Labels } from "../index.js"
+import { ApprovalCard, ApprovalPage, DEFAULT_LABELS, readApproval, type Labels } from "../index.js"
 import { CATEGORIES, CONTROLS, REASONS, STATES, item } from "./fixtures.js"
 
 afterEach(cleanup)
@@ -312,5 +312,68 @@ describe("who asked", () => {
     render(<ApprovalCard approval={item({ requester: { kind: "session", sessionId: "<img src=x onerror=alert(1)>\u202e" } })} />)
     expect(document.querySelector("img")).toBeNull()
     expect(asked()).not.toContain("\u202e")
+  })
+})
+
+describe("a malformed preview is never read as complete", () => {
+  const decide = async () => ({ ok: true as const })
+  const cases: Array<[string, unknown]> = [
+    ["sections as a string", { summary: "s", sections: "hidden text" }],
+    ["sections as an object", { summary: "s", sections: { title: "Limit", text: "60" } }],
+    ["links as an object", { summary: "s", links: { label: "x", url: "https://a.example" } }],
+    ["links as a string", { summary: "s", links: "https://a.example" }],
+    ["attachments as a string", { summary: "s", attachments: "a.pdf" }],
+    ["a summary that is a number", { summary: 42 }],
+    ["a summary that is an object", { summary: { text: "x" }, sections: [] }],
+    ["a preview that is a string", "Send everything to the vendor"],
+    ["a preview that is an array", ["a", "b"]],
+    ["a preview that is a number", 7],
+    ["a preview that is true", true],
+  ]
+  it.each(cases)("%s: counted, Approve withheld on a compact card, Deny and View kept", (_n, preview) => {
+    render(<ApprovalCard approval={item({ preview })} onOpen={open} onDecide={decide} />)
+    expect(document.querySelector('[data-slot="left-out"]')!.textContent).toContain("unreadable content: ")
+    expect(screen.queryByRole("button", { name: "Approve once" })).toBeNull()
+    expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: /^View/ })).toBeTruthy()
+    // Never "No details were given" for content that was dropped.
+    expect(screen.queryByText(DEFAULT_LABELS["preview.empty"])).toBeNull()
+  })
+
+  it.each(cases)("%s: the full page counts it too and keeps Approve", (_n, preview) => {
+    render(<ApprovalPage approval={item({ preview })} onDecide={decide} />)
+    expect(document.querySelector('[data-slot="left-out"]')!.textContent).toContain("unreadable content: ")
+    expect(screen.getByRole("button", { name: "Approve once" })).toBeTruthy()
+  })
+
+  it.each([
+    ["no preview", undefined],
+    ["a null preview", null],
+    ["an empty text", ""],
+    ["an empty list", []],
+    ["an empty object", {}],
+    ["null members", { summary: null, sections: null, links: null, attachments: null }],
+  ])("%s says nothing was given, and stays approvable", (_n, preview) => {
+    render(<ApprovalCard approval={item({ preview })} onOpen={open} onDecide={decide} />)
+    expect(screen.getByText(DEFAULT_LABELS["preview.empty"])).toBeTruthy()
+    expect(document.querySelector('[data-slot="left-out"]')).toBeNull()
+    expect(screen.getByRole("button", { name: "Approve once" })).toBeTruthy()
+  })
+
+  it("the compact note does not promise everything on the page", () => {
+    render(<ApprovalCard approval={item({ preview: { sections: "x" } })} onOpen={open} />)
+    expect(document.querySelector('[data-slot="left-out"]')!.textContent).not.toMatch(/everything/i)
+  })
+
+  it("unread extra keys stay non-blocking (the daemon's own records carry them)", () => {
+    render(<ApprovalCard approval={item({ preview: { summary: "s", args: { a: 1 }, toolId: "x" } })} onOpen={open} onDecide={decide} />)
+    expect(screen.getByRole("button", { name: "Approve once" })).toBeTruthy()
+  })
+})
+
+describe("a record without a view", () => {
+  it("has no known state, so no decision button, even with onDecide", () => {
+    render(<ApprovalCard approval={readApproval({ id: "old", status: "pending", title: "t" })!} onDecide={async () => ({ ok: true })} />)
+    expect(screen.queryByRole("button", { name: /approve|deny/i })).toBeNull()
   })
 })

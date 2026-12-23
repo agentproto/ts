@@ -99,7 +99,7 @@ export const DEFAULT_LABELS = {
   "preview.empty": "No details were given.",
   "preview.shortened": "(shortened)",
   "preview.region": "Details from the request",
-  "preview.leftOut": "Not shown here: {parts}. Open View to read everything.",
+  "preview.leftOut": "Not shown here: {parts}. Open View for the full page.",
   "preview.leftOutPage": "Not shown on this page: {parts}.",
   "preview.approveOnPage": "Approve is offered on the full page.",
   "preview.left.sections": "sections",
@@ -107,6 +107,7 @@ export const DEFAULT_LABELS = {
   "preview.left.links": "links",
   "preview.left.files": "files",
   "preview.left.other": "other details",
+  "preview.left.malformed": "unreadable content",
   "preview.links": "Links",
   "preview.opensNewTab": "opens in a new tab",
 

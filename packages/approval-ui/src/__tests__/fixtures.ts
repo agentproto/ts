@@ -15,7 +15,6 @@ export function item(over: Partial<ApprovalItem> = {}): ApprovalItem {
   return {
     id: "appr_1",
     title: "Create an access key",
-    status: "pending",
     category: "secret",
     categoryVerified: true,
     state: "pending",

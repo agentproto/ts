@@ -191,7 +191,7 @@ export function ApprovalRequest({
       <PreviewDetails model={model} mode={compact ? "compact" : "full"} labels={labels} />
 
       {full && (approval.requestedAt || approval.expiresAt) ? (
-        <dl className="apui-facts apui-times">
+        <dl className="apui-facts">
           {approval.requestedAt ? (
             <div className="apui-fact">
               <dt>{label(labels, "fact.requested")}</dt>

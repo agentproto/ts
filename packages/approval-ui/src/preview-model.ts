@@ -35,6 +35,8 @@ export interface LeftOut {
   files: number
   /** Keys of the preview the convention does not read (counted on the full page only). */
   other: number
+  /** Content in the wrong shape (a string where a list belongs, a preview that is not an object): dropped, so counted. */
+  malformed: number
 }
 
 export interface PreviewModel {
@@ -95,8 +97,10 @@ export const FULL: Bounds = {
 
 export function describePreview(preview: unknown, title: string, bounds: Bounds): PreviewModel {
   const raw = isRecord(preview) ? preview : {}
+  const absent = (v: unknown): boolean => v === undefined || v === null
   const content = reachContentFromPreview(preview, title)
-  const leftOut: LeftOut = { sections: 0, cuts: 0, links: 0, files: 0, other: 0 }
+  const malformed = (key: string, ok: (v: unknown) => boolean): number => (absent(raw[key]) || ok(raw[key]) ? 0 : 1)
+  const leftOut: LeftOut = { sections: 0, cuts: 0, links: 0, files: 0, other: 0, malformed: 0 }
 
   const rawCount = (key: string): number => (Array.isArray(raw[key]) ? (raw[key] as unknown[]).length : 0)
 
@@ -137,6 +141,18 @@ export function describePreview(preview: unknown, title: string, bounds: Bounds)
   leftOut.files = rawCount("attachments") - files.length
 
   leftOut.other = !bounds.countUnread ? 0 : Object.keys(raw).filter(k => !KNOWN_KEYS.includes(k)).length
+
+  // Content the parser drops without a word: a known key of the wrong shape, or a preview that is not
+  // an object and says something. An absent preview, an empty text and an empty list say nothing.
+  const isList = Array.isArray
+  const says = (v: unknown): boolean =>
+    typeof v === "string" ? v.trim() !== "" : Array.isArray(v) ? v.length > 0 : !absent(v) && v !== false
+  leftOut.malformed =
+    (isRecord(preview) || !says(preview) ? 0 : 1) +
+    malformed("summary", v => typeof v === "string") +
+    malformed("sections", isList) +
+    malformed("links", isList) +
+    malformed("attachments", isList)
 
   const complete = Object.values(leftOut).every(n => n === 0)
   return { ...(summary ? { summary } : {}), sections, links, files, leftOut, complete }

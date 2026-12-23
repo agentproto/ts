@@ -157,3 +157,22 @@ describe("describePreview drops what it cannot show, and counts it", () => {
     expect(m.complete).toBe(false)
   })
 })
+
+describe("the stylesheet covers every class the components use", () => {
+  it("each apui- class in the code has a rule", () => {
+    const dir = join(__dirname, "..")
+    const css = readFileSync(join(dir, "styles.css"), "utf8")
+    const used = new Set<string>()
+    for (const f of readdirSync(dir).filter(f => f.endsWith(".tsx"))) {
+      for (const m of readFileSync(join(dir, f), "utf8").matchAll(/"([^"]*\bapui[\w-]*[^"]*)"/g)) {
+        for (const c of m[1]!.split(/\s+/)) if (c.startsWith("apui")) used.add(c)
+      }
+    }
+    const missing = [...used].filter(c => c !== "apui" && !css.includes(`.${c}`))
+    expect(missing).toEqual([])
+    // And no rule for a class nothing renders.
+    const defined = [...css.matchAll(/\.(apui-[\w-]+)/g)].map(m => m[1]!)
+    const dead = [...new Set(defined)].filter(c => !used.has(c))
+    expect(dead).toEqual([])
+  })
+})

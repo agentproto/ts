@@ -129,7 +129,7 @@ describe("a card the daemon wrote", () => {
   it("the keys left in the preview are not mentioned on the compact card", () => {
     render(<ApprovalCard approval={readApproval(appToolRecord())!} onOpen={open} onDecide={decide} />)
     expect(document.body.textContent).not.toContain(DEFAULT_OTHER)
-    expect(document.body.textContent).not.toContain("Open View to read everything")
+    expect(document.body.textContent).not.toContain("Not shown here")
   })
 
   it("the full page keeps the count of what it does not show, and still offers Approve", () => {

@@ -26,12 +26,10 @@ export type ApprovalRequester =
 export interface ApprovalItem {
   id: string
   title: string
-  /** The daemon's raw status (`pending`, `approved`, ...), kept for the controls. */
-  status: string
   /** The daemon's derived type. Any string: a future category is shown as it is. */
   category?: string
   categoryVerified: boolean
-  /** The derived state. Any string. */
+  /** The derived state. Any string. The only thing the controls read: a record without a view has no known state, so no decision button. */
   state?: string
   control?: string
   reason?: string
@@ -66,7 +64,11 @@ export interface ApprovalExtraAction {
 
 /** The filters of the list: origin first, then category. Both optional. */
 export interface ApprovalFilter {
-  /** `type` alone, or `type:id`. Only a verified origin matches. */
+  /**
+   * `type` alone, or `type:id`: only a verified origin matches. Or {@link ORIGIN_UNVERIFIED}
+   * (`"::unverified"`): only the requests without a verified origin. Any other value keeps
+   * the unverified requests on the list.
+   */
   origin?: string
   category?: string
 }

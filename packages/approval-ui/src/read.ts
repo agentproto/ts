@@ -59,7 +59,6 @@ export function readApproval(raw: unknown): ApprovalItem | undefined {
   return {
     id,
     title: str(raw.title) ?? "",
-    status: str(raw.status) ?? "",
     categoryVerified: view.categoryVerified === true,
     ...(category !== undefined ? { category } : {}),
     ...(state !== undefined ? { state } : {}),

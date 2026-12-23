@@ -180,7 +180,7 @@ describe("only a pending request can be decided", () => {
   it("a request that is decided while the card is open loses its buttons", () => {
     const { rerender } = render(<ApprovalCard approval={item()} onDecide={async () => ({ ok: true })} />)
     expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy()
-    rerender(<ApprovalCard approval={item({ state: "denied", status: "denied" })} onDecide={async () => ({ ok: true })} />)
+    rerender(<ApprovalCard approval={item({ state: "denied" })} onDecide={async () => ({ ok: true })} />)
     expect(screen.queryByRole("button", { name: "Deny" })).toBeNull()
   })
   it("another request in the same place starts unlocked", async () => {

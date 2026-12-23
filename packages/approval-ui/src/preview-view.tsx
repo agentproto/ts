@@ -20,12 +20,13 @@ export interface ApprovalPreviewProps {
   labels?: Labels
 }
 
-const PARTS: ReadonlyArray<readonly [keyof LeftOut, "preview.left.sections" | "preview.left.cuts" | "preview.left.links" | "preview.left.files" | "preview.left.other"]> = [
+const PARTS: ReadonlyArray<readonly [keyof LeftOut, "preview.left.sections" | "preview.left.cuts" | "preview.left.links" | "preview.left.files" | "preview.left.other" | "preview.left.malformed"]> = [
   ["sections", "preview.left.sections"],
   ["cuts", "preview.left.cuts"],
   ["links", "preview.left.links"],
   ["files", "preview.left.files"],
   ["other", "preview.left.other"],
+  ["malformed", "preview.left.malformed"],
 ]
 
 /** "sections: 2, links: 1": language-neutral, one entry per kind of thing left out. */

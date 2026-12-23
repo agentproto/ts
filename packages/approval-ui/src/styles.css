@@ -100,7 +100,8 @@
 .apui-multiline { white-space: pre-wrap; display: block; }
 .apui-muted { color: var(--apui-muted); }
 .apui-summary { margin: 0; }
-.apui-preview { display: flex; flex-direction: column; gap: var(--space-2, 8px); min-width: 0; }
+.apui-details { display: flex; flex-direction: column; gap: var(--space-2, 8px); min-width: 0; padding: var(--space-2, 8px) var(--space-3, 12px); border-inline-start: 3px solid var(--apui-border); background: color-mix(in srgb, var(--apui-fg) 4%, var(--apui-bg)); border-radius: var(--rounded-sm, 4px); }
+.apui-caption { margin: 0; font-size: var(--text-sm, 12px); font-weight: var(--weight-semibold, 600); color: var(--apui-muted); }
 
 .apui-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--space-2, 8px) var(--apui-gap); margin: 0; }
 .apui-fact { min-width: 0; }
