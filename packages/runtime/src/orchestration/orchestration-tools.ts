@@ -742,11 +742,11 @@ export function registerOrchestrationTools(
       sessionIds: z
         .array(z.string())
         .optional()
-        .describe("Filter to these session ids. Omit → all sessions."),
+        .describe("Session ids to keep. Default all."),
       types: z
         .array(z.enum(["turn-end", "awaiting-input", "permission-request", "permission-resolved", "exited", "session:spawned", "command-done", "policy:passed", "policy:failed", "policy:commit-ready", "policy:committed", "cron:fired", "cron:succeeded", "cron:failed", "cron:unhealthy", "activity:changed", "task:changed", "task:burst", "task:burst-ended", "task:digest", "pr:settled", "mcp:degraded", "session:turn-retry", "session:fallback"]))
         .optional()
-        .describe("Filter to these event types. Omit → all types."),
+        .describe("Event types to keep. Default all."),
       limit: z
         .number()
         .int()

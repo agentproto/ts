@@ -290,7 +290,7 @@ export function registerSessionFollowTools(server: McpServer, opts: RegisterSess
       events: z
         .array(z.enum(FOLLOW_EVENTS))
         .optional()
-        .describe("Event kinds to deliver. Default: all but `task-burst` (opt-in)."),
+        .describe("Event kinds. Default: all but opt-in `task-burst`."),
       batchMs: z.number().int().optional().describe("Coalescing window in ms. Default 15000."),
       skipEmptyTurns: z.boolean().optional().describe("Drop silent no-op turns. Default true."),
       urgency: z

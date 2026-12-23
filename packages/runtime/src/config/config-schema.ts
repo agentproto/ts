@@ -354,9 +354,7 @@ const spawnDefaultsConfigSchema: z.ZodType<SpawnDefaultsConfig> = z
       .passthrough()
       .optional(),
     tasks: z
-      .object({ operatorDelegates: z.array(z.string()).optional(), steward: taskStewardSchema.optional(), burst: taskBurstConfigSchema.optional() })
-      .passthrough()
-      .optional(),
+      .object({ operatorDelegates: z.array(z.string()).optional(), steward: taskStewardSchema.optional(), burst: taskBurstConfigSchema.optional() }).passthrough().optional(),
     mcp: mcpDefaultsConfigSchema.optional(),
     spawn: z
       .object({
