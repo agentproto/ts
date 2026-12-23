@@ -264,7 +264,7 @@ describe("the engine writes the card into the preview the cards share", () => {
     expect(rec.title).toBe("Create an access key")
     const content = reachContentFromPreview(rec.preview, rec.title)
     expect(content.summary).toBe("Create an access key")
-    expect(content.sections.map(s => s.title)).toEqual(["Type", "Tool", "Why", "For", "Limit", "Access", "Effect", "Requested by", "Control"])
+    expect(content.sections?.map(s => s.title)).toEqual(["Type", "Tool", "Why", "For", "Limit", "Access", "Effect", "Requested by", "Control"])
     expect((rec.preview as { args: unknown }).args).toEqual({ consumer: "c" })
   })
   it("no raw secret reaches the record or any file: nested, in an array of objects, or at the top", () => {
