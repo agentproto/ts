@@ -20,7 +20,10 @@ describe("repo-maintenance app", () => {
   it("loads through loadAppHandle with the expected identity and attachment", async () => {
     const app = await loadAppHandle(APP_DIR)
     expect(app.id).toBe("@agentproto/repo-maintenance")
-    expect(app.agents.map(a => a.agent.id)).toEqual(["@agentproto/repo-maintenance-reviewer"])
+    expect(app.agents.map(a => a.agent.id)).toEqual([
+      "@agentproto/repo-maintenance-reviewer",
+      "@agentproto/repo-maintenance-agent",
+    ])
     expect(app.workflows.map(w => w.id)).toEqual(["maintain"])
     const { agent } = app.agents[0]!
     expect(agent.workflows).toContainEqual({ ref: "maintain" })
@@ -31,6 +34,12 @@ describe("repo-maintenance app", () => {
     const { agent } = app.agents[0]!
     expect(agent.tools).toContain("branch_gc_verdict")
     expect((agent.boundaries ?? []).some((b: string) => /read-only/i.test(b))).toBe(true)
+  })
+
+  it("gives the permanent agent no tool that removes anything by itself, and no pinned model", async () => {
+    const { agent } = (await loadAppHandle(APP_DIR)).agents[1]!
+    expect(agent.tools).toEqual(["maintain_run", "workflow_list", "workflow_status", "workflow_artifact_get"])
+    expect(agent.model).toBe("role:review.large")
   })
 
   it("compiles the maintain workflow's expected top-level step sequence", async () => {

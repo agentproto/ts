@@ -8,6 +8,17 @@ bundled app (`.agentproto/APP.md` + `agents/` + `workflows/`) rather than a
 model per candidate — see `workflows/maintain/entry.mjs`'s docblock for why
 that requires the `entry:` loader path.
 
+## The maintenance agent
+
+`maintain_run` nests every reviewer session under one permanent session, the
+`@agentproto/repo-maintenance-agent` (label `repo-maintenance`), and starts it
+when it is not live. Opening it in a session list shows the whole pass, whoever
+started it. It runs on the `review.large` model role, so its model and account
+are set in the daemon config, never here. Asked directly, it can start a pass
+and report on it. Its instructions forbid removing anything itself;
+like the reviewers, it keeps its harness's native tools, so that is a rule, not a
+technical block.
+
 ## What it does
 
 The `maintain` workflow, one run:

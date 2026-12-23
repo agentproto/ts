@@ -5404,7 +5404,7 @@ export async function createGateway(
     // `maintain` workflow run per repo through the same in-process
     // `dispatchTool` routines use, so a routine `target.tool: maintain_run`
     // returns at once with the run ids.
-    registerMaintainRunTools(server, { dispatchTool })
+    registerMaintainRunTools(server, { dispatchTool, sessions })
     // `decision_decide` — the DECISION.md decision router (decision.ts).
     // Root-only like `model_roles`; workflows pass policy markdown + evidence
     // from `tool` steps. Classifier = the generic Jev client; no escalation
