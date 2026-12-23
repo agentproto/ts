@@ -35,7 +35,7 @@ function deferred<T>(): Deferred<T> {
 }
 
 /** An adapter that records every call. */
-function fakeAdapter(opts: { failWith?: Error; throwSync?: Error } = {}) {
+function fakeAdapter(opts: { failWith?: Error; throwSync?: Error; canDetach?: () => boolean } = {}) {
   const subscribed: Array<{ args: Record<string, unknown>; job: ToolJobHandle }> = []
   const unsubscribed: string[] = []
   const adapter: WaitDetachAdapter = {
@@ -48,6 +48,7 @@ function fakeAdapter(opts: { failWith?: Error; throwSync?: Error } = {}) {
       unsubscribed.push(job.jobId)
       return Promise.resolve()
     },
+    ...(opts.canDetach ? { canDetach: opts.canDetach } : {}),
   }
   return { adapter, subscribed, unsubscribed }
 }
@@ -524,5 +525,66 @@ describe("withToolDetach with a wait adapter", () => {
     await vi.waitFor(() => expect(h.reports).toHaveLength(1))
     expect(h.registry.get(res.jobId)?.result).toEqual(text("plain-result"))
     expect(f.unsubscribed).toHaveLength(0)
+  })
+})
+
+describe("canDetach", () => {
+  const stayedSynchronous = async (mode: DetachSetting, canDetach: () => boolean): Promise<void> => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const f = fakeAdapter({ canDetach })
+    const h = await harness({ adapter: f.adapter, mode })
+    const pending = h.client.callTool({ name: "wait_tool", arguments: {} })
+    await h.started.promise
+    await vi.advanceTimersByTimeAsync(mode.afterMs ?? 0)
+    await vi.advanceTimersByTimeAsync(10)
+    // Not released, nothing subscribed, no job left.
+    expect(h.signals.wait_tool?.aborted).toBe(false)
+    expect(f.subscribed).toHaveLength(0)
+    h.fire("wait_tool", "sync-result")
+    const out = (await pending) as { content: Array<{ text: string }>; _meta?: unknown }
+    expect(out.content[0]!.text).toBe("sync-result")
+    // Answers exactly as without detach: no job-cap note.
+    expect(JSON.stringify(out)).not.toContain("open tool jobs")
+    expect(JSON.stringify(out)).not.toContain("detach")
+    expect(h.registry.listByCaller("sess_a")).toEqual([])
+    expect(readdirSync(h.dir)).toEqual([])
+    expect(f.unsubscribed).toHaveLength(0)
+  }
+
+  it("false keeps an auto call synchronous: no release, no subscription, no job, no cap note", async () => {
+    await stayedSynchronous({ mode: "auto", afterMs: 1000 }, () => false)
+  })
+
+  it("false also applies to mode always", async () => {
+    await stayedSynchronous({ mode: "always" }, () => false)
+  })
+
+  it("a throw counts as false", async () => {
+    await stayedSynchronous({ mode: "always" }, () => {
+      throw new Error("boom")
+    })
+  })
+
+  it("true converts as before, and is asked with the args and the caller", async () => {
+    const seen: unknown[] = []
+    const f = fakeAdapter({
+      canDetach: (...a: unknown[]) => {
+        seen.push(a)
+        return true
+      },
+    })
+    const h = await harness({ adapter: f.adapter, caller: "sess_c" })
+    const res = await call(h, "wait_tool", { x: "v" })
+    expect(res.detached).toBe(true)
+    expect(f.subscribed).toHaveLength(1)
+    expect(seen).toEqual([[{ x: "v" }, "sess_c"]])
+  })
+
+  it("is not asked for a call that returns before the threshold", async () => {
+    const canDetach = vi.fn(() => true)
+    const f = fakeAdapter({ canDetach })
+    const h = await harness({ adapter: f.adapter, adapterTools: ["quick_tool"], mode: { mode: "auto", afterMs: 5000 } })
+    await h.client.callTool({ name: "quick_tool", arguments: {} })
+    expect(canDetach).not.toHaveBeenCalled()
   })
 })

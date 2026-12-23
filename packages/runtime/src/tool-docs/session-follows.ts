@@ -16,7 +16,7 @@ export const sessionFollowsToolDoc = defineToolFamilyDoc({
     "Be woken automatically, later, when sessions end turns, crash or open a PR, without staying in a loop.",
   ],
   workflow: [
-    "For a short wait, call `session_monitor` with the ids; it returns on the first event or after its timeout, and you call again.",
+    "To wait for a session, call `session_monitor` with the ids once. It answers on the first event; if nothing happens within the detach threshold (10 s by default) the call returns a detached result with a job id, you carry on, and the event wakes you later with a job report. Do not loop on it.",
     "For a sweep, call `session_events_poll`, keep `nextCursor`, and pass it as `since` next time (also to `session_monitor`, to miss nothing).",
     "For a long wait, call `session_follow` once: digests then arrive as messages. `session_follows` lists them and `session_unfollow` removes one by its `fol_` id or key.",
   ],
@@ -43,9 +43,11 @@ export const sessionFollowsToolDoc = defineToolFamilyDoc({
           outcome: "An event already emitted after cursor 120 is returned at once.",
         },
       ],
-      returns: "The session that fired, the event and why; `timedOut` when nothing happened.",
+      returns: "The session that fired, the event and why; `timedOut` when nothing happened. Past the detach threshold: a detached result with a job id, then a job report with that same payload when the event comes.",
       pitfalls: [
-        "At most 20 sessions per call, `timeoutMs` from 1000 to 49000 (default 25000).",
+        "At most 20 sessions per call, `timeoutMs` from 1000 to 49000 (default 25000). `timeoutMs` bounds only the blocking part: a value below the detach threshold keeps the synchronous answer (and the `timedOut` result), and once detached the wait lasts until the event, the follow's lifetime (7 days) or `tool_job_cancel`.",
+        "Monitoring only idle sessions stays a short blocking wait: if every watched session is idle (its turn already ended, nothing queued, no open job), dead or unknown, or is you, the call does not detach and answers `timedOut` as before; look at the sessions then instead of waiting again. A detached monitor is a one-shot follow for you on the watched ids (children of yours included). It fires once and is then gone; the job report is then your only prompt for that event. It appears in `session_follows` while it is open. It does not survive a daemon restart as a job (the job is reported `host-restart`); the follow then delivers a normal digest once.",
+        "A detached monitor fails at once if no id is a known session or the only one is you, and fails when every watched session ended without a matching event.",
         "`turn-end` also matches `awaiting-input`. A turn that ended empty or with reason `error` comes back as an error result carrying the details.",
       ],
     },

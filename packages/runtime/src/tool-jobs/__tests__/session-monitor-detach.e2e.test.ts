@@ -1,0 +1,210 @@
+/**
+ * `session_monitor` detach, end to end: the real wrapper (`withToolDetach`, `resolveDetach`), a tool-job
+ * registry on a temp dir, the real `session_monitor` registration, a real sessions registry, the real
+ * event bus and the real follow engine. Only the agent sessions are scripted.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { createSessionsRegistry, type AgentSessionLike } from "../../sessions/sessions.js"
+import { createSessionEventBus } from "../../sessions/event-bus.js"
+import { createEventRing } from "../../event-ring.js"
+import { createSessionFollowStore } from "../../orchestration/session-follow-store.js"
+import { wireSessionFollow } from "../../orchestration/session-follow.js"
+import { registerOrchestrationTools } from "../../orchestration/orchestration-tools.js"
+import { resolveDetach } from "../detach-config.js"
+import { createToolJobRegistry } from "../registry.js"
+import { registerToolJobTools } from "../tools.js"
+import { waitAdapterOf } from "../wait-adapters.js"
+import { withToolDetach } from "../with-tool-detach.js"
+import type { ToolJob } from "../types.js"
+
+const parse = (r: unknown): Record<string, unknown> =>
+  JSON.parse((r as { content: Array<{ text: string }> }).content[0]!.text) as Record<string, unknown>
+
+/** An agent whose every turn ends when the test says so. */
+function scriptedAgent(sessionId: string) {
+  const messages: unknown[] = []
+  let resolveTurn: (() => void) | null = null
+  const session: AgentSessionLike = {
+    sessionId,
+    pid: process.pid,
+    async *send(message) {
+      messages.push(message)
+      await new Promise<void>(resolve => {
+        resolveTurn = resolve
+      })
+      yield { kind: "turn-end", reason: "completed" }
+    },
+    async cancel() {},
+    async close() {},
+  }
+  return {
+    session,
+    messages,
+    finishTurn: () => {
+      const r = resolveTurn
+      resolveTurn = null
+      r?.()
+    },
+  }
+}
+
+describe("session_monitor detach end to end", () => {
+  let tmp: string
+  let jobsDir: string
+
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), "monitor-e2e-"))
+    jobsDir = join(tmp, "jobs")
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  async function setup() {
+    const bus = createSessionEventBus()
+    const sessions = createSessionsRegistry({ persist: false, transcriptDir: tmp, sessionEvents: bus })
+    const followStore = createSessionFollowStore({ persist: false })
+    const follow = wireSessionFollow({
+      registry: sessions,
+      sessionEvents: bus,
+      store: followStore,
+      parkedPath: join(tmp, "parked.jsonl"),
+      prSentPath: join(tmp, "pr-sent.jsonl"),
+      ledgerPath: join(tmp, "ledger.jsonl"),
+      log: () => {},
+    })
+    const caller = scriptedAgent("acp-chief")
+    const child = scriptedAgent("acp-child")
+    const chief = sessions.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: caller.session, adapterSlug: "claude-code" })
+    const kid = sessions.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: child.session,
+      adapterSlug: "claude-code",
+      parentSessionId: chief.id,
+    })
+
+    const jobs = createToolJobRegistry({ dir: jobsDir })
+    const reports: ToolJob[] = []
+    jobs.onSettle(j => reports.push(j))
+    const raw = new McpServer({ name: "t", version: "0" })
+    const server = withToolDetach(raw, {
+      callerSessionId: chief.id,
+      registry: jobs,
+      resolve: resolveDetach,
+      injectsArgument: t => t === "session_monitor",
+      settings: () => ({ config: { "agentproto/session_monitor": { mode: "always" } } }),
+      waitAdapterOf,
+    })
+    registerOrchestrationTools(server, {
+      registry: sessions,
+      sessionEvents: bus,
+      eventRing: createEventRing(),
+      followStore,
+      callerSessionId: chief.id,
+    })
+    registerToolJobTools(server, { registry: jobs, callerSessionId: chief.id, stopWaitMs: 50 })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await raw.connect(b)
+    const client = new Client({ name: "c", version: "0" })
+    await client.connect(a)
+    const monitor = (args: Record<string, unknown>) => client.callTool({ name: "session_monitor", arguments: args })
+    const watchers = (id: string): number => sessions.get(id)?.watchers ?? 0
+    const startTurn = async (id: string): Promise<void> => {
+      await sessions.enqueuePrompt(id, "work", {})
+      await vi.waitFor(() => expect(sessions.get(id)?.busy).toBe(true))
+    }
+    const dispose = (): void => {
+      follow.dispose()
+      sessions.shutdown()
+    }
+    return { bus, sessions, followStore, follow, caller, child, chief, kid, jobs, reports, client, monitor, watchers, startTurn, dispose }
+  }
+
+  it("detaches, then a child's turn end settles the job once and sends no digest", async () => {
+    const t = await setup()
+    await t.startTurn(t.kid.id)
+    const detached = parse(await t.monitor({ sessionIds: [t.kid.id], event: "turn-end" }))
+    expect(detached).toMatchObject({ detached: true, tool: "session_monitor" })
+    expect(t.followStore.list()).toHaveLength(1)
+    // The blocking part was released: its watcher is gone, the follow is the only subscription.
+    expect(t.watchers(t.kid.id)).toBe(0)
+
+    t.child.finishTurn()
+    await vi.waitFor(() => expect(t.reports).toHaveLength(1))
+    const job = t.jobs.get(String(detached.jobId))!
+    expect(job.status).toBe("done")
+    expect(parse(job.result)).toMatchObject({ sessionId: t.kid.id, event: "turn-end", source: "bus" })
+    expect(t.followStore.list()).toHaveLength(0)
+    await t.follow.flush()
+    // No digest reached the caller: its agent never saw a prompt.
+    expect(t.caller.messages).toHaveLength(0)
+    expect(t.sessions.get(t.chief.id)?.promptQueue ?? []).toHaveLength(0)
+    expect(t.reports).toHaveLength(1)
+    t.dispose()
+  })
+
+  it("tool_job_cancel stops the wait: stopped true, follow gone, watchers at zero, a later event prompts nobody", async () => {
+    const t = await setup()
+    await t.startTurn(t.kid.id)
+    const detached = parse(await t.monitor({ sessionIds: [t.kid.id] }))
+    expect(t.followStore.list()).toHaveLength(1)
+    const cancelled = parse(await t.client.callTool({ name: "tool_job_cancel", arguments: { jobId: detached.jobId } }))
+    expect(cancelled).toMatchObject({ cancelled: true, stopped: true })
+    await vi.waitFor(() => expect(t.followStore.list()).toHaveLength(0))
+    expect(t.watchers(t.kid.id)).toBe(0)
+
+    t.child.finishTurn()
+    await vi.waitFor(() => expect(t.sessions.get(t.kid.id)?.busy).toBe(false))
+    await t.follow.flush()
+    expect(t.caller.messages).toHaveLength(0)
+    expect(t.jobs.get(String(detached.jobId))?.status).toBe("cancelled")
+    t.dispose()
+  })
+
+  it("cancelAllForCaller (session kill) does the same", async () => {
+    const t = await setup()
+    await t.startTurn(t.kid.id)
+    const detached = parse(await t.monitor({ sessionIds: [t.kid.id] }))
+    expect(t.followStore.list()).toHaveLength(1)
+    expect(t.jobs.cancelAllForCaller(t.chief.id)).toBe(1)
+    await vi.waitFor(() => expect(t.followStore.list()).toHaveLength(0))
+    expect(t.watchers(t.kid.id)).toBe(0)
+
+    t.child.finishTurn()
+    await vi.waitFor(() => expect(t.sessions.get(t.kid.id)?.busy).toBe(false))
+    await t.follow.flush()
+    expect(t.caller.messages).toHaveLength(0)
+    expect(t.jobs.get(String(detached.jobId))?.status).toBe("cancelled")
+    t.dispose()
+  })
+
+  it("a child idle before the call stays synchronous: it times out as today and leaves no job, follow or file", async () => {
+    const t = await setup()
+    await t.startTurn(t.kid.id)
+    t.child.finishTurn()
+    await vi.waitFor(() => expect(t.sessions.get(t.kid.id)?.busy).toBe(false))
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const pending = t.monitor({ sessionIds: [t.kid.id], event: "turn-end", timeoutMs: 1000 })
+    await vi.advanceTimersByTimeAsync(1000)
+    const out = parse(await pending)
+    expect(out).toMatchObject({ timedOut: true, sessionIds: [t.kid.id] })
+    expect(out.detached).toBeUndefined()
+    expect(t.followStore.list()).toHaveLength(0)
+    expect(t.jobs.listByCaller(t.chief.id)).toEqual([])
+    expect(t.reports).toHaveLength(0)
+    expect(existsSync(jobsDir) ? readdirSync(jobsDir) : []).toEqual([])
+    expect(t.watchers(t.kid.id)).toBe(0)
+    t.dispose()
+  })
+})
