@@ -25,6 +25,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
 import { runWithDetachMode } from "./detach-context.js"
+import { WaitReleasedError, type ToolJobHandle, type WaitDetachAdapter } from "./wait-adapters.js"
 import { currentTurnTaskReservation } from "../lifecycle/turn-task-context.js"
 import {
   DETACHED_HINT,
@@ -78,6 +79,9 @@ export interface ToolDetachOptions {
   isUpstreamCall?: (tool: string, args: Record<string, unknown>) => boolean
   /** Short label for the waiting-on views. Default: the tool name. */
   labelOf?: (tool: string, args: Record<string, unknown>) => string | undefined
+  /** The wait adapter of a tool (`waitAdapterOf` of `wait-adapters.ts`). A call to such a tool that
+   *  reaches the threshold is converted to a subscription instead of keeping its handler alive. */
+  waitAdapterOf?: (tool: string) => WaitDetachAdapter | undefined
 }
 
 interface HandlerState {
@@ -320,7 +324,20 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
         }
         const handlerExtra = { ...(extra ?? {}), signal: handlerCtl.signal }
 
+        const adapter = opts.waitAdapterOf?.(name)
         let jobId: string | undefined
+        let jobSignal: AbortSignal | undefined
+        let converted = false
+        // First outcome wins, whoever brings it: a handler result, `settle`, `fail`, `timeOut`, a failed
+        // subscribe. The registry status flips a microtask later, so it cannot arbitrate by itself.
+        let decided = false
+        const decide = (apply: () => void): void => {
+          if (decided) return
+          decided = true
+          apply()
+        }
+        let gate: { resolve: (v: unknown) => void; reject: (e: unknown) => void } | undefined
+        let handlerSettled: Promise<void> | undefined
         const { job, promise } = registry.start({
           callerSessionId: opts.callerSessionId,
           tool: name,
@@ -328,6 +345,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
           args: opts.redactArgs ? opts.redactArgs(name, args) : args,
           ...(opts.labelOf?.(name, args) ? { label: opts.labelOf(name, args)! } : {}),
           run: async signal => {
+            jobSignal = signal
             // The job's own abort (tool_job_cancel, session kill, boot sweep) stops the handler and
             // records whether it really ended.
             const onJobAbort = (): void => {
@@ -336,21 +354,97 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
             }
             if (signal.aborted) handlerCtl.abort(signal.reason)
             else signal.addEventListener("abort", onJobAbort, { once: true })
-            return await runWithDetachMode({ mode: resolution.mode, signal: handlerCtl.signal }, () => invoke(handlerExtra))
+            const call = (): Promise<unknown> =>
+              new Promise<unknown>(resolve => resolve(runWithDetachMode({ mode: resolution.mode, signal: handlerCtl.signal }, () => invoke(handlerExtra))))
+            if (!adapter) return await call()
+            // A tool with a wait adapter: the job's promise is a gate, so that after conversion it can
+            // settle through the handle as well as through a genuine handler result.
+            const handlerRun = call()
+            handlerSettled = handlerRun.then(
+              () => undefined,
+              () => undefined,
+            )
+            return await new Promise<unknown>((resolve, reject) => {
+              gate = { resolve, reject }
+              handlerRun.then(
+                value => decide(() => resolve(value)),
+                error => {
+                  // After conversion the handler is released with a `WaitReleasedError`: that is not a failure.
+                  if (converted && (error instanceof WaitReleasedError || error === handlerCtl.signal.reason)) return
+                  decide(() => reject(error))
+                },
+              )
+            })
           },
         })
 
         jobId = job.id
         const state: HandlerState = { done: false, settled: Promise.resolve(), upstream: opts.isUpstreamCall?.(name, args) === true }
-        state.settled = promise.then(
+        // `done` and the pending cancel cleanup follow the HANDLER (for a converted wait it ended at the
+        // release); the removal of the entry follows the JOB, whatever the handler does.
+        state.settled = (handlerSettled ?? promise).then(
           () => undefined,
           () => undefined,
         ).then(() => {
           state.done = true
           if (state.dropTimer) clearTimeout(state.dropTimer)
-          setTimeout(() => handlers.delete(job.id), 10 * 60_000).unref?.()
         })
+        const forgetLater = (): void => {
+          setTimeout(() => handlers.delete(job.id), 10 * 60_000).unref?.()
+        }
+        promise.then(forgetLater, forgetLater)
         handlers.set(job.id, state)
+
+        /** Arm the adapter's subscription and release the handler, synchronously. */
+        function convertWait(wait: WaitDetachAdapter, id: string): void {
+          converted = true
+          const signal = jobSignal ?? new AbortController().signal
+          const handle: ToolJobHandle = {
+            jobId: id,
+            callerSessionId: caller,
+            signal,
+            settle: result => decide(() => gate?.resolve(result)),
+            fail: error => decide(() => gate?.reject(error)),
+            timeOut: reason =>
+              decide(() => {
+                opts.registry.timeOut(id, reason)
+              }),
+          }
+          let subscribing: Promise<void>
+          try {
+            subscribing = Promise.resolve(wait.subscribe(args, handle))
+          } catch (error) {
+            subscribing = Promise.reject(error)
+          }
+          // A subscription that did not arm fails the job, which is then reported.
+          subscribing.then(
+            () => undefined,
+            error => decide(() => gate?.reject(error)),
+          )
+          let unsubscribed = false
+          const end = (): void => {
+            if (unsubscribed) return
+            unsubscribed = true
+            signal.removeEventListener("abort", end)
+            // Not gated on the `subscribe` promise: the adapter armed everything before its first
+            // await (rule 2), and a promise that never settles must not hold the cleanup back.
+            void (async () => {
+              try {
+                await wait.unsubscribe(handle)
+              } catch {
+                // Never throws into the job (a synchronous throw included): the adapter owns its cleanup.
+              }
+            })()
+            // The job is over: let go of the gate (a late handler result is ignored).
+            gate?.resolve(undefined)
+          }
+          promise.then(end, end)
+          if (signal.aborted) end()
+          else signal.addEventListener("abort", end, { once: true })
+          // Release the blocking wait. A handler with nothing to return throws this reason; a value
+          // it returns instead is a genuine result and settles the job.
+          handlerCtl.abort(new WaitReleasedError())
+        }
 
         type Outcome = { kind: "done"; value: unknown } | { kind: "error"; error: unknown } | { kind: "timer" } | { kind: "aborted" }
         const outcome = await new Promise<Outcome>(resolve => {
@@ -397,7 +491,19 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
         // start (which counts the job as open) have no await in between, so parallel calls cannot
         // all pass the cap.
         const capped = registry.openCount(caller) >= MAX_OPEN_TOOL_JOBS_PER_SESSION
-        const detachedJob = capped ? undefined : await registry.markDetached(job.id)
+        // A wait tool whose job is still running is converted to a subscription (design 5): the
+        // job is marked detached, then, in the same synchronous step, the adapter arms its wake
+        // and the blocking handler is released.
+        const convert = adapter !== undefined && gate !== undefined && !capped && registry.get(job.id)?.status === "running"
+        let detachedJob: Awaited<ReturnType<ToolJobRegistry["markDetached"]>>
+        if (convert) {
+          const marking = registry.markDetached(job.id)
+          convertWait(adapter, job.id)
+          detachedJob = await marking
+          if (!detachedJob) throw new Error(`${name}: the tool job could not be detached`)
+        } else {
+          detachedJob = capped ? undefined : await registry.markDetached(job.id)
+        }
         if (!detachedJob) {
           // The cap is reached, or the registry could not take the job over: stay synchronous. A call
           // kept synchronous by the cap no longer follows the request abort (the handler's signal was

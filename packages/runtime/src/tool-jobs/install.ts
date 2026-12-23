@@ -10,12 +10,13 @@ import type { Grant } from "@agentproto/policy"
 
 import { loadConfig } from "../config/config.js"
 import { toolDenyRefusal } from "../tools/tool-deny-gate.js"
-import { BUILTIN_DETACH_NATIVE_TOOLS, resolveDetach } from "./detach-config.js"
+import { isBuiltinDetachTool, resolveDetach } from "./detach-config.js"
 import { createReportDeliveryPort, type DeliveryPortEvents, type DeliveryPortRegistry } from "./delivery-port.js"
 import { exposedTargetOf } from "./exposed-targets.js"
 import { toolJobRegistry } from "./registry.js"
 import { createReportBatcher } from "./report.js"
 import { cancelJobsOnSessionKill, holdsOpenToolJob, KEEP_JOBS_REASONS, toolJobWaitingSource, type ToolJobKillEvents } from "./session-state.js"
+import { waitAdapterOf } from "./wait-adapters.js"
 import { registerToolJobTools } from "./tools.js"
 import type { DetachSetting } from "./types.js"
 import { withToolDetach, type ToolDetachSettings } from "./with-tool-detach.js"
@@ -228,7 +229,8 @@ export function detachServer(server: McpServer, callerSessionId: string | undefi
     callerSessionId,
     registry: toolJobRegistry,
     resolve: resolveDetach,
-    injectsArgument: tool => BUILTIN_DETACH_NATIVE_TOOLS.includes(tool),
+    injectsArgument: isBuiltinDetachTool,
+    waitAdapterOf,
     settings: settingsCache.get,
     isCallerWakeable: id => isWakeableCaller(activeSessions, id),
     jobToolsDenied: () => toolDenyRefusal(opts.grants, "tool_job_get", callerSessionId) !== undefined,

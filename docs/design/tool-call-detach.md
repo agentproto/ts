@@ -288,16 +288,68 @@ tools the detach step converts the wait into a subscription, and the existing
 event path does the waking. The caller sees the same detached result and gets
 a report of the same shape.
 
-Each tool of the family registers a small adapter next to its handler:
+Each tool of the family registers a small adapter next to its handler
+(`tool-jobs/wait-adapters.ts`, `registerWaitAdapter(tool, adapter)`):
 
 ```ts
+interface ToolJobHandle {
+  readonly jobId: string
+  readonly callerSessionId: string
+  readonly signal: AbortSignal // fires on cancel, session kill and expiry
+  settle(result: unknown): void // job `done`; the first call wins
+  fail(error: unknown): void // job `failed`
+  timeOut(reason?: string): void // job `timed-out`
+}
 interface WaitDetachAdapter<Args> {
-  /** Called at the threshold: stop the blocking wait, arm the wake. */
+  /** Called at the threshold: arm the wake. The wrapper releases the blocking wait right after. */
   subscribe(args: Args, job: ToolJobHandle): Promise<void>
-  /** Called on cancel, session kill, or expiry. */
+  /** Called once when the job ends, whatever the way. */
   unsubscribe(job: ToolJobHandle): Promise<void>
 }
 ```
+
+The rules, which the code relies on:
+
+1. **Process-level only.** One MCP server is built per connection, so a tool's
+   registration runs again and again, and the last adapter registered serves
+   every connection (re-registering replaces; the returned function removes
+   only its own registration). An adapter uses only process-level
+   dependencies and takes the caller from `job.callerSessionId`, never from
+   the closure of its registration.
+2. **Armed synchronously.** `subscribe` arms its subscription before its first
+   `await`. The wrapper marks the job detached, calls `subscribe` and releases
+   the handler in the same synchronous step, so no event falls between the two.
+3. **Release.** The wrapper aborts the handler's `extra.signal` with a
+   `WaitReleasedError` (`isWaitRelease(signal)` tests for it). A handler
+   released with nothing to return throws the signal's reason, and that
+   rejection is ignored. A value it returns instead is a genuine result (the
+   event won the race): it settles the job and the subscription is dropped.
+   That is how a message already consumed by the waiter is never lost. Any
+   other rejection fails the job. After conversion the job's `run` promise
+   settles through the handle or through a genuine handler result, whichever
+   comes first (one flag across `settle`, `fail`, `timeOut` and the handler's
+   result). A late return of a handler that ignored its signal is ignored only
+   once the job has ended; while the job runs, it is a genuine result.
+4. **Unsubscribe exactly once** per `subscribe` call (successful or not), on
+   every way the job ends except the daemon stopping: settled by the adapter, a
+   genuine handler result, cancel, session kill, expiry. It is idempotent and
+   must not throw.
+5. **Arm everything before the first `await`, nothing after it.**
+   `unsubscribe` does not wait for the promise of `subscribe` (which may be
+   slow or never settle), so it may already have run when `subscribe` resumes.
+   A `settle` or `timeOut` called inside `subscribe` leads to `unsubscribe`
+   after the synchronous part of `subscribe` returned.
+
+A `subscribe` that rejects or throws settles the job `failed` with that error,
+and it is reported. A job at the cap of section 4 stays on the synchronous
+path. A job that already settled when the threshold fires is not converted: the
+call returns the detached result and the job is reported as already settled. `tool_job_cancel` answers
+`stopped: true` for a converted wait whose handler ended on the release.
+
+**Restart.** The boot sweep adds nothing for these jobs: a job found running at
+boot is reported as `host-restart`, as for any tool. A subscription kept on
+disk (an approval's wake target, a one-shot follow) survives the restart and
+then delivers by its own path.
 
 ### 5.1 `inbox_wait`
 
@@ -470,12 +522,12 @@ in a subfolder.
 
 | File | Contents |
 |---|---|
-| `tool-jobs/detach-config.ts` | Types, the floor, resolution order, built-in defaults. Pure. |
+| `tool-jobs/detach-config.ts` | Types, the floor, resolution order, built-in defaults (`BUILTIN_DETACH_NATIVE_TOOLS`, and `BUILTIN_DETACH_WAIT_TOOLS` for the wait family, one line per tool with its own `afterMs`). Pure. |
 | `tool-jobs/with-tool-detach.ts` | The proxy: schema injection, race, detached result. |
 | `tool-jobs/registry.ts` | The shared registry: caller, settle callback, durable running record, boot sweep. |
 | `tool-jobs/report.ts` | Report text and the `enqueuePrompt` call. Pure text builder plus one delivery function. |
 | `tool-jobs/tools.ts` | `tool_job_get`, `tool_job_list`, `tool_job_cancel`. |
-| `tool-jobs/wait-adapters.ts` | `WaitDetachAdapter` and its registration map. |
+| `tool-jobs/wait-adapters.ts` | `WaitDetachAdapter`, `ToolJobHandle`, `WaitReleasedError` and the module-scope registration map. |
 | `tool-docs/tool-jobs.ts` | Family doc. |
 
 **Modified**

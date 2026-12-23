@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { builtinDetachSetting, clampAfterMs, floorReason, resolveDetach } from "./detach-config.js"
+import { BUILTIN_DETACH_WAIT_TOOLS, builtinDetachSetting, clampAfterMs, floorReason, isBuiltinDetachTool, resolveDetach } from "./detach-config.js"
 import { HOST_DETACH_DEFAULT, type DetachResolveInput } from "./types.js"
 
 const base = (o: Partial<DetachResolveInput> = {}): DetachResolveInput => ({
@@ -109,5 +109,20 @@ describe("the floor", () => {
   it("the 16-open-jobs cap forces synchronous", () => {
     expect(resolveDetach(base({ openJobCount: 15 })).mode).toBe("auto")
     expect(resolveDetach(base({ openJobCount: 16, callArg: "always" }))).toMatchObject({ mode: "never", reason: "job-cap" })
+  })
+})
+
+describe("built-in wait tools table", () => {
+  it("is empty for now and changes nothing", () => {
+    expect(Object.keys(BUILTIN_DETACH_WAIT_TOOLS)).toEqual([])
+    expect(isBuiltinDetachTool("command_execute")).toBe(true)
+    expect(isBuiltinDetachTool("file_read")).toBe(false)
+  })
+
+  it("never reads an inherited key as a built-in tool", () => {
+    for (const key of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      expect(isBuiltinDetachTool(key)).toBe(false)
+      expect(builtinDetachSetting(`agentproto/${key}`)).toBeUndefined()
+    }
   })
 })
