@@ -57,7 +57,7 @@
  */
 
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path"
-import { lstat, readFile, readdir, realpath, rm, stat } from "node:fs/promises"
+import { readFile, readdir, realpath, rm, stat } from "node:fs/promises"
 import { runTool } from "@agentproto/driver"
 import { classifyTipAgainstBase, type BranchVerdictStore } from "./branch-gc.js"
 import { execArgv, execGit, withExecDeadline } from "./exec.js"
@@ -69,6 +69,7 @@ import { listPreciousIgnoredEntries, resolveGcIgnoredArtifacts } from "./ignored
 import { sweepWorktreeTrash } from "./fast-remove.js"
 import type { ForgeClient } from "./forge.js"
 import { mapWithConcurrency } from "./concurrency.js"
+import { newestMtimeOf } from "./content-scan.js"
 import { readSessionsRegistry } from "./provenance.js"
 import {
   classify,
@@ -363,7 +364,9 @@ const CONTENT_ACTIVITY_MAX_FILES = 200_000
  * Deliberately blind to everything git itself touches — the index, `.git`,
  * `FETCH_HEAD`, packed refs, a fetch's object writes — and to ignored build
  * output: only what a person or agent actually committed or edited counts.
- * `null` when neither signal can be read.
+ * `null` when the files could not all be read (the caller holds) or when
+ * neither signal exists. The stat loop runs on a worker thread
+ * ({@link newestMtimeOf}), never on the caller's event loop.
  */
 export async function worktreeContentActivityMs(repoRoot: string, worktreePath: string): Promise<number | null> {
   let newest: number | null = null
@@ -382,26 +385,15 @@ export async function worktreeContentActivityMs(repoRoot: string, worktreePath: 
       ["--no-optional-locks", "-C", worktreePath, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
       repoRoot,
     )
-    if (ls.exitCode === 0) {
-      const all = ls.stdout.split("\0").filter(Boolean)
-      // A truncated scan could miss the very write the guard exists to see: read as "just now" (hold).
-      if (all.length > CONTENT_ACTIVITY_MAX_FILES) bump(Date.now())
-      const files = all.slice(0, CONTENT_ACTIVITY_MAX_FILES)
-      const BATCH = 64
-      for (let i = 0; i < files.length; i += BATCH) {
-        await Promise.all(
-          files.slice(i, i + BATCH).map(async (f) => {
-            try {
-              bump((await lstat(resolve(worktreePath, f))).mtimeMs)
-            } catch {
-              // deleted/renamed since the listing
-            }
-          }),
-        )
-      }
-    }
+    if (ls.exitCode !== 0) return null
+    const scan = await newestMtimeOf(worktreePath, ls.stdout, CONTENT_ACTIVITY_MAX_FILES)
+    if (scan.unreadable) return null
+    if (scan.newestMs !== null) bump(scan.newestMs)
+    // A truncated scan could miss the very write the guard exists to see: read as "just now" (hold).
+    if (scan.truncated) bump(Date.now())
   } catch {
-    // no signal
+    // The files were not all read: an old commit alone does not prove the worktree idle.
+    return null
   }
   return newest
 }
