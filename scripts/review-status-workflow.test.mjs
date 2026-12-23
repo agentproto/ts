@@ -1,5 +1,6 @@
-// End-to-end run of ci.yml's "Agentic review" gate: the decision step, then
-// the step that posts the commit statuses, against a fake `gh`. The statuses
+// End-to-end run of ci.yml's "Agentic review" gate: the build verdict step, the
+// decision step, the step that posts the commit statuses, then whether the job
+// itself goes red, each behind its own `if:`, against a fake `gh`. The statuses
 // API only accepts error|failure|pending|success; `neutral` (a check-run
 // conclusion) used to reach it and fail with 422 on every red build.
 // The status is only posted on a commit this run built, or on this job's own
@@ -42,7 +43,22 @@ function step(name) {
     const m = line.match(/^([A-Z_]+): (.*)$/)
     if (m) env[m[1]] = m[2]
   }
-  return { script: block('run').join('\n'), env, ifExpr: lines.slice(0, 6).join('\n') }
+  const inlineIf = lines.find((l) => /^        if: (?!\|)/.test(l))
+  const ifExpr = inlineIf ? inlineIf.slice('        if: '.length) : block('if').join('\n')
+  return { script: block('run').join('\n'), env, ifExpr }
+}
+
+/**
+ * Evaluate a step's `if:` the way the runner does, for the subset these steps
+ * use: context paths, string literals, ==, !=, &&, ||. Unknown context is ''.
+ */
+function runs(name, ctx) {
+  const { ifExpr } = step(name)
+  if (ifExpr.trim() === '') return true
+  const js = ifExpr.replace(/'[^']*'|[a-z][\w-]*(?:\.[\w-]+)+/g, (tok) =>
+    tok.startsWith("'") ? tok : JSON.stringify(ctx[tok] ?? ''))
+  assert.match(js, /^(?:'[^']*'|"[^"]*"|==|!=|&&|\|\||[()\s])+$/, `unsupported if: ${ifExpr}`)
+  return Boolean(new Function(`return (${js})`)())
 }
 
 /** Replace every `${{ expr }}` with ctx[expr] (empty when unknown), like the runner. */
@@ -62,7 +78,7 @@ ${fakeGh}
   const out = path.join(dir, 'github-output')
   writeFileSync(out, '')
   const s = step(name)
-  const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, GITHUB_OUTPUT: out }
+  const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: path.join(dir, 'summary') }
   for (const [k, v] of Object.entries(s.env)) env[k] = render(v, ctx)
   const res = spawnSync('bash', ['-e', '-c', render(s.script, ctx)], { cwd: repoRoot, encoding: 'utf8', env })
   const outputs = Object.fromEntries(
@@ -75,33 +91,59 @@ ${fakeGh}
   return { status: res.status, log: `${res.stdout}${res.stderr}`, outputs, ghCalls }
 }
 
+const GREEN = { aggregate: 'success', build: 'success', typecheck: 'success', test: 'success', storage: 'success' }
+const RED = { ...GREEN, aggregate: 'failure', test: 'failure' }
+/** Run 51224950274: the build was cancelled, so the pieces behind it skipped and the aggregate went red. */
+const CANCELLED = { aggregate: 'failure', build: 'cancelled', typecheck: 'skipped', test: 'skipped', storage: 'skipped' }
+const SKIPPED = { aggregate: 'skipped', build: 'skipped', typecheck: 'skipped', test: 'skipped', storage: 'skipped' }
+const RUN = 1000
+
 /**
- * Decision step, then status step; returns the state posted for "Agentic
- * review" (undefined when none is) and the commit it was posted on.
+ * The steps in order; returns the state posted for "Agentic review" (undefined
+ * when none is), the commit it was posted on, and whether the job goes red.
+ * `prior` is the "Agentic review" status already on the commit, if any.
  */
-function gateAndPost(t, { buildOk, verifyPosted = 'true', verifyMoved = 'false', decision = 'APPROVED', bypass = 'false', built = BUILT, reviewed = BUILT, finalHead = reviewed }) {
+function gateAndPost(t, { build = GREEN, verifyPosted = 'true', verifyMoved = 'false', decision = 'APPROVED', bypass = 'false', built = BUILT, reviewed = BUILT, finalHead = reviewed, prior, attempt = 1 }) {
   const ctx = {
     'secrets.GITHUB_TOKEN': 'x',
     'github.event.pull_request.number': '42',
     'github.repository': 'o/r',
     'github.server_url': 'https://github.com',
-    'github.run_id': '1',
+    'github.run_id': String(RUN),
+    'github.run_attempt': String(attempt),
     'vars.AGENTIC_REVIEW_BLOCKING': 'true',
     'github.event.pull_request.head.sha': built,
+    'needs.build-and-test.result': build.aggregate,
+    'needs.build.result': build.build,
+    'needs.typecheck.result': build.typecheck,
+    'needs.test.result': build.test,
+    'needs.storage-postgres.result': build.storage,
     'needs.pr-review.outputs.bypass__skip': bypass,
-    'needs.pr-review.outputs.reviewer__outcome': 'success',
+    // A bypassed run has no reviewer and verifies nothing.
+    'needs.pr-review.outputs.reviewer__outcome': bypass === 'true' ? '' : 'success',
     'needs.pr-review.outputs.headsha__sha': reviewed,
-    'steps.verify.outputs.posted': verifyPosted,
-    'steps.verify.outputs.external_move': verifyMoved,
-    'steps.buildwait.outputs.build_ok': buildOk,
+    'steps.verify.outputs.posted': bypass === 'true' ? '' : verifyPosted,
+    'steps.verify.outputs.external_move': bypass === 'true' ? '' : verifyMoved,
     'steps.finalhead.outputs.sha': finalHead,
   }
-  const gate = run(t, 'Resolve review decision + blocking config', ctx, `process.stdout.write(${JSON.stringify(decision)} + '\\n')`)
+  const runStep = (name, id, fakeGh) => {
+    if (!runs(name, ctx)) return undefined
+    const r = run(t, name, ctx, fakeGh)
+    for (const [k, v] of Object.entries(r.outputs)) ctx[`steps.${id}.outputs.${k}`] = v
+    return r
+  }
+  const verdict = runStep('Build + test verdict', 'buildwait', 'process.exit(1)')
+  if (verdict) assert.equal(verdict.status, 0, verdict.log)
+  const gate = runStep('Resolve review decision + blocking config', 'gate', `process.stdout.write(${JSON.stringify(decision)} + '\\n')`)
   assert.equal(gate.status, 0, gate.log)
-  for (const [k, v] of Object.entries(gate.outputs)) ctx[`steps.gate.outputs.${k}`] = v
-  const post = run(t, 'Post explicit statuses on PR HEAD', ctx, `
+  const statuses = [{ context: 'Changeset present?', state: 'success', target_url: 'https://github.com/o/r/actions/runs/9999' }]
+  if (prior) statuses.push({ context: 'Agentic review', state: prior.state, target_url: prior.url ?? `https://github.com/o/r/actions/runs/${prior.run}` })
+  const post = runStep('Post explicit statuses on PR HEAD', 'post', `
 const a = process.argv.slice(2)
-const state = a[a.indexOf('-f', a.findIndex((x) => x.startsWith('context=Agentic'))) + 1] || ''
+if (!a.includes('-f')) {
+  if (/\\/commits\\/[0-9a-f]{40}\\/status\\?/.test(a[1])) process.stdout.write(${JSON.stringify(JSON.stringify({ statuses }))})
+  process.exit(0)
+}
 if (!/^state=(error|failure|pending|success)$/.test(a.find((x) => x.startsWith('state=')) || '')) {
   process.stderr.write('{"message":"Validation Failed","errors":"Validation failed: State is not included in the list","status":"422"}')
   process.exit(1)
@@ -113,31 +155,34 @@ process.stdout.write('{}')`)
     post,
     state: review?.find((x) => x.startsWith('state='))?.slice(6),
     sha: review?.find((x) => x.includes('/statuses/'))?.split('/statuses/')[1],
+    description: review?.find((x) => x.startsWith('description='))?.slice(12),
+    jobRed: post.status !== 0 || runs('Gate — fail run if blocking changes requested', ctx),
+    buildOk: ctx['steps.buildwait.outputs.build_ok'],
   }
 }
 
 test('a red build with an approving review posts failure, not neutral', (t) => {
-  const r = gateAndPost(t, { buildOk: 'false' })
+  const r = gateAndPost(t, { build: RED })
   assert.ok(VALID.has(r.state), `posted state "${r.state}"`)
   assert.equal(r.state, 'failure')
   assert.equal(r.post.status, 0, r.post.log)
 })
 
 test('a head moved outside the job posts pending on the old commit', (t) => {
-  const r = gateAndPost(t, { buildOk: 'true', verifyPosted: 'false', verifyMoved: 'true' })
+  const r = gateAndPost(t, { verifyPosted: 'false', verifyMoved: 'true' })
   assert.equal(r.state, 'pending')
   assert.equal(r.post.status, 0, r.post.log)
 })
 
 test('green build and approval post success; changes requested post failure', (t) => {
-  assert.equal(gateAndPost(t, { buildOk: 'true' }).state, 'success')
-  assert.equal(gateAndPost(t, { buildOk: 'true', decision: 'CHANGES_REQUESTED' }).state, 'failure')
+  assert.equal(gateAndPost(t, {}).state, 'success')
+  assert.equal(gateAndPost(t, { decision: 'CHANGES_REQUESTED' }).state, 'failure')
 })
 
 // PR #3704, run 51193316560: built a7c362544, overtaken by a push while the
 // reviewer job was queued, so it reviewed (and stamped) 0d8b95c84.
 test('a red build of an older commit is not posted on the new head', (t) => {
-  const r = gateAndPost(t, { buildOk: 'false', reviewed: NEW_HEAD })
+  const r = gateAndPost(t, { build: RED, reviewed: NEW_HEAD })
   assert.equal(r.state, undefined)
   assert.equal(r.post.status, 0, r.post.log)
   assert.match(r.post.log, /not posting 'Agentic review'/)
@@ -146,35 +191,123 @@ test('a red build of an older commit is not posted on the new head', (t) => {
 })
 
 test('nor is a green build, a bypass, or a push made on top of the unbuilt head', (t) => {
-  assert.equal(gateAndPost(t, { buildOk: 'true', reviewed: NEW_HEAD }).state, undefined)
-  assert.equal(gateAndPost(t, { buildOk: '', bypass: 'true', reviewed: NEW_HEAD }).state, undefined)
-  assert.equal(gateAndPost(t, { buildOk: 'true', reviewed: NEW_HEAD, finalHead: OWN_PUSH }).state, undefined)
+  assert.equal(gateAndPost(t, { reviewed: NEW_HEAD }).state, undefined)
+  assert.equal(gateAndPost(t, { bypass: 'true', reviewed: NEW_HEAD }).state, undefined)
+  assert.equal(gateAndPost(t, { reviewed: NEW_HEAD, finalHead: OWN_PUSH }).state, undefined)
 })
 
 test("the changeset rule is still evaluated on a head this run did not build", (t) => {
   // A commit that exists in this checkout, so the mirror branch really runs.
   // Its answer depends on the branch under test: only assert that it was asked.
   const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).stdout.trim()
-  const r = gateAndPost(t, { buildOk: 'false', reviewed: head })
+  const r = gateAndPost(t, { build: RED, reviewed: head })
   assert.equal(r.state, undefined)
   assert.match(r.post.log, /Changeset present\? \(exit \d\)/)
 })
 
 test('an unknown built or reviewed commit posts nothing', (t) => {
-  assert.equal(gateAndPost(t, { buildOk: 'true', built: '' }).state, undefined)
-  assert.equal(gateAndPost(t, { buildOk: 'true', built: '', reviewed: '', finalHead: NEW_HEAD }).state, undefined)
+  assert.equal(gateAndPost(t, { built: '' }).state, undefined)
+  assert.equal(gateAndPost(t, { built: '', reviewed: '', finalHead: NEW_HEAD }).state, undefined)
 })
 
 test("this job's own push on top of the built commit still gets the status", (t) => {
-  const r = gateAndPost(t, { buildOk: 'true', finalHead: OWN_PUSH })
+  const r = gateAndPost(t, { finalHead: OWN_PUSH })
   assert.equal(r.state, 'success')
   assert.equal(r.sha, OWN_PUSH)
-  const red = gateAndPost(t, { buildOk: 'false' })
+  const red = gateAndPost(t, { build: RED })
   assert.equal(red.state, 'failure')
   assert.equal(red.sha, BUILT)
 })
 
-test('the job goes red exactly when the posted status is failure', () => {
-  const gate = step('Gate — fail run if blocking changes requested')
-  assert.match(gate.ifExpr, /steps\.gate\.outputs\.status == 'failure'/)
+test('the job goes red exactly when the posted status is failure', (t) => {
+  assert.equal(gateAndPost(t, { build: RED }).jobRed, true)
+  assert.equal(gateAndPost(t, { decision: 'CHANGES_REQUESTED' }).jobRed, true)
+  assert.equal(gateAndPost(t, {}).jobRed, false)
+  assert.equal(gateAndPost(t, { build: CANCELLED }).jobRed, false)
+})
+
+// PR #3729, run 51224950274: marked ready 20 s after a push, so run 51225005036
+// cancelled its build for the same head, and the aggregate read "red".
+test('a cancelled build posts pending, neither failure nor success', (t) => {
+  const r = gateAndPost(t, { build: CANCELLED })
+  assert.equal(r.state, 'pending')
+  assert.equal(r.sha, BUILT)
+  assert.match(r.description, /cancelled/)
+  assert.ok(r.description.length <= 140, r.description)
+  // The changeset commit is still withheld.
+  assert.equal(r.buildOk, 'false')
+})
+
+test('one cancelled shard, or a cancelled aggregate, is a cancelled build', (t) => {
+  assert.equal(gateAndPost(t, { build: { ...GREEN, aggregate: 'failure', test: 'cancelled' } }).state, 'pending')
+  assert.equal(gateAndPost(t, { build: { ...GREEN, aggregate: 'cancelled' } }).state, 'pending')
+  assert.equal(gateAndPost(t, { build: CANCELLED, bypass: 'true' }).state, 'pending')
+})
+
+test('a piece that really failed stays red even if others, or the aggregate, were cancelled', (t) => {
+  for (const build of [
+    { ...GREEN, aggregate: 'failure', typecheck: 'cancelled', test: 'failure' },
+    { ...GREEN, aggregate: 'failure', typecheck: 'failure', test: 'cancelled', storage: 'cancelled' },
+    // Run 47458103222: a shard failed, then the aggregate itself was cancelled.
+    { ...GREEN, aggregate: 'cancelled', test: 'failure' },
+    // No piece explains it: not a cancellation, so red.
+    { ...GREEN, aggregate: 'failure' },
+    { ...GREEN, aggregate: '' },
+  ]) {
+    const r = gateAndPost(t, { build })
+    assert.equal(r.state, 'failure', JSON.stringify(build))
+    assert.equal(r.jobRed, true)
+  }
+})
+
+test('changes requested stay a failure on a cancelled build', (t) => {
+  assert.equal(gateAndPost(t, { build: CANCELLED, decision: 'CHANGES_REQUESTED' }).state, 'failure')
+})
+
+test('a cancelled build that reviewed a newer head marks the commit it was building, not that head', (t) => {
+  const r = gateAndPost(t, { build: CANCELLED, reviewed: NEW_HEAD })
+  assert.equal(r.state, 'pending')
+  assert.equal(r.sha, BUILT)
+})
+
+// Run 49475195021: "Build packages" failed, the review was bypassed, and
+// "Agentic review" was posted green.
+test('a bypassed review does not hide a red build', (t) => {
+  const r = gateAndPost(t, { build: RED, bypass: 'true' })
+  assert.equal(r.state, 'failure')
+  assert.match(r.description, /Build \+ test is red/)
+  assert.equal(r.jobRed, true)
+})
+
+test('a bypassed review passes on a green build and on a skipped one', (t) => {
+  assert.equal(gateAndPost(t, { bypass: 'true' }).state, 'success')
+  assert.equal(gateAndPost(t, { build: SKIPPED, bypass: 'true' }).state, 'success')
+  assert.equal(gateAndPost(t, { build: SKIPPED }).state, 'success')
+})
+
+test('a cancelled run never replaces a verdict already on the commit', (t) => {
+  for (const run of [RUN - 1, RUN + 1]) {
+    const green = gateAndPost(t, { build: CANCELLED, prior: { state: 'success', run } })
+    assert.equal(green.state, undefined)
+    assert.equal(green.jobRed, false)
+    const red = gateAndPost(t, { build: CANCELLED, prior: { state: 'failure', run } })
+    assert.equal(red.state, undefined)
+    assert.equal(red.jobRed, true)
+  }
+  // Neither an earlier pending nor a status no CI run posted is a verdict.
+  assert.equal(gateAndPost(t, { build: CANCELLED, prior: { state: 'pending', run: RUN + 1 } }).state, 'pending')
+  assert.equal(gateAndPost(t, { build: CANCELLED, prior: { state: 'success', url: 'https://example.com' } }).state, 'pending')
+})
+
+test('an older run ending late does not replace the verdict of a newer one', (t) => {
+  const late = gateAndPost(t, { build: RED, prior: { state: 'success', run: RUN + 1 } })
+  assert.equal(late.state, undefined)
+  assert.equal(late.jobRed, false)
+  const lateGreen = gateAndPost(t, { prior: { state: 'failure', run: RUN + 1 } })
+  assert.equal(lateGreen.state, undefined)
+  assert.equal(lateGreen.jobRed, true)
+  // A newer run replaces an older verdict, and so does a manual re-run.
+  assert.equal(gateAndPost(t, { build: RED, prior: { state: 'success', run: RUN - 1 } }).state, 'failure')
+  assert.equal(gateAndPost(t, { prior: { state: 'pending', run: RUN + 1 } }).state, 'success')
+  assert.equal(gateAndPost(t, { prior: { state: 'failure', run: RUN + 1 }, attempt: 2 }).state, 'success')
 })
