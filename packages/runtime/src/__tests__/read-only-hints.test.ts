@@ -9,6 +9,7 @@ import { READ_ONLY_NATIVE_TOOLS } from "../permissions/default-action-declaratio
 import { TOOL_FAMILY_DOCS } from "../tool-docs/index.js"
 import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
 import { READ_ONLY_HINT_TOOLS, withReadOnlyHints } from "../tools/read-only-hints.js"
+import { withDeferredTools } from "../tools/deferred-tools.js"
 import { withToolDenyGate } from "../tools/tool-deny-gate.js"
 
 describe("the list of tools announced as reads", () => {
@@ -125,6 +126,26 @@ describe("withReadOnlyHints", () => {
     expect(listing.tools.find(t => t.name === "session_tree")?.annotations?.readOnlyHint).toBe(true)
     const res = await client.callTool({ name: "session_tree", arguments: {} })
     expect(JSON.stringify(res.content)).toContain("tool_denied")
+    await client.close()
+  })
+
+  it("keeps the annotation when tools are deferred: tools/list and tool_search carry it", async () => {
+    const server = new McpServer({ name: "t", version: "0" })
+    const deferred = withDeferredTools(withReadOnlyHints(server), { alwaysOn: ["session_tree"] })
+    deferred.tool("session_tree", "d", { q: z.string().optional() }, handler)
+    deferred.tool("session_usage", "d", { q: z.string().optional() }, handler)
+    deferred.tool("agent_kill", "d", { id: z.string() }, handler)
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await server.connect(serverTransport)
+    const client = new Client({ name: "read-only-hints", version: "0" })
+    await client.connect(clientTransport)
+    const { tools } = await client.listTools()
+    expect(tools.find(t => t.name === "session_tree")?.annotations?.readOnlyHint).toBe(true)
+    const found = await client.callTool({ name: "tool_search", arguments: { query: "select:session_usage,agent_kill" } })
+    const text = (found as { content: Array<{ text: string }> }).content[0]!.text
+    const hits = (JSON.parse(text) as { tools: Array<{ name: string; annotations?: { readOnlyHint?: boolean } }> }).tools
+    expect(hits.find(t => t.name === "session_usage")?.annotations?.readOnlyHint).toBe(true)
+    expect(hits.find(t => t.name === "agent_kill")?.annotations).toBeUndefined()
     await client.close()
   })
 })

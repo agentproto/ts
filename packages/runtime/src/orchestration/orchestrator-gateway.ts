@@ -38,6 +38,7 @@ import { registerSessionTools } from "../session-tools.js"
 import { registerOrchestrationTools } from "./orchestration-tools.js"
 import type { ApprovalsEngine } from "../approvals/engine.js"
 import { withToolSubset } from "../tools/tool-subset.js"
+import { withReadOnlyHints } from "../tools/read-only-hints.js"
 import { collectSubtree } from "../agent-tools.js"
 import { resolveMessagingDefaults } from "../config/messaging-defaults.js"
 import { isResumable } from "../sessions/contract.js"
@@ -837,7 +838,7 @@ export function createOrchestratorMcpServerFactory(
   deps: OrchestratorGatewayDeps,
 ): OrchestratorMcpServerFactory {
   return async (scope: OrchestratorScope): Promise<McpServer> => {
-    const { server } = await createMcpServer({
+    const { server: rawServer } = await createMcpServer({
       specs: [],
       name: `${deps.name ?? "agentproto-runtime"}-orchestrator`,
       version: deps.version ?? "0.1.0-alpha",
@@ -849,6 +850,8 @@ export function createOrchestratorMcpServerFactory(
     // takes effect on the very next call. An explicit `deps` override (tests
     // pinning a value without touching the filesystem) still wins.
     const messagingDefaults = await resolveMessagingDefaults()
+    // Same read-only announcement as the main `/mcp` surface.
+    const server = withReadOnlyHints(rawServer)
     registerSessionTools(server, {
       registry: deps.registry,
       workspace: deps.workspace,
@@ -908,7 +911,7 @@ export function createOrchestratorMcpServerFactory(
       ...(deps.taskLedger ? { taskLedger: deps.taskLedger } : {}),
       ...(deps.approvals ? { delegatedAnswers: { approvals: deps.approvals } } : {}),
     })
-    return server
+    return rawServer
   }
 }
 

@@ -86,6 +86,8 @@ import { TOOL_CALL_LISTING, unwrapToolCall } from "./tool-call-by-name.js"
 interface CatalogEntry {
   description?: string
   inputSchema?: unknown
+  /** MCP annotations (`readOnlyHint` …) of the registration, carried to `tools/list` and `tool_search`. */
+  annotations?: Record<string, unknown>
 }
 
 export interface DeferredToolGatewayOptions {
@@ -186,7 +188,7 @@ export function withDeferredTools(
   // reads everything else.
   const registry = new Map<string, CatalogEntry>()
 
-  type RawRegisteredTool = { description?: string; inputSchema?: unknown }
+  type RawRegisteredTool = { description?: string; inputSchema?: unknown; annotations?: Record<string, unknown> }
 
   /** Shared by both SDK registration entry points (`tool()` AND
    *  `registerTool()` — mcp/apps-adapter.ts uses the latter; missing
@@ -195,7 +197,11 @@ export function withDeferredTools(
     (fn: (...a: unknown[]) => RawRegisteredTool) =>
     (name: string, ...rest: unknown[]): RawRegisteredTool => {
       const registered = fn(name, ...rest)
-      registry.set(name, { description: registered.description, inputSchema: registered.inputSchema })
+      registry.set(name, {
+        description: registered.description,
+        inputSchema: registered.inputSchema,
+        ...(registered.annotations ? { annotations: registered.annotations } : {}),
+      })
       return registered
     }
 
@@ -294,6 +300,7 @@ export function withDeferredTools(
         name,
         description: entry.description,
         inputSchema: toJsonSchema(entry.inputSchema),
+        ...(entry.annotations ? { annotations: entry.annotations } : {}),
       }))
       return {
         content: [
@@ -328,6 +335,7 @@ export function withDeferredTools(
         name,
         description: entry.description,
         inputSchema: toJsonSchema(entry.inputSchema) ?? { type: "object" as const, properties: {} },
+        ...(entry.annotations ? { annotations: entry.annotations } : {}),
       }))],
   }))
 
