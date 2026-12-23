@@ -76,6 +76,14 @@ export interface SourceDeliveryHealth {
   nextCursor?: string
 }
 
+/** What the daemon tells a snapshot about the watchers of its feed, so it can
+ *  skip work nobody uses. Absent = no information: do everything. */
+export interface SnapshotPollHint {
+  /** A live watcher can receive a workflow run event whose subject is the
+   *  repository itself. `false`: the extra run listing is not worth a call. */
+  workflowRuns?: boolean
+}
+
 /** Result of a catch-up: events to deliver as `replayed`, the cursor to
  *  persist, and whether the source could not cover the whole gap. */
 export interface SourceCatchUp {
@@ -119,7 +127,10 @@ export interface SourceFeedCapabilities {
   catchUp?(feedKey: string, cursor: string | undefined): Promise<SourceCatchUp>
   /** One call returning the scope's current state as events (snapshot form of
    *  `poll`), for the shared fallback poller. */
-  snapshotPoll?(feedKey: string, cursor: string | undefined): Promise<SourceCatchUp>
+  snapshotPoll?(feedKey: string, cursor: string | undefined, hint?: SnapshotPollHint): Promise<SourceCatchUp>
+  /** What a sentinel of this spec needs from its feed's snapshot; the runtime
+   *  ORs it over a feed's live watchers into the `hint` of `snapshotPoll`. */
+  snapshotWants?(spec: SentinelSpec): SnapshotPollHint
   /** End-to-end test, source to daemon. */
   ping?(feedKey: string): Promise<void>
 }
@@ -361,6 +372,22 @@ export interface SentinelProviderHandle extends AdapterHandle, SourceFeedCapabil
   preferredDelivery?(intervalMs: number): DeliveryPreference
   /** Default `types` for a subject scheme when the spec leaves it undefined. */
   defaultTypes(subject: string): string[]
+  /** The event types this provider really sends for `subject`, as the daemon
+   *  delivers them (through its shared feed poller where there is one): exact
+   *  names or `*` globs (action-based types are open-ended). An embedder that
+   *  polls a sentinel directly (no shared poller) can receive more, for
+   *  example local-gh's `synchronize`; those extras are not claimed. The daemon
+   *  itself can fall back to that direct path: when the feed tick throws,
+   *  `pollOnce` polls each watch directly, which may then send more than is
+   *  declared. `neverSent` then only over-warns; nothing is wrongly accepted.
+   *  `undefined` = it does not know (a source it cannot see into): no delivery
+   *  claim is made (no `emits`, `neverSent` or `types_never_sent`); only names
+   *  that cannot exist for the subject scheme are still refused (a `github:`
+   *  subject: `pr.merged`). Absent = same as `undefined`. A
+   *  type listed in a watch's `types` that is not in this list never arrives
+   *  through this provider in the daemon; `sentinel_watch` reports or refuses
+   *  it. */
+  emittedTypes?(subject: string): readonly string[] | undefined
   /** Optional operational-readiness probe (public URL known, auth scope
    *  sufficient, ...). Consulted by `list_sentinel_adapters` and provider
    *  auto-selection. Absent = always ready. Never throws — a probe failure

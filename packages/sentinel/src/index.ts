@@ -97,6 +97,7 @@ export type {
   SourceDeliveryRecord,
   SourceRedeliverResult,
   SourceFeedCapabilities,
+  SnapshotPollHint,
 } from "./sentinel-providers/types.js"
 
 export { createFeedContinuity, type ContinuityAction, type ContinuityResult, type FeedContinuity, type FeedContinuityOptions, type FeedGap } from "./feed-continuity.js"
@@ -171,7 +172,10 @@ export {
   registerSentinelTools,
   sentinelView,
   sentinelViewWithDelivery,
+  verdictFields,
 } from "./sentinel-tools.js"
+export { checkWatchTypes } from "./sentinel-watch-types.js"
+export type { WatchTypesVerdict } from "./sentinel-watch-types.js"
 export type {
   RegisterSentinelToolsOptions,
   SentinelRuntimeLike,

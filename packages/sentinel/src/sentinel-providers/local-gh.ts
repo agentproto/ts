@@ -17,17 +17,20 @@
  * in handle.state": since `poll()` cannot persist `state`, the actual
  * snapshot (not just a hash of it) has to travel through `cursor` instead.
  *
- * First poll establishes the baseline: history (reviews, closes, passes) is
- * silent, but checks ALREADY failing on an open PR are emitted once — a red
- * that predates the watch is still news to the watcher.
- *
- * A new `headSha` between two snapshots (a push) resets the check baseline
- * to empty and emits a `github.pull_request.synchronize` event — otherwise a
- * same-conclusion rerun on the new head (e.g. lint fails again) would mint
- * the same check event id as the old head's and get dropped by the delivery
- * dedup, and a check that finishes between two polls on the new head would
- * never fire at all (it'd already look "seen" against the old head's
- * by-name conclusions).
+ * TWO POLL PATHS. In the daemon, every local-gh GitHub watch is feed-owned
+ * (`githubFeedCapabilities.feedKey`), so it is served by the shared
+ * `snapshotPoll` (one GraphQL call per repo, plus one `gh run list`): the first
+ * snapshot is a silent baseline with NO backfill (a check already failing, a PR
+ * already closed, is not reported), a push sends nothing (`synchronize` is
+ * filtered out), and the events are marked `replayed`. The per-sentinel
+ * `poll()` below is the direct path, used by an embedder with no shared poller
+ * and by the runtime when the feed tick throws. It is the one that, on its
+ * first poll, emits checks ALREADY failing on an open PR once (a red that
+ * predates the watch is still news), and that emits
+ * `github.pull_request.synchronize` on a new `headSha`: the check baseline
+ * resets to empty, otherwise a same-conclusion rerun on the new head would mint
+ * the same check event id as the old head's and be dropped by the delivery
+ * dedup. Everything below that says "first poll" or "push" describes `poll()`.
  *
  * REPO SCOPE. A sentinel whose single clause subject is a bare repo
  * (`github:owner/repo`, no `#n`) watches EVERY pull request of that repo, not
@@ -60,6 +63,7 @@ import type {
   SentinelHandle,
   SentinelProviderHandle,
   SentinelSpec,
+  SnapshotPollHint,
 } from "./types.js"
 
 export const LOCAL_GH_SLUG = "local-gh"
@@ -119,6 +123,36 @@ export const GITHUB_REPO_DEFAULT_TYPES: readonly string[] = [
   "github.pull_request_review.submitted",
   "github.pull_request.closed",
 ]
+
+/** What a local-gh watch receives. Its GitHub watches are feed-owned
+ *  (`githubFeedCapabilities.feedKey`), so the daemon polls them through
+ *  `snapshotPoll` -> `diffRepo` -> `diffRepoPr` (and `diffRuns`), for a PR
+ *  subject and a repo subject alike. That path filters out `synchronize`: a
+ *  push sends nothing, and no comment is ever polled. The per-PR `poll()`
+ *  (which builds `synchronize`) is not reached there. Kept in step with the
+ *  code by `sentinel-watch-types.test.ts`. */
+export const LOCAL_GH_EMITTED_TYPES: readonly string[] = [
+  "github.pull_request.opened",
+  "github.pull_request.ready_for_review",
+  "github.check_suite.completed",
+  "github.pull_request_review.submitted",
+  "github.pull_request.closed",
+]
+
+/** A repo watch also gets the failed workflow runs that belong to no PR
+ *  (`diffRuns`: push, schedule, dispatch). The event's subject is the repo, so a
+ *  PR watch can never match it and keeps `LOCAL_GH_EMITTED_TYPES` alone. */
+export const LOCAL_GH_REPO_EMITTED_TYPES: readonly string[] = [
+  ...LOCAL_GH_EMITTED_TYPES,
+  "github.workflow_run.completed",
+]
+
+/** `*` is the only wildcard, like the runtime's type matching. */
+function globMatches(pattern: string, value: string): boolean {
+  if (!pattern.includes("*")) return pattern === value
+  const escaped = pattern.split("*").map(part => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")
+  return new RegExp(`^${escaped}$`).test(value)
+}
 
 const REPO_PRS_CAP = 200
 
@@ -736,6 +770,14 @@ function diffRepo(
 
 // ── Workflow runs outside a PR (workflow_dispatch, push, schedule) ───────
 
+/** Workflow run `event` values that belong to a pull request. */
+const PR_RUN_EVENTS: ReadonlySet<string> = new Set([
+  "pull_request",
+  "pull_request_target",
+  "pull_request_review",
+  "pull_request_review_comment",
+  "merge_group",
+])
 const RUN_FAILURES = new Set(["failure", "timed_out", "startup_failure"])
 const RUNS_REPORTED_CAP = 200
 
@@ -769,7 +811,8 @@ async function fetchFailedRuns(gh: GhRunner, repo: string): Promise<FailedRun[]>
     const conclusion = typeof r.conclusion === "string" ? r.conclusion.toLowerCase() : ""
     const event = typeof r.event === "string" ? r.event : ""
     if (typeof r.databaseId !== "number" || !RUN_FAILURES.has(conclusion)) continue
-    if (event === "pull_request" || event === "pull_request_target") continue
+    // Runs tied to a PR belong to its own watch, not to the repo's.
+    if (PR_RUN_EVENTS.has(event)) continue
     runs.push({
       id: r.databaseId,
       workflow: typeof r.workflowName === "string" ? r.workflowName : "",
@@ -865,17 +908,65 @@ export function localGhSentinelProvider(opts?: LocalGhProviderOptions): Sentinel
       typicalLatencyMs: DEFAULT_MIN_POLL_INTERVAL_MS,
     },
 
+    /** A watch needs the run listing when one of its clauses covers the
+     *  repository itself and its types, explicit or default, match a workflow
+     *  run event. A PR watch (subject `...#n`) never does. */
+    snapshotWants(spec: SentinelSpec): SnapshotPollHint {
+      const feed = githubFeedCapabilities.feedKey(spec)
+      if (!feed) return { workflowRuns: false }
+      const wants = spec.match.some(c => {
+        // The run event's subject is the repository: a clause covers it when it
+        // is that repo, or a prefix of it ending in `*`.
+        const covers = c.subject.endsWith("*") ? feed.startsWith(c.subject.slice(0, -1)) : c.subject === feed
+        // Same defaults as `defaultTypes`: only a bare repo subject has any.
+        const types = c.types && c.types.length > 0 ? c.types : parseRepoSubject(c.subject) ? GITHUB_REPO_DEFAULT_TYPES : []
+        return covers && types.some(t => globMatches(t, "github.workflow_run.completed"))
+      })
+      return { workflowRuns: wants }
+    },
+
     /** One repo-scope GraphQL call as a catch-up: the events since `cursor`'s
      *  baseline, marked `replayed` (AIP-60, feeds). The first call (no cursor)
      *  only records the baseline and returns no event. */
-    async snapshotPoll(feedKey: string, cursor: string | undefined): Promise<{ events: SentinelEvent[]; cursor: string }> {
+    async snapshotPoll(
+      feedKey: string,
+      cursor: string | undefined,
+      hint?: SnapshotPollHint,
+    ): Promise<{ events: SentinelEvent[]; cursor: string }> {
       const repo = /^github:([^/#*\s]+\/[^/#*\s]+)$/.exec(feedKey)?.[1]
       if (!repo) throw new Error(`${LOCAL_GH_SLUG}: "${feedKey}" is not a github:owner/repo feed`)
       const prs = await fetchRepoPrs(gh, repo, () => new Date(nowMs()))
-      const diffed = diffRepo(parseCursorState(cursor), prs, repo, new Date(nowMs()).toISOString())
+      const state = parseCursorState(cursor)
+      const fetchedAt = new Date(nowMs()).toISOString()
+      const diffed = diffRepo(state, prs, repo, fetchedAt)
+      // Failed workflow runs outside a PR, as the per-sentinel `poll()` reports
+      // them, but only when a live watcher can receive them (`hint`): a PR-only
+      // feed costs one `gh` call per snapshot, as before. The very first
+      // snapshot (no cursor) never lists runs, so a watch's first check is also
+      // one call; the next one lists them as the silent baseline, so history is
+      // never reported. With no run watcher the reported ids are dropped from the
+      // cursor: a repo watch added later starts from a fresh silent baseline,
+      // never from old failures. A failing `gh run list` loses no PR event and
+      // keeps the ids, so the next snapshot retries.
+      let runEvents: SentinelEvent[] = []
+      let runsReported = hint?.workflowRuns === false || cursor === undefined ? undefined : state.runsReported
+      if (hint?.workflowRuns !== false && cursor !== undefined) {
+        try {
+          const ran = diffRuns(state.runsReported, await fetchFailedRuns(gh, repo), repo, fetchedAt)
+          runEvents = ran.events
+          runsReported = ran.reported
+        } catch {
+          // best-effort
+        }
+      }
       return {
-        events: diffed.events.map(e => ({ ...e, replayed: true })),
-        cursor: serializeCursorState({ repoPrs: diffed.repoPrs, baselinedAt: diffed.baselinedAt, consecutiveFailures: 0 }),
+        events: [...diffed.events, ...runEvents].map(e => ({ ...e, replayed: true })),
+        cursor: serializeCursorState({
+          repoPrs: diffed.repoPrs,
+          baselinedAt: diffed.baselinedAt,
+          ...(runsReported ? { runsReported } : {}),
+          consecutiveFailures: 0,
+        }),
       }
     },
 
@@ -1032,6 +1123,11 @@ export function localGhSentinelProvider(opts?: LocalGhProviderOptions): Sentinel
     defaultTypes(subject: string): string[] {
       if (parseRepoSubject(subject)) return [...GITHUB_REPO_DEFAULT_TYPES]
       return parsePrSubject(subject) ? [...GITHUB_DEFAULT_PR_TYPES] : []
+    },
+
+    emittedTypes(subject: string): readonly string[] | undefined {
+      if (parseRepoSubject(subject)) return LOCAL_GH_REPO_EMITTED_TYPES
+      return parsePrSubject(subject) ? LOCAL_GH_EMITTED_TYPES : undefined
     },
   }
 }

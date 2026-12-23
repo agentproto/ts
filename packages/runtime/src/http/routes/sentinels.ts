@@ -9,7 +9,7 @@ import { autoSelectProviderSlug } from "@agentproto/sentinel"
 import { explainSentinelRoute, listSentinelRoutes, SENTINEL_ROUTE_SITES, shadowSentinelRoute, type SentinelRouteSite } from "@agentproto/sentinel"
 import { parsePrUrl } from "../../review/pr.js"
 import { decodeWhsecSecret, encodeWhsecSecret } from "../../webhook-egress/signing.js"
-import { createSentinelWatch, cancelSentinelWatch, sentinelView, sentinelViewWithDelivery, type SentinelWatchInput } from "@agentproto/sentinel"
+import { checkWatchTypes, verdictFields, createSentinelWatch, cancelSentinelWatch, sentinelView, sentinelViewWithDelivery, type SentinelWatchInput } from "@agentproto/sentinel"
 import { readJsonBody } from "../http-request-body.js"
 import type { SentinelHttpDeps } from "./shared.js"
 
@@ -88,7 +88,11 @@ export async function handleSentinels(
       json(400, { error: result.error, message: result.message })
       return true
     }
-    json(201, sentinelView(result.sentinel))
+    json(201, {
+      ...sentinelView(result.sentinel),
+      ...(result.emits ? { emits: result.emits } : {}),
+      ...(result.neverSent && result.neverSent.length > 0 ? { neverSent: result.neverSent } : {}),
+    })
     return true
   }
 
@@ -184,6 +188,8 @@ async function handleWebhookTargetSentinel(
 ): Promise<void> {
   let subject: string
   let types = Array.isArray(b.types) ? b.types.filter((f): f is string => typeof f === "string") : undefined
+  // Only what the caller wrote can be refused; the `prUrl` default set is only reported.
+  const explicitTypes = types
   if (typeof b.subject === "string" && b.subject.length > 0) {
     subject = b.subject
   } else if (typeof b.prUrl === "string") {
@@ -232,6 +238,13 @@ async function handleWebhookTargetSentinel(
   const provider = await deps.resolveProvider(providerSlug)
   if (!provider) {
     json(400, { error: "unknown_provider", message: `provider "${providerSlug}" is not available` })
+    return
+  }
+
+  // Same type check as `createSentinelWatch`: refuse a name nothing sends.
+  const verdict = await checkWatchTypes(deps.resolveProvider, provider, providerSlug, subject, explicitTypes, types)
+  if (verdict.refusal) {
+    json(400, { error: verdict.refusal.error, message: verdict.refusal.message })
     return
   }
 
@@ -284,7 +297,7 @@ async function handleWebhookTargetSentinel(
       ...(typeof b.expiresAt === "string" ? { expiresAt: b.expiresAt } : {}),
       ...(route ? { route } : {}),
     })
-    json(201, sentinelView(sentinel))
+    json(201, { ...sentinelView(sentinel), ...verdictFields(verdict) })
   } catch (err) {
     // The provider-side watch exists but the record was refused — cancel to
     // avoid an orphaned remote monitor.

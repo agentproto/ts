@@ -60,6 +60,7 @@ import {
 import type { CancelTombstoneStore } from "./sentinel-cancel-tombstones.js"
 import type { SentinelDeliveryStatus } from "./sentinel-webhook-outbox.js"
 import { mintSentinelId, type Sentinel, type SentinelStatus, type SentinelStore } from "./sentinel-store.js"
+import { checkWatchTypes } from "./sentinel-watch-types.js"
 import { findCoveringWatch, mergeIntoExisting, watchLockKey, withWatchLock } from "./sentinel-watch-join.js"
 
 // ── Shared create/cancel/view (MCP + HTTP) ───────────────────────────────
@@ -106,7 +107,7 @@ export interface SentinelWatchDeps {
 export type SentinelWatchResult =
   /** `reused: true` when an active sentinel already watched this subject for
    *  this session: the request was merged into it, nothing new was created. */
-  | { ok: true; sentinel: Sentinel; reused?: true }
+  | { ok: true; sentinel: Sentinel; reused?: true; emits?: string[]; neverSent?: string[] }
   | { ok: false; error: string; message: string }
 
 function resolveUntil(input: "subject_terminal" | "never" | undefined, defaultsToTerminal: boolean): SentinelUntil {
@@ -117,6 +118,17 @@ function resolveUntil(input: "subject_terminal" | "never" | undefined, defaultsT
   // session exited); any other raw `subject` defaults to "never" (the
   // caller presumably wants `sentinel_unwatch` to be the only way out).
   return defaultsToTerminal ? { kind: "subject_terminal" } : { kind: "never" }
+}
+
+/** `emits` always (when the provider says), `neverSent` only when not empty. */
+export function verdictFields(
+  verdict: { emits?: string[]; neverSent: string[] } | undefined,
+): { emits?: string[]; neverSent?: string[] } {
+  if (!verdict) return {}
+  return {
+    ...(verdict.emits ? { emits: verdict.emits } : {}),
+    ...(verdict.neverSent.length > 0 ? { neverSent: verdict.neverSent } : {}),
+  }
 }
 
 /** The shared create path: resolve `prUrl` sugar / a raw `subject`, default
@@ -173,6 +185,13 @@ export async function createSentinelWatch(
   return withWatchLock(deps.store, watchLockKey(subject, sessionId), async () => {
     const existing = findCoveringWatch(deps.store, subject, sessionId, input.provider)
     if (existing) {
+      // The request joins a watch that already runs on its own provider: the
+      // types are checked against THAT provider, before anything is merged.
+      const existingProvider = await deps.resolveProvider(existing.provider)
+      const verdict = existingProvider
+        ? await checkWatchTypes(deps.resolveProvider, existingProvider, existing.provider, subject, input.types, types)
+        : undefined
+      if (verdict?.refusal) return { ok: false as const, ...verdict.refusal }
       const merged = await mergeIntoExisting(deps, existing, {
         types,
         until,
@@ -181,7 +200,17 @@ export async function createSentinelWatch(
         ...(input.batchMs !== undefined ? { batchMs: input.batchMs } : {}),
         ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
       })
-      if (merged) return { ok: true as const, sentinel: merged, reused: true as const }
+      if (merged) {
+        // The report describes the watch as stored after the merge, not the
+        // request: nothing can be refused here (no `explicit`), the refusal
+        // check above already ran on the caller's types, before the merge.
+        const stored = merged.spec.match[0]?.types
+        const after =
+          existingProvider && verdict
+            ? await checkWatchTypes(deps.resolveProvider, existingProvider, existing.provider, subject, undefined, stored)
+            : undefined
+        return { ok: true as const, sentinel: merged, reused: true as const, ...verdictFields(after) }
+      }
     }
     return createNewWatch(deps, input, { subject, types, until, sessionId, sessionSubject })
   })
@@ -213,6 +242,12 @@ async function createNewWatch(
   if (!provider) {
     return { ok: false, error: "unknown_provider", message: `provider "${providerSlug}" is not available` }
   }
+
+  // Checked before shadow routing: a refused attempt leaves no route log line.
+  // Types the caller asked for are checked against the provider really used.
+  // Only explicit `input.types` can refuse; the default set is only reported.
+  const verdict = await checkWatchTypes(deps.resolveProvider, provider, providerSlug, subject, input.types, types)
+  if (verdict.refusal) return { ok: false, ...verdict.refusal }
 
   // Shadow only: decide, log, stamp. `providerSlug` above stays the one used.
   const route = deps.routing
@@ -261,7 +296,7 @@ async function createNewWatch(
       ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
       ...(route ? { route } : {}),
     })
-    return { ok: true, sentinel }
+    return { ok: true, sentinel, ...verdictFields(verdict) }
   } catch (err) {
     return { ok: false, error: "create_failed", message: err instanceof Error ? err.message : String(err) }
   }
@@ -448,7 +483,11 @@ export function registerSentinelTools(server: McpServer, opts: RegisterSentinelT
         input,
       )
       return result.ok
-        ? ok({ sentinel: sentinelView(result.sentinel), ...(result.reused ? { reused: true } : {}) })
+        ? ok({
+            sentinel: sentinelView(result.sentinel),
+            ...(result.reused ? { reused: true } : {}),
+            ...verdictFields({ ...(result.emits ? { emits: result.emits } : {}), neverSent: result.neverSent ?? [] }),
+          })
         : fail(result.error, `sentinel_watch: ${result.message}`)
     },
   )

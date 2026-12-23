@@ -18,16 +18,18 @@ message into a session's inbox, and the watch ends on its own `until`.
 
 ## Five rules
 
-1. **Never write `types` from memory.** They are not validated: a name that
-   does not exist (`pr.merged`, `ci.failed`) is stored without an error or a
-   warning and never matches, so the watch stays `active` and silent. For a
+1. **Never write `types` from memory.** `sentinel_watch` refuses a name no
+   provider can send (`pr.merged`, `ci.failed`): `unknown_types`, nothing is
+   created, the message lists the real names. A daemon older than this check
+   stores them silently and the watch stays `active` and never fires. For a
    PR, pass `prUrl` alone and take the default set. To narrow, copy a name
    from the table below. Matching is exact, or a glob where `*` is the only
    wildcard.
 2. **Know who is already watched.** A PR is watched automatically for the
    session that opened it and for that session's live direct parent. Nobody
    else: a grandparent, a sibling or a session that only read the URL must
-   call `sentinel_watch` itself.
+   call `sentinel_watch` itself. Auto-watch can be off (`sentinel: false` at
+   spawn, `config.sentinel.autoWatchPrs: false`): check with `sentinel_list`.
 3. **Read the state once, then trust the watch.** A watch reports changes, not
    the state it found. After creating one, read the subject once and act on
    that: for a PR, one `gh pr view <PR url> --json
@@ -62,12 +64,14 @@ ready):
 | `github.pull_request.opened` | a new PR appears in a repo watch (not meant for a single-PR watch) | |
 | `github.pull_request.ready_for_review` | a draft becomes ready | |
 
-Under `local-gh`, three types of the default PR set never arrive: a new
-commit (`github.pull_request.synchronize`), a finished workflow run
-(`github.workflow_run.completed`) and a comment
+Under `local-gh`, three types of the default PR set never arrive on a PR
+watch: a new commit (`github.pull_request.synchronize`), a finished workflow
+run (`github.workflow_run.completed`) and a comment
 (`github.issue_comment.created`). A push therefore wakes nobody; the check
-verdict of the new head does. The `webhook` and `agentpush` providers send all
-of them.
+verdict of the new head does. A watch on a whole repo (`github:owner/repo`,
+`until: never`) does get `github.workflow_run.completed`, but only for failed
+runs that belong to no PR (push, schedule, dispatch). The `webhook` and
+`agentpush` providers send all of them.
 
 Session subject (`session:<id>`): `session.turn.ended`,
 `session.awaiting_input`, `session.exited` (terminal).
@@ -78,10 +82,13 @@ Default sets, used when you give no `types`:
   `github.workflow_run.completed`, `github.pull_request_review.submitted`,
   `github.pull_request.closed`, `github.pull_request.synchronize`,
   `github.issue_comment.created`. Three of them are silent under `local-gh`
-  (above); that is expected and harmless.
+  on a PR watch (above); the result lists them in `neverSent`.
 - Session: the three session types.
 
-When the person asks for something this host cannot send (a push, a comment),
+Every `sentinel_watch` result carries `emits` (what this provider sends) and,
+when not empty, `neverSent` (requested or default types it never sends). Read
+it and tell the person which of their wishes will not wake you. When they ask
+for something this host cannot send (a push, a comment),
 say so before creating anything, name what you can watch instead, and do not
 create a watch that only looks like it covers the request. A repository with
 no checks gives no signal at all after a push.
@@ -120,7 +127,8 @@ lives until `expiresAt`.
 
 1. Keep the `sentinel.id` that `sentinel_watch` returned and read back its
    `match`: every type there must be a real name, from the table or the
-   default sets above. A name found in neither is the fault.
+   default sets above. Also read `neverSent` in that result: a type listed
+   there will never arrive through this provider.
 2. Call `sentinel_poll_now` with that `id`; it echoes the record after the
    check. `eventCount` counts the events that matched (delivered, queued or
    parked) and `lastEventTs` is when the last one was handled.
@@ -198,10 +206,13 @@ turn end, which is not an exit: read its output then with `agent_output`
   reported.
 - **A target that is gone may not get the event.** A session closed on
   purpose, archived or replaced is never resumed. The event goes to, in
-  order: its successor; else its live parent (the watch moves there and the
-  first notice is prefixed `[for closed session ...]`); else it is parked
-  until that same session is resumed. When someone asks, name all three, or
-  read `target` in the sentinel's record to tell which one applies. A session
+  order: its successor, when that one is alive; else, only when there is no
+  successor, its live parent (the watch moves there and the first notice is
+  prefixed `[for closed session ...]`); else it is parked until that same
+  session is resumed. A successor that is not alive does not hand the event to
+  the parent: it is parked and the watch is marked orphaned. When someone asks,
+  name the three outcomes, or read `target` in the sentinel's record to tell
+  which one applies. A session
   that crashed is not restarted by a `local-gh` event (a push provider does
   restart it): the event stays parked until that same session id is resumed or
   restarted. Without having read the record's `target`, say neither that

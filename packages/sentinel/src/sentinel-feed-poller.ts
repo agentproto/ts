@@ -26,7 +26,7 @@
  */
 
 import type { FeedRecord, FeedRegistry, FeedState } from "./sentinel-feeds.js"
-import type { SentinelEvent, SourceCatchUp } from "./sentinel-providers/types.js"
+import type { SentinelEvent, SnapshotPollHint, SourceCatchUp } from "./sentinel-providers/types.js"
 
 /** Feed states whose push cannot carry the events: the fallback poller runs. */
 export const FALLBACK_FEED_STATES: readonly FeedState[] = ["degraded", "recovering", "poll-only"]
@@ -56,7 +56,7 @@ export function feedFallbackActive(feed: FeedRecord): boolean {
 
 /** The adapter able to snapshot one feed's scope (`snapshotPoll`). */
 export interface FeedSnapshotAdapter {
-  snapshotPoll(feedKey: string, cursor: string | undefined): Promise<SourceCatchUp>
+  snapshotPoll(feedKey: string, cursor: string | undefined, hint?: SnapshotPollHint): Promise<SourceCatchUp>
 }
 
 export interface FeedPollResult {
@@ -88,6 +88,8 @@ export interface FeedPollerTickInput {
    *  watchers (a provider without push, e.g. `local-gh` on a feed that has a
    *  healthy webhook subscription) overrides it to true. */
   fallbackActive?(feed: FeedRecord): boolean
+  /** What the feed's watchers need, handed to the snapshot (see `SnapshotPollHint`). */
+  snapshotHint?(feed: FeedRecord): SnapshotPollHint | undefined
 }
 
 export interface FeedPollerStats {
@@ -184,7 +186,7 @@ export function createFeedPoller(opts: FeedPollerOptions): FeedPoller {
     return true
   }
 
-  async function pollFeed(feed: FeedRecord, watchers: readonly string[], active: boolean): Promise<FeedPollResult> {
+  async function pollFeed(feed: FeedRecord, watchers: readonly string[], active: boolean, hint?: SnapshotPollHint): Promise<FeedPollResult> {
     if (!active) return { feedKey: feed.key, action: "skipped", reason: "push-is-the-path" }
     if (watchers.length === 0) return { feedKey: feed.key, action: "skipped", reason: "no-subscriber" }
     const state = stateOf(feed.key)
@@ -204,7 +206,7 @@ export function createFeedPoller(opts: FeedPollerOptions): FeedPoller {
     const cursor = state.cursor ?? opts.feeds.get(feed.key)?.pollCursor
 
     try {
-      const res = await adapter.snapshotPoll(feed.key, cursor)
+      const res = await adapter.snapshotPoll(feed.key, cursor, hint)
       // The snapshot is spent whether or not the deliveries land: the hourly
       // cap counts REAL calls, so the poll is recorded unconditionally.
       recordPoll(feed)
@@ -251,14 +253,14 @@ export function createFeedPoller(opts: FeedPollerOptions): FeedPoller {
       const active = (f: FeedRecord): boolean => input?.fallbackActive?.(f) ?? feedFallbackActive(f)
       const candidates = opts.feeds.list().filter(f => active(f) && watchersOf(f, input).some(id => alive(id)))
       const out: FeedPollResult[] = []
-      for (const feed of candidates) out.push(await pollFeed(feed, watchersOf(feed, input), active(feed)))
+      for (const feed of candidates) out.push(await pollFeed(feed, watchersOf(feed, input), active(feed), input?.snapshotHint?.(feed)))
       return out
     },
 
     async pollNow(feedKey, input) {
       const feed = opts.feeds.get(feedKey)
       if (!feed) return { feedKey, action: "skipped", reason: "unknown-feed" }
-      return pollFeed(feed, watchersOf(feed, input), input?.fallbackActive?.(feed) ?? feedFallbackActive(feed))
+      return pollFeed(feed, watchersOf(feed, input), input?.fallbackActive?.(feed) ?? feedFallbackActive(feed), input?.snapshotHint?.(feed))
     },
 
     isDue: (feed, watchers, active) => isDue(feed, watchers, active),

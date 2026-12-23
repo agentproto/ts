@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest"
 import type { SentinelRouteExplanation, SentinelRoutesListing } from "@agentproto/sentinel"
 
-import { formatRouteExplanation, formatRoutesListing } from "../commands/sentinel.js"
+import { formatRouteExplanation, formatRoutesListing, formatWatchTypeNotes } from "../commands/sentinel.js"
 
 const NOTE = "shadow only"
 
@@ -96,5 +96,25 @@ describe("agentproto sentinel routes output", () => {
     expect(out).toMatch(/builtin:default\s+\*\s+agentpush\s+refuse\s+deliver\s+builtin\n/)
     expect(out).toMatch(/agentpush\s+no\s+\*\s+unready: no key\n/)
     expect(out).toContain('warning  route "x": duplicate id\n')
+  })
+})
+
+describe("agentproto sentinel watch type notes", () => {
+  it("says in plain words which types the provider never sends", () => {
+    expect(
+      formatWatchTypeNotes({
+        provider: "local-gh",
+        emits: ["github.pull_request.closed"],
+        neverSent: ["github.issue_comment.created"],
+      }),
+    ).toBe(
+      "\nWarning: provider local-gh never sends github.issue_comment.created.\n" +
+        "This watch will NOT wake the session for them. It sends: github.pull_request.closed.\n",
+    )
+  })
+
+  it("prints nothing when every type can arrive or an older daemon says nothing", () => {
+    expect(formatWatchTypeNotes({ provider: "local-gh", emits: ["a"], neverSent: [] })).toBe("")
+    expect(formatWatchTypeNotes({ provider: "local-gh" })).toBe("")
   })
 })

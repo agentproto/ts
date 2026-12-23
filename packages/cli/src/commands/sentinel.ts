@@ -137,9 +137,9 @@ async function postWatch(body: Record<string, unknown>, json: boolean, toolName:
   }
   const endpoint = report.found
 
-  let view: SentinelView
+  let view: WatchedSentinelView
   try {
-    view = await httpPostJson<SentinelView>(`${endpoint.url}/sentinels`, body, endpoint.token)
+    view = await httpPostJson<WatchedSentinelView>(`${endpoint.url}/sentinels`, body, endpoint.token)
   } catch (err) {
     process.stderr.write(`${toolName}: ${err instanceof Error ? err.message : String(err)}\n`)
     return 1
@@ -149,8 +149,24 @@ async function postWatch(body: Record<string, unknown>, json: boolean, toolName:
     process.stdout.write(JSON.stringify(view, null, 2) + "\n")
   } else {
     printSentinelDetail(view)
+    process.stdout.write(formatWatchTypeNotes(view))
   }
   return 0
+}
+
+/** What `POST /sentinels` returns: the sentinel plus what its provider does
+ *  and does not send for the subject (absent on a daemon older than that). */
+export type WatchedSentinelView = SentinelView & { emits?: string[]; neverSent?: string[] }
+
+/** Plain-words lines under the sentinel detail: the types that will never
+ *  arrive through this provider. Empty when there are none. */
+export function formatWatchTypeNotes(view: Pick<WatchedSentinelView, "provider" | "emits" | "neverSent">): string {
+  if (!view.neverSent || view.neverSent.length === 0) return ""
+  return (
+    `\nWarning: provider ${view.provider} never sends ${view.neverSent.join(", ")}.\n` +
+    "This watch will NOT wake the session for them." +
+    (view.emits && view.emits.length > 0 ? ` It sends: ${view.emits.join(", ")}.\n` : "\n")
+  )
 }
 
 async function runWatchPr(args: readonly string[]): Promise<number> {
