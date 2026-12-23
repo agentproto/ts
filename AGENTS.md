@@ -135,7 +135,8 @@ its `access` (`read`, `write` or `approve`) and, only if needed, `exceptions`
 `frozen-undeclared.json`: that list only shrinks, and `declarations.test.ts`
 fails when it grows. Declaring an existing tool means deleting its name from
 that list in the same change. A declared `read` tool must also be in
-`READ_ONLY_NATIVE_TOOLS` (`permissions/default-action-declarations.ts`).
+`READ_ONLY_NATIVE_TOOLS` (`permissions/default-action-declarations.ts`),
+except the exemptions named in `declarations.test.ts`.
 
 **Don't stamp `[agentflow-reviewed]`** in a commit message, and don't run
 `review:ai --stamp` locally, unless a human explicitly told you to. That
