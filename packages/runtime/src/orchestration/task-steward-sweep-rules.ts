@@ -119,13 +119,15 @@ function staleSweep(task: TaskRecord, byId: ReadonlyMap<string, SweepSession>, c
       if (protectedReason(task, config) !== undefined) return undefined
       return { ...sweepBase(task, mark.rule as TaskStewardRule, `unflag|${task.updatedAt}`), type: "unflag", rev: task.rev }
     }
+    // A lineage flag nobody answered: a stale or expired cause supersedes it, with a fresh countdown from this pass.
+    if (mark.rule === "sweep-lineage") return cause ? flagOrNotice(task, config, cause.rule, cause.reason, now) : undefined
     // A stale flag whose task then expired is cancelled as expired, on the countdown already running.
     const sameCause = cause?.rule === mark.rule || (cause?.rule === "sweep-expired" && mark.rule === "sweep-stale")
     if (!cause || !cause.closes || !sameCause || !Number.isFinite(since)) return undefined
     if (now - since < config.closeAfterFlagDays * DAY_MS) return undefined
     if (protectedReason(task, config) !== undefined) return undefined
     return {
-      ...sweepBase(task, mark.rule as TaskStewardRule, `cancel|${mark.since}`),
+      ...sweepBase(task, cause.rule, `cancel|${mark.since}`),
       type: "cancel",
       rev: task.rev,
       closedReason: cause.reason === "expired" ? "expired" : "stale",
@@ -217,7 +219,9 @@ function lineageEffect(task: TaskRecord, config: TaskStewardConfig, now: number,
   }
   // Open PR, hold, awaiting approval, human owner, or any PR trail: a person decides.
   const reason = "lineage-ended"
-  const alreadyFlagged = flaggedMark(task)?.reason === reason
+  // Any sweep mark already on the task (this one, or a stale/expired countdown) is left to run: no rewrite.
+  const existing = flaggedMark(task)
+  const alreadyFlagged = existing !== undefined && SWEEP_RULES.includes(existing.rule)
   if (why !== undefined) return alreadyFlagged ? undefined : { ...sweepBase(task, "sweep-lineage", `flag|${day}`), type: "notice", reason }
   if (config.orphanBoard !== undefined && task.boardId !== config.orphanBoard) {
     return { ...sweepBase(task, "sweep-lineage", `orphan|${config.orphanBoard}`), type: "move", rev: task.rev, toBoard: config.orphanBoard, flagReason: reason }

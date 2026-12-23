@@ -185,6 +185,37 @@ describe("stale and expired work: flag, then cancel", () => {
     expect(flaggedMark(read(h, id))).toMatchObject({ reason: "stale" })
   })
 
+  it("an untouched lineage flag is superseded by stale, then the task is cancelled, with no write", async () => {
+    const h = harness()
+    const id = mk(h, { title: "t", boardId: "tree:root1" })
+    h.ledger.linkPr({ url: "https://example.test/o/r/pull/5", number: 5, text: `Closes ${id}` })
+    h.ledger.settlePr("https://example.test/o/r/pull/5", "closed")
+    h.sessions.push(session("root1", { endedReason: "operator-completed", endedAt: new Date(T0).toISOString() }))
+    at(5)
+    await sweep(h)
+    expect(flaggedMark(read(h, id))).toMatchObject({ reason: "lineage-ended" })
+    at(16)
+    await sweep(h)
+    expect(flaggedMark(read(h, id))).toMatchObject({ reason: "stale", rule: "sweep-stale" })
+    at(18) // the lineage rule does not rewrite the running countdown
+    await sweep(h)
+    expect(flaggedMark(read(h, id))).toMatchObject({ reason: "stale" })
+    at(24)
+    await sweep(h)
+    expect(read(h, id)).toMatchObject({ status: "cancelled", closedReason: "stale" })
+  })
+
+  it("a stale to expired cancel is journaled under the expired rule", async () => {
+    const h = harness()
+    const id = mk(h, { title: "t", expiresAt: new Date(T0 + 16 * DAY).toISOString() })
+    at(15)
+    await sweep(h)
+    at(22)
+    await sweep(h)
+    expect(read(h, id).closedReason).toBe("expired")
+    expect(h.journal().find(l => l.effect === "cancel")).toMatchObject({ rule: "sweep-expired", taskId: id })
+  })
+
   it("a fresh task is left alone", async () => {
     const h = harness()
     const id = mk(h)
