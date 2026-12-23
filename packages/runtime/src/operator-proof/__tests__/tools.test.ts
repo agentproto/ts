@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createGateway, type GatewayHandle } from "../../index.js"
 import { DAEMON_TOOL_NAMES } from "../../tools/daemon-tool-names.generated.js"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders, operatorCredentialPath, OPERATOR_CREDENTIAL_HEADER } from "../client.js"
-import { ACT_OF_TOOL, countedToolNames, reservedActsReport, resetReservedActCounts } from "../reserved-acts.js"
+import { actOfCall, ACT_OF_TOOL, countedToolNames, reservedActsReport, resetReservedActCounts } from "../reserved-acts.js"
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -104,8 +104,8 @@ describe("reserved acts on a real gateway", () => {
     expect(reservedActsReport().callerProofs.invalid).toBeGreaterThanOrEqual(1)
   })
 
-  /** Tools a plain boot does not register: they need a pairing registry, a workflow runner or the cards surface. */
-  const CONDITIONAL = new Set(["approval_card_decide", "workflow_run_file", "pair_confirm", "pair_offer", "join_token_create", "device_add", "device_revoke"])
+  /** Tools a plain boot does not register: they need a pairing registry, a workflow runner, the sudo gate or the cards surface. */
+  const CONDITIONAL = new Set(["approval_card_decide", "workflow_run_file", "pair_confirm", "pair_offer", "join_token_create", "device_add", "device_revoke", "pair_revoke", "pair_decline", "join_token_revoke", "sudo_request", "workflow_start", "workflow_cancel", "workflow_retry"])
 
   const checkTable = (): void => {
     const names = countedToolNames()
@@ -126,6 +126,20 @@ describe("reserved acts on a real gateway", () => {
     await cards.close()
     checkTable()
     expect(countedToolNames().has("approval_card_decide")).toBe(true)
+  })
+
+  it("every tool the real server registers is a reserved act, a known read, or shows up as unclassified when called", async () => {
+    const g = await boot()
+    const c = await connect(g.url, false)
+    const { tools } = await c.listTools()
+    const unclassified = tools.map(t => t.name).filter(n => actOfCall(n) === "unclassified")
+    expect(unclassified.length).toBeGreaterThan(0)
+    // Call them with no arguments: those whose input needs none reach the handler and land in the report under their own name.
+    for (const name of unclassified.slice(0, 25)) await c.callTool({ name, arguments: {} }).catch(() => {})
+    await c.close()
+    const via = Object.keys(reservedActsReport().reservedActs.unclassified!.via)
+    expect(via.length).toBeGreaterThan(0)
+    expect(via.filter(n => !unclassified.includes(n))).toEqual([])
   })
 
   it("and with deferred tools, where tools/list hides most of them", async () => {

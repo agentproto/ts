@@ -24,7 +24,7 @@ export async function runOperatorCredential(args: string[]): Promise<number> {
         ? `operator credential: present and valid (${path})`
         : state === "malformed"
           ? `operator credential: present but empty or malformed (${path}); the daemon replaces it at start, or run: agentproto operator-credential rotate`
-          : `operator credential: missing (${path}); the daemon creates it at start`,
+          : `operator credential: missing (${path}); a daemon that persists its state creates it at start`,
     )
     return state === "valid" ? 0 : 1
   }

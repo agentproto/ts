@@ -295,7 +295,7 @@ import {
   type IdentityKind,
   type IdentityTotals,
 } from "../identity-observations.js"
-import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, enterRequestProof, markScopedRequest, ensureOperatorCredential, reservedActsReport, spawnProofReport } from "../permissions/proof-gate.js"
+import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, markScopedRequest, withRequestProof, ensureOperatorCredential, reservedActsReport, spawnProofReport } from "../permissions/proof-gate.js"
 import {
   createAuthProfile,
   deleteAuthProfile,
@@ -1284,7 +1284,7 @@ export async function startHttpServer(
   const identityBase = identityObservations ? loadIdentityObservations(identityObservations.path) : undefined
   const identityBootedAt = new Date().toISOString()
   configureClaimClassifier(id => claimClassOf(id, opts.sessions?.get(id)), resolveCallerSessionId)
-  if (opts.identity?.observations) ensureOperatorCredential() // a real daemon creates its operator credential file; tests do not
+  if (opts.identity?.operatorCredential) ensureOperatorCredential() // set by a real daemon start; tests do not
   /** The first boot ever recorded (from the file), else this boot. */
   const identitySince = identityBase?.since ?? identityBootedAt
   const identityBoots: IdentityBoot[] = [
@@ -2320,8 +2320,7 @@ export async function startHttpServer(
     }
   }
 
-  const server: Server = createServer((req, res) => {
-    enterRequestProof(req, res)
+  const server: Server = createServer(withRequestProof((req, res) => {
     const finishRequestTiming = requestTiming.start(req, res)
     if (finishRequestTiming) res.once("finish", finishRequestTiming)
     void (async () => {
@@ -5475,7 +5474,7 @@ export async function startHttpServer(
         }
       }
     })()
-  })
+  }))
 
   // ── WebSocket upgrade: /sessions/:id/pty ──
   // Single WSS bound to the HTTP server's `upgrade` event. Connections

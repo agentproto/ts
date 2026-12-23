@@ -10,9 +10,9 @@ CLI and `agentproto mcp-bridge` use to show the local daemon that a call comes
 from the operator's own tools, not from a session the daemon launched.
 
 The file is `operator-credential` in the agentproto home (`~/.agentproto`, or
-`$AGENTPROTO_HOME` when set), mode `0600`. A daemon that persists its state
+`$AGENTPROTO_HOME` when set), mode `0600`. A daemon started with persistence
 creates it at start if it is missing, and replaces it if it is empty or
-malformed. The daemon keeps only a hash of it.
+malformed. An embedded server started without persistence does not create it. The daemon keeps only a hash of it.
 
 The value is never printed, logged, or put in an environment variable or an
 argument list. Clients do not send the value either: each request carries a
@@ -22,7 +22,7 @@ CLI and the bridge read the file every time and hold nothing between calls.
 ## `status`
 
 Says whether the file is present and valid, present but empty or malformed
-(the daemon replaces it at its next start, or run `rotate`), or missing.
+(a daemon started with persistence replaces it at start, or run `rotate`), or missing.
 Exit code `0` only when it is present and valid.
 
 ## `rotate`

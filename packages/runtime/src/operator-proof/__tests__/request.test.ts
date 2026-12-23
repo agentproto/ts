@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { currentCallerProof } from "../context.js"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders, OPERATOR_CREDENTIAL_HEADER } from "../client.js"
-import { enterRequestProof, markScopedRequest } from "../request.js"
+import { markScopedRequest, withRequestProof } from "../request.js"
 import { clearSessionCredentials, mintSessionToken } from "../../sessions/credentials.js"
 import { configureClaimClassifier } from "../counts.js"
 import { reservedActsReport, resetReservedActCounts } from "../reserved-acts.js"
@@ -26,16 +26,17 @@ beforeEach(async () => {
   ensureOperatorCredentialFile()
   resetReservedActCounts()
   answers = []
-  server = createServer((req, res) => {
-    enterRequestProof(req, res)
-    void (async () => {
-      let raw = ""
-      for await (const c of req) raw += c
-      answers.push(currentCallerProof() as { kind: string; of?: string })
-      res.writeHead(raw === "boom" ? 500 : 200)
-      res.end("{}")
-    })()
-  })
+  server = createServer(
+    withRequestProof((req, res) => {
+      void (async () => {
+        let raw = ""
+        for await (const c of req) raw += c
+        answers.push(currentCallerProof() as { kind: string; of?: string })
+        res.writeHead(raw === "boom" ? 500 : 200)
+        res.end("{}")
+      })()
+    }),
+  )
   await new Promise<void>(r => server.listen(0, "127.0.0.1", r))
 })
 afterEach(async () => {
@@ -138,16 +139,18 @@ describe("claims against a session token, as the daemon resolves them", () => {
 describe("orchestrator scope", () => {
   it("a request the host verified by scope token is counted as scope, never refused-to-be", async () => {
     server.removeAllListeners("request")
-    server.on("request", (req, res) => {
-      enterRequestProof(req, res)
-      markScopedRequest(req)
-      req.resume()
-      req.on("end", () => {
-        answers.push(currentCallerProof() as { kind: string })
-        res.writeHead(200)
-        res.end("{}")
-      })
-    })
+    server.on(
+      "request",
+      withRequestProof((req, res) => {
+        markScopedRequest(req)
+        req.resume()
+        req.on("end", () => {
+          answers.push(currentCallerProof() as { kind: string })
+          res.writeHead(200)
+          res.end("{}")
+        })
+      }),
+    )
     await send("/mcp/orchestrator?scope=t", { method: "GET" })
     await new Promise(r => setTimeout(r, 30))
     expect(answers).toEqual([{ kind: "scope" }])
@@ -155,7 +158,55 @@ describe("orchestrator scope", () => {
   })
 })
 
+describe("proofs do not mix across requests on one persistent connection", () => {
+  it("a long piece of work started by one request keeps its own proof while the next request, with another proof, arrives on the same socket", async () => {
+    server.removeAllListeners("request")
+    const seenLater: Array<{ kind: string }> = []
+    server.on(
+      "request",
+      withRequestProof((req, res) => {
+        req.resume()
+        const isFirst = req.url === "/first"
+        if (isFirst) {
+          // Answer at once, keep working: the work reads its proof later, after the second request began.
+          void new Promise(r => setTimeout(r, 120)).then(() => seenLater.push(currentCallerProof() as { kind: string }))
+        }
+        req.on("end", () => {
+          res.writeHead(200)
+          res.end("{}")
+        })
+      }),
+    )
+    const { Agent, request } = await import("node:http")
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 })
+    const call = (path: string, headers: Record<string, string>): Promise<void> =>
+      new Promise((resolve, reject) => {
+        const r = request({ host: "127.0.0.1", port: port(), path, method: "GET", agent, headers }, res => {
+          res.resume()
+          res.on("end", resolve)
+        })
+        r.on("error", reject)
+        r.end()
+      })
+    await call("/first", {})
+    await call("/second", { "x-agentproto-caller-session-id": "someone" })
+    await new Promise(r => setTimeout(r, 200))
+    agent.destroy()
+    expect(seenLater).toEqual([{ kind: "anonymous" }])
+  })
+})
+
 describe("reserved acts on HTTP routes", () => {
+  it("an HTTP write the table does not know is counted as unclassified, with the route template and never the identifier", async () => {
+    await send("/widgets/abcdef123456/rename", { body: "{}" })
+    await send("/widgets/abcdef123456/rename", { method: "GET" })
+    await new Promise(r => setTimeout(r, 30))
+    const r = reservedActsReport().reservedActs.unclassified!
+    expect(r.calls).toBe(1)
+    expect(Object.keys(r.via)).toEqual(["POST /:id/:id/:id"])
+    expect(JSON.stringify(reservedActsReport())).not.toContain("abcdef123456")
+  })
+
   it("counts by proof, per route label, once answered without an error", async () => {
     await send("/permissions/abc", { body: "{}" })
     await send("/permissions/abc", { body: "{}", signFor: {} })
@@ -187,6 +238,14 @@ describe("reserved acts on HTTP routes", () => {
     expect(at("POST", "/sessions")).toBe("operator_launch")
     for (const s of ["prompt", "kill", "restart", "interrupt", "handoff", "terminal/input"]) expect(at("POST", `/sessions/s1/${s}`)).toBe("session_drive")
     expect(at("DELETE", "/sessions/s1")).toBe("session_drive")
+    for (const s of ["archive", "retire", "messages", "queue/q1/promote", "queue/q1/deliver"]) expect(at("POST", `/sessions/s1/${s}`)).toBe("session_drive")
+    expect(at("DELETE", "/sessions/s1/queue/q1")).toBe("session_drive")
+    for (const s of ["model", "effort", "posture", "prompt-policy"]) expect(at("POST", `/sessions/s1/${s}`)).toBe("config_write")
+    expect(at("POST", "/approvals/a1/cancel")).toBe("approval_card_decision")
+    expect(at("DELETE", "/tunnels/t1")).toBe("host_exec_and_auth")
+    expect(at("DELETE", "/tunnels/t1/hostnames/h1")).toBe("host_exec_and_auth")
+    expect(at("PUT", "/tunnels/provider")).toBe("host_exec_and_auth")
+    expect(at("POST", "/something/new")).toBe("unclassified")
     expect(at("POST", "/auth/profiles")).toBe("host_exec_and_auth")
     expect(at("DELETE", "/cron/c1")).toBe("host_exec_and_auth")
     expect(at("GET", "/sessions")).toBeUndefined()

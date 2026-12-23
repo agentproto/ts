@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import type { CallerProof } from "../caller.js"
 import { configureClaimClassifier } from "../counts.js"
 import { runWithProof } from "../context.js"
-import { reservedActOf, reservedActsReport, resetReservedActCounts, withReservedActCounting } from "../reserved-acts.js"
+import { actOfCall, reservedActOf, reservedActsReport, resetReservedActCounts, withReservedActCounting } from "../reserved-acts.js"
 
 afterEach(() => resetReservedActCounts())
 
@@ -23,6 +23,7 @@ describe("reservedActOf", () => {
     expect(reservedActOf("join_token_create")).toBe("host_exec_and_auth")
     for (const t of ["file_write", "file_delete", "device_revoke"]) expect(reservedActOf(t)).toBe("host_exec_and_auth")
     expect(reservedActOf("session_list")).toBeUndefined()
+    for (const t of ["approval_cancel", "session_unarchive", "session_set_pinned", "message_reply", "sudo_request", "workflow_start", "workflow_cancel", "workflow_retry", "pair_revoke", "join_token_revoke"]) expect(reservedActOf(t)).toBeDefined()
   })
 
   it("agent_start only when it asks for an operator, an access or a changed protection", () => {
@@ -40,6 +41,15 @@ describe("reservedActOf", () => {
     ]) {
       expect(reservedActOf("agent_start", [{ adapter: "x", ...extra }])).toBe("operator_launch")
     }
+  })
+})
+
+describe("actOfCall: a tool is a reserved act, a known read, or unclassified", () => {
+  it("classifies by default as unclassified, so a new or renamed tool stays visible", () => {
+    expect(actOfCall("config_set")).toBe("config_write")
+    expect(actOfCall("session_list")).toBeUndefined()
+    expect(actOfCall("a_tool_added_next_month")).toBe("unclassified")
+    expect(actOfCall("config_set_renamed")).toBe("unclassified")
   })
 })
 
@@ -89,10 +99,15 @@ describe("withReservedActCounting", () => {
     configureClaimClassifier(() => "unknown")
   })
 
+  it("an unclassified tool is counted under its own name", async () => {
+    await call({ kind: "anonymous" }, "tool_nobody_classified")
+    expect(reservedActsReport().reservedActs.unclassified).toMatchObject({ calls: 1, via: { tool_nobody_classified: 1 } })
+  })
+
   it("a proven session is not counted; outside a request and for a non-reserved tool nothing is counted", async () => {
     await call({ kind: "session", sessionId: "s" })
     await call(undefined)
-    await call({ kind: "anonymous" }, "session_list")
+    await call({ kind: "anonymous" }, "session_list") // a known read
     for (const c of Object.values(reservedActsReport().reservedActs)) expect(c.calls).toBe(0)
   })
 

@@ -24,7 +24,9 @@
  * `/mcp/orchestrator` is counted like `/mcp`, with the proof kind `scope`
  * (AIP-46 rule 9): a verified scope token is never "would have been refused".
  *
- * Read-only tools are left out of the table on purpose.
+ * A tool that is neither in the table nor a known read (the action gate's
+ * read list) is counted as `unclassified`, and so is an HTTP route with a
+ * method other than GET/HEAD/OPTIONS that the route table does not know.
  */
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -32,6 +34,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { actsAsOperatorToday, wouldBeRefused, type CallerProof, type CallerProofKind } from "./caller.js"
 import { callerProofs, classifyClaim, resetCallerProofs, startedAt, type ClaimClass } from "./counts.js"
 import { currentCallerProof } from "./context.js"
+import { READ_ONLY_NATIVE_TOOLS } from "../permissions/default-action-declarations.js"
 
 export type ReservedAct =
   | "approval_card_decision" // 1: decide an approval from a card
@@ -40,6 +43,7 @@ export type ReservedAct =
   | "config_write" // 6: change configuration
   | "session_drive" // 7: kill or steer another session
   | "host_exec_and_auth" // 10: run commands, change auth profiles, open the host
+  | "unclassified" // a tool or route that is neither a reserved act nor a known read
 
 export const RESERVED_ACT_IDS: readonly ReservedAct[] = [
   "approval_card_decision",
@@ -48,11 +52,13 @@ export const RESERVED_ACT_IDS: readonly ReservedAct[] = [
   "config_write",
   "session_drive",
   "host_exec_and_auth",
+  "unclassified",
 ]
 
 /** MCP tool name -> the reserved act it performs. Checked against the real registrations by a test. */
 export const ACT_OF_TOOL: Readonly<Record<string, ReservedAct>> = {
   approval_card_decide: "approval_card_decision",
+  approval_cancel: "approval_card_decision",
   permissions_respond: "permission_answer",
   config_set: "config_write",
   tool_modes_set: "config_write",
@@ -71,6 +77,12 @@ export const ACT_OF_TOOL: Readonly<Record<string, ReservedAct>> = {
   session_handoff: "session_drive",
   session_adopt: "session_drive",
   session_archive: "session_drive",
+  session_unarchive: "session_drive",
+  session_rename: "session_drive",
+  session_set_keepalive: "session_drive",
+  session_set_pinned: "session_drive",
+  session_reorder_pinned: "session_drive",
+  message_reply: "session_drive",
   session_mark_completed: "session_drive",
   session_migrate: "session_drive",
   session_queue_promote: "session_drive",
@@ -103,6 +115,13 @@ export const ACT_OF_TOOL: Readonly<Record<string, ReservedAct>> = {
   remote_disable: "host_exec_and_auth",
   pair_confirm: "host_exec_and_auth",
   pair_offer: "host_exec_and_auth",
+  pair_revoke: "host_exec_and_auth",
+  pair_decline: "host_exec_and_auth",
+  join_token_revoke: "host_exec_and_auth",
+  sudo_request: "host_exec_and_auth",
+  workflow_start: "host_exec_and_auth",
+  workflow_cancel: "host_exec_and_auth",
+  workflow_retry: "host_exec_and_auth",
   join_token_create: "host_exec_and_auth",
   device_add: "host_exec_and_auth",
   auth_profile_create: "host_exec_and_auth",
@@ -143,6 +162,20 @@ export function reservedActOf(tool: string, args?: unknown): ReservedAct | undef
   if (tool === "agent_start") return startsUnprotected(args) ? "operator_launch" : undefined
   return ACT_OF_TOOL[tool]
 }
+
+/** The tools known to only read (the action gate's declared list). */
+const KNOWN_READS: ReadonlySet<string> = new Set(READ_ONLY_NATIVE_TOOLS)
+
+/**
+ * The act a call counts under. A tool is a reserved act, or a known read
+ * (not counted), or `unclassified`: so a new or renamed tool stays visible
+ * without a change to the table.
+ */
+export function actOfCall(tool: string, args?: unknown): ReservedAct | undefined {
+  return reservedActOf(tool, args) ?? (KNOWN_READS.has(tool) ? undefined : "unclassified")
+}
+
+export const isKnownRead = (tool: string): boolean => KNOWN_READS.has(tool)
 
 interface ActCounts {
   calls: number
@@ -191,7 +224,7 @@ export function withReservedActCounting(server: McpServer): McpServer {
           const handler = rest[last]
           if (typeof handler === "function") {
             rest[last] = (...args: unknown[]): unknown => {
-              const act = reservedActOf(name, args)
+              const act = actOfCall(name, args)
               if (act) observeReservedAct(act, currentCallerProof(), name)
               return (handler as (...a: unknown[]) => unknown)(...args)
             }

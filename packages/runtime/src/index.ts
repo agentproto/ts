@@ -6366,7 +6366,7 @@ export async function createGateway(
       // unless the operator lists one.
       resolveRequireProof: async () =>
         (await loadConfig()).defaults?.identity?.requireProof ?? [],
-      ...(persist ? { observations: { path: identityObservationsFile() } } : {}),
+      ...(persist ? { observations: { path: identityObservationsFile() }, operatorCredential: true } : {}),
     },
   })
 

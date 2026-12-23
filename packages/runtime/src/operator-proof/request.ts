@@ -15,7 +15,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 
 import { callerProof, type CallerProof } from "./caller.js"
 import { OPERATOR_CREDENTIAL_HEADER } from "./client.js"
-import { enterProof, type ProofHandle } from "./context.js"
+import { runWithProof, type ProofHandle } from "./context.js"
 import { sharedOperatorCredentialStore } from "./credential.js"
 import { countCallerProof, resolveRequestClaim } from "./counts.js"
 import { httpReservedActOf } from "./http-routes.js"
@@ -116,19 +116,22 @@ function proofHandle(req: IncomingMessage): ProofHandle {
 }
 
 /**
- * Call first thing for every request: carries the proof to the handlers and
- * counts the reserved acts (HTTP routes, once answered with a non-error
- * status) and the `/mcp` requests by proof. Reads headers only; it never
- * answers, refuses or changes the request.
+ * Wrap the request handler of the HTTP server: the proof is carried to
+ * everything the request does by a scoped context (`run`, not a context set on
+ * the connection), and the reserved acts are counted (HTTP routes, once
+ * answered with a non-error status; `/mcp` requests by proof). Reads headers
+ * only; it never answers, refuses or changes the request.
  */
-export function enterRequestProof(req: IncomingMessage, res: ServerResponse): void {
-  const handle = proofHandle(req)
-  enterProof(handle)
-  const path = (req.url ?? "").split("?")[0] ?? ""
-  if (path === "/mcp" || path.startsWith("/mcp/")) {
-    res.once("finish", () => countCallerProof(handle.current().kind))
-    return
+export function withRequestProof(handler: (req: IncomingMessage, res: ServerResponse) => void): (req: IncomingMessage, res: ServerResponse) => void {
+  return (req, res) => {
+    const handle = proofHandle(req)
+    const path = (req.url ?? "").split("?")[0] ?? ""
+    if (path === "/mcp" || path.startsWith("/mcp/")) {
+      res.once("finish", () => countCallerProof(handle.current().kind))
+    } else {
+      const route = httpReservedActOf(req.method ?? "GET", path)
+      if (route) res.once("finish", () => (res.statusCode < 400 ? observeReservedAct(route.act, handle.current(), route.label) : undefined))
+    }
+    return runWithProof(handle, () => handler(req, res))
   }
-  const route = httpReservedActOf(req.method ?? "GET", path)
-  if (route) res.once("finish", () => (res.statusCode < 400 ? observeReservedAct(route.act, handle.current(), route.label) : undefined))
 }

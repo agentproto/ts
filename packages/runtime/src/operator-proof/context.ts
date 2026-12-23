@@ -11,17 +11,12 @@ export interface ProofHandle {
 
 const storage = new AsyncLocalStorage<ProofHandle>()
 
-/** Make `handle` the proof of everything this async execution goes on to do. */
-export function enterProof(handle: ProofHandle): void {
-  storage.enterWith(handle)
-}
-
 /** The proof of the request this code runs under; undefined outside an HTTP request. */
 export function currentCallerProof(): CallerProof | undefined {
   return storage.getStore()?.current()
 }
 
-/** Run `fn` with `handle` as the proof (for code that is not under an HTTP request, e.g. tests). */
+/** Run `fn` with `handle` as the proof of everything it goes on to do: scoped to `fn`, never set on a shared execution context. */
 export function runWithProof<T>(handle: ProofHandle, fn: () => T): T {
   return storage.run(handle, fn)
 }

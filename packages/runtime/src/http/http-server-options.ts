@@ -601,6 +601,9 @@ export interface RuntimeHttpServerOptions {
     resolveRequireProof?():
       | readonly RequireProofAction[]
       | Promise<readonly RequireProofAction[]>
+    /** Create the operator credential file when the server starts (a real daemon start sets it; embedded
+     *  servers and tests leave it off, so they never write into the agentproto home). */
+    operatorCredential?: boolean
     /** Persist the counters across restarts to `path` (see identity-observations.ts).
      *  Omitted ⇒ in-memory only, as before. `flushMs` is the debounce of the
      *  periodic write (default 30000); the totals are also written once at start
