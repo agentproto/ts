@@ -4989,11 +4989,8 @@ export async function startHttpServer(
           if (handled) return
         }
 
-        // GET /routines — AIP-41 routine DEFINITIONS from the registrar.
-        // Mirrors the MCP `routine_list` tool (orchestration-tools.ts).
         if (opts.routineRegistrar && path === "/routines") {
-          const handled = await handleRoutinesListing(req, res, path, opts.routineRegistrar)
-          if (handled) return
+          if (await dispatchAutomationRoutes(req, res, path, { routineRegistrar: opts.routineRegistrar }, { refuseUnlessAuthorizedWrite })) return
         }
 
         // GET /reactions — reaction runner health plus the wiring accessor.
@@ -5048,16 +5045,11 @@ export async function startHttpServer(
           return
         }
 
-        // Workflow routes — only registered when the gateway was built with
-        // a WorkflowRunner. /workflows, /workflows/:id, /workflows/:id/cancel,
-        // /workflows/:id/escalation/resolve. Mirrors the MCP `workflow_*`
-        // tools (orchestration-tools.ts) — same WorkflowRunner instance.
         if (
           opts.workflowRunner &&
           (path === "/workflows" || path.startsWith("/workflows/"))
         ) {
-          const handled = await handleWorkflows(req, res, path, opts.workflowRunner)
-          if (handled) return
+          if (await dispatchAutomationRoutes(req, res, path, { workflowRunner: opts.workflowRunner }, { refuseUnlessAuthorizedWrite })) return
         }
 
         // Policy routes — POST /policies (attach), GET /policies (list),
@@ -5243,24 +5235,12 @@ export async function startHttpServer(
           if (handled) return
         }
 
-        // Cron routes — only registered when the gateway was built with
-        // a CronScheduler. /cron, /cron/:id, /cron/:id/run.
         if (opts.cronScheduler && path.startsWith("/cron")) {
-          // Non-GET is a mutating action (create / update / delete / fire a
-          // job that can spawn agents or run commands): same gate as the
-          // mutating /sessions/* routes. GET stays open, like the other
-          // read-only routes.
-          if (refuseUnlessAuthorizedWrite(req, res, "/cron")) return
-          const handled = await handleCron(req, res, path, opts.cronScheduler)
-          if (handled) return
+          if (await dispatchAutomationRoutes(req, res, path, { cronScheduler: opts.cronScheduler }, { refuseUnlessAuthorizedWrite })) return
         }
 
-        // AIP-41 routine-def manual trigger + reconcile — deliberately NOT
-        // under /routines/* (see routine-registrar.ts). /routine-defs/:id/trigger
-        // and /routine-defs/reconcile.
         if (opts.routineRegistrar && path.startsWith("/routine-defs/")) {
-          const handled = await handleRoutineDefs(req, res, path, opts.routineRegistrar)
-          if (handled) return
+          if (await dispatchAutomationRoutes(req, res, path, { routineRegistrar: opts.routineRegistrar }, { refuseUnlessAuthorizedWrite })) return
         }
 
         // A2A Agent Cards (a2a-card-http.ts) — daemon index + one per app.
@@ -9056,15 +9036,13 @@ import { handleDeviceInference } from "./routes/device-inference.js"
 import { handleDeviceSpawn } from "./routes/device-spawn.js"
 import { handleDevicePrompt } from "./routes/device-prompt.js"
 import { handleRemoteControl } from "./routes/remote-control.js"
-import { handleRoutinesListing, handleRoutineDefs } from "./routes/routines.js"
 import { handleReactionsHealth } from "./routes/reactions-health.js"
-import { handleWorkflows } from "./routes/workflows.js"
+import { dispatchAutomationRoutes } from "./routes/dispatch-automation.js"
 import { handlePolicies } from "./routes/policies.js"
 import { handleTasks } from "./routes/tasks.js"
 import { handlePermissions, resolveDelegationGateMode, resolveProfileGateMode, resolveStdioMountGateMode } from "./routes/permissions.js"
 import { handlePairings } from "./routes/pairings.js"
 import { handleDevices } from "./routes/devices.js"
-import { handleCron } from "./routes/cron.js"
 import { handleAppUiToolCall, handleAppLinkAuth, handleApps } from "./routes/apps.js"
 import {  } from "./routes/shared.js"
 export { HOST_SCOPE_HEADER } from "./routes/shared.js"
