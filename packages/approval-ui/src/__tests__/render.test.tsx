@@ -192,8 +192,8 @@ describe("a card never offers Approve for what was not shown", () => {
   })
 
   it("more sections than fit: says how many, no Approve, still View and Deny", () => {
-    render(<ApprovalCard approval={item({ preview: { sections: sections(9) } })} onOpen={open} onDecide={decide} />)
-    expect(screen.getAllByText(/^Section \d$/)).toHaveLength(6)
+    render(<ApprovalCard approval={item({ preview: { sections: sections(23) } })} onOpen={open} onDecide={decide} />)
+    expect(screen.getAllByText(/^Section \d+$/)).toHaveLength(20)
     const note = document.querySelector('[data-slot="left-out"]')!.textContent!
     expect(note).toContain("sections: 3")
     expect(screen.queryByRole("button", { name: "Approve once" })).toBeNull()
@@ -208,7 +208,6 @@ describe("a card never offers Approve for what was not shown", () => {
     ["a link", { summary: "s", links: [{ label: "Docs", url: "https://docs.example.com" }] }, "links: 1"],
     ["a refused link", { summary: "s", links: [{ label: "x", url: "javascript:alert(1)" }] }, "links: 1"],
     ["a file", { summary: "s", attachments: ["report.pdf"] }, "files: 1"],
-    ["a key the convention does not read", { summary: "s", legacy: { a: 1 } }, "other details: 1"],
     ["a refused section", { summary: "s", sections: [{ title: 3, text: "x" }, "junk"] }, "sections: 2"],
   ])("%s is counted, and Approve is withheld", (_name, preview, expected) => {
     render(<ApprovalCard approval={item({ preview })} onOpen={open} onDecide={decide} />)
@@ -244,7 +243,7 @@ describe("a card never offers Approve for what was not shown", () => {
 
   it("a bounded card where a deny is all that is offered still lets Deny through", async () => {
     const onDecide = vi.fn(decide)
-    render(<ApprovalCard approval={item({ preview: { sections: sections(9) } })} onOpen={open} onDecide={onDecide} />)
+    render(<ApprovalCard approval={item({ preview: { sections: sections(21) } })} onOpen={open} onDecide={onDecide} />)
     fireEvent.click(screen.getByRole("button", { name: "Deny" }))
     expect(onDecide).toHaveBeenCalledWith(expect.objectContaining({ id: "appr_1" }), "deny")
   })

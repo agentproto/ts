@@ -47,7 +47,7 @@ English by default. Pass `labels` (a partial table keyed like `DEFAULT_LABELS`) 
 ## What a card shows, and what it withholds
 
 - The facts the daemon states (what, who asked, who can stop it, why, state) come first. What the requester wrote (summary, sections, links, files) sits below, in its own region, "Details from the request", so a section titled "Control" cannot pass for the daemon's control.
-- A card with an `onOpen` shows a bounded preview and counts what it leaves out (sections, shortened texts, links, files, keys the convention does not read). When anything is left out it offers Deny and View but **no Approve**: Approve is offered on the full page. A card with no `onOpen` shows everything it can and keeps Approve.
+- A card with an `onOpen` shows a bounded preview and counts what it leaves out (sections, shortened texts, links, files). The compact bounds fit a card the daemon wrote at its own caps (20 sections of about 600 characters). Keys of the preview that the convention does not read are counted on the full page only, since no page shows them. When anything is left out it offers Deny and View but **no Approve**: Approve is offered on the full page. A card with no `onOpen` shows everything it can and keeps Approve.
 - A shortened text says so in words ("(shortened)").
 - The origin filter has an "Unverified origin" option that lists only the requests without a verified origin. Any other filter keeps them on the list.
 

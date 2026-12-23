@@ -33,7 +33,7 @@ export interface LeftOut {
   links: number
   /** Files not listed or refused by the parser. */
   files: number
-  /** Keys of the preview the convention does not read. */
+  /** Keys of the preview the convention does not read (counted on the full page only). */
   other: number
 }
 
@@ -60,12 +60,38 @@ export interface Bounds {
   files: number
   /** Whether links and file names are listed at all. */
   listExtras: boolean
+  /**
+   * Whether keys of the preview the convention does not read are counted. Only where "everything" is
+   * the page itself: the compact card sends the reader to a page that does not show them either.
+   */
+  countUnread: boolean
 }
 
-/** The compact card: a few lines, sections bounded, links and files only counted. */
-export const COMPACT: Bounds = { summary: 280, sections: 6, sectionTitle: 80, sectionText: 240, links: 0, files: 0, listExtras: false }
+/**
+ * The compact card: sized so that a card the daemon wrote, at its own caps (20 sections, about 600
+ * characters each, titles of at most 80), fits whole. Links and files are only counted.
+ */
+export const COMPACT: Bounds = {
+  summary: 280,
+  sections: 20,
+  sectionTitle: 80,
+  sectionText: 640,
+  links: 0,
+  files: 0,
+  listExtras: false,
+  countUnread: false,
+}
 /** The full page (and a card with no page to go to): everything within generous bounds. */
-export const FULL: Bounds = { summary: 1200, sections: 100, sectionTitle: 120, sectionText: 4000, links: 20, files: 20, listExtras: true }
+export const FULL: Bounds = {
+  summary: 1200,
+  sections: 100,
+  sectionTitle: 120,
+  sectionText: 4000,
+  links: 20,
+  files: 20,
+  listExtras: true,
+  countUnread: true,
+}
 
 export function describePreview(preview: unknown, title: string, bounds: Bounds): PreviewModel {
   const raw = isRecord(preview) ? preview : {}
@@ -110,7 +136,7 @@ export function describePreview(preview: unknown, title: string, bounds: Bounds)
   const files = bounds.listExtras ? parsedFiles.slice(0, bounds.files).map(n => cleanLine(n, 120).text) : []
   leftOut.files = rawCount("attachments") - files.length
 
-  leftOut.other = Object.keys(raw).filter(k => !KNOWN_KEYS.includes(k)).length
+  leftOut.other = !bounds.countUnread ? 0 : Object.keys(raw).filter(k => !KNOWN_KEYS.includes(k)).length
 
   const complete = Object.values(leftOut).every(n => n === 0)
   return { ...(summary ? { summary } : {}), sections, links, files, leftOut, complete }

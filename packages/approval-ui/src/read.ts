@@ -51,7 +51,9 @@ export function readApproval(raw: unknown): ApprovalItem | undefined {
   const reason = str(view.reason)
   const target = str(view.target) ?? str(raw.target)
   const requester = readRequester(raw)
-  const forSession = str(raw.originSessionId)
+  // A request a session opened stores that session's own id in `originSessionId`: it is the requester,
+  // not a second session. Only a request no session opened can be "for" a session the sender named.
+  const forSession = requester?.kind === "session" ? undefined : str(raw.originSessionId)
   const requestedAt = str(raw.requestedAt)
   const expiresAt = str(raw.expiresAt)
   return {
