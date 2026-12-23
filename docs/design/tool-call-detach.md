@@ -370,17 +370,64 @@ starts or queues a turn, so the wake exists. Added by this design:
 
 The wake of `approvals/wake.ts` is the right mechanism. Three gaps close:
 
-1. **Late subscription.** A new engine operation adds a wake target to an
-   existing pending record. Today `wake: true` can only be set by
-   `approval_request`, by the requester.
-2. **Every terminal state.** The wake fires on `expired` and `cancelled`, not
-   only on `decided`.
-3. **Expiry needs a timer.** Expiry is computed lazily on read today, so an
-   approval nobody reads never expires as an event. The engine arms a timer
-   at request time (and at boot, for restored pending records).
+1. **Late subscription.** `engine.addLateWake` adds a wake target to an
+   existing pending record, `engine.removeLateWake` removes it. The target is
+   stored in `lateWake`, apart from `wake` (which only the requester sets and
+   which is never overwritten): one per session, carrying the tool job id, and
+   only that job removes it. A record that is not pending refuses it. The field
+   is on the record, not in the pinned payload, so the signed digest does not
+   move.
+2. **Every terminal state.** The wake fires on `approval:expired` and
+   `approval:cancelled` as well as `approval:decided`, with a notice that names
+   the real outcome. Targets are `wake` plus the late targets, resolved to live
+   sessions and deduplicated: one session gets one prompt. A late target whose
+   job is still open settles the job (`wait-adapter.ts#settleApprovalWaitJobs`,
+   called by the wake) and gets no notice. A requester that cancels its own
+   approval is not told about its own act: the record carries `cancelledBySession`,
+   and the woken session that is that session is skipped (an operator's cancel
+   skips nobody); its open job still settles. A delegated answer
+   (`recordDelegatedAnswer`, which sets the record's own `delegatedAnswer` field,
+   never read from the free-text cancel reason) withdraws the approvals
+   linked to a permission or workflow step that WAS answered, and the requester
+   learns the answer by its own path (the permission answer, the workflow
+   resuming): its `wake` gets no notice. A session that joined by `approval_wait`
+   and has no open job gets a notice that says the request was handled by a
+   delegated answer; an open job always settles with the record.
+3. **Expiry needs a timer.** The engine arms a timer at request time and, for
+   restored pending records, at boot, so an approval nobody reads still emits
+   `approval:expired`. It is cleared on every terminal transition, clamped to
+   the 32-bit `setTimeout` limit (it re-arms), unref'd. A record already past its
+   expiry at boot expires on the next tick, after the host wired the wake. The
+   lazy check on read stays: exactly one `approval:expired` per record. An
+   `expiresAt` that does not parse is expired on read, so its timer fires at
+   once. The host defers the boot timers (`deferBootTimers`) and arms them with
+   `armBootTimers()` after the reach router, the chat bridge, the follow-up
+   projection and the bureau bridge subscribed: at the first boot each
+   already lapsed pending record gets its expiry event, and a `wake` target its
+   one notice.
+
+The notice of a late waiter names the approval id and the outcome, not the
+title (written by whoever raised the approval, sent as the system); the
+`wake` notice is unchanged. Every read of the engine (`get`, `list`, the
+results of decide, cancel and consume, so the tools and the HTTP routes) leaves
+`lateWake` out, since it names other sessions and jobs; `getLateWake` reads it.
+What lands while a decision is being signed (a target removed, a consume) is
+kept: the tail re-reads the record and adds only the signature. A decision whose
+signing fails ends the open detached waits as failed (`onFinishError`).
+
+The adapter registers in `registerApprovalTools`. `subscribe` adds the late
+target and keeps the job in a process-level table, synchronously; a record no
+longer pending at `subscribe` settles the job at once. `unsubscribe` removes
+the target of that job. `engine.wait` takes an abort signal, so the release
+frees its waiter; a released handler that already holds a decided record returns
+it, one that holds a still pending record throws the signal's reason.
+
+A restart ends the job (boot sweep, `host-restart`) but not the persisted target:
+the decision then reaches the session as a plain notice. Calling the wait again
+replaces the target of that session, so there is never more than one.
 
 Result: an agent calls `approval_wait`, gets the detached result after ten
-seconds, continues, and is prompted on approval, refusal or expiry.
+seconds, continues, and is prompted on approval, refusal, cancel or expiry.
 
 ### 5.3 `session_monitor`
 
@@ -539,7 +586,7 @@ in a subfolder.
 | `config/config-schema.ts` | `tools.detach`, `tools.detachDefault`. |
 | `sessions/waiting-on.ts`, `automation/idle-reaper.ts` | The `tool-job` kind; `hasSessionWait` counts it, so the reaper spares the session. |
 | `automation/session-retirement.ts` | `tool-job:` in `AUTOMATED_SOURCE_RE`. |
-| `approvals/engine.ts`, `approvals/wake.ts` | Late wake target, wake on every terminal state, expiry timer (slice 2). |
+| `approvals/engine.ts`, `approvals/wake.ts`, `approvals/wait-adapter.ts`, `approvals/tools.ts` | Late wake target, wake on every terminal state, expiry timer, `approval_wait` adapter (slice 2). |
 | `orchestration/session-follow-store.ts` | `once` (slice 2). |
 | `messaging/message-tools.ts` | `inbox_wait` adapter, `wakeAfterMs` (slice 2). |
 

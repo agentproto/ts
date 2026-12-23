@@ -113,8 +113,10 @@ describe("the floor", () => {
 })
 
 describe("built-in wait tools table", () => {
-  it("is empty for now and changes nothing", () => {
-    expect(Object.keys(BUILTIN_DETACH_WAIT_TOOLS)).toEqual([])
+  it("holds approval_wait, auto after ten seconds; the host default stays never", () => {
+    expect(BUILTIN_DETACH_WAIT_TOOLS["approval_wait"]).toEqual({ mode: "auto", afterMs: 10000 })
+    expect(isBuiltinDetachTool("approval_wait")).toBe(true)
+    expect(builtinDetachSetting("agentproto/approval_wait")).toEqual({ mode: "auto", afterMs: 10000 })
     expect(isBuiltinDetachTool("command_execute")).toBe(true)
     expect(isBuiltinDetachTool("file_read")).toBe(false)
   })

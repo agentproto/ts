@@ -22,6 +22,8 @@ import { ApprovalError } from "./types.js"
 import { approvalCardResourceUri } from "./card.js"
 import type { ApprovalsEngine } from "./engine.js"
 import { registerDelegatedDecideTool } from "./delegate-tool.js"
+import { createApprovalWaitAdapter } from "./wait-adapter.js"
+import { isWaitRelease, registerWaitAdapter } from "../tool-jobs/wait-adapters.js"
 import type { ApprovalRecord, ApprovalRequester, DelegateCaller } from "./types.js"
 
 export interface RegisterApprovalToolsOptions {
@@ -88,6 +90,13 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
   const { engine, callerSessionId, workspace } = opts
   const requester = (): ApprovalRequester => (callerSessionId ? { sessionId: callerSessionId } : { operator: true })
   const notAvailable = jsonContent({ error: "approvals engine not available" })
+  /** What `approval_wait` returns for a record: also what a detached wait settles its job with. */
+  const waitResult = (record: ApprovalRecord | undefined): McpTextResult =>
+    record ? jsonContent(withCardMeta(record)) : jsonContent({ error: "approval_not_found" })
+  // The last registration serves every connection; it uses only the engine, never this connection's caller.
+  // The unregister function is dropped on purpose: the gateway registers once with its one engine for
+  // the life of the process, and a later registration replaces this one by tool name.
+  if (engine) registerWaitAdapter("approval_wait", createApprovalWaitAdapter(engine, waitResult))
 
   server.tool(
     "approval_request",
@@ -177,17 +186,23 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
     "approval_wait",
     "Block (bounded, 45s max) until this approval leaves pending — approved, denied, or " +
       "expired or cancelled — or the timeout elapses, whichever comes first. Returns the approval's " +
-      "current state either way; check `status`, don't assume the wait means decided.",
+      "current state either way; check `status`, don't assume the wait means decided. " +
+      "Past the detach threshold (10s by default) the call returns a detached result and the daemon " +
+      "prompts you with the final state when the approval is approved, denied, expired or cancelled: " +
+      "do not call it again in a loop. `timeoutMs` bounds only the blocking part, never the detached wait; " +
+      "a `timeoutMs` below the threshold keeps the plain synchronous answer.",
     {
       id: z.string().min(1),
-      timeoutMs: z.number().int().min(0).max(45_000).optional().describe("Default and hard ceiling: 45000."),
+      timeoutMs: z.number().int().min(0).max(45_000).optional().describe("Default and hard ceiling: 45000. Bounds only the blocking part; a detached wait is not bounded by it."),
     },
-    async input => {
+    async (input, extra) => {
       if (!engine) return notAvailable
       const timeoutMs = Math.min(input.timeoutMs ?? 45_000, 45_000)
-      const record = await engine.wait(input.id, timeoutMs)
-      if (!record) return jsonContent({ error: "approval_not_found" })
-      return jsonContent(withCardMeta(record))
+      const record = await engine.wait(input.id, timeoutMs, extra?.signal)
+      // Released at the detach threshold: a record that already left pending is a real
+      // result and is returned; a still pending one has nothing to return.
+      if (isWaitRelease(extra?.signal) && record?.status === "pending") throw extra.signal.reason
+      return waitResult(record)
     },
   )
 
