@@ -132,9 +132,9 @@ export function admitIntake(
     }
     const found = findReusable(records, { ...query, class: cls })
     if (found) return { reused: found }
-    // The same call asked again without `personal` finds the personal request still open: it never opens a second one a delegate could answer.
+    // The same call asked again without `personal` finds the personal request, open or approved and not yet consumed: it never opens a second one a delegate could answer.
     if (cls !== "personal") {
-      const personalOpen = findReusable(records, { ...query, class: "personal", statuses: ["pending"] })
+      const personalOpen = findReusable(records, { ...query, class: "personal" })
       if (personalOpen) return { reused: personalOpen }
     }
   }

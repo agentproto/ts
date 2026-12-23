@@ -326,6 +326,15 @@ describe("personal", () => {
     expect(e.list()).toHaveLength(1)
   })
 
+  it("the same call asked again without personal, after the owner said yes, gets that approval and opens nothing", async () => {
+    const e = boot()
+    const personal = e.openRequest(input({}, { personal: true }), session("sess_a"))
+    await e.decideByChannel(personal.record.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    const again = e.openRequest(input(), session("sess_a"))
+    expect(again).toMatchObject({ reused: true, record: { id: personal.record.id, status: "approved", personal: true } })
+    expect(e.list()).toHaveLength(1)
+  })
+
   it("a delegated answer leaves a personal request open and says so", async () => {
     const e = boot()
     const personal = e.openRequest(input({}, { personal: true }), session("sess_a"))
