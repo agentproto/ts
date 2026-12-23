@@ -47,6 +47,7 @@ const card = (args: Record<string, unknown>, over = {}) =>
     requesterOperator: "operator:builder",
     ...over,
   })
+const normalizeForTest = (t: string): string => t.replace(/\p{Cf}/gu, "").normalize("NFKC").toLowerCase()
 const byTitle = (c: ReturnType<typeof card>) => Object.fromEntries(c.sections.map(s => [s.title, s.text]))
 
 describe("the readable card of an invented key-creation tool", () => {
@@ -127,7 +128,7 @@ describe("the readable card of an invented key-creation tool", () => {
     const args: Record<string, unknown> = { internalRef: "r-1", trace: "t-1", keep: "a" }
     for (let i = 0; i < 60; i++) args[`k${i}`] = i
     const c = card(args, { tool })
-    expect(byTitle(c)["Not shown"]).toBe("internalRef and trace (values hidden by the tool); 13 more arguments")
+    expect(byTitle(c)["Not shown"]).toBe("internalRef and trace (values hidden by the tool); 11 more arguments")
     expect(JSON.stringify(c)).not.toContain("r-1")
   })
   it("always shows the tool and its verified source, whatever the declared title says", () => {
@@ -145,9 +146,49 @@ describe("the readable card of an invented key-creation tool", () => {
     expect(total).toBeLessThanOrEqual(2800)
     expect(c.sections.length).toBeLessThanOrEqual(20)
     const t = byTitle(c)
-    expect(t.Cut).toMatch(/more lines? not shown/)
+    expect(t.Cut).toMatch(/more argument lines? not shown/)
     for (const k of ["Type", "Tool", "Why", "Requested by", "Control", "State"]) expect(t[k]).toBeTruthy()
     expect(t["Requested by"]).toBe("The agent in session sess_1 (operator operator:builder)")
+  })
+  it("50 junk arguments first cannot hide a declared field or the effect; the limit counts undeclared arguments only", () => {
+    const args: Record<string, unknown> = {}
+    for (let i = 0; i < 70; i++) args[`junk${i}`] = "z".repeat(300)
+    args.allowedAliases = ["fast", "precise"]
+    args.consumer = "blog-demo"
+    const t = byTitle(card(args))
+    expect(t.Access).toBe("2 models only, fast and precise")
+    expect(t.For).toBe("blog-demo")
+    expect(t.Effect).toMatch(/^A new key works at once/)
+    expect(t["Not shown"]).toBe("20 more arguments")
+    expect(Object.keys(t).indexOf("Access")).toBeLessThan(Object.keys(t).indexOf("Junk0"))
+  })
+  it("an over-long effect is bounded; a declared line that cannot fit is named in the Cut line", () => {
+    const tool = { name: "t", metadata: { [TOOL_CARD_METADATA_KEY]: { effect: "e".repeat(2000), fields: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`f${i}`, { label: `Field ${i}`, template: "{value}" }])) } } }
+    const args = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`f${i}`, "v".repeat(400)]))
+    const c = card(args, { tool })
+    const t = byTitle(c)
+    expect(t.Effect!.length).toBeLessThanOrEqual(400 + "... (cut)".length)
+    expect(t.Cut).toMatch(/Field \d+.*\(declared by the tool\)/)
+    expect(c.sections.length).toBeLessThanOrEqual(20)
+  })
+  it("a look-alike name never passes for a daemon title: zero-width, Cyrillic, bidi", () => {
+    const c = card({ "Contro\u200bl": "x", "Соntrol": "y", "\u202eRequested by": "z", "Req\u00adested by": "w" })
+    const titles = c.sections.map(x => x.title)
+    expect(titles.filter(x => normalizeForTest(x) === "control")).toHaveLength(1)
+    expect(titles.filter(x => normalizeForTest(x) === "requested by")).toHaveLength(1)
+    expect(titles).toEqual(expect.arrayContaining(['Argument "Control"', 'Argument "Requested by"']))
+    expect(titles.join("")).not.toMatch(/\p{Cf}/u)
+    expect(byTitle(c).Control).toBe("The daemon runs the call after the answer and can stop it")
+  })
+  it("bidi overrides in a value are removed", () => {
+    expect(byTitle(card({ note: "a\u202eb\u2066c" })).Note).toBe("abc")
+  })
+  it("a value is printed as it is: `$&`, `$$` and `{value}` are not interpreted", () => {
+    expect(byTitle(card({ consumer: "x", ratePerMinute: "$$5 $& $' {count} {value}" })).Limit).toBe("$$5 $& $' {count} {value} calls per minute")
+  })
+  it("a multi-line value in a template is quoted once", () => {
+    const tool = { name: "t", metadata: { [TOOL_CARD_METADATA_KEY]: { fields: { body: { label: "Message", template: "Says: {value}" } } } } }
+    expect(byTitle(card({ body: "a\nb\n\nc" }, { tool })).Message).toBe("Says: a\n> b\n>\n> c")
   })
   it("a bad declaration is ignored, not fatal", () => {
     expect(readToolCardDecl({ [TOOL_CARD_METADATA_KEY]: { title: 3, fields: { a: "x", b: { label: "B" } } } })).toEqual({ fields: { b: { label: "B" } } })

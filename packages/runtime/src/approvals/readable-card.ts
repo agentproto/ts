@@ -140,17 +140,20 @@ const NEWLINES = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/
 
 /** The titles the daemon keeps for itself, compared lower-case with single spaces. */
 const RESERVED = new Set(["type", "tool", "why", "on", "effect", "requested by", "control", "state", "not shown", "cut"])
-/** The daemon's own lines: never cut to fit. */
-const PROTECTED = new Set(["Type", "Tool", "Why", "Requested by", "Control", "State", "Not shown"])
 
-const normTitle = (t: string): string => t.replace(/\s+/g, " ").trim().toLowerCase()
+/** Format characters (zero width, bidi marks and overrides) never reach the card from a caller. */
+const stripFormat = (t: string): string => t.replace(/\p{Cf}/gu, "")
+const normTitle = (t: string): string => stripFormat(t).normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase()
 const oneLine = (t: string, max = MAX_NAME_CHARS): string => {
-  const flat = t.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim()
+  const flat = stripFormat(t).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim()
   return flat.length > max ? `${flat.slice(0, max)}...` : flat
 }
+/** A name the card may humanise into a title: plain ASCII only, so no look-alike letter can imitate a daemon title. */
+const PLAIN_NAME = /^[A-Za-z0-9 _.\-]+$/
 
 /** A value from the caller as card text: the lines after the first are quoted, so none can pass for a line of the card. */
-function quoted(text: string): string {
+function quoted(raw: string): string {
+  const text = stripFormat(raw)
   const lines = text.split(NEWLINES)
   return lines.length === 1 ? text : [lines[0]!, ...lines.slice(1).map(l => (l === "" ? ">" : `> ${l}`))].join("\n")
 }
@@ -182,7 +185,7 @@ function show(v: unknown, depth = 0): string {
   if (typeof v === "boolean") return v ? "yes" : "no"
   if (typeof v === "string") {
     const flat = v.length > PREVIEW_MAX_STRING ? `${v.slice(0, PREVIEW_MAX_STRING)}... (${v.length} chars)` : v
-    return quoted(flat)
+    return flat
   }
   if (typeof v !== "object") return String(v)
   if (depth >= 1) return "(details)"
@@ -195,14 +198,11 @@ function show(v: unknown, depth = 0): string {
 const isEmpty = (v: unknown): boolean =>
   v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0) || (isRecord(v) && Object.keys(v).length === 0)
 
+/** One pass with a replacer function: a value holding `$&`, `$$` or `{value}` is printed as it is, never interpreted. */
 function fill(template: string, v: unknown): string {
   const list = Array.isArray(v) ? { text: listText(v.slice(0, LIST_SHOWN).map(x => show(x, 1)), v.length), count: v.length } : undefined
-  return quoted(
-    template
-      .replaceAll("{count}", String(list ? list.count : 1))
-      .replaceAll("{items}", list ? list.text : show(v))
-      .replaceAll("{value}", show(v)),
-  )
+  const parts: Record<string, string> = { count: String(list ? list.count : 1), items: list ? list.text : show(v), value: show(v) }
+  return template.replace(/\{(count|items|value)\}/g, (_m, key: string) => parts[key]!)
 }
 
 export interface ReadableCardInput {
@@ -230,21 +230,28 @@ export interface ReadableCard {
   sections: { title: string; text: string }[]
 }
 
+/** How firmly a line stays on the card: the daemon's own lines are never cut, the tool's own lines yield only to them. */
+type Tier = "daemon" | "declared" | "argument"
+interface CardLine { title: string; text: string; tier: Tier }
+
+const MAX_EFFECT_CHARS = 400
+
 export function buildReadableCard(input: ReadableCardInput): ReadableCard {
   const decl = readToolCardDecl(input.tool?.metadata)
   const title = decl?.title ?? input.title
-  const sections: { title: string; text: string }[] = []
-  const add = (t: string, body: string | undefined): void => {
-    if (body !== undefined && body !== "") sections.push({ title: t, text: body })
+  const lines: CardLine[] = []
+  const add = (tier: Tier, t: string, body: string | undefined): void => {
+    if (body !== undefined && body !== "") lines.push({ title: t, text: body, tier })
   }
+  const daemon = (t: string, body: string | undefined): void => add("daemon", t, body)
 
   // A title the daemon keeps, or one a declared field already uses, is never lent to an argument.
   const used = new Set<string>(RESERVED)
   for (const f of Object.values(decl?.fields ?? {})) if (f.label) used.add(normTitle(f.label))
-  const titled = (label: string, name: string, own: boolean): string => {
+  const titled = (label: string, name: string, declared: boolean): string => {
     const clean = oneLine(label, 80)
     const n = normTitle(clean)
-    if (n === "" || (own ? RESERVED.has(n) : used.has(n))) return `Argument "${oneLine(name)}"`
+    if (n === "" || (declared ? RESERVED.has(n) : used.has(n))) return `Argument "${oneLine(name)}"`
     used.add(n)
     return clean
   }
@@ -252,75 +259,90 @@ export function buildReadableCard(input: ReadableCardInput): ReadableCard {
   const space = input.target === undefined ? undefined : parseTargetId(input.target)?.space
   const what = space !== undefined && Object.hasOwn(SPACE_LABELS, space) ? SPACE_LABELS[space] : undefined
   const category = CATEGORY_LABELS[input.category] + (input.categoryVerified ? "" : " (not verified)")
-  add("Type", what ? `${category} · ${what}` : category)
+  daemon("Type", what ? `${category} · ${what}` : category)
   // The tool and its owner come from the daemon's data, never from the declaration.
   const parsedTarget = input.target === undefined ? undefined : parseTargetId(input.target)
   const toolName = oneLine(parsedTarget?.name ?? input.tool?.name ?? "", 80)
   const from = input.source === undefined ? undefined : oneLine(input.source.id, 80)
-  if (toolName !== "") add("Tool", `${toolName}${from ? `, from ${from}${input.source!.verified ? "" : " (not verified)"}` : ""}`)
-  if (input.reason === "declared-default") add("Why", `${from ?? "The tool"} asks for approval by default`)
-  else add("Why", REASON_LABELS[input.reason ?? "unknown"])
+  if (toolName !== "") daemon("Tool", `${toolName}${from ? `, from ${from}${input.source!.verified ? "" : " (not verified)"}` : ""}`)
+  if (input.reason === "declared-default") daemon("Why", `${from ?? "The tool"} asks for approval by default`)
+  else daemon("Why", REASON_LABELS[input.reason ?? "unknown"])
 
   const args = isRecord(input.args) ? input.args : undefined
-  const names = args ? Object.keys(args) : []
-  const considered = names.slice(0, MAX_ARGS)
   const notShown: string[] = []
-  const shown = new Set<string>()
+  const declaredNames = new Set<string>([...Object.keys(decl?.fields ?? {}), ...(decl?.subject ? [decl.subject] : [])])
+  // The subject and the declared fields are read from the real arguments, whatever their position or how many others there are.
   if (decl?.subject && args && !isEmpty(args[decl.subject])) {
-    add("On", isSensitiveKey(decl.subject) ? "hidden" : show(args[decl.subject]))
-    shown.add(decl.subject)
-  }
-  const line = (name: string, f: ToolCardField | undefined, v: unknown): void => {
-    shown.add(name)
-    if (f?.hidden) {
-      if (!isEmpty(v)) notShown.push(oneLine(name))
-      return
-    }
-    const label = titled(f?.label ?? humanizeKey(name), name, f !== undefined)
-    if (isEmpty(v)) {
-      if (f?.absent !== undefined) add(label, f.absent)
-      return
-    }
-    const template = Array.isArray(v) && v.length === 1 && f?.one ? f.one : f?.template
-    add(label, isSensitiveKey(name) ? "hidden" : template ? fill(template, v) : show(v))
+    add("declared", "On", isSensitiveKey(decl.subject) ? "hidden" : quoted(show(args[decl.subject])))
   }
   for (const [name, f] of Object.entries(decl?.fields ?? {})) {
     if (name === decl?.subject) continue
-    if (args && !Object.hasOwn(args, name)) { line(name, f, undefined); continue }
-    if (args && !considered.includes(name)) continue
-    line(name, f, args?.[name])
+    const v = args && Object.hasOwn(args, name) ? args[name] : undefined
+    if (f.hidden) {
+      if (!isEmpty(v)) notShown.push(oneLine(name))
+      continue
+    }
+    const label = titled(f.label ?? humanizeKey(name), name, true)
+    if (isEmpty(v)) {
+      if (f.absent !== undefined) add("declared", label, quoted(f.absent))
+      continue
+    }
+    const template = Array.isArray(v) && v.length === 1 && f.one ? f.one : f.template
+    add("declared", label, isSensitiveKey(name) ? "hidden" : quoted(template ? fill(template, v) : show(v)))
   }
-  for (const name of considered) if (!shown.has(name)) line(name, undefined, args![name])
-  const unlisted = names.length - considered.length
-  add("Effect", decl?.effect === undefined ? undefined : quoted(decl.effect))
-  add("Requested by", "sessionId" in input.requester
+  if (decl?.effect !== undefined) {
+    const effect = decl.effect.length > MAX_EFFECT_CHARS ? `${decl.effect.slice(0, MAX_EFFECT_CHARS)}... (cut)` : decl.effect
+    daemon("Effect", quoted(effect))
+  }
+  // The other arguments come last and take what room is left; the limit counts them alone.
+  const others = args ? Object.keys(args).filter(n => !declaredNames.has(n)) : []
+  for (const name of others.slice(0, MAX_ARGS)) {
+    const v = args![name]
+    if (isEmpty(v)) continue
+    // Only a plain ASCII name is humanised into a title; any other shows as `Argument "<name>"`.
+    const label = PLAIN_NAME.test(name) ? titled(humanizeKey(name), name, false) : `Argument "${oneLine(name)}"`
+    add("argument", label, isSensitiveKey(name) ? "hidden" : quoted(show(v)))
+  }
+  const unlisted = Math.max(0, others.length - MAX_ARGS)
+  daemon("Requested by", "sessionId" in input.requester
     ? `The agent in session ${input.requester.sessionId}${input.requesterOperator ? ` (operator ${oneLine(input.requesterOperator, 80)})` : ""}`
     : "The operator")
-  add("Control", CONTROL_LABELS[input.control ?? "unknown"])
-  add("State", input.state)
+  daemon("Control", CONTROL_LABELS[input.control ?? "unknown"])
+  daemon("State", input.state)
   if (notShown.length > 0 || unlisted > 0) {
-    add("Not shown", [
+    daemon("Not shown", [
       notShown.length > 0 ? `${enumerate(notShown)} (values hidden by the tool)` : "",
       unlisted > 0 ? `${unlisted} more argument${unlisted === 1 ? "" : "s"}` : "",
     ].filter(Boolean).join("; "))
   }
-  return { title, summary: title, sections: fitSections(sections) }
+  return { title, summary: title, sections: fitSections(lines) }
 }
 
-/** The card within the channels' caps: the daemon's own lines are kept whole, the rest is cut with a visible note. */
-function fitSections(all: { title: string; text: string }[]): { title: string; text: string }[] {
-  const size = (s: { title: string; text: string }): number => s.title.length + s.text.length
-  const cut = (s: { title: string; text: string }): { title: string; text: string } =>
-    PROTECTED.has(s.title) || s.text.length <= MAX_SECTION_CHARS ? s : { title: s.title, text: `${s.text.slice(0, MAX_SECTION_CHARS)}... (cut)` }
-  const items = all.map(cut)
-  let room = CARD_MAX_CHARS - 80 - items.filter(s => PROTECTED.has(s.title)).reduce((n, s) => n + size(s), 0)
-  let slots = CARD_MAX_SECTIONS - 1 - items.filter(s => PROTECTED.has(s.title)).length
-  let dropped = 0
-  const kept = items.filter(s => {
-    if (PROTECTED.has(s.title)) return true
-    if (slots > 0 && size(s) <= room) { slots -= 1; room -= size(s); return true }
-    dropped += 1
-    return false
-  })
-  return dropped > 0 ? [...kept, { title: "Cut", text: `${dropped} more line${dropped === 1 ? "" : "s"} not shown: the card is too long` }] : kept
+/**
+ * The card within the channels' caps. The daemon's own lines (and the tool's effect) are kept whole; the
+ * tool's declared lines come next; the other arguments take what room is left. What is cut is named.
+ */
+function fitSections(all: CardLine[]): { title: string; text: string }[] {
+  const size = (s: CardLine): number => s.title.length + s.text.length
+  const bounded = all.map(s => (s.tier === "daemon" || s.text.length <= MAX_SECTION_CHARS ? s : { ...s, text: `${s.text.slice(0, MAX_SECTION_CHARS)}... (cut)` }))
+  let room = CARD_MAX_CHARS - 160 - bounded.filter(s => s.tier === "daemon").reduce((n, s) => n + size(s), 0)
+  let slots = CARD_MAX_SECTIONS - 1 - bounded.filter(s => s.tier === "daemon").length
+  const kept = new Set<CardLine>()
+  for (const tier of ["daemon", "declared", "argument"] as const) {
+    for (const s of bounded) {
+      if (s.tier !== tier) continue
+      if (tier === "daemon") { kept.add(s); continue }
+      if (slots > 0 && size(s) <= room) { slots -= 1; room -= size(s); kept.add(s) }
+    }
+  }
+  const out = bounded.filter(s => kept.has(s))
+  const dropped = bounded.filter(s => !kept.has(s))
+  if (dropped.length === 0) return out.map(({ title, text }) => ({ title, text }))
+  const named = dropped.filter(s => s.tier === "declared").map(s => s.title)
+  const extra = dropped.length - named.length
+  const text = [
+    named.length > 0 ? `${enumerate(named)} (declared by the tool)` : "",
+    extra > 0 ? `${extra} more argument line${extra === 1 ? "" : "s"}` : "",
+  ].filter(Boolean).join("; ")
+  return [...out.map(({ title, text }) => ({ title, text })), { title: "Cut", text: `${text} not shown: the card is too long` }]
 }
