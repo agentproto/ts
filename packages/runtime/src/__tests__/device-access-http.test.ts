@@ -442,7 +442,8 @@ describe("device pairing over HTTP", () => {
     it("a read tool exposed by an app of the grant, but outside its ui.tools, is refused to a device (header, cookie, and the app_tool_call envelope)", async () => {
       await withServer(async base => {
         const { token } = await connect(base, ["acme/exposer", "acme/exposer-headless"])
-        for (const headers of [{ authorization: `Bearer ${token}` }, { cookie: `agentproto_device=${token}` }]) {
+        const cases: Array<Record<string, string>> = [{ authorization: `Bearer ${token}` }, { cookie: `agentproto_device=${token}` }]
+        for (const headers of cases) {
           for (const wrap of [false, true]) {
             expect(await refused(await callTool(base, "acme/exposer", "imported:svc/peek", headers, wrap))).toBe(true)
           }
