@@ -555,6 +555,7 @@ test('non-auto providers do not get a join provider default (join gating unchang
 const FLASH = 'opencode-go/deepseek-v4.1-flash'
 const lifecycle = { destroy_on: 'workspace-close' }
 const mergedPreset = name => ({ ...reviewConfig, ...reviewConfig.agentPresets[name] })
+const opencodeConfig = mergedPreset('opencode-deepseek-free')
 // Presets inherit the top-level ladder (toReviewConfig spreads the preset over
 // the config), so the opencode presets are the ones that run on it.
 const ladderPresets = Object.entries(reviewConfig.agentPresets ?? {})
@@ -579,6 +580,16 @@ test('agentic-review.json: one 3-rung ladder at the top level, inherited by ever
   for (const rung of ladder) assert.deepEqual(rung.sandbox.lifecycle, lifecycle)
 })
 
+test('agentic-review.json: the top-level reviewer lane uses the Claude subscription, not OpenCode', () => {
+  assert.equal(reviewConfig.model, 'claude-sonnet-5-5')
+  assert.equal(reviewConfig.reviewerAdapter, 'claude-sdk')
+  assert.equal(reviewConfig.reviewerAuthMode, 'subscription')
+  assert.equal(reviewConfig.reviewerModel, 'claude-sonnet-5-5')
+  assert.deepEqual(reviewConfig.reviewerSandboxEnv, ['ANTHROPIC_AUTH_TOKEN', 'GITHUB_TOKEN'])
+  assert.equal(reviewConfig.reviewerTurnRetry, undefined)
+  assert.equal(reviewConfig.commands.fix.reviewerModel, undefined)
+})
+
 test('agentic-review.json: the only paid model anywhere in the ladders is the FLASH fallback rung', () => {
   const models = [reviewConfig, ...ladderPresets.map(([, p]) => p)].flatMap(c =>
     c.reviewerPlacement.ladder.map(r => r.model),
@@ -594,7 +605,19 @@ test('agentic-review.json: computer rungs ask for a distinct egress IP and the r
   assert.equal(sandbox.config.template, 'agentproto-workstation')
   assert.equal(sandbox.config.fleetCapacityWaitMs, 240000)
   assert.deepEqual(sandbox.config.egress.includes('github.com'), true)
+  assert.deepEqual(sandbox.config.egress.includes('api.anthropic.com'), true)
   assert.deepEqual(reviewConfig.reviewerPlacement.ladder[2].sandbox, sandbox)
+})
+
+test('agentic-review.json: the top-level subscription lane never uses the paid opencode-go rung', () => {
+  withEnv({ COMPUTER_CONTROLLER_URL: 'https://fleet.example', ...GO_ENV }, () => {
+    const { ladder } = reviewerPlacementFor(reviewConfig, 'review')
+    assert.deepEqual(ladder.map(r => [r.sandbox.provider, r.model]), [
+      ['computer', undefined],
+      ['e2b', undefined],
+    ])
+    assert.deepEqual(reviewerTurnRetryFor(reviewConfig, 'review'), undefined)
+  })
 })
 
 const TRANSIENT = ['rate-limit', 'upstream-5xx', 'no-output-stall']
@@ -612,9 +635,10 @@ const FULL_RETRY = {
 const { fallback: _paid, ...RETRY_NO_FALLBACK } = FULL_RETRY
 
 test('agentic-review.json: reviewerTurnRetry keeps the box defaults and adds usage-limit with the FLASH fallback', () => {
-  assert.deepEqual(reviewConfig.reviewerTurnRetry, FULL_RETRY)
-  for (const cls of TRANSIENT) assert.equal(reviewConfig.reviewerTurnRetry.on.includes(cls), true, `${cls} kept`)
-  assert.equal(reviewConfig.reviewerTurnRetry.maxRetries, 6)
+  assert.deepEqual(opencodeConfig.reviewerTurnRetry, FULL_RETRY)
+  for (const cls of TRANSIENT) assert.equal(opencodeConfig.reviewerTurnRetry.on.includes(cls), true, `${cls} kept`)
+  assert.equal(opencodeConfig.reviewerTurnRetry.maxRetries, 6)
+  assert.equal(reviewConfig.reviewerTurnRetry, undefined)
   assert.equal(reviewConfig.agentPresets['claude-cloud'].reviewerPlacement, null)
   assert.equal(reviewConfig.agentPresets['claude-cloud'].reviewerTurnRetry, null)
 })
@@ -642,7 +666,7 @@ test('ladder without a fleet URL: only the e2b rung survives, byte for byte the 
 
 test('ladder with a fleet URL and the Go key + allowlist: computer, e2b, computer(FLASH)', () => {
   withEnv({ COMPUTER_CONTROLLER_URL: 'https://fleet.example', ...GO_ENV }, () => {
-    const { ladder } = reviewerPlacementFor(reviewConfig, 'review')
+    const { ladder } = reviewerPlacementFor(opencodeConfig, 'review')
     assert.deepEqual(
       ladder.map(r => [r.sandbox.provider, r.model]),
       [
@@ -667,7 +691,7 @@ test('ladder with a fleet URL and the Go key + allowlist: computer, e2b, compute
 
 test('AGENT_REVIEW_PLACEMENT=e2b moves the e2b rung first and keeps the other rungs after it in order', () => {
   withEnv({ COMPUTER_CONTROLLER_URL: 'https://fleet.example', AGENT_REVIEW_PLACEMENT: 'e2b', ...GO_ENV }, () => {
-    const { ladder } = reviewerPlacementFor(reviewConfig, 'review')
+    const { ladder } = reviewerPlacementFor(opencodeConfig, 'review')
     assert.deepEqual(
       ladder.map(r => [r.sandbox.provider, r.model]),
       [
@@ -680,7 +704,7 @@ test('AGENT_REVIEW_PLACEMENT=e2b moves the e2b rung first and keeps the other ru
 })
 
 test('AGENT_REVIEW_PLACEMENT is ordered, case/space/comma tolerant, and unset or empty keeps the config order', () => {
-  const order = () => reviewerPlacementFor(reviewConfig, 'review').ladder.map(r => r.sandbox.provider)
+  const order = () => reviewerPlacementFor(opencodeConfig, 'review').ladder.map(r => r.sandbox.provider)
   withEnv({ COMPUTER_CONTROLLER_URL: 'https://fleet.example', AGENT_REVIEW_PLACEMENT: ' E2B , computer ', ...GO_ENV }, () => {
     assert.deepEqual(order(), ['e2b', 'computer', 'computer'])
   })
@@ -694,46 +718,46 @@ test('AGENT_REVIEW_PLACEMENT is ordered, case/space/comma tolerant, and unset or
 
 test('AGENT_REVIEW_PLACEMENT never adds a rung: a provider the config has no rung for is ignored, and no fleet still drops the computer rungs', () => {
   withEnv({ AGENT_REVIEW_PLACEMENT: 'computer,e2b' }, () => {
-    assert.deepEqual(reviewerPlacementFor(reviewConfig, 'review').ladder.map(r => r.sandbox.provider), ['e2b'])
+    assert.deepEqual(reviewerPlacementFor(opencodeConfig, 'review').ladder.map(r => r.sandbox.provider), ['e2b'])
   })
   withEnv({ COMPUTER_CONTROLLER_URL: 'https://fleet.example', AGENT_REVIEW_PLACEMENT: 'modal' }, () => {
-    assert.deepEqual(reviewerPlacementFor(reviewConfig, 'review').ladder.map(r => r.sandbox.provider), ['computer', 'e2b'])
+    assert.deepEqual(reviewerPlacementFor(opencodeConfig, 'review').ladder.map(r => r.sandbox.provider), ['computer', 'e2b'])
   })
 })
 
 test('ladder with a fleet URL but no allowlist entry: the paid rung and the paid fallback are dropped', () => {
   withEnv({ COMPUTER_CONTROLLER_URL: 'https://fleet.example', OPENCODE_GO_API_KEY: 'go-key' }, () => {
-    const { ladder } = reviewerPlacementFor(reviewConfig, 'review')
+    const { ladder } = reviewerPlacementFor(opencodeConfig, 'review')
     assert.deepEqual(ladder.map(r => r.sandbox.provider), ['computer', 'e2b'])
     for (const rung of ladder) assert.deepEqual(rung.sandbox.env.passthrough, ['OPENCODE_API_KEY', 'GITHUB_TOKEN'])
-    assert.deepEqual(reviewerTurnRetryFor(reviewConfig, 'review'), RETRY_NO_FALLBACK)
+    assert.deepEqual(reviewerTurnRetryFor(opencodeConfig, 'review'), RETRY_NO_FALLBACK)
     assert.equal(process.env.OPENCODE_CONFIG_CONTENT, undefined)
   })
 })
 
 test('the paid rung also needs the Go key, an allowlisted id alone is not enough', () => {
   withEnv({ COMPUTER_CONTROLLER_URL: 'https://fleet.example', AGENT_ALLOWED_METERED_MODELS: FLASH }, () => {
-    const { ladder } = reviewerPlacementFor(reviewConfig, 'review')
+    const { ladder } = reviewerPlacementFor(opencodeConfig, 'review')
     assert.deepEqual(ladder.map(r => r.sandbox.provider), ['computer', 'e2b'])
-    assert.deepEqual(reviewerTurnRetryFor(reviewConfig, 'review'), RETRY_NO_FALLBACK)
+    assert.deepEqual(reviewerTurnRetryFor(opencodeConfig, 'review'), RETRY_NO_FALLBACK)
   })
 })
 
 test('the allowlist is split on commas and whitespace and matched exactly', () => {
   withEnv(
     { COMPUTER_CONTROLLER_URL: 'https://fleet.example', OPENCODE_GO_API_KEY: 'k', AGENT_ALLOWED_METERED_MODELS: `x/y, ${FLASH}` },
-    () => assert.equal(reviewerPlacementFor(reviewConfig, 'review').ladder.length, 3),
+    () => assert.equal(reviewerPlacementFor(opencodeConfig, 'review').ladder.length, 3),
   )
   withEnv(
     { COMPUTER_CONTROLLER_URL: 'https://fleet.example', OPENCODE_GO_API_KEY: 'k', AGENT_ALLOWED_METERED_MODELS: `${FLASH}-x` },
-    () => assert.equal(reviewerPlacementFor(reviewConfig, 'review').ladder.length, 2),
+    () => assert.equal(reviewerPlacementFor(opencodeConfig, 'review').ladder.length, 2),
   )
 })
 
 test('with the Go key, OPENCODE_CONFIG_CONTENT points the Go provider at OPENCODE_GO_API_KEY and keeps existing config', () => {
   withEnv({ ...GO_ENV, OPENCODE_CONFIG_CONTENT: JSON.stringify({ theme: 'dark', provider: { other: { x: 1 } } }) }, () => {
-    reviewerTurnRetryFor(reviewConfig, 'review')
-    reviewerTurnRetryFor(reviewConfig, 'review')
+    reviewerTurnRetryFor(opencodeConfig, 'review')
+    reviewerTurnRetryFor(opencodeConfig, 'review')
     const inline = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT)
     assert.equal(inline.theme, 'dark')
     assert.deepEqual(inline.provider.other, { x: 1 })
@@ -744,7 +768,7 @@ test('with the Go key, OPENCODE_CONFIG_CONTENT points the Go provider at OPENCOD
 
 test('an unparseable inline OPENCODE_CONFIG_CONTENT is left untouched', () => {
   withEnv({ ...GO_ENV, OPENCODE_CONFIG_CONTENT: '{nope' }, () => {
-    reviewerTurnRetryFor(reviewConfig, 'review')
+    reviewerTurnRetryFor(opencodeConfig, 'review')
     assert.equal(process.env.OPENCODE_CONFIG_CONTENT, '{nope')
   })
 })
@@ -752,7 +776,7 @@ test('an unparseable inline OPENCODE_CONFIG_CONTENT is left untouched', () => {
 test('a ladder with no usable rung fails loudly instead of degrading to a host spawn', () => {
   withEnv({}, () => {
     const computerOnly = {
-      reviewerPlacement: { ladder: [reviewConfig.reviewerPlacement.ladder[0]] },
+      reviewerPlacement: { ladder: [opencodeConfig.reviewerPlacement.ladder[0]] },
       reviewerSandboxEnv: ['OPENCODE_API_KEY', 'GITHUB_TOKEN'],
     }
     assert.throws(() => reviewerPlacementFor(computerOnly, 'review'), /no placement rung is usable/)
@@ -761,7 +785,7 @@ test('a ladder with no usable rung fails loudly instead of degrading to a host s
 
 test('an opencode-go model is never routed on a non-opencode adapter', () => {
   withEnv({ COMPUTER_CONTROLLER_URL: 'https://fleet.example', ...GO_ENV }, () => {
-    const claude = { ...reviewConfig, reviewerAdapter: 'claude-sdk' }
+    const claude = { ...opencodeConfig, reviewerAdapter: 'claude-sdk' }
     assert.deepEqual(reviewerPlacementFor(claude, 'review').ladder.map(r => r.sandbox.provider), ['computer', 'e2b'])
     assert.deepEqual(reviewerTurnRetryFor(claude, 'review'), RETRY_NO_FALLBACK)
   })
@@ -802,7 +826,7 @@ const bindings = (input, extra = {}) => ({ input: { prNumber: 7, repo: 'agentpro
 
 test('step: a ladder config sets placement + turnRetry, no sandbox, cwd /home/user', () => {
   withEnv({ COMPUTER_CONTROLLER_URL: 'https://fleet.example', ...GO_ENV }, () => {
-    const b = bindings({ reviewConfig })
+    const b = bindings({ reviewConfig: opencodeConfig })
     assert.equal(step.sandbox(b), undefined)
     assert.deepEqual(
       step.placement(b).ladder.map(r => r.sandbox.provider),

@@ -300,7 +300,10 @@ test('the stage diagram names the fix + re-review loop and its bound', () => {
 // agent steps declare no `turnRetry`.
 
 const FLASH = 'opencode-go/deepseek-v4.1-flash'
-const reviewConfig = JSON.parse(readFileSync(new URL('../../agentic-review.json', import.meta.url), 'utf8'))
+const rawReviewConfig = JSON.parse(readFileSync(new URL('../../agentic-review.json', import.meta.url), 'utf8'))
+// The CI review lane resolves the primary OpenCode preset over the top-level
+// subscription lane; use that resolved config for the host-step policy tests.
+const reviewConfig = { ...rawReviewConfig, ...rawReviewConfig.agentPresets['opencode-deepseek-free'] }
 const ENV_KEYS = ['OPENCODE_GO_API_KEY', 'AGENT_ALLOWED_METERED_MODELS', 'OPENCODE_CONFIG_CONTENT', 'COMPUTER_CONTROLLER_URL']
 const withEnv = (vars, fn) => {
   const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]))
