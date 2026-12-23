@@ -47,11 +47,13 @@
  * `sandbox_*`, `session_gc_status`, `session_evidence` (ask the forge), `host_load`,
  * `daemon_health`, `llm_endpoint_status`, `mcp_*` (connect upstream or hold env).
  *
- * The hint only classifies a call as a read in two places: the harness's own
- * read-only mode, and the action gate's `read-only-hint` rule. Every name here
- * is also a declared no-effect action (`READ_ONLY_NATIVE_TOOLS`), which the
- * action gate reads BEFORE the hint, so the gate's answer does not change and
- * no `unclassified` refusal is lifted. `read-only-hints.test.ts` keeps both
+ * The hint set here reaches the client listing (`tools/list`, `tool_search`),
+ * which is what the harness's read-only mode reads. It does NOT reach the
+ * action gate: `withToolDenyGate` captures the registration's own hint before
+ * this proxy adds one, so the gate's `read-only-hint` rule never sees it. That
+ * is harmless today because every name here is also a declared no-effect
+ * action (`READ_ONLY_NATIVE_TOOLS`), which the gate reads on its own; do not
+ * rely on this annotation to classify a call in the gate. The test keeps both
  * lists, the action declarations and the tool docs in step.
  */
 
