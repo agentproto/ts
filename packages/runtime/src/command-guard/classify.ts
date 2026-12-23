@@ -7,7 +7,8 @@
  * standalone program. Unit tests call it directly; the shim tests run the
  * embedded copy.
  *
- * Rules (a command that is not heavy is never queued, never journaled):
+ * Rules (a command that is not heavy is never queued; a `targeted` one is only
+ * journaled, a `none` one is ignored):
  *   - package managers (`pnpm`, `npm`, `yarn`): install / i / add / ci, gate,
  *     and build / test / check-types with no package filter (or with `-r`) are
  *     heavy. A glob-free `--filter`/`-F` scopes the command; a test with a file
@@ -51,6 +52,8 @@ export interface CommandGuardClassifier {
    *  `vitest` starts in watch mode (vitest's own default) and is not judged. */
   classify(name: string, argv: readonly string[], cwd: string, opts?: { watchDefault?: boolean }): CommandGuardClass
   isHeavy(c: CommandGuardClass): boolean
+  /** Values of `--filter` / `-F` (before `--`), for the journal. */
+  filters(argv: readonly string[]): string[]
   /** Names the shim is installed under. */
   TOOLS: readonly string[]
 }
@@ -325,5 +328,7 @@ export function commandGuardClassifier(
 
   const isHeavy = (c: CommandGuardClass): boolean => c.kind !== "none" && c.kind !== "targeted"
 
-  return { classify, isHeavy, TOOLS }
+  const filters = (argv: readonly string[]): string[] => parse(argv, []).filters
+
+  return { classify, isHeavy, filters, TOOLS }
 }

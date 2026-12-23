@@ -324,26 +324,45 @@ command at once, with no wait and no slot, and says what stays allowed: one
 package (`--filter <pkg>`), one test file, a dependency build
 (`turbo run build --filter <pkg>^...`). Installs are never broad: they queue.
 
-**Saturated host.** Any of: an unexpired `WARN`/`CRIT` host guard marker
-(`~/.agentproto/host-guard/state.json`); a 1-minute load above 1.5 per core; or
+**Saturated host.** Either a 1-minute load above 1.5 per core, or
 memory exhausted, meaning swap at least 95% used and available RAM at most 5%
 at the same time (the limits `host health` grades `mem pressure` CRIT on;
 high swap alone does not count; a host with no swap configured counts on RAM
 alone). The shim measures load and memory itself, with
-no daemon round trip; a probe that fails counts as healthy.
+no daemon round trip; a probe that fails counts as healthy. The host guard
+marker (`~/.agentproto/host-guard/state.json`) does not hold a command: it is
+also armed for causes unrelated to load or memory. Its verdict is only recorded
+in the journal. `pnpm gate` still refuses to start on it.
 
 **Modes.** `observe` (default) only journals what it would have done. In
 `active` mode a heavy command on a saturated host, or when every slot is taken,
 **waits**: it prints one line naming the reason and the commands holding the
 slots, re-checks every few seconds, and runs as soon as health and a slot allow.
-After the max wait it exits 1. `off` passes everything through.
+After the max wait it exits 75, the code `pnpm gate` uses for "busy, not run";
+a broad command is refused with the same code. An error inside the guard lets
+the command through, journaled, except for an install, which is refused with
+exit 1. `off` passes everything through.
+
+**Wait of a session's own commands.** The daemon sets
+`AGENTPROTO_COMMAND_GUARD_TOP_WAIT=90` in the env of the agent sessions it
+starts: a command the session runs itself waits at most 90 s, less than the tool
+timeout of the agent CLI. The shim removes the variable from the env of the
+commands it runs, so inner tasks keep the full max wait, and ignores it for
+installs. Setup hooks do not get it.
+
+**Bypass.** `AGENTPROTO_COMMAND_GUARD_ALLOW=<reason>` runs a heavy command
+without waiting. It takes a normal slot when one is free, else one of 4 overflow
+slots, a separate pool that never delays another command; when those are taken
+too, it runs without a slot. An install only skips the saturated-host check: it
+still queues for its slot.
 
 **Slots.** At most N heavy commands run at once, machine-wide (default 2). A
 slot is a lock directory holding its owner's pid: a killed command never leaks
 one, the next waiter takes it over. A command started under an admitted one
 (say the `pnpm` calls of a `turbo run build`) passes without a slot: the shim
 marks its child env with `AGENTPROTO_COMMAND_GUARD_ADMITTED`, and also
-recognises a slot holder among its parent processes. A repo with turbo
+recognises a slot holder among its parent processes (when `ps` fails and it
+cannot tell, the command passes, journaled). A repo with turbo
 `"envMode": "strict"` should still add `AGENTPROTO_COMMAND_GUARD_ADMITTED` (and
 `AGENTPROTO_SESSION_ID` for the journal) to `globalPassThroughEnv`.
 
@@ -356,6 +375,7 @@ running sessions:
 | mode (`off`, `observe`, `active`) | `AGENTPROTO_COMMAND_GUARD` | `mode` | `observe` |
 | slots | `AGENTPROTO_COMMAND_GUARD_SLOTS` | `slots` | `2` |
 | max wait, seconds (`0` refuses at once) | `AGENTPROTO_COMMAND_GUARD_MAX_WAIT` | `max-wait` | `480` |
+| max wait of a session's own command, seconds (never raises the max wait) | `AGENTPROTO_COMMAND_GUARD_TOP_WAIT` | none | `90` in agent sessions, else unset |
 | broad commands (`deny` refuses at once, `queue` holds them like any heavy one) | `AGENTPROTO_COMMAND_GUARD_BROAD` | `broad` | `deny` |
 
 ```sh
@@ -365,10 +385,20 @@ AGENTPROTO_COMMAND_GUARD_ALLOW="release hotfix" pnpm build   # one journaled byp
 ```
 
 `AGENTPROTO_COMMAND_GUARD=off` in the daemon's own environment removes the
-shims from sessions spawned afterwards. Every heavy decision is appended to
-`~/.agentproto/command-guard/journal.jsonl` (command, session, class, verdict,
-load, swap and RAM, slot, wait seconds, decision: `allow`, `queued`, `deny`,
-`nested`, `bypass`, `would-deny`, `would-queue`).
+shims from sessions spawned afterwards.
+
+**Journal.** Decisions are appended to
+`~/.agentproto/command-guard/journal.jsonl`: command, session, caller
+(`AGENTPROTO_COMMAND_GUARD_CALLER`), cwd, parent pid, `--filter` values, class,
+host guard verdict, load, swap and RAM, kernel memory pressure level (macOS),
+saturation `reasons` (`load`, `memory`), slot, wait seconds, and the decision:
+`allow`, `queued`, `deny`, `nested`, `bypass`, `would-deny`, `would-queue`,
+`pass` (a targeted command, or a failed `ps` lookup) or `error`. Two more lines
+share the decision's `attempt` id: `phase: "waiting"` when a wait starts, so a
+killed waiter leaves a trace, and `phase: "finished"` with `runMs` and the exit
+code when the command ends. The full command line and environment values are
+never written. A command that is neither heavy nor targeted (`lint`, `dev`...)
+is not journaled.
 
 The shims only see a command resolved through PATH: an absolute path, an alias,
 or a tool a package script runs from `node_modules/.bin` is not seen (those run

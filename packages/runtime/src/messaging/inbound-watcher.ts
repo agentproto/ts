@@ -29,7 +29,7 @@ import { mkdirSync, writeFileSync, readFileSync, promises as fsp } from "node:fs
 import type { McpProxyRegistry } from "../mcp/proxy.js"
 import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, type SessionsRegistry } from "../sessions/contract.js"
 import { removedHarnessMessage } from "../harness-slug-hint.js"
-import { withCommandGuardEnv } from "../command-guard-shim.js"
+import { withSessionCommandGuardEnv } from "../command-guard-shim.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import {
   routeInboundMessage,
@@ -284,7 +284,7 @@ export function createInboundWatcher(opts: {
         cwd: state.input.cwd,
         configDir: adapterConfigDirFor(contactSessionId),
         ...(mcpServers ? { mcpServers } : {}),
-        env: await withCommandGuardEnv({
+        env: await withSessionCommandGuardEnv({
           [SESSION_ID_ENV]: contactSessionId,
           [WORKSPACE_SLUG_ENV]: "default",
         }),

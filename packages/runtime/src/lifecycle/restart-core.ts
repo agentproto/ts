@@ -194,7 +194,7 @@ import {
 import type { SandboxProviderResolver } from "../sandbox/adapters.js"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { handoverLineage, isLiveSession } from "../orchestration/lineage-handover.js"
-import { withCommandGuardEnv } from "../command-guard-shim.js"
+import { withSessionCommandGuardEnv } from "../command-guard-shim.js"
 import { redactOrchestratorScopeRef } from "../orchestration/orchestrator-scope-ref.js"
 
 /**
@@ -1705,7 +1705,7 @@ async function restartAgentSessionOnce(
       ...((await shouldDisableNativeMemory(memoryProjection !== undefined))
         ? { disableNativeMemory: true }
         : {}),
-      env: await withCommandGuardEnv({
+      env: await withSessionCommandGuardEnv({
         ...loadWorktreeSessionEnv(cwd), // the worktree's session env file, same layering as session-spawn.ts's localSpawnEnv
         ...cloudRestartEnv,
         [SESSION_ID_ENV]: restartedSessionId,

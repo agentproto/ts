@@ -78,7 +78,7 @@ import { type SpawnDedupeMode } from "./dedupe.js"
 import { evaluateSpawnAdmission, type SpawnAdmissionCheck, type SpawnDedupeSource } from "../action-hooks/spawn-admission.js"
 import type { AdmissionDecision } from "../action-hooks/types.js"
 import { loadProvenanceWrapGh, ensureGhShimDir, buildGhShimEnv, resolveGhCount, defaultGhCountLogPath } from "../git/provenance-shim.js"
-import { commandGuardHookEnv, withCommandGuardEnv } from "../command-guard-shim.js"
+import { commandGuardHookEnv, withSessionCommandGuardEnv } from "../command-guard-shim.js"
 import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "../git/provenance-skip.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import { type ClerkHookConfig } from "@agentproto/clerk"
 import { revokeSessionTokens } from "../sessions/credentials.js"
@@ -1140,7 +1140,7 @@ async function spawnAgentSessionOnce(
       }
       // Session identity (SESSION_ID_ENV's doc, sessions.ts) — minted above as `mintedSessionId`, before the child
       // ever exec's. `agent_start` has no caller-facing `env` passthrough, so this is the entire env for this spawn.
-      return withCommandGuardEnv({
+      return withSessionCommandGuardEnv({
         ...loadWorktreeSessionEnv(spawnCwd), // the worktree's session env file first, below everything explicit here
         // Blind-secrets env (fakes, proxy, CA) before everything else so no broker-supplied name can shadow an
         // identity var below.

@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { spawn, spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 
@@ -19,6 +19,7 @@ import {
   ensureCommandGuardShims,
   parseCommandGuardMode,
   withCommandGuardEnv,
+  withSessionCommandGuardEnv,
 } from "../command-guard-shim.js"
 
 let root: string
@@ -83,9 +84,11 @@ function runAsync(name: string, args: string[], env: Record<string, string> = {}
 
 const SLOT_BASE = (): string => join(home, "command-guard", "slot-locks", "slot")
 
+const OVERFLOW_BASE = (): string => join(home, "command-guard", "slot-locks", "overflow")
+
 /** Plant a held slot `i` owned by `pid`. */
-function plantSlot(i: number, pid: number): void {
-  const dir = i === 0 ? SLOT_BASE() : `${SLOT_BASE()}.${i}`
+function plantSlot(i: number, pid: number, base = SLOT_BASE()): void {
+  const dir = i === 0 ? base : `${base}.${i}`
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, "info.json"), JSON.stringify({ pid, startedAt: "2026-01-01T00:00:00.000Z", cwd: "/elsewhere", token: "t", command: "pnpm build" }))
 }
@@ -95,10 +98,29 @@ function deadPid(): number {
   return spawnSync(process.execPath, ["-e", "0"]).pid!
 }
 
-function journal(): Array<Record<string, unknown>> {
+/** Every journal line, `waiting` and `finished` ones included. */
+function journalLines(): Array<Record<string, unknown>> {
   const f = join(home, "command-guard", "journal.jsonl")
   if (!existsSync(f)) return []
   return readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l))
+}
+
+/** The admission decisions only: one line per judged command. */
+function journal(): Array<Record<string, unknown>> {
+  return journalLines().filter(line => line.phase === undefined)
+}
+
+/**
+ * A measured load the test can change while the shim waits: a preload replaces
+ * `os.loadavg()` with the number in a file. Returns the env and the setter.
+ */
+function adjustableLoad(): { env: Record<string, string>; set(load: number): void } {
+  const file = join(root, "load")
+  const preload = join(root, "load-preload.cjs")
+  writeFileSync(preload, `const fs = require("node:fs")\nrequire("node:os").loadavg = () => [Number(fs.readFileSync(${JSON.stringify(file)}, "utf8")), 0, 0]\n`)
+  const set = (load: number): void => writeFileSync(file, String(load))
+  set(100_000)
+  return { env: { AGENTPROTO_COMMAND_GUARD_LOAD: "", NODE_OPTIONS: `--require ${preload}` }, set }
 }
 
 function armHostGuard(verdict: string, expiresAt = FAR_FUTURE): void {
@@ -147,6 +169,27 @@ describe("withCommandGuardEnv (single injection point)", () => {
   })
 })
 
+describe("withSessionCommandGuardEnv (agent sessions)", () => {
+  const TOP_WAIT = "AGENTPROTO_COMMAND_GUARD_TOP_WAIT"
+  it("bounds the wait of a session's top-level commands, on top of the guard PATH", async () => {
+    const out = await withSessionCommandGuardEnv({ PATH: "/x" }, { shimDir: "/shims", processEnv: {} })
+    expect(out).toEqual({ PATH: ["/shims", "/x"].join(delimiter), [TOP_WAIT]: "90" })
+  })
+  it("keeps an explicit value from the session env", async () => {
+    const out = await withSessionCommandGuardEnv({ PATH: "/x", [TOP_WAIT]: "30" }, { shimDir: "/shims", processEnv: {} })
+    expect(out[TOP_WAIT]).toBe("30")
+  })
+  it("leaves env untouched when the guard is off", async () => {
+    const env = { PATH: "/x" }
+    expect(await withSessionCommandGuardEnv(env, { shimDir: "/shims", processEnv: { AGENTPROTO_COMMAND_GUARD: "off" } })).toBe(env)
+  })
+  it("does not reach callers that are not sessions", async () => {
+    const opts = { shimDir: "/shims", processEnv: { PATH: "/p" } }
+    expect(await withCommandGuardEnv({}, opts)).not.toHaveProperty(TOP_WAIT)
+    expect(await commandGuardHookEnv("sess_1", opts)).not.toHaveProperty(TOP_WAIT)
+  })
+})
+
 describe("shim files", () => {
   it("writes an executable shim per package manager", () => {
     for (const name of COMMAND_GUARD_BINARIES) expect(existsSync(join(shimDir, name))).toBe(true)
@@ -162,10 +205,10 @@ describe("observe mode (default)", () => {
     expect(j).toHaveLength(1)
     expect(j[0]).toMatchObject({ decision: "would-deny", mode: "observe", session: "sess_test", command: "pnpm build", class: "build" })
   })
-  it("journals the host-guard verdict", () => {
+  it("journals the host-guard verdict without acting on it", () => {
     armHostGuard("CRIT")
     run("pnpm", ["install"], CALM)
-    expect(journal()[0]).toMatchObject({ verdict: "CRIT", decision: "would-deny", class: "install" })
+    expect(journal()[0]).toMatchObject({ verdict: "CRIT", decision: "allow", class: "install", reasons: [] })
   })
 })
 
@@ -176,7 +219,7 @@ describe("active mode", () => {
   it("refuses heavy commands under load, without running the real binary", () => {
     for (const args of [["install"], ["i"], ["add", "left-pad"], ["build"], ["tsc"], ["check-types"], ["gate"], ["test"], ["run", "build"]]) {
       const r = run("pnpm", args, { ...ACTIVE, ...BUSY })
-      expect(r.status, args.join(" ")).toBe(1)
+      expect(r.status, args.join(" ")).toBe(75)
       expect(r.ran, args.join(" ")).toBe(false)
       expect(r.stderr).toContain("machine saturée")
       expect(r.stderr).toContain("pousse ta branche")
@@ -184,11 +227,13 @@ describe("active mode", () => {
     expect(journal().every(e => e.decision === "deny")).toBe(true)
   })
 
-  it("refuses on a WARN or CRIT host-guard verdict even with low load", () => {
+  it("admits a heavy command despite a WARN or CRIT host-guard marker when load and memory are healthy", () => {
     for (const verdict of ["WARN", "CRIT"]) {
       armHostGuard(verdict)
       const r = run("npm", ["run", "build"], { ...ACTIVE, ...CALM })
-      expect(r.status).toBe(1)
+      expect(r.status).toBe(0)
+      expect(r.ran).toBe(true)
+      expect(journal().at(-1)).toMatchObject({ decision: "allow", verdict })
     }
   })
 
@@ -224,20 +269,20 @@ describe("active mode", () => {
 
   it("holds a dependency-graph filter: it builds a set of packages, not one", () => {
     const r = run("pnpm", ["-F", "x...", "build"], { ...ACTIVE, ...BUSY })
-    expect(r.status).toBe(1)
+    expect(r.status).toBe(75)
     expect(r.ran).toBe(false)
     expect(r.stderr).toContain("machine saturée")
   })
 
   it("still refuses an install even when filtered", () => {
-    expect(run("pnpm", ["--filter", "x", "install"], { ...ACTIVE, ...BUSY }).status).toBe(1)
+    expect(run("pnpm", ["--filter", "x", "install"], { ...ACTIVE, ...BUSY }).status).toBe(75)
   })
 
   it("covers npm and yarn", () => {
-    expect(run("npm", ["ci"], { ...ACTIVE, ...BUSY }).status).toBe(1)
-    expect(run("npm", ["test"], { ...ACTIVE, ...BUSY }).status).toBe(1)
-    expect(run("yarn", [], { ...ACTIVE, ...BUSY }).status).toBe(1)
-    expect(run("yarn", ["build"], { ...ACTIVE, ...BUSY }).status).toBe(1)
+    expect(run("npm", ["ci"], { ...ACTIVE, ...BUSY }).status).toBe(75)
+    expect(run("npm", ["test"], { ...ACTIVE, ...BUSY }).status).toBe(75)
+    expect(run("yarn", [], { ...ACTIVE, ...BUSY }).status).toBe(75)
+    expect(run("yarn", ["build"], { ...ACTIVE, ...BUSY }).status).toBe(75)
     expect(run("yarn", ["test", "a.test.ts"], { ...ACTIVE, ...BUSY }).status).toBe(0)
   })
 
@@ -270,7 +315,7 @@ describe("mode sources", () => {
     mkdirSync(join(home, "command-guard"), { recursive: true })
     writeFileSync(join(home, "command-guard", "mode"), "active\n")
     writeFileSync(join(home, "command-guard", "max-wait"), "0\n")
-    expect(run("pnpm", ["build"], BUSY).status).toBe(1)
+    expect(run("pnpm", ["build"], BUSY).status).toBe(75)
     expect(run("pnpm", ["build"], { ...BUSY, AGENTPROTO_COMMAND_GUARD: "observe" }).status).toBe(0)
   })
 
@@ -298,7 +343,7 @@ describe("memory pressure", () => {
 
   it("counts swap and RAM exhausted together as saturated", () => {
     const r = run("pnpm", ["build"], { ...ACTIVE, ...CALM, AGENTPROTO_COMMAND_GUARD_MEMORY: "96,3" })
-    expect(r.status).toBe(1)
+    expect(r.status).toBe(75)
     expect(r.ran).toBe(false)
     expect(r.stderr).toContain("mémoire épuisée")
     expect(journal()[0]).toMatchObject({ decision: "deny", swapPercent: 96, memAvailablePercent: 3 })
@@ -317,35 +362,34 @@ describe("queue", () => {
   it("refuses a saturated host after the short host wait, not the long max wait, with the cause and the bypass", () => {
     armHostGuard("CRIT")
     const t0 = Date.now()
-    const r = run("pnpm", ["build"], { ...QUEUE, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "480", AGENTPROTO_COMMAND_GUARD_HOST_WAIT: "1" })
+    const r = run("pnpm", ["build"], { ...QUEUE, ...BUSY, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "480", AGENTPROTO_COMMAND_GUARD_HOST_WAIT: "1" })
     expect(Date.now() - t0).toBeLessThan(8000)
-    expect(r.status).toBe(1)
+    expect(r.status).toBe(75)
     expect(r.ran).toBe(false)
-    expect(r.stderr).toContain("host-guard CRIT")
-    expect(r.stderr).toContain("Raisons host-guard : test")
+    expect(r.stderr).toContain("charge 3.3 par coeur")
+    expect(r.stderr).not.toContain("host-guard")
     expect(r.stderr).toContain("swap 10%")
     expect(r.stderr).toContain("AGENTPROTO_COMMAND_GUARD_ALLOW=<raison>")
     expect(journal()[0]).toMatchObject({ decision: "deny", reasonCode: "host_pressure" })
   })
 
   it("refuses at once on host pressure when host-wait is 0", () => {
-    armHostGuard("CRIT")
     const t0 = Date.now()
-    const r = run("pnpm", ["build"], { ...QUEUE, AGENTPROTO_COMMAND_GUARD_HOST_WAIT: "0" })
+    const r = run("pnpm", ["build"], { ...QUEUE, ...BUSY, AGENTPROTO_COMMAND_GUARD_HOST_WAIT: "0" })
     expect(Date.now() - t0).toBeLessThan(4000)
-    expect(r.status).toBe(1)
+    expect(r.status).toBe(75)
     expect(journal()[0]).toMatchObject({ decision: "deny", reasonCode: "host_pressure" })
   })
 
   it("waits on a saturated host and runs once health recovers", async () => {
-    armHostGuard("CRIT")
-    const pending = runAsync("pnpm", ["build"], QUEUE)
+    const load = adjustableLoad()
+    const pending = runAsync("pnpm", ["build"], { ...QUEUE, ...load.env })
     await new Promise(r => setTimeout(r, 700))
-    rmSync(join(home, "host-guard", "state.json"))
+    load.set(0)
     const r = await pending
     expect(r.status).toBe(0)
     expect(r.stderr).toContain("en attente")
-    expect(r.stderr).toContain("host-guard CRIT")
+    expect(r.stderr).toContain("machine saturée")
     const j = journal()
     expect(j).toHaveLength(1)
     expect(j[0]).toMatchObject({ decision: "queued", slot: 0 })
@@ -353,11 +397,12 @@ describe("queue", () => {
   })
 
   it("announces waiting/admitted to worktree provisioning and only runs once its gate opens", async () => {
-    armHostGuard("CRIT")
+    const load = adjustableLoad()
     const status = join(root, "admission-status.jsonl")
     const gateBase = join(root, "admission-gate")
     const env = {
       ...QUEUE,
+      ...load.env,
       AGENTPROTO_WORKTREE_ADMISSION_STATUS: status,
       AGENTPROTO_WORKTREE_ADMISSION_GATE: gateBase,
     }
@@ -370,7 +415,7 @@ describe("queue", () => {
     await vi.waitFor(() => {
       expect(statusLines()).toContainEqual(expect.objectContaining({ state: "waiting" }))
     }, { timeout: 5000 })
-    rmSync(join(home, "host-guard", "state.json"))
+    load.set(0)
     await vi.waitFor(() => {
       expect(statusLines()).toContainEqual(expect.objectContaining({ state: "admitted" }))
     }, { timeout: 5000 })
@@ -384,11 +429,12 @@ describe("queue", () => {
   }, 12_000)
 
   it("does not fail open when the gate file exists but is still empty", async () => {
-    armHostGuard("CRIT")
+    const load = adjustableLoad()
     const status = join(root, "admission-empty-status.jsonl")
     const gateBase = join(root, "admission-empty-gate")
     const env = {
       ...QUEUE,
+      ...load.env,
       AGENTPROTO_WORKTREE_ADMISSION_STATUS: status,
       AGENTPROTO_WORKTREE_ADMISSION_GATE: gateBase,
     }
@@ -405,7 +451,7 @@ describe("queue", () => {
     // A guard shim that created the gate file before writing its content
     // leaves it empty: that must count as "not open yet", never admission.
     writeFileSync(`${gateBase}.${token}`, "")
-    rmSync(join(home, "host-guard", "state.json"))
+    load.set(0)
     await vi.waitFor(() => {
       expect(statusLines()).toContainEqual(expect.objectContaining({ state: "admitted" }))
     }, { timeout: 5000 })
@@ -423,7 +469,7 @@ describe("queue", () => {
     try {
       plantSlot(0, holder.pid!)
       const r = run("pnpm", ["build"], { ...QUEUE, AGENTPROTO_COMMAND_GUARD_SLOTS: "1", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "1" })
-      expect(r.status).toBe(1)
+      expect(r.status).toBe(75)
       expect(r.ran).toBe(false)
       expect(r.stderr).toContain(`pid ${holder.pid} (pnpm build)`)
       expect(r.stderr).toContain("1 commande(s) lourde(s)")
@@ -469,7 +515,7 @@ describe("queue", () => {
         AGENTPROTO_COMMAND_GUARD_HOME: join(root, "other-guard"),
         AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0",
       })
-      expect(denied.status).toBe(1)
+      expect(denied.status).toBe(75)
       expect(denied.ran).toBe(false)
       expect(denied.stderr).toContain("une installation est déjà en cours")
     } finally {
@@ -560,7 +606,7 @@ describe("queue", () => {
       writeFileSync(join(home, "command-guard", "slots"), "1\n")
       writeFileSync(join(home, "command-guard", "max-wait"), "0\n")
       plantSlot(0, holder.pid!)
-      expect(run("pnpm", ["build"], { AGENTPROTO_COMMAND_GUARD: "active", ...CALM }).status).toBe(1)
+      expect(run("pnpm", ["build"], { AGENTPROTO_COMMAND_GUARD: "active", ...CALM }).status).toBe(75)
       writeFileSync(join(home, "command-guard", "slots"), "2\n")
       expect(run("pnpm", ["build"], { AGENTPROTO_COMMAND_GUARD: "active", ...CALM }).status).toBe(0)
       expect(journal()[1]).toMatchObject({ decision: "allow", slot: 1 })
@@ -591,6 +637,229 @@ describe("queue", () => {
   })
 })
 
+describe("top-level wait", () => {
+  const ENV = {
+    AGENTPROTO_COMMAND_GUARD: "active",
+    AGENTPROTO_COMMAND_GUARD_SLOTS: "1",
+    AGENTPROTO_COMMAND_GUARD_TOP_WAIT: "90",
+    ...CALM,
+  }
+
+  /** Start a command while the only slot is taken, read the announced max
+   *  wait, then free the slot and let the command finish. */
+  async function announcedMaxWait(name: string, args: string[]): Promise<{ maxSec: number; status: number | null }> {
+    const holder = spawn("sleep", ["30"])
+    try {
+      plantSlot(0, holder.pid!)
+      const child = spawn(join(shimDir, name), args, { env: baseEnv(ENV) })
+      let stderr = ""
+      child.stderr.on("data", d => (stderr += String(d)))
+      const closed = new Promise<number | null>(resolvePromise => child.on("close", resolvePromise))
+      await vi.waitFor(() => expect(stderr).toContain("en attente"), { timeout: 5000 })
+      holder.kill()
+      return { maxSec: Number(/sur (\d+) s max/.exec(stderr)?.[1]), status: await closed }
+    } finally {
+      holder.kill()
+    }
+  }
+
+  it("bounds the session's own command to 90 s, and leaves its inner tasks at 480 s", async () => {
+    expect(await announcedMaxWait("pnpm", ["build"])).toEqual({ maxSec: 90, status: 0 })
+    // A light script takes no slot; the heavy command it starts is judged alone.
+    writeFileSync(join(realDir, "pnpm"), "#!/bin/sh\ntsup\n")
+    expect(await announcedMaxWait("pnpm", ["run", "bundle"])).toEqual({ maxSec: 480, status: 0 })
+  }, 15_000)
+
+  it("does not bound a top-level install", async () => {
+    expect(await announcedMaxWait("pnpm", ["install"])).toEqual({ maxSec: 480, status: 0 })
+  }, 15_000)
+
+  it("never lengthens a shorter max wait", () => {
+    const r = run("pnpm", ["build"], { ...ENV, ...BUSY, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" })
+    expect(r.status).toBe(75)
+    expect(journal()[0]!.waitSec as number).toBeLessThan(5)
+  })
+
+  it.each(["off", "observe", "active"])("strips the variable from the child env in %s mode", mode => {
+    writeFileSync(join(realDir, "pnpm"), `#!/bin/sh\necho "top=[$AGENTPROTO_COMMAND_GUARD_TOP_WAIT]" > "${join(root, "top.log")}"\n`)
+    for (const args of [["build"], ["lint"]]) {
+      expect(run("pnpm", args, { ...ENV, AGENTPROTO_COMMAND_GUARD: mode }).status).toBe(0)
+      expect(readFileSync(join(root, "top.log"), "utf8")).toBe("top=[]\n")
+    }
+  })
+})
+
+describe("bypass slots", () => {
+  const BYPASS = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_SLOTS: "1", AGENTPROTO_COMMAND_GUARD_ALLOW: "release hotfix" }
+  const holderOf = (dir: string): Record<string, unknown> => JSON.parse(readFileSync(join(dir, "info.json"), "utf8"))
+  let holder: ReturnType<typeof spawn>
+  beforeEach(() => {
+    holder = spawn("sleep", ["30"])
+  })
+  afterEach(() => {
+    holder.kill()
+  })
+
+  it("holds a normal slot on a saturated host", async () => {
+    const pending = runAsync("pnpm", ["build"], { ...BYPASS, ...BUSY, FAKE_SLEEP: "1" })
+    await vi.waitFor(() => expect(holderOf(SLOT_BASE())).toMatchObject({ command: "pnpm build", session: "sess_test" }), { timeout: 5000 })
+    expect((await pending).status).toBe(0)
+    expect(journal()[0]).toMatchObject({ decision: "bypass", slot: 0, reason: "release hotfix", reasonCode: "host_pressure" })
+    expect(existsSync(SLOT_BASE())).toBe(false)
+  })
+
+  it("holds an overflow slot when every normal slot is taken, without delaying a normal command", async () => {
+    plantSlot(0, holder.pid!)
+    const pending = runAsync("pnpm", ["build"], { ...BYPASS, ...CALM, FAKE_SLEEP: "2" })
+    await vi.waitFor(() => expect(holderOf(OVERFLOW_BASE())).toMatchObject({ command: "pnpm build" }), { timeout: 5000 })
+    rmSync(SLOT_BASE(), { recursive: true })
+    const normal = await runAsync("tsup", [], { ...BYPASS, ...CALM, AGENTPROTO_COMMAND_GUARD_ALLOW: "", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" })
+    expect(normal.status).toBe(0)
+    expect(existsSync(OVERFLOW_BASE())).toBe(true)
+    expect((await pending).status).toBe(0)
+    expect(existsSync(OVERFLOW_BASE())).toBe(false)
+    expect(journal()[0]).toMatchObject({ decision: "bypass", slot: 0, overflow: "held", reasonCode: "heavy_slots" })
+    expect(journal()[1]).toMatchObject({ command: "tsup", decision: "allow", slot: 0 })
+  }, 10_000)
+
+  it("reclaims an overflow slot whose holder died", () => {
+    plantSlot(0, holder.pid!)
+    for (let i = 0; i < 4; i++) plantSlot(i, i === 2 ? deadPid() : holder.pid!, OVERFLOW_BASE())
+    expect(run("pnpm", ["build"], { ...BYPASS, ...CALM }).status).toBe(0)
+    expect(journal()[0]).toMatchObject({ decision: "bypass", slot: 2, overflow: "held" })
+  })
+
+  it("runs without a slot, journaled, when the four overflow slots are taken", () => {
+    plantSlot(0, holder.pid!)
+    for (let i = 0; i < 4; i++) plantSlot(i, holder.pid!, OVERFLOW_BASE())
+    const r = run("pnpm", ["build"], { ...BYPASS, ...CALM })
+    expect(r.status).toBe(0)
+    expect(r.ran).toBe(true)
+    expect(journal()[0]).toMatchObject({ decision: "bypass", slot: null, overflow: "full" })
+  })
+
+  it("passes a command whose ancestor holds an overflow slot", () => {
+    plantSlot(0, holder.pid!)
+    plantSlot(0, process.pid, OVERFLOW_BASE())
+    const r = run("pnpm", ["build"], { ...BYPASS, ...CALM, AGENTPROTO_COMMAND_GUARD_ALLOW: "", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" })
+    expect(r.status).toBe(0)
+    expect(journal()[0]).toMatchObject({ decision: "nested" })
+  })
+})
+
+describe("journal", () => {
+  const ACTIVE = { AGENTPROTO_COMMAND_GUARD: "active" }
+
+  it("records a targeted command as pass, then finished, without probing the host", () => {
+    // Any probe would leave a trace: these stand in for the real tools.
+    for (const tool of ["ps", "sysctl", "vm_stat"]) {
+      writeFileSync(join(realDir, tool), `#!/bin/sh\necho ${tool} >> "${join(root, "probes.log")}"\n`)
+      chmodSync(join(realDir, tool), 0o755)
+    }
+    const r = run("pnpm", ["--filter", "@acme/x", "-F=ignored", "--filter=@acme/y", "test", "--token=hunter2"], {
+      ...ACTIVE, ...BUSY, AGENTPROTO_COMMAND_GUARD_MEMORY: "", AGENTPROTO_COMMAND_GUARD_CALLER: "tests", FAKE_EXIT: "3",
+    }, home)
+    expect(r.status).toBe(3)
+    const [pass, finished, ...rest] = journalLines()
+    expect(rest).toEqual([])
+    expect(pass).toMatchObject({
+      decision: "pass", class: "targeted", command: "pnpm test", session: "sess_test",
+      caller: "tests", ppid: process.pid, filters: ["@acme/x", "@acme/y"],
+    })
+    expect(pass!.cwd).toBe(realpathSync(home))
+    expect(finished).toMatchObject({ phase: "finished", decision: "pass", attempt: pass!.attempt, exitCode: 3 })
+    expect(finished!.runMs).toEqual(expect.any(Number))
+    expect(existsSync(join(root, "probes.log"))).toBe(false)
+    expect(JSON.stringify(journalLines())).not.toContain("hunter2")
+  })
+
+  it("still ignores a command that is neither heavy nor targeted", () => {
+    run("pnpm", ["lint"], { ...ACTIVE, ...CALM })
+    expect(journalLines()).toEqual([])
+  })
+
+  it.each(["observe", "active"])("writes a finished line for a heavy command in %s mode", mode => {
+    run("pnpm", ["build"], { ...CALM, AGENTPROTO_COMMAND_GUARD: mode, FAKE_EXIT: "2" })
+    const [decision, finished] = journalLines()
+    expect(finished).toMatchObject({ phase: "finished", attempt: decision!.attempt, exitCode: 2 })
+    expect(finished!.runMs).toEqual(expect.any(Number))
+  })
+
+  it("names the caller's parent, not the guard's own worker, for an install", () => {
+    run("pnpm", ["install"], { ...ACTIVE, ...CALM })
+    expect(journal()[0]).toMatchObject({ class: "install", decision: "allow", ppid: process.pid })
+  })
+
+  it("records the saturation codes and the kernel pressure level", () => {
+    run("pnpm", ["build"], { ...ACTIVE, ...BUSY, AGENTPROTO_COMMAND_GUARD_MEMORY: "96,3,4", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" })
+    expect(journal()[0]).toMatchObject({ decision: "deny", reasons: ["load", "memory"], memPressureLevel: 4 })
+  })
+
+  it.runIf(process.platform === "darwin")("measures the kernel pressure level next to the swap usage", () => {
+    writeFileSync(join(realDir, "sysctl"), [
+      "#!/bin/sh",
+      "for key in \"$@\"; do case $key in",
+      "  vm.swapusage) echo 'total = 1000.00M  used = 960.00M  free = 40.00M  (encrypted)' ;;",
+      "  kern.memorystatus_vm_pressure_level) echo 2 ;;",
+      "esac; done",
+    ].join("\n"))
+    writeFileSync(join(realDir, "vm_stat"), "#!/bin/sh\necho 'Mach Virtual Memory Statistics: (page size of 16384 bytes)'\necho 'Pages free: 1.'\n")
+    for (const tool of ["sysctl", "vm_stat"]) chmodSync(join(realDir, tool), 0o755)
+    run("pnpm", ["build"], { ...ACTIVE, ...CALM, AGENTPROTO_COMMAND_GUARD_MEMORY: "", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" })
+    expect(journal()[0]).toMatchObject({ swapPercent: 96, reasons: ["memory"], memPressureLevel: 2 })
+  })
+
+  it("leaves a waiting line when the waiting command is killed", async () => {
+    const child = spawn(join(shimDir, "pnpm"), ["build"], {
+      env: baseEnv({ ...ACTIVE, ...BUSY, AGENTPROTO_COMMAND_GUARD_HOST_WAIT: "30" }),
+      stdio: "ignore",
+    })
+    const exited = new Promise(resolvePromise => child.on("exit", resolvePromise))
+    try {
+      await vi.waitFor(() => expect(journalLines()).toHaveLength(1), { timeout: 5000 })
+    } finally {
+      child.kill("SIGKILL")
+      await exited
+    }
+    expect(journalLines()).toEqual([
+      expect.objectContaining({ phase: "waiting", decision: "waiting", command: "pnpm build", reasonCode: "host_pressure", reasons: ["load"] }),
+    ])
+  })
+
+  it("lets a command through, journaled, when the guard itself fails", () => {
+    // `slot-locks` is a file: taking a slot throws.
+    mkdirSync(join(home, "command-guard"), { recursive: true })
+    writeFileSync(join(home, "command-guard", "slot-locks"), "")
+    const r = run("pnpm", ["build"], { ...ACTIVE, ...CALM })
+    expect(r.status).toBe(0)
+    expect(r.ran).toBe(true)
+    expect(journal()[0]).toMatchObject({ decision: "error", command: "pnpm build" })
+  })
+})
+
+describe("ancestor lookup failure", () => {
+  // No `ps` on this PATH, and no env marker: the guard cannot tell whether the
+  // command runs under the slot holder (here it does: this process).
+  const NO_PS = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_SLOTS: "1", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0", ...CALM }
+
+  it("lets the command through at once, journaled", () => {
+    plantSlot(0, process.pid)
+    const r = run("pnpm", ["build"], { ...NO_PS, PATH: [shimDir, realDir].join(delimiter) })
+    expect(r.status).toBe(0)
+    expect(r.ran).toBe(true)
+    expect(r.stderr).not.toContain("en attente")
+    expect(journal()[0]).toMatchObject({ decision: "pass", reasonCode: "ps_failed", slot: null })
+  })
+
+  it("also when ps runs but fails", () => {
+    writeFileSync(join(realDir, "ps"), "#!/bin/sh\nexit 1\n")
+    chmodSync(join(realDir, "ps"), 0o755)
+    plantSlot(0, process.pid)
+    expect(run("pnpm", ["build"], NO_PS).status).toBe(0)
+    expect(journal()[0]).toMatchObject({ decision: "pass", reasonCode: "ps_failed" })
+  })
+})
+
 describe("build tools and exec forms", () => {
   const ACTIVE = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0", ...BUSY }
 
@@ -611,7 +880,7 @@ describe("build tools and exec forms", () => {
     ]
     for (const [name, args] of heavy) {
       const r = run(name, args, ACTIVE, root)
-      expect(r.status, `${name} ${args.join(" ")}`).toBe(1)
+      expect(r.status, `${name} ${args.join(" ")}`).toBe(75)
       expect(r.ran, `${name} ${args.join(" ")}`).toBe(false)
     }
   })
@@ -641,7 +910,7 @@ describe("build tools and exec forms", () => {
     mkdirSync(join(repo, "packages", "x"), { recursive: true })
     writeFileSync(join(repo, "turbo.json"), "{}")
     expect(run("turbo", ["run", "build"], ACTIVE, join(repo, "packages", "x")).status).toBe(0)
-    expect(run("turbo", ["run", "build"], ACTIVE, repo).status).toBe(1)
+    expect(run("turbo", ["run", "build"], ACTIVE, repo).status).toBe(75)
   })
 })
 
@@ -717,7 +986,7 @@ describe("broad (workspace-wide) commands", () => {
     const t0 = Date.now()
     // Calm host, every slot free: only the broad rule can refuse it.
     const r = run(name, argv, { ...ACTIVE, ...CALM }, ws)
-    expect(r.status).toBe(1)
+    expect(r.status).toBe(75)
     expect(r.ran).toBe(false)
     expect(r.stderr).toContain("tout le workspace")
     expect(r.stderr).toContain("CI")
@@ -855,10 +1124,10 @@ describe("injection coverage", () => {
     "messaging/inbound-watcher.ts",
     "sessions/registry-agent-host.ts",
     "index.ts",
-  ])("%s hands the adapter env through withCommandGuardEnv", file => {
+  ])("%s hands the adapter env through withSessionCommandGuardEnv", file => {
     const src = readFileSync(join(SRC, file), "utf8")
     const specifier = file.includes("/") ? "../command-guard-shim.js" : "./command-guard-shim.js"
     expect(src).toContain(`from "${specifier}"`)
-    expect(src).toMatch(/env: (await )?withCommandGuardEnv\(|return withCommandGuardEnv\(/)
+    expect(src).toMatch(/env: (await )?withSessionCommandGuardEnv\(|return withSessionCommandGuardEnv\(/)
   })
 })
