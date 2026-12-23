@@ -81,7 +81,7 @@ jobs:
           package-manager-cache: false
 
       - name: Conformance unit tests
-        run: node --test scripts/conformance/contract.test.mjs scripts/conformance/scenarios.test.mjs scripts/conformance/scope.test.mjs scripts/conformance/matrix.test.mjs scripts/adapter-pin-smoke.test.mjs
+        run: node --test scripts/conformance/contract.test.mjs scripts/conformance/scenarios.test.mjs scripts/conformance/scope.test.mjs scripts/conformance/matrix.test.mjs scripts/conformance/daemon.test.mjs scripts/adapter-pin-smoke.test.mjs
 
       - name: Plan
         id: plan
