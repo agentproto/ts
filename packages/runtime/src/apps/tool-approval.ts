@@ -11,6 +11,7 @@
  */
 import type { ToolHandle } from "@agentproto/tool"
 import type { ApprovalOrigin, ApprovalRequester, ApprovalStatus } from "../approvals/types.js"
+import type { ApprovalHostFacts } from "../approvals/classification.js"
 import { requestHumanApproval } from "../approvals/human-approval.js"
 import { principalOfOrigin } from "../approvals/origin.js"
 import { installedActionGate, type ActionGate } from "../permissions/action-gate.js"
@@ -33,7 +34,7 @@ export type ToolApprovalPolicy = (policy: string, tool: ToolHandle, args: Record
 export const defaultToolApprovalPolicy: ToolApprovalPolicy = () => "approve"
 type GateRecord = { id: string; status: ApprovalStatus }
 export interface AppToolApprovals {
-  request(input: { kind: string; target?: string; title: string; appId: string; preview: unknown; payload: unknown; expiresAt: string }, requester: ApprovalRequester): GateRecord
+  request(input: { kind: string; target?: string; title: string; appId: string; facts?: ApprovalHostFacts; preview: unknown; payload: unknown; expiresAt: string }, requester: ApprovalRequester): GateRecord
   wait(id: string, timeoutMs: number): Promise<GateRecord | undefined>
   consume(id: string, requester: ApprovalRequester, payload: unknown): unknown
 }
@@ -146,6 +147,12 @@ export async function authorizeAppTool(
     target: appTarget(appId, tool.id),
     title: `Approve ${tool.name}`,
     appId,
+    // The daemon runs the tool after the answer, so it can stop it; the app is the daemon's own mount.
+    facts: {
+      source: { type: "app", id: appId, verified: true },
+      control: "host",
+      reason: ask ? "unknown" : userMode === undefined ? "declared-default" : "shared-rule",
+    },
     ...(resolved?.approver !== undefined ? { approver: resolved.approver } : {}),
     preview: { appId, toolId: tool.id, approval: tool.approval, args: boundedPreview },
     payload,

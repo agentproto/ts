@@ -9,11 +9,12 @@
  * duplicating the wait loop.
  */
 
+import type { ApprovalHostFacts } from "./classification.js"
 import type { ApprovalApprover, ApprovalRequester, ApprovalStatus } from "./types.js"
 
 /** The engine surface the wait loop needs. Both call sites pass a superset. */
 export interface HumanApprovalEngine {
-  request(input: { kind: string; target?: string; title: string; appId?: string; approver?: ApprovalApprover; preview: unknown; payload: unknown; expiresAt: string }, requester: ApprovalRequester): { id: string; status: ApprovalStatus }
+  request(input: { kind: string; target?: string; title: string; appId?: string; approver?: ApprovalApprover; facts?: ApprovalHostFacts; preview: unknown; payload: unknown; expiresAt: string }, requester: ApprovalRequester): { id: string; status: ApprovalStatus }
   wait(id: string, timeoutMs: number): Promise<{ id: string; status: ApprovalStatus } | undefined>
   consume(id: string, requester: ApprovalRequester, payload: unknown): unknown
 }
@@ -43,7 +44,7 @@ export type HumanApprovalOutcome =
  */
 export async function requestHumanApproval(
   engine: HumanApprovalEngine,
-  input: { kind: string; target?: string; title: string; appId?: string; approver?: ApprovalApprover; preview: unknown; payload: unknown; expiresAt: string },
+  input: { kind: string; target?: string; title: string; appId?: string; approver?: ApprovalApprover; facts?: ApprovalHostFacts; preview: unknown; payload: unknown; expiresAt: string },
   requester: ApprovalRequester,
   opts: { deadline: number; signal?: AbortSignal; waitSliceMs?: number },
 ): Promise<HumanApprovalOutcome> {

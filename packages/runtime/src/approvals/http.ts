@@ -61,7 +61,6 @@ import {
   APPROVAL_CANCEL_REASON_MAX,
   ApprovalError,
   ApprovalNotPendingError,
-  parseApprovalStatus,
   type ApprovalChannel,
   type ApprovalRecord,
   type ApprovalReachOption,
@@ -69,6 +68,9 @@ import {
   type ApprovalWakeTarget,
 } from "./types.js"
 import type { ApprovalsEngine } from "./engine.js"
+import { approvalViewOf } from "./classification.js"
+import { parseProducerTarget } from "./producer-target.js"
+import { parseApprovalFilter } from "./filter.js"
 import { WEB_CLICK_CHANNEL } from "./registry.js"
 
 /** One adapter decide surface: the channel id its route decides as, and
@@ -450,8 +452,10 @@ export async function handleApprovals(
   if (path === "/approvals" && req.method === "GET") {
     const reqUrl = req.url ?? ""
     const qs = new URLSearchParams(reqUrl.includes("?") ? reqUrl.slice(reqUrl.indexOf("?") + 1) : "")
-    const status = parseApprovalStatus(qs.get("status"))
-    await sendJsonWithEtag(req, res, { approvals: engine.list(status ? { status } : undefined) })
+    const filter = parseApprovalFilter(qs)
+    const records = engine.list(Object.keys(filter).length > 0 ? filter : undefined)
+    // Each record carries its derived view; a stored record is never rewritten.
+    await sendJsonWithEtag(req, res, { approvals: records.map(r => ({ ...r, view: approvalViewOf(r) })) })
     return true
   }
 
@@ -475,6 +479,11 @@ export async function handleApprovals(
       })
       return true
     }
+    const checked = parseProducerTarget(body)
+    if (!checked.ok) {
+      json(res, 400, { error: checked.error, message: checked.message })
+      return true
+    }
     const originSession = parseOriginSessionId(body.originSessionId, auth.sessionExists)
     if (!originSession.ok) {
       json(res, 400, { error: originSession.error, message: originSession.message })
@@ -487,6 +496,8 @@ export async function handleApprovals(
           title: body.title,
           preview: body.preview,
           payload: body.payload,
+          ...(checked.target ? { target: checked.target } : {}),
+          ...(checked.category ? { declaredCategory: checked.category } : {}),
           ...(typeof body.taskId === "string" ? { taskId: body.taskId } : {}),
           ...(typeof body.appId === "string" ? { appId: body.appId } : {}),
           ...(typeof body.expiresAt === "string" ? { expiresAt: body.expiresAt } : {}),
