@@ -21,6 +21,9 @@ import type {
   StreamEvent,
 } from "../types.js"
 import { loadWhenWriterReleased } from "./thread-active-writer.js"
+import { createToolCallAnnouncements, resolvePermissionToolName } from "./permission-tool-name.js"
+
+export { resolvePermissionToolName } from "./permission-tool-name.js"
 
 /**
  * Outcome the host returns to the agent on a permission request.
@@ -56,9 +59,13 @@ export interface AcpPermissionRequestParams {
   options?: Array<{ optionId: string; name?: string; kind?: string }>
 }
 
-export type AcpPermissionHandler = (
+export type AcpPermissionHandler = ((
   params: AcpPermissionRequestParams
-) => Promise<AcpPermissionOutcome> | AcpPermissionOutcome
+) => Promise<AcpPermissionOutcome> | AcpPermissionOutcome) & {
+  /** Optional: receives every `session/update` notification of the connection
+   *  (see `createPlanModePermissionHandler`). */
+  observeUpdate?: (params: unknown) => void
+}
 
 /**
  * Default handler: pick the first option whose `kind` starts with
@@ -149,15 +156,6 @@ export const planModePermissionHandler: AcpPermissionHandler = params => {
     : { outcome: { outcome: "cancelled" } }
 }
 
-/** The MCP tool name Claude Code's ACP wrapper reports in
- *  `_meta.claudeCode.toolName`. Deliberately no fallback to `title`: a display
- *  title is not an identity, and plan is a no-side-effect boundary. */
-function permissionToolName(toolCall: AcpPermissionRequestParams["toolCall"]): string | undefined {
-  const meta = toolCall?._meta as { claudeCode?: { toolName?: unknown } } | undefined
-  const name = meta?.claudeCode?.toolName
-  return typeof name === "string" && name.length > 0 ? name : undefined
-}
-
 /**
  * Plan-mode handler that also approves the MCP tools an operator granted by
  * name. `allow` is the session's Claude Code allow rules
@@ -171,8 +169,9 @@ function permissionToolName(toolCall: AcpPermissionRequestParams["toolCall"]): s
 export function createPlanModePermissionHandler(allow: readonly string[] | undefined): AcpPermissionHandler {
   const mcpRules = (allow ?? []).filter(r => r.startsWith("mcp__") && !r.includes("("))
   if (mcpRules.length === 0) return planModePermissionHandler
-  return params => {
-    const name = permissionToolName(params.toolCall)
+  const announcements = createToolCallAnnouncements()
+  const handler: AcpPermissionHandler = params => {
+    const name = resolvePermissionToolName(params, announcements)
     if (
       name?.startsWith("mcp__") &&
       params.options?.length &&
@@ -182,6 +181,9 @@ export function createPlanModePermissionHandler(allow: readonly string[] | undef
     }
     return planModePermissionHandler(params)
   }
+  // The arm feeds every `session/update` here: the name of a tool call is
+  // known from its announcement even when the request omits it.
+  return Object.assign(handler, { observeUpdate: announcements.observeUpdate })
 }
 
 /** Picks the safe default permission handler for a requested AIP-45
@@ -310,7 +312,10 @@ export function createAcpProtocolArm(
         // (via `AcpClientOptions.handlers`), which is assignable to
         // `AcpPermissionRequestParams` — so no cast is needed on either side.
         handlers: {
-          requestPermission: async params => permissionHandler(params),
+          requestPermission: async (params: AcpPermissionRequestParams) => permissionHandler(params),
+          ...(permissionHandler.observeUpdate
+            ? { sessionUpdate: async (params: unknown) => permissionHandler.observeUpdate?.(params) }
+            : {}),
         },
       })
       // Attach any disconnect subscriber that arrived before the client
