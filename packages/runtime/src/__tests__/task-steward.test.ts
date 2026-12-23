@@ -139,7 +139,7 @@ describe("rule 2: a PR closed without merge", () => {
     h.ledger.settlePr(PR1, "closed")
     const rev = read(h, t.taskId).rev
     await announce(h, PR1, "closed")
-    expect(read(h, t.taskId)).toMatchObject({ status: "pending", rev })
+    expect(read(h, t.taskId)).toMatchObject({ status: "pending", rev: rev + 1 })
     expect(h.journal()).toMatchObject([{ rule: "pr-closed", effect: "flag", outcome: "applied" }])
     const mark = JSON.parse(read(h, t.taskId).meta!.flagged!)
     expect(mark).toMatchObject({ reason: `linked PR ${PR1} was closed without merge`, rule: "pr-closed" })
@@ -154,10 +154,16 @@ describe("the flag mark", () => {
     const h = harness()
     const t = mk(h)
     spawnFor(h, t.taskId, "sess_a", PR1)
-    await settle(h, PR1, "closed")
+    h.ledger.settlePr(PR1, "closed")
+    const rev0 = read(h, t.taskId).rev
+    await announce(h, PR1, "closed")
     const first = read(h, t.taskId)
     expect(first.meta?.flagged).toBeDefined()
     expect(first.status).toBe("pending")
+    // rev is the version: a client holding the pre-mark rev gets a conflict, not a silent overwrite
+    expect(first.rev).toBe(rev0 + 1)
+    expect(h.ledger.update({ taskId: t.taskId, rev: rev0, title: "late" }, OPERATOR)).toMatchObject({ ok: false, conflict: true })
+    expect(h.ledger.applySystem(t.taskId, { status: "cancelled", closedReason: "stale" }, { rev: rev0 })).toMatchObject({ ok: false, stale: true, reason: "rev" })
     // the same decision again: no effect at all
     expect(h.steward.decide({ kind: "pr-settled", url: PR1, state: "closed" }, APPLY)).toEqual([])
     await announce(h, PR1, "closed")
@@ -449,7 +455,7 @@ describe("idle wake", () => {
     expect(prompts).toEqual([])
   })
 
-  it("a flag on an in_progress task with a live owner neither bumps rev nor re-arms the reminder", async () => {
+  it("a flag on an in_progress task with a live owner bumps rev but not updatedAt, and does not re-arm the reminder", async () => {
     const h = harness()
     const t = mk(h)
     spawnFor(h, t.taskId, "sess_a", PR1)
@@ -461,6 +467,7 @@ describe("idle wake", () => {
     await wake.sweep()
     expect(prompts).toEqual(["sess_a"]) // the one reminder for this revision
     // The PR sweep's own link write bumps the revision (not the steward's doing): settle it first, let that reminder go out.
+    await new Promise(r => setTimeout(r, 5))
     h.ledger.settlePr(PR1, "closed")
     await wake.sweep()
     expect(prompts).toEqual(["sess_a", "sess_a"])
@@ -468,12 +475,12 @@ describe("idle wake", () => {
     await announce(h, PR1, "closed")
     const after = read(h, t.taskId)
     expect(after.meta?.flagged).toBeDefined()
-    expect(after).toMatchObject({ status: "in_progress", owner: "sess_a", rev: before.rev, updatedAt: before.updatedAt })
+    expect(after).toMatchObject({ status: "in_progress", owner: "sess_a", rev: before.rev + 1, updatedAt: before.updatedAt })
     await wake.sweep()
     expect(prompts).toEqual(["sess_a", "sess_a"]) // the steward's mark did not re-arm it
   })
 
-  it("a flag leaves an in_progress task untouched (no rev bump to re-arm a nudge)", async () => {
+  it("a flag keeps the status and updatedAt of an in_progress task", async () => {
     const h = harness()
     const t = mk(h)
     spawnFor(h, t.taskId, "sess_a", PR1)
@@ -481,7 +488,7 @@ describe("idle wake", () => {
     h.ledger.settlePr(PR1, "closed")
     const before = read(h, t.taskId)
     await announce(h, PR1, "closed")
-    expect(read(h, t.taskId)).toMatchObject({ rev: before.rev, updatedAt: before.updatedAt, status: "in_progress" })
+    expect(read(h, t.taskId)).toMatchObject({ rev: before.rev + 1, updatedAt: before.updatedAt, status: "in_progress" })
   })
 })
 
