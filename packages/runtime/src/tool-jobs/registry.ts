@@ -8,10 +8,11 @@
  * daemon: the wrapper and the boot sweep call it.
  */
 
-import { chmod, mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readdir, readFile, unlink } from "node:fs/promises"
 import { join } from "node:path"
 
 import { agentprotoHome } from "../agentproto-home.js"
+import { writeFileAtomic } from "../automation/atomic-write.js"
 import { createBackgroundJobRegistry, type BackgroundJob } from "../automation/background-jobs.js"
 import {
   TOOL_JOB_ID_PREFIX,
@@ -443,9 +444,8 @@ export function createToolJobRegistry(opts: ToolJobRegistryOptions = {}): ToolJo
   async function writeRecord(job: ToolJob, dir: string = dirOf()): Promise<void> {
     try {
       await mkdir(dir, { recursive: true, mode: 0o700 })
-      await writeFile(join(dir, `${job.id}.json`), JSON.stringify(job), { mode: 0o600 })
+      await writeFileAtomic(join(dir, `${job.id}.json`), JSON.stringify(job))
       await chmod(dir, 0o700).catch(() => {})
-      await chmod(join(dir, `${job.id}.json`), 0o600).catch(() => {})
     } catch {
       // Best effort: the in-memory record still serves `get`.
     }

@@ -80,6 +80,10 @@ const mergedLister: WorktreeStatusLister = async (_repoRoot, options) => {
   )
 }
 
+/** A released background job may still be writing its result file while the test tears down:
+ *  retry the removal instead of failing with ENOTEMPTY. */
+const RM_OPTS = { recursive: true, force: true, maxRetries: 10, retryDelay: 25 } as const
+
 describe("session_wrapup_plan", () => {
   it("classifies an idle, worktree-merged session as close, with an outer envelope of entries+totals", async () => {
     const { client, registry, close } = await buildHarness(mergedLister)
@@ -268,7 +272,7 @@ describe("session_wrapup_plan — background mode + per-repo status", () => {
       release()
       await close()
       registry.shutdown()
-      await rm(jobsDir, { recursive: true, force: true })
+      await rm(jobsDir, RM_OPTS)
     }
   })
 
@@ -293,7 +297,7 @@ describe("session_wrapup_plan — background mode + per-repo status", () => {
       release()
       await close()
       registry.shutdown()
-      await rm(jobsDir, { recursive: true, force: true })
+      await rm(jobsDir, RM_OPTS)
     }
   })
 
@@ -639,8 +643,8 @@ describe("session_wrapup_apply — targeted re-plan + background mode", () => {
       release()
       await close()
       registry.shutdown()
-      await rm(jobsDir, { recursive: true, force: true })
-      await rm(`${jobsDir}-apply`, { recursive: true, force: true })
+      await rm(jobsDir, RM_OPTS)
+      await rm(`${jobsDir}-apply`, RM_OPTS)
     }
   })
 
@@ -665,8 +669,8 @@ describe("session_wrapup_apply — targeted re-plan + background mode", () => {
       release()
       await close()
       registry.shutdown()
-      await rm(jobsDir, { recursive: true, force: true })
-      await rm(`${jobsDir}-apply`, { recursive: true, force: true })
+      await rm(jobsDir, RM_OPTS)
+      await rm(`${jobsDir}-apply`, RM_OPTS)
     }
   })
 })

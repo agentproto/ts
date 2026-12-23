@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 // Simulates the window in which a non-atomic `writeFile` has truncated its target but not yet
-// written the body: the second write first empties whatever path it is given, then waits.
+// written the body: the explicit rewrite first empties whatever path it is given, then waits.
 const gate = vi.hoisted(() => {
   const state = { calls: 0, release: () => {}, truncated: undefined as Promise<void> | undefined, markTruncated: () => {} }
   const hold = new Promise<void>(r => (state.release = r))
@@ -17,7 +17,8 @@ vi.mock("node:fs/promises", async orig => {
   return {
     ...real,
     writeFile: async (...a: Parameters<typeof real.writeFile>) => {
-      if (++gate.calls === 2) {
+      // Target the rewrite the test queues explicitly: its body carries the note "second".
+      if (String(a[1]).includes('"second"') && ++gate.calls === 1) {
         await real.writeFile(a[0], "", { mode: 0o600 })
         gate.markTruncated()
         await gate.hold
