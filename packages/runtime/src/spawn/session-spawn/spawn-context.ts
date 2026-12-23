@@ -29,6 +29,7 @@ import { type SpawnDedupeMode } from "../dedupe.js"
 import { type SpawnAdmission, type SpawnAdmissionCheck } from "../../action-hooks/spawn-admission.js"
 import { type ClerkHookConfig } from "@agentproto/clerk"
 import { type SecretSessionProvider } from "../../secret-session.js"
+import { type ParsedEnvTemplate } from "../../secrets/env-template.js"
 import type { Grant } from "@agentproto/policy"
 import { type AgentMemoryBinding } from "../../memory/stores.js"
 import { type NativeMemoryProjection } from "../../memory/digest.js"
@@ -110,6 +111,8 @@ export interface SpawnContext {
   secretSessionProvider: SecretSessionProvider | undefined
   /** Vault spaces for the blind-secrets session, resolved and validated at intake. */
   secretSpaces?: string[]
+  /** Parsed `secrets.envTemplate`, validated at intake. */
+  secretEnvTemplate?: ParsedEnvTemplate
   resolveProvenanceWrapGh: (() => Promise<boolean>) | undefined
   resolveFooterSkipRepos: (() => Promise<readonly string[]>) | undefined
   resolveFooterOwnerOrgs: (() => Promise<readonly string[]>) | undefined

@@ -40,6 +40,7 @@ import { parseAgentClerkHook } from "@agentproto/clerk"
 import { fingerprintAgentRole } from "../../orchestration/agent-role-refresh.js"
 import { currentSecretSessionProvider } from "../../secret-session.js"
 import { defaultSpacesFromConfig, resolveSecretSpaces } from "../../secrets/agent-lane.js"
+import { EnvTemplateError, parseEnvTemplate } from "../../secrets/env-template.js"
 import { loadConfig } from "../../config/config.js"
 import type { Grant } from "@agentproto/policy"
 import { type AgentMemoryBinding } from "../../memory/stores.js"
@@ -668,6 +669,14 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
   }
   const secretSessionProvider = ctx.input.secrets ? (deps.openSecretSession ?? currentSecretSessionProvider()) : undefined
   ctx.secretSessionProvider = secretSessionProvider
+  if (ctx.input.secrets?.envTemplate !== undefined && (ctx.input.sandbox !== undefined || ctx.input.cloud !== undefined || ctx.input.remoteParent !== undefined)) {
+    // The sandbox relay hands a box only its own blind block; template variables never cross it.
+    return {
+      ok: false,
+      code: "secrets_env_template_unsupported",
+      message: "agent_start: `secrets.envTemplate` is only supported for local spawns (not `sandbox`, `cloud` or a device).",
+    }
+  }
   if (ctx.input.secrets) {
     // Fakes and the proxy address are local to this host: a vendor cloud or a device cannot reach them. A
     // sandbox box can, only through the host relay (both flags on); otherwise the old refusal stands.
@@ -706,6 +715,26 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
     })
     if (!resolved.ok) return { ok: false, code: resolved.code, message: resolved.message }
     ctx.secretSpaces = resolved.spaces
+    if (ctx.input.secrets.envTemplate !== undefined) {
+      if (!secretSessionProvider.supportsEnvTemplate) {
+        return {
+          ok: false,
+          code: "secrets_env_template_unsupported",
+          message:
+            "agent_start: `secrets.envTemplate` needs the broker's agent lane (set AGENTPROTO_SECRETS_AGENT_LANE=1 on the daemon).",
+        }
+      }
+      try {
+        ctx.secretEnvTemplate = parseEnvTemplate(ctx.input.secrets.envTemplate)
+      } catch (err) {
+        // The message names a line and a variable only: never the template text.
+        return {
+          ok: false,
+          code: "secrets_env_template_invalid",
+          message: `agent_start: ${err instanceof EnvTemplateError ? err.message : "envTemplate is invalid"}`,
+        }
+      }
+    }
   }
   ctx.cwd = (ctx.input.cwd ?? (appBoundary && !ctx.input.workspaceSlug ? appBoundary.root : undefined)) as string
   let resolvedSlug = ctx.input.workspaceSlug

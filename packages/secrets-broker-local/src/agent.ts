@@ -22,6 +22,11 @@ export interface AgentSessionInput {
   secrets?: string[]
   /** Hosts a closed session may tunnel to blindly; must be pre-approved by the daemon's operator. */
   allowHosts?: string[]
+  /**
+   * Env-template references (`NAME` / `NAME.part`, at most 256): each becomes the session's fake token and
+   * widens the scope to its secret, so the broker refuses one that is unknown or outside `spaces`/`secrets`.
+   */
+  refs?: string[]
 }
 
 /** Result of opening an agent-lane session: fakes and the proxy address only, never a real value. */
@@ -35,6 +40,13 @@ export interface AgentSession {
   env: Record<string, string>
   /** Names of the secrets the session covers. */
   secrets: string[]
+  /** Reference → fake token, one per requested `refs` entry. */
+  tokens: Record<string, string>
+}
+
+/** A fake token used as an environment value: printable ASCII without spaces, bounded. */
+function validFakeToken(t: unknown): t is string {
+  return typeof t === "string" && t.length > 0 && t.length <= 512 && /^[\x21-\x7e]+$/.test(t)
 }
 
 const SEGMENT = /^[a-z0-9][a-z0-9_-]{0,31}$/
@@ -200,6 +212,8 @@ export class LocalBrokerAgent implements BrokerAgent {
     for (const sp of spaces) {
       if (!isValidSpace(sp)) throw new BrokerError("invalid_argument", "invalid space name (expected project/env or legacy)")
     }
+    const refs = i.refs ?? []
+    if (refs.length > 256) throw new BrokerError("invalid_argument", "at most 256 references")
     const sock = this.checkedSocket()
     const r = await unixJson<Record<string, unknown>>(sock, {
       method: "POST",
@@ -211,6 +225,7 @@ export class LocalBrokerAgent implements BrokerAgent {
         ...(secrets.length ? { secrets } : {}),
         ...(spaces.length ? { spaces } : {}),
         ...(i.allowHosts?.length ? { allow_hosts: i.allowHosts } : {}),
+        ...(refs.length ? { refs } : {}),
       }),
     })
     const sessionId = String(r.session_id ?? "")
@@ -223,6 +238,15 @@ export class LocalBrokerAgent implements BrokerAgent {
     const env: Record<string, string> = {}
     for (const e of Array.isArray(r.env) ? (r.env as Array<Record<string, unknown>>) : []) {
       if (acceptableEnvName(e?.name) && typeof e.value === "string") env[e.name] = e.value
+    }
+    const tokens: Record<string, string> = {}
+    for (const t of Array.isArray(r.tokens) ? (r.tokens as Array<Record<string, unknown>>) : []) {
+      const ref = typeof t?.ref === "string" ? t.ref : ""
+      if (!refs.includes(ref) || !validFakeToken(t.fake)) {
+        await this.revokeSession(sessionId).catch(() => undefined)
+        throw new BrokerError("internal", "broker returned an unusable token")
+      }
+      tokens[ref] = t.fake
     }
     let caBundlePath: string
     try {
@@ -238,6 +262,7 @@ export class LocalBrokerAgent implements BrokerAgent {
       caBundlePath,
       env,
       secrets: Array.isArray(r.secrets) ? r.secrets.map((n) => String(n)) : [],
+      tokens,
     }
   }
 
