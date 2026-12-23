@@ -69,6 +69,18 @@ export function floorReason(input: DetachResolveInput): DetachFloorReason | unde
  */
 export const BUILTIN_DETACH_NATIVE_TOOLS: readonly string[] = ["mcp_imported_call", "app_tool_call", "command_execute"]
 
+/**
+ * The wait family (design 5): tools converted to a subscription at the threshold, by bare name.
+ * One line per tool, each with its own `afterMs` (the PR that registers the tool's adapter adds it).
+ * Empty until then.
+ */
+export const BUILTIN_DETACH_WAIT_TOOLS: Readonly<Record<string, DetachSetting>> = Object.freeze({})
+
+/** True when `tool` (a bare native name) is in a built-in table: it gets the optional `detach` argument. */
+export function isBuiltinDetachTool(tool: string): boolean {
+  return BUILTIN_DETACH_NATIVE_TOOLS.includes(tool) || Object.hasOwn(BUILTIN_DETACH_WAIT_TOOLS, tool)
+}
+
 /** Built-in defaults by target-id pattern: exposed app tools (`app:<id>/<tool>`). */
 export const BUILTIN_DETACH_PATTERNS: readonly string[] = ["app:*"]
 
@@ -78,6 +90,7 @@ const BUILTIN_SETTING: Readonly<DetachSetting> = Object.freeze({ mode: "auto" })
 export function builtinDetachSetting(targetId: string): DetachSetting | undefined {
   const native = nativeName(targetId)
   if (native !== undefined && BUILTIN_DETACH_NATIVE_TOOLS.includes(native)) return BUILTIN_SETTING
+  if (native !== undefined && Object.hasOwn(BUILTIN_DETACH_WAIT_TOOLS, native)) return BUILTIN_DETACH_WAIT_TOOLS[native]
   if (BUILTIN_DETACH_PATTERNS.some(p => targetMatches(p, targetId))) return BUILTIN_SETTING
   return undefined
 }
