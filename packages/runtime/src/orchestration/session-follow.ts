@@ -32,7 +32,7 @@
  */
 
 import { agentprotoHome } from "../agentproto-home.js"
-import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 
 import { DELIVERY_LEDGER_FILE, appendLedgerLine } from "@agentproto/delivery/ledger-writer"
@@ -54,6 +54,7 @@ import {
 
 import type { ActivityRecord } from "./activity-projection.js"
 import type { Sentinel } from "@agentproto/sentinel"
+import { compactParkedJournal, isParkedDigestExpired, type ParkedDigest } from "./follow-parked-journal.js"
 import { allowPrDelivery, openPrSentJournal, prSignalOf } from "./follow-pr.js"
 import { readTranscriptTail } from "../sessions/index-store.js"
 import { createSessionMessage, type SessionMessage } from "../messaging/session-message.js"
@@ -704,9 +705,11 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
       return 0
     }
     const delivered: string[] = []
+    const expired = new Set<string>()
+    const isExpired = (e: ParkedDigest): boolean => isParkedDigestExpired(e, id => registry.peek(id), nowMs())
     for (const line of raw.split("\n")) {
       if (!line.trim()) continue
-      let entry: { follower?: string; text?: string; urgency?: string }
+      let entry: ParkedDigest
       try {
         entry = JSON.parse(line) as typeof entry
       } catch {
@@ -720,7 +723,10 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
       // id, so follow the lineage instead of orphaning it.
       let target: string | undefined = entry.follower
       if (!isDeliverableNow(registry.peek(target))) target = resolveSuccessor(id => registry.peek(id), entry.follower)
-      if (target === undefined || !isDeliverableNow(registry.peek(target))) continue
+      if (target === undefined || !isDeliverableNow(registry.peek(target))) {
+        if (isExpired(entry)) expired.add(line)
+        continue
+      }
       // Legacy journal lines carry no urgency; they predate the field and
       // were always next-turn, so default to that rather than inventing one.
       const urgency: FollowUrgency = entry.urgency === "fyi" ? "fyi" : "next-turn"
@@ -738,17 +744,10 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
       }
       delivered.push(line)
     }
-    if (delivered.length === 0) return 0
-    // Re-read so a digest parked while the sends were in flight survives.
+    if (delivered.length === 0 && expired.size === 0) return 0
     try {
-      const remaining = readFileSync(parkedPath, "utf8").split("\n").filter(l => l.trim())
-      for (const line of delivered) {
-        const at = remaining.indexOf(line)
-        if (at >= 0) remaining.splice(at, 1)
-      }
-      const tmp = `${parkedPath}.tmp`
-      writeFileSync(tmp, remaining.length > 0 ? remaining.join("\n") + "\n" : "", { mode: 0o600 })
-      renameSync(tmp, parkedPath)
+      const dropped = compactParkedJournal(parkedPath, delivered, expired, isExpired)
+      if (dropped > 0) log(`[session-follow] dropped ${dropped} parked digest(s) older than 30 days whose follower ended or is gone`)
     } catch (err) {
       log(`[session-follow] failed to compact the parked journal: ${describeError(err)}`)
     }
