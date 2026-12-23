@@ -240,7 +240,7 @@ directory.
 token can run it, and the daemon cannot tell your shell from an agent's. Do not
 rely on it to stop a session approving its own commit; treat it as a prompt for
 the human, and keep agents away from `policy ack` by instruction (the repo's
-`AGENTS.md` does this for `gh pr merge` in the same way).
+`AGENTS.md` sets the conditions for `gh pr merge` in the same way).
 
 ## What it doesn't do
 
