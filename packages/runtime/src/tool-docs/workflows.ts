@@ -17,7 +17,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
   workflow: [
     "Call `workflow_start` (inline `stages`) or `workflow_run_file` (a WORKFLOW.md `path`): it returns a `runId` at once.",
     "The session that called `workflow_start` or `workflow_run_file` gets one notice when the run succeeds or fails, and it starts a turn if the session is idle (it queues behind a busy turn). Approval and input pauses only land in its inbox.",
-    "Poll `workflow_status` with that `runId`; read `awaitingApproval` or `awaitingSuspend` when the run is parked, or page `run_events` with `sinceSeq`.",
+    "Do not loop on `workflow_status` to wait for the end: the caller is told about the outcome. Use `workflow_status` with that `runId` to look at progress or a parked run; read `awaitingApproval` or `awaitingSuspend` when the run is parked, or page `run_events` with `sinceSeq`.",
     "Answer a parked run with `workflow_escalation_resolve`; on `failed` or `cancelled`, call `workflow_retry` to start a new run that replays the steps already done.",
     "When it is `done`, read artifacts with `workflow_artifact_get` and copy one out with `workflow_publish`.",
   ],

@@ -35,7 +35,7 @@ const adapter: AgentAdapterResolver = vi.fn(async () => ({
   commandPreview: "mock-adapter",
 }))
 
-type Sender = (msg: SessionMessage) => Promise<unknown>
+type Sender = SessionsRegistry["sendMessage"]
 
 /**
  * A runner whose single step spawns a fake session. `outcome` decides how the
@@ -54,18 +54,15 @@ function setup(outcome: "done" | "fail" | "hang", sendMessage: Sender) {
     startedAt: "t",
     ...(outcome === "fail" ? { awaitingInput: true } : {}),
   })
-  const registry = {
-    spawnAgent: vi.fn(() => desc("sess_step")),
-    sendPrompt: vi.fn(async (sessionId: string) => {
-      if (outcome === "done") bus.emit({ type: "session:turn-end", sessionId, awaitingInput: false, ts: "t" })
-      if (outcome === "fail") bus.emit({ type: "session:awaiting-input", sessionId, ts: "t" })
-    }),
-    get: vi.fn((id: string) => (id === "sess_step" ? desc(id) : undefined)),
-    findByIdOrName: vi.fn(() => undefined),
-    kill: vi.fn(),
-    forget: vi.fn(),
-    sendMessage: vi.fn(sendMessage),
-  } as unknown as SessionsRegistry
+  const registry = createSessionsRegistry({ persist: false })
+  registries.push(registry)
+  vi.spyOn(registry, "spawnAgent").mockImplementation(() => desc("sess_step"))
+  vi.spyOn(registry, "sendPrompt").mockImplementation(async (sessionId: string) => {
+    if (outcome === "done") bus.emit({ type: "session:turn-end", sessionId, awaitingInput: false, ts: "t" })
+    if (outcome === "fail") bus.emit({ type: "session:awaiting-input", sessionId, ts: "t" })
+  })
+  vi.spyOn(registry, "get").mockImplementation(id => (id === "sess_step" ? desc(id) : undefined))
+  vi.spyOn(registry, "sendMessage").mockImplementation(sendMessage)
   const runner = createWorkflowRunner({
     registry,
     sessionEvents: bus,
@@ -195,7 +192,7 @@ describe("workflow outcome notice to the caller", () => {
     const caller = real.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: callerAgent, adapterSlug: "fake" })
     expect(turns).toEqual([])
 
-    const { runner } = setup("done", msg => real.sendMessage(msg, { source: "workflow", origin: "test" }))
+    const { runner } = setup("done", (msg, o) => real.sendMessage(msg, o))
     const run = await runner.start({ workflowId: "w", stages: oneStep, callerSessionId: caller.id })
 
     await vi.waitFor(() => expect(turns).toHaveLength(1))
