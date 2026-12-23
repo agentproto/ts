@@ -39,10 +39,11 @@ import type { FollowupsConfig } from "../followups/config.js"
 export type { FollowupsConfig, FollowupsLauncherConfig } from "../followups/config.js"
 import type { SentinelRoute, SentinelRoutingMode } from "@agentproto/sentinel"
 import { validateConfig } from "./config-schema.js"
+import type { DaemonServiceConfig } from "./daemon-service-keys.js"
 
 export const CONFIG_VERSION = 1 as const
 
-export interface DaemonConfig {
+export interface DaemonConfig extends DaemonServiceConfig {
   /** Delivery supervision of push feeds (AIP-60 feeds): periodic check of the
    *  source's delivery history, bounded redelivery, ingress alerts. Off by
    *  default: it makes real GitHub calls (one listing per hook every 5 min,
@@ -87,15 +88,6 @@ export interface DaemonConfig {
    *  Pair with a curated list (e.g. `["http://localhost:3000"]`) for
    *  hardened setups. Default false. */
   strictOrigins?: boolean
-  /** Server label sent in tunnel hello frames. */
-  label?: string
-  /** Bearer token gating the gateway at boot (`AuthOptions` with
-   *  `mode: "bearer"`). Unlike `remote_enable`'s ephemeral quick-tunnel
-   *  token, this one lives in config.json and survives daemon restarts.
-   *  Set via `agentproto config set daemon.authToken <token>` (e.g.
-   *  `$(openssl rand -hex 32)`). Unset ⇒ the gateway boots with
-   *  `mode: "none"` — fully open on loopback, same as today. */
-  authToken?: string
   /** Opt-in eager resume-on-boot (session-survivability plan §5
    *  "Opt-in vs automatic", PR-4). When true, a daemon restart doesn't just
    *  leave agent-cli sessions dead-but-lazy-resumable — the boot pass eagerly

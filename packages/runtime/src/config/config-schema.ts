@@ -26,6 +26,7 @@ import { FOLLOWUPS_CONFIG_KEYS, followupsConfigSchema, followupsLauncherSchema }
 export { followupsLauncherSchema }
 import { TOOLS_DETACH_CONFIG_KEYS, toolsDetachSchema } from "./tools-detach-schema.js"
 import { SESSION_ARTIFACT_CONFIG_KEYS, sessionArtifactAllowedDirsSchema } from "./artifact-allowlist-config.js"
+import { DAEMON_SERVICE_KEYS } from "./daemon-service-keys.js"
 import { APPROVAL_GRANTS_CONFIG_KEYS } from "../approvals/grants-config.js"
 import { APP_DATA_BINDS_CONFIG_KEYS, appDataBindsSchema } from "../apps/data-bindings-config.js"
 import { ACCOUNT_SLOT_NAME_RE, SLOT_REF_PREFIX } from "../accounts/slot-ref.js"
@@ -449,6 +450,7 @@ const daemonConfigSchema: z.ZodType<DaemonConfig> = z
       .optional(),
     strictOrigins: z.boolean().optional(),
     label: z.string().optional(),
+    env: z.record(z.string(), z.string()).optional(),
     authToken: z.string().optional(),
     resumeSessionsOnBoot: z.boolean().optional(),
     bootResumePolicy: z.enum(["all", "keepalive"]).optional(),
@@ -1463,25 +1465,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     help: "When true, only origins in allowedOrigins are trusted (no auto-trust of localhost-on-any-port). Lockout: pairs with allowedOrigins.",
     default: false,
   },
-  {
-    path: "daemon.label",
-    schema: str,
-    apply: "restart",
-    writable: true,
-    section: "daemon",
-    label: "Server label",
-    help: "Label sent in tunnel hello frames.",
-  },
-  {
-    path: "daemon.authToken",
-    schema: str,
-    apply: "restart",
-    secret: true,
-    writable: false,
-    section: "daemon",
-    label: "Auth token",
-    help: "Bearer token gating the gateway at boot. Unset ⇒ mode \"none\" (open on loopback). Set via the CLI, never through config_set.",
-  },
+  ...DAEMON_SERVICE_KEYS,
   {
     path: "daemon.resumeSessionsOnBoot",
     schema: bool,

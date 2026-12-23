@@ -630,6 +630,24 @@ export async function guardInstalledSystemdNode(home: string = homedir()): Promi
   }
 }
 
+/** The plist can carry `daemon.env` values, so only its owner may read it.
+ *  `mode` covers a new file, `chmod` one written by an earlier version. */
+async function writePlist(path: string, data: string): Promise<void> {
+  await fs.writeFile(path, data, { encoding: "utf8", mode: 0o600 })
+  await fs.chmod(path, 0o600)
+}
+
+/** `daemon.env` as rendered into the service definition. The config file is
+ *  hand-edited, so an entry launchd could not take (malformed name, non-string
+ *  value) is dropped here rather than breaking the plist. */
+export function daemonServiceEnv(cfg: AgentprotoConfig): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(cfg.daemon?.env ?? {}).filter(
+      ([name, value]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && typeof value === "string",
+    ),
+  )
+}
+
 /** Builds the `serve` argv from `daemon.*` config keys — shared between the
  *  one-time `install` snapshot and the PATH self-heal on `start`/`restart`,
  *  which re-derives the same argv rather than parsing it back out of the
@@ -677,7 +695,7 @@ async function runInstall(args: readonly string[]): Promise<number> {
     // install never inherits launchd's default cwd (/) and then fails writing
     // `<workspace>/.agentproto`.
     workingDirectory: cfg.daemon?.workspace ?? (process.env.HOME ?? homedir()),
-    env: undefined,
+    env: daemonServiceEnv(cfg),
   })
 
   if (values["dry-run"]) {
@@ -690,7 +708,7 @@ async function runInstall(args: readonly string[]): Promise<number> {
 
   await fs.mkdir(dirname(p.plist), { recursive: true })
   await fs.mkdir(dirname(p.log), { recursive: true })
-  await fs.writeFile(p.plist, plist, "utf8")
+  await writePlist(p.plist, plist)
   process.stdout.write(`agentproto daemon: wrote ${p.plist}\n`)
   process.stdout.write(
     `agentproto daemon: service will run:\n${renderServiceTarget(p.argv[0], process.argv[1] ?? null)}`,
@@ -1344,7 +1362,7 @@ export async function refreshPlistPathIfNeeded(opts: RefreshPlistPathOpts): Prom
     env: opts.env,
   })
   if (plist === opts.currentXml) return false
-  const writeFile = opts.writeFile ?? (async (path, data) => fs.writeFile(path, data, "utf8"))
+  const writeFile = opts.writeFile ?? writePlist
   await writeFile(opts.plistPath, plist)
 
   // Re-bootstrap so the running launchd job picks up the rewritten plist —
@@ -1434,7 +1452,7 @@ export async function refreshPlistPathIfNeeded(opts: RefreshPlistPathOpts): Prom
 /** Real wiring for {@link refreshPlistPathIfNeeded}: reads the actual plist
  *  off disk, probes a real login shell, reloads config for the argv. Never
  *  throws — this is best-effort and must never block a `start`/`restart`. */
-async function selfHealDaemonPath(
+export async function selfHealDaemonPath(
   run: LaunchctlFn,
   opts: { beforePid?: number | null } = {},
 ): Promise<boolean> {
@@ -1457,7 +1475,7 @@ async function selfHealDaemonPath(
       freshPath,
       run,
       workingDirectory: cfg.daemon?.workspace ?? (process.env.HOME ?? homedir()),
-      env: undefined,
+      env: daemonServiceEnv(cfg),
       oldPid: opts.beforePid ?? null,
     })
   } catch {
