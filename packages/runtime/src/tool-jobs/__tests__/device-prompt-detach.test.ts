@@ -152,6 +152,8 @@ describe("device_prompt detach", { timeout: 30_000 }, () => {
     const cancelled = parse(await t.client.callTool({ name: "tool_job_cancel", arguments: { jobId: detached.jobId } }))
     // The poll ended, but the remote turn goes on: a local abort proves nothing about it.
     expect(cancelled).toMatchObject({ cancelled: true, stopped: "unknown" })
+    expect(String(cancelled.note)).toMatch(/Nothing was sent to the host/)
+    expect(String(cancelled.note)).not.toMatch(/upstream/)
     expect(t.jobs.get(String(detached.jobId))?.status).toBe("cancelled")
     // The first poll never ran: the 10 s sleep was cut by the abort.
     expect(t.remote.gets).toBe(0)

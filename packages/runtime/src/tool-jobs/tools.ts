@@ -14,6 +14,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
 import type { ToolJob, ToolJobRegistry } from "./types.js"
+import { runToolCancelNote } from "./detach-config.js"
 import { handlerStopped } from "./with-tool-detach.js"
 
 /** How long `tool_job_cancel` waits to learn whether the work really stopped. */
@@ -82,13 +83,14 @@ export function registerToolJobTools(server: McpServer, deps: ToolJobToolsDeps):
 
   server.tool(
     "tool_job_cancel",
-    "Cancel a running tool job: its abort signal fires and the job settles as cancelled. A job that already settled is left as it is. `stopped` says whether the work really ended within 3 s: `true`; `false` when the tool ignores its abort signal and may still be running; `unknown` for an imported tool, where the upstream server only receives an advisory cancel.",
+    "Cancel a running tool job: its abort signal fires and the job settles as cancelled. A job that already settled is left as it is. `stopped` says whether the work really ended within 3 s: `true`; `false` when the tool ignores its abort signal and may still be running; `unknown` for an imported tool, where the upstream server only receives an advisory cancel, or for a waiting `device_prompt`, whose turn goes on at the host. A `note` explains what goes on after a cancel.",
     { jobId: JOB_ID.describe("Job id to cancel (tj_...).") },
     async ({ jobId }) => {
       if (callerSessionId === undefined) return callerRequired()
       const job = registry.get(jobId)
       if (!job || !visible(job)) return notFound(jobId)
       const cancelled = registry.cancel(jobId, "cancelled by tool_job_cancel")
+      const runNote = runToolCancelNote(job.tool, job.args)
       const stopped = cancelled ? await handlerStopped(jobId, deps.stopWaitMs ?? CANCEL_STOP_WAIT_MS) : undefined
       if (stopped !== undefined) await registry.markStopped(jobId, stopped)
       return text({
@@ -97,8 +99,8 @@ export function registerToolJobTools(server: McpServer, deps: ToolJobToolsDeps):
         status: registry.get(jobId)?.status ?? job.status,
         ...(stopped !== undefined ? { stopped } : {}),
         ...(stopped === false ? { note: "The work could not be stopped and may still be running." } : {}),
-        ...(stopped === "unknown"
-          ? { note: "The local call was aborted. The upstream server only receives an advisory cancel and may still be running the work." }
+        ...(stopped !== undefined && stopped !== false && (runNote !== undefined || stopped === "unknown")
+          ? { note: runNote ?? "The local call was aborted. The upstream server only receives an advisory cancel and may still be running the work." }
           : {}),
       })
     },

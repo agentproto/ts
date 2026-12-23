@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { BUILTIN_DETACH_WAIT_TOOLS, builtinDetachSetting, clampAfterMs, floorReason, isBuiltinDetachTool, resolveDetach } from "./detach-config.js"
+import { BUILTIN_DETACH_WAIT_TOOLS, builtinDetachSetting, clampAfterMs, floorReason, isBuiltinDetachTool, resolveDetach, runToolCancelNote } from "./detach-config.js"
 import { HOST_DETACH_DEFAULT, type DetachResolveInput } from "./types.js"
 
 const base = (o: Partial<DetachResolveInput> = {}): DetachResolveInput => ({
@@ -168,5 +168,15 @@ describe("run table: device_prompt and app_run", () => {
     expect(isBuiltinDetachTool("device_prompt")).toBe(true)
     expect(isBuiltinDetachTool("app_run")).toBe(true)
     expect(resolveDetach(input("app_run", { sequence: ["a"] }, { callerSessionId: undefined }))).toMatchObject({ layer: "floor", reason: "no-caller" })
+  })
+})
+
+describe("runToolCancelNote", () => {
+  it("answers for a waiting run tool only", () => {
+    expect(runToolCancelNote("device_prompt", { wait: true })).toMatch(/Nothing was sent to the host/)
+    expect(runToolCancelNote("device_prompt", {})).toBeUndefined()
+    expect(runToolCancelNote("app_run", { sequence: ["a"] })).toMatch(/No further agent/)
+    expect(runToolCancelNote("app_run", { sequence: ["a"], wait: false })).toBeUndefined()
+    expect(runToolCancelNote("command_execute", { wait: true })).toBeUndefined()
   })
 })

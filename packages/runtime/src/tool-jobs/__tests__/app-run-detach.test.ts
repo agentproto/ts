@@ -162,6 +162,9 @@ describe("app_run sequence detach", { timeout: 30_000 }, () => {
     await vi.waitFor(() => expect(t.waitForSessionTerminal).toHaveBeenCalledTimes(1), { interval: 5 })
     const cancelled = parse(await t.client.callTool({ name: "tool_job_cancel", arguments: { jobId: detached.jobId } }))
     expect(cancelled).toMatchObject({ cancelled: true, stopped: true })
+    expect(String(cancelled.note)).toMatch(/No further agent will be spawned/)
+    expect(String(cancelled.note)).toMatch(/agent_kill/)
+    expect(String(cancelled.note)).toMatch(/app_stop/)
     expect(t.jobs.get(String(detached.jobId))?.status).toBe("cancelled")
 
     // The first agent's wait ending later must not spawn the second.
