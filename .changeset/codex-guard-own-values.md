@@ -1,5 +1,5 @@
 ---
-"@agentproto/harness": minor
+"@agentproto/harness": patch
 "@agentproto/sdk": patch
 ---
 

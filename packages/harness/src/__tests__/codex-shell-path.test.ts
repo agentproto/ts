@@ -221,6 +221,20 @@ AGENTPROTO_GH_PROVENANCE = "0"
     })
   })
 
+  it("the daemon's own guard variables win over the config file's", async () => {
+    writeFileSync(
+      join(home, "config.toml"),
+      '[shell_environment_policy.set]\nAGENTPROTO_COMMAND_GUARD = "observe"\nAGENTPROTO_GH_PROVENANCE_OWNERS = "file"\n',
+    )
+    vi.stubEnv("AGENTPROTO_COMMAND_GUARD", "active")
+    vi.stubEnv("AGENTPROTO_GH_PROVENANCE_OWNERS", "daemon")
+    expect(JSON.parse((await configOf({ env: guardedEnv() }))!).shell_environment_policy.set).toEqual({
+      PATH: GUARDED,
+      AGENTPROTO_COMMAND_GUARD: "active",
+      AGENTPROTO_GH_PROVENANCE_OWNERS: "daemon",
+    })
+  })
+
   it("puts back a guard setting of the inline config too", async () => {
     vi.stubEnv(
       "CODEX_CONFIG",
