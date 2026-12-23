@@ -13,7 +13,7 @@
  */
 
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest"
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, utimesSync, mkdirSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, utimesSync, mkdirSync, realpathSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
@@ -1443,16 +1443,21 @@ describe("session_restart — pty-native/pty-plain env threading (CLAUDE_CONFIG_
 
   it("pty-native: a hermes session resumes in its private HERMES_HOME, one older than private homes in the global one", async () => {
     vi.stubEnv("HERMES_HOME", "/ambient")
-    const root = mkdtempSync(join(tmpdir(), "session-restart-hermes-"))
+    vi.stubEnv("HERMES_RUNTIME_DIR", undefined)
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "session-restart-hermes-")))
     const own = join(root, "own")
     const old = join(root, "old")
     mkdirSync(own)
     mkdirSync(old)
     writeFileSync(join(own, ".agentproto-hermes-home.json"), "{}")
+    const tools = join(root, "tools")
+    mkdirSync(tools)
+    writeFileSync(join(tools, "facts.json"), "{}")
+    symlinkSync(tools, join(own, "tools"))
     try {
-      for (const [configDir, expected] of [
-        [own, own],
-        [old, "/ambient"],
+      for (const [configDir, expected, store] of [
+        [own, own, tools],
+        [old, "/ambient", undefined],
       ]) {
         const { factory, calls: ptyCalls } = makeRecordingPtyFactory()
         const { client, registry, close } = await buildHarness({ nativeTerminalResume: true }, undefined, factory)
@@ -1473,6 +1478,7 @@ describe("session_restart — pty-native/pty-plain env threading (CLAUDE_CONFIG_
         expect(result.isError).toBeFalsy()
         expect(ptyCalls[0]?.argv).toEqual(["hermes", "--resume", "h-1", "--tui"])
         expect(ptyCalls[0]?.env?.HERMES_HOME).toBe(expected)
+        expect(ptyCalls[0]?.env?.HERMES_RUNTIME_DIR).toBe(store)
         await close()
         registry.shutdown()
       }

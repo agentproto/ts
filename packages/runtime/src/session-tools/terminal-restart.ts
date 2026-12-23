@@ -443,7 +443,7 @@ export function registerTerminalRestartTools(ctx: SessionToolsContext): void {
           const ptyEnv: Record<string, string> | undefined =
             strategy.kind === "pty-native"
               ? envVarName && augmented.adapterConfigDir
-                ? { [envVarName]: augmented.adapterConfigDir }
+                ? { ...resume?.configDirEnv?.(augmented.adapterConfigDir), [envVarName]: augmented.adapterConfigDir }
                 : // A pty-native restart of a row that is ITSELF a restarted
                   // PTY (conversation terminal): no adapterConfigDir, but the
                   // env the earlier hop recorded still names the isolated

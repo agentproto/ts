@@ -32,7 +32,7 @@ import type { SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
 import { HANDOFF_PROMPT_OPENER, HANDOFF_PROMPT_SOURCE } from "../orchestration/handoff-markers.js"
 import { formatToolCall } from "../tools/tool-presenter.js"
 import { sessionEventsPath } from "./transcript-writer.js"
-import { hermesStateDbPath, isHermesSessionHome } from "./hermes-home.js"
+import { hermesSessionHomeEnv, hermesStateDbPath } from "./hermes-home.js"
 import { claudeCodeProjectDir } from "../conversations/conversation-store.js"
 import type { ConversationCandidate } from "../conversations/conversation-store.js"
 import {
@@ -743,7 +743,7 @@ async function defaultHermesRunner(adapterSessionId: string, configDir?: string)
     const proc = spawn(
       "hermes",
       ["sessions", "export", "--session-id", adapterSessionId, "-"],
-      { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...(configDir && isHermesSessionHome(configDir) ? { HERMES_HOME: configDir } : {}) } },
+      { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...(configDir ? hermesSessionHomeEnv(configDir) : {}) } },
     )
     proc.stdout.on("data", (chunk: Buffer) => chunks.push(chunk))
     proc.stderr.on("data", (chunk: Buffer) => errChunks.push(chunk))

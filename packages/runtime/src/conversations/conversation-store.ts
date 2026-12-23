@@ -14,7 +14,7 @@ import { homedir } from "node:os"
 import { createInterface } from "node:readline"
 import { join, resolve } from "node:path"
 import type { ExportedSession, ExportedMessage } from "../transcripts/transcript-export.js"
-import { isHermesSessionHome } from "../transcripts/hermes-home.js"
+import { hermesSessionHomeEnv, isHermesSessionHome } from "../transcripts/hermes-home.js"
 
 /** Where a captured conversation id is recorded on the descriptor.
  *  Same union as resume-strategies.ts's ResumeMetadataKey — re-exported
@@ -103,6 +103,9 @@ export interface ConversationStore {
    *  session's dir would hide the conversation instead of finding it. Omitted
    *  = always. */
   ownsConfigDir?(configDir: string): boolean
+  /** Env the resumed PTY needs next to `configDirEnvVar` (hermes: its shared
+   *  tool store, see `hermesSessionHomeEnv`). */
+  configDirEnv?(configDir: string): Record<string, string>
   /** Find conversations in the provider's native store. `[]` = none —
    *  a normal answer (e.g. the PTY is a bash shell). Never throws for
    *  "nothing found"; throws only on a genuinely unreadable store. */
@@ -487,6 +490,7 @@ export const CONVERSATION_STORES: Record<string, ConversationStore> = {
     attachArgv: (conversationId: string) => ["hermes", "--resume", conversationId, "--tui"],
     configDirEnvVar: "HERMES_HOME",
     ownsConfigDir: isHermesSessionHome,
+    configDirEnv: hermesSessionHomeEnv,
     discover: discoverHermes,
     read: readHermes,
   },

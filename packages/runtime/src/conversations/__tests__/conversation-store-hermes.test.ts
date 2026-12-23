@@ -9,7 +9,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CONVERSATION_STORES, type ConversationStore } from "../conversation-store.js"
@@ -400,24 +400,31 @@ describe.skipIf(!sqliteAvailable)("hermes session in its private home", () => {
     expect(found?.preview).toBe("elsewhere")
   })
 
-  it.runIf(process.platform !== "win32")("cross-checks an export in the home it was read from", async () => {
+  it.runIf(process.platform !== "win32")("cross-checks an export in the home it was read from, with the operator's tool store", async () => {
     fakeHome = mkdtempSync(join(tmpdir(), "conversation-store-hermes-own-"))
     process.env.HOME = fakeHome
     seed(join(fakeHome, ".hermes"), "operator")
     const own = mark(seed(join(fakeHome, "own"), "own"))
+    // A private home reaches the installed tools through its own link. Hermes
+    // must be told the real path, or it takes its shared install for outdated.
+    const tools = join(fakeHome, ".hermes", "tools")
+    mkdirSync(tools)
+    writeFileSync(join(tools, "facts.json"), "{}")
+    symlinkSync(tools, join(own, "tools"))
+    vi.stubEnv("HERMES_RUNTIME_DIR", undefined)
     const bin = join(fakeHome, "bin")
     const seen = join(fakeHome, "seen")
     mkdirSync(bin)
-    writeFileSync(join(bin, "hermes"), `#!/bin/sh\necho "[$HERMES_HOME]" > "${seen}"\n`, { mode: 0o755 })
+    writeFileSync(join(bin, "hermes"), `#!/bin/sh\necho "[$HERMES_HOME][$HERMES_RUNTIME_DIR]" > "${seen}"\n`, { mode: 0o755 })
     vi.stubEnv("PATH", `${bin}:${process.env.PATH}`)
-    for (const [configDir, home] of [
-      [own, own],
+    for (const [configDir, home, store] of [
+      [own, own, realpathSync(tools)],
       // The operator's: hermes finds it by itself, wherever it is.
-      [undefined, ""],
+      [undefined, "", ""],
     ] as const) {
       rmSync(seen, { force: true })
       await exportHermesSession("s1", configDir)
-      await vi.waitFor(() => expect(existsSync(seen) && readFileSync(seen, "utf8")).toBe(`[${home}]\n`))
+      await vi.waitFor(() => expect(existsSync(seen) && readFileSync(seen, "utf8")).toBe(`[${home}][${store}]\n`))
     }
   })
 })
