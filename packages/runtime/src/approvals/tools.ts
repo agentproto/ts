@@ -159,7 +159,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       policyRuleIds: z.unknown().optional().describe("Refused: the daemon writes them."),
       control: z.unknown().optional().describe("Refused: the daemon computes it."),
       reason: z.unknown().optional().describe("Refused: the daemon computes it. Give your reason in `reopenReason` or in the preview."),
-      personal: z.boolean().optional().describe("true = only the owner in person may answer. You can ask for it, never waive it: false is refused. Refused (owner_unknown) unless the daemon is configured with exactly one human owner on an enabled Telegram approval channel."),
+      personal: z.boolean().optional().describe("true = only the owner in person may answer. You can ask for it, never waive it: false is refused. Refused (owner_unknown) unless the daemon is configured with exactly one declared human owner on an enabled approval channel that verifies who answers."),
       reopens: z.string().min(1).optional().describe("The id of a request that was refused. Only with `reopenReason`: a new reason, for this same content, sent to whoever said no."),
       reopenReason: z.string().min(1).optional().describe("The new reason for `reopens`."),
       expiresAt: z.iso.datetime().optional().describe("Optional ISO timestamp after which a pending request auto-expires."),

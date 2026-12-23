@@ -53,7 +53,7 @@ const personal = (): ApprovalRequestInput => ({
 
 describe("the owner, from the configuration", () => {
   it("one declared human is the owner, on the Telegram channel only", async () => {
-    const e = await hostEngine({ humanTelegramIds: ["42"] })
+    const e = await hostEngine({ humanTelegramIds: ["42"], uiBaseUrl: "https://ui.example" })
     const record = e.request(personal(), { sessionId: "sess_a" })
     expect(record.personal).toBe(true)
     expect(record.channels).toEqual(["telegram"])
@@ -69,6 +69,26 @@ describe("the owner, from the configuration", () => {
       expect(e.list()).toHaveLength(0)
       e.dispose()
     }
+  })
+
+  const cards = { telegramApprovalCards: true, permissionTelegramChatId: "1" }
+
+  it("an owner who cannot answer on the channel gets no proof: refused, naming both keys to set", async () => {
+    // Native cards on, but the owner is not among the users whose tap is accepted: every tap of theirs is refused.
+    const e = await hostEngine({ humanTelegramIds: ["42"], ...cards, permissionTelegramUserIds: ["7"] })
+    expect(() => e.request(personal(), { sessionId: "sess_a" })).toThrowError(/approvals\.permissionTelegramUserIds.*approvals\.uiBaseUrl/)
+    e.dispose()
+    // The owner listed for the cards: they answer on the card.
+    const onCard = await hostEngine({ humanTelegramIds: ["42"], ...cards, permissionTelegramUserIds: ["42"] })
+    expect(onCard.request(personal(), { sessionId: "sess_a" }).personal).toBe(true)
+    onCard.dispose()
+    // Not on the cards, but the verified approval link can answer (the page is configured): the proof stays.
+    const onLink = await hostEngine({ humanTelegramIds: ["42"], ...cards, permissionTelegramUserIds: ["7"], uiBaseUrl: "https://ui.example" })
+    expect(onLink.request(personal(), { sessionId: "sess_a" }).personal).toBe(true)
+    onLink.dispose()
+    // Approval links on, no page and no card for them: nothing can reach the owner.
+    const none = await hostEngine({ humanTelegramIds: ["42"] })
+    expect(() => none.request(personal(), { sessionId: "sess_a" })).toThrowError(/approvals\.humanTelegramIds/)
   })
 
   it("an owner on a channel that is not enabled leaves nobody to answer: refused at the opening", () => {
@@ -115,7 +135,7 @@ describe("an actor id never comes from a request body", () => {
   }
 
   it("a body that names the owner decides nothing without the surface's own verification", async () => {
-    const e = await hostEngine({ humanTelegramIds: ["42"] })
+    const e = await hostEngine({ humanTelegramIds: ["42"], uiBaseUrl: "https://ui.example" })
     const record = e.request(personal(), { sessionId: "sess_a" })
     const body = { decision: "approve", actorId: "42", userId: "42", from: { id: 42 } }
     // A surface with no verifier carries no actor, whatever the body says.
@@ -135,7 +155,7 @@ describe("an actor id never comes from a request body", () => {
   })
 
   it("the daemon-token route carries no actor, so it never answers a personal request", async () => {
-    const e = await hostEngine({ humanTelegramIds: ["42"], webOrigins: ["https://ui.example"] })
+    const e = await hostEngine({ humanTelegramIds: ["42"], uiBaseUrl: "https://ui.example", webOrigins: ["https://ui.example"] })
     const record = e.request(personal(), { sessionId: "sess_a" })
     const out: { status?: number } = {}
     const res = { writeHead: (s: number) => ((out.status = s), res), getHeader: () => undefined, end: () => {} }

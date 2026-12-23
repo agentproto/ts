@@ -215,6 +215,8 @@ export interface ApprovalsEngineOptions {
    *  recognised, a personal request is refused at the opening (`owner_unknown`) and nothing is reopened.
    *  A daemon token alone proves no one; a delegate never counts. */
   owner?: OwnerProof
+  /** What to set so that the owner can be recognised, said in the refusal of a personal request. Written by the surface module that knows the channel. */
+  ownerHint?: string
 }
 
 /** A delegation that covers one request: `id` names it in the audit trail. */
@@ -587,7 +589,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if (input.intake) {
       // Read the table and write the record with no `await` between: concurrent repeats see each other.
       const outcome = admitIntake(
-        { records: liveRecords(), attestedOperatorOfSession, enabledChannels, ownerChannels: ownerChannels() },
+        { records: liveRecords(), attestedOperatorOfSession, enabledChannels, ownerChannels: ownerChannels(), ownerHint: opts.ownerHint },
         input.intake,
         requester,
         {

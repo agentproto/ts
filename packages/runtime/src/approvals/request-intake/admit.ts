@@ -40,6 +40,8 @@ export interface IntakeContext {
   enabledChannels: readonly ApprovalChannel[]
   /** The enabled channels on which the host can recognise the owner. A personal request is opened on these only. */
   ownerChannels: readonly ApprovalChannel[]
+  /** What to set to make the owner recognisable, from the surface module that knows the channel. */
+  ownerHint?: string | undefined
 }
 
 export interface IntakeAdjustments {
@@ -120,7 +122,8 @@ export function admitIntake(
     if (channels.length === 0) {
       throw new ApprovalError(
         "owner_unknown",
-        "this host cannot tell who the owner is, so a personal request would be answerable by anyone: declare exactly one human in approvals.humanTelegramIds and enable the Telegram approval channel",
+        "this host cannot tell who the owner is, so a personal request would be answerable by anyone: it needs exactly one declared human owner on an enabled approval channel that verifies who answers" +
+          (ctx.ownerHint ? `. ${ctx.ownerHint}` : ""),
       )
     }
     adjust.channels = channels

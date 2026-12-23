@@ -1441,7 +1441,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     writable: false,
     section: "daemon",
     label: "Approval link Telegram user ids",
-    help: "Telegram user ids allowed to read and decide a pending approval through an approval link: a link-session token whose approvalId claim names that one approval, on GET /approvals/:id and POST /approvals/:id/decision/telegram. The id is the one Telegram initData verified when the link was opened. Digits only. Empty (default) turns approval links off: both routes refuse every link token. Owner-only: an agent session cannot widen who may approve.",
+    help: "Telegram user ids allowed to read and decide a pending approval through an approval link: a link-session token whose approvalId claim names that one approval, on GET /approvals/:id and POST /approvals/:id/decision/telegram. The id is the one Telegram initData verified when the link was opened. Digits only. Empty (default) turns approval links off: both routes refuse every link token. With exactly one id here, that human is also the owner for a personal approval request, provided they can really answer: their id is in approvals.permissionTelegramUserIds (native cards on), or approvals.uiBaseUrl is set so the verified link can answer; otherwise personal requests are refused. Owner-only: an agent session cannot widen who may approve.",
     default: [],
   },
   {
