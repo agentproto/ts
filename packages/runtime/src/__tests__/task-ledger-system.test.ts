@@ -413,6 +413,20 @@ describe("unblocked only on a real transition", () => {
   })
 })
 
+describe("hold riding along a verify-gated done", () => {
+  it("is announced as flagged, like a plain edit", () => {
+    const { ledger, seen } = harness()
+    const t = mk(ledger, { title: "v", verify: { command: "true" } })
+    const c = ledger.claim({ taskId: t.taskId, rev: t.rev }, OPERATOR)
+    if (!c.ok) throw new Error("claim")
+    seen.length = 0
+    const r = ledger.update({ taskId: t.taskId, rev: c.task.rev, status: "done", hold: { kind: "external", reason: "waiting" } }, OPERATOR)
+    expect(r).toMatchObject({ ok: true, verifying: true })
+    expect(seen.at(0)).toMatchObject({ change: "flagged" })
+    expect(ledger.get(t.taskId, OPERATOR)?.hold).toMatchObject({ kind: "external" })
+  })
+})
+
 describe("reopen", () => {
   it("clears closedReason, hold and meta.systemReason", () => {
     const { ledger } = harness()

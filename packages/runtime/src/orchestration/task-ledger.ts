@@ -1335,7 +1335,7 @@ export function createTaskLedger(opts: {
             touch(task)
             emitChanged(
               task,
-              "edited",
+              input.hold !== undefined ? "flagged" : "edited",
               caller.kind === "session" ? caller.sessionId : undefined,
             )
           }

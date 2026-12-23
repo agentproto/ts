@@ -678,7 +678,7 @@ describe("session-follow", () => {
       expect(text).toContain("task t3 task-changed")
     })
 
-    it("a bulk and a flagged change on the followed board wake it, listing every task id", async () => {
+    it("a bulk and a flagged change on the followed board wake it, listing up to five task ids", async () => {
       const { sent } = setup([running("chief")], {
         follower: "chief",
         selector: { boardId: "ws:orchestrator" },

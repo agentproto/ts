@@ -209,7 +209,7 @@ export interface Signal {
    *  is what routes a signal through board matching instead of session
    *  matching. */
   boardId?: string
-  /** Set on `task-changed` signals: the task that moved. */
+  /** `task-changed`: the task that moved; a bulk event carries up to five comma-joined ids plus `…`. */
   taskId?: string
   /** The turn-end / exit reason (`cancelled`, `error`, `operator-stopped`, …). */
   reason?: string
