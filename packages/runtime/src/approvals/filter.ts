@@ -5,8 +5,8 @@
  * filtered like any other, never rewritten.
  */
 
-import { parseApprovalStatus, type ApprovalRecord, type ApprovalStatus } from "./types.js"
-import { approvalViewOf, targetSpaceOf, type ApprovalState } from "./classification.js"
+import { APPROVAL_STATUSES, parseApprovalStatus, type ApprovalRecord, type ApprovalStatus } from "./types.js"
+import { APPROVAL_CATEGORIES, APPROVAL_STATES, approvalViewOf, targetSpaceOf, type ApprovalState } from "./classification.js"
 import { recordIdentityOf } from "./record-identity.js"
 
 /** The `identity` filter value that asks for the requests no operator is known for. */
@@ -55,7 +55,26 @@ export function matchesApprovalFilter(record: ApprovalRecord, filter: ApprovalLi
   return true
 }
 
-/** Read a filter from query parameters; an unknown or empty value is ignored. */
+/**
+ * The first query parameter whose value is not one the daemon knows, as a message that names the
+ * admitted values; `undefined` when every value is fine. `status`, `category` and `state` are closed
+ * lists. `source` and `space` are open (a producer may bring a new type or space): an unknown value
+ * there is a normal empty result, never an error.
+ */
+export function invalidApprovalFilter(qs: URLSearchParams): string | undefined {
+  const closed: [string, readonly string[]][] = [
+    ["status", APPROVAL_STATUSES],
+    ["category", APPROVAL_CATEGORIES],
+    ["state", APPROVAL_STATES],
+  ]
+  for (const [name, admitted] of closed) {
+    const v = qs.get(name)?.trim()
+    if (v && !admitted.includes(v)) return `unknown ${name} "${v}"; admitted: ${admitted.join(", ")}`
+  }
+  return undefined
+}
+
+/** Read a filter from query parameters. Empty values are ignored; check {@link invalidApprovalFilter} first for the closed lists. */
 export function parseApprovalFilter(qs: URLSearchParams): ApprovalListFilter {
   const get = (k: string): string | undefined => {
     const v = qs.get(k)?.trim()

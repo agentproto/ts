@@ -483,6 +483,7 @@ export function createBureauApprovalBridge(opts: BureauApprovalBridgeOptions): B
               kind: protectedFill ? PROTECTED_BROWSER_APPROVAL_KIND : BUREAU_APPROVAL_KIND,
               // Bureau executes the recipe and keeps its own refusal: the service is the control.
               facts: {
+                attested: true as const,
                 category: "browser" as const,
                 source: { type: "imported" as const, id: importAlias, verified: true },
                 control: "service" as const,

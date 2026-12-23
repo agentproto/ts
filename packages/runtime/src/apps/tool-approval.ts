@@ -149,6 +149,7 @@ export async function authorizeAppTool(
     appId,
     // The daemon runs the tool after the answer, so it can stop it; the app is the daemon's own mount.
     facts: {
+      attested: true,
       source: { type: "app", id: appId, verified: true },
       control: "host",
       reason: ask ? "unknown" : userMode === undefined ? "declared-default" : "shared-rule",

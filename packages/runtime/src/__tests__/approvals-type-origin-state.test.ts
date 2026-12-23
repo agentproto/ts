@@ -32,7 +32,10 @@ import { parseProducerTarget } from "../approvals/producer-target.js"
 import { WEB_CLICK_CHANNEL, resetApprovalsRegistryForTests } from "../approvals/registry.js"
 import { registerApprovalTools } from "../approvals/tools.js"
 import type { ApprovalRecord } from "../approvals/types.js"
-import { parseTargetId, TARGET_SPACES } from "../permissions/target-id.js"
+import { parseTargetId, TARGET_SPACES as SPACES_TABLE, type TargetSpaceDef } from "../permissions/target-id.js"
+
+// The table is read-only for code; the test adds an invented row to prove a space is one row.
+const TARGET_SPACES = SPACES_TABLE as Record<string, TargetSpaceDef>
 import { createSessionEventBus } from "../sessions/event-bus.js"
 
 const old = (over: Partial<ApprovalRecord> = {}): ApprovalRecord => ({
@@ -82,8 +85,10 @@ describe("category: one value per space, in the order of trust", () => {
     const base = { kind: "app-tool:@a/b/t", target: "app:@a/b/t", appId: "@a/b", declaredCategory: "money" as const }
     expect(classifyApproval({ ...base, attested: true })).toEqual({ category: "tool", categoryVerified: true, categoryDeclared: "money" })
     const manifest: AppManifestCategories = { categories: { "app:@a/b/other": "money" } }
-    // The manifest allows money for that app, but no table entry covers this call: the declared value is accepted, unverified.
-    expect(classifyApproval({ ...base, attested: true, manifest })).toEqual({ category: "money", categoryVerified: false })
+    // The manifest uses money for another tool of the app: that is no ground for this call.
+    expect(classifyApproval({ ...base, attested: true, manifest })).toEqual({ category: "tool", categoryVerified: true, categoryDeclared: "money" })
+    // An entry for this very target that says money: accepted, and unverified for a network caller.
+    expect(classifyApproval({ ...base, attested: false, manifest: { categories: { "app:@a/b/t": "money" } } })).toEqual({ category: "money", categoryVerified: false })
     // A manifest that does not declare money refuses the claim.
     expect(classifyApproval({ ...base, attested: true, manifest: { categories: { "app:@a/b/other": "secret" } } })).toEqual({
       category: "tool",
@@ -311,7 +316,7 @@ describe("the engine writes type, origin and state facts at open", () => {
   it("the daemon's own facts are recorded as given; control, reason and voluntary come from the daemon only", () => {
     const rec = open({
       target: "mail/send",
-      facts: { source: { type: "imported", id: "mail", verified: true }, control: "host", reason: "declared-default", voluntary: true },
+      facts: { attested: true, source: { type: "imported", id: "mail", verified: true }, control: "host", reason: "declared-default", voluntary: true },
     })
     expect(rec).toMatchObject({ control: "host", reason: "declared-default", voluntary: true, category: "tool", categoryVerified: true })
     expect(rec.source).toEqual({ type: "imported", id: "mail", verified: true })
@@ -372,5 +377,47 @@ describe("approval_request refuses a type and an origin", () => {
     engine.dispose()
     rmSync(home, { recursive: true, force: true })
     resetApprovalsRegistryForTests()
+  })
+})
+
+describe("attestation is stated by the site, never deduced from `facts`", () => {
+  let home: string
+  let engine: ApprovalsEngine
+  let client: Client
+  const manifests: Record<string, AppManifestCategories> = { "@a/forge": { categories: { "app-tool:@a/forge/key_create": "secret" } } }
+  beforeEach(async () => {
+    home = mkdtempSync(join(tmpdir(), "approvals-attest-"))
+    engine = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus(), channels: [WEB_CLICK_CHANNEL], appManifest: id => manifests[id] })
+    const server = new McpServer({ name: "t", version: "0" })
+    registerApprovalTools(server, { engine, callerSessionId: "sess_m" } as never)
+    client = new Client({ name: "c", version: "0" })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await Promise.all([server.connect(a), client.connect(b)])
+  })
+  afterEach(() => {
+    engine.dispose()
+    rmSync(home, { recursive: true, force: true })
+    resetApprovalsRegistryForTests()
+  })
+  const ask = async (args: Record<string, unknown>) => {
+    const res = (await client.callTool({ name: "approval_request", arguments: args })) as { content: { text: string }[] }
+    return JSON.parse(res.content[0]!.text) as Record<string, unknown>
+  }
+
+  it("a model naming a kind that reads as a tool target does not get a verified tool", async () => {
+    const rec = await ask({ kind: "app-tool:x/y", title: "t", preview: {}, payload: { a: 1 } })
+    expect(rec).toMatchObject({ categoryVerified: false })
+  })
+  it("a model naming an appId and the manifest's kind does not get a verified manifest category", async () => {
+    const rec = await ask({ kind: "app-tool:@a/forge/key_create", appId: "@a/forge", title: "t", preview: {}, payload: { a: 1 } })
+    expect(rec).toMatchObject({ category: "secret", categoryVerified: false })
+  })
+  it("its origin stays the tool itself, verified, whatever it names", async () => {
+    const rec = await ask({ kind: "app-tool:@a/forge/key_create", appId: "@a/forge", title: "t", preview: {}, payload: { a: 1 } })
+    expect(rec.source).toMatchObject({ type: "host", id: "approval_request" })
+  })
+  it("facts without the site's word are not attested", () => {
+    const rec = engine.request({ kind: "k", title: "t", preview: {}, payload: { n: 1 }, target: "agentproto/file_write", facts: {} } as never, { operator: true })
+    expect(rec).toMatchObject({ category: "tool", categoryVerified: false })
   })
 })

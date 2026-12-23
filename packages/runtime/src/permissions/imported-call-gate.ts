@@ -148,7 +148,7 @@ async function requireApproval(
     const outcome = await requestHumanApproval(engine, {
       kind: `imported-tool:${alias}/${toolName}`,
       target: importedTarget(alias, toolName),
-      facts: { source: { type: "imported", id: alias, verified: true }, control: "host" },
+      facts: { attested: true, source: { type: "imported", id: alias, verified: true }, control: "host" },
       ...(opts.approver !== undefined ? { approver: opts.approver } : {}),
       title: `Approve ${label}`,
       preview: { alias, toolName, args: previewValue(args) },

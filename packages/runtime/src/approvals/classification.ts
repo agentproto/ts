@@ -72,6 +72,9 @@ export type ApprovalReason = (typeof APPROVAL_REASONS)[number]
 
 /** What the daemon itself knows about a request it opens. Only daemon code builds it. */
 export interface ApprovalHostFacts {
+  /** The site vouches for the target, the kind and the appId it passes: it took them from its own
+   *  knowledge, never from a caller. Each internal site says so itself; `facts` alone proves nothing. */
+  attested?: true
   /** Step 2: a category the daemon knows (a bridge it runs, a pairing, a tool it created). */
   category?: ApprovalCategory
   source?: ApprovalSource
@@ -157,15 +160,8 @@ export function classifyApproval(input: ClassifyInput): Classification {
   const table = input.manifest?.categories
   const fromManifest = table && ((target !== undefined ? table[target] : undefined) ?? table[input.kind])
   if (fromManifest) return done(fromManifest, input.attested)
-  // 4. a declared value, only if the manifest of the app it names declares that category
-  if (
-    input.declaredCategory !== undefined &&
-    input.appId !== undefined &&
-    table !== undefined &&
-    Object.values(table).includes(input.declaredCategory)
-  ) {
-    return done(input.declaredCategory, false)
-  }
+  // 4. a declared value counts only where the manifest has an entry for this very kind or target and that
+  //    entry says the same: step 3 has taken it. A value the manifest uses for another tool is only recorded.
   // 5. the space of the target
   const space = target === undefined ? undefined : parseTargetId(target)?.space
   const bySpace = space === undefined ? undefined : TARGET_SPACES[space]?.category

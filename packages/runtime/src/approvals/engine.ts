@@ -579,8 +579,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     const declaredOperator = sessionRequester ? undefined : operatorOf(originSessionId)
 
     const manifest = input.appId !== undefined ? opts.appManifest?.(input.appId) : undefined
-    // `facts` is what only daemon code passes: it speaks for the target and the appId. A network caller does not.
-    const attested = input.facts !== undefined
+    // Set by the internal site that took the target, kind and appId from its own knowledge. Never deduced from `facts`.
+    const attested = input.facts?.attested === true
     const classified = classifyApproval({
       kind: input.kind,
       attested,

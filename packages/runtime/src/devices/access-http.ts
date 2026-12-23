@@ -188,7 +188,7 @@ export async function handleDeviceRoute(
         {
           kind: DEVICE_PAIR_KIND,
           target: "action:device:pair",
-          facts: { category: "authority", source: { type: "host", id: "devices", verified: true }, control: "host" },
+          facts: { attested: true, category: "authority", source: { type: "host", id: "devices", verified: true }, control: "host" },
           title: `${r.deviceName} (${r.platform}) wants access. Compare the number: ${r.number}`,
           preview: {
             summary:

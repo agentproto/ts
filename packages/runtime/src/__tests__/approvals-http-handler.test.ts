@@ -124,13 +124,28 @@ describe("GET /approvals", () => {
       sourceVerified: false,
     })
   })
-  it("ignores an unknown status", async () => {
-    await call(engine, baseAuth, { method: "GET", url: "/approvals?status=bogus" })
-    expect(engine.list).toHaveBeenCalledWith(undefined)
+  it.each([
+    ["status", "bogus", /pending/],
+    ["state", "bogus", /consumed/],
+    ["category", "bogus", /outbound/],
+  ])("answers 400 naming the admitted values for an unknown %s", async (name, value, admitted) => {
+    const { out } = await call(engine, baseAuth, { method: "GET", url: `/approvals?${name}=${value}` })
+    expect(out.status).toBe(400)
+    expect(parsed(out).error).toBe("invalid_filter")
+    expect(String(parsed(out).message)).toMatch(admitted)
+    expect(engine.list).not.toHaveBeenCalled()
+  })
+  it("an unknown source or space is an empty result, not an error (those lists are open)", async () => {
+    const { out } = await call(engine, baseAuth, { method: "GET", url: "/approvals?source=from-the-future&space=elsewhere" })
+    expect(out.status).toBe(200)
   })
 })
 
 describe("POST /approvals", () => {
+  it("a requestable target needs no kind or title: the daemon writes them", async () => {
+    const { out } = await call(engine, baseAuth, { method: "POST", url: "/approvals", body: { target: "action:pull-request:merge", payload: { repo: "o/n", number: 1, headSha: "a".repeat(40) } } })
+    expect(out.status).toBe(201)
+  })
   it("rejects a body without kind, title or payload", async () => {
     const { out } = await call(engine, baseAuth, { method: "POST", url: "/approvals", body: { kind: "k", title: "t" } })
     expect(out.status).toBe(400)

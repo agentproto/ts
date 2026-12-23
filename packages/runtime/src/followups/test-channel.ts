@@ -197,7 +197,7 @@ export function createTestChannel(opts: TestChannelOptions): TestChannel {
         {
           kind: TEST_APPROVAL_KIND,
           target: "action:approval-card:test",
-          facts: { source: { type: "host", id: "followups", verified: true }, control: "none" },
+          facts: { attested: true, source: { type: "host", id: "followups", verified: true }, control: "none" },
           title: `[TEST] ${title}`.slice(0, 200),
           preview: { test: true, ...(input.detail ? { detail: input.detail } : {}), ...(named ? { owner: named } : {}) },
           payload: { test: true, title },

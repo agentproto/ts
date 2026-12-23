@@ -58,7 +58,7 @@ export interface ParsedTargetId {
   name?: string
 }
 
-export const TARGET_SPACES: Record<string, TargetSpaceDef> = {
+export const TARGET_SPACES: Readonly<Record<string, Readonly<TargetSpaceDef>>> = {
   native: { shape: "scoped", category: "tool" },
   imported: { shape: "scoped", category: "tool", sourceType: "imported" },
   app: { prefix: "app", shape: "scoped", category: "tool", sourceType: "app" },

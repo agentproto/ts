@@ -213,6 +213,8 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
             // The agent opened it on its own and the daemon does not hold the call: it commits to wait.
             // The daemon holds a created tool's call, so it is a control of the host and not the agent's own request.
             facts: {
+              // Only a requestable target (checked above) and the created tool (built by the daemon) are vouched for: a free kind or appId is the model's.
+              ...(input.target !== undefined || kind === CREATED_TOOL_APPROVAL_KIND ? { attested: true as const } : {}),
               source: { type: "host", id: "approval_request", verified: true },
               ...(kind === CREATED_TOOL_APPROVAL_KIND
                 ? { category: "install" as const, control: "host" as const }
