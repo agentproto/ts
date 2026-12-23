@@ -15,6 +15,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import type { SessionsRegistry } from "../sessions/types.js"
 import { attestedOperatorOf } from "../sessions/attested-identity.js"
+import { contradicts, optionEffect } from "./call-gate/option-effect.js"
 import { delegateMayApprove, forgetRuledPermission, ruledPermissionOf } from "./call-gate/ruled-permissions.js"
 import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
 import { answerAuthority, answerWho, NOT_DELEGATED_RESULT, noteDelegatedAnswer, type AnswerCaller, type DelegatedAnswerDeps } from "./delegated.js"
@@ -91,9 +92,19 @@ export function registerPermissionsRespondTool(server: McpServer, ctx: AnswerToo
           isError: true,
         }
       }
+      // `decision` and `optionId` that say opposite things are refused, for every caller: the option is what is sent.
+      if (contradicts(pending.options ?? [], input)) {
+        return { content: [{ type: "text", text: JSON.stringify({ error: "invalid_input", message: `\`decision\` "${input.decision}" and \`optionId\` "${input.optionId}" contradict each other: send one, or two that agree` }) }], isError: true }
+      }
+      // What answering really does is read from the option that will be sent, never from the word beside it (`call-gate/option-effect.ts`).
+      const effect = input.answers !== undefined ? "grant" : optionEffect(pending.options ?? [], { decision: input.decision ?? "approve", ...(input.optionId ? { optionId: input.optionId } : {}), ...(input.scope ? { scope: input.scope } : {}) })
       // A prompt a rule is looking at goes to the responders that rule named: a delegate that is not one of them cannot approve it (a no stays allowed).
       const ruled = ruledPermissionOf(input.id)
-      if (ruled !== undefined && authority.kind === "delegate" && (input.answers !== undefined || (input.decision ?? "approve") === "approve")) {
+      // "Always" makes the harness stop asking, so the rule would not be read again: a delegate grants such a prompt once only.
+      if (ruled !== undefined && authority.kind === "delegate" && effect === "grant-always") {
+        return { content: [{ type: "text", text: JSON.stringify({ error: "once_only", message: "a rule reserved this request: a delegate can allow it once, never \"always\" (the harness would stop asking and the rule would not be read again)", ...(ruled.state === "ruled" && ruled.rule ? { rule: ruled.rule } : {}) }) }], isError: true }
+      }
+      if (ruled !== undefined && authority.kind === "delegate" && effect !== "refuse") {
         const mine = authority.sessionId
         const requesterRow = registry.get(pending.sessionId)
         const checked = await delegateMayApprove(ruled, {

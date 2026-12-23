@@ -268,12 +268,18 @@ describe("pending-permissions inbox — registry", () => {
   })
 
   it("an explicit optionId overrides the decision→option mapping", async () => {
-    const registry = createSessionsRegistry({ persist: false, transcriptDir })
+    const bus = createSessionEventBus()
+    const events: SessionEvent[] = []
+    bus.onAny(e => events.push(e))
+    const registry = createSessionsRegistry({ persist: false, transcriptDir, sessionEvents: bus })
     const fake = holdSession("acp-x", "perm-x")
     await spawnAndPark(registry, fake)
     const r = await registry.respondPermission("perm-x", { decision: "deny", optionId: "opt-always" })
     expect(r.ok).toBe(true)
     expect(fake.responded).toEqual([{ requestId: "perm-x", resolution: { optionId: "opt-always" } }])
+    // What is recorded is what was sent: an option that allows is an approval, whatever word came with it.
+    expect(r).toMatchObject({ decision: "approve" })
+    expect(events.find(e => e.type === "session:permission-resolved")).toMatchObject({ decision: "approve" })
     registry.shutdown()
   })
 

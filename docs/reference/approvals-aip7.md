@@ -405,7 +405,16 @@ a card).
   `permissions_respond` inside its delegation may approve it only if the rule named
   `delegate`, `supervisor` or its own `operator://<ref>` as the current responder
   (`owner` and joint groups are never a delegate's: `not_a_responder`); a no stays
-  allowed. Without a rule asking, nothing changes.
+  allowed. Without a rule asking, nothing changes. What an answer does is read from the
+  option that is sent, never from the word beside it: `{ decision: "deny", optionId: <an
+  option that allows> }` is refused as `invalid_input` (and is recorded as the approval it is
+  if it reaches the registry another way); only a `reject*` / `deny*` option, or a
+  cancellation, counts as a refusal, an option with no `kind` included. A delegate grants a
+  reserved prompt once only: "always" (`scope: "always"`, or an `allow_always` option, or a
+  request that offers nothing else) answers `once_only`, because the harness would stop asking
+  and the rule would not be read again. The owner may still choose "always"; that is a limit
+  of this version. A local call to `POST /permissions/:id` with no identity is read as the
+  operator's today, which is not enforced yet.
 - **A content a human refused** still binds a call a rule lets through
   (`refused_content`): the rule says who may call, not that refused content may be sent.
 - **Limit.** The daemon's own tools are gated for a session. A call

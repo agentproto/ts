@@ -66,7 +66,7 @@ import {
 } from "../terminal-query-responder.js"
 import { extractCommandArgs, type ToolCallRecord } from "../tools/tool-call-record.js"
 import { decideRule, loadHooksConfig } from "../config/hooks-config.js"
-import { gateHarnessPrompt } from "../approvals/call-gate/harness.js"; import { settleHookGate } from "../approvals/call-gate/hook-gate.js"
+import { gateHarnessPrompt } from "../approvals/call-gate/harness.js"; import { settleHookGate } from "../approvals/call-gate/hook-gate.js"; import { effectiveDecision } from "../approvals/call-gate/option-effect.js"
 import { installedCallGate } from "../approvals/call-gate/installed.js"
 import { runShellGate } from "../orchestration/supervisor.js"
 import { deriveSessionTitle, MAX_LENGTH as TITLE_MAX_LENGTH } from "./title.js"
@@ -2527,7 +2527,7 @@ export function createSessionsRegistry(opts?: {
     // outcome. Clear inbox state BEFORE awaiting so a slow driver can't leave
     // a resolved request visible.
     pendingPermissions.delete(id)
-    const chosenOptionId = "optionId" in selected ? selected.optionId : undefined
+    const chosenOptionId = "optionId" in selected ? selected.optionId : undefined; const effective = effectiveDecision(pending.options, selected, input.decision)
     // The request is resolved either way — the agent's turn resumes, so it is
     // no longer awaiting a human. Mirrors how a new turn clears these.
     delete rt.desc.awaitingInput
@@ -2546,7 +2546,7 @@ export function createSessionsRegistry(opts?: {
         type: "session:permission-resolved",
         sessionId: pending.sessionId,
         permissionId: id,
-        decision: input.decision,
+        decision: effective,
         ...(chosenOptionId ? { optionId: chosenOptionId } : {}),
         ...(rt.desc.label ? { label: rt.desc.label } : {}),
         ts: new Date().toISOString(),
@@ -2557,7 +2557,7 @@ export function createSessionsRegistry(opts?: {
     transcriptWriter.recordEvent(pending.sessionId, {
       kind: "permission-resolved",
       toolCallId: id,
-      decision: input.decision,
+      decision: effective,
       ...(chosenOptionId ? { optionId: chosenOptionId } : {}),
     })
     schedulePersist()
@@ -2565,12 +2565,12 @@ export function createSessionsRegistry(opts?: {
       // The driver had already resolved this request (race with a
       // session-death cancel). Report success anyway — the inbox entry is
       // gone and the caller's intent is moot.
-      return { ok: true, permission: pending, decision: input.decision, ...(chosenOptionId ? { optionId: chosenOptionId } : {}) }
+      return { ok: true, permission: pending, decision: effective, ...(chosenOptionId ? { optionId: chosenOptionId } : {}) }
     }
     return {
       ok: true,
       permission: pending,
-      decision: input.decision,
+      decision: effective,
       ...(chosenOptionId ? { optionId: chosenOptionId } : {}),
     }
   }
