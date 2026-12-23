@@ -1854,6 +1854,10 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
     return delivered.length
   }
 
+  /** Feeds with a watcher that can receive a workflow run event whose subject
+   *  is the repository itself (rebuilt by each `collectFeedWatchers`). */
+  const feedsWantingRuns = new Set<string>()
+
   /** The pollable sentinels grouped by the feed their provider scopes them
    *  to. A sentinel whose provider declares a `feedKey` is owned by the
    *  feed's shared fallback poller from the tick on — never polled per
@@ -1861,10 +1865,6 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
    *  watcher's provider cannot push (`local-gh`): those watchers can only
    *  ever be served by a poll, so the feed is fallback-active for them even
    *  when its push is healthy. */
-  /** Feeds with a watcher that can receive a workflow run event whose subject
-   *  is the repository itself (rebuilt by each `collectFeedWatchers`). */
-  const feedsWantingRuns = new Set<string>()
-
   async function collectFeedWatchers(pollable: readonly Sentinel[]): Promise<Map<string, { ids: string[]; anyPollOnly: boolean }>> {
     const groups = new Map<string, { ids: string[]; anyPollOnly: boolean }>()
     feedsWantingRuns.clear()
