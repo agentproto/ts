@@ -6,6 +6,8 @@
  */
 
 import { APPROVAL_CHANNEL as TELEGRAM_CHANNEL } from "@agentproto/reach-telegram"
+import { ownerProofFromHumans } from "../approvals/owner-proof.js"
+import type { OwnerProof } from "../approvals/request-intake/owner.js"
 
 import type { ApprovalsConfig } from "../config/config.js"
 import { NATIVE_ACTIONS_FORM, WEBVIEW_FORM, type ApprovalSurfaceRegistration } from "../approvals/registry.js"
@@ -18,6 +20,10 @@ export interface TelegramApprovalFacts {
   humanTelegramIds: string[]
   /** Native approval cards are configured (chat, users and the flag). */
   telegramCardsOn: boolean
+  /** The Telegram user ids whose tap on a native card is accepted (`approvals.permissionTelegramUserIds`). */
+  cardUserIds: string[]
+  /** The approval page is configured (`approvals.uiBaseUrl`), where a verified approval link can answer. */
+  pageOn: boolean
 }
 
 function cardsEnabled(config?: ApprovalsConfig): boolean {
@@ -31,7 +37,12 @@ export const telegramApprovalSurfaces: ApprovalSurfaceContributor = (config): Ap
   const humanTelegramIds = (config?.humanTelegramIds ?? []).filter(id => typeof id === "string" && /^\d+$/.test(id))
   const link = humanTelegramIds.length > 0
   const secret = config?.telegramBotSecret
-  const facts: TelegramApprovalFacts = { humanTelegramIds, telegramCardsOn: native }
+  const facts: TelegramApprovalFacts = {
+    humanTelegramIds,
+    telegramCardsOn: native,
+    cardUserIds: native ? [...(config?.permissionTelegramUserIds ?? [])].map(String) : [],
+    pageOn: typeof config?.uiBaseUrl === "string" && config.uiBaseUrl.length > 0,
+  }
   const base = { reservedChannels: [TELEGRAM_CHANNEL], facts: { [FACTS_KEY]: facts } }
   if (!(native || link || secret)) return base
 
@@ -54,5 +65,29 @@ export const telegramApprovalSurfaces: ApprovalSurfaceContributor = (config): Ap
 }
 
 export function telegramApprovalFacts(facts: Record<string, unknown>): TelegramApprovalFacts {
-  return (facts[FACTS_KEY] as TelegramApprovalFacts | undefined) ?? { humanTelegramIds: [], telegramCardsOn: false }
+  return (facts[FACTS_KEY] as TelegramApprovalFacts | undefined) ?? { humanTelegramIds: [], telegramCardsOn: false, cardUserIds: [], pageOn: false }
+}
+
+const OWNER_HINT =
+  "Declare exactly one human in approvals.humanTelegramIds, and let that human answer: list the same id in approvals.permissionTelegramUserIds (with the Telegram approval cards on) to answer on the card, or set approvals.uiBaseUrl so the verified approval link can answer."
+
+/** The trust the approvals engine is built with: the one-time-ticket channel, and the owner when the
+ *  configuration declares exactly one human (`approvals.humanTelegramIds`) who can really answer on that
+ *  channel: a tap on a native card (the id is also in `approvals.permissionTelegramUserIds`, else every tap of
+ *  theirs is refused), or the verified approval link (the page, `approvals.uiBaseUrl`, is configured). */
+export function approvalTrustOptions(wiring: { ticketChannel?: string | undefined; facts: Record<string, unknown> }): {
+  ticketChannel?: string
+  owner?: OwnerProof
+  ownerHint: string
+} {
+  const facts = telegramApprovalFacts(wiring.facts)
+  const proof = ownerProofFromHumans(facts.humanTelegramIds, TELEGRAM_CHANNEL)
+  const [only] = facts.humanTelegramIds
+  const canAnswer = only !== undefined && ((facts.telegramCardsOn && facts.cardUserIds.includes(only)) || facts.pageOn)
+  const owner = canAnswer ? proof : undefined
+  return {
+    ...(wiring.ticketChannel ? { ticketChannel: wiring.ticketChannel } : {}),
+    ...(owner ? { owner } : {}),
+    ownerHint: OWNER_HINT,
+  }
 }

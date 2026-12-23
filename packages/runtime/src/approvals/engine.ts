@@ -37,6 +37,8 @@
  */
 
 import { SUDO_APPROVAL_KIND } from "../sudo/contract.js"
+import { join } from "node:path"
+import { rmSync } from "node:fs"
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
 
 import { recordAuditEvent, signArtifact } from "@agentproto/governance-engine"
@@ -52,6 +54,12 @@ import {
   type ApprovalCategory,
   type ApprovalHostFacts,
 } from "./classification.js"
+import { admitIntake, withIntake, type RequestIntake } from "./request-intake/admit.js"
+import type { OwnerProof } from "./request-intake/owner.js"
+import { createReopen } from "./request-intake/reopen.js"
+import { checkConsumeBinding, type ConsumeBinding } from "./request-intake/consume-binding.js"
+import { demandeurOfRecord, demandeurOfRequester, isSameDemandeur } from "./request-intake/demandeur.js"
+import { findApprovalForCall, findRefusal, findReusable, type ApprovalForCallQuery, type RefusalQuery, type RequestClass, type ReuseQuery } from "./request-intake/lookup.js"
 import { buildReadableCard, type ReadableCardInput } from "./readable-card.js"
 import { matchesApprovalFilter, type ApprovalListFilter } from "./filter.js"
 import { targetOfKind } from "../permissions/target-id.js"
@@ -147,6 +155,9 @@ export interface ApprovalRequestInput {
   /** Ask for the readable card: the engine writes `summary` and `sections` into the
    *  preview from the tool's declaration and these real arguments. Daemon code only. */
   card?: Pick<ReadableCardInput, "tool" | "args">
+  /** One call, one request: the operation, subjects, repeat and refusal rules. Daemon code only;
+   *  absent, the request opens as it always did (`request-intake/admit.ts`). */
+  intake?: RequestIntake
 }
 
 export interface ApprovalsEngineOptions {
@@ -199,6 +210,13 @@ export interface ApprovalsEngineOptions {
    *  {@link ApprovalsEngine.armBootTimers} once every subscriber of the approval events is
    *  wired, so a record that lapsed while the daemon was down is not announced to nobody. */
   deferBootTimers?: true
+  /** What the host can prove about the owner (`approvals/owner-proof.ts`). A personal request and the
+   *  reopening of a refusal need it: without it, or with no enabled channel on which the owner can be
+   *  recognised, a personal request is refused at the opening (`owner_unknown`) and nothing is reopened.
+   *  A daemon token alone proves no one; a delegate never counts. */
+  owner?: OwnerProof
+  /** What to set so that the owner can be recognised, said in the refusal of a personal request. Written by the surface module that knows the channel. */
+  ownerHint?: string
 }
 
 /** A delegation that covers one request: `id` names it in the audit trail. */
@@ -251,6 +269,16 @@ export interface ApprovalsEngine {
    *  chain. */
   governanceHomeDir: string
   request(input: ApprovalRequestInput, requester: ApprovalRequester): ApprovalRecord
+  /** Like `request`, and says whether a repeat of the call found the request or approval it already had. */
+  openRequest(input: ApprovalRequestInput, requester: ApprovalRequester): { record: ApprovalRecord; reused: boolean }
+  /** The open request or unconsumed approval of a requester for a content (read from the table, which boot reloads from disk). */
+  findReusable(query: ReuseQuery): ApprovalRecord | undefined
+  /** An approval not yet consumed that the real call that follows may use (any class, with its class). */
+  findApprovalForCall(query: ApprovalForCallQuery): { record: ApprovalRecord; class: RequestClass } | undefined
+  /** The no that still binds a content for a requester's group, under any identifier or rule. */
+  findRefusal(query: RefusalQuery): ApprovalRecord | undefined
+  /** The owner changes a refusal: `approval:reopened`, the record keeps its decision. The caller has checked the actor proof of `channel`. */
+  reopen(id: string, channel: ApprovalChannel, evidence: ApprovalDecideEvidence): Promise<ApprovalRecord>
   get(id: string): ApprovalRecord | undefined
   /** The pinned payload's parsed JSON, read from `<id>/payload.json`. This is
    *  the restart-safe source for a subscriber that acts on a decision:
@@ -357,7 +385,8 @@ export interface ApprovalsEngine {
   /** Mint the one-time ticket the card surface's proof rests on (only the
    *  hash is ever persisted). Refuses anything not pending. */
   mintCardTicket(id: string): { ticket: string; expiresAt: string }
-  consume(id: string, requester: ApprovalRequester, payload: unknown): ApprovalRecord
+  /** `bind` carries the target and subjects of the call that consumes; a mismatch is refused. */
+  consume(id: string, requester: ApprovalRequester, payload: unknown, bind?: ConsumeBinding): ApprovalRecord
   consumeSudo(
     id: string, payload: unknown, channel: string, actors: ReadonlySet<string>,
     mint: (record: Readonly<ApprovalRecord>) => NonNullable<ApprovalRecord["sudoTicket"]>,
@@ -380,7 +409,7 @@ export interface ApprovalsEngine {
    *  event: subject, delegate, scope, time, outcome and the cancelled ids
    *  (empty when nothing is linked). An approval that is no longer pending is
    *  left untouched (a human decided first). Resolves with the cancelled ids. */
-  recordDelegatedAnswer(input: DelegatedAnswerInput): Promise<{ cancelled: string[] }>
+  recordDelegatedAnswer(input: DelegatedAnswerInput): Promise<{ cancelled: string[]; keptOpen?: string[] }>
   dispose(): void
 }
 
@@ -526,9 +555,55 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     return record ? checkExpiry(record) : undefined
   }
 
-  const request = (input: ApprovalRequestInput, requester: ApprovalRequester): ApprovalRecord => {
+  const attestedOperatorOfSession = (sessionId: string | undefined): string | undefined => {
+    if (!sessionId || !opts.operatorOfSession) return undefined
+    try {
+      const raw = opts.operatorOfSession(sessionId)
+      return raw === undefined ? undefined : canonicalOperatorRef(raw)
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Every record as it is now: a pending one past its expiry reads `expired`, so no lookup returns a lapsed request. */
+  const liveRecords = (): ApprovalRecord[] => Array.from(approvals.keys(), id => liveGet(id)!)
+
+  /** The decision is the owner's only when the host says so. */
+  const isOwnerDecision = (channel: ApprovalChannel, actorId: string | undefined): boolean =>
+    opts.owner?.channels.includes(channel) === true && opts.owner.isOwner(channel, actorId)
+
+  /** The enabled channels on which the owner can be recognised. */
+  const ownerChannels = (): ApprovalChannel[] => enabledChannels.filter(c => opts.owner?.channels.includes(c) === true)
+
+  const openRequest = (
+    input: ApprovalRequestInput,
+    requester: ApprovalRequester,
+  ): { record: ApprovalRecord; reused: boolean } => {
     if ((input.kind === SUDO_APPROVAL_KIND) !== (opts.sudoAuthority === true)) {
       throw new Error("this approval kind is reserved to the sudo authority")
+    }
+    const canonicalJson = canonicalPayloadFor(input.payload)
+    const payloadHash = sha256Hex(canonicalJson)
+    let intakeFields: Partial<ApprovalRecord> = {}
+    let channelsOverride: readonly ApprovalChannel[] | undefined
+    if (input.intake) {
+      // Read the table and write the record with no `await` between: concurrent repeats see each other.
+      const outcome = admitIntake(
+        { records: liveRecords(), attestedOperatorOfSession, enabledChannels, ownerChannels: ownerChannels(), ownerHint: opts.ownerHint },
+        input.intake,
+        requester,
+        {
+          target: input.target ?? targetOfKind(input.kind),
+          payloadHash,
+          voluntary: input.facts?.voluntary === true,
+          approver: input.approver,
+          approverOperator: input.approverOperator,
+        },
+      )
+      if ("reused" in outcome) return { record: liveGet(outcome.reused.id) ?? outcome.reused, reused: true }
+      input = withIntake(input, outcome.open)
+      intakeFields = outcome.open.fields
+      channelsOverride = outcome.open.channels
     }
     const approverOperator = input.approverOperator === undefined ? undefined : canonicalOperatorRef(input.approverOperator)
     if (input.approverOperator !== undefined && (!approverOperator || input.approver !== "agent")) {
@@ -543,11 +618,9 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if ("sessionId" in requester) requester = agentId ? { sessionId: requester.sessionId, agentId } : { sessionId: requester.sessionId }
     const id = `apr_${randomUUID().replace(/-/g, "").slice(0, 20)}`
     const requestedChannels =
-      approverOperator !== undefined ? [] : input.channels && input.channels.length > 0
+      approverOperator !== undefined ? [] : channelsOverride ? [...channelsOverride] : input.channels && input.channels.length > 0
         ? input.channels.filter(c => enabledChannels.includes(c))
         : enabledChannels.filter(c => !(opts.explicitOnlyChannels ?? []).includes(c))
-    const canonicalJson = canonicalPayloadFor(input.payload)
-    const payloadHash = sha256Hex(canonicalJson)
     const nowMs = Date.now()
     const now = new Date(nowMs).toISOString()
     // An explicit `expiresAt` always wins; otherwise the default lifetime.
@@ -569,15 +642,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
 
     // `originOperator` only from a session the daemon proved (the requester);
     // a session a producer merely named gives `declaredOperator`, a hint.
-    const operatorOf = (sessionId: string | undefined): string | undefined => {
-      if (!sessionId || !opts.operatorOfSession) return undefined
-      try {
-        const raw = opts.operatorOfSession(sessionId)
-        return raw === undefined ? undefined : canonicalOperatorRef(raw)
-      } catch {
-        return undefined
-      }
-    }
+    const operatorOf = attestedOperatorOfSession
     const sessionRequester = "sessionId" in requester
     const originOperator = sessionRequester ? operatorOf(originSessionId) : undefined
     const declaredOperator = sessionRequester ? undefined : operatorOf(originSessionId)
@@ -649,14 +714,24 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       ...(input.reach !== undefined ? { reach: input.reach } : {}),
       ...(input.approver !== undefined ? { approver: input.approver } : {}),
       ...(approverOperator !== undefined ? { approverOperator } : {}),
+      ...intakeFields,
     }
-    writePayload(homeDir, id, canonicalJson)
-    writeApprovalRecord(homeDir, record)
+    // The disk write comes first: if it fails nothing is in memory and the caller gets no request.
+    try {
+      writePayload(homeDir, id, canonicalJson)
+      writeApprovalRecord(homeDir, record)
+    } catch (error) {
+      rmSync(join(homeDir, id), { recursive: true, force: true })
+      throw error
+    }
     approvals.set(id, record)
     armExpiryTimer(record)
     emit("approval:requested", record)
-    return record
+    return { record, reused: false }
   }
+
+  const request = (input: ApprovalRequestInput, requester: ApprovalRequester): ApprovalRecord =>
+    openRequest(input, requester).record
 
   const get = (id: string): ApprovalRecord | undefined => liveGet(id)
 
@@ -748,6 +823,9 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if (existing.status !== "pending") throw new ApprovalNotPendingError(existing.status)
     if (!existing.channels.includes(channel)) {
       throw new Error(`approval ${id}: channel "${channel}" is not allowed for this approval`)
+    }
+    if (existing.personal && !isOwnerDecision(channel, actorId)) {
+      throw new ApprovalError("personal_only", `approval ${id} is for the owner in person: answer it from the owner's own verified approval channel (a daemon token alone does not prove the owner)`)
     }
     const record: ApprovalRecord = {
       ...existing,
@@ -913,6 +991,9 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if (existing.status !== "pending") {
       throw new ApprovalDelegateError("not_pending", `approval ${id} is "${existing.status}", not pending`)
     }
+    if (existing.personal) {
+      throw new ApprovalDelegateError("personal_only", `approval ${id} is for the owner in person`)
+    }
     if (existing.approver !== "agent" && existing.approver !== "any") {
       throw new ApprovalDelegateError("human_only", `approval ${id} is for a human to decide`)
     }
@@ -1055,7 +1136,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     return { ticket, expiresAt }
   }
 
-  const consume = (id: string, requester: ApprovalRequester, payload: unknown): ApprovalRecord => {
+  const consume = (id: string, requester: ApprovalRequester, payload: unknown, bind?: ConsumeBinding): ApprovalRecord => {
     const existing = liveGet(id)
     if (!existing) throw new ApprovalError("approval_not_found", `no approval ${id}`)
     if (existing.kind === SUDO_APPROVAL_KIND) {
@@ -1067,7 +1148,12 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if (!sameRequester(existing.requestedBy, requester)) {
       const owner = "sessionId" in existing.requestedBy ? normalizeAgent(existing.requestedBy.agentId) : undefined
       const caller = "sessionId" in requester ? normalizeAgent(opts.agentIdOfSession?.(requester.sessionId)) : undefined
-      if (!(existing.consumableByAgent && owner && caller === owner)) {
+      // A request born of a call (it carries `operationId`) is also the attested operator's own.
+      const sameAttestedOperator = existing.operationId !== undefined && isSameDemandeur(
+        demandeurOfRecord(existing),
+        demandeurOfRequester(requester, attestedOperatorOfSession),
+      )
+      if (!(existing.consumableByAgent && owner && caller === owner) && !sameAttestedOperator) {
         throw new ApprovalError("not_requester", `approval ${id} was not requested by this caller`)
       }
       viaAgent = true
@@ -1084,14 +1170,16 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if (payloadSha256(payload) !== existing.payloadHash) {
       throw new ApprovalError("payload_mismatch", "payload does not match the approved payload")
     }
+    checkConsumeBinding(existing, bind)
     const record: ApprovalRecord = {
       ...existing,
       status: "consumed",
       consumedAt: new Date().toISOString(),
       ...("sessionId" in requester ? { consumedBy: { sessionId: requester.sessionId, viaAgent } } : {}),
     }
-    approvals.set(id, record)
+    // Disk first: a failed write leaves the approval unconsumed, and the caller gets no consumed record.
     writeApprovalRecord(homeDir, record)
+    approvals.set(id, record)
     emit("approval:consumed", record)
     return record
   }
@@ -1174,11 +1262,28 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     return record
   }
 
-  const recordDelegatedAnswer = async (input: DelegatedAnswerInput): Promise<{ cancelled: string[] }> => {
+  const reopen = createReopen({
+    homeDir,
+    liveGet,
+    commit: record => {
+      writeApprovalRecord(homeDir, record)
+      approvals.set(record.id, record)
+    },
+    enabledChannels,
+    isOwner: isOwnerDecision,
+  })
+
+  const recordDelegatedAnswer = async (input: DelegatedAnswerInput): Promise<{ cancelled: string[]; keptOpen?: string[] }> => {
     const cancelled: string[] = []
+    const keptOpen: string[] = []
     for (const approvalId of input.approvalIds ?? []) {
       const existing = liveGet(approvalId)
       if (!existing || existing.status !== "pending") continue
+      // A delegated answer never touches a request that is for the owner in person.
+      if (existing.personal) {
+        keptOpen.push(approvalId)
+        continue
+      }
       const record: ApprovalRecord = {
         ...existing,
         status: "cancelled",
@@ -1225,9 +1330,10 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
         outcome: input.outcome,
         at: new Date().toISOString(),
         cancelledApprovalIds: cancelled,
+        ...(keptOpen.length > 0 ? { personalApprovalIdsKeptOpen: keptOpen } : {}),
       },
     })
-    return { cancelled }
+    return { cancelled, ...(keptOpen.length > 0 ? { keptOpen } : {}) }
   }
 
   /** What a read returns: the record without its late wake targets, which name other sessions. */
@@ -1247,6 +1353,17 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     governanceHomeDir: homeDir,
     enabledChannels,
     request: (input, requester) => publicRecord(request(input, requester)),
+    openRequest: (input, requester) => {
+      const out = openRequest(input, requester)
+      return { record: publicRecord(out.record), reused: out.reused }
+    },
+    findReusable: query => publicRecord(findReusable(liveRecords(), query)),
+    findRefusal: query => publicRecord(findRefusal(liveRecords(), query)),
+    findApprovalForCall: query => {
+      const found = findApprovalForCall(liveRecords(), query)
+      return found ? { record: publicRecord(found.record), class: found.class } : undefined
+    },
+    reopen: async (...args) => publicRecord(await reopen(...args)),
     get: id => publicRecord(get(id)),
     getPayload,
     list: filter => list(filter).map(publicRecord),

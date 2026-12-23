@@ -395,7 +395,7 @@ import { createApprovalsEngine, type ApprovalsEngine } from "./approvals/engine.
 import { resolveApprovalOrigin } from "./approvals/origin.js"
 import type { ApprovalSurfaceRegistration } from "./approvals/registry.js"
 import { resolveApprovalSurfaces } from "./approvals/surfaces.js"
-import { telegramApprovalFacts, telegramApprovalSurfaces } from "./reach/telegram-approval-surfaces.js"
+import { approvalTrustOptions, telegramApprovalFacts, telegramApprovalSurfaces } from "./reach/telegram-approval-surfaces.js"
 export type { ApprovalDecisionAdapter } from "./approvals/surfaces.js"
 import { createBureauApprovalBridge } from "./approvals/bureau-bridge.js"
 import { approvalAttachmentDir } from "@agentproto/reach"
@@ -4165,7 +4165,7 @@ export async function createGateway(
   const approvalsEngine: ApprovalsEngine = createApprovalsEngine({
     sessionEvents,
     ...approvalChannelOptions(approvalWiring.channels, followupTestChannelOn),
-    ...(approvalWiring.ticketChannel ? { ticketChannel: approvalWiring.ticketChannel } : {}),
+    ...approvalTrustOptions(approvalWiring),
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
     resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)),
     appManifest: id => appManifestOf(appRegistry.getApp(id)),

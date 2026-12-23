@@ -192,6 +192,18 @@ export interface ApprovalRecord {
   resumption?: { state: "decided" | "delivered" | "resumed"; manual?: boolean }
   /** Created by the daemon when a call enters it; a caller cannot choose it. Read by the state. */
   operationId?: string
+  /** Other targets the same call touches, computed by the daemon and written once when the request opens. Never from a caller. */
+  subjects?: string[]
+  /** Every rule retained when several subjects resolved to equally strict answers (`policyRuleId` is the first). */
+  policyRuleIds?: string[]
+  /** Only the human owner may answer. An agent may ask for it, never waive it. */
+  personal?: true
+  /** The refused request this one brings a new reason for. It goes to whoever said no. */
+  reopens?: string
+  /** The new reason given with `reopens`. */
+  reopenReason?: string
+  /** The owner changed a refusal: the record keeps its decision, the refusal no longer binds. */
+  reopened?: { at: string; channel: ApprovalChannel; actorId?: string }
   /** Persisted with consumption by the isolated sudo approval engine. */
   sudoTicket?: { envelope: string; expires: number }
   /** Set when the producer cancelled the request (`pending -> cancelled`):
@@ -228,12 +240,23 @@ export type ApprovalErrorCode =
   | "not_requester"
   | "approval_not_pending"
   | "no_agent_identity"
+  | "refused_content"
+  | "exception_closed"
+  | "personal_only"
+  | "field_not_allowed"
+  | "reopen_invalid"
+  | "target_mismatch"
+  | "subject_not_covered"
+  | "owner_unknown"
+  | "not_owner"
 
 export class ApprovalError extends Error {
   readonly name = "ApprovalError" as const
   constructor(
     readonly code: ApprovalErrorCode,
     message: string,
+    /** Stable facts a caller may show, such as `refusedRequestId`. */
+    readonly detail?: Readonly<Record<string, string>>,
   ) {
     super(message)
   }
@@ -259,7 +282,7 @@ export const DELEGATE_CHANNEL = "delegate"
 export const UNDELIVERED_CHANNEL = "undelivered"
 
 /** Stable refusal codes of `decideByDelegate`. */
-export type ApprovalDelegateErrorCode = "not_delegated" | "human_only" | "not_pending"
+export type ApprovalDelegateErrorCode = "not_delegated" | "human_only" | "not_pending" | "personal_only"
 
 export class ApprovalDelegateError extends Error {
   readonly name = "ApprovalDelegateError" as const

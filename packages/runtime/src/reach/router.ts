@@ -252,6 +252,14 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     opts.events.emit({ type: "reach:undelivered", approvalId, dedupeKey, trigger, attempts, ts: new Date().toISOString() })
   }
 
+  /** A personal request whose route has no channel the owner can be recognised on: nothing can announce it.
+   *  Say so (`reach:undelivered`, with the reason); the request stays open and visible. */
+  function reportNoOwnerChannel(record: ApprovalRecord, dedupeKey: string): boolean {
+    if (!record.personal) return false
+    undelivered(record.id, dedupeKey, "route", [{ adapterId: "none", status: "undelivered", reason: "no-owner-channel-in-route" }])
+    return true
+  }
+
   function summarize(r: ReachReceipt): Attempt {
     return {
       adapterId: r.adapterId,
@@ -279,6 +287,11 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
       if (opts.delivery) delivery = await opts.delivery(record)
     } catch (err) {
       log(`reach: could not resolve the delivery for ${record.id}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    // A personal request is announced only where the owner can be recognised: its own channels (the engine opened
+    // it on the owner's channels only), matched to the adapters of the route by kind. With none, nothing is announced.
+    if (record.personal) {
+      return { ...delivery, approver: "human", channels: opts.route.filter(adapter => record.channels.includes(adapter.kind)).map(adapter => adapter.id) }
     }
     if (record.kind !== PROTECTED_BROWSER_APPROVAL_KIND) return delivery
     if (record.approver === "agent") return { ...delivery, approver: "agent" }
@@ -362,7 +375,10 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
       }
       if (acknowledged(approvalId, message.dedupeKey, 1, r => !isDelegateReceipt(r))) return
       const route = routeFor(delivery)
-      if (record.kind !== PROTECTED_BROWSER_APPROVAL_KIND && delivery.channels !== undefined && route.length === 0) return
+      if (record.kind !== PROTECTED_BROWSER_APPROVAL_KIND && delivery.channels !== undefined && route.length === 0) {
+        reportNoOwnerChannel(record, message.dedupeKey)
+        return
+      }
       const attempts: Attempt[] = []
       for (const adapter of route) {
         const receipt = await attempt(approvalId, adapter, message, "route")
@@ -460,7 +476,10 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
         }
       }
       const route = routeFor(delivery)
-      if (record.kind !== PROTECTED_BROWSER_APPROVAL_KIND && delivery.channels !== undefined && route.length === 0) return
+      if (record.kind !== PROTECTED_BROWSER_APPROVAL_KIND && delivery.channels !== undefined && route.length === 0) {
+        if (reportNoOwnerChannel(record, message.dedupeKey)) result = "undelivered"
+        return
+      }
       const attempts: Attempt[] = []
       for (const adapter of route) {
         const receipt = await attempt(approvalId, adapter, message, "route")

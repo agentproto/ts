@@ -192,9 +192,23 @@ describe("POST /approvals", () => {
         taskId: "task-1",
         wake: { sessionId: "sess_1" },
         reach: { urgency: "now" },
+        // The call enters the daemon here: the daemon names its operation.
+        intake: { operationId: expect.stringMatching(/^op_/) },
       },
       { operator: true },
     )
+  })
+
+  it("refuses a field only the daemon writes, instead of dropping it", async () => {
+    for (const field of ["operationId", "subjects", "voluntary", "policyRuleId", "control"]) {
+      const { out } = await call(engine, baseAuth, {
+        method: "POST",
+        url: "/approvals",
+        body: { kind: "k", title: "t", preview: "p", payload: { x: 1 }, [field]: "x" },
+      })
+      expect(out.status, field).toBe(400)
+      expect(JSON.parse(String(out.body)), field).toMatchObject({ error: "field_not_allowed" })
+    }
   })
 
   it("ignores approver in the body: the request is human-only", async () => {

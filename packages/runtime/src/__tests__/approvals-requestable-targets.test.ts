@@ -257,7 +257,8 @@ describe("deciding by delegation", () => {
     const brain = await connect({ caller: "sess_brain", credential: "sess_brain", delegate: true })
     await engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "9.9.9.9", userAgent: "vitest" })
     expect((await decide(brain, rec.id)).error).toBe("not_pending")
-    const rec2 = await request(req)
+    // The same content from the same session finds the request it already has: another pull request opens a new one.
+    const rec2 = await request(req, {}, { ...PAYLOAD, number: 13 })
     expect((await decide(brain, rec2.id)).status).toBe("approved")
     await expect(
       engine.decideByChannel(rec2.id, "deny", WEB_CLICK_CHANNEL, { ipAddress: "9.9.9.9", userAgent: "vitest" }),

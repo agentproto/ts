@@ -23,6 +23,8 @@ import { SHARED_CLAUDE_DESKTOP_ID } from "../messaging/session-message.js"
 import { CREATED_TOOL_APPROVAL_KIND, describeCreatedToolApproval } from "../tools/create-tool-tool.js"
 import { jsonTolerant } from "../json-tolerant.js"
 import { ApprovalError, type ApprovalApprover } from "./types.js"
+import { personalFromCaller, refuseDaemonOnlyFields } from "./request-intake/caller-fields.js"
+import { newOperationId } from "./request-intake/operation-id.js"
 import { cappedExpiresAt, describeRequestableTarget } from "./requestable-targets.js"
 import { loadConfig } from "../config/config.js"
 import { resolveMode, toolModesFromConfig } from "../tool-mode/index.js"
@@ -150,6 +152,16 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       appId: z.string().optional().describe("Optional owning app id."),
       category: z.unknown().optional().describe("Refused: the daemon computes the category."),
       source: z.unknown().optional().describe("Refused: the daemon computes the origin."),
+      operationId: z.unknown().optional().describe("Refused: the daemon creates it."),
+      subjects: z.unknown().optional().describe("Refused: the daemon computes them."),
+      voluntary: z.unknown().optional().describe("Refused: the daemon sets it."),
+      policyRuleId: z.unknown().optional().describe("Refused: the daemon writes it."),
+      policyRuleIds: z.unknown().optional().describe("Refused: the daemon writes them."),
+      control: z.unknown().optional().describe("Refused: the daemon computes it."),
+      reason: z.unknown().optional().describe("Refused: the daemon computes it. Give your reason in `reopenReason` or in the preview."),
+      personal: z.boolean().optional().describe("true = only the owner in person may answer. You can ask for it, never waive it: false is refused. Refused (owner_unknown) unless the daemon is configured with exactly one declared human owner on an enabled approval channel that verifies who answers."),
+      reopens: z.string().min(1).optional().describe("The id of a request that was refused. Only with `reopenReason`: a new reason, for this same content, sent to whoever said no."),
+      reopenReason: z.string().min(1).optional().describe("The new reason for `reopens`."),
       expiresAt: z.iso.datetime().optional().describe("Optional ISO timestamp after which a pending request auto-expires."),
       wake: z
         .boolean()
@@ -159,8 +171,8 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
         .boolean()
         .optional()
         .describe(
-          "When true, a LATER session carrying your same agent identity (operator-assigned label) may `approval_consume` this approval " +
-            "if your own session is gone by then. Never another agent. Refused when your session has no operator-assigned label.",
+          "Compatibility for a session with no attested operator: when true, a LATER session carrying your same operator-assigned label may `approval_consume` this approval " +
+            "if your own session is gone by then. A session with an attested operator does not need it: a session of the same operator already consumes. Never another agent. Refused when your session has no operator-assigned label.",
         ),
       reach: z
         .union([z.literal(false), z.object({ urgency: z.enum(["normal", "digest"]) }).strict()])
@@ -177,6 +189,11 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
         return jsonContent({ error: "category and source are computed by the daemon; remove them from the request" })
       }
       try {
+        refuseDaemonOnlyFields(input)
+        const personal = personalFromCaller(input.personal)
+        if ((input.reopens === undefined) !== (input.reopenReason === undefined)) {
+          throw new ApprovalError("reopen_invalid", "reopens and reopenReason go together")
+        }
         let { title, preview } = input
         let kind = input.kind
         let payload = input.payload
@@ -204,7 +221,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
           if (!workspace) throw new Error(`${CREATED_TOOL_APPROVAL_KIND}: no workspace on this surface, refusing.`)
           ;({ title, preview } = await describeCreatedToolApproval(workspace, payload))
         }
-        const record = engine.request(
+        const { record, reused } = engine.openRequest(
           {
             kind: kind!,
             ...(input.target !== undefined || kind === CREATED_TOOL_APPROVAL_KIND
@@ -233,19 +250,37 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
               : {}),
             ...(reach !== undefined ? { reach } : {}),
             ...(input.consumableByAgent ? { consumableByAgent: true } : {}),
+            // One call, one request: a repeat finds the open request or the approval not yet consumed, and a no still binds the content.
+            intake: {
+              operationId: newOperationId(),
+              reuse: true,
+              enforceRefusal: true,
+              ...(personal ? { personal } : {}),
+              ...(input.reopens !== undefined && input.reopenReason !== undefined
+                ? { reopens: { requestId: input.reopens, reason: input.reopenReason } }
+                : {}),
+            },
           },
           requester(),
         )
         // A wake that was asked for and not stored says why, instead of promising
         // a re-prompt that never comes: the shared `claude-desktop` name is not a
         // conversation, and a caller with no session is not anyone to wake.
-        const wakeDropped = input.wake === true && record.wake === undefined
-        const wakeReason = callerSessionId === undefined ? "unidentified" : "shared_identity"
+        // `wakeSet` tells what the stored request really does: a repeat finds a request that may carry no
+        // wake, or one for another session.
+        const woken = callerSessionId !== undefined && record.wake?.sessionId === callerSessionId
+        const wakeReason = reused
+          ? "reused_request_not_waking_this_session"
+          : callerSessionId === undefined ? "unidentified" : "shared_identity"
         return jsonContent({
           ...withCardMeta(record),
-          ...(wakeDropped ? { wakeSet: false, wakeReason } : {}),
+          ...(reused ? { reused: true } : {}),
+          ...(input.wake === true ? { wakeSet: woken, ...(woken ? {} : { wakeReason }) } : {}),
         })
       } catch (err) {
+        if (err instanceof ApprovalError) {
+          return jsonContent({ error: err.message, code: err.code, ...err.detail })
+        }
         return jsonContent({ error: err instanceof Error ? err.message : String(err) })
       }
     },
@@ -292,7 +327,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
   server.tool(
     "approval_consume",
     "Atomically mark an APPROVED approval consumed, iff `payload` hashes to the pinned " +
-      "value and it was not consumed before, and you are the original requester (or, when it was requested `consumableByAgent`, a session of the same agent identity). Call this " +
+      "value and it was not consumed before, and you are the original requester, a session of the same attested operator (the agent identity the daemon proved at launch, for an approval that carries an `operationId`, as every new one does), or, for a session with no attested operator, a session with the same label when it was requested `consumableByAgent`. Call this " +
       "immediately before the irreversible action and do not perform it if this throws.",
     {
       id: z.string().min(1),

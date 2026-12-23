@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL } from "../approvals/registry.js"
-import { createApprovalTelegramBridge, type ApprovalTelegramBridge } from "@agentproto/reach-telegram"
+import { APPROVAL_CHANNEL, createApprovalTelegramBridge, type ApprovalTelegramBridge } from "@agentproto/reach-telegram"
 import { PROTECTED_BROWSER_APPROVAL_KIND, type ApprovalReachOption, type ApprovalRecord } from "../approvals/types.js"
 import { createReachRoute, createReachRouter, type ReachRouter } from "../reach/index.js"
 import { createSessionEventBus, type SessionEvent, type SessionEventBus } from "../sessions/event-bus.js"
@@ -179,6 +179,52 @@ describe("REACH router", () => {
     await r.route(record.id)
     expect(hook.calls).toHaveLength(0)
     expect(tg.calls.filter(call => call.method === "sendMessage")).toHaveLength(1)
+  })
+
+  it("announces a personal request only where the owner can be recognised: the Telegram adapter, not a webhook", async () => {
+    engine.dispose()
+    engine = createApprovalsEngine({
+      homeDir: home,
+      sessionEvents: bus,
+      channels: [UI_CARD_CHANNEL, "telegram"],
+      owner: { channels: ["telegram"], isOwner: (channel, actorId) => channel === "telegram" && actorId === OWNER },
+    })
+    const r = startReach()
+    const record = engine.request(
+      { kind: "crm.submit", title: "Submit", preview: {}, payload: { requestId: "req_p" }, intake: { operationId: "op_test", personal: true } },
+      { sessionId: "sess_emploi" },
+    )
+    expect(record.channels).toEqual(["telegram"])
+    await r.route(record.id)
+    expect(hook.calls).toHaveLength(0)
+    expect(tg.calls.filter(call => call.method === "sendMessage")).toHaveLength(1)
+  })
+
+  it("the approval channel id of the owner is the kind of the adapter that carries it", () => {
+    startReach()
+    const { adapters } = createReachRoute([floorEntry], { telegramBridge: bridge, telegramAlias: "default" })
+    expect(adapters.map(a => a.kind)).toEqual([APPROVAL_CHANNEL])
+  })
+
+  it("says so when the route has no channel the owner can be recognised on, and leaves the request open", async () => {
+    engine.dispose()
+    engine = createApprovalsEngine({
+      homeDir: home,
+      sessionEvents: bus,
+      channels: [UI_CARD_CHANNEL, "telegram"],
+      owner: { channels: ["telegram"], isOwner: () => true },
+    })
+    const r = startReach({ route: [webhookEntry()] })
+    const record = engine.request(
+      { kind: "crm.submit", title: "Submit", preview: {}, payload: { requestId: "req_q" }, intake: { operationId: "op_q", personal: true } },
+      { sessionId: "sess_emploi" },
+    )
+    await r.route(record.id)
+    expect(hook.calls).toHaveLength(0)
+    expect(events.filter(e => e.type === "reach:undelivered")).toEqual([
+      expect.objectContaining({ approvalId: record.id, attempts: [{ adapterId: "none", status: "undelivered", reason: "no-owner-channel-in-route" }] }),
+    ])
+    expect(engine.get(record.id)?.status).toBe("pending")
   })
 
   it("routes a protected agent approval only to delegates despite human routing", async () => {
