@@ -72,7 +72,7 @@ beforeEach(() => {
   sessions = new Map([["sess_a", live("sess_a")], ["sess_b", live("sess_b")], ["sess_req", live("sess_req")]])
   sent = []
   engine = build()
-  wireApprovalWake({ registry: makeRegistry(), sessionEvents: bus, getApproval: id => engine.get(id) })
+  wireApprovalWake({ registry: makeRegistry(), sessionEvents: bus, getApproval: id => engine.get(id), getLateWake: id => engine.getLateWake(id) })
 })
 
 afterEach(() => {
@@ -89,12 +89,12 @@ describe("late wake target", () => {
     expect(engine.addLateWake(rec.id, { sessionId: "sess_b", jobId: "j3" })).toBe(true)
     const stored = engine.get(rec.id)!
     expect(stored.wake).toEqual({ sessionId: "sess_req" })
-    expect(stored.lateWake).toEqual([{ sessionId: "sess_a", jobId: "j2" }, { sessionId: "sess_b", jobId: "j3" }])
+    expect(engine.getLateWake(rec.id)).toEqual([{ sessionId: "sess_a", jobId: "j2" }, { sessionId: "sess_b", jobId: "j3" }])
     expect(stored.payloadHash).toBe(rec.payloadHash)
 
     expect(engine.removeLateWake(rec.id, "j1")).toBe(false)
     expect(engine.removeLateWake(rec.id, "j2")).toBe(true)
-    expect(engine.get(rec.id)!.lateWake).toEqual([{ sessionId: "sess_b", jobId: "j3" }])
+    expect(engine.getLateWake(rec.id)).toEqual([{ sessionId: "sess_b", jobId: "j3" }])
 
     await engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
     expect(engine.addLateWake(rec.id, { sessionId: "sess_a", jobId: "j4" })).toBe(false)
@@ -104,7 +104,7 @@ describe("late wake target", () => {
     const rec = ask()
     engine.addLateWake(rec.id, { sessionId: "sess_a", jobId: "j1" })
     const second = build()
-    expect(second.get(rec.id)!.lateWake).toEqual([{ sessionId: "sess_a", jobId: "j1" }])
+    expect(second.getLateWake(rec.id)).toEqual([{ sessionId: "sess_a", jobId: "j1" }])
     second.dispose()
   })
 })
@@ -158,7 +158,7 @@ describe("expiry timer", () => {
     bus.on("approval:expired", ev => void events.push(ev.approvalId))
     engine = build()
     expect(events).toEqual([])
-    wireApprovalWake({ registry: makeRegistry(), sessionEvents: bus, getApproval: id => engine.get(id) })
+    wireApprovalWake({ registry: makeRegistry(), sessionEvents: bus, getApproval: id => engine.get(id), getLateWake: id => engine.getLateWake(id) })
     await vi.advanceTimersByTimeAsync(1)
     expect(events).toEqual([rec.id])
     expect(sent.map(s => s.to)).toEqual(["sess_a"])
@@ -176,21 +176,20 @@ describe("expiry timer", () => {
 })
 
 describe("every terminal state wakes, once per session", () => {
-  const outcomes: Array<[string, (id: string) => Promise<unknown>, string]> = [
-    ["approved", id => engine.decideByChannel(id, "approve", WEB_CLICK_CHANNEL, evidence), "approved"],
-    ["refused", id => engine.decideByChannel(id, "deny", WEB_CLICK_CHANNEL, evidence), "refused"],
-    ["cancelled", id => engine.cancel(id, { sessionId: "sess_req" }), "annulée"],
+  const outcomes: Array<[string, (id: string) => Promise<unknown>, string, string]> = [
+    ["approved", id => engine.decideByChannel(id, "approve", WEB_CLICK_CHANNEL, evidence), "décidée : approved", "approved"],
+    ["refused", id => engine.decideByChannel(id, "deny", WEB_CLICK_CHANNEL, evidence), "décidée : refused", "denied"],
+    ["cancelled", id => engine.cancel(id, { sessionId: "sess_req" }), "annulée", "cancelled"],
   ]
-  for (const [name, act, word] of outcomes) {
+  for (const [name, act, word, status] of outcomes) {
     it(`${name}: the detached wait settles its job once and prompts nobody`, async () => {
       const rec = ask()
       const adapter = createApprovalWaitAdapter(engine, asText)
       const job = fakeJob("sess_a")
       await adapter.subscribe({ id: rec.id }, job)
       await act(rec.id)
-      expect(job.settled).toEqual([JSON.stringify({ status: engine.get(rec.id)!.status })])
+      expect(job.settled).toEqual([JSON.stringify({ status })])
       expect(sent).toEqual([])
-      expect(word).toBeTruthy()
     })
 
     it(`${name}: without an open job, a plain notice names the outcome`, async () => {
@@ -198,7 +197,7 @@ describe("every terminal state wakes, once per session", () => {
       engine.addLateWake(rec.id, { sessionId: "sess_a", jobId: "gone" })
       await act(rec.id)
       expect(sent).toHaveLength(1)
-      expect(sent[0]!.text).toContain(word)
+      expect(sent[0]!.text).toContain(`[Approbation ${rec.id} ${word}]`)
     })
   }
 
@@ -284,6 +283,88 @@ describe("delegated answer", () => {
   })
 })
 
+describe("notice texts and who is told", () => {
+  it("the late waiter's notice leaves the title out; the wake notice keeps it", async () => {
+    const rec = ask({ sessionId: "sess_req" })
+    engine.addLateWake(rec.id, { sessionId: "sess_b", jobId: "gone" })
+    await engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
+    const byTarget = Object.fromEntries(sent.map(m => [m.to, m.text]))
+    expect(byTarget["sess_req"]).toContain("Send it")
+    expect(byTarget["sess_b"]).toContain(`[Approbation ${rec.id} décidée : approved]`)
+    expect(byTarget["sess_b"]).not.toContain("Send it")
+  })
+
+  it("a plain cancel whose free text reason is 'delegated' is not a delegated answer", async () => {
+    const rec = ask({ sessionId: "sess_a" })
+    await engine.cancel(rec.id, { operator: true }, { operatorOverride: true, reason: "delegated" })
+    expect(engine.get(rec.id)!.delegatedAnswer).toBeUndefined()
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.text).toContain(`[Approbation ${rec.id} annulée]`)
+    expect(sent[0]!.text).not.toContain("déléguée")
+  })
+
+  it("an operator cancelling the request it made still tells the session named in wake", async () => {
+    const rec = engine.request(
+      { kind: "send", title: "Send it", preview: {}, payload: { x: 1 }, wake: { sessionId: "sess_a" } },
+      { operator: true },
+    )
+    await engine.cancel(rec.id, { operator: true })
+    expect(sent.map(m => m.to)).toEqual(["sess_a"])
+  })
+
+  it("only the session that cancelled is left out: another woken session is told", async () => {
+    const rec = ask({ sessionId: "sess_req" })
+    engine.addLateWake(rec.id, { sessionId: "sess_a", jobId: "gone" })
+    await engine.cancel(rec.id, { sessionId: "sess_req" })
+    expect(sent.map(m => m.to)).toEqual(["sess_a"])
+  })
+})
+
+describe("what the engine returns never carries the late targets", () => {
+  it("get, list, wait and every decision or cancel result leave lateWake out, the disk keeps it", async () => {
+    const one = ask()
+    const two = ask()
+    const three = ask()
+    for (const r of [one, two, three]) engine.addLateWake(r.id, { sessionId: "sess_a", jobId: `j_${r.id}` })
+    expect("lateWake" in engine.get(one.id)!).toBe(false)
+    expect(engine.list().some(r => "lateWake" in r)).toBe(false)
+    expect("lateWake" in (await engine.decideByChannel(one.id, "approve", WEB_CLICK_CHANNEL, evidence))).toBe(false)
+    expect("lateWake" in (await engine.wait(one.id, 0))!).toBe(false)
+    expect("lateWake" in (await engine.cancel(two.id, { sessionId: "sess_req" }))).toBe(false)
+    expect("lateWake" in (await engine.decideByChannel(three.id, "deny", WEB_CLICK_CHANNEL, evidence))).toBe(false)
+    expect(engine.getLateWake(one.id)).toEqual([{ sessionId: "sess_a", jobId: `j_${one.id}` }])
+  })
+})
+
+describe("expiry timer, edge cases", () => {
+  it("an expiresAt that does not parse is armed with delay 0, like the read that expires it", async () => {
+    const events: string[] = []
+    bus.on("approval:expired", ev => void events.push(ev.approvalId))
+    const rec = ask({ sessionId: "sess_a" }, { expiresAt: "not a date" })
+    await vi.advanceTimersByTimeAsync(1)
+    expect(events).toEqual([rec.id])
+    expect(sent.map(m => m.to)).toEqual(["sess_a"])
+    engine.get(rec.id)
+    expect(events).toHaveLength(1)
+  })
+
+  it("with deferBootTimers a lapsed record expires only when the host arms the boot timers", async () => {
+    const rec = ask(undefined, { expiresAt: new Date(Date.now() + 1000).toISOString() })
+    engine.dispose()
+    vi.setSystemTime(Date.now() + 5000)
+    bus = createSessionEventBus()
+    engine = createApprovalsEngine({ homeDir: home, sessionEvents: bus, channels: [UI_CARD_CHANNEL], deferBootTimers: true })
+    const events: string[] = []
+    bus.on("approval:expired", ev => void events.push(ev.approvalId))
+    await vi.advanceTimersByTimeAsync(100)
+    expect(events).toEqual([])
+    engine.armBootTimers()
+    engine.armBootTimers()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(events).toEqual([rec.id])
+  })
+})
+
 describe("adapter lifecycle", () => {
   it("a record already decided at subscribe settles at once", async () => {
     const rec = ask()
@@ -291,7 +372,7 @@ describe("adapter lifecycle", () => {
     const job = fakeJob("sess_a")
     await createApprovalWaitAdapter(engine, asText).subscribe({ id: rec.id }, job)
     expect(job.settled).toEqual([JSON.stringify({ status: "denied" })])
-    expect(engine.get(rec.id)!.lateWake).toBeUndefined()
+    expect(engine.getLateWake(rec.id)).toEqual([])
   })
 
   it("cancel of the job removes the target: the later decision prompts nobody", async () => {
@@ -301,7 +382,7 @@ describe("adapter lifecycle", () => {
     await adapter.subscribe({ id: rec.id }, job)
     await adapter.unsubscribe(job)
     await adapter.unsubscribe(job)
-    expect(engine.get(rec.id)!.lateWake).toBeUndefined()
+    expect(engine.getLateWake(rec.id)).toEqual([])
     await engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
     expect(job.settled).toEqual([])
     expect(sent).toEqual([])
@@ -314,9 +395,9 @@ describe("adapter lifecycle", () => {
     const second = fakeJob("sess_a")
     await adapter.subscribe({ id: rec.id }, first)
     await adapter.subscribe({ id: rec.id }, second)
-    expect(engine.get(rec.id)!.lateWake).toEqual([{ sessionId: "sess_a", jobId: second.jobId }])
+    expect(engine.getLateWake(rec.id)).toEqual([{ sessionId: "sess_a", jobId: second.jobId }])
     await adapter.unsubscribe(first)
-    expect(engine.get(rec.id)!.lateWake).toEqual([{ sessionId: "sess_a", jobId: second.jobId }])
+    expect(engine.getLateWake(rec.id)).toEqual([{ sessionId: "sess_a", jobId: second.jobId }])
   })
 
   it("waiting again after a restart leaves one target and one prompt", async () => {
@@ -328,7 +409,7 @@ describe("adapter lifecycle", () => {
     engine = build()
     const after = fakeJob("sess_a")
     await createApprovalWaitAdapter(engine, asText).subscribe({ id: rec.id }, after)
-    expect(engine.get(rec.id)!.lateWake).toEqual([{ sessionId: "sess_a", jobId: after.jobId }])
+    expect(engine.getLateWake(rec.id)).toEqual([{ sessionId: "sess_a", jobId: after.jobId }])
   })
 
   it("engine.wait frees its waiter at once on abort and answers the current record", async () => {

@@ -4311,7 +4311,7 @@ export async function createGateway(
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
     resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)),
     agentIdOfSession: id => agentIdentityOf(sessions.get(id)),
-    ...(persist ? { resolveDelegation: configDelegationResolver() } : {}),
+    ...(persist ? { resolveDelegation: configDelegationResolver(), deferBootTimers: true as const } : {}),
     ...(typeof permissionTelegramCfg?.defaultTtlMs === "number" ? { defaultTtlMs: permissionTelegramCfg.defaultTtlMs } : {}),
   })
   // An approval a session requested and a human has not decided yet:
@@ -4325,7 +4325,7 @@ export async function createGateway(
   // crashed child's live parent, without ever interrupting a busy one. See
   // supervisor-notify.ts's header doc for the full contract.
   wireSupervisorNotify({ registry: sessions, sessionEvents })
-  wireApprovalWake({ registry: sessions, sessionEvents, getApproval: id => approvalsEngine.get(id) })
+  wireApprovalWake({ registry: sessions, sessionEvents, getApproval: id => approvalsEngine.get(id), getLateWake: id => approvalsEngine.getLateWake(id) })
   // Follow-up ledger (followups/): durable commitments and waits owned by an
   // agent identity. Every pending approval is projected as a wait, and the
   // ledger arms its own timers from its records, so they survive a restart.
@@ -6152,7 +6152,7 @@ export async function createGateway(
         ...(permissionTelegram ? { permissions: { listPendingPermissions: () => sessions.listPendingPermissions(), tools: permissionTelegramTools } } : {}),
       })
     : undefined
-  reachRouter?.start()
+  reachRouter?.start(); approvalsEngine.armBootTimers()
   // The follow-up test channel: cards go to the opening session, never out.
   if (followupTestChannelOn && followupLedger) {
     followupTestChannel = createHostTestChannel({

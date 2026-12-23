@@ -383,9 +383,11 @@ The wake of `approvals/wake.ts` is the right mechanism. Three gaps close:
    sessions and deduplicated: one session gets one prompt. A late target whose
    job is still open settles the job (`wait-adapter.ts#settleApprovalWaitJobs`,
    called by the wake) and gets no notice. A requester that cancels its own
-   approval (`cancelledByRequester` on the record) is not told about its own
-   act; its open job still settles. A delegated answer
-   (`recordDelegatedAnswer`, cancel reason `delegated`) withdraws the approvals
+   approval is not told about its own act: the record carries `cancelledBySession`,
+   and the woken session that is that session is skipped (an operator's cancel
+   skips nobody); its open job still settles. A delegated answer
+   (`recordDelegatedAnswer`, which sets the record's own `delegatedAnswer` field,
+   never read from the free-text cancel reason) withdraws the approvals
    linked to a permission or workflow step that WAS answered, and the requester
    learns the answer by its own path (the permission answer, the workflow
    resuming): its `wake` gets no notice. A session that joined by `approval_wait`
@@ -396,7 +398,22 @@ The wake of `approvals/wake.ts` is the right mechanism. Three gaps close:
    `approval:expired`. It is cleared on every terminal transition, clamped to
    the 32-bit `setTimeout` limit (it re-arms), unref'd. A record already past its
    expiry at boot expires on the next tick, after the host wired the wake. The
-   lazy check on read stays: exactly one `approval:expired` per record.
+   lazy check on read stays: exactly one `approval:expired` per record. An
+   `expiresAt` that does not parse is expired on read, so its timer fires at
+   once. The host defers the boot timers (`deferBootTimers`) and arms them with
+   `armBootTimers()` after the reach router, the chat bridge, the follow-up
+   projection and the bureau bridge subscribed: at the first boot each
+   already lapsed pending record gets its expiry event, and a `wake` target its
+   one notice.
+
+The notice of a late waiter names the approval id and the outcome, not the
+title (written by whoever raised the approval, sent as the system); the
+`wake` notice is unchanged. Every read of the engine (`get`, `list`, the
+results of decide, cancel and consume, so the tools and the HTTP routes) leaves
+`lateWake` out, since it names other sessions and jobs; `getLateWake` reads it.
+What lands while a decision is being signed (a target removed, a consume) is
+kept: the tail re-reads the record and adds only the signature. A decision whose
+signing fails ends the open detached waits as failed (`onFinishError`).
 
 The adapter registers in `registerApprovalTools`. `subscribe` adds the late
 target and keeps the job in a process-level table, synchronously; a record no

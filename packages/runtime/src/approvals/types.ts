@@ -137,7 +137,8 @@ export interface ApprovalRecord {
   /** Opt-in: re-prompt this session or agent when a human decides. */
   wake?: ApprovalWakeTarget
   /** Sessions that asked to be woken by a detached `approval_wait`, besides
-   *  `wake`. Pending records only; absent on every older record. */
+   *  `wake`. Stored on disk, never returned by the engine's reads (`getLateWake`
+   *  reads it): it names other sessions and jobs. Absent on every older record. */
   lateWake?: ApprovalLateWakeTarget[]
   taskId?: string
   appId?: string
@@ -163,9 +164,12 @@ export interface ApprovalRecord {
   /** Why it was cancelled, when the cancel said (trimmed, at most
    *  {@link APPROVAL_CANCEL_REASON_MAX} characters). */
   cancelReason?: string
-  /** True when the requester cancelled its own request (`approval_cancel`),
-   *  so the wake does not tell it about its own act. */
-  cancelledByRequester?: true
+  /** The session that cancelled its own request (`approval_cancel`), so the wake does not tell
+   *  that session about its own act. Absent for an operator's cancel. */
+  cancelledBySession?: string
+  /** Set only by `recordDelegatedAnswer`: the request was answered elsewhere and this cancel
+   *  records it. Never derived from the free-text `cancelReason`. */
+  delegatedAnswer?: true
 }
 
 /** Longest `reason` a cancel may carry. */

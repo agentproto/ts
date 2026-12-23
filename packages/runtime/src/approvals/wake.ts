@@ -16,7 +16,7 @@ import { createSessionMessage, type SessionMessage } from "../messaging/session-
 import type { SessionEventBus } from "../sessions/event-bus.js"
 import { agentIdentityOf } from "../agent-identity.js"
 import { isRetired, resolveSuccessor } from "../automation/session-retirement.js"
-import type { ApprovalRecord } from "./types.js"
+import type { ApprovalLateWakeTarget, ApprovalRecord } from "./types.js"
 import { settleApprovalWaitJobs } from "./wait-adapter.js"
 import { APPROVAL_DELEGATED_CANCEL_REASON } from "./engine.js"
 
@@ -63,14 +63,18 @@ export function resolveWakeTarget(
  * workflow step an orchestrator (or the operator) just answered. The request WAS answered, and the
  * session it came from learns the answer by its own path (the permission answer, the workflow
  * resuming), so the cancel is not news for the requester's `wake`: no plain notice for it. A
- * session that joined through `approval_wait` and has no open job is told what happened.
+ * session that joined through `approval_wait` and has no open job is told what happened. Read from
+ * the field only `recordDelegatedAnswer` sets, never from the free-text cancel reason.
  */
-const isDelegatedCancel = (record: ApprovalRecord): boolean =>
-  record.status === "cancelled" && record.cancelReason === APPROVAL_DELEGATED_CANCEL_REASON
+const isDelegatedCancel = (record: ApprovalRecord): boolean => record.status === "cancelled" && record.delegatedAnswer === true
 
-/** The notice text of a terminal approval, in the same style for every outcome. */
-function noticeText(record: ApprovalRecord): string {
-  const tail = `${record.title}. Relis son état (kind ${record.kind}) et poursuis.`
+/**
+ * The notice text of a terminal approval, in the same style for every outcome. The requester's
+ * `wake` notice keeps its title. A late waiter's does not: the title is written by whoever raised
+ * the approval, possibly another session, and the notice goes out as the system.
+ */
+function noticeText(record: ApprovalRecord, withTitle: boolean): string {
+  const tail = withTitle ? `${record.title}. Relis son état (kind ${record.kind}) et poursuis.` : "Relis son état avec approval_get et poursuis."
   if (record.status === "expired") return `[Approbation ${record.id} expirée sans décision] ${tail}`
   if (isDelegatedCancel(record)) return `[Approbation ${record.id} annulée : la demande a été traitée par une réponse déléguée] ${tail}`
   if (record.status === "cancelled") return `[Approbation ${record.id} annulée] ${tail}`
@@ -82,8 +86,10 @@ export function wireApprovalWake(opts: {
   registry: ApprovalWakeRegistry
   sessionEvents: SessionEventBus
   getApproval: (id: string) => ApprovalRecord | undefined
+  /** The late targets of a record (`engine.getLateWake`); the engine's reads leave them out. */
+  getLateWake?: (id: string) => readonly ApprovalLateWakeTarget[]
 }): () => void {
-  const { registry, sessionEvents, getApproval } = opts
+  const { registry, sessionEvents, getApproval, getLateWake } = opts
 
   /**
    * One terminal event: the targets are `wake` plus the late targets, resolved
@@ -94,21 +100,21 @@ export function wireApprovalWake(opts: {
     const record = getApproval(approvalId)
     if (!record || record.status === "pending") return
     const reported = settleApprovalWaitJobs(record)
-    const targets = new Map<string, SessionDescriptor>()
-    const add = (wake: NonNullable<ApprovalRecord["wake"]>): void => {
+    const targets = new Map<string, { target: SessionDescriptor; late: boolean }>()
+    const add = (wake: NonNullable<ApprovalRecord["wake"]>, late: boolean): void => {
       const target = resolveWakeTarget(registry, wake)
-      if (target) targets.set(target.id, target)
+      // A session is not told about its own act: the one that cancelled its own request.
+      if (!target || (record.cancelledBySession !== undefined && (target.id === record.cancelledBySession || wake.sessionId === record.cancelledBySession))) return
+      if (!targets.has(target.id)) targets.set(target.id, { target, late })
     }
-    // The requester that cancels its own approval is not told about its own act.
-    if (record.wake && !(record.status === "cancelled" && record.cancelledByRequester) && !isDelegatedCancel(record)) add(record.wake)
-    for (const late of record.lateWake ?? []) {
+    if (record.wake && !isDelegatedCancel(record)) add(record.wake, false)
+    for (const late of getLateWake?.(approvalId) ?? []) {
       if (reported.has(late.sessionId)) continue
-      if (record.status === "cancelled" && record.cancelledByRequester && late.sessionId === requesterSession(record)) continue
-      add({ sessionId: late.sessionId })
+      add({ sessionId: late.sessionId }, true)
     }
     for (const id of reported) targets.delete(id)
-    const text = noticeText(record)
-    for (const target of targets.values()) {
+    for (const { target, late } of targets.values()) {
+      const text = noticeText(record, !late)
       if (target.promptQueue?.some(p => p.message === text)) continue
       const provenance = `approval:${record.id}`
       void registry
@@ -135,6 +141,3 @@ export function wireApprovalWake(opts: {
     for (const off of offs) off()
   }
 }
-
-const requesterSession = (record: ApprovalRecord): string | undefined =>
-  "sessionId" in record.requestedBy ? record.requestedBy.sessionId : undefined

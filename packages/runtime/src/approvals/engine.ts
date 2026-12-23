@@ -170,6 +170,10 @@ export interface ApprovalsEngineOptions {
    *  delegated and every `decideByDelegate` is refused `not_delegated`. The
    *  host wires it to the AIP-38 grant evaluation (`delegation.ts`). */
   resolveDelegation?: (operator: string, target: string) => DelegationGrant | undefined | Promise<DelegationGrant | undefined>
+  /** Do not arm the expiry timers of the records restored at boot: the host calls
+   *  {@link ApprovalsEngine.armBootTimers} once every subscriber of the approval events is
+   *  wired, so a record that lapsed while the daemon was down is not announced to nobody. */
+  deferBootTimers?: true
 }
 
 /** A delegation that covers one request: `id` names it in the audit trail. */
@@ -265,6 +269,13 @@ export interface ApprovalsEngine {
    *  replaces it. Returns false, changing nothing, when the record is missing
    *  or no longer pending. */
   addLateWake(id: string, target: ApprovalLateWakeTarget): boolean
+  /** The late wake targets of a record. Every read of the engine leaves them out. */
+  getLateWake(id: string): readonly ApprovalLateWakeTarget[]
+  /** Arm the expiry timers of the restored pending records (see `deferBootTimers`). Idempotent. */
+  armBootTimers(): void
+  /** Called when a decision's signing or audit write fails after the record changed state: no
+   *  `approval:decided` follows, so a subscriber that waits on the approval must end. */
+  onFinishError(listener: (approvalId: string, error: unknown) => void): () => void
   /** Remove the late target that carries `jobId`, on a record in any state (the job ended, so the
    *  target is dead weight on a terminal one too). Returns whether one was removed. */
   removeLateWake(id: string, jobId: string): boolean
@@ -464,8 +475,9 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     clearExpiryTimer(record.id)
     if (disposed || record.status !== "pending") return
     const lapse = expiryMs(record)
-    if (lapse === undefined || !Number.isFinite(lapse)) return
-    const delay = Math.min(MAX_TIMER_MS, Math.max(0, lapse - Date.now()))
+    if (lapse === undefined) return
+    // An `expiresAt` that does not parse is expired on read (`checkExpiry`): the timer agrees.
+    const delay = Number.isFinite(lapse) ? Math.min(MAX_TIMER_MS, Math.max(0, lapse - Date.now())) : 0
     const timer = setTimeout(() => {
       expiryTimers.delete(record.id)
       try {
@@ -649,50 +661,76 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     return record
   }
 
+  const finishListeners = new Set<(approvalId: string, error: unknown) => void>()
+  /** Run the async tail of a transition. A failure leaves the record changed, with no event: the
+   *  listeners learn it (a detached wait must end), then the caller still gets the rejection. */
+  const guardFinish = async <T>(id: string, run: () => Promise<T>): Promise<T> => {
+    try {
+      return await run()
+    } catch (error) {
+      for (const listener of [...finishListeners]) {
+        try {
+          listener(id, error)
+        } catch {
+          // A listener never changes what the caller sees.
+        }
+      }
+      throw error
+    }
+  }
+
+  /** The record as it is NOW, plus what the async tail added: another write (a late target
+   *  removed, a consume) may have landed while it awaited, and must not be overwritten. */
+  const settledRecord = (written: ApprovalRecord, signaturePath?: string): ApprovalRecord => {
+    const latest = approvals.get(written.id) ?? written
+    if (signaturePath === undefined) return latest
+    const decision = latest.decision ?? written.decision
+    return decision ? { ...latest, decision: { ...decision, signaturePath } } : latest
+  }
+
   /** After `decideCore`: approve → AIP-7 `signArtifact` on the pinned
    *  payload; deny → a bare audit event. Either way, patch the persisted
    *  record with `decision.signaturePath` (approve only), emit
    *  `approval:decided`, and resolve any `wait()` callers. */
-  const finishDecide = async (
+  const finishDecide = (
     record: ApprovalRecord,
     evidence: ApprovalDecideEvidence,
     signedUrlToken: string,
-  ): Promise<ApprovalRecord> => {
-    const config = resolveApprovalsGovernanceConfig(homeDir)
-    let final = record
-    if (record.decision?.decision === "approved") {
-      const result = await signArtifact(config, {
-        artifactPath: payloadRelativePath(record.id),
-        signer: "user:local",
-        signerKind: "user",
-        method: "click_through",
-        evidence: {
-          kind: "click_through",
-          ipAddress: evidence.ipAddress,
-          userAgent: evidence.userAgent,
-          signedUrlToken,
-        },
-      })
-      final = {
-        ...record,
-        decision: { ...record.decision, signaturePath: result.signaturePath },
+  ): Promise<ApprovalRecord> =>
+    guardFinish(record.id, async () => {
+      const config = resolveApprovalsGovernanceConfig(homeDir)
+      let signaturePath: string | undefined
+      if (record.decision?.decision === "approved") {
+        const result = await signArtifact(config, {
+          artifactPath: payloadRelativePath(record.id),
+          signer: "user:local",
+          signerKind: "user",
+          method: "click_through",
+          evidence: {
+            kind: "click_through",
+            ipAddress: evidence.ipAddress,
+            userAgent: evidence.userAgent,
+            signedUrlToken,
+          },
+        })
+        signaturePath = result.signaturePath
+      } else {
+        await recordAuditEvent(config, {
+          actorKind: "user",
+          actorId: "local",
+          entityType: "approval",
+          entityId: payloadRelativePath(record.id),
+          action: "approval.denied",
+          payload: { approvalId: record.id, channel: record.decision?.channel },
+        })
       }
-    } else {
-      await recordAuditEvent(config, {
-        actorKind: "user",
-        actorId: "local",
-        entityType: "approval",
-        entityId: payloadRelativePath(record.id),
-        action: "approval.denied",
-        payload: { approvalId: record.id, channel: record.decision?.channel },
-      })
-    }
-    approvals.set(final.id, final)
-    writeApprovalRecord(homeDir, final)
-    emit("approval:decided", final)
-    notifyWaiters(final)
-    return final
-  }
+      const final = settledRecord(record, signaturePath)
+      approvals.set(final.id, final)
+      writeApprovalRecord(homeDir, final)
+      emit("approval:decided", final)
+      notifyWaiters(final)
+      return final
+    })
 
   /** The one decide entry — see the interface doc. The trust boundary is
    *  the actor proof the surface checked before this ever runs (a route's
@@ -797,56 +835,58 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
   }
 
   /** After the synchronous transition: sign (approve) or audit (deny) as the agent, then announce. */
-  const finishDelegateDecide = async (
+  const finishDelegateDecide = (
     record: ApprovalRecord,
     operator: string,
     grant: DelegationGrant,
     caller: DelegateCaller,
     reason: string | undefined,
-  ): Promise<ApprovalRecord> => {
-    const config = resolveApprovalsGovernanceConfig(homeDir)
-    const signer = delegateSigner(operator)
-    let final = record
-    if (record.decision?.decision === "approved") {
-      const result = await signArtifact(config, {
-        artifactPath: payloadRelativePath(record.id),
-        signer,
-        signerKind: "agent",
-        method: "agent_confirm",
-        evidence: {
-          kind: "agent_confirm",
-          modelId: caller.modelId ?? "unknown",
-          promptContextHash: record.payloadHash,
-          ...(reason ? { reasoningSummary: reason } : {}),
-          authorizedByPolicy: `approvals.grants:${grant.id}`,
-        },
-        metadata: { agentproto: { operator, approverId: grant.id, ...(caller.sessionId ? { sessionId: caller.sessionId } : {}) } },
-      })
-      final = { ...record, decision: { ...record.decision, signaturePath: result.signaturePath } }
-    } else {
-      await recordAuditEvent(config, {
-        actorKind: "agent",
-        actorId: signer.slice("agent:".length),
-        entityType: "approval",
-        entityId: payloadRelativePath(record.id),
-        action: "approval.denied",
-        payload: {
-          approvalId: record.id,
-          channel: DELEGATE_CHANNEL,
+  ): Promise<ApprovalRecord> =>
+    guardFinish(record.id, async () => {
+      const config = resolveApprovalsGovernanceConfig(homeDir)
+      const signer = delegateSigner(operator)
+      let signaturePath: string | undefined
+      if (record.decision?.decision === "approved") {
+        const result = await signArtifact(config, {
+          artifactPath: payloadRelativePath(record.id),
           signer,
-          operator,
-          approverId: grant.id,
-          ...(caller.sessionId ? { sessionId: caller.sessionId } : {}),
-          ...(reason ? { reason } : {}),
-        },
-      })
-    }
-    approvals.set(final.id, final)
-    writeApprovalRecord(homeDir, final)
-    emit("approval:decided", final)
-    notifyWaiters(final)
-    return final
-  }
+          signerKind: "agent",
+          method: "agent_confirm",
+          evidence: {
+            kind: "agent_confirm",
+            modelId: caller.modelId ?? "unknown",
+            promptContextHash: record.payloadHash,
+            ...(reason ? { reasoningSummary: reason } : {}),
+            authorizedByPolicy: `approvals.grants:${grant.id}`,
+          },
+          metadata: { agentproto: { operator, approverId: grant.id, ...(caller.sessionId ? { sessionId: caller.sessionId } : {}) } },
+        })
+        signaturePath = result.signaturePath
+      } else {
+        await recordAuditEvent(config, {
+          actorKind: "agent",
+          actorId: signer.slice("agent:".length),
+          entityType: "approval",
+          entityId: payloadRelativePath(record.id),
+          action: "approval.denied",
+          payload: {
+            approvalId: record.id,
+            channel: DELEGATE_CHANNEL,
+            signer,
+            operator,
+            approverId: grant.id,
+            ...(caller.sessionId ? { sessionId: caller.sessionId } : {}),
+            ...(reason ? { reason } : {}),
+          },
+        })
+      }
+      const final = settledRecord(record, signaturePath)
+      approvals.set(final.id, final)
+      writeApprovalRecord(homeDir, final)
+      emit("approval:decided", final)
+      notifyWaiters(final)
+      return final
+    })
 
   const denyUndelivered = async (id: string, reason?: string): Promise<ApprovalRecord | undefined> => {
     const existing = liveGet(id)
@@ -994,7 +1034,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       cancelledAt: new Date().toISOString(),
       ...(supersedeBy ? { supersedeBy } : {}),
       ...(cancelReason ? { cancelReason } : {}),
-      ...(sameRequester(existing.requestedBy, requester) ? { cancelledByRequester: true as const } : {}),
+      ...("sessionId" in requester && sameRequester(existing.requestedBy, requester) ? { cancelledBySession: requester.sessionId } : {}),
     }
     approvals.set(id, record)
     writeApprovalRecord(homeDir, record)
@@ -1030,6 +1070,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
         status: "cancelled",
         cancelledAt: new Date().toISOString(),
         cancelReason: APPROVAL_DELEGATED_CANCEL_REASON,
+        delegatedAnswer: true,
       }
       approvals.set(approvalId, record)
       writeApprovalRecord(homeDir, record)
@@ -1075,13 +1116,26 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     return { cancelled }
   }
 
+  /** What a read returns: the record without its late wake targets, which name other sessions. */
+  const publicRecord = <T extends ApprovalRecord | undefined>(record: T): T => {
+    if (!record || record.lateWake === undefined) return record
+    const { lateWake: _hidden, ...rest } = record
+    return rest as T
+  }
+  let bootArmed = false
+  const armBootTimers = (): void => {
+    if (bootArmed) return
+    bootArmed = true
+    for (const record of approvals.values()) armExpiryTimer(record)
+  }
+
   const engine: ApprovalsEngine = {
     governanceHomeDir: homeDir,
     enabledChannels,
-    request,
-    get,
+    request: (input, requester) => publicRecord(request(input, requester)),
+    get: id => publicRecord(get(id)),
     getPayload,
-    list,
+    list: filter => list(filter).map(publicRecord),
     putRelayOutbox: entry => writeRelayOutbox(homeDir, entry),
     removeRelayOutbox: id => removeRelayOutbox(homeDir, id),
     listRelayOutbox: () => loadAllRelayOutbox(homeDir),
@@ -1093,16 +1147,22 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     listAdapterStates: adapter => loadAdapterStates(homeDir, adapter),
     listReachReceipts: id => readReachReceipts(homeDir, id),
     appendReachReceipt: (id, entry) => appendReachReceipt(homeDir, id, entry),
-    wait,
+    wait: async (id, timeoutMs, signal) => publicRecord(await wait(id, timeoutMs, signal)),
     addLateWake,
     removeLateWake,
-    decideByChannel,
-    decideByDelegate,
-    denyUndelivered,
+    getLateWake: id => approvals.get(id)?.lateWake ?? [],
+    armBootTimers,
+    onFinishError: listener => {
+      finishListeners.add(listener)
+      return () => void finishListeners.delete(listener)
+    },
+    decideByChannel: async (...args) => publicRecord(await decideByChannel(...args)),
+    decideByDelegate: async (...args) => publicRecord(await decideByDelegate(...args)),
+    denyUndelivered: async (...args) => publicRecord(await denyUndelivered(...args)),
     mintCardTicket,
-    consume,
-    consumeSudo,
-    cancel,
+    consume: (...args) => publicRecord(consume(...args)),
+    consumeSudo: (...args) => publicRecord(consumeSudo(...args)),
+    cancel: async (...args) => publicRecord(await cancel(...args)),
     recordDelegatedAnswer,
     dispose(): void {
       disposed = true
@@ -1111,9 +1171,9 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       waiters.clear()
     },
   }
-  // Boot: a restored pending record gets its timer too. One that already
-  // lapsed fires on the next tick, after the caller wired its subscribers.
-  for (const record of approvals.values()) armExpiryTimer(record)
+  // Boot: a restored pending record gets its timer too. One that already lapsed fires on the
+  // next tick; a host with subscribers wired later defers this to `armBootTimers`.
+  if (!opts.deferBootTimers) armBootTimers()
   return engine
 }
 

@@ -47,6 +47,20 @@ export function settleApprovalWaitJobs(record: ApprovalRecord): Set<string> {
   return settled
 }
 
+/**
+ * The decision of `approvalId` failed after the record changed (its signing or audit write threw):
+ * no terminal event will come, so every open detached wait on it ends as failed.
+ */
+export function failApprovalWaitJobs(approvalId: string, error: unknown): void {
+  for (const open of [...openJobs.values()]) {
+    if (open.approvalId !== approvalId || open.settled) continue
+    open.settled = true
+    open.job.fail(error)
+  }
+}
+
+const watched = new WeakSet<ApprovalsEngine>()
+
 export interface ApprovalWaitArgs {
   id: string
 }
@@ -59,6 +73,10 @@ export function createApprovalWaitAdapter(
   engine: ApprovalsEngine,
   result: (record: ApprovalRecord | undefined) => unknown,
 ): WaitDetachAdapter<ApprovalWaitArgs> {
+  if (!watched.has(engine)) {
+    watched.add(engine)
+    engine.onFinishError(failApprovalWaitJobs)
+  }
   return {
     async subscribe(args, job) {
       // Armed synchronously: no await before the target and the job are in place.

@@ -100,7 +100,7 @@ describe("approval_wait through the wrapper", () => {
     const rec = ask()
     const detached = await wait(rec.id, "always")
     expect(detached).toMatchObject({ detached: true, tool: "approval_wait" })
-    expect(engine.get(rec.id)!.lateWake).toEqual([{ sessionId: CALLER, jobId: detached.jobId }])
+    expect(engine.getLateWake(rec.id)).toEqual([{ sessionId: CALLER, jobId: detached.jobId }])
 
     await engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
     await flush()
@@ -111,6 +111,20 @@ describe("approval_wait through the wrapper", () => {
     expect(sent).toEqual([])
     // The subscription goes away with the job, a few ticks after it ended.
     await vi.waitFor(() => expect(readApprovalRecord(home, rec.id)!.lateWake).toBeUndefined())
+  })
+
+  it("no approval tool output carries the late targets", async () => {
+    const rec = ask()
+    const detached = await wait(rec.id, "always")
+    const raw = async (name: string, args: Record<string, unknown>): Promise<string> =>
+      (await client.callTool({ name, arguments: args }) as { content: Array<{ text: string }> }).content[0]!.text
+    const outputs = [await raw("approval_get", { id: rec.id })]
+    await engine.decideByChannel(rec.id, "approve", WEB_CLICK_CHANNEL, evidence)
+    outputs.push(await raw("approval_get", { id: rec.id }), await raw("approval_wait", { id: rec.id }))
+    for (const out of outputs) {
+      expect(out).not.toContain("lateWake")
+      expect(out).not.toContain(detached.jobId)
+    }
   })
 
   it("an approval that expires with nobody reading it settles the detached wait", async () => {
