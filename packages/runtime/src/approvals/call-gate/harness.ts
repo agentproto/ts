@@ -4,7 +4,7 @@
  * looks, so a rule cannot apply and the daemon says so instead of pretending. On a held prompt a rule `allow` approves it,
  * a `deny` (a rule, or a `deny` of hooks.json) refuses it, an `ask` keeps the wait it already has (the full card and the
  * translation into each harness are not enforced yet) and remembers who the rule named, so a delegate cannot answer for the owner.
- * A tool the daemon serves itself (`mcp__agentproto__*`) is approved here only when a sealed rule clearly says `pass`; the daemon's own site then decides for good. An error never approves: the prompt stays held.
+ * A tool the daemon serves itself (`mcp__agentproto__*`) is treated like any other here: a rule that names its harness target allows, asks (reserved for the rule's responders) or refuses it, and the daemon's own site then decides for its own target. An error never approves: the prompt stays held.
  */
 
 import { harnessTarget } from "../../permissions/target-id.js"
@@ -79,21 +79,13 @@ export async function gateHarnessPrompt(gate: CallGate | undefined, p: HarnessPr
       io.say(`[permission] refused: ${message}`)
       await io.answer("deny", message)
     }
-    const served = isDaemonServedTool(p.toolName)
     if (gate === undefined) {
       forgetRuledPermission(p.toolCallId)
       if (p.hookDeny !== undefined) await refuse(buildRefusal({ code: "hook_denied", target, rule: `hooks.json:${p.hookDeny}`, final: false, exception: [{ who: "owner" }] }).message)
       return
     }
-    if (served && p.hookDeny === undefined) {
-      // A tool the daemon serves is decided again where the daemon runs it. Only a sealed rule that clearly says `pass` lets the prompt through
-      // here. For `ask`, `refuse` and `path` the prompt stays registered as it is today: calls on the root `/mcp` with no session are not under
-      // the rules yet, so an `ask` is never left to the second site.
-      forgetRuledPermission(p.toolCallId)
-      const looked = await gate.check(callOf(true))
-      if (looked.kind === "pass" && io.parked()) await io.answer("approve")
-      return
-    }
+    // A tool the daemon serves is looked at like any other here: its rules name `harness:<harness>/mcp__agentproto__<tool>`, a target of its
+    // own, and the daemon's site then decides for `daemon:`/native target. An exception granted for one consumes nothing for the other.
     const g = await gate.check(callOf(false))
     // Only a prompt still registered can be answered or reserved: one already answered is left alone, and nothing is consumed for it.
     if (g.kind === "ask" && io.parked() && g.open.facts.responders !== undefined) {

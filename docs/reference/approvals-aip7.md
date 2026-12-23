@@ -356,11 +356,13 @@ a card).
   nothing is opened). `ask` opens one request for the call with the rule's
   responders (`facts.responders`), under the call's own `operationId`: the action
   gate's `ask` and the rule's `ask` land on one card. `deny` refuses.
-- **Refusals** are stable: `rule_denied`, `hook_denied`, `explicit_denial` or
+- **Refusals** are stable: `rule_denied`, `hook_denied`, `refused_content` or
   `unknown_space`, with the rule, who may admit an exception (`exception`) and, when
   one can be asked for, `request`: the input to give `approval_request`
   (`{ exception: { refusal } }`). A refusal the host already holds (the action gate's
-  `deny`, a `toolDenyGrants` entry, an unknown target space) is final: no exception.
+  `deny`, a `toolDenyGrants` entry) is answered by each site first, with its own pre-gate answer, before any rule is read
+  and with or without a block: no rule and no exception lifts it. The gate's `explicit_denial` code is only its second
+  protection, for a site that passes it one. An unknown target space is final too.
   A caller the daemon cannot recognise is offered none.
 - **An exception** is a request of its own class, answered by the responders of the
   rule's `exception`; a yes lets the next identical call (same requester, target and
@@ -376,8 +378,9 @@ a card).
   approvals (`approval_*`, `permissions_respond`, `workflow_escalation_resolve`) are
   never held by a rule, so no approval can wait on another.
 - **Unreadable.** A configuration that cannot be read, or a seal file that is gone
-  while the journal records `approval.rule_changed` (the spec's `approval:rule-changed`, in the audit grammar), asks the owner; it is never read
-  as "no rules".
+  while the journal records `approval.rule_changed` (the spec's `approval:rule-changed`, in the audit grammar), asks the owner;
+  so does a seal that cannot be read (`seal_corrupt`: unreadable JSON, a missing field, a wrong hash), journal trace or not.
+  A refusal stays a refusal. It is never read as "no rules".
 - **Harness prompts.** Only a session that holds its permission requests
   (`permissionHold`) can be answered by the daemon: elsewhere the ACP client answers
   the harness by itself before the daemon looks, so a rule cannot apply and the
@@ -388,8 +391,11 @@ a card).
   enforced yet). An exception is bound to the exact input of the call by its digest, never
   stored in clear: the same tool with other content is refused again. An error while
   checking never approves: the prompt stays held and the error is written in the
-  session. A tool the daemon serves itself (`mcp__agentproto__*`) is decided where the
-  daemon runs it, not by the harness.
+  session. A tool the daemon serves itself (`mcp__agentproto__*`) is looked at here like any
+  other, under the target `harness:<harness>/mcp__agentproto__<tool>`: a rule that names it allows, asks (reserved for the
+  rule's responders) or refuses it, with a refusal id for an exception. The daemon's own site then decides for its own
+  target (`agentproto/<tool>`), a distinct one: an exception for one consumes nothing for the other. Calls on the root
+  `/mcp` with no session are not gated yet.
 - **Who answers a held prompt under an `ask`.** An orchestrator answering through
   `permissions_respond` inside its delegation may approve it only if the rule named
   `delegate`, `supervisor` or its own `operator://<ref>` as the current responder

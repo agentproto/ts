@@ -23,7 +23,7 @@ import { readConfigStrict } from "../approvals/call-gate/daemon.js"
 import { journalHasRuleChange } from "../approvals/call-gate/journal.js"
 import { isAnswerTool } from "../approvals/call-gate/exempt.js"
 import { gateHarnessPrompt } from "../approvals/call-gate/harness.js"
-import { forgetRuledPermission, markRuledPermission, ruledPermissionOf } from "../approvals/call-gate/ruled-permissions.js"
+import { delegateMayApprove, forgetRuledPermission, markRuledPermission, ruledPermissionOf } from "../approvals/call-gate/ruled-permissions.js"
 import { parseRulesBlock } from "../approvals/rules/parse.js"
 import { withToolDenyGate } from "../tools/tool-deny-gate.js"
 import { authorizeAppTool } from "../apps/tool-approval.js"
@@ -280,7 +280,7 @@ describe("the harness's own permission", () => {
     expect(b.state.answers[0]?.[0]).toBe("deny")
   })
 
-  it("a rule allows a parked prompt and refuses another; an ask keeps the wait; a daemon-served tool is not asked about", async () => {
+  it("a rule allows a parked prompt and refuses another; an ask keeps the wait; a daemon-served tool is looked at like the others", async () => {
     rules = sealed({ defaults: { rules: { "harness:claude/Read": "allow", "harness:claude/Bash(git push *)": "deny" } } })
     const gate = gateWith()
     const read = io(true)
@@ -295,7 +295,7 @@ describe("the harness's own permission", () => {
     rules = sealed({ defaults: { rules: { "*": "deny" } } })
     const served = io(true)
     await gateHarnessPrompt(gateWith(), prompt({ toolName: "mcp__agentproto__config_get", command: undefined }), served.io)
-    expect(served.state.answers).toEqual([])
+    expect(served.state.answers.map(a => a[0])).toEqual(["deny"])
   })
 })
 
@@ -677,15 +677,51 @@ describe("the harness prompt is always registered on a held session", () => {
     expect(engine.get(record.id)?.status).toBe("consumed")
   })
 
-  it("a daemon-served tool: a sealed `allow` approves the prompt; `ask` and `deny` leave it as it is", async () => {
-    const served = { toolName: "mcp__agentproto__config_get", rawInput: {} }
-    for (const [decision, answers] of [["allow", ["approve"]], ["ask", []], ["deny", []]] as const) {
-      rules = sealed({ defaults: { rules: { "harness:claude/mcp__agentproto__config_get": decision } } })
-      const x = io(true)
-      await gateHarnessPrompt(gateWith(), prompt({ ...served, toolCallId: `tc_${decision}` }), x.io)
-      expect(x.state.answers.map(a => a[0])).toEqual(answers)
-    }
+  it("a daemon-served tool: `allow` approves the prompt, `deny` refuses it with a refusal id, `ask` keeps it parked and reserved", async () => {
+    const served = { toolName: "mcp__agentproto__config_get", rawInput: {}, command: undefined }
+    const target = "harness:claude/mcp__agentproto__config_get"
+    rules = sealed({ defaults: { rules: { [target]: "allow" } } })
+    const allowed = io(true)
+    await gateHarnessPrompt(gateWith(), prompt({ ...served, toolCallId: "tc_allow" }), allowed.io)
+    expect(allowed.state.answers.map(a => a[0])).toEqual(["approve"])
+    rules = sealed({ defaults: { rules: { [target]: { decision: "deny", exception: ["owner"] } } } })
+    const denied = io(true)
+    await gateHarnessPrompt(gateWith(), prompt({ ...served, toolCallId: "tc_deny" }), denied.io)
+    expect(denied.state.answers.map(a => a[0])).toEqual(["deny"])
+    expect(denied.state.answers[0]![1]).toMatch(/"refusal":"ref_[a-f0-9]+"/)
+    rules = sealed({ defaults: { rules: { [target]: { decision: "ask", approver: ["owner"] } } } })
+    const asked = io(true)
+    await gateHarnessPrompt(gateWith(), prompt({ ...served, toolCallId: "tc_ask" }), asked.io)
+    expect(asked.state.answers).toEqual([])
+    expect(asked.state.parked).toBe(true)
+    const ruledInfo = ruledPermissionOf("tc_ask")
+    expect(ruledInfo).toMatchObject({ state: "ruled", responders: [{ who: "owner" }] })
+    // A delegate nobody named cannot answer for the owner.
+    const verdict = await delegateMayApprove(ruledInfo!, { operator: "operator:stranger", requesterOperator: OPERATORS.sess_a, parentOperator: undefined, resolveDelegation: () => ({}), nowMs: Date.now() })
+    expect(verdict).toMatchObject({ ok: false, code: "not_a_responder" })
+    forgetRuledPermission("tc_ask")
   })
+
+  it("a daemon-served tool: an exception for the harness target is used once and consumes nothing for the daemon target", async () => {
+    const served = { toolName: "mcp__agentproto__config_set", rawInput: { key: "a" }, command: undefined }
+    const harness = "harness:claude/mcp__agentproto__config_set"
+    rules = sealed({ defaults: { rules: { [harness]: { decision: "deny", exception: ["owner"] }, "agentproto/config_set": { decision: "deny", exception: ["owner"] } } } })
+    const gate = gateWith()
+    const first = io(true)
+    await gateHarnessPrompt(gate, prompt({ ...served, toolCallId: "tc_x" }), first.io)
+    const open = gate.exception(/"refusal":"(ref_[a-f0-9]+)"/.exec(first.state.answers[0]![1]!)![1]!, "sess_a")
+    const { record } = engine.openRequest({ kind: "exception", target: open.target, title: open.title, preview: open.preview, payload: open.payload, facts: open.facts, intake: open.intake }, { sessionId: "sess_a" })
+    expect(open.target).toBe(harness)
+    await engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, OWNER)
+    // The daemon's own site still refuses its own target: the exception is not for it, and is not used there.
+    expect(await gate.check({ site: "daemon", target: "agentproto/config_set", payload: { tool: "config_set", args: { key: "a" } }, sessionId: "sess_a" })).toMatchObject({ kind: "refuse" })
+    expect(engine.get(record.id)?.status).not.toBe("consumed")
+    const again = io(true)
+    await gateHarnessPrompt(gate, prompt({ ...served, toolCallId: "tc_y" }), again.io)
+    expect(again.state.answers.map(a => a[0])).toEqual(["approve"])
+    expect(engine.get(record.id)?.status).toBe("consumed")
+  })
+
 })
 
 describe("the implicit ask of step 5 on a harness prompt, for a session the daemon cannot name", () => {
