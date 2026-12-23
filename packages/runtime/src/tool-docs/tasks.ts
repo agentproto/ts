@@ -49,9 +49,11 @@ export const tasksToolDoc = defineToolFamilyDoc({
             "A `status: done` report parks as `verifying` until the shell gate exits 0 after your turn ends. A judge gate is `{ judge: { harness, prompt } }`.",
         },
       ],
-      returns: "`taskId`, `rev`, `boardId`, `status`.",
+      returns: "`taskId`, `rev`, `boardId`, `status`; `existing: true` when an open task already had your `idempotencyKey`.",
       pitfalls: [
-        "`blockedBy` is informational: nothing schedules off it.",
+        "`idempotencyKey` dedupes per board: an open task with that key is returned (`existing: true`); a closed one answers `code: \"idempotency_key_closed\"` with its `taskId` and `status` — use a new key.",
+        "`expiresAt` (ISO date) is stored on the task; nothing acts on it yet.",
+        "`blockedBy` does not schedule anything; it only feeds the derived `readiness` on reads.",
         "A shell `verify` command must be an allowlisted command basename.",
         "`owner: \"self\"` keeps the task; leave `owner` out for anyone to claim it.",
       ],
@@ -62,7 +64,7 @@ export const tasksToolDoc = defineToolFamilyDoc({
         {
           label: "Open tasks on my board",
           args: { limit: 20 },
-          outcome: "Compact rows (`taskId`, `rev`, `title`, `status`, `owner`, `blockedBy`, `hasVerify`, times) and a `nextCursor`.",
+          outcome: "Compact rows (`taskId`, `rev`, `title`, `status`, `owner`, `blockedBy`, `hasVerify`, `readiness`, `closedReason`, `hold`, `verification`, `releasedAt`, `expiresAt`, times) and a `nextCursor`.",
         },
         {
           label: "Failed tasks on a named board",
@@ -73,7 +75,10 @@ export const tasksToolDoc = defineToolFamilyDoc({
       returns: "Tasks with the `rev` that `task_claim` and `task_update` need; `nextCursor`.",
       pitfalls: [
         "Closed tasks (done, failed, cancelled) are hidden unless `includeClosed` or a closed `status` is given.",
-        "Read `verification` verbatim on a done task: a self-report, a gate and a human decision are different evidence.",
+        "Read `verification` verbatim on a done task: a self-report, a gate, an `evidence` stamp (merged PR, gate or artifact, closed by the daemon) and a human decision are different evidence.",
+        "`readiness` is derived from `blockedBy`: `ready`, `waiting` (a prerequisite is not done) or `prereq-failed` (a prerequisite was cancelled). It is not a status.",
+        "`closedReason` says why a task was closed without being completed (stale, lineage-ended, duplicate, pr-merged, denied, expired).",
+        "A task with a `hold` (needs-input or external) is parked: the daemon will not close it for you.",
       ],
     },
     task_claim: {
@@ -109,6 +114,7 @@ export const tasksToolDoc = defineToolFamilyDoc({
       ],
       returns: "The updated task, `verifying: true` while a gate runs, or `{ conflict: true, current }`.",
       pitfalls: [
+        "`hold: { kind: \"needs-input\" | \"external\", reason }` parks the task without a new status (owner, creator or operator); `hold: null` clears it. Reopening a done task clears `closedReason` and `hold`.",
         "The owner sets status and releases itself; only the creator or operator edit fields, reassign, cancel or reopen a done task.",
         "`status: awaiting_approval` needs non-empty `approvalIds` and waits for a human decision.",
       ],

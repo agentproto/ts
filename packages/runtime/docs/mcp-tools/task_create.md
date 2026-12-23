@@ -13,6 +13,20 @@ yourself. `meta` is free-form provenance (prUrl, worktreePath, actionId, …).
 Field detail cut from the schema lives here; each schema field description ends
 with a pointer like `Details: tool_help {name:"task_create", topic:"verify"}`.
 
+Reads carry a derived `readiness` (`ready` | `waiting` | `prereq-failed`)
+computed from `blockedBy` (a cancelled prerequisite is `prereq-failed`; any
+other prerequisite that is not done is `waiting`). It is not a status.
+
+`expiresAt` (ISO date) is stored on the task; nothing acts on it yet.
+
+## idempotency
+
+`idempotencyKey` dedupes on the same board. While the task with that key is
+still open, a second `task_create` returns that task with `existing:true`
+instead of creating another. Once it is closed (done/failed/cancelled) the call
+answers `{error, code:"idempotency_key_closed", taskId, status}` — never a
+silent success; pick a new key to create a new task.
+
 ## verify
 
 Opt-in done-gate, the same shape as `policy_attach`'s `gate`. With it a

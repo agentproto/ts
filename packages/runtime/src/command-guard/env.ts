@@ -29,6 +29,8 @@ export const COMMAND_GUARD_ADMITTED_ENV = "AGENTPROTO_COMMAND_GUARD_ADMITTED"
 export const COMMAND_GUARD_CALLER_ENV = "AGENTPROTO_COMMAND_GUARD_CALLER"
 /** The caller of a Claude Desktop session, set by `agentproto hook command-guard`. */
 export const COMMAND_GUARD_DESKTOP_CALLER = "desktop"
+/** The caller of a terminal the daemon opened (`terminalCommandGuardEnv`). */
+export const COMMAND_GUARD_TERMINAL_CALLER = "terminal"
 /** Exit code of a refusal: "busy, not run", the meaning `pnpm gate` gives 75. */
 export const COMMAND_GUARD_REFUSED_EXIT_CODE = 75
 /** Policy for broad (workspace-wide) heavy commands: `deny` or `queue` (env; file `broad`). */
@@ -96,11 +98,11 @@ export function usableShimDir(dir: string = defaultGhShimBaseDir()): string | un
   }
 }
 
-/** What a daemon feature tells the guard about the commands it launches. */
-export function commandGuardCallerEnv(caller: string, maxWaitSec: number, env?: NodeJS.ProcessEnv): Record<string, string> {
+/** What a daemon feature tells the guard about the commands it launches. No `maxWaitSec`: the host's own max wait applies. */
+export function commandGuardCallerEnv(caller: string, maxWaitSec?: number, env?: NodeJS.ProcessEnv): Record<string, string> {
   return {
     [COMMAND_GUARD_CALLER_ENV]: caller,
-    [COMMAND_GUARD_MAX_WAIT_ENV]: String(boundedMaxWaitSec(maxWaitSec, env)),
+    ...(maxWaitSec === undefined ? {} : { [COMMAND_GUARD_MAX_WAIT_ENV]: String(boundedMaxWaitSec(maxWaitSec, env)) }),
     // A daemon started inside an admitted command keeps the marker after that
     // command ended. A slot holder really above is still found by its pid.
     [COMMAND_GUARD_ADMITTED_ENV]: "0",
@@ -115,12 +117,26 @@ export function commandGuardCallerEnv(caller: string, maxWaitSec: number, env?: 
  * Unlike `withCommandGuardEnv`, never writes a shim.
  */
 export function installedCommandGuardEnv(
-  opts: { caller: string; maxWaitSec: number; shimDir?: string; env?: NodeJS.ProcessEnv },
+  opts: { caller: string; maxWaitSec?: number; shimDir?: string; env?: NodeJS.ProcessEnv },
 ): NodeJS.ProcessEnv | undefined {
   const env = opts.env ?? process.env
   const shimDir = commandGuardInstalled(env) ? usableShimDir(opts.shimDir) : undefined
   if (!shimDir) return undefined
   return { ...env, PATH: assembleShimPath(shimDir, env.PATH ?? ""), ...commandGuardCallerEnv(opts.caller, opts.maxWaitSec, env) }
+}
+
+/**
+ * `env` for a terminal the daemon opens, whatever runs in it (a shell or an
+ * agent's own TUI): the installed shims first on its PATH, in `observe` unless
+ * the env already carries a mode, so a person is never held or refused by a
+ * mode set for agents. Returned as is when the guard is off or not installed.
+ */
+export function terminalCommandGuardEnv(env: Record<string, string>, shimDir?: string): Record<string, string> {
+  const guarded = installedCommandGuardEnv({ caller: COMMAND_GUARD_TERMINAL_CALLER, env, ...(shimDir ? { shimDir } : {}) })
+  if (!guarded) return env
+  // The bound of an agent session's own command, inherited when the daemon was started from one.
+  const { [COMMAND_GUARD_TOP_WAIT_ENV]: _sessionBound, ...rest } = guarded as Record<string, string>
+  return parseCommandGuardMode(env[COMMAND_GUARD_MODE_ENV]) ? rest : { ...rest, [COMMAND_GUARD_MODE_ENV]: "observe" }
 }
 
 /**

@@ -68,7 +68,8 @@ The `maintain` workflow, one run:
    `agentproto worktree rm <path> --keep-branch` for them instead. Without
    `applyMerged` the checkpoint apply is another dry-run plan.
    With `resolveLeftovers: true` a step before these settles what stopped
-   sessions left idle for 48 h: uncommitted changes are committed locally for
+   sessions left, once quiet for 1 to 48 h depending on how the last session
+   ended: uncommitted changes are committed locally for
    the next review, `salvage` tips become draft PRs (`maxDraftPrs`, default 5
    per run) and lose their worktree. See "Leftovers" in the `maintain`
    workflow's `WORKFLOW.md` for what it refuses.

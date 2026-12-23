@@ -38,6 +38,8 @@ import { agentManifestCandidates, resolveAgentRef } from "../../agent-ref.js"
 import { parseAgentClerkHook } from "@agentproto/clerk"
 import { fingerprintAgentRole } from "../../orchestration/agent-role-refresh.js"
 import { currentSecretSessionProvider } from "../../secret-session.js"
+import { defaultSpacesFromConfig, resolveSecretSpaces } from "../../secrets/agent-lane.js"
+import { loadConfig } from "../../config/config.js"
 import type { Grant } from "@agentproto/policy"
 import { type AgentMemoryBinding } from "../../memory/stores.js"
 import { spawnAdmissionOutcome } from "./spawn-helpers.js"
@@ -683,6 +685,16 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
           "(set AGENTPROTO_SECRETS_BROKER_DIR to the broker's state directory).",
       }
     }
+    const resolved = await resolveSecretSpaces(ctx.input.secrets.spaces, secretSessionProvider, async () => {
+      const wsConfig = await loadWorkspacesConfig()
+      // Same order as the workspace resolution below for a root spawn: named slug, workspace of `cwd`, else (no cwd) the active one.
+      const slug =
+        ctx.input.workspaceSlug ??
+        (ctx.input.cwd ? findWorkspaceByPath(wsConfig, ctx.input.cwd)?.slug : getActiveWorkspace(wsConfig)?.slug)
+      return defaultSpacesFromConfig(await loadConfig(), slug)
+    })
+    if (!resolved.ok) return { ok: false, code: resolved.code, message: resolved.message }
+    ctx.secretSpaces = resolved.spaces
   }
   ctx.cwd = (ctx.input.cwd ?? (appBoundary && !ctx.input.workspaceSlug ? appBoundary.root : undefined)) as string
   let resolvedSlug = ctx.input.workspaceSlug

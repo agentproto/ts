@@ -54,6 +54,15 @@ export function isTaskArtifactLink(value: unknown): value is TaskArtifactLink {
   )
 }
 
+/** Narrow a `hold` body to `{ kind, reason }` with a valid kind, else undefined. */
+function parseHoldInput(value: unknown): NonNullable<TaskUpdateInput["hold"]> | undefined {
+  if (!isJsonRecord(value) || typeof value.reason !== "string" || value.reason.length === 0) return undefined
+  if (value.kind === "needs-input" || value.kind === "external") {
+    return { kind: value.kind, reason: value.reason }
+  }
+  return undefined
+}
+
 export async function handleTasks(
   req: IncomingMessage,
   res: ServerResponse,
@@ -72,6 +81,7 @@ export async function handleTasks(
       json(createdStatus, {
         task: result.task,
         ...(result.verifying ? { verifying: true } : {}),
+        ...(result.existing ? { existing: true } : {}),
       })
       return
     }
@@ -79,7 +89,12 @@ export async function handleTasks(
       json(409, { conflict: true, current: result.current })
       return
     }
-    json(400, { error: result.error })
+    json(result.code === "idempotency_key_closed" ? 409 : 400, {
+      error: result.error,
+      ...(result.code ? { code: result.code } : {}),
+      ...(result.taskId ? { taskId: result.taskId } : {}),
+      ...(result.status ? { status: result.status } : {}),
+    })
   }
 
   if (path === "/tasks" && req.method === "GET") {
@@ -123,9 +138,11 @@ export async function handleTasks(
         : {}),
       ...(isGateSpecShape(body.verify) ? { verify: body.verify } : {}),
       ...(isStringRecord(body.meta) ? { meta: body.meta } : {}),
+      ...(typeof body.idempotencyKey === "string" && body.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : {}),
+      ...(typeof body.expiresAt === "string" ? { expiresAt: body.expiresAt } : {}),
     }
     const result = ledger.create(input, caller)
-    writeResult(result, 201)
+    writeResult(result, result.ok && result.existing ? 200 : 201)
     return true
   }
 
@@ -189,6 +206,11 @@ export async function handleTasks(
       })
       return true
     }
+    const hold = b.hold === null ? null : parseHoldInput(b.hold)
+    if (b.hold !== undefined && hold === undefined) {
+      json(400, { error: "invalid_hold", message: "`hold` must be null or { kind: needs-input|external, reason }" })
+      return true
+    }
     const approvalIds = b.approvalIds as string[] | undefined
     const artifacts = b.artifacts as TaskArtifactLink[] | undefined
     const input: TaskUpdateInput = {
@@ -205,6 +227,7 @@ export async function handleTasks(
       ...(typeof b.note === "string" ? { note: b.note } : {}),
       ...(approvalIds !== undefined ? { approvalIds } : {}),
       ...(artifacts !== undefined ? { artifacts } : {}),
+      ...(hold !== undefined ? { hold } : {}),
     }
     writeResult(ledger.update(input, caller))
     return true

@@ -95,12 +95,18 @@ function writeResultContent(result: TaskWriteResult): {
     return jsonContent({
       task: result.task,
       ...(result.verifying ? { verifying: true } : {}),
+      ...(result.existing ? { existing: true } : {}),
     })
   }
   if (result.conflict) {
     return jsonContent({ conflict: true, current: result.current })
   }
-  return jsonContent({ error: result.error })
+  return jsonContent({
+    error: result.error,
+    ...(result.code ? { code: result.code } : {}),
+    ...(result.taskId ? { taskId: result.taskId } : {}),
+    ...(result.status ? { status: result.status } : {}),
+  })
 }
 
 export function registerTaskTools(
@@ -157,11 +163,9 @@ export function registerTaskTools(
   // ── task_create ───────────────────────────────────────────────────
   server.tool(
     "task_create",
-    "Create a task on the caller's board — declared intent, not a run. " +
-      "Default board: a daemon session's lineage board (`tree:<root>`), else " +
-      "the operator's workspace board (`ws:<slug>`). Pass `boardId` to " +
-      "override. Leave `owner` absent for a claimable task; `\"self\"` keeps " +
-      "it. Declare `verify` (or a later `evidence`) to gate a `done` report.",
+    "Create a task on the caller's board (default: your lineage board `tree:<root>`, else the " +
+      "operator's `ws:<slug>`) — declared intent, not a run. No `owner` = claimable; `\"self\"` " +
+      "keeps it. `verify` gates a `done` report.",
     {
       title: z.string().min(1).describe("One-line imperative title."),
       description: z.string().optional().describe("Longer context for whoever claims it."),
@@ -177,7 +181,7 @@ export function registerTaskTools(
         ),
       blockedBy: jsonTolerant(z.array(z.string()))
         .optional()
-        .describe("Task ids this depends on. INFORMATIONAL in v1 — nothing schedules off it."),
+        .describe("Task ids this depends on (feeds `readiness`)."),
       verify: jsonTolerant(opaqueSchema(gateInputSchema))
         .optional()
         .describe(
@@ -185,7 +189,9 @@ export function registerTaskTools(
         ),
       meta: jsonTolerant(z.record(z.string(), z.string()))
         .optional()
-        .describe("Free-form provenance (prUrl, worktreePath, actionId, …)."),
+        .describe("Free-form provenance (prUrl, …)."),
+      idempotencyKey: z.string().min(1).optional().describe(`Per-board dedupe key. Details: tool_help {name:"task_create", topic:"idempotency"}`),
+      expiresAt: z.string().optional().describe("ISO date; stored only."),
     },
     async input => {
       if (!ledger) return notAvailable
@@ -206,6 +212,8 @@ export function registerTaskTools(
           ...(input.blockedBy !== undefined ? { blockedBy: input.blockedBy } : {}),
           ...(input.verify !== undefined ? { verify: input.verify } : {}),
           ...(input.meta !== undefined ? { meta: input.meta } : {}),
+          ...(input.idempotencyKey !== undefined ? { idempotencyKey: input.idempotencyKey } : {}),
+          ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
         },
         caller,
       )
@@ -226,6 +234,12 @@ export function registerTaskTools(
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
     closedAt: t.closedAt,
+    readiness: t.readiness,
+    closedReason: t.closedReason,
+    hold: t.hold,
+    verification: t.verification,
+    releasedAt: t.meta?.releasedAt,
+    expiresAt: t.expiresAt,
   })
 
   const taskListSchema = z.object({
@@ -280,12 +294,9 @@ export function registerTaskTools(
   // ── task_claim ────────────────────────────────────────────────────
   server.tool(
     "task_claim",
-    "Claim a claimable task — the CAS verb. Succeeds only if the task is " +
-      "pending, has NO owner, and `rev` matches; you become the owner and the " +
-      "task flips to in_progress. A lost race answers `{conflict:true, " +
-      "current}` — re-read `current` and pick another task (or retry with its " +
-      "rev) instead of assuming the claim landed. Claim BEFORE working; " +
-      "update when done.",
+    "Claim a claimable task (CAS): needs a pending, ownerless task and a matching `rev`; " +
+      "you become owner and it goes in_progress. A lost race answers `{conflict:true, current}` — " +
+      "re-read, don't assume the claim landed. Claim BEFORE working.",
     {
       taskId: z.string().describe("Task id from task_list / task_create."),
       rev: z
@@ -312,8 +323,8 @@ export function registerTaskTools(
 
   server.tool(
     "task_update",
-    "Update a task (rev-CAS; a mismatch answers {conflict:true, current}). Owner sets status/" +
-      "releases; creator/operator edit fields and reassign. Details: tool_help {name:\"task_update\"}.",
+    "Update a task (rev-CAS; mismatch → {conflict:true, current}). Owner: status/release; " +
+      "creator/operator: fields/reassign. tool_help {name:\"task_update\"}.",
     {
       taskId: z.string().describe("Task id from task_list / task_create."),
       rev: z.number().int().min(0).describe("The rev you last read."),
@@ -325,7 +336,7 @@ export function registerTaskTools(
       description: z.string().optional().describe("New description (creator/operator)."),
       blockedBy: jsonTolerant(z.array(z.string()))
         .optional()
-        .describe("Replace the informational dependency list (creator/operator)."),
+        .describe("Replace the dependency list (creator/operator)."),
       owner: z
         .union([z.string(), z.null()])
         .optional()
@@ -335,12 +346,12 @@ export function registerTaskTools(
       )
         .optional()
         .describe(
-          `With status:"done": an already-PASSED policy standing in for the gate. Details: tool_help {name:"task_update", topic:"evidence"}`
+          `Already-passed policy standing in for the gate. Details: tool_help {name:"task_update", topic:"evidence"}`
         ),
       note: z
         .string()
         .optional()
-        .describe("Free-text note, stamped into meta.note (last-write-wins)."),
+        .describe("Free-text note (meta.note)."),
       approvalIds: jsonTolerant(z.array(z.string()))
         .optional()
         .describe("Replace linked approval ids; required to move into awaiting_approval."),
@@ -351,6 +362,11 @@ export function registerTaskTools(
         .describe(
           `Replace the evidence trail. Details: tool_help {name:"task_update", topic:"artifacts"}`
         ),
+      hold: z
+        .object({ kind: z.enum(["needs-input", "external"]), reason: z.string().min(1) })
+        .nullable()
+        .optional()
+        .describe("Park the task; null clears."),
     },
     async input => {
       if (!ledger) return notAvailable
@@ -372,6 +388,7 @@ export function registerTaskTools(
             ...(input.note !== undefined ? { note: input.note } : {}),
             ...(input.approvalIds !== undefined ? { approvalIds: input.approvalIds } : {}),
             ...(input.artifacts !== undefined ? { artifacts: input.artifacts } : {}),
+            ...(input.hold !== undefined ? { hold: input.hold } : {}),
           },
           caller,
         ),

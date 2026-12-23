@@ -12,11 +12,18 @@ turn ends (green → done, red → stays `in_progress` with `lastVerifyError`; w
 without re-running anything. `status:"awaiting_approval"` parks the task on one
 or more `approvalIds` (must resolve non-empty, in this write or already on the
 task) — a human `approval:decided` on any of them then moves it on its own:
-approved → `in_progress`, denied → `cancelled` (`meta.reason:"denied"`). The
+approved → `in_progress`, denied → `cancelled` (`closedReason:"denied"`). The
 owner is never released while waiting, even across a restart.
 
 Field detail cut from the schema lives here; each schema field description ends
 with a pointer like `Details: tool_help {name:"task_update", topic:"artifacts"}`.
+
+## hold
+
+`hold:{kind:"needs-input"|"external", reason}` parks a task without a new
+status (`since` is stamped); `hold:null` clears it. Owner, creator or operator
+may set it. A held task is left alone by internal system writes; the change is
+announced as `task:changed` with `change:"flagged"`.
 
 ## evidence
 
