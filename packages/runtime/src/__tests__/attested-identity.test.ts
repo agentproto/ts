@@ -15,6 +15,7 @@ import { createApprovalsEngine, type ApprovalsEngine, type DelegationGrant } fro
 import { delegateCallerOfSession } from "../approvals/delegate-tool.js"
 import { WEB_CLICK_CHANNEL, resetApprovalsRegistryForTests } from "../approvals/registry.js"
 import { ApprovalDelegateError } from "../approvals/types.js"
+import { isRequesterOperator, recordIdentityOf } from "../approvals/record-identity.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { attestedIdentityOf, attestedOperatorOf } from "../sessions/attested-identity.js"
 import { resolveOperatorBinding } from "../sessions/operator.js"
@@ -159,23 +160,35 @@ describe("the same delegated call never gets more than the identified agent's ri
     expect(desktop.originOperator).toBeUndefined()
   })
 
-  it("a producer naming a session over HTTP gets that session's registry identity, or none", () => {
+  it("a session only named by a producer gives a declared operator, never the proven one", async () => {
     registry.sess_anon = { kind: "agent" }
     const named = engine.request(
-      { kind: "send", title: "t", preview: {}, payload: { n: 3 }, originSessionId: "sess_brain" },
+      { kind: "send", target: TARGET, title: "t", preview: {}, payload: { n: 3 }, approver: "agent", originSessionId: "sess_brain" },
       { operator: true },
     )
-    expect(named.originOperator).toBe(BRAIN)
-    const invented = engine.request(
-      { kind: "send", title: "t", preview: {}, payload: { n: 4 }, originSessionId: "sess_invented" },
-      { operator: true },
-    )
-    expect(invented.originOperator).toBeUndefined()
-    const anonymous = engine.request(
-      { kind: "send", title: "t", preview: {}, payload: { n: 5 }, originSessionId: "sess_anon" },
-      { operator: true },
-    )
-    expect(anonymous.originOperator).toBeUndefined()
+    expect(named.originOperator).toBeUndefined()
+    expect(named.declaredOperator).toBe(BRAIN)
+    expect(recordIdentityOf(named)).toEqual({ declared: BRAIN })
+    for (const id of ["sess_invented", "sess_anon"]) {
+      const r = engine.request(
+        { kind: "send", title: "t", preview: {}, payload: { n: id }, originSessionId: id },
+        { operator: true },
+      )
+      expect(r.originOperator).toBeUndefined()
+      expect(r.declaredOperator).toBeUndefined()
+    }
+    // A declared identity is not a right, and the guard against answering for oneself still holds.
+    await refused(named.id, callerFor("sess_brain"))
+  })
+
+  it("an older record: a session-less requester's originOperator is read as declared", () => {
+    const old = { requestedBy: { operator: true as const }, originOperator: BRAIN }
+    expect(recordIdentityOf(old)).toEqual({ declared: BRAIN })
+    expect(isRequesterOperator(old, BRAIN)).toBe(true)
+    const own = { requestedBy: { sessionId: "sess_brain" }, originOperator: BRAIN }
+    expect(recordIdentityOf(own)).toEqual({ proven: BRAIN })
+    expect(isRequesterOperator(own, "operator:other")).toBe(false)
+    expect(isRequesterOperator({ requestedBy: { operator: true } }, BRAIN)).toBe(false)
   })
 
   it("the agent that opened the request, or a session of its operator, cannot decide it", async () => {

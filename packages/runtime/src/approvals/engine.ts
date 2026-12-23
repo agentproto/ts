@@ -44,6 +44,7 @@ import { recordAuditEvent, signArtifact } from "@agentproto/governance-engine"
 import type { SessionEventBus } from "../sessions/event-bus.js"
 import { canonicalOperatorRef } from "../sessions/operator.js"
 import { delegateSigner } from "./delegation.js"
+import { isRequesterOperator } from "./record-identity.js"
 import { targetOfKind } from "../permissions/target-id.js"
 import { canonicalPayloadFor, payloadSha256, sha256Hex } from "./canonical.js"
 import { resolveApprovalsGovernanceConfig } from "./governance.js"
@@ -200,6 +201,7 @@ export interface ApprovalCancelOptions {
  *  operator may consume anything an operator-made request produced;
  *  a session may only consume its own. */
 function sameRequester(a: ApprovalRequester, b: ApprovalRequester): boolean {
+  // Known gap: the shared `claude-desktop` name compares equal across Desktop conversations.
   if ("sessionId" in a && "sessionId" in b) return a.sessionId === b.sessionId
   return "operator" in a && "operator" in b
 }
@@ -546,15 +548,20 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       }
     }
 
-    let originOperator: string | undefined
-    if (originSessionId && opts.operatorOfSession) {
+    // `originOperator` only from a session the daemon proved (the requester);
+    // a session a producer merely named gives `declaredOperator`, a hint.
+    const operatorOf = (sessionId: string | undefined): string | undefined => {
+      if (!sessionId || !opts.operatorOfSession) return undefined
       try {
-        const raw = opts.operatorOfSession(originSessionId)
-        originOperator = raw === undefined ? undefined : canonicalOperatorRef(raw)
+        const raw = opts.operatorOfSession(sessionId)
+        return raw === undefined ? undefined : canonicalOperatorRef(raw)
       } catch {
-        originOperator = undefined
+        return undefined
       }
     }
+    const sessionRequester = "sessionId" in requester
+    const originOperator = sessionRequester ? operatorOf(originSessionId) : undefined
+    const declaredOperator = sessionRequester ? undefined : operatorOf(originSessionId)
 
     const record: ApprovalRecord = {
       id,
@@ -567,6 +574,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       requestedBy: requester,
       ...(originSessionId ? { originSessionId } : {}),
       ...(originOperator ? { originOperator } : {}),
+      ...(declaredOperator ? { declaredOperator } : {}),
       ...(origin ? { origin } : {}),
       ...(input.consumableByAgent ? { consumableByAgent: true } : {}),
       ...(input.wake ? { wake: input.wake } : {}),
@@ -850,7 +858,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     // not the request names an approver operator.
     const selfApproval =
       (caller.sessionId !== undefined && caller.sessionId === existing.originSessionId) ||
-      (existing.originOperator !== undefined && existing.originOperator === operator)
+      isRequesterOperator(existing, operator)
     if (operator === undefined || grant === undefined || selfApproval || (existing.approverOperator !== undefined &&
       (operator !== existing.approverOperator || !caller.sessionId))) {
       throw new ApprovalDelegateError("not_delegated", `this caller holds no delegation to decide approval ${id}`)

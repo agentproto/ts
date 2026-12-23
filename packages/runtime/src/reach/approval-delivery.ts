@@ -31,6 +31,7 @@
  */
 
 import type { DelegationGrant, ApprovalsEngine } from "../approvals/engine.js"
+import { isRequesterOperator } from "../approvals/record-identity.js"
 import { delegateCallerOfSession, configDelegationResolver } from "../approvals/delegate-tool.js"
 import type { ApprovalApprover, ApprovalRecord } from "../approvals/types.js"
 import { loadConfig, type AgentprotoConfig } from "../config/config.js"
@@ -170,7 +171,7 @@ export function createApprovalDeliveryHost(opts: CreateApprovalDeliveryHostOptio
         if (desc.id === record.originSessionId) continue
         const caller = delegateCallerOfSession(desc.id, desc)
         if (caller?.operator === undefined) continue
-        if (record.originOperator !== undefined && caller.operator === record.originOperator) continue
+        if (isRequesterOperator(record, caller.operator)) continue
         if (record.approverOperator !== undefined &&
           caller.operator !== record.approverOperator) continue
         let grant: DelegationGrant | undefined
