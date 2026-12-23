@@ -45,6 +45,14 @@ import type { SessionEventBus } from "../sessions/event-bus.js"
 import { canonicalOperatorRef } from "../sessions/operator.js"
 import { delegateSigner } from "./delegation.js"
 import { isRequesterOperator } from "./record-identity.js"
+import {
+  classifyApproval,
+  sourceOfRequest,
+  type AppManifestCategories,
+  type ApprovalCategory,
+  type ApprovalHostFacts,
+} from "./classification.js"
+import { matchesApprovalFilter, type ApprovalListFilter } from "./filter.js"
 import { targetOfKind } from "../permissions/target-id.js"
 import { canonicalPayloadFor, payloadSha256, sha256Hex } from "./canonical.js"
 import { resolveApprovalsGovernanceConfig } from "./governance.js"
@@ -129,6 +137,12 @@ export interface ApprovalRequestInput {
    *  requester: a session requester's record always carries its own id, so
    *  a session can never name another one. Validated by the caller. */
   originSessionId?: string
+  /** What the daemon itself knows about this request: only daemon code sets it.
+   *  The model-callable tool and `POST /approvals` never pass it. */
+  facts?: ApprovalHostFacts
+  /** A category a network caller sent (`POST /approvals`). Kept only as a
+   *  declaration: checked against the manifest of the app it names. */
+  declaredCategory?: ApprovalCategory
 }
 
 export interface ApprovalsEngineOptions {
@@ -169,6 +183,9 @@ export interface ApprovalsEngineOptions {
   /** The attested launch operator of a session, from the host's own registry.
    *  Frozen on a request as `originOperator`. */
   operatorOfSession?: (sessionId: string) => string | undefined
+  /** The category table an installed app's manifest declares for its own
+   *  requests, or `undefined` when the app is unknown or declares none. */
+  appManifest?: (appId: string) => AppManifestCategories | undefined
   /** Who is delegated what: resolves the delegation that lets `operator`
    *  decide a request about `target`, or `undefined`. Absent ⇒ nobody is
    *  delegated and every `decideByDelegate` is refused `not_delegated`. The
@@ -211,9 +228,7 @@ const normalizeAgent = (raw: string | undefined): string | undefined => {
   return v ? v : undefined
 }
 
-export interface ApprovalListFilter {
-  status?: ApprovalStatus
-}
+export type { ApprovalListFilter }
 
 export interface ApprovalDecideEvidence {
   ipAddress: string
@@ -563,6 +578,26 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     const originOperator = sessionRequester ? operatorOf(originSessionId) : undefined
     const declaredOperator = sessionRequester ? undefined : operatorOf(originSessionId)
 
+    const manifest = input.appId !== undefined ? opts.appManifest?.(input.appId) : undefined
+    // Set by the internal site that took the target, kind and appId from its own knowledge. Never deduced from `facts`.
+    const attested = input.facts?.attested === true
+    const classified = classifyApproval({
+      kind: input.kind,
+      attested,
+      ...(input.target !== undefined ? { target: input.target } : {}),
+      ...(input.appId !== undefined ? { appId: input.appId } : {}),
+      ...(input.facts?.category !== undefined ? { hostCategory: input.facts.category } : {}),
+      ...(input.declaredCategory !== undefined ? { declaredCategory: input.declaredCategory } : {}),
+      ...(manifest ? { manifest } : {}),
+    })
+    const source = sourceOfRequest({
+      attested,
+      ...(input.facts?.source ? { hostSource: input.facts.source } : {}),
+      ...(input.appId !== undefined ? { appId: input.appId } : {}),
+      ...(input.target !== undefined ? { target: input.target } : {}),
+      requester,
+    })
+
     const record: ApprovalRecord = {
       id,
       kind: input.kind,
@@ -575,6 +610,14 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       ...(originSessionId ? { originSessionId } : {}),
       ...(originOperator ? { originOperator } : {}),
       ...(declaredOperator ? { declaredOperator } : {}),
+      category: classified.category,
+      categoryVerified: classified.categoryVerified,
+      ...(classified.categoryDeclared ? { categoryDeclared: classified.categoryDeclared } : {}),
+      ...(source ? { source } : {}),
+      ...(input.facts?.control ? { control: input.facts.control } : {}),
+      ...(input.facts?.reason ? { reason: input.facts.reason } : {}),
+      ...(input.facts?.policyRuleId ? { policyRuleId: input.facts.policyRuleId } : {}),
+      ...(input.facts?.voluntary ? { voluntary: true as const } : {}),
       ...(origin ? { origin } : {}),
       ...(input.consumableByAgent ? { consumableByAgent: true } : {}),
       ...(input.wake ? { wake: input.wake } : {}),
@@ -601,8 +644,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
 
   const list = (filter?: ApprovalListFilter): ApprovalRecord[] => {
     const all = Array.from(approvals.keys()).map(id => liveGet(id)!)
-    if (!filter?.status) return all
-    return all.filter(a => a.status === filter.status)
+    if (!filter) return all
+    return all.filter(a => matchesApprovalFilter(a, filter))
   }
 
   const wait = (id: string, timeoutMs: number, signal?: AbortSignal): Promise<ApprovalRecord | undefined> => {

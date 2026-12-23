@@ -481,8 +481,16 @@ export function createBureauApprovalBridge(opts: BureauApprovalBridgeOptions): B
           opts.engine.request(
             {
               kind: protectedFill ? PROTECTED_BROWSER_APPROVAL_KIND : BUREAU_APPROVAL_KIND,
+              // Bureau executes the recipe and keeps its own refusal: the service is the control.
+              facts: {
+                attested: true as const,
+                category: "browser" as const,
+                source: { type: "imported" as const, id: importAlias, verified: true },
+                control: "service" as const,
+                reason: "service-request" as const,
+              },
+              target: protectedFill ? importedTarget(PROTECTED_ALIAS, PROTECTED_FILL) : importedTarget(importAlias, details.tool),
               ...(protectedFill ? {
-                target: importedTarget(PROTECTED_ALIAS, PROTECTED_FILL),
                 ...(designatedOperator ? { approver: "agent", approverOperator: designatedOperator }
                   : { approver: "human", channels: [PROTECTED_HUMAN_CHANNEL] }),
               } : {}),

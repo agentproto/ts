@@ -61,7 +61,6 @@ import {
   APPROVAL_CANCEL_REASON_MAX,
   ApprovalError,
   ApprovalNotPendingError,
-  parseApprovalStatus,
   type ApprovalChannel,
   type ApprovalRecord,
   type ApprovalReachOption,
@@ -69,6 +68,10 @@ import {
   type ApprovalWakeTarget,
 } from "./types.js"
 import type { ApprovalsEngine } from "./engine.js"
+import { approvalViewOf } from "./classification.js"
+import { parseProducerTarget } from "./producer-target.js"
+import { cappedExpiresAt } from "./requestable-targets.js"
+import { invalidApprovalFilter, parseApprovalFilter } from "./filter.js"
 import { WEB_CLICK_CHANNEL } from "./registry.js"
 
 /** One adapter decide surface: the channel id its route decides as, and
@@ -450,19 +453,21 @@ export async function handleApprovals(
   if (path === "/approvals" && req.method === "GET") {
     const reqUrl = req.url ?? ""
     const qs = new URLSearchParams(reqUrl.includes("?") ? reqUrl.slice(reqUrl.indexOf("?") + 1) : "")
-    const status = parseApprovalStatus(qs.get("status"))
-    await sendJsonWithEtag(req, res, { approvals: engine.list(status ? { status } : undefined) })
+    const badFilter = invalidApprovalFilter(qs)
+    if (badFilter) {
+      json(res, 400, { error: "invalid_filter", message: badFilter })
+      return true
+    }
+    const filter = parseApprovalFilter(qs)
+    const records = engine.list(Object.keys(filter).length > 0 ? filter : undefined)
+    // Each record carries its derived view; a stored record is never rewritten.
+    await sendJsonWithEtag(req, res, { approvals: records.map(r => ({ ...r, view: approvalViewOf(r) })) })
     return true
   }
 
   if (path === "/approvals" && req.method === "POST") {
     const body = await readJsonBody(req)
-    if (
-      !isJsonRecord(body) ||
-      typeof body.kind !== "string" ||
-      typeof body.title !== "string" ||
-      !("payload" in body)
-    ) {
+    if (!isJsonRecord(body) || !("payload" in body)) {
       json(res, 400, { error: "invalid_body", message: "body must include kind, title, preview, payload" })
       return true
     }
@@ -475,6 +480,16 @@ export async function handleApprovals(
       })
       return true
     }
+    const checked = parseProducerTarget(body)
+    if (!checked.ok) {
+      json(res, 400, { error: checked.error, message: checked.message })
+      return true
+    }
+    // A requestable target is written by the daemon (kind, title, preview): only a free request needs them.
+    if (!checked.described && (typeof body.kind !== "string" || typeof body.title !== "string")) {
+      json(res, 400, { error: "invalid_body", message: "body must include kind, title, preview, payload" })
+      return true
+    }
     const originSession = parseOriginSessionId(body.originSessionId, auth.sessionExists)
     if (!originSession.ok) {
       json(res, 400, { error: originSession.error, message: originSession.message })
@@ -483,15 +498,20 @@ export async function handleApprovals(
     try {
       const record = engine.request(
         {
-          kind: body.kind,
-          title: body.title,
-          preview: body.preview,
-          payload: body.payload,
+          kind: checked.described?.kind ?? (body.kind as string),
+          title: checked.described?.title ?? (body.title as string),
+          preview: checked.described ? checked.described.preview : body.preview,
+          payload: checked.described ? checked.described.payload : body.payload,
+          ...(checked.target ? { target: checked.target } : {}),
+          ...(checked.category ? { declaredCategory: checked.category } : {}),
           ...(typeof body.taskId === "string" ? { taskId: body.taskId } : {}),
           ...(typeof body.appId === "string" ? { appId: body.appId } : {}),
-          ...(typeof body.expiresAt === "string" ? { expiresAt: body.expiresAt } : {}),
+          ...(checked.described
+            ? { expiresAt: cappedExpiresAt(typeof body.expiresAt === "string" ? body.expiresAt : undefined, checked.described.maxTtlMs) }
+            : typeof body.expiresAt === "string" ? { expiresAt: body.expiresAt } : {}),
           ...(wake ? { wake } : {}),
-          ...(reach.reach !== undefined ? { reach: reach.reach } : {}),
+          // `reach: false` would keep a requestable target's request from ever being announced.
+          ...(reach.reach !== undefined && !(checked.described && reach.reach === false) ? { reach: reach.reach } : {}),
           ...(originSession.originSessionId ? { originSessionId: originSession.originSessionId } : {}),
         },
         requester,

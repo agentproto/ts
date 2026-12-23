@@ -16,6 +16,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
+import { nativeTarget } from "../permissions/target-id.js"
+
 import { SHARED_CLAUDE_DESKTOP_ID } from "../messaging/session-message.js"
 
 import { CREATED_TOOL_APPROVAL_KIND, describeCreatedToolApproval } from "../tools/create-tool-tool.js"
@@ -146,6 +148,8 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       ),
       taskId: z.string().optional().describe("Optional link to a task (informational in this lane)."),
       appId: z.string().optional().describe("Optional owning app id."),
+      category: z.unknown().optional().describe("Refused: the daemon computes the category."),
+      source: z.unknown().optional().describe("Refused: the daemon computes the origin."),
       expiresAt: z.iso.datetime().optional().describe("Optional ISO timestamp after which a pending request auto-expires."),
       wake: z
         .boolean()
@@ -168,6 +172,10 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
     },
     async input => {
       if (!engine) return notAvailable
+      // A model never chooses the type or the origin of a request.
+      if (input.category !== undefined || input.source !== undefined) {
+        return jsonContent({ error: "category and source are computed by the daemon; remove them from the request" })
+      }
       try {
         let { title, preview } = input
         let kind = input.kind
@@ -199,7 +207,19 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
         const record = engine.request(
           {
             kind: kind!,
-            ...(input.target !== undefined ? { target: input.target } : {}),
+            ...(input.target !== undefined || kind === CREATED_TOOL_APPROVAL_KIND
+              ? { target: input.target ?? nativeTarget(CREATED_TOOL_APPROVAL_KIND) }
+              : {}),
+            // The agent opened it on its own and the daemon does not hold the call: it commits to wait.
+            // The daemon holds a created tool's call, so it is a control of the host and not the agent's own request.
+            facts: {
+              // Only a requestable target (checked above) and the created tool (built by the daemon) are vouched for: a free kind or appId is the model's.
+              ...(input.target !== undefined || kind === CREATED_TOOL_APPROVAL_KIND ? { attested: true as const } : {}),
+              source: { type: "host", id: "approval_request", verified: true },
+              ...(kind === CREATED_TOOL_APPROVAL_KIND
+                ? { category: "install" as const, control: "host" as const }
+                : { control: "none" as const, reason: "agent-request" as const, voluntary: true }),
+            },
             ...(approver !== undefined ? { approver } : {}),
             title: title!,
             preview,

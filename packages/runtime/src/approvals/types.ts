@@ -12,6 +12,8 @@
  * (https://agentproto.dev/docs/aip-7) for the accepted specification.
  */
 
+import type { ApprovalCategory, ApprovalControl, ApprovalReason, ApprovalSource } from "./classification.js"
+
 export const APPROVAL_STATUSES = [
   "pending",
   "approved",
@@ -166,6 +168,30 @@ export interface ApprovalRecord {
   reach?: ApprovalReachOption
   decision?: ApprovalDecisionRecord
   consumedAt?: string
+  /** What kind of thing is asked. Computed by the daemon at open, never chosen
+   *  by a model, covered by no hash. Absent on every older record: a reader
+   *  derives it (`approvalViewOf`) and never rewrites the record. */
+  category?: ApprovalCategory
+  /** True when the category came from a declaration or knowledge the daemon holds. */
+  categoryVerified?: boolean
+  /** The category a more trusted step overrode, or a declared one that was not accepted. */
+  categoryDeclared?: ApprovalCategory
+  /** Where the request comes from. `verified` only when the daemon derived it. */
+  source?: ApprovalSource
+  /** Who can actually stop the action. */
+  control?: ApprovalControl
+  /** Why the request exists. */
+  reason?: ApprovalReason
+  /** The rule that applied, `<layer>:<pattern>`. Written by the daemon's rule resolver only. */
+  policyRuleId?: string
+  /** True when an agent opened the request on its own. Written by the daemon only. */
+  voluntary?: true
+  /** For a harness or workflow target: whether the answer reached it. Read by the state; written by the producer of that answer. */
+  applied?: "transmitted" | "not_applied"
+  /** How the answer reaches the conversation that asked. Read by the state. */
+  resumption?: { state: "decided" | "delivered" | "resumed"; manual?: boolean }
+  /** Created by the daemon when a call enters it; a caller cannot choose it. Read by the state. */
+  operationId?: string
   /** Persisted with consumption by the isolated sudo approval engine. */
   sudoTicket?: { envelope: string; expires: number }
   /** Set when the producer cancelled the request (`pending -> cancelled`):

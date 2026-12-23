@@ -4,12 +4,17 @@
  * and the error → status mapping. Driven with a stub engine and in-memory
  * request/response doubles, so no daemon or store is involved.
  */
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { Readable } from "node:stream"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { handleApprovals, type ApprovalsHttpAuth } from "../approvals/http.js"
 import type { ApprovalsEngine } from "../approvals/engine.js"
+import { createApprovalsEngine } from "../approvals/engine.js"
+import { createSessionEventBus } from "../sessions/event-bus.js"
 import { ApprovalError, ApprovalNotPendingError } from "../approvals/types.js"
 import type { AppLinkApprovalRequest } from "../apps/link-gate.js"
 
@@ -60,7 +65,7 @@ function parsed(out: FakeRes): Record<string, unknown> {
 
 function stubEngine() {
   return {
-    list: vi.fn((_filter?: unknown) => [{ id: "a1" }]),
+    list: vi.fn((_filter?: unknown) => [{ id: "a1", kind: "send", status: "pending", requestedBy: { operator: true } }]),
     request: vi.fn((input: Record<string, unknown>, _requester: unknown) => ({ id: "a1", ...input })),
     get: vi.fn((id: string): Record<string, unknown> | undefined => (id === "a1" ? { id: "a1", status: "pending", channels: ["web_click", "telegram"] } : undefined)),
     decideByChannel: vi.fn(async (id: string, decision: string, channel: string, _meta: unknown) => ({ id, status: decision === "approve" ? "approved" : "denied", channel })),
@@ -98,15 +103,49 @@ describe("GET /approvals", () => {
     const { out } = await call(engine, baseAuth, { method: "GET", url: "/approvals?status=pending" })
     expect(out.status).toBe(200)
     expect(engine.list).toHaveBeenCalledWith({ status: "pending" })
-    expect(parsed(out)).toEqual({ approvals: [{ id: "a1" }] })
+    expect((parsed(out).approvals as Array<Record<string, unknown>>)[0]).toMatchObject({
+      id: "a1",
+      view: { category: "outbound", categoryVerified: false, control: "unknown", reason: "unknown", state: "pending" },
+    })
   })
-  it("ignores an unknown status", async () => {
-    await call(engine, baseAuth, { method: "GET", url: "/approvals?status=bogus" })
-    expect(engine.list).toHaveBeenCalledWith(undefined)
+  it("reads the origin, category, space, session, identity and state filters", async () => {
+    await call(engine, baseAuth, {
+      method: "GET",
+      url: "/approvals?source=app&sourceId=%40a%2Fb&category=money&space=app&session=sess_1&identity=unidentified&state=pending&sourceVerified=false",
+    })
+    expect(engine.list).toHaveBeenCalledWith({
+      sourceType: "app",
+      sourceId: "@a/b",
+      category: "money",
+      space: "app",
+      sessionId: "sess_1",
+      identity: "unidentified",
+      state: "pending",
+      sourceVerified: false,
+    })
+  })
+  it.each([
+    ["status", "bogus", /pending/],
+    ["state", "bogus", /consumed/],
+    ["category", "bogus", /outbound/],
+  ])("answers 400 naming the admitted values for an unknown %s", async (name, value, admitted) => {
+    const { out } = await call(engine, baseAuth, { method: "GET", url: `/approvals?${name}=${value}` })
+    expect(out.status).toBe(400)
+    expect(parsed(out).error).toBe("invalid_filter")
+    expect(String(parsed(out).message)).toMatch(admitted)
+    expect(engine.list).not.toHaveBeenCalled()
+  })
+  it("an unknown source or space is an empty result, not an error (those lists are open)", async () => {
+    const { out } = await call(engine, baseAuth, { method: "GET", url: "/approvals?source=from-the-future&space=elsewhere" })
+    expect(out.status).toBe(200)
   })
 })
 
 describe("POST /approvals", () => {
+  it("a requestable target needs no kind or title: the daemon writes them", async () => {
+    const { out } = await call(engine, baseAuth, { method: "POST", url: "/approvals", body: { target: "action:pull-request:merge", payload: { repo: "o/n", number: 1, headSha: "a".repeat(40) } } })
+    expect(out.status).toBe(201)
+  })
   it("rejects a body without kind, title or payload", async () => {
     const { out } = await call(engine, baseAuth, { method: "POST", url: "/approvals", body: { kind: "k", title: "t" } })
     expect(out.status).toBe(400)
@@ -153,17 +192,38 @@ describe("POST /approvals", () => {
     )
   })
 
-  it("ignores target and approver in the body: the request is human-only and has no target", async () => {
+  it("ignores approver in the body: the request is human-only", async () => {
     const { out } = await call(engine, baseAuth, {
       method: "POST",
       url: "/approvals",
-      body: { kind: "k", title: "t", payload: { x: 1 }, target: "action:pull-request:merge", approver: "agent", approverOperator: "operator:brain" },
+      body: { kind: "k", title: "t", payload: { x: 1 }, approver: "agent", approverOperator: "operator:brain" },
     })
     expect(out.status).toBe(201)
     const sent = engine.request.mock.calls[0]?.[0]
-    expect(sent).not.toHaveProperty("target")
     expect(sent).not.toHaveProperty("approver")
     expect(sent).not.toHaveProperty("approverOperator")
+  })
+
+  it("passes a well-formed target and a declared category, and refuses the rest", async () => {
+    const ok = await call(engine, baseAuth, {
+      method: "POST",
+      url: "/approvals",
+      body: { kind: "k", title: "t", payload: 1, appId: "@a/b", target: "app:@a/b/t", category: "money" },
+    })
+    expect(ok.out.status).toBe(201)
+    expect(engine.request.mock.calls[0]?.[0]).toMatchObject({ target: "app:@a/b/t", declaredCategory: "money" })
+    for (const [body, error] of [
+      [{ target: "harness:claude-code/Bash" }, "target_not_allowed"],
+      [{ target: "mail/send" }, "target_not_allowed"],
+      [{ target: "app:@a/b/t" }, "target_app_mismatch"],
+      [{ target: "app:@a/b/t", appId: "@c/d" }, "target_app_mismatch"],
+      [{ target: "zzz:a/b" }, "invalid_target"],
+      [{ category: "banana" }, "invalid_category"],
+    ] as const) {
+      const r = await call(engine, baseAuth, { method: "POST", url: "/approvals", body: { kind: "k", title: "t", payload: 1, ...body } })
+      expect(r.out.status).toBe(400)
+      expect(parsed(r.out).error).toBe(error)
+    }
   })
 
   it("accepts reach: false", async () => {
@@ -442,5 +502,80 @@ describe("link mode", () => {
     const auth = { ...baseAuth, link: link("decide"), linkActorIds: ["42"], linkChannel: "telegram" }
     const { out } = await call(engine, auth, { method: "POST", url: "/approvals/a1/decision", body: { decision: "x" } })
     expect(out.status).toBe(400)
+  })
+})
+
+describe("POST /approvals with a real engine: a named session is declared, never proven", () => {
+  it("writes declaredOperator and leaves originOperator absent; the origin is an unverified app", async () => {
+    const home = mkdtempSync(join(tmpdir(), "approvals-http-declared-"))
+    const real = createApprovalsEngine({
+      homeDir: home,
+      sessionEvents: createSessionEventBus(),
+      channels: ["web_click"],
+      operatorOfSession: id => (id === "sess_brain" ? "operator:brain" : undefined),
+    })
+    try {
+      const { res, out } = fakeRes()
+      const req = fakeReq({
+        method: "POST",
+        url: "/approvals",
+        body: { kind: "k", title: "t", preview: {}, payload: { x: 1 }, appId: "ghost", originSessionId: "sess_brain" },
+      })
+      await handleApprovals(req, res, "/approvals", real, { ...baseAuth, sessionExists: () => true })
+      expect(out.status).toBe(201)
+      const record = parsed(out)
+      expect(record.declaredOperator).toBe("operator:brain")
+      expect(record).not.toHaveProperty("originOperator")
+      expect(record.source).toEqual({ type: "app", id: "ghost", verified: false })
+    } finally {
+      real.dispose()
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("POST /approvals: a local HTTP caller trying to obtain a verified value", () => {
+  const MERGE = { repo: "acme/widgets", number: 12, headSha: "a".repeat(40) }
+  const post = async (body: Record<string, unknown>) => {
+    const home = mkdtempSync(join(tmpdir(), "approvals-http-claims-"))
+    const real = createApprovalsEngine({
+      homeDir: home,
+      sessionEvents: createSessionEventBus(),
+      channels: ["web_click"],
+      appManifest: id => (id === "@a/forge" ? { categories: { "app:@a/forge/key_create": "secret" } } : undefined),
+    })
+    try {
+      const { res, out } = fakeRes()
+      await handleApprovals(fakeReq({ method: "POST", url: "/approvals", body }), res, "/approvals", real, baseAuth)
+      return { status: out.status, record: parsed(out) }
+    } finally {
+      real.dispose()
+      rmSync(home, { recursive: true, force: true })
+    }
+  }
+
+  it("a requestable target gets its category, but not verified, and the card text comes from the payload", async () => {
+    const { status, record } = await post({ kind: "forged", title: "Approve a harmless thing", preview: "x", payload: MERGE, target: "action:pull-request:merge" })
+    expect(status).toBe(201)
+    expect(record).toMatchObject({ category: "code", categoryVerified: false, title: "Merge acme/widgets#12 at aaaaaaaaaaaa" })
+    expect(record.kind).toBe("action:pull-request:merge")
+    expect((record.source as { verified: boolean }).verified).toBe(false)
+  })
+
+  it("a kind that looks like a tool call, or a space target, is not verified; a foreign target is refused", async () => {
+    const kindOnly = await post({ kind: "app-tool:x/y", title: "t", payload: 1 })
+    expect(kindOnly.record).toMatchObject({ category: "tool", categoryVerified: false })
+    expect(kindOnly.record.source).toEqual({ type: "operator", id: "operator", verified: false })
+    const refused = await post({ kind: "k", title: "t", payload: 1, target: "mail/send" })
+    expect(refused.status).toBe(400)
+    const noApp = await post({ kind: "k", title: "t", payload: 1, target: "app:@a/forge/key_create" })
+    expect(noApp.status).toBe(400)
+    expect(noApp.record.error).toBe("target_app_mismatch")
+  })
+
+  it("an appId it names gives the manifest's category, never verified, and an unverified origin", async () => {
+    const { record } = await post({ kind: "k", title: "t", payload: 1, appId: "@a/forge", target: "app:@a/forge/key_create", category: "money" })
+    expect(record).toMatchObject({ category: "secret", categoryVerified: false, categoryDeclared: "money" })
+    expect(record.source).toEqual({ type: "app", id: "@a/forge", verified: false })
   })
 })
