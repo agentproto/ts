@@ -1132,7 +1132,6 @@ async function spawnAgentSessionOnce(
             ...(skipRepos.length > 0 ? { skipRepos } : {}),
             ...(ownerOrgs.length > 0 ? { ownerOrgs } : {}),
             ...(countGh ? { countLog: defaultGhCountLogPath() } : {}),
-            ...(process.env.AGENTPROTO_PR_FOOTER_HOST ? { footerHost: process.env.AGENTPROTO_PR_FOOTER_HOST } : {}),
             ...(wrapGh ? {} : { provenance: false }),
           })
         }

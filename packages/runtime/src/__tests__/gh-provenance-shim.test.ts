@@ -91,7 +91,16 @@ describe("buildGhShimEnv", () => {
   it("carries the footer host label when provided", () => {
     const env = buildGhShimEnv({ shimDir: "/shim", basePath: "/usr/bin", footerHost: " ci-box " })
     expect(env.AGENTPROTO_PR_FOOTER_HOST).toBe("ci-box")
-    expect("AGENTPROTO_PR_FOOTER_HOST" in buildGhShimEnv({ shimDir: "/shim", basePath: "/usr/bin" })).toBe(false)
+    const prior = process.env.AGENTPROTO_PR_FOOTER_HOST
+    try {
+      delete process.env.AGENTPROTO_PR_FOOTER_HOST
+      expect("AGENTPROTO_PR_FOOTER_HOST" in buildGhShimEnv({ shimDir: "/shim", basePath: "/usr/bin" })).toBe(false)
+      process.env.AGENTPROTO_PR_FOOTER_HOST = "daemon-label"
+      expect(buildGhShimEnv({ shimDir: "/shim", basePath: "/usr/bin" }).AGENTPROTO_PR_FOOTER_HOST).toBe("daemon-label")
+    } finally {
+      if (prior === undefined) delete process.env.AGENTPROTO_PR_FOOTER_HOST
+      else process.env.AGENTPROTO_PR_FOOTER_HOST = prior
+    }
   })
   it("carries the footer owner list when provided", () => {
     const env = buildGhShimEnv({ shimDir: "/shim", basePath: "/usr/bin", ownerOrgs: ["acme"] })

@@ -152,8 +152,8 @@ export interface GhShimEnvInput {
   sep?: string
   /** Journal path: turns on the counting mode in the shim. */
   countLog?: string
-  /** Host label for the footer (`AGENTPROTO_PR_FOOTER_HOST`); the shim falls
-   *  back to `local` when absent. */
+  /** Host label for the footer (`AGENTPROTO_PR_FOOTER_HOST`); defaults to the
+   *  daemon's own value, and the shim falls back to `local` when absent. */
   footerHost?: string
   /** `false` = counting only: the shim passes every call through untouched
    *  (no footer, no side reads). Defaults to true. */
@@ -174,7 +174,8 @@ export function buildGhShimEnv(input: GhShimEnvInput): Record<string, string> {
   if (input.countLog) env[GH_COUNT_LOG_ENV] = input.countLog
   if (input.adapter) env[GH_PROVENANCE_ADAPTER_ENV] = input.adapter
   if (input.model) env[GH_PROVENANCE_MODEL_ENV] = input.model
-  if (input.footerHost?.trim()) env.AGENTPROTO_PR_FOOTER_HOST = input.footerHost.trim()
+  const footerHost = (input.footerHost ?? process.env.AGENTPROTO_PR_FOOTER_HOST)?.trim()
+  if (footerHost) env.AGENTPROTO_PR_FOOTER_HOST = footerHost
   if (input.skipRepos && input.skipRepos.length > 0) {
     env[GH_PROVENANCE_SKIP_REPOS_ENV] = JSON.stringify(input.skipRepos)
   }
