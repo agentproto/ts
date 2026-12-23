@@ -780,6 +780,7 @@ interface SessionRuntime {
    *  text into this turn's classification (see
    *  `providerLimitFromTurnText`). Not persisted. */
   turnAssistantText?: string
+  turnFinalText?: string // final assistant message of the turn only (restarts after each tool call)
   /** The most recent user prompt for this session (the caller's own ask, with
    *  any daemon-composed system preamble stripped), captured at turn start so
    *  the index sidecar can carry it without a transcript read on the write
@@ -3507,11 +3508,8 @@ export function createSessionsRegistry(opts?: {
           rt.lastAssistantText =
             text.length > LAST_ASSISTANT_TEXT_CAP ? text.slice(text.length - LAST_ASSISTANT_TEXT_CAP) : text
           rt.lastAssistantTextSealed = false
-          const turnText = (rt.turnAssistantText ?? "") + evt.text
-          rt.turnAssistantText =
-            turnText.length > LAST_ASSISTANT_TEXT_CAP
-              ? turnText.slice(turnText.length - LAST_ASSISTANT_TEXT_CAP)
-              : turnText
+          rt.turnAssistantText = ((rt.turnAssistantText ?? "") + evt.text).slice(-LAST_ASSISTANT_TEXT_CAP)
+          rt.turnFinalText = ((prior === "" ? "" : (rt.turnFinalText ?? "")) + evt.text).slice(-LAST_ASSISTANT_TEXT_CAP)
           // text-delta is a stream of chunks — split on newlines so
           // each line lands in the ring buffer separately. Coalesce
           // a trailing fragment via rt.textBuf.
@@ -6369,6 +6367,7 @@ export function createSessionsRegistry(opts?: {
     rt.compactionTurn = compactionTurn
     rt.turnHadOutput = false
     rt.turnAssistantText = undefined
+    rt.turnFinalText = undefined
     noteTurnStart(rt.desc, messageTurn, turnOpts?.promptSource)
     // Clear a stale parked-with-background-tasks flag from the prior turn —
     // the session was re-prompted, so it is by definition no longer parked:
@@ -6934,7 +6933,7 @@ export function createSessionsRegistry(opts?: {
           }
 
           const ts = new Date().toISOString()
-          const lastMessage = ((rt.turnAssistantText as string | undefined) ?? "").trim() || undefined
+          const lastMessage = (rt.turnFinalText ?? "").trim() || undefined
           sessionEvents.emit({
             type: "session:turn-end", sessionId: rt.desc.id, awaitingInput: rt.desc.awaitingInput ?? false, label: rt.desc.label, ts,
             ...(rt.desc.awaitingQuestion ? { question: rt.desc.awaitingQuestion } : {}), ...(turnEndReason ? { reason: turnEndReason } : {}),
@@ -7017,7 +7016,7 @@ export function createSessionsRegistry(opts?: {
           schedulePersist()
         }
         if (sessionEvents) {
-          const lastMessage = ((rt.turnAssistantText as string | undefined) ?? "").trim() || undefined
+          const lastMessage = (rt.turnFinalText ?? "").trim() || undefined
           sessionEvents.emit({
             type: "session:turn-end",
             sessionId: rt.desc.id,
@@ -7247,6 +7246,7 @@ export function createSessionsRegistry(opts?: {
     rt.compactionTurn = false
     rt.turnHadOutput = false
     rt.turnAssistantText = undefined
+    rt.turnFinalText = undefined
     // No longer parked — same as a prompted turn start.
     if (rt.desc.pendingBgTasks !== undefined) {
       delete rt.desc.pendingBgTasks

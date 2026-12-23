@@ -443,4 +443,104 @@ describe("wireSupervisorNotify", () => {
     reg.shutdown()
   })
 
+  describe("summary is whole sentences from the final message", () => {
+    function noticeFor(lastMessage: string, type: "turn-end" | "blocked" = "turn-end"): string {
+      const bus = createSessionEventBus()
+      const reg = createSessionsRegistry({ persist: false, transcriptDir: tmp, sessionEvents: bus })
+      wireSupervisorNotify({ registry: reg, sessionEvents: bus })
+      const parent = reg.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: liveAgentSession("acp-parent"), adapterSlug: "claude-code" })
+      const child = reg.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: liveAgentSession("acp-child"), adapterSlug: "claude-code", label: "w", parentSessionId: parent.id, notifyParent: ["turn-end", "awaiting-input"] })
+      const enqueueSpy = vi.spyOn(reg, "enqueuePrompt").mockResolvedValue({ queued: false })
+      const ts = new Date().toISOString()
+      if (type === "turn-end") bus.emit({ type: "session:turn-end", sessionId: child.id, awaitingInput: false, ts, reason: "completed", lastMessage })
+      else bus.emit({ type: "session:awaiting-input", sessionId: child.id, ts, question: { text: lastMessage, source: "heuristic" } as never })
+      const notice = enqueueSpy.mock.calls[0]![1] as string
+      reg.shutdown()
+      return notice
+    }
+    const SENTENCE = "This sentence is exactly fifty characters long ok."
+
+    it("keeps a first line that fits, whole", () => {
+      expect(noticeFor("Fixed src/a.ts and bumped v1.2.3, e.g. the table.\nSecond line.")).toBe(
+        "[child-done] w: completed — Fixed src/a.ts and bumped v1.2.3, e.g. the table.",
+      )
+    })
+
+    it("keeps the whole sentences that fit under the cap", () => {
+      const text = Array.from({ length: 8 }, () => SENTENCE).join(" ")
+      const said = noticeFor(text).replace("[child-done] w: completed — ", "")
+      expect(said).toBe([SENTENCE, SENTENCE, SENTENCE, SENTENCE].join(" "))
+      expect(said.length).toBeLessThanOrEqual(240)
+    })
+
+    it("does not split on the dot of a file name or a version", () => {
+      const long = `Edited packages/runtime/src/orchestration/supervisor-notify.ts for v2.10.4 ${"word ".repeat(60)}end.`
+      const said = noticeFor(long).replace("[child-done] w: completed — ", "")
+      expect(said.endsWith("…")).toBe(true)
+      expect(said).toContain("supervisor-notify.ts for v2.10.4")
+    })
+
+    it("does not end a sentence on an abbreviation unless a capital follows", () => {
+      const filler = "word ".repeat(30).trim()
+      const text = `Tidied the table, e.g. the first row, ${filler}, etc. and more. Next we ship it. ${"tail ".repeat(60)}end.`
+      const said = noticeFor(text).replace("[child-done] w: completed — ", "")
+      expect(said).toBe(`Tidied the table, e.g. the first row, ${filler}, etc. and more. Next we ship it.`)
+      expect(`${said} ${"tail ".repeat(60)}end.`.length).toBeGreaterThan(240)
+    })
+
+    it("accepts closing quotes, brackets, backticks and asterisks after the dot", () => {
+      const text = `${"Wrapped up (all checks ran.) "}${"Kept **the bold part.** "}${"And the \`code.\` "}${"filler ".repeat(40)}end.`
+      const said = noticeFor(text).replace("[child-done] w: completed — ", "")
+      expect(said).toBe("Wrapped up (all checks ran.) Kept **the bold part.** And the `code.`")
+    })
+
+    it("cuts a single over-long sentence at a word boundary with an ellipsis", () => {
+      const said = noticeFor(`${"alpha beta gamma ".repeat(40)}done.`).replace("[child-done] w: completed — ", "")
+      expect(said.length).toBeLessThanOrEqual(240)
+      expect(said.endsWith("…")).toBe(true)
+      expect(said.slice(0, -1).trimEnd().endsWith("gamma")).toBe(true)
+    })
+
+    it("skips a bare heading or fence line when a real sentence follows", () => {
+      expect(noticeFor("## Summary\n```\nAll green now.")).toBe("[child-done] w: completed — All green now.")
+    })
+
+    it("applies the same cut to the [child-blocked] question", () => {
+      const text = Array.from({ length: 8 }, () => SENTENCE).join(" ")
+      const notice = noticeFor(text, "blocked")
+      expect(notice).toBe(`[child-blocked] w: awaiting-input — "${[SENTENCE, SENTENCE, SENTENCE, SENTENCE].join(" ")}"`)
+    })
+  })
+
+  it("turn-end lastMessage is the final assistant message, not every text of the turn glued together", async () => {
+    const bus = createSessionEventBus()
+    const reg = createSessionsRegistry({ persist: false, transcriptDir: tmp, sessionEvents: bus })
+    const seen: Array<string | undefined> = []
+    bus.on("session:turn-end", ev => { seen.push(ev.lastMessage) })
+    const desc = reg.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      adapterSlug: "claude-code",
+      agentSession: {
+        sessionId: "acp-multi",
+        pid: 4243,
+        async *send() {
+          yield { kind: "text-delta", text: "First, reading the code." }
+          yield { kind: "tool-call", toolCallId: "t1", toolName: "Read", arguments: {} }
+          yield { kind: "text-delta", text: "Now editing the file." }
+          yield { kind: "tool-call", toolCallId: "t2", toolName: "Edit", arguments: {} }
+          yield { kind: "text-delta", text: "All " }
+          yield { kind: "text-delta", text: "done." }
+          yield { kind: "turn-end", reason: "completed" }
+        },
+        async cancel() {},
+        async close() {},
+      },
+    })
+    await reg.sendPrompt(desc.id, "go")
+    await vi.waitFor(() => expect(seen.length).toBeGreaterThan(0))
+    expect(seen[0]).toBe("All done.")
+    reg.shutdown()
+  })
+
 })
