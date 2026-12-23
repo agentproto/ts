@@ -26,6 +26,8 @@ import { registerToolJobTools } from "../tools.js"
 import type { DetachSetting, ToolJob } from "../types.js"
 import { withToolDetach } from "../with-tool-detach.js"
 
+/** A job may still be writing its result when a test ends: retry the removal instead of failing with ENOTEMPTY. */
+const RM_OPTS = { recursive: true, force: true, maxRetries: 10, retryDelay: 25 } as const
 const parse = (r: unknown): any => JSON.parse((r as { content: Array<{ text: string }> }).content[0]!.text)
 
 /** Wall-clock bound (Date is not faked) for every wait on real I/O or on a settle. */
@@ -99,7 +101,7 @@ describe("app_run sequence detach", { timeout: 30_000 }, () => {
   })
   afterEach(async () => {
     vi.useRealTimers()
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, RM_OPTS)
   })
 
   async function setup(

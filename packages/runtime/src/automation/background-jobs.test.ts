@@ -5,12 +5,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { createBackgroundJobRegistry } from "./background-jobs.js"
 
+/** A job may still be writing its result when a test ends: retry the removal instead of failing with ENOTEMPTY. */
+const RM_OPTS = { recursive: true, force: true, maxRetries: 10, retryDelay: 25 } as const
 let dir: string
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "bgjobs-"))
 })
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, RM_OPTS)
 })
 
 const tick = (): Promise<void> => new Promise(r => setTimeout(r, 20))
@@ -43,8 +45,10 @@ describe("default (eager) registry: the six existing tools", () => {
     await promise
     await tick()
     job.endedAt = new Date(Date.now() - 2 * 3_600_000).toISOString()
-    reg.start(async () => 2)
+    const second = reg.start(async () => 2)
     expect(reg.get(job.id)).toBeUndefined()
+    await second.promise // let its result file land before the directory is removed
+    await tick()
   })
 })
 

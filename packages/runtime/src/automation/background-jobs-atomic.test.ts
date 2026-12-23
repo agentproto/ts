@@ -30,12 +30,14 @@ vi.mock("node:fs/promises", async orig => {
 
 import { createBackgroundJobRegistry } from "./background-jobs.js"
 
+/** A job may still be writing its result when a test ends: retry the removal instead of failing with ENOTEMPTY. */
+const RM_OPTS = { recursive: true, force: true, maxRetries: 10, retryDelay: 25 } as const
 let dir: string
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "bgj-atomic-"))
 })
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true })
+  await rm(dir, RM_OPTS)
 })
 
 describe("result file writes are atomic", () => {
