@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, isAbsolute, join } from "node:path"
+import type { Readable } from "node:stream"
 import { createDoctype } from "@agentproto/doctype"
 import { agentCliFrontmatterSchema } from "./schema.js"
 import {
@@ -214,6 +215,25 @@ export function spawnErrorWithStderr(
     `${message}\n--- ${label} stderr (last ${Math.min(stderrLines.length, keep)} lines) ---\n${tail}`,
     { cause: err },
   )
+}
+
+/** How long a failed start waits for the dead child's last stderr lines. A
+ *  descendant that inherited the pipe can keep it open, hence the bound. */
+const STDERR_DRAIN_MS = 1_000
+
+function streamClosed(stream: Readable | null | undefined, timeoutMs: number): Promise<void> {
+  if (!stream || stream.closed || stream.readableEnded) return Promise.resolve()
+  return new Promise(resolve => {
+    const done = () => {
+      clearTimeout(timer)
+      stream.off("close", done)
+      stream.off("end", done)
+      resolve()
+    }
+    const timer = setTimeout(done, timeoutMs)
+    stream.once("close", done)
+    stream.once("end", done)
+  })
 }
 
 /** Strip terminal escapes and the common credential shapes a CLI can print
@@ -1298,6 +1318,8 @@ export function createAgentCliRuntime(
         // connection closed".
         await arm.close().catch(() => {})
         if (child && !child.killed) child.kill("SIGTERM")
+        // The failed write can be seen before the lines that explain it.
+        await streamClosed(child?.stderr, STDERR_DRAIN_MS)
         await releaseStateHome()
         throw spawnErrorWithStderr(err, stderrBuf, definition.id)
       }

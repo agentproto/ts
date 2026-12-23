@@ -33,6 +33,7 @@ describe("session-follow urgency partitioning and untilExit", () => {
     handle = wireSessionFollow({
       registry: {
         get: (id: string) => sessions.get(id) as SessionDescriptor | undefined,
+        peek: (id: string) => sessions.get(id) as SessionDescriptor | undefined,
         sendMessage: vi.fn(async (msg: SessionMessage) => {
           sent.push(msg)
           return {}

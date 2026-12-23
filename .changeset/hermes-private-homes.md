@@ -9,6 +9,6 @@ Support Hermes Agent 1.x (0.13+ still works). Since 1.x one background gateway p
 
 Logins, `SOUL.md`, memories, skills and installed plugins stay shared with `~/.hermes`. What changes: settings, cron jobs and plugins made from inside a session stay in that session, a session no longer connects to your messaging platforms, and `hermes sessions list` does not show it unless `HERMES_HOME` points at its home. The `lean` mode no longer passes `--ignore-user-config`, a measured no-op that 1.x refuses over ACP.
 
-A session started before this version is not loaded natively any more: prompting or restarting it starts a fresh one with its transcript handed over, and `agent_start` with its id fails with a clear message. A restart that changes the system prompt now takes effect on 1.x, which otherwise keeps the first one.
+`session_restart` and a prompt after a daemon restart now bring back a hermes session's real conversation, not a summary. A session started before this version is not loaded natively any more: prompting or restarting it starts a fresh one with its transcript handed over, and `agent_start` with its id fails with a clear message. A restart that changes the system prompt now takes effect on 1.x, which otherwise keeps the first one.
 
 `AgentCliStateHome` gains `isolate: "always"`, `shareReadOnly`, `disposable`, and the code-only hooks `prepare` and `release`.

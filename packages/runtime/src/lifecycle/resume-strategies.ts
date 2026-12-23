@@ -283,8 +283,9 @@ export function decideRestartStrategy(
     // the wrapper, and either way the caller must never present it as
     // continuity. Route straight to a flagged fresh spawn instead of
     // emitting a phantom id. `resumable === undefined` (unknown/legacy row,
-    // or an adapter this fix hasn't reached) keeps today's behaviour.
-    const canResumeAtAcpLevel = prev.resumable !== false && hasNativeConversation(prev)
+    // or an adapter this fix hasn't reached) keeps today's behaviour. A
+    // verified per-session home (hermes) outranks the manifest flag.
+    const canResumeAtAcpLevel = restoresConversation(prev)
     return {
       kind: "agent",
       ...(prev.adapterSessionId && canResumeAtAcpLevel
@@ -351,6 +352,20 @@ export const RESUME_CONNECTION_LOST_RE = /connection closed|connection lost|epip
 export function hasNativeConversation(prev: { adapterSlug?: string; adapterConfigDir?: string }): boolean {
   const owns = prev.adapterSlug ? RESUME_STRATEGIES[prev.adapterSlug]?.ownsConfigDir : undefined
   return !owns || (prev.adapterConfigDir !== undefined && owns(prev.adapterConfigDir))
+}
+
+/**
+ * Whether loading this session's id brings its conversation back. For a
+ * provider that keeps one home per session the home itself is the proof, and
+ * it outranks the manifest: hermes declares `resumable: false` because an id
+ * alone is not enough, yet it does load from its own home. For any other
+ * adapter the manifest decides.
+ */
+export function restoresConversation(
+  prev: Pick<RestartCandidate, "adapterSlug" | "adapterConfigDir" | "resumable">,
+): boolean {
+  if (prev.adapterSlug && RESUME_STRATEGIES[prev.adapterSlug]?.ownsConfigDir) return hasNativeConversation(prev)
+  return prev.resumable !== false
 }
 
 /**
@@ -494,11 +509,11 @@ export function describeResumePath(
     }
   }
   if (prev.adapterSlug && prev.adapterSessionId) {
-    // First: hermes also declares `resumable: false`, which says less.
+    // First: it says more than the generic label below.
     if (prev.adapterConfigDir && !hasNativeConversation(prev)) {
       return `fresh: this session is older than ${prev.adapterSlug}'s private homes`
     }
-    if (prev.resumable === false || !hasNativeConversation(prev)) {
+    if (!restoresConversation(prev)) {
       return `fresh — resume not supported by ${prev.adapterSlug}`
     }
     return "resumed via ACP"

@@ -32,7 +32,7 @@ import type { SessionConfigOption, SessionMode } from "@agentproto/acp/client"
 import { spawn, type ChildProcess } from "node:child_process"
 import { EventEmitter } from "node:events"
 import { mkdirSync, writeFileSync, promises as fs, readFileSync, existsSync, watch as watchFsPath, type FSWatcher } from "node:fs"
-import { hasNativeConversation, RESUME_STRATEGIES } from "../lifecycle/resume-strategies.js"
+import { restoresConversation, RESUME_STRATEGIES } from "../lifecycle/resume-strategies.js"
 import { removedHarnessMessage } from "../harness-slug-hint.js"
 import type { PrFooterState } from "../git/provenance-stamp.js"
 import { canonicalPrUrl } from "../review/pr-url.js"
@@ -1760,6 +1760,28 @@ export function createSessionsRegistry(opts?: {
     const at = waitStateById.get(desc.id)?.at
     if (at) desc.waitStateChangedAt = at
     else delete desc.waitStateChangedAt
+  }
+  /** Every read-time projection of one full row (`list()` / `get()`). */
+  const stampRow = (
+    rt: SessionRuntime,
+    waitIndex: WaitingOnIndex | undefined,
+    busy: ReadonlyMap<string, readonly string[]>,
+    ledger?: SandboxLedgerLookup,
+  ): SessionDescriptor => {
+    const desc = rt.desc
+    expireExternalIfStale(rt)
+    stampHarness(desc)
+    stampReadLiveness(desc, ledger)
+    stampInterrupted(desc)
+    stampCurrentStatus(rt)
+    stampWatchers(desc)
+    stampLiveModes(desc, rt)
+    stampLiveConfigOptions(desc, rt)
+    stampAdapterConnected(desc, rt)
+    stampWaitState(desc, waitIndex, busy)
+    desc.queuedPrompts = desc.promptQueue?.length ?? 0
+    stampPendingPrompts(desc)
+    return desc
   }
   // Cross-session pending-permissions inbox: every request parked by a
   // permission-hold session, keyed by the driver's stable request id.
@@ -4384,7 +4406,7 @@ export function createSessionsRegistry(opts?: {
         "stdout"
       )
       // Asked before the respawn prepares the dir; the hook starts blank then.
-      const nativeKept = hasNativeConversation(rt.desc)
+      const contextRestorable = restoresConversation(rt.desc)
       // Bring back the scope a really dead row had revoked (same token); revoked again if this fails.
       const rollbackScopes = orchestratorScopes?.reinstate(rt.desc.id)
       try {
@@ -4498,7 +4520,7 @@ export function createSessionsRegistry(opts?: {
         // a lazily-revived unresumable session never looks like a silent,
         // empty continuation. `resumable !== false` (true/unknown — every
         // adapter this fix doesn't touch, including claude-code) stays silent.
-        const contextNotRestored = rt.desc.resumable === false || !nativeKept
+        const contextNotRestored = !contextRestorable
         // Fix D: this is an in-place revival — same session id, same
         // `events.jsonl` — so that file's own pre-death content IS the prior
         // conversation to summarize. Read here, BEFORE either banner below is
@@ -9825,22 +9847,7 @@ export function createSessionsRegistry(opts?: {
       const current = Array.from(sessions.values())
         .filter(rt => includeArchived || !rt.desc.archived)
         .sort((a, b) => b.desc.startedAt.localeCompare(a.desc.startedAt))
-        .map(rt => {
-          const desc = rt.desc
-          expireExternalIfStale(rt)
-          stampHarness(desc)
-          stampReadLiveness(desc, ledger)
-          stampInterrupted(desc)
-          stampCurrentStatus(rt)
-          stampWatchers(desc)
-          stampLiveModes(desc, rt)
-          stampLiveConfigOptions(desc, rt)
-          stampAdapterConnected(desc, rt)
-          stampWaitState(desc, waitIndex, busy)
-          desc.queuedPrompts = desc.promptQueue?.length ?? 0
-          stampPendingPrompts(desc)
-          return desc
-        })
+        .map(rt => stampRow(rt, waitIndex, busy, ledger))
       if (!opts?.includeCold) return current
       return [...current, ...Array.from(history.keys(), id => readHistory(id)!)
         .filter(row => includeArchived || !row.archived)]
@@ -9914,22 +9921,14 @@ export function createSessionsRegistry(opts?: {
     },
     get(id) {
       const rt = sessions.get(id)
-      const desc = rt?.desc
-      if (rt && desc) {
-        expireExternalIfStale(rt)
-        stampHarness(desc)
-        stampReadLiveness(desc)
-        stampInterrupted(desc)
-        stampCurrentStatus(rt)
-        stampWatchers(desc)
-        stampLiveModes(desc, rt)
-        stampLiveConfigOptions(desc, rt)
-        stampAdapterConnected(desc, rt)
-        stampWaitState(desc, readWaitingOnIndex(id), busyDescendants(id))
-        desc.queuedPrompts = desc.promptQueue?.length ?? 0
-        stampPendingPrompts(desc)
-      }
-      return desc ?? readHistory(id) ?? readLegacyHistory(id)
+      return rt ? stampRow(rt, readWaitingOnIndex(id), busyDescendants(id)) : (readHistory(id) ?? readLegacyHistory(id))
+    },
+    peek(id) {
+      const rt = sessions.get(id)
+      if (!rt) return readHistory(id) ?? readLegacyHistory(id)
+      expireExternalIfStale(rt)
+      stampProcessAlive(rt.desc)
+      return rt.desc
     },
     incWatchers(id, detail) {
       watchersById.set(id, (watchersById.get(id) ?? 0) + 1)

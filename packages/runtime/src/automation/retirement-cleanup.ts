@@ -47,7 +47,9 @@ function hasWatchFor(
 }
 
 export interface RetirementCleanupDeps {
-  registry: Pick<SessionsRegistry, "get" | "onSessionRetired">
+  /** `peek`, not `get`: only status, lineage and retirement fields are read,
+   *  and `get` rebuilds a cross-session index on every call. */
+  registry: Pick<SessionsRegistry, "peek" | "onSessionRetired">
   followStore: SessionFollowStore
   sentinelStore: SentinelStore
   /** Provider-side cancel + record removal (`cancelSentinelWatch`). */
@@ -110,14 +112,14 @@ export async function sweepWiringLifecycle(
   }
 
   const liveSuccessor = (id: string): string | undefined => {
-    const successor = resolveSuccessor(sid => deps.registry.get(sid), id)
+    const successor = resolveSuccessor(sid => deps.registry.peek(sid), id)
     if (!successor) return undefined
-    const desc = deps.registry.get(successor)
+    const desc = deps.registry.peek(successor)
     return desc && (desc.status === "running" || desc.status === "starting") ? successor : undefined
   }
 
   const isLive = (id: string | undefined): id is string => {
-    const desc = id ? deps.registry.get(id) : undefined
+    const desc = id ? deps.registry.peek(id) : undefined
     return !!desc && !isRetired(desc) && (desc.status === "running" || desc.status === "starting")
   }
 
@@ -128,7 +130,7 @@ export async function sweepWiringLifecycle(
   // its live successor so a restart never silently orphans it.
   for (const follow of deps.followStore.list()) {
     for (const watched of follow.selector.sessionIds ?? []) {
-      const wdesc = deps.registry.get(watched)
+      const wdesc = deps.registry.peek(watched)
       if (!wdesc || !isRetired(wdesc)) continue
       const successor = liveSuccessor(watched)
       if (!successor) continue
@@ -141,7 +143,7 @@ export async function sweepWiringLifecycle(
   for (const follow of deps.followStore.list()) {
     const expired = isExpiresAtReached(follow.expiresAt, now)
     if (!expired) {
-      const desc = deps.registry.get(follow.follower)
+      const desc = deps.registry.peek(follow.follower)
       if (desc && !isRetired(desc)) continue
       const successor = desc ? liveSuccessor(desc.id) : undefined
       if (successor) {
@@ -163,7 +165,7 @@ export async function sweepWiringLifecycle(
   // one: close it here once every followed session is over (superseded ones
   // were relinked above; a row that no longer exists counts as over).
   const isOver = (id: string): boolean => {
-    const desc = deps.registry.get(id)
+    const desc = deps.registry.peek(id)
     if (!desc) return true
     return !desc.continuedTo && (desc.status === "exited" || desc.status === "killed" || desc.status === "error")
   }
@@ -179,7 +181,7 @@ export async function sweepWiringLifecycle(
     const target = sentinel.spec.target
     const expired = isExpiresAtReached(sentinel.expiresAt, now)
     if (!expired && target.kind === "session") {
-      const desc = deps.registry.get(target.sessionId)
+      const desc = deps.registry.peek(target.sessionId)
       if (desc && !isRetired(desc)) continue
       // An ended watch (its subject went terminal) delivers nothing more:
       // moving it onto another session would only plant a dead twin of that
@@ -233,8 +235,8 @@ export async function sweepWiringLifecycle(
 export function wireRetirementCleanup(deps: RetirementCleanupDeps): () => void {
   const log = deps.log ?? ((line: string): void => console.warn(line))
   return deps.registry.onSessionRetired(ev => {
-    const successor = resolveSuccessor(id => deps.registry.get(id), ev.sessionId) ??
-      (ev.continuedTo && deps.registry.get(ev.continuedTo) ? ev.continuedTo : undefined)
+    const successor = resolveSuccessor(id => deps.registry.peek(id), ev.sessionId) ??
+      (ev.continuedTo && deps.registry.peek(ev.continuedTo) ? ev.continuedTo : undefined)
     // With no successor only a FORGOTTEN row is hopeless right here: `kill`
     // emits before `retireSession` stamps `continuedTo`, and archive is
     // reversible, so the periodic sweep below is what retires a lingering

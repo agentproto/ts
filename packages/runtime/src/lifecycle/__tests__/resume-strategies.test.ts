@@ -427,6 +427,8 @@ describe("a hermes session and its private home", () => {
   const row = (adapterConfigDir?: string) => ({
     adapterSlug: "hermes",
     adapterSessionId: "h1",
+    // What every real hermes row carries, from the manifest.
+    resumable: false,
     ...(adapterConfigDir ? { adapterConfigDir } : {}),
   })
 
@@ -436,11 +438,10 @@ describe("a hermes session and its private home", () => {
     for (const prev of [row(old), row()]) {
       expect(decideRestartStrategy(prev)).toEqual({ kind: "agent", resumeFallback: true })
     }
-    // Real hermes rows declare `resumable: false`: the older ones still say why.
-    expect(describeResumePath({ ...row(old), resumable: false })).toBe(
+    expect(describeResumePath(row(old))).toBe(
       "fresh: this session is older than hermes's private homes",
     )
-    expect(describeResumePath({ ...row(own), resumable: false })).toBe("fresh — resume not supported by hermes")
+    expect(describeResumePath(row())).toBe("fresh — resume not supported by hermes")
   })
 
   it("asks nothing of an adapter that keeps no home per session", () => {

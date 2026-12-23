@@ -117,6 +117,17 @@ describe.runIf(posix)("hermesRuntime: one home per session", () => {
       /hermes pm install --extra acp/,
     )
   })
+
+  it("keeps that explanation when the lost connection is seen before it", async () => {
+    writeFileSync(
+      join(base, "bin", "hermes"),
+      `#!/bin/sh\ntrap '' TERM\nexec 0<&- 1>&-\nsleep 0.3\necho "run: hermes pm install --extra acp" >&2\nexit 1\n`,
+      { mode: 0o755 },
+    )
+    await expect(hermesRuntime().start({ cwd: base, configDir: join(base, "cfg", "a") })).rejects.toThrow(
+      /hermes pm install --extra acp/,
+    )
+  })
 })
 
 describe("the session's files", () => {

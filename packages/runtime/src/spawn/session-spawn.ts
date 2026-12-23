@@ -1373,7 +1373,7 @@ async function spawnAgentSessionOnce(
         workspaceSlug: resolvedSlug,
         cwd: ctx.cwd,
         adapterSlug: ctx.input.adapter,
-        adapterConfigDir: adapterConfigDirFor(mintedSessionId),
+        adapterConfigDir: resumeTarget?.configDir ?? sessionConfigDir,
         harness: ctx.input.harness ?? ctx.input.adapter,
         ...(worktreeAutoProvisioned ? { worktreeAutoProvisioned: true } : {}),
         ...(resolved?.routeSelection !== undefined
