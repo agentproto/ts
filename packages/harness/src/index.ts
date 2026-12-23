@@ -35,6 +35,7 @@ export {
   // config (claude-code / opencode) — also stamped on each started session.
   spawnEnforcedPostures,
 } from "./define-agent-cli.js"
+export { DEFAULT_START_TIMEOUT_MS, HarnessStartTimeoutError } from "./start-timeout.js"
 // The live-session control surface (setModel/setSessionMode/setEffort +
 // the availableConfigOptions/availableModes/currentModeId read-surface),
 // factored out of `createAgentCliRuntime` so a host that builds its OWN

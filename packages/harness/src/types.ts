@@ -295,6 +295,14 @@ export interface AgentCliSession {
    * sometimes drop the final `prompt` response (e.g. hermes).
    */
   turn_idle_timeout_ms?: number
+  /**
+   * How long a start may take (ms), from the spawned process to a session
+   * ready for its first prompt: the protocol handshake plus, for
+   * `models.apply: "command"`, the `/model` control turn. Past it the whole
+   * process tree is stopped and the start fails. Undefined uses
+   * `DEFAULT_START_TIMEOUT_MS` (5 minutes); the limit cannot be turned off.
+   */
+  start_timeout_ms?: number
   max_turns?: number
   context_carryover?: boolean
 }
@@ -1485,6 +1493,12 @@ export interface AgentCliStartOptions {
    * wants this protection.
    */
   turnIdleTimeoutMs?: number
+  /**
+   * How long this start may take (ms) before the process tree is stopped and
+   * `start()` rejects. When omitted, falls back to the manifest's
+   * `session.start_timeout_ms`, then to `DEFAULT_START_TIMEOUT_MS`.
+   */
+  startTimeoutMs?: number
   /**
    * When true, the spawned session runs in permission-hold mode: the ACP arm
    * surfaces each permission request as an `agent-prompt` StreamEvent and
