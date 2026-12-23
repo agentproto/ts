@@ -34,9 +34,9 @@ message into a session's inbox, and the watch ends on its own `until`.
    state,headRefOid,reviewDecision,reviews,statusCheckRollup` (one call, never
    a loop, works from any directory; `reviews` matters because a comment-only
    review leaves `reviewDecision` empty); for a session, its last output with
-   `agent_output` and its `sessionId` (skill ap-read-output). Do not conclude "nothing happened" from a silent watch you
-   just created, and send your message to the person only after that read,
-   with what it showed.
+   `agent_output` and its `sessionId` (skill ap-read-output). Do not conclude
+   "nothing happened" from a silent watch you just created, and send your
+   message to the person only after that read, with what it showed.
 4. **Prove the watch is alive before you rely on it.** See the task below. A
    watch still at `eventCount: 0` several minutes after a change that came
    after its creation is not quiet: something is wrong, find out what.
@@ -202,10 +202,11 @@ turn end, which is not an exit: read its output then with `agent_output`
   first notice is prefixed `[for closed session ...]`); else it is parked
   until that same session is resumed. When someone asks, name all three, or
   read `target` in the sentinel's record to tell which one applies. A session
-  that crashed is not restarted by a `local-gh`
-  event (a push provider does restart it): the event stays parked until that
-  same session id is resumed or restarted. Do not assume anyone handled it:
-  read the subject's state now and act, or hand it to a live session.
+  that crashed is not restarted by a `local-gh` event (a push provider does
+  restart it): the event stays parked until that same session id is resumed or
+  restarted. Without having read the record's `target`, say neither that
+  someone handled it nor that nobody did: read it, read the subject's state
+  now, then act or hand it to a live session.
 - **Old commits.** With a push provider, a check result for a replaced commit
   arrives marked `[superseded]`, with `data.stale: true` and
   `data.current_head_sha`, at `fyi`. A red check on a replaced commit needs no
