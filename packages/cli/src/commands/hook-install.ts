@@ -92,7 +92,7 @@ export function mergeDesktopSettings(
 }
 
 const isCommandGuardHook = (hook: unknown): boolean =>
-  isObject(hook) && typeof hook.command === "string" && hook.command.startsWith(COMMAND_GUARD_HOOK_COMMAND)
+  isObject(hook) && typeof hook.command === "string" && `${hook.command} `.startsWith(`${COMMAND_GUARD_HOOK_COMMAND} `)
 
 /** `settings` with the opt-in `hook command-guard` SessionStart hook in `mode`, or without it (`off`). Pure. */
 export function setCommandGuardHook(settings: Json, mode: CommandGuardHookMode | "off"): { settings: Json; changed: boolean } {
@@ -110,6 +110,7 @@ export function setCommandGuardHook(settings: Json, mode: CommandGuardHookMode |
   if (list.length > 0) hooks.SessionStart = list
   else delete hooks.SessionStart
   if (Object.keys(hooks).length > 0) next.hooks = hooks
+  else delete next.hooks
   return { settings: next, changed: JSON.stringify(next) !== JSON.stringify(settings) }
 }
 

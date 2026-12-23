@@ -9,7 +9,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { runHook } from "../commands/hook.js"
-import { runHookInstall } from "../commands/hook-install.js"
+import { runHookInstall, setCommandGuardHook } from "../commands/hook-install.js"
 
 let root: string
 let shims: string
@@ -161,6 +161,13 @@ describe("hook install --command-guard", () => {
     await install("--command-guard", "observe")
     await install("--command-guard", "off")
     expect(commands()).toEqual(["agentproto hook inbox"])
+  })
+
+  it("off leaves no empty hooks object, and a command that only starts alike", () => {
+    const only = (command: string) => ({ hooks: { SessionStart: [{ hooks: [{ type: "command", command }] }] } })
+    expect(setCommandGuardHook(only("agentproto hook command-guard --mode configured"), "off").settings).toEqual({})
+    const other = only("agentproto hook command-guard-other")
+    expect(setCommandGuardHook(other, "off")).toEqual({ settings: other, changed: false })
   })
 
   it("refuses an unknown value", async () => {

@@ -1200,8 +1200,11 @@ describe.skipIf(process.platform === "win32")("runCommand: command guard", () =>
     mkdirSync(realDir)
     writeFileSync(join(realDir, "pnpm"), "#!/bin/sh\necho real\n")
     chmodSync(join(realDir, "pnpm"), 0o755)
-    // The package-wide setup turns the guard off; these tests turn it back on.
-    vi.stubEnv("AGENTPROTO_COMMAND_GUARD", undefined)
+    // The package-wide setup turns the guard off; these tests turn it back on,
+    // without what a guarded `pnpm test` or an agent session passes down.
+    for (const name of Object.keys(process.env)) {
+      if (name.startsWith("AGENTPROTO_COMMAND_GUARD") || name === "AGENTPROTO_SESSION_ID") vi.stubEnv(name, undefined)
+    }
     vi.stubEnv("AGENTPROTO_HOME", join(root, "home"))
     vi.stubEnv("PATH", realDir)
     shimDir = await ensureCommandGuardShims({ baseDir: join(root, "shims"), home: join(root, "home") })
@@ -1235,6 +1238,8 @@ describe.skipIf(process.platform === "win32")("runCommand: command guard", () =>
 
   it("a command that never gets a slot is refused with 75 before its own timeout", async () => {
     vi.stubEnv("AGENTPROTO_COMMAND_GUARD", "active")
+    // Left by a parent command that has ended: it must not skip the queue.
+    vi.stubEnv("AGENTPROTO_COMMAND_GUARD_ADMITTED", "1")
     vi.stubEnv("AGENTPROTO_COMMAND_GUARD_LOAD", "1,12")
     vi.stubEnv("AGENTPROTO_COMMAND_GUARD_MEMORY", "10,60")
     vi.stubEnv("AGENTPROTO_COMMAND_GUARD_SLOTS", "1")

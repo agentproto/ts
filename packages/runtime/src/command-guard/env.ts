@@ -23,6 +23,8 @@ export const COMMAND_GUARD_MAX_WAIT_ENV = "AGENTPROTO_COMMAND_GUARD_MAX_WAIT"
 export const COMMAND_GUARD_TOP_WAIT_ENV = "AGENTPROTO_COMMAND_GUARD_TOP_WAIT"
 /** Below the 120 s after which an agent CLI's shell tool commonly gives up. */
 export const COMMAND_GUARD_SESSION_TOP_WAIT_SEC = 90
+/** Env marker the shim sets for an admitted heavy command: nested calls are not re-judged. */
+export const COMMAND_GUARD_ADMITTED_ENV = "AGENTPROTO_COMMAND_GUARD_ADMITTED"
 /** Env: who started the command (e.g. a daemon feature), journaled as is. */
 export const COMMAND_GUARD_CALLER_ENV = "AGENTPROTO_COMMAND_GUARD_CALLER"
 /** The caller of a Claude Desktop session, set by `agentproto hook command-guard`. */
@@ -99,6 +101,9 @@ export function commandGuardCallerEnv(caller: string, maxWaitSec: number, env?: 
   return {
     [COMMAND_GUARD_CALLER_ENV]: caller,
     [COMMAND_GUARD_MAX_WAIT_ENV]: String(boundedMaxWaitSec(maxWaitSec, env)),
+    // A daemon started inside an admitted command keeps the marker after that
+    // command ended. A slot holder really above is still found by its pid.
+    [COMMAND_GUARD_ADMITTED_ENV]: "0",
     // The `gh` shim shares the folder: these callers want the plain `gh`.
     [GH_PROVENANCE_ENABLE_ENV]: "0",
   }

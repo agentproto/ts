@@ -97,6 +97,7 @@ import { join, resolve, sep } from "node:path"
 import { agentprotoHome } from "./agentproto-home.js"
 import { commandGuardClassifier } from "./command-guard/classify.js"
 import {
+  COMMAND_GUARD_ADMITTED_ENV,
   COMMAND_GUARD_BROAD_ENV,
   COMMAND_GUARD_CALLER_ENV,
   COMMAND_GUARD_HOME_ENV,
@@ -120,8 +121,6 @@ export const COMMAND_GUARD_BINARIES = ["pnpm", "npm", "yarn", "npx", "turbo", "t
 
 /** Env: `<reason>` lets one command through, journaled with the reason. */
 export const COMMAND_GUARD_ALLOW_ENV = "AGENTPROTO_COMMAND_GUARD_ALLOW"
-/** Env marker the shim sets for an admitted heavy command: nested calls are not re-judged. */
-export const COMMAND_GUARD_ADMITTED_ENV = "AGENTPROTO_COMMAND_GUARD_ADMITTED"
 /** Env hop counter: every run of the guard hands depth + 1 to its child. */
 export const COMMAND_GUARD_DEPTH_ENV = "AGENTPROTO_COMMAND_GUARD_DEPTH"
 /** Env override of {@link COMMAND_GUARD_DEFAULT_MAX_DEPTH} (tests, tuning). */
