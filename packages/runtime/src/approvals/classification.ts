@@ -90,6 +90,8 @@ export interface ApprovalHostFacts {
 export interface AppManifestCategories {
   /** Category by target id or by `kind`. */
   categories?: Readonly<Record<string, ApprovalCategory>>
+  /** Kinds or targets of the app's requests that are a control point of the app itself. */
+  controls?: readonly string[]
 }
 
 /** Step 1: declared on a requestable target. */

@@ -590,6 +590,12 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       ...(input.declaredCategory !== undefined ? { declaredCategory: input.declaredCategory } : {}),
       ...(manifest ? { manifest } : {}),
     })
+    // An app that declares a kind or target as a control says the request is its own control point.
+    const control =
+      input.facts?.control ??
+      (attested && manifest?.controls && (manifest.controls.includes(input.kind) || (input.target !== undefined && manifest.controls.includes(input.target)))
+        ? ("service" as const)
+        : undefined)
     const source = sourceOfRequest({
       attested,
       ...(input.facts?.source ? { hostSource: input.facts.source } : {}),
@@ -614,7 +620,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       categoryVerified: classified.categoryVerified,
       ...(classified.categoryDeclared ? { categoryDeclared: classified.categoryDeclared } : {}),
       ...(source ? { source } : {}),
-      ...(input.facts?.control ? { control: input.facts.control } : {}),
+      ...(control ? { control } : {}),
       ...(input.facts?.reason ? { reason: input.facts.reason } : {}),
       ...(input.facts?.policyRuleId ? { policyRuleId: input.facts.policyRuleId } : {}),
       ...(input.facts?.voluntary ? { voluntary: true as const } : {}),

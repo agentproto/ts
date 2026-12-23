@@ -219,7 +219,9 @@ import { buildApprovalUrl } from "./mcp-modern/human-gate.js"
 import { defaultToolApprovalPolicy, registerExposedAppTools } from "./apps/exposed-tools.js"
 import { exposedToolGrantsFor, resolveExposedToolsMode } from "./tools/exposed-tools-policy.js"
 import { spawningCallerContext } from "./spawn/caller-context.js"
-import type { AnonymousMessageApprovalDetail } from "./messaging/message-tools.js"
+import { anonymousMessageApprover } from "./approvals/anonymous-message.js"
+import { appManifestOf } from "./apps/approval-manifest.js"
+import { attestedOperatorOf } from "./sessions/attested-identity.js"
 import { resolveTaskDefaults } from "./config/task-defaults.js"
 import { appToolTimeoutResolver } from "./apps/tool-timeout.js"
 import { createAppEventRouter } from "./apps/events.js"
@@ -416,7 +418,7 @@ import { agentIdentityOf } from "./agent-identity.js"
 import { registerApprovalTools } from "./approvals/tools.js"
 import { createSudoService, registerSudoTools } from "./sudo/index.js"
 export { serveSudoAuthority } from "./sudo/authority.js"
-import { attestedOperatorOf, configDelegationResolver, delegateCallerOfSession } from "./approvals/delegate-tool.js"
+import { configDelegationResolver, delegateCallerOfSession } from "./approvals/delegate-tool.js"
 import { buildApprovalCardsServer } from "./approvals/card-surface.js"
 import { wireSupervisorNotify } from "./orchestration/supervisor-notify.js"
 import { wireApprovalWake } from "./approvals/wake.js"
@@ -4166,7 +4168,7 @@ export async function createGateway(
     ...(followupTestChannelOn ? { explicitOnlyChannels: [TEST_CHANNEL] } : {}),
     ...(approvalWiring.ticketChannel ? { ticketChannel: approvalWiring.ticketChannel } : {}),
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
-    resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)),
+    resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)), appManifest: id => appManifestOf(appRegistry.getApp(id)),
     agentIdOfSession: id => agentIdentityOf(sessions.get(id)), operatorOfSession: id => attestedOperatorOf(id, sessions.get(id)),
     ...(persist ? { resolveDelegation: configDelegationResolver(), deferBootTimers: true as const } : {}),
     ...(typeof permissionTelegramCfg?.defaultTtlMs === "number" ? { defaultTtlMs: permissionTelegramCfg.defaultTtlMs } : {}),
@@ -5176,24 +5178,7 @@ export async function createGateway(
       messagingAnonymousSend: messagingDefaults.anonymousSend,
       messagingLabelAddressing: messagingDefaults.labelAddressing,
       noCallerIdentity: mcpNoCallerIdentity,
-      // `ask`: park an identity-less send on a human approval. The requester
-      // is the operator (an unidentified client is operator context, the
-      // same rule the approval tools use); the send still goes out as the
-      // anonymous `claude-code`, never as any session.
-      requestAnonymousMessageApproval: async (detail: AnonymousMessageApprovalDetail) => {
-        const record = approvalsEngine.request(
-          {
-            kind: "message_send", target: "agentproto/message_send", facts: { attested: true },
-            title: `Allow anonymous message from claude-code to ${detail.to}?`,
-            preview: { sender: "claude-code", to: detail.to, kind: detail.kind, text: detail.text.slice(0, 2000) },
-            payload: { to: detail.to, kind: detail.kind, urgency: detail.urgency, text: detail.text },
-            expiresAt: new Date(Date.now() + 45_000).toISOString(),
-          },
-          { operator: true },
-        )
-        const settled = await approvalsEngine.wait(record.id, 45_000)
-        return settled?.status === "approved"
-      },
+      requestAnonymousMessageApproval: anonymousMessageApprover(approvalsEngine),
       ...(opts.provisionWorktree ? { provisionWorktree: opts.provisionWorktree } : {}),
       ...(opts.resolveAgentAdapter
         ? { resolveAgentAdapter: opts.resolveAgentAdapter }

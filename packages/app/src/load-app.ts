@@ -127,6 +127,7 @@ interface AppFrontmatter {
   readonly setup?: readonly AppSetupStep[]
   readonly routines?: AppDefinition["routines"]
   readonly events?: AppDefinition["events"]
+  readonly approvals?: AppDefinition["approvals"]
   readonly data?: AppDataDefinition
   readonly externalReadRoots?: readonly string[]
   readonly boundaries?: AppBoundariesDefinition
@@ -480,6 +481,7 @@ export async function loadAppHandle(dir: string): Promise<AppHandle> {
     ...(fm.setup !== undefined ? { setup: fm.setup } : {}),
     ...(fm.routines !== undefined ? { routines: fm.routines } : {}),
     ...(fm.events !== undefined ? { events: fm.events } : {}),
+    ...(fm.approvals !== undefined ? { approvals: fm.approvals } : {}),
     ...(fm.data !== undefined ? { data: fm.data } : {}),
     ...(fm.externalReadRoots !== undefined ? { externalReadRoots: fm.externalReadRoots } : {}),
     ...(fm.boundaries !== undefined ? { boundaries: fm.boundaries } : {}),

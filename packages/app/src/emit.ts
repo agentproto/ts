@@ -37,7 +37,7 @@ import matter from "gray-matter"
 import { defineAgent, renderAgentMd, type AgentDefinition } from "@agentproto/agent"
 import type { WorkflowHandle } from "@agentproto/workflow"
 import type { WorkspaceHandle } from "@agentproto/workspace"
-import type { AgentEntry, AppAccepts, AppArtifactDecl, AppArtifactSurface, AppBoundariesDefinition, AppDataDefinition, AppDevDefinition, AppEventDecl, AppExposes, AppRoutineDecl, AppPlacement, AppRequirement, AppRequirements, AppService, AppSetupStep, AppSkillSurface, AppUiDefinition, EmittedApp } from "./types.js"
+import type { AgentEntry, AppAccepts, AppArtifactDecl, AppArtifactSurface, AppBoundariesDefinition, AppDataDefinition, AppApprovalsDecl, AppDevDefinition, AppEventDecl, AppExposes, AppRoutineDecl, AppPlacement, AppRequirement, AppRequirements, AppService, AppSetupStep, AppSkillSurface, AppUiDefinition, EmittedApp } from "./types.js"
 import { stripOwner } from "./refs.js"
 
 interface EmitInput {
@@ -62,6 +62,7 @@ interface EmitInput {
   readonly services?: readonly AppService[]
   readonly routines?: readonly AppRoutineDecl[]
   readonly events?: readonly AppEventDecl[]
+  readonly approvals?: AppApprovalsDecl
   readonly setup?: readonly AppSetupStep[]
   readonly data?: AppDataDefinition
   readonly externalReadRoots?: readonly string[]
@@ -237,6 +238,7 @@ export async function emitApp(app: EmitInput, dir: string): Promise<EmittedApp> 
     ...(app.services !== undefined ? { services: app.services } : {}),
     ...(app.routines !== undefined ? { routines: app.routines } : {}),
     ...(app.events !== undefined ? { events: app.events } : {}),
+    ...(app.approvals !== undefined ? { approvals: app.approvals } : {}),
     // AIP-53 `setup[]` — written VERBATIM, and only when set (an app with
     // no setup block emits no `setup:` key at all).
     ...(app.setup !== undefined ? { setup: app.setup } : {}),

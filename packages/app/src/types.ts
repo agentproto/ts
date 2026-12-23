@@ -742,6 +742,35 @@ export interface AppBoundariesDefinition {
   readonly hostReads?: readonly string[]
 }
 
+/** The categories of an approval request an app may declare (AIP-7 `category`). */
+export const APP_APPROVAL_CATEGORIES = [
+  "tool",
+  "outbound",
+  "money",
+  "secret",
+  "browser",
+  "code",
+  "install",
+  "authority",
+  "data",
+  "workflow",
+  "review",
+  "other",
+] as const
+export type AppApprovalCategory = (typeof APP_APPROVAL_CATEGORIES)[number]
+
+/**
+ * The approval requests an app opens or is asked about, declared in APP.md
+ * `approvals:`. A key is a request `kind` or a target id of the app
+ * (`app:<appId>/<tool>`); the host checks the targets at install.
+ */
+export interface AppApprovalsDecl {
+  /** The category of the request, by `kind` or by target. */
+  readonly categories?: Readonly<Record<string, AppApprovalCategory>>
+  /** The kinds or targets whose request is a control the app opens itself, not a call the host gates. */
+  readonly controls?: readonly string[]
+}
+
 /** One routine an app brings: an AIP-41 ROUTINE.md the host registers, disabled, under the app (declared by AIP-53 `routines[]` in APP.md). */
 export interface AppRoutineDecl {
   /** `^[a-z][a-z0-9-]*$`, unique within the app; the file's own `id` must equal it. */
@@ -856,6 +885,8 @@ export interface AppDefinition {
   readonly routines?: readonly AppRoutineDecl[]
   /** Events the app's imported MCP server may emit (see {@link AppEventDecl}). */
   readonly events?: readonly AppEventDecl[]
+  /** The approval requests the app declares (see {@link AppApprovalsDecl}). */
+  readonly approvals?: AppApprovalsDecl
   /**
    * Ordered, idempotent post-install configuration pipeline (AIP-53
    * `setup[]`): the values only the user can supply and the one-time
@@ -984,6 +1015,8 @@ export interface AppHandle {
   readonly routines?: readonly AppRoutineDecl[]
   /** Declared app events (see {@link AppDefinition.events}). */
   readonly events?: readonly AppEventDecl[]
+  /** Declared approval requests (see {@link AppDefinition.approvals}). */
+  readonly approvals?: AppApprovalsDecl
   /** AIP-53 `setup[]` (see {@link AppDefinition.setup}): validated,
    *  frozen, carried verbatim. Absent when the app declares no setup. */
   readonly setup?: readonly AppSetupStep[]

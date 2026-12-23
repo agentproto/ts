@@ -8,6 +8,8 @@
 import type {
   AppAccepts,
   AppRoutineDecl,
+  AppApprovalCategory,
+  AppApprovalsDecl,
   AppEventDecl,
   AppEventUrgency,
   AppExposes,
@@ -25,6 +27,7 @@ import type {
   AppSetupVendorStep,
   AppSetupWhen,
 } from "./types.js"
+import { APP_APPROVAL_CATEGORIES } from "./types.js"
 import { parseVersionRange } from "./version-range.js"
 import { EXPOSED_TOOL_NAME_MAX, parseExposedTools } from "./exposed-tools.js"
 
@@ -39,6 +42,7 @@ export interface ManifestFieldsInput {
   readonly setup?: unknown
   readonly routines?: unknown
   readonly events?: unknown
+  readonly approvals?: unknown
 }
 
 export interface DeclaredIds {
@@ -64,6 +68,8 @@ export interface NormalizedManifestFields {
   readonly routines: readonly AppRoutineDecl[] | undefined
   /** `events[]` — events the app's imported MCP server may emit. undefined when absent. */
   readonly events: readonly AppEventDecl[] | undefined
+  /** `approvals` — categories and controls of the app's requests. undefined when absent. */
+  readonly approvals: AppApprovalsDecl | undefined
 }
 
 type Fail = (message: string) => Error
@@ -676,6 +682,37 @@ function routineList(v: unknown, key: string, fail: Fail): readonly AppRoutineDe
   })
 }
 
+/** Validate the `approvals` field: `{ categories?: { <kind or target>: <category> }, controls?: [<kind or target>] }`, closed key set,
+ *  known categories, no whitespace in a key. No I/O: the host checks the targets at install. */
+function approvalsDecl(v: unknown, key: string, fail: Fail): AppApprovalsDecl | undefined {
+  if (v === undefined || v === null) return undefined
+  if (!isRecord(v)) throw fail(`'${key}' must be an object { categories?, controls? }.`)
+  const extra = Object.keys(v).find(k => k !== "categories" && k !== "controls")
+  if (extra !== undefined) throw fail(`'${key}.${extra}' is not a supported approvals field.`)
+  const name = (s: unknown, path: string): string => {
+    if (typeof s !== "string" || s === "" || /\s/.test(s)) throw fail(`'${path}' must be a non-empty kind or target id with no whitespace.`)
+    return s
+  }
+  let categories: Record<string, AppApprovalCategory> | undefined
+  if (v.categories !== undefined) {
+    if (!isRecord(v.categories)) throw fail(`'${key}.categories' must be an object of <kind or target>: <category>.`)
+    categories = {}
+    for (const [k, c] of Object.entries(v.categories)) {
+      name(k, `${key}.categories key`)
+      if (typeof c !== "string" || !(APP_APPROVAL_CATEGORIES as readonly string[]).includes(c)) {
+        throw fail(`'${key}.categories.${k}' must be one of ${APP_APPROVAL_CATEGORIES.join(", ")}.`)
+      }
+      categories[k] = c as AppApprovalCategory
+    }
+  }
+  let controls: string[] | undefined
+  if (v.controls !== undefined) {
+    if (!Array.isArray(v.controls)) throw fail(`'${key}.controls' must be an array of kinds or targets.`)
+    controls = [...new Set(v.controls.map((c, i) => name(c, `${key}.controls[${i}]`)))]
+  }
+  return { ...(categories ? { categories } : {}), ...(controls ? { controls } : {}) }
+}
+
 function setupList(v: unknown, key: string, fail: Fail): readonly AppSetupStep[] | undefined {
   if (v === undefined) return undefined
   if (!Array.isArray(v)) {
@@ -1003,6 +1040,7 @@ export function normalizeManifestFields(
   const setup = setupList(input.setup, "setup", fail)
   const routines = routineList(input.routines, "routines", fail)
   const events = eventList(input.events, "events", fail)
+  const approvals = approvalsDecl(input.approvals, "approvals", fail)
 
-  return { placement, requires, requirements, appRequirements, exposes, accepts, services, setup, events, routines }
+  return { placement, requires, requirements, appRequirements, exposes, accepts, services, setup, events, routines, approvals }
 }

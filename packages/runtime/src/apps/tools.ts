@@ -62,6 +62,7 @@ import {
   isAppServiceSupervised,
 } from "./service-process.js"
 import { isOnDemandService, onDemandServiceState, startOnDemandService } from "./service-on-demand.js"
+import { approvalsDeclError } from "./approval-manifest.js"
 import { applyAppImportBinding, releaseAppImportBinding, type ImportStore } from "./import-binding.js"
 import { prefixPrompt, projectAgentToSpawn, type AgentProjectionCaps } from "../agent-projection.js"
 import { buildAppBoundary } from "./boundary.js"
@@ -1990,6 +1991,11 @@ export async function performInstall(
   }
 
   const refs = await readAppRefs(dir)
+  const approvalsProblem = approvalsDeclError(handle.id, handle.approvals, {
+    ...(handle.exposes.tools?.length ? { exposes: handle.exposes } : {}),
+    ...(handle.ui ? { ui: { path: "", ...(handle.ui.tools ? { tools: handle.ui.tools } : {}) } } : {}),
+  })
+  if (approvalsProblem) return { ok: false, error: `app_install: ${approvalsProblem}` }
   // Frozen `services:` semantics — validated here so a malformed block fails
   // the install instead of launching a partial service set. Absent = the
   // no-op case (the launcher below never fires for an app without services).
@@ -2106,6 +2112,7 @@ export async function performInstall(
       ? { routines: handle.routines.map(r => ({ id: r.id, path: resolveRef(dir, r.path) })) }
       : {}),
     ...(handle.events && handle.events.length > 0 ? { events: handle.events } : {}),
+    ...(handle.approvals ? { approvals: handle.approvals } : {}),
     ...(ui ? { ui } : {}),
     ...(artifact ? { artifact } : {}),
     ...(skill ? { skill } : {}),
