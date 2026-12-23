@@ -1,4 +1,5 @@
 import { runBundledAppTool } from "./bundled-tool.js"
+import { installedUiRecord } from "./install/installed-ui.js"
 /**
  * MCP tools that install and run `@agentproto/app` apps — a bundle of
  * one or more AIP-42 agents plus the AIP-15 workflows they run, emitted
@@ -2006,27 +2007,7 @@ export async function performInstall(
     ...new Set(handle.agents.flatMap(e => (e.agent.tools ?? []).map(refIdOf))),
   ]
 
-  const ui = refs.ui
-    ? {
-        path: refs.ui.path,
-        ...(handle.ui?.title !== undefined ? { title: handle.ui.title } : {}),
-        ...(handle.ui?.description !== undefined ? { description: handle.ui.description } : {}),
-        ...(handle.ui?.tools !== undefined ? { tools: handle.ui.tools } : {}),
-        ...(handle.ui?.toolScope !== undefined ? { toolScope: handle.ui.toolScope } : {}),
-        ...(handle.ui?.hidden !== undefined ? { hidden: handle.ui.hidden } : {}),
-        ...(handle.ui?.csp !== undefined ? { csp: handle.ui.csp } : {}),
-        ...(handle.ui?.install !== undefined ? { install: handle.ui.install } : {}),
-        ...(handle.ui?.build !== undefined && allowUiBuild ? { build: handle.ui.build } : {}),
-        // OpenAI MCP-extensions carrier (plan W-B): the normalized,
-        // app-validated `ui.extensions` block persists verbatim on the
-        // installed record — `makeInstalledAppUiApps` (W-C) is the only
-        // consumer. Frozen already by app; spread-cloned here so the
-        // persisted shape stays a plain JSON-safe object (apps.json is
-        // what actually freezes it). Apps without the block install
-        // identically to before (plan I1).
-        ...(handle.ui?.extensions !== undefined ? { extensions: handle.ui.extensions } : {}),
-      }
-    : undefined
+  const ui = refs.ui ? installedUiRecord(refs.ui.path, handle.ui, allowUiBuild) : undefined
 
   const artifact = refs.artifact
     ? {
