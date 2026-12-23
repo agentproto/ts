@@ -46,7 +46,7 @@
  * configured with.
  */
 
-import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, statSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -133,8 +133,9 @@ export interface CommandSandbox {
   readonly id: string
   /**
    * Wrap `argv` so the command runs confined, returning the new argv to spawn
-   * (e.g. `["sandbox-exec", "-p", <profile>, ...argv]`). Never throws —
-   * sandboxing is best-effort hardening, so an empty argv is returned as-is.
+   * (e.g. `["sandbox-exec", "-p", <profile>, ...argv]`). An empty argv is
+   * returned as-is. Throws {@link SandboxConfigError} (fail closed) when the
+   * workspace's sandbox config path is a broken symbolic link.
    */
   wrap(argv: string[], policy: SandboxPolicy): string[]
 }
@@ -427,6 +428,65 @@ export function buildSeatbeltProfile(policy: SandboxPolicy): string {
 /** Name of the directory that holds the sandbox config file. */
 const CONFIG_DIR_NAME = ".agentproto"
 
+/** The workspace's sandbox config path cannot be protected: launch refused. */
+export class SandboxConfigError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "SandboxConfigError"
+  }
+}
+
+/**
+ * Why the config path of `workspace` cannot be protected, or `undefined`.
+ * A `.agentproto` symbolic link (or a `command-sandbox.json` one) that does not
+ * lead to an existing directory (file) would let a confined process create the
+ * target and write the config through the link, and no rule can name a path
+ * that is only decided later. So such a workspace is refused at launch, with a
+ * message that says what to fix: a link chain that ends on an existing
+ * directory is fine (its real path is protected), anything else is not.
+ */
+export function configPathProblem(workspace: string): string | undefined {
+  const dirPath = join(canonicalizePath(workspace), CONFIG_DIR_NAME)
+  const isLink = (p: string): boolean => {
+    try {
+      return lstatSync(p).isSymbolicLink()
+    } catch {
+      return false
+    }
+  }
+  const refuse = (p: string, what: string): string =>
+    `refusing to launch confined: ${p} is a symbolic link that does not lead to an existing ${what}, ` +
+    `so the sandbox config it stands for cannot be protected. Remove the link or point it at an existing ${what}.`
+  let dir = dirPath
+  if (isLink(dirPath)) {
+    let cur = dirPath
+    for (let hops = 0; isLink(cur); hops++) {
+      if (hops >= 16) return refuse(dirPath, "directory")
+      cur = resolve(dirname(cur), readlinkSync(cur))
+    }
+    try {
+      if (!statSync(cur).isDirectory()) return refuse(dirPath, "directory")
+    } catch {
+      return refuse(dirPath, "directory")
+    }
+    dir = cur
+  }
+  const file = join(dir, "command-sandbox.json")
+  if (isLink(file)) {
+    try {
+      if (!statSync(file).isFile()) return refuse(file, "file")
+    } catch {
+      return refuse(file, "file")
+    }
+  }
+  return undefined
+}
+
+function assertConfigPath(workspace: string): void {
+  const problem = configPathProblem(workspace)
+  if (problem) throw new SandboxConfigError(problem)
+}
+
 /**
  * Seatbelt rules that stop a confined process from rewriting the sandbox
  * config (`.agentproto/command-sandbox.json`) that decides how the NEXT
@@ -502,6 +562,7 @@ export const seatbeltSandbox: CommandSandbox = {
   id: "seatbelt",
   wrap(argv, policy) {
     if (argv.length === 0) return argv
+    assertConfigPath(policy.workspace)
     return ["sandbox-exec", "-p", buildSeatbeltProfile(policy), ...argv]
   },
 }
@@ -608,6 +669,7 @@ export const bwrapSandbox: CommandSandbox = {
   id: "bwrap",
   wrap(argv, policy) {
     if (argv.length === 0) return argv
+    assertConfigPath(policy.workspace)
     ensureBwrapConfigDir(policy.workspace)
     return ["bwrap", ...buildBwrapArgs(argv, policy)]
   },

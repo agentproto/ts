@@ -7,6 +7,7 @@
 import { execFileSync } from "node:child_process"
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -23,6 +24,9 @@ import {
   buildBwrapArgs,
   buildSeatbeltProfile,
   bwrapSandbox,
+  configPathProblem,
+  seatbeltSandbox,
+  SandboxConfigError,
   type SandboxPolicy,
 } from "../index.js"
 import { probeSeatbelt } from "./seatbelt-capability.js"
@@ -107,6 +111,66 @@ describe("config protection: profile shape", () => {
     const wrapped = bwrapSandbox.wrap(["true"], policy(ws2))
     expect(existsSync(join(ws2, ".agentproto"))).toBe(true)
     expect(wrapped.join(" ")).toContain(`--ro-bind ${join(ws2, ".agentproto")} ${join(ws2, ".agentproto")}`)
+  })
+})
+
+describe("config protection: broken symbolic links are refused at launch", () => {
+  const tryWrap = (ws: string) => () => seatbeltSandbox.wrap(["true"], policy(ws))
+  function ws() {
+    const base = tempBase()
+    const w = join(base, "ws")
+    mkdirSync(w)
+    return { base, w }
+  }
+
+  it("refuses a .agentproto link to a missing target, with a clear error, on both backends", () => {
+    const { w } = ws()
+    symlinkSync(join(w, "missing"), join(w, ".agentproto"))
+    expect(tryWrap(w)).toThrow(SandboxConfigError)
+    expect(tryWrap(w)).toThrow(/does not lead to an existing directory/)
+    expect(() => bwrapSandbox.wrap(["true"], policy(w))).toThrow(SandboxConfigError)
+    expect(existsSync(join(w, "missing"))).toBe(false)
+  })
+
+  it("refuses a .agentproto link to a file, a link loop, and a chain that ends on nothing", () => {
+    const a = ws()
+    writeFileSync(join(a.w, "plain"), "x")
+    symlinkSync(join(a.w, "plain"), join(a.w, ".agentproto"))
+    expect(configPathProblem(a.w)).toMatch(/directory/)
+    const b = ws()
+    symlinkSync(join(b.w, "b"), join(b.w, ".agentproto"))
+    symlinkSync(join(b.w, ".agentproto"), join(b.w, "b"))
+    expect(configPathProblem(b.w)).toMatch(/directory/)
+    const c = ws()
+    symlinkSync(join(c.w, "hop2"), join(c.w, ".agentproto"))
+    symlinkSync(join(c.w, "nowhere"), join(c.w, "hop2"))
+    expect(configPathProblem(c.w)).toMatch(/directory/)
+  })
+
+  it("refuses a command-sandbox.json link without a target, or to a directory", () => {
+    const a = ws()
+    mkdirSync(join(a.w, ".agentproto"))
+    symlinkSync(join(a.w, "nothing.json"), join(a.w, ".agentproto", "command-sandbox.json"))
+    expect(configPathProblem(a.w)).toMatch(/existing file/)
+    const b = ws()
+    mkdirSync(join(b.w, ".agentproto"))
+    mkdirSync(join(b.w, "adir"))
+    symlinkSync(join(b.w, "adir"), join(b.w, ".agentproto", "command-sandbox.json"))
+    expect(configPathProblem(b.w)).toMatch(/existing file/)
+  })
+
+  it("accepts links that end on an existing directory (chain) or file, and a plain workspace", () => {
+    const a = ws()
+    mkdirSync(join(a.w, "real"))
+    symlinkSync(join(a.w, "real"), join(a.w, "hop"))
+    symlinkSync(join(a.w, "hop"), join(a.w, ".agentproto"))
+    expect(configPathProblem(a.w)).toBeUndefined()
+    const b = ws()
+    mkdirSync(join(b.w, ".agentproto"))
+    writeFileSync(join(b.w, "cfg.json"), "{}")
+    symlinkSync(join(b.w, "cfg.json"), join(b.w, ".agentproto", "command-sandbox.json"))
+    expect(configPathProblem(b.w)).toBeUndefined()
+    expect(configPathProblem(ws().w)).toBeUndefined()
   })
 })
 
@@ -226,6 +290,24 @@ describe.skipIf(!canRunSeatbelt)("config protection: real sandbox-exec", () => {
     expect(run(p, `mkdir '${ws}/sub' && echo ok > '${ws}/sub/b.txt' && rm '${ws}/sub/b.txt'`)).toBe(true)
     expect(run(p, `rm '${dir}/other.json'`)).toBe(true)
     expect(readFileSync(join(ws, "a.txt"), "utf8")).toBe("ok\n")
+  })
+
+  it("a confined session cannot create the broken link that would be refused at the next launch: it cannot make .agentproto a link at all", () => {
+    const fresh = fixture(false)
+    rmSync(fresh.dir, { recursive: true })
+    const p = policy(fresh.ws)
+    expect(run(p, `ln -s '${fresh.ws}/missing' '${fresh.dir}'`)).toBe(false)
+    expect(run(p, `ln -s /nonexistent '${fresh.dir}'`)).toBe(false)
+    expect(existsSync(fresh.dir)).toBe(false)
+    // With a real .agentproto it cannot be replaced by a link either.
+    const real = fixture(true)
+    // (`ln` onto an existing directory links INSIDE it, so check the type, not the exit code.)
+    run(policy(real.ws), `ln -sfn '${real.ws}/missing' '${real.dir}'`)
+    expect(lstatSync(real.dir).isSymbolicLink()).toBe(false)
+    expect(run(policy(real.ws), `mv '${real.dir}' '${real.ws}/old' && ln -s '${real.ws}/missing' '${real.dir}'`)).toBe(false)
+    // Nor can command-sandbox.json become a link without target.
+    expect(run(policy(real.ws), `rm '${real.file}' && ln -s '${real.ws}/none.json' '${real.file}'`)).toBe(false)
+    expect(readFileSync(real.file, "utf8")).toBe('{"mode":"strict"}')
   })
 
   it("a workspace without .agentproto still lets the session create other directories", () => {

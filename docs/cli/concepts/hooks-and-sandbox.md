@@ -204,7 +204,7 @@ read-only. When `.agentproto` does not exist yet, the launch creates the empty
 directory and binds it read-only (bwrap would create the mount point on the host
 anyway), so the config file cannot be created there; the difference is that such
 a session cannot write other files in that `.agentproto` either, and a
-`.agentproto` without the config file is bound read-only whole. Change the file from outside the confinement.
+`.agentproto` without the config file is bound read-only whole. A workspace whose `.agentproto` (or `command-sandbox.json`) is a symbolic link that does not lead to an existing directory (file) is refused at launch with a clear error, since the config it stands for cannot be protected: fix or remove the link. A link chain that ends on an existing directory is fine. Change the file from outside the confinement.
 
 ## Open decision: promoting tier-2 to tier-1
 

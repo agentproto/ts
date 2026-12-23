@@ -1136,8 +1136,9 @@ elsewhere); Linux already shows only the bound paths. Reads outside `$HOME` do
 not change. Off by default: a session whose caches or tools live on another
 volume (a pnpm store, npx or node installs) would stop working, so turn it on
 per session. Needs an effective `commandSandbox` of `"workspace"` or `"strict"`:
-with `"off"`, with no mode at all, with `sandbox` or `cloud`, the spawn is
-REFUSED, never run without the scope. It cannot be set or cleared from
+with `"off"`, with no mode at all, with `sandbox` or `cloud`, or for an adapter
+that cannot apply the limit (one that does not wrap its own process through the
+OS sandbox), the spawn is REFUSED, never run without the scope. It cannot be set or cleared from
 `.agentproto/command-sandbox.json`, and it survives `session_restart`,
 `session_continue_fresh` and lazy resume. To know it is applied, read
 `commandSandboxWrites: "workspace"` on the returned session descriptor; a
