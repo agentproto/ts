@@ -130,6 +130,26 @@ describe("busyDescendants", () => {
     expect(busyDescendants(rows, parentOf, "root").get("root")).toEqual(["leaf", "other"])
   })
 
+  it("with `only`, reads each row once and walks only the busy rows' chains", () => {
+    const many = [
+      { id: "root" },
+      { id: "mid", parentSessionId: "root" },
+      { id: "leaf", parentSessionId: "mid", busy: true, status: "running" },
+      ...Array.from({ length: 1000 }, (_, i) => ({ id: `idle_${i}`, parentSessionId: "root" })),
+    ]
+    const parents = new Map(many.map(r => [r.id, r.parentSessionId]))
+    const count = { rows: 0, parents: 0 }
+    const rowsOf = { *[Symbol.iterator]() { for (const r of many) { count.rows++; yield r } } }
+    const of = (id: string): string | undefined => (count.parents++, parents.get(id))
+    // The one busy row's parent IS `mid`: credited, and the walk stops there.
+    expect(busyDescendants(rowsOf, of, "mid").get("mid")).toEqual(["leaf"])
+    expect(count).toEqual({ rows: many.length, parents: 0 })
+    count.rows = 0
+    // One step further up for `root`, still one chain whatever the idle rows.
+    expect(busyDescendants(rowsOf, of, "root").get("root")).toEqual(["leaf"])
+    expect(count).toEqual({ rows: many.length, parents: 1 })
+  })
+
   it("survives a parent cycle", () => {
     const cyclic = [
       { id: "a", parentSessionId: "b", busy: true, status: "running" },

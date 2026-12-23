@@ -316,8 +316,10 @@ export interface BusyDescendantRow {
  * ancestor chain and credits each ancestor, O(n * depth) with a per-walk cycle
  * guard. A descendant counts only while busy AND alive, so a stale busy flag
  * on a killed child doesn't make a parent look like it's still delegating.
- * `only` keeps the entry of that one session (a one-row read): the walk stops
- * at it and nothing else is collected.
+ * `only` keeps the entry of that one session (a one-row read): nothing else
+ * is collected and a walk stops once it credits `only`. It still reads each
+ * row's busy flag once (linear, no copy, no map) and walks the busy rows'
+ * chains; answering without that scan would need a maintained child index.
  */
 export function busyDescendants(
   rows: Iterable<BusyDescendantRow>,

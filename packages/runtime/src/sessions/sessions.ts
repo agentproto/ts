@@ -1528,13 +1528,12 @@ export function createSessionsRegistry(opts?: {
    *  continue-fresh / stop. Default 30s. */
   contextRescueSettleMs?: number
   holdsTask?: (desc: SessionDescriptor) => boolean; holdsApproval?: (id: string) => boolean; holdsToolJob?: (id: string) => boolean
-  /** Builds the cross-session `waitingOn` index (follows, watches, scheduled
-   *  prompts, held approvals; see `buildWaitingOnIndex`). Called ONCE per
-   *  `list()` / `listSummaries()` / `get()` call, never per row; `ctx`
-   *  carries every known session for naming and agent-label resolution.
-   *  Must not read back through this registry. Omitted: only the per-row
-   *  sources (background tasks, busy sub-agents, supervisors, restarts)
-   *  fill `waitingOn`. */
+  /** Builds the cross-session `waitingOn` index (see `buildWaitingOnIndex`), ONCE per
+   *  `list()` / `listSummaries()` / `get()` call, never per row. `ctx.sessions` iterates every
+   *  in-memory row, `ctx.sessionById` names one; `get(id)` also sets `ctx.only = id`, and
+   *  its index may then hold that row alone. Must not read back through this registry.
+   *  Omitted: only the per-row sources (background tasks, busy sub-agents, supervisors,
+   *  restarts) fill `waitingOn`. */
   waitingOnIndex?: (ctx: WaitingOnContext) => WaitingOnIndex
 }): SessionsRegistry {
   // `persistPath` names one exact file, so passing it means "don't
@@ -1711,7 +1710,8 @@ export function createSessionsRegistry(opts?: {
     desc.watchers = watchersById.get(desc.id) ?? 0
     desc.watcherDetails = [...(watcherDetailsById.get(desc.id) ?? [])]
   }
-  /** Every live descriptor, re-iterable and copied lazily (a one-row read may never walk it). */
+  /** Every in-memory descriptor (archived included, as before), re-iterable and never
+   *  copied: a one-row read may not walk it at all. */
   const liveDescs: Iterable<SessionDescriptor> = { *[Symbol.iterator]() { for (const rt of sessions.values()) yield rt.desc } }
   /** Busy-descendant rollup (`busyDescendantsOf`); `only` = a one-row read. */
   const busyDescendants = (only?: string): Map<string, string[]> =>

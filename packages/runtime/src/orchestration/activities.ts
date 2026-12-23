@@ -323,12 +323,25 @@ export function createActivityProjector(opts: {
    * policy/run event of its own); `cron:*` moves nothing in v1; and our own
    * `activity:changed` moves nothing — the re-entrance guard.
    */
-  /** The sessions an event names (`sessionId` and any `*SessionId` field, such
-   *  as a successor or a parent), or undefined when it names none. */
+  /** The sessions an event names, or undefined when it names none (then the
+   *  caller keeps the full pass). Ids under other names are listed per event
+   *  type; the `sessionId` / `*SessionId` rule stays as the net that covers a
+   *  new field of that shape without an edit here. */
   const sessionsNamedBy = (ev: SessionEvent): Set<string> | undefined => {
     const ids = new Set<string>()
     for (const [key, value] of Object.entries(ev)) {
       if ((key === "sessionId" || key.endsWith("SessionId")) && typeof value === "string" && value) ids.add(value)
+    }
+    switch (ev.type) {
+      case "session:turn-retry":
+        if (ev.migratedTo) ids.add(ev.migratedTo)
+        break
+      case "session:lineage-handover":
+        for (const id of [...ev.adopted, ...ev.skipped]) ids.add(id)
+        break
+      case "session:pinned-reordered":
+        for (const id of ev.ids) ids.add(id)
+        break
     }
     return ids.size > 0 ? ids : undefined
   }

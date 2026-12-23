@@ -101,6 +101,37 @@ describe("activity projector: an event re-projects only the sessions it names", 
     expect(seen.map(ev => ev.activity.id)).toEqual(["turn:sess_new:1"])
   })
 
+  it("re-projects sessions named under other fields: a retry's migratedTo, a handover's children", () => {
+    const { bus, state, seen } = harness({
+      withGet: true,
+      sessions: [agentSession("sess_a"), agentSession("sess_box"), agentSession("sess_child")],
+    })
+    setRow(state, agentSession("sess_box", { busy: true }))
+    setRow(state, agentSession("sess_child", { busy: true }))
+    bus.emit({
+      type: "session:turn-retry",
+      sessionId: "sess_a",
+      phase: "migrated",
+      errorClass: "box-gone",
+      attempt: 1,
+      maxRetries: 3,
+      maxMigrations: 1,
+      migratedTo: "sess_box",
+      ts: T0,
+    })
+    bus.emit({
+      type: "session:lineage-handover",
+      sessionId: "sess_a",
+      successorSessionId: "sess_box",
+      adopted: ["sess_child"],
+      skipped: [],
+      reason: "test",
+      actor: "operator",
+      ts: T0,
+    })
+    expect(seen.map(ev => ev.activity.id)).toEqual(["turn:sess_box:1", "turn:sess_child:1"])
+  })
+
   it("drops an archived row's records, so it announces again once it comes back", () => {
     const { bus, state, seen } = harness({ withGet: true, sessions: [agentSession("sess_a", { busy: true })] })
     setRow(state, agentSession("sess_a", { busy: true, archived: true }))
