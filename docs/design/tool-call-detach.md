@@ -460,9 +460,10 @@ the job id, so two open monitors of one session both settle; a one-shot follow
 left on disk by a previous daemon for the same event and set is replaced when
 the wait is called again.
 
-The follow engine removes the follow synchronously when it fires
-(`consumeOnce`, before any delivery), then asks `session-follow-once.ts`
-whether a job holds it. If so the job settles with the payload a blocking
+When the follow fires, the follow engine first asks `session-follow-once.ts`
+whether a job holds it: a `skip` (the job waits for another event kind) leaves
+the follow armed. For any other answer the engine removes the follow
+synchronously (`consumeOnce`), before any delivery. If a job holds it the job settles with the payload a blocking
 `session_monitor` returns on a bus hit (`session-monitor-result.ts` is the one
 copy, including the `isError` treatment of an empty or failed turn) and no
 digest is sent. If not (daemon restart: the follow survived, the job did not)

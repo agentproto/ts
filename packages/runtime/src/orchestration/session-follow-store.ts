@@ -109,8 +109,8 @@ export interface SessionFollow {
    *  `all`/`cwdPrefix`/`boardId`. */
   untilExit?: boolean
   /** One-shot follow (`session_monitor` converted to a subscription): removed
-   *  synchronously by {@link SessionFollowStore.consumeOnce} when it fires,
-   *  before any delivery. Never merged with another follow: it is matched by
+   *  synchronously by {@link SessionFollowStore.consumeOnce} when it fires
+   *  (once its claim, if any, did not skip the event), before any delivery. Never merged with another follow: it is matched by
    *  its own key only. Absent on records written before this field existed
    *  and on every standing follow. Not an argument of `session_follow`. */
   once?: true

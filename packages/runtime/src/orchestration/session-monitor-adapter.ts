@@ -4,8 +4,9 @@
  * At the detach threshold the blocking wait is released and this adapter arms
  * a one-shot follow (`SessionFollow.once`) for the calling session over the
  * watched sessions. The follow engine fires it on the first matching event:
- * the engine removes the follow, then asks `session-follow-once.ts` whether an
- * open job wants the event. This adapter says yes and settles the job with the
+ * the engine asks `session-follow-once.ts` whether an open job wants the event
+ * (a `skip` leaves the follow armed), then removes the follow before any
+ * delivery. This adapter says yes and settles the job with the
  * very payload a blocking `session_monitor` returns; no digest is sent, so the
  * job report is the caller's only prompt. When no job is open any more (the
  * daemon restarted, the follow survived on disk) the engine sends the ordinary

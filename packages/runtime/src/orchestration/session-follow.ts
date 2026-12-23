@@ -1452,7 +1452,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
         if (alreadyClaimed) continue
         if (!allowPrDelivery(prSent, signal, follow, registry, opts.sentinels)) continue
         if (follow.once) {
-          // Removed before any delivery; an open job takes the event (no digest), else the digest goes out.
+          // The claim is asked first (`skip` leaves the follow armed); the follow is then removed before any delivery. An open job takes the event (no digest), else the digest goes out.
           const verdict = fireOnceFollow(follow.id, ev)
           if (verdict === "skip" || !store.consumeOnce(follow.id) || verdict === "claimed") continue
         } else claimed.add(follow.follower)
