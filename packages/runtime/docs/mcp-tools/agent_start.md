@@ -513,7 +513,22 @@ behavior — ignored without `notifyUrl`.
 Block until the spawned session's first turn completes and include the
 cleaned output in the response. Default false = return the descriptor
 immediately. This blocks for the child's ENTIRE first turn (~40-90s+), not
-just the spawn. Batching several `wait: true` calls in one turn does NOT
+just the spawn. Needs a `prompt`: without one there is no first turn and
+`wait` has no effect.
+
+When the call comes from a session the daemon can wake (and the mount has
+`tool_job_get`), a wait that passes the detach threshold (15 s by default)
+returns `{ detached: true, jobId, ... }` instead of blocking. The child keeps
+running, it is already in `session_list` with `parentSessionId` set to you,
+and when its first turn ends you are prompted once with the usual answer
+(`id`, `output`, ...) as the job's result. `tool_job_cancel` does NOT stop
+the child (it answers `stopped: false`): use `agent_kill` or `agent_interrupt`
+with the child's id. A call with `wait: false` is never detached, so it always
+answers with the session id. `detach: "never"` keeps the old blocking call.
+A client that is not a woken session (external client, a mount outside the
+detach wrapper) still blocks for the whole turn.
+
+Batching several `wait: true` calls in one turn that do not detach does NOT
 run them in parallel: harnesses that execute tool calls sequentially
 serialize them, each wait blocking its slot until its child's turn ends.
 For parallel fan-out spawn with `wait: false` (all spawns return in
