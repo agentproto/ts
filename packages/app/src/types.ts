@@ -642,6 +642,17 @@ export interface AppRequirement {
    * gains anything. Omitted or empty = nothing granted.
    */
   readonly tools?: readonly string[]
+  /**
+   * `true` = the dependency is optional. Absent provider: install and
+   * `app_apply` succeed, nothing is reported in `unmetRequires`, and the
+   * `tools` are not granted. Present provider: `tools` and `workflows` are
+   * honored exactly as for a required entry, including a provider installed
+   * after the consumer. Present but outside the `version` range: nothing is
+   * granted and the entry is reported in `unmetRequires` with
+   * `optional: true`; it never blocks install, apply or unapply. Omitted or
+   * `false` = a required dependency (the default).
+   */
+  readonly optional?: boolean
 }
 
 /** One entry of `requires.apps` — a bare id (dependency only) or an
@@ -663,7 +674,7 @@ export interface AppRequirements {
   readonly secrets: readonly string[]
   /** Other app ids this app depends on. Default `[]`. Flat id list — the
    *  per-dependency form ({@link AppRequirement}) lives on
-   *  {@link AppHandle.appRequirements}. */
+   *  {@link AppHandle.appRequirements}. Lists optional dependencies too. */
   readonly apps: readonly string[]
 }
 

@@ -573,6 +573,89 @@ describe("exposes.tools on the /mcp gateway", () => {
     expect(await listTools(spawnCaller({ meta: { appAgent: "@test/pyg" } }))).not.toContain("crm_leads_upsert")
   })
 
+  describe("requires.apps[].optional", () => {
+    it("an absent optional provider: install and app_apply pass, nothing is reported, nothing is granted", async () => {
+      const consumer = await buildConsumer("@test/pyg", [{ id: "@test/crm", tools: ["crm_leads_upsert"], optional: true }])
+      const res = await install(consumer.dir)
+      expect(res.isError, res.text).toBe(false)
+      expect(JSON.parse(res.text).unmetRequires).toBeUndefined()
+      expect((await appList()).find(a => a.appId === "@test/pyg")?.unmetRequires).toBeUndefined()
+
+      const applied = await call(undefined, "app_apply", { appId: "@test/pyg" })
+      expect(applied.isError, applied.text).toBe(false)
+      expect(await listTools(spawnCaller({ meta: { appAgent: "@test/pyg" } }))).not.toContain("crm_leads_upsert")
+    })
+
+    it("a present optional provider grants like a required one, including a provider installed after the consumer", async () => {
+      const consumer = await buildConsumer("@test/pyg", [{ id: "@test/crm", tools: ["crm_leads_upsert"], optional: true }])
+      await install(consumer.dir)
+      const appAgent = spawnCaller({ meta: { appAgent: "@test/pyg" } })
+      expect(await listTools(appAgent)).not.toContain("crm_leads_upsert")
+
+      await install(await buildApp({ id: "@test/crm", prefix: "crm" }))
+      expect(await listTools(appAgent)).toContain("crm_leads_upsert")
+      expect((await appList()).find(a => a.appId === "@test/pyg")?.unmetRequires).toBeUndefined()
+
+      await call(undefined, "app_uninstall", { appId: "@test/crm" })
+      expect(await listTools(appAgent)).not.toContain("crm_leads_upsert")
+    })
+
+    it("a present optional provider outside its version range grants nothing, is reported with optional: true and blocks nothing", async () => {
+      await install(await buildApp({ id: "@test/crm", prefix: "crm" }))
+      const consumer = await buildConsumer("@test/pyg", [
+        { id: "@test/crm", version: "^9", tools: ["crm_leads_upsert"], optional: true },
+      ])
+      const res = await install(consumer.dir)
+      expect(res.isError, res.text).toBe(false)
+      const mismatch = { id: "@test/crm", reason: "version-mismatch", installed: "0.1.0", optional: true }
+      expect(JSON.parse(res.text).unmetRequires).toEqual([mismatch])
+      expect((await appList()).find(a => a.appId === "@test/pyg")?.unmetRequires).toEqual([mismatch])
+      expect(await listTools(spawnCaller({ meta: { appAgent: "@test/pyg" } }))).not.toContain("crm_leads_upsert")
+
+      await call(undefined, "app_apply", { appId: "@test/crm" })
+      const applied = await call(undefined, "app_apply", { appId: "@test/pyg" })
+      expect(applied.isError, applied.text).toBe(false)
+    })
+
+    it("an installed optional provider that does not expose a listed tool: install passes, reported with optional: true, nothing granted", async () => {
+      await install(await buildApp({ id: "@test/crm", prefix: "crm" }))
+      const consumer = await buildConsumer("@test/pyg", [
+        { id: "@test/crm", tools: ["crm_leads_upsert", "crm_delete"], optional: true },
+      ])
+      const res = await install(consumer.dir)
+      expect(res.isError, res.text).toBe(false)
+      const dropped = { id: "@test/crm", reason: "tool-not-exposed", tools: ["crm_delete"], optional: true }
+      expect(JSON.parse(res.text).unmetRequires).toEqual([dropped])
+      expect((await appList()).find(a => a.appId === "@test/pyg")?.unmetRequires).toEqual([dropped])
+      expect(await listTools(spawnCaller({ meta: { appAgent: "@test/pyg" } }))).not.toContain("crm_leads_upsert")
+    })
+
+    it("app_unapply and uninstalling the provider are not blocked by an optional dependent, but are by a required one", async () => {
+      await install(await buildApp({ id: "@test/crm", prefix: "crm" }))
+      const optional = await buildConsumer("@test/pyg", [{ id: "@test/crm", optional: true }])
+      await install(optional.dir)
+      await call(undefined, "app_apply", { appId: "@test/crm" })
+      expect((await call(undefined, "app_apply", { appId: "@test/pyg" })).isError).toBe(false)
+      const freed = await call(undefined, "app_unapply", { appId: "@test/crm" })
+      expect(freed.isError, freed.text).toBe(false)
+
+      await call(undefined, "app_apply", { appId: "@test/crm" })
+      await call(undefined, "app_unapply", { appId: "@test/pyg" })
+      const required = await buildConsumer("@test/pyg", [{ id: "@test/crm" }])
+      await install(required.dir)
+      expect((await call(undefined, "app_apply", { appId: "@test/pyg" })).isError).toBe(false)
+      const blocked = await call(undefined, "app_unapply", { appId: "@test/crm" })
+      expect(blocked.isError).toBe(true)
+      expect(blocked.text).toContain("@test/pyg")
+
+      // An applied app cannot be uninstalled: free the scope first, dependent before provider.
+      await call(undefined, "app_unapply", { appId: "@test/pyg" })
+      expect((await call(undefined, "app_unapply", { appId: "@test/crm" })).isError).toBe(false)
+      const gone = await call(undefined, "app_uninstall", { appId: "@test/crm" })
+      expect(gone.isError, gone.text).toBe(false)
+    })
+  })
+
   it("leaves the built-in tool set untouched: installing an app only adds its own prefixed tools", async () => {
     const before = (await listTools()).sort()
     await install(await buildApp({ id: "@test/crm", prefix: "crm" }))
