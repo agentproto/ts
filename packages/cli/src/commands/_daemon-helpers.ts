@@ -470,3 +470,25 @@ export function httpDelete<T>(url: string, token?: string): Promise<T> {
 export function loopbackOperatorHeaders(url: string, method: string, body?: string | Uint8Array): Record<string, string> {
   return operatorCredentialHeaders({ url, method, body })
 }
+
+/**
+ * `fetch` to the daemon on this machine with the operator proof added (see
+ * `loopbackOperatorHeaders`). The one place the CLI's direct daemon calls get
+ * their proof; a call that carries a string body is signed for that body.
+ */
+export function daemonFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const extra = loopbackOperatorHeaders(url, init.method ?? "GET", typeof init.body === "string" ? init.body : undefined)
+  if (Object.keys(extra).length === 0) return fetch(url, init)
+  const headers = new Headers(init.headers)
+  for (const [k, v] of Object.entries(extra)) headers.set(k, v)
+  return fetch(url, { ...init, headers })
+}
+
+/**
+ * Headers for a WebSocket upgrade to the daemon: the bearer when there is one,
+ * plus a proof for this exact URL. Call it again for every (re)connection, a
+ * proof is short-lived.
+ */
+export function daemonWsHeaders(wsUrl: string, token?: string): Record<string, string> {
+  return { ...(token ? { authorization: `Bearer ${token}` } : {}), ...loopbackOperatorHeaders(wsUrl, "GET") }
+}

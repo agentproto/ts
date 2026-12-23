@@ -16,6 +16,11 @@
  * apart and are NOT part of `wouldBeRefused`: they must never be refused.
  * Counts are per boot, in memory.
  *
+ * Many tools and routes are deliberately left `unclassified`: each one shows
+ * under its own name in `via`, so nothing is hidden, and the PR that starts
+ * refusing classifies them act by act. A test that pinned the list would break
+ * at every new tool.
+ *
  * For the next step: a refusal must use `wouldBeRefused` from `caller.ts`
  * with the same proof, so the counters and a later refusal cannot disagree.
  * The next PR closes acts one at a time; a zero or a low count here for one

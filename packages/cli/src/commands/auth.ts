@@ -104,7 +104,7 @@ import {
   loadAgentprotoConfig,
   setAdapterAuthMode,
 } from "../util/agentproto-config.js"
-import { discoverDaemon } from "./_daemon-helpers.js"
+import { daemonFetch, discoverDaemon } from "./_daemon-helpers.js"
 import { harnessFlags } from "../util/harness-flag.js"
 import { quietKeychainLookup } from "../util/quiet-keychain.js"
 import { describeExpiry, profileStatuses } from "../reauth/auth-status.js"
@@ -490,7 +490,7 @@ async function reloadDaemonProviders(): Promise<ProviderReloadResult> {
   const headers: Record<string, string> = {}
   if (endpoint.token) headers.authorization = `Bearer ${endpoint.token}`
   try {
-    const res = await fetch(`${endpoint.url}/providers/reload`, {
+    const res = await daemonFetch(`${endpoint.url}/providers/reload`, {
       method: "POST",
       headers,
       signal: AbortSignal.timeout(2000),

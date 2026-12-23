@@ -53,7 +53,7 @@ import type {
   BranchGcVerdictRecorder,
 } from "@agentproto/runtime"
 import { repoRootOf } from "./worktree.js"
-import { discoverDaemon, printNoDaemonError, type DaemonDiscoveryReport } from "./_daemon-helpers.js"
+import { daemonFetch, discoverDaemon, printNoDaemonError, type DaemonDiscoveryReport } from "./_daemon-helpers.js"
 
 const USAGE = `agentproto branch — classify and clean up a repo's branches
 
@@ -322,7 +322,7 @@ export interface BranchGcApproveDeps {
 }
 
 async function postJson(url: string, body: unknown, headers: Record<string, string>): Promise<{ status: number; body: unknown }> {
-  const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) })
+  const res = await daemonFetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) })
   const raw = await res.text()
   let parsed: unknown = raw
   try {

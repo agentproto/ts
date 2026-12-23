@@ -281,6 +281,8 @@ export async function callScopedTool(
   const headers: Record<string, string> = { "content-type": "application/json" }
   const self = env.AGENTPROTO_SESSION_ID?.trim()
   if (self) headers["x-agentproto-caller-session-id"] = self
+  // No operator proof here on purpose: this stdio server runs inside the session that mounted the app and
+  // speaks for that session (it forwards AGENTPROTO_SESSION_ID), never for the operator.
   const post = (): Promise<Response> =>
     fetch(url, { method: "POST", headers, body: JSON.stringify({ tool, args }) })
   let response: Response

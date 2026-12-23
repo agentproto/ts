@@ -17,6 +17,7 @@ export async function forwardBridgeTool(
   if (callerUrl === baseUrl) return rootClient.callTool(stamped)
   const caller = new Client({ name: "agentproto-mcp-bridge", version: "0.1.0" })
   try {
+    // The URL names a caller session, so no operator proof is sent: this call is that session's.
     await caller.connect(new StreamableHTTPClientTransport(new URL(callerUrl)))
     return await caller.callTool(stamped)
   } finally {

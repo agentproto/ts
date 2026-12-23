@@ -46,6 +46,7 @@ import {
   describeDaemonError,
 } from "./_daemon-helpers.js"
 import type { DaemonEndpoint } from "./_daemon-helpers.js"
+import { daemonFetch } from "./_daemon-helpers.js"
 import { heavyWorkflowBlockReason, readGuardState } from "./host-guard.js"
 
 const USAGE = `agentproto workflow — start, inspect and cancel workflow runs
@@ -198,7 +199,7 @@ export async function mcpToolCall(
     method: "tools/call",
     params: { name, arguments: args },
   }
-  const res = await fetch(`${endpoint.url}/mcp`, {
+  const res = await daemonFetch(`${endpoint.url}/mcp`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
