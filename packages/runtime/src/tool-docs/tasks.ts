@@ -13,6 +13,7 @@ export const tasksToolDoc = defineToolFamilyDoc({
     "A supervisor splits work into claimable tasks for its executors.",
     "An agent claims a task before working on it and reports done, failed or blocked.",
     "A task must only close when a gate (shell check or judge agent) passes.",
+    "Check what the daemon's task steward closed or flagged from linked PRs (`task_steward_status`; dry-run until set to `apply`).",
   ],
   workflow: [
     "Call `task_create` (leave `owner` out to make it claimable); the board defaults to your lineage board.",
@@ -79,6 +80,24 @@ export const tasksToolDoc = defineToolFamilyDoc({
         "`readiness` is derived from `blockedBy`: `ready`, `waiting` (a prerequisite is not done) or `prereq-failed` (a prerequisite was cancelled). It is not a status.",
         "`closedReason` says why a task was closed without being completed (stale, lineage-ended, duplicate, pr-merged, denied, expired). A task with a `hold` (needs-input or external) is parked: the daemon will not close it for you.",
         "`view: \"inflight\"` returns read-only sections instead of rows: `inProgress`, `toResume`, `waiting`, `blocked`, `toDecide`, `toConfirm`, each `{total, items}` capped at the 20 oldest. `staleDays` (default 7) sets when an `operator`/`human`-owned `in_progress` task counts as dropped.",
+      ],
+    },
+    task_steward_status: {
+      effect: "read",
+      examples: [
+        {
+          label: "What did the steward decide lately",
+          args: { limit: 10 },
+          outcome: "The mode, the last digest, counters per rule and the last 10 journal lines.",
+        },
+      ],
+      returns: "`mode` (`off`, `dry-run` or `apply`), `lastDigest`, `counters` (per rule: `applied`, `dry-run`, `stale`, `skipped`) and `journal`: one line per decision with `rule`, `outcome`, `before`/`after`, `evidence` and `detail`.",
+      pitfalls: [
+        "Operator only: the journal spans every board. A session that is not an operator delegate gets `operator only`.",
+        "The default mode is `dry-run`: decisions are journaled, no task is written. Set `defaults.tasks.steward.mode` to `apply` for writes.",
+        "A `stale` line means the task moved between the decision and the write; nothing was written and the steward does not retry on its own.",
+        "The steward never touches a task owned by `human`, in `awaiting_approval`, with a `hold`, or on a board listed in `defaults.tasks.steward.excludeBoards`.",
+        "Its writes do not wake `task-changed` follows: a follow gets them in the board's `task-digest` event, once per `defaults.tasks.steward.digestWindowMs`.",
       ],
     },
     task_claim: {

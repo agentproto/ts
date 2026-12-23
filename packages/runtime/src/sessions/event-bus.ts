@@ -10,11 +10,11 @@ import type { AgentPromptAnswers, AgentPromptField } from "@agentproto/acp"
 import type { ActivityRecord } from "../orchestration/activity-projection.js"
 import type { AppEventUrgency } from "@agentproto/app"
 import type { SessionConfig } from "../config/session-config.js"
-import type { PrSettledEvent, TaskChangedEvent } from "./task-events.js"
+import type { PrSettledEvent, TaskChangedEvent, TaskDigestEvent } from "./task-events.js"
 import type { SessionEndReason } from "../lifecycle/end-reason.js"
 import type { SessionTurnStartEvent } from "./turn-start-event.js"
 
-export type { PrSettledEvent, TaskChangedEvent } from "./task-events.js"
+export type { PrSettledEvent, TaskChangedEvent, TaskDigestEvent } from "./task-events.js"
 
 export type SessionEventType =
   | "session:turn-start"
@@ -60,6 +60,7 @@ export type SessionEventType =
   | "cron:unhealthy"
   | "activity:changed"
   | "task:changed"
+  | "task:digest"
   | "pr:settled"
   | "workflow:gate-report"
   | "workflow:approval-requested"
@@ -1433,6 +1434,7 @@ export type SessionEvent =
   | CronUnhealthyEvent
   | ActivityChangedEvent
   | TaskChangedEvent
+  | TaskDigestEvent
   | PrSettledEvent
   | WorkflowGateReportEvent
   | WorkflowApprovalRequestedEvent

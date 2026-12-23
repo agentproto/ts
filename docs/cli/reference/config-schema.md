@@ -349,8 +349,8 @@ at zero.
 
 Whatever the mode, a session caller (a valid session token, or a trusted claim
 naming a session the daemon spawned) cannot write `defaults.messaging.*`,
-`defaults.identity.*` or `defaults.tasks.operatorDelegates` (or an ancestor of
-them) through `config_set` or `PATCH /config`: `operator_only`, 403 on the
+`defaults.identity.*`, `defaults.tasks.operatorDelegates` or
+`defaults.tasks.steward.*` (or an ancestor of them) through `config_set` or `PATCH /config`: `operator_only`, 403 on the
 route. The operator (anonymous loopback, an external identifier) can. Like the
 memory write policy, this is a write policy on the existing loopback trust
 model, not an authentication boundary: a spawned session that deliberately
@@ -606,3 +606,15 @@ minor release of the CLI; unknown keys are tolerated and preserved
 across reads/writes. Removed keys are still readable but are no-ops.
 See [`../../../VERSIONING.md`](../../../VERSIONING.md) for the broader
 policy.
+
+
+## `defaults.tasks.steward`
+
+The task steward (see `task_steward_status`) reads these on every event, so a
+change applies at once.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `defaults.tasks.steward.mode` | `"dry-run"` | `off`, `dry-run` (journal only, no write) or `apply`. |
+| `defaults.tasks.steward.excludeBoards` | `[]` | Board ids the steward never touches. |
+| `defaults.tasks.steward.digestWindowMs` | `600000` | Window over which a board's moves are grouped into one `task:digest`. |

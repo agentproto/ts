@@ -39,3 +39,21 @@ export interface PrSettledEvent {
   mergedAt?: string
   ts: string
 }
+
+/**
+ * The task steward's grouped report for one board over its digest window,
+ * emitted only when something moved (`orchestration/task-steward.ts`). The
+ * steward's own writes do not wake `task-changed` follows: they arrive here.
+ * A follow receives it with the event kind `task-digest`.
+ */
+export interface TaskDigestEvent {
+  type: "task:digest"
+  boardId: string
+  /** Tasks the steward closed (`done`) or cancelled. */
+  closed: string[]
+  /** Tasks it flagged for a human, with the reason. */
+  flagged: Array<{ taskId: string; reason: string }>
+  /** Tasks whose last missing prerequisite just finished. */
+  unblocked: string[]
+  ts: string
+}

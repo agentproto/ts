@@ -704,6 +704,7 @@ describe("operator-only config keys (AIP-46 §Operator-only configuration)", () 
       "defaults.identity.sessionTokens",
       "defaults.identity.requireProof",
       "defaults.tasks.operatorDelegates",
+      "defaults.tasks.steward.mode",
       "defaults.tasks",
       "defaults",
     ]) {

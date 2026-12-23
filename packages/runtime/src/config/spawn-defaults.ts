@@ -42,6 +42,7 @@ import {
 import type { DeferredToolsConfig } from "../tools/deferred-tools.js"
 import type { SandboxCheckpointConfig } from "../sandbox/delivery.js"
 import type { BoxLoginDecl } from "../accounts/box-login-bridge.js"
+import type { TaskStewardDefaults } from "./task-steward-config.js"
 
 /**
  * `defaults.mcp` block — daemon-wide MCP gateway policy, distinct from the
@@ -347,14 +348,11 @@ export interface SpawnDefaultsConfig {
   }
   /** Task-ledger policy. */
   tasks?: {
-    /** Sessions that keep operator rights on the task ledger while still
-     *  being attributed under their own id (owner / `sessions[]` /
-     *  `createdBy`). Entries follow `allowPromptFrom`'s rules: an exact
-     *  session id, `label:<operatorLabel>`, or `label:<prefix>*` against
-     *  the immutable `operatorLabel` (never the mutable `label`). Default
-     *  []: a root `/mcp` caller attributed by `?callerSessionId=` is a
-     *  plain session caller. */
+    /** Sessions that keep operator rights on the task ledger while attributed under their own id: an exact
+     *  session id, `label:<operatorLabel>` or `label:<prefix>*` (`allowPromptFrom`'s rules). Default []. */
     operatorDelegates?: string[]
+    /** The task steward (`orchestration/task-steward.ts`). */
+    steward?: TaskStewardDefaults
   }
   /** Daemon-wide MCP gateway policy. See {@link McpDefaultsConfig}. */
   mcp?: McpDefaultsConfig

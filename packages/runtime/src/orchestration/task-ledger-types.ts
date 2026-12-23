@@ -57,6 +57,13 @@ export interface TaskSystemChange {
   closedReason?: TaskClosedReason
 }
 
+/** A non-status system write: stamp `meta` keys and optionally release the owner. */
+export interface TaskSystemNote {
+  meta: Record<string, string>
+  /** Drop the owner/claim; an `in_progress` task goes back to `pending`. */
+  release?: string
+}
+
 export interface TaskSystemOptions {
   /** The rev read when the decision was taken. */
   rev: number
@@ -84,6 +91,8 @@ export type TaskSystemResult =
 /** In-process only: never wired to a tool, route or app call. */
 export interface TaskSystemWriter {
   applySystem(taskId: string, change: TaskSystemChange, opts: TaskSystemOptions): TaskSystemResult
+  /** Same open/owner/hold/`rev` checks as `applySystem`; stamps `meta` and may release. Bumps `rev`. */
+  applySystemNote(taskId: string, note: TaskSystemNote, opts: { rev: number }): TaskSystemResult
   /** Same checks per item; ONE aggregated `task:changed` (`change: "bulk"`) PER BOARD, listing that board's task ids. */
   applySystemBatch(
     items: ReadonlyArray<{ taskId: string; change: TaskSystemChange; opts: TaskSystemOptions }>,

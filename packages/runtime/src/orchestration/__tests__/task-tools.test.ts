@@ -161,17 +161,17 @@ async function call(
 // ── Registration ──────────────────────────────────────────────────────
 
 describe("registration", () => {
-  it("registers all four tools", async () => {
+  it("registers the four task tools and the steward status tool", async () => {
     const { ledger } = fakeLedger()
     const mcp = await client({ ledger })
     const names = (await mcp.listTools()).tools.map(t => t.name).sort()
-    expect(names).toEqual(["task_claim", "task_create", "task_list", "task_update"])
+    expect(names).toEqual(["task_claim", "task_create", "task_list", "task_steward_status", "task_update"])
     await mcp.close()
   })
 
   it("without a ledger the tools still register and answer a structured error (handshake-safe)", async () => {
     const mcp = await client({})
-    expect((await mcp.listTools()).tools).toHaveLength(4)
+    expect((await mcp.listTools()).tools).toHaveLength(5)
     for (const [name, args] of [
       ["task_create", { title: "t" }],
       ["task_list", {}],

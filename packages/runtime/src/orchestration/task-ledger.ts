@@ -681,7 +681,7 @@ export function createTaskLedger(opts: {
    * `createGateway` passes `persist: true`.
    */
   persist?: boolean
-  /** Actor id stamped on internal (system) writes. Default "system". */
+  /** Actor id stamped on `applySystem*` writes (the steward's); links and releases stay "system". Default "system". */
   systemActorId?: string
 }): TaskLedger & TaskSystemWriter & TaskLinkWriter {
   const { registry, sessionEvents, supervisor } = opts
@@ -852,7 +852,7 @@ export function createTaskLedger(opts: {
       ts: new Date().toISOString(),
     })
   }
-  const systemActor = { actor: "system" as const, actorId: systemActorId }
+  const systemActor = { actor: "system" as const, actorId: "system" }
 
   const touch = (task: TaskRecord): void => {
     task.rev++
@@ -1406,9 +1406,9 @@ export function createTaskLedger(opts: {
   }
 
   // ── system writes (in-process only) — see task-ledger-system.ts ──
-  const { applySystem, applySystemBatch, announceUnblocked } = createSystemWriter({
-    tasks, actorId: systemActorId, touch, setMeta, setClosedReason, persist: schedulePersist,
-    emit: (task, change, taskIds) => emitChanged(task, change, undefined, systemActor, taskIds),
+  const { applySystem, applySystemBatch, applySystemNote, announceUnblocked } = createSystemWriter({
+    tasks, actorId: systemActorId, touch, setMeta, setClosedReason, markReleased, persist: schedulePersist,
+    emit: (task, change, taskIds) => emitChanged(task, change, undefined, { ...systemActor, actorId: systemActorId }, taskIds),
   })
 
   const links = createLinkWriter({ tasks, lookup, claim, spawnedFor: id => registry.get(id)?.meta?.taskId, touch, emit: t => emitChanged(t, "edited", undefined, systemActor), persist: schedulePersist })
@@ -1479,8 +1479,7 @@ export function createTaskLedger(opts: {
     },
     claim,
     update,
-    applySystem,
-    applySystemBatch,
+    applySystem, applySystemBatch, applySystemNote,
     ...links,
     linkApproval,
     resolveBoardId,

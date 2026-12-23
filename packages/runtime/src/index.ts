@@ -388,6 +388,7 @@ import { loadFooterSkipRepos } from "./git/provenance-skip.js"
 import { createActivityProjector, createPrTextLinker, type PrResolution, type PrStateResolver, type PrTextLinker, type PrTextReader } from "./orchestration/activities.js"
 import { createTaskWake } from "./tasks/idle-wake.js"
 import { createTaskLedger } from "./orchestration/task-ledger.js"
+import { startTaskSteward, TASK_STEWARD_ACTOR_ID } from "./orchestration/task-steward.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "./approvals/engine.js"
 import { resolveApprovalOrigin } from "./approvals/origin.js"
 import type { ApprovalSurfaceRegistration } from "./approvals/registry.js"
@@ -4129,19 +4130,16 @@ export async function createGateway(
   })
   void conversationRunner.recoverInterrupted().catch(() => undefined)
 
-  // Task ledger (task-ledger.ts): declared after `sessions` and `supervisor`,
-  // before the Activity projector. Disposed (+ sync-flushed) in stop().
+  // Task ledger: after `sessions` and `supervisor`, before the Activity projector; disposed in stop().
   const operatorWorkspaceSlug = await loadWorkspacesConfig()
     .then(cfg => getActiveWorkspace(cfg)?.slug)
     .catch(() => undefined)
   const taskLedger = createTaskLedger({
-    registry: sessions,
-    sessionEvents,
-    supervisor,
-    workspace,
-    persist,
+    registry: sessions, sessionEvents, supervisor, workspace, persist, systemActorId: TASK_STEWARD_ACTOR_ID,
     ...(operatorWorkspaceSlug ? { operatorWorkspaceSlug } : {}),
   })
+  // The steward is off the hermetic test gateways (it journals under the daemon home).
+  const taskSteward = persist ? startTaskSteward(taskLedger, sessionEvents) : undefined
   prTextLinker = createPrTextLinker(taskLedger, opts.readPrText)
 
   // Approvals engine (approvals/engine.ts) — the daemon's human-approval
@@ -6945,9 +6943,8 @@ export async function createGateway(
       prReconciler?.dispose()
       // Detach the activity projector's bus subscription + diff cache.
       activityProjector.dispose()
-      // Detach the task ledger's bus subscription + sync-flush tasks.json
-      // (same debounce-then-flush contract as supervisor.shutdown()).
-      taskLedger.dispose()
+      // Detach the task steward and the ledger (sync-flush tasks.json).
+      taskSteward?.dispose(); taskLedger.dispose()
       // Detach the Bureau approval bridge's bus subscriptions.
       bureauApprovals.dispose()
       // Clear the approvals engine's pending `approval_wait` timers.
