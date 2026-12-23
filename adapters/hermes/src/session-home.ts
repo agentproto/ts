@@ -19,8 +19,9 @@
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
 import {
+  GUARDED_SESSION_ENV,
   linkEntry,
   type AgentCliStateHome,
   type AgentCliStateHomeContext,
@@ -140,6 +141,12 @@ function mapAt(doc: Document, path: string[]): YAMLMap | undefined {
   return isMap(node) ? node : undefined
 }
 
+/** Make sure `key` is a mapping before `setIn` goes below it: on a missing one,
+ *  a YAML 1.1 document writes an `!!omap`, which hermes loads as a list. */
+function ensureMap(doc: Document, key: string): void {
+  if (!mapAt(doc, [key])) doc.set(key, new YAMLMap(doc.schema))
+}
+
 /**
  * The session's config.yaml: the operator's, minus everything that would make
  * the session's gateway act as theirs. Cannot be a link: hermes rewrites the
@@ -149,7 +156,11 @@ function mapAt(doc: Document, path: string[]): YAMLMap | undefined {
  * meaning; integers as bigints, since a chat id does not fit a double. Throws
  * when the text is not a YAML mapping.
  */
-export function deriveSessionConfig(source: string, platformPlugins: readonly string[] = []): string {
+export function deriveSessionConfig(
+  source: string,
+  platformPlugins: readonly string[] = [],
+  shellInitFile?: string,
+): string {
   const doc: Document = parseDocument(source, { version: "1.1", uniqueKeys: false, intAsBigInt: true })
   if (doc.errors.length > 0) throw new Error("not valid YAML")
   if (doc.contents === null) doc.contents = new YAMLMap(doc.schema)
@@ -168,7 +179,7 @@ export function deriveSessionConfig(source: string, platformPlugins: readonly st
       if (Number.isNaN(node.value) && node.source && !/nan/i.test(node.source)) node.value = node.source
     },
   })
-  if (!mapAt(doc, ["gateway"])) doc.delete("gateway")
+  ensureMap(doc, "gateway")
   // A block outside `platforms` with its own `enabled` would win over ours.
   const own = Object.keys((mapAt(doc, ["platforms"])?.toJSON() ?? {}) as Record<string, unknown>)
   const nested = Object.keys((mapAt(doc, ["gateway", "platforms"])?.toJSON() ?? {}) as Record<string, unknown>)
@@ -183,6 +194,16 @@ export function deriveSessionConfig(source: string, platformPlugins: readonly st
   // Fixed-port listener for the browser UI: the operator's gateway owns it.
   if (mapAt(doc, ["webapp"])) doc.setIn(["webapp", "enabled"], false)
 
+  if (shellInitFile) {
+    // Ours goes last. A list replaces the profiles hermes reads by default, so
+    // those are named when the operator set no list and did not turn them off.
+    const own = stringsAt(doc, ["terminal", "shell_init_files"])
+    const auto = doc.getIn(["terminal", "auto_source_bashrc"]) !== false
+    const before = own.length > 0 ? own : auto ? HERMES_DEFAULT_SHELL_INIT_FILES : []
+    ensureMap(doc, "terminal")
+    doc.setIn(["terminal", "shell_init_files"], doc.createNode([...before, shellInitFile]))
+  }
+
   const enabled = stringsAt(doc, ["plugins", "enabled"])
   if (enabled.some(n => platformPlugins.includes(n))) {
     doc.setIn(["plugins", "enabled"], doc.createNode(enabled.filter(n => !platformPlugins.includes(n))))
@@ -192,6 +213,33 @@ export function deriveSessionConfig(source: string, platformPlugins: readonly st
     doc.createNode([...new Set([...stringsAt(doc, ["_default_plugins_installed"]), ...DEFAULT_PLUGINS])]),
   )
   return doc.toString()
+}
+
+/**
+ * What hermes sources before a terminal command when `terminal.shell_init_files`
+ * is empty: a copy of `_resolve_shell_init_files` in its
+ * `terminal_backends/local.py` (1.0.8). Update it if hermes changes that list.
+ */
+const HERMES_DEFAULT_SHELL_INIT_FILES = ["~/.profile", "~/.bash_profile", "~/.bashrc"]
+
+/** Sourced last by the shell hermes runs commands in; see `writeGuardPathFile`. */
+const GUARD_PATH_FILE = "agentproto-guard-path.sh"
+
+/**
+ * Hermes runs terminal commands on the PATH of a login shell, whose startup
+ * files put the real tools back ahead of the command guard's shims. This file,
+ * sourced after them, puts the shim directory first again. Undefined when the
+ * session is not guarded (the shims are POSIX scripts, so never on Windows).
+ */
+function writeGuardPathFile(ctx: AgentCliStateHomeContext): string | undefined {
+  const file = join(ctx.dir, GUARD_PATH_FILE)
+  const shimDir = ctx.env[GUARDED_SESSION_ENV] ? ctx.env.PATH?.split(delimiter)[0] : undefined
+  if (!shimDir || process.platform === "win32") {
+    rmSync(file, { force: true })
+    return undefined
+  }
+  replaceFile(file, `export PATH='${shimDir.replaceAll("'", "'\\''")}':"$PATH"\n`)
+  return file
 }
 
 /** Offset just past the quote that closes `text`, or -1. `"` and `'` values may
@@ -328,15 +376,16 @@ export async function prepareHermesSessionHome(
     readPaths.push(realpathSync(target))
   }
 
+  const guardPathFile = writeGuardPathFile(ctx)
   let config: string
   try {
-    config = deriveSessionConfig(read(join(realHome, "config.yaml")) ?? "", platformPlugins)
+    config = deriveSessionConfig(read(join(realHome, "config.yaml")) ?? "", platformPlugins, guardPathFile)
   } catch (err) {
     console.warn(
       `[adapter-hermes] ${join(realHome, "config.yaml")} is ${err instanceof Error ? err.message : "unreadable"}: ` +
         `this session runs on hermes' defaults`,
     )
-    config = deriveSessionConfig("")
+    config = deriveSessionConfig("", [], guardPathFile)
   }
   replaceFile(join(dir, "config.yaml"), config)
 
