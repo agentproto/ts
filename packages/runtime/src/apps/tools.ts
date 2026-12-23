@@ -3015,9 +3015,7 @@ export function registerAppTools(
       "already be in the source. " +
       "Remote installs are kept current with `app_resync`. A `requires.apps[].tools` name the installed " +
       "provider does not expose refuses the install; a provider that is missing or unmet does not, and is " +
-      "reported in `unmetRequires` (reason not-installed, version-mismatch or tool-not-exposed). An entry marked " +
-      "`optional: true` never refuses or warns: an absent optional provider is not reported, and a present one " +
-      "outside its version range grants nothing and is reported with `optional: true`. Validates every " +
+      "reported in `unmetRequires` (reason not-installed, version-mismatch or tool-not-exposed). An `optional: true` entry never refuses. Validates every " +
       "WORKFLOW.md `tool` step's id against the daemon's dispatchable tools (missing " +
       "ids are reported ALL at once, instead of failing one at a time at " +
       "STEP-DISPATCH time). Agent-" +

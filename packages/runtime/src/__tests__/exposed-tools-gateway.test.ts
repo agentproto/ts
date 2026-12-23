@@ -648,7 +648,11 @@ describe("exposes.tools on the /mcp gateway", () => {
       expect(blocked.isError).toBe(true)
       expect(blocked.text).toContain("@test/pyg")
 
-      expect((await call(undefined, "app_uninstall", { appId: "@test/crm" })).isError).toBe(false)
+      // An applied app cannot be uninstalled: free the scope first, dependent before provider.
+      await call(undefined, "app_unapply", { appId: "@test/pyg" })
+      expect((await call(undefined, "app_unapply", { appId: "@test/crm" })).isError).toBe(false)
+      const gone = await call(undefined, "app_uninstall", { appId: "@test/crm" })
+      expect(gone.isError, gone.text).toBe(false)
     })
   })
 
