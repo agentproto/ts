@@ -1,0 +1,382 @@
+/**
+ * One private `HERMES_HOME` per agentproto session.
+ *
+ * Since 1.x `hermes acp` is only a viewer: a background gateway, one per
+ * `HERMES_HOME`, runs the sessions, with the env of whichever client started
+ * it. agentproto hands each session its system prompt
+ * (`AGENTPROTO_SYSTEM_PROMPT_FILE`) and API key through the spawn env, so on a
+ * shared `~/.hermes` the second session answers with the first one's prompt and
+ * bills the first one's key. A home per session gives each its own gateway.
+ *
+ * The same layout is used for 0.x, whose ACP server runs in-process and does
+ * not need it: one code path, and nothing to detect before the spawn.
+ *
+ * The driver links the entries below back to the operator's home
+ * (`stateHome.share` / `shareReadOnly`); this module derives what cannot be
+ * linked and stops the session's gateway. It never writes to the real home and
+ * never logs a value it read there.
+ */
+import { execFile } from "node:child_process"
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import {
+  linkEntry,
+  type AgentCliStateHome,
+  type AgentCliStateHomeContext,
+  type AgentCliStateHomePrepared,
+} from "@agentproto/harness"
+import { Document, isMap, isNode, isSeq, parse, parseDocument, visit, YAMLMap } from "yaml"
+
+/**
+ * Hermes' home relative to `$HOME`: `%LOCALAPPDATA%\hermes` on Windows,
+ * `~/.hermes` everywhere else (same rule as hermes' own `hermes_constants.py`).
+ */
+export const HERMES_DEFAULT_HOME_DIR =
+  process.platform === "win32" ? "AppData/Local/hermes" : ".hermes"
+
+/**
+ * Shared with the operator's home, both ways: logins (hermes writes through the
+ * link and takes its lock beside the target, so a token refresh lands in the
+ * real file) and what the user curates or hermes learns.
+ */
+const SHARED = [
+  "auth.json",
+  ".anthropic_oauth.json",
+  "google_token.json",
+  "google_client_secret.json",
+  "mcp-tokens",
+  "SOUL.md",
+  "memories",
+  "plugin-data",
+  "skills",
+  // Public model catalogue, 7 MB that every new home would download again.
+  "models_dev_cache.json",
+  "models_dev_cache.etag",
+]
+
+/**
+ * Shared too, but read-only to an OS-confined session: installed code and
+ * assets. Without `installs` and `tools` hermes 1.x downloads hundreds of MB
+ * into every new home. `bin` / `node` are their 0.x counterparts.
+ */
+const SHARED_READ_ONLY = [
+  "installs",
+  "tools",
+  "bin",
+  "node",
+  "models",
+  "runtimes",
+  "scripts",
+  "skins",
+  "skill-bundles",
+]
+
+/**
+ * Every messaging or inbound platform hermes can start. A 1.x gateway connects
+ * all configured ones, from config.yaml or from credentials in the env, so an
+ * agent session's gateway would log in as the operator's bots next to their
+ * own gateway: duplicate replies and stolen updates. An explicit
+ * `enabled: false` is the one setting that beats credentials in the env.
+ */
+const PLATFORMS = [
+  "a2a",
+  "api_server",
+  "bluebubbles",
+  "buzz",
+  "dingtalk",
+  "discord",
+  "email",
+  "feishu",
+  "google_chat",
+  "homeassistant",
+  "irc",
+  "line",
+  "matrix",
+  "mattermost",
+  "msgraph_webhook",
+  "ntfy",
+  "photon",
+  "qqbot",
+  "raft",
+  "relay",
+  "signal",
+  "simplex",
+  "slack",
+  "sms",
+  "teams",
+  "telegram",
+  "webhook",
+  "wecom",
+  "wecom_callback",
+  "weixin",
+  "whatsapp",
+  "whatsapp_cloud",
+  "yuanbao",
+]
+
+/** Catalog plugins 1.x installs once into every new home, unless recorded. */
+const DEFAULT_PLUGINS = ["google", "hermes-mobile-app-connector", "qqbot", "weixin"]
+
+/**
+ * How long a session's gateway may outlive its last client (hermes: 600 s).
+ * agentproto stops it when the session ends, so this only covers a daemon that
+ * died before it could. It must stay above a slow client start, since the
+ * gateway counts idle time from its own boot: measured 8 to 13 s on a loaded
+ * machine, so 60 s leaves a wide margin and frees some 450 MB ten times sooner.
+ */
+export const HERMES_GATEWAY_IDLE_EXIT_SECONDS = 60
+
+/** Bound on waiting for a stopped gateway to finish its shutdown. */
+const GATEWAY_STOP_TIMEOUT_MS = 15_000
+
+function stringsAt(doc: Document, path: string[]): string[] {
+  const node = doc.getIn(path)
+  return isSeq(node) ? (node.toJSON() as unknown[]).filter((v): v is string => typeof v === "string") : []
+}
+
+function mapAt(doc: Document, path: string[]): YAMLMap | undefined {
+  const node = path.length === 0 ? doc.contents : doc.getIn(path)
+  return isMap(node) ? node : undefined
+}
+
+/**
+ * The session's config.yaml: the operator's, minus everything that would make
+ * the session's gateway act as theirs. Cannot be a link: hermes rewrites the
+ * file, and these settings must not reach the operator's own gateway.
+ *
+ * YAML 1.1 like hermes' own loader, so an unquoted `yes` or `0755` keeps its
+ * meaning; integers as bigints, since a chat id does not fit a double. Throws
+ * when the text is not a YAML mapping.
+ */
+export function deriveSessionConfig(source: string, platformPlugins: readonly string[] = []): string {
+  const doc: Document = parseDocument(source, { version: "1.1", uniqueKeys: false, intAsBigInt: true })
+  if (doc.errors.length > 0) throw new Error("not valid YAML")
+  if (doc.contents === null) doc.contents = new YAMLMap(doc.schema)
+  if (!isMap(doc.contents)) throw new Error("not a YAML mapping")
+  // Inline aliases: a block dropped below may hold the anchor of one kept.
+  visit(doc, {
+    Alias: (_key, alias) => {
+      const target = alias.resolve(doc)?.clone()
+      if (!isNode(target)) return undefined
+      if ("anchor" in target) delete target.anchor
+      return target
+    },
+  })
+  if (!mapAt(doc, ["gateway"])) doc.delete("gateway")
+  // A block outside `platforms` with its own `enabled` would win over ours.
+  const own = Object.keys((mapAt(doc, ["platforms"])?.toJSON() ?? {}) as Record<string, unknown>)
+  const nested = Object.keys((mapAt(doc, ["gateway", "platforms"])?.toJSON() ?? {}) as Record<string, unknown>)
+  const names = [...new Set([...PLATFORMS, ...platformPlugins, ...own, ...nested])].sort()
+  for (const name of names) {
+    for (const path of [[name], ["gateway", name]]) mapAt(doc, path)?.delete("enabled")
+  }
+  mapAt(doc, ["gateway"])?.delete("platforms")
+  doc.set("platforms", doc.createNode(Object.fromEntries(names.map(n => [n, { enabled: false }]))))
+
+  doc.setIn(["gateway", "unmanaged_idle_exit_seconds"], HERMES_GATEWAY_IDLE_EXIT_SECONDS)
+  // Fixed-port listener for the browser UI: the operator's gateway owns it.
+  if (mapAt(doc, ["webapp"])) doc.setIn(["webapp", "enabled"], false)
+
+  const enabled = stringsAt(doc, ["plugins", "enabled"])
+  if (enabled.some(n => platformPlugins.includes(n))) {
+    doc.setIn(["plugins", "enabled"], doc.createNode(enabled.filter(n => !platformPlugins.includes(n))))
+  }
+  doc.set(
+    "_default_plugins_installed",
+    doc.createNode([...new Set([...stringsAt(doc, ["_default_plugins_installed"]), ...DEFAULT_PLUGINS])]),
+  )
+  return doc.toString()
+}
+
+/** Lines of a dotenv file, without the assignments of `drop`. Multi-line
+ *  quoted values go with their name. */
+export function filterDotenv(source: string, drop: ReadonlySet<string>): string {
+  const out: string[] = []
+  let skippingQuote: string | undefined
+  for (const line of source.split("\n")) {
+    if (skippingQuote) {
+      if (line.includes(skippingQuote)) skippingQuote = undefined
+      continue
+    }
+    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line)
+    if (!m || !drop.has(m[1]!)) {
+      out.push(line)
+      continue
+    }
+    const quote = /^["']/.exec(m[2]!)?.[0]
+    if (quote && !m[2]!.slice(1).includes(quote)) skippingQuote = quote
+  }
+  return out.join("\n")
+}
+
+function read(path: string): string | undefined {
+  try {
+    return readFileSync(path, "utf8")
+  } catch {
+    return undefined
+  }
+}
+
+/** A plugin that adds a messaging platform (`kind: platform`). */
+function isPlatformPlugin(dir: string): boolean {
+  try {
+    const manifest: unknown = parse(readFileSync(join(dir, "plugin.yaml"), "utf8"))
+    return typeof manifest === "object" && manifest !== null && "kind" in manifest && manifest.kind === "platform"
+  } catch {
+    return false
+  }
+}
+
+export async function prepareHermesSessionHome(
+  ctx: AgentCliStateHomeContext,
+): Promise<AgentCliStateHomePrepared> {
+  const { dir, realHome } = ctx
+  const readPaths: string[] = []
+
+  // plugins/ is the session's own directory, so an install made from inside a
+  // session stays there; each of the operator's plugins is linked into it.
+  const plugins = join(dir, "plugins")
+  const realPlugins = join(realHome, "plugins")
+  mkdirSync(plugins, { recursive: true, mode: 0o700 })
+  for (const entry of readdirSync(plugins, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) rmSync(join(plugins, entry.name))
+  }
+  const platformPlugins: string[] = []
+  for (const name of existsSync(realPlugins) ? readdirSync(realPlugins) : []) {
+    const target = join(realPlugins, name)
+    if (isPlatformPlugin(target)) {
+      platformPlugins.push(name)
+      continue
+    }
+    if (!existsSync(target) || existsSync(join(plugins, name))) continue
+    linkEntry(target, join(plugins, name))
+    readPaths.push(realpathSync(target))
+  }
+
+  let config: string
+  try {
+    config = deriveSessionConfig(read(join(realHome, "config.yaml")) ?? "", platformPlugins)
+  } catch (err) {
+    console.warn(
+      `[adapter-hermes] ${join(realHome, "config.yaml")} is ${err instanceof Error ? err.message : "unreadable"}: ` +
+        `this session runs on hermes' defaults`,
+    )
+    config = deriveSessionConfig("")
+  }
+  replaceFile(join(dir, "config.yaml"), config)
+
+  // Hermes loads `.env` OVER its process env, so a key stored there would beat
+  // the credential this session was given. Link the file, unless it assigns a
+  // name this spawn decided: then the session gets a copy without those.
+  const realEnvFile = join(realHome, ".env")
+  const envFile = join(dir, ".env")
+  rmSync(envFile, { force: true })
+  const dotenv = read(realEnvFile)
+  if (dotenv !== undefined) {
+    const own = filterDotenv(dotenv, ctx.pinnedEnv)
+    if (own === dotenv) {
+      linkEntry(realEnvFile, envFile)
+      readPaths.push(realpathSync(realEnvFile))
+    } else {
+      replaceFile(envFile, own)
+    }
+  }
+
+  // Hermes also keeps a per-USER record of "the" host gateway. A session's
+  // gateway must neither claim it nor find the operator's there.
+  const locks = join(dir, "gateway-locks")
+  mkdirSync(locks, { recursive: true, mode: 0o700 })
+  return { env: { HERMES_GATEWAY_LOCK_DIR: locks }, readPaths }
+}
+
+/** Unlink first: a link left in a reused home must never be written through. */
+function replaceFile(path: string, content: string): void {
+  rmSync(path, { force: true })
+  writeFileSync(path, content, { mode: 0o600 })
+}
+
+// ── gateway lifetime ───────────────────────────────────────────────────
+
+interface GatewayRecord {
+  pid: number
+  startTime: number
+}
+
+/** The gateway `dir` recorded about itself, when it really names this home. */
+function gatewayRecord(dir: string): GatewayRecord | undefined {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(join(dir, "gateway.pid"), "utf8"))
+    if (typeof raw !== "object" || raw === null) return undefined
+    const { pid, start_time, hermes_home } = raw as Record<string, unknown>
+    if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 1) return undefined
+    if (typeof start_time !== "number" || typeof hermes_home !== "string") return undefined
+    if (realpathSync(hermes_home) !== realpathSync(dir)) return undefined
+    return { pid, startTime: start_time }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether `pid` is still the process that wrote the record, not a recycled pid.
+ * Same fingerprint as hermes: `/proc/<pid>/stat` field 22 on Linux, else the
+ * start time in centiseconds (`ps` rounds it to a second). Unknown means no.
+ */
+async function isRecordedProcess({ pid, startTime }: GatewayRecord): Promise<boolean> {
+  if (process.platform === "win32") return false
+  if (process.platform === "linux") {
+    const stat = read(`/proc/${pid}/stat`)
+    const ticks = Number(stat?.slice(stat.lastIndexOf(")") + 2).split(" ")[19])
+    return Math.abs(ticks - startTime) <= 200
+  }
+  const started = await new Promise<string>(resolve => {
+    execFile("ps", ["-o", "lstart=", "-p", String(pid)], { env: { ...process.env, LC_ALL: "C" }, timeout: 5000 }, (err, stdout) =>
+      resolve(err ? "" : stdout.trim()),
+    )
+  })
+  return Math.abs(Date.parse(started) - startTime * 10) <= 3000
+}
+
+/**
+ * Stop the gateway of one session home: SIGTERM, hermes' own graceful stop,
+ * then wait for it to go. The pid comes only from that home's `gateway.pid`,
+ * and only when the record names that home and the process still is the one that
+ * wrote it, so no other gateway can be hit. Never SIGKILL: it can corrupt
+ * state.db, and the idle exit catches a gateway that would not stop.
+ *
+ * On Windows this is a no-op: SIGTERM there is a hard kill.
+ */
+export async function stopHermesSessionGateway(
+  dir: string,
+  opts: { timeoutMs?: number } = {},
+): Promise<void> {
+  const record = gatewayRecord(dir)
+  if (!record || !(await isRecordedProcess(record))) return
+  try {
+    process.kill(record.pid, "SIGTERM")
+  } catch {
+    return
+  }
+  const deadline = Date.now() + (opts.timeoutMs ?? GATEWAY_STOP_TIMEOUT_MS)
+  while (Date.now() < deadline) {
+    try {
+      process.kill(record.pid, 0)
+    } catch {
+      return
+    }
+    await new Promise(r => setTimeout(r, 100))
+  }
+}
+
+export const hermesStateHome: AgentCliStateHome = {
+  env: "HERMES_HOME",
+  defaultDir: HERMES_DEFAULT_HOME_DIR,
+  isolate: "always",
+  share: SHARED,
+  shareReadOnly: SHARED_READ_ONLY,
+  // Rebuilt by hermes on demand: 25 to 30 MB per home, half of it an emergency
+  // disk reserve. state.db, which a resume needs, stays.
+  disposable: [".disk_reserve", "cache", "logs", "models_dev_cache.json", "models_dev_cache.etag"],
+  prepare: prepareHermesSessionHome,
+  release: dir => stopHermesSessionGateway(dir),
+}

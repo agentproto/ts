@@ -2952,7 +2952,7 @@ export function registerExportSessionTool(server: McpServer, ops: ExportSessionO
     "agent_export",
     "Export a clean, human-readable transcript of an agent session. " +
       "Prefers the source the adapter already persists (claude-code: JSONL in " +
-      "~/.claude/projects/; hermes: state.db in ~/.hermes/), falling back to " +
+      "~/.claude/projects/; hermes: the session's own state.db), falling back to " +
       "agentproto's own daemon-captured events.jsonl for every other adapter " +
       "(or once the native store is unreadable). Returns markdown (default) or " +
       "JSON. Works on stopped and running sessions alike. Use after a long " +

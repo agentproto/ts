@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { PassThrough } from "node:stream"
 import { EventEmitter } from "node:events"
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -9,6 +10,7 @@ import {
   readlinkSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
@@ -16,7 +18,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { ChildProcess } from "node:child_process"
 import { resolveCommandSandbox } from "@agentproto/command-sandbox"
-import type { AgentCliDefinition } from "../types.js"
+import type { AgentCliDefinition, AgentCliStateHome, AgentCliStateHomeContext } from "../types.js"
 import { agentCliFrontmatterSchema } from "../schema.js"
 
 /**
@@ -27,15 +29,21 @@ import { agentCliFrontmatterSchema } from "../schema.js"
 
 const spawnCalls: Array<{ bin: string; args: string[]; env: Record<string, string> }> = []
 
+/** ENOENT for the next spawn instead of a child that starts. */
+let failSpawn = false
+
 function fakeChild(): ChildProcess {
-  const child = Object.assign(new EventEmitter(), {
+  const child: ChildProcess = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(),
     stdout: new PassThrough(),
     stderr: new PassThrough(),
     killed: false,
-    kill: vi.fn(),
+    exitCode: null,
+    signalCode: null,
+    kill: vi.fn(() => child.emit("exit", 0, null)),
   }) as unknown as ChildProcess
-  queueMicrotask(() => child.emit("spawn"))
+  const failure = failSpawn ? Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" }) : undefined
+  queueMicrotask(() => (failure ? child.emit("error", failure) : child.emit("spawn")))
   return child
 }
 
@@ -54,8 +62,9 @@ vi.mock("@agentproto/acp/client", () => ({
   createAcpClient: vi.fn(async () => ({
     agentCapabilities: {},
     async newSession() {
-      return { sessionId: "sess-1" }
+      return { sessionId: "sess-1", async close() {} }
     },
+    async close() {},
   })),
 }))
 
@@ -168,6 +177,129 @@ describe("stateHome: isolated adapter home for confined spawns", () => {
   })
 })
 
+describe("stateHome: isolate always", () => {
+  let base: string
+  let realHome: string
+  let released: string[]
+  let contexts: AgentCliStateHomeContext[]
+  const prevHome = process.env.X_HOME
+  beforeEach(() => {
+    spawnCalls.length = 0
+    failSpawn = false
+    released = []
+    contexts = []
+    base = realpathSync(mkdtempSync(join(tmpdir(), "agent-cli-state-home-")))
+    realHome = join(base, "real")
+    mkdirSync(join(realHome, "tools"), { recursive: true })
+    mkdirSync(join(realHome, "skills"))
+    writeFileSync(join(realHome, "auth.json"), "{}")
+    writeFileSync(join(realHome, "gateway.lock"), "")
+    process.env.X_HOME = realHome
+  })
+  afterEach(() => {
+    failSpawn = false
+    if (prevHome === undefined) delete process.env.X_HOME
+    else process.env.X_HOME = prevHome
+    rmSync(base, { recursive: true, force: true })
+  })
+
+  const runtimeWith = (over: Partial<AgentCliStateHome> = {}) =>
+    createAgentCliRuntime(
+      defineHarness({
+        ...codexLike(),
+        stateHome: {
+          env: "X_HOME",
+          defaultDir: ".x",
+          isolate: "always",
+          share: ["auth.json", "skills"],
+          shareReadOnly: ["tools"],
+          prepare: async ctx => {
+            contexts.push(ctx)
+            return { env: { X_EXTRA: "1" } }
+          },
+          release: async dir => {
+            released.push(dir)
+          },
+          ...over,
+        },
+      }),
+    )
+
+  it("gives two unconfined spawns two homes, linking only the declared entries", async () => {
+    const runtime = runtimeWith()
+    const dirs = [join(base, "cfg", "s1"), join(base, "cfg", "s2")]
+    await Promise.all(dirs.map(configDir => runtime.start({ cwd: base, configDir })))
+
+    expect(spawnCalls.map(c => c.env.X_HOME).sort()).toEqual(dirs)
+    expect(spawnCalls.every(c => c.env.X_EXTRA === "1")).toBe(true)
+    for (const dir of dirs) {
+      expect(readlinkSync(join(dir, "auth.json"))).toBe(join(realHome, "auth.json"))
+      expect(readlinkSync(join(dir, "tools"))).toBe(join(realHome, "tools"))
+      expect(existsSync(join(dir, "gateway.lock"))).toBe(false)
+      if (process.platform !== "win32") expect(statSync(dir).mode & 0o777).toBe(0o700)
+    }
+  })
+
+  it("releases a home before reusing it and again when the session closes", async () => {
+    const configDir = join(base, "cfg", "s1")
+    const session = await runtimeWith().start({ cwd: base, configDir })
+    expect(released).toEqual([configDir])
+    await session.close()
+    expect(released).toEqual([configDir, configDir])
+    // The host owns this directory: a later resume needs it.
+    expect(existsSync(configDir)).toBe(true)
+  })
+
+  it("removes a home the host did not give, on close", async () => {
+    const session = await runtimeWith().start({ cwd: base })
+    const dir = spawnCalls[0]!.env.X_HOME!
+    expect(existsSync(dir)).toBe(true)
+    await session.close()
+    expect(released).toEqual([dir])
+    expect(existsSync(dir)).toBe(false)
+    expect(existsSync(join(realHome, "auth.json"))).toBe(true)
+  })
+
+  it("releases the home when the spawn fails", async () => {
+    failSpawn = true
+    await expect(runtimeWith().start({ cwd: base })).rejects.toThrow()
+    expect(released).toHaveLength(1)
+    expect(existsSync(released[0]!)).toBe(false)
+  })
+
+  it("tells prepare which env names the spawn decided, not the ones it inherited", async () => {
+    process.env.X_AMBIENT = "1"
+    try {
+      await runtimeWith().start({
+        cwd: base,
+        env: { X_CALLER: "1" },
+        auth: {
+          mode: "api-key",
+          credential: "k",
+          setEnv: "X_KEY",
+          unsetEnv: ["X_OTHER_KEY"],
+          explicit: true,
+          enforce: "when-configured",
+        },
+      })
+    } finally {
+      delete process.env.X_AMBIENT
+    }
+    const { pinnedEnv, realHome: seen } = contexts[0]!
+    expect(seen).toBe(realHome)
+    for (const name of ["X_CALLER", "X_KEY", "X_OTHER_KEY"]) expect(pinnedEnv.has(name)).toBe(true)
+    expect(pinnedEnv.has("X_AMBIENT")).toBe(false)
+  })
+
+  it("keeps a real directory the session made where a shared one was missing", async () => {
+    const configDir = join(base, "cfg", "s1")
+    mkdirSync(join(configDir, "skills"), { recursive: true })
+    writeFileSync(join(configDir, "skills", "own.md"), "x")
+    await runtimeWith().start({ cwd: base, configDir })
+    expect(readFileSync(join(configDir, "skills", "own.md"), "utf8")).toBe("x")
+  })
+})
+
 describe("stateHome schema", () => {
   const parse = (stateHome: unknown) =>
     agentCliFrontmatterSchema.safeParse({ ...codexLike(), stateHome }).success
@@ -177,6 +309,15 @@ describe("stateHome schema", () => {
     expect(
       parse({ env: "CODEX_HOME", defaultDir: ".codex", share: ["auth.json"], seed: { "config.toml": "project_root_markers = []\n" } }),
     ).toBe(true)
+  })
+
+  it("accepts the isolation fields and rejects an unknown isolate value", () => {
+    const home = { env: "X_HOME", defaultDir: ".x", shareReadOnly: ["tools"], disposable: ["cache"] }
+    const hooks = { prepare: async () => {}, release: async () => {} }
+    expect(parse({ ...home, isolate: "always", ...hooks })).toBe(true)
+    expect(parse({ ...home, isolate: "never" })).toBe(false)
+    expect(parse({ ...home, shareReadOnly: ["../x"] })).toBe(false)
+    expect(parse({ ...home, prepare: "x" })).toBe(false)
   })
 
   it("rejects a home outside $HOME and nested share paths", () => {

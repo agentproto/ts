@@ -14,6 +14,7 @@
  */
 
 import { z } from "zod"
+import type { AgentCliStateHome } from "./types.js"
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,63}$/
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/
@@ -631,8 +632,16 @@ export const agentCliFrontmatterSchema = z
       defaultDir: z.string().min(1).refine(d => !d.startsWith("/") && !d.split("/").includes(".."), {
         message: "defaultDir must be relative to $HOME and stay inside it",
       }),
+      isolate: z.enum(["confined", "always"]).optional(),
       share: z.array(z.string().regex(/^[^/]+$/)).optional(),
+      shareReadOnly: z.array(z.string().regex(/^[^/]+$/)).optional(),
       seed: z.record(z.string().regex(/^[^/]+$/).refine(n => n !== "." && n !== "..", { message: "seed names a file of the home" }), z.string()).optional(),
+      disposable: z.array(z.string().min(1).refine(p => !p.startsWith("/") && !p.split("/").includes(".."), {
+        message: "disposable paths are relative to the home and stay inside it",
+      })).optional(),
+      // Code-only hooks: a markdown manifest cannot carry them.
+      prepare: z.custom<NonNullable<AgentCliStateHome["prepare"]>>(v => typeof v === "function", { message: "prepare must be a function" }).optional(),
+      release: z.custom<NonNullable<AgentCliStateHome["release"]>>(v => typeof v === "function", { message: "release must be a function" }).optional(),
     }).strict().optional(),
     credentialDataHome: z.object({
       env: z.string().regex(/^[A-Z][A-Z0-9_]*$/),

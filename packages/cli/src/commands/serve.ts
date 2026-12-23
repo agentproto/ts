@@ -686,7 +686,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
           : {}),
         commandPreview:
           `${adapter.handle.bin} ${(adapter.handle.bin_args ?? []).join(" ")}`.trim(),
-        ...(slug === "hermes" ? { readUsage: (sid: string) => readHermesUsage(sid) } : {}),
+        ...(slug === "hermes" ? { readUsage: (sid: string, ctx?: { configDir?: string }) => readHermesUsage(sid, ctx) } : {}),
         ...(slug === "opencode" ? { readUsage: (sid: string, ctx?: { cwd?: string; configDir?: string }) => readOpenCodeUsage(sid, ctx) } : {}),
         // claude-agent-acp's usage_update carries no input/output/cache
         // split — Claude Code's own transcript JSONL does.
@@ -1093,7 +1093,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
         terminalUsageReaders: createTerminalUsageReaders({
           "claude-code": (sid, ctx) => readClaudeCodeUsage(sid, ctx),
           opencode: (sid, ctx) => readOpenCodeUsage(sid, ctx),
-          hermes: sid => readHermesUsage(sid),
+          hermes: (sid, ctx) => readHermesUsage(sid, ctx),
         }),
         // Injected port behind `sessions.ts`'s exit-time sandbox checkpoint
         // gc (`SandboxCheckpointReclaimer`): a terminal sandboxed session

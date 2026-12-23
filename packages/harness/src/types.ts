@@ -969,7 +969,8 @@ export interface AgentCliDefinition {
    * `~/.codex`). When the spawn is OS-confined (`fsZones` / `commandSandbox`),
    * `$HOME` is denied, so the driver points `env` at an isolated per-session
    * home (the host's `configDir` when given) and links only `share` back to
-   * the real one. Unconfined spawns are untouched. See `state-home.ts`.
+   * the real one. Unconfined spawns are untouched unless the declaration says
+   * `isolate: "always"`. See `state-home.ts`.
    */
   stateHome?: AgentCliStateHome
   /**
@@ -1718,11 +1719,25 @@ export interface AgentCliStateHome {
   /** Default home relative to `$HOME` when `env` is unset (codex: `.codex`). */
   defaultDir: string
   /**
-   * Files of the real home symlinked into the isolated one and granted
-   * read+write through the sandbox — the login file (codex: `auth.json`), so
-   * auth works and a token refresh lands in the operator's real login.
+   * Which spawns get their own home. `"confined"` (default): only OS-confined
+   * ones, see {@link AgentCliDefinition.stateHome}. `"always"`: every spawn,
+   * for a CLI whose home is also its PROCESS boundary (hermes 1.x: one
+   * background gateway per `HERMES_HOME` serves every client of that home with
+   * the first client's env, so two sessions sharing a home share a system
+   * prompt and credentials).
+   */
+  isolate?: "confined" | "always"
+  /**
+   * Entries (files or directories) of the real home symlinked into the
+   * isolated one and granted read+write through the sandbox: the login file
+   * (codex: `auth.json`), so auth works and a token refresh lands in the
+   * operator's real login. An entry the real home lacks is skipped, and a real
+   * directory the CLI created in its place is kept.
    */
   share?: string[]
+  /** Same links, but granted READ only when the spawn is OS-confined: installed
+   *  code and assets a confined agent must not be able to rewrite. */
+  shareReadOnly?: string[]
   /**
    * Files written into the isolated home on every confined spawn, keyed by
    * name relative to it, overwriting what is there. Codex: a `config.toml`
@@ -1731,6 +1746,54 @@ export interface AgentCliStateHome {
    * aborts on the EPERM: "failed to load workspace requirements").
    */
   seed?: Record<string, string>
+  /**
+   * Cache paths of the isolated home, relative to it, that session GC may
+   * delete once the session is dead: what the CLI rebuilds, never what a
+   * resume needs. Recorded in the session cache manifest on
+   * `isolate: "always"` spawns.
+   */
+  disposable?: string[]
+  /**
+   * Code-only (no manifest form): finish the isolated home before the CLI
+   * starts, for what a link or a constant file cannot express, such as a
+   * config derived from the operator's. Runs on every isolated spawn, after
+   * `share` / `seed`. A rejection fails the spawn. Never log what it reads:
+   * the real home holds credentials.
+   */
+  prepare?: (ctx: AgentCliStateHomeContext) => Promise<AgentCliStateHomePrepared | void>
+  /**
+   * Code-only: stop whatever the CLI left running in an isolated home once the
+   * session's own process tree is gone (hermes 1.x: the background gateway).
+   * Called when the session closes, when its start fails, and before a respawn
+   * reuses the directory, so a leftover process never serves the new spawn with
+   * the old env. Must act on that directory only, must be bounded in time, and
+   * is a no-op when nothing runs there.
+   */
+  release?: (dir: string) => Promise<void>
+}
+
+/** What {@link AgentCliStateHome.prepare} works from. */
+export interface AgentCliStateHomeContext {
+  /** The isolated home (exists, mode 0700). */
+  dir: string
+  /** The operator's real home. May not exist. */
+  realHome: string
+  /** The env the CLI is about to be spawned with. */
+  env: Readonly<Record<string, string>>
+  /**
+   * Env var names this spawn decided itself (resolved billing credential and
+   * the vars scrubbed with it, mode/option env, the host's `env`), as opposed
+   * to what it inherited. A dotenv file in the real home must not override
+   * them in the CLI.
+   */
+  pinnedEnv: ReadonlySet<string>
+}
+
+export interface AgentCliStateHomePrepared {
+  /** Extra env for the CLI. */
+  env?: Record<string, string>
+  /** Extra read-only sandbox grants (resolved paths). */
+  readPaths?: string[]
 }
 
 /** Filesystem zones handed to the driver — see {@link AgentCliStartOptions.fsZones}. */

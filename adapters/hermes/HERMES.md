@@ -14,7 +14,7 @@ install:
 version_check:
   cmd: hermes --version
   parse: "(\\d+\\.\\d+\\.\\d+)"
-  range: ">=0.13.0 <1.0.0"
+  range: ">=0.13.0 <2.0.0"
   timeout_ms: 5000
 auth:
   ref: ./SECRETS.md
@@ -60,19 +60,16 @@ modes:
     description: Standard interactive mode — loads ~/.hermes/config.yaml and auto-injects rules/memory/preloaded skills as usual.
   - id: lean
     description: >-
-      Skip ~/.hermes/config.yaml, cutting the skills/rules/memory scaffolding
-      hermes would otherwise preload into context. Composed as
-      `hermes --ignore-user-config acp` — the global flag MUST precede the
-      `acp` subcommand baked into `bin_args`, which is why this needs
-      `bin_args_prepend` rather than `bin_args_append`.
-    bin_args_prepend: ["--ignore-user-config"]
+      Same as `default`: hermes has no flag that shrinks its preloaded context
+      (a measured no-op, kept so existing presets still resolve).
+    status: noop
 options:
   - id: skills
     type: string
     description: >-
       Preload one or more agentskills.io-compatible skills for the session
       (comma-separate for multiple), via hermes' `--skills` global flag.
-      Same prepend-before-`acp` constraint as the `lean` mode.
+      The flag must precede the `acp` subcommand baked into `bin_args`.
     bin_args_prepend: ["--skills", "{value}"]
   - id: model
     type: string
@@ -146,6 +143,44 @@ Two consequences an operator should know:
 RuntimeConfigError — so the budget arm can never silently burn premium
 Anthropic spend.
 
+## One private home per session
+
+Since 1.x `hermes acp` is only a viewer. A background gateway, one per
+`HERMES_HOME`, runs the sessions with the env of whichever client started it.
+On a shared `~/.hermes` a second session would answer with the first one's
+system prompt and bill the first one's API key. So every session gets its own
+`HERMES_HOME`: the session's config dir (stable across restarts, so resume
+works), or a temp dir removed on close when the host gives none. 0.x uses the
+same layout; it does not need it, but the version is not known before the spawn.
+
+| | |
+| --- | --- |
+| **Shared, both ways** (links) | logins (`auth.json`, `.anthropic_oauth.json`, `google_*.json`, `mcp-tokens`), `SOUL.md`, `memories`, `skills`, `plugin-data`, the public model catalogue cache |
+| **Shared, read** (links) | `installs`, `tools`, `bin`, `node`, `models`, `runtimes`, `scripts`, `skins`, `skill-bundles`, each installed plugin |
+| **Private copy** | `config.yaml`, derived at every spawn: messaging platforms and the web app off, idle exit at 60 s. `.env` is linked, or copied without the names agentproto sets for this session |
+| **Private** | `state.db` (history), `gateway.*`, `cron`, `logs`, `cache`, `hooks`, everything else |
+
+What this changes for a session:
+
+- What it learns (`memories`, `skills`) is still kept in the real home.
+- A settings change, a cron job or a plugin install made from inside a session
+  stays in that session. A cron job stops with it.
+- It cannot message through your Telegram, Slack, ... accounts: two gateways on
+  one bot would steal each other's updates.
+- `hermes sessions list` does not show it unless `HERMES_HOME` points at its
+  home. `agentproto sessions export` finds it.
+- A key in `~/.hermes/.env` no longer beats the one agentproto was given.
+- A native terminal resume (`hermes --resume <id> --tui`) runs in the session's
+  home, without the key agentproto injected: it needs a login hermes can find.
+- A login made inside a session is kept only if that login file already existed.
+
+Each 1.x session runs its own gateway (about 580 MB resident, measured on macOS
+with 1.0.8). agentproto stops it when the session closes. If agentproto died
+first, the gateway leaves by itself 60 to 90 s after its last client.
+
+`hermes acp` needs an optional package on 1.x. If the spawn fails with a message
+about it, run `hermes pm install --extra acp`.
+
 ## System prompt (agentproto plugin)
 
 Hermes' ACP server exposes no system-prompt channel — it builds its agent
@@ -155,8 +190,8 @@ can add cache-safe system-prompt sections, so this package ships a small
 plugin (`plugin/agentproto-system-prompt/`):
 
 - it reads the path in `AGENTPROTO_SYSTEM_PROMPT_FILE` (set per session by
-  agentproto — one `hermes acp` process per session, so the env var always
-  reaches the plugin's process),
+  agentproto, whose private hermes home per session gives each one its own
+  gateway, so the env var always reaches the right process),
 - registers the file's text as sections `agentproto.system-prompt.00`,
   `.01`, … at position `after_memory`, each ≤ 3900 chars (split on
   paragraph boundaries when possible),
@@ -211,7 +246,8 @@ process isolation; the runner change is one field, no driver edits.
 
 ## Versioning
 
-Hermes pre-1.0 versions API surface frequently. The
-`version_check.range` pin is conservative (`>=0.13.0 <1.0.0`). Bump
+Hermes changes its API surface frequently. The
+`version_check.range` pin is `>=0.13.0 <2.0.0`: 1.x is safe only
+because of the private homes described above. Bump
 the manifest's `version` whenever Hermes ships a behaviour or
 protocol change that affects this binding.

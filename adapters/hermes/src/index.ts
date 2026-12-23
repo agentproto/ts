@@ -16,6 +16,7 @@
  * profile.
  */
 
+import { existsSync } from "node:fs"
 import { join } from "node:path"
 import {
   createAgentCliRuntime,
@@ -31,7 +32,8 @@ import type {
   CredSource,
   ProviderCapability,
 } from "@agentproto/provider-kit"
-import { MAX_HERMES_SYSTEM_PROMPT_CHARS } from "./system-prompt-plugin.js"
+import { hermesStateHome } from "./session-home.js"
+import { MAX_HERMES_SYSTEM_PROMPT_CHARS, resolveHermesHome } from "./system-prompt-plugin.js"
 
 /**
  * Build hermes's model menu from the shared provider catalog instead of a
@@ -93,7 +95,7 @@ export const hermes: AgentCliHandle = defineHarness({
   version_check: {
     cmd: "hermes --version",
     parse: "(\\d+\\.\\d+\\.\\d+)",
-    range: ">=0.13.0 <1.0.0",
+    range: ">=0.13.0 <2.0.0",
     timeout_ms: 5000,
   },
   // hermes is a git install (its own install.sh), so the latest version is
@@ -123,6 +125,10 @@ export const hermes: AgentCliHandle = defineHarness({
   // model already fixes the route → derived-from-model.
   routeSelection: "derived-from-model",
   sandbox: "./SANDBOX.md",
+  // Every session runs in its own HERMES_HOME, and with 1.x therefore on its
+  // own background gateway: that process serves all clients of a home with the
+  // first one's env, i.e. its system prompt and API key. See session-home.ts.
+  stateHome: hermesStateHome,
   protocol: "acp",
   acp: "./hermes-acp.ACP.md",
   session: {
@@ -220,17 +226,14 @@ export const hermes: AgentCliHandle = defineHarness({
     {
       id: "lean",
       description:
-        "Skip ~/.hermes/config.yaml, cutting the skills/rules/memory scaffolding hermes " +
-        "would otherwise preload into context. Composed as `hermes --ignore-user-config " +
-        "acp` — the global flag MUST precede the `acp` subcommand baked into `bin_args`, " +
-        "which is why this needs bin_args_prepend rather than bin_args_append.",
-      bin_args_prepend: ["--ignore-user-config"],
+        "Same as `default`: hermes has no flag that shrinks its preloaded context.",
       status: "noop",
       status_note:
-        "Measured no-op: --ignore-user-config skips ~/.hermes/config.yaml, but hermes " +
-        "skills live in a separate skills dir (not config), so prompt-size is " +
-        "byte-identical. The real lean lever is narrowing the mounted toolset, not " +
-        "this flag.",
+        "Measured no-op with `--ignore-user-config`, the flag this mode used to pass: hermes " +
+        "skills live in a separate skills dir (not config), so prompt-size was " +
+        "byte-identical. The flag is gone because hermes 1.x refuses it over ACP without a " +
+        "model and a provider on the command line. The real lean lever is narrowing the " +
+        "mounted toolset.",
     },
   ],
   options: [
@@ -239,8 +242,8 @@ export const hermes: AgentCliHandle = defineHarness({
       type: "string" as const,
       description:
         "Preload one or more agentskills.io-compatible skills for the session " +
-        "(comma-separate for multiple), via hermes' `--skills` global flag. Same " +
-        "prepend-before-`acp` constraint as the `lean` mode.",
+        "(comma-separate for multiple), via hermes' `--skills` global flag, " +
+        "which MUST precede the `acp` subcommand baked into `bin_args`.",
       bin_args_prepend: ["--skills", "{value}"],
     },
     {
@@ -406,8 +409,6 @@ export const hermesCapabilities: CapabilityStrategy = async (def, ctx) => {
   }
 }
 
-import { homedir } from "node:os"
-
 /** Cumulative usage `readHermesUsage` returns; absent = not reported. */
 export interface HermesUsage {
   costUsd?: number
@@ -446,6 +447,16 @@ export function hermesRowUsage(row: HermesSessionUsageRow): HermesUsage {
   }
 }
 
+/**
+ * The state.db holding a session: the one of its private home (`configDir`, the
+ * directory the session was spawned with), else the operator's own, for a
+ * hermes run outside agentproto or a session older than per-session homes.
+ */
+export function hermesStateDbPath(configDir?: string): string {
+  const own = configDir ? join(configDir, "state.db") : undefined
+  return own && existsSync(own) ? own : join(resolveHermesHome(), "state.db")
+}
+
 /** Best-effort read of a hermes session's cost/token usage from its state.db.
  *
  *  hermes writes the per-turn cost to state.db slightly AFTER the ACP turn
@@ -455,9 +466,10 @@ export function hermesRowUsage(row: HermesSessionUsageRow): HermesUsage {
  *  hang the caller (the turn-end path awaits this). */
 export async function readHermesUsage(
   sessionId: string,
+  ctx?: { configDir?: string },
 ): Promise<HermesUsage | null> {
   try {
-    const dbPath = join(homedir(), ".hermes", "state.db")
+    const dbPath = hermesStateDbPath(ctx?.configDir)
     const ATTEMPTS = 6
     const DELAY_MS = 130
     let last: HermesUsage | null = null
@@ -483,6 +495,13 @@ export async function readHermesUsage(
   }
 }
 
+export {
+  HERMES_GATEWAY_IDLE_EXIT_SECONDS,
+  deriveSessionConfig,
+  filterDotenv,
+  hermesStateHome,
+  stopHermesSessionGateway,
+} from "./session-home.js"
 export {
   HERMES_SYSTEM_PROMPT_PLUGIN_NAME,
   MAX_HERMES_SYSTEM_PROMPT_CHARS,

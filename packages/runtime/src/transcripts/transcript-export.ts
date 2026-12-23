@@ -4,7 +4,7 @@
  *
  *   native — the adapter's OWN persistence, re-read after the fact:
  *     claude-code            — ~/.claude/projects/<cwd-encoded>/<sessionId>.jsonl
- *     hermes                 — ~/.hermes/state.db via node:sqlite (read-only)
+ *     hermes                 — the session home's (or ~/.hermes) state.db via node:sqlite (read-only)
  *     codex                  — $CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl
  *     opencode               — ~/.local/share/opencode/opencode.db via node:sqlite
  *     mastracode-inprocess   — ~/.agentproto/mastracode-inprocess/storage.db (Mastra libsql)
@@ -26,12 +26,13 @@
 import { agentprotoHome } from "../agentproto-home.js"
 import { createReadStream, existsSync, promises as fs, type Dirent } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { createInterface } from "node:readline"
 import type { SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
 import { HANDOFF_PROMPT_OPENER, HANDOFF_PROMPT_SOURCE } from "../orchestration/handoff-markers.js"
 import { formatToolCall } from "../tools/tool-presenter.js"
 import { sessionEventsPath } from "./transcript-writer.js"
+import { hermesStateDbPath } from "./hermes-home.js"
 import { claudeCodeProjectDir } from "../conversations/conversation-store.js"
 import type { ConversationCandidate } from "../conversations/conversation-store.js"
 import {
@@ -508,10 +509,9 @@ async function openHermesDb(dbPath: string): Promise<SqliteDb> {
   }
 }
 
-export async function exportHermesSession(adapterSessionId: string): Promise<ExportedSession> {
-  const dbPath = join(homedir(), ".hermes", "state.db")
+export async function exportHermesSession(adapterSessionId: string, configDir?: string): Promise<ExportedSession> {
+  const dbPath = hermesStateDbPath(configDir)
   const db = await openHermesDb(dbPath)
-
   const session = withRetryOnBusy(
     () =>
       db
@@ -628,7 +628,7 @@ export async function exportHermesSession(adapterSessionId: string): Promise<Exp
 
   // Fire-and-forget: cross-check our row count against the binary's export.
   // Non-blocking — a mismatch only logs a warning, it never fails the call.
-  void crossValidateHermesExport(adapterSessionId, messages.length).catch(() => {})
+  void crossValidateHermesExport(adapterSessionId, messages.length, id => defaultHermesRunner(id, dirname(dbPath))).catch(() => {})
 
   return { meta, messages }
 }
@@ -662,9 +662,9 @@ export async function discoverHermesSessions(
   cwd: string,
   since?: string,
   expectedId?: string,
+  configDir?: string,
 ): Promise<ConversationCandidate[]> {
-  const dbPath = join(homedir(), ".hermes", "state.db")
-
+  const dbPath = hermesStateDbPath(configDir)
   let db: SqliteDb
   try {
     db = await openHermesDb(dbPath)
@@ -735,7 +735,7 @@ export interface HermesCrossValidationResult {
 
 /** Default subprocess runner: spawns `hermes sessions export --session-id <id> -`
  *  and returns stdout. Throws with `.code="ENOENT"` when the binary isn't on PATH. */
-async function defaultHermesRunner(adapterSessionId: string): Promise<string> {
+async function defaultHermesRunner(adapterSessionId: string, home: string): Promise<string> {
   const { spawn } = await import("node:child_process")
   return new Promise<string>((resolve, reject) => {
     const chunks: Buffer[] = []
@@ -743,7 +743,7 @@ async function defaultHermesRunner(adapterSessionId: string): Promise<string> {
     const proc = spawn(
       "hermes",
       ["sessions", "export", "--session-id", adapterSessionId, "-"],
-      { stdio: ["ignore", "pipe", "pipe"] },
+      { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HERMES_HOME: home } },
     )
     proc.stdout.on("data", (chunk: Buffer) => chunks.push(chunk))
     proc.stderr.on("data", (chunk: Buffer) => errChunks.push(chunk))
@@ -771,7 +771,7 @@ async function defaultHermesRunner(adapterSessionId: string): Promise<string> {
 export async function crossValidateHermesExport(
   adapterSessionId: string,
   sqliteCount: number,
-  _runner: (id: string) => Promise<string> = defaultHermesRunner,
+  _runner: (id: string) => Promise<string> = id => defaultHermesRunner(id, dirname(hermesStateDbPath())),
 ): Promise<HermesCrossValidationResult | null> {
   let stdout: string
   try {
@@ -1898,7 +1898,7 @@ const EXPORT_STRATEGIES: Record<string, ExportStrategy> = {
     exportSession: exportClaudeCodeSession,
   },
   hermes: {
-    exportSession: (id: string) => exportHermesSession(id),
+    exportSession: (id: string, _cwd?: string, configDir?: string) => exportHermesSession(id, configDir),
   },
   codex: {
     exportSession: (id: string, _cwd?: string, configDir?: string) => exportCodexSession(id, configDir),

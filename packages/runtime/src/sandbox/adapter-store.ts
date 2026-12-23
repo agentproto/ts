@@ -25,10 +25,9 @@
  * the session's own box-side id (`SessionDescriptor.adapterSessionId` on a
  * sandbox row is exactly that id — the proxy's `sessionId` is the box
  * daemon's remote session id). Adapters that ignore the isolated dir and keep
- * a shared global store (hermes' `~/.hermes/state.db`, a non-confined
- * codex's `~/.codex`, …) have nothing per-session to ship — their store is
- * simply absent here, and a restart falls back to the digest handoff as
- * before.
+ * a shared global store (a non-confined codex's `~/.codex`, …) have nothing
+ * per-session to ship: their store is simply absent here, and a
+ * restart falls back to the digest handoff as before.
  */
 
 import { existsSync } from "node:fs"

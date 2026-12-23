@@ -430,10 +430,16 @@ export function registerTerminalRestartTools(ctx: SessionToolsContext): void {
           // (adapterSlug/adapterConfigDir gone by design), so replay
           // whatever env the earlier hop recorded — see `ptyResumeEnv`'s doc
           // on why that's the only way this survives more than one restart.
-          const envVarName =
+          const resume =
             strategy.kind === "pty-native" && prev.adapterSlug
-              ? RESUME_STRATEGIES[prev.adapterSlug]?.configDirEnvVar
+              ? RESUME_STRATEGIES[prev.adapterSlug]
               : undefined
+          // A dir that is not really the provider's store (a hermes session
+          // older than private homes) is left out: the global one applies.
+          const envVarName =
+            augmented.adapterConfigDir && resume?.ownsConfigDir?.(augmented.adapterConfigDir) === false
+              ? undefined
+              : resume?.configDirEnvVar
           const ptyEnv: Record<string, string> | undefined =
             strategy.kind === "pty-native"
               ? envVarName && augmented.adapterConfigDir

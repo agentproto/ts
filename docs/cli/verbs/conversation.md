@@ -17,7 +17,7 @@ ls`](./worktree.md#ls)).
 
 An agentproto session and the provider's own conversation (a claude-code
 `.jsonl` under `~/.claude/projects/…`, or a hermes row in
-`~/.hermes/state.db`) used to be linked only by RE-DERIVING the path on
+its home's `state.db`) used to be linked only by RE-DERIVING the path on
 every read from `cwd` + `adapterSessionId` — brittle (cwd drift, an
 encoder bug that mishandled dotted paths) and blind to subagent
 transcripts. The daemon now writes a small, append-only record of that

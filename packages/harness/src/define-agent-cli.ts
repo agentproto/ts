@@ -296,6 +296,14 @@ export function createAgentCliRuntime(
       // (`explicit`). An unconfigured `when-configured` adapter (codex/hermes/
       // claude-sdk with no auth) does NOT engage → runs ambient, unchanged.
       const authSpec = opts?.auth
+      // Names this spawn decided itself, as opposed to inheriting them. A CLI
+      // that loads a dotenv file over its env must not undo these (see
+      // `AgentCliStateHomeContext.pinnedEnv`).
+      const pinnedEnv = new Set<string>([
+        ...Object.keys(composed.env),
+        ...composed.envUnset,
+        ...Object.keys(opts?.env ?? {}),
+      ])
       let credentialDataDir: string | undefined
       // A gateway mode (moonshot/openrouter) or an explicit `auth_token`
       // option already injected ANTHROPIC_AUTH_TOKEN into composed.env for
@@ -353,6 +361,7 @@ export function createAgentCliRuntime(
         // spawn's own config explicitly assigned.
         for (const key of authSpec.unsetEnv) {
           if (!(key in composed.env)) delete env[key]
+          pinnedEnv.add(key)
         }
         // File-based (external) subscription — codex/gemini: the CLI reads its
         // OWN local-login file (`~/.codex/auth.json`, …), so there is no bearer
@@ -432,12 +441,14 @@ export function createAgentCliRuntime(
         // (that would HIDE the very file this spawn bills through).
         if (authSpec.credential !== undefined) {
         env[authSpec.setEnv] = authSpec.credential
+        pinnedEnv.add(authSpec.setEnv)
         if (authSpec.extraEnv) {
           for (const [key, value] of Object.entries(authSpec.extraEnv)) {
             // A mode (e.g. a lean context profile) may already carry a JSON config
             // under the same key; layer the credential's block over it rather
             // than clobbering it. Ambient env is never merged in.
             env[key] = key in composed.env ? mergeJsonEnvValue(composed.env[key]!, value) : value
+            pinnedEnv.add(key)
           }
         }
         // A CLI whose own stored login (opencode's console account in its
@@ -942,13 +953,37 @@ export function createAgentCliRuntime(
           extraWritePaths.push(p)
         }
       }
-      if (definition.stateHome && (await willConfine())) {
-        const isolated = prepareIsolatedStateHome(definition.stateHome, {
+      // `isolate: "always"` gives the CLI its own home on every spawn. Only
+      // that kind can have left a process behind in it, so only that kind has
+      // something to release.
+      const stateHome = definition.stateHome
+      let releaseStateHome = async (): Promise<void> => {}
+      if (stateHome && (stateHome.isolate === "always" || (await willConfine()))) {
+        const isolated = await prepareIsolatedStateHome(stateHome, {
           ...(opts?.configDir ? { configDir: opts.configDir } : {}),
           env,
+          pinnedEnv,
         })
-        env[definition.stateHome.env] = isolated.dir
+        Object.assign(env, isolated.env)
+        env[stateHome.env] = isolated.dir
         extraWritePaths.push(...isolated.writePaths)
+        extraReadPaths.push(...isolated.readPaths)
+        if (stateHome.isolate === "always") {
+          if (opts?.configDir) recordSessionCachePaths(opts.configDir, stateHome.disposable ?? [])
+          releaseStateHome = async () => {
+            try {
+              await stateHome.release?.(isolated.dir)
+              // No host dir means nothing can resume from it, and it holds a
+              // derived config: remove it with the session.
+              if (isolated.temporary) rmSync(isolated.dir, { recursive: true, force: true })
+            } catch (err) {
+              console.warn(
+                `[agent-cli] ${definition.id}: could not release ${isolated.dir}: ` +
+                  `${err instanceof Error ? err.message : String(err)}`,
+              )
+            }
+          }
+        }
       }
       // The isolated credential data home is inherited by everything the
       // agent runs, so a tool deriving its cache from it (pnpm's store) would
@@ -1079,6 +1114,7 @@ export function createAgentCliRuntime(
           })
         })
         if (spawnFailure) {
+          await releaseStateHome()
           const isEnoent =
             (spawnFailure as NodeJS.ErrnoException).code === "ENOENT"
           // Node reports a nonexistent WORKING DIRECTORY as the byte-identical
@@ -1234,6 +1270,7 @@ export function createAgentCliRuntime(
         // connection closed".
         await arm.close().catch(() => {})
         if (child && !child.killed) child.kill("SIGTERM")
+        await releaseStateHome()
         throw spawnErrorWithStderr(err, stderrBuf, definition.id)
       }
 
@@ -1257,6 +1294,7 @@ export function createAgentCliRuntime(
         const { requested, reason } = arm.modelApplyRejection
         await arm.close().catch(() => {})
         if (child && !child.killed) child.kill("SIGTERM")
+        await releaseStateHome()
         throw derivedModelRefusalError(definition, requested, reason)
       }
 
@@ -1276,6 +1314,7 @@ export function createAgentCliRuntime(
         ) {
           await arm.close().catch(() => {})
           if (child && !child.killed) child.kill("SIGTERM")
+          await releaseStateHome()
           throw derivedModelRefusalError(
             definition,
             String(optModel),
@@ -1391,12 +1430,17 @@ export function createAgentCliRuntime(
             }
           : {}),
         async close() {
-          await arm.close()
-          // The whole tree, not just `child`: that is usually an npx/npm-exec
-          // wrapper that may ignore SIGTERM, with the real adapter (and its
-          // MCP servers / headless Chrome) running underneath it.
-          if (child) await terminateChildTree(child)
-          if (systemPromptTmpDir) rmSync(systemPromptTmpDir, { recursive: true, force: true })
+          try {
+            await arm.close()
+          } finally {
+            // The whole tree, not just `child`: that is usually an npx/npm-exec
+            // wrapper that may ignore SIGTERM, with the real adapter (and its
+            // MCP servers / headless Chrome) running underneath it.
+            if (child) await terminateChildTree(child)
+            // After the tree: a client still attached could restart what this stops.
+            await releaseStateHome()
+            if (systemPromptTmpDir) rmSync(systemPromptTmpDir, { recursive: true, force: true })
+          }
         },
       }
     },

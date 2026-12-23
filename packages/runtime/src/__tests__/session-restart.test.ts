@@ -12,7 +12,7 @@
  *   - unsupported (generic `command` session)
  */
 
-import { afterEach, beforeEach, describe, it, expect } from "vitest"
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest"
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, utimesSync, mkdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -1439,6 +1439,47 @@ describe("session_restart — pty-native/pty-plain env threading (CLAUDE_CONFIG_
 
     await close()
     registry.shutdown()
+  })
+
+  it("pty-native: a hermes session resumes in its private HERMES_HOME, one older than private homes in the global one", async () => {
+    vi.stubEnv("HERMES_HOME", "/ambient")
+    const root = mkdtempSync(join(tmpdir(), "session-restart-hermes-"))
+    const own = join(root, "own")
+    const old = join(root, "old")
+    mkdirSync(own)
+    mkdirSync(old)
+    writeFileSync(join(own, "state.db"), "")
+    try {
+      for (const [configDir, expected] of [
+        [own, own],
+        [old, "/ambient"],
+      ]) {
+        const { factory, calls: ptyCalls } = makeRecordingPtyFactory()
+        const { client, registry, close } = await buildHarness({ nativeTerminalResume: true }, undefined, factory)
+        const prev = registry.spawnAgent({
+          workspaceSlug: "default",
+          cwd: process.cwd(),
+          agentSession: fakeAgentSession("hermes"),
+          adapterSlug: "hermes",
+          nativeTerminalResume: true,
+          adapterConfigDir: configDir!,
+        })
+        prev.resumeMetadata = { hermesResumeId: "h-1" }
+        registry.kill(prev.id)
+        const result = await client.callTool({
+          name: "session_restart",
+          arguments: { idOrName: prev.id, preferNativeTerminal: true },
+        })
+        expect(result.isError).toBeFalsy()
+        expect(ptyCalls[0]?.argv).toEqual(["hermes", "--resume", "h-1", "--tui"])
+        expect(ptyCalls[0]?.env?.HERMES_HOME).toBe(expected)
+        await close()
+        registry.shutdown()
+      }
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it("pty-native: no adapterConfigDir on the descriptor → no CLAUDE_CONFIG_DIR override (legacy row, unchanged behaviour)", async () => {
