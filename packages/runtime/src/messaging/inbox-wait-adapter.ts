@@ -111,9 +111,10 @@ export function createInboxWaitAdapter(deps: InboxWaitAdapterDeps): WaitDetachAd
     async subscribe(args, job: ToolJobHandle) {
       // Synchronous from here to the end of the arming: no await before the listener is live.
       disarm(job.jobId)
-      const callerId = job.callerSessionId
       const filter = inboxFilterOf(args)
       const offBus = sessionEvents.on("session:message", ev => {
+        // The caller is read live: a restart moves the job to the successor row.
+        const callerId = job.callerSessionId
         if (ev.sessionId !== callerId || ev.urgency === "fyi") return
         const msg = registry.findReceivedMessage(callerId, ev.messageId)
         if (!msg || msg.urgency === "fyi" || !matchesMessageFilter(msg, filter)) return
@@ -124,7 +125,7 @@ export function createInboxWaitAdapter(deps: InboxWaitAdapterDeps): WaitDetachAd
       let timer: ReturnType<typeof setTimeout> | undefined
       if (args.wakeAfterMs !== undefined) {
         timer = setTimeout(() => {
-          const pending = pendingChildrenOf(registry, callerId)
+          const pending = pendingChildrenOf(registry, job.callerSessionId)
           job.timeOut(
             pending.length > 0
               ? `inbox_wait: no matching message after ${args.wakeAfterMs} ms. Children still working: ${pending.join(", ")}.`

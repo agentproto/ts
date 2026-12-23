@@ -18,14 +18,17 @@ describe("agentproto-apps-sync", () => {
 
     const catalog = await syncApps(baseDir)
     expect(catalog.map((e) => e.appId).sort()).toEqual([
-      "@agentproto/code-team",
       "@agentproto/config",
-      "@agentproto/content-team",
       "@agentproto/mail-triage",
       "@agentproto/media-viewer",
       "@agentproto/ops-panel",
       "@agentproto/session-viewer",
     ])
+
+    // The retired Code Team and Content Team apps are no longer emitted.
+    for (const slug of ["code-team", "content-team"]) {
+      await expect(access(join(baseDir, slug))).rejects.toThrow()
+    }
 
     for (const entry of catalog) {
       await expect(access(join(entry.dir, ".agentproto", "APP.md"))).resolves.toBeUndefined()
@@ -36,7 +39,7 @@ describe("agentproto-apps-sync", () => {
     const raw = await readFile(catalogPath, "utf8")
     const parsed = JSON.parse(raw)
     expect(Array.isArray(parsed.apps)).toBe(true)
-    expect(parsed.apps).toHaveLength(7)
+    expect(parsed.apps).toHaveLength(5)
     expect(parsed.apps[0]).toMatchObject({
       appId: expect.any(String),
       name: expect.any(String),

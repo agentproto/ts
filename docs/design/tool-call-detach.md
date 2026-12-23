@@ -258,7 +258,7 @@ Three tools, one family doc (`tool-docs/tool-jobs.ts`):
 
 | Tool | Effect |
 |---|---|
-| `tool_job_get` | Status, progress and, once settled, the full result. A caller reads only its own jobs and those of its descendants. |
+| `tool_job_get` | Status, progress and, once settled, the full result. A caller reads only its own jobs and those of its descendants; `tool_job_get` also reads the jobs of a session it succeeds (`continuedTo` chain). |
 | `tool_job_list` | The caller's open and recent jobs. |
 | `tool_job_cancel` | Aborts the job's signal and settles it as `cancelled`. |
 
@@ -369,6 +369,37 @@ boot is reported as `host-restart`, as for any tool. A subscription kept on
 disk (an approval's wake target, a one-shot follow) survives the restart and
 then delivers by its own path.
 
+**Superseded caller.** When the caller's row is replaced by a successor (a restart,
+a migrate, a continue-fresh: the registry's `continued` retirement event, raised
+synchronously when the successor is adopted and before any kill of the old row),
+its open jobs move to the successor: `callerSessionId`, the per-caller open count
+and the durable record change, and the reports still waiting in the batch (open
+window, held for a question, retry, or in flight) are re-keyed to it. What moves is
+what had already detached, plus reports waiting or in flight. A call that had not
+detached yet ends with its request: a real restart closes the old request, and an
+aborted request before the threshold ends the call as for any tool (the job is
+dropped, nothing is left open). The registry still changes the caller of such a job
+whose request survives, so it never reports to a retired row, and the cap and
+`canDetach` then read that current caller. The kill that follows finds nothing to cancel or drop, and a sandbox
+restart (the old row is never killed) is covered by the same event. Rule 7 of the
+wait family: read the caller live (`job.callerSessionId`); a store kept outside the
+process under the caller's id is re-pointed by the adapter's optional
+`retarget(job, fromSessionId)`. An operator "retire with successor" kills first
+(`operator-stopped`, `automation/session-retirement.ts:137`) and only then calls
+`markRetired` with `cause: "killed"` and a `continuedTo` (line 138), so its jobs are
+cancelled before any event and the hand-over, which reacts to `cause: "continued"`
+only, would not fire anyway: not covered, on purpose, the operator asked to stop it.
+Two limits, accepted. The cap of 16 open jobs is not re-checked on a move: a
+successor can hold more until its count drops (new calls then stay synchronous with
+the cap note). The move is made in memory first and the record is rewritten after: a
+daemon stop between the two leaves the record under the old id, and the boot sweep
+reports that job to a row that no longer exists, so that report reaches nobody.
+Settled jobs that were already reported stay under the old id; `tool_job_get`
+(not `cancel`, not `list`) lets a successor read them by following `continuedTo` from
+the job's caller row (bounded, cycle-safe): a resumed transcript may carry a cut
+report that points at `tool_job_get`. A caller row no longer in the registry gives
+`not_found`; labels, cwd and parent are never used for this.
+
 ### 5.1 `inbox_wait`
 
 At the threshold the waiter is released without consuming anything (the
@@ -471,8 +502,9 @@ the target of that job. `engine.wait` takes an abort signal, so the release
 frees its waiter; a released handler that already holds a decided record returns
 it, one that holds a still pending record throws the signal's reason.
 
-A restart ends the job (boot sweep, `host-restart`) but not the persisted target:
-the decision then reaches the session as a plain notice. Calling the wait again
+A daemon restart ends the job (boot sweep, `host-restart`) but not the persisted target:
+the decision then reaches the session as a plain notice. A restart of the SESSION moves the job
+and `retarget` re-points the persisted late target to the successor, so the job report is its one prompt. Calling the wait again
 replaces the target of that session, so there is never more than one.
 
 Result: an agent calls `approval_wait`, gets the detached result after ten
@@ -526,12 +558,11 @@ A restart of a watched session spawns the successor first (`linkContinuedTo`
 stamps `continuedTo` and `retargetSelectedSession` points the follow at it)
 and kills the old row afterwards, so the old row's exit finds the follow
 already retargeted: the monitor goes on with the successor. Only a kill with
-no successor ends the watch. A caller that is superseded keeps the job under
-its old id, and the generic job report goes to that id, which a superseded row
-refuses (outside this design, like the cancel of a killed caller's jobs). The
-follow was moved to the successor, so when the job's caller is superseded and
-no longer alive the claim settles the job and lets the digest go to the
-successor: it gets one prompt. The watcher count of a watched session drops to
+no successor ends the watch. A caller that is superseded hands the job to its
+successor together with the follow (section 5, "Superseded caller"), so the
+claim finds a live caller, settles the job and keeps the digest back: the
+successor gets one prompt, the job report. (The digest branch stays for a caller
+superseded without the hand-over, for example by an operator retire.) The watcher count of a watched session drops to
 zero when the wait detaches (the blocking part is released), so `status.ts`
 no longer shows it as `parked` and `waitingOn` loses its "Watched by" entry;
 both are display only (nothing reaps, archives or notifies from `watchers`).
@@ -554,8 +585,56 @@ part.
 | Call | Today | Slice |
 |---|---|---|
 | `review_run` (waits by default), `cron_run` (waits by default), `app_call`, `task_update` with a verify gate | Block until the run settles. No notice to the caller, or a notice that does not wake. | Not in slice 1 (see section 7); opt in per tool with `tools.detach`. |
-| `agent_start` / `conversation_run` / `jury_run` with `wait: true`, `device_prompt` with `wait`, `app_run` sequence | Block for a whole turn or run. Nothing tells the caller when it ends. | 3, one entry each in the run table of section 2.2 (built-in `auto` only for a call that waits), as plain jobs first, then a subscription where one exists (`notifyParent`, a one-shot follow). |
-| `workflow_start` | Already returns at once. Its outcome notice is `fyi`, so it never wakes. | 3: the notice is raised to `next-turn` when the caller asked for the run. |
+| `agent_start` with `wait: true` | Blocks for the child's whole first turn. Nothing tells the caller when it ends. | 3, **done**: a run table entry (`auto`, only for a call with `wait: true` and a non-empty `prompt`), as a plain job. See below. |
+| `conversation_run` / `jury_run` with `wait: true`, `device_prompt` with `wait`, `app_run` sequence | Block for a whole turn or run. Nothing tells the caller when it ends. | 3, one entry each in the run table of section 2.2 (built-in `auto` only for a call that waits), as plain jobs first, then a subscription where one exists (`notifyParent`, a one-shot follow). |
+| `workflow_start` | Already returns at once. Its outcome notice was `fyi`, so it never woke the caller. | 3 (done): the outcome notice (succeeded, failed) is `next-turn` when a session asked for the run (`callerSessionId`); approval and input pauses stay `fyi`. |
+
+`agent_start` is a plain job, with no wait adapter, on purpose. A wait adapter
+converts a blocking handler into a subscription and releases the handler; here the
+handler only holds an in-memory promise on the child's first turn (nothing polls),
+the session id is not known from the arguments (so there is nothing to subscribe to
+before the spawn answers), and `spawn/session-spawn.ts` kills the child when its
+first `sendPrompt` rejects, so releasing the handler would kill the work. The
+handler therefore keeps running after the threshold and the job settles with the
+normal answer (`id`, `output`).
+
+- After the threshold the call returns a job id; the report brings the session id
+  and the output. Meanwhile the child is in `session_list` with `parentSessionId` set
+  to the caller.
+- A call with `wait: false` is never detached, even under a host default `auto`: its
+  fast answer carries the session id the caller needs (`run-no-wait`). A spawn that
+  fails after the threshold is reported with its error text.
+- `tool_job_cancel` aborts the handler's signal, which `agent_start` does not
+  observe: the child keeps running and the answer says `stopped: false`. `agent_kill`
+  stops the child.
+- A mount outside the wrapper still blocks. Checked: only the per-request server of
+  `index.ts` goes through `detachServer`; the scoped orchestrator gateway
+  (`orchestration/orchestrator-gateway.ts`) builds its own server without it, so an
+  `agent_start` with `wait: true` through that mount blocks as before.
+- The run table predicate is `wait === true` and any truthy `prompt` (a string, a content
+  block or a block array), which is what the handler tests. `effectivePrompt` is built
+  only from the call's own `prompt`: no preset, role or AGENT.md manifest can supply one,
+  so nothing that decides the wait is hidden from the arguments.
+- The job record of an `agent_start` (`tool-jobs/<id>.json`, and `tool_job_get`) stores an
+  allowlist of its arguments: scalar `harness`, `adapter`, `model`, `mode`, `effort`,
+  `label`, `cwd`, `workspaceSlug`, `role`, `agent`, `agentId`, `presetId`,
+  `parentSessionId`, `wait`, `idempotencyKey`, scrubbed like any string. `prompt` and
+  `promptAppend` become a length marker (the child session holds the prompt), and every
+  other field present (`mcpServers`, `options`, `notifyUrl`, `hooks`, a field added
+  later...) is listed by name only in `omitted`.
+- `notifyParent: ["turn-end"]` on the child stays an explicit second prompt to the
+  parent. Nothing prompts the parent at the child's TURN END by default
+  (`orchestration/supervisor-notify.ts` reads the child's `notifyParent`). The set is
+  not empty by default, though: `resolveNotifyParent` gives an `executor` child that has
+  a parent `["exited"]`. So a child that dies unexpectedly (status `error` or reason
+  `crashed`) in its detached first turn can send its crash notice to a live parent
+  besides the job's own error report.
+- The job file keeps the answer the caller asked for (`full: true` and `fields` can
+  return descriptor fields such as `mcpServers` args, `appendSystemPrompt` or
+  `ptyResumeEnv`) for 24 h, owner-only (0600). `id` and `output` lead the serialized
+  answer of a `wait: true` call, so the report (cut at 2 000 characters) keeps them
+  whatever the size of the descriptor; a very long `output` is still cut and the report
+  points to `tool_job_get`.
 
 `conversation_run` and `jury_run` (a call with `wait: true`) are plain jobs, with no
 wait adapter, on purpose: `runner.wait` is an in-memory promise that nothing polls,
@@ -665,7 +744,7 @@ gets an advisory cancel); one retry of a failed report delivery after 10 s; job 
 and the jobs directory are owner-only (0600 / 0700) and job arguments are redacted;
 a stored result over 1 000 000 characters is cut and flagged `resultTruncated`;
 `tool_job_list` also reads the settled records on disk, so it survives a restart;
-pending reports of a killed session are dropped.
+pending reports of a killed session are dropped (those of a superseded session move to its successor).
 
 ## 8. Does this need an AIP?
 

@@ -11,7 +11,6 @@
  */
 
 import { spawn } from "node:child_process"
-import { existsSync } from "node:fs"
 import { mkdir, readFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { join } from "node:path"
@@ -47,6 +46,18 @@ export function parseToolResult(result) {
 }
 
 /**
+ * The daemon's bearer token, or null while runtime.json is missing or still
+ * being written: the file exists before its content is complete.
+ */
+async function readToken(path) {
+  try {
+    return JSON.parse(await readFile(path, "utf8")).token ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Boot a daemon. `env` is the WHOLE daemon env (the caller builds it, so no
  * ambient credential leaks in by accident); `cli` is the path to cli.mjs.
  */
@@ -74,30 +85,45 @@ export async function startDaemon({ cli, home, workspace, env, log = () => {} })
   child.on("exit", (code, signal) => {
     exited = { code, signal }
   })
+  async function stopChild() {
+    if (exited) return
+    child.kill("SIGTERM")
+    const until = Date.now() + 15_000
+    while (!exited && Date.now() < until) await sleep(200)
+    if (!exited) child.kill("SIGKILL")
+  }
 
   const runtimeMeta = join(workspace, ".agentproto", "runtime.json")
-  const deadline = Date.now() + 120_000
-  for (;;) {
-    if (exited) throw new Error(`daemon exited before it was healthy (${JSON.stringify(exited)}): ${output.slice(-5).join(" | ")}`)
-    if (Date.now() > deadline) throw new Error(`daemon not healthy after 120s: ${output.slice(-5).join(" | ")}`)
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/health`)
-      if (res.ok && existsSync(runtimeMeta)) break
-    } catch {
-      // not up yet
+  let token = null
+  let client
+  // A daemon left running after a failed boot keeps the runner alive until the
+  // CI job times out, so every failure below stops it first.
+  try {
+    const deadline = Date.now() + 120_000
+    while (!token) {
+      if (exited) throw new Error(`daemon exited before it was healthy (${JSON.stringify(exited)}): ${output.slice(-5).join(" | ")}`)
+      if (Date.now() > deadline) throw new Error(`daemon not healthy after 120s: ${output.slice(-5).join(" | ")}`)
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/health`)
+        if (res.ok) token = await readToken(runtimeMeta)
+      } catch {
+        // not up yet
+      }
+      if (!token) await sleep(500)
     }
-    await sleep(500)
+    // Loaded here, not at module top, so the suite's pure unit tests run
+    // without the workspace installed.
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js")
+    const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js")
+    const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    })
+    client = new Client({ name: "agentproto-conformance", version: "0.1.0" }, { capabilities: {} })
+    await client.connect(transport)
+  } catch (error) {
+    await stopChild()
+    throw error
   }
-  const { token } = JSON.parse(await readFile(runtimeMeta, "utf8"))
-  // Loaded here, not at module top, so the suite's pure unit tests run
-  // without the workspace installed.
-  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js")
-  const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js")
-  const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
-    requestInit: { headers: { Authorization: `Bearer ${token}` } },
-  })
-  const client = new Client({ name: "agentproto-conformance", version: "0.1.0" }, { capabilities: {} })
-  await client.connect(transport)
 
   async function call(name, args = {}, { timeoutMs = 600_000 } = {}) {
     const result = await client.callTool({ name, arguments: args }, undefined, { timeout: timeoutMs, resetTimeoutOnProgress: true })
@@ -110,12 +136,7 @@ export async function startDaemon({ cli, home, workspace, env, log = () => {} })
     } catch {
       // already closed
     }
-    if (!exited) {
-      child.kill("SIGTERM")
-      const until = Date.now() + 15_000
-      while (!exited && Date.now() < until) await sleep(200)
-      if (!exited) child.kill("SIGKILL")
-    }
+    await stopChild()
   }
 
   return { port, token, client, call, stop, output, pid: child.pid, get exited() { return exited } }

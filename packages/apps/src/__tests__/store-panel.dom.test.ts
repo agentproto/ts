@@ -242,7 +242,7 @@ describe("store panel — render (real panel script, fake bridge)", () => {
 
 describe("store panel — standalone double-wrapped results, builtins, status", () => {
   const CHAT = { appId: "@agentik/session-chat", name: "Session Chat", installed: true, hasUi: true }
-  const NO_UI = { appId: "@agentproto/code-team", name: "Code Team", installed: true, hasUi: false }
+  const NO_UI = { appId: "@acme/provider", name: "Provider", installed: true, hasUi: false }
   const standalone = {
     app_catalog: () => okDoubleWrapped([...BUILTIN_ROWS, CHAT, NO_UI, CATALOG_ENTRY, { ...CATALOG_ENTRY, appId: "@acme/other", name: "Other" }]),
     app_list: () => okDoubleWrapped([{ appId: CHAT.appId, name: CHAT.name }, { appId: NO_UI.appId, name: NO_UI.name }]),
@@ -294,7 +294,7 @@ describe("store panel — standalone double-wrapped results, builtins, status", 
     const { document } = renderPanel({ handlers: standalone })
     await settle()
     expect(document.querySelector('#store-entry-\\@agentik\\/session-chat button[data-decision="open"]')).toBeTruthy()
-    expect(document.querySelector('#store-entry-\\@agentproto\\/code-team button[data-decision="open"]')).toBeNull()
+    expect(document.querySelector('#store-entry-\\@acme\\/provider button[data-decision="open"]')).toBeNull()
   })
 
   it("replaces 'Connecting to bridge…' with installed/available/builtin counts", async () => {

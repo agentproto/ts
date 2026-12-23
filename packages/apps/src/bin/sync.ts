@@ -16,8 +16,6 @@ import { homedir } from "node:os"
 import { join, dirname } from "node:path"
 import { parseArgs } from "node:util"
 import type { AppHandle } from "@agentproto/app"
-import { codeTeam } from "../code-team/index.js"
-import { contentTeam } from "../content-team/index.js"
 import { mailTriage } from "../mail-triage/index.js"
 import { mediaViewer } from "../media-viewer/index.js"
 import { opsPanel } from "../ops-panel/index.js"
@@ -33,8 +31,6 @@ interface CatalogEntry {
 }
 
 const APPS: readonly { readonly slug: string; readonly category: string; readonly handle: AppHandle }[] = [
-  { slug: "code-team", category: "team", handle: codeTeam },
-  { slug: "content-team", category: "team", handle: contentTeam },
   { slug: "mail-triage", category: "app", handle: mailTriage },
   { slug: "media-viewer", category: "app", handle: mediaViewer },
   { slug: "ops-panel", category: "app", handle: opsPanel },

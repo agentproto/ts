@@ -240,6 +240,13 @@ export interface ToolJobRegistry {
   /** Abort a caller's open jobs, settling them `cancelled` with failure reason
    *  `session-killed`, WITHOUT reporting (the caller is gone). Returns how many were settled. */
   cancelAllForCaller(callerSessionId: string): number
+  /** The caller was superseded by a successor row (restart, migrate, continue-fresh): hand its jobs
+   *  over. Moves every job of `from` that is still running (detached or not yet detached) plus the
+   *  settled jobs named in `alsoIds` (their report is still waiting): `callerSessionId`, the per-caller
+   *  open set and the durable record. Returns the ids moved; `onCallerMoved` listeners run after. */
+  moveCaller(from: string, to: string, alsoIds?: Iterable<string>): string[]
+  /** Called once per job `moveCaller` moved, with the caller it left. Returns an unsubscribe function. */
+  onCallerMoved(listener: (job: ToolJob, fromSessionId: string) => void): () => void
   /** Called after a detached job settled (done, failed, cancelled, timed-out)
    *  and its record was stored. Returns an unsubscribe function. */
   onSettle(listener: ToolJobSettleListener): () => void

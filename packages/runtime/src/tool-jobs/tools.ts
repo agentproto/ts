@@ -3,6 +3,8 @@
  * surface of tool jobs (docs/design/tool-call-detach.md, section 4).
  *
  * A caller reads and cancels its own jobs and those of its descendants (`tool_job_get`, `tool_job_cancel`);
+ * `tool_job_get` also reads the jobs of a session it succeeds along a `continuedTo` chain (a restart's
+ * resumed transcript points at them), but cannot cancel those;
  * `tool_job_list` lists its own jobs only (descendants are not listed in slice 1).
  * A job that exists but belongs to someone else answers exactly like an
  * unknown one, so a session cannot probe job ids. A request with no caller
@@ -25,6 +27,9 @@ export interface ToolJobToolsDeps {
   callerSessionId?: string
   /** True when `sessionId` descends from `ancestorId` (parent lineage). */
   isDescendant?: (sessionId: string, ancestorId: string) => boolean
+  /** True when `sessionId` is a successor of `predecessorId`: reached by following `continuedTo` from
+   *  the predecessor's row, bounded and cycle-safe. Read access to `tool_job_get` only. */
+  isSuccessor?: (sessionId: string, predecessorId: string) => boolean
   /** How long `tool_job_cancel` waits to learn whether the work really stopped (tests shorten it). */
   stopWaitMs?: number
 }
@@ -52,6 +57,9 @@ export function registerToolJobTools(server: McpServer, deps: ToolJobToolsDeps):
     callerSessionId !== undefined &&
     (job.callerSessionId === callerSessionId || deps.isDescendant?.(job.callerSessionId, callerSessionId) === true)
 
+  const readable = (job: ToolJob): boolean =>
+    visible(job) || (callerSessionId !== undefined && deps.isSuccessor?.(callerSessionId, job.callerSessionId) === true)
+
   server.tool(
     "tool_job_get",
     "Read one tool job: status and, once settled, its result (a result over 1 000 000 characters is stored cut, with `resultTruncated: true`). A tool job is a long tool call that returned a job id; you are prompted when it settles, so call this only to read the result on demand.",
@@ -59,7 +67,7 @@ export function registerToolJobTools(server: McpServer, deps: ToolJobToolsDeps):
     async ({ jobId }) => {
       if (callerSessionId === undefined) return callerRequired()
       const job = registry.get(jobId) ?? (await registry.read(jobId))
-      if (!job || !visible(job)) return notFound(jobId)
+      if (!job || !readable(job)) return notFound(jobId)
       return text(job)
     },
   )

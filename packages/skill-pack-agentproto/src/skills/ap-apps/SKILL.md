@@ -24,7 +24,7 @@ description: Install and run agentproto APPs (AIP-53 bundles of agents and workf
 }
 ```
 
-Returns: { "appId": "@agentproto/code-team", ... }
+Returns: { "appId": "@acme/review-team", ... }
 
 2. Apply to a scope (default 'root') — makes its capabilities available there
 
@@ -32,7 +32,7 @@ Returns: { "appId": "@agentproto/code-team", ... }
 {
   "tool": "app_apply",
   "args": {
-    "appId": "@agentproto/code-team"
+    "appId": "@acme/review-team"
   }
 }
 ```
@@ -43,7 +43,7 @@ Returns: { "appId": "@agentproto/code-team", ... }
 {
   "tool": "app_run",
   "args": {
-    "appId": "@agentproto/code-team",
+    "appId": "@acme/review-team",
     "prompt": "Review the auth module"
   }
 }

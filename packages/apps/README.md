@@ -1,44 +1,41 @@
 # @agentproto/apps
 
-Ready-made agentproto **apps** — *teams* of agents plus the workflows they run,
-each declared with [`@agentproto/app`](../app). Import a team, use any
+Ready-made agentproto **apps** — agents plus the workflows they run,
+each declared with [`@agentproto/app`](../app). Import an app, use any
 subset of its agents/workflows from your own host.
 
 ```ts
-import { codeTeam } from "@agentproto/apps/code-team"
+import { mailTriage } from "@agentproto/apps/mail-triage"
 
-// In-process: build the team and pick the agent(s) you want.
-const built = await codeTeam.toMastraAgents({ resolveModel: (ref) => registry.resolve(ref) })
-built["@agentproto/reviewer"].agent   // just the reviewer, as a runnable Mastra agent
+// In-process: build the app and pick the agent(s) you want.
+const built = await mailTriage.toMastraAgents({ resolveModel: (ref) => registry.resolve(ref) })
+built["@agentproto/triager"].agent   // just the triager, as a runnable Mastra agent
 
-// …or use several. The record is keyed by agent id.
-const { ["@agentproto/implementer"]: impl, ["@agentproto/fixer"]: fixer } = built
+// The record is keyed by agent id.
 ```
 
-An app here is a plain `AppHandle` — `codeTeam.agents`, `codeTeam.workflows`,
-`codeTeam.toMastraAgents(...)`, `codeTeam.emit(dir)`. Nothing new to learn.
+An app here is a plain `AppHandle` — `mailTriage.agents`, `mailTriage.workflows`,
+`mailTriage.toMastraAgents(...)`, `mailTriage.emit(dir)`. Nothing new to learn.
 
-## Teams
+## Apps
 
-| Team | Import | Agents | Workflows |
+| App | Import | Agents | Workflows |
 | --- | --- | --- | --- |
-| `code-team` | `@agentproto/apps/code-team` | `implementer` → `reviewer` → `fixer` | `deliver-change` |
-| `content-team` | `@agentproto/apps/content-team` | `researcher` → `writer` → `editor` → `illustrator` | `produce-content`, `produce-cover` |
 | `mail-triage` | `@agentproto/apps/mail-triage` | `triager` | `triage-inbox` |
 | `media-viewer` | `@agentproto/apps/media-viewer` | `cataloger` | `scan-media` |
 | `session-viewer` | `@agentproto/apps/session-viewer` | `narrator` | `narrate-session` |
 | `ops-panel` | `@agentproto/apps/ops-panel` | `manager`, `watchdog` | — |
 
-Each team is a folder with `agents/<name>.ts` (one self-contained file per agent
+Each app is a folder with `agents/<name>.ts` (one self-contained file per agent
 — its `defineAgent` handle + `body`) and `workflows/<name>.ts`, composed in the
-team's `index.ts`. A new team is a sibling folder + a re-export.
+app's `index.ts`. A new app is a sibling folder + a re-export.
 
 ## Two ways to consume
 
-- **In-process** — `await team.toMastraAgents({ resolveModel })` returns the
+- **In-process** — `await app.toMastraAgents({ resolveModel })` returns the
   built agents keyed by id; take the ones you need. `@mastra/core` is a peer
   dependency, so install it in the host.
-- **On disk** — `await team.emit(dir)` writes the AGENT.md / WORKFLOW.md
+- **On disk** — `await app.emit(dir)` writes the AGENT.md / WORKFLOW.md
   manifests for a runtime that loads a workspace from disk. No Mastra needed.
 
 ## Emitting the whole catalog
@@ -86,7 +83,7 @@ panel, the terminal, stays in `@agentproto/runtime` (`terminal-panel-app.ts`)
 
 ## Generic by design
 
-Team ids are `@agentproto/…` and depend on **no** product package (the
+App ids are `@agentproto/…` and depend on **no** product package (the
 architecture invariant: nothing under `@agentproto/*` may import an app's
 `@<app>/core`). That's what lets any host — including demo-app — import a
-team and use its agents/workflows directly.
+app and use its agents/workflows directly.

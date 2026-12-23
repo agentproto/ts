@@ -301,3 +301,28 @@ The tool list is fixed when `registerBrowserTools` runs, once per `/mcp` session
 ## License
 
 MIT — see [LICENSE](../../LICENSE).
+
+## Blind vault secrets for sandbox sessions
+
+`agent_start { sandbox, secrets }` is refused by default (`secrets_unsupported_target`). It is allowed
+when the daemon runs a host relay: set `AGENTPROTO_SECRETS_SANDBOX_RELAY=1` **and**
+`AGENTPROTO_SECRETS_AGENT_LANE=1`, plus `AGENTPROTO_SECRETS_SANDBOX_RELAY_URL` (the `https://` URL the
+box uses to reach the relay; a loopback `http://` URL is accepted for a same-machine box) and optionally
+`AGENTPROTO_SECRETS_SANDBOX_RELAY_LISTEN` (`host:port`, default `127.0.0.1:0`).
+
+How it works: the host opens a scoped broker session (spaces / secret names from `secrets`) and mints a
+short-lived relay token bound to that one box session. The box receives fake tokens, `HTTPS_PROXY`
+pointing at the relay (the token rides as proxy basic auth), and a per-session public CA file. The relay
+checks the token, then tunnels `CONNECT` to the loopback proxy of the broker session, which injects the
+real values. No real value, broker address or broker credential is ever sent to the box. When the box
+session ends, the relay token (and its open tunnels) and the broker session are revoked.
+
+Limits:
+
+- Egress goes through the host: the IP seen by remote services is the host's, and every request adds
+  a hop (latency).
+- The relay speaks `CONNECT` only, so HTTPS traffic; plain `http://` requests are not relayed.
+- Expose the relay listener through a TCP-capable path (a TCP tunnel or VPN), not an HTTP-only ingress.
+- A human approval cannot be answered from a box: entries gated by an approval are not supported for
+  sandbox sessions (the local broker adapter refuses them).
+- Device targets and vendor clouds stay unsupported.

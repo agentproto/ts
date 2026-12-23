@@ -272,6 +272,10 @@ export interface ApprovalsEngine {
    *  replaces it. Returns false, changing nothing, when the record is missing
    *  or no longer pending. */
   addLateWake(id: string, target: ApprovalLateWakeTarget): boolean
+  /** Re-point the late target that carries `jobId` to `sessionId`, atomically: another target of that
+   *  session is replaced (one per session). Returns false, changing nothing (the old target stays), when
+   *  the record is missing, no longer pending, or carries no target for the job. */
+  moveLateWake(id: string, jobId: string, sessionId: string): boolean
   /** The late wake targets of a record. Every read of the engine leaves them out. */
   getLateWake(id: string): readonly ApprovalLateWakeTarget[]
   /** Arm the expiry timers of the restored pending records (see `deferBootTimers`). Idempotent. */
@@ -627,6 +631,20 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     const record: ApprovalRecord = {
       ...existing,
       lateWake: [...(existing.lateWake ?? []).filter(t => t.sessionId !== target.sessionId), { ...target }],
+    }
+    approvals.set(id, record)
+    writeApprovalRecord(homeDir, record)
+    return true
+  }
+
+  const moveLateWake = (id: string, jobId: string, sessionId: string): boolean => {
+    const existing = liveGet(id)
+    if (!existing || existing.status !== "pending") return false
+    const current = existing.lateWake?.find(t => t.jobId === jobId)
+    if (!current) return false
+    const record: ApprovalRecord = {
+      ...existing,
+      lateWake: [...(existing.lateWake ?? []).filter(t => t.jobId !== jobId && t.sessionId !== sessionId), { ...current, sessionId }],
     }
     approvals.set(id, record)
     writeApprovalRecord(homeDir, record)
@@ -1174,6 +1192,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     appendReachReceipt: (id, entry) => appendReachReceipt(homeDir, id, entry),
     wait: async (id, timeoutMs, signal) => publicRecord(await wait(id, timeoutMs, signal)),
     addLateWake,
+    moveLateWake,
     removeLateWake,
     getLateWake: id => [...(approvals.get(id)?.lateWake ?? [])],
     armBootTimers,

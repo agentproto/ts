@@ -44,6 +44,7 @@ import { withToolSubset } from "../tools/tool-subset.js"
 import { catchErrors, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
 import { TASK_STATUSES } from "./task-ledger.js"
+import { buildInflightView, type InflightSessionLookup } from "./task-views.js"
 import type {
   TaskCaller,
   TaskLedger,
@@ -74,6 +75,8 @@ export interface RegisterTaskToolsOptions {
    *  delegate. Grants write rights on the operator's `ws:*` board only
    *  (see `TaskCaller.delegateDescendant`). */
   isDelegateDescendant?: (sessionId: string) => boolean
+  /** Session lookup for `task_list` `view: "inflight"` (owner liveness). */
+  sessionLookup?: InflightSessionLookup
   /** Optional allowlist — same semantics as the other register passes. */
   toolSubset?: ReadonlySet<string>
 }
@@ -116,7 +119,7 @@ export function registerTaskTools(
   const server = opts.toolSubset
     ? withToolSubset(rawServer, opts.toolSubset)
     : rawServer
-  const { ledger, callerScope, callerSessionId, isOperatorDelegate, isDelegateDescendant } =
+  const { ledger, callerScope, callerSessionId, isOperatorDelegate, isDelegateDescendant, sessionLookup } =
     opts
 
   /**
@@ -167,8 +170,8 @@ export function registerTaskTools(
       "operator's `ws:<slug>`) — declared intent, not a run. No `owner` = claimable; `\"self\"` " +
       "keeps it. `verify` gates a `done` report.",
     {
-      title: z.string().min(1).describe("One-line imperative title."),
-      description: z.string().optional().describe("Longer context for whoever claims it."),
+      title: z.string().min(1).describe("Title."),
+      description: z.string().optional().describe("Context."),
       boardId: z
         .string()
         .optional()
@@ -246,20 +249,21 @@ export function registerTaskTools(
     boardId: z
       .string()
       .optional()
-      .describe("Board to list. Omit → the caller's default board."),
-    status: z.enum(TASK_STATUSES).optional().describe("Filter to one status."),
+      .describe("Board; default: caller's."),
+    status: z.enum(TASK_STATUSES).optional().describe("Status filter."),
     includeClosed: z
       .boolean()
       .optional()
-      .describe("Include done/failed/cancelled. Default false."),
+      .describe("Include closed."),
+    view: z.literal("inflight").optional().describe("Inflight report."),
+    staleDays: z.number().int().min(1).optional().describe("Idle days."),
   })
   type TaskListInput = z.infer<typeof taskListSchema>
 
   registerBuiltinTool<TaskListInput, TaskRecord[] | McpTextResult>(server, {
     id: "task_list",
-    description: "List tasks on a board (default: the caller's board) and OPEN tasks; " +
-      "`includeClosed`/`status` widens. Each record carries its `rev` and, on done, a " +
-      "`verification` stamp. Compact by default; `full: true` for complete records. " +
+    description: "List OPEN tasks on a board (default: the caller's); `includeClosed`/`status` widens; " +
+      "`view:\"inflight\"` = in-flight report. Compact; `full: true` for all. " +
       "If unlisted, `tool_search select:task_create,task_claim,task_update`. " +
       "Details: tool_help {name:\"task_list\"}.",
     inputSchema: taskListSchema,
@@ -267,6 +271,25 @@ export function registerTaskTools(
       if (!ledger) return notAvailable
       const caller = resolveCaller()
       if ("error" in caller) return jsonContent({ error: caller.error })
+      if (input.staleDays !== undefined && input.view !== "inflight") {
+        return jsonContent({ error: "`staleDays` needs view \"inflight\"" })
+      }
+      if (input.view === "inflight") {
+        if (input.status !== undefined || input.includeClosed !== undefined) {
+          return jsonContent({ error: "`status` and `includeClosed` cannot be combined with view \"inflight\"" })
+        }
+        const open = ledger.list(
+          { ...(input.boardId !== undefined ? { boardId: input.boardId } : {}) },
+          caller,
+        )
+        return jsonContent({
+          boardId: resolvedBoardId(input),
+          ...buildInflightView(open, {
+            ...(input.staleDays !== undefined ? { staleDays: input.staleDays } : {}),
+            ...(sessionLookup ? { sessions: sessionLookup } : {}),
+          }),
+        })
+      }
       return ledger.list(
         {
           ...(input.boardId !== undefined ? { boardId: input.boardId } : {}),
