@@ -23,7 +23,7 @@ export const PROXY_FORWARDING_HEADERS: readonly string[] = [
 
 /** A loopback socket with no proxy header: the request started on this machine. */
 export function isLoopbackDirect(req: Pick<IncomingMessage, "socket" | "headers">): boolean {
-  const addr = req.socket.remoteAddress ?? ""
+  const addr = req.socket?.remoteAddress ?? ""
   if (addr !== "127.0.0.1" && addr !== "::1" && addr !== "::ffff:127.0.0.1") return false
   return !PROXY_FORWARDING_HEADERS.some(h => req.headers[h] !== undefined)
 }

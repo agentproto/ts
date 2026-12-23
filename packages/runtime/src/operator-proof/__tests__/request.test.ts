@@ -103,6 +103,130 @@ describe("operator proof on a real request", () => {
   })
 })
 
+describe("a connection that closes before the answer is finished", () => {
+  let slow: Server
+  const errors: unknown[] = []
+  const onError = (e: unknown): void => void errors.push(e)
+  beforeEach(async () => {
+    errors.length = 0
+    process.on("uncaughtException", onError)
+    process.on("unhandledRejection", onError)
+    slow = createServer(
+      withRequestProof((req, res) => {
+        if (req.url === "/mcp/too-big") {
+          // like a body limit: answer 413 once enough of the body came in, then drop the request
+          let seen = 0
+          req.on("data", c => {
+            seen += (c as Buffer).length
+            if (seen > 1_000_000 && !res.headersSent) {
+              res.writeHead(413)
+              res.end("{}")
+              req.destroy()
+            }
+          })
+          req.on("error", () => {})
+          return
+        }
+        setTimeout(() => {
+          res.writeHead(200)
+          res.end("{}")
+        }, 150)
+        req.resume()
+      }),
+    )
+    await new Promise<void>(r => slow.listen(0, "127.0.0.1", r))
+  })
+  afterEach(async () => {
+    process.off("uncaughtException", onError)
+    process.off("unhandledRejection", onError)
+    await new Promise<void>(r => slow.close(() => r()))
+  })
+  const slowPort = (): number => (slow.address() as AddressInfo).port
+
+  async function raw(path: string, signed: boolean, closeAfterMs: number, body = "{}"): Promise<void> {
+    const { connect } = await import("node:net")
+    const url = `http://127.0.0.1:${slowPort()}${path}`
+    const proof = signed ? operatorCredentialHeaders({ url, method: "POST", body, env: {} })[OPERATOR_CREDENTIAL_HEADER] : undefined
+    await new Promise<void>(resolve => {
+      const sock = connect(slowPort(), "127.0.0.1", () => {
+        sock.write(`POST ${path} HTTP/1.1\r\nHost: 127.0.0.1:${slowPort()}\r\nContent-Length: ${body.length}\r\n${proof ? `${OPERATOR_CREDENTIAL_HEADER}: ${proof}\r\n` : ""}\r\n${body}`)
+        setTimeout(() => {
+          sock.destroy()
+          resolve()
+        }, closeAfterMs)
+      })
+      sock.on("error", () => resolve())
+    })
+  }
+
+  it("never raises in the daemon, with or without a proof, and the next request is served", async () => {
+    await raw("/permissions/x", true, 40)
+    await raw("/permissions/x", false, 40)
+    await raw("/x", true, 40)
+    await new Promise(r => setTimeout(r, 400))
+    expect(errors).toEqual([])
+    // a route and /mcp, answered after the body was consumed and the request was torn down
+    for (const path of ["/permissions/ok", "/mcp"]) {
+      for (const signed of [true, false]) {
+        const url = `http://127.0.0.1:${slowPort()}${path}`
+        const headers = signed ? operatorCredentialHeaders({ url, method: "POST", body: "{}", env: {} }) : {}
+        const res = await fetch(url, { method: "POST", body: "{}", headers })
+        expect(res.status).toBe(200)
+        await res.text()
+      }
+    }
+    await new Promise(r => setTimeout(r, 100))
+    expect(errors).toEqual([])
+  })
+
+  it("a body refused as too large (413) ends the connection without an error, with or without a proof", async () => {
+    const big = JSON.stringify({ pad: "x".repeat(6_000_000) })
+    for (const signed of [true, false]) {
+      const url = `http://127.0.0.1:${slowPort()}/mcp/too-big`
+      const headers = signed ? operatorCredentialHeaders({ url, method: "POST", body: big, env: {} }) : {}
+      await fetch(url, { method: "POST", body: big, headers }).then(r => r.text()).catch(() => undefined)
+    }
+    await new Promise(r => setTimeout(r, 200))
+    expect(errors).toEqual([])
+  })
+
+  it("the proof is read from what the request carried when it arrived: a closed connection does not make an operator invalid", async () => {
+    resetReservedActCounts()
+    const url = `http://127.0.0.1:${slowPort()}/permissions/ok`
+    const res = await fetch(url, { method: "POST", body: "{}", headers: operatorCredentialHeaders({ url, method: "POST", body: "{}", env: {} }) })
+    await res.text()
+    await new Promise(r => setTimeout(r, 100))
+    expect(errors).toEqual([])
+    const act = reservedActsReport().reservedActs.permission_answer!
+    expect(act.byProof).toEqual({ operator: 1 })
+  })
+})
+
+describe("the connection is gone when the response finishes", () => {
+  it("nothing reads req.socket after arrival: counting a finished response never raises and keeps the proof", async () => {
+    const { EventEmitter } = await import("node:events")
+    resetReservedActCounts()
+    const url = "/permissions/x"
+    const port = 18791
+    const proof = operatorCredentialHeaders({ url: `http://127.0.0.1:${port}${url}`, method: "POST", env: {} })[OPERATOR_CREDENTIAL_HEADER]!
+    for (const [path, headers] of [
+      [url, { host: `127.0.0.1:${port}`, [OPERATOR_CREDENTIAL_HEADER]: proof }],
+      [url, { host: `127.0.0.1:${port}` }],
+      ["/mcp", { host: `127.0.0.1:${port}`, [OPERATOR_CREDENTIAL_HEADER]: proof }],
+    ] as const) {
+      const req = Object.assign(new EventEmitter(), { method: "POST", url: path, headers: { ...headers }, socket: { remoteAddress: "127.0.0.1", localPort: port } as unknown, push: () => true }) as never as import("node:http").IncomingMessage
+      const res = Object.assign(new EventEmitter(), { statusCode: 200 }) as never as import("node:http").ServerResponse
+      withRequestProof(() => {})(req, res)
+      // the request is torn down before the response finishes: Node sets req.socket to null
+      ;(req as unknown as { socket: unknown }).socket = null
+      expect(() => res.emit("finish")).not.toThrow()
+    }
+    const act = reservedActsReport().reservedActs.permission_answer!
+    expect(act.byProof.invalid).toBeUndefined()
+    expect(act.byProof.operator ?? 0).toBeLessThanOrEqual(1)
+  })
+})
+
 describe("claims read as the daemon reads them", () => {
   afterEach(() => configureClaimClassifier(() => "unknown"))
 

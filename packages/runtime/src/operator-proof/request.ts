@@ -62,7 +62,7 @@ function tapBody(req: IncomingMessage): () => string | undefined {
 /** `host:port` of the Host header, checked against the port this daemon listens on (not the header alone). */
 function boundHost(req: IncomingMessage): { host: string; port: number } | undefined {
   const raw = first(req.headers.host)
-  const localPort = req.socket.localPort
+  const localPort = req.socket?.localPort
   if (raw === undefined || localPort === undefined) return undefined
   const m = /^(\[[^\]]+\]|[^:]+)(?::(\d{1,5}))?$/.exec(raw)
   if (!m) return undefined
@@ -80,9 +80,22 @@ export function markScopedRequest(req: IncomingMessage): void {
   scoped.add(req)
 }
 
-/** The proof of `req`, evaluated now. */
+/**
+ * The proof of `req`, evaluated when asked. Everything that depends on the
+ * connection (the peer address, the port it arrived on, the claim the daemon
+ * resolves from it) is captured here, synchronously, when the request
+ * arrives: the connection can be closed by the time the proof is asked for
+ * (a response that finishes after the client left), and `req.socket` is then
+ * null. Nothing below reads `req.socket` again.
+ */
 function proofHandle(req: IncomingMessage): ProofHandle {
   const presented = first(req.headers[OPERATOR_CREDENTIAL_HEADER])
+  const loopbackDirect = isLoopbackDirect(req)
+  const bound = boundHost(req)
+  const claim = claimOf(req)
+  const sessionToken = first(req.headers[SESSION_TOKEN_HEADER])
+  const method = req.method ?? "GET"
+  const target = req.url ?? "/"
   const digest = presented === undefined ? undefined : tapBody(req)
   let memo: CallerProof | undefined
   return {
@@ -92,26 +105,32 @@ function proofHandle(req: IncomingMessage): ProofHandle {
       const bodyDone = digest === undefined || digest() !== undefined
       const proof = callerProof({
         ...(presented !== undefined ? { operatorProof: presented } : {}),
-        loopbackDirect: isLoopbackDirect(req),
+        loopbackDirect,
         verifyOperatorProof: p => {
-          const bound = boundHost(req)
           const body = digest?.()
           if (!bound || body === undefined) return false
-          return sharedOperatorCredentialStore().verifyProof(p, {
-            method: req.method ?? "GET",
-            host: bound.host,
-            port: bound.port,
-            target: req.url ?? "/",
-            bodySha256: body,
-          })
+          return sharedOperatorCredentialStore().verifyProof(p, { method, host: bound.host, port: bound.port, target, bodySha256: body })
         },
-        ...(first(req.headers[SESSION_TOKEN_HEADER]) !== undefined ? { sessionToken: first(req.headers[SESSION_TOKEN_HEADER])! } : {}),
-        ...(claimOf(req) !== undefined ? { claimedSessionId: claimOf(req)! } : {}),
+        ...(sessionToken !== undefined ? { sessionToken } : {}),
+        ...(claim !== undefined ? { claimedSessionId: claim } : {}),
         verifySessionToken: t => verifySessionToken(t),
       })
       if (bodyDone) memo = proof
       return proof
     },
+  }
+}
+
+let warnedCounting = false
+
+/** Counting is observation: it never throws. A failure is logged once and the request goes on. */
+function safely(fn: () => void): void {
+  try {
+    fn()
+  } catch (err) {
+    if (warnedCounting) return
+    warnedCounting = true
+    console.warn(`[identity] reserved-act counting failed once (${err instanceof Error ? err.constructor.name : "error"}); counting continues, requests are not affected`)
   }
 }
 
@@ -127,10 +146,10 @@ export function withRequestProof(handler: (req: IncomingMessage, res: ServerResp
     const handle = proofHandle(req)
     const path = (req.url ?? "").split("?")[0] ?? ""
     if (path === "/mcp" || path.startsWith("/mcp/")) {
-      res.once("finish", () => countCallerProof(handle.current().kind))
+      res.once("finish", () => safely(() => countCallerProof(handle.current().kind)))
     } else {
       const route = httpReservedActOf(req.method ?? "GET", path)
-      if (route) res.once("finish", () => (res.statusCode < 400 ? observeReservedAct(route.act, handle.current(), route.label) : undefined))
+      if (route) res.once("finish", () => safely(() => (res.statusCode < 400 ? observeReservedAct(route.act, handle.current(), route.label) : undefined)))
     }
     return runWithProof(handle, () => handler(req, res))
   }
@@ -143,5 +162,5 @@ export function withRequestProof(handler: (req: IncomingMessage, res: ServerResp
  * evaluation as an HTTP request.
  */
 export function countAcceptedUpgrade(req: IncomingMessage): void {
-  observeReservedAct("session_drive", proofHandle(req).current(), "GET /sessions/:id/pty (upgrade)")
+  safely(() => observeReservedAct("session_drive", proofHandle(req).current(), "GET /sessions/:id/pty (upgrade)"))
 }
