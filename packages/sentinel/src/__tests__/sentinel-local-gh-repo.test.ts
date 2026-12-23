@@ -23,6 +23,7 @@ interface FakePr {
   author: string
   reviews: Array<{ login: string; state: string; submittedAt: string }>
   checks: Array<{ name: string; conclusion: string | null; databaseId?: number; workflow?: string }>
+  suites?: Array<{ app: string; status: string; conclusion?: string; workflow?: string }>
 }
 
 const REPO = "acme/widgets"
@@ -88,6 +89,14 @@ function fakeGh(prs: FakePr[], calls?: string[][], runs: FakeRun[] = []): GhRunn
                 nodes: [
                   {
                     commit: {
+                      checkSuites: {
+                        nodes: (p.suites ?? []).map(s => ({
+                          status: s.status,
+                          conclusion: s.conclusion ?? null,
+                          app: { name: s.app },
+                          workflowRun: s.workflow ? { workflow: { name: s.workflow } } : null,
+                        })),
+                      },
                       statusCheckRollup: {
                         contexts: {
                           nodes: p.checks.map(c => ({
@@ -289,6 +298,65 @@ describe("local-gh repo scope", () => {
     expect(r.types).toEqual(["github.check_suite.completed#3"])
     expect(r.events[0]!.data).toMatchObject({ conclusion: "success" })
     expect(r.events[0]!.data).not.toHaveProperty("failed")
+  })
+
+  it("stays silent while a workflow of the head is still running, even if every check registered so far has settled", async () => {
+    let now = Date.parse("2026-10-05T12:00:00Z")
+    const prs = [pr(1)]
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: fakeGh(prs), nowMs: () => now })
+    let { handle } = await step(provider, await provider.create(repoSpec(), DELIVERY))
+    const tick = async () => {
+      now += 60_000
+      const r = await step(provider, handle)
+      handle = r.handle
+      return r.events.map(e => (e.data as { conclusion?: string }).conclusion)
+    }
+
+    // Right after a push: a path-filtered workflow is already skipped, the main
+    // one has started but its jobs are not registered as checks yet.
+    const bundle = { app: "GitHub Actions", workflow: "Bundle", status: "COMPLETED", conclusion: "SKIPPED" }
+    prs[0]!.headRefOid = "sha1b"
+    prs[0]!.checks = [{ name: "bundle", conclusion: "skipped", workflow: "Bundle" }]
+    prs[0]!.suites = [bundle, { app: "GitHub Actions", workflow: "PR checks", status: "QUEUED" }]
+    expect(await tick()).toEqual([])
+
+    // Between two waves of jobs: everything listed is green, the run is not over.
+    prs[0]!.checks.push({ name: "plan", conclusion: "success", workflow: "PR checks" })
+    prs[0]!.suites = [bundle, { app: "GitHub Actions", workflow: "PR checks", status: "IN_PROGRESS" }]
+    expect(await tick()).toEqual([])
+
+    // The real verdict lands once.
+    prs[0]!.checks.push({ name: "test", conclusion: "success", workflow: "PR checks" })
+    prs[0]!.suites = [bundle, { app: "GitHub Actions", workflow: "PR checks", status: "COMPLETED", conclusion: "SUCCESS" }]
+    expect(await tick()).toEqual(["success"])
+    expect(await tick()).toEqual([])
+  })
+
+  it("reports a failure at once while a workflow is still running", async () => {
+    let now = Date.parse("2026-10-05T12:00:00Z")
+    const prs = [pr(1)]
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: fakeGh(prs), nowMs: () => now })
+    const { handle } = await step(provider, await provider.create(repoSpec(), DELIVERY))
+    now += 60_000
+    prs[0]!.checks = [{ name: "lint", conclusion: "failure", workflow: "PR checks" }]
+    prs[0]!.suites = [{ app: "GitHub Actions", workflow: "PR checks", status: "IN_PROGRESS" }]
+    const r = await step(provider, handle)
+    expect(r.events.map(e => e.data)).toMatchObject([{ conclusion: "failure" }])
+  })
+
+  it("does not wait for an app suite that never runs a workflow", async () => {
+    let now = Date.parse("2026-10-05T12:00:00Z")
+    const prs = [pr(1)]
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: fakeGh(prs), nowMs: () => now })
+    const { handle } = await step(provider, await provider.create(repoSpec(), DELIVERY))
+    now += 60_000
+    prs[0]!.checks = [{ name: "test", conclusion: "success", workflow: "PR checks" }]
+    prs[0]!.suites = [
+      { app: "GitHub Actions", workflow: "PR checks", status: "COMPLETED", conclusion: "SUCCESS" },
+      { app: "Some App", status: "QUEUED" },
+    ]
+    const r = await step(provider, handle)
+    expect(r.events.map(e => e.data)).toMatchObject([{ conclusion: "success" }])
   })
 
   it("a cancelled check alongside a passing one yields a neutral verdict, not a CI failure", async () => {
