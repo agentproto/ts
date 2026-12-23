@@ -21,13 +21,13 @@ import {
 } from "../types.js"
 import {
   advancedRecord,
-  consentedIdentities,
   currentIndexOf,
+  currentSingleIdentity,
   currentStepOf,
+  frozenMembers,
   isGroupStep,
   labelOfIdentity,
   legacyResponders,
-  stepIdentities,
   type StepContext,
 } from "./steps.js"
 
@@ -86,10 +86,10 @@ const refuse = (code: ApprovalDelegateErrorCode, message: string, record?: Appro
 const valid = (grant: DelegationGrant | undefined, nowMs: number): grant is DelegationGrant =>
   grant !== undefined && (grant.until === undefined || grant.until > nowMs)
 
-/** The operator members of the current group step, consented or not. */
-const operatorMembers = (record: ApprovalRecord, ctx: StepContext): string[] => {
-  const step = currentStepOf(record)
-  return step === undefined ? [] : stepIdentities(step, ctx).filter((i): i is string => i !== undefined && i !== "owner")
+/** The operator members of the current group step as frozen on the record: who consented, and who is still to. */
+const operatorMembers = (record: ApprovalRecord): string[] => {
+  const { done, pending } = frozenMembers(record)
+  return [...new Set([...done, ...pending])].filter(i => i !== "owner")
 }
 
 /** The record moved to the next usable responder, with what it announces. */
@@ -108,16 +108,16 @@ function consentPlan(a: AnswerBase, identity: string, channel: string, by?: stri
   const consent: ApprovalConsent = { who: identity, step: currentIndexOf(record), channel, decidedAt, signaturePath: a.signaturePath }
   const consents = [...(record.consents ?? []), consent]
   const withConsent: ApprovalRecord = { ...record, consents }
-  const done = consentedIdentities(withConsent)
-  const members = stepIdentities(currentStepOf(record)!, a.ctx).filter((i): i is string => i !== undefined)
-  const remaining = members.filter(m => !done.has(m))
+  // What is left to obtain is what was written when the step began, less this identity: a member that can no
+  // longer be resolved (a vanished parent) is never dropped.
+  const remaining = frozenMembers(record).pending.filter(m => m !== identity)
   if (remaining.length > 0) {
     return { kind: "consent", final: false, consent, record: { ...withConsent, pendingResponders: remaining.map(labelOfIdentity) } }
   }
   // The last consent: the power of every operator member is read again, here.
-  const missing = operatorMembers(record, a.ctx).filter(m => !a.grants.has(m))
+  const missing = operatorMembers(record).filter(m => !a.grants.has(m))
   if (missing.length > 0) return needs({ operators: missing })
-  if (operatorMembers(record, a.ctx).some(m => !valid(a.grants.get(m), a.nowMs))) {
+  if (operatorMembers(record).some(m => !valid(a.grants.get(m), a.nowMs))) {
     return { kind: "consent", final: false, consent, record: advanced(a, withConsent) }
   }
   const approved: ApprovalRecord = {
@@ -159,10 +159,9 @@ export function planDelegateAnswer(a: DelegateAnswer): AnswerPlan {
   if (operator === undefined || self) return notDelegated()
   if (record.approverOperator !== undefined && (operator !== record.approverOperator || !caller.sessionId)) return notDelegated()
   // Whose turn it is: a named operator, a group member that has not consented, or any delegate.
-  const identities = step === undefined ? [] : stepIdentities(step, a.ctx)
   const group = step !== undefined && isGroupStep(step)
-  if (sequenced && step !== undefined && !group && step.who !== "delegate" && !identities.includes(operator)) return notDelegated()
-  if (group && (!identities.includes(operator) || consentedIdentities(record).has(operator))) return notDelegated()
+  if (sequenced && step !== undefined && !group && step.who !== "delegate" && currentSingleIdentity(record, step) !== operator) return notDelegated()
+  if (group && !frozenMembers(record).pending.includes(operator)) return notDelegated()
   // The power, read now.
   if (!a.grants.has(operator)) return needs({ operators: [operator] })
   if (!valid(a.grants.get(operator), a.nowMs)) {
@@ -183,8 +182,6 @@ export function planDelegateAnswer(a: DelegateAnswer): AnswerPlan {
   const reason = a.reason
   if (group) {
     if (a.verdict === "approve") {
-      const missing = operatorMembers(record, a.ctx).filter(m => !a.grants.has(m) && consentedIdentities(record).has(m))
-      if (missing.length > 0) return needs({ operators: missing })
       return consentPlan(a, operator, DELEGATE_CHANNEL, by, reason)
     }
   }
@@ -203,15 +200,17 @@ export function planDelegateAnswer(a: DelegateAnswer): AnswerPlan {
 }
 
 /**
- * The plan for the owner's answer on an authenticated channel. An owner who is a member of the current
- * group step brings its own consent only; anywhere else, and for a no, the answer settles the request as
- * it always did (`plain`).
+ * The plan for a human's approval received on a channel the request allows, while a group step is current
+ * and the owner is one of its members. A weaker proof never gives more than a stronger one: whoever answers
+ * counts at most as the owner's own consent. A no, and any answer outside that case, decide as they always
+ * did (`plain`).
  */
-export function planOwnerAnswer(a: AnswerBase & { approve: boolean; ownerAnswered: boolean; channel: string; actorId?: string | undefined }): AnswerPlan {
+export function planOwnerAnswer(a: AnswerBase & { approve: boolean; channel: string; actorId?: string | undefined }): AnswerPlan {
   const { record } = a
   const step = record.responders === undefined || record.status !== "pending" ? undefined : currentStepOf(record)
-  if (!a.approve || !a.ownerAnswered || step === undefined || !isGroupStep(step)) return { kind: "plain" }
-  if (!stepIdentities(step, a.ctx).includes("owner")) return { kind: "plain" }
-  if (consentedIdentities(record).has("owner")) return { kind: "noop", record }
+  if (!a.approve || step === undefined || !isGroupStep(step)) return { kind: "plain" }
+  const { done, pending } = frozenMembers(record)
+  if (done.includes("owner")) return { kind: "noop", record }
+  if (!pending.includes("owner")) return { kind: "plain" }
   return consentPlan(a, "owner", a.channel, undefined, undefined, a.actorId)
 }

@@ -103,7 +103,7 @@ export interface OwnerFlowDeps {
  * ordinary decide path then runs, which is also how an owner outside the group settles the request).
  */
 export function createOwnerFlow(deps: OwnerFlowDeps) {
-  return async (id: string, approve: boolean, ownerAnswered: boolean, channel: string, actorId: string | undefined,
+  return async (id: string, approve: boolean, channel: string, actorId: string | undefined,
     /** Sign the owner's approval as an ordinary one; a failure throws and no consent is counted. */
     signOwner: (record: ApprovalRecord) => Promise<string>): Promise<
     { record: ApprovalRecord; consent?: ApprovalConsent; final: boolean } | undefined
@@ -122,7 +122,7 @@ export function createOwnerFlow(deps: OwnerFlowDeps) {
       if (again.consents?.length !== existing.consents?.length || again.responderStep?.index !== existing.responderStep?.index) continue
       const plan = planOwnerAnswer({
         record: again, ctx: deps.contextOf(again), nowMs: Date.now(), defaultChannels: deps.defaultChannels(), grants,
-        signaturePath, approve, ownerAnswered, channel, actorId,
+        signaturePath, approve, channel, actorId,
       })
       if (plan.kind === "plain") return undefined
       if (plan.kind === "noop") return { record: plan.record, final: false }

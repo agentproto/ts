@@ -57,7 +57,7 @@ export function registerDelegatedDecideTool(server: McpServer, opts: RegisterDel
   server.tool(
     DELEGATED_DECIDE_TOOL,
     "Decide a pending approval as an agent the operator delegated to (an `approval:decide` grant). " +
-      "Accepted only when the request's approver is `agent` or `any`, your launch operator matches a " +
+      "Accepted only when it is your turn: the request's approver is `agent` or `any`, or you are a member of the joint group now being asked, and your launch operator matches a " +
       "`approval:decide` grant that covers the request's target, and the request is still pending. " +
       "An approve is signed as `agent:<operator>`; the answer is never mistaken for a human decision. " +
       "Your session token must prove who you are, and you can never decide a request your own session, or a session of your own operator, opened. " +

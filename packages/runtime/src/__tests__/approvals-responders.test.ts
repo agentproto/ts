@@ -8,11 +8,13 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { Grant } from "@agentproto/policy"
 
 import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
 import { createApprovalsEngine, type ApprovalRequestInput, type ApprovalsEngine, type ApprovalsEngineOptions } from "../approvals/engine.js"
 import { WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { evaluateDelegationHolders } from "../approvals/delegation.js"
+import { announceTargets } from "../approvals/responders/steps.js"
 import type { ApprovalRecord, ApprovalRequester, ResponderStepRecord } from "../approvals/types.js"
 
 const sign = vi.hoisted(() => ({ fail: false }))
@@ -31,7 +33,7 @@ const EVIDENCE = { ipAddress: "127.0.0.1", userAgent: "test" }
 const OWNER = { ...EVIDENCE, actorId: "owner" }
 const isOwner = (_c: string, actorId: string | undefined): boolean => actorId === "owner"
 const TARGET = "action:demo:send"
-const SESSIONS: Record<string, { operator: string; parent?: string }> = {
+const BASE_SESSIONS: Record<string, { operator: string; parent?: string }> = {
   sess_req: { operator: "operator:writer", parent: "sess_boss" },
   sess_req2: { operator: "operator:writer" },
   sess_boss: { operator: "operator:lead" },
@@ -39,7 +41,8 @@ const SESSIONS: Record<string, { operator: string; parent?: string }> = {
   sess_ld: { operator: "operator:lead" },
   sess_x: { operator: "operator:other" },
 }
-const caller = (name: keyof typeof SESSIONS | string) => ({ operator: SESSIONS[name]!.operator, sessionId: name })
+let SESSIONS: Record<string, { operator: string; parent?: string }> = structuredClone(BASE_SESSIONS)
+const caller = (name: string) => ({ operator: SESSIONS[name]!.operator, sessionId: name })
 
 /** The delegations in force: operator → when it ends (undefined = no end in the test). */
 let grants: Map<string, number | undefined>
@@ -69,6 +72,7 @@ function boot(extra: Partial<ApprovalsEngineOptions> = {}): ApprovalsEngine {
 
 beforeEach(() => {
   sign.fail = false
+  SESSIONS = structuredClone(BASE_SESSIONS)
   grants = new Map([["operator:editor", undefined], ["operator:lead", undefined]])
   events = createSessionEventBus()
   home = mkdtempSync(join(tmpdir(), "approvals-resp-"))
@@ -216,7 +220,7 @@ describe("the power of a delegate", () => {
 
   it("evaluateDelegationHolders lists who holds a valid delegation over every target", () => {
     const now = Date.parse("2026-12-23T12:00:00Z")
-    const grant = (p: string, scope: string, ttl: number) => ({ principal: p, actions: [{ action: "approval:decide", scope }], ttl_seconds: ttl, granted_at: "2026-12-23T11:00:00Z" })
+    const grant = (p: string, scope: string, ttl: number): Grant => ({ principal: p, actions: [{ action: "approval:decide", scope }], ttl_seconds: ttl, granted_at: "2026-12-23T11:00:00Z" })
     const out = evaluateDelegationHolders([grant("operator://a", "action:demo:*", 7200), grant("operator://b", "action:demo:send", 60)], ["action:demo:send", "action:demo:x"], now)
     expect(out.map(o => o.operator)).toEqual(["operator:a"])
     expect(out[0]?.until).toBe(Date.parse("2026-12-23T13:00:00Z"))
@@ -507,5 +511,95 @@ describe("without responders nothing changes", () => {
     expect(r.responders).toBeUndefined()
     expect(r.pendingResponder).toBeUndefined()
     expect((await ownerApprove(e, r.id)).status).toBe("approved")
+  })
+})
+
+describe("review of the sequence", () => {
+  it("a human yes on a channel that does not prove the owner counts at most as the owner's consent", async () => {
+    const e = boot()
+    const r = open(e, [{ all: ["owner", "operator://editor"] }])
+    // The daemon token alone: no verified actor, so not the owner. It must not approve the group by itself.
+    const weak = await e.decideByChannel(r.id, "approve", WEB_CLICK_CHANNEL, EVIDENCE)
+    expect(weak).toMatchObject({ status: "pending", pendingResponders: ["operator://editor"] })
+    expect(weak.consents?.map(c => c.who)).toEqual(["owner"])
+    // A second yes from the owner does not count twice; a no always decides.
+    expect((await ownerApprove(e, r.id)).consents).toHaveLength(1)
+    expect((await e.decideByDelegate(r.id, caller("sess_ed"), "approve")).status).toBe("approved")
+    const other = open(e, [{ all: ["owner", "operator://editor"] }])
+    expect((await e.decideByChannel(other.id, "deny", WEB_CLICK_CHANNEL, EVIDENCE)).status).toBe("denied")
+  })
+
+  it("a parent that disappears between two consents does not shrink the group", async () => {
+    const e = boot()
+    const r = open(e, [{ all: ["supervisor", "operator://editor"] }, { who: "owner" }])
+    expect(r.pendingResponders).toEqual(["operator://lead", "operator://editor"])
+    delete SESSIONS.sess_boss
+    const mid = await e.decideByDelegate(r.id, caller("sess_ed"), "approve")
+    expect(mid).toMatchObject({ status: "pending", pendingResponders: ["operator://lead"] })
+    expect((await e.decideByDelegate(r.id, caller("sess_ld"), "approve")).status).toBe("approved")
+  })
+
+  it("a parent whose operator changes keeps its frozen member: the new operator is refused, the old one answers", async () => {
+    const e = boot()
+    const group = open(e, [{ all: ["supervisor", "operator://editor"] }, { who: "owner" }])
+    const single = open(e, [{ who: "supervisor" }, { who: "owner" }])
+    SESSIONS.sess_boss = { operator: "operator:other" }
+    grants.set("operator:other", undefined)
+    await e.decideByDelegate(group.id, caller("sess_ed"), "approve")
+    await expect(e.decideByDelegate(group.id, caller("sess_x"), "approve")).rejects.toMatchObject({ code: "not_delegated" })
+    await expect(e.decideByDelegate(single.id, caller("sess_x"), "approve")).rejects.toMatchObject({ code: "not_delegated" })
+    expect((await e.decideByDelegate(group.id, caller("sess_ld"), "approve")).status).toBe("approved")
+    expect((await e.decideByDelegate(single.id, caller("sess_ld"), "approve")).status).toBe("approved")
+  })
+
+  it("a delay longer than a timer can hold fires at its date, not before", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+    const day = 86_400_000
+    const e = boot({ defaultTtlMs: 90 * day })
+    const r = open(e, [{ who: "operator://editor", timeoutMs: 30 * day }, { who: "owner" }])
+    await vi.advanceTimersByTimeAsync(26 * day)
+    expect(e.get(r.id)?.pendingResponder).toBe("operator://editor")
+    await vi.advanceTimersByTimeAsync(5 * day)
+    expect(e.get(r.id)?.pendingResponder).toBe("owner")
+  })
+
+  it("a delegation that cannot be read is tried again, and the step with no delay is not stuck", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+    let calls = 0
+    const e = boot({
+      resolveDelegation: () => {
+        if (++calls <= 2) throw new Error("grants unreadable")
+        return undefined
+      },
+    })
+    const r = open(e, [{ who: "operator://editor" }, { who: "owner" }])
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(e.get(r.id)?.pendingResponder).toBe("operator://editor")
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(e.get(r.id)?.pendingResponder).toBe("owner")
+  })
+
+  it("the owner settling a simple step writes no consent: consents belong to groups", async () => {
+    const e = boot()
+    const r = open(e, [{ who: "operator://editor" }, { who: "owner" }])
+    const done = await ownerApprove(e, r.id)
+    expect(done.status).toBe("approved")
+    expect(done.consents).toBeUndefined()
+  })
+
+  it("a reopening goes to who said no even when a rule gives its own sequence", async () => {
+    const e = boot()
+    const first = e.openRequest({ kind: "send", target: TARGET, title: "s", preview: {}, payload: { to: "y" }, approver: "agent", approverOperator: "operator:editor" }, requester())
+    await e.decideByDelegate(first.record.id, caller("sess_ed"), "deny")
+    const again = e.openRequest(
+      { kind: "send", target: TARGET, title: "s", preview: {}, payload: { to: "y" }, facts: { responders: [{ who: "operator://lead" }, { who: "owner" }] }, intake: { operationId: "op_q", reuse: true, enforceRefusal: true, reopens: { requestId: first.record.id, reason: "new facts" } } },
+      requester(),
+    )
+    expect(again.record.responders).toEqual([{ who: "operator:editor" }, { who: "owner" }])
+    expect(again.record.pendingResponder).toBe("operator:editor")
+  })
+
+  it("a record with no approver is the owner's: nothing is announced to a delegate", () => {
+    expect(announceTargets({ status: "pending" } as ApprovalRecord)).toEqual({ owner: true, operators: [], anyDelegate: false })
   })
 })

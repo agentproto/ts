@@ -312,3 +312,32 @@ gets `not_pending`; a human on an authenticated channel can always decide too.
 
 Known gap: a human decision is still signed `user:local` for every human; naming
 the real `user:<id>` is a separate ticket.
+
+## Responders in sequence and joint groups
+
+A request opened by daemon code can carry `responders` (an ordered list, as a
+rule wrote it): `owner`, `operator://<ref>`, `supervisor` or `delegate`, each with
+an optional `timeoutMs`, or a joint group `{ all: [...] }` (members: `owner`,
+`operator://<ref>`, `supervisor`). The record keeps them with the step now
+current (`pendingResponder`, or `pendingResponders` during a group step) and
+`responderStep` (`index`, `startedAt`, `dueAt`), all on disk; `approver` is
+`agent` while the current responder is an agent and `human` otherwise. Only the
+current responder is announced (`approval:responder`).
+
+- **Moving on.** `approval_decide_delegated` takes the verdict `decline` ("I do not
+  know"): the request stays `pending` and passes to the next responder
+  (audit `approval.declined`). The same happens when `timeoutMs` elapses (the due date is
+  re-armed at boot) and when the responder's delegation no longer covers the target and
+  every subject (read at the answer, in the same synchronous step as the write, and
+  again when the grant ends). A late answer is `not_delegated`. A `deny` decides.
+  On a request with no `responders`, `any` reads `[delegate, owner]` and `agent` reads `[delegate]`.
+- **Never yourself, never by label.** The requester and any session of its attested
+  identity are skipped. Only an attested operator makes a responder or a group member.
+- **Groups.** The members are frozen when the step begins. Each member's approval is a signed
+  consent in `consents`; the request is approved when all signed, with every member's power read
+  again at the last one. One no decides. A human yes on a channel that does not prove the owner, while
+  the owner is a member, counts only as the owner's consent.
+- **Nobody left.** The request stays `pending` for the owner until `expiresAt`; it is never approved by default.
+- **Owner proof by link.** A personal request needs an owner who can really answer. The verified
+  approval link does so only with `approvals.uiBaseUrl` AND the stored bot token of
+  `approvals.permissionTelegramAlias` (`telegram_bot_token_set`); otherwise the request is refused `owner_unknown`.

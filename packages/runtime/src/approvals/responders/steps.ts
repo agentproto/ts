@@ -111,6 +111,28 @@ export const currentIndexOf = (record: ApprovalRecord): number => record.respond
 
 export const currentStepOf = (record: ApprovalRecord): ResponderStepRecord | undefined => record.responders?.[currentIndexOf(record)]
 
+/**
+ * The identity a member label names, read from what was written when the step began. A group's members and
+ * a single step's identity are frozen at arrival (`pendingResponders`, `consents`, `approverOperator`): a
+ * `supervisor` is never resolved again, so a parent that vanishes or changes operator mid-step changes nothing.
+ */
+export const identityOfLabel = (label: string): string | undefined => (label === "owner" ? "owner" : operatorOfEntry(label))
+
+/** The members of the current group step, frozen: those who consented, then those still to consent. */
+export function frozenMembers(record: ApprovalRecord): { done: string[]; pending: string[] } {
+  const index = currentIndexOf(record)
+  const done = (record.consents ?? []).filter(c => c.step === index).map(c => c.who)
+  const pending = (record.pendingResponders ?? []).map(identityOfLabel).filter((i): i is string => i !== undefined)
+  return { done, pending }
+}
+
+/** The identity of the current single step (`owner`, or the operator written at arrival), `undefined` for `delegate`. */
+export function currentSingleIdentity(record: ApprovalRecord, step: SingleStep): string | undefined {
+  if (step.who === "owner") return "owner"
+  if (step.who === "delegate") return undefined
+  return step.who === "supervisor" ? record.approverOperator : operatorOfEntry(step.who)
+}
+
 /** The identities that already consented to the current step. */
 export function consentedIdentities(record: ApprovalRecord): Set<string> {
   const index = currentIndexOf(record)
@@ -163,6 +185,7 @@ export function legacyResponders(record: ApprovalRecord): ResponderStepRecord[] 
 
 /** Operators the announcement of the current step must reach: the pending members, the designated operator, or `any` delegate. */
 export function announceTargets(record: ApprovalRecord): { owner: boolean; operators: string[]; anyDelegate: boolean } {
+  const approver = record.approver ?? "human"
   if (record.pendingResponders !== undefined) {
     return {
       owner: record.pendingResponders.includes("owner"),
@@ -170,7 +193,7 @@ export function announceTargets(record: ApprovalRecord): { owner: boolean; opera
       anyDelegate: false,
     }
   }
-  if (record.pendingResponder === "owner" || record.approver === "human") return { owner: true, operators: [], anyDelegate: false }
+  if (record.pendingResponder === "owner" || approver === "human") return { owner: true, operators: [], anyDelegate: false }
   if (record.approverOperator !== undefined) return { owner: false, operators: [record.approverOperator], anyDelegate: false }
-  return { owner: record.approver === "any", operators: [], anyDelegate: true }
+  return { owner: approver === "any", operators: [], anyDelegate: approver === "agent" || approver === "any" }
 }

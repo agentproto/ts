@@ -303,10 +303,10 @@ export const DELEGATE_CHANNEL = "delegate"
  *  Never a signature: the audit event carries it. */
 export const UNDELIVERED_CHANNEL = "undelivered"
 
-/** Stable refusal codes of `decideByDelegate`. */
 /** What a delegate may answer: approve, deny, or decline (doubt: the request moves on, it is not cancelled). */
 export type DelegateVerdict = ApprovalDecision | "decline"
 
+/** Stable refusal codes of `decideByDelegate`. */
 export type ApprovalDelegateErrorCode = "not_delegated" | "human_only" | "not_pending" | "personal_only"
 
 export class ApprovalDelegateError extends Error {

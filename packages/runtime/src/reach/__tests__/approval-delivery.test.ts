@@ -273,6 +273,28 @@ describe("REACH router over approvals.routing", () => {
     vi.useRealTimers()
   })
 
+  it("a first step with no power moves on during the routing of the opening: the owner is announced once, the move is not lost", async () => {
+    const r = startReach()
+    const record = engine.request(
+      {
+        kind: "app-tool:crm/send_mail",
+        target: "app:crm/send_mail",
+        title: "Send the quote",
+        preview: {},
+        payload: { requestId: "req_2" },
+        facts: { responders: [{ who: "operator://accountant" }, { who: "owner" }] },
+      },
+      { sessionId: "sess_emploi" },
+    )
+    expect(r).toBe(router)
+    await until(() => engine.get(record.id)?.pendingResponder === "owner")
+    await until(() => receipts(record.id).some(x => x.adapterId !== "delegate" && x.status === "delivered"))
+    await new Promise(res => setTimeout(res, 50))
+    const owner = receipts(record.id).filter(x => x.adapterId !== "delegate" && x.status === "delivered")
+    expect(owner).toHaveLength(1)
+    expect(hook.calls.length + tg.calls.filter(c => c.method === "sendMessage").length).toBe(1)
+  })
+
   it("an approval whose line names a channel is announced there, and nowhere else", async () => {
     configObj = { approvals: { routing: { owner: { "app:crm/send_mail": routingLine(["tg"]) } } } }
     const r = startReach()

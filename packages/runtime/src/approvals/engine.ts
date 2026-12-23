@@ -744,7 +744,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       ...intakeFields,
     }
     // Responders: the rule's, or (a reopening) the delegate who said no, then the owner.
-    const steps = input.facts?.responders ?? (record.reopens && record.approverOperator ? [{ who: record.approverOperator }, { who: "owner" }] : undefined)
+    // A reopening goes to whoever said no, then the owner, whatever sequence a rule would give.
+    const steps = record.reopens && record.approverOperator ? [{ who: record.approverOperator }, { who: "owner" }] : input.facts?.responders
     if (steps) record = responders.seed(record, validateResponders(steps, record.personal === true))
     // The disk write comes first: if it fails nothing is in memory and the caller gets no request.
     try {
@@ -926,7 +927,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       }
       let final = settledRecord(record, signaturePath)
       // The owner outside the group (or at a later step) answers the request: recorded alone as a consent.
-      if (final.responders && signaturePath && record.decision && isOwnerDecision(record.decision.channel, record.decision.actorId)) {
+      const groupStep = final.responders?.[final.responderStep?.index ?? 0]
+      if (groupStep && "all" in groupStep && signaturePath && record.decision && isOwnerDecision(record.decision.channel, record.decision.actorId)) {
         const consent = { who: "owner", step: final.responderStep?.index ?? 0, channel: record.decision.channel, decidedAt: record.decision.decidedAt, signaturePath }
         final = { ...final, consents: [...(final.consents ?? []), consent] }
       }
@@ -974,7 +976,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     const pre = liveGet(id)
     if (pre?.status === "pending" && pre.pendingResponders !== undefined && pre.channels.includes(channel)) {
       // A group step: the owner, if a member, brings its own consent only.
-      const out = await ownerFlow(id, decision === "approve", isOwnerDecision(channel, evidence.actorId), channel, evidence.actorId, r => signAsHuman(r, evidence, signedUrlToken))
+      const out = await ownerFlow(id, decision === "approve", channel, evidence.actorId, r => signAsHuman(r, evidence, signedUrlToken))
       if (out) return out.final ? announceDecided(settledRecord(out.record)) : settledRecord(out.record)
     }
     const record = decideCore(id, decision, channel, evidence.actorId)

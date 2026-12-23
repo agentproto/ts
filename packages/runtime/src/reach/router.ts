@@ -359,8 +359,21 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
     }
   }
 
+  /** One pass at a time, but a step that changed while it ran is never lost: when the pass ends, the
+   *  record is read again and a new pass starts if the request moved to another responder. */
   function routeApproval(approvalId: string): Promise<void> {
     return exclusive(approvalId, async () => {
+      for (;;) {
+        const step = opts.engine.get(approvalId)?.responderStep?.index
+        await routeApprovalOnce(approvalId)
+        const after = opts.engine.get(approvalId)
+        if (!after || after.status !== "pending" || after.responderStep?.index === step) return
+      }
+    })
+  }
+
+  async function routeApprovalOnce(approvalId: string): Promise<void> {
+    {
       const record = opts.engine.get(approvalId)
       if (!record || record.status !== "pending" || record.reach === false) return
       const delivery = await resolveDelivery(record)
@@ -393,7 +406,7 @@ export function createReachRouter(opts: ReachRouterOptions): ReachRouter {
         if (isAcknowledged(receipt)) return
       }
       undelivered(approvalId, message.dedupeKey, "route", attempts)
-    })
+    }
   }
 
   async function sweep(): Promise<void> {
