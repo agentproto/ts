@@ -8,7 +8,8 @@ agentproto sentinel watch pr <url> [--session <id>] [--urgency <u>]
 agentproto sentinel watch <subject> [--types <t1,t2,...>] [--session <id>]
                                    [--urgency <u>] [--until closed|never]
                                    [--provider <slug>] [--json]
-agentproto sentinel list   [--json]
+agentproto sentinel list   [--session <id>] [--status <s1,s2>] [--subject <subject|pr-url|prefix*>]
+                                   [--include-ended] [--limit <n>] [--all] [--json]
 agentproto sentinel rm     <id> [--json]       (alias: delete, unwatch)
 agentproto sentinel status <id> [--json]
 agentproto sentinel routes [list] [--json]
@@ -242,7 +243,8 @@ agentproto sentinel watch github:agentproto/ts --types 'github.issue_comment.*' 
 agentproto sentinel watch session:sess_child456 --session sess_supervisor789
 
 # List, inspect, stop
-agentproto sentinel list
+agentproto sentinel list --session sess_abc123 --subject 'github:agentproto/ts*'
+agentproto sentinel list --status expired     # ended watches are left out unless asked for
 agentproto sentinel status sen_01ABC...
 agentproto sentinel rm sen_01ABC...
 

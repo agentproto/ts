@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest"
 import type { SentinelRouteExplanation, SentinelRoutesListing } from "@agentproto/sentinel"
 
-import { formatRouteExplanation, formatRoutesListing, formatWatchTypeNotes } from "../commands/sentinel.js"
+import { formatRouteExplanation, formatRoutesListing, formatWatchTypeNotes, buildListQuery, formatListOmissions } from "../commands/sentinel.js"
 
 const NOTE = "shadow only"
 
@@ -116,5 +116,26 @@ describe("agentproto sentinel watch type notes", () => {
   it("prints nothing when every type can arrive or an older daemon says nothing", () => {
     expect(formatWatchTypeNotes({ provider: "local-gh", emits: ["a"], neverSent: [] })).toBe("")
     expect(formatWatchTypeNotes({ provider: "local-gh" })).toBe("")
+  })
+})
+
+describe("agentproto sentinel list filters", () => {
+  it("builds the query string from the flags", () => {
+    expect(buildListQuery({})).toBe("")
+    expect(buildListQuery({ session: "sess_a", status: "active,paused", subject: "github:o/r*", limit: "10" })).toBe(
+      "?sessionId=sess_a&status=active%2Cpaused&subject=github%3Ao%2Fr*&limit=10",
+    )
+    expect(buildListQuery({ all: true })).toBe("?includeEnded=true&limit=0")
+    expect(buildListQuery({ "include-ended": true })).toBe("?includeEnded=true")
+  })
+
+  it("says what the list left out, so an empty list is not read as no watch", () => {
+    expect(formatListOmissions({ sentinels: [], total: 0, endedOmitted: 3 })).toBe(
+      "(3 ended (expired) left out: add --include-ended)\n",
+    )
+    expect(formatListOmissions({ sentinels: [{}, {}], total: 9, endedOmitted: 0, truncated: true })).toBe(
+      "(showing the newest 2 of 9: raise --limit, or --all)\n",
+    )
+    expect(formatListOmissions({ sentinels: [{}], total: 1, endedOmitted: 0 })).toBe("")
   })
 })

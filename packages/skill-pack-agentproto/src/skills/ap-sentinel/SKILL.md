@@ -45,7 +45,8 @@ message into a session's inbox, and the watch ends on its own `until`.
 5. **Say what will wake you.** When you tell someone you are waiting, name the
    events that will wake you and the ones that will not. Never write "I am
    waiting" on a watch you have not checked. Keep the `sentinel.id` that
-   `sentinel_watch` returns: without it only `sentinel_list` finds the watch.
+   `sentinel_watch` returns: without it, find the watch with `sentinel_list`
+   and `subject` or `sessionId`.
 
 ## Tools
 
@@ -147,9 +148,12 @@ lives until `expiresAt`.
 
 An empty `lastError` does not prove the provider is healthy: a failing `gh`
 call on the shared repository check is logged by the daemon and not written to
-the record. `sentinel_list` returns every sentinel of the daemon, with no
-filter, and can be very large; prefer `sentinel_poll_now` with an `id` to read
-one record.
+the record. `sentinel_list` takes `sessionId`, `status` and `subject`
+(exact, a `*` prefix or a PR URL), leaves expired records out unless you ask
+(`status: "expired"` or `includeEnded`), shows the newest 50, and says what it
+left out (`total`, `endedOmitted`, `truncated`): an empty list with
+`endedOmitted > 0` is not "no watch". Prefer `sentinel_poll_now` with an `id`
+to read one record.
 
 ## Task: follow PRs opened by sessions you supervise
 

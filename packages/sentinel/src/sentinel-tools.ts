@@ -60,6 +60,7 @@ import {
 import type { CancelTombstoneStore } from "./sentinel-cancel-tombstones.js"
 import type { SentinelDeliveryStatus } from "./sentinel-webhook-outbox.js"
 import { mintSentinelId, type Sentinel, type SentinelStatus, type SentinelStore } from "./sentinel-store.js"
+import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, SENTINEL_STATUSES, selectSentinels, type SentinelListQuery } from "./sentinel-list.js"
 import { checkWatchTypes } from "./sentinel-watch-types.js"
 import { findCoveringWatch, mergeIntoExisting, watchLockKey, withWatchLock } from "./sentinel-watch-join.js"
 
@@ -401,6 +402,28 @@ export function sentinelViewWithDelivery(s: Sentinel, deliveryStatus?: SentinelD
   return deliveryStatus ? { ...sentinelView(s), deliveryStatus } : sentinelView(s)
 }
 
+/** The body of a list answer, shared by `sentinel_list` and `GET /sentinels`:
+ *  the selected views plus what was left out (`total`, `endedOmitted`,
+ *  `truncated`). */
+export function sentinelListBody(
+  all: readonly Sentinel[],
+  query: SentinelListQuery,
+  deliveryStatus?: (sentinelId: string) => SentinelDeliveryStatus | undefined,
+): {
+  sentinels: SentinelView[]
+  total: number
+  endedOmitted: number
+  truncated?: true
+} {
+  const picked = selectSentinels(all, query)
+  return {
+    sentinels: picked.sentinels.map(s => sentinelViewWithDelivery(s, deliveryStatus?.(s.id))),
+    total: picked.total,
+    endedOmitted: picked.endedOmitted,
+    ...(picked.truncated ? { truncated: true as const } : {}),
+  }
+}
+
 // ── MCP tools ─────────────────────────────────────────────────────────
 
 export interface SentinelRuntimeLike {
@@ -492,16 +515,42 @@ export function registerSentinelTools(server: McpServer, opts: RegisterSentinelT
     },
   )
 
+  const statusField = z.enum(SENTINEL_STATUSES as [SentinelStatus, ...SentinelStatus[]])
   server.tool(
     "sentinel_list",
-    "List every sentinel this daemon is tracking, with status, match " +
-      "clauses, target, and event counters (webhook targets also report `deliveryStatus`). Credentials are never returned.",
-    {},
-    async () =>
-      ok({
-        sentinels: store.list().map(s => sentinelViewWithDelivery(s, opts.deliveryStatus?.(s.id))),
-        ...(opts.feedHealth ? { feeds: opts.feedHealth() } : {}),
-      }),
+    "List the sentinels this daemon tracks, newest first, with status, match clauses, target and event " +
+      "counters (webhook targets also report `deliveryStatus`). Filters (AND): `sessionId`, `status`, `subject`. " +
+      "Expired records are left out unless `status` names them or `includeEnded`; the answer gives `total`, " +
+      "`endedOmitted` and `truncated`. Credentials are never returned.",
+    {
+      sessionId: z.string().optional().describe("Only sentinels delivering to this session."),
+      status: z.union([statusField, z.array(statusField)]).optional().describe("One or several of active, paused, expired, orphaned, error."),
+      subject: z.string().optional().describe("Exact subject, or a prefix ending in `*` (\"github:owner/repo*\"); a PR URL is read as its subject."),
+      includeEnded: z.boolean().optional().describe("Also return expired records. Default false."),
+      limit: z.number().int().min(0).max(MAX_LIST_LIMIT).optional().describe(`Newest first, cut here. Default ${DEFAULT_LIST_LIMIT}; 0 = no cut.`),
+      includeFeeds: z.boolean().optional().describe("Return `feeds` even when a filter is given. Default: only with no filter."),
+    },
+    async (input: {
+      sessionId?: string
+      status?: SentinelStatus | SentinelStatus[]
+      subject?: string
+      includeEnded?: boolean
+      limit?: number
+      includeFeeds?: boolean
+    }) => {
+      const query: SentinelListQuery = {
+        ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+        ...(input.status ? { status: Array.isArray(input.status) ? input.status : [input.status] } : {}),
+        ...(input.subject ? { subject: input.subject } : {}),
+        ...(input.includeEnded !== undefined ? { includeEnded: input.includeEnded } : {}),
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      }
+      const filtered = query.sessionId !== undefined || query.status !== undefined || query.subject !== undefined
+      return ok({
+        ...sentinelListBody(store.list(), query, opts.deliveryStatus),
+        ...(opts.feedHealth && (!filtered || input.includeFeeds) ? { feeds: opts.feedHealth() } : {}),
+      })
+    },
   )
 
   server.tool(

@@ -84,15 +84,18 @@ export const sentinelToolDoc = defineToolFamilyDoc({
       effect: "read",
       examples: [
         {
-          label: "List every sentinel the daemon tracks",
-          args: {},
+          label: "Find the watches of one PR, or of one session",
+          args: { subject: "github:example-org/example-repo#42" },
           outcome:
-            "Returns `{ ok: true, sentinels }` (plus `feeds`, the health of each push feed, when the daemon supervises them); each row has `id`, `provider`, `status`, `match`, `until`, `target`, `eventCount`, `lastEventTs`, `lastError`, `expiresAt`.",
+            "Returns `{ ok: true, sentinels, total, endedOmitted }` (plus `truncated: true` when cut, and `feeds`, the health of each push feed, only when no filter is given or `includeFeeds: true`); each row has `id`, `provider`, `status`, `match`, `until`, `target`, `eventCount`, `lastEventTs`, `lastError`, `expiresAt`.",
         },
       ],
       returns:
-        "`sentinels[]`; a webhook target is redacted to `url` plus `hasSecret` and also carries `deliveryStatus`.",
-      pitfalls: ["There is no filter: the list is every sentinel of the daemon, not only those of your session."],
+        "`sentinels[]` newest first; a webhook target is redacted to `url` plus `hasSecret` and also carries `deliveryStatus`. `total` counts the matching records, `endedOmitted` the expired ones left out.",
+      pitfalls: [
+        "Filters `sessionId` (delivery target), `status` (one or several), `subject` (exact, a trailing `*` prefix, or a PR URL) combine with AND. Expired records are left out unless `status` names `expired` or `includeEnded: true`.",
+        "The answer is cut at `limit` (default 50, `0` = no cut) and says `truncated: true`. An empty list with `endedOmitted > 0` is not \"no watch\": ask for the ended ones. A daemon older than this change ignores the filters and returns every record.",
+      ],
     },
     sentinel_routes: {
       effect: "read",

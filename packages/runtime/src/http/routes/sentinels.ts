@@ -9,7 +9,7 @@ import { autoSelectProviderSlug } from "@agentproto/sentinel"
 import { explainSentinelRoute, listSentinelRoutes, SENTINEL_ROUTE_SITES, shadowSentinelRoute, type SentinelRouteSite } from "@agentproto/sentinel"
 import { parsePrUrl } from "../../review/pr.js"
 import { decodeWhsecSecret, encodeWhsecSecret } from "../../webhook-egress/signing.js"
-import { checkWatchTypes, verdictFields, createSentinelWatch, cancelSentinelWatch, sentinelView, sentinelViewWithDelivery, type SentinelWatchInput } from "@agentproto/sentinel"
+import { checkWatchTypes, parseListQuery, sentinelListBody, verdictFields, createSentinelWatch, cancelSentinelWatch, sentinelView, sentinelViewWithDelivery, type SentinelWatchInput } from "@agentproto/sentinel"
 import { readJsonBody } from "../http-request-body.js"
 import type { SentinelHttpDeps } from "./shared.js"
 
@@ -20,7 +20,8 @@ import type { SentinelHttpDeps } from "./shared.js"
  * exact same `createSentinelWatch`/`cancelSentinelWatch` logic those MCP
  * tools use. Returns `true` when it handled the request.
  *
- *   GET    /sentinels        → { sentinels: SentinelView[] }
+ *   GET    /sentinels        → { sentinels, total, endedOmitted, truncated? }
+ *                              (?sessionId=&status=&subject=&includeEnded=&limit=)
  *   POST   /sentinels        → SentinelView (creates a new sentinel)
  *   GET    /sentinels/routes → SentinelRoutesListing (read-only, shadow)
  *   GET    /sentinels/routes/explain?subject=&types=&site=&provider=
@@ -40,7 +41,16 @@ export async function handleSentinels(
   }
 
   if (path === "/sentinels" && req.method === "GET") {
-    json(200, { sentinels: deps.store.list().map(s => sentinelViewWithDelivery(s, deps.deliveryStatus?.(s.id))) })
+    // Filters (`sessionId`, `status`, `subject`, `includeEnded`, `limit`): the same
+    // selection as `sentinel_list`. Without any, ended records are left out and
+    // the list is cut at 50, newest first; `total`, `endedOmitted` and
+    // `truncated` say what was left out.
+    const parsed = parseListQuery(new URL(req.url ?? "/", "http://localhost").searchParams)
+    if ("error" in parsed) {
+      json(400, { error: "invalid_query", message: parsed.error })
+      return true
+    }
+    json(200, sentinelListBody(deps.store.list(), parsed.query, deps.deliveryStatus))
     return true
   }
 

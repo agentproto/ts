@@ -172,8 +172,11 @@ export {
   registerSentinelTools,
   sentinelView,
   sentinelViewWithDelivery,
+  sentinelListBody,
   verdictFields,
 } from "./sentinel-tools.js"
+export { parseListQuery, selectSentinels, SENTINEL_STATUSES } from "./sentinel-list.js"
+export type { SentinelListQuery, SentinelListSelection } from "./sentinel-list.js"
 export { checkWatchTypes } from "./sentinel-watch-types.js"
 export type { WatchTypesVerdict } from "./sentinel-watch-types.js"
 export type {
