@@ -1,6 +1,6 @@
 /**
- * @agentproto/apps — a home for ready-made agentproto apps: **teams** of
- * agents plus the workflows they run, each declared with
+ * @agentproto/apps — a home for ready-made agentproto apps: agents
+ * plus the workflows they run, each declared with
  * [`@agentproto/app`](../app).
  *
  * An app here is a plain `AppHandle`. Import one and use any subset of its
@@ -11,10 +11,10 @@
  *   - on disk: `await mailTriage.emit(dir)` to write the AGENT.md / WORKFLOW.md
  *     manifests for a runtime that loads from a workspace.
  *
- * Teams are generic (`@agentproto/…` ids, no product dependency), so any host
- * — including demo-app — can consume them. Each team lives in its own
+ * Apps are generic (`@agentproto/…` ids, no product dependency), so any host
+ * — including demo-app — can consume them. Each app lives in its own
  * folder (`mail-triage/`, `media-viewer/`, …) with `agents/` + `workflows/`, and is
- * re-exported here + as a subpath (`@agentproto/apps/<team>`).
+ * re-exported here + as a subpath (`@agentproto/apps/<app>`).
  *
  * This package also carries the daemon-builtin panels (`sessions-panel`,
  * `agents-overview`, `bureau-sessions`, `session-story`, `live-session`,

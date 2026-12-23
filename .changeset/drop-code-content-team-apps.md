@@ -8,4 +8,4 @@ Remove the Code Team and Content Team apps from `@agentproto/apps`. The `codeTea
 
 Migration: stop importing them. If you still want either team, copy its agents and workflows from the last published version into your own app and declare it with `@agentproto/app`.
 
-`agentproto-apps-sync` only writes; it removes nothing. A machine that already ran it keeps the `code-team` and `content-team` folders and their catalog entries until they are removed by hand (uninstall the apps and delete `<base-dir>/code-team` and `<base-dir>/content-team`). The mastra-agent adapter test drops its Code Team case, and the `ap-apps` skill examples use a placeholder app id.
+`agentproto-apps-sync` only writes; it removes nothing. A machine that already ran it keeps the `code-team` and `content-team` folders and any installed copy until they are removed by hand (uninstall the apps and delete `<base-dir>/code-team` and `<base-dir>/content-team`). A fresh sync rewrites the catalog, so the two entries disappear from it; only the folders and the installation remain. The mastra-agent adapter test drops its Code Team case, and the `ap-apps` skill examples use a placeholder app id.

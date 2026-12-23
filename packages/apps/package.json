@@ -1,12 +1,11 @@
 {
   "name": "@agentproto/apps",
   "version": "0.30.2",
-  "description": "@agentproto/apps — a home for ready-made agentproto apps (teams of agents + their workflows), declared with @agentproto/app. Import an app (mail-triage, media-viewer, …) and use any of its agents/workflows from your own host: in-process via toMastraAgents(), or emit its manifests to disk.",
+  "description": "@agentproto/apps — a home for ready-made agentproto apps (agents + their workflows), declared with @agentproto/app. Import an app (mail-triage, media-viewer, …) and use any of its agents/workflows from your own host: in-process via toMastraAgents(), or emit its manifests to disk.",
   "keywords": [
     "agentproto",
     "app",
     "agents",
-    "team",
     "app",
     "open-standard"
   ],

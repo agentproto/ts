@@ -1,13 +1,13 @@
 # @agentproto/apps
 
-Ready-made agentproto **apps** — *teams* of agents plus the workflows they run,
-each declared with [`@agentproto/app`](../app). Import a team, use any
+Ready-made agentproto **apps** — agents plus the workflows they run,
+each declared with [`@agentproto/app`](../app). Import an app, use any
 subset of its agents/workflows from your own host.
 
 ```ts
 import { mailTriage } from "@agentproto/apps/mail-triage"
 
-// In-process: build the team and pick the agent(s) you want.
+// In-process: build the app and pick the agent(s) you want.
 const built = await mailTriage.toMastraAgents({ resolveModel: (ref) => registry.resolve(ref) })
 built["@agentproto/triager"].agent   // just the triager, as a runnable Mastra agent
 
@@ -28,14 +28,14 @@ An app here is a plain `AppHandle` — `mailTriage.agents`, `mailTriage.workflow
 
 Each app is a folder with `agents/<name>.ts` (one self-contained file per agent
 — its `defineAgent` handle + `body`) and `workflows/<name>.ts`, composed in the
-team's `index.ts`. A new team is a sibling folder + a re-export.
+app's `index.ts`. A new app is a sibling folder + a re-export.
 
 ## Two ways to consume
 
-- **In-process** — `await team.toMastraAgents({ resolveModel })` returns the
+- **In-process** — `await app.toMastraAgents({ resolveModel })` returns the
   built agents keyed by id; take the ones you need. `@mastra/core` is a peer
   dependency, so install it in the host.
-- **On disk** — `await team.emit(dir)` writes the AGENT.md / WORKFLOW.md
+- **On disk** — `await app.emit(dir)` writes the AGENT.md / WORKFLOW.md
   manifests for a runtime that loads a workspace from disk. No Mastra needed.
 
 ## Emitting the whole catalog
@@ -83,7 +83,7 @@ panel, the terminal, stays in `@agentproto/runtime` (`terminal-panel-app.ts`)
 
 ## Generic by design
 
-Team ids are `@agentproto/…` and depend on **no** product package (the
+App ids are `@agentproto/…` and depend on **no** product package (the
 architecture invariant: nothing under `@agentproto/*` may import an app's
 `@<app>/core`). That's what lets any host — including demo-app — import a
-team and use its agents/workflows directly.
+app and use its agents/workflows directly.
