@@ -408,8 +408,9 @@ a card).
   allowed. Without a rule asking, nothing changes. What an answer does is read from the
   option that is sent, never from the word beside it: `{ decision: "deny", optionId: <an
   option that allows> }` is refused as `invalid_input` (and is recorded as the approval it is
-  if it reaches the registry another way); only a `reject*` / `deny*` option, or a
-  cancellation, counts as a refusal, an option with no `kind` included. A delegate grants a
+  if it reaches the registry another way); only a `reject*` / `deny*` option or a
+  cancellation counts as a refusal; anything else, including an option with no `kind`,
+  counts as an approval. A delegate grants a
   reserved prompt once only: "always" (`scope: "always"`, or an `allow_always` option, or a
   request that offers nothing else) answers `once_only`, because the harness would stop asking
   and the rule would not be read again. The owner may still choose "always"; that is a limit
