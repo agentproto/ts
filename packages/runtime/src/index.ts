@@ -434,6 +434,7 @@ import {
   resolveRepresentConfig,
   registerFollowupTools,
   wireApprovalProjection,
+  type FollowupHost,
   type FollowupLedger,
   type Representation,
   type TestChannel,
@@ -4325,13 +4326,11 @@ export async function createGateway(
   wireSupervisorNotify({ registry: sessions, sessionEvents })
   wireApprovalWake({ registry: sessions, sessionEvents, getApproval: id => approvalsEngine.get(id) })
   // Follow-up ledger (followups/): durable commitments and waits owned by an
-  // agent identity. Every pending approval is projected as a wait with no
-  // action from the agent, and the ledger arms its own timers (due dates,
-  // approval expiry) from its records, so they survive a restart. Waking the
-  // agent is a host extension point that is inert for now (`FollowupHost`).
-  // Same hermetic rule as the approvals engine: a `persist:false` gateway
-  // writes to a throwaway dir, never to `~/.agentproto/followups`.
+  // agent identity. Every pending approval is projected as a wait, and the
+  // ledger arms its own timers from its records, so they survive a restart.
+  // A `persist:false` gateway writes to a throwaway dir, never to the home.
   let followupLedger: FollowupLedger | undefined
+  let followupHost: FollowupHost | undefined
   // Re-presentation of unanswered approvals (`followups.represent`): built
   // once the channels exist, below; the Telegram buttons read it lazily.
   let representation: Representation | undefined
@@ -4356,7 +4355,7 @@ export async function createGateway(
     projection.reconcile()
     const scheduler = createFollowupScheduler({
       ledger,
-      host: createAgentWakeHost({
+      host: followupHost = createAgentWakeHost({
         registry: sessions,
         ...(daemonConfig.followups?.launcher ? { launcher: daemonConfig.followups.launcher } : {}),
         callImportedTool: async (alias, tool, args) => {
@@ -6171,6 +6170,7 @@ export async function createGateway(
     representation = createRepresentation({
       ledger,
       config: followupRepresentCfg,
+      ...(followupHost ? { host: followupHost } : {}),
       approvals: {
         get: id => approvalsEngine.get(id),
         cancel: (id, reason) => approvalsEngine.cancel(id, { operator: true }, { operatorOverride: true, reason }),

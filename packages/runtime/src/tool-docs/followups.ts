@@ -76,6 +76,7 @@ export const followupsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "An agent lists its own follow-ups only; `owner` and `principal` filters are for the operator.",
         "A wait whose approval expired shows `unanswered` and still has no `outcome`: that is not an approval.",
+        "`represent.reengagedAt` means nobody answered for the delay the operator set (`followups.represent.reengageAfter`) and you were told, once: the card is not sent again. Find out why before asking anything again; it is not an answer.",
         "`represent` shows how many times the human was asked and whether the wait is in the `review` (calendar over, still open). The human's \"later\" and \"drop it\" answers come through their channel only: no tool here sets them.",
       ],
     },
@@ -107,7 +108,8 @@ export const followupsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "`kept` without evidence is refused (`evidence_required`); `released`, `broken` and `withdrawn` need a `reason`.",
         "You cannot close a wait as answered, declined or dropped; only the human's own answer does.",
-        "A wait that stands for an approval closes by itself when the approval resolves (`subject_bound`): cancel the approval instead.",
+        "A wait that stands for an approval closes by itself when the approval resolves (`subject_bound`): cancel the approval instead. Once that approval expired unanswered, close the wait `withdrawn` with a reason.",
+        "The act-on-yes commitment closes by itself only when you consume the approval (`approval_consume`). If you acted without consuming it, close it `kept` with evidence.",
       ],
     },
     followup_test_channel: {

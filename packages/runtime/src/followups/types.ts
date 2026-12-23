@@ -80,6 +80,7 @@ export interface FollowupHistoryEntry {
     | "delivery-failed"
     | "presented"
     | "snoozed"
+    | "reengaged"
     | "review"
     | "closed"
   by: "agent" | "host" | "operator"
@@ -100,10 +101,19 @@ export interface WaitRepresentation {
   /** Snoozes the human used. */
   snoozes: number
   snoozedUntil?: string
-  /** The wait left the calendar and is listed in the review. It stays open
-   *  until a human closes it: the host never does. */
-  review?: { since: string; reason: "calendar-exhausted" | "snooze-limit" }
+  /** When the presentation a snooze asked for went out: the silence is
+   *  counted from there, not from the opening. */
+  awaitingSince?: string
+  /** When the owner was told, once and for good, that this wait is silent. */
+  reengagedAt?: string
+  /** The wait left the calendar and is listed in the review. It stays open:
+   *  the host never closes it. */
+  review?: { since: string; reason: ReviewReason }
 }
+
+/** `reengaged`: its owner was told nobody answered. `owner-unreachable`: that
+ *  notice could not be delivered. */
+export type ReviewReason = "calendar-exhausted" | "snooze-limit" | "reengaged" | "owner-unreachable"
 
 export interface FollowUp {
   /** `fu_<opaque>` */

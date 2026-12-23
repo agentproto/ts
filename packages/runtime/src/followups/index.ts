@@ -11,6 +11,7 @@ export {
   type LineageCounters,
 } from "./store.js"
 export {
+  actOnYesKey,
   createFollowupLedger,
   normalizeAgentId,
   type CloseFollowupInput,
