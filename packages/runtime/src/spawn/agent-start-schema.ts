@@ -353,8 +353,7 @@ export const agentStartInputShape = {
       }),
     )
   )
-    .optional()
-    .describe(help("blindSecrets")),
+    .optional(),
   notifyUrl: z
     .string()
     .url()
