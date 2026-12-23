@@ -87,6 +87,38 @@ describe("stampPrProvenance", () => {
     ])
   })
 
+  it("writes the neutral `local` host label by default, never the machine name", async () => {
+    const prior = process.env.AGENTPROTO_PR_FOOTER_HOST
+    delete process.env.AGENTPROTO_PR_FOOTER_HOST
+    try {
+      const calls: Array<readonly string[]> = []
+      const run: GhRunner = vi.fn(async args => {
+        calls.push(args)
+        return { exitCode: 0, stdout: args[1] === "view" ? "Original body.\n" : "" }
+      })
+      await stampPrProvenance({
+        command: "gh", args: CREATE_ARGS, cwd: "/work/wt", exitCode: 0, stdout: `${PR_URL}\n`,
+        registry: fakeRegistry([EXECUTOR, SUPER]), run,
+      })
+      const body = calls.find(c => c[1] === "edit")![4] as string
+      expect(body).toContain("host `local`")
+      process.env.AGENTPROTO_PR_FOOTER_HOST = " ci-box "
+      const calls2: Array<readonly string[]> = []
+      const run2: GhRunner = vi.fn(async args => {
+        calls2.push(args)
+        return { exitCode: 0, stdout: args[1] === "view" ? "Original body.\n" : "" }
+      })
+      await stampPrProvenance({
+        command: "gh", args: CREATE_ARGS, cwd: "/work/wt", exitCode: 0, stdout: `${PR_URL}\n`,
+        registry: fakeRegistry([EXECUTOR, SUPER]), run: run2,
+      })
+      expect(calls2.find(c => c[1] === "edit")![4] as string).toContain("host `ci-box`")
+    } finally {
+      if (prior === undefined) delete process.env.AGENTPROTO_PR_FOOTER_HOST
+      else process.env.AGENTPROTO_PR_FOOTER_HOST = prior
+    }
+  })
+
   it("reads the checkpoint-branch trailer on the legacy opener path (no sandbox target, no openedBy)", async () => {
     const reg = fakeRegistry([EXECUTOR, SUPER])
     const calls: Array<readonly string[]> = []

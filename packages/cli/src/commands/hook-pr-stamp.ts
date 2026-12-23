@@ -15,7 +15,6 @@
  * Any failure is silent and exits 0: a hook must never break the session.
  */
 import { spawn } from "node:child_process"
-import { hostname } from "node:os"
 import { appendFooterOnce, buildFooter, hasProvenanceFooter } from "@agentproto/runtime/pr-provenance"
 import { DESKTOP_HOST } from "./hook-install.js"
 import { discoverDaemon, httpPostJson } from "./_daemon-helpers.js"
@@ -144,7 +143,7 @@ export async function runPrStamp(raw: string, deps: PrStampDeps = {}): Promise<n
   if (view.exitCode !== 0) return 0
   const body = view.stdout.replace(/\n+$/, "")
   if (hasProvenanceFooter(body)) return 0
-  const footer = externalPrFooter(payload, deps.host ?? hostname())
+  const footer = externalPrFooter(payload, deps.host ?? (env.AGENTPROTO_PR_FOOTER_HOST?.trim() || "local"))
   await run(["pr", "edit", url, "--body", appendFooterOnce(body, footer)], payload.cwd)
   return 0
 }

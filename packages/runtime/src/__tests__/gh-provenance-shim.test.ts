@@ -14,7 +14,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readFileSync, existsSync } from "node:fs"
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readFileSync, existsSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 
@@ -87,6 +87,20 @@ describe("buildGhShimEnv", () => {
     const env = buildGhShimEnv({ shimDir: "/shim", basePath: "/usr/bin" })
     expect(GH_PROVENANCE_ADAPTER_ENV in env).toBe(false)
     expect(GH_PROVENANCE_MODEL_ENV in env).toBe(false)
+  })
+  it("carries the footer host label when provided", () => {
+    const env = buildGhShimEnv({ shimDir: "/shim", basePath: "/usr/bin", footerHost: " ci-box " })
+    expect(env.AGENTPROTO_PR_FOOTER_HOST).toBe("ci-box")
+    const prior = process.env.AGENTPROTO_PR_FOOTER_HOST
+    try {
+      delete process.env.AGENTPROTO_PR_FOOTER_HOST
+      expect("AGENTPROTO_PR_FOOTER_HOST" in buildGhShimEnv({ shimDir: "/shim", basePath: "/usr/bin" })).toBe(false)
+      process.env.AGENTPROTO_PR_FOOTER_HOST = "daemon-label"
+      expect(buildGhShimEnv({ shimDir: "/shim", basePath: "/usr/bin" }).AGENTPROTO_PR_FOOTER_HOST).toBe("daemon-label")
+    } finally {
+      if (prior === undefined) delete process.env.AGENTPROTO_PR_FOOTER_HOST
+      else process.env.AGENTPROTO_PR_FOOTER_HOST = prior
+    }
   })
   it("carries the footer owner list when provided", () => {
     const env = buildGhShimEnv({ shimDir: "/shim", basePath: "/usr/bin", ownerOrgs: ["acme"] })
@@ -225,6 +239,23 @@ exit 0
     expect(l).toContain("model `opus`")
     // Original body preserved ahead of the footer.
     expect(l).toContain("body=Initial body")
+  })
+
+  it("stamps host `local` by default and follows AGENTPROTO_PR_FOOTER_HOST", () => {
+    const prior = process.env.AGENTPROTO_PR_FOOTER_HOST
+    delete process.env.AGENTPROTO_PR_FOOTER_HOST
+    try {
+      runShim(["pr", "create", "--title", "t", "--body", "b"], { FAKE_GH_BODY: "Initial body" })
+      expect(log()).toContain("host `local`")
+      rmSync(ghLog, { force: true })
+      runShim(["pr", "create", "--title", "t", "--body", "b"], {
+        FAKE_GH_BODY: "Initial body",
+        AGENTPROTO_PR_FOOTER_HOST: "ci-box",
+      })
+      expect(log()).toContain("host `ci-box`")
+    } finally {
+      if (prior !== undefined) process.env.AGENTPROTO_PR_FOOTER_HOST = prior
+    }
   })
 
   it("does not stamp a repo listed in the skip env, matching it case-insensitively", () => {

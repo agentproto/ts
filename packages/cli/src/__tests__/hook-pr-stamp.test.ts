@@ -48,6 +48,14 @@ describe("runPrStamp", () => {
     expect(edits).toHaveLength(1)
     expect(edits[0]).toMatch(/^Body\.\n\n---\n<sub>.*@agentproto-bot.*session `cc-123`.*host `mac`/)
   })
+  it("uses `local` as the host label by default and the injected env override", async () => {
+    const a = fakeGh("Body.")
+    await runPrStamp(JSON.stringify(payload), { run: a.run, env: {}, ...NO_DAEMON })
+    expect(a.edits[0]).toContain("host `local`")
+    const b = fakeGh("Body.")
+    await runPrStamp(JSON.stringify(payload), { run: b.run, env: { AGENTPROTO_PR_FOOTER_HOST: " ci-box " }, ...NO_DAEMON })
+    expect(b.edits[0]).toContain("host `ci-box`")
+  })
   it("leaves a PR that already has a footer", async () => {
     const { run, edits } = fakeGh(`Body.${externalPrFooter(payload, "mac")}`)
     await runPrStamp(JSON.stringify(payload), { run, host: "mac", env: {}, ...NO_DAEMON })
