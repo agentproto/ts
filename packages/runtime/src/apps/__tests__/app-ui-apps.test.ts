@@ -151,6 +151,37 @@ describe("makeInstalledAppUiApps", () => {
     warnSpy.mockRestore()
   })
 
+  it("warns once per collision across rebuilds and names the app that holds the id", async () => {
+    // The daemon rebuilds the panel list on every /mcp request: two installs
+    // whose ids differ only by scope (`@old/x` and `@new/x` both derive
+    // `app_ui_x`) used to log the same line on every request.
+    const uiPath = join(dir, "index.html")
+    await writeFile(uiPath, "<html></html>", "utf8")
+    for (const appId of ["@old-scope/warn-once-app", "@new-scope/warn-once-app"]) {
+      appRegistry.upsertApp({
+        appId,
+        dir,
+        agents: [],
+        workflows: [],
+        unvalidatedAgentTools: [],
+        ui: { path: uiPath },
+      })
+    }
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const cache = createUiHtmlCache()
+    for (let i = 0; i < 3; i++) {
+      const apps = makeInstalledAppUiApps(appRegistry, cache, new Set())
+      expect(apps.map(a => a.id)).toEqual(["app_ui_warn_once_app"])
+    }
+
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+    const line = String(warnSpy.mock.calls[0]![0])
+    expect(line).toContain('"@new-scope/warn-once-app"')
+    expect(line).toContain('already taken by installed app "@old-scope/warn-once-app"')
+    warnSpy.mockRestore()
+  })
+
   it("still mounts the panel (with a readable HTML error page, no console.warn) when ui.path can't be read", async () => {
     appRegistry.upsertApp({
       appId: "@test/unreadable-app",
