@@ -295,7 +295,7 @@ import {
   type IdentityKind,
   type IdentityTotals,
 } from "../identity-observations.js"
-import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, enterRequestProof, ensureOperatorCredential, reservedActsReport, spawnProofReport } from "../permissions/proof-gate.js"
+import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, enterRequestProof, markScopedRequest, ensureOperatorCredential, reservedActsReport, spawnProofReport } from "../permissions/proof-gate.js"
 import {
   createAuthProfile,
   deleteAuthProfile,
@@ -1283,7 +1283,7 @@ export async function startHttpServer(
   const identityObservations = opts.identity?.observations
   const identityBase = identityObservations ? loadIdentityObservations(identityObservations.path) : undefined
   const identityBootedAt = new Date().toISOString()
-  configureClaimClassifier(id => claimClassOf(id, opts.sessions?.get(id)))
+  configureClaimClassifier(id => claimClassOf(id, opts.sessions?.get(id)), resolveCallerSessionId)
   if (opts.identity?.observations) ensureOperatorCredential() // a real daemon creates its operator credential file; tests do not
   /** The first boot ever recorded (from the file), else this boot. */
   const identitySince = identityBase?.since ?? identityBootedAt
@@ -1809,6 +1809,7 @@ export async function startHttpServer(
       )
       return
     }
+    markScopedRequest(req) // a verified scope token is a proof (AIP-46 rule 9)
     const server = await opts.orchestratorMcpServerFactory(scope)
     await serveMcp(req, res, server)
   }

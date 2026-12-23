@@ -20,6 +20,14 @@
  * The next PR closes acts one at a time; a zero or a low count here for one
  * act is not a green light for the others. A compound call answered `allow`
  * is judged elsewhere; this module says who called.
+ *
+ * `/mcp/orchestrator` is counted like `/mcp`, with the proof kind `scope`
+ * (AIP-46 rule 9): a verified scope token is never "would have been refused".
+ *
+ * Tools left out of the table on purpose: read-only tools, and `file_write` /
+ * `file_delete` / `device_revoke` style tools that act on files or devices
+ * rather than on sessions, the host or the configuration; say if one of them
+ * should be counted.
  */
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -54,14 +62,19 @@ export const ACT_OF_TOOL: Readonly<Record<string, ReservedAct>> = {
   agent_set_posture: "config_write",
   agent_set_prompt_policy: "config_write",
   agent_set_operator_label: "config_write",
+  agent_set_model: "config_write",
+  agent_set_effort: "config_write",
   telegram_bot_token_set: "config_write",
   agent_kill: "session_drive",
   agent_interrupt: "session_drive",
+  agent_prompt: "session_drive",
   session_restart: "session_drive",
   session_continue_fresh: "session_drive",
   session_continue_interrupted: "session_drive",
   session_handoff: "session_drive",
   session_adopt: "session_drive",
+  session_archive: "session_drive",
+  session_mark_completed: "session_drive",
   session_migrate: "session_drive",
   session_queue_promote: "session_drive",
   session_queue_deliver: "session_drive",
@@ -75,12 +88,19 @@ export const ACT_OF_TOOL: Readonly<Record<string, ReservedAct>> = {
   cron_create: "host_exec_and_auth",
   cron_update: "host_exec_and_auth",
   cron_run: "host_exec_and_auth",
+  cron_delete: "host_exec_and_auth",
   workflow_run_file: "host_exec_and_auth",
   mcp_import: "host_exec_and_auth",
   app_install: "host_exec_and_auth",
   remote_enable: "host_exec_and_auth",
   tunnel_create: "host_exec_and_auth",
   tunnel_login: "host_exec_and_auth",
+  tunnel_delete: "host_exec_and_auth",
+  tunnel_stop: "host_exec_and_auth",
+  tunnel_revoke: "host_exec_and_auth",
+  tunnel_add_hostname: "host_exec_and_auth",
+  tunnel_remove_hostname: "host_exec_and_auth",
+  remote_disable: "host_exec_and_auth",
   pair_confirm: "host_exec_and_auth",
   pair_offer: "host_exec_and_auth",
   join_token_create: "host_exec_and_auth",
@@ -88,6 +108,7 @@ export const ACT_OF_TOOL: Readonly<Record<string, ReservedAct>> = {
   auth_profile_create: "host_exec_and_auth",
   auth_profile_update: "host_exec_and_auth",
   auth_profile_set_enabled: "host_exec_and_auth",
+  auth_profile_refresh_models: "host_exec_and_auth",
   auth_profile_delete: "host_exec_and_auth",
   auth_profile_import: "host_exec_and_auth",
 }

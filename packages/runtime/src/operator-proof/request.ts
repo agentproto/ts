@@ -17,7 +17,7 @@ import { callerProof, type CallerProof } from "./caller.js"
 import { OPERATOR_CREDENTIAL_HEADER } from "./client.js"
 import { enterProof, type ProofHandle } from "./context.js"
 import { sharedOperatorCredentialStore } from "./credential.js"
-import { countCallerProof } from "./counts.js"
+import { countCallerProof, resolveRequestClaim } from "./counts.js"
 import { httpReservedActOf } from "./http-routes.js"
 import { isLoopbackDirect } from "./loopback.js"
 import { EMPTY_BODY_SHA256 } from "./proof.js"
@@ -31,8 +31,11 @@ const first = (v: string | string[] | undefined): string | undefined => {
   return value ? value : undefined
 }
 
-/** The claim a request makes about who calls: query, `/mcp/caller/<id>` path, or header. */
+/** The claim a request makes about who calls: as the daemon resolves it, else query, `/mcp/caller/<id>` path, or header. */
 function claimOf(req: IncomingMessage): string | undefined {
+  // The daemon's own resolver when the host gave it (attested Claude header, Codex thread claims).
+  const viaHost = resolveRequestClaim(req)
+  if (viaHost.resolved) return viaHost.claim
   const url = req.url ?? ""
   const q = url.indexOf("?")
   const fromQuery = q === -1 ? undefined : (new URLSearchParams(url.slice(q + 1)).get("callerSessionId") ?? undefined)
@@ -70,6 +73,13 @@ function boundHost(req: IncomingMessage): { host: string; port: number } | undef
   return { host, port }
 }
 
+const scoped = new WeakSet<IncomingMessage>()
+
+/** The host verified an orchestrator scope token on this request: its proof is `scope`. */
+export function markScopedRequest(req: IncomingMessage): void {
+  scoped.add(req)
+}
+
 /** The proof of `req`, evaluated now. */
 function proofHandle(req: IncomingMessage): ProofHandle {
   const presented = first(req.headers[OPERATOR_CREDENTIAL_HEADER])
@@ -78,6 +88,7 @@ function proofHandle(req: IncomingMessage): ProofHandle {
   return {
     current() {
       if (memo) return memo
+      if (scoped.has(req)) return (memo = { kind: "scope" })
       const bodyDone = digest === undefined || digest() !== undefined
       const proof = callerProof({
         ...(presented !== undefined ? { operatorProof: presented } : {}),

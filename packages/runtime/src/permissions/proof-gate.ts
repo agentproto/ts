@@ -207,4 +207,4 @@ export function resetSpawnProofObservations(): void {
 export { delegateRefusalCounts } from "../approvals/delegate-refusals.js"
 
 /** Caller-proof observation (operator credential); served on `GET /identity`. */
-export { configureClaimClassifier, enterRequestProof, ensureOperatorCredential, reservedActsReport } from "../operator-proof/index.js"
+export { configureClaimClassifier, enterRequestProof, markScopedRequest, ensureOperatorCredential, reservedActsReport } from "../operator-proof/index.js"

@@ -46,6 +46,8 @@ describe("callerProof", () => {
     expect(wouldBeRefused({ kind: "anonymous" })).toBe(true)
     expect(wouldBeRefused({ kind: "invalid", of: "session-token" })).toBe(true)
     expect(wouldBeRefused({ kind: "operator" })).toBe(false)
+    expect(wouldBeRefused({ kind: "scope" })).toBe(false)
+    expect(actsAsOperatorToday({ kind: "scope" })).toBe(false)
     expect(wouldBeRefused({ kind: "session", sessionId: "s" })).toBe(false)
   })
 })

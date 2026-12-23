@@ -11,12 +11,17 @@
  *   3. a caller-session claim (an id with no proof): `claim`;
  *   4. nothing: `anonymous`.
  *
+ * A verified orchestrator scope token (`/mcp/orchestrator`, rule 9) is a proof
+ * of its own kind, `scope`: the caller sets it after checking the token, it is
+ * never an anonymous call and never "would have been refused".
+ *
  * Pure: the checks are passed in.
  */
 
 export type CallerProof =
   | { kind: "operator" }
   | { kind: "session"; sessionId: string }
+  | { kind: "scope" }
   | { kind: "claim"; claimedSessionId: string }
   | { kind: "anonymous" }
   | { kind: "invalid"; of: "operator-proof" | "session-token" }
@@ -56,16 +61,16 @@ export function callerProof(e: CallerEvidence): CallerProof {
 
 /**
  * Does the host serve this call as the operator today? Everything but a
- * proven session does: a claim carries no proof, and AIP-46 rule 7 evaluates
+ * proven session or scope does: a claim carries no proof, and AIP-46 rule 7 evaluates
  * an external id as anonymous.
  */
 export function actsAsOperatorToday(p: CallerProof): boolean {
-  return p.kind !== "session"
+  return p.kind !== "session" && p.kind !== "scope"
 }
 
 /**
  * Would a host that stopped serving unproven callers as the operator refuse
- * this call? Everything except a proven operator and a proven session.
+ * this call? Everything except a proven operator, a proven session and a verified scope.
  *
  * Read the counts with care: this is what a closed act WOULD refuse, act by
  * act. A zero here for one act does not make the next one safe to close; the
@@ -74,5 +79,5 @@ export function actsAsOperatorToday(p: CallerProof): boolean {
  * is never refused whatever the count says.
  */
 export function wouldBeRefused(p: CallerProof): boolean {
-  return p.kind !== "operator" && p.kind !== "session"
+  return p.kind !== "operator" && p.kind !== "session" && p.kind !== "scope"
 }

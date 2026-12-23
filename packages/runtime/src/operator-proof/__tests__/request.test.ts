@@ -8,7 +8,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { currentCallerProof } from "../context.js"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders, OPERATOR_CREDENTIAL_HEADER } from "../client.js"
-import { enterRequestProof } from "../request.js"
+import { enterRequestProof, markScopedRequest } from "../request.js"
+import { clearSessionCredentials, mintSessionToken } from "../../sessions/credentials.js"
+import { configureClaimClassifier } from "../counts.js"
 import { reservedActsReport, resetReservedActCounts } from "../reserved-acts.js"
 import { HTTP_RESERVED_ROUTES, httpReservedActOf } from "../http-routes.js"
 
@@ -97,6 +99,59 @@ describe("operator proof on a real request", () => {
     await res?.text()
     // Node's fetch refuses to override Host; either way no request becomes the operator's.
     expect(answers.every(a => a.kind !== "operator")).toBe(true)
+  })
+})
+
+describe("claims read as the daemon reads them", () => {
+  afterEach(() => configureClaimClassifier(() => "unknown"))
+
+  it("uses the daemon's resolver: an attested or Codex claim is a claim, not anonymous", async () => {
+    configureClaimClassifier(() => "external", req => (req.headers["x-agentproto-claude-session"] ? `cc:${String(req.headers["x-agentproto-claude-session"])}` : undefined))
+    await send("/permissions/abc", { body: "{}", headers: { "x-agentproto-claude-session": "abc123" } })
+    await new Promise(r => setTimeout(r, 30))
+    expect(answers).toEqual([{ kind: "claim", claimedSessionId: "cc:abc123" }])
+    expect(reservedActsReport().reservedActs.permission_answer!.claimClasses).toEqual({ external: 1 })
+  })
+})
+
+describe("claims against a session token, as the daemon resolves them", () => {
+  afterEach(() => {
+    configureClaimClassifier(() => "unknown")
+    clearSessionCredentials()
+  })
+
+  it("a valid token with a Codex thread claim that resolves to its session stays the session's", async () => {
+    const token = mintSessionToken("sess-a")
+    configureClaimClassifier(() => "delivered", req => (req.url?.includes("callerSessionId=codex%3At1") ? "sess-a" : undefined))
+    await send("/x?callerSessionId=codex%3At1", { method: "GET", headers: { "x-agentproto-session-token": token } })
+    expect(answers).toEqual([{ kind: "session", sessionId: "sess-a" }])
+  })
+
+  it("without that resolution the same claim contradicts the token", async () => {
+    const token = mintSessionToken("sess-a")
+    configureClaimClassifier(() => "delivered", () => "codex:t1")
+    await send("/x?callerSessionId=codex%3At1", { method: "GET", headers: { "x-agentproto-session-token": token } })
+    expect(answers).toEqual([{ kind: "invalid", of: "session-token" }])
+  })
+})
+
+describe("orchestrator scope", () => {
+  it("a request the host verified by scope token is counted as scope, never refused-to-be", async () => {
+    server.removeAllListeners("request")
+    server.on("request", (req, res) => {
+      enterRequestProof(req, res)
+      markScopedRequest(req)
+      req.resume()
+      req.on("end", () => {
+        answers.push(currentCallerProof() as { kind: string })
+        res.writeHead(200)
+        res.end("{}")
+      })
+    })
+    await send("/mcp/orchestrator?scope=t", { method: "GET" })
+    await new Promise(r => setTimeout(r, 30))
+    expect(answers).toEqual([{ kind: "scope" }])
+    expect(reservedActsReport().callerProofs).toEqual({ scope: 1 })
   })
 })
 
