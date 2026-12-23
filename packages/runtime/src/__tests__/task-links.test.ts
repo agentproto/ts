@@ -29,7 +29,7 @@ const T0 = "2026-12-01T10:00:00.000Z"
 
 function harness() {
   const bus = createSessionEventBus()
-  const sessions = new Map<string, { meta?: Record<string, string> }>()
+  const sessions = new Map<string, { meta?: Record<string, string>; parentSessionId?: string }>()
   const ledger = createTaskLedger({
     registry: { get: id => sessions.get(id) },
     sessionEvents: bus,
@@ -237,8 +237,9 @@ describe("linkPr", () => {
     }
   })
 
-  it("a root spawn names a task on a tree board: authorized as the spawner, board stamped on the child", () => {
-    const { ledger } = harness()
+  it("a spawn names a task on a tree board: authorized as the spawner, board stamped on the child", () => {
+    const { ledger, sessions } = harness()
+    sessions.set("sess_child", { parentSessionId: "sess_boss" })
     const t = mk(ledger, { title: "t", boardId: "tree:sess_boss" })
     const supervisor = { kind: "session", sessionId: "sess_boss" } as const
     expect(ledger.get(t.taskId, supervisor)?.boardId).toBe("tree:sess_boss")
@@ -248,8 +249,44 @@ describe("linkPr", () => {
     // the spawner can: the child gets the board and owns the task
     expect(taskBoardPin(ledger, t.taskId, "sess_boss", undefined)).toEqual({ boardId: "tree:sess_boss" })
     expect(taskBoardPin(ledger, t.taskId, "sess_boss", "ws:x")).toEqual({})
+    // a child of the spawner (same tree) takes the task and can read it back
     expect(ledger.linkSession(t.taskId, "sess_child", "sess_boss")).toEqual({ linked: true, taskClaim: "claimed" })
     expect(read(ledger, t.taskId)).toMatchObject({ owner: "sess_child", sessions: ["sess_child"] })
+  })
+
+  it("a claimed task is readable by the session that owns it; a root session that cannot read the board only links", () => {
+    const { ledger, sessions } = harness()
+    const t = mk(ledger, { title: "t", boardId: "tree:sess_boss" })
+    sessions.set("sess_child", { parentSessionId: "sess_boss" })
+    expect(ledger.linkSession(t.taskId, "sess_child", "sess_boss")).toEqual({ linked: true, taskClaim: "claimed" })
+    expect(ledger.get(t.taskId, { kind: "session", sessionId: "sess_child" })?.owner).toBe("sess_child")
+
+    // an operator spawns a ROOT session on a task of another tree's board
+    const other = mk(ledger, { title: "t2", boardId: "tree:sess_boss" })
+    const res = ledger.linkSession(other.taskId, "sess_root", undefined)
+    expect(res).toEqual({ linked: true, taskClaim: "linked-only", reason: "board-unreachable" })
+    expect(read(ledger, other.taskId)).toMatchObject({ status: "pending", sessions: ["sess_root"] })
+    expect(read(ledger, other.taskId).owner).toBeUndefined()
+    expect(ledger.get(other.taskId, { kind: "session", sessionId: "sess_root" })).toBeUndefined()
+  })
+
+  it("a reader that throws synchronously counts as a failure, is queued again and breaks nothing", async () => {
+    const { ledger } = harness()
+    let calls = 0
+    const reader = ((): Promise<string | null> => {
+      calls++
+      throw new Error("boom")
+    }) as (url: string) => Promise<string | null>
+    const linker = createPrTextLinker(ledger, reader)
+    linker.opened("sess_a", PR)
+    await new Promise(r => setTimeout(r, 0))
+    expect(calls).toBe(1)
+    await linker.retryPending()
+    expect(calls).toBe(2)
+    await linker.retryPending()
+    await linker.retryPending()
+    await linker.retryPending()
+    expect(calls).toBeGreaterThanOrEqual(3)
   })
 
   it("taskRefsInText and mergePrLink", () => {
