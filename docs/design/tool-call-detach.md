@@ -373,7 +373,9 @@ its normal path: a turn, or the queue. Implemented in
   (`matchesMessageFilter`) and settles the job on the first match;
 - the report names the message (id, sender, kind, correlation id, a short
   excerpt) and `pendingChildren`. It does not consume or ack anything: the
-  message is delivered separately by its own path, and the report says so;
+  message is delivered separately by its own path, and the report says so. The
+  report is the single prompt this feature adds; the message keeps its own
+  delivery (a turn, a steer, or the inbox);
 - the bus emits `session:message` at arrival for a message handed to a waiter,
   parked in an inbox or queued behind a busy turn, and at delivery for a steer
   (stamped `delivered`, emitted once). The adapter reacts to the first edge it

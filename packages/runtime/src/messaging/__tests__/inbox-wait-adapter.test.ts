@@ -10,9 +10,10 @@ import { join } from "node:path"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerAgentTools } from "../../agent-tools.js"
+import { registerSessionTools } from "../../session-tools.js"
 import { createSessionEventBus, type SessionEventBus } from "../../sessions/event-bus.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../../sessions/sessions.js"
-import { WaitReleasedError, type ToolJobHandle } from "../../tool-jobs/wait-adapters.js"
+import { WaitReleasedError, waitAdapterOf, type ToolJobHandle } from "../../tool-jobs/wait-adapters.js"
 import { createInboxWaitAdapter, type InboxWaitArgs } from "../inbox-wait-adapter.js"
 import { createSessionMessage, messageFrom, type MessageKind, type MessageUrgency } from "../session-message.js"
 
@@ -329,5 +330,47 @@ describe("inbox_wait handler: release and synchronous answers", () => {
     const body = JSON.parse((await handler({}, {})).content[0]!.text) as { messages: Array<{ id: string }>; timedOut: boolean }
     expect(body.messages.map(m => m.id)).toEqual([parked.id])
     expect(body.timedOut).toBe(false)
+  })
+})
+
+describe("inbox_wait adapter registration", () => {
+  let tmp: string
+  let bus: SessionEventBus
+  let registry: SessionsRegistry
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), "inbox-wait-r-"))
+    bus = createSessionEventBus()
+    registry = createSessionsRegistry({ persist: false, transcriptDir: tmp, sessionEvents: bus })
+  })
+  afterEach(() => {
+    registry.shutdown()
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const mount = async (sessionEvents?: SessionEventBus) => {
+    const { server } = await createMcpServer({ specs: [], name: "main", version: "0" })
+    registerSessionTools(server, { registry, workspace: tmp, ...(sessionEvents ? { sessionEvents } : {}) })
+  }
+
+  it("the real session-tools registration with the bus registers the inbox_wait adapter", async () => {
+    await mount(bus)
+    expect(waitAdapterOf("inbox_wait")).toBeDefined()
+  })
+
+  it("a registration without the bus does not replace or remove the adapter of the main mount", async () => {
+    await mount(bus)
+    const before = waitAdapterOf("inbox_wait")
+    // Same tool surface mounted without the bus (the orchestrator sub-gateway).
+    await mount()
+    await mount()
+    expect(waitAdapterOf("inbox_wait")).toBeDefined()
+    const parent = registry.spawnAgent({ workspaceSlug: "w", cwd: "/tmp", agentSession: controllable("acp-x"), adapterSlug: "mock" })
+    const job = fakeJob(parent.id)
+    await waitAdapterOf("inbox_wait")!.subscribe({}, job)
+    await registry.enqueuePrompt(parent.id, "busy", {})
+    const kid = registry.spawnAgent({ workspaceSlug: "w", cwd: "/tmp", agentSession: controllable("acp-k"), adapterSlug: "mock", parentSessionId: parent.id, depth: 1 })
+    await registry.sendMessage(createSessionMessage({ to: parent.id, from: messageFrom(kid, "child"), text: "x", kind: "done" }))
+    expect(job.settled).toHaveLength(1)
+    expect(before).toBeDefined()
   })
 })

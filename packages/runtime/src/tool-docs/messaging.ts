@@ -159,7 +159,7 @@ export const messagingToolDoc = defineToolFamilyDoc({
         "`messages`, `timedOut`, and `pendingChildren` (children still working). Past the detach threshold (10 s by default) the call returns a job and you end your turn: a report wakes you.",
       pitfalls: [
         "`timeoutMs` is 1000 to 49000 (default 25000) and bounds only the blocking part, never the detached wait. A `timeoutMs` below the threshold keeps the synchronous answer. Do not loop `inbox_wait`: when it detaches, wait for the report.",
-        "The report of a detached wait names the first matching message (id, sender, kind, correlation id, excerpt) and does NOT consume or ack it: the message is delivered separately, as a turn or in your inbox. Do not handle it twice.",
+        "The report of a detached wait names the first matching message (id, sender, kind, correlation id, excerpt) and does NOT consume or ack it: the message is delivered separately, as a turn or in your inbox. Do not handle it twice. The report is the single prompt this feature adds; the message keeps its own delivery.",
         "`fyi` messages never wake a detached wait, whatever the filter (the blocking wait does return a matching `fyi`).",
         "`wakeAfterMs` (1000 to 86400000) counts from the moment the call detaches; the job then settles as timed out and lists the children still working. No effect on a call that returns synchronously. Without it a detached wait has no time limit.",
         "In the blocking phase returned messages are acked by default (`ack: false` keeps them) and are never also injected as a turn.",
