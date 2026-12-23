@@ -543,4 +543,33 @@ describe("wireSupervisorNotify", () => {
     reg.shutdown()
   })
 
+  it("turn-end lastMessage keeps the final text when the turn ends on a tool call", async () => {
+    const bus = createSessionEventBus()
+    const reg = createSessionsRegistry({ persist: false, transcriptDir: tmp, sessionEvents: bus })
+    const seen: Array<string | undefined> = []
+    bus.on("session:turn-end", ev => { seen.push(ev.lastMessage) })
+    const desc = reg.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      adapterSlug: "claude-code",
+      agentSession: {
+        sessionId: "acp-tool-last",
+        pid: 4244,
+        async *send() {
+          yield { kind: "text-delta", text: "Reading first." }
+          yield { kind: "tool-call", toolCallId: "t1", toolName: "Read", arguments: {} }
+          yield { kind: "text-delta", text: "All done." }
+          yield { kind: "tool-call", toolCallId: "t2", toolName: "message", arguments: {} }
+          yield { kind: "turn-end", reason: "completed" }
+        },
+        async cancel() {},
+        async close() {},
+      },
+    })
+    await reg.sendPrompt(desc.id, "go")
+    await vi.waitFor(() => expect(seen.length).toBeGreaterThan(0))
+    expect(seen[0]).toBe("All done.")
+    reg.shutdown()
+  })
+
 })

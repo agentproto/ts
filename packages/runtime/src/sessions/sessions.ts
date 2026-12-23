@@ -780,7 +780,7 @@ interface SessionRuntime {
    *  text into this turn's classification (see
    *  `providerLimitFromTurnText`). Not persisted. */
   turnAssistantText?: string
-  turnFinalText?: string // final assistant message only: cleared at each tool-call event (a flattened remote relay has none, so it keeps the whole turn)
+  turnFinalText?: string // final assistant message: restarts at the first text AFTER a tool call (never cleared AT one, so a turn ending on a tool call keeps its last text); a flattened remote relay has no tool-call events, so it keeps the whole turn
   /** The most recent user prompt for this session (the caller's own ask, with
    *  any daemon-composed system preamble stripped), captured at turn start so
    *  the index sidecar can carry it without a transcript read on the write
@@ -3509,7 +3509,7 @@ export function createSessionsRegistry(opts?: {
             text.length > LAST_ASSISTANT_TEXT_CAP ? text.slice(text.length - LAST_ASSISTANT_TEXT_CAP) : text
           rt.lastAssistantTextSealed = false
           rt.turnAssistantText = ((rt.turnAssistantText ?? "") + evt.text).slice(-LAST_ASSISTANT_TEXT_CAP)
-          rt.turnFinalText = ((rt.turnFinalText ?? "") + evt.text).slice(-LAST_ASSISTANT_TEXT_CAP)
+          rt.turnFinalText = ((prior === "" ? "" : (rt.turnFinalText ?? "")) + evt.text).slice(-LAST_ASSISTANT_TEXT_CAP)
           // text-delta is a stream of chunks — split on newlines so
           // each line lands in the ring buffer separately. Coalesce
           // a trailing fragment via rt.textBuf.
@@ -3542,7 +3542,7 @@ export function createSessionsRegistry(opts?: {
         break
       case "tool-call": {
         trackToolCall(rt, evt)
-        rt.lastAssistantTextSealed = true; rt.turnFinalText = undefined
+        rt.lastAssistantTextSealed = true
         // Surface what the turn is now blocked on (sub-agent / command) when
         // the tool name classifies. The toolCallId is remembered so a nested
         // tool's result can't clear an outer tool's block — but a matching
