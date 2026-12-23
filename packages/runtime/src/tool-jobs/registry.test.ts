@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { buildReportBlock } from "./report.js"
+import { waitIo } from "./__tests__/wait-until.js"
 import { createToolJobRegistry, MAX_STORED_RESULT_CHARS } from "./registry.js"
 import { MAX_OPEN_TOOL_JOBS_PER_SESSION, toolJobWaitingOn, type ToolJob } from "./types.js"
 
@@ -335,7 +336,7 @@ describe("tool-job registry", () => {
     expect(buildReportBlock(got)).toContain("UI resource")
   })
 
-  describe("moveCaller (the caller row was superseded)", () => {
+  describe("moveCaller (the caller row was superseded)", { timeout: 30_000 }, () => {
     const record = async (id: string): Promise<ToolJob> => JSON.parse(await readFile(join(dir, `${id}.json`), "utf8")) as ToolJob
 
     it("moves an open job: caller, open sets, durable record, one listener call", async () => {
@@ -350,14 +351,14 @@ describe("tool-job registry", () => {
       expect(reg.openJobs("s2").map(j => j.id)).toEqual([job.id])
       expect(reg.listByCaller("s1")).toEqual([])
       expect(moves).toEqual([[job.id, "s1"]])
-      await vi.waitFor(async () => expect((await record(job.id)).callerSessionId).toBe("s2"))
+      await waitIo(async () => expect((await record(job.id)).callerSessionId).toBe("s2"))
       // The job still settles and reports once, to the new caller.
       const seen: ToolJob[] = []
       reg.onSettle(j => seen.push(j))
       reg.cancel(job.id)
-      await vi.waitFor(() => expect(seen.map(j => j.callerSessionId)).toEqual(["s2"]))
+      await waitIo(() => expect(seen.map(j => j.callerSessionId)).toEqual(["s2"]))
       expect(reg.openCount("s2")).toBe(0)
-      await vi.waitFor(async () => expect((await record(job.id)).status).toBe("cancelled"))
+      await waitIo(async () => expect((await record(job.id)).status).toBe("cancelled"))
       expect((await record(job.id)).callerSessionId).toBe("s2")
     })
 
@@ -382,7 +383,7 @@ describe("tool-job registry", () => {
       // `cancel` settled the record synchronously; the announcement follows the file write.
       expect(seen).toEqual([])
       expect(reg.moveCaller("s1", "s2")).toEqual([job.id])
-      await vi.waitFor(() => expect(seen.map(j => j.callerSessionId)).toEqual(["s2"]))
+      await waitIo(() => expect(seen.map(j => j.callerSessionId)).toEqual(["s2"]))
     })
 
     it("a settled, announced job stays with its caller unless it is named in alsoIds", async () => {
@@ -393,11 +394,11 @@ describe("tool-job registry", () => {
       await reg.markDetached(b.job.id)
       reg.cancel(a.job.id)
       reg.cancel(b.job.id)
-      await vi.waitFor(async () => expect((await record(b.job.id)).status).toBe("cancelled"))
+      await waitIo(async () => expect((await record(b.job.id)).status).toBe("cancelled"))
       await tick()
       expect(reg.moveCaller("s1", "s2", [b.job.id])).toEqual([b.job.id])
       expect(reg.get(a.job.id)?.callerSessionId).toBe("s1")
-      await vi.waitFor(async () => expect((await record(b.job.id)).callerSessionId).toBe("s2"))
+      await waitIo(async () => expect((await record(b.job.id)).callerSessionId).toBe("s2"))
     })
 
     it("another caller's jobs and a move onto itself change nothing", async () => {

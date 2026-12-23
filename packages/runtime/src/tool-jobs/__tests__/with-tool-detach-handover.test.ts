@@ -19,6 +19,7 @@ import { createToolJobRegistry } from "../registry.js"
 import { registerToolJobTools } from "../tools.js"
 import { MAX_OPEN_TOOL_JOBS_PER_SESSION, type ToolJob } from "../types.js"
 import { withToolDetach } from "../with-tool-detach.js"
+import { until } from "./wait-until.js"
 import type { WaitDetachAdapter } from "../wait-adapters.js"
 
 const text = (s: string) => ({ content: [{ type: "text" as const, text: s }] })
@@ -74,7 +75,7 @@ async function setup(opts: { adapter?: WaitDetachAdapter } = {}) {
   return { dir, sessions, registry, reports, client, prev, supersede, release: () => release(), isStarted: () => started, signal: () => handlerSignal }
 }
 
-describe("the wrapper and a hand-over of its caller", () => {
+describe("the wrapper and a hand-over of its caller", { timeout: 30_000 }, () => {
   it("a call that had not detached ends with its request: dropped, nothing open or counted under either session, no report", async () => {
     const t = await setup()
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
@@ -83,13 +84,13 @@ describe("the wrapper and a hand-over of its caller", () => {
       () => "returned",
       () => "aborted",
     )
-    await vi.waitFor(() => expect(t.isStarted()).toBe(true))
+    await until(() => expect(t.isStarted()).toBe(true))
     const next = t.supersede()
     expect(t.sessions.get(t.prev.id)?.continuedTo).toBe(next.id)
     // A restart closes the old request.
     ctl.abort()
     expect(await call).toBe("aborted")
-    await vi.waitFor(() => expect(t.signal()?.aborted).toBe(true))
+    await until(() => expect(t.signal()?.aborted).toBe(true))
     expect(t.registry.openCount(t.prev.id)).toBe(0)
     expect(t.registry.openCount(next.id)).toBe(0)
     expect(t.registry.listByCaller(t.prev.id)).toEqual([])
@@ -111,7 +112,7 @@ describe("the wrapper and a hand-over of its caller", () => {
     }
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const call = t.client.callTool({ name: "slow_tool", arguments: {} })
-    await vi.waitFor(() => expect(t.isStarted()).toBe(true))
+    await until(() => expect(t.isStarted()).toBe(true))
     // The call is inside the threshold; its job is handed over (the request survived).
     t.registry.moveCaller(t.prev.id, next.id)
     await vi.advanceTimersByTimeAsync(1_000)
@@ -130,7 +131,7 @@ describe("the wrapper and a hand-over of its caller", () => {
     const next = t.supersede()
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const call = t.client.callTool({ name: "slow_tool", arguments: {} })
-    await vi.waitFor(() => expect(t.isStarted()).toBe(true))
+    await until(() => expect(t.isStarted()).toBe(true))
     t.registry.moveCaller(t.prev.id, next.id)
     await vi.advanceTimersByTimeAsync(1_000)
     t.release()

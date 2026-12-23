@@ -38,6 +38,7 @@ import { toolJobRegistry } from "../registry.js"
 import { registerToolJobTools } from "../tools.js"
 import { registerWaitAdapter, waitAdapterOf } from "../wait-adapters.js"
 import { withToolDetach } from "../with-tool-detach.js"
+import { until } from "./wait-until.js"
 
 const parse = (r: unknown): Record<string, unknown> =>
   JSON.parse((r as { content: Array<{ text: string }> }).content[0]!.text) as Record<string, unknown>
@@ -169,7 +170,7 @@ describe("a restart that mints a new row keeps the open tool jobs", { timeout: 3
       const next = spawn("acp-next", { resumedFrom: prev.desc.id })
       expect(sessions.get(prev.desc.id)?.continuedTo).toBe(next.desc.id)
       sessions.kill(prev.desc.id, "SIGTERM", "restarted")
-      await vi.waitFor(() => expect(sessions.get(prev.desc.id)?.status).toBe("killed"))
+      await until(() => expect(sessions.get(prev.desc.id)?.status).toBe("killed"))
       return next
     }
     /** A sandbox restart: the successor is adopted, the old row is never killed. */
@@ -206,7 +207,7 @@ describe("a restart that mints a new row keeps the open tool jobs", { timeout: 3
     expect(toolJobRegistry.openCount(t.prev.desc.id)).toBe(0)
     expect(toolJobRegistry.openCount(next.desc.id)).toBe(1)
     expect(toolJobRegistry.get(jobId)?.callerSessionId).toBe(next.desc.id)
-    await vi.waitFor(() => expect(t.record(jobId).callerSessionId).toBe(next.desc.id))
+    await until(() => expect(t.record(jobId).callerSessionId).toBe(next.desc.id))
 
     expect(toolJobRegistry.cancel(jobId, "done by test")).toBe(true)
     await vi.advanceTimersByTimeAsync(2_500)
@@ -245,7 +246,7 @@ describe("a restart that mints a new row keeps the open tool jobs", { timeout: 3
     const t = await setup()
     const detached = await t.call("command_execute", { x: "sleep" })
     t.sessions.kill(t.prev.desc.id, "SIGTERM", "operator-stopped")
-    await vi.waitFor(() => expect(toolJobRegistry.get(String(detached.jobId))?.status).toBe("cancelled"))
+    await until(() => expect(toolJobRegistry.get(String(detached.jobId))?.status).toBe("cancelled"))
     expect(toolJobRegistry.openCount(t.prev.desc.id)).toBe(0)
     t.dispose()
   })
@@ -262,7 +263,7 @@ describe("a restart that mints a new row keeps the open tool jobs", { timeout: 3
       { source: "test", origin: "test" },
     )
     await vi.advanceTimersByTimeAsync(2_500)
-    await vi.waitFor(() => expect(toolJobRegistry.get(jobId)?.status).toBe("done"))
+    await until(() => expect(toolJobRegistry.get(jobId)?.status).toBe("done"))
     // The message started a turn on the successor: the report is queued behind it.
     next.agent.finishTurn()
     await vi.waitFor(() => expect(next.agent.reports()).toHaveLength(1), { timeout: 10_000, interval: 50 })
@@ -292,7 +293,7 @@ describe("a restart that mints a new row keeps the open tool jobs", { timeout: 3
     const t = await setup()
     const child = t.spawn("acp-child", { parentSessionId: t.prev.desc.id })
     await t.sessions.enqueuePrompt(child.desc.id, "work", {})
-    await vi.waitFor(() => expect(t.sessions.get(child.desc.id)?.busy).toBe(true))
+    await until(() => expect(t.sessions.get(child.desc.id)?.busy).toBe(true))
     const detached = await t.call("session_monitor", { sessionIds: [child.desc.id], event: "turn-end" })
     const jobId = String(detached.jobId)
     const next = await t.restart()
@@ -301,7 +302,7 @@ describe("a restart that mints a new row keeps the open tool jobs", { timeout: 3
     expect(toolJobRegistry.get(jobId)?.status).toBe("running")
 
     child.agent.finishTurn()
-    await vi.waitFor(() => expect(toolJobRegistry.get(jobId)?.status).toBe("done"))
+    await until(() => expect(toolJobRegistry.get(jobId)?.status).toBe("done"))
     await t.follow.flush()
     await vi.advanceTimersByTimeAsync(2_500)
     // Exactly one prompt for the job: the report (claimed) or the digest, never both.
@@ -318,7 +319,7 @@ describe("a restart that mints a new row keeps the open tool jobs", { timeout: 3
     expect(t.sessions.get(t.prev.desc.id)?.status).toBe("running")
     expect(toolJobRegistry.openCount(t.prev.desc.id)).toBe(0)
     expect(toolJobRegistry.openCount(next.desc.id)).toBe(1)
-    await vi.waitFor(() => expect(t.record(jobId).callerSessionId).toBe(next.desc.id))
+    await until(() => expect(t.record(jobId).callerSessionId).toBe(next.desc.id))
 
     toolJobRegistry.cancel(jobId, "done by test")
     await vi.advanceTimersByTimeAsync(2_500)
@@ -335,7 +336,7 @@ describe("a restart that mints a new row keeps the open tool jobs", { timeout: 3
     await toolJobRegistry.markDetached(started.job.id)
     expect(toolJobRegistry.openCount(t.prev.desc.id)).toBe(0)
     expect(toolJobRegistry.openCount(next.desc.id)).toBe(1)
-    await vi.waitFor(() => expect(t.record(started.job.id).callerSessionId).toBe(next.desc.id))
+    await until(() => expect(t.record(started.job.id).callerSessionId).toBe(next.desc.id))
     t.dispose()
   })
 
@@ -354,7 +355,7 @@ describe("a restart that mints a new row keeps the open tool jobs", { timeout: 3
     const detached = await t.call("command_execute", { x: "sleep" })
     // `restarted` without a successor row: nothing to hand the job to.
     t.sessions.kill(t.prev.desc.id, "SIGTERM", "restarted")
-    await vi.waitFor(() => expect(t.sessions.get(t.prev.desc.id)?.status).toBe("killed"))
+    await until(() => expect(t.sessions.get(t.prev.desc.id)?.status).toBe("killed"))
     expect(toolJobRegistry.get(String(detached.jobId))?.status).toBe("cancelled")
     t.dispose()
   })

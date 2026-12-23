@@ -25,6 +25,7 @@ import { registerToolJobTools } from "../tools.js"
 import { waitAdapterOf } from "../wait-adapters.js"
 import { withToolDetach } from "../with-tool-detach.js"
 import type { ToolJob } from "../types.js"
+import { waitIo } from "./wait-until.js"
 
 const parse = (r: unknown): Record<string, unknown> =>
   JSON.parse((r as { content: Array<{ text: string }> }).content[0]!.text) as Record<string, unknown>
@@ -134,7 +135,7 @@ describe("session_monitor detach end to end", { timeout: 30_000 }, () => {
     const watchers = (id: string): number => sessions.get(id)?.watchers ?? 0
     const startTurn = async (id: string): Promise<void> => {
       await sessions.enqueuePrompt(id, "work", {})
-      await vi.waitFor(() => expect(sessions.get(id)?.busy).toBe(true))
+      await waitIo(() => expect(sessions.get(id)?.busy).toBe(true))
     }
     const spawnScripted = (id: string, extra: Record<string, unknown> = {}) => {
       const agent = scriptedAgent(id)
@@ -160,7 +161,7 @@ describe("session_monitor detach end to end", { timeout: 30_000 }, () => {
     expect(t.watchers(t.kid.id)).toBe(0)
 
     t.child.finishTurn()
-    await vi.waitFor(() => expect(t.reports).toHaveLength(1))
+    await waitIo(() => expect(t.reports).toHaveLength(1))
     const job = t.jobs.get(String(detached.jobId))!
     expect(job.status).toBe("done")
     expect(parse(job.result)).toMatchObject({ sessionId: t.kid.id, event: "turn-end", source: "bus" })
@@ -180,11 +181,11 @@ describe("session_monitor detach end to end", { timeout: 30_000 }, () => {
     expect(t.followStore.list()).toHaveLength(1)
     const cancelled = parse(await t.client.callTool({ name: "tool_job_cancel", arguments: { jobId: detached.jobId } }))
     expect(cancelled).toMatchObject({ cancelled: true, stopped: true })
-    await vi.waitFor(() => expect(t.followStore.list()).toHaveLength(0))
+    await waitIo(() => expect(t.followStore.list()).toHaveLength(0))
     expect(t.watchers(t.kid.id)).toBe(0)
 
     t.child.finishTurn()
-    await vi.waitFor(() => expect(t.sessions.get(t.kid.id)?.busy).toBe(false))
+    await waitIo(() => expect(t.sessions.get(t.kid.id)?.busy).toBe(false))
     await t.follow.flush()
     expect(t.caller.messages).toHaveLength(0)
     expect(t.jobs.get(String(detached.jobId))?.status).toBe("cancelled")
@@ -197,11 +198,11 @@ describe("session_monitor detach end to end", { timeout: 30_000 }, () => {
     const detached = parse(await t.monitor({ sessionIds: [t.kid.id] }))
     expect(t.followStore.list()).toHaveLength(1)
     expect(t.jobs.cancelAllForCaller(t.chief.id)).toBe(1)
-    await vi.waitFor(() => expect(t.followStore.list()).toHaveLength(0))
+    await waitIo(() => expect(t.followStore.list()).toHaveLength(0))
     expect(t.watchers(t.kid.id)).toBe(0)
 
     t.child.finishTurn()
-    await vi.waitFor(() => expect(t.sessions.get(t.kid.id)?.busy).toBe(false))
+    await waitIo(() => expect(t.sessions.get(t.kid.id)?.busy).toBe(false))
     await t.follow.flush()
     expect(t.caller.messages).toHaveLength(0)
     expect(t.jobs.get(String(detached.jobId))?.status).toBe("cancelled")
@@ -212,7 +213,7 @@ describe("session_monitor detach end to end", { timeout: 30_000 }, () => {
     const t = await setup()
     await t.startTurn(t.kid.id)
     t.child.finishTurn()
-    await vi.waitFor(() => expect(t.sessions.get(t.kid.id)?.busy).toBe(false))
+    await waitIo(() => expect(t.sessions.get(t.kid.id)?.busy).toBe(false))
 
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const pending = t.monitor({ sessionIds: [t.kid.id], event: "turn-end", timeoutMs: 1000 })
@@ -236,7 +237,7 @@ describe("session_monitor detach end to end", { timeout: 30_000 }, () => {
       const next = t.spawnScripted("acp-child-2", { parentSessionId: t.chief.id, resumedFrom: t.kid.id })
       expect(t.sessions.get(t.kid.id)?.continuedTo).toBe(next.desc.id)
       t.sessions.kill(t.kid.id, "SIGTERM", "restarted")
-      await vi.waitFor(() => expect(t.sessions.get(t.kid.id)?.status).toBe("killed"))
+      await waitIo(() => expect(t.sessions.get(t.kid.id)?.status).toBe("killed"))
       await t.follow.flush()
       expect(t.jobs.get(String(detached.jobId))?.status).toBe("running")
       expect(t.followStore.list()).toHaveLength(1)
@@ -244,7 +245,7 @@ describe("session_monitor detach end to end", { timeout: 30_000 }, () => {
 
       await t.startTurn(next.desc.id)
       next.agent.finishTurn()
-      await vi.waitFor(() => expect(t.reports).toHaveLength(1))
+      await waitIo(() => expect(t.reports).toHaveLength(1))
       expect(parse(t.jobs.get(String(detached.jobId))!.result)).toMatchObject({ sessionId: next.desc.id, event: "turn-end" })
       expect(t.caller.messages).toHaveLength(0)
       t.dispose()
@@ -256,12 +257,12 @@ describe("session_monitor detach end to end", { timeout: 30_000 }, () => {
       const detached = parse(await t.monitor({ sessionIds: [t.kid.id], event: "exited" }))
       const next = t.spawnScripted("acp-child-2", { parentSessionId: t.chief.id, resumedFrom: t.kid.id })
       t.sessions.kill(t.kid.id, "SIGTERM", "restarted")
-      await vi.waitFor(() => expect(t.sessions.get(t.kid.id)?.status).toBe("killed"))
+      await waitIo(() => expect(t.sessions.get(t.kid.id)?.status).toBe("killed"))
       await t.follow.flush()
       expect(t.jobs.get(String(detached.jobId))?.status).toBe("running")
 
       t.sessions.kill(next.desc.id, "SIGTERM", "operator-stopped")
-      await vi.waitFor(() => expect(t.reports).toHaveLength(1))
+      await waitIo(() => expect(t.reports).toHaveLength(1))
       expect(parse(t.jobs.get(String(detached.jobId))!.result)).toMatchObject({ sessionId: next.desc.id, event: "exited" })
       expect(t.followStore.list()).toHaveLength(0)
       t.dispose()
@@ -272,7 +273,7 @@ describe("session_monitor detach end to end", { timeout: 30_000 }, () => {
       await t.startTurn(t.kid.id)
       const detached = parse(await t.monitor({ sessionIds: [t.kid.id], event: "turn-end" }))
       t.sessions.kill(t.kid.id, "SIGTERM", "operator-stopped")
-      await vi.waitFor(() => expect(t.jobs.get(String(detached.jobId))?.status).toBe("failed"))
+      await waitIo(() => expect(t.jobs.get(String(detached.jobId))?.status).toBe("failed"))
       expect(t.followStore.list()).toHaveLength(0)
       t.dispose()
     })
@@ -285,7 +286,7 @@ describe("session_monitor detach end to end", { timeout: 30_000 }, () => {
       const detached = parse(await t.monitor({ sessionIds: [t.kid.id], event: "turn-end" }))
       const chief2 = t.spawnScripted("acp-chief-2", { resumedFrom: t.chief.id })
       t.sessions.kill(t.chief.id, "SIGTERM", "restarted")
-      await vi.waitFor(() => expect(t.sessions.get(t.chief.id)?.status).toBe("killed"))
+      await waitIo(() => expect(t.sessions.get(t.chief.id)?.status).toBe("killed"))
       expect(t.followStore.list()[0]!.follower).toBe(chief2.desc.id)
       // The job moved with the follow: its report goes to the live successor, not to the retired row.
       expect(t.jobs.get(String(detached.jobId))?.callerSessionId).toBe(chief2.desc.id)
@@ -293,7 +294,7 @@ describe("session_monitor detach end to end", { timeout: 30_000 }, () => {
       expect(t.jobs.openCount(chief2.desc.id)).toBe(1)
 
       t.child.finishTurn()
-      await vi.waitFor(() => expect(t.reports).toHaveLength(1))
+      await waitIo(() => expect(t.reports).toHaveLength(1))
       await t.follow.flush()
       // The claim saw a live caller (the successor) and kept the digest back: the job report is the only
       // prompt for this job, and it is addressed to the successor.
