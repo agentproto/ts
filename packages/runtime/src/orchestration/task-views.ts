@@ -12,6 +12,7 @@
  * sub-case of `toResume` is skipped.
  */
 
+import { sessionDisplayName } from "../sessions/title.js"
 import type { TaskRecord } from "./task-ledger.js"
 
 export const INFLIGHT_DEFAULT_STALE_DAYS = 7
@@ -25,9 +26,11 @@ export interface InflightSessionSlice {
   alive?: boolean
   retiredAt?: string
   archived?: boolean
+  kind?: string
   label?: string
   title?: string
-  name?: string
+  renamedByUser?: boolean
+  adapterSlug?: string
   lastActivityAt?: string
 }
 
@@ -198,7 +201,7 @@ export function buildInflightView(
     sections.inProgress.push(
       item(t, t.updatedAt, "owner-live", {
         owner,
-        ownerName: s?.label ?? s?.name ?? s?.title ?? owner,
+        ownerName: s ? sessionDisplayName({ id: owner, kind: s.kind ?? "session", ...s }) : owner,
         ...(s?.lastActivityAt ? { lastActivityAt: s.lastActivityAt } : {}),
       }),
     )

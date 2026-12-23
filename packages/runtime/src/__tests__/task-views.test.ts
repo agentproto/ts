@@ -242,7 +242,58 @@ describe("task_list view inflight (MCP)", () => {
     ledger.create({ title: "a", boardId: "ws:test" }, OPERATOR)
     const bad = JSON.parse(text(await client.callTool({ name: "task_list", arguments: { view: "inflight", status: "pending" } })))
     expect(bad.error).toContain("cannot be combined")
+    const stale = JSON.parse(text(await client.callTool({ name: "task_list", arguments: { staleDays: 3 } })))
+    expect(stale.error).toContain("staleDays")
     const plain = JSON.parse(text(await client.callTool({ name: "task_list", arguments: { boardId: "ws:test" } })))
     expect(plain.tasks).toHaveLength(1)
+  })
+})
+
+describe("manual drop back to pending", () => {
+  it("task_update status:pending from in_progress stamps the release", () => {
+    const { ledger } = harness()
+    const created = ledger.create({ title: "t", boardId: "ws:test", owner: "operator" }, OPERATOR)
+    if (!created.ok) throw new Error("create")
+    const started = ledger.update({ taskId: created.task.taskId, rev: created.task.rev, status: "in_progress" }, OPERATOR)
+    if (!started.ok) throw new Error("start")
+    const dropped = ledger.update({ taskId: created.task.taskId, rev: started.task.rev, status: "pending" }, OPERATOR)
+    if (!dropped.ok) throw new Error("drop")
+    expect(dropped.task.meta?.releasedReason).toBe("released")
+    expect(dropped.task.meta?.releasedAt).toBeTruthy()
+    const view = buildInflightView(ledger.list({ boardId: "ws:test" }, OPERATOR))
+    expect(ids(view.toResume.items)).toEqual([created.task.taskId])
+  })
+})
+
+describe("GET /tasks/inflight with session descriptors", () => {
+  it("sorts live vs missing vs retired owners using the descriptor shape", async () => {
+    const { ledger } = harness()
+    const mkTask = (owner: string): string => {
+      const c = ledger.create({ title: owner, boardId: "ws:test", owner }, OPERATOR)
+      if (!c.ok) throw new Error("create")
+      const st = ledger.update({ taskId: c.task.taskId, rev: c.task.rev, status: "in_progress" }, OPERATOR)
+      if (!st.ok) throw new Error("start")
+      return c.task.taskId
+    }
+    const liveId = mkTask("sess_live")
+    const goneId = mkTask("sess_gone")
+    const retiredId = mkTask("sess_retired")
+    const archivedId = mkTask("sess_archived")
+    const descriptors: Record<string, Record<string, unknown>> = {
+      sess_live: { id: "sess_live", kind: "claude", status: "running", alive: true, title: "Fix the build", label: "slug", renamedByUser: false, lastActivityAt: iso(1000) },
+      sess_retired: { id: "sess_retired", kind: "claude", status: "running", alive: true, retiredAt: iso(DAY) },
+      sess_archived: { id: "sess_archived", kind: "claude", status: "exited", alive: false, archived: true },
+    }
+    const lookup = (id: string) => descriptors[id] as InflightSessionSlice | undefined
+    const { Readable } = await import("node:stream")
+    const req = Object.assign(Readable.from([]), { method: "GET", url: "/tasks/inflight?boardId=ws:test", headers: {} }) as never
+    let out = ""
+    const res = { writeHead() {}, end: (c?: string) => { out = c ?? "" } } as never
+    await handleTasks(req, res, "/tasks/inflight", ledger, lookup)
+    const body = JSON.parse(out) as Record<string, any>
+    expect(body.inProgress.items.map((i: { taskId: string }) => i.taskId)).toEqual([liveId])
+    expect(body.inProgress.items[0].ownerName).toBe("Fix the build")
+    expect(body.toResume.items.map((i: { taskId: string }) => i.taskId).sort()).toEqual([goneId, retiredId, archivedId].sort())
+    expect(body.toResume.items.find((i: { taskId: string }) => i.taskId === goneId).reason).toBe("owner-gone")
   })
 })

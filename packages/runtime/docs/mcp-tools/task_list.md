@@ -17,7 +17,7 @@ closedReason, hold, verification, releasedAt, expiresAt); pass
 
 `view: "inflight"` swaps the listing for a read-only, per-board report (no
 write, no event) of OPEN tasks. Combining it with `status` or `includeClosed`
-is refused with an error; `limit`/`cursor`/`full`/`fields` do not apply. The
+is refused with an error; `staleDays` without the view is refused; `limit`/`cursor`/`full`/`fields` do not apply. The
 reply is `{boardId, inProgress, toResume, waiting, blocked, toDecide,
 toConfirm}`; each section is `{total, items}` with the 20 oldest items.
 
@@ -28,12 +28,12 @@ on `toConfirm` ones when known.
 
 A task appears in ONE section, first match wins, in this order:
 1. `toConfirm`: a PR linked by `mention` (`linkedBy: "mention"`) has merged.
-   Empty until tasks carry `prs`.
+   Filled once PR linking (`prs` on tasks) is present; empty before.
 2. `waiting`: `awaiting_approval`, or a `hold` (kind, reason, since).
 3. `toDecide`: `readiness: prereq-failed`.
 4. `blocked`: `readiness: waiting`.
 5. `toResume`: released tasks (owner died, daemon restart, or a manual
-   release; age from `releasedAt`), `in_progress` with no owner, whose owner
+   release via `owner: null` or `status: pending`; age from `releasedAt`), `in_progress` with no owner, whose owner
    session is gone or retired, or owned by `operator`/`human` with no update
    for `staleDays` (default 7). Tasks "flagged to review" are not covered yet.
 6. `inProgress`: `in_progress` with a live owner session.

@@ -899,14 +899,15 @@ export function createTaskLedger(opts: {
     readiness: readiness(task.blockedBy, id => tasks.get(id)?.status),
   })
 
+  const markReleased = (task: TaskRecord, reason: string): void => { setMeta(task, "releasedReason", reason); setMeta(task, "releasedAt", new Date().toISOString()) }
+
   /** Release an in_progress task back to `pending` (owner death / boot). */
   const releaseTask = (task: TaskRecord, reason: string, announce: boolean): void => {
     const dead = task.owner
     delete task.claimedBy
     delete task.owner
     task.status = "pending"
-    setMeta(task, "releasedReason", reason)
-    setMeta(task, "releasedAt", new Date().toISOString())
+    markReleased(task, reason)
     touch(task)
     if (announce) emitChanged(task, "released", dead, systemActor)
     schedulePersist()
@@ -1353,6 +1354,7 @@ export function createTaskLedger(opts: {
       }
 
       const prevStatus = task.status
+      if (prevStatus === "in_progress" && target === "pending") markReleased(task, "released")
       task.status = target
       if (isClosedTaskStatus(target)) {
         task.closedAt = new Date().toISOString()
@@ -1375,8 +1377,7 @@ export function createTaskLedger(opts: {
       delete task.claimedBy
       delete task.owner
       if (task.status === "in_progress") task.status = "pending"
-      setMeta(task, "releasedReason", "released")
-      setMeta(task, "releasedAt", new Date().toISOString())
+      markReleased(task, "released")
       applySideEdits(task, input)
       touch(task)
       emitChanged(task, "released", released)

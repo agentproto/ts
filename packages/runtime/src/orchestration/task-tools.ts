@@ -262,8 +262,8 @@ export function registerTaskTools(
 
   registerBuiltinTool<TaskListInput, TaskRecord[] | McpTextResult>(server, {
     id: "task_list",
-    description: "List OPEN tasks on a board (default: the caller's); `includeClosed`/`status` widens. " +
-      "Records carry `rev` (and `verification` on done). Compact; `full: true` for all. " +
+    description: "List OPEN tasks on a board (default: the caller's); `includeClosed`/`status` widens; " +
+      "`view:\"inflight\"` = running/to-resume report. Records carry `rev`. Compact; `full: true` for all. " +
       "If unlisted, `tool_search select:task_create,task_claim,task_update`. " +
       "Details: tool_help {name:\"task_list\"}.",
     inputSchema: taskListSchema,
@@ -271,6 +271,9 @@ export function registerTaskTools(
       if (!ledger) return notAvailable
       const caller = resolveCaller()
       if ("error" in caller) return jsonContent({ error: caller.error })
+      if (input.staleDays !== undefined && input.view !== "inflight") {
+        return jsonContent({ error: "`staleDays` needs view \"inflight\"" })
+      }
       if (input.view === "inflight") {
         if (input.status !== undefined || input.includeClosed !== undefined) {
           return jsonContent({ error: "`status` and `includeClosed` cannot be combined with view \"inflight\"" })
