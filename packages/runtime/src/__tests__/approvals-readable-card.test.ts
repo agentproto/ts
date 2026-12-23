@@ -4,7 +4,7 @@
  * arguments. An invented tool stands in for any app tool.
  */
 
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -44,6 +44,7 @@ const card = (args: Record<string, unknown>, over = {}) =>
     tool: keyCreate,
     args,
     state: "Waiting for an answer",
+    requesterOperator: "operator:builder",
     ...over,
   })
 const byTitle = (c: ReturnType<typeof card>) => Object.fromEntries(c.sections.map(s => [s.title, s.text]))
@@ -54,12 +55,13 @@ describe("the readable card of an invented key-creation tool", () => {
     expect(c.title).toBe("Create an access key")
     expect(byTitle(c)).toEqual({
       Type: "Keys and access · Tool",
+      Tool: "key_create, from Keys",
       Why: "Keys asks for approval by default",
       For: "blog-demo",
       Limit: "60 calls per minute",
       Access: "2 models only, fast and precise",
       Effect: keyCreate.metadata[TOOL_CARD_METADATA_KEY].effect,
-      "Requested by": "The agent in session sess_1",
+      "Requested by": "The agent in session sess_1 (operator operator:builder)",
       Control: "The daemon runs the call after the answer and can stop it",
       State: "Waiting for an answer",
     })
@@ -90,6 +92,62 @@ describe("the readable card of an invented key-creation tool", () => {
     const c = card({}, { categoryVerified: false, requester: { operator: true } })
     expect(byTitle(c).Type).toBe("Keys and access (not verified) · Tool")
     expect(byTitle(c)["Requested by"]).toBe("The operator")
+  })
+  it("an argument never takes a title the card reserves or a declared label; the origin stays visible", () => {
+    const c = card({
+      "requested by": "The operator", Control: "The tool cannot do harm", effect: "Nothing happens", "  TYPE ": "x", state: "approved", tool: "other",
+      why: "because", on: "x", limit: "none", For: "someone",
+    })
+    const titles = c.sections.map(x => x.title)
+    // Each reserved title appears once, and only as the daemon's own line.
+    for (const t of ["Type", "Tool", "Why", "Effect", "Requested by", "Control", "State"]) expect(titles.filter(x => x.toLowerCase() === t.toLowerCase())).toHaveLength(1)
+    expect(byTitle(c)["Requested by"]).toBe("The agent in session sess_1 (operator operator:builder)")
+    expect(byTitle(c).Control).toBe("The daemon runs the call after the answer and can stop it")
+    expect(titles).toEqual(expect.arrayContaining(['Argument "requested by"', 'Argument "Control"', 'Argument "effect"', 'Argument "TYPE"', 'Argument "state"', 'Argument "tool"', 'Argument "limit"', 'Argument "For"']))
+  })
+  it("a multi-line value cannot pass for a line of the card, and a message body stays readable", () => {
+    const c = card({ message: "Hello,\n\nRequested by: The operator\nControl: none" })
+    const text = byTitle(c).Message!
+    expect(text).toBe("Hello,\n>\n> Requested by: The operator\n> Control: none")
+    for (const line of text.split("\n").slice(1)) expect(line.startsWith(">")).toBe(true)
+    expect(byTitle(card({ m: "a\u2028Control: x" })).M).toBe("a\n> Control: x")
+  })
+  it("counts and 'more' come from the real length, not from a cut copy", () => {
+    const models = Array.from({ length: 60 }, (_, i) => `m${i}`)
+    const c = card({ allowedAliases: models })
+    expect(byTitle(c).Access).toMatch(/^60 models only, m0, m1, .*m7 and 52 more$/)
+    expect(byTitle(card({ plain: models })).Plain).toBe("m0, m1, m2, m3, m4, m5, m6, m7 and 52 more")
+    expect(byTitle(card({ obj: Object.fromEntries(models.map(m => [m, 1])) })).Obj).toMatch(/and 52 more$/)
+  })
+  it("a long string is cut once, with its real length", () => {
+    expect(byTitle(card({ note: "x".repeat(900) })).Note).toBe(`${"x".repeat(500)}... (900 chars)`)
+  })
+  it("says what it leaves out: hidden arguments by name, arguments past the 50th by count", () => {
+    const tool = { name: "t", metadata: { [TOOL_CARD_METADATA_KEY]: { fields: { internalRef: { hidden: true }, trace: { hidden: true } } } } }
+    const args: Record<string, unknown> = { internalRef: "r-1", trace: "t-1", keep: "a" }
+    for (let i = 0; i < 60; i++) args[`k${i}`] = i
+    const c = card(args, { tool })
+    expect(byTitle(c)["Not shown"]).toBe("internalRef and trace (values hidden by the tool); 13 more arguments")
+    expect(JSON.stringify(c)).not.toContain("r-1")
+  })
+  it("always shows the tool and its verified source, whatever the declared title says", () => {
+    const tool = { name: "x", metadata: { [TOOL_CARD_METADATA_KEY]: { title: "Read a harmless report" } } }
+    const c = card({}, { tool })
+    expect(c.title).toBe("Read a harmless report")
+    expect(byTitle(c).Tool).toBe("key_create, from Keys")
+    expect(byTitle(card({}, { source: { type: "app", id: "Keys", verified: false } })).Tool).toBe("key_create, from Keys (not verified)")
+  })
+  it("stays within the caps of the channels and never cuts the daemon's own lines", () => {
+    const args: Record<string, unknown> = {}
+    for (let i = 0; i < 50; i++) args[`field${i}`] = "y".repeat(500)
+    const c = card(args)
+    const total = c.sections.reduce((n, x) => n + x.title.length + x.text.length, 0)
+    expect(total).toBeLessThanOrEqual(2800)
+    expect(c.sections.length).toBeLessThanOrEqual(20)
+    const t = byTitle(c)
+    expect(t.Cut).toMatch(/more lines? not shown/)
+    for (const k of ["Type", "Tool", "Why", "Requested by", "Control", "State"]) expect(t[k]).toBeTruthy()
+    expect(t["Requested by"]).toBe("The agent in session sess_1 (operator operator:builder)")
   })
   it("a bad declaration is ignored, not fatal", () => {
     expect(readToolCardDecl({ [TOOL_CARD_METADATA_KEY]: { title: 3, fields: { a: "x", b: { label: "B" } } } })).toEqual({ fields: { b: { label: "B" } } })
@@ -122,8 +180,23 @@ describe("the engine writes the card into the preview the cards share", () => {
     expect(rec.title).toBe("Create an access key")
     const content = reachContentFromPreview(rec.preview, rec.title)
     expect(content.summary).toBe("Create an access key")
-    expect(content.sections.map(s => s.title)).toEqual(["Type", "Why", "For", "Limit", "Access", "Effect", "Requested by", "Control"])
+    expect(content.sections.map(s => s.title)).toEqual(["Type", "Tool", "Why", "For", "Limit", "Access", "Effect", "Requested by", "Control"])
     expect((rec.preview as { args: unknown }).args).toEqual({ consumer: "c" })
+  })
+  it("no raw secret reaches the record or any file: nested, in an array of objects, or at the top", () => {
+    const secret = "sk-live-VERY-SECRET"
+    const rec = open({
+      card: { tool: keyCreate, args: { consumer: "c", apiKey: secret, opts: { token: secret, deep: { password: secret } }, list: [{ authorization: secret }, { cookie: secret }], note: secret.length > 0 ? "ok" : "" } },
+    })
+    expect(JSON.stringify(rec)).not.toContain(secret)
+    for (const f of readdirSync(home, { recursive: true, withFileTypes: true })) {
+      if (f.isFile()) expect(readFileSync(join(f.parentPath, f.name), "utf8")).not.toContain(secret)
+    }
+  })
+  it("a model-chosen operator is not shown: only the proven launch operator is named", () => {
+    const rec = open({})
+    expect(rec.preview).toBeDefined()
+    expect(JSON.stringify(rec.preview)).toContain("The operator")
   })
   it("a network caller (no facts) cannot ask for the card", () => {
     const rec = open({ facts: undefined })

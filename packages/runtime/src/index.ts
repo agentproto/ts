@@ -434,7 +434,7 @@ import {
   type FollowupLedger,
   type Representation,
   type TestChannel,
-  TEST_CHANNEL,
+  approvalChannelOptions,
 } from "./followups/index.js"
 import { createHostTestChannel, createWaitChannelAnswerer, waitAnswerJudges } from "./followups/host-wiring.js"
 import { normalizeTrustedSenders } from "./desktop-trusted-senders.js"
@@ -4164,11 +4164,11 @@ export async function createGateway(
   const followupTestChannelOn = daemonConfig.followups?.testChannel?.enabled === true
   const approvalsEngine: ApprovalsEngine = createApprovalsEngine({
     sessionEvents,
-    channels: followupTestChannelOn ? [...approvalWiring.channels, TEST_CHANNEL] : approvalWiring.channels,
-    ...(followupTestChannelOn ? { explicitOnlyChannels: [TEST_CHANNEL] } : {}),
+    ...approvalChannelOptions(approvalWiring.channels, followupTestChannelOn),
     ...(approvalWiring.ticketChannel ? { ticketChannel: approvalWiring.ticketChannel } : {}),
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
-    resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)), appManifest: id => appManifestOf(appRegistry.getApp(id)),
+    resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)),
+    appManifest: id => appManifestOf(appRegistry.getApp(id)),
     agentIdOfSession: id => agentIdentityOf(sessions.get(id)), operatorOfSession: id => attestedOperatorOf(id, sessions.get(id)),
     ...(persist ? { resolveDelegation: configDelegationResolver(), deferBootTimers: true as const } : {}),
     ...(typeof permissionTelegramCfg?.defaultTtlMs === "number" ? { defaultTtlMs: permissionTelegramCfg.defaultTtlMs } : {}),

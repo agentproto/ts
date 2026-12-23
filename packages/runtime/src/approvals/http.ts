@@ -468,7 +468,7 @@ export async function handleApprovals(
   if (path === "/approvals" && req.method === "POST") {
     const body = await readJsonBody(req)
     if (!isJsonRecord(body) || !("payload" in body)) {
-      json(res, 400, { error: "invalid_body", message: "body must include kind, title, preview, payload" })
+      json(res, 400, { error: "invalid_body", message: "body must include payload (and kind and title unless target names a requestable target)" })
       return true
     }
     const wake = parseWake(body.wake)
@@ -487,7 +487,7 @@ export async function handleApprovals(
     }
     // A requestable target is written by the daemon (kind, title, preview): only a free request needs them.
     if (!checked.described && (typeof body.kind !== "string" || typeof body.title !== "string")) {
-      json(res, 400, { error: "invalid_body", message: "body must include kind, title, preview, payload" })
+      json(res, 400, { error: "invalid_body", message: "a free request must include kind and title (only a requestable target needs neither)" })
       return true
     }
     const originSession = parseOriginSessionId(body.originSessionId, auth.sessionExists)

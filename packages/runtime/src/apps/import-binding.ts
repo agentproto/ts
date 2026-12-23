@@ -14,8 +14,6 @@
 import type { ImportedMcpEntry, ImportedMcpsConfig } from "../mcp/imports.js"
 import type { InstalledApp } from "./registry.js"
 
-export { approvalsInstallError } from "./approval-manifest.js"
-
 export interface ImportStore {
   load(): Promise<ImportedMcpsConfig>
   save(config: ImportedMcpsConfig): Promise<void>

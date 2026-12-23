@@ -32,6 +32,11 @@ import type { FollowUp } from "./types.js"
 
 /** The decision channel of the test surface. */
 export const TEST_CHANNEL = "test"
+
+/** The channel options of the approvals engine: the test channel joins the list only when enabled, and only a request naming it ever gets it. */
+export function approvalChannelOptions<C extends string>(channels: readonly C[], testChannelOn: boolean): { channels: readonly (C | typeof TEST_CHANNEL)[]; explicitOnlyChannels?: readonly string[] } {
+  return testChannelOn ? { channels: [...channels, TEST_CHANNEL], explicitOnlyChannels: [TEST_CHANNEL] } : { channels }
+}
 /** The approval kind a test card carries. */
 export const TEST_APPROVAL_KIND = "followup.test-card"
 /** Default lifetime of a test card: it must not linger in a human's list. */

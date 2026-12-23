@@ -68,6 +68,7 @@ export {
   DEFAULT_TEST_CARD_TTL_MS,
   TEST_APPROVAL_KIND,
   TEST_CHANNEL,
+  approvalChannelOptions,
   TestChannelFailure,
   createTestChannel,
   isTestApproval,

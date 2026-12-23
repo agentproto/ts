@@ -62,7 +62,9 @@ import {
   isAppServiceSupervised,
 } from "./service-process.js"
 import { isOnDemandService, onDemandServiceState, startOnDemandService } from "./service-on-demand.js"
-import { applyAppImportBinding, approvalsInstallError, releaseAppImportBinding, type ImportStore } from "./import-binding.js"
+import { applyAppImportBinding, releaseAppImportBinding, type ImportStore } from "./import-binding.js"
+import { approvalsInstallError } from "./approval-manifest.js"
+import { keptRoutineState } from "./kept-routine-state.js"
 import { prefixPrompt, projectAgentToSpawn, type AgentProjectionCaps } from "../agent-projection.js"
 import { buildAppBoundary } from "./boundary.js"
 import type { AppReadGrantResolver } from "./read-grants.js"
@@ -1989,7 +1991,9 @@ export async function performInstall(
     }
   }
 
-  const refs = await readAppRefs(dir); const approvalsProblem = approvalsInstallError(handle); if (approvalsProblem) return { ok: false, error: `app_install: ${approvalsProblem}` }
+  const refs = await readAppRefs(dir)
+  const approvalsProblem = approvalsInstallError(handle)
+  if (approvalsProblem) return { ok: false, error: `app_install: ${approvalsProblem}` }
   // Frozen `services:` semantics — validated here so a malformed block fails
   // the install instead of launching a partial service set. Absent = the
   // no-op case (the launcher below never fires for an app without services).
@@ -2095,17 +2099,12 @@ export async function performInstall(
       ? { exposes: handle.exposes }
       : {}),
     ...(handle.access ? { access: handle.access } : {}),
-    ...(() => {
-      const prev = appRegistry.getApp(handle.id)?.routineState
-      const keep = Object.fromEntries(
-        Object.entries(prev ?? {}).filter(([id]) => handle.routines?.some(r => r.id === id)),
-      )
-      return Object.keys(keep).length > 0 ? { routineState: keep } : {}
-    })(),
+    ...keptRoutineState(appRegistry.getApp(handle.id)?.routineState, handle.routines),
     ...(handle.routines && handle.routines.length > 0
       ? { routines: handle.routines.map(r => ({ id: r.id, path: resolveRef(dir, r.path) })) }
       : {}),
-    ...(handle.events && handle.events.length > 0 ? { events: handle.events } : {}), ...(handle.approvals ? { approvals: handle.approvals } : {}),
+    ...(handle.events && handle.events.length > 0 ? { events: handle.events } : {}),
+    ...(handle.approvals ? { approvals: handle.approvals } : {}),
     ...(ui ? { ui } : {}),
     ...(artifact ? { artifact } : {}),
     ...(skill ? { skill } : {}),

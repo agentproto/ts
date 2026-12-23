@@ -23,14 +23,23 @@ function keyError(appId: string, aliases: readonly string[], key: string): strin
   return `"${key}" is not a target this app may declare`
 }
 
+/** The parts of an app an `approvals` block is checked against: the tools it exposes and shows. */
+export interface ApprovalsDeclContext {
+  exposes?: { tools?: readonly { id: string }[] }
+  ui?: { tools?: readonly string[] }
+}
+
+const IMPORTED_ID = /^imported:([^/]+)\//
+
 /** The first problem of an `approvals` block, or `undefined` when it is acceptable. */
 export function approvalsDeclError(
   appId: string,
   decl: AppApprovalsDecl | undefined,
-  app: Pick<InstalledApp, "exposes" | "ui">,
+  app: ApprovalsDeclContext,
 ): string | undefined {
   if (!decl) return undefined
-  const aliases = [...new Set([...(app.exposes?.tools ?? []).map(t => t.id), ...(app.ui?.tools ?? [])].map(id => /^imported:([^/]+)\//.exec(id)?.[1]).filter((a): a is string => a !== undefined))]
+  const ids = [...(app.exposes?.tools ?? []).map(t => t.id), ...(app.ui?.tools ?? [])]
+  const aliases = [...new Set(ids.map(id => IMPORTED_ID.exec(id)?.[1]).filter((a): a is string => a !== undefined))]
   for (const [key, category] of Object.entries(decl.categories ?? {})) {
     if (!(APPROVAL_CATEGORIES as readonly string[]).includes(category)) return `approvals.categories: unknown category "${category}"`
     const bad = keyError(appId, aliases, key)
@@ -54,14 +63,6 @@ export function appManifestOf(app: Pick<InstalledApp, "approvals"> | undefined):
 }
 
 /** The install-time check, from the loaded handle of the app. */
-export function approvalsInstallError(handle: {
-  id: string
-  approvals?: AppApprovalsDecl
-  exposes: { tools?: readonly { id: string }[] }
-  ui?: { tools?: readonly string[] }
-}): string | undefined {
-  return approvalsDeclError(handle.id, handle.approvals, {
-    ...(handle.exposes.tools?.length ? { exposes: { agents: [], workflows: [], tools: handle.exposes.tools } } : {}),
-    ...(handle.ui ? { ui: { path: "", ...(handle.ui.tools ? { tools: handle.ui.tools } : {}) } } : {}),
-  } as never)
+export function approvalsInstallError(handle: ApprovalsDeclContext & { id: string; approvals?: AppApprovalsDecl }): string | undefined {
+  return approvalsDeclError(handle.id, handle.approvals, handle)
 }

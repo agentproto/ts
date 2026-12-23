@@ -614,6 +614,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       ...(input.facts?.reason ? { reason: input.facts.reason } : {}),
       ...(control ? { control } : {}),
       ...(source ? { source } : {}),
+      ...(originOperator ? { requesterOperator: originOperator } : {}),
       ...input.card,
     }) : undefined
 

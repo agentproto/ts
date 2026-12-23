@@ -131,7 +131,7 @@ async function requireApproval(
       facts: { attested: true, source: { type: "imported", id: alias, verified: true }, control: "host" },
       ...(opts.approver !== undefined ? { approver: opts.approver } : {}),
       title: `Approve ${label}`,
-      card: { tool: { name: toolName }, args: maskedPreview(args) },
+      card: { tool: { name: toolName }, args },
       preview: { alias, toolName, args: maskedPreview(args) },
       payload: { alias, toolName, args },
       expiresAt: new Date(Date.now() + ttlMs).toISOString(),

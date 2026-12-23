@@ -145,7 +145,7 @@ export async function authorizeAppTool(
       reason: ask ? "unknown" : userMode === undefined ? "declared-default" : "shared-rule",
     },
     ...(resolved?.approver !== undefined ? { approver: resolved.approver } : {}),
-    card: { tool: { name: tool.name, ...(tool.description ? { description: tool.description } : {}), ...(tool.metadata ? { metadata: tool.metadata } : {}) }, args: argsPreview },
+    card: { tool: { name: tool.name, ...(tool.description ? { description: tool.description } : {}), ...(tool.metadata ? { metadata: tool.metadata } : {}) }, args },
     preview: { appId, toolId: tool.id, approval: tool.approval, args: boundedPreview },
     payload,
     expiresAt: new Date(deadline).toISOString(),

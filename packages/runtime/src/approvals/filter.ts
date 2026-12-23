@@ -91,6 +91,6 @@ export function parseApprovalFilter(qs: URLSearchParams): ApprovalListFilter {
     ...(get("space") ? { space: get("space")! } : {}),
     ...(get("session") ? { sessionId: get("session")! } : {}),
     ...(get("identity") ? { identity: get("identity")! } : {}),
-    ...(get("state") ? { state: get("state") as ApprovalState } : {}),
+    ...(APPROVAL_STATES.find(s => s === get("state")) ? { state: APPROVAL_STATES.find(s => s === get("state"))! } : {}),
   }
 }

@@ -135,6 +135,10 @@ describe("GET /approvals", () => {
     expect(String(parsed(out).message)).toMatch(admitted)
     expect(engine.list).not.toHaveBeenCalled()
   })
+  it("a state is read from the known list, with no cast", async () => {
+    await call(engine, baseAuth, { method: "GET", url: "/approvals?state=consumed" })
+    expect(engine.list).toHaveBeenCalledWith({ state: "consumed" })
+  })
   it("an unknown source or space is an empty result, not an error (those lists are open)", async () => {
     const { out } = await call(engine, baseAuth, { method: "GET", url: "/approvals?source=from-the-future&space=elsewhere" })
     expect(out.status).toBe(200)
@@ -150,6 +154,7 @@ describe("POST /approvals", () => {
     const { out } = await call(engine, baseAuth, { method: "POST", url: "/approvals", body: { kind: "k", title: "t" } })
     expect(out.status).toBe(400)
     expect(parsed(out).error).toBe("invalid_body")
+    expect(String(parsed(out).message)).toMatch(/payload|kind and title/)
     expect(engine.request).not.toHaveBeenCalled()
   })
 
