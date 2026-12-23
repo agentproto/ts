@@ -12,6 +12,7 @@ import { type SandboxAgentSessionHost, type SandboxSpec } from "@agentproto/sand
 import { readSandboxLedger, recordSandboxState, upsertSandboxLedger, type SandboxLedgerEntry } from "../../sandbox/ledger.js"
 import { sandboxAdapterBootPackages, sandboxInstallAdapterPackages } from "../../sandbox/adapters.js"
 import type { SandboxSpecInput } from "../session-spawn.js"
+import { commandSandboxUnreadableSchema } from "../field-schemas.js"
 
 /**
  * `installPackages` a sandbox spec already declares, normalized to non-empty
@@ -491,10 +492,7 @@ export function commandSandboxWritesProblem(input: {
     return `agent_start: commandSandboxWrites must be "workspace" (got ${JSON.stringify(input.commandSandboxWrites)}).`
   }
   const u = input.commandSandboxUnreadable
-  if (
-    u !== undefined &&
-    (!Array.isArray(u) || u.length === 0 || u.length > 64 || u.some(p => typeof p !== "string" || p.length > 4096 || !/^(\/|~\/)/.test(p)))
-  ) {
+  if (u !== undefined && !commandSandboxUnreadableSchema.safeParse(u).success) {
     return "agent_start: commandSandboxUnreadable must be 1 to 64 absolute paths (or \"~/…\") of at most 4096 characters."
   }
   if (input.commandSandbox === "off") {

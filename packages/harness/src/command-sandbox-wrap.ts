@@ -277,6 +277,8 @@ export async function wrapAgentCliSpawn(
         `Refusing to spawn without the requested confinement.`,
     )
   }
+  // Refused before any backend lookup: a malformed closure is refused on every host.
+  const unreadable = opts.unreadable?.length ? resolveUnreadablePaths(opts.unreadable) : undefined
   if (mode === undefined) return [bin, args]
   if (mode === "off" && opts.zones) {
     throw new Error(
@@ -317,7 +319,7 @@ export async function wrapAgentCliSpawn(
     ],
     ...(opts.zones ? { zones: opts.zones } : {}),
     ...(opts.writeScope ? { writeScope: opts.writeScope } : {}),
-    ...(opts.unreadable?.length ? { unreadable: resolveUnreadablePaths(opts.unreadable) } : {}),
+    ...(unreadable ? { unreadable } : {}),
     network: mode === "strict" || cfg.network === "deny" ? "deny" : "allow",
   }
   const wrapped = backend.wrap([bin, ...args], policy)

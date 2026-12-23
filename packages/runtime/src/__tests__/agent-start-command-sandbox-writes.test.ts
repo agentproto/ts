@@ -361,6 +361,8 @@ describe("agent_start — commandSandboxUnreadable", () => {
     expect(commandSandboxWritesProblem({ commandSandboxUnreadable: many })).toMatch(/1 to 64/)
     expect(commandSandboxWritesProblem({ commandSandboxUnreadable: ["/" + "a".repeat(4096)] })).toMatch(/4096/)
     expect(commandSandboxWritesProblem({ commandSandboxUnreadable: ["/" + "a".repeat(4095)] })).toBeUndefined()
+    expect(commandSandboxWritesProblem({ commandSandboxUnreadable: ["/"] })).toMatch(/absolute paths/)
+    expect(commandSandboxWritesProblem({ commandSandboxUnreadable: ["/a\0b"] })).toMatch(/absolute paths/)
     expect(commandSandboxWritesProblem({ commandSandboxUnreadable: Array.from({ length: 64 }, (_, i) => `/p${i}`) })).toBeUndefined()
   })
 
