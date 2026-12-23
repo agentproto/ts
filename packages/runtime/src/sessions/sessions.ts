@@ -119,6 +119,7 @@ import {
   type SessionBackgroundTask,
 } from "../automation/background-task-wake.js"
 import {
+  busyDescendants as busyDescendantsOf,
   finalizeWaitingOn,
   rowWaitRefs,
   type WaitingOnContext,
@@ -1710,38 +1711,17 @@ export function createSessionsRegistry(opts?: {
     desc.watchers = watchersById.get(desc.id) ?? 0
     desc.watcherDetails = [...(watcherDetailsById.get(desc.id) ?? [])]
   }
-  /** Read-time subtree rollup (#session-visibility): for every session, how
-   *  many of its descendants (via `parentSessionId`) are currently mid-turn.
-   *  Computed by walking each busy session's ancestor chain and crediting each
-   *  ancestor — O(n · depth), with a per-walk cycle guard. A descendant counts
-   *  only while genuinely mid-turn (busy AND alive), so a stale busy flag on a
-   *  killed child doesn't make a parent look like it's still delegating. */
-  const busyDescendants = (): Map<string, string[]> => {
-    const all = Array.from(sessions.values())
-    const parentOf = new Map<string, string | undefined>(all.map(s => [s.desc.id, s.desc.parentSessionId]))
-    const busy = new Map<string, string[]>()
-    for (const s of all) {
-      const d = s.desc
-      const midTurn = d.busy === true && (d.status === "running" || d.status === "starting")
-      if (!midTurn) continue
-      const seen = new Set<string>([d.id])
-      let pid = d.parentSessionId
-      while (pid && !seen.has(pid)) {
-        seen.add(pid)
-        const list = busy.get(pid)
-        if (list) list.push(d.id)
-        else busy.set(pid, [d.id])
-        pid = parentOf.get(pid)
-      }
-    }
-    return busy
-  }
-  /** One `waitingOn` index per read call (see the `waitingOnIndex` option).
-   *  A throwing provider degrades to the per-row sources only. */
-  const readWaitingOnIndex = (): WaitingOnIndex | undefined => {
+  /** Every live descriptor, re-iterable and copied lazily (a one-row read may never walk it). */
+  const liveDescs: Iterable<SessionDescriptor> = { *[Symbol.iterator]() { for (const rt of sessions.values()) yield rt.desc } }
+  /** Busy-descendant rollup (`busyDescendantsOf`); `only` = a one-row read. */
+  const busyDescendants = (only?: string): Map<string, string[]> =>
+    busyDescendantsOf(liveDescs, id => sessions.get(id)?.desc.parentSessionId, only)
+  /** One `waitingOn` index per read call (see the `waitingOnIndex` option);
+   *  `only` scopes it to one row. A throwing provider degrades to the per-row sources only. */
+  const readWaitingOnIndex = (only?: string): WaitingOnIndex | undefined => {
     if (!opts?.waitingOnIndex) return undefined
     try {
-      return opts.waitingOnIndex({ sessions: Array.from(sessions.values(), rt => rt.desc) })
+      return opts.waitingOnIndex({ sessions: liveDescs, sessionById: id => sessions.get(id)?.desc, ...(only !== undefined ? { only } : {}) })
     } catch (err) {
       console.warn(`[sessions] waitingOn index failed: ${(err as Error).message}`)
       return undefined
@@ -9945,7 +9925,7 @@ export function createSessionsRegistry(opts?: {
         stampLiveModes(desc, rt)
         stampLiveConfigOptions(desc, rt)
         stampAdapterConnected(desc, rt)
-        stampWaitState(desc, readWaitingOnIndex(), busyDescendants())
+        stampWaitState(desc, readWaitingOnIndex(id), busyDescendants(id))
         desc.queuedPrompts = desc.promptQueue?.length ?? 0
         stampPendingPrompts(desc)
       }
@@ -10379,7 +10359,7 @@ export function createSessionsRegistry(opts?: {
       // `killedMidTurn` mirror below would remain honest if this were ever
       // relaxed.
       const midTurn = rt.desc.busy === true
-      if (sessionMustNotReap(rt.desc, opts, busyDescendants().get(id)?.length ?? 0)) return false
+      if (sessionMustNotReap(rt.desc, opts, busyDescendants(id).get(id)?.length ?? 0)) return false
       // Read `busy` before the flip so `killedMidTurn` stays honest.
       rt.desc.killedMidTurn = midTurn
       rt.desc.status = "killed"

@@ -137,6 +137,15 @@ export interface WaitingOnContext {
   sessions?: Iterable<WaitingOnSessionInfo>
   /** Epoch ms, for approval expiry. Defaults to `Date.now()`. */
   now?: number
+  /** Index only what would wake THIS session (a one-row read such as the
+   *  registry's `get()`). Sources aimed at other sessions are skipped before
+   *  anything is named or resolved, so a one-row read no longer pays for the
+   *  whole registry. The entries kept for `only` are the same as in a full
+   *  index. */
+  only?: string
+  /** Direct lookup by id, when the caller has one: names a session without
+   *  building a map of every session first. */
+  sessionById?: (id: string) => WaitingOnSessionInfo | undefined
 }
 
 export type WaitingOnIndex = ReadonlyMap<string, readonly SessionWaitRef[]>
@@ -149,21 +158,36 @@ const iso = (v: string | undefined): string | undefined =>
 /** Group every cross-session source by the session it would wake. */
 export function buildWaitingOnIndex(sources: WaitingOnSources, ctx: WaitingOnContext = {}): Map<string, SessionWaitRef[]> {
   const out = new Map<string, SessionWaitRef[]>()
+  const only = ctx.only
+  /** False for a session a one-row read (`ctx.only`) does not cover. */
+  const wants = (sessionId: string): boolean => only === undefined || sessionId === only
   const push = (sessionId: string, ref: SessionWaitRef): void => {
+    if (!wants(sessionId)) return
     const list = out.get(sessionId)
     if (list) list.push(ref)
     else out.set(sessionId, [ref])
   }
 
-  const infoById = new Map<string, WaitingOnSessionInfo>()
-  for (const s of ctx.sessions ?? []) infoById.set(s.id, s)
+  // Built on first use only: a one-row read whose session nothing targets
+  // never walks the registry.
+  let infoMap: Map<string, WaitingOnSessionInfo> | undefined
+  const infoById = (): Map<string, WaitingOnSessionInfo> => {
+    if (!infoMap) {
+      infoMap = new Map()
+      for (const s of ctx.sessions ?? []) infoMap.set(s.id, s)
+    }
+    return infoMap
+  }
+  const infoOf = (id: string): WaitingOnSessionInfo | undefined =>
+    ctx.sessionById ? ctx.sessionById(id) : infoById().get(id)
   const sessionLabel = (id: string): string => {
-    const info = infoById.get(id)
+    const info = infoOf(id)
     return info?.label?.trim() || info?.operatorLabel?.trim() || id
   }
 
   if (sources.listFollows) {
     for (const f of sources.listFollows()) {
+      if (!wants(f.follower)) continue
       const since = iso(f.createdAt)
       const until = iso(f.expiresAt)
       const ids = f.selector.sessionIds ?? []
@@ -189,6 +213,7 @@ export function buildWaitingOnIndex(sources: WaitingOnSources, ctx: WaitingOnCon
 
   if (sources.listWatches) {
     for (const w of sources.listWatches()) {
+      if (!wants(w.sessionId)) continue
       const since = iso(w.createdAt)
       const until = iso(w.expiresAt)
       if (w.targets.length === 0 || w.broad) {
@@ -210,13 +235,25 @@ export function buildWaitingOnIndex(sources: WaitingOnSources, ctx: WaitingOnCon
 
   if (sources.listScheduledPrompts) {
     let byAgent: Map<string, string> | undefined
+    // A one-row read resolves an agent label only when it could name `only`.
+    let onlyKeys: Set<string> | undefined
+    const couldName = (key: string): boolean => {
+      if (only === undefined) return true
+      if (!onlyKeys) {
+        const info = infoOf(only)
+        onlyKeys = new Set([info?.label, info?.operatorLabel].flatMap(v => (v?.trim() ? [v.trim().toLowerCase()] : [])))
+      }
+      return onlyKeys.has(key)
+    }
     const resolveAgent = (agent: string): string | undefined => {
-      if (!byAgent) byAgent = agentLabelIndex(infoById.values())
-      return byAgent.get(agent.trim().toLowerCase())
+      const key = agent.trim().toLowerCase()
+      if (!couldName(key)) return undefined
+      if (!byAgent) byAgent = agentLabelIndex(infoById().values())
+      return byAgent.get(key)
     }
     for (const j of sources.listScheduledPrompts()) {
       const sessionId = j.sessionId ?? (j.agent ? resolveAgent(j.agent) : undefined)
-      if (!sessionId) continue
+      if (!sessionId || !wants(sessionId)) continue
       const since = iso(j.createdAt)
       const until = iso(j.nextRunAt)
       push(sessionId, {
@@ -233,7 +270,7 @@ export function buildWaitingOnIndex(sources: WaitingOnSources, ctx: WaitingOnCon
     const nowMs = ctx.now ?? Date.now()
     for (const a of sources.listHeldApprovals()) {
       if (a.status !== "pending") continue
-      if (!("sessionId" in a.requestedBy)) continue
+      if (!("sessionId" in a.requestedBy) || !wants(a.requestedBy.sessionId)) continue
       const exp = a.expiresAt === undefined ? undefined : Date.parse(a.expiresAt)
       if (exp !== undefined && Number.isFinite(exp) && exp <= nowMs) continue
       const since = iso(a.requestedAt)
@@ -249,7 +286,9 @@ export function buildWaitingOnIndex(sources: WaitingOnSources, ctx: WaitingOnCon
   }
 
   if (sources.listToolJobs) {
-    for (const j of sources.listToolJobs(infoById.values())) {
+    // A one-row read asks for that session's jobs only.
+    const callers = only === undefined ? infoById().values() : [infoOf(only) ?? { id: only }]
+    for (const j of sources.listToolJobs(callers)) {
       const since = iso(j.since)
       push(j.callerSessionId, {
         kind: "tool-job",
@@ -261,6 +300,48 @@ export function buildWaitingOnIndex(sources: WaitingOnSources, ctx: WaitingOnCon
   }
 
   return out
+}
+
+/** The fields of a row {@link busyDescendants} reads. A descriptor satisfies it. */
+export interface BusyDescendantRow {
+  id: string
+  parentSessionId?: string
+  busy?: boolean
+  status?: string
+}
+
+/**
+ * Subtree rollup (#session-visibility): for each session, the descendants
+ * (via `parentSessionId`) that are mid-turn right now. Walks each busy row's
+ * ancestor chain and credits each ancestor, O(n * depth) with a per-walk cycle
+ * guard. A descendant counts only while busy AND alive, so a stale busy flag
+ * on a killed child doesn't make a parent look like it's still delegating.
+ * `only` keeps the entry of that one session (a one-row read): the walk stops
+ * at it and nothing else is collected.
+ */
+export function busyDescendants(
+  rows: Iterable<BusyDescendantRow>,
+  parentOf: (id: string) => string | undefined,
+  only?: string,
+): Map<string, string[]> {
+  const busy = new Map<string, string[]>()
+  for (const d of rows) {
+    const midTurn = d.busy === true && (d.status === "running" || d.status === "starting")
+    if (!midTurn) continue
+    const seen = new Set<string>([d.id])
+    let pid = d.parentSessionId
+    while (pid && !seen.has(pid)) {
+      seen.add(pid)
+      if (only === undefined || pid === only) {
+        const list = busy.get(pid)
+        if (list) list.push(d.id)
+        else busy.set(pid, [d.id])
+        if (pid === only) break
+      }
+      pid = parentOf(pid)
+    }
+  }
+  return busy
 }
 
 /** Agent label (lowercased) to the session a prompt would most likely reach:
