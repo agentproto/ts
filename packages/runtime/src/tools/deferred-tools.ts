@@ -332,10 +332,10 @@ export function withDeferredTools(
   }))
 
   // `tool_call`: hand the SDK's own handler the call it stands for. The SDK
-  // has no public getter for an installed handler, hence the cast.
-  type Handler = (request: unknown, extra: unknown) => Promise<object>
-  const sdkCall = (server.server as unknown as { _requestHandlers: Map<string, Handler> })._requestHandlers.get("tools/call")
-  if (!sdkCall) throw new Error("withDeferredTools: the MCP SDK installed no tools/call handler")
+  // has no public getter for an installed handler, so check what is there.
+  const handlers: unknown = Reflect.get(server.server, "_requestHandlers")
+  const sdkCall: unknown = handlers instanceof Map ? handlers.get("tools/call") : undefined
+  if (typeof sdkCall !== "function") throw new Error("withDeferredTools: the MCP SDK installed no tools/call handler")
   server.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const { params, error } = unwrapToolCall(request.params)
     if (error) return { isError: true, content: [{ type: "text", text: `tool_call: ${error}` }] }
