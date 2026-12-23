@@ -5,7 +5,7 @@ Read-only, and operator only (the journal spans every board): a session that is
 not an operator delegate gets `{error: "operator only"}`; without a running
 steward the tool answers `{error: "task steward not running"}`.
 
-Argument: `limit` (0 to 100, default 20), the number of journal lines returned.
+Argument: `limit` (0 to 100, default 20), the number of journal lines returned (0 returns none).
 
 Reply:
 
@@ -47,11 +47,11 @@ It never touches a task owned by `human`, in `awaiting_approval`, with a
 - `apply`: writes go through the ledger's system write path with the `rev`
   seen at decision time. A task that moved meanwhile is journaled `stale` and
   not retried. The same occurrence (task, rule, evidence) is never applied
-  twice, including across a daemon restart.
+  twice, including across a daemon restart: applied keys are kept in `task-steward.keys`, next to the journal, which is rotated to `.1` at startup past 8 MB.
 - Writes are attributed to the actor `steward` and do not wake `task-changed`
   follows. Moves are grouped per board into one `task:digest` event per
   `defaults.tasks.steward.digestWindowMs` (default 10 minutes), which a follow
-  receives as the event kind `task-digest`.
+  receives as the event kind `task-digest`. A window still open when the daemon stops is emitted at shutdown.
 
 ## Trying it on a live ledger
 

@@ -21,7 +21,8 @@ Sentinels watch external subjects (a PR, CI). Follows watch other *sessions*.
 | `crashed` | a followed session ended with status `error` or reason `crashed` |
 | `pr-opened` | a followed session got a new PR activity |
 | `pr-merged` | a followed session's PR activity reached `done` (closed-unmerged / cancelled is ignored) |
-| `task-changed` | a task on the followed board (`selector.boardId`) changed: created, claimed, a status transition, a release, a hold (`flagged`), a dependent becoming ready (`unblocked`), or a system batch (`bulk`, one event per board; its digest line lists up to five task ids, then `…`). A pure field edit is ignored |
+| `task-changed` | a task on the followed board (`selector.boardId`) changed: created, claimed, a status transition, a release, a hold (`flagged`), a dependent becoming ready (`unblocked`), or a system batch (`bulk`, one event per board; its digest line lists up to five task ids, then `…`). A pure field edit is ignored. The task steward's own writes never wake it: they arrive in `task-digest` |
+| `task-digest` | the task steward's grouped report for the followed board, once per digest window and only when something moved: counts of tasks closed, flagged and unblocked (`defaults.tasks.steward.digestWindowMs`) |
 
 `events` defaults to all of them. Empty (silent no-op) turns are dropped unless
 `skipEmptyTurns: false`.
@@ -192,6 +193,7 @@ valid key. Use the right-hand column:
 | `pr-opened` | `session.pr_opened` |
 | `pr-merged` | `session.pr_merged` |
 | `task-changed` | `session.task_changed` |
+| `task-digest` | `session.task_digest` |
 
 Note the dot in `session.turn.ended`: the other types use an underscore. The
 config accepts any string as a key, so a key that matches no type (for example

@@ -357,6 +357,7 @@ export const PROFILE_TOOLS: Record<Exclude<ToolProfileName, "full">, readonly st
  * it belongs.
  */
 export const FULL_ONLY_TOOLS: readonly string[] = [
+  "task_steward_status",
   "voice_transcribe",
   "device_offer",
   "device_pair_pending",

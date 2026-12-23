@@ -676,6 +676,8 @@ describe("session-follow", () => {
       expect(asked.sent).toHaveLength(1)
       expect(asked.sent[0]!.text).toContain("task-digest")
       expect(asked.sent[0]!.text).toContain("closed 1, flagged 0, unblocked 0")
+      expect(asked.sent[0]!.text).toContain("board ws:orchestrator task-digest")
+      expect(asked.sent[0]!.text).not.toContain("task ?")
     })
 
     it("a follow that only asked for task-changed does not get the digest", async () => {

@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from "vitest"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -202,7 +202,7 @@ describe("rule 3: a finished session", () => {
   })
 
   it("closes when rule 1 already holds", async () => {
-    const config = { current: { ...APPLY, mode: "off" as const } }
+    const config: { current: TaskStewardConfig } = { current: { ...APPLY, mode: "off" } }
     const h = harness(config)
     const t = mk(h)
     spawnFor(h, t.taskId, "sess_a", PR1)
@@ -489,6 +489,42 @@ describe("idle wake", () => {
     const before = read(h, t.taskId)
     await announce(h, PR1, "closed")
     expect(read(h, t.taskId)).toMatchObject({ rev: before.rev + 1, updatedAt: before.updatedAt, status: "in_progress" })
+  })
+})
+
+describe("durability", () => {
+  it("the applied keys survive a journal that is gone or too big to read back", async () => {
+    const h = harness()
+    const t = mk(h)
+    spawnFor(h, t.taskId, "sess_a", PR1)
+    await settle(h, PR1, "merged")
+    h.steward.dispose()
+    writeFileSync(h.journalPath, "") // the journal tail no longer holds the line
+    h.ledger.update({ taskId: t.taskId, rev: read(h, t.taskId).rev, status: "pending" }, OPERATOR)
+    const again = h.make()
+    h.bus.emit({ type: "pr:settled", url: PR1, state: "merged", ts: new Date().toISOString() })
+    await again.idle()
+    expect(read(h, t.taskId).status).toBe("pending")
+    again.dispose()
+  })
+
+  it("a digest still pending at shutdown is emitted", async () => {
+    const h = harness()
+    const t = mk(h)
+    spawnFor(h, t.taskId, "sess_a", PR1)
+    await settle(h, PR1, "merged")
+    expect(h.digests()).toHaveLength(0)
+    h.steward.dispose()
+    expect(h.digests()).toMatchObject([{ closed: [t.taskId] }])
+  })
+
+  it("status with limit 0 returns no journal line", async () => {
+    const h = harness()
+    const t = mk(h)
+    spawnFor(h, t.taskId, "sess_a", PR1)
+    await settle(h, PR1, "merged")
+    expect((await h.steward.status(0)).journal).toEqual([])
+    expect((await h.steward.status(5)).journal).toHaveLength(1)
   })
 })
 

@@ -15,7 +15,7 @@
  * across a restart: the applied-key index is rebuilt from the journal.
  */
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 import { agentprotoHome } from "../agentproto-home.js"
@@ -94,8 +94,10 @@ export async function loadTaskStewardConfig(
 }
 
 const DEFAULT_SCAN_INTERVAL_MS = 10 * 60_000
-/** Journal bytes read back at startup and for a status call. */
-const JOURNAL_READ_BYTES = 4 * 1024 * 1024
+/** Journal bytes read back for the counters and for a status call. */
+const JOURNAL_READ_BYTES = 1024 * 1024
+/** A journal over this size is rotated to `<path>.1` at startup. */
+const JOURNAL_ROTATE_BYTES = 8 * 1024 * 1024
 
 const handles = new WeakMap<object, TaskStewardHandle>()
 /** Attach a steward to its ledger so the status tool can find it. */
@@ -115,17 +117,28 @@ export function taskStewardOf(ledger: object | undefined): TaskStewardHandle | u
   return ledger ? handles.get(ledger) : undefined
 }
 
-function readJournal(path: string): TaskStewardJournalLine[] {
-  if (!existsSync(path)) return []
-  let text: string
+/** The last `bytes` bytes of a file, from a line boundary; the whole file when it is smaller. */
+function readTail(path: string, bytes: number): string {
+  if (!existsSync(path)) return ""
+  let fd: number | undefined
   try {
-    text = readFileSync(path, "utf8")
+    fd = openSync(path, "r")
+    const size = fstatSync(fd).size
+    const start = Math.max(0, size - bytes)
+    const buf = Buffer.alloc(size - start)
+    readSync(fd, buf, 0, buf.length, start)
+    const text = buf.toString("utf8")
+    return start === 0 ? text : text.slice(text.indexOf("\n") + 1)
   } catch {
-    return []
+    return ""
+  } finally {
+    if (fd !== undefined) closeSync(fd)
   }
-  if (text.length > JOURNAL_READ_BYTES) text = text.slice(text.indexOf("\n", text.length - JOURNAL_READ_BYTES) + 1)
+}
+
+function readJournal(path: string, bytes = JOURNAL_READ_BYTES): TaskStewardJournalLine[] {
   const out: TaskStewardJournalLine[] = []
-  for (const line of text.split("\n")) {
+  for (const line of readTail(path, bytes).split("\n")) {
     if (!line) continue
     try {
       const v = JSON.parse(line) as TaskStewardJournalLine
@@ -135,6 +148,15 @@ function readJournal(path: string): TaskStewardJournalLine[] {
     }
   }
   return out
+}
+
+/** The applied keys, one per line: compact, append-only, read whole at startup. */
+function readKeys(path: string): string[] {
+  try {
+    return readFileSync(path, "utf8").split("\n").filter(Boolean)
+  } catch {
+    return []
+  }
 }
 
 interface Bucket {
@@ -155,8 +177,16 @@ export function createTaskSteward(deps: TaskStewardDeps): TaskStewardHandle {
     const row = (counters[rule] ??= {})
     row[outcome] = (row[outcome] ?? 0) + 1
   }
+  // The applied keys live in their own file, never in a size-bounded read of the journal.
+  const keysPath = `${journalPath.replace(/\.jsonl$/, "")}.keys`
+  try {
+    if (existsSync(journalPath) && statSync(journalPath).size > JOURNAL_ROTATE_BYTES) renameSync(journalPath, `${journalPath}.1`)
+  } catch {
+    // Rotation is best effort.
+  }
+  for (const key of readKeys(keysPath)) applied.add(key)
   for (const line of readJournal(journalPath)) {
-    if (line.outcome === "applied") applied.add(line.key)
+    if (line.outcome === "applied") applied.add(line.key) // a journal from before the key file
     bump(line.rule, line.outcome)
   }
   // Decisions already journaled in this run (dry-run and skipped ones repeat on every event).
@@ -263,6 +293,11 @@ export function createTaskSteward(deps: TaskStewardDeps): TaskStewardHandle {
       const res = write(e)
       if (res === undefined || res.ok) {
         applied.add(e.key)
+        try {
+          appendFileSync(keysPath, `${e.key}\n`)
+        } catch {
+          // Deduped in memory for this run; the journal line still carries the key.
+        }
         journal(e, config, "applied", { after: res?.ok ? res.task.status : e.before })
         digest(e)
       } else if (res.stale) {
@@ -327,14 +362,14 @@ export function createTaskSteward(deps: TaskStewardDeps): TaskStewardHandle {
         mode: config?.mode ?? lastMode,
         ...(lastDigest ? { lastDigest } : {}),
         counters,
-        journal: readJournal(journalPath).slice(-Math.max(0, Math.min(limit, 100))),
+        journal: limit <= 0 ? [] : readJournal(journalPath).slice(-Math.min(limit, 100)),
       }
     },
     dispose() {
       disposed = true
       for (const off of unsubscribe) off()
       if (scanTimer) clearInterval(scanTimer)
-      if (digestTimer) clearTimeout(digestTimer)
+      flushDigest() // a window still open is reported, not dropped
     },
   }
 }

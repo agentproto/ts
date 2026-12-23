@@ -529,7 +529,7 @@ export function formatFollowDigest(
         })
   const lines = rendered.map(entry => {
     if (entry.boardId !== undefined) {
-      const parts = [`[session-follow] board ${entry.boardId} task ${entry.taskId ?? "?"} ${entry.event}`]
+      const parts = [`[session-follow] board ${entry.boardId}${entry.event === "task-digest" ? "" : ` task ${entry.taskId ?? "?"}`} ${entry.event}`]
       const text = excerptOf(entry.detail)
       if (text) parts.push(text)
       return parts.join(" — ")
