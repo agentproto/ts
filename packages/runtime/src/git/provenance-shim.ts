@@ -152,6 +152,9 @@ export interface GhShimEnvInput {
   sep?: string
   /** Journal path: turns on the counting mode in the shim. */
   countLog?: string
+  /** Host label for the footer (`AGENTPROTO_PR_FOOTER_HOST`); the shim falls
+   *  back to `local` when absent. */
+  footerHost?: string
   /** `false` = counting only: the shim passes every call through untouched
    *  (no footer, no side reads). Defaults to true. */
   provenance?: boolean
@@ -171,6 +174,7 @@ export function buildGhShimEnv(input: GhShimEnvInput): Record<string, string> {
   if (input.countLog) env[GH_COUNT_LOG_ENV] = input.countLog
   if (input.adapter) env[GH_PROVENANCE_ADAPTER_ENV] = input.adapter
   if (input.model) env[GH_PROVENANCE_MODEL_ENV] = input.model
+  if (input.footerHost?.trim()) env.AGENTPROTO_PR_FOOTER_HOST = input.footerHost.trim()
   if (input.skipRepos && input.skipRepos.length > 0) {
     env[GH_PROVENANCE_SKIP_REPOS_ENV] = JSON.stringify(input.skipRepos)
   }
@@ -201,7 +205,6 @@ export function renderGhShimScript(opts: { nodePath: string }): string {
 const { spawnSync } = require("node:child_process")
 const { statSync, realpathSync } = require("node:fs")
 const path = require("node:path")
-const os = require("node:os")
 
 // The real filesystem location of this shim, so we can skip it while scanning
 // PATH — compared by realpath so a symlinked temp/home dir (macOS /var ->
@@ -465,7 +468,7 @@ function buildFooter() {
   if (adapter) parts.push(adapter)
   const model = process.env[MODEL_ENV]
   if (model) parts.push("model \`" + model + "\`")
-  const host = os.hostname()
+  const host = (process.env.AGENTPROTO_PR_FOOTER_HOST || "").trim() || "local"
   if (host) parts.push("host \`" + host + "\`")
   parts.push("cwd \`" + cwdLabel(process.cwd(), process.env[WORKSPACE_SLUG_ENV]) + "\`")
   return "\\n\\n---\\n<sub>" + parts.join(" · ") + "</sub>"

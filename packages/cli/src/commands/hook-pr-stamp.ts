@@ -143,7 +143,7 @@ export async function runPrStamp(raw: string, deps: PrStampDeps = {}): Promise<n
   if (view.exitCode !== 0) return 0
   const body = view.stdout.replace(/\n+$/, "")
   if (hasProvenanceFooter(body)) return 0
-  const footer = externalPrFooter(payload, deps.host ?? (process.env.AGENTPROTO_PR_FOOTER_HOST?.trim() || "local"))
+  const footer = externalPrFooter(payload, deps.host ?? (env.AGENTPROTO_PR_FOOTER_HOST?.trim() || "local"))
   await run(["pr", "edit", url, "--body", appendFooterOnce(body, footer)], payload.cwd)
   return 0
 }
