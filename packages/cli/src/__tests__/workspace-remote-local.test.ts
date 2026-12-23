@@ -17,6 +17,9 @@ const TOKEN = "ghp_FAKE_TOKEN_DO_NOT_LEAK_0002"
 const URL_ = "https://github.com/acme/repo.git"
 const SSH_ORIGIN = "git@github.com-work:acme/repo.git"
 
+// Each test runs many real git processes, slow on a loaded machine.
+vi.setConfig({ testTimeout: 30_000 })
+
 let saved: Record<string, string | undefined>
 let home: string
 let repo: string
@@ -99,6 +102,32 @@ describe("workspace remote apply", () => {
     expect(await runWorkspace(["remote", "apply", "repo"])).toBe(2)
     expect(await localConfig()).toBe(before)
     expect(err.join("")).toContain("other/public")
+  })
+
+  it("refuses the same path on another host", async () => {
+    for (const origin of ["git@gitlab.com:acme/repo.git", "https://gitlab.com/acme/repo.git"]) {
+      git(repo, "remote", "set-url", "origin", origin)
+      const before = await localConfig()
+      expect(await runWorkspace(["remote", "apply", "repo"])).toBe(2)
+      expect(await localConfig()).toBe(before)
+    }
+  })
+
+  it("rejects --revert with --dry-run or --block-ssh, and changes nothing", async () => {
+    await runWorkspace(["remote", "apply", "repo"])
+    const before = await localConfig()
+    for (const flag of ["--dry-run", "--block-ssh"]) {
+      expect(await runWorkspace(["remote", "apply", "repo", "--revert", flag])).toBe(2)
+      expect(await localConfig()).toBe(before)
+    }
+  })
+
+  it("works without an origin, and --revert removes the one it added", async () => {
+    git(repo, "remote", "remove", "origin")
+    expect(await runWorkspace(["remote", "apply", "repo"])).toBe(0)
+    expect(git(repo, "remote", "get-url", "origin")).toBe(URL_)
+    expect(await runWorkspace(["remote", "apply", "repo", "--revert"])).toBe(0)
+    expect(git(repo, "remote")).toBe("")
   })
 
   it("refuses a folder inside another repository and leaves that one alone", async () => {
@@ -227,6 +256,27 @@ describe("workspace remote verify", () => {
     stubGithub({ writable: ["acme/repo"], expires: inDays(5) })
     expect((await verify()).report).toMatchObject({ daysLeft: 5, ok: false })
     expect((await verify("--warn-days", "2")).code).toBe(0)
+  })
+
+  it("fails on an expired token and rejects a bad --warn-days", async () => {
+    stubGithub({ writable: [], expires: inDays(-3) })
+    expect((await verify()).report.problems).toContain("the token has expired")
+    expect(await runWorkspace(["remote", "verify", "repo", "--warn-days", "soon"])).toBe(2)
+  })
+
+  it("reports a missing token as a failed check", async () => {
+    await runWorkspace(["remote", "set", "repo", "--url", URL_, "--credential-ref", "empty.slot"])
+    const { code, report } = await verify()
+    expect(code).toBe(1)
+    expect(report).toMatchObject({ write: "unknown", ok: false })
+  })
+
+  it("only checks write access on a host other than github.com", async () => {
+    await runWorkspace(["remote", "set", "repo", "--url", "https://git.example/acme/repo.git"])
+    stubGithub({ writable: ["acme/repo"] })
+    const { code, report } = await verify()
+    expect(code).toBe(0)
+    expect(report).toMatchObject({ write: "yes", otherWritable: null, expiresAt: null })
   })
 
   it("does not report ok when the repositories cannot be listed", async () => {

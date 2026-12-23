@@ -19,6 +19,7 @@ import { execFile } from "node:child_process"
 import { realpathSync } from "node:fs"
 import { parseArgs } from "node:util"
 import { KeychainStore } from "@agentproto/auth"
+import { normalizeOriginUrl, sshHostNameOf } from "@agentproto/runtime/maintain-repos"
 import {
   findWorkspace,
   loadWorkspacesConfig,
@@ -63,10 +64,13 @@ async function requireRemote(slug: string | undefined): Promise<{ ws: WorkspaceE
   return { ws, remote: ws.remote }
 }
 
+async function readToken(remote: WorkspaceRemote): Promise<string | undefined> {
+  if (!remote.credentialRef) return undefined
+  return (await new KeychainStore().read({ path: remote.credentialRef }))?.value
+}
+
 async function requireToken(slug: string, remote: WorkspaceRemote): Promise<string> {
-  const token = remote.credentialRef
-    ? (await new KeychainStore().read({ path: remote.credentialRef }))?.value
-    : undefined
+  const token = await readToken(remote)
   if (!token) {
     throw new Error(
       `no stored token for workspace "${slug}". ` +
@@ -90,6 +94,16 @@ export function repoPathOf(raw: string): string | undefined {
     path = /^(?:[^@/\s]+@)?[^:/\s]+:(.+)$/.exec(text)?.[1]
   }
   return path?.replace(/^\/+|\/+$/g, "").replace(/\.git$/, "") || undefined
+}
+
+/** Same host and `owner/repo`. An ssh origin may name its host through an alias:
+ *  it matches as written or as `~/.ssh/config` resolves it. */
+function isSameRepo(origin: string, remoteUrl: string): boolean {
+  const wanted = normalizeOriginUrl(remoteUrl)
+  return (
+    wanted !== null &&
+    (normalizeOriginUrl(origin) === wanted || normalizeOriginUrl(origin, sshHostNameOf) === wanted)
+  )
 }
 
 // ── git config ──────────────────────────────────────────────────────────────
@@ -182,15 +196,18 @@ export function runRemoteApply(args: readonly string[]): Promise<number> {
         revert: { type: "boolean" },
       },
     })
+    if (values.revert && (values["dry-run"] || values["block-ssh"])) {
+      throw new UsageError("--revert cannot be combined with --dry-run or --block-ssh.")
+    }
     if (values.revert) return revertApply(positionals[0])
 
     const { ws, remote } = await requireRemote(positionals[0])
     await requireOwnCheckout(ws)
     const [origin] = await getAll(ws.path, "remote.origin.url")
-    if (origin !== undefined && repoPathOf(origin) !== repoPathOf(remote.url)) {
+    if (origin !== undefined && !isSameRepo(origin, remote.url)) {
       throw new Error(
-        `origin of ${ws.path} is ${repoPathOf(origin) ?? "not a hosted repository"}, but the registered remote is ` +
-          `${repoPathOf(remote.url)}; nothing was changed. Fix whichever is wrong first.`,
+        `origin of ${ws.path} is ${normalizeOriginUrl(origin) ?? "not a hosted repository"}, but the registered remote is ` +
+          `${normalizeOriginUrl(remote.url)}; nothing was changed. Fix whichever is wrong first.`,
       )
     }
     await requireToken(ws.slug, remote)
@@ -299,7 +316,7 @@ export interface RemoteVerifyReport {
   /** ISO 8601, null when the host reports none. */
   expiresAt: string | null
   daysLeft: number | null
-  /** Other repositories the token can write to; null when the host has no way to list them. */
+  /** Other repositories the token can write to; null when they were not listed (host other than github.com, no token). */
   otherWritable: string[] | null
   /** Some repositories could not be checked, so `otherWritable` may be incomplete. */
   incomplete: boolean
@@ -359,10 +376,23 @@ async function listGithubRepos(token: string): Promise<{ names: string[]; comple
 async function verifyRemote(
   slug: string,
   remote: WorkspaceRemote,
-  token: string,
+  token: string | undefined,
   warnDays: number,
 ): Promise<RemoteVerifyReport> {
   const problems: string[] = []
+  if (!token) {
+    return {
+      slug,
+      url: remote.url,
+      write: "unknown",
+      expiresAt: null,
+      daysLeft: null,
+      otherWritable: null,
+      incomplete: true,
+      problems: ["no token is stored for this workspace"],
+      ok: false,
+    }
+  }
   const write = await probeWrite(remote.url, token)
   if (write === "no") problems.push("the token cannot write to the registered repository (wrong scope, expired or revoked)")
   if (write === "unknown") problems.push("could not check write access to the registered repository")
@@ -421,14 +451,14 @@ export function runRemoteVerify(args: readonly string[]): Promise<number> {
     const warnDays = values["warn-days"] === undefined ? DEFAULT_WARN_DAYS : Number(values["warn-days"])
     if (!Number.isInteger(warnDays) || warnDays < 0) throw new UsageError("--warn-days must be a whole number of days.")
     const { ws, remote } = await requireRemote(positionals[0])
-    const report = await verifyRemote(ws.slug, remote, await requireToken(ws.slug, remote), warnDays)
+    const report = await verifyRemote(ws.slug, remote, await readToken(remote), warnDays)
     if (values.json) {
       process.stdout.write(JSON.stringify(report, null, 2) + "\n")
       return report.ok ? 0 : 1
     }
     const others =
       report.otherWritable === null
-        ? "not checked (only github.com can list them)"
+        ? "not checked"
         : report.otherWritable.join(", ") || "none found"
     process.stdout.write(
       `${report.slug}  ${report.url}\n` +
