@@ -355,9 +355,7 @@ export const compactAgentStartDescriptor = (
  *  - `fields: [...]`, an explicit allowlist over the answer; the named
  *    fields are served from the raw descriptor (so a caller can ask for a
  *    single heavy field on purpose), the compact counters stay available,
- *    and `id` is always kept. So are `deduped` / `dedupeSource` when the call
- *    reused an existing session: a caller that did not think to name them
- *    would otherwise take the reuse for a new spawn.
+ *    and `id` is always kept, as are `deduped` / `dedupeSource` on a reuse.
  */
 export function buildAgentStartResponseBody(
   descriptor: SessionDescriptor,
