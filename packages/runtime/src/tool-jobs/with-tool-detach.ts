@@ -380,14 +380,19 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
 
         jobId = job.id
         const state: HandlerState = { done: false, settled: Promise.resolve(), upstream: opts.isUpstreamCall?.(name, args) === true }
+        // `done` and the pending cancel cleanup follow the HANDLER (for a converted wait it ended at the
+        // release); the removal of the entry follows the JOB, whatever the handler does.
         state.settled = (handlerSettled ?? promise).then(
           () => undefined,
           () => undefined,
         ).then(() => {
           state.done = true
           if (state.dropTimer) clearTimeout(state.dropTimer)
-          setTimeout(() => handlers.delete(job.id), 10 * 60_000).unref?.()
         })
+        const forgetLater = (): void => {
+          setTimeout(() => handlers.delete(job.id), 10 * 60_000).unref?.()
+        }
+        promise.then(forgetLater, forgetLater)
         handlers.set(job.id, state)
 
         /** Arm the adapter's subscription and release the handler, synchronously. */

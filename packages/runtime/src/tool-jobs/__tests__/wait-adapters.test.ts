@@ -19,7 +19,7 @@ import {
   type ToolJobHandle,
   type WaitDetachAdapter,
 } from "../wait-adapters.js"
-import { withToolDetach } from "../with-tool-detach.js"
+import { handlerStopped, withToolDetach } from "../with-tool-detach.js"
 
 const parse = (r: unknown): any => JSON.parse((r as { content: Array<{ text: string }> }).content[0]!.text)
 const text = (s: string) => ({ content: [{ type: "text" as const, text: s }] })
@@ -398,6 +398,32 @@ describe("withToolDetach with a wait adapter", () => {
     await new Promise(r => setImmediate(r))
     expect(h.registry.get(res.jobId)?.result).toEqual(text("handler-first"))
     expect(f.unsubscribed).toEqual([res.jobId])
+  })
+
+  it("a converted wait still answers stopped: true on cancel after more than 10 minutes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const f = fakeAdapter()
+    const h = await harness({ adapter: f.adapter })
+    const res = await call(h, "wait_tool")
+    await vi.advanceTimersByTimeAsync(11 * 60_000)
+    const c = await call(h, "tool_job_cancel", { jobId: res.jobId })
+    expect(c).toMatchObject({ cancelled: true, stopped: true })
+  })
+
+  it("the handler entry of a signal-ignoring wait is removed 10 minutes after the JOB ended", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const f = fakeAdapter()
+    const h = await harness({ adapter: f.adapter })
+    const res = await call(h, "deaf_tool")
+    f.subscribed[0]!.job.settle(text("from-adapter"))
+    await vi.advanceTimersByTimeAsync(0)
+    // The job just ended, the handler still runs: the entry stays until 10 minutes have passed.
+    await vi.advanceTimersByTimeAsync(9 * 60_000)
+    const still = handlerStopped(res.jobId, 1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await still).toBe(false)
+    await vi.advanceTimersByTimeAsync(60_000 + 1)
+    expect(await handlerStopped(res.jobId, 0)).toBeUndefined()
   })
 
   it("a handler that ignores its signal blocks nothing and its late return is ignored", async () => {
