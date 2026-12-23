@@ -12,5 +12,5 @@ record also carries a derived `readiness` (`ready` | `waiting` |
 
 COMPACT BY DEFAULT: each task is a slim projection
 (taskId/rev/title/status/owner/boardId/blockedBy/hasVerify/timestamps, readiness,
-closedReason, hold, verification); pass
+closedReason, hold, verification, releasedAt, expiresAt); pass
 `full: true` (or `compact: false`) for the complete record.

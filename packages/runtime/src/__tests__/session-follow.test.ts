@@ -688,7 +688,7 @@ describe("session-follow", () => {
       emitTaskChanged("ws:orchestrator", { change: "flagged", taskId: "t9", status: "pending", sessionId: "other" })
       await handle!.flush()
       expect(sent).toHaveLength(1)
-      expect(sent[0]!.text).toContain("board ws:orchestrator tasks t1,t2,t3 task-changed")
+      expect(sent[0]!.text).toContain("board ws:orchestrator task t1,t2,t3 task-changed")
       expect(sent[0]!.text).toContain("bulk (3 tasks)")
       expect(sent[0]!.text).toContain("task t9 task-changed")
       expect(sent[0]!.text).toContain("flagged → pending")

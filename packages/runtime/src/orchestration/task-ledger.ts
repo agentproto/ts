@@ -634,7 +634,7 @@ function loadTasks(persistPath: string): Map<string, TaskRecord> {
   for (const item of parsed) {
     if (!isPersistedTaskRecord(item)) continue
     // Legacy denied-approval cancellations carried `meta.reason`.
-    if (item.closedReason === undefined && item.meta?.reason === "denied") {
+    if (item.status === "cancelled" && item.closedReason === undefined && item.meta?.reason === "denied") {
       item.closedReason = "denied"
     }
     result.set(item.taskId, item)

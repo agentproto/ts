@@ -5,6 +5,17 @@
 
 import type { TaskRecord, TaskStatus } from "./task-ledger.js"
 
+/** What a `task:changed` event announces. */
+export type TaskChange =
+  | "created"
+  | "claimed"
+  | "status"
+  | "released"
+  | "edited"
+  | "unblocked"
+  | "flagged"
+  | "bulk"
+
 /** Where an `evidence` verification came from. */
 export const TASK_EVIDENCE_SOURCES = ["pr-merged", "gate", "artifact"] as const
 export type TaskEvidenceSource = (typeof TASK_EVIDENCE_SOURCES)[number]

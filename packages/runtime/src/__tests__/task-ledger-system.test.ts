@@ -245,6 +245,17 @@ describe("closedReason and legacy meta.reason", () => {
     ledger.dispose()
   })
 
+  it("does not migrate meta.reason denied on a non-cancelled task", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tl-"))
+    const persistPath = join(dir, "tasks.json")
+    writeFileSync(persistPath, JSON.stringify([
+      { taskId: "task_d", boardId: "ws:default", title: "d", status: "done", createdBy: "operator", rev: 1, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", meta: { reason: "denied" } },
+    ]))
+    const { ledger } = harness({ persistPath })
+    expect(ledger.get("task_d", OPERATOR)?.closedReason).toBeUndefined()
+    ledger.dispose()
+  })
+
   it("an old tasks.json without any new field loads unchanged", () => {
     const dir = mkdtempSync(join(tmpdir(), "tl-"))
     const persistPath = join(dir, "tasks.json")
