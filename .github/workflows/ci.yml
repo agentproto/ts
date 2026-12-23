@@ -2966,7 +2966,22 @@ jobs:
             return 1
           }
           rc=0
-          post_status "Agentic review" "$STATUS" "$DESCRIPTION" || rc=1
+          # A build result only counts for the commit it was built from. The
+          # build jobs test the commit of this run's event (BUILT_SHA), but the
+          # reviewer checks out the branch tip when it starts: if a push landed
+          # in between (reviewer queued behind the previous review), it reviewed
+          # a commit this run never built. That commit's own run posts its
+          # status. Posting here put an old, cancelled build's failure on the
+          # new head (PR #3704), and could as well put an old green one on it.
+          # This job's own pushes sit on top of REVIEWED_SHA, so they still get
+          # the status whenever REVIEWED_SHA is the commit that was built.
+          # No status is safe: "Agentic review" is required, so its absence
+          # blocks the merge.
+          if [ -n "$BUILT_SHA" ] && [ "$REVIEWED_SHA" = "$BUILT_SHA" ]; then
+            post_status "Agentic review" "$STATUS" "$DESCRIPTION" || rc=1
+          else
+            echo "::notice::this run built ${BUILT_SHA:-an unknown commit} but reviewed ${REVIEWED_SHA:-an unknown commit}; not posting 'Agentic review' ($STATUS) on $SHA, whose own run decides."
+          fi
           # Mirror "Changeset present?" on the stamped commit, from the same
           # rule the pr-checks gate runs (scripts/changeset-present.mjs). It
           # used to post success unconditionally and read green on a head that
@@ -3006,6 +3021,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           FINAL_HEAD: ${{ steps.finalhead.outputs.sha }}
           REVIEWED_SHA: ${{ needs.pr-review.outputs.headsha__sha }}
+          BUILT_SHA: ${{ github.event.pull_request.head.sha }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           STATUS: ${{ steps.gate.outputs.status }}
           STATUS_NOTE: ${{ steps.gate.outputs.status_note }}
