@@ -58,6 +58,9 @@ export interface ToolDetachOptions {
   /** True for the tools of the built-in defaults table: only those get the
    *  optional `detach` argument injected into their input schema. */
   injectsArgument: (tool: string) => boolean
+  /** True for a tool of the run table: it is wrapped even when it declares `_meta.ui` (an
+   *  `outputSchema` still bypasses). Absent: a UI tool is never wrapped. */
+  wrapsUiTool?: (tool: string) => boolean
   /** The config layers, read SYNCHRONOUSLY on the hot path (a cached value the host refreshes in
    *  the background): no config I/O is ever awaited before a handler that resolves to `never`.
    *  A throw is treated as "no settings". */
@@ -193,11 +196,12 @@ function prepareTool(rest: unknown[], inject: boolean): Prepared {
 function prepareRegister(
   config: unknown,
   inject: boolean,
+  wrapUi = false,
 ): { config: unknown; hadSchema: boolean; sdkArgs: boolean; injected: boolean; bypass: boolean } {
   if (!isRecord(config)) return { config, hadSchema: false, sdkArgs: false, injected: false, bypass: false }
   const meta = config._meta
   const hasUi = isRecord(meta) && "ui" in meta
-  if (config.outputSchema !== undefined || hasUi) {
+  if (config.outputSchema !== undefined || (hasUi && !wrapUi)) {
     const had = config.inputSchema !== undefined
     return { config, hadSchema: had, sdkArgs: had, injected: false, bypass: true }
   }
@@ -289,6 +293,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
         opts.resolve({
           targetId,
           tool: name,
+          args,
           ...(opts.configTargetOf?.(name, args) ? { configTargetId: opts.configTargetOf(name, args)! } : {}),
           callerSessionId: caller,
           ...(callArg ? { callArg } : {}),
@@ -565,7 +570,7 @@ export function withToolDetach(server: McpServer, opts: ToolDetachOptions): McpS
           let cfg = config
           let cb = handler
           if (typeof handler === "function") {
-            const p = prepareRegister(config, opts.injectsArgument(name))
+            const p = prepareRegister(config, opts.injectsArgument(name), opts.wrapsUiTool?.(name) ?? false)
             cfg = p.config
             if (!p.bypass) cb = wrapHandler(name, handler as Handler, p)
           }

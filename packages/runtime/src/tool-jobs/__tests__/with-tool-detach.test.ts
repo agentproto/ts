@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
@@ -560,3 +560,77 @@ describe("withToolDetach", () => {
     expect(job.id).toMatch(/^tj_/)
   })
 })
+
+describe("run table tools with a UI or an output schema", () => {
+  const runTools = { ui_run: { setting: { mode: "auto" as const, afterMs: 1000 }, waits: () => true }, schema_run: { setting: { mode: "auto" as const }, waits: () => true } }
+  async function mount() {
+    const raw = new McpServer({ name: "t", version: "0" })
+    const registry = createToolJobRegistry({ dir: mkdtempSync(join(tmpdir(), "tj-")) })
+    const server = withToolDetach(raw, {
+      callerSessionId: "sess_a",
+      registry,
+      resolve: i => resolveDetach(i, runTools),
+      injectsArgument: t => t in runTools,
+      wrapsUiTool: t => t in runTools,
+      settings: () => ({ hostDefault: { mode: "never", afterMs: 1000 } }),
+    })
+    registerToolJobTools(server, { registry, callerSessionId: "sess_a" })
+    let release: () => void = () => {}
+    const gate = new Promise<void>(r => (release = r))
+    const ok = { content: [{ type: "text" as const, text: "done" }], _meta: { ui: { resourceUri: "ui://x" }, k: 1 } }
+    const seen: Record<string, unknown[]> = {}
+    const ui = { description: "x", inputSchema: { a: z.string().optional() }, _meta: { ui: { resourceUri: "ui://x" } } }
+    const handler = async (args: unknown) => {
+      seen.args = [args]
+      if ((args as { slow?: boolean }).slow) await gate
+      return ok
+    }
+    server.registerTool("ui_run", { ...ui, inputSchema: { slow: z.boolean().optional() } }, handler as never)
+    server.registerTool("ui_plain", ui, handler as never)
+    server.registerTool("schema_run", { description: "x", inputSchema: { a: z.string().optional() }, outputSchema: { ok: z.boolean() } }, (async () => ({
+      content: [{ type: "text" as const, text: "{}" }],
+      structuredContent: { ok: true },
+    })) as never)
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await raw.connect(b)
+    const c = new Client({ name: "c", version: "0" })
+    await c.connect(a)
+    return { c, release, registry, ok }
+  }
+
+  it("a UI tool of the table is wrapped: quick result identical, detached past the threshold", async () => {
+    const { c, release, registry, ok } = await mount()
+    const quick = await c.callTool({ name: "ui_run", arguments: {} })
+    expect(quick).toEqual(await c.callTool({ name: "ui_plain", arguments: {} }))
+    expect(quick).toEqual(ok)
+    expect(registry.listByCaller("sess_a")).toEqual([])
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      let answered: unknown
+      const pending = c.callTool({ name: "ui_run", arguments: { slow: true } }).then(r => (answered = r))
+      for (let i = 0; i < 200 && answered === undefined; i++) {
+        await vi.advanceTimersByTimeAsync(1000)
+        await new Promise<void>(r => setImmediate(r))
+      }
+      await pending
+      expect(parse(answered)).toMatchObject({ detached: true, tool: "ui_run" })
+    } finally {
+      vi.useRealTimers()
+    }
+    release()
+    for (let i = 0; i < 200 && registry.listByCaller("sess_a").some(j => j.status === "running"); i++) await sleep(5)
+    const [job] = registry.listByCaller("sess_a")
+    expect(job).toMatchObject({ status: "done", tool: "ui_run" })
+    expect(job!.result).toEqual(ok)
+  })
+
+  it("a UI tool outside the table keeps the bypass, and an outputSchema tool of the table is bypassed", async () => {
+    const { c } = await mount()
+    const plain = await c.callTool({ name: "ui_plain", arguments: { detach: "always" } })
+    expect(plain).toMatchObject({ content: [{ text: "done" }] })
+    const schema = await c.callTool({ name: "schema_run", arguments: {} })
+    expect(schema).toMatchObject({ structuredContent: { ok: true } })
+  })
+})
+
