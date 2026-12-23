@@ -132,7 +132,7 @@ export async function serveSudoAuthority(directory: string, signal: AbortSignal)
     const intent = { ...allowed, keyId }
     const record = engine.request({
       kind: SUDO_APPROVAL_KIND,
-      target: "action:sudo:winget-package",
+      target: "action:system-package:manage",
       facts: { category: "install", source: { type: "host", id: "sudo", verified: true }, control: "host" },
       title: "Approve a machine-wide WinGet operation",
       preview: {

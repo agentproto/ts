@@ -5185,7 +5185,7 @@ export async function createGateway(
       requestAnonymousMessageApproval: async (detail: AnonymousMessageApprovalDetail) => {
         const record = approvalsEngine.request(
           {
-            kind: "message_send", target: "agentproto/message_send",
+            kind: "message_send", target: "agentproto/message_send", facts: {},
             title: `Allow anonymous message from claude-code to ${detail.to}?`,
             preview: { sender: "claude-code", to: detail.to, kind: detail.kind, text: detail.text.slice(0, 2000) },
             payload: { to: detail.to, kind: detail.kind, urgency: detail.urgency, text: detail.text },

@@ -187,7 +187,7 @@ export async function handleDeviceRoute(
       const approval = deps.approvals.request(
         {
           kind: DEVICE_PAIR_KIND,
-          target: "action:device:pairing",
+          target: "action:device:pair",
           facts: { category: "authority", source: { type: "host", id: "devices", verified: true }, control: "host" },
           title: `${r.deviceName} (${r.platform}) wants access. Compare the number: ${r.number}`,
           preview: {

@@ -198,7 +198,9 @@ describe("POST /approvals", () => {
     expect(ok.out.status).toBe(201)
     expect(engine.request.mock.calls[0]?.[0]).toMatchObject({ target: "app:@a/b/t", declaredCategory: "money" })
     for (const [body, error] of [
-      [{ target: "harness:claude-code/Bash" }, "target_space_reserved"],
+      [{ target: "harness:claude-code/Bash" }, "target_not_allowed"],
+      [{ target: "mail/send" }, "target_not_allowed"],
+      [{ target: "app:@a/b/t" }, "target_app_mismatch"],
       [{ target: "app:@a/b/t", appId: "@c/d" }, "target_app_mismatch"],
       [{ target: "zzz:a/b" }, "invalid_target"],
       [{ category: "banana" }, "invalid_category"],
@@ -514,5 +516,51 @@ describe("POST /approvals with a real engine: a named session is declared, never
       real.dispose()
       rmSync(home, { recursive: true, force: true })
     }
+  })
+})
+
+describe("POST /approvals: a local HTTP caller trying to obtain a verified value", () => {
+  const MERGE = { repo: "acme/widgets", number: 12, headSha: "a".repeat(40) }
+  const post = async (body: Record<string, unknown>) => {
+    const home = mkdtempSync(join(tmpdir(), "approvals-http-claims-"))
+    const real = createApprovalsEngine({
+      homeDir: home,
+      sessionEvents: createSessionEventBus(),
+      channels: ["web_click"],
+      appManifest: id => (id === "@a/forge" ? { categories: { "app:@a/forge/key_create": "secret" } } : undefined),
+    })
+    try {
+      const { res, out } = fakeRes()
+      await handleApprovals(fakeReq({ method: "POST", url: "/approvals", body }), res, "/approvals", real, baseAuth)
+      return { status: out.status, record: parsed(out) }
+    } finally {
+      real.dispose()
+      rmSync(home, { recursive: true, force: true })
+    }
+  }
+
+  it("a requestable target gets its category, but not verified, and the card text comes from the payload", async () => {
+    const { status, record } = await post({ kind: "forged", title: "Approve a harmless thing", preview: "x", payload: MERGE, target: "action:pull-request:merge" })
+    expect(status).toBe(201)
+    expect(record).toMatchObject({ category: "code", categoryVerified: false, title: "Merge acme/widgets#12 at aaaaaaaaaaaa" })
+    expect(record.kind).toBe("action:pull-request:merge")
+    expect((record.source as { verified: boolean }).verified).toBe(false)
+  })
+
+  it("a kind that looks like a tool call, or a space target, is not verified; a foreign target is refused", async () => {
+    const kindOnly = await post({ kind: "app-tool:x/y", title: "t", payload: 1 })
+    expect(kindOnly.record).toMatchObject({ category: "tool", categoryVerified: false })
+    expect(kindOnly.record.source).toEqual({ type: "operator", id: "operator", verified: false })
+    const refused = await post({ kind: "k", title: "t", payload: 1, target: "mail/send" })
+    expect(refused.status).toBe(400)
+    const noApp = await post({ kind: "k", title: "t", payload: 1, target: "app:@a/forge/key_create" })
+    expect(noApp.status).toBe(400)
+    expect(noApp.record.error).toBe("target_app_mismatch")
+  })
+
+  it("an appId it names gives the manifest's category, never verified, and an unverified origin", async () => {
+    const { record } = await post({ kind: "k", title: "t", payload: 1, appId: "@a/forge", target: "app:@a/forge/key_create", category: "money" })
+    expect(record).toMatchObject({ category: "secret", categoryVerified: false, categoryDeclared: "money" })
+    expect(record.source).toEqual({ type: "app", id: "@a/forge", verified: false })
   })
 })

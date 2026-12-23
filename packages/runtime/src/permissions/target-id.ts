@@ -42,8 +42,6 @@ export interface TargetSpaceDef {
   shape: "scoped" | "flat"
   category?: string
   sourceType?: string
-  /** Only daemon code opens a request on this space: a network caller naming it is refused. */
-  hostOnly?: boolean
 }
 
 export interface ParsedTargetId {
@@ -66,8 +64,8 @@ export const TARGET_SPACES: Record<string, TargetSpaceDef> = {
   app: { prefix: "app", shape: "scoped", category: "tool", sourceType: "app" },
   action: { prefix: "action", shape: "flat" },
   policy: { prefix: "policy", shape: "flat" },
-  harness: { prefix: "harness", shape: "scoped", category: "tool", sourceType: "harness", hostOnly: true },
-  workflow: { prefix: "workflow", shape: "scoped", category: "workflow", sourceType: "workflow", hostOnly: true },
+  harness: { prefix: "harness", shape: "scoped", category: "tool", sourceType: "harness" },
+  workflow: { prefix: "workflow", shape: "scoped", category: "workflow", sourceType: "workflow" },
 }
 
 const NATIVE_PREFIX = "agentproto/"

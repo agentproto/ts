@@ -70,6 +70,7 @@ import {
 import type { ApprovalsEngine } from "./engine.js"
 import { approvalViewOf } from "./classification.js"
 import { parseProducerTarget } from "./producer-target.js"
+import { cappedExpiresAt } from "./requestable-targets.js"
 import { parseApprovalFilter } from "./filter.js"
 import { WEB_CLICK_CHANNEL } from "./registry.js"
 
@@ -492,17 +493,20 @@ export async function handleApprovals(
     try {
       const record = engine.request(
         {
-          kind: body.kind,
-          title: body.title,
-          preview: body.preview,
-          payload: body.payload,
+          kind: checked.described?.kind ?? body.kind,
+          title: checked.described?.title ?? body.title,
+          preview: checked.described ? checked.described.preview : body.preview,
+          payload: checked.described ? checked.described.payload : body.payload,
           ...(checked.target ? { target: checked.target } : {}),
           ...(checked.category ? { declaredCategory: checked.category } : {}),
           ...(typeof body.taskId === "string" ? { taskId: body.taskId } : {}),
           ...(typeof body.appId === "string" ? { appId: body.appId } : {}),
-          ...(typeof body.expiresAt === "string" ? { expiresAt: body.expiresAt } : {}),
+          ...(checked.described
+            ? { expiresAt: cappedExpiresAt(typeof body.expiresAt === "string" ? body.expiresAt : undefined, checked.described.maxTtlMs) }
+            : typeof body.expiresAt === "string" ? { expiresAt: body.expiresAt } : {}),
           ...(wake ? { wake } : {}),
-          ...(reach.reach !== undefined ? { reach: reach.reach } : {}),
+          // `reach: false` would keep a requestable target's request from ever being announced.
+          ...(reach.reach !== undefined && !(checked.described && reach.reach === false) ? { reach: reach.reach } : {}),
           ...(originSession.originSessionId ? { originSessionId: originSession.originSessionId } : {}),
         },
         requester,

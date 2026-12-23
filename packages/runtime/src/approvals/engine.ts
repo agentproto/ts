@@ -579,8 +579,11 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     const declaredOperator = sessionRequester ? undefined : operatorOf(originSessionId)
 
     const manifest = input.appId !== undefined ? opts.appManifest?.(input.appId) : undefined
+    // `facts` is what only daemon code passes: it speaks for the target and the appId. A network caller does not.
+    const attested = input.facts !== undefined
     const classified = classifyApproval({
       kind: input.kind,
+      attested,
       ...(input.target !== undefined ? { target: input.target } : {}),
       ...(input.appId !== undefined ? { appId: input.appId } : {}),
       ...(input.facts?.category !== undefined ? { hostCategory: input.facts.category } : {}),
@@ -588,6 +591,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       ...(manifest ? { manifest } : {}),
     })
     const source = sourceOfRequest({
+      attested,
       ...(input.facts?.source ? { hostSource: input.facts.source } : {}),
       ...(input.appId !== undefined ? { appId: input.appId } : {}),
       ...(input.target !== undefined ? { target: input.target } : {}),

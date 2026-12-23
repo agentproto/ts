@@ -118,6 +118,10 @@ const LEGACY_KIND_CATEGORY: Readonly<Record<string, ApprovalCategory>> = {
 
 export interface ClassifyInput {
   kind: string
+  /** The target and `appId` below are attested by the daemon (an internal site opened the
+   *  request). False for a network caller: its target and `appId` are claims, so the steps
+   *  that read them (1, 3, 5) give a value that is not verified. */
+  attested: boolean
   target?: string
   appId?: string
   hostCategory?: ApprovalCategory
@@ -146,13 +150,13 @@ export function classifyApproval(input: ClassifyInput): Classification {
 
   // 1. the declaration of the target
   const declared = target === undefined ? undefined : TARGET_DECLARED_CATEGORY[target]
-  if (declared) return done(declared, true)
+  if (declared) return done(declared, input.attested)
   // 2. what the daemon knows
   if (input.hostCategory) return done(input.hostCategory, true)
   // 3. the manifest table of the app that opened the request
   const table = input.manifest?.categories
   const fromManifest = table && ((target !== undefined ? table[target] : undefined) ?? table[input.kind])
-  if (fromManifest) return done(fromManifest, true)
+  if (fromManifest) return done(fromManifest, input.attested)
   // 4. a declared value, only if the manifest of the app it names declares that category
   if (
     input.declaredCategory !== undefined &&
@@ -166,7 +170,7 @@ export function classifyApproval(input: ClassifyInput): Classification {
   const space = target === undefined ? undefined : parseTargetId(target)?.space
   const bySpace = space === undefined ? undefined : TARGET_SPACES[space]?.category
   // A category the table holds that this reader does not know falls through to `other`, unverified.
-  if (isApprovalCategory(bySpace)) return done(bySpace, true)
+  if (isApprovalCategory(bySpace)) return done(bySpace, input.attested)
   // 6. the legacy kind table, then `other`
   return done(LEGACY_KIND_CATEGORY[input.kind] ?? "other", false)
 }
@@ -189,20 +193,22 @@ export function sourceOfTarget(target: string | undefined): Pick<ApprovalSource,
 
 /**
  * The origin of a record, as a reader sees it. A record written with a
- * `source` keeps it. An older one is derived, never rewritten: the kinds the
- * daemon itself writes give a verified source when no `appId` rode on the
- * request (a producer that named an app is a claim); an `appId` alone is an
- * unverified app; nothing else gives a source.
+ * `source` keeps it, if this reader knows its type. An older one is derived,
+ * never rewritten: a `kind` alone proves nothing, so the origin it names is
+ * verified only when a session opened the request (the Bureau bridge and the
+ * tool gates write that way) and no `appId` rode on it; otherwise it is shown,
+ * unverified. An `appId` alone is an unverified app.
  */
 export function sourceOfRecord(
   record: Pick<ApprovalRecord, "kind" | "appId" | "source" | "requestedBy">,
 ): ApprovalSource | undefined {
-  if (record.source) return record.source
+  if (record.source) return isApprovalSourceType(record.source.type) ? record.source : undefined
   if (record.appId === undefined) {
-    if (BUREAU_KIND.test(record.kind)) return { type: "imported", id: "bureau", verified: true }
+    const sessionOpened = "sessionId" in record.requestedBy
+    if (BUREAU_KIND.test(record.kind)) return { type: "imported", id: "bureau", verified: sessionOpened }
     // The kinds the daemon writes for a tool name their target: the table gives the origin.
     const bySpace = sourceOfTarget(targetOfKind(record.kind))
-    if (bySpace) return { ...bySpace, verified: true }
+    if (bySpace) return { ...bySpace, verified: sessionOpened }
   }
   if (record.appId !== undefined) return { type: "app", id: record.appId, verified: false }
   return undefined
@@ -216,6 +222,8 @@ export function sourceOfRecord(
  */
 export function sourceOfRequest(input: {
   hostSource?: ApprovalSource
+  /** An internal site opened the request. Without it, every claim stays unverified. */
+  attested: boolean
   appId?: string
   target?: string
   requester: ApprovalRecord["requestedBy"]
@@ -224,7 +232,8 @@ export function sourceOfRequest(input: {
   if (input.appId !== undefined) return { type: "app", id: input.appId, verified: false }
   const bySpace = sourceOfTarget(input.target)
   if (bySpace) return { ...bySpace, verified: false }
-  if ("operator" in input.requester) return { type: "operator", id: "operator", verified: true }
+  // Every local HTTP call arrives as the operator: only the daemon's own call sites speak for it.
+  if ("operator" in input.requester) return { type: "operator", id: "operator", verified: input.attested }
   return undefined
 }
 
@@ -288,17 +297,24 @@ export interface ApprovalView {
 }
 
 export function approvalViewOf(record: ApprovalRecord): ApprovalView {
-  const stored = record.category
+  // A category or origin type this reader does not know reads as `other` / no origin, unverified:
+  // the record stays visible, never hidden or rejected.
+  const knownStored = isApprovalCategory(record.category) ? record.category : undefined
   const derived =
-    stored === undefined
-      ? classifyApproval({ kind: record.kind, ...(record.target !== undefined ? { target: record.target } : {}) })
+    knownStored === undefined
+      ? classifyApproval({
+          kind: record.kind,
+          attested: false,
+          ...(record.target !== undefined ? { target: record.target } : {}),
+        })
       : undefined
   const source = sourceOfRecord(record)
   const target = targetOfRecord(record)
+  const category = knownStored ?? (record.category === undefined ? derived!.category : "other")
   return {
-    category: stored ?? derived!.category,
-    categoryVerified: stored === undefined ? derived!.categoryVerified : record.categoryVerified === true,
-    ...(record.categoryDeclared !== undefined ? { categoryDeclared: record.categoryDeclared } : {}),
+    category,
+    categoryVerified: knownStored === undefined ? record.category === undefined && derived!.categoryVerified : record.categoryVerified === true,
+    ...(isApprovalCategory(record.categoryDeclared) ? { categoryDeclared: record.categoryDeclared } : {}),
     ...(source ? { source } : {}),
     ...(target !== undefined ? { target } : {}),
     control: record.control ?? "unknown",

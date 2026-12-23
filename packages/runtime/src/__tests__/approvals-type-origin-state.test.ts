@@ -7,7 +7,12 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("../tools/create-tool-tool.js", async importOriginal => ({
+  ...(await importOriginal<typeof import("../tools/create-tool-tool.js")>()),
+  describeCreatedToolApproval: async () => ({ title: "Run a created tool", preview: { summary: "x" } }),
+}))
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
@@ -17,6 +22,7 @@ import {
   classifyApproval,
   deriveApprovalState,
   sourceOfRecord,
+  sourceOfRequest,
   sourceOfTarget,
   type AppManifestCategories,
 } from "../approvals/classification.js"
@@ -50,23 +56,23 @@ describe("category: one value per space, in the order of trust", () => {
     ["harness:claude-code/Bash", "tool"],
     ["workflow:release/ship", "workflow"],
   ])("the space of %s gives %s, verified", (target, category) => {
-    expect(classifyApproval({ kind: "x", target })).toEqual({ category, categoryVerified: true })
+    expect(classifyApproval({ attested: true, kind: "x", target })).toEqual({ category, categoryVerified: true })
   })
 
   it("a flat space with no default falls to the legacy table, then other, unverified", () => {
-    expect(classifyApproval({ kind: "forge.key_create", target: "action:thing" })).toEqual({ category: "secret", categoryVerified: false })
-    expect(classifyApproval({ kind: "zzz", target: "policy:p" })).toEqual({ category: "other", categoryVerified: false })
-    expect(classifyApproval({ kind: "zzz" })).toEqual({ category: "other", categoryVerified: false })
+    expect(classifyApproval({ attested: true, kind: "forge.key_create", target: "action:thing" })).toEqual({ category: "secret", categoryVerified: false })
+    expect(classifyApproval({ attested: true, kind: "zzz", target: "policy:p" })).toEqual({ category: "other", categoryVerified: false })
+    expect(classifyApproval({ attested: true, kind: "zzz" })).toEqual({ category: "other", categoryVerified: false })
   })
 
   it("a requestable target's declaration beats what the host knows and what a caller declares", () => {
     expect(
-      classifyApproval({ kind: "k", target: "action:pull-request:merge", hostCategory: "install", declaredCategory: "money" }),
+      classifyApproval({ attested: true, kind: "k", target: "action:pull-request:merge", hostCategory: "install", declaredCategory: "money" }),
     ).toEqual({ category: "code", categoryVerified: true, categoryDeclared: "money" })
   })
 
   it("what the host knows beats the space; the generic tool never overrides it", () => {
-    expect(classifyApproval({ kind: "bureau.recipe-write", target: "bureau/write", hostCategory: "browser" })).toEqual({
+    expect(classifyApproval({ attested: true, kind: "bureau.recipe-write", target: "bureau/write", hostCategory: "browser" })).toEqual({
       category: "browser",
       categoryVerified: true,
     })
@@ -74,12 +80,12 @@ describe("category: one value per space, in the order of trust", () => {
 
   it("collision: an app: target with a declared money type stays a tool unless the manifest declares money", () => {
     const base = { kind: "app-tool:@a/b/t", target: "app:@a/b/t", appId: "@a/b", declaredCategory: "money" as const }
-    expect(classifyApproval(base)).toEqual({ category: "tool", categoryVerified: true, categoryDeclared: "money" })
+    expect(classifyApproval({ ...base, attested: true })).toEqual({ category: "tool", categoryVerified: true, categoryDeclared: "money" })
     const manifest: AppManifestCategories = { categories: { "app:@a/b/other": "money" } }
     // The manifest allows money for that app, but no table entry covers this call: the declared value is accepted, unverified.
-    expect(classifyApproval({ ...base, manifest })).toEqual({ category: "money", categoryVerified: false })
+    expect(classifyApproval({ ...base, attested: true, manifest })).toEqual({ category: "money", categoryVerified: false })
     // A manifest that does not declare money refuses the claim.
-    expect(classifyApproval({ ...base, manifest: { categories: { "app:@a/b/other": "secret" } } })).toEqual({
+    expect(classifyApproval({ ...base, attested: true, manifest: { categories: { "app:@a/b/other": "secret" } } })).toEqual({
       category: "tool",
       categoryVerified: true,
       categoryDeclared: "money",
@@ -89,12 +95,12 @@ describe("category: one value per space, in the order of trust", () => {
   it("the manifest table of the app wins over a declared value", () => {
     const manifest: AppManifestCategories = { categories: { "app:@a/b/t": "secret" } }
     expect(
-      classifyApproval({ kind: "k", target: "app:@a/b/t", appId: "@a/b", declaredCategory: "money", manifest }),
+      classifyApproval({ attested: true, kind: "k", target: "app:@a/b/t", appId: "@a/b", declaredCategory: "money", manifest }),
     ).toEqual({ category: "secret", categoryVerified: true, categoryDeclared: "money" })
   })
 
   it("a declared value for an app with no manifest is never accepted", () => {
-    expect(classifyApproval({ kind: "k", appId: "ghost", declaredCategory: "money" })).toEqual({
+    expect(classifyApproval({ attested: true, kind: "k", appId: "ghost", declaredCategory: "money" })).toEqual({
       category: "other",
       categoryVerified: false,
       categoryDeclared: "money",
@@ -102,20 +108,28 @@ describe("category: one value per space, in the order of trust", () => {
   })
 })
 
-describe("origin", () => {
-  it("an appId sent over HTTP is an unverified app, a derived one is verified", () => {
+describe("origin of an older record", () => {
+  const session = { sessionId: "sess_1" }
+  it("a kind alone proves nothing: verified only when a session opened the request", () => {
     expect(sourceOfRecord(old({ appId: "ghost", kind: "x" }))).toEqual({ type: "app", id: "ghost", verified: false })
-    expect(sourceOfRecord(old({ kind: "app-tool:@a/b/t" }))).toEqual({ type: "app", id: "@a/b", verified: true })
-    expect(sourceOfRecord(old({ kind: "imported-tool:mail/send" }))).toEqual({ type: "imported", id: "mail", verified: true })
+    expect(sourceOfRecord(old({ kind: "app-tool:@a/b/t", requestedBy: session }))).toEqual({ type: "app", id: "@a/b", verified: true })
+    expect(sourceOfRecord(old({ kind: "imported-tool:mail/send", requestedBy: session }))).toEqual({ type: "imported", id: "mail", verified: true })
+    // The same kinds sent by a caller that was not a session (an HTTP producer) are shown, unverified.
+    expect(sourceOfRecord(old({ kind: "app-tool:@a/b/t" }))).toEqual({ type: "app", id: "@a/b", verified: false })
+    expect(sourceOfRecord(old({ kind: "bureau.recipe-write" }))).toEqual({ type: "imported", id: "bureau", verified: false })
     // An app claiming a daemon kind is a claim.
-    expect(sourceOfRecord(old({ kind: "imported-tool:mail/send", appId: "ghost" }))).toEqual({ type: "app", id: "ghost", verified: false })
+    expect(sourceOfRecord(old({ kind: "imported-tool:mail/send", appId: "ghost", requestedBy: session }))).toEqual({ type: "app", id: "ghost", verified: false })
   })
 
-  it("the 30 older Bureau cards (no source field) show the Bureau origin", () => {
-    const card = old({ kind: "bureau.recipe-write", requestedBy: { sessionId: "sess_1" } })
+  it("the older Bureau cards (opened by a session, no source field) show the Bureau origin, verified", () => {
+    const card = old({ kind: "bureau.recipe-write", requestedBy: session })
     expect(sourceOfRecord(card)).toEqual({ type: "imported", id: "bureau", verified: true })
     expect(approvalViewOf(card).category).toBe("browser")
     expect(matchesApprovalFilter(card, { sourceType: "imported", sourceId: "bureau" })).toBe(true)
+    // The same kind from a producer that was not a session is not found by a verified filter, but is listed.
+    const forged = old({ kind: "bureau.recipe-write" })
+    expect(matchesApprovalFilter(forged, { sourceType: "imported", sourceId: "bureau" })).toBe(false)
+    expect(matchesApprovalFilter(forged, { sourceVerified: false })).toBe(true)
   })
 
   it("a record with nothing to derive from has no source and shows under the unverified filter", () => {
@@ -124,6 +138,42 @@ describe("origin", () => {
     expect(matchesApprovalFilter(card, { sourceVerified: false })).toBe(true)
     expect(matchesApprovalFilter(card, { sourceType: "app" })).toBe(false)
     expect(matchesApprovalFilter(card, {})).toBe(true)
+  })
+
+  it("a category derived by a reader is never verified", () => {
+    expect(approvalViewOf(old({ kind: "app-tool:@a/b/t", requestedBy: session }))).toMatchObject({ category: "tool", categoryVerified: false })
+  })
+})
+
+describe("a stored value this reader does not know", () => {
+  it("reads as other, unverified, and the record stays listed", () => {
+    const record = old({
+      category: "future" as never,
+      categoryVerified: true,
+      categoryDeclared: "future" as never,
+      source: { type: "pair" as never, id: "p", verified: true },
+    })
+    const view = approvalViewOf(record)
+    expect(view).toMatchObject({ category: "other", categoryVerified: false })
+    expect(view.categoryDeclared).toBeUndefined()
+    expect(view.source).toBeUndefined()
+    expect(matchesApprovalFilter(record, {})).toBe(true)
+    expect(matchesApprovalFilter(record, { category: "other" })).toBe(true)
+    expect(matchesApprovalFilter(record, { sourceVerified: false })).toBe(true)
+  })
+})
+
+describe("the identity filter reads the proven identity only", () => {
+  const proven = old({ requestedBy: { sessionId: "sess_1" }, originOperator: "operator:brain" })
+  const declared = old({ requestedBy: { operator: true }, declaredOperator: "operator:brain", originSessionId: "sess_1" })
+  const legacyDeclared = old({ requestedBy: { operator: true }, originOperator: "operator:brain" })
+  it("a declared or older-declared identity does not match; unidentified means no proven identity", () => {
+    expect(matchesApprovalFilter(proven, { identity: "operator:brain" })).toBe(true)
+    expect(matchesApprovalFilter(declared, { identity: "operator:brain" })).toBe(false)
+    expect(matchesApprovalFilter(legacyDeclared, { identity: "operator:brain" })).toBe(false)
+    expect(matchesApprovalFilter(declared, { identity: UNIDENTIFIED })).toBe(true)
+    expect(matchesApprovalFilter(legacyDeclared, { identity: UNIDENTIFIED })).toBe(true)
+    expect(matchesApprovalFilter(proven, { identity: UNIDENTIFIED })).toBe(false)
   })
 })
 
@@ -154,7 +204,7 @@ describe("the target space table is the one place that knows a space", () => {
   it("one invented row gives parse, category, origin and filter", () => {
     TARGET_SPACES.demo = { prefix: "demo", shape: "scoped", category: "money", sourceType: "app" }
     expect(parseTargetId("demo:shop/refund")).toMatchObject({ space: "demo", scope: "shop", name: "refund" })
-    expect(classifyApproval({ kind: "x", target: "demo:shop/refund" })).toEqual({ category: "money", categoryVerified: true })
+    expect(classifyApproval({ attested: true, kind: "x", target: "demo:shop/refund" })).toEqual({ category: "money", categoryVerified: true })
     expect(sourceOfTarget("demo:shop/refund")).toEqual({ type: "app", id: "shop" })
     const record = old({ target: "demo:shop/refund", source: { type: "app", id: "shop", verified: true } })
     expect(matchesApprovalFilter(record, { space: "demo" })).toBe(true)
@@ -170,12 +220,8 @@ describe("the target space table is the one place that knows a space", () => {
     expect(matchesApprovalFilter(record, { category: "other" })).toBe(true)
     // A row with values this reader does not know reads as other / no origin, unverified.
     TARGET_SPACES.demo = { prefix: "demo", shape: "scoped", category: "from-the-future", sourceType: "pair" }
-    expect(classifyApproval({ kind: "x", target: "demo:a/b" })).toEqual({ category: "other", categoryVerified: false })
+    expect(classifyApproval({ attested: true, kind: "x", target: "demo:a/b" })).toEqual({ category: "other", categoryVerified: false })
     expect(sourceOfTarget("demo:a/b")).toBeUndefined()
-    // A stored category or source of a newer writer is shown as stored.
-    const stored = old({ category: "future" as never, categoryVerified: false, source: { type: "pair" as never, id: "p", verified: true } })
-    expect(approvalViewOf(stored).category).toBe("future")
-    expect(matchesApprovalFilter(stored, {})).toBe(true)
   })
 
   it("an unknown space is still refused when a producer names it", () => {
@@ -184,19 +230,44 @@ describe("the target space table is the one place that knows a space", () => {
 })
 
 describe("what a producer over HTTP may send", () => {
-  it("accepts a well-formed target of a producer space and a known category", () => {
+  const MERGE = { repo: "acme/widgets", number: 12, headSha: "a".repeat(40) }
+
+  it("accepts a requestable target, described by the daemon, and an app target of its own app", () => {
+    const merge = parseProducerTarget({ target: "action:pull-request:merge", payload: MERGE, category: "money" })
+    expect(merge).toMatchObject({ ok: true, target: "action:pull-request:merge", category: "money" })
+    expect(merge.ok && merge.described?.title).toBe("Merge acme/widgets#12 at aaaaaaaaaaaa")
     expect(parseProducerTarget({ target: "app:@a/b/t", appId: "@a/b", category: "money" })).toEqual({ ok: true, target: "app:@a/b/t", category: "money" })
-    expect(parseProducerTarget({ target: "crm/send" })).toEqual({ ok: true, target: "crm/send" })
     expect(parseProducerTarget({})).toEqual({ ok: true })
   })
 
-  it("refuses the spaces only the daemon opens, an app target naming another app, a malformed target and an unknown category", () => {
-    expect(parseProducerTarget({ target: "harness:claude-code/Bash" })).toMatchObject({ ok: false, error: "target_space_reserved" })
-    expect(parseProducerTarget({ target: "workflow:w/s" })).toMatchObject({ ok: false, error: "target_space_reserved" })
+  it("refuses every other target, an app target without an equal appId, a bad payload and an unknown category", () => {
+    for (const target of ["harness:claude-code/Bash", "workflow:w/s", "mail/send", "agentproto/file_write", "action:thing", "zzz:a/b", "not a target", 4]) {
+      expect(parseProducerTarget({ target }), String(target)).toMatchObject({ ok: false })
+    }
+    expect(parseProducerTarget({ target: "app:@a/b/t" })).toMatchObject({ ok: false, error: "target_app_mismatch" })
     expect(parseProducerTarget({ target: "app:@a/b/t", appId: "@c/d" })).toMatchObject({ ok: false, error: "target_app_mismatch" })
-    expect(parseProducerTarget({ target: "not a target" })).toMatchObject({ ok: false, error: "invalid_target" })
-    expect(parseProducerTarget({ target: 4 })).toMatchObject({ ok: false, error: "invalid_target" })
+    expect(parseProducerTarget({ target: "action:pull-request:merge", payload: { ...MERGE, extra: 1 } })).toMatchObject({ ok: false, error: "invalid_payload" })
     expect(parseProducerTarget({ category: "banana" })).toMatchObject({ ok: false, error: "invalid_category" })
+  })
+})
+
+describe("a network caller can never obtain a verified value", () => {
+  const net = { attested: false }
+  it("steps 1, 3 and 5 give a value that is not verified", () => {
+    expect(classifyApproval({ ...net, kind: "k", target: "action:pull-request:merge" })).toEqual({ category: "code", categoryVerified: false })
+    expect(classifyApproval({ ...net, kind: "k", target: "mail/send" })).toEqual({ category: "tool", categoryVerified: false })
+    expect(classifyApproval({ ...net, kind: "app-tool:x/y" })).toEqual({ category: "tool", categoryVerified: false })
+    const manifest: AppManifestCategories = { categories: { "app:@a/b/t": "secret" } }
+    expect(classifyApproval({ ...net, kind: "k", target: "app:@a/b/t", appId: "@a/b", manifest })).toEqual({ category: "secret", categoryVerified: false })
+  })
+
+  it("the host's own knowledge (step 2) stays verified, whoever carried the request", () => {
+    expect(classifyApproval({ ...net, kind: "k", hostCategory: "browser" })).toEqual({ category: "browser", categoryVerified: true })
+  })
+
+  it("the origin of an operator call is verified only when the daemon opened the request", () => {
+    expect(sourceOfRequest({ attested: false, requester: { operator: true } })).toEqual({ type: "operator", id: "operator", verified: false })
+    expect(sourceOfRequest({ attested: true, requester: { operator: true } })).toEqual({ type: "operator", id: "operator", verified: true })
   })
 })
 
@@ -233,13 +304,13 @@ describe("the engine writes type, origin and state facts at open", () => {
     expect(ghost.source).toEqual({ type: "app", id: "ghost", verified: false })
     expect(ghost).toMatchObject({ category: "other", categoryVerified: false, categoryDeclared: "money" })
     const real = open({ appId: "@a/forge", target: "app:@a/forge/key_create", declaredCategory: "money" })
-    expect(real).toMatchObject({ category: "secret", categoryVerified: true, categoryDeclared: "money" })
+    expect(real).toMatchObject({ category: "secret", categoryVerified: false, categoryDeclared: "money" })
     expect(real.source).toEqual({ type: "app", id: "@a/forge", verified: false })
   })
 
   it("the daemon's own facts are recorded as given; control, reason and voluntary come from the daemon only", () => {
     const rec = open({
-      target: "imported-x/y".replace("imported-x", "mail"),
+      target: "mail/send",
       facts: { source: { type: "imported", id: "mail", verified: true }, control: "host", reason: "declared-default", voluntary: true },
     })
     expect(rec).toMatchObject({ control: "host", reason: "declared-default", voluntary: true, category: "tool", categoryVerified: true })
@@ -265,8 +336,8 @@ describe("the engine writes type, origin and state facts at open", () => {
     expect(ids({ sessionId: "sess_a" })).toEqual([a.id])
     expect(ids({ identity: "operator:builder" })).toEqual([a.id])
     expect(ids({ identity: UNIDENTIFIED })).toEqual([b.id, c.id].sort())
-    // b names a target, which is a claim; c is the operator acting directly.
-    expect(ids({ sourceVerified: false })).toEqual([b.id])
+    // b names a target and c is an operator call with no facts: both are claims.
+    expect(ids({ sourceVerified: false })).toEqual([b.id, c.id].sort())
     expect(ids({ state: "pending" })).toHaveLength(3)
     expect(ids({ state: "granted" })).toEqual([])
   })
@@ -277,7 +348,7 @@ describe("approval_request refuses a type and an origin", () => {
     const home = mkdtempSync(join(tmpdir(), "approvals-type-tool-"))
     const engine = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus(), channels: [WEB_CLICK_CHANNEL] })
     const server = new McpServer({ name: "t", version: "0.0.0" })
-    registerApprovalTools(server, { engine, callerSessionId: "sess_a" })
+    registerApprovalTools(server, { engine, callerSessionId: "sess_a", workspace: "/tmp/ws" })
     const [ct, st] = InMemoryTransport.createLinkedPair()
     await server.connect(st)
     const client = new Client({ name: "t", version: "0.0.0" })
@@ -292,6 +363,11 @@ describe("approval_request refuses a type and an origin", () => {
     const ok = await call({})
     expect(ok).toMatchObject({ category: "outbound", categoryVerified: false, control: "none", reason: "agent-request", voluntary: true })
     expect(ok.source).toEqual({ type: "host", id: "approval_request", verified: true })
+    // A created tool's call is held by the daemon: a control of the host, not the agent's own request.
+    const created = await call({ kind: "created_tool_call", payload: { tool: "t", args: {}, toolSha256: "0".repeat(64) } })
+    expect(created).toMatchObject({ target: "agentproto/created_tool_call", category: "install", control: "host" })
+    expect(created.voluntary).toBeUndefined()
+    expect(created.reason).toBeUndefined()
     await client.close()
     engine.dispose()
     rmSync(home, { recursive: true, force: true })

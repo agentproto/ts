@@ -24,7 +24,7 @@ export interface ApprovalListFilter {
   space?: string
   /** The session that opened the request or that it was asked for. */
   sessionId?: string
-  /** An operator ref (proven or declared), or {@link UNIDENTIFIED}. */
+  /** A proven operator ref, or {@link UNIDENTIFIED} (no proven identity). */
   identity?: string
   state?: ApprovalState
 }
@@ -47,10 +47,9 @@ export function matchesApprovalFilter(record: ApprovalRecord, filter: ApprovalLi
     if (record.originSessionId !== filter.sessionId && own !== filter.sessionId) return false
   }
   if (filter.identity !== undefined) {
-    const { proven, declared } = recordIdentityOf(record)
-    if (filter.identity === UNIDENTIFIED) {
-      if (proven !== undefined || declared !== undefined) return false
-    } else if (proven !== filter.identity && declared !== filter.identity) return false
+    // Only the identity the daemon proved: a session that was merely named never matches.
+    const { proven } = recordIdentityOf(record)
+    if (filter.identity === UNIDENTIFIED ? proven !== undefined : proven !== filter.identity) return false
   }
   if (filter.state !== undefined && view.state !== filter.state) return false
   return true
