@@ -363,6 +363,30 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
     if (!self) return fail("no_caller_identity", `${tool}: calling session "${selfId}" is not in the registry.`)
     return self
   }
+  /** A declared sender is for the one shared, unverified identity only (the
+   *  same boundary as `agent_start.parent`): any call that carries a real
+   *  identity, or none, is refused rather than allowed to relabel itself. */
+  const checkDeclaredSender = (tool: string, raw: string | undefined): ToolResult | undefined => {
+    if (raw === undefined) return undefined
+    if (callerScope !== undefined || rawCallerId !== SHARED_CLAUDE_DESKTOP_ID) {
+      return fail(
+        "declared_sender_refused",
+        `${tool}: \`declaredSender\` is only for the shared unverified \`claude-desktop\` identity; ` +
+          "this call " +
+          (rawCallerId ? "is attributed to a session and" : "has no caller identity and") +
+          " the daemon attests the sender itself. Omit `declaredSender`.",
+      )
+    }
+    if (!DECLARED_CC_ADDRESS.test(raw)) {
+      return fail(
+        "invalid_declared_sender",
+        `${tool}: from the shared \`claude-desktop\` identity, \`declaredSender\` must be your own ` +
+          "declared Claude Code address `cc:<session_id>`.",
+      )
+    }
+    return undefined
+  }
+
   const isResult = (v: unknown): v is ToolResult =>
     typeof v === "object" && v !== null && "content" in v
 
@@ -544,12 +568,15 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
     }
     const recipient = registry.get(toId)
     if (!recipient) return fail("no_such_session", `${tool}: session "${toId}" does not exist.`)
+    // Who received the original: the caller, or — for the shared Claude Desktop
+    // identity — the declared `cc:<id>` row that actually got the message.
+    const receiverId = self ? (input.declaredSender ?? self.id) : undefined
     // A reply to a message the caller received is admitted whatever the
     // relation (permissions.ts REPLY_RULE) — to the original's attested
     // sender, or to the reply address that message declared; the context
     // carries both lookups.
     const policy: PermissionContext =
-      self && input.replyTo?.startsWith("msg_")
+      self && receiverId && input.replyTo?.startsWith("msg_")
         ? {
             ...basePolicy,
             reply: {
@@ -577,11 +604,12 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
     const answersReceived =
       self !== undefined &&
       policy.reply !== undefined &&
-      (policy.reply.originalSenderOf(self.id, policy.reply.messageId) === recipient.id ||
-        policy.reply.replyAddressOf?.(self.id, policy.reply.messageId) === recipient.id)
+      receiverId !== undefined &&
+      (policy.reply.originalSenderOf(receiverId, policy.reply.messageId) === recipient.id ||
+        policy.reply.replyAddressOf?.(receiverId, policy.reply.messageId) === recipient.id)
     /** The message being answered came from an unverified/anonymous sender: label the reply too. */
     const originalFrom =
-      answersReceived && self && input.replyTo ? registry.findReceivedMessage(self.id, input.replyTo)?.from : undefined
+      answersReceived && receiverId && input.replyTo ? registry.findReceivedMessage(receiverId, input.replyTo)?.from : undefined
     const originalUnverified = originalFrom?.unverified === true || originalFrom?.anonymous === true
     const replyToUnverified = self !== undefined && decision.rule === REPLY_RULE && originalUnverified
     const relation = decision.relation
@@ -714,7 +742,7 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
           ? {
               replyNote:
                 self !== undefined &&
-                policy.reply?.replyAddressOf?.(self.id, policy.reply.messageId) === recipient.id
+                policy.reply?.replyAddressOf?.(receiverId ?? self.id, policy.reply.messageId) === recipient.id
                   ? `reply delivered to the reply address the original message declared ("${recipient.id}", its inbox/hook); the address is a claim, not proof — the original's attested sender may be a shared identity`
                   : `reply delivered to the external row "${recipient.id}" (its inbox/hook); a shared identity does not record which real session sent the original`,
             }
@@ -780,27 +808,8 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
         input = { ...input, to: r.externalId }
       }
       const { declaredSender: rawDeclared, ...sendInput } = input
-      // A declared sender is for the one shared, unverified identity only (the
-      // same boundary as `agent_start.parent`): any call that carries a real
-      // identity, or none, is refused rather than allowed to relabel itself.
-      if (rawDeclared !== undefined) {
-        if (callerScope !== undefined || rawCallerId !== SHARED_CLAUDE_DESKTOP_ID) {
-          return fail(
-            "declared_sender_refused",
-            "message_send: `declaredSender` is only for the shared unverified `claude-desktop` identity; " +
-              "this call " +
-              (rawCallerId ? "is attributed to a session and" : "has no caller identity and") +
-              " the daemon attests the sender itself. Omit `declaredSender`.",
-          )
-        }
-        if (!DECLARED_CC_ADDRESS.test(rawDeclared)) {
-          return fail(
-            "invalid_declared_sender",
-            "message_send: from the shared `claude-desktop` identity, `declaredSender` must be your own " +
-              "declared Claude Code address `cc:<session_id>`.",
-          )
-        }
-      }
+      const declaredRefusal = checkDeclaredSender("message_send", rawDeclared)
+      if (declaredRefusal) return declaredRefusal
       const routed = input.replyTo !== undefined ? classifyReplyTo(input.replyTo, "message_send") : {}
       if (isResult(routed)) return routed
       const self = resolveCaller("message_send")
@@ -841,13 +850,28 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
     {
       replyTo: z.string().min(1).describe("Id of the message you're answering (msg_…)."),
       ...payloadShape,
+      declaredSender: z
+        .string()
+        .optional()
+        .describe(
+          "Only from the shared `claude-desktop` identity: your own cc:<session_id>, the row that received the message. Declared, not proven.",
+        ),
     },
     async input => {
+      const declaredRefusal = checkDeclaredSender("message_reply", input.declaredSender)
+      if (declaredRefusal) return declaredRefusal
       const self = resolveCaller("message_reply")
       if (isResult(self)) return self
-      const original = registry.findReceivedMessage(self.id, input.replyTo)
+      const original = registry.findReceivedMessage(input.declaredSender ?? self.id, input.replyTo)
       if (!original) {
-        return fail("unknown_message", `message_reply: you never received message "${input.replyTo}".`)
+        return fail(
+          "unknown_message",
+          `message_reply: you never received message "${input.replyTo}".` +
+            (self.id === SHARED_CLAUDE_DESKTOP_ID && input.declaredSender === undefined
+              ? " From a Claude Desktop conversation, pass `declaredSender: \"cc:<your session id>\"` " +
+                "(the chat the message was addressed to), or answer with message_send."
+              : ""),
+        )
       }
       // The reply address the original DECLARED (a claim, never proof: a
       // `cc:<id>` row, or any session id the sender named) is where the sender
@@ -867,8 +891,10 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
           `message_reply: "${input.replyTo}" came from the ${original.from.relation}, not a session — there is no one to route a reply to.`,
         )
       }
+      const { declaredSender: replyDeclared, ...replyInput } = input
       return send("message_reply", self, toId, {
-        ...input,
+        ...replyInput,
+        ...(replyDeclared !== undefined ? { declaredSender: replyDeclared } : {}),
         correlationId: original.correlationId ?? original.id,
       })
     },
