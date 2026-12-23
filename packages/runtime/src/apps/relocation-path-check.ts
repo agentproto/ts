@@ -36,7 +36,7 @@ export interface RelocationPathWarning {
 
 export interface RelocationPathCheck {
   scannedFiles: number
-  /** Files not read: over the size cap, unreadable or not valid JSON. */
+  /** Entries not read: over the size cap, unreadable, not valid JSON, or a symbolic link. */
   skippedFiles: number
   /** Total warnings found; `warnings` holds at most `maxWarnings` of them. */
   warningCount: number
@@ -106,7 +106,13 @@ export async function checkRelocationPaths(
   toDir: string,
   options: RelocationPathCheckOptions = {},
 ): Promise<RelocationPathCheck> {
-  const o = { ...DEFAULTS, ...options }
+  const o = {
+    maxFiles: options.maxFiles ?? DEFAULTS.maxFiles,
+    maxFileBytes: options.maxFileBytes ?? DEFAULTS.maxFileBytes,
+    maxMs: options.maxMs ?? DEFAULTS.maxMs,
+    maxWarnings: options.maxWarnings ?? DEFAULTS.maxWarnings,
+    maxLinesPerFile: options.maxLinesPerFile ?? DEFAULTS.maxLinesPerFile,
+  }
   const now = options.now ?? Date.now
   const deadline = now() + o.maxMs
   const from = resolve(fromDir)
@@ -141,8 +147,8 @@ export async function checkRelocationPaths(
       cut ??= `${rel}: values nested deeper than ${MAX_DEPTH} levels were not checked`
       return
     }
+    if (++budget.n % 256 === 0) tick()
     if (typeof v === "string") {
-      if (++budget.n % 256 === 0) tick()
       visitString(rel, lead + (prefix === "" ? "(root)" : prefix), v)
     } else if (Array.isArray(v)) {
       v.forEach((item, i) => walkValue(rel, `${prefix}[${i}]`, item, depth + 1, budget, lead))
@@ -225,6 +231,9 @@ export async function checkRelocationPaths(
         }
         tick()
         await checkFile(abs, toPosix(relative(to, abs)))
+      } else if (e.isSymbolicLink()) {
+        // Not followed: its target is checked at its own place in the tree.
+        result.skippedFiles++
       }
     }
   }
@@ -232,7 +241,9 @@ export async function checkRelocationPaths(
   try {
     await walkDir(to)
   } catch (err) {
-    cut = err instanceof Cut ? err.message : `the check stopped on an internal error: ${err instanceof Error ? err.message : String(err)}`
+    const stop = err instanceof Cut ? err.message : `the check stopped on an internal error: ${err instanceof Error ? err.message : String(err)}`
+    // Keep an earlier, partial cut next to the reason that stopped the check.
+    cut = cut === undefined ? stop : `${cut}; ${stop}`
   }
 
   if (cut !== undefined) result.cut = cut

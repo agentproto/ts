@@ -542,6 +542,37 @@ describe("checkRelocationPaths bounds", () => {
     expect(await checkRelocationPaths(from, to)).toMatchObject({ scannedFiles: 1, skippedFiles: 1 })
   })
 
+  it("keeps an earlier partial cut when the file limit then stops the check", async () => {
+    const { from, to } = await tree(0)
+    await writeFile(join(to, "a.jsonl"), "1\n2\n", "utf8")
+    await writeFile(join(to, "b.json"), "{}", "utf8")
+    const { cut } = await checkRelocationPaths(from, to, { maxLinesPerFile: 1, maxFiles: 1 })
+    expect(cut).toContain("first 1 lines")
+    expect(cut).toContain("file limit of 1")
+  })
+
+  it("keeps the default bounds when an option is explicitly undefined", async () => {
+    const { from, to } = await tree(0)
+    await writeFile(join(to, "x.json"), JSON.stringify({ p: join(from, "gone") }), "utf8")
+    const check = await checkRelocationPaths(from, to, { maxFiles: undefined, maxWarnings: undefined })
+    expect(check.warnings).toHaveLength(1)
+  })
+
+  it("applies the time limit inside a file that holds no string", async () => {
+    const { from, to } = await tree(0)
+    await writeFile(join(to, "numbers.json"), JSON.stringify(Array(2000).fill(1)), "utf8")
+    let t = 0
+    const check = await checkRelocationPaths(from, to, { maxMs: 5, now: () => t++ })
+    expect(check.scannedFiles).toBe(1)
+    expect(check.cut).toContain("time limit")
+  })
+
+  it("counts a symbolic link as skipped and checks its target once", async () => {
+    const { from, to } = await tree(1)
+    await symlink("f0.json", join(to, "link.json"))
+    expect(await checkRelocationPaths(from, to)).toMatchObject({ scannedFiles: 1, skippedFiles: 1 })
+  })
+
   it("says when values are nested too deep to be checked", async () => {
     const { from, to } = await tree(0)
     await writeFile(join(to, "deep.json"), "[".repeat(80) + "1" + "]".repeat(80), "utf8")
