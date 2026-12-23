@@ -70,21 +70,60 @@ export function normalizeWorkflowInputsSchema(inputs: unknown): Record<string, u
   }
 }
 
-// Shared Ajv instance + per-schema validator cache — same pattern as
-// `@agentproto/tool`'s `define-tool.ts` (`_ajv` / `_validatorCache`), plus
-// `ajv-formats` so a manifest's `format: "uri"` (as AIP-58's V1 vector
-// declares) actually validates instead of Ajv's strict mode rejecting the
-// unrecognized format keyword outright.
-const _ajv = addFormats(new Ajv({ allErrors: true }))
-const _validatorCache = new WeakMap<object, ValidateFunction>()
+// Shared Ajv instance, with `ajv-formats` so a manifest's `format: "uri"` (as
+// AIP-58's V1 vector declares) actually validates instead of Ajv's strict mode
+// rejecting the unrecognized format keyword outright.
+//
+// Compiled validators are keyed on the schema's CONTENT (its JSON text), not
+// on the object. Ajv keeps every schema it compiles (its `_cache` Map holds the
+// schema object strongly, its scope keeps the generated code), so compiling a
+// fresh object with known content grows the instance for good. Callers do
+// that all the time: `validateWorkflowInput` normalizes `inputs` into a new
+// object on every call, and a WORKFLOW.md re-read brings new objects too. A
+// long-running daemon had 9 942 compiled schemas after 3 h, growing by about
+// 3 500 an hour. Distinct schemas are capped: past `MAX_COMPILED_SCHEMAS`, the
+// Ajv instance and the cache are replaced, which bounds memory even when the
+// schemas themselves keep changing.
+/** Distinct schemas kept compiled before the Ajv instance is replaced. */
+export const MAX_COMPILED_SCHEMAS = 512
+
+const newAjv = (): Ajv => addFormats(new Ajv({ allErrors: true }))
+let _ajv = newAjv()
+const _compiled = new Map<string, ValidateFunction>()
+let _byObject = new WeakMap<object, ValidateFunction>()
+
+function schemaKey(schema: Record<string, unknown>): string | undefined {
+  try {
+    return JSON.stringify(schema)
+  } catch {
+    return undefined
+  }
+}
 
 function compile(schema: Record<string, unknown>): ValidateFunction {
-  let validate = _validatorCache.get(schema)
-  if (!validate) {
-    validate = _ajv.compile(schema)
-    _validatorCache.set(schema, validate)
+  const seen = _byObject.get(schema)
+  if (seen) return seen
+  const key = schemaKey(schema)
+  const hit = key === undefined ? undefined : _compiled.get(key)
+  if (hit) {
+    _byObject.set(schema, hit)
+    return hit
   }
+  if (_compiled.size >= MAX_COMPILED_SCHEMAS) {
+    _compiled.clear()
+    _byObject = new WeakMap()
+    _ajv = newAjv()
+  }
+  // Not serializable (a cycle): no content key, cached by identity only.
+  const validate = _ajv.compile(schema)
+  if (key !== undefined) _compiled.set(key, validate)
+  _byObject.set(schema, validate)
   return validate
+}
+
+/** Distinct schemas compiled since the last reset (diagnostics, tests). */
+export function compiledSchemaCount(): number {
+  return _compiled.size
 }
 
 function fieldFor(err: ErrorObject): string {
