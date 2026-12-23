@@ -102,6 +102,18 @@ describe("approve rules at the imported-call guard", () => {
       alias: "payments",
       toolName: "create_transfer",
       args: { to: "acct-1", amount: 12, api_key: "[redacted]" },
+      // The readable card the engine writes, in the convention every card reads.
+      summary: pending.title,
+      sections: [
+        { title: "Type", text: "Tool call · Tool" },
+        { title: "Tool", text: "create_transfer, from payments" },
+        { title: "Why", text: "Not stated" },
+        { title: "To", text: "acct-1" },
+        { title: "Amount", text: "12" },
+        { title: "Api key", text: "hidden" },
+        { title: "Requested by", text: "The operator" },
+        { title: "Control", text: "The daemon runs the call after the answer and can stop it" },
+      ],
     })
     expect(JSON.stringify(pending.preview)).not.toContain("sk-do-not-show")
 
