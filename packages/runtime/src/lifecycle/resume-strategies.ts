@@ -103,6 +103,8 @@ export interface ResumeStrategy {
   configDirEnvVar?: string
   /** See `ConversationStore.ownsConfigDir`. */
   ownsConfigDir?(configDir: string): boolean
+  /** See `ConversationStore.configDirEnv`. */
+  configDirEnv?(configDir: string): Record<string, string>
   /** Absolute transcript path for a conversation id — see
    *  `ConversationStore.transcriptPath`. Present only when the provider's
    *  resume command also accepts a path in place of a bare id. */
@@ -127,6 +129,7 @@ export const RESUME_STRATEGIES: Record<string, ResumeStrategy> = Object.fromEntr
           storeAs: store.storeAs,
           ...(store.configDirEnvVar ? { configDirEnvVar: store.configDirEnvVar } : {}),
           ...(store.ownsConfigDir ? { ownsConfigDir: store.ownsConfigDir } : {}),
+          ...(store.configDirEnv ? { configDirEnv: store.configDirEnv } : {}),
           ...(store.transcriptPath ? { transcriptPath: store.transcriptPath } : {}),
           fsProbe: async (cwd, prevStartedAt, expectedId, configDir) => {
             const candidates = await s.discover({
