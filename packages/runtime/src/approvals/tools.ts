@@ -159,7 +159,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       policyRuleIds: z.unknown().optional().describe("Refused: the daemon writes them."),
       control: z.unknown().optional().describe("Refused: the daemon computes it."),
       reason: z.unknown().optional().describe("Refused: the daemon computes it. Give your reason in `reopenReason` or in the preview."),
-      personal: z.boolean().optional().describe("true = only the owner in person may answer. You can ask for it, never waive it: false is refused."),
+      personal: z.boolean().optional().describe("true = only the owner in person may answer. You can ask for it, never waive it: false is refused. Refused (owner_unknown) while the host cannot recognise the owner."),
       reopens: z.string().min(1).optional().describe("The id of a request that was refused. Only with `reopenReason`: a new reason, for this same content, sent to whoever said no."),
       reopenReason: z.string().min(1).optional().describe("The new reason for `reopens`."),
       expiresAt: z.iso.datetime().optional().describe("Optional ISO timestamp after which a pending request auto-expires."),
@@ -171,8 +171,8 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
         .boolean()
         .optional()
         .describe(
-          "When true, a LATER session carrying your same agent identity (operator-assigned label) may `approval_consume` this approval " +
-            "if your own session is gone by then. Never another agent. Refused when your session has no operator-assigned label.",
+          "Compatibility for a session with no attested operator: when true, a LATER session carrying your same operator-assigned label may `approval_consume` this approval " +
+            "if your own session is gone by then. A session with an attested operator does not need it: a session of the same operator already consumes. Never another agent. Refused when your session has no operator-assigned label.",
         ),
       reach: z
         .union([z.literal(false), z.object({ urgency: z.enum(["normal", "digest"]) }).strict()])
@@ -266,12 +266,16 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
         // A wake that was asked for and not stored says why, instead of promising
         // a re-prompt that never comes: the shared `claude-desktop` name is not a
         // conversation, and a caller with no session is not anyone to wake.
-        const wakeDropped = input.wake === true && record.wake === undefined
-        const wakeReason = callerSessionId === undefined ? "unidentified" : "shared_identity"
+        // `wakeSet` tells what the stored request really does: a repeat finds a request that may carry no
+        // wake, or one for another session.
+        const woken = callerSessionId !== undefined && record.wake?.sessionId === callerSessionId
+        const wakeReason = reused
+          ? "reused_request_not_waking_this_session"
+          : callerSessionId === undefined ? "unidentified" : "shared_identity"
         return jsonContent({
           ...withCardMeta(record),
           ...(reused ? { reused: true } : {}),
-          ...(wakeDropped && !reused ? { wakeSet: false, wakeReason } : {}),
+          ...(input.wake === true ? { wakeSet: woken, ...(woken ? {} : { wakeReason }) } : {}),
         })
       } catch (err) {
         if (err instanceof ApprovalError) {
@@ -323,7 +327,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
   server.tool(
     "approval_consume",
     "Atomically mark an APPROVED approval consumed, iff `payload` hashes to the pinned " +
-      "value and it was not consumed before, and you are the original requester (or, when it was requested `consumableByAgent`, a session of the same agent identity). Call this " +
+      "value and it was not consumed before, and you are the original requester, a session of the same attested operator (the agent identity the daemon proved at launch, for an approval that carries an `operationId`, as every new one does), or, for a session with no attested operator, a session with the same label when it was requested `consumableByAgent`. Call this " +
       "immediately before the irreversible action and do not perform it if this throws.",
     {
       id: z.string().min(1),

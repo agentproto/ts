@@ -22,6 +22,13 @@ export function targetOfRecord(r: Pick<ApprovalRecord, "target" | "kind">): stri
   return r.target ?? targetOfKind(r.kind)
 }
 
+/** An `expiresAt` that has passed, or does not parse: the request or approval is no longer one a repeat may use. */
+export function hasLapsed(r: Pick<ApprovalRecord, "expiresAt">, now = Date.now()): boolean {
+  if (r.expiresAt === undefined) return false
+  const at = Date.parse(r.expiresAt)
+  return !Number.isFinite(at) || at <= now
+}
+
 export interface ReuseQuery {
   demandeur: Demandeur
   target: string | undefined
@@ -41,7 +48,7 @@ export function findReusable(records: Iterable<ApprovalRecord>, q: ReuseQuery): 
   let best: ApprovalRecord | undefined
   for (const r of records) {
     if (r.status !== "pending" && r.status !== "approved") continue
-    if (!statuses.includes(r.status) || r.consumedAt !== undefined) continue
+    if (!statuses.includes(r.status) || r.consumedAt !== undefined || hasLapsed(r)) continue
     if (r.payloadHash !== q.payloadHash || targetOfRecord(r) !== q.target) continue
     if (requestClassOf(r) !== q.class || r.reopens !== q.reopens) continue
     if (!subjectsCovered(r.subjects, q.subjects)) continue
@@ -59,11 +66,24 @@ export interface RefusalQuery {
   payloadHash: string
 }
 
-/** Is the refusal still binding: not reopened by the owner, not lifted by a yes on a request that reopens it. */
+/** When a no, a yes or a reopening happened, as a time. An unreadable one counts as the earliest. */
+const timeOf = (iso: string | undefined): number => {
+  const ms = iso === undefined ? Number.NaN : Date.parse(iso)
+  return Number.isFinite(ms) ? ms : 0
+}
+
+/** Is the refusal lifted: the owner reopened it, or a later yes or a later reopening on the same content
+ *  and the same requester group came after it. A later no binds again, because it is a refusal of its own. */
 function isLifted(refused: ApprovalRecord, records: Iterable<ApprovalRecord>): boolean {
+  const at = timeOf(refused.decision?.decidedAt)
   if (refused.reopened !== undefined) return true
+  const group = demandeurOfRecord(refused)
+  const target = targetOfRecord(refused)
   for (const r of records) {
-    if (r.reopens === refused.id && (r.status === "approved" || r.status === "consumed")) return true
+    if (r === refused || r.payloadHash !== refused.payloadHash || targetOfRecord(r) !== target) continue
+    if (!sharesRefusalGroup(demandeurOfRecord(r), group)) continue
+    if (r.decision?.decision === "approved" && timeOf(r.decision.decidedAt) >= at) return true
+    if (r.reopened !== undefined && timeOf(r.reopened.at) >= at) return true
   }
   return false
 }
@@ -80,4 +100,30 @@ export function refusalBinds(r: ApprovalRecord, all: readonly ApprovalRecord[], 
 export function findRefusal(records: Iterable<ApprovalRecord>, q: RefusalQuery): ApprovalRecord | undefined {
   const all = Array.from(records)
   return all.find(r => refusalBinds(r, all, q))
+}
+
+export interface ApprovalForCallQuery {
+  demandeur: Demandeur
+  target: string | undefined
+  payloadHash: string
+  subjects: readonly string[]
+}
+
+/** An approval not yet consumed that the real call that follows may use: same requester, target and content,
+ *  every subject of the call recorded. Any class is found, and the class is returned; whether a `deny`
+ *  admits it is the caller's to decide. The latest is returned. */
+export function findApprovalForCall(
+  records: Iterable<ApprovalRecord>,
+  q: ApprovalForCallQuery,
+): { record: ApprovalRecord; class: RequestClass } | undefined {
+  if (!canBeRecognised(q.demandeur)) return undefined
+  let best: ApprovalRecord | undefined
+  for (const r of records) {
+    if (r.status !== "approved" || r.consumedAt !== undefined || hasLapsed(r)) continue
+    if (r.payloadHash !== q.payloadHash || targetOfRecord(r) !== q.target) continue
+    if (!subjectsCovered(r.subjects, q.subjects)) continue
+    if (!isSameDemandeur(demandeurOfRecord(r), q.demandeur)) continue
+    if (best === undefined || r.requestedAt > best.requestedAt) best = r
+  }
+  return best ? { record: best, class: requestClassOf(best) } : undefined
 }

@@ -248,6 +248,7 @@ export type ApprovalErrorCode =
   | "target_mismatch"
   | "subject_not_covered"
   | "owner_unknown"
+  | "not_owner"
 
 export class ApprovalError extends Error {
   readonly name = "ApprovalError" as const

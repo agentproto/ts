@@ -54,10 +54,11 @@ import {
   type ApprovalCategory,
   type ApprovalHostFacts,
 } from "./classification.js"
-import { admitIntake, type RequestIntake } from "./request-intake/admit.js"
+import { admitIntake, withIntake, type RequestIntake } from "./request-intake/admit.js"
+import { createReopen } from "./request-intake/reopen.js"
 import { checkConsumeBinding, type ConsumeBinding } from "./request-intake/consume-binding.js"
 import { demandeurOfRecord, demandeurOfRequester, isSameDemandeur } from "./request-intake/demandeur.js"
-import { findRefusal, findReusable, type RefusalQuery, type ReuseQuery } from "./request-intake/lookup.js"
+import { findApprovalForCall, findRefusal, findReusable, type ApprovalForCallQuery, type RefusalQuery, type RequestClass, type ReuseQuery } from "./request-intake/lookup.js"
 import { buildReadableCard, type ReadableCardInput } from "./readable-card.js"
 import { matchesApprovalFilter, type ApprovalListFilter } from "./filter.js"
 import { targetOfKind } from "../permissions/target-id.js"
@@ -208,17 +209,11 @@ export interface ApprovalsEngineOptions {
    *  {@link ApprovalsEngine.armBootTimers} once every subscriber of the approval events is
    *  wired, so a record that lapsed while the daemon was down is not announced to nobody. */
   deferBootTimers?: true
-  /** Who counts as the owner for a personal request. Absent: one human (a daemon has one operator);
-   *  a delegate never counts. */
-  ownerProof?: OwnerProof
+  /** The host's proof that a decision on this channel by this actor is the owner's. A personal request
+   *  and the reopening of a refusal need it: without it a personal request is refused at the opening
+   *  (`owner_unknown`) and nothing is reopened. A daemon token alone proves no one; a delegate never counts. */
+  isOwner?: (channel: ApprovalChannel, actorId: string | undefined) => boolean
 }
-
-/** What the host knows of its humans. `one`: a single human, so any authenticated human channel is the owner.
- *  `several`: the host cannot treat a channel as the owner by itself (a daemon token alone
- *  proves no one); `isOwner` says who is, and without it a personal request is refused at the opening. */
-export type OwnerProof =
-  | { humans: "one" }
-  | { humans: "several"; isOwner?: (channel: ApprovalChannel, actorId: string | undefined) => boolean }
 
 /** A delegation that covers one request: `id` names it in the audit trail. */
 export interface DelegationGrant {
@@ -274,6 +269,8 @@ export interface ApprovalsEngine {
   openRequest(input: ApprovalRequestInput, requester: ApprovalRequester): { record: ApprovalRecord; reused: boolean }
   /** The open request or unconsumed approval of a requester for a content (read from the table, which boot reloads from disk). */
   findReusable(query: ReuseQuery): ApprovalRecord | undefined
+  /** An approval not yet consumed that the real call that follows may use (any class, with its class). */
+  findApprovalForCall(query: ApprovalForCallQuery): { record: ApprovalRecord; class: RequestClass } | undefined
   /** The no that still binds a content for a requester's group, under any identifier or rule. */
   findRefusal(query: RefusalQuery): ApprovalRecord | undefined
   /** The owner changes a refusal: `approval:reopened`, the record keeps its decision. The caller has checked the actor proof of `channel`. */
@@ -408,7 +405,7 @@ export interface ApprovalsEngine {
    *  event: subject, delegate, scope, time, outcome and the cancelled ids
    *  (empty when nothing is linked). An approval that is no longer pending is
    *  left untouched (a human decided first). Resolves with the cancelled ids. */
-  recordDelegatedAnswer(input: DelegatedAnswerInput): Promise<{ cancelled: string[] }>
+  recordDelegatedAnswer(input: DelegatedAnswerInput): Promise<{ cancelled: string[]; keptOpen?: string[] }>
   dispose(): void
 }
 
@@ -564,11 +561,12 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     }
   }
 
-  const ownerKnown = (): boolean => opts.ownerProof?.humans !== "several" || opts.ownerProof.isOwner !== undefined
+  /** Every record as it is now: a pending one past its expiry reads `expired`, so no lookup returns a lapsed request. */
+  const liveRecords = (): ApprovalRecord[] => Array.from(approvals.keys(), id => liveGet(id)!)
 
-  /** The decision is the owner's: always with one human, else only when the host says so. */
+  /** The decision is the owner's only when the host says so. */
   const isOwnerDecision = (channel: ApprovalChannel, actorId: string | undefined): boolean =>
-    opts.ownerProof?.humans !== "several" || opts.ownerProof.isOwner?.(channel, actorId) === true
+    opts.isOwner?.(channel, actorId) === true
 
   const openRequest = (
     input: ApprovalRequestInput,
@@ -584,7 +582,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     if (input.intake) {
       // Read the table and write the record with no `await` between: concurrent repeats see each other.
       const outcome = admitIntake(
-        { records: approvals.values(), attestedOperatorOfSession, enabledChannels, ownerKnown: ownerKnown() },
+        { records: liveRecords(), attestedOperatorOfSession, enabledChannels, ownerKnown: opts.isOwner !== undefined },
         input.intake,
         requester,
         {
@@ -596,19 +594,9 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
         },
       )
       if ("reused" in outcome) return { record: liveGet(outcome.reused.id) ?? outcome.reused, reused: true }
-      const { open } = outcome
-      input = {
-        ...input,
-        approver: open.approver,
-        approverOperator: open.approverOperator,
-        facts: {
-          ...input.facts,
-          ...(open.reason ? { reason: open.reason } : {}),
-          ...(open.policyRuleId ? { policyRuleId: open.policyRuleId } : {}),
-        },
-      }
-      intakeFields = open.fields
-      channelsOverride = open.channels
+      input = withIntake(input, outcome.open)
+      intakeFields = outcome.open.fields
+      channelsOverride = outcome.open.channels
     }
     const approverOperator = input.approverOperator === undefined ? undefined : canonicalOperatorRef(input.approverOperator)
     if (input.approverOperator !== undefined && (!approverOperator || input.approver !== "agent")) {
@@ -1267,39 +1255,28 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     return record
   }
 
-  const reopen = async (id: string, channel: ApprovalChannel, evidence: ApprovalDecideEvidence): Promise<ApprovalRecord> => {
-    const existing = liveGet(id)
-    if (!existing) throw new ApprovalError("approval_not_found", `no approval ${id}`)
-    if (existing.status !== "denied" || existing.decision?.channel === UNDELIVERED_CHANNEL) {
-      throw new ApprovalError("reopen_invalid", `approval ${id} holds no refusal to reopen`)
-    }
-    if (!existing.channels.includes(channel) || !isOwnerDecision(channel, evidence.actorId)) {
-      throw new ApprovalError("personal_only", `only the owner on a declared channel reopens approval ${id}`)
-    }
-    if (existing.reopened) return existing
-    const record: ApprovalRecord = {
-      ...existing,
-      reopened: { at: new Date().toISOString(), channel, ...(evidence.actorId ? { actorId: evidence.actorId } : {}) },
-    }
-    writeApprovalRecord(homeDir, record)
-    approvals.set(id, record)
-    await recordAuditEvent(resolveApprovalsGovernanceConfig(homeDir), {
-      actorKind: "user",
-      actorId: evidence.actorId ?? channel,
-      entityType: "approval",
-      entityId: payloadRelativePath(record.id),
-      // The spec's `approval:reopened`, in the audit grammar `<entity>.<verb>`.
-      action: "approval.reopened",
-      payload: { approvalId: record.id, channel },
-    })
-    return record
-  }
+  const reopen = createReopen({
+    homeDir,
+    liveGet,
+    commit: record => {
+      writeApprovalRecord(homeDir, record)
+      approvals.set(record.id, record)
+    },
+    enabledChannels,
+    isOwner: opts.isOwner,
+  })
 
-  const recordDelegatedAnswer = async (input: DelegatedAnswerInput): Promise<{ cancelled: string[] }> => {
+  const recordDelegatedAnswer = async (input: DelegatedAnswerInput): Promise<{ cancelled: string[]; keptOpen?: string[] }> => {
     const cancelled: string[] = []
+    const keptOpen: string[] = []
     for (const approvalId of input.approvalIds ?? []) {
       const existing = liveGet(approvalId)
       if (!existing || existing.status !== "pending") continue
+      // A delegated answer never touches a request that is for the owner in person.
+      if (existing.personal) {
+        keptOpen.push(approvalId)
+        continue
+      }
       const record: ApprovalRecord = {
         ...existing,
         status: "cancelled",
@@ -1346,9 +1323,10 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
         outcome: input.outcome,
         at: new Date().toISOString(),
         cancelledApprovalIds: cancelled,
+        ...(keptOpen.length > 0 ? { personalApprovalIdsKeptOpen: keptOpen } : {}),
       },
     })
-    return { cancelled }
+    return { cancelled, ...(keptOpen.length > 0 ? { keptOpen } : {}) }
   }
 
   /** What a read returns: the record without its late wake targets, which name other sessions. */
@@ -1372,8 +1350,12 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       const out = openRequest(input, requester)
       return { record: publicRecord(out.record), reused: out.reused }
     },
-    findReusable: query => publicRecord(findReusable(approvals.values(), query)),
-    findRefusal: query => publicRecord(findRefusal(approvals.values(), query)),
+    findReusable: query => publicRecord(findReusable(liveRecords(), query)),
+    findRefusal: query => publicRecord(findRefusal(liveRecords(), query)),
+    findApprovalForCall: query => {
+      const found = findApprovalForCall(liveRecords(), query)
+      return found ? { record: publicRecord(found.record), class: found.class } : undefined
+    },
     reopen: async (...args) => publicRecord(await reopen(...args)),
     get: id => publicRecord(get(id)),
     getPayload,

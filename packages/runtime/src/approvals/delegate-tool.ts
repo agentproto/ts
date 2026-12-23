@@ -61,7 +61,7 @@ export function registerDelegatedDecideTool(server: McpServer, opts: RegisterDel
       "`approval:decide` grant that covers the request's target, and the request is still pending. " +
       "An approve is signed as `agent:<operator>`; the answer is never mistaken for a human decision. " +
       "Your session token must prove who you are, and you can never decide a request your own session, or a session of your own operator, opened. " +
-      "Refusals carry a stable code: `not_delegated`, `human_only`, `not_pending`.",
+      "Refusals carry a stable code: `not_delegated`, `human_only`, `not_pending`, `personal_only` (a request for the owner in person).",
     {
       id: z.string().min(1).describe("The approval id."),
       verdict: z.enum(["approve", "deny"]),
