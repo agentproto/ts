@@ -231,8 +231,10 @@ export function importedTargetOf(tool: string, args: Record<string, unknown>): {
 
 /** The call reaches an upstream (imported) server: a direct imported call, or an exposed app tool
  *  whose entry is `imported:<alias>/<tool>` (its target id is `app:<appId>/imported:<alias>/<tool>`).
- *  A local abort then does not prove the work stopped. */
+ *  A local abort then does not prove the work stopped. So does a waiting `device_prompt`: its abort
+ *  ends only the local poll, and the turn goes on on the host. */
 export function isUpstreamCallOf(tool: string, args: Record<string, unknown>): boolean {
+  if (tool === "device_prompt" && args.wait === true) return true
   if (importedTargetOf(tool, args) !== undefined) return true
   const exposed = exposedTargetOf(tool)
   return exposed !== undefined && /^app:[^/]+\/imported:[^/]+\//.test(exposed)

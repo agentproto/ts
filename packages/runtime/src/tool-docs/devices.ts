@@ -143,7 +143,7 @@ export const devicesToolDoc = defineToolFamilyDoc({
         "The tool exists only when this daemon has a host registry wired.",
         "The host must have run `agentproto devices allow-spawn on` over a host-scoped pairing; otherwise the call is refused.",
         "`sessionId` is the host's own id, or a local controller id spawned with `sandbox: \"device:<fp>\"`; the controller id is mapped when the exact id is not found.",
-        "`pollMs` is 10 to 10000 (default 1000) and each poll is a fresh encrypted dial. Without `maxWaitMs` the wait has no limit.",
+        "`pollMs` is 10 to 10000 (default 1000) and each poll is a fresh encrypted dial. Without `maxWaitMs` the wait has no limit. With `wait: true` the call detaches by default, even on a host with no `tools` config: a session the daemon can wake, on a mount that exposes `tool_job_get`, gets a job id after about 15 s and one report when the turn drains. To keep the blocking call pass `detach: \"never\"`, set `tools.detach` for `device_prompt`, or call from a client that is not a wakeable session (an external client stays synchronous). `tool_job_cancel` stops only the polling and answers `stopped: \"unknown\"`; the job is then `cancelled` and has no result body to read. The prompt was already sent and the turn goes on on the host: check it with `device_sessions`. Without `wait` the call answers at once and never detaches.",
         "`interrupt` redirects a running turn and `force` jumps the queue; both change what the host is doing.",
       ],
     },

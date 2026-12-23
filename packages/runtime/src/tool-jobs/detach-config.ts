@@ -99,7 +99,31 @@ export const BUILTIN_DETACH_RUN_TOOLS: Readonly<Record<string, DetachRunTool>> =
   agent_start: { setting: { mode: "auto" }, waits: args => args.wait === true && Boolean(args.prompt) },
   conversation_run: { setting: { mode: "auto" }, waits: args => args.wait === true },
   jury_run: { setting: { mode: "auto" }, waits: args => args.wait === true },
+  device_prompt: { setting: { mode: "auto" }, waits: a => a.wait === true },
+  app_run: { setting: { mode: "auto" }, waits: a => Array.isArray(a.sequence) && a.wait !== false },
 })
+
+/**
+ * What `tool_job_cancel` tells the caller about a cancelled run tool, where the generic `stopped` value
+ * alone would mislead: the local wait ended, but work started elsewhere goes on. By bare tool name; only
+ * for a call that waited (the same predicate as the table).
+ */
+const RUN_TOOL_CANCEL_NOTES: Readonly<Record<string, string>> = Object.freeze({
+  device_prompt:
+    "Only the local wait stopped. Nothing was sent to the host: the prompt was already delivered and its turn goes on there. Read it with device_sessions.",
+  app_run:
+    "No further agent will be spawned. The session already running is left running: stop it with agent_kill (its id is in session_list) or app_stop with the run's appRunId (app_list shows it).",
+})
+
+/** The cancel note of a run tool call, or `undefined` (not a run tool, or the call did not wait). */
+export function runToolCancelNote(
+  tool: string,
+  args: Record<string, unknown> = {},
+  runTools: Readonly<Record<string, DetachRunTool>> = BUILTIN_DETACH_RUN_TOOLS,
+): string | undefined {
+  if (!Object.hasOwn(RUN_TOOL_CANCEL_NOTES, tool) || !Object.hasOwn(runTools, tool)) return undefined
+  return runToolWaits(runTools[tool]!, args) ? RUN_TOOL_CANCEL_NOTES[tool] : undefined
+}
 
 /** True when `tool` (a bare native name) is in the run table. */
 export function isDetachRunTool(tool: string, runTools: Readonly<Record<string, DetachRunTool>> = BUILTIN_DETACH_RUN_TOOLS): boolean {

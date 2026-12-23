@@ -587,7 +587,7 @@ part.
 | `review_run` (waits by default), `cron_run` (waits by default), `app_call`, `task_update` with a verify gate | Block until the run settles. No notice to the caller, or a notice that does not wake. | Not in slice 1 (see section 7); opt in per tool with `tools.detach`. |
 | `agent_start` with `wait: true` | Blocks for the child's whole first turn. Nothing tells the caller when it ends. | 3, **done**: a run table entry (`auto`, only for a call with `wait: true` and a non-empty `prompt`), as a plain job. See below. |
 | `conversation_run` / `jury_run` with `wait: true` | Block for a whole run. Nothing tells the caller when it ends. | 3, **done**: one run table entry each (`auto`, only for a call with `wait: true`), as plain jobs. See below. |
-| `device_prompt` with `wait`, `app_run` sequence | Block for a whole turn or run. Nothing tells the caller when it ends. | 3, one entry each in the run table of section 2.2 (built-in `auto` only for a call that waits), as plain jobs first, then a subscription where one exists (`notifyParent`, a one-shot follow). |
+| `device_prompt` with `wait: true`, `app_run` with a `sequence` | Block for a whole remote turn or a whole sequence. Nothing tells the caller when it ends. | 3, **done**: one run table entry each (`auto`, only for a call that waits), as plain jobs. See below. |
 | `workflow_start` | Already returns at once. Its outcome notice was `fyi`, so it never woke the caller. | 3 (done): the outcome notice (succeeded, failed) is `next-turn` when a session asked for the run (`callerSessionId`); approval and input pauses stay `fyi`. |
 
 `agent_start` is a plain job, with no wait adapter, on purpose. A wait adapter
@@ -648,6 +648,8 @@ the job is reported `host-restart` and the run reads `interrupted` (resume it wi
 `jury_status` with no id and take the newest row with `status: "running"`.
 The job record keeps a second copy of the request and of the report for 24 h, private
 subject included, owner-only (0600) like every job file.
+
+`device_prompt` (with `wait: true`) and `app_run` (with an array `sequence` and `wait` not `false`) are plain jobs, with no wait adapter. The device wait polls a remote daemon and has no local event to subscribe to. The sequence spawns the next agent itself, so its handler does work and is not a mere wait. Both read the job's abort signal from the detach context (and only there, so a plain call is unchanged). Only a cancel of the job counts (the detach context carries a `jobSignal`); a request abort before the call detaches changes nothing. For `device_prompt`, a cancel ends the poll at once; the job is settled as `cancelled` first, so the caller reads the `tool_job_cancel` answer (`stopped: "unknown"`) and the cancelled job, not a result body. The prompt was already sent and the remote turn goes on. For `app_run`, an abort spawns no further agent, leaves the running session alone and records the run as `cancelled`. A sequence still waits at most 60 polls of 2 s per agent, so an agent that outlives that cap lets the next one spawn, as it does for a synchronous call.
 
 ## 6. What stays synchronous
 
