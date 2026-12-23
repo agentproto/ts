@@ -3,6 +3,7 @@
  * the sessions registry.
  * Moved verbatim out of `sessions.ts`, which re-exports it.
  */
+import type { SessionToolRestrictions } from "../tools/session-restrictions/types.js"
 import type { AcpMcpServer } from "@agentproto/acp"
 import type { SessionConfigOption, SessionMode } from "@agentproto/acp/client"
 import type { ClerkHookConfig } from "@agentproto/clerk"
@@ -687,14 +688,13 @@ export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSa
    *  it with a current digest the caller supplies to flag a stale session. */
   operatorDigest?: string
   /** The AIP-38 `tool:invoke` deny grants of the AGENT manifest's `tools` deny
-   *  items (`{kind: mcp, server, deny: [...]}`), computed once at spawn from
-   *  the manifest the session was spawned from. The `/mcp` gateway and the
-   *  imported-call guard read them per call and refuse a denied
-   *  `<server>/<name>`. Deny-only: they never turn the session default-deny.
-   *  Absent when the manifest has no deny item (or there is no manifest), and
-   *  then nothing is evaluated. Copied from this registry onto a continuation
-   *  successor (restart, continue-fresh), never taken from a request. */
+   *  items (`{kind: mcp, server, deny: [...]}`), computed once at spawn. The
+   *  `/mcp` gateway and the imported-call guard refuse a denied `<server>/<name>`
+   *  per call. Deny-only; absent when the manifest has no deny item. Copied onto
+   *  a continuation successor (restart, continue-fresh), never taken from a request. */
   toolDenyGrants?: Grant[]
+  /** The tool names, allowlist and profile the spawn decided for this session; the gateway applies them to every request naming it. */
+  toolRestrictions?: SessionToolRestrictions
   /** The tool names the AGENT manifest opted into with
    *  `{kind: mcp, server: agentproto, allow: [...]}`. The `/mcp` gateway
    *  registers an installed app's `write`/`approve` `exposes.tools` for this

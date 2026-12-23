@@ -14,12 +14,14 @@
  */
 
 import type { Grant } from "@agentproto/policy"
+import type { SessionToolRestrictions } from "../tools/session-restrictions/types.js"
 
 /** The descriptor fields the gateway reads for a caller. */
 export interface SpawningCallerContext {
   readonly meta?: Readonly<Record<string, string>> | undefined
   readonly exposedToolOptIn?: readonly string[] | undefined
   readonly toolDenyGrants?: readonly Grant[] | undefined
+  readonly toolRestrictions?: SessionToolRestrictions | undefined
 }
 
 const staged = new Map<string, SpawningCallerContext>()

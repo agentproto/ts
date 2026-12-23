@@ -601,6 +601,42 @@ describe("session_restart", () => {
     registry.shutdown()
   })
 
+  it("carries toolRestrictions onto the restarted session's new id, stages them while it starts, and adds none when the source had none", async () => {
+    const restrictions = { denyTools: ["agent_start", "agent_prompt"], allowTools: ["file_read"] }
+    let duringStart: SpawningCallerContext | undefined
+    const harness = await buildHarness({
+      onStart: sessOpts => {
+        const id = /sess_[0-9a-z]+/.exec(sessOpts.configDir ?? "")?.[0]
+        if (id) duringStart ??= spawningCallerContext(id)
+      },
+    })
+    const { client, registry, close } = harness
+    const prev = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: process.cwd(),
+      agentSession: fakeAgentSession("hermes"),
+      adapterSlug: "hermes",
+      toolRestrictions: restrictions,
+    } as never)
+    registry.kill(prev.id)
+    const result = await client.callTool({ name: "session_restart", arguments: { idOrName: prev.id } })
+    expect(result.isError).toBeFalsy()
+    expect(registry.get(toolJson(result).id as string)?.toolRestrictions).toEqual(restrictions)
+    expect(duringStart?.toolRestrictions).toEqual(restrictions)
+
+    const bare = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: process.cwd(),
+      agentSession: fakeAgentSession("hermes"),
+      adapterSlug: "hermes",
+    })
+    registry.kill(bare.id)
+    const bareResult = await client.callTool({ name: "session_restart", arguments: { idOrName: bare.id } })
+    expect(registry.get(toolJson(bareResult).id as string)?.toolRestrictions).toBeUndefined()
+    await close()
+    registry.shutdown()
+  })
+
   it("carries origin, parent, and depth forward onto the restarted descriptor (#session-visibility)", async () => {
     const { client, registry, close } = await buildHarness()
 

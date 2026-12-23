@@ -1368,7 +1368,7 @@ async function spawnAgentSessionOnce(
         ...(recordedOperator ? { operator: recordedOperator } : {}),
         ...(recordedOperator && recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}),
         ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}),
-        ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}),
+        ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
         ...ctx.resumeLineageFields,
         onCancel: () => provisionAbort.abort(),
         workspaceSlug: resolvedSlug,
@@ -1744,7 +1744,7 @@ async function spawnAgentSessionOnce(
         ...(recordedOperator ? { operator: recordedOperator } : {}),
         ...(recordedOperator && recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}),
         ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}),
-        ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}),
+        ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
         workspaceSlug: resolvedSlug,
         cwd: ctx.cwd,
         adapterSlug: ctx.input.adapter,
@@ -1969,7 +1969,7 @@ async function spawnAgentSessionOnce(
       ctx.unstageSpawningCaller = stageSpawningCaller(mintedSessionId, {
         meta: spawnDescriptorMeta(),
         ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}),
-        ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}),
+        ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
       })
       const localStart = await startLocalAgentSession(
         await localStartOptions(ctx.cwd, () => {
@@ -2054,7 +2054,7 @@ async function spawnAgentSessionOnce(
       ...(recordedOperator ? { operator: recordedOperator } : {}),
       ...(recordedOperator && recordedOperatorDigest ? { operatorDigest: recordedOperatorDigest } : {}),
       ...(callerToolDenyGrants ? { toolDenyGrants: callerToolDenyGrants } : {}),
-      ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}),
+      ...(callerExposedToolOptIn ? { exposedToolOptIn: callerExposedToolOptIn } : {}), ...(ctx.toolRestrictions ? { toolRestrictions: ctx.toolRestrictions } : {}),
       ...ctx.resumeLineageFields,
       ...(ctx.input.replaces ? { replaces: ctx.input.replaces } : {}),
       workspaceSlug: resolvedSlug,

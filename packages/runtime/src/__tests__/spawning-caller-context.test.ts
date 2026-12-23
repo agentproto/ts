@@ -62,8 +62,8 @@ async function setup(start: (args: unknown) => Promise<AgentSessionLike>) {
   await server.connect(serverTransport)
   const client = new Client({ name: "spawning-caller-client", version: "0.0.0" })
   await client.connect(clientTransport)
-  const agentStart = async (agentPath: string) => {
-    const r = (await client.callTool({ name: "agent_start", arguments: { adapter: "mock", cwd: home, agentPath } })) as {
+  const agentStart = async (agentPath: string | undefined, extra: Record<string, unknown> = {}) => {
+    const r = (await client.callTool({ name: "agent_start", arguments: { adapter: "mock", cwd: home, ...(agentPath ? { agentPath } : {}), ...extra } })) as {
       content: Array<{ text: string }>
       isError?: boolean
     }
@@ -108,5 +108,32 @@ describe("the caller context of a session whose driver is starting", () => {
     expect((await agentStart(await writeAgent())).isError).toBe(true)
     expect(id).not.toBe("")
     expect(spawningCallerContext(id)).toBeUndefined()
+  })
+})
+
+describe("the tool restrictions a spawn decides", () => {
+  const seenDuringStart = async (extra: Record<string, unknown>) => {
+    let seen: { registered: boolean; ctx: SpawningCallerContext | undefined; id: string } | undefined
+    const { registry, agentStart } = await setup(async args => {
+      const id = mintedIdOf(args)
+      seen = { id, registered: registry.get(id) !== undefined, ctx: spawningCallerContext(id) }
+      return fakeSession()
+    })
+    const res = await agentStart(undefined, extra)
+    expect(res.isError, res.text).toBe(false)
+    return { seen: seen!, recorded: registry.get(seen!.id)?.toolRestrictions }
+  }
+
+  it("a role that may not delegate has them staged while the driver starts and recorded on the descriptor", async () => {
+    const { seen, recorded } = await seenDuringStart({ role: "executor" })
+    expect(seen.registered).toBe(false)
+    expect(seen.ctx?.toolRestrictions).toEqual({ denyTools: ["agent_start", "agent_prompt"] })
+    expect(recorded).toEqual({ denyTools: ["agent_start", "agent_prompt"] })
+  })
+
+  it("a role that may delegate records nothing", async () => {
+    const { seen, recorded } = await seenDuringStart({ role: "supervisor" })
+    expect(seen.ctx?.toolRestrictions).toBeUndefined()
+    expect(recorded).toBeUndefined()
   })
 })

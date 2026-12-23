@@ -1662,7 +1662,7 @@ async function restartAgentSessionOnce(
     const unstageSpawningCaller = stageSpawningCaller(restartedSessionId, {
       meta: restartMeta,
       ...(prev.exposedToolOptIn ? { exposedToolOptIn: prev.exposedToolOptIn } : {}),
-      ...(prev.toolDenyGrants ? { toolDenyGrants: prev.toolDenyGrants } : {}),
+      ...(prev.toolDenyGrants ? { toolDenyGrants: prev.toolDenyGrants } : {}), ...(prev.toolRestrictions ? { toolRestrictions: prev.toolRestrictions } : {}),
     })
     const agentSession = await resolved.startSession({
       cwd,
@@ -1844,7 +1844,7 @@ async function restartAgentSessionOnce(
       ...(prev.sentinelAutoWatch === false ? { sentinelAutoWatch: false } : {}),
       ...(prev.restartPolicy ? { restartPolicy: prev.restartPolicy } : {}),
       ...(prev.turnRetry ? { turnRetry: prev.turnRetry } : {}),
-      ...(prev.modelPolicy ? { modelPolicy: prev.modelPolicy } : {}),
+      ...(prev.modelPolicy ? { modelPolicy: prev.modelPolicy } : {}), ...(prev.toolRestrictions ? { toolRestrictions: prev.toolRestrictions } : {}),
       // Verifiability echo (never the credential) — see the auth
       // resolution block above. Absent when no credential resolved,
       // same as session-spawn.ts.
@@ -2700,7 +2700,7 @@ async function restartAgentSessionOnce(
       ...(prev.sentinelAutoWatch === false ? { sentinelAutoWatch: false } : {}),
       ...(prev.restartPolicy ? { restartPolicy: prev.restartPolicy } : {}),
       ...(box.turnRetry ? { turnRetry: resolveTurnRetryPolicy(box.turnRetry) } : prev.turnRetry ? { turnRetry: prev.turnRetry } : {}),
-      ...(prev.modelPolicy ? { modelPolicy: prev.modelPolicy } : {}),
+      ...(prev.modelPolicy ? { modelPolicy: prev.modelPolicy } : {}), ...(prev.toolRestrictions ? { toolRestrictions: prev.toolRestrictions } : {}),
       ...(authEcho?.fingerprint
         ? {
             auth: {

@@ -5366,7 +5366,7 @@ export async function startHttpServer(
               if (!authorize(req, res)) return
             }
             const { callerId: toolCallerId, toolLists, anonymousOperator } = resolveAppUiCaller(req, routeAppId, isLoopback(req), sessionRunning,
-              !!linkAuth || deviceAuth.kind === "ok", resolveCallerSessionId, parseToolListQuery)
+              !!linkAuth || deviceAuth.kind === "ok", resolveCallerSessionId, parseToolListQuery, id => opts.sessions?.get(id)?.toolRestrictions)
             const toolCallerDesc = toolCallerId ? opts.sessions?.get(toolCallerId) : undefined
             await handleAppUiToolCall(
               req,

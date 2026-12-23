@@ -1,6 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { APP_OPERATOR_HEADER, appOperatorEnabled, resolveAppOperator } from "../../apps/app-operator.js"
 import { isSameOriginRequest } from "../../apps/link-gate.js"
+import { effectiveToolLists } from "../../tools/session-restrictions/restrictions.js"
+import type { SessionToolRestrictions } from "../../tools/session-restrictions/types.js"
 
 function verifiedOperator(req: IncomingMessage, appId: string, local: boolean, sessionRunning: (id: string) => boolean) {
   if (!local || !isSameOriginRequest(req)) return undefined
@@ -36,6 +38,7 @@ export function resolveAppUiCaller(
   scoped: boolean,
   legacyCaller: (req: IncomingMessage) => string | undefined,
   parseToolList: (url: string, key: "allowTools" | "denyTools") => ReadonlySet<string> | undefined,
+  restrictionsOf?: (sessionId: string) => SessionToolRestrictions | undefined,
 ) {
   const requiresOperator = appOperatorEnabled(appId)
   const operator = requiresOperator && !scoped ? verifiedOperator(req, appId, local, sessionRunning) : undefined
@@ -45,9 +48,13 @@ export function resolveAppUiCaller(
     anonymousOperator: requiresOperator && !scoped && !operator
       ? req.headers[APP_OPERATOR_HEADER] === undefined ? "read" as const : "refuse" as const
       : undefined,
-    toolLists: {
-      allowTools: operator ? operator.allowTools : parseToolList(req.url ?? "", "allowTools"),
-      denyTools: operator ? operator.denyTools : parseToolList(req.url ?? "", "denyTools"),
-    },
+    // What the session itself was restricted to at spawn narrows the request's lists, as on `/mcp`.
+    toolLists: effectiveToolLists(
+      {
+        allowTools: operator ? operator.allowTools : parseToolList(req.url ?? "", "allowTools"),
+        denyTools: operator ? operator.denyTools : parseToolList(req.url ?? "", "denyTools"),
+      },
+      callerId ? restrictionsOf?.(callerId) : undefined,
+    ),
   }
 }
