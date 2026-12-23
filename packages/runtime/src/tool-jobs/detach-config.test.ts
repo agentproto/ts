@@ -128,6 +128,7 @@ describe("built-in wait tools table", () => {
   it("lists inbox_wait as auto after 10 s, and the host default stays never", () => {
     expect(BUILTIN_DETACH_WAIT_TOOLS.inbox_wait).toEqual({ mode: "auto", afterMs: 10000 })
     expect(isBuiltinDetachTool("inbox_wait")).toBe(true)
+    expect(builtinDetachSetting("agentproto/inbox_wait")).toEqual({ mode: "auto", afterMs: 10000 })
     expect(isBuiltinDetachTool("command_execute")).toBe(true)
     expect(isBuiltinDetachTool("file_read")).toBe(false)
   })

@@ -954,7 +954,7 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
       "If the wait is still open after the detach threshold, the call returns a job and you are woken " +
       "by a report when the first matching message arrives (the report names it and does not consume it; " +
       "`fyi` messages never wake a detached wait) or after `wakeAfterMs`. " +
-      `timeoutMs ${INBOX_WAIT_MIN_MS}–${INBOX_WAIT_MAX_MS} (default ${INBOX_WAIT_DEFAULT_MS}) bounds only the blocking part, never the detached wait.`,
+      `timeoutMs ${INBOX_WAIT_MIN_MS}–${INBOX_WAIT_MAX_MS} (default ${INBOX_WAIT_DEFAULT_MS}) bounds only the blocking part, never the detached wait (a value at exactly the threshold may go either way).`,
     {
       ...filterShape,
       timeoutMs: z

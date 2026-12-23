@@ -394,7 +394,16 @@ its normal path: a turn, or the queue. Implemented in
 
 `fyi` messages never wake a detached wait, whatever the filter. This differs
 from the blocking wait, which does take a matching `fyi`. `timeoutMs` bounds
-only the blocking part.
+only the blocking part: below the threshold the call keeps the synchronous
+answer, and at exactly the threshold (10 000 ms by default) which one wins is
+not guaranteed.
+
+A coalesced notice (`enqueuePrompt` with `merge`) emits the merged envelope on
+the bus (`sessions.ts`, coalesce-in-place), so a `kind`, `from` or
+`correlationId` filter is applied to that merged envelope, not to the notice
+that was folded into it. Two open jobs of one caller whose filters overlap
+both settle on the same message; their reports are two blocks, batched in one
+prompt.
 
 ### 5.2 `approval_wait`
 
