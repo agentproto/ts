@@ -30,16 +30,20 @@ message into a session's inbox, and the watch ends on its own `until`.
    call `sentinel_watch` itself.
 3. **Read the state once, then trust the watch.** A watch reports changes, not
    the state it found. After creating one, read the subject once and act on
-   that: for a PR, one `gh pr view <number> --json
-   state,reviewDecision,statusCheckRollup` (one call, never a loop); for a
-   session, its last output (see ap-read-output). Do not conclude "nothing
-   happened" from a silent watch you just created.
+   that: for a PR, one `gh pr view <PR url> --json
+   state,headRefOid,reviewDecision,reviews,statusCheckRollup` (one call, never
+   a loop, works from any directory; `reviews` matters because a comment-only
+   review leaves `reviewDecision` empty); for a session, its last output (see
+   ap-read-output). Do not conclude "nothing happened" from a silent watch you
+   just created, and send your message to the person only after that read,
+   with what it showed.
 4. **Prove the watch is alive before you rely on it.** See the task below. A
    watch still at `eventCount: 0` several minutes after a change that came
    after its creation is not quiet: something is wrong, find out what.
 5. **Say what will wake you.** When you tell someone you are waiting, name the
    events that will wake you and the ones that will not. Never write "I am
-   waiting" on a watch you have not checked.
+   waiting" on a watch you have not checked. Keep the `sentinel.id` that
+   `sentinel_watch` returns: without it only `sentinel_list` finds the watch.
 
 ## Tools
 
@@ -153,7 +157,9 @@ Call `sentinel_watch` with `subject: "session:<child id>"` and `sessionId` set
 to the supervisor. The `session` provider is chosen for you, needs no
 credential, and the watch ends when the child exits. Prefer this to
 `session_follow` for one known target; use `session_follow` for a broad
-selector across many sessions.
+selector across many sessions. The default set wakes you at the child's first
+turn end, which is not an exit: read its output then to tell "done" from
+"paused".
 
 ```json
 {"tool": "sentinel_watch", "args": {"subject": "session:sess_child456", "sessionId": "sess_supervisor789"}}
@@ -191,8 +197,9 @@ selector across many sessions.
   `data.current_head_sha`, at `fyi`. Compare `head_sha` with the PR's current
   head before reacting to a red check.
 - **Urgency.** `fyi` only fills the inbox; `next-turn` starts a turn when the
-  session is idle; `steer` is injected into a running turn, and on an idle session starts a turn like `next-turn`; `interrupt` is
-  delivered as `steer` for a sentinel.
+  session is idle; `steer` is injected into a running turn, and on an idle
+  session starts a turn like `next-turn`; `interrupt` is delivered as `steer`
+  for a sentinel.
 - **`batchMs` delays the first event too.** The window opens on the first
   event and the burst arrives as one message when it closes.
 - Without `provider`, a GitHub subject picks `agentpush` when set up, else

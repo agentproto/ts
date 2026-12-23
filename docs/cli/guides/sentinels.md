@@ -168,8 +168,8 @@ With neither configured, `--provider` omitted always resolves to `local-gh`.
   onward. Nothing that happened before the watch is reported: not a review, not
   a merge or close, not a passing check, and not a check that is already
   failing. After creating the watch, read the PR's state once (for example
-  `gh pr view <number> --json state,reviewDecision,statusCheckRollup`) and act
-  on that.
+  `gh pr view <PR url> --json
+  state,headRefOid,reviewDecision,reviews,statusCheckRollup`) and act on that.
 - **`local-gh` doesn't watch comments.** `github.issue_comment.created` is
   in the default PR type set but `local-gh` doesn't produce it - add
   `webhook` or `agentpush` for comment events.
