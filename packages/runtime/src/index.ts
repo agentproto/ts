@@ -20,12 +20,8 @@ import { createLivenessTickGuard } from "./automation/liveness-tick-guard.js"
 import { heapLogIntervalFromEnv, startHeapMonitor, writeHeapSnapshotGuarded } from "./heap-diagnostics.js"
 import { eventsIndexCacheSize } from "./transcripts/events-jsonl-reader.js"
 import { sweepSessionBrowser } from "./browser/mount.js"
-import {
-  installSecretSessionProvider,
-  releaseSecretSession,
-  secretSessionProviderFromBroker,
-  type BrokerSessionClient,
-} from "./secret-session.js"
+import { releaseSecretSession } from "./secret-session.js"
+import { installSecretsBrokerFromEnv } from "./secrets/agent-lane.js"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdtempSync, statSync } from "node:fs"
 import { readFile } from "node:fs/promises"
@@ -2871,20 +2867,7 @@ export async function createGateway(
   // AGENTPROTO_SECRETS_BROKER_DIR backs the provider, and a session's broker
   // grant is revoked when the session exits (clean exit or crash). No-op for
   // sessions spawned without `secrets`.
-  const secretsBrokerDir = process.env.AGENTPROTO_SECRETS_BROKER_DIR?.trim()
-  if (secretsBrokerDir) {
-    try {
-      // Non-literal specifier: the adapter is loaded only when a broker is configured, and
-      // its types stay out of this package's declaration build.
-      const adapterModule = "@agentproto/secrets-broker-local"
-      const { LocalBroker } = (await import(adapterModule)) as {
-        LocalBroker: new (o: { stateDir: string }) => BrokerSessionClient
-      }
-      installSecretSessionProvider(secretSessionProviderFromBroker(new LocalBroker({ stateDir: secretsBrokerDir })))
-    } catch (err) {
-      console.warn(`[secrets] broker adapter not available (${err instanceof Error ? err.name : "error"}); agent_start.secrets is disabled`)
-    }
-  }
+  await installSecretsBrokerFromEnv()
   sessionEvents.on("session:exited", ev => {
     void releaseSecretSession(ev.sessionId)
   })
