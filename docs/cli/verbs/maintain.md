@@ -262,7 +262,7 @@ without the CLI, for MCP callers and routines
 | `applyMerged`, `applyReviewed`, `requireOperatorBelowGuard` | As the CLI flags. |
 | `maxReviews`, `reviewPreset`, `notify` | Default to `maintain.*` in the config. |
 | `models` | Reviewer model per role for this run: `{ "review.small"?: <model> \| { model, profile? }, "review.large"?: ... }`. The `input` layer: wins over a repo's `agentproto.json` pin, the daemon config `models` and `reviewPreset`. |
-| `supervisorSessionId` | Session the reviewer sessions nest under. Default: the calling session, else the live root session whose operator label is config `maintain.supervisor`, else none (root sessions). |
+| `supervisorSessionId` | Session the reviewer sessions nest under. Default: the app's permanent `repo-maintenance` agent, started when it is not live. |
 
 It installs the repo-maintenance app (an install refused as a worktree
 re-point keeps the installed copy), creates one background run per repo and
@@ -273,9 +273,9 @@ for the runs over `maintain.concurrency` (see [Concurrency](#concurrency)).
 `presetShadowed` is set when a pin masks the requested `reviewPreset` (see
 [Reviewer models](#reviewer-models-presets-and-repo-pins)). A repo whose run
 fails to start carries an `error` and the others still start; the call is an
-error only when no run started. The reply names the `supervisorSessionId` used,
-or `supervisorMissing` (the label) when no live root session holds
-`maintain.supervisor`.
+error only when no run started. The reply names the `supervisorSessionId` used.
+When the maintenance agent cannot start, the runs still do, their reviewers are
+root sessions and `supervisorError` says why.
 
 ## Examples
 

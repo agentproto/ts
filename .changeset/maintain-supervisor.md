@@ -1,5 +1,6 @@
 ---
 "@agentproto/runtime": minor
+"@agentproto/apps": minor
 ---
 
-`maintain_run` nests its reviewer sessions under one session: the `supervisorSessionId` input, else the calling session, else the live root session whose operator label is the new config key `maintain.supervisor`.
+`maintain_run` nests its reviewer sessions under the repo-maintenance app's new permanent `repo-maintenance` agent, started when it is not live, or under the `supervisorSessionId` input.

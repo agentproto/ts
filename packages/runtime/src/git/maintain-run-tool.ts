@@ -33,9 +33,11 @@
  *
  * Supervisor: every reviewer session of every run nests under ONE session, so
  * a pass over many repos reads as an agent with children instead of dozens of
- * anonymous roots. Highest first: the `supervisorSessionId` input, the calling
- * session, the live root session holding config `maintain.supervisor`. None
- * live: the runs still start, and `supervisorMissing` names the label.
+ * anonymous roots. It is the `supervisorSessionId` input, else the app's own
+ * `repo-maintenance` agent: its live session, started when there is none (a
+ * permanent root, on the `review.large` role's model and profile, so the model
+ * stays a config matter). If it cannot start, the runs still do, and
+ * `supervisorError` says why.
  */
 
 import { createRequire } from "node:module"
@@ -43,7 +45,7 @@ import { dirname, join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { loadConfig as defaultLoadConfig, type AgentprotoConfig } from "../config/config.js"
-import { DEFAULT_MAINTAIN_CONCURRENCY } from "../config/maintain-config.js"
+import { DEFAULT_MAINTAIN_CONCURRENCY } from "../config/config-schema.js"
 import {
 	MODEL_ROLE_PRESET_NAMES,
 	listModelRoles,
@@ -51,6 +53,7 @@ import {
 	presetShadowedRoles,
 	type ModelRoleValue,
 	type PresetShadowedRole,
+	type ResolvedModelRole,
 } from "../model-roles.js"
 import { loadWorkspaceModelRoles } from "../model-roles-tools.js"
 import { APP_INSTALL_WORKTREE_REPOINT_REFUSED } from "../apps/tools.js"
@@ -63,7 +66,7 @@ import {
 	type ResolvedMaintainRepos,
 } from "./maintain-repos.js"
 import type { WorkspaceEntry } from "../config/workspaces-config.js"
-import { isLiveRecipient } from "../messaging/message-tools.js"
+import { findLiveLabelHolder } from "../orchestration/lineage-handover.js"
 import type { SessionDescriptor } from "../sessions/contract.js"
 
 export type MaintainDispatchTool = (name: string, inputs: Record<string, unknown>) => Promise<unknown>
@@ -83,11 +86,12 @@ export interface MaintainRunDeps {
 	home?: string
 	/** A repo's agentproto.json `models` block. Default {@link loadWorkspaceModelRoles}. */
 	loadRepoModels?: (repo: string) => Promise<Record<string, unknown> | undefined>
-	/** The session calling the tool; the runs nest under it by default. */
-	callerSessionId?: string | undefined
-	/** Where the holder of config `maintain.supervisor` is looked up. */
+	/** Where the maintenance agent's live session is looked up. */
 	sessions?: { list(): SessionDescriptor[] }
 }
+
+/** Label of the app's permanent agent, the parent of every reviewer session. */
+export const MAINTENANCE_AGENT_LABEL = "repo-maintenance"
 
 /** The reviewer roles the maintain workflow resolves. */
 export const MAINTAIN_REVIEW_ROLES = ["review.small", "review.large"] as const
@@ -207,10 +211,7 @@ export const maintainRunInputShape = {
 		.string()
 		.min(1)
 		.optional()
-		.describe(
-			"Session every reviewer session nests under. Default: the calling session, else the live root session " +
-				"whose operator label is config `maintain.supervisor`, else none.",
-		),
+		.describe("Session every reviewer session nests under. Default: the app's permanent `repo-maintenance` agent, started when it is not live."),
 }
 
 const maintainRunInputSchema = z.object(maintainRunInputShape).strict()
@@ -236,8 +237,34 @@ export interface MaintainRunResult {
 	concurrency: number
 	/** The session the reviewer sessions nest under. */
 	supervisorSessionId?: string
-	/** Config `maintain.supervisor` when no live root session holds that label. */
-	supervisorMissing?: string
+	/** Why the maintenance agent could not start; the reviewers are then root sessions. */
+	supervisorError?: string
+}
+
+/** The live session of the app's permanent agent, started when there is none. */
+async function ensureMaintenanceAgent(deps: MaintainRunDeps, appDir: string): Promise<string> {
+	const live = deps.sessions && findLiveLabelHolder({ list: () => deps.sessions!.list().filter(d => !d.parentSessionId) }, MAINTENANCE_AGENT_LABEL)
+	if (live) return live.id
+	const roles = readToolReply(await deps.dispatchTool("model_roles", { roles: ["review.large"] }))
+	if (roles.isError) throw new Error(errorText(roles.payload))
+	const role = (roles.payload as { roles?: ResolvedModelRole[] }).roles?.[0]
+	const reply = readToolReply(
+		await deps.dispatchTool("agent_start", {
+			adapter: role?.adapter ?? "claude-code",
+			...(role ? { model: role.model } : {}),
+			...(role?.route ? { route: { gateway: role.route } } : {}),
+			...(role?.profile ? { access: { profileRef: role.profile } } : {}),
+			agentPath: join(appDir, ".agentproto", "agents", "repo-maintenance", "AGENT.md"),
+			label: MAINTENANCE_AGENT_LABEL,
+			exclusiveLabel: true,
+			keepAlive: true,
+		}),
+	)
+	if (reply.isError) throw new Error(errorText(reply.payload))
+	const { sessionId, id } = (reply.payload ?? {}) as { sessionId?: unknown; id?: unknown }
+	const started = sessionId ?? id
+	if (typeof started !== "string") throw new Error("agent_start returned no session id")
+	return started
 }
 
 /** The bundled repo-maintenance app dir + its `maintain` WORKFLOW.md,
@@ -340,13 +367,15 @@ export async function runMaintainRun(input: MaintainRunInput, deps: MaintainRunD
 	}
 	const concurrency = maintain.concurrency ?? DEFAULT_MAINTAIN_CONCURRENCY
 	const modelInputs = reviewModelWorkflowInputs(input.models)
-	const directSupervisor = input.supervisorSessionId ?? deps.callerSessionId
-	const supervisorLabel = directSupervisor === undefined ? maintain.supervisor : undefined
-	const supervisorSessionId =
-		directSupervisor ??
-		(supervisorLabel !== undefined
-			? deps.sessions?.list().find(d => d.operatorLabel === supervisorLabel && !d.parentSessionId && isLiveRecipient(d))?.id
-			: undefined)
+	let supervisorSessionId = input.supervisorSessionId
+	let supervisorError: string | undefined
+	if (supervisorSessionId === undefined) {
+		try {
+			supervisorSessionId = await ensureMaintenanceAgent(deps, appDir)
+		} catch (err) {
+			supervisorError = err instanceof Error ? err.message : String(err)
+		}
+	}
 	const requestedPreset = input.reviewPreset ?? maintain.reviewPreset
 	const loadRepoModels = deps.loadRepoModels ?? loadWorkspaceModelRoles
 	const daemonModels = config.models as Record<string, unknown> | undefined
@@ -396,7 +425,7 @@ export async function runMaintainRun(input: MaintainRunInput, deps: MaintainRunD
 		excluded: resolved.excluded,
 		concurrency,
 		...(supervisorSessionId !== undefined ? { supervisorSessionId } : {}),
-		...(supervisorLabel !== undefined && supervisorSessionId === undefined ? { supervisorMissing: supervisorLabel } : {}),
+		...(supervisorError !== undefined ? { supervisorError } : {}),
 	}
 }
 
@@ -413,7 +442,7 @@ export function registerMaintainRunTools(server: McpServer, deps: MaintainRunDep
 			"`presetShadowed`. Creates one background run per repo and returns at once with `runs: [{repo, runId, status}]` " +
 			"(poll each with `workflow_status`): at most `maintain.concurrency` (default 2) execute at once, the others are " +
 			"`queued` and start as those end. A repo that fails to start is reported in its `error` and does not stop the others. " +
-			"Reviewer sessions nest under `supervisorSessionId` (default: the caller, else config `maintain.supervisor`).",
+			"Reviewer sessions nest under the permanent `repo-maintenance` agent (started if needed) unless `supervisorSessionId` is given.",
 		maintainRunInputShape,
 		async input => {
 			try {

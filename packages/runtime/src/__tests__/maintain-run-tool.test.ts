@@ -65,7 +65,7 @@ interface Call {
 
 function fakeDeps(
 	config: AgentprotoConfig,
-	opts: { failRepo?: string; throwRepo?: string; installReply?: unknown } = {},
+	opts: { failRepo?: string; throwRepo?: string; installReply?: unknown; agentError?: string } = {},
 ): { deps: MaintainRunDeps; calls: Call[] } {
 	const calls: Call[] = []
 	let n = 0
@@ -77,6 +77,11 @@ function fakeDeps(
 		dispatchTool: async (name, inputs) => {
 			calls.push({ name, inputs })
 			if (name === "app_install") return opts.installReply ?? ok({ appId: "repo-maintenance" })
+			if (name === "model_roles") return ok({ roles: [{ role: "review.large", model: "model-x", profile: "sub-x" }] })
+			if (name === "agent_start") {
+				if (opts.agentError) return err(opts.agentError)
+				return ok({ sessionId: "sess_started" })
+			}
 			const repo = (inputs["input"] as { repoRoot: string }).repoRoot
 			if (repo === opts.throwRepo) throw new Error("boom")
 			if (repo === opts.failRepo) return err("workflow load failed")
@@ -103,8 +108,8 @@ describe("maintain_run", () => {
 		const res = await runMaintainRun({ all: true, applyMerged: true }, deps)
 
 		expect(calls[0]).toEqual({ name: "app_install", inputs: { dir: "/apps/repo-maintenance" } })
-		expect(calls.slice(1).map(c => c.name)).toEqual(["workflow_run_file", "workflow_run_file"])
-		expect(calls[1]?.inputs["path"]).toBe("/apps/repo-maintenance/maintain/WORKFLOW.md")
+		expect(calls.slice(1).map(c => c.name)).toEqual(["model_roles", "agent_start", "workflow_run_file", "workflow_run_file"])
+		expect(calls[3]?.inputs["path"]).toBe("/apps/repo-maintenance/maintain/WORKFLOW.md")
 		expect(runInputs(calls).map(i => i["repoRoot"])).toEqual([a, c])
 		expect(res.runs).toEqual([
 			{ repo: a, runId: "run_1", status: "running" },
@@ -261,49 +266,58 @@ describe("maintain_run", () => {
 	})
 
 	describe("supervisor", () => {
-		const holders = (rows: Partial<SessionDescriptor>[]) => ({ list: () => rows as SessionDescriptor[] })
 		const supervisors = (calls: Call[]) =>
 			calls.filter(c => c.name === "workflow_run_file").map(c => c.inputs["supervisorSessionId"])
+		const holders = (rows: Partial<SessionDescriptor>[]) => ({ list: () => rows as SessionDescriptor[] })
 
-		it("nests every repo's run under the live holder of maintain.supervisor", { timeout: 30_000 }, async () => {
+		it("starts the permanent agent once, on the configured model and profile, and nests every run under it", { timeout: 30_000 }, async () => {
 			const a = await makeRepo("a")
 			const b = await makeRepo("b")
-			const { deps, calls } = fakeDeps({ maintain: { discover: false, repos: [a, b], supervisor: "maintenance" } })
+			const { deps, calls } = fakeDeps({})
 			deps.sessions = holders([
-				{ id: "sess_dead", operatorLabel: "maintenance", status: "exited" },
-				{ id: "sess_child", operatorLabel: "maintenance", status: "running", parentSessionId: "sess_agent" },
-				{ id: "sess_other", operatorLabel: "other", status: "running" },
-				{ id: "sess_agent", operatorLabel: "maintenance", status: "running" },
+				{ id: "sess_dead", operatorLabel: "repo-maintenance", status: "exited" },
+				{ id: "sess_child", operatorLabel: "repo-maintenance", status: "running", parentSessionId: "sess_x" },
 			])
 
-			const res = await runMaintainRun({ all: true }, deps)
+			const res = await runMaintainRun({ repos: [a, b] }, deps)
 
-			expect(supervisors(calls)).toEqual(["sess_agent", "sess_agent"])
-			expect(res.supervisorSessionId).toBe("sess_agent")
+			const starts = calls.filter(c => c.name === "agent_start")
+			expect(starts.map(c => c.inputs)).toEqual([
+				{
+					adapter: "claude-code",
+					model: "model-x",
+					access: { profileRef: "sub-x" },
+					agentPath: "/apps/repo-maintenance/.agentproto/agents/repo-maintenance/AGENT.md",
+					label: "repo-maintenance",
+					exclusiveLabel: true,
+					keepAlive: true,
+				},
+			])
+			expect(supervisors(calls)).toEqual(["sess_started", "sess_started"])
+			expect(res.supervisorSessionId).toBe("sess_started")
 		})
 
-		it("explicit input wins over the caller, the caller over the config", { timeout: 30_000 }, async () => {
+		it("reuses the live agent, and an explicit supervisorSessionId wins over it", { timeout: 30_000 }, async () => {
 			const a = await makeRepo("a")
-			const { deps, calls } = fakeDeps({ maintain: { supervisor: "maintenance" } })
-			deps.sessions = holders([{ id: "sess_agent", operatorLabel: "maintenance", status: "running" }])
-			deps.callerSessionId = "sess_caller"
+			const { deps, calls } = fakeDeps({})
+			deps.sessions = holders([{ id: "sess_live", operatorLabel: "repo-maintenance", status: "running" }])
 
 			await runMaintainRun({ repos: [a] }, deps)
 			await runMaintainRun({ repos: [a], supervisorSessionId: "sess_given" }, deps)
 
-			expect(supervisors(calls)).toEqual(["sess_caller", "sess_given"])
+			expect(calls.some(c => c.name === "agent_start")).toBe(false)
+			expect(supervisors(calls)).toEqual(["sess_live", "sess_given"])
 		})
 
-		it("still starts, and names the label, when nobody holds it", { timeout: 30_000 }, async () => {
+		it("still starts the runs, and says why, when the agent cannot start", { timeout: 30_000 }, async () => {
 			const a = await makeRepo("a")
-			const { deps, calls } = fakeDeps({ maintain: { supervisor: "maintenance" } })
-			deps.sessions = holders([])
+			const { deps, calls } = fakeDeps({}, { agentError: "no such profile" })
 
 			const res = await runMaintainRun({ repos: [a] }, deps)
 
-			expect(calls.at(-1)?.inputs).not.toHaveProperty("supervisorSessionId")
+			expect(supervisors(calls)).toEqual([undefined])
 			expect(res.runs[0]?.runId).toBe("run_1")
-			expect(res.supervisorMissing).toBe("maintenance")
+			expect(res.supervisorError).toBe("no such profile")
 		})
 	})
 
