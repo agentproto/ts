@@ -90,7 +90,7 @@ For every other call, the most specific setting wins:
 4. **The built-in defaults**: a small table in code that gives a starting
    mode and threshold to the long-work list and the wait family. It only
    holds defaults, never a prohibition. A third table, the run family
-   (`BUILTIN_DETACH_RUN_TOOLS`, empty until a tool's PR adds its entry),
+   (`BUILTIN_DETACH_RUN_TOOLS`, one entry per run tool, added by that tool's PR),
    keys a tool name to a setting and a predicate `waits(args)`. Its setting
    applies only to a call for which the predicate is true (a throwing
    predicate counts as false). A call of such a tool that does not wait stays
@@ -564,8 +564,8 @@ from the call's arguments. `tool_job_cancel` ends the job, not the run: the run 
 durable, costs money and has its own `conversation_cancel` / `jury_cancel`, so the
 handler ignores the abort and the answer is `stopped: false`. After a daemon restart
 the job is reported `host-restart` and the run reads `interrupted` (resume it with
-`resume`). The run id is in the report, and before it it is the newest running entry
-of `conversation_status` / `jury_status` without an id (that call lists recent runs).
+`resume`). The run id is in the report; before it, call `conversation_status` /
+`jury_status` with no id and take the newest row with `status: "running"`.
 The job record keeps a second copy of the request and of the report for 24 h, private
 subject included, owner-only (0600) like every job file.
 

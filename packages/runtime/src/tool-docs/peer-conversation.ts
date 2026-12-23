@@ -105,11 +105,8 @@ export const peerConversationToolDoc = defineToolFamilyDoc({
           outcome: "Replays the journal without calling anyone, continues in fresh sessions, returns the report.",
         },
       ],
-      returns: "Without `wait`: `conversationId`, `status`, `journalPath`. With `wait`: the run view (`status`, `stopReason`, `report`), or, when the wait outlasts the host's detach threshold, a detached result with a job id.",
+      returns: "Without `wait`: `conversationId`, `status`, `journalPath`. With `wait`: the run view (`status`, `stopReason`, `report`). A `wait: true` call that outlasts the host's detach threshold returns a detached result with a job id instead, and you are prompted with the report when the run ends: do not loop on it. The `conversationId` is in that report; before it, call `conversation_status` with no id and take the newest row with `status: \"running\"`. `tool_job_cancel` ends only the job, never the run (it keeps running and spending): stop it with `conversation_cancel`. After a daemon restart the job is reported `host-restart` and the run reads `interrupted`: continue it with `conversation_run { resume }`.",
       pitfalls: [
-        "A `wait: true` call that outlasts the threshold returns a job id and you are prompted with the report when the run ends; the `conversationId` is in that report, and before then it is the newest running entry of `conversation_status` without an id (that call lists recent runs). Do not loop on it.",
-        "`tool_job_cancel` ends only the job, never the run: the conversation keeps running and spending. To stop it call `conversation_cancel` with the `conversationId`.",
-        "After a daemon restart the job is reported `host-restart` and the run reads `interrupted`: continue it with `conversation_run { resume }`.",
         "`stop` always needs `maxTurns`, `turnTimeoutMs` and `totalTimeoutMs`: a conversation always ends.",
         "For `order: \"floor\"` pass `floor`: `least-spoken` (default), `round-robin` or `{ moderator: <id> }` (the moderator names the next speaker with a line `NEXT: <id>`; a reply that names nobody valid closes the conversation).",
         "A conversation stopped by `max-spend` or `max-turns` continues with `resume` and a higher `maxSpendUsd` (or a higher `stop.maxTurns` in `request`).",
