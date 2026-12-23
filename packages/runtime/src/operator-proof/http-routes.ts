@@ -1,0 +1,52 @@
+/** Reserved acts reached through HTTP routes: method + path -> act. Observation only. */
+
+import { routeTemplate } from "../http/request-timing.js"
+import type { ReservedAct } from "./reserved-acts.js"
+
+export interface HttpReservedRoute {
+  method: string
+  path: RegExp
+  /** Stable label shown in the counts. */
+  label: string
+  act: ReservedAct
+}
+
+const SESSION_DRIVE =
+  "(?:prompt|chat|kill|interrupt|restart|handoff|terminal\\/input|continue-fresh|migrate|reap|archive|unarchive|retire|messages|queue\\/[^/]+\\/(?:promote|deliver))"
+
+export const HTTP_RESERVED_ROUTES: readonly HttpReservedRoute[] = [
+  { method: "POST", path: /^\/approvals\/[^/]+\/decision(?:\/[^/]+)?$/, label: "POST /approvals/:id/decision", act: "approval_card_decision" },
+  { method: "POST", path: /^\/permissions\/[^/]+$/, label: "POST /permissions/:id", act: "permission_answer" },
+  { method: "PATCH", path: /^\/config$/, label: "PATCH /config", act: "config_write" },
+  { method: "POST", path: /^\/sessions(?:\/(?:agent|chat|browser|terminal))?$/, label: "POST /sessions (launch)", act: "operator_launch" },
+  { method: "POST", path: new RegExp(`^\\/sessions\\/[^/]+\\/${SESSION_DRIVE}$`), label: "POST /sessions/:id/<drive>", act: "session_drive" },
+  { method: "POST", path: /^\/sessions\/[^/]+\/(?:model|effort|posture|prompt-policy)$/, label: "POST /sessions/:id/<setting>", act: "config_write" },
+  { method: "DELETE", path: /^\/sessions\/[^/]+\/queue\/[^/]+$/, label: "DELETE /sessions/:id/queue/:id", act: "session_drive" },
+  { method: "POST", path: /^\/approvals\/[^/]+\/cancel$/, label: "POST /approvals/:id/cancel", act: "approval_card_decision" },
+  { method: "POST", path: /^\/sessions\/continue-interrupted$/, label: "POST /sessions/continue-interrupted", act: "session_drive" },
+  { method: "DELETE", path: /^\/sessions\/[^/]+$/, label: "DELETE /sessions/:id", act: "session_drive" },
+  { method: "POST", path: /^\/auth\/profiles$/, label: "POST /auth/profiles", act: "host_exec_and_auth" },
+  { method: "PATCH", path: /^\/auth\/profiles\/[^/]+$/, label: "PATCH /auth/profiles/:id", act: "host_exec_and_auth" },
+  { method: "DELETE", path: /^\/auth\/profiles\/[^/]+$/, label: "DELETE /auth/profiles/:id", act: "host_exec_and_auth" },
+  { method: "POST", path: /^\/cron(?:\/.*)?$/, label: "POST /cron/*", act: "host_exec_and_auth" },
+  { method: "PATCH", path: /^\/cron(?:\/.*)?$/, label: "PATCH /cron/*", act: "host_exec_and_auth" },
+  { method: "DELETE", path: /^\/cron(?:\/.*)?$/, label: "DELETE /cron/*", act: "host_exec_and_auth" },
+  { method: "POST", path: /^\/(?:remote|tunnels)(?:\/.*)?$/, label: "POST /remote|tunnels/*", act: "host_exec_and_auth" },
+  { method: "PUT", path: /^\/(?:remote|tunnels)(?:\/.*)?$/, label: "PUT /remote|tunnels/*", act: "host_exec_and_auth" },
+  { method: "DELETE", path: /^\/(?:remote|tunnels)(?:\/.*)?$/, label: "DELETE /remote|tunnels/*", act: "host_exec_and_auth" },
+]
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"])
+
+/**
+ * The act of an HTTP call. A route in the table is its act; any other method
+ * than GET/HEAD/OPTIONS (except `/mcp`, counted by proof elsewhere) is
+ * `unclassified`, labelled with the route template (never an identifier), so a
+ * new or renamed route stays visible without a change to the table.
+ */
+export function httpReservedActOf(method: string, path: string): HttpReservedRoute | undefined {
+  const known = HTTP_RESERVED_ROUTES.find(r => r.method === method && r.path.test(path))
+  if (known) return known
+  if (SAFE_METHODS.has(method) || path === "/mcp" || path.startsWith("/mcp/")) return undefined
+  return { method, path: /./, label: `${method} ${routeTemplate(path)}`, act: "unclassified" }
+}

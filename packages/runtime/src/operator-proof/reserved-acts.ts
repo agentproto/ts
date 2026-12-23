@@ -1,0 +1,271 @@
+/**
+ * Reserved acts: calls that only the operator should make, and that today
+ * work for any caller who proves no session (AIP-46 rules 5 and 7).
+ *
+ * This module only OBSERVES. For each reserved act, reached through an MCP
+ * tool, an HTTP route or an accepted terminal WebSocket upgrade (counted once
+ * per accepted connection, under `session_drive`), it counts the call by caller proof, and counts
+ * separately the calls a host that stopped serving unproven callers as the
+ * operator would have refused ("would have been refused"). Nothing is refused
+ * or changed here: the original handler always runs.
+ *
+ * Counted: everything except a proven session (a proven operator, an
+ * anonymous call, an invalid proof, and any claim: a claim carries no proof,
+ * and rule 7 evaluates an external id as anonymous). `undeliveredClaims`
+ * (claims from a session whose token was never deliverable, rule 8) are shown
+ * apart and are NOT part of `wouldBeRefused`: they must never be refused.
+ * Counts are per boot, in memory.
+ *
+ * Many tools and routes are deliberately left `unclassified`: each one shows
+ * under its own name in `via`, so nothing is hidden, and the PR that starts
+ * refusing classifies them act by act. A test that pinned the list would break
+ * at every new tool.
+ *
+ * For the next step: a refusal must use `wouldBeRefused` from `caller.ts`
+ * with the same proof, so the counters and a later refusal cannot disagree.
+ * The next PR closes acts one at a time; a zero or a low count here for one
+ * act is not a green light for the others. A compound call answered `allow`
+ * is judged elsewhere; this module says who called.
+ *
+ * `/mcp/orchestrator` is counted like `/mcp`, with the proof kind `scope`
+ * (AIP-46 rule 9): a verified scope token is never "would have been refused".
+ *
+ * A tool that is neither in the table nor a known read (the action gate's
+ * read list) is counted as `unclassified`, and so is an HTTP route with a
+ * method other than GET/HEAD/OPTIONS that the route table does not know.
+ */
+
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+
+import { actsAsOperatorToday, wouldBeRefused, type CallerProof, type CallerProofKind } from "./caller.js"
+import { callerProofs, classifyClaim, resetCallerProofs, startedAt, type ClaimClass } from "./counts.js"
+import { currentCallerProof } from "./context.js"
+import { READ_ONLY_NATIVE_TOOLS } from "../permissions/default-action-declarations.js"
+
+export type ReservedAct =
+  | "approval_card_decision" // 1: decide an approval from a card
+  | "permission_answer" // 3: answer a permission request
+  | "operator_launch" // 5: start a session as/for an operator, or without protection
+  | "config_write" // 6: change configuration
+  | "session_drive" // 7: kill or steer another session
+  | "host_exec_and_auth" // 10: run commands, change auth profiles, open the host
+  | "unclassified" // a tool or route that is neither a reserved act nor a known read
+
+export const RESERVED_ACT_IDS: readonly ReservedAct[] = [
+  "approval_card_decision",
+  "permission_answer",
+  "operator_launch",
+  "config_write",
+  "session_drive",
+  "host_exec_and_auth",
+  "unclassified",
+]
+
+/** MCP tool name -> the reserved act it performs. Checked against the real registrations by a test. */
+export const ACT_OF_TOOL: Readonly<Record<string, ReservedAct>> = {
+  approval_card_decide: "approval_card_decision",
+  approval_cancel: "approval_card_decision",
+  permissions_respond: "permission_answer",
+  config_set: "config_write",
+  tool_modes_set: "config_write",
+  agent_set_posture: "config_write",
+  agent_set_prompt_policy: "config_write",
+  agent_set_operator_label: "config_write",
+  agent_set_model: "config_write",
+  agent_set_effort: "config_write",
+  telegram_bot_token_set: "config_write",
+  agent_kill: "session_drive",
+  agent_interrupt: "session_drive",
+  agent_prompt: "session_drive",
+  session_restart: "session_drive",
+  session_continue_fresh: "session_drive",
+  session_continue_interrupted: "session_drive",
+  session_handoff: "session_drive",
+  session_adopt: "session_drive",
+  session_archive: "session_drive",
+  session_unarchive: "session_drive",
+  session_rename: "session_drive",
+  session_set_keepalive: "session_drive",
+  session_set_pinned: "session_drive",
+  session_reorder_pinned: "session_drive",
+  message_reply: "session_drive",
+  session_mark_completed: "session_drive",
+  session_migrate: "session_drive",
+  session_queue_promote: "session_drive",
+  session_queue_deliver: "session_drive",
+  session_queue_drop: "session_drive",
+  terminal_input: "session_drive",
+  terminal_kill: "session_drive",
+  message_send: "session_drive",
+  command_execute: "host_exec_and_auth",
+  file_write: "host_exec_and_auth", // the daemon writes outside the session's confinement
+  file_delete: "host_exec_and_auth",
+  device_revoke: "host_exec_and_auth",
+  terminal_start: "host_exec_and_auth",
+  sandbox_exec: "host_exec_and_auth",
+  cron_create: "host_exec_and_auth",
+  cron_update: "host_exec_and_auth",
+  cron_run: "host_exec_and_auth",
+  cron_delete: "host_exec_and_auth",
+  workflow_run_file: "host_exec_and_auth",
+  mcp_import: "host_exec_and_auth",
+  app_install: "host_exec_and_auth",
+  remote_enable: "host_exec_and_auth",
+  tunnel_create: "host_exec_and_auth",
+  tunnel_login: "host_exec_and_auth",
+  tunnel_delete: "host_exec_and_auth",
+  tunnel_stop: "host_exec_and_auth",
+  tunnel_revoke: "host_exec_and_auth",
+  tunnel_add_hostname: "host_exec_and_auth",
+  tunnel_remove_hostname: "host_exec_and_auth",
+  remote_disable: "host_exec_and_auth",
+  pair_confirm: "host_exec_and_auth",
+  pair_offer: "host_exec_and_auth",
+  pair_revoke: "host_exec_and_auth",
+  pair_decline: "host_exec_and_auth",
+  join_token_revoke: "host_exec_and_auth",
+  sudo_request: "host_exec_and_auth",
+  workflow_start: "host_exec_and_auth",
+  workflow_cancel: "host_exec_and_auth",
+  workflow_retry: "host_exec_and_auth",
+  join_token_create: "host_exec_and_auth",
+  device_add: "host_exec_and_auth",
+  auth_profile_create: "host_exec_and_auth",
+  auth_profile_update: "host_exec_and_auth",
+  auth_profile_set_enabled: "host_exec_and_auth",
+  auth_profile_refresh_models: "host_exec_and_auth",
+  auth_profile_delete: "host_exec_and_auth",
+  auth_profile_import: "host_exec_and_auth",
+}
+
+/** `agent_start` arguments that start a session as or for the operator, or with a protection changed. */
+const LAUNCH_FIELDS_PRESENT = [
+  "operator",
+  "operatorLabel",
+  "operatorDigest",
+  "access",
+  "posture",
+  "mode",
+  "hooks",
+  "mcpServers",
+  "allowPromptFrom",
+  "permissionHold",
+  "credentialRelay",
+  "deviceBridge",
+  "secrets",
+  "auth",
+] as const
+
+function startsUnprotected(args: unknown): boolean {
+  const first = Array.isArray(args) ? args[0] : undefined
+  if (typeof first !== "object" || first === null) return false
+  const a = first as Record<string, unknown>
+  if (a.commandSandbox === "off") return true
+  return LAUNCH_FIELDS_PRESENT.some(k => a[k] !== undefined)
+}
+
+export function reservedActOf(tool: string, args?: unknown): ReservedAct | undefined {
+  if (tool === "agent_start") return startsUnprotected(args) ? "operator_launch" : undefined
+  return ACT_OF_TOOL[tool]
+}
+
+/** The tools known to only read (the action gate's declared list). */
+const KNOWN_READS: ReadonlySet<string> = new Set(READ_ONLY_NATIVE_TOOLS)
+
+/**
+ * The act a call counts under. A tool is a reserved act, or a known read
+ * (not counted), or `unclassified`: so a new or renamed tool stays visible
+ * without a change to the table.
+ */
+export function actOfCall(tool: string, args?: unknown): ReservedAct | undefined {
+  return reservedActOf(tool, args) ?? (KNOWN_READS.has(tool) ? undefined : "unclassified")
+}
+
+export const isKnownRead = (tool: string): boolean => KNOWN_READS.has(tool)
+
+interface ActCounts {
+  calls: number
+  wouldBeRefused: number
+  /** Claims from a session whose token was never deliverable (rule 8): never to be refused. */
+  undeliveredClaims: number
+  byProof: Partial<Record<CallerProofKind, number>>
+  claimClasses: Partial<Record<ClaimClass, number>>
+  /** Where the calls came from: a tool name or `METHOD /route`. */
+  via: Record<string, number>
+}
+
+const fresh = (): ActCounts => ({ calls: 0, wouldBeRefused: 0, undeliveredClaims: 0, byProof: {}, claimClasses: {}, via: {} })
+const counts = new Map<ReservedAct, ActCounts>()
+const registered = new Set<string>()
+
+/** Count one reserved act reached by a call of this proof. */
+export function observeReservedAct(act: ReservedAct, proof: CallerProof | undefined, via: string): void {
+  if (!proof || !actsAsOperatorToday(proof)) return
+  const c = counts.get(act) ?? fresh()
+  c.calls++
+  c.byProof[proof.kind] = (c.byProof[proof.kind] ?? 0) + 1
+  c.via[via] = (c.via[via] ?? 0) + 1
+  if (proof.kind === "claim") {
+    const cls = classifyClaim(proof.claimedSessionId)
+    c.claimClasses[cls] = (c.claimClasses[cls] ?? 0) + 1
+    if (cls === "undelivered") c.undeliveredClaims++
+    else c.wouldBeRefused++
+  } else if (wouldBeRefused(proof)) c.wouldBeRefused++
+  counts.set(act, c)
+}
+
+/**
+ * Count reserved-act calls on a server's tool registrations. The handler is
+ * the last argument of `tool()` / `registerTool()`; it is always called.
+ * Every registered name is remembered so a test can check the table above
+ * against the tools that really exist.
+ */
+export function withReservedActCounting(server: McpServer): McpServer {
+  return new Proxy(server, {
+    get(target, prop, receiver) {
+      if (prop === "tool" || prop === "registerTool") {
+        return (name: string, ...rest: unknown[]): unknown => {
+          registered.add(name)
+          const last = rest.length - 1
+          const handler = rest[last]
+          if (typeof handler === "function") {
+            rest[last] = (...args: unknown[]): unknown => {
+              const act = actOfCall(name, args)
+              if (act) observeReservedAct(act, currentCallerProof(), name)
+              return (handler as (...a: unknown[]) => unknown)(...args)
+            }
+          }
+          return (Reflect.get(target, prop, receiver) as (n: string, ...r: unknown[]) => unknown).call(target, name, ...rest)
+        }
+      }
+      const value = Reflect.get(target, prop, receiver)
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  })
+}
+
+/** Tool names that went through {@link withReservedActCounting} in this process. */
+export function countedToolNames(): ReadonlySet<string> {
+  return registered
+}
+
+/** The `GET /identity` fields: counts only, never a secret, proof, token or session id. */
+export function reservedActsReport(): {
+  reservedActs: Record<string, ActCounts>
+  callerProofs: Partial<Record<CallerProofKind, number>>
+  reservedActsSince: string
+} {
+  const reservedActs: Record<string, ActCounts> = {}
+  for (const act of RESERVED_ACT_IDS) {
+    const c = counts.get(act)
+    reservedActs[act] = c ? { ...c, byProof: { ...c.byProof }, claimClasses: { ...c.claimClasses }, via: { ...c.via } } : fresh()
+  }
+  return { reservedActs, callerProofs: { ...callerProofs }, reservedActsSince: startedAt }
+}
+
+/** Test helper: forget every count and every remembered tool name. */
+export function resetReservedActCounts(): void {
+  counts.clear()
+  registered.clear()
+  resetCallerProofs()
+}

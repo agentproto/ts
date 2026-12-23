@@ -28,6 +28,7 @@ export default createTsupConfig({
     "workspace-fs": "src/workspace-fs.ts",
     "workspaces-config": "src/config/workspaces-config.ts",
     "agentproto-home": "src/agentproto-home.ts",
+    "operator-credential": "src/operator-proof/client.ts",
     config: "src/config/config.ts",
     "config-schema": "src/config/config-schema.ts",
     "maintain-repos": "src/git/maintain-repos.ts",

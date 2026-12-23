@@ -70,6 +70,7 @@ import { runPermissions } from "./commands/permissions.js"
 import { runSudo } from "./commands/sudo.js"
 import { runApprovals } from "./commands/approvals.js"
 import { runAcp } from "./commands/acp.js"
+import { runOperatorCredential } from "./commands/operator-credential.js"
 import { runPair } from "./commands/pair.js"
 import { runDevices } from "./commands/devices.js"
 import { runRendezvous } from "./commands/rendezvous.js"
@@ -231,6 +232,7 @@ Usage:
   agentproto acp       ls      [--json]
   agentproto acp       add <slug> --bin <bin> [--args <arg>…] [--env <K=V>…] [--resumable]
   agentproto acp       rm  <slug>
+  agentproto operator-credential <status|rotate>   the secret this machine presents to its daemon
   agentproto pair      offer  [--ttl 10m] [--rendezvous <wss://…>] [--no-qr]
   agentproto pair      accept "<offer-url>" [--name <label>]
   agentproto pair      ls     [--json]
@@ -352,6 +354,7 @@ const VERBS = new Set([
   "catalog",
   "acp",
   "pair",
+  "operator-credential",
   "devices",
   "rendezvous",
   "sandbox",
@@ -512,6 +515,8 @@ async function main(argv: readonly string[]): Promise<number> {
       return runApprovals(rest)
     case "acp":
       return runAcp(rest)
+    case "operator-credential":
+      return runOperatorCredential(rest)
     case "pair":
       return runPair(rest)
     case "devices":

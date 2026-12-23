@@ -59,6 +59,7 @@ Pick whichever matches what you're trying to do:
 - [`agentproto mcp`](./verbs/mcp.md) — imported-MCP maintenance: OAuth login for remote MCPs, move secrets to the keychain, mount imports natively per adapter
 - [`agentproto models`](./verbs/models.md) — list runnable models per adapter with provider-key status
 - [`agentproto onboard`](./verbs/onboard.md) — alias of the `setup` wizard
+- [`agentproto operator-credential`](./verbs/operator-credential.md) — the secret file this machine uses to show its daemon that a call is the operator's own (`status`, `rotate`)
 - [`agentproto pack`](./verbs/pack.md) — generate a versioned skill pack from a manifest
 - [`agentproto pair`](./verbs/pair.md) — end-to-end pairing with a daemon over an untrusted rendezvous
 - [`agentproto permissions`](./verbs/permissions.md) — held tool-permission requests: list, approve/deny, answer harness questions, or auto-resolve with `watch` rules

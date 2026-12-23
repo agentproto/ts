@@ -56,6 +56,9 @@
     "onboard": {
       "exception": "interactive first-run wizard for a human"
     },
+    "operator-credential": {
+      "exception": "run by the operator on this machine to check or replace the local operator secret; not an agent workflow, and an agent has no use for it"
+    },
     "pack": {
       "skill": "agentproto"
     },

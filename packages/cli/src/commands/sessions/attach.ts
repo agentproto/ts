@@ -15,6 +15,7 @@ import {
   humaniseDelta,
   type DaemonEndpoint,
   describeDaemonError,
+  daemonWsHeaders,
 } from "../_daemon-helpers.js"
 import { attachMode, type AttachOpts } from "../sessions.js"
 
@@ -93,11 +94,7 @@ async function runPtyMirror(
     // Read-only: stdin is never forwarded, so this client cannot answer
     // the child's terminal queries (`answers=0`, see attachPty).
     const wsUrl = `${endpoint.url.replace(/^http/, "ws")}/sessions/${desc.id}/pty?cols=${initialCols}&rows=${initialRows}&answers=0`
-    const ws = new WebSocket(wsUrl, {
-      headers: endpoint.token
-        ? { authorization: `Bearer ${endpoint.token}` }
-        : {},
-    })
+    const ws = new WebSocket(wsUrl, { headers: daemonWsHeaders(wsUrl, endpoint.token) })
 
     process.stderr.write(
       `\x1b[2m─ mirroring ${desc.id}${desc.name ? ` (${desc.name})` : ""} · read-only · Ctrl-C to exit ·\x1b[0m\n`,
@@ -318,11 +315,7 @@ async function runPtyAttach(
     // The active WebSocket — re-pointed on each reconnect so the
     // stdin handler (registered once below) always sends to the
     // current connection.
-    let ws: WebSocket = new WebSocket(wsUrl, {
-      headers: endpoint.token
-        ? { authorization: `Bearer ${endpoint.token}` }
-        : {},
-    })
+    let ws: WebSocket = new WebSocket(wsUrl, { headers: daemonWsHeaders(wsUrl, endpoint.token) })
 
     let armed = false
     // Triple-Ctrl-C detach: AZERTY-friendly alternative to Ctrl-] q
@@ -547,11 +540,7 @@ async function runPtyAttach(
             `\x1b[33m─ disconnected (close ${code}) · reconnecting in ${Math.round(delay / 1000)}s (${attempt}/${RECONNECT_DELAYS_MS.length})…\x1b[0m\n`,
           )
           setTimeout(() => {
-            ws = new WebSocket(wsUrl, {
-              headers: endpoint.token
-                ? { authorization: `Bearer ${endpoint.token}` }
-                : {},
-            })
+            ws = new WebSocket(wsUrl, { headers: daemonWsHeaders(wsUrl, endpoint.token) })
             wireWs(ws)
           }, delay)
           return

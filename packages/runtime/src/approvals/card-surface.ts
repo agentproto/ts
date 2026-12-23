@@ -10,6 +10,7 @@
  * `index.ts` and the tests exercise the same condition.
  */
 
+import { withReservedActCounting } from "../operator-proof/reserved-acts.js"
 import { z } from "zod"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { defineTool, catchErrors, type ToolContext } from "@agentproto/tool"
@@ -141,9 +142,10 @@ export function buildApprovalCardsServer(
 ): McpServer | undefined {
   if (ctx.surface !== "approval-cards" || ctx.callerSessionId) return undefined
   const server = new McpServer({ name: info.name, version: info.version })
-  registerApprovalCardDecideTool(server, engine)
-  registerApprovalCardListTool(server, engine)
-  registerApprovalPendingTool(server, engine)
+  const counted = withReservedActCounting(server)
+  registerApprovalCardDecideTool(counted, engine)
+  registerApprovalCardListTool(counted, engine)
+  registerApprovalPendingTool(counted, engine)
   registerUiResource(server, {
     name: "approval-pending",
     uri: APPROVAL_PENDING_RESOURCE_URI,

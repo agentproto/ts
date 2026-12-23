@@ -15,6 +15,7 @@ import {
 } from "@agentproto/runtime/workspaces-config"
 import { loadConfig } from "@agentproto/runtime/config"
 import { readDaemonRegistry } from "@agentproto/runtime"
+import { operatorCredentialHeaders } from "@agentproto/runtime/operator-credential"
 
 /** config.json's documented default daemon port. Mirrors the
  *  `cfg.daemon?.port ?? 18790` fallback used across the CLI
@@ -328,6 +329,7 @@ export function httpPostJson<T>(
       "content-length": payload.byteLength.toString(),
     }
     if (token) headers.authorization = `Bearer ${token}`
+    Object.assign(headers, loopbackOperatorHeaders(url, "POST", payload))
     const req = lib.request(u, { method: "POST", headers, ...(opts?.signal ? { signal: opts.signal } : {}) }, res => {
       let raw = ""
       res.setEncoding("utf8")
@@ -409,6 +411,7 @@ export function httpPatchRaw(
       "content-length": payload.byteLength.toString(),
     }
     if (token) headers.authorization = `Bearer ${token}`
+    Object.assign(headers, loopbackOperatorHeaders(url, "PATCH", payload))
     const req = lib.request(u, { method: "PATCH", headers }, res => {
       let raw = ""
       res.setEncoding("utf8")
@@ -435,6 +438,7 @@ export function httpDelete<T>(url: string, token?: string): Promise<T> {
     const lib = u.protocol === "https:" ? https : http
     const headers: Record<string, string> = {}
     if (token) headers.authorization = `Bearer ${token}`
+    Object.assign(headers, loopbackOperatorHeaders(url, "DELETE"))
     const req = lib.request(u, { method: "DELETE", headers }, res => {
       let raw = ""
       res.setEncoding("utf8")
@@ -455,4 +459,36 @@ export function httpDelete<T>(url: string, token?: string): Promise<T> {
     req.on("error", reject)
     req.end()
   })
+}
+
+/**
+ * The operator proof header for one call to the daemon on this machine: a
+ * proof bound to this request, never the secret itself, read from the file at
+ * call time. Nothing for a non-loopback URL, from inside a daemon-launched
+ * session, or when the file cannot be read.
+ */
+export function loopbackOperatorHeaders(url: string, method: string, body?: string | Uint8Array): Record<string, string> {
+  return operatorCredentialHeaders({ url, method, body })
+}
+
+/**
+ * `fetch` to the daemon on this machine with the operator proof added (see
+ * `loopbackOperatorHeaders`). The one place the CLI's direct daemon calls get
+ * their proof; a call that carries a string body is signed for that body.
+ */
+export function daemonFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const extra = loopbackOperatorHeaders(url, init.method ?? "GET", typeof init.body === "string" ? init.body : undefined)
+  if (Object.keys(extra).length === 0) return fetch(url, init)
+  const headers = new Headers(init.headers)
+  for (const [k, v] of Object.entries(extra)) headers.set(k, v)
+  return fetch(url, { ...init, headers })
+}
+
+/**
+ * Headers for a WebSocket upgrade to the daemon: the bearer when there is one,
+ * plus a proof for this exact URL. Call it again for every (re)connection, a
+ * proof is short-lived.
+ */
+export function daemonWsHeaders(wsUrl: string, token?: string): Record<string, string> {
+  return { ...(token ? { authorization: `Bearer ${token}` } : {}), ...loopbackOperatorHeaders(wsUrl, "GET") }
 }

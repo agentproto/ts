@@ -295,7 +295,7 @@ import {
   type IdentityKind,
   type IdentityTotals,
 } from "../identity-observations.js"
-import { claimClassOf, delegateRefusalCounts, spawnProofReport } from "../permissions/proof-gate.js"
+import { claimClassOf, delegateRefusalCounts, configureClaimClassifier, countAcceptedUpgrade, markScopedRequest, withRequestProof, ensureOperatorCredential, reservedActsReport, spawnProofReport } from "../permissions/proof-gate.js"
 import {
   createAuthProfile,
   deleteAuthProfile,
@@ -430,24 +430,7 @@ const DEFAULT_FRAME_ANCESTORS: readonly string[] = [
   "https://webz.telegram.org",
 ]
 
-/**
- * Request headers whose mere presence proves a proxy/tunnel forwarded the
- * request — so a loopback socket carrying any of them did NOT originate on
- * this machine and must not get the loopback auth bypass (`isLoopback`).
- * Cloudflared sets X-Forwarded-For; other proxies set X-Real-IP / Forwarded /
- * CF-* even when they strip XFF, so the bypass keys on the whole family.
- */
-const PROXY_FORWARDING_HEADERS: readonly string[] = [
-  "x-forwarded-for",
-  "forwarded",
-  "x-real-ip",
-  "x-forwarded-host",
-  "x-forwarded-proto",
-  "x-forwarded-port",
-  "cf-connecting-ip",
-  "cf-ray",
-  "via",
-]
+import { PROXY_FORWARDING_HEADERS } from "../operator-proof/loopback.js"
 
 import type {
   AdapterCapabilitiesLister,
@@ -1300,6 +1283,8 @@ export async function startHttpServer(
   const identityObservations = opts.identity?.observations
   const identityBase = identityObservations ? loadIdentityObservations(identityObservations.path) : undefined
   const identityBootedAt = new Date().toISOString()
+  configureClaimClassifier(id => claimClassOf(id, opts.sessions?.get(id)), resolveCallerSessionId)
+  if (opts.identity?.operatorCredential) ensureOperatorCredential() // set by a real daemon start; tests do not
   /** The first boot ever recorded (from the file), else this boot. */
   const identitySince = identityBase?.since ?? identityBootedAt
   const identityBoots: IdentityBoot[] = [
@@ -1824,6 +1809,7 @@ export async function startHttpServer(
       )
       return
     }
+    markScopedRequest(req) // a verified scope token is a proof (AIP-46 rule 9)
     const server = await opts.orchestratorMcpServerFactory(scope)
     await serveMcp(req, res, server)
   }
@@ -2334,7 +2320,7 @@ export async function startHttpServer(
     }
   }
 
-  const server: Server = createServer((req, res) => {
+  const server: Server = createServer(withRequestProof((req, res) => {
     const finishRequestTiming = requestTiming.start(req, res)
     if (finishRequestTiming) res.once("finish", finishRequestTiming)
     void (async () => {
@@ -5006,7 +4992,7 @@ export async function startHttpServer(
               refused: totals.refused,
               byRoute: totals.byRoute,
               claimOnlyByClass: totals.claimOnlyByClass,
-              spawnProof: spawnProofReport(requireProof), delegatedDecideRefused: delegateRefusalCounts(),
+              spawnProof: spawnProofReport(requireProof), delegatedDecideRefused: delegateRefusalCounts(), ...reservedActsReport(),
               enforces: {
                 mode,
                 surfaces: ["/mcp", ...IDENTITY_GATED_SESSION_ROUTES.map(r => r.label)],
@@ -5488,7 +5474,7 @@ export async function startHttpServer(
         }
       }
     })()
-  })
+  }))
 
   // ── WebSocket upgrade: /sessions/:id/pty ──
   // Single WSS bound to the HTTP server's `upgrade` event. Connections
@@ -5575,7 +5561,7 @@ export async function startHttpServer(
       return
     }
     wss.handleUpgrade(req, socket, head, ws => {
-      handlePtyWebSocket(ws, req, desc.id, opts.sessions!)
+      countAcceptedUpgrade(req); handlePtyWebSocket(ws, req, desc.id, opts.sessions!)
     })
   })
 

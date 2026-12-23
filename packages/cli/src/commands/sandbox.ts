@@ -61,7 +61,7 @@ import {
   type SandboxCheckpointGcPlan,
   type SandboxCheckpointGcApplyResult,
 } from "@agentproto/worktree"
-import { discoverDaemon, httpGetJson, type DaemonDiscoveryReport } from "./_daemon-helpers.js"
+import { discoverDaemon, httpGetJson, loopbackOperatorHeaders, type DaemonDiscoveryReport } from "./_daemon-helpers.js"
 import { harnessFlag } from "../util/harness-flag.js"
 
 const USAGE = `agentproto sandbox — connect to sandbox providers
@@ -1178,6 +1178,7 @@ function defaultPost(
       "content-length": payload.byteLength.toString(),
     }
     if (token) headers.authorization = `Bearer ${token}`
+    Object.assign(headers, loopbackOperatorHeaders(url, "POST", payload))
     const lib = u.protocol === "https:" ? https : http
     const req = lib.request(u, { method: "POST", headers }, res => {
       let raw = ""

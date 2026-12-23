@@ -276,6 +276,8 @@ export function createDaemonMcpClientGetter(
           { name: clientName, version: "0.1.0" },
           { capabilities: {} },
         )
+        // No operator proof here on purpose: this process serves an app's pages and tools to whoever opens
+        // them (agents, a browser page), so it must not speak to the daemon as the operator.
         const transport = new StreamableHTTPClientTransport(new URL(daemonMcpUrl), {
           ...(opts?.authToken ? { requestInit: { headers: { Authorization: `Bearer ${opts.authToken}` } } } : {}),
         })
