@@ -13,7 +13,26 @@
  *     service, no model call, no account or cache refresh),
  *   - acknowledges or consumes nothing,
  *   - returns no secret and no data reserved to the operator.
- * When in doubt a tool stays out. Left out although it looks like a read:
+ *   - returns NO CONTENT of another session, run or store: names, ids, states,
+ *     counts and dates only. A conversation, a prompt or message body, a full
+ *     command line, a command output, a memory, an artifact or a report is
+ *     content. A tool with a `full` mode (or any field) that can return such
+ *     text is out as a whole, because the annotation is per tool, not per call.
+ * Why: a read-only session may be an agent with few grants that also has a
+ * web tool. With the hint on a content read it could read every other
+ * session's conversation, logs or memory and send them out; today the
+ * read-only refusal stops that. Content reads need a rule written for the
+ * agent instead.
+ * When in doubt a tool stays out. Left out for that reason: `transcript_read`,
+ * `transcript_search`, `session_search`, `session_recap`, `command_log_tail`,
+ * `memory_read`, `memory_list`, `run_events`, `workflow_artifact_get`,
+ * `session_artifact_list`, `session_commands`, `session_queue_list` (prompt
+ * text), `conversation_status`, `jury_status`, `review_status` (full report),
+ * `cron_get`, `cron_list` (the action), `command_list`, `agent_sessions_list`,
+ * `terminal_sessions_list` (their `full` rows carry command output; use
+ * `session_list`), `task_list`, `workflow_status`, `workflow_list`,
+ * `policy_status`, `policy_list` (gate output, verdicts), `routine_list`.
+ * Also left out although it looks like a read:
  * `fetch_page`, `web_search`, `inbox_list` and `inbox_ack` (a mailbox),
  * `summarize_session` (calls a model), `usage_rollup`, `config_get`,
  * `approval_get`, `permissions_list` (they can carry secrets or request
@@ -38,41 +57,15 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 
 export const READ_ONLY_HINT_TOOLS: readonly string[] = [
-  "agent_sessions_list",
-  "command_list",
-  "command_log_tail",
-  "conversation_status",
-  "cron_get",
-  "cron_list",
-  "jury_status",
-  "memory_list",
-  "memory_read",
   "permissions_explain",
-  "policy_list",
-  "policy_status",
-  "review_status",
   "role_list",
-  "routine_list",
-  "run_events",
-  "session_artifact_list",
-  "session_commands",
   "session_context_status",
   "session_follows",
   "session_list",
-  "session_queue_list",
-  "session_recap",
-  "session_search",
   "session_tree",
   "session_usage",
   "skill_imported_list",
-  "task_list",
-  "terminal_sessions_list",
   "tool_help",
-  "transcript_read",
-  "transcript_search",
-  "workflow_artifact_get",
-  "workflow_list",
-  "workflow_status",
 ]
 
 const HINTED = new Set(READ_ONLY_HINT_TOOLS)

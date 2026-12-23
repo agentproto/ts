@@ -48,6 +48,18 @@ describe("the list of tools announced as reads", () => {
     }
   })
 
+  it("keeps every tool that returns content of a session, run, memory or artifact out, by name", () => {
+    for (const name of [
+      "transcript_read", "transcript_search", "session_search", "session_recap", "command_log_tail", "memory_read",
+      "memory_list", "run_events", "workflow_artifact_get", "session_artifact_list", "session_commands",
+      "session_queue_list", "conversation_status", "jury_status", "review_status", "cron_get", "cron_list",
+      "command_list", "agent_sessions_list", "terminal_sessions_list", "task_list", "workflow_status",
+      "workflow_list", "policy_status", "policy_list", "routine_list",
+    ]) {
+      expect(READ_ONLY_HINT_TOOLS, name).not.toContain(name)
+    }
+  })
+
   it("does not change what the action gate answers for any annotated tool", () => {
     const gate = createActionGate({ mode: "enforce" })
     for (const name of READ_ONLY_HINT_TOOLS) {
@@ -79,14 +91,14 @@ describe("withReadOnlyHints", () => {
     const server = new McpServer({ name: "t", version: "0" })
     const wrapped = withReadOnlyHints(server)
     wrapped.tool("session_list", "d", { q: z.string().optional() }, handler)
-    wrapped.registerTool("task_list", { description: "d" }, handler)
-    wrapped.tool("memory_read", handler)
+    wrapped.registerTool("session_usage", { description: "d" }, handler)
+    wrapped.tool("tool_help", handler)
     wrapped.tool("agent_kill", "d", { id: z.string() }, async () => ({ content: [{ type: "text" as const, text: "{}" }] }))
     wrapped.registerTool("session_kill_all", { description: "d" }, handler)
     const tools = await listed(server)
     expect(tools.get("session_list")?.readOnlyHint).toBe(true)
-    expect(tools.get("task_list")?.readOnlyHint).toBe(true)
-    expect(tools.get("memory_read")?.readOnlyHint).toBe(true)
+    expect(tools.get("session_usage")?.readOnlyHint).toBe(true)
+    expect(tools.get("tool_help")?.readOnlyHint).toBe(true)
     expect(tools.get("agent_kill")?.readOnlyHint).toBeUndefined()
     expect(tools.get("session_kill_all")?.readOnlyHint).toBeUndefined()
   })
@@ -95,10 +107,10 @@ describe("withReadOnlyHints", () => {
     const server = new McpServer({ name: "t", version: "0" })
     const wrapped = withReadOnlyHints(server)
     wrapped.registerTool("session_tree", { description: "d", annotations: { readOnlyHint: false, destructiveHint: true } }, handler)
-    wrapped.registerTool("session_search", { description: "d", annotations: { destructiveHint: false } }, handler)
+    wrapped.registerTool("role_list", { description: "d", annotations: { destructiveHint: false } }, handler)
     const tools = await listed(server)
     expect(tools.get("session_tree")).toMatchObject({ readOnlyHint: false, destructiveHint: true })
-    expect(tools.get("session_search")).toMatchObject({ readOnlyHint: true, destructiveHint: false })
+    expect(tools.get("role_list")).toMatchObject({ readOnlyHint: true, destructiveHint: false })
   })
 
   it("leaves the deny gate working under it: a denied tool is still refused and still announced", async () => {
