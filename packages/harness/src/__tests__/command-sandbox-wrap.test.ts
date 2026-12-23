@@ -24,6 +24,7 @@ import {
   defaultToolchainReadPaths,
   defaultToolchainWritePaths,
   resolveConfinedReadPaths,
+  resolveUnreadablePaths,
   wrapAgentCliSpawn,
 } from "../command-sandbox-wrap.js"
 
@@ -304,3 +305,111 @@ describe.runIf(canRunSeatbeltKeychainProbe)(
     })
   },
 )
+
+describe("wrapAgentCliSpawn — writeScope (launch-request write scope)", () => {
+  it("refuses a write scope with mode \"off\" instead of ignoring it", async () => {
+    await withWorkspace(null, async dir => {
+      await expect(
+        wrapAgentCliSpawn("node", ["x.js"], { mode: "off", writeScope: "workspace", cwd: dir, label: "test" }),
+      ).rejects.toThrow(/commandSandboxWrites/)
+    })
+  })
+
+  it("refuses a write scope when no mode is effective (no explicit mode, no config)", async () => {
+    await withWorkspace(null, async dir => {
+      await expect(
+        wrapAgentCliSpawn("node", ["x.js"], { mode: undefined, writeScope: "workspace", cwd: dir, label: "test" }),
+      ).rejects.toThrow(/unset \(unconfined\)/)
+    })
+  })
+
+  it("refuses when the config file says off, even though the file is not where the scope comes from", async () => {
+    await withWorkspace(JSON.stringify({ adapterSpawn: { mode: "off", writeScope: "workspace" } }), async dir => {
+      await expect(
+        wrapAgentCliSpawn("node", ["x.js"], { mode: undefined, writeScope: "workspace", cwd: dir, label: "test" }),
+      ).rejects.toThrow(/commandSandboxWrites/)
+    })
+  })
+
+  it("a writeScope key in the config file never engages the scope", async () => {
+    await withWorkspace(JSON.stringify({ adapterSpawn: { mode: "workspace", writeScope: "workspace" } }), async dir => {
+      const [bin, args] = await wrapAgentCliSpawn("node", ["x.js"], { mode: undefined, cwd: dir, label: "test" }).catch(
+        () => ["node", ["x.js"]] as [string, string[]],
+      )
+      const text = [bin, ...args].join(" ")
+      expect(text.includes("(deny file-write*)")).toBe(false)
+    })
+  })
+
+  it.skipIf(!backendAvailable || process.platform !== "darwin")(
+    "with a mode and a scope, the Seatbelt profile closes writes outside the workspace",
+    async () => {
+      await withWorkspace(null, async dir => {
+        const [bin, args] = await wrapAgentCliSpawn("node", ["x.js"], {
+          mode: "workspace",
+          writeScope: "workspace",
+          cwd: dir,
+          label: "test",
+        })
+        expect(bin).toBe("sandbox-exec")
+        expect(args[1]).toContain("(deny file-write*)")
+      })
+    },
+  )
+})
+
+describe("wrapAgentCliSpawn — unreadable (closed paths)", () => {
+  it("refuses closed paths with mode \"off\" or no effective mode", async () => {
+    await withWorkspace(null, async dir => {
+      await expect(
+        wrapAgentCliSpawn("node", ["x.js"], { mode: "off", unreadable: ["/opt/x"], cwd: dir, label: "test" }),
+      ).rejects.toThrow(/commandSandboxUnreadable/)
+      await expect(
+        wrapAgentCliSpawn("node", ["x.js"], { mode: undefined, unreadable: ["/opt/x"], cwd: dir, label: "test" }),
+      ).rejects.toThrow(/unset \(unconfined\)/)
+    })
+  })
+
+  it.skipIf(!backendAvailable || process.platform !== "darwin")(
+    "expands ~/ and puts the deny after the built-in toolchain reads (keychain, gh)",
+    async () => {
+      await withWorkspace(null, async dir => {
+        const [bin, args] = await wrapAgentCliSpawn("node", ["x.js"], {
+          mode: "workspace",
+          unreadable: ["~/Library/Keychains", "~/.config/gh"],
+          cwd: dir,
+          label: "test",
+        })
+        expect(bin).toBe("sandbox-exec")
+        const profile = args[1]!
+        for (const p of [join(homedir(), "Library", "Keychains"), join(homedir(), ".config", "gh")]) {
+          expect(profile.lastIndexOf(`(deny file-read* file-write* (subpath "${p}"))`)).toBeGreaterThan(
+            profile.lastIndexOf(`(allow file-read* (subpath "${p}"))`),
+          )
+        }
+      })
+    },
+  )
+})
+
+describe("resolveUnreadablePaths — a closure never shrinks in silence", () => {
+  it("expands ~/ and keeps absolute paths", () => {
+    expect(resolveUnreadablePaths(["~/Library/Keychains", "/opt/x"], "/home/op")).toEqual([
+      "/home/op/Library/Keychains",
+      "/opt/x",
+    ])
+  })
+  it("refuses a $VAR, a relative path and a non-string instead of dropping or resolving it", () => {
+    expect(() => resolveUnreadablePaths(["$UNSET_VAR/secret"], "/home/op")).toThrow(/absolute path/)
+    expect(() => resolveUnreadablePaths(["relative/secret"], "/home/op")).toThrow(/absolute path/)
+    expect(() => resolveUnreadablePaths([""], "/home/op")).toThrow(/non-empty/)
+    expect(() => resolveUnreadablePaths([42 as unknown as string], "/home/op")).toThrow(/non-empty/)
+  })
+  it("wrapAgentCliSpawn refuses such a path rather than spawning with nothing closed", async () => {
+    await withWorkspace(null, async dir => {
+      await expect(
+        wrapAgentCliSpawn("node", ["x.js"], { mode: "workspace", unreadable: ["$UNSET_VAR/secret"], cwd: dir, label: "test" }),
+      ).rejects.toThrow(/commandSandboxUnreadable/)
+    })
+  })
+})

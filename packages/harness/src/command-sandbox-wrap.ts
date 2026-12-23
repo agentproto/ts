@@ -20,6 +20,7 @@ import {
   resolveCommandSandbox,
   type SandboxMode,
   type SandboxPolicy,
+  type SandboxWriteScope,
   type SandboxZones,
 } from "@agentproto/command-sandbox"
 
@@ -137,6 +138,27 @@ export function resolveConfinedReadPaths(
   return out
 }
 
+/**
+ * Expand the paths of a CLOSURE (`unreadable`): `~/…` against the operator's
+ * home, absolute paths as they are. Unlike {@link resolveConfinedReadPaths},
+ * which may drop a path it cannot resolve (nothing to grant), a closure must
+ * never shrink in silence, so a `$VAR`, a relative path or anything that is
+ * not a non-empty string is refused.
+ */
+export function resolveUnreadablePaths(paths: readonly string[], home: string = homedir()): string[] {
+  return paths.map(p => {
+    if (typeof p !== "string" || p.length === 0) {
+      throw new Error(`commandSandboxUnreadable: every path must be a non-empty string (got ${JSON.stringify(p)}).`)
+    }
+    if (p.startsWith("~/")) return join(home, p.slice(2))
+    if (p.startsWith("/")) return p
+    throw new Error(
+      `commandSandboxUnreadable: "${p}" must be an absolute path or start with "~/" ` +
+        `(no $VAR, no relative path): refusing to close fewer paths than asked.`,
+    )
+  })
+}
+
 export interface WrapAgentCliSpawnOptions {
   /**
    * `undefined` ⇒ this call site didn't explicitly choose a mode — falls
@@ -170,6 +192,21 @@ export interface WrapAgentCliSpawnOptions {
    * own boundary from a file the boundary is meant to make read-only).
    */
   zones?: SandboxZones
+  /**
+   * Limit writes to the workspace, the granted write paths and the OS scratch
+   * dirs (see `SandboxWriteScope`). Requires an effective mode of
+   * `"workspace"` / `"strict"`: with `"off"` or no mode the spawn is REFUSED,
+   * never silently run without the scope. Comes from the launch request only;
+   * the config file is never consulted for it.
+   */
+  writeScope?: SandboxWriteScope
+  /**
+   * Paths (absolute or `~/…`) closed for read and write on top of everything
+   * else, including the built-in toolchain reads. Requires an effective mode
+   * of `"workspace"` / `"strict"` (refused otherwise, like `writeScope`).
+   * Launch request only; the config file is never consulted for it.
+   */
+  unreadable?: string[]
   /** Adapter/arm identifier for the fail-closed error message. */
   label: string
 }
@@ -232,6 +269,16 @@ export async function wrapAgentCliSpawn(
 ): Promise<[string, string[]]> {
   const cfg = await loadAdapterSpawnSandboxConfig(opts.cwd)
   const mode = effectiveSpawnSandboxMode(opts, cfg.mode)
+  if ((opts.writeScope || opts.unreadable?.length) && (mode === undefined || mode === "off")) {
+    throw new Error(
+      `agent-cli '${opts.label}': commandSandboxWrites/commandSandboxUnreadable need ` +
+        `an active commandSandbox mode ("workspace" or "strict"), but the ` +
+        `effective mode is ${mode === undefined ? "unset (unconfined)" : '"off"'}. ` +
+        `Refusing to spawn without the requested confinement.`,
+    )
+  }
+  // Refused before any backend lookup: a malformed closure is refused on every host.
+  const unreadable = opts.unreadable?.length ? resolveUnreadablePaths(opts.unreadable) : undefined
   if (mode === undefined) return [bin, args]
   if (mode === "off" && opts.zones) {
     throw new Error(
@@ -271,6 +318,8 @@ export async function wrapAgentCliSpawn(
       ...(opts.extraWritePaths ?? []),
     ],
     ...(opts.zones ? { zones: opts.zones } : {}),
+    ...(opts.writeScope ? { writeScope: opts.writeScope } : {}),
+    ...(unreadable ? { unreadable } : {}),
     network: mode === "strict" || cfg.network === "deny" ? "deny" : "allow",
   }
   const wrapped = backend.wrap([bin, ...args], policy)

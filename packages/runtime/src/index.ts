@@ -143,7 +143,7 @@ import {
   type AdapterCapabilitiesLister,
 } from "./http/http-server.js"
 import { createSessionsRegistry } from "./sessions/sessions.js"
-import { canResume, SANDBOX_GONE_DEFAULT_RESTART_POLICY, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, APP_AGENT_META_KEY, SessionRetiredError, type SessionsRegistry, type SessionDescriptor, type PtyFactory } from "./sessions/contract.js"
+import { canResume, withSandboxEcho, SANDBOX_GONE_DEFAULT_RESTART_POLICY, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, APP_AGENT_META_KEY, SessionRetiredError, type SessionsRegistry, type SessionDescriptor, type PtyFactory } from "./sessions/contract.js"
 import { resolveTerminalQueryOptions } from "./terminal-query-responder.js"
 import { isRetired, resolveSuccessor } from "./automation/session-retirement.js"
 import { sweepWiringLifecycle, wireRetirementCleanup } from "./automation/retirement-cleanup.js"
@@ -3404,7 +3404,7 @@ export async function createGateway(
                 adapter: adapterSlug,
                 label: descriptor.label,
               })
-              return await adapter.startSession({
+              return await adapter.startSession(withSandboxEcho(descriptor, {
                 cwd,
                 ...(hasNativeConversation(descriptor) ? { resumeSessionId } : {}),
                 // Clamped to the caller's ceiling by the registry.
@@ -3462,7 +3462,7 @@ export async function createGateway(
                   [WORKSPACE_SLUG_ENV]: descriptor.workspaceSlug,
                   ...resumeCloudEnv,
                 }),
-              })
+              }))
             } catch (err) {
               console.warn(
                 `[agentproto] resumeAgent('${adapterSlug}', ${resumeSessionId}) failed: ${

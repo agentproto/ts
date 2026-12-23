@@ -37,6 +37,7 @@ export {
 } from "../lifecycle/resume.js"
 // The type contract, so one declaration can import values and types together.
 export type * from "./types.js"
+export { sandboxEcho, withSandboxEcho } from "./sandbox-echo.js"
 
 export const SESSIONS_FILE_PATH = (): string =>
   resolve(agentprotoHome(), "sessions.json")

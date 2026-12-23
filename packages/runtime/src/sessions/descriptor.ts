@@ -28,9 +28,9 @@ import type { SessionMessage } from "../messaging/session-message.js"
 import type { OutcomeDetail, SessionOutcome } from "../lifecycle/outcome.js"
 import type { ResolvedSessionSkill } from "../skill-imports.js"
 import type { TurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
-import type { OpenedPullRequest, PendingPromptView, QueuedPrompt, RestartPolicy, SandboxReattachRecord, SessionAccessProfileEcho, SessionAuthEcho, SessionCurrentPhase, SessionHandoff, SessionKind, SessionProvisioning, SessionStatus, SessionWatcherInfo } from "./types.js"
+import type { CommandSandboxEcho, OpenedPullRequest, PendingPromptView, QueuedPrompt, RestartPolicy, SandboxReattachRecord, SessionAccessProfileEcho, SessionAuthEcho, SessionCurrentPhase, SessionHandoff, SessionKind, SessionProvisioning, SessionStatus, SessionWatcherInfo } from "./types.js"
 
-export interface SessionDescriptor extends Omit<UsageDetail, "turns"> {
+export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSandboxEcho {
   id: string
   kind: SessionKind
   workspaceSlug: string

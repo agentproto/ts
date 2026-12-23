@@ -185,6 +185,10 @@ export interface SessionSummary {
   appServe?: SessionAppServeInfo
   /** Effective adapter confinement — see `SessionDescriptor.commandSandbox`. */
   commandSandbox?: "off" | "workspace" | "strict"
+  /** Write scope of that confinement — see `SessionDescriptor.commandSandboxWrites`. */
+  commandSandboxWrites?: "workspace"
+  /** Closed paths of that confinement — see `CommandSandboxEcho`. */
+  commandSandboxUnreadable?: string[]
   /** Read-time projection of the box's ledger liveness verdict — see
    *  `SessionDescriptor.sandboxAlive`. */
   sandboxAlive?: boolean
@@ -311,6 +315,8 @@ export function toSessionSummary(desc: SessionDescriptor): SessionSummary {
     sandboxPorts: desc.sandboxPorts,
     appServe: desc.appServe,
     commandSandbox: desc.commandSandbox,
+    commandSandboxWrites: desc.commandSandboxWrites,
+    commandSandboxUnreadable: desc.commandSandboxUnreadable,
     sandboxAlive: desc.sandboxAlive,
     sandboxCheckedAt: desc.sandboxCheckedAt,
   }

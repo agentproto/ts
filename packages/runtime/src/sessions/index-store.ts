@@ -63,6 +63,8 @@ export interface SessionIndexRestartConfig {
   postureCeiling?: unknown
   keepAlive?: boolean
   commandSandbox?: "off" | "workspace" | "strict"
+  commandSandboxWrites?: "workspace"
+  commandSandboxUnreadable?: string[]
   permissionHold?: boolean
   allowPromptFrom?: string[]
   /** The adapter's own conversation id and config dir: what a cold restart
@@ -184,6 +186,8 @@ export function indexEntryFromDescriptor(
   if (desc.postureCeiling !== undefined) restart.postureCeiling = desc.postureCeiling
   if (desc.keepAlive === true) restart.keepAlive = true
   if (desc.commandSandbox !== undefined) restart.commandSandbox = desc.commandSandbox
+  if (desc.commandSandboxWrites !== undefined) restart.commandSandboxWrites = desc.commandSandboxWrites
+  if (desc.commandSandboxUnreadable !== undefined) restart.commandSandboxUnreadable = [...desc.commandSandboxUnreadable]
   if (desc.permissionHold === true) restart.permissionHold = true
   if (desc.allowPromptFrom?.length) restart.allowPromptFrom = [...desc.allowPromptFrom]
   if (desc.adapterSessionId !== undefined) restart.adapterSessionId = desc.adapterSessionId

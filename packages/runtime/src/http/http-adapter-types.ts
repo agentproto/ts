@@ -5,7 +5,7 @@
  * Moved verbatim out of `http-server.ts`, which re-exports them.
  */
 import type { AcpMcpServer } from "@agentproto/acp"
-import type { SandboxMode } from "@agentproto/command-sandbox"
+import type { SandboxMode, SandboxWriteScope } from "@agentproto/command-sandbox"
 import type { AgentCliHandle } from "@agentproto/harness"
 import type { HarnessCapabilities, HookCapabilityView } from "@agentproto/provider-kit"
 import type { CatalogModelsQuery, CatalogModelsResponse } from "../catalog-models.js"
@@ -116,6 +116,12 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
      *  command-sandbox`'s `loadAdapterSpawnSandboxConfig`), or stays
      *  unconfined if that's unset too. */
     commandSandbox?: SandboxMode
+    /** Write scope of that confinement (`agent_start.commandSandboxWrites`),
+     *  forwarded to `runtime.start({ commandSandboxWrites })`. */
+    commandSandboxWrites?: SandboxWriteScope
+    /** Paths closed for read and write (`agent_start.commandSandboxUnreadable`),
+     *  forwarded to `runtime.start({ commandSandboxUnreadable })`. */
+    commandSandboxUnreadable?: string[]
     /** Extra env for the spawned adapter process — forwarded verbatim to the
      *  driver's `runtime.start({ env })`, which the AIP-45 driver already
      *  applies LAST (after manifest/mode/option env and billing-auth), so
@@ -190,6 +196,11 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
    *  an explicit `session:harness-warning` (or is refused when the app
    *  declares `boundaries.enforce: "required"`). */
   supportsFsZones?: boolean
+  /** True when `startSession` honours `commandSandboxWrites` and
+   *  `commandSandboxUnreadable` (the adapter's
+   *  own spawn goes through the OS sandbox write scope). Omitted/false ⇒ a
+   *  spawn asking for the scope is refused, never run without it. */
+  supportsCommandSandboxWrites?: boolean
   /** True when `startSession` honours `isolateHostContext`. */
   supportsHostContextIsolation?: boolean
   /** True when this adapter declares a real system-prompt channel for

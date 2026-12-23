@@ -22,7 +22,7 @@ import type { SessionConfigOption, SessionMode } from "@agentproto/acp/client"
  *  `"promptRequired"` (no host turn in flight — deliver as a prompt),
  *  `"unsupported"` (the agent can't / refused to steer). */
 export type SteerOutcome = "steered" | "promptRequired" | "unsupported"
-import type { SandboxMode } from "@agentproto/command-sandbox"
+import type { SandboxMode, SandboxWriteScope } from "@agentproto/command-sandbox"
 import type { MemoryDocument } from "@agentproto/memory"
 
 export type {
@@ -1579,6 +1579,24 @@ export interface AgentCliStartOptions {
    * see `define-agent-cli.ts` / `print-arm.ts` for where this is applied.
    */
   commandSandbox?: SandboxMode
+  /**
+   * `"workspace"` limits what the confined process may WRITE to the cwd, the
+   * granted extra write paths and the OS scratch dirs (Seatbelt otherwise only
+   * closes `$HOME`); reads are unchanged. Only meaningful with an effective
+   * `commandSandbox` of `"workspace"` / `"strict"`: with `"off"`, or with no
+   * mode at all, the spawn is refused rather than the field ignored. Launch
+   * request only: no config file can set or clear it.
+   */
+  commandSandboxWrites?: SandboxWriteScope
+  /**
+   * Absolute paths (or `~/…`) the confined process may neither read nor write,
+   * whatever else opens them: the built-in toolchain reads (`~/Library/
+   * Keychains`, `~/.config/gh`, …), the adapter's own grants and the extra read
+   * paths. Last rule of the profile. Needs an effective `commandSandbox` of
+   * `"workspace"` / `"strict"`; with `"off"` or no mode the spawn is refused.
+   * Launch request only: no config file can set or clear it.
+   */
+  commandSandboxUnreadable?: string[]
   /**
    * Host-declared filesystem zones for an app boundary (`app_run` / app
    * workflow sessions). Engages the OS sandbox unconditionally (Seatbelt /

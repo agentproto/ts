@@ -12,6 +12,7 @@ import { type SandboxAgentSessionHost, type SandboxSpec } from "@agentproto/sand
 import { readSandboxLedger, recordSandboxState, upsertSandboxLedger, type SandboxLedgerEntry } from "../../sandbox/ledger.js"
 import { sandboxAdapterBootPackages, sandboxInstallAdapterPackages } from "../../sandbox/adapters.js"
 import type { SandboxSpecInput } from "../session-spawn.js"
+import { commandSandboxUnreadableSchema } from "../field-schemas.js"
 
 /**
  * `installPackages` a sandbox spec already declares, normalized to non-empty
@@ -469,4 +470,36 @@ export async function resolveEffectiveCommandSandbox(
 
 export function harnessDeprecationPrefix(harness: string): string {
   return `harness "${harness}" is deprecated; `
+}
+
+/**
+ * Why a `commandSandboxWrites` / `commandSandboxUnreadable` request cannot be
+ * honored, or `undefined`. Both only exist inside a host confinement, so they
+ * are refused (never dropped) next to `commandSandbox: "off"`, a `sandbox` box
+ * or a `cloud` agent. The "no mode at all" case is refused by the driver at
+ * spawn, where the workspace config's mode is known.
+ */
+export function commandSandboxWritesProblem(input: {
+  commandSandbox?: SandboxMode
+  commandSandboxWrites?: unknown
+  commandSandboxUnreadable?: unknown
+  sandbox?: unknown
+  cloud?: unknown
+}): string | undefined {
+  const asked = input.commandSandboxWrites !== undefined ? "commandSandboxWrites" : input.commandSandboxUnreadable !== undefined ? "commandSandboxUnreadable" : undefined
+  if (asked === undefined) return undefined
+  if (input.commandSandboxWrites !== undefined && input.commandSandboxWrites !== "workspace") {
+    return `agent_start: commandSandboxWrites must be "workspace" (got ${JSON.stringify(input.commandSandboxWrites)}).`
+  }
+  const u = input.commandSandboxUnreadable
+  if (u !== undefined && !commandSandboxUnreadableSchema.safeParse(u).success) {
+    return "agent_start: commandSandboxUnreadable must be 1 to 64 absolute paths (or \"~/…\") of at most 4096 characters."
+  }
+  if (input.commandSandbox === "off") {
+    return `agent_start: ${asked} cannot be combined with commandSandbox "off".`
+  }
+  if (input.sandbox !== undefined || input.cloud !== undefined) {
+    return `agent_start: ${asked} confines this host's own process and cannot be combined with \`sandbox\` or \`cloud\`.`
+  }
+  return undefined
 }

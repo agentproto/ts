@@ -46,12 +46,22 @@
  * configured with.
  */
 
-import { existsSync, realpathSync, statSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, statSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
 export type SandboxMode = "off" | "workspace" | "strict"
+
+/**
+ * Write scope of a confinement. Absent keeps today's behavior: Seatbelt only
+ * closes `$HOME` and lets a process write anywhere else (another volume,
+ * `/tmp`, a checkout elsewhere). `"workspace"` limits writes to the workspace,
+ * `extraWritePaths` and the OS scratch dirs; reads outside `$HOME` do not
+ * change. Chosen by the launch request only, never by the config file the
+ * confined process could rewrite.
+ */
+export type SandboxWriteScope = "workspace"
 
 /** Per-workspace config read from `.agentproto/command-sandbox.json`. */
 export interface CommandSandboxConfig {
@@ -99,6 +109,17 @@ export interface SandboxPolicy {
    * zones (toolchain caches, the per-spawn claude config dir).
    */
   zones?: SandboxZones
+  /** See {@link SandboxWriteScope}. Ignored when `zones` is set (zones
+   *  already close every write outside the writable zones). */
+  writeScope?: SandboxWriteScope
+  /**
+   * Absolute paths denied for read AND write, whatever else opens them: the
+   * built-in toolchain reads, `extraReadPaths`, `extraWritePaths`, the
+   * workspace and every zone. Emitted last (Seatbelt) / mounted last (bwrap),
+   * for both the path as given and its real path. Same mechanism as
+   * `zones.unreadable`, usable without zones.
+   */
+  unreadable?: string[]
   network: "deny" | "allow"
 }
 
@@ -120,8 +141,9 @@ export interface CommandSandbox {
   readonly id: string
   /**
    * Wrap `argv` so the command runs confined, returning the new argv to spawn
-   * (e.g. `["sandbox-exec", "-p", <profile>, ...argv]`). Never throws —
-   * sandboxing is best-effort hardening, so an empty argv is returned as-is.
+   * (e.g. `["sandbox-exec", "-p", <profile>, ...argv]`). An empty argv is
+   * returned as-is. Throws {@link SandboxConfigError} (fail closed) when the
+   * workspace's sandbox config path is a broken symbolic link.
    */
   wrap(argv: string[], policy: SandboxPolicy): string[]
 }
@@ -336,8 +358,18 @@ const SEATBELT_SCRATCH_WRITE_PATHS: readonly string[] = [
 export function buildSeatbeltProfile(policy: SandboxPolicy): string {
   const home = homedir()
   const zones = policy.zones
+  const scoped = !zones && policy.writeScope === "workspace"
+  // Seatbelt judges the REAL path: with zones or a write scope, a symlinked
+  // grant (a cache under $HOME pointing at another volume, `/tmp`) must be
+  // resolved or its rule never matches. The lexical path is granted too when
+  // it differs, so the grant never depends on how the caller spelled it.
   const canon = (p: string): string =>
-    zones ? canonicalizePath(p) : resolve(p)
+    zones || scoped ? canonicalizePath(p) : resolve(p)
+  const grant = (ops: string, p: string): string[] => {
+    const paths = new Set([canon(p)])
+    if (scoped) paths.add(resolve(p))
+    return [...paths].map(x => `(allow ${ops} (subpath "${sbplQuote(x)}"))`)
+  }
   const ws = canon(policy.workspace)
   const parts = [
     "(version 1)",
@@ -377,22 +409,191 @@ export function buildSeatbeltProfile(policy: SandboxPolicy): string {
       )
     }
   } else {
-    parts.push(`(allow file-read* file-write* (subpath "${sbplQuote(ws)}"))`)
+    if (scoped) {
+      parts.push("(deny file-write*)")
+      for (const scratch of SEATBELT_SCRATCH_WRITE_PATHS) {
+        parts.push(`(allow file-read* file-write* (subpath "${scratch}"))`)
+      }
+    }
+    parts.push(...grant("file-read* file-write*", policy.workspace))
     for (const extra of policy.extraReadPaths) {
-      parts.push(`(allow file-read* (subpath "${sbplQuote(resolve(extra))}"))`)
+      parts.push(...grant("file-read*", extra))
     }
   }
   for (const extra of policy.extraWritePaths ?? []) {
-    parts.push(
-      `(allow file-read* file-write* (subpath "${sbplQuote(canon(extra))}"))`,
-    )
+    parts.push(...grant("file-read* file-write*", extra))
   }
   // Last, so no zone or extra path allow above can re-open them.
-  for (const u of zones?.unreadable ?? []) {
-    parts.push(`(deny file-read* file-write* (subpath "${sbplQuote(canon(u))}"))`)
+  for (const u of unreadablePaths(policy)) {
+    parts.push(`(deny file-read* file-write* (subpath "${sbplQuote(u)}"))`)
   }
   if (policy.network === "deny") parts.push("(deny network*)")
+  // The very last rules: nothing granted above can re-open them.
+  parts.push(...seatbeltConfigProtection(policy.workspace))
   return parts.join("")
+}
+
+/**
+ * Every path the policy closes (`unreadable` and `zones.unreadable`), each as
+ * given AND resolved through symlinks, so a link and its target are both
+ * covered. A path that does not exist yet keeps its resolved existing prefix:
+ * Seatbelt matches by path at access time, so a file created there later is
+ * denied too.
+ */
+function unreadablePaths(policy: SandboxPolicy): string[] {
+  const out = new Set<string>()
+  for (const u of [...(policy.zones?.unreadable ?? []), ...(policy.unreadable ?? [])]) {
+    out.add(canonicalizePath(u))
+    out.add(resolve(u))
+  }
+  return [...out]
+}
+
+/** Name of the directory that holds the sandbox config file. */
+const CONFIG_DIR_NAME = ".agentproto"
+
+/** The workspace's sandbox config path cannot be protected: launch refused. */
+export class SandboxConfigError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "SandboxConfigError"
+  }
+}
+
+/**
+ * Why the config path of `workspace` cannot be protected, or `undefined`.
+ * A `.agentproto` symbolic link (or a `command-sandbox.json` one) that does not
+ * lead to an existing directory (file) would let a confined process create the
+ * target and write the config through the link, and no rule can name a path
+ * that is only decided later. So such a workspace is refused at launch, with a
+ * message that says what to fix: a link chain that ends on an existing
+ * directory is fine (its real path is protected), anything else is not.
+ *
+ * `noLinks` (bubblewrap) refuses ANY link there. A mount protects the resolved
+ * directory, not the link inside the writable workspace, so the session could
+ * remove the link, make a real `.agentproto` and write its own config; and a
+ * link as the mount destination of the config file does not launch.
+ */
+export function configPathProblem(workspace: string, opts: { noLinks?: boolean } = {}): string | undefined {
+  const dirPath = join(canonicalizePath(workspace), CONFIG_DIR_NAME)
+  const isLink = (p: string): boolean => {
+    try {
+      return lstatSync(p).isSymbolicLink()
+    } catch {
+      return false
+    }
+  }
+  const refuse = (p: string, what: string): string =>
+    `refusing to launch confined: ${p} is a symbolic link that does not lead to an existing ${what}, ` +
+    `so the sandbox config it stands for cannot be protected. Remove the link or point it at an existing ${what}.`
+  if (opts.noLinks) {
+    for (const p of [dirPath, join(dirPath, "command-sandbox.json")]) {
+      if (isLink(p)) {
+        return (
+          `refusing to launch confined: ${p} is a symbolic link, and this sandbox cannot protect a linked ` +
+          `sandbox config (the session could replace the link with its own file). Replace the link with the real file or directory.`
+        )
+      }
+    }
+  }
+  let dir = dirPath
+  if (isLink(dirPath)) {
+    let cur = dirPath
+    for (let hops = 0; isLink(cur); hops++) {
+      if (hops >= 16) return refuse(dirPath, "directory")
+      cur = resolve(dirname(cur), readlinkSync(cur))
+    }
+    try {
+      if (!statSync(cur).isDirectory()) return refuse(dirPath, "directory")
+    } catch {
+      return refuse(dirPath, "directory")
+    }
+    dir = cur
+  }
+  const file = join(dir, "command-sandbox.json")
+  if (isLink(file)) {
+    try {
+      if (!statSync(file).isFile()) return refuse(file, "file")
+    } catch {
+      return refuse(file, "file")
+    }
+  }
+  return undefined
+}
+
+function assertConfigPath(workspace: string, opts: { noLinks?: boolean } = {}): void {
+  const problem = configPathProblem(workspace, opts)
+  if (problem) throw new SandboxConfigError(problem)
+}
+
+/**
+ * Seatbelt rules that stop a confined process from rewriting the sandbox
+ * config (`.agentproto/command-sandbox.json`) that decides how the NEXT
+ * session or `command_execute` call is confined. Always on, in every mode.
+ *
+ * The loaders read exactly `<workspace>/.agentproto/command-sandbox.json`
+ * (the cwd only: no parent or sub-directory search), so:
+ * - the file is denied for ANY write (modify, create, delete, rename onto,
+ *   chmod, hard link) at its real path and, by regex, at any depth. Seatbelt
+ *   matches the resolved path, so a symlinked `.agentproto` is covered by the
+ *   real-path rule;
+ * - the `.agentproto` directory cannot be deleted, renamed away or have its
+ *   mode changed (existing dir); when it does not exist yet, creating it at
+ *   the workspace root is denied too (otherwise a renamed-in directory could
+ *   carry a crafted file);
+ * - the workspace directory and each ancestor cannot be deleted, renamed or
+ *   chmod'ed, so the whole subtree cannot be swapped for another one.
+ * Everything else under the workspace (and under `.agentproto`) stays writable.
+ */
+function seatbeltConfigProtection(workspace: string): string[] {
+  const ws = canonicalizePath(workspace)
+  const dir = canonicalizePath(join(ws, CONFIG_DIR_NAME))
+  const file = canonicalizePath(join(dir, "command-sandbox.json"))
+  const dirOps = "file-write-unlink file-write-mode file-write-flags file-write-owner"
+  const rules = [
+    `(deny file-write* (regex #"/\\.agentproto/command-sandbox\\.json$"))`,
+    `(deny ${dirOps} (regex #"/\\.agentproto$"))`,
+    `(deny file-write* (literal "${sbplQuote(file)}"))`,
+    `(deny ${dirOps} (literal "${sbplQuote(dir)}"))`,
+  ]
+  if (!existsSync(dir)) {
+    rules.push(`(deny file-write-create (literal "${sbplQuote(dir)}"))`)
+  }
+  const ancestors = new Set<string>()
+  for (const start of [ws, dir]) {
+    for (let cur = start; ; cur = dirname(cur)) {
+      ancestors.add(cur)
+      if (dirname(cur) === cur) break
+    }
+  }
+  for (const a of ancestors) {
+    if (a === dir) continue
+    rules.push(`(deny ${dirOps} (literal "${sbplQuote(a)}"))`)
+  }
+  return rules
+}
+
+/**
+ * bubblewrap counterpart. A mount point cannot be deleted or renamed
+ * (EBUSY), so when the config file exists the config directory is bound onto
+ * itself (still writable for its other files) and the file is bound
+ * read-only on top. Cases:
+ * - `.agentproto` exists without the file, is read-only zoned, or resolves
+ *   outside the workspace: the whole directory is bound read-only;
+ * - `.agentproto` does not exist: nothing is added HERE. {@link bwrapSandbox}
+ *   `.wrap` first creates the empty directory (bwrap would create the mount
+ *   point on the host anyway, since the workspace is a host bind), so a fresh
+ *   workspace falls in the previous case: the directory is read-only for the
+ *   session and the config file cannot be created.
+ */
+function bwrapConfigProtection(workspace: string, zoned: boolean): string[] {
+  const ws = canonicalizePath(workspace)
+  const dir = canonicalizePath(join(ws, CONFIG_DIR_NAME))
+  if (!existsSync(dir)) return []
+  const file = join(dir, "command-sandbox.json")
+  const inside = dir === ws || dir.startsWith(ws.endsWith("/") ? ws : `${ws}/`)
+  if (zoned || !inside || !existsSync(file)) return ["--ro-bind", dir, dir]
+  return ["--bind", dir, dir, "--ro-bind", file, file]
 }
 
 /** macOS Seatbelt backend — wraps argv as `sandbox-exec -p <profile> …`. */
@@ -400,6 +601,7 @@ export const seatbeltSandbox: CommandSandbox = {
   id: "seatbelt",
   wrap(argv, policy) {
     if (argv.length === 0) return argv
+    assertConfigPath(policy.workspace)
     return ["sandbox-exec", "-p", buildSeatbeltProfile(policy), ...argv]
   },
 }
@@ -467,9 +669,10 @@ export function buildBwrapArgs(argv: string[], policy: SandboxPolicy): string[] 
     const p = resolve(extra)
     out.push("--bind-try", p, p)
   }
-  // Mounted last so no earlier bind can re-expose them.
-  for (const u of zones?.unreadable ?? []) {
-    const p = resolve(u)
+  // After every other bind so no earlier one can re-expose the config.
+  out.push(...bwrapConfigProtection(policy.workspace, zones !== undefined))
+  // Mounted last (after the config protection too) so nothing re-exposes them.
+  for (const p of unreadablePaths(policy)) {
     let isDir = false
     try {
       isDir = statSync(p).isDirectory()
@@ -484,11 +687,28 @@ export function buildBwrapArgs(argv: string[], policy: SandboxPolicy): string[] 
   return out
 }
 
+/**
+ * Create the (empty) `.agentproto` directory of an existing workspace so it
+ * can be bound read-only: bwrap cannot protect a path that does not exist, and
+ * would create the mount point on the host itself. Best effort; a read-only
+ * workspace needs nothing.
+ */
+function ensureBwrapConfigDir(workspace: string): void {
+  try {
+    const ws = canonicalizePath(workspace)
+    if (existsSync(ws)) mkdirSync(join(ws, CONFIG_DIR_NAME), { recursive: true })
+  } catch {
+    // read-only or racing: the protection then simply binds what exists
+  }
+}
+
 /** Linux bubblewrap backend — wraps argv as `bwrap <binds> -- …`. */
 export const bwrapSandbox: CommandSandbox = {
   id: "bwrap",
   wrap(argv, policy) {
     if (argv.length === 0) return argv
+    assertConfigPath(policy.workspace, { noLinks: true })
+    ensureBwrapConfigDir(policy.workspace)
     return ["bwrap", ...buildBwrapArgs(argv, policy)]
   },
 }

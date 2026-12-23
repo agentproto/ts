@@ -192,6 +192,20 @@ platform rather than silently running unconfined. `AGENTPROTO_ADAPTER_COMMAND_SA
 is the env-var escape hatch for the adapter-spawn axis (mirroring
 `AGENTPROTO_COMMAND_SANDBOX_MODE` for `command_execute`).
 
+The file is write-protected from inside any confinement (`workspace` or
+`strict`, both axes), with no option to turn that off: a confined process
+cannot modify, create, delete, rename, chmod or hard-link
+`<workspace>/.agentproto/command-sandbox.json`, nor rename or replace
+`.agentproto` or the workspace directory and its parents. The rule is the last
+one in the profile, so no `extraWritePaths` grant re-opens it; the rest of the
+workspace, including other files in `.agentproto`, stays writable. On Linux
+(bubblewrap) the config directory is a mount point and the file is bound
+read-only. When `.agentproto` does not exist yet, the launch creates the empty
+directory and binds it read-only (bwrap would create the mount point on the host
+anyway), so the config file cannot be created there; the difference is that such
+a session cannot write other files in that `.agentproto` either, and a
+`.agentproto` without the config file is bound read-only whole. A workspace whose `.agentproto` (or `command-sandbox.json`) is a symbolic link that does not lead to an existing directory (file) is refused at launch with a clear error, since the config it stands for cannot be protected: fix or remove the link. On macOS a link chain that ends on an existing directory is fine; with bubblewrap any link there is refused, because a mount cannot protect the link itself (the session could replace it). Change the file from outside the confinement.
+
 ## Open decision: promoting tier-2 to tier-1
 
 `claude-sdk` and `mastra-agent` both run behind a local ACP host

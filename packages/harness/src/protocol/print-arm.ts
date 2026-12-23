@@ -26,7 +26,7 @@ import { spawn } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
 import { createInterface } from "node:readline"
 import { join } from "node:path"
-import type { SandboxMode } from "@agentproto/command-sandbox"
+import type { SandboxMode, SandboxWriteScope } from "@agentproto/command-sandbox"
 import { toFileBasedMcpServers } from "../mcp-servers.js"
 import { terminateChildTree } from "../process-tree.js"
 import { registerChildPid, unregisterChildPid } from "../child-registry.js"
@@ -64,6 +64,10 @@ export interface PrintArmOptions {
    *  `AgentCliStartOptions.commandSandbox` in `../types.ts` and
    *  `wrapAgentCliSpawn`'s doc for the fail-closed contract. */
   commandSandbox?: SandboxMode
+  /** See `AgentCliStartOptions.commandSandboxWrites`. */
+  commandSandboxWrites?: SandboxWriteScope
+  /** See `AgentCliStartOptions.commandSandboxUnreadable`. */
+  commandSandboxUnreadable?: string[]
   /** Extra write-capable paths beyond the default toolchain set, e.g. the
    *  per-session `CLAUDE_CONFIG_DIR` temp dir set up by the caller. */
   extraWritePaths?: string[]
@@ -181,6 +185,8 @@ export function createPrintSession(
       // spawn in `define-agent-cli.ts`; see `wrapAgentCliSpawn`'s doc.
       const [execBin, execArgs] = await wrapAgentCliSpawn(opts.bin, args, {
         mode: opts.commandSandbox,
+        ...(opts.commandSandboxWrites ? { writeScope: opts.commandSandboxWrites } : {}),
+        ...(opts.commandSandboxUnreadable ? { unreadable: opts.commandSandboxUnreadable } : {}),
         cwd: opts.cwd,
         ...(opts.extraWritePaths ? { extraWritePaths: opts.extraWritePaths } : {}),
         ...(opts.extraReadPaths ? { extraReadPaths: opts.extraReadPaths } : {}),
