@@ -54,7 +54,7 @@ describe("buildInflightView", () => {
     const merged = rec({
       status: "in_progress",
       owner: "live",
-      prs: [{ url: "https://example.test/pr/1", state: "merged", linkedBy: "mention" }],
+      prs: [{ url: "https://example.test/pr/1", number: 1, state: "merged", linkedBy: "mention" }],
     })
     const done = rec({ status: "done" })
 
@@ -96,14 +96,14 @@ describe("buildInflightView", () => {
     expect(buildInflightView([t], { now: NOW, staleDays: 2 }).toResume.total).toBe(1)
   })
 
-  it("ignores a PR that is not merged, not mention-linked, unmarked, or a missing `prs`", () => {
-    const open = rec({ prs: [{ url: "u", state: "open", linkedBy: "mention" }] })
-    const other = rec({ prs: [{ url: "u", state: "merged", linkedBy: "branch" }] })
-    const unmarked = rec({ prs: [{ url: "u", state: "merged" }] })
+  it("ignores a PR that is not merged, not mention-linked, or a missing `prs`", () => {
+    const open = rec({ prs: [{ url: "u", number: 1, linkedBy: "mention" }] })
+    const other = rec({ prs: [{ url: "u", number: 1, state: "merged", linkedBy: "closing-word" }] })
+    const unmarked = rec({ prs: [{ url: "u", number: 1, state: "merged", linkedBy: "spawn" }] })
     const none = rec({})
     const view = buildInflightView([open, other, unmarked, none], { now: NOW })
     expect(view.toConfirm.total).toBe(0)
-    const viaDate = rec({ prs: [{ url: "u2", linkedBy: "mention", mergedAt: iso(1000) }] })
+    const viaDate = rec({ prs: [{ url: "u2", number: 2, linkedBy: "mention", mergedAt: iso(1000) }] })
     expect(ids(buildInflightView([viaDate], { now: NOW }).toConfirm.items)).toEqual([viaDate.taskId])
   })
 
