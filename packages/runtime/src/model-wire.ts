@@ -17,6 +17,7 @@ import {
   stripFixedNativeVendor,
   stripRouteSuffix,
 } from "@agentproto/model-catalog/route-identity"
+import { getModelProvider } from "@agentproto/model-catalog/llm"
 import { WIDENING_ROUTES } from "./catalog-models.js"
 
 export interface ModelWireOptions {
@@ -50,6 +51,10 @@ export interface ModelWireOptions {
    * stripped to bare before the wire, same as today).
    */
   modelDerivedApiKey?: boolean
+  /** `AdapterAuthDescriptor.modelProviders`: the ids this adapter's own menu
+   *  declares. Lets a `modelDerivedApiKey` adapter receive a short model name
+   *  under the `<provider>/<id>` form it declares. */
+  modelProviders?: Readonly<Record<string, string>>
   /**
    * Adapter slug. Hermes (ACP) keeps `model.provider` from its own
    * config.yaml and ignores HERMES_INFERENCE_PROVIDER, so the only per-session
@@ -89,6 +94,22 @@ export function adapterProviderField(
 }
 
 /**
+ * The id an adapter's own menu declares for a short name (`claude-sonnet-5-5`).
+ * Billing resolves a short name through the catalog, but these adapters read
+ * the provider off the id's prefix and refuse one without it. The entry must
+ * bill the provider billing resolved (the gateway, else the catalog's); its
+ * prefix can be spelled differently (pi: `moonshotai/…` billed to `moonshot`).
+ * No entry, or several, leaves the name as given.
+ */
+function declaredIdOf(bare: string, opts: ModelWireOptions): string | undefined {
+  const menu = opts.modelProviders
+  if (menu === undefined || bare.includes("/") || Object.hasOwn(menu, bare)) return undefined
+  const provider = opts.gateway ?? getModelProvider(bare)
+  const ids = Object.keys(menu).filter(id => menu[id] === provider && id.endsWith(`/${bare}`))
+  return ids.length === 1 ? ids[0] : undefined
+}
+
+/**
  * Normalize a catalog model id to the value the adapter's wire actually
  * expects.
  *
@@ -113,6 +134,10 @@ export function normalizeModelForWire(
     ) {
       return `${opts.gateway}:${bare}`
     }
+    // Before the router re-prefix below, which would build an id the adapter
+    // may not declare (`openrouter/claude-…` for `openrouter/anthropic/claude-…`).
+    const declared = opts.modelDerivedApiKey ? declaredIdOf(bare, opts) : undefined
+    if (declared !== undefined) return declared
     // Re-add the router as a literal leading segment for a model-derived-
     // API-key adapter billed through a widening gateway — see
     // `ModelWireOptions.modelDerivedApiKey`'s doc. `startsWith` guards

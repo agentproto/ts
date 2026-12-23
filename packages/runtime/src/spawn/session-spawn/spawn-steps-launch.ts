@@ -9,7 +9,7 @@ import { getModelListSource } from "../../model-list-store.js"
 import { createPreparationLink } from "../../git/preparation-link.js"
 import { resolveSpawnDefaults, resolveAuthSpec, AuthResolutionError, resolveSubscriptionCredential, SubscriptionSourceError, modelIdPrefixProvider, subscriptionSurfaceFor, resolveDefaultContextProfile, harnessDefaultsFor, inferAnthropicCompatibleGatewayProvider, type AuthEcho, type CredentialSource, forwardedSubaccountAuthInputs } from "../../config/spawn-defaults.js"
 import { loadImportedSkills, resolveSessionSkills, type ResolvedSessionSkill } from "../../skill-imports.js"
-import { buildRouteAwareLaunchConfig, type RouteAwareLaunchConfig } from "../../config/launch-config.js"
+import { buildRouteAwareLaunchConfig, modelIdInputs, type RouteAwareLaunchConfig } from "../../config/launch-config.js"
 import { resolveClaudeCodeOauthToken, verifyLocalLoginPresent } from "../../accounts/claude-code-oauth-source.js"
 import { getProviderKey } from "../../accounts/providers-store.js"
 import { getModelProvider } from "@agentproto/model-catalog/llm"
@@ -601,6 +601,7 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
     ctx.authSpec = result.authSpec
     authEcho = result.authEcho
     accessProfileEcho = result.accessProfileEcho
+    if (result.warning !== undefined) ctx.spawnWarnings.push(`agent_start: ${result.warning}`)
     if (result.resolvedRouteGateway !== undefined) {
       resolvedRouteGateway = result.resolvedRouteGateway
       profileResolvedRoute = { gateway: result.resolvedRouteGateway }
@@ -973,7 +974,7 @@ export async function composeSpawnPrompt(ctx: SpawnContext): Promise<SpawnAgentS
       declaredOptions: resolved?.declaredOptions,
       routeSelection: resolved?.routeSelection,
       adapterProvider: effectiveAdapterProvider(ctx.input.adapter, resolved?.authDescriptor?.provider, (ctx.input.route ?? ctx.descriptorRoute ?? profileResolvedRoute)?.gateway),
-      modelDerivedApiKey: resolved?.authDescriptor?.modelDerivedApiKey,
+      ...modelIdInputs(resolved?.authDescriptor),
       skills: spawnDefaults.skills,
       prefix: "agent_start",
     })

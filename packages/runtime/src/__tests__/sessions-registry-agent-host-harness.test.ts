@@ -20,6 +20,16 @@ import { SessionsRegistryAgentHost } from "../sessions/registry-agent-host.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 
+const accessState = vi.hoisted(() => ({ result: undefined as unknown }))
+vi.mock("../spawn/session-spawn.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../spawn/session-spawn.js")>()
+  return {
+    ...actual,
+    resolveAccessProfileAuth: (input: Parameters<typeof actual.resolveAccessProfileAuth>[0]) =>
+      accessState.result ?? actual.resolveAccessProfileAuth(input),
+  }
+})
+
 function fakeAgentSession(): AgentSessionLike {
   return {
     sessionId: "acp_test",
@@ -150,6 +160,22 @@ describe("SessionsRegistryAgentHost.spawn — harness (host branch)", () => {
       }),
     ).rejects.toThrow(/access profile failed \(access_profile_not_found\)/)
     expect(startSession).not.toHaveBeenCalled()
+  })
+
+  it("reports a step's access profile that is not the login really billed", async () => {
+    const { registry, sessionEvents, resolveAgentAdapter, events } = makeFixture()
+    const host = new SessionsRegistryAgentHost(registry, sessionEvents, resolveAgentAdapter)
+    accessState.result = {
+      ok: true,
+      warning: "billed elsewhere",
+      accessProfileEcho: { profileRef: "p", endpoint: "openai", method: "oauth-bearer" },
+    }
+    try {
+      await host.spawn("mock", { cwd: "/tmp", stepId: "s1", access: { profileRef: "p" } })
+    } finally {
+      accessState.result = undefined
+    }
+    expect(events.find(e => e.type === "session:harness-warning")).toMatchObject({ warnings: ["billed elsewhere"] })
   })
 
   it("emits no warning when harness carries only supported fields", async () => {

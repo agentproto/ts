@@ -398,6 +398,35 @@ describe("SessionsRegistry.setModel", () => {
     reg.shutdown()
   })
 
+  it("completes a short model name into the id the adapter declares", async () => {
+    const session = recordingAgentSession()
+    const reg = createSessionsRegistry({
+      persist: false,
+      resolveAgentAdapter: async () => ({
+        startSession: async () => recordingAgentSession(),
+        commandPreview: "opencode",
+        routeSelection: "derived-from-model",
+        authDescriptor: {
+          modelDerivedApiKey: true,
+          modelProviders: { "anthropic/claude-opus-4-8": "anthropic" },
+        },
+      }),
+    })
+    const desc = reg.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: session,
+      adapterSlug: "opencode",
+      model: "anthropic/claude-sonnet-5",
+      routeSelection: "derived-from-model",
+      modelDerivedApiKey: true,
+    })
+
+    await reg.setModel(desc.id, "claude-opus-4-8")
+    expect(session.lastSetModel).toBe("anthropic/claude-opus-4-8")
+    reg.shutdown()
+  })
+
   it("keeps the cross-route guard and does not call setModel across routes", async () => {
     const reg = createSessionsRegistry({ persist: false })
     const session = recordingAgentSession()

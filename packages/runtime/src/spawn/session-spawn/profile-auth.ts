@@ -83,6 +83,9 @@ export interface AccessProfileAuthResult {
    *  explicit `route: {gateway}` would be. Absent when the caller pinned a
    *  route themselves or the profile resolved on a direct endpoint. */
   resolvedRouteGateway?: string
+  /** Set when the adapter's CLI bills its own login instead of the login the
+   *  profile names. The spawn stays allowed: that login was verified. */
+  warning?: string
   accessProfileEcho: {
     profileRef: string
     label?: string
@@ -514,6 +517,7 @@ export async function resolveAccessProfileAuth(
   let apiKeyCredential: string | undefined
   let externalSubscriptionVerified = false
   let codexLoginHome: string | undefined
+  let warning: string | undefined
   // File-based (external) subscription — codex/mastracode/opencode:
   // the CLI reads its OWN login file, so a source-backed profile injects
   // NOTHING. Verify the login is present (fail-loud) and let
@@ -569,6 +573,13 @@ export async function resolveAccessProfileAuth(
           adapter,
           subscriptionOauthMethodId(authDescriptor, profile.endpoint),
         )
+        // The in-process Mastra Code arm reads the CLI's own login file.
+        const loginOwner = adapter === "mastracode-inprocess" ? "mastracode" : adapter
+        if (profile.source !== adapter && profile.source !== loginOwner) {
+          warning =
+            `profile "${profile.id}" is not the login this session uses. ${adapter} reads only its own ` +
+            `${profile.endpoint} login, so the turns are billed to the account signed in there.`
+        }
       }
       externalSubscriptionVerified = true
     } catch (err) {
@@ -660,6 +671,7 @@ export async function resolveAccessProfileAuth(
     authSpec,
     authEcho,
     ...(resolvedRouteGateway !== undefined ? { resolvedRouteGateway } : {}),
+    ...(warning !== undefined ? { warning } : {}),
     accessProfileEcho: {
       profileRef: profile.id,
       ...(profile.label !== undefined ? { label: profile.label } : {}),
