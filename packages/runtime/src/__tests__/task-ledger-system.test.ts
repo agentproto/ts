@@ -38,7 +38,7 @@ function harness(extra: { persistPath?: string; systemActorId?: string } = {}) {
 function mk(ledger: ReturnType<typeof harness>["ledger"], input: Parameters<typeof ledger.create>[0] = { title: "t" }, caller = OPERATOR): TaskRecord {
   const r = ledger.create(input, caller)
   if (!r.ok) throw new Error("create failed")
-  return r.task
+  return { ...r.task } // a snapshot: the ledger mutates its own record in place
 }
 
 const EVIDENCE = { source: "pr-merged", ref: "https://example.test/pr/1" } as const
@@ -69,29 +69,50 @@ describe("applySystem", () => {
     expect(ledger.get(t.taskId, OPERATOR)).toMatchObject({ status: "cancelled", closedReason: "stale" })
   })
 
-  it("refuses a stale rev, a human owner, a hold and a missing link, writing nothing", () => {
+  const refuses = (
+    setup: (ledger: ReturnType<typeof harness>["ledger"], t: TaskRecord) => number,
+    opts: { expect?: { blockedBy?: string }; blockedBy?: string[] },
+    reason: string,
+  ): void => {
     const { ledger, seen } = harness()
-    const a = mk(ledger)
-    ledger.update({ taskId: a.taskId, rev: a.rev, title: "edited" }, OPERATOR)
-    expect(ledger.applySystem(a.taskId, { status: "done" }, { rev: a.rev, evidence: EVIDENCE })).toMatchObject({ ok: false, stale: true, reason: "rev" })
-
-    const h = mk(ledger)
-    const rev = h.rev
-    ledger.update({ taskId: h.taskId, rev, owner: "human" }, OPERATOR)
-    expect(ledger.applySystem(h.taskId, { status: "done" }, { rev: rev + 1, evidence: EVIDENCE })).toMatchObject({ stale: true, reason: "human-owner" })
-
-    const k = mk(ledger)
-    ledger.update({ taskId: k.taskId, rev: k.rev, hold: { kind: "needs-input", reason: "asks" } }, OPERATOR)
-    expect(ledger.applySystem(k.taskId, { status: "done" }, { rev: k.rev + 1, evidence: EVIDENCE })).toMatchObject({ stale: true, reason: "hold" })
-
-    const l = mk(ledger, { title: "l", blockedBy: ["x"] })
-    expect(ledger.applySystem(l.taskId, { status: "done" }, { rev: l.rev, evidence: EVIDENCE, expect: { blockedBy: "y" } })).toMatchObject({ stale: true, reason: "link-missing" })
-    expect(ledger.applySystem("nope", { status: "done" }, { rev: 0, evidence: EVIDENCE })).toMatchObject({ stale: true, reason: "not-found" })
-
-    for (const id of [a.taskId, h.taskId, k.taskId, l.taskId]) {
-      expect(ledger.get(id, OPERATOR)?.status).toBe("pending")
-    }
+    const t = mk(ledger, { title: "t", ...(opts.blockedBy ? { blockedBy: opts.blockedBy } : {}) })
+    const rev = setup(ledger, t)
+    const res = ledger.applySystem(t.taskId, { status: "done" }, { rev, evidence: EVIDENCE, ...(opts.expect ? { expect: opts.expect } : {}) })
+    expect(res).toMatchObject({ ok: false, stale: true, reason })
+    expect(ledger.get(t.taskId, OPERATOR)).toMatchObject({ status: "pending", rev: t.rev + (reason === "link-missing" ? 0 : 1) })
+    expect(ledger.get(t.taskId, OPERATOR)?.verification).toBeUndefined()
     expect(seen.filter(e => e.actor === "system")).toHaveLength(0)
+  }
+
+  it("refuses a stale rev, writing nothing", () => {
+    // The decision was taken at `t.rev`; the task is edited before the write lands.
+    refuses((ledger, t) => {
+      ledger.update({ taskId: t.taskId, rev: t.rev, title: "edited" }, OPERATOR)
+      return t.rev
+    }, {}, "rev")
+  })
+
+  it("refuses a task that turned human-owned in between, writing nothing", () => {
+    refuses((ledger, t) => {
+      ledger.update({ taskId: t.taskId, rev: t.rev, owner: "human" }, OPERATOR)
+      return t.rev + 1
+    }, {}, "human-owner")
+  })
+
+  it("refuses a task put on hold in between, writing nothing", () => {
+    refuses((ledger, t) => {
+      ledger.update({ taskId: t.taskId, rev: t.rev, hold: { kind: "needs-input", reason: "asks" } }, OPERATOR)
+      return t.rev + 1
+    }, {}, "hold")
+  })
+
+  it("refuses when the expected link is gone, writing nothing", () => {
+    refuses((_ledger, t) => t.rev, { blockedBy: ["x"], expect: { blockedBy: "y" } }, "link-missing")
+  })
+
+  it("refuses an unknown task", () => {
+    const { ledger } = harness()
+    expect(ledger.applySystem("nope", { status: "done" }, { rev: 0, evidence: EVIDENCE })).toMatchObject({ stale: true, reason: "not-found" })
   })
 
   it("closes an in_progress task to done with evidence, owner untouched like a normal close", () => {
