@@ -23,6 +23,8 @@ import { SHARED_CLAUDE_DESKTOP_ID } from "../messaging/session-message.js"
 import { CREATED_TOOL_APPROVAL_KIND, describeCreatedToolApproval } from "../tools/create-tool-tool.js"
 import { jsonTolerant } from "../json-tolerant.js"
 import { ApprovalError, type ApprovalApprover } from "./types.js"
+import { personalFromCaller, refuseDaemonOnlyFields } from "./request-intake/caller-fields.js"
+import { newOperationId } from "./request-intake/operation-id.js"
 import { cappedExpiresAt, describeRequestableTarget } from "./requestable-targets.js"
 import { loadConfig } from "../config/config.js"
 import { resolveMode, toolModesFromConfig } from "../tool-mode/index.js"
@@ -150,6 +152,16 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       appId: z.string().optional().describe("Optional owning app id."),
       category: z.unknown().optional().describe("Refused: the daemon computes the category."),
       source: z.unknown().optional().describe("Refused: the daemon computes the origin."),
+      operationId: z.unknown().optional().describe("Refused: the daemon creates it."),
+      subjects: z.unknown().optional().describe("Refused: the daemon computes them."),
+      voluntary: z.unknown().optional().describe("Refused: the daemon sets it."),
+      policyRuleId: z.unknown().optional().describe("Refused: the daemon writes it."),
+      policyRuleIds: z.unknown().optional().describe("Refused: the daemon writes them."),
+      control: z.unknown().optional().describe("Refused: the daemon computes it."),
+      reason: z.unknown().optional().describe("Refused: the daemon computes it. Give your reason in `reopenReason` or in the preview."),
+      personal: z.boolean().optional().describe("true = only the owner in person may answer. You can ask for it, never waive it: false is refused."),
+      reopens: z.string().min(1).optional().describe("The id of a request that was refused. Only with `reopenReason`: a new reason, for this same content, sent to whoever said no."),
+      reopenReason: z.string().min(1).optional().describe("The new reason for `reopens`."),
       expiresAt: z.iso.datetime().optional().describe("Optional ISO timestamp after which a pending request auto-expires."),
       wake: z
         .boolean()
@@ -177,6 +189,11 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
         return jsonContent({ error: "category and source are computed by the daemon; remove them from the request" })
       }
       try {
+        refuseDaemonOnlyFields(input)
+        const personal = personalFromCaller(input.personal)
+        if ((input.reopens === undefined) !== (input.reopenReason === undefined)) {
+          throw new ApprovalError("reopen_invalid", "reopens and reopenReason go together")
+        }
         let { title, preview } = input
         let kind = input.kind
         let payload = input.payload
@@ -204,7 +221,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
           if (!workspace) throw new Error(`${CREATED_TOOL_APPROVAL_KIND}: no workspace on this surface, refusing.`)
           ;({ title, preview } = await describeCreatedToolApproval(workspace, payload))
         }
-        const record = engine.request(
+        const { record, reused } = engine.openRequest(
           {
             kind: kind!,
             ...(input.target !== undefined || kind === CREATED_TOOL_APPROVAL_KIND
@@ -233,6 +250,16 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
               : {}),
             ...(reach !== undefined ? { reach } : {}),
             ...(input.consumableByAgent ? { consumableByAgent: true } : {}),
+            // One call, one request: a repeat finds the open request or the approval not yet consumed, and a no still binds the content.
+            intake: {
+              operationId: newOperationId(),
+              reuse: true,
+              enforceRefusal: true,
+              ...(personal ? { personal } : {}),
+              ...(input.reopens !== undefined && input.reopenReason !== undefined
+                ? { reopens: { requestId: input.reopens, reason: input.reopenReason } }
+                : {}),
+            },
           },
           requester(),
         )
@@ -243,9 +270,13 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
         const wakeReason = callerSessionId === undefined ? "unidentified" : "shared_identity"
         return jsonContent({
           ...withCardMeta(record),
-          ...(wakeDropped ? { wakeSet: false, wakeReason } : {}),
+          ...(reused ? { reused: true } : {}),
+          ...(wakeDropped && !reused ? { wakeSet: false, wakeReason } : {}),
         })
       } catch (err) {
+        if (err instanceof ApprovalError) {
+          return jsonContent({ error: err.message, code: err.code, ...err.detail })
+        }
         return jsonContent({ error: err instanceof Error ? err.message : String(err) })
       }
     },

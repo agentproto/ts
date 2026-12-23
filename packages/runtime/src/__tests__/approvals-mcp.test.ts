@@ -313,8 +313,9 @@ describe("Approvals MCP: reach on approval_request", () => {
 
   it("stores reach: false and urgency normal or digest", async () => {
     client = await connectClient("sess_model")
-    for (const reach of [false, { urgency: "normal" }, { urgency: "digest" }]) {
-      const created = parse(await client.callTool({ name: "approval_request", arguments: { ...base, reach } }))
+    for (const [n, reach] of [false, { urgency: "normal" }, { urgency: "digest" }].entries()) {
+      // A repeat of the same content from the same session finds its request: each one asks for something else.
+      const created = parse(await client.callTool({ name: "approval_request", arguments: { ...base, payload: { n }, reach } }))
       expect(engine.get(String(created.id))?.reach).toEqual(reach)
     }
   })

@@ -73,6 +73,8 @@ import { parseProducerTarget } from "./producer-target.js"
 import { cappedExpiresAt } from "./requestable-targets.js"
 import { invalidApprovalFilter, parseApprovalFilter } from "./filter.js"
 import { WEB_CLICK_CHANNEL } from "./registry.js"
+import { daemonOnlyFieldSupplied } from "./request-intake/caller-fields.js"
+import { newOperationId } from "./request-intake/operation-id.js"
 
 /** One adapter decide surface: the channel id its route decides as, and
  *  the shared bearer secret gating that route. This list (wired from host
@@ -316,8 +318,17 @@ function errorStatus(code: ApprovalError["code"]): number {
     case "approval_not_approved":
     case "approval_expired":
       return 409
+    case "refused_content":
+    case "exception_closed":
+    case "personal_only":
+    case "owner_unknown":
+    case "target_mismatch":
+    case "subject_not_covered":
+      return 403
     case "payload_mismatch":
     case "no_agent_identity":
+    case "field_not_allowed":
+    case "reopen_invalid":
       return 400
   }
 }
@@ -471,6 +482,11 @@ export async function handleApprovals(
       json(res, 400, { error: "invalid_body", message: "body must include payload (and kind and title unless target names a requestable target)" })
       return true
     }
+    const forbidden = daemonOnlyFieldSupplied(body)
+    if (forbidden !== undefined) {
+      json(res, 400, { error: "field_not_allowed", message: `${forbidden} is written by the daemon; remove it from the request` })
+      return true
+    }
     const wake = parseWake(body.wake)
     const reach = parseReach(body.reach)
     if (!reach.ok) {
@@ -513,6 +529,8 @@ export async function handleApprovals(
           // `reach: false` would keep a requestable target's request from ever being announced.
           ...(reach.reach !== undefined && !(checked.described && reach.reach === false) ? { reach: reach.reach } : {}),
           ...(originSession.originSessionId ? { originSessionId: originSession.originSessionId } : {}),
+          // The call enters the daemon here: it gets its operation. A producer over HTTP cannot prove a requester, so nothing is reused.
+          intake: { operationId: newOperationId() },
         },
         requester,
       )
