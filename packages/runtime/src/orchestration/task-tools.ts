@@ -241,6 +241,7 @@ export function registerTaskTools(
     closedReason: t.closedReason,
     hold: t.hold,
     verification: t.verification,
+    prs: t.prs,
     releasedAt: t.meta?.releasedAt,
     expiresAt: t.expiresAt,
   })

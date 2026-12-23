@@ -1068,7 +1068,7 @@ export function makePrStateResolver(): PrStateResolver {
     if (raw === null) return null
     let parsed: { state?: unknown; mergedAt?: unknown }
     try {
-      parsed = JSON.parse(raw) as { state?: unknown; mergedAt?: unknown }
+      parsed = JSON.parse(raw) as typeof parsed
     } catch {
       return null
     }
@@ -1089,6 +1089,31 @@ export function makePrStateResolver(): PrStateResolver {
         return { state: "open" }
       default:
         return null
+    }
+  }
+}
+
+/**
+ * The PR text reader behind the runtime's task links: a PR's title, head
+ * branch and body joined, so `Closes task_…` and mentions can be found. A
+ * separate `gh` call from {@link makePrStateResolver}, made once when a PR is
+ * opened (and retried on later sweeps while it fails), never by the periodic
+ * state sweep. `null` when the forge could not be asked.
+ */
+export function makePrTextReader(): (prUrl: string) => Promise<string | null> {
+  return async prUrl => {
+    if (!/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(prUrl)) return null
+    const raw = await new Promise<string | null>(resolvePromise => {
+      execFile("gh", ["pr", "view", prUrl, "--json", "title,headRefName,body"], { encoding: "utf8" }, (err, stdout) =>
+        resolvePromise(err ? null : stdout),
+      )
+    })
+    if (raw === null) return null
+    try {
+      const parsed = JSON.parse(raw) as { title?: unknown; headRefName?: unknown; body?: unknown }
+      return [parsed.title, parsed.headRefName, parsed.body].filter((v): v is string => typeof v === "string" && v !== "").join("\n")
+    } catch {
+      return null
     }
   }
 }

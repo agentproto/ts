@@ -221,4 +221,15 @@ describe("agent_start, the reuse marker", () => {
       ),
     ).toEqual({ id: "sess_existing", status: "running", deduped: true, dedupeSource: "worktree-cwd" })
   })
+
+  it("keeps taskClaim and taskClaimReason through fields", () => {
+    const descriptor = { id: "sess_a", kind: "agent-cli", status: "running" } as SessionDescriptor
+    expect(
+      buildAgentStartResponseBody(
+        descriptor,
+        { taskClaim: "linked-only", taskClaimReason: "hold", output: ["hi"] },
+        { fields: ["status"] },
+      ),
+    ).toEqual({ id: "sess_a", status: "running", taskClaim: "linked-only", taskClaimReason: "hold" })
+  })
 })

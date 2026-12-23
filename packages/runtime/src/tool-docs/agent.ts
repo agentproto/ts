@@ -100,6 +100,17 @@ export const agentToolDoc = defineToolFamilyDoc({
             "The daemon boots the box, clones the workspace's remote into it and spawns the harness there; `sandboxId` and `sandboxProvider` appear on the descriptor.",
         },
         {
+          label: "Spawn an executor for a task",
+          args: {
+            harness: "claude-code",
+            cwd: "/path/to/repo",
+            taskId: "task_0196a1b2",
+            prompt: "Do the task.",
+          },
+          outcome:
+            "The session is recorded on the task and claims it, like `task_claim` (`taskClaim: \"claimed\"`). The task is looked up as the spawning caller, and its board is stamped on the child. A call that reused an existing session answers `taskClaimReason: \"deduped\"`. If the task is owned (including by `human`), is `awaiting_approval` or has a `hold`, or the claim loses a race, the session is only linked (`taskClaim: \"linked-only\"` with `taskClaimReason`). Pull requests it opens are recorded on the task (`prs`, see `task_list`). Not `resumeFrom.taskId`, which resumes a dead session.",
+        },
+        {
           label: "Retry-safe spawn",
           args: {
             harness: "claude-code",
@@ -112,7 +123,7 @@ export const agentToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "`id` (pass it as `sessionId` or `id` to the other tools), `status`, `cwd`, `parentSessionId`, counters such as `mcpServerCount`, and `warnings`. With `wait: true` also `output`, unless the call detached: then it returns `{ detached: true, jobId, ... }` and the `id` and `output` arrive in the job's report (`tool_job_get`). `full: true` returns the whole descriptor, `fields` picks fields. When the call reused an existing session instead of spawning one, the answer also carries `deduped: true` and `dedupeSource`: `explicit` (same `idempotencyKey`), `implicit` (same `label` and `prompt`) or `worktree-cwd` (a live session with the same `label` already holds that worktree). Both are kept whatever `fields` lists, and both are absent on a real spawn. With host-configured phased setup or background worktree preparation, `worktreePreparation` reports capability status (`sources` ready; `deps`/`typescript` queued, running, ready, failed, or cancelled, with an actionable message on failure). Run `agentproto worktree wait --for deps|typescript` before dependent commands.",
+        "`id` (pass it as `sessionId` or `id` to the other tools), `status`, `cwd`, `parentSessionId`, counters such as `mcpServerCount`, and `warnings`. The slash-command list is not inlined: page it with `session_commands`. With `taskId`: `taskClaim` (`claimed`, or `linked-only` with `taskClaimReason`); when the task could not be linked (unknown, closed), only `taskClaimReason`. With `wait: true` also `output`, unless the call detached: then it returns `{ detached: true, jobId, ... }` and the `id` and `output` arrive in the job's report (`tool_job_get`). `full: true` returns the whole descriptor, `fields` picks fields. When the call reused an existing session instead of spawning one, the answer also carries `deduped: true` and `dedupeSource`: `explicit` (same `idempotencyKey`), `implicit` (same `label` and `prompt`) or `worktree-cwd` (a live session with the same `label` already holds that worktree). Both are kept whatever `fields` lists, and both are absent on a real spawn. With host-configured phased setup or background worktree preparation, `worktreePreparation` reports capability status (`sources` ready; `deps`/`typescript` queued, running, ready, failed, or cancelled, with an actionable message on failure). Run `agentproto worktree wait --for deps|typescript` before dependent commands.",
       pitfalls: [
         "The same `label` and `prompt` can deduplicate onto a live session. Pass `dedupe: false` for a deliberate second session. On an operator root spawn, `exclusiveLabel: true` returns `label_in_use` (HTTP 409) while the label is live or starting. Pass `succeeds: <holder id>` to take over the label explicitly. A `keepAlive: true` root automatically inherits children and prompt grants from the single ended permanent predecessor with that label. Set `allowPromptFrom` to replace the inherited grants.",
         "`wait: true` (with a `prompt`) runs the child's whole first turn (about 40 to 90 seconds or more). From a session the daemon can wake, a call still running after the threshold (15 s by default) returns a `jobId` (`detached: true`) instead of blocking: the child keeps running (it is in `session_list` under your `parentSessionId`) and the report brings the usual answer, `id` and `output`. `tool_job_cancel` on that job does not stop the child (`stopped: false`): use `agent_kill` or `agent_interrupt`. `detach: \"never\"` keeps the blocking call. A client that is not a woken session, or a mount outside the detach wrapper, still blocks, and several blocking `wait: true` in one turn run one after another; spawn with `wait: false` and wait separately.",

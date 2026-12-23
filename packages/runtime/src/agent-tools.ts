@@ -117,6 +117,7 @@ import { decide } from "./permissions/permissions.js"
 import { createWorkspaceOfCwd } from "./workspace-binding.js"
 import { postParentRelayMessage, relayTokenForSession } from "./orchestration/parent-relay.js"
 import { SESSION_CHAT_APP_ID } from "@agentproto/apps"
+import { linkSpawnedTask, taskBoardPin } from "./orchestration/task-links.js"
 import { redactSessionMounts } from "./sessions/descriptor-public.js"
 import { currentTurnTaskReservation } from "./lifecycle/turn-task-context.js"
 import { registerDesktopConversationAskTool } from "./conversations/desktop-conversations.js"
@@ -355,7 +356,8 @@ export const compactAgentStartDescriptor = (
  *  - `fields: [...]`, an explicit allowlist over the answer; the named
  *    fields are served from the raw descriptor (so a caller can ask for a
  *    single heavy field on purpose), the compact counters stay available,
- *    and `id` is always kept, as are `deduped` / `dedupeSource` on a reuse.
+ *    and `id`, `deduped`, `dedupeSource`, `taskClaim`, `taskClaimReason`
+ *    are always kept.
  */
 export function buildAgentStartResponseBody(
   descriptor: SessionDescriptor,
@@ -372,7 +374,7 @@ export function buildAgentStartResponseBody(
       ? { ...lead, ...raw, ...extras }
       : { ...lead, ...compact, ...extras }
   if (!opts.fields) return body
-  const allowed = new Set<string>([...opts.fields, "id", "deduped", "dedupeSource"])
+  const allowed = new Set<string>([...opts.fields, "id", "deduped", "dedupeSource", "taskClaim", "taskClaimReason"])
   const out: Record<string, unknown> = {}
   for (const key of Object.keys(body)) {
     if (allowed.has(key)) out[key] = body[key]
@@ -563,13 +565,12 @@ export interface RegisterAgentToolsOptions {
    *  `spawnAgentSession`. Omitted → it reads `~/.agentproto/config.json`
    *  (env > config > `on-request`) itself. */
   resolveWorktreeIsolation?: () => Promise<WorktreeIsolationMode>
-  /** Completion-policy supervisor (phase 4). When wired, an `agent_start`
-   *  carrying `costBudget` auto-attaches a windowed cost-budget governance
-   *  policy on the spawned session (`gate: { costBudget }`, `then: "emit"`) so
-   *  the cap is evaluated at every turn-end. Omitted → the budget is still
-   *  recorded on the session, but nothing auto-evaluates it (a caller can
-   *  attach the same gate by hand via `policy_attach`). */
+  /** Completion-policy supervisor. When wired, an `agent_start` carrying
+   *  `costBudget` auto-attaches a windowed cost-budget policy on the spawned
+   *  session (`then: "emit"`). Omitted → the budget is recorded but nothing
+   *  auto-evaluates it (attach the gate by hand via `policy_attach`). */
   supervisor?: CompletionPolicySupervisor
+  taskLedger?: import("./orchestration/task-ledger.js").TaskLedger & Partial<import("./orchestration/task-links.js").TaskLinkWriter>
   /** Daemon default for `interrupt` when an `agent_prompt` / `message_parent`
    *  call leaves it UNSET — resolved from config.json's
    *  `defaults.agentPromptInterrupt` at the composition root (index.ts). An
@@ -650,6 +651,7 @@ export function registerAgentTools(
     provisionWorktree,
     resolveWorktreeIsolation,
     supervisor,
+    taskLedger,
     defaultAgentPromptInterrupt,
     isSessionChatInstalled,
     messagingAllowSiblings,
@@ -746,19 +748,16 @@ export function registerAgentTools(
     {
       description:
         "Spawn a long-running agent CLI (claude-code, hermes, …) on the host; " +
-      "the session stays alive across turns — call `agent_prompt` to continue. " +
-      "Returns the session id + a COMPACT descriptor (identity/routing + counters); " +
-      "`full:true` returns the whole descriptor, `fields:[...]` picks fields. The " +
-      "slash-command list is served page by page by `session_commands`. " +
+      "it stays alive across turns (continue with `agent_prompt`). " +
+      "Returns the id + a compact descriptor (`full:true`: whole; `fields:[...]`: picked). " +
       'Field docs: tool_help {name:"agent_start", topic:"<field>"}',
       inputSchema: agentStartInputShape,
       // Session-chat widget: rendering agent_start's result auto-mounts the
       // session-chat launcher for the new session (ext-apps
-      // `_meta.ui.resourceUri` at the tool-definition level — same mechanism
-      // as the panel apps in mcp/apps-adapter.ts). The widget reads the
-      // spawned `{ id: "sess_…" }` off the host's tool-result notification
-      // and deep-links the installed `@agentproto/session-chat` app straight
-      // into that session (apps/src/session-chat/panel.ts). The older
+      // `_meta.ui.resourceUri`, same mechanism as the panel apps in
+      // mcp/apps-adapter.ts). The widget reads the spawned `{ id }` off the
+      // tool-result notification and deep-links the installed
+      // `@agentproto/session-chat` app into that session. The older
       // `ui://live_session/view` resource stays registered for its own
       // `live_session` tool and other consumers — only this binding moved.
       // `visibility:["model","app"]` keeps agent_start fully usable by the
@@ -1009,6 +1008,7 @@ export function registerAgentTools(
           },
           {
             ...spawnInput,
+            ...taskBoardPin(taskLedger, input.taskId, effectiveCaller(), input.boardId),
             ...((): { harnessWarnings?: string[] } => {
               const harnessWarnings = [
                 ...(input.role !== undefined && input.agent === undefined ? [ROLE_ALIAS_DEPRECATION] : []),
@@ -1056,8 +1056,7 @@ export function registerAgentTools(
         // Best-effort post-spawn attaches: their failures must never sink an
         // otherwise-successful spawn; each pushes a non-fatal warning instead.
         //
-        // Spawn-time drive-policy opt-in (`agent_start.allowPromptFrom`):
-        // list extra caller sessions allowed to drive the new session
+        // `allowPromptFrom`: extra callers allowed to drive the new session
         // besides its owner/the operator. The registry persists the row.
         const attachWarnings: string[] = []
         // Operator-assigned label (`SessionDescriptor.operatorLabel`):
@@ -1205,6 +1204,7 @@ export function registerAgentTools(
             ...(result.deduped ? { deduped: true } : {}),
             ...(result.dedupeSource ? { dedupeSource: result.dedupeSource } : {}),
             ...(costBudgetPolicyId ? { costBudgetPolicyId } : {}),
+            ...linkSpawnedTask(taskLedger, input.taskId, result, effectiveCaller()),
             ...(lineageHandover ? { lineageHandover } : {}),
           },
           {

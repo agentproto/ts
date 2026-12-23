@@ -364,15 +364,13 @@ export interface SpawnAgentSessionInput {
    *  passing its own id. Threaded from `registerAgentTools`' `callerSessionId`
    *  option; lower precedence than an explicit `parentSessionId` hint. */
   autoParentSessionId?: string
-  /** Task-board pin for the spawned child, stamped onto its descriptor as
-   *  `meta.boardId`. The Task ledger's board resolution prefers this over
-   *  the `parentSessionId` lineage walk (see task-ledger.ts's
-   *  `resolveBoardId`), so a client spawning several depth-0 roots — a
-   *  cowork/operator harness fanning out executors with no shared lineage —
-   *  can join them all onto ONE board. Descriptor-only: it never enters the
-   *  depth/quota/role gates, and an explicit `boardId` on a task verb still
-   *  wins over it. */
+  /** Task-board pin, stamped as `meta.boardId`: the Task ledger's board
+   *  resolution prefers it over the `parentSessionId` lineage walk, so
+   *  several depth-0 roots with no shared lineage can join ONE board.
+   *  Descriptor-only; an explicit `boardId` on a task verb still wins. */
   boardId?: string
+  /** Task this session was spawned for, stamped as `meta.taskId` (descriptor-only). */
+  taskId?: string
   /** Workflow ownership of this spawn, stamped onto the descriptor as
    *  `meta.workflowRunId` / `workflowId` / `workflowStepId` — the same keys a
    *  `wf:*` agent-step session carries, so reports and session outcomes link
@@ -1309,13 +1307,12 @@ async function spawnAgentSessionOnce(
     // app boundary and `meta.cloud` back from here, and the gateway and
     // `session_role_refresh` read the agent identity, so a branch that
     // dropped them silently lost those on every async worktree session.
-    // Explicit board pin (`agent_start.boardId`) → `meta.boardId` on the
-    // descriptor — the task ledger's board resolution reads it BEFORE the
-    // lineage walk (see `resolveBoardId` in task-ledger.ts). Rides the
-    // generic `meta` hint map so future spawn-time hints need no new field.
+    // Spawn-time hints (`boardId`, `taskId`) ride the generic `meta` map; the
+    // task ledger reads `meta.boardId` BEFORE the lineage walk.
     // Always present: every spawn records at least its resolved `role`.
     const spawnDescriptorMeta = (): Record<string, string> => ({
       ...(ctx.input.boardId ? { boardId: ctx.input.boardId } : {}),
+      ...(ctx.input.taskId ? { taskId: ctx.input.taskId } : {}),
       ...(ctx.input.anonymousCaller ? { anonymous: "claude-code" } : {}),
       ...workflowOwnerMeta(ctx.input.workflowOwner),
       ...(appBoundary ? boundaryMeta(appBoundary) : {}),

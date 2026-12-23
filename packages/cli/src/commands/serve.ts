@@ -58,6 +58,7 @@ import {
   makeSandboxCheckpointGcRunner,
   makeOpenPrResolver,
   makePrStateResolver,
+  makePrTextReader,
 } from "./worktree.js"
 import {
   makeBranchGcOperatorApprover,
@@ -1139,6 +1140,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
         // above), so a pending-on-forge `pr` activity settles to done/cancelled
         // once the PR is merged/closed.
         resolvePrState: makePrStateResolver(),
+        readPrText: makePrTextReader(),
         // Discovery for UIs / operators — `GET /adapters` + `adapter_list`
         // MCP tool. Starts from the bundled catalog so known adapters always
         // appear (with status "supported") even when not yet installed, and

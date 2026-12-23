@@ -28,24 +28,20 @@
  * and `releaseTask` below).
  *
  * Ownership (two roles, no per-field matrix):
- *   - `owner` absent = claimable. Claim is CAS — succeeds only if `owner` is
- *     absent AND `rev` matches; sets in_progress, appends to `sessions[]`.
+ *   - `owner` absent = claimable. Claim is CAS: `owner` absent AND `rev` matches.
  *   - The OWNER (an executor session, or the operator that claimed) may set
  *     status / release itself / attach a note or evidence. The CREATOR and
  *     the OPERATOR may additionally edit title/description/blockedBy,
  *     reassign `owner`, cancel, and reopen.
  *
  * Scoping — implicit boards (no board rows, no board CRUD): a session
- * caller's default board is its spawn-stamped `meta.boardId` when one is
- * present (`agent_start.boardId` — how a client that spawns several
- * depth-0 roots with no shared lineage joins them onto ONE board), else
- * `tree:<rootSessionId>` (walk `parentSessionId` to the depth-0 root — a
- * supervisor and every executor it spawned share a board automatically);
- * an operator caller's is `ws:<workspaceSlug>`. An
- * explicit `boardId` overrides on every verb. A session caller may reach its
- * own lineage's `tree:*` board but never a *sibling* tree's; non-`tree:`
- * boards are cooperative namespaces in v1 (an explicit board is exactly how
- * a cowork supervisor joins its depth-0 children onto one board).
+ * caller's default board is its spawn-stamped `meta.boardId` when present
+ * (`agent_start.boardId`: joins several depth-0 roots onto ONE board), else
+ * `tree:<rootSessionId>` (walk `parentSessionId` to the depth-0 root: a
+ * supervisor and its executors share a board); an operator's is
+ * `ws:<workspaceSlug>`. An explicit `boardId` overrides on every verb. A
+ * session may reach its own lineage's `tree:*` board, never a sibling
+ * tree's; non-`tree:` boards are cooperative namespaces in v1.
  *
  * Done integrity — two tiers (enforced only where declared). The ledger
  * never refuses a status write it can't verify, and never launders one
@@ -69,14 +65,12 @@
  * Liveness (passive): `session:exited` RELEASES (never fails) any
  * in_progress task whose owner died — owner cleared, back to `pending`,
  * reason in `meta`. Same at boot for owners that didn't survive a daemon
- * restart. Tasks are intent, not runs — contrast `routine-runner.ts`'s
- * "interrupted = failed", which is correct for runs and wrong for tasks.
+ * restart. Tasks are intent, not runs.
  *
- * Persistence mirrors `routine-runner.ts`/`supervisor.ts` (WP3): opt-in
- * (`persist` defaults on only when a `persistPath` is supplied — unit tests
- * never touch ~/.agentproto), atomic write-tmp+rename, debounced async
- * writes with a sync flush in `dispose()`. Boot loads as-is; the ONLY boot
- * mutation is releasing orphaned in_progress owners.
+ * Persistence mirrors `routine-runner.ts`/`supervisor.ts`: opt-in (default on
+ * only with a `persistPath`), atomic write-tmp+rename, debounced async writes,
+ * sync flush in `dispose()`. Boot loads as-is; the ONLY boot mutation is
+ * releasing orphaned in_progress owners.
  *
  * Deliberately NOT here (v1): dependency scheduling (`blockedBy` is
  * display-only), auto-claim, priorities, board CRUD/GC, an Activity.taskId
@@ -106,6 +100,7 @@ import type {
 } from "../sessions/event-bus.js"
 import { createSystemWriter } from "./task-ledger-system.js"
 import { readiness } from "./task-ledger-types.js"
+import { createLinkWriter, type TaskLinkWriter, type TaskPrLink } from "./task-links.js"
 import type { TaskClosedReason, TaskEvidenceSource, TaskHold, TaskReadiness, TaskSystemWriter } from "./task-ledger-types.js"
 import type { GateSpec, JudgeGateSpec, CostGateSpec } from "./supervisor.js"
 import { runCommand as defaultRunCommand } from "../command-tools.js"
@@ -193,8 +188,8 @@ export interface TaskRecord {
   /** Evidence trail — session artifacts and/or approval payload pointers.
    *  See {@link TaskArtifactLink}. */
   artifacts?: TaskArtifactLink[]
-  /** Every session that ever claimed this task (append-only) — one of the
-   *  two edges the Activity projector will join on later. */
+  /** Every session linked to this task, claimers and linked-only spawns
+   *  (append-only) — one of the two edges the Activity projector joins on. */
   sessions?: string[]
   /** OPT-IN done-gate. Reuses the supervisor's GateSpec verbatim, so shell
    *  and judge gates both work unchanged. */
@@ -216,6 +211,8 @@ export interface TaskRecord {
   closedReason?: TaskClosedReason
   /** Set when the task is parked on an answer or an external event. */
   hold?: TaskHold
+  /** Pull requests linked to this task (see `task-links.ts`); one entry per url. */
+  prs?: TaskPrLink[]
   /** Same-board dedupe key given at create time. */
   idempotencyKey?: string
   /** ISO date after which the task is considered stale. Stored only. */
@@ -686,7 +683,7 @@ export function createTaskLedger(opts: {
   persist?: boolean
   /** Actor id stamped on internal (system) writes. Default "system". */
   systemActorId?: string
-}): TaskLedger & TaskSystemWriter {
+}): TaskLedger & TaskSystemWriter & TaskLinkWriter {
   const { registry, sessionEvents, supervisor } = opts
   const workspace = opts.workspace ?? process.cwd()
   const persistPath = opts.persistPath ?? DEFAULT_PERSIST_PATH()
@@ -1414,6 +1411,8 @@ export function createTaskLedger(opts: {
     emit: (task, change, taskIds) => emitChanged(task, change, undefined, systemActor, taskIds),
   })
 
+  const links = createLinkWriter({ tasks, lookup, claim, spawnedFor: id => registry.get(id)?.meta?.taskId, touch, emit: t => emitChanged(t, "edited", undefined, systemActor), persist: schedulePersist })
+
   // ── linkApproval ─────────────────────────────────────────────────
 
   const linkApproval = (
@@ -1482,6 +1481,7 @@ export function createTaskLedger(opts: {
     update,
     applySystem,
     applySystemBatch,
+    ...links,
     linkApproval,
     resolveBoardId,
     snapshot: () => Array.from(tasks.values()),

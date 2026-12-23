@@ -10,9 +10,11 @@ import type { AgentPromptAnswers, AgentPromptField } from "@agentproto/acp"
 import type { ActivityRecord } from "../orchestration/activity-projection.js"
 import type { AppEventUrgency } from "@agentproto/app"
 import type { SessionConfig } from "../config/session-config.js"
-import type { TaskChange, TaskStatus } from "../orchestration/task-ledger.js"
+import type { PrSettledEvent, TaskChangedEvent } from "./task-events.js"
 import type { SessionEndReason } from "../lifecycle/end-reason.js"
 import type { SessionTurnStartEvent } from "./turn-start-event.js"
+
+export type { PrSettledEvent, TaskChangedEvent } from "./task-events.js"
 
 export type SessionEventType =
   | "session:turn-start"
@@ -58,6 +60,7 @@ export type SessionEventType =
   | "cron:unhealthy"
   | "activity:changed"
   | "task:changed"
+  | "pr:settled"
   | "workflow:gate-report"
   | "workflow:approval-requested"
   | "workflow:suspended"
@@ -1008,27 +1011,6 @@ export interface ActivityChangedEvent {
 }
 
 /**
- * Emitted by the Task ledger (`task-ledger.ts`) whenever a task record
- * actually changed (created, claimed, status incl. a Tier-1 gate settling,
- * released, edited, held, unblocked). One event per accepted write, except
- * `bulk`: one per board per system batch, `taskIds` listing that board's
- * tasks (the task fields describe the first). `sessionId` is the
- * acting/affected session, if any. EventRing carries it via `onAny`.
- */
-export interface TaskChangedEvent {
-  type: "task:changed"
-  taskId: string
-  boardId: string
-  change: TaskChange
-  status: TaskStatus
-  rev: number
-  sessionId?: string
-  actor?: "session" | "operator" | "system"; actorId?: string // always set by the ledger
-  taskIds?: string[]
-  ts: string
-}
-
-/**
  * Emitted by the workflow runner (`workflow-runner.ts`) for every `kind:
  * "gate"` step command attempt — not just the last — carrying that attempt's
  * pass/fail, exit code, and parsed report (AIP-15 P3). Rides the same bus
@@ -1451,6 +1433,7 @@ export type SessionEvent =
   | CronUnhealthyEvent
   | ActivityChangedEvent
   | TaskChangedEvent
+  | PrSettledEvent
   | WorkflowGateReportEvent
   | WorkflowApprovalRequestedEvent
   | WorkflowApprovalResolvedEvent

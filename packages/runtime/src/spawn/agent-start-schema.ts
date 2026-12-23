@@ -205,6 +205,11 @@ export const agentStartInputShape = {
     .min(1)
     .optional()
     .describe(help("boardId")),
+  taskId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(help("taskId")),
   idempotencyKey: z
     .string()
     .min(1)
