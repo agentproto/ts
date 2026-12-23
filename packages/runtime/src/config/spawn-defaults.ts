@@ -353,6 +353,8 @@ export interface SpawnDefaultsConfig {
     operatorDelegates?: string[]
     /** The task steward (`orchestration/task-steward.ts`). */
     steward?: TaskStewardDefaults
+    /** Task-creation burst alert thresholds (`orchestration/task-burst.ts`). */
+    burst?: { enabled?: boolean; windowMs?: number; boardRate?: number; globalRate?: number; creatorRate?: number }
   }
   /** Daemon-wide MCP gateway policy. See {@link McpDefaultsConfig}. */
   mcp?: McpDefaultsConfig

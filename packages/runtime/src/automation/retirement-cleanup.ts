@@ -12,6 +12,10 @@
  *     `continuedTo`, and archive is reversible. {@link sweepWiringLifecycle}
  *     is the terminal pass that removes such lingering wiring on boot and
  *     periodically, mirroring the cron scheduler's owner lifecycle.
+ * A `permanent` follow is never removed by either pass and never expires: with
+ * no live successor it stays on its retired follower, its digests parked in
+ * `follows-parked.jsonl`; when a successor appears it is re-pointed and the
+ * parked digests are handed over (`replayFollowParked`).
  */
 
 import "../sentinel-platform.js"
@@ -59,6 +63,16 @@ export interface RetirementCleanupDeps {
    *  digest that was only waiting on a respawn is never cancelled with it. */
   replayFollowParked?: () => Promise<number>
   log?: (line: string) => void
+}
+
+/** Redeliver parked digests after a permanent follow moved to a successor. */
+async function replayParked(deps: RetirementCleanupDeps, log: (line: string) => void): Promise<void> {
+  try {
+    const n = (await deps.replayFollowParked?.()) ?? 0
+    if (n > 0) log(`[retirement-cleanup] handed ${n} parked follow digest(s) over to the successor`)
+  } catch (err) {
+    log(`[retirement-cleanup] parked hand-over failed: ${err instanceof Error ? err.message : String(err)}`)
+  }
 }
 
 export interface WiringSweepOptions {
@@ -140,8 +154,9 @@ export async function sweepWiringLifecycle(
     }
   }
 
+  let handedOver = false
   for (const follow of deps.followStore.list()) {
-    const expired = isExpiresAtReached(follow.expiresAt, now)
+    const expired = follow.permanent !== true && isExpiresAtReached(follow.expiresAt, now)
     if (!expired) {
       const desc = deps.registry.peek(follow.follower)
       if (desc && !isRetired(desc)) continue
@@ -150,6 +165,11 @@ export async function sweepWiringLifecycle(
         deps.followStore.setFollower(follow.id, successor)
         result.followsRelinked++
         log(`[retirement-cleanup] follow ${follow.id} re-pointed at ${successor}`)
+        if (follow.permanent) handedOver = true
+        continue
+      }
+      if (follow.permanent) {
+        log(`[retirement-cleanup] permanent follow ${follow.id} kept: follower ${follow.follower} is gone/retired, digests stay parked`)
         continue
       }
     }
@@ -171,11 +191,13 @@ export async function sweepWiringLifecycle(
   }
   for (const follow of deps.followStore.list()) {
     const ids = follow.selector.sessionIds
-    if (follow.untilExit === false || !ids || ids.length === 0 || !ids.every(isOver)) continue
+    if (follow.permanent || follow.untilExit === false || !ids || ids.length === 0 || !ids.every(isOver)) continue
     deps.followStore.remove(follow.id)
     result.followsRemoved++
     log(`[retirement-cleanup] closed follow ${follow.id}: all followed sessions have ended`)
   }
+
+  if (handedOver) await replayParked(deps, log)
 
   for (const sentinel of deps.sentinelStore.list()) {
     const target = sentinel.spec.target
@@ -244,10 +266,14 @@ export function wireRetirementCleanup(deps: RetirementCleanupDeps): () => void {
     const hopeless = !successor && ev.cause === "forgotten"
     if (!successor && !hopeless) return
     if (successor) deps.followStore.retargetSelectedSession(ev.sessionId, successor)
+    let handedOver = false
     for (const follow of deps.followStore.list({ follower: ev.sessionId })) {
-      if (successor) deps.followStore.setFollower(follow.id, successor)
-      else deps.followStore.remove(follow.id)
+      if (successor) {
+        deps.followStore.setFollower(follow.id, successor)
+        handedOver ||= follow.permanent === true
+      } else if (follow.permanent !== true) deps.followStore.remove(follow.id)
     }
+    if (handedOver) void replayParked(deps, log)
     for (const sentinel of deps.sentinelStore.list()) {
       const target = sentinel.spec.target
       if (target.kind !== "session" || target.sessionId !== ev.sessionId) continue

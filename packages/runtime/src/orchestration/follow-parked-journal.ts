@@ -22,8 +22,17 @@ export interface ParkedDigest {
   follower?: string
   text?: string
   urgency?: string
+  /** Parked for a permanent follow: kept until delivered. */
+  permanent?: boolean
   /** ISO instant the digest was parked. */
   ts?: string
+}
+
+/** True when one of the follows (by id) is permanent: only digests parked on
+ *  behalf of such a follow are exempt from the retention drop. */
+export function anyPermanentFollow(store: { get(id: string): { permanent?: boolean } | undefined }, followIds: Iterable<string> | undefined): boolean {
+  for (const id of followIds ?? []) if (store.get(id)?.permanent === true) return true
+  return false
 }
 
 type Lookup = (id: string) => SessionDescriptor | undefined
@@ -51,7 +60,7 @@ function endedLongAgo(desc: SessionDescriptor, nowMs: number): boolean {
  *   - the same goes for the end of the follower's successor chain, if any.
  */
 export function isParkedDigestExpired(entry: ParkedDigest, peek: Lookup, nowMs: number): boolean {
-  if (typeof entry.follower !== "string" || !olderThanRetention(entry.ts, nowMs)) return false
+  if (entry.permanent === true || typeof entry.follower !== "string" || !olderThanRetention(entry.ts, nowMs)) return false
   const desc = peek(entry.follower)
   if (!desc) return true
   if (!endedLongAgo(desc, nowMs)) return false

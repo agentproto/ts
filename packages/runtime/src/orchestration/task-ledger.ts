@@ -100,6 +100,7 @@ import type {
 } from "../sessions/event-bus.js"
 import { createSystemWriter } from "./task-ledger-system.js"
 import { readiness } from "./task-ledger-types.js"
+import type { TaskBurstMonitor } from "./task-burst-monitor.js"
 import { createLinkWriter, type TaskLinkWriter, type TaskPrLink } from "./task-links.js"
 import type { TaskClosedReason, TaskEvidenceSource, TaskHold, TaskReadiness, TaskSystemWriter } from "./task-ledger-types.js"
 import type { GateSpec, JudgeGateSpec, CostGateSpec } from "./supervisor.js"
@@ -683,6 +684,8 @@ export function createTaskLedger(opts: {
   persist?: boolean
   /** Actor id stamped on `applySystem*` writes (the steward's); links and releases stay "system". Default "system". */
   systemActorId?: string
+  /** Task-creation burst alert: told of each create, disposed with the ledger. */
+  burst?: TaskBurstMonitor
 }): TaskLedger & TaskSystemWriter & TaskLinkWriter {
   const { registry, sessionEvents, supervisor } = opts
   const workspace = opts.workspace ?? process.cwd()
@@ -1054,11 +1057,7 @@ export function createTaskLedger(opts: {
     }
     const boardId = resolveBoardId(caller, input.boardId)
     if (!canAccessBoard(caller, boardId)) {
-      return {
-        ok: false,
-        conflict: false,
-        error: `board "${boardId}" is outside the caller's lineage`,
-      }
+      return { ok: false, conflict: false, error: `board "${boardId}" is outside the caller's lineage` }
     }
     let expiresAt: string | undefined
     if (input.expiresAt !== undefined) {
@@ -1091,9 +1090,7 @@ export function createTaskLedger(opts: {
       status: "pending",
       ...(input.owner !== undefined ? { owner: input.owner } : {}),
       createdBy: callerId(caller),
-      ...(input.blockedBy && input.blockedBy.length > 0
-        ? { blockedBy: [...input.blockedBy] }
-        : {}),
+      ...(input.blockedBy && input.blockedBy.length > 0 ? { blockedBy: [...input.blockedBy] } : {}),
       ...(input.verify !== undefined ? { verify: input.verify } : {}),
       ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
       ...(expiresAt !== undefined ? { expiresAt } : {}),
@@ -1102,8 +1099,10 @@ export function createTaskLedger(opts: {
       updatedAt: now,
       ...(input.meta !== undefined ? { meta: { ...input.meta } } : {}),
     }
+    const newBoard = ![...tasks.values()].some(t => t.boardId === boardId)
     tasks.set(task.taskId, task)
     emitChanged(task, "created", caller.kind === "session" ? caller.sessionId : undefined)
+    opts.burst?.onCreate(task, caller, newBoard) // burst alert hook (task-burst-monitor.ts); never throws
     schedulePersist()
     return { ok: true, task }
   }
@@ -1487,6 +1486,7 @@ export function createTaskLedger(opts: {
     dispose() {
       if (disposed) return
       disposed = true
+      opts.burst?.dispose()
       unsubscribeExited()
       unsubscribeApprovalDecided()
       if (persistTimer) {

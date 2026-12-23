@@ -31,8 +31,12 @@ export const FOLLOW_EVENTS = [
   "pr-merged",
   "task-changed",
   "task-digest",
+  "task-burst",
 ] as const
 export type FollowEvent = (typeof FOLLOW_EVENTS)[number]
+/** What a follow subscribes to when it names no events: everything but the
+ *  opt-in `task-burst` (task-creation alerts, delivered for all boards). */
+export const DEFAULT_FOLLOW_EVENTS: readonly FollowEvent[] = FOLLOW_EVENTS.filter(e => e !== "task-burst")
 
 /** How a follow's digest is delivered: `next-turn` wakes the follower for a
  *  turn; `fyi` parks it in the follower's inbox without starting one. */
@@ -109,6 +113,10 @@ export interface SessionFollow {
    *  resolved: true by default for a `sessionIds` selector; no effect for
    *  `all`/`cwdPrefix`/`boardId`. */
   untilExit?: boolean
+  /** Never expires, and survives its follower being archived, replaced or
+   *  forgotten: re-pointed at a live successor when there is one, else kept
+   *  with its digests parked. Only the operator and its delegates may set it. */
+  permanent?: true
   /** One-shot follow (`session_monitor` converted to a subscription): removed
    *  synchronously by {@link SessionFollowStore.consumeOnce} when it fires
    *  (once its claim, if any, did not skip the event), before any delivery. Never merged with another follow: it is matched by
@@ -131,6 +139,7 @@ export interface SessionFollowInput {
   triage?: FollowTriageFollowInput
   expiresAt?: string
   untilExit?: boolean
+  permanent?: boolean
   once?: boolean
 }
 
@@ -145,6 +154,8 @@ export interface SessionFollowStore {
    *  the same follower with an identical selector and exclusions is updated
    *  rather than duplicated (a second one would deliver every event twice). */
   upsert(input: SessionFollowInput): { follow: SessionFollow; created: boolean }
+  /** Would {@link upsert} update an existing PERMANENT follow with this input? */
+  replacesPermanent(input: SessionFollowInput): boolean
   /** Re-point a follow at another follower session (a revived follower). */
   setFollower(id: string, follower: string): SessionFollow | undefined
   /** A watched session was superseded (restart / continue-fresh / handoff):
@@ -205,14 +216,15 @@ export function resolveFollowDefaults(input: SessionFollowInput): Omit<SessionFo
     follower: input.follower,
     selector,
     ...(exclude ? { exclude } : {}),
-    events: input.events && input.events.length > 0 ? [...new Set(input.events)] : [...FOLLOW_EVENTS],
+    events: input.events && input.events.length > 0 ? [...new Set(input.events)] : [...DEFAULT_FOLLOW_EVENTS],
     batchMs: input.batchMs ?? DEFAULT_FOLLOW_BATCH_MS,
     skipEmptyTurns: input.skipEmptyTurns ?? true,
     excludeFollowerChildren: input.excludeFollowerChildren ?? true,
     urgency: input.urgency ?? DEFAULT_FOLLOW_URGENCY,
     ...(input.triage ? { triage: input.triage } : {}),
-    ...(expiresAt ? { expiresAt } : {}),
-    ...(selector.sessionIds && selector.sessionIds.length > 0 ? { untilExit: input.untilExit ?? true } : {}),
+    ...(expiresAt && input.permanent !== true ? { expiresAt } : {}),
+    ...(input.permanent === true ? { permanent: true as const } : {}),
+    ...(selector.sessionIds && selector.sessionIds.length > 0 ? { untilExit: input.untilExit ?? input.permanent !== true } : {}),
     ...(input.once === true ? { once: true as const } : {}),
   }
 }
@@ -373,6 +385,13 @@ export function createSessionFollowStore(opts?: SessionFollowStoreOptions): Sess
       const all = Array.from(follows.values())
       return filter?.follower ? all.filter(f => f.follower === filter.follower) : all
     },
+    replacesPermanent(input) {
+      const r = resolveFollowDefaults(input)
+      const once = input.once === true
+      const hit = (input.key ? findForUpsert(input.key, r.follower, once) : undefined) ??
+        (once ? undefined : findIdentical(r.follower, r.selector, r.exclude, input.key))
+      return hit?.permanent === true
+    },
     upsert(input) {
       const resolved = resolveFollowDefaults(input)
       const once = input.once === true
@@ -387,8 +406,11 @@ export function createSessionFollowStore(opts?: SessionFollowStoreOptions): Sess
           ...resolved,
           ...(existing.key ? { key: existing.key } : {}),
           // An upsert-by-key that omits `expiresAt` keeps the existing cap.
-          ...(resolved.expiresAt ? {} : existing.expiresAt ? { expiresAt: existing.expiresAt } : {}),
+          // A permanent follow stays permanent (and expiry-free) across an upsert.
+          ...(existing.permanent ? { permanent: true as const } : {}),
+          ...(resolved.expiresAt || resolved.permanent || existing.permanent ? {} : existing.expiresAt ? { expiresAt: existing.expiresAt } : {}),
         }
+        if (next.permanent) delete next.expiresAt
         follows.set(existing.id, next)
         schedulePersist()
         return { follow: next, created: false }
@@ -400,7 +422,7 @@ export function createSessionFollowStore(opts?: SessionFollowStoreOptions): Sess
         ...resolved,
         // Same backstop as an owned cron job: the follower-retirement sweep is
         // the primary lifecycle, this bounds a row that lingers.
-        ...(resolved.expiresAt
+        ...(resolved.expiresAt || resolved.permanent
           ? {}
           : { expiresAt: new Date(now + DEFAULT_FOLLOW_TTL_MS).toISOString() }),
       }

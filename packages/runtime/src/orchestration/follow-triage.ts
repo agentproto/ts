@@ -560,6 +560,7 @@ const FOLLOW_ENVELOPE_TYPES: Record<FollowEvent, string> = {
   "pr-merged": "session.pr_merged",
   "task-changed": "session.task_changed",
   "task-digest": "session.task_digest",
+  "task-burst": "session.task_burst",
 }
 
 const ENVELOPE_TYPE_TO_EVENT = new Map<string, FollowEvent>(

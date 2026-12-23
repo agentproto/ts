@@ -4,11 +4,11 @@
   "frozenFiles": {
     "packages/runtime/src/agent-tools.ts": 3054,
     "packages/runtime/src/apps/tools.ts": 4526,
-    "packages/runtime/src/config/config-schema.ts": 3408,
+    "packages/runtime/src/config/config-schema.ts": 3407,
     "packages/runtime/src/config/config.ts": 1517,
     "packages/runtime/src/host-registry.ts": 1536,
     "packages/runtime/src/http/http-server.ts": 9037,
-    "packages/runtime/src/index.ts": 7081,
+    "packages/runtime/src/index.ts": 7080,
     "packages/runtime/src/orchestration/orchestration-tools.ts": 2101,
     "packages/runtime/src/sandbox/agent-session-proxy.ts": 1686,
     "packages/runtime/src/sessions/descriptor.ts": 1645,

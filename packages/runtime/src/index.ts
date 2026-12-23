@@ -29,7 +29,6 @@ import { hostname, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { createMcpServer, registerEventsMethods } from "@agentproto/mcp-server"
 import type { DoctypeSpec } from "@agentproto/manifest"
-
 import { writeRuntimeMeta } from "./agentproto-dir.js"
 import { makeCwdAnchor, registerCommandTools } from "./command-tools.js"
 import { isCommandAllowed, loadAllowlistEntries } from "./command-allowlist.js"
@@ -391,6 +390,7 @@ import { createActivityProjector, createPrTextLinker, type PrResolution, type Pr
 import { createTaskWake } from "./tasks/idle-wake.js"
 import { createTaskLedger } from "./orchestration/task-ledger.js"
 import { startTaskSteward, TASK_STEWARD_ACTOR_ID } from "./orchestration/task-steward.js"
+import { createTaskBurstMonitor } from "./orchestration/task-burst-monitor.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "./approvals/engine.js"
 import { resolveApprovalOrigin } from "./approvals/origin.js"
 import type { ApprovalSurfaceRegistration } from "./approvals/registry.js"
@@ -4137,7 +4137,7 @@ export async function createGateway(
     .then(cfg => getActiveWorkspace(cfg)?.slug)
     .catch(() => undefined)
   const taskLedger = createTaskLedger({
-    registry: sessions, sessionEvents, supervisor, workspace, persist, systemActorId: TASK_STEWARD_ACTOR_ID,
+    registry: sessions, sessionEvents, supervisor, workspace, persist, systemActorId: TASK_STEWARD_ACTOR_ID, burst: createTaskBurstMonitor({ sessionEvents, persist }),
     ...(operatorWorkspaceSlug ? { operatorWorkspaceSlug } : {}),
   })
   // The steward is off the hermetic test gateways (it journals under the daemon home).
@@ -5686,9 +5686,8 @@ export async function createGateway(
     // defaults to the connecting client's `?callerSessionId=`.
     registerSessionFollowTools(server, {
       store: sessionFollowStore,
-      hasSession: id => sessions.get(id) !== undefined,
-      sessionKind: id => sessions.get(id)?.kind,
-      parentOf: id => sessions.get(id)?.parentSessionId,
+      hasSession: id => sessions.get(id) !== undefined, sessionKind: id => sessions.get(id)?.kind,
+      parentOf: id => sessions.get(id)?.parentSessionId, operatorLabelOf: id => sessions.get(id)?.operatorLabel,
       codexDesktopWakeEnabled: id => sessions.get(id)?.externalHost === "codex" &&
         codexWakeThreadIds.some(threadId => id === `codex:${threadId}`),
       ...(callerSessionId ? { callerSessionId } : {}),
