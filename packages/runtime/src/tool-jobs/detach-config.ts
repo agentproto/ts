@@ -74,7 +74,9 @@ export const BUILTIN_DETACH_NATIVE_TOOLS: readonly string[] = ["mcp_imported_cal
  * One line per tool, each with its own `afterMs` (the PR that registers the tool's adapter adds it).
  * Empty until then.
  */
-export const BUILTIN_DETACH_WAIT_TOOLS: Readonly<Record<string, DetachSetting>> = Object.freeze({})
+export const BUILTIN_DETACH_WAIT_TOOLS: Readonly<Record<string, DetachSetting>> = Object.freeze({
+  approval_wait: { mode: "auto", afterMs: 10000 },
+})
 
 /** True when `tool` (a bare native name) is in a built-in table: it gets the optional `detach` argument. */
 export function isBuiltinDetachTool(tool: string): boolean {
