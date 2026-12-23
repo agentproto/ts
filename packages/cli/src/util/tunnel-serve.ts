@@ -16,6 +16,7 @@ import WebSocket from "ws"
 import {
   DEFAULT_WS_DIAL_TIMEOUT_MS,
   DEFAULT_HTTP_FORWARD_TIMEOUT_MS,
+  type TunnelHttpLogEntry,
   type TunnelServerOptions,
 } from "@agentproto/acp/tunnel"
 import { loadImportedMcps } from "@agentproto/runtime/mcp-imports"
@@ -89,6 +90,29 @@ export function pairingPublicBase(pairPage: string, daemonFingerprint: string): 
   }
 }
 
+/** Set to `all` to log every forwarded request, the quiet ones included. */
+export const TUNNEL_HTTP_LOG_ENV = "AGENTPROTO_TUNNEL_HTTP_LOG"
+
+/** A forwarded request at or past this many ms is logged even when it succeeds. */
+export const TUNNEL_HTTP_SLOW_MS = 1_000
+
+/**
+ * The `[tunnel-http]` line for one forwarded request, or undefined when the
+ * request is a quiet one: a GET answered below 400, in full, under
+ * `TUNNEL_HTTP_SLOW_MS`. Those are the pair page's polls (`/sessions`,
+ * `/permissions`, `/approvals`, a few a minute each) and say nothing about a
+ * channel that drops; a failure, a slow or cut-short request and every
+ * non-GET still get a line. `AGENTPROTO_TUNNEL_HTTP_LOG=all` logs them all.
+ */
+export function tunnelHttpLogLine(
+  e: TunnelHttpLogEntry,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const quiet = e.method === "GET" && e.status > 0 && e.status < 400 && !e.early && e.durationMs < TUNNEL_HTTP_SLOW_MS
+  if (quiet && env[TUNNEL_HTTP_LOG_ENV] !== "all") return undefined
+  return `[tunnel-http] ${e.method} ${e.path} status=${e.status} bytes=${e.bytes} ms=${e.durationMs} early=${e.early ? "yes" : "no"}`
+}
+
 export function buildDaemonTunnelServerOptions(
   input: BuildTunnelServerOptionsInput,
 ): CommonTunnelServerOptions {
@@ -113,12 +137,13 @@ export function buildDaemonTunnelServerOptions(
     httpForwardTimeoutMs: DEFAULT_HTTP_FORWARD_TIMEOUT_MS,
     wsDialTimeoutMs: DEFAULT_WS_DIAL_TIMEOUT_MS,
     httpStreamIdleTimeoutMs: 120_000,
-    // One line per forwarded request (path only, no query): lets an operator see
-    // what crossed the channel when it drops, instead of guessing.
-    onHttpLog: e =>
-      console.log(
-        `[tunnel-http] ${e.method} ${e.path} status=${e.status} bytes=${e.bytes} ms=${e.durationMs} early=${e.early ? "yes" : "no"}`,
-      ),
+    // One line per forwarded request worth a look (path only, no query): lets
+    // an operator see what crossed the channel when it drops, instead of
+    // guessing. See `tunnelHttpLogLine` for what is left out.
+    onHttpLog: e => {
+      const line = tunnelHttpLogLine(e)
+      if (line !== undefined) console.log(line)
+    },
     // WS forwarding: the daemon dials its local gateway's WS endpoints
     // (/sessions/:id/pty, …) and pipes frames back through the tunnel.
     dialUpstreamWs: async ({ url, protocols, headers, signal }) => {

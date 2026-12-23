@@ -9,6 +9,7 @@ import {
   TOOL_EXECUTION_MODES,
   TOOL_MODES_CONFIG_KEY,
   appToolModeTarget,
+  authorizeToolMode,
   declaredToolAction,
   isToolExecutionMode,
   isToolModeSetting,
@@ -184,5 +185,35 @@ describe("toolModesFromConfig", () => {
     expect(toolModesFromConfig({})).toBeUndefined()
     expect(toolModesFromConfig({ tools: {} })).toBeUndefined()
     expect(toolModesFromConfig({ tools: { modes: [] } })).toBeUndefined()
+  })
+})
+
+describe("authorizeToolMode journal", () => {
+  const resolveAs = (mode: "auto" | "approve" | "bypass", source: "app-default" | "user-tool") => () => ({ mode, source })
+
+  it("logs a tool's auto default once per process, not on every call", async () => {
+    const lines: string[] = []
+    const opts = { mode: resolveAs("auto", "app-default"), log: (l: string) => lines.push(l) }
+    for (let i = 0; i < 5; i++) await authorizeToolMode(opts, { appId: "@test/journal", toolId: "poll.status" })
+    await authorizeToolMode(opts, { appId: "@test/journal", toolId: "poll.jobs" })
+    expect(lines).toEqual([
+      "[tool-mode] mode=auto source=app-default tool=app:@test/journal/poll.status",
+      "[tool-mode] mode=auto source=app-default tool=app:@test/journal/poll.jobs",
+    ])
+  })
+
+  it("logs a user pin and a non-auto default on every call", async () => {
+    const lines: string[] = []
+    const log = (l: string) => lines.push(l)
+    for (let i = 0; i < 2; i++) {
+      await authorizeToolMode({ mode: resolveAs("auto", "user-tool"), log }, { appId: "@test/journal", toolId: "pinned" })
+      await authorizeToolMode({ mode: resolveAs("approve", "app-default"), log }, { appId: "@test/journal", toolId: "gated" })
+    }
+    expect(lines).toEqual([
+      "[tool-mode] mode=auto source=user-tool tool=app:@test/journal/pinned",
+      "[tool-mode] mode=approve source=app-default tool=app:@test/journal/gated",
+      "[tool-mode] mode=auto source=user-tool tool=app:@test/journal/pinned",
+      "[tool-mode] mode=approve source=app-default tool=app:@test/journal/gated",
+    ])
   })
 })
